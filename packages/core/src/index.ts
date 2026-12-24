@@ -215,6 +215,11 @@ export {
   signPdfBytes,
 } from "./pdf-signing.js";
 export {
+  convertToPdfA2b,
+  type PdfAConvertOptions,
+  type PdfAConvertResult,
+} from "./pdfa-converter.js";
+export {
   type ByteRangeSegment,
   type ProgressiveAvailabilityState,
   ProgressivePdfLoader,
