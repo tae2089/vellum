@@ -4,6 +4,7 @@ import type { PageInfo } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 
 const FPDF_FILLMODE_WINDING = 2;
+const FPDF_PAGEOBJ_FORM = 5;
 
 export interface PdfBox {
   left: number;
@@ -46,6 +47,84 @@ function groupByPage(regions: RedactionRegion[]): Map<number, AnnotationRect[]> 
   return grouped;
 }
 
+function readObjectBox(pdfium: PdfiumModule, obj: number, boundsPtr: number): PdfBox | null {
+  const hasBounds = pdfium._FPDFPageObj_GetBounds(
+    obj,
+    boundsPtr,
+    boundsPtr + 4,
+    boundsPtr + 8,
+    boundsPtr + 12,
+  );
+  if (!hasBounds) return null;
+  const base = boundsPtr >> 2;
+  return {
+    left: pdfium.HEAPF32[base],
+    bottom: pdfium.HEAPF32[base + 1],
+    right: pdfium.HEAPF32[base + 2],
+    top: pdfium.HEAPF32[base + 3],
+  };
+}
+
+function redactFormChildren(
+  pdfium: PdfiumModule,
+  formObj: number,
+  boxes: PdfBox[],
+  boundsPtr: number,
+): { removed: number; remaining: number } {
+  const childCount = pdfium._FPDFFormObj_CountObjects(formObj);
+  let removed = 0;
+  let remaining = childCount;
+  for (let i = childCount - 1; i >= 0; i--) {
+    const child = pdfium._FPDFFormObj_GetObject(formObj, i);
+    if (!child) continue;
+    const childBox = readObjectBox(pdfium, child, boundsPtr);
+    if (!childBox || !boxes.some((target) => pdfBoxesIntersect(childBox, target))) continue;
+    if (pdfium._FPDFPageObj_GetType(child) === FPDF_PAGEOBJ_FORM) {
+      const nested = redactFormChildren(pdfium, child, boxes, boundsPtr);
+      removed += nested.removed;
+      if (nested.remaining > 0) continue;
+    }
+    if (pdfium._FPDFFormObj_RemoveObject(formObj, child)) {
+      pdfium._FPDFPageObj_Destroy(child);
+      removed++;
+      remaining--;
+    }
+  }
+  return { removed, remaining };
+}
+
+function redactPageObjects(
+  pdfium: PdfiumModule,
+  page: number,
+  boxes: PdfBox[],
+  boundsPtr: number,
+): number {
+  const canInspectType = typeof pdfium._FPDFPageObj_GetType === "function";
+  const objCount = pdfium._FPDFPage_CountObjects(page);
+  let removedObjects = 0;
+  for (let i = objCount - 1; i >= 0; i--) {
+    const obj = pdfium._FPDFPage_GetObject(page, i);
+    if (!obj) continue;
+    const objBox = readObjectBox(pdfium, obj, boundsPtr);
+    if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) continue;
+
+    if (canInspectType && pdfium._FPDFPageObj_GetType(obj) === FPDF_PAGEOBJ_FORM) {
+      const childCount = pdfium._FPDFFormObj_CountObjects(obj);
+      if (childCount > 0) {
+        const res = redactFormChildren(pdfium, obj, boxes, boundsPtr);
+        removedObjects += res.removed;
+        if (res.remaining > 0) continue;
+      }
+    }
+
+    if (pdfium._FPDFPage_RemoveObject(page, obj)) {
+      pdfium._FPDFPageObj_Destroy(obj);
+      removedObjects++;
+    }
+  }
+  return removedObjects;
+}
+
 function redactSinglePage(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -63,35 +142,9 @@ function redactSinglePage(
 
   const boxes = rects.map((r) => denormalizeToPdfRect(r, pageInfo.width, pageInfo.height));
   const boundsPtr = pdfium._malloc(16);
-  let removedObjects = 0;
 
   try {
-    const objCount = pdfium._FPDFPage_CountObjects(page);
-    for (let i = objCount - 1; i >= 0; i--) {
-      const obj = pdfium._FPDFPage_GetObject(page, i);
-      if (!obj) continue;
-      const hasBounds = pdfium._FPDFPageObj_GetBounds(
-        obj,
-        boundsPtr,
-        boundsPtr + 4,
-        boundsPtr + 8,
-        boundsPtr + 12,
-      );
-      if (!hasBounds) continue;
-      const base = boundsPtr >> 2;
-      const objBox: PdfBox = {
-        left: pdfium.HEAPF32[base],
-        bottom: pdfium.HEAPF32[base + 1],
-        right: pdfium.HEAPF32[base + 2],
-        top: pdfium.HEAPF32[base + 3],
-      };
-      if (boxes.some((target) => pdfBoxesIntersect(objBox, target))) {
-        if (pdfium._FPDFPage_RemoveObject(page, obj)) {
-          pdfium._FPDFPageObj_Destroy(obj);
-          removedObjects++;
-        }
-      }
-    }
+    const removedObjects = redactPageObjects(pdfium, page, boxes, boundsPtr);
 
     for (const box of boxes) {
       const maskRect = pdfium._FPDFPageObj_CreateNewRect(

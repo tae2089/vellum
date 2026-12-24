@@ -15,6 +15,7 @@ import type {
   EngineOptions,
   FormField,
   LoadDocumentOptions,
+  PageLink,
   PageTextContent,
   RenderOptions,
   Rotation,
@@ -262,49 +263,34 @@ export class VellumEngine {
     return docInfo;
   }
 
+  private requirePageOp<K extends keyof DocumentAdapter>(
+    key: K,
+    label: string,
+  ): NonNullable<DocumentAdapter[K]> {
+    const fn = this.requireAdapter()[key];
+    if (!fn) throw new VellumError("PAGE_OPERATION_FAILED", `Active adapter lacks ${label}.`);
+    return fn as NonNullable<DocumentAdapter[K]>;
+  }
+
   async deletePage(pageIndex: number): Promise<DocumentInfo> {
-    const adapter = this.requireAdapter();
-    if (!adapter.deletePage) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support page deletion.",
-      );
-    }
-    return this.applyDocumentUpdate(await adapter.deletePage(pageIndex));
+    const fn = this.requirePageOp("deletePage", "page deletion").bind(this.activeAdapter);
+    return this.applyDocumentUpdate(await fn(pageIndex));
   }
 
   async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
-    const adapter = this.requireAdapter();
-    if (!adapter.rotatePage) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support page rotation.",
-      );
-    }
-    return this.applyDocumentUpdate(await adapter.rotatePage(pageIndex, deltaDegrees));
+    const fn = this.requirePageOp("rotatePage", "page rotation").bind(this.activeAdapter);
+    return this.applyDocumentUpdate(await fn(pageIndex, deltaDegrees));
   }
 
   async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    const adapter = this.requireAdapter();
-    if (!adapter.movePage) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support page reordering.",
-      );
-    }
-    return this.applyDocumentUpdate(await adapter.movePage(fromIndex, toIndex));
+    const fn = this.requirePageOp("movePage", "page reordering").bind(this.activeAdapter);
+    return this.applyDocumentUpdate(await fn(fromIndex, toIndex));
   }
 
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
-    const adapter = this.requireAdapter();
-    if (!adapter.mergeDocument) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support PDF merging.",
-      );
-    }
+    const fn = this.requirePageOp("mergeDocument", "PDF merging").bind(this.activeAdapter);
     const resolved = await resolveDocumentSource(source);
-    return this.applyDocumentUpdate(await adapter.mergeDocument(resolved.bytes, resolved.fileName));
+    return this.applyDocumentUpdate(await fn(resolved.bytes, resolved.fileName));
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -332,6 +318,37 @@ export class VellumEngine {
     const adapter = this.requireAdapter();
     if (!adapter.setFormFieldValue) return false;
     return adapter.setFormFieldValue(pageIndex, annotIndex, value);
+  }
+
+  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+    const adapter = this.requireAdapter();
+    if (!adapter.getPageLinks) return [];
+    return adapter.getPageLinks(pageIndex);
+  }
+
+  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
+    const adapter = this.requireAdapter();
+    if (!adapter.extractPages) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support extracting pages.",
+      );
+    }
+    return adapter.extractPages(pageIndices);
+  }
+
+  async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
+    const result = await this.search(query, options);
+    const regions: RedactionRegion[] = [];
+    for (const match of result.matches) {
+      for (const rect of match.rects) {
+        regions.push({
+          pageIndex: match.pageIndex,
+          rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+        });
+      }
+    }
+    return this.applyRedactions(regions);
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {

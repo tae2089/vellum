@@ -8,6 +8,7 @@ import type { VellumErrorCode } from "../errors.js";
 import type {
   DocumentInfo,
   FormField,
+  PageLink,
   PageTextContent,
   Rotation,
   SaveDocumentOptions,
@@ -53,6 +54,8 @@ export type WorkerRequest =
       annotIndex: number;
       value: string | boolean;
     }
+  | { id: number; type: "getPageLinks"; pageIndex: number }
+  | { id: number; type: "extractPages"; pageIndices: number[] }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -77,6 +80,8 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "applyRedactions"; result: RedactionResult }
   | { id: number; ok: true; type: "getFormFields"; fields: FormField[] }
   | { id: number; ok: true; type: "setFormFieldValue"; updated: boolean }
+  | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
+  | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

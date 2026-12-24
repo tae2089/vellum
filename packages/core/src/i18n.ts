@@ -61,6 +61,12 @@ export interface VellumUiMessages {
   freeText: string;
   freeTextPlaceholder: string;
   flattenPdf: string;
+  fitPage: string;
+  viewContinuous: string;
+  viewSingle: string;
+  viewFacing: string;
+  extractPage: string;
+  redactAllMatches: string;
 }
 
 export interface VellumMessages {
@@ -146,6 +152,12 @@ export const koMessages: VellumMessages = {
     freeText: "텍스트",
     freeTextPlaceholder: "텍스트를 입력하세요...",
     flattenPdf: "평탄화 저장",
+    fitPage: "페이지 맞춤",
+    viewContinuous: "연속 보기",
+    viewSingle: "단일 페이지",
+    viewFacing: "양면 보기",
+    extractPage: "페이지 추출",
+    redactAllMatches: "검색어 일괄 삭제",
   },
 };
 
@@ -227,6 +239,12 @@ export const enMessages: VellumMessages = {
     freeText: "Free Text",
     freeTextPlaceholder: "Enter text...",
     flattenPdf: "Flatten PDF",
+    fitPage: "Fit Page",
+    viewContinuous: "Continuous",
+    viewSingle: "Single",
+    viewFacing: "Facing",
+    extractPage: "Extract Page",
+    redactAllMatches: "Redact Matches",
   },
 };
 

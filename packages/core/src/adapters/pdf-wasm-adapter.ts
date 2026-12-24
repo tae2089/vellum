@@ -12,6 +12,7 @@ import type {
   FormField,
   LoadedDocumentSource,
   PageInfo,
+  PageLink,
   PageTextContent,
   RenderOptions,
   SaveDocumentOptions,
@@ -223,6 +224,16 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   ): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
+  }
+
+  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+    this.ensureLoaded();
+    return this.workerClient.getPageLinks(pageIndex);
+  }
+
+  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
+    this.ensureLoaded();
+    return this.workerClient.extractPages(pageIndices);
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {

@@ -14,7 +14,14 @@ import {
 } from "./annotation-store-bridge.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
-import { deletePdfPage, mergePdfDocument, movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
+import { extractPageLinks } from "./pdfium-links.js";
+import {
+  deletePdfPage,
+  extractPdfPages,
+  mergePdfDocument,
+  movePdfPage,
+  rotatePdfPage,
+} from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -240,6 +247,23 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.value,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
+        return;
+      }
+      case "getPageLinks": {
+        const { pdfium, docHandle, pages } = runtime.requireDoc();
+        const page = pages[request.pageIndex];
+        const links = page
+          ? extractPageLinks(pdfium, docHandle, request.pageIndex, page.width, page.height)
+          : [];
+        workerSelf.postMessage({ id: request.id, ok: true, type: "getPageLinks", links });
+        return;
+      }
+      case "extractPages": {
+        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+        const pdfBytes = extractPdfPages(pdfium, docHandle, request.pageIndices, pageCount);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", pdfBytes }, [
+          pdfBytes,
+        ]);
         return;
       }
       case "applyRedactions": {

@@ -96,6 +96,14 @@ export interface FormField {
   readOnly: boolean;
 }
 
+export interface PageLink {
+  id: string;
+  pageIndex: number;
+  rect: NormalizedRect;
+  uri: string | null;
+  destPageIndex: number | null;
+}
+
 export interface SaveDocumentOptions {
   includeAnnotations?: boolean;
   flatten?: boolean;
@@ -131,6 +139,8 @@ export interface DocumentAdapter {
     annotIndex: number,
     value: string | boolean,
   ): Promise<boolean>;
+  getPageLinks?(pageIndex: number): Promise<PageLink[]>;
+  extractPages?(pageIndices: number[]): Promise<Uint8Array>;
   dispose(): void;
 }
 

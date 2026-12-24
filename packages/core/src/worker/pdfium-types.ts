@@ -83,6 +83,24 @@ export interface PdfiumModule {
     destPageIndex: number,
   ): number;
   _FPDF_ImportPages(destDoc: number, srcDoc: number, pageRangePtr: number, index: number): number;
+  _FPDF_ImportPagesByIndex(
+    destDoc: number,
+    srcDoc: number,
+    pageIndicesPtr: number,
+    length: number,
+    index: number,
+  ): number;
+  _FPDFLink_Enumerate(page: number, startPosPtr: number, linkAnnotPtr: number): number;
+  _FPDFLink_GetAnnotRect(linkAnnot: number, rectPtr: number): number;
+  _FPDFLink_GetDest(doc: number, link: number): number;
+  _FPDFLink_GetAction(link: number): number;
+  _FPDFAction_GetType(action: number): number;
+  _FPDFAction_GetDest(doc: number, action: number): number;
+  _FPDFAction_GetURIPath(doc: number, action: number, bufferPtr: number, bufLen: number): number;
+  _FPDFPageObj_GetType(obj: number): number;
+  _FPDFFormObj_CountObjects(formObj: number): number;
+  _FPDFFormObj_GetObject(formObj: number, index: number): number;
+  _FPDFFormObj_RemoveObject(formObj: number, pageObj: number): number;
   _FPDF_SaveAsCopy(doc: number, fileWritePtr: number, flags: number): number;
   _FPDFPage_CountObjects(page: number): number;
   _FPDFPage_GetObject(page: number, index: number): number;
