@@ -212,4 +212,120 @@ describe("docx-parser", () => {
     expect(page0?.footnoteDividerY).toBeDefined();
     expect(page0?.fullText).toContain("각주 내용입니다");
   });
+
+  it("handles w:tab, w:br, inline page breaks, multi-level numbering, numId=0, and bold=0 (#212)", async () => {
+    const zip = buildStoredZip([
+      {
+        name: "word/styles.xml",
+        content: `
+          <w:styles>
+            <w:style w:styleId="BoldStyle"><w:rPr><w:b/></w:rPr></w:style>
+            <w:style w:styleId="UnboldStyle"><w:rPr><w:b w:val="0"/></w:rPr></w:style>
+          </w:styles>`,
+      },
+      {
+        name: "word/numbering.xml",
+        content: `
+          <w:numbering>
+            <w:abstractNum w:abstractNumId="1">
+              <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+              <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+            </w:abstractNum>
+            <w:num w:numId="5"><w:abstractNumId w:val="1"/></w:num>
+          </w:numbering>`,
+      },
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body>
+          <w:p><w:r><w:t>이름</w:t><w:tab/><w:t>홍길동</w:t><w:br/><w:t>둘째줄</w:t></w:r></w:p>
+          <w:p><w:r><w:t>앞페이지</w:t><w:br w:type="page"/><w:t>뒷페이지</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>L1-1</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>L2-1</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>L1-2</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>L2-2</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>목록해제</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="UnboldStyle"/></w:pPr><w:r><w:t>스타일해제</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="BoldStyle"/></w:pPr><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>런해제</w:t></w:r><w:r><w:t>유지</w:t></w:r></w:p>
+        </w:body></w:document>`,
+      },
+    ]);
+
+    const doc = await parseDocxArchive(zip, "bug212.docx");
+    const first = doc.blocks[0];
+    expect(first?.kind).toBe("paragraph");
+    if (first?.kind === "paragraph") {
+      expect(first.runs.map((r) => r.text).join("")).toBe("이름\t홍길동\n둘째줄");
+    }
+
+    // Inline page break splits paragraph into before + pageBreak + after
+    expect(doc.blocks[1]?.kind).toBe("paragraph");
+    expect(doc.blocks[2]?.kind).toBe("pageBreak");
+    expect(doc.blocks[3]?.kind).toBe("paragraph");
+    const laid = layoutDocxDocument(doc);
+    expect(laid.pages.length).toBeGreaterThanOrEqual(2);
+    expect(laid.pages[0]?.fullText).toContain("앞페이지");
+    expect(laid.pages[0]?.fullText).not.toContain("뒷페이지");
+    expect(laid.pages[1]?.fullText).toContain("뒷페이지");
+
+    // Multi-level numbering: 1., 1., 2., 2. and numId=0 has no marker
+    const markers = doc.blocks
+      .slice(4, 9)
+      .map((b) => (b.kind === "paragraph" ? b.listMarker : undefined));
+    expect(markers).toEqual(["1.", "1.", "2.", "2.", undefined]);
+
+    // Bold=0 in style and run override
+    const unboldStylePara = doc.blocks[9];
+    const runOverridePara = doc.blocks[10];
+    expect(unboldStylePara?.kind === "paragraph" && unboldStylePara.runs[0]?.style.bold).toBe(
+      false,
+    );
+    expect(runOverridePara?.kind === "paragraph" && runOverridePara.runs[0]?.style.bold).toBe(
+      false,
+    );
+    expect(runOverridePara?.kind === "paragraph" && runOverridePara.runs[1]?.style.bold).toBe(true);
+  });
+
+  it("paginates long paragraphs, long table rows, and multi-column layouts within page bounds (#203)", async () => {
+    const longText = "가".repeat(5000);
+    const cellParas = Array.from(
+      { length: 100 },
+      (_, i) => `<w:p><w:r><w:t>셀 문단 ${i + 1}</w:t></w:r></w:p>`,
+    ).join("");
+    const zip = buildStoredZip([
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body>
+          <w:p><w:r><w:t>${longText}</w:t></w:r></w:p>
+          <w:tbl><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc>${cellParas}</w:tc></w:tr></w:tbl>
+        </w:body></w:document>`,
+      },
+    ]);
+
+    const doc = await parseDocxArchive(zip, "long.docx");
+    const laid = layoutDocxDocument(doc);
+    expect(laid.pages.length).toBeGreaterThanOrEqual(4);
+    const bottomLimit = doc.pageSetup.heightPt - doc.pageSetup.marginBottom;
+    for (const page of laid.pages) {
+      for (const line of page.lines) {
+        expect(line.y + line.height).toBeLessThanOrEqual(bottomLimit + 0.01);
+      }
+      for (const cell of page.cells) {
+        for (const line of cell.lines) {
+          expect(line.y + line.height).toBeLessThanOrEqual(bottomLimit + 0.01);
+        }
+      }
+    }
+
+    // Multi-column check
+    const twoColZip = buildStoredZip([
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body><w:p><w:r><w:t>${"다".repeat(2500)}</w:t></w:r></w:p><w:sectPr><w:cols w:num="2"/></w:sectPr></w:body></w:document>`,
+      },
+    ]);
+    const twoColDoc = await parseDocxArchive(twoColZip, "twocol.docx");
+    const twoColLaid = layoutDocxDocument(twoColDoc);
+    const xs = new Set(twoColLaid.pages[0]?.lines.map((l) => Math.round(l.x)));
+    expect(xs.size).toBeGreaterThanOrEqual(2);
+  });
 });

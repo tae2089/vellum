@@ -1,3 +1,4 @@
+import { VellumError } from "../../errors.js";
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import type { XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
@@ -8,9 +9,15 @@ const BANNER_H = 34;
 const ROW_H = 26;
 const DEFAULT_COL_W = 104;
 
+export const XLSX_MAX_ROWS_PER_PAGE = 400;
+export const MAX_XLSX_CANVAS_DIM = 16384;
+
 export interface XlsxGridLayout {
   width: number;
   height: number;
+  rowStart: number;
+  rowEnd: number;
+  truncatedCols: boolean;
   colXs: number[];
   colWidths: number[];
   rowYs: number[];
@@ -18,14 +25,47 @@ export interface XlsxGridLayout {
   hiddenCells: Set<string>;
 }
 
-export function computeXlsxGridLayout(sheet: XlsxSheet): XlsxGridLayout {
+function collectMergeVisibility(
+  merges: XlsxMergeRange[],
+  safeStart: number,
+  safeEnd: number,
+  maxRenderedCol: number,
+): { mergeByOrigin: Map<string, XlsxMergeRange>; hiddenCells: Set<string> } {
+  const mergeByOrigin = new Map<string, XlsxMergeRange>();
+  const hiddenCells = new Set<string>();
+  for (const m of merges) {
+    if (m.endRow < safeStart || m.startRow >= safeEnd) continue;
+    mergeByOrigin.set(`${m.startRow}:${m.startCol}`, m);
+    const endR = Math.min(m.endRow, safeEnd - 1);
+    const endC = Math.min(m.endCol, maxRenderedCol);
+    for (let r = Math.max(m.startRow, safeStart); r <= endR; r++) {
+      for (let c = m.startCol; c <= endC; c++) {
+        if (r !== m.startRow || c !== m.startCol) hiddenCells.add(`${r}:${c}`);
+      }
+    }
+  }
+  return { mergeByOrigin, hiddenCells };
+}
+
+export function computeXlsxGridLayout(
+  sheet: XlsxSheet,
+  rowStart = 0,
+  rowEnd = sheet.rows,
+): XlsxGridLayout {
   const colCount = Math.max(1, sheet.cols);
-  const rowCount = Math.max(1, sheet.rows);
+  const safeStart = Math.max(0, rowStart);
+  const safeEnd = Math.max(safeStart + 1, rowEnd);
   const colWidths: number[] = [];
   const colXs: number[] = [];
   let cursorX = ROW_HEADER_W;
+  let truncatedCols = false;
+
   for (let c = 0; c < colCount; c++) {
     const w = sheet.colWidths.get(c) ?? DEFAULT_COL_W;
+    if (c > 0 && cursorX + w + 16 > MAX_XLSX_CANVAS_DIM) {
+      truncatedCols = true;
+      break;
+    }
     colXs.push(cursorX);
     colWidths.push(w);
     cursorX += w;
@@ -33,25 +73,24 @@ export function computeXlsxGridLayout(sheet: XlsxSheet): XlsxGridLayout {
 
   const rowYs: number[] = [];
   let cursorY = BANNER_H + COL_HEADER_H;
-  for (let r = 0; r < rowCount; r++) {
+  for (let r = safeStart; r < safeEnd; r++) {
     rowYs.push(cursorY);
     cursorY += ROW_H;
   }
 
-  const mergeByOrigin = new Map<string, XlsxMergeRange>();
-  const hiddenCells = new Set<string>();
-  for (const m of sheet.merges) {
-    mergeByOrigin.set(`${m.startRow}:${m.startCol}`, m);
-    for (let r = m.startRow; r <= m.endRow; r++) {
-      for (let c = m.startCol; c <= m.endCol; c++) {
-        if (r !== m.startRow || c !== m.startCol) hiddenCells.add(`${r}:${c}`);
-      }
-    }
-  }
+  const { mergeByOrigin, hiddenCells } = collectMergeVisibility(
+    sheet.merges,
+    safeStart,
+    safeEnd,
+    colWidths.length - 1,
+  );
 
   return {
     width: Math.max(842, cursorX + 16),
     height: Math.max(595, cursorY + 24),
+    rowStart: safeStart,
+    rowEnd: safeEnd,
+    truncatedCols,
     colXs,
     colWidths,
     rowYs,
@@ -66,13 +105,16 @@ function cellRect(
   col: number,
   merge?: XlsxMergeRange,
 ): { x: number; y: number; w: number; h: number } {
+  const localR = row - layout.rowStart;
   const x = layout.colXs[col] ?? ROW_HEADER_W;
-  const y = layout.rowYs[row] ?? BANNER_H + COL_HEADER_H;
+  const y = layout.rowYs[localR] ?? BANNER_H + COL_HEADER_H;
   if (!merge) return { x, y, w: layout.colWidths[col] ?? DEFAULT_COL_W, h: ROW_H };
+  const endCol = Math.min(merge.endCol, layout.colWidths.length - 1);
   let w = 0;
-  for (let c = merge.startCol; c <= merge.endCol; c++) w += layout.colWidths[c] ?? DEFAULT_COL_W;
-  const h = (merge.endRow - merge.startRow + 1) * ROW_H;
-  return { x, y, w, h };
+  for (let c = merge.startCol; c <= endCol; c++) w += layout.colWidths[c] ?? DEFAULT_COL_W;
+  const endRow = Math.min(merge.endRow, layout.rowEnd - 1);
+  const h = Math.max(1, endRow - merge.startRow + 1) * ROW_H;
+  return { x, y, w: Math.max(DEFAULT_COL_W, w), h };
 }
 
 export function buildXlsxPageSpans(
@@ -81,7 +123,9 @@ export function buildXlsxPageSpans(
 ): { spans: TextSpan[]; fullText: string } {
   const spans: TextSpan[] = [];
   let fullText = sheet.name;
-  const sorted = [...sheet.cells.values()].sort((a, b) => a.row - b.row || a.col - b.col);
+  const sorted = [...sheet.cells.values()]
+    .filter((c) => c.row >= layout.rowStart && c.row < layout.rowEnd)
+    .sort((a, b) => a.row - b.row || a.col - b.col);
 
   for (const cell of sorted) {
     if (!cell.value || layout.hiddenCells.has(`${cell.row}:${cell.col}`)) continue;
@@ -114,13 +158,26 @@ function drawHeaders(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   fontStack: string,
+  clampedNotice: boolean,
 ): void {
   ctx.fillStyle = "#eff6ff";
   ctx.fillRect(0, 0, layout.width, BANNER_H);
   ctx.fillStyle = "#1e3a8a";
   ctx.font = `700 14px ${fontStack}`;
   ctx.textBaseline = "middle";
-  ctx.fillText(sheet.name, 14, BANNER_H / 2);
+  const rangeSuffix =
+    layout.rowStart > 0 || layout.rowEnd < sheet.rows
+      ? ` (rows ${layout.rowStart + 1}-${layout.rowEnd})`
+      : "";
+  ctx.fillText(`${sheet.name}${rangeSuffix}`, 14, BANNER_H / 2);
+
+  if (layout.truncatedCols || clampedNotice) {
+    ctx.fillStyle = "#b45309";
+    ctx.font = `600 11px ${fontStack}`;
+    ctx.textAlign = "right";
+    ctx.fillText("일부 열/영역이 캔버스 한도로 축약되었습니다", layout.width - 14, BANNER_H / 2);
+    ctx.textAlign = "left";
+  }
 
   ctx.fillStyle = "#f1f5f9";
   ctx.fillRect(0, BANNER_H, layout.width, COL_HEADER_H);
@@ -140,7 +197,7 @@ function drawHeaders(
   for (let r = 0; r < layout.rowYs.length; r++) {
     const y = layout.rowYs[r] ?? 0;
     ctx.strokeRect(0, y, ROW_HEADER_W, ROW_H);
-    ctx.fillText(String(r + 1), ROW_HEADER_W / 2, y + ROW_H / 2);
+    ctx.fillText(String(layout.rowStart + r + 1), ROW_HEADER_W / 2, y + ROW_H / 2);
   }
   ctx.textAlign = "left";
 }
@@ -187,7 +244,8 @@ function drawGridCells(
   ctx.textBaseline = "middle";
   ctx.strokeStyle = "#e2e8f0";
   ctx.lineWidth = 0.75;
-  for (let r = 0; r < layout.rowYs.length; r++) {
+  for (let localR = 0; localR < layout.rowYs.length; localR++) {
+    const r = layout.rowStart + localR;
     for (let c = 0; c < layout.colWidths.length; c++) {
       drawSingleGridCell(ctx, sheet, layout, r, c, fontStack);
     }
@@ -213,13 +271,19 @@ export function renderXlsxSheetToCanvas(
     1,
     Math.round((swapped ? layout.width : layout.height) * options.scale),
   );
+  const rawW = Math.max(1, Math.round(cssWidth * dpr));
+  const rawH = Math.max(1, Math.round(cssHeight * dpr));
+  const clampRatio = Math.min(MAX_XLSX_CANVAS_DIM / rawW, MAX_XLSX_CANVAS_DIM / rawH, 1);
+
   canvas.style.width = `${cssWidth}px`;
   canvas.style.height = `${cssHeight}px`;
-  canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-  canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+  canvas.width = Math.max(1, Math.round(rawW * clampRatio));
+  canvas.height = Math.max(1, Math.round(rawH * clampRatio));
 
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) {
+    throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
+  }
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
 
   ctx.save();
@@ -227,10 +291,10 @@ export function renderXlsxSheetToCanvas(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(options.scale * dpr, options.scale * dpr);
+  ctx.scale(options.scale * dpr * clampRatio, options.scale * dpr * clampRatio);
   ctx.translate(-layout.width / 2, -layout.height / 2);
 
-  drawHeaders(ctx, sheet, layout, fontStack);
+  drawHeaders(ctx, sheet, layout, fontStack, clampRatio < 1);
   drawGridCells(ctx, sheet, layout, fontStack);
   ctx.restore();
 }

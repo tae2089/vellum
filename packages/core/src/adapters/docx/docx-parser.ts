@@ -6,23 +6,23 @@ import {
   type ZipEntryMeta,
 } from "../office-zip.js";
 import {
+  extractImageFromRun,
   extractShapeFromRun,
   parseColumnCount,
   parseFootnotesXml,
   parseVMerge,
+  resolveWordPath,
 } from "./docx-notes.js";
-import {
-  DEFAULT_RUN_STYLE,
-  type DocxBlock,
-  type DocxImageBlock,
-  type DocxParagraph,
-  type DocxParsedDocument,
-  type DocxRelationship,
-  type DocxRun,
-  type DocxRunStyle,
-  type DocxStyleDef,
-  type DocxTable,
-  type DocxTableCell,
+import type {
+  DocxBlock,
+  DocxParagraph,
+  DocxParsedDocument,
+  DocxRelationship,
+  DocxRun,
+  DocxRunStyle,
+  DocxStyleDef,
+  DocxTable,
+  DocxTableCell,
 } from "./docx-types.js";
 import {
   decodeXmlEntities,
@@ -34,21 +34,12 @@ import {
   parseComments,
   parseNumbering,
   parseRelationships,
+  parseRunStyle,
   parseSectPr,
   parseStyles,
+  readTwipsAttr,
+  resolveToggle,
 } from "./docx-xml.js";
-
-const HIGHLIGHT_MAP: Record<string, string> = {
-  yellow: "#fef08a",
-  green: "#bbf7d0",
-  cyan: "#bae6fd",
-  magenta: "#f5d0fe",
-  red: "#fecaca",
-  lightgray: "#e5e7eb",
-  darkgray: "#9ca3af",
-};
-
-const EMU_PER_PT = 12700;
 
 interface ParseContext {
   rels: Map<string, DocxRelationship>;
@@ -57,71 +48,46 @@ interface ParseContext {
   listCounters: Map<string, number>;
 }
 
-function resolveWordPath(target: string): string {
-  const clean = target.replace(/^\/+/, "");
-  return clean.startsWith("word/") ? clean : `word/${clean}`;
+type ParagraphSegment = { kind: "runs"; runs: DocxRun[] } | { kind: "pageBreak" };
+
+function appendRunText(
+  textParts: string[],
+  style: DocxRunStyle,
+  hyperlink: string | undefined,
+  currentRuns: DocxRun[],
+): void {
+  const text = textParts.join("");
+  textParts.length = 0;
+  if (text.length > 0) {
+    currentRuns.push({ text, style, ...(hyperlink ? { hyperlink } : {}) });
+  }
 }
 
-function isTruthyToggle(xml: string, tag: string): boolean {
-  const block = matchTagBlocks(xml, tag)[0];
-  if (!block) return false;
-  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none";
-}
-
-function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
-  const szBlock = matchTagBlocks(rPrXml, "w:sz")[0];
-  const szRaw = szBlock ? getXmlAttr(szBlock.header, "w:val") : null;
-  const parsedSize = szRaw ? Number.parseInt(szRaw, 10) / 2 : Number.NaN;
-  const colorBlock = matchTagBlocks(rPrXml, "w:color")[0];
-  const hlBlock = matchTagBlocks(rPrXml, "w:highlight")[0];
-  const hlRaw = hlBlock ? getXmlAttr(hlBlock.header, "w:val")?.toLowerCase() : null;
-  const fontBlock = matchTagBlocks(rPrXml, "w:rFonts")[0];
-  const fontFamily =
-    (fontBlock &&
-      (getXmlAttr(fontBlock.header, "w:eastAsia") ??
-        getXmlAttr(fontBlock.header, "w:ascii") ??
-        getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
-    DEFAULT_RUN_STYLE.fontFamily;
-
-  return {
-    bold: isTruthyToggle(rPrXml, "w:b") || Boolean(styleDef?.bold),
-    italic: isTruthyToggle(rPrXml, "w:i"),
-    underline: isTruthyToggle(rPrXml, "w:u"),
-    strike: isTruthyToggle(rPrXml, "w:strike"),
-    fontSize:
-      Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : (styleDef?.fontSize ?? 11),
-    color:
-      normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null) ??
-      styleDef?.color ??
-      DEFAULT_RUN_STYLE.color,
-    highlight: hlRaw ? (HIGHLIGHT_MAP[hlRaw] ?? null) : null,
-    fontFamily,
-  };
-}
-
-function extractImageFromRun(runXml: string, ctx: ParseContext): DocxImageBlock | null {
-  const blip = matchTagBlocks(runXml, "a:blip")[0];
-  if (!blip) return null;
-  const embedId = getXmlAttr(blip.header, "r:embed");
-  if (!embedId) return null;
-  const rel = ctx.rels.get(embedId);
-  if (!rel) return null;
-  const extent = matchTagBlocks(runXml, "wp:extent")[0];
-  const cx = Number.parseInt(extent ? (getXmlAttr(extent.header, "cx") ?? "0") : "0", 10);
-  const cy = Number.parseInt(extent ? (getXmlAttr(extent.header, "cy") ?? "0") : "0", 10);
-  const widthPt = cx > 0 ? cx / EMU_PER_PT : 180;
-  const heightPt = cy > 0 ? cy / EMU_PER_PT : 110;
-  const docPr = matchTagBlocks(runXml, "wp:docPr")[0];
-  const floating = runXml.includes("<wp:anchor");
-  return {
-    kind: "image",
-    mediaPath: resolveWordPath(rel.target),
-    widthPt,
-    heightPt,
-    alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
-    ...(floating ? { floating: true } : {}),
-  };
+function parseSingleRunBody(
+  runBody: string,
+  style: DocxRunStyle,
+  hyperlink: string | undefined,
+  getCurrentRuns: () => DocxRun[],
+  segments: ParagraphSegment[],
+): void {
+  const inlinePattern = /<w:(t|tab|br)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+  const textParts: string[] = [];
+  let match = inlinePattern.exec(runBody);
+  while (match !== null) {
+    const tag = match[1];
+    if (tag === "t") textParts.push(decodeXmlEntities(match[3] ?? ""));
+    else if (tag === "tab") textParts.push("\t");
+    else if (tag === "br") {
+      if (getXmlAttr(match[2] ?? "", "w:type") === "page") {
+        appendRunText(textParts, style, hyperlink, getCurrentRuns());
+        segments.push({ kind: "pageBreak" });
+      } else {
+        textParts.push("\n");
+      }
+    }
+    match = inlinePattern.exec(runBody);
+  }
+  appendRunText(textParts, style, hyperlink, getCurrentRuns());
 }
 
 function parseRunItems(
@@ -129,51 +95,40 @@ function parseRunItems(
   ctx: ParseContext,
   styleDef: DocxStyleDef | undefined,
   hyperlink: string | undefined,
-  runs: DocxRun[],
+  segments: ParagraphSegment[],
   extras: DocxBlock[],
 ): void {
+  const getCurrentRuns = (): DocxRun[] => {
+    const last = segments.at(-1);
+    if (last && last.kind === "runs") return last.runs;
+    const next: DocxRun[] = [];
+    segments.push({ kind: "runs", runs: next });
+    return next;
+  };
   for (const r of matchTagBlocks(xml, "w:r")) {
     const rPr = matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "";
     const style = parseRunStyle(rPr, styleDef);
-    const img = extractImageFromRun(r.body, ctx);
-    if (img) {
-      extras.push(img);
-    }
+    const img = extractImageFromRun(r.body, ctx.rels);
+    if (img) extras.push(img);
     const shape = extractShapeFromRun(r.body);
-    if (shape) {
-      extras.push(shape);
-    }
-    const br = matchTagBlocks(r.body, "w:br")[0];
-    if (br && getXmlAttr(br.header, "w:type") === "page") {
-      extras.push({ kind: "pageBreak" });
-    }
-    const textParts: string[] = [];
-    for (const t of matchTagBlocks(r.body, "w:t")) {
-      textParts.push(decodeXmlEntities(t.body));
-    }
-    const text = textParts.join("");
-    if (text.length > 0) {
-      runs.push({ text, style, ...(hyperlink ? { hyperlink } : {}) });
-    }
+    if (shape) extras.push(shape);
+    parseSingleRunBody(r.body, style, hyperlink, getCurrentRuns, segments);
   }
-}
-
-function readTwipsAttr(xml: string, tag: string, attr: string, fallback: number): number {
-  const block = matchTagBlocks(xml, tag)[0];
-  const raw = block ? getXmlAttr(block.header, attr) : null;
-  const num = raw ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isFinite(num) ? num / 20 : fallback;
 }
 
 function resolveListMarker(pPr: string, ctx: ParseContext): string | undefined {
   const numPr = matchTagBlocks(pPr, "w:numPr")[0]?.body;
   const numIdBlock = numPr ? matchTagBlocks(numPr, "w:numId")[0] : undefined;
   const numId = numIdBlock ? getXmlAttr(numIdBlock.header, "w:val") : null;
-  if (!numId) return undefined;
-  const kind = ctx.numbering.get(numId) ?? "bullet";
+  if (!numId || numId === "0") return undefined;
+  const ilvlBlock = numPr ? matchTagBlocks(numPr, "w:ilvl")[0] : undefined;
+  const ilvlRaw = ilvlBlock ? Number.parseInt(getXmlAttr(ilvlBlock.header, "w:val") ?? "0", 10) : 0;
+  const ilvl = Number.isFinite(ilvlRaw) && ilvlRaw >= 0 ? ilvlRaw : 0;
+  const kind = ctx.numbering.get(`${numId}:${ilvl}`) ?? ctx.numbering.get(numId) ?? "bullet";
   if (kind === "bullet") return "•";
-  const next = (ctx.listCounters.get(numId) ?? 0) + 1;
-  ctx.listCounters.set(numId, next);
+  const counterKey = `${numId}:${ilvl}`;
+  const next = (ctx.listCounters.get(counterKey) ?? 0) + 1;
+  ctx.listCounters.set(counterKey, next);
   return `${next}.`;
 }
 
@@ -181,13 +136,13 @@ function collectParagraphRuns(
   pXml: string,
   ctx: ParseContext,
   styleDef: DocxStyleDef | undefined,
-): { runs: DocxRun[]; extras: DocxBlock[] } {
-  const runs: DocxRun[] = [];
+): { segments: ParagraphSegment[]; extras: DocxBlock[] } {
+  const segments: ParagraphSegment[] = [];
   const extras: DocxBlock[] = [];
   let cursor = 0;
   for (const link of matchTagBlocks(pXml, "w:hyperlink")) {
     if (link.start > cursor) {
-      parseRunItems(pXml.slice(cursor, link.start), ctx, styleDef, undefined, runs, extras);
+      parseRunItems(pXml.slice(cursor, link.start), ctx, styleDef, undefined, segments, extras);
     }
     const rId = getXmlAttr(link.header, "r:id");
     parseRunItems(
@@ -195,15 +150,64 @@ function collectParagraphRuns(
       ctx,
       styleDef,
       rId ? ctx.rels.get(rId)?.target : undefined,
-      runs,
+      segments,
       extras,
     );
     cursor = link.end;
   }
   if (cursor < pXml.length) {
-    parseRunItems(pXml.slice(cursor), ctx, styleDef, undefined, runs, extras);
+    parseRunItems(pXml.slice(cursor), ctx, styleDef, undefined, segments, extras);
   }
-  return { runs, extras };
+  return { segments, extras };
+}
+
+interface ParagraphMeta {
+  headingLevel: number | null;
+  align: DocxParagraph["align"];
+  indentLeft: number;
+  spaceBefore: number;
+  spaceAfter: number;
+  pageBreakBefore: boolean;
+  listMarker?: string;
+}
+
+function createParagraphFromMeta(
+  runs: DocxRun[],
+  meta: ParagraphMeta,
+  isFirst: boolean,
+): DocxParagraph {
+  return {
+    kind: "paragraph",
+    runs,
+    headingLevel: isFirst ? meta.headingLevel : null,
+    align: meta.align,
+    indentLeft: meta.indentLeft,
+    spaceBefore: isFirst ? meta.spaceBefore : 0,
+    spaceAfter: meta.spaceAfter,
+    ...(isFirst && meta.listMarker ? { listMarker: meta.listMarker } : {}),
+    ...(isFirst && meta.pageBreakBefore ? { pageBreakBefore: true } : {}),
+  };
+}
+
+function buildParagraphBlocksFromSegments(
+  segments: ParagraphSegment[],
+  meta: ParagraphMeta,
+): DocxBlock[] {
+  const results: DocxBlock[] = [];
+  let isFirstPara = true;
+  for (const seg of segments) {
+    if (seg.kind === "pageBreak") {
+      results.push({ kind: "pageBreak" });
+      continue;
+    }
+    if (seg.runs.length === 0 && !(isFirstPara && meta.listMarker)) continue;
+    results.push(createParagraphFromMeta(seg.runs, meta, isFirstPara));
+    isFirstPara = false;
+  }
+  if (isFirstPara && meta.listMarker) {
+    results.push(createParagraphFromMeta([], meta, true));
+  }
+  return results;
 }
 
 function parseParagraphBlocks(pXml: string, ctx: ParseContext): DocxBlock[] {
@@ -216,32 +220,18 @@ function parseParagraphBlocks(pXml: string, ctx: ParseContext): DocxBlock[] {
     styleDef?.headingLevel ?? (headingMatch ? Number.parseInt(headingMatch[1] ?? "1", 10) : null);
 
   const jcBlock = matchTagBlocks(pPr, "w:jc")[0];
-  const align =
-    parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null) ?? styleDef?.align ?? "left";
-  const spaceBefore = readTwipsAttr(pPr, "w:spacing", "w:before", 0);
-  const spaceAfter = readTwipsAttr(pPr, "w:spacing", "w:after", 6);
-  const indentLeft = readTwipsAttr(pPr, "w:ind", "w:left", 0);
-  const pageBreakBefore = isTruthyToggle(pPr, "w:pageBreakBefore");
-  const listMarker = resolveListMarker(pPr, ctx);
-  const { runs, extras } = collectParagraphRuns(pXml, ctx, styleDef);
-
-  const results: DocxBlock[] = [];
-  if (runs.length > 0 || listMarker) {
-    const paragraph: DocxParagraph = {
-      kind: "paragraph",
-      runs,
-      headingLevel,
-      align,
-      indentLeft,
-      spaceBefore,
-      spaceAfter,
-      ...(listMarker ? { listMarker } : {}),
-      ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
-    };
-    results.push(paragraph);
-  }
-  results.push(...extras);
-  return results;
+  const meta: ParagraphMeta = {
+    headingLevel,
+    align:
+      parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null) ?? styleDef?.align ?? "left",
+    spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", 0),
+    spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", 6),
+    indentLeft: readTwipsAttr(pPr, "w:ind", "w:left", 0),
+    pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
+    listMarker: resolveListMarker(pPr, ctx),
+  };
+  const { segments, extras } = collectParagraphRuns(pXml, ctx, styleDef);
+  return [...buildParagraphBlocksFromSegments(segments, meta), ...extras];
 }
 
 function parseTableCell(tcXml: string, ctx: ParseContext): DocxTableCell {

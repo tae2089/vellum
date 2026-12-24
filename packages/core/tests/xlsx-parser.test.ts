@@ -116,4 +116,57 @@ describe("xlsx-parser", () => {
     expect(s1?.cells.get("2:0")?.value).toBe("추가");
     expect(wb.sheets[1]?.cells.get("0:0")?.value).toBe("합계");
   });
+
+  it("preserves sequential row/cell coordinates when r attributes are omitted (#181)", async () => {
+    const makeSheetZip = (sheetXml: string) =>
+      buildStoredZip([
+        {
+          name: "xl/workbook.xml",
+          content: `<workbook><sheets><sheet name="Sheet1" r:id="rId1"/></sheets></workbook>`,
+        },
+        {
+          name: "xl/_rels/workbook.xml.rels",
+          content: `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+        },
+        { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+      ]);
+
+    // Case 1: row r present, c r omitted
+    const withRowRef = await parseXlsxArchive(
+      makeSheetZip(
+        `<worksheet><sheetData><row r="1"><c><v>1</v></c><c><v>2</v></c></row><row r="2"><c><v>3</v></c><c><v>4</v></c></row></sheetData></worksheet>`,
+      ),
+      "omit-c.xlsx",
+    );
+    const sWithRow = withRowRef.sheets[0];
+    expect(sWithRow?.cells.get("0:0")?.value).toBe("1");
+    expect(sWithRow?.cells.get("0:1")?.value).toBe("2");
+    expect(sWithRow?.cells.get("1:0")?.value).toBe("3");
+    expect(sWithRow?.cells.get("1:1")?.value).toBe("4");
+
+    // Case 2: both row r and c r omitted
+    const withoutRefs = await parseXlsxArchive(
+      makeSheetZip(
+        `<worksheet><sheetData><row><c><v>1</v></c><c><v>2</v></c></row><row><c><v>3</v></c><c><v>4</v></c></row></sheetData></worksheet>`,
+      ),
+      "omit-both.xlsx",
+    );
+    const sNoRef = withoutRefs.sheets[0];
+    expect(sNoRef?.cells.get("0:0")?.value).toBe("1");
+    expect(sNoRef?.cells.get("0:1")?.value).toBe("2");
+    expect(sNoRef?.cells.get("1:0")?.value).toBe("3");
+    expect(sNoRef?.cells.get("1:1")?.value).toBe("4");
+
+    // Case 3: mixed explicit and omitted r
+    const mixed = await parseXlsxArchive(
+      makeSheetZip(
+        `<worksheet><sheetData><row r="2"><c r="C2"><v>30</v></c><c><v>40</v></c></row><row><c><v>50</v></c></row></sheetData></worksheet>`,
+      ),
+      "mixed.xlsx",
+    );
+    const sMixed = mixed.sheets[0];
+    expect(sMixed?.cells.get("1:2")?.value).toBe("30");
+    expect(sMixed?.cells.get("1:3")?.value).toBe("40");
+    expect(sMixed?.cells.get("2:0")?.value).toBe("50");
+  });
 });

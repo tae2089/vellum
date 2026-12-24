@@ -5,7 +5,6 @@ import type {
   DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
-  NormalizedRect,
   PageTextContent,
   RenderOptions,
   SearchMatch,
@@ -13,12 +12,14 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
+import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import { parseXlsxArchive } from "./xlsx-parser.js";
 import {
   buildXlsxPageSpans,
   computeXlsxGridLayout,
   renderXlsxSheetToCanvas,
+  XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
 import type { XlsxSheet } from "./xlsx-types.js";
@@ -30,16 +31,6 @@ interface SheetPageState {
   layout: XlsxGridLayout;
   spans: TextSpan[];
   fullText: string;
-}
-
-function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
-  const escaped = options?.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = options?.wholeWord ? `\\b(?:${escaped})\\b` : escaped;
-  try {
-    return new RegExp(pattern, options?.caseSensitive ? "g" : "gi");
-  } catch {
-    return null;
-  }
 }
 
 export class XlsxDocumentAdapter implements DocumentAdapter {
@@ -69,11 +60,19 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       this.mappedFont = loaded.familyMap.get("sans-serif");
     }
 
-    this.pages = wb.sheets.map((sheet) => {
-      const layout = computeXlsxGridLayout(sheet);
-      const { spans, fullText } = buildXlsxPageSpans(sheet, layout);
-      return { sheet, layout, spans, fullText };
-    });
+    const outline: DocumentInfo["outline"] = [];
+    this.pages = [];
+    for (const sheet of wb.sheets) {
+      const startPageIndex = this.pages.length;
+      outline.push({ title: sheet.name, pageIndex: startPageIndex, children: [] });
+      const totalRows = Math.max(1, sheet.rows);
+      for (let rowStart = 0; rowStart < totalRows; rowStart += XLSX_MAX_ROWS_PER_PAGE) {
+        const rowEnd = Math.min(totalRows, rowStart + XLSX_MAX_ROWS_PER_PAGE);
+        const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
+        const { spans, fullText } = buildXlsxPageSpans(sheet, layout);
+        this.pages.push({ sheet, layout, spans, fullText });
+      }
+    }
 
     return {
       title: wb.title,
@@ -85,11 +84,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         height: p.layout.height,
         rotation: 0,
       })),
-      outline: this.pages.map((p, pageIndex) => ({
-        title: p.sheet.name,
-        pageIndex,
-        children: [],
-      })),
+      outline,
     };
   }
 
@@ -124,18 +119,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildSearchRegex(query, options);
+    const regex = buildOfficeSearchRegex(query, options);
     if (!regex) return { query, matches: [] };
     const matches: SearchMatch[] = [];
     for (let i = 0; i < this.pages.length; i++) {
       const page = this.pages[i];
       if (!page) continue;
-      const rects: NormalizedRect[] = [];
-      for (const span of page.spans) {
-        regex.lastIndex = 0;
-        if (regex.test(span.text)) rects.push(span.rect);
-      }
-      if (rects.length > 0) matches.push({ pageIndex: i, rects });
+      matches.push(...findPageTextMatches(i, page.fullText, page.spans, regex));
     }
     return { query, matches };
   }

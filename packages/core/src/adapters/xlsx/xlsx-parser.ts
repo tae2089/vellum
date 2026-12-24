@@ -153,10 +153,11 @@ function parseCellBlock(
   header: string,
   body: string,
   fallbackRow: number,
+  fallbackCol: number,
   sharedStrings: string[],
   styles: StyleInfo[],
 ): XlsxCell {
-  const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(0)}${fallbackRow + 1}`;
+  const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(fallbackCol)}${fallbackRow + 1}`;
   const { row, col } = parseCellRef(refAttr);
   const tAttr = getXmlAttr(header, "t");
   const rawType: XlsxCellRawType =
@@ -197,11 +198,16 @@ function parseWorksheet(
     maxCol = Math.max(maxCol, parsed.endCol);
   }
 
+  let nextRow = 0;
   for (const rowBlock of matchTagBlocks(xml, "row")) {
     const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
-    const fallbackRow = rowIdxAttr ? Math.max(0, Number.parseInt(rowIdxAttr, 10) - 1) : maxRow;
+    const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
+    const rowIdx = Number.isFinite(parsedRow) && parsedRow > 0 ? parsedRow - 1 : nextRow;
+    nextRow = rowIdx + 1;
+    let nextCol = 0;
     for (const c of matchTagBlocks(rowBlock.body, "c")) {
-      const cell = parseCellBlock(c.header, c.body, fallbackRow, sharedStrings, styles);
+      const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles);
+      nextCol = cell.col + 1;
       cells.set(`${cell.row}:${cell.col}`, cell);
       maxRow = Math.max(maxRow, cell.row);
       maxCol = Math.max(maxCol, cell.col);

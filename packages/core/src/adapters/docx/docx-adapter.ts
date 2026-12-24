@@ -6,7 +6,6 @@ import type {
   DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
-  NormalizedRect,
   PageLink,
   PageTextContent,
   RenderOptions,
@@ -14,6 +13,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../../types.js";
+import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import { type DocxLayoutPage, layoutDocxDocument } from "./docx-layout.js";
 import { parseDocxArchive } from "./docx-parser.js";
@@ -22,21 +22,6 @@ import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
-  const source = options?.regex ? query : escapeRegExp(query);
-  const pattern = options?.wholeWord ? `\\b(?:${source})\\b` : source;
-  const flags = options?.caseSensitive ? "g" : "gi";
-  try {
-    return new RegExp(pattern, flags);
-  } catch {
-    return null;
-  }
-}
 
 function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
   const families = new Set<string>();
@@ -175,20 +160,11 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildSearchRegex(query, options);
+    const regex = buildOfficeSearchRegex(query, options);
     if (!regex) return { query, matches: [] };
     const matches: SearchMatch[] = [];
     for (const page of this.pages) {
-      const rects: NormalizedRect[] = [];
-      for (const span of page.spans) {
-        regex.lastIndex = 0;
-        if (regex.test(span.text)) {
-          rects.push(span.rect);
-        }
-      }
-      if (rects.length > 0) {
-        matches.push({ pageIndex: page.pageIndex, rects });
-      }
+      matches.push(...findPageTextMatches(page.pageIndex, page.fullText, page.spans, regex));
     }
     return { query, matches };
   }

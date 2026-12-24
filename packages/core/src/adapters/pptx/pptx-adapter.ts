@@ -5,7 +5,6 @@ import type {
   DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
-  NormalizedRect,
   PageTextContent,
   RenderOptions,
   SearchMatch,
@@ -13,6 +12,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
+import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import { parsePptxArchive } from "./pptx-parser.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
@@ -23,16 +23,6 @@ const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.
 interface SlideTextState {
   spans: TextSpan[];
   fullText: string;
-}
-
-function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
-  const escaped = options?.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = options?.wholeWord ? `\\b(?:${escaped})\\b` : escaped;
-  try {
-    return new RegExp(pattern, options?.caseSensitive ? "g" : "gi");
-  } catch {
-    return null;
-  }
 }
 
 export class PptxDocumentAdapter implements DocumentAdapter {
@@ -124,18 +114,13 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildSearchRegex(query, options);
+    const regex = buildOfficeSearchRegex(query, options);
     if (!regex) return { query, matches: [] };
     const matches: SearchMatch[] = [];
     for (let i = 0; i < this.slideTexts.length; i++) {
       const state = this.slideTexts[i];
       if (!state) continue;
-      const rects: NormalizedRect[] = [];
-      for (const span of state.spans) {
-        regex.lastIndex = 0;
-        if (regex.test(span.text)) rects.push(span.rect);
-      }
-      if (rects.length > 0) matches.push({ pageIndex: i, rects });
+      matches.push(...findPageTextMatches(i, state.fullText, state.spans, regex));
     }
     return { query, matches };
   }
