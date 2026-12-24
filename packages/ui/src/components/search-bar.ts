@@ -11,6 +11,7 @@ export interface SearchBarProps {
   onSubmitSearch: () => void;
   onNext: () => void;
   onPrev: () => void;
+  onRedactMatches: () => void;
   onClose: () => void;
 }
 
@@ -52,6 +53,14 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
       <span class="search-count" role="status" aria-live="polite">${countText}</span>
       <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
       <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
+      <button
+        class="danger-btn"
+        data-action="redact-matches"
+        ?disabled=${total === 0}
+        @click=${props.onRedactMatches}
+      >
+        ${messages.redactAllMatches}
+      </button>
       <button @click=${props.onClose}>${messages.close}</button>
     </div>
   `;

@@ -2,6 +2,7 @@ import type {
   AnnotationPoint,
   DocumentSource,
   FormField,
+  PageLink,
   PageTextContent,
   SearchMatch,
   VellumEngine,
@@ -11,6 +12,7 @@ import type {
 import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
+import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { readSelectedTextFile, takeSelectedFile } from "./document-io.js";
 import { printDocumentHighDpi } from "./print-controller.js";
@@ -26,9 +28,11 @@ export interface ViewerShellHost {
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
+  viewMode: ViewMode;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
+  pageLinks: Map<number, PageLink[]>;
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
@@ -46,6 +50,10 @@ export interface ViewerShellHost {
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   triggerRerender: () => void;
   handleFitWidth: () => void;
+  handleFitPage: () => void;
+  setViewMode: (mode: ViewMode) => void;
+  extractPage: (pageIndex: number) => void;
+  redactMatches: () => void;
   runSearch: () => Promise<void>;
   focusSearchMatch: (match: SearchMatch | null) => void;
   closeSearch: () => void;
@@ -75,9 +83,11 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     redacting: host.redacting,
+    viewMode: host.viewMode,
     theme: host.theme,
     pageTexts: host.pageTexts,
     pageFormFields: host.pageFormFields,
+    pageLinks: host.pageLinks,
     onFormFieldChange: host.onFormFieldChange,
     search: host.search,
     annotations: host.annotations,
@@ -101,11 +111,14 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onRotatePage: (p) => void host.runPageMutation(() => host.engine.rotatePage(p, 90)),
     onMovePage: (from, to) => void host.runPageMutation(() => host.engine.movePage(from, to)),
     onDeletePage: (p) => void host.runPageMutation(() => host.engine.deletePage(p)),
+    onExtractPage: host.extractPage,
     onZoomChange: (d) => {
       host.engine.setZoom(host.viewerState.zoom + d);
       host.triggerRerender();
     },
     onFitWidth: host.handleFitWidth,
+    onFitPage: host.handleFitPage,
+    onViewModeChange: host.setViewMode,
     onRotate: () => {
       host.engine.rotateClockwise();
       host.triggerRerender();
@@ -129,6 +142,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.focusSearchMatch(host.search.prevMatch());
       host.requestUpdate();
     },
+    onRedactMatches: host.redactMatches,
     onSearchClose: host.closeSearch,
     onSelectTool: (tool) => {
       if (tool === "signature") {
@@ -175,4 +189,75 @@ export function isInvalidPasswordError(
 ): boolean {
   const code = (err as { code?: string } | null)?.code ?? fallbackCode;
   return code === "INVALID_PASSWORD";
+}
+
+export function createViewerKeyArgs(
+  hasDocument: boolean,
+  annotations: AnnotationController,
+  signatureModalOpen: boolean,
+  searchOpen: boolean,
+  actions: {
+    onOpenSearch: () => void;
+    onUndo: () => void;
+    onRedo: () => void;
+    onDeleteSelected: () => void;
+    onCloseSignatureModal: () => void;
+    onCloseSearch: () => void;
+    onResetSelection: () => void;
+  },
+) {
+  return {
+    hasDocument,
+    canUndo: annotations.history.canUndo,
+    canRedo: annotations.history.canRedo,
+    hasSelectedAnnotation: Boolean(annotations.selectedId),
+    signatureModalOpen,
+    searchOpen,
+    hasActiveToolOrSelection: annotations.tool !== "select" || Boolean(annotations.selectedId),
+    ...actions,
+  };
+}
+
+export function buildViewerPropsFromState(
+  state: {
+    viewerState: ViewerState;
+    messages: VellumUiMessages;
+    sidebarOpen: boolean;
+    sidebarTab: SidebarTab;
+    searchOpen: boolean;
+    signatureModalOpen: boolean;
+    passwordModalOpen: boolean;
+    passwordError: string;
+    redacting: boolean;
+    viewMode: ViewMode;
+    theme: "light" | "dark";
+    pageTexts: Map<number, PageTextContent>;
+    pageFormFields: Map<number, FormField[]>;
+    pageLinks: Map<number, PageLink[]>;
+    search: SearchController;
+    annotations: AnnotationController;
+    engine: VellumEngine;
+  },
+  actions: Omit<
+    ViewerShellHost,
+    | "viewerState"
+    | "messages"
+    | "sidebarOpen"
+    | "sidebarTab"
+    | "searchOpen"
+    | "signatureModalOpen"
+    | "passwordModalOpen"
+    | "passwordError"
+    | "redacting"
+    | "viewMode"
+    | "theme"
+    | "pageTexts"
+    | "pageFormFields"
+    | "pageLinks"
+    | "search"
+    | "annotations"
+    | "engine"
+  >,
+): ViewerShellProps {
+  return buildViewerShellProps({ ...state, ...actions });
 }

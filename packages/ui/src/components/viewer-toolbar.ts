@@ -1,11 +1,14 @@
 import type { VellumUiMessages, ViewerState } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
 
+export type ViewMode = "continuous" | "single" | "facing";
+
 export interface ViewerToolbarProps {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
   searchOpen: boolean;
+  viewMode: ViewMode;
   theme: "light" | "dark";
   onToggleSidebar: () => void;
   onToggleSearch: () => void;
@@ -18,6 +21,8 @@ export interface ViewerToolbarProps {
   onGoToPage: (pageNumber: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
+  onFitPage: () => void;
+  onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
   onPrint: () => void;
   onToggleTheme: () => void;
@@ -93,6 +98,28 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
         <button title="Zoom in" ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
         <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
+        <button data-action="fit-page" ?disabled=${!doc} @click=${props.onFitPage}>
+          ${messages.fitPage}
+        </button>
+        <select
+          class="view-mode-select"
+          data-action="view-mode"
+          aria-label="View mode"
+          .value=${props.viewMode}
+          ?disabled=${!doc}
+          @change=${(e: Event) =>
+            props.onViewModeChange((e.target as HTMLSelectElement).value as ViewMode)}
+        >
+          <option value="continuous" ?selected=${props.viewMode === "continuous"}>
+            ${messages.viewContinuous}
+          </option>
+          <option value="single" ?selected=${props.viewMode === "single"}>
+            ${messages.viewSingle}
+          </option>
+          <option value="facing" ?selected=${props.viewMode === "facing"}>
+            ${messages.viewFacing}
+          </option>
+        </select>
         <button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>
         <button
           ?disabled=${!doc}

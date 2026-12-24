@@ -331,6 +331,48 @@ export const viewerStyles = css`
     transition: width 120ms linear;
   }
 
+  .viewport.view-facing {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    justify-content: center;
+    align-content: start;
+    gap: 20px;
+  }
+
+  .view-mode-select {
+    height: 30px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font-size: 12px;
+  }
+
+  .link-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .pdf-link {
+    position: absolute;
+    pointer-events: auto;
+    display: block;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+    border-radius: 2px;
+  }
+
+  .pdf-link:hover {
+    background: rgba(37, 99, 235, 0.12);
+    border-color: rgba(37, 99, 235, 0.45);
+  }
+
   input[type="file"] {
     display: none;
   }

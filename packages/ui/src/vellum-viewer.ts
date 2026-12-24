@@ -5,7 +5,6 @@ import {
   type LoadDocumentOptions,
   type RedactionResult,
   type SaveDocumentOptions,
-  type SearchMatch,
   VellumEngine,
   type VellumLocale,
   type ViewerState,
@@ -14,17 +13,18 @@ import { LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
+import type { ViewMode } from "./components/viewer-toolbar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
-import { dispatchPdfSave, dispatchXfdfExport } from "./controllers/document-io.js";
 import { dispatchViewerShortcut } from "./controllers/keyboard-controller.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
-import { buildViewerShellProps, isInvalidPasswordError } from "./controllers/viewer-shell-props.js";
+import { createViewerShellActions, focusViewerSearch } from "./controllers/viewer-actions.js";
 import {
-  computeFitWidthZoom,
-  focusSearchInput,
-  scrollToPageSlot,
-} from "./controllers/viewport-dom.js";
+  buildViewerPropsFromState,
+  createViewerKeyArgs,
+  isInvalidPasswordError,
+} from "./controllers/viewer-shell-props.js";
+import { scrollToPageSlot } from "./controllers/viewport-dom.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
@@ -50,6 +50,7 @@ export class VellumViewerElement extends LitElement {
   @state() private passwordModalOpen = false;
   @state() private passwordError = "";
   @state() private redacting = false;
+  @state() private viewMode: ViewMode = "continuous";
 
   private engine!: VellumEngine;
   private pendingPasswordSource: { source: DocumentSource; options?: LoadDocumentOptions } | null =
@@ -59,6 +60,41 @@ export class VellumViewerElement extends LitElement {
   private readonly search = new SearchController();
   private readonly annotations = new AnnotationController();
   private readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
+
+  private readonly shellActions = createViewerShellActions({
+    host: this,
+    renderRoot: () => this.renderRoot,
+    getEngine: () => this.engine,
+    getViewerState: () => this.viewerState,
+    getUi: () => ({
+      sidebarOpen: this.sidebarOpen,
+      searchOpen: this.searchOpen,
+      theme: this.theme,
+    }),
+    patch: (next) => Object.assign(this, next),
+    renderer: this.renderer,
+    search: this.search,
+    annotations: this.annotations,
+    loadDocument: (s, o) => this.loadDocument(s, o),
+    mergeDocument: (s) => this.mergeDocument(s),
+    extractPages: (i) => this.extractPages(i),
+    saveDocument: (o) => this.saveDocument(o),
+    exportXfdf: () => this.exportXfdf(),
+    importXfdf: (x) => this.importXfdf(x),
+    applyRedactions: () => this.applyRedactions(),
+    goToPage: (p) => this.goToPage(p),
+    runPageMutation: (op) => this.runPageMutation(op),
+    refreshAfterChange: () => this.refreshAfterDocumentChange(),
+    triggerRerender: () => this.triggerRerender(),
+    emitError: (e) => this.emitError(e),
+    emitMutation: (p) => this.emitMutation(p),
+    handleAnnotStart: (p, pt) => this.handleAnnotPointerStart(p, pt),
+    handleAnnotEnd: () => this.handleAnnotPointerEnd(),
+    closeSignatureModal: () => this.closeSignatureModal(),
+    submitPassword: (p) => this.submitPassword(p),
+    cancelPassword: () => this.cancelPassword(),
+    requestUpdate: () => this.requestUpdate(),
+  });
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -102,6 +138,10 @@ export class VellumViewerElement extends LitElement {
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     return this.engine.saveDocument(options);
+  }
+
+  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
+    return this.engine.extractPages(pageIndices);
   }
 
   async mergeDocument(source: DocumentSource): Promise<void> {
@@ -197,18 +237,6 @@ export class VellumViewerElement extends LitElement {
     }
   }
 
-  private async runSearch(): Promise<void> {
-    await this.search.execute(
-      this.engine,
-      () => this.requestUpdate(),
-      (m) => this.focusSearchMatch(m),
-    );
-  }
-
-  private focusSearchMatch(match: SearchMatch | null): void {
-    if (match) this.goToPage(match.pageIndex + 1);
-  }
-
   private triggerRerender(): void {
     this.renderer.clearPageCache();
     void this.updateComplete.then(() => {
@@ -222,47 +250,35 @@ export class VellumViewerElement extends LitElement {
     });
   }
 
-  private handleFitWidth(): void {
-    const first = this.viewerState?.document?.pages[0];
-    if (!first) return;
-    const zoom = computeFitWidthZoom(this.renderRoot, first, this.viewerState.rotation);
-    if (zoom === null) return;
-    this.engine.setZoom(zoom);
-    this.triggerRerender();
-  }
-
   private handleKeyDown(event: KeyboardEvent): void {
-    dispatchViewerShortcut(event, {
-      hasDocument: Boolean(this.viewerState?.document),
-      canUndo: this.annotations.history.canUndo,
-      canRedo: this.annotations.history.canRedo,
-      hasSelectedAnnotation: Boolean(this.annotations.selectedId),
-      signatureModalOpen: this.signatureModalOpen,
-      searchOpen: this.searchOpen,
-      hasActiveToolOrSelection:
-        this.annotations.tool !== "select" || Boolean(this.annotations.selectedId),
-      onOpenSearch: () => {
-        this.searchOpen = true;
-        void this.updateComplete.then(() => focusSearchInput(this.renderRoot));
-      },
-      onUndo: () => this.emitMutation(this.annotations.undo(this.engine)),
-      onRedo: () => this.emitMutation(this.annotations.redo(this.engine)),
-      onDeleteSelected: () => this.emitMutation(this.annotations.removeSelected(this.engine)),
-      onCloseSignatureModal: () => this.closeSignatureModal(),
-      onCloseSearch: () => this.closeSearch(),
-      onResetSelection: () => this.resetSelection(),
-    });
-  }
-
-  private closeSearch(): void {
-    this.searchOpen = false;
-    this.search.clear();
-  }
-
-  private resetSelection(): void {
-    this.annotations.setTool("select");
-    this.annotations.selectAnnotation(null);
-    this.requestUpdate();
+    dispatchViewerShortcut(
+      event,
+      createViewerKeyArgs(
+        Boolean(this.viewerState?.document),
+        this.annotations,
+        this.signatureModalOpen,
+        this.searchOpen,
+        {
+          onOpenSearch: () => {
+            this.searchOpen = true;
+            void this.updateComplete.then(() => focusViewerSearch(this.renderRoot));
+          },
+          onUndo: () => this.emitMutation(this.annotations.undo(this.engine)),
+          onRedo: () => this.emitMutation(this.annotations.redo(this.engine)),
+          onDeleteSelected: () => this.emitMutation(this.annotations.removeSelected(this.engine)),
+          onCloseSignatureModal: () => this.closeSignatureModal(),
+          onCloseSearch: () => {
+            this.searchOpen = false;
+            this.search.clear();
+          },
+          onResetSelection: () => {
+            this.annotations.setTool("select");
+            this.annotations.selectAnnotation(null);
+            this.requestUpdate();
+          },
+        },
+      ),
+    );
   }
 
   private closeSignatureModal(): void {
@@ -271,18 +287,6 @@ export class VellumViewerElement extends LitElement {
       this.annotations.setTool("select");
     }
     this.requestUpdate();
-  }
-
-  private async handleXfdfExport(): Promise<void> {
-    dispatchXfdfExport(this, await this.exportXfdf());
-  }
-
-  private async handleSavePdf(options?: SaveDocumentOptions): Promise<void> {
-    try {
-      dispatchPdfSave(this, await this.saveDocument(options), this.viewerState?.document?.title);
-    } catch (err) {
-      this.emitError(err);
-    }
   }
 
   private handleAnnotPointerStart(pageIndex: number, point: AnnotationPoint): void {
@@ -307,86 +311,44 @@ export class VellumViewerElement extends LitElement {
   }
 
   private submitPassword(password: string): void {
-    if (this.pendingPasswordSource)
+    if (this.pendingPasswordSource) {
       void this.loadDocument(this.pendingPasswordSource.source, {
         ...this.pendingPasswordSource.options,
         password,
       });
+    }
   }
+
   private cancelPassword(): void {
     this.passwordModalOpen = false;
     this.passwordError = "";
     this.pendingPasswordSource = null;
   }
-  private pickFile(id: string): void {
-    this.renderRoot.querySelector<HTMLInputElement>(id)?.click();
-  }
 
   render() {
     return renderViewerShell(
-      buildViewerShellProps({
-        viewerState: this.viewerState,
-        messages: getMessages(this.locale).ui,
-        sidebarOpen: this.sidebarOpen,
-        sidebarTab: this.sidebarTab,
-        searchOpen: this.searchOpen,
-        signatureModalOpen: this.signatureModalOpen,
-        passwordModalOpen: this.passwordModalOpen,
-        passwordError: this.passwordError,
-        redacting: this.redacting,
-        theme: this.theme,
-        pageTexts: this.renderer.pageTexts,
-        pageFormFields: this.renderer.pageFormFields,
-        onFormFieldChange: (p, a, v) =>
-          this.renderer.updateFormField(p, a, v, this.engine, (e) => this.emitError(e)),
-        search: this.search,
-        annotations: this.annotations,
-        engine: this.engine,
-        toggleSidebar: () => {
-          this.sidebarOpen = !this.sidebarOpen;
+      buildViewerPropsFromState(
+        {
+          viewerState: this.viewerState,
+          messages: getMessages(this.locale).ui,
+          sidebarOpen: this.sidebarOpen,
+          sidebarTab: this.sidebarTab,
+          searchOpen: this.searchOpen,
+          signatureModalOpen: this.signatureModalOpen,
+          passwordModalOpen: this.passwordModalOpen,
+          passwordError: this.passwordError,
+          redacting: this.redacting,
+          viewMode: this.viewMode,
+          theme: this.theme,
+          pageTexts: this.renderer.pageTexts,
+          pageFormFields: this.renderer.pageFormFields,
+          pageLinks: this.renderer.pageLinks,
+          search: this.search,
+          annotations: this.annotations,
+          engine: this.engine,
         },
-        selectSidebarTab: (tab) => {
-          this.sidebarTab = tab;
-        },
-        toggleSearch: () => {
-          this.searchOpen = !this.searchOpen;
-          if (!this.searchOpen) this.search.clear();
-        },
-        toggleTheme: () => {
-          this.theme = this.theme === "light" ? "dark" : "light";
-        },
-        pickFile: (selector) => this.pickFile(selector),
-        loadDocument: (source) => this.loadDocument(source),
-        mergeDocument: (source) => this.mergeDocument(source),
-        savePdf: () => void this.handleSavePdf(),
-        flattenPdf: () => void this.handleSavePdf({ includeAnnotations: true, flatten: true }),
-        goToPage: (p) => this.goToPage(p),
-        runPageMutation: (op) => this.runPageMutation(op),
-        triggerRerender: () => this.triggerRerender(),
-        handleFitWidth: () => this.handleFitWidth(),
-        runSearch: () => this.runSearch(),
-        focusSearchMatch: (match) => this.focusSearchMatch(match),
-        closeSearch: () => this.closeSearch(),
-        openSignatureModal: () => {
-          this.signatureModalOpen = true;
-        },
-        applySignature: (dataUrl) => {
-          this.signatureModalOpen = false;
-          this.annotations.setSignatureDataUrl(dataUrl);
-          this.requestUpdate();
-        },
-        closeSignatureModal: () => this.closeSignatureModal(),
-        submitPassword: (p) => this.submitPassword(p),
-        cancelPassword: () => this.cancelPassword(),
-        emitMutation: (promise) => this.emitMutation(promise),
-        applyRedactions: () => this.applyRedactions(),
-        exportXfdf: () => void this.handleXfdfExport(),
-        importXfdf: (xml) => this.importXfdf(xml),
-        emitError: (err) => this.emitError(err),
-        handleAnnotPointerStart: (p, pt) => this.handleAnnotPointerStart(p, pt),
-        handleAnnotPointerEnd: () => this.handleAnnotPointerEnd(),
-        requestUpdate: () => this.requestUpdate(),
-      }),
+        this.shellActions,
+      ),
     );
   }
 }

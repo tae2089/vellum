@@ -37,6 +37,30 @@ export function dispatchPdfSave(host: EventTarget, bytes: Uint8Array, title?: st
   downloadBlob(new Uint8Array(bytes), "application/pdf", buildSavedFileName(title));
 }
 
+export async function runPdfSave(
+  host: EventTarget,
+  getBytes: () => Promise<Uint8Array>,
+  title: string | undefined,
+  onError: (err: unknown) => void,
+): Promise<void> {
+  try {
+    dispatchPdfSave(host, await getBytes(), title);
+  } catch (err) {
+    onError(err);
+  }
+}
+
+export async function runExtractPage(
+  host: EventTarget,
+  extract: (indices: number[]) => Promise<Uint8Array>,
+  pageIndex: number,
+  title: string | undefined,
+  onError: (err: unknown) => void,
+): Promise<void> {
+  const base = (title || "document").replace(/\.pdf$/i, "");
+  await runPdfSave(host, () => extract([pageIndex]), `${base}-p${pageIndex + 1}.pdf`, onError);
+}
+
 export function readSelectedTextFile(
   event: Event,
   onText: (text: string) => unknown,
