@@ -44,6 +44,8 @@ export class VellumViewerElement extends LitElement {
   @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
   @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
   disableBrowserFontSubstitution = false;
+  @property({ type: String, attribute: "current-user" }) currentUser = "";
+  @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
   @property({ type: String }) src = "";
 
   @state() private viewerState!: ViewerState;
@@ -135,6 +137,11 @@ export class VellumViewerElement extends LitElement {
 
   protected updated(changed: Map<string, unknown>): void {
     if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
+    if (changed.has("currentUser") || changed.has("readOnly"))
+      this.annotations.permissions = {
+        currentUser: this.currentUser || null,
+        readOnly: this.readOnly,
+      };
     if (changed.has("src") && this.src) void this.loadDocument(this.src);
     if (changed.has("viewerState")) this.setupObserver(false);
   }

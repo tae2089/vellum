@@ -14,6 +14,16 @@ export type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+export {
+  AnnotationCollabBridge,
+  type AnnotationPermissionConfig,
+  type AnnotationSyncEvent,
+  type AnnotationSyncEventType,
+  type AnnotationSyncTarget,
+  type AnnotationSyncTransport,
+  canCreateAnnotation,
+  canEditAnnotation,
+} from "./collaboration.js";
 export { resolveDocumentSource } from "./document-loader.js";
 export { VellumEngine } from "./engine.js";
 export {
