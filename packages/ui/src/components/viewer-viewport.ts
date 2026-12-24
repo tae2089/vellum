@@ -1,8 +1,17 @@
-import type { PageInfo, PageTextContent, ViewerState } from "@vellum/core";
+import type { AnnotationPoint, PageInfo, PageTextContent, ViewerState } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
+import type { AnnotationController } from "../controllers/annotation-controller.js";
 import type { SearchController } from "../controllers/search-controller.js";
+import { renderAnnotationLayer } from "./annotation-layer.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
+
+export interface ViewportAnnotationHandlers {
+  onSelectAnnotation: (id: string | null) => void;
+  onPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
+  onPointerMove: (point: AnnotationPoint) => void;
+  onPointerEnd: () => void;
+}
 
 export interface ViewerViewportProps {
   viewerState: ViewerState;
@@ -10,6 +19,8 @@ export interface ViewerViewportProps {
   emptyHint: string;
   pageTexts: Map<number, PageTextContent>;
   search: SearchController;
+  annotations: AnnotationController;
+  annotationHandlers: ViewportAnnotationHandlers;
 }
 
 function getPageBoxStyle(page: PageInfo, viewerState: ViewerState): string {
@@ -22,7 +33,7 @@ function getPageBoxStyle(page: PageInfo, viewerState: ViewerState): string {
 export function renderViewerViewport(
   props: ViewerViewportProps,
 ): TemplateResult | TemplateResult[] {
-  const { viewerState: st, loadingLabel, emptyHint, pageTexts, search } = props;
+  const { viewerState: st, loadingLabel, emptyHint, pageTexts, search, annotations } = props;
   const doc = st?.document;
 
   if (st?.loading) {
@@ -42,6 +53,15 @@ export function renderViewerViewport(
             st.rotation,
           )}
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
+          ${renderAnnotationLayer({
+            pageIndex: page.pageIndex,
+            annotations: annotations.getForPage(page.pageIndex),
+            selectedId: annotations.selectedId,
+            tool: annotations.tool,
+            rotation: st.rotation,
+            draft: annotations.draft,
+            ...props.annotationHandlers,
+          })}
         </div>
       `,
     );

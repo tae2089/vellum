@@ -1,0 +1,147 @@
+import type { AnnotationPoint, PageTextContent, VellumUiMessages, ViewerState } from "@vellum/core";
+import { html, nothing, type TemplateResult } from "lit";
+import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
+import type { SearchController } from "../controllers/search-controller.js";
+import { renderAnnotationToolbar } from "./annotation-toolbar.js";
+import { renderSearchBar } from "./search-bar.js";
+import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
+import { renderViewerToolbar } from "./viewer-toolbar.js";
+import { renderViewerViewport } from "./viewer-viewport.js";
+
+export interface ViewerShellProps {
+  viewerState: ViewerState;
+  messages: VellumUiMessages;
+  sidebarOpen: boolean;
+  sidebarTab: SidebarTab;
+  searchOpen: boolean;
+  theme: "light" | "dark";
+  pageTexts: Map<number, PageTextContent>;
+  search: SearchController;
+  annotations: AnnotationController;
+  onToggleSidebar: () => void;
+  onSelectSidebarTab: (tab: SidebarTab) => void;
+  onToggleSearch: () => void;
+  onOpenFileClick: () => void;
+  onFileInputChange: (event: Event) => void;
+  onDropFile: (file: File) => void;
+  onGoToPage: (pageNumber: number) => void;
+  onZoomChange: (delta: number) => void;
+  onFitWidth: () => void;
+  onRotate: () => void;
+  onPrint: () => void;
+  onToggleTheme: () => void;
+  onSearchQueryChange: (query: string) => void;
+  onSearchSubmit: () => void;
+  onSearchNext: () => void;
+  onSearchPrev: () => void;
+  onSearchClose: () => void;
+  onSelectTool: (tool: AnnotationTool) => void;
+  onNoteTextChange: (text: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onDeleteAnnotation: () => void;
+  onExportXfdf: () => void;
+  onImportXfdfClick: () => void;
+  onImportXfdfFile: (event: Event) => void;
+  onSelectAnnotation: (id: string | null) => void;
+  onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
+  onAnnotPointerMove: (point: AnnotationPoint) => void;
+  onAnnotPointerEnd: () => void;
+}
+
+export function renderViewerShell(props: ViewerShellProps): TemplateResult {
+  const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
+  const doc = st?.document ?? null;
+
+  return html`
+    ${renderViewerToolbar({
+      viewerState: st,
+      messages,
+      sidebarOpen,
+      searchOpen,
+      theme,
+      onToggleSidebar: props.onToggleSidebar,
+      onToggleSearch: props.onToggleSearch,
+      onOpenFileClick: props.onOpenFileClick,
+      onFileInputChange: props.onFileInputChange,
+      onGoToPage: props.onGoToPage,
+      onZoomChange: props.onZoomChange,
+      onFitWidth: props.onFitWidth,
+      onRotate: props.onRotate,
+      onPrint: props.onPrint,
+      onToggleTheme: props.onToggleTheme,
+    })}
+    ${
+      doc
+        ? renderAnnotationToolbar({
+            tool: props.annotations.tool,
+            noteText: props.annotations.noteText,
+            history: props.annotations.history,
+            hasSelection: Boolean(props.annotations.selectedId),
+            messages,
+            onSelectTool: props.onSelectTool,
+            onNoteTextChange: props.onNoteTextChange,
+            onUndo: props.onUndo,
+            onRedo: props.onRedo,
+            onDelete: props.onDeleteAnnotation,
+            onExportXfdf: props.onExportXfdf,
+            onImportXfdfClick: props.onImportXfdfClick,
+            onImportXfdfFile: props.onImportXfdfFile,
+          })
+        : nothing
+    }
+    ${
+      searchOpen
+        ? renderSearchBar({
+            query: props.search.query,
+            activeIndex: props.search.activeIndex,
+            total: props.search.total,
+            hasSearched: props.search.hasSearched,
+            messages,
+            onQueryChange: props.onSearchQueryChange,
+            onSubmitSearch: props.onSearchSubmit,
+            onNext: props.onSearchNext,
+            onPrev: props.onSearchPrev,
+            onClose: props.onSearchClose,
+          })
+        : nothing
+    }
+    <div
+      class="body"
+      @dragover=${(e: DragEvent) => e.preventDefault()}
+      @drop=${(e: DragEvent) => {
+        e.preventDefault();
+        if (e.dataTransfer?.files?.[0]) props.onDropFile(e.dataTransfer.files[0]);
+      }}
+    >
+      ${
+        sidebarOpen
+          ? renderViewerSidebar({
+              document: doc,
+              messages,
+              currentPage: st?.currentPage ?? 1,
+              activeTab: sidebarTab,
+              onSelectTab: props.onSelectSidebarTab,
+              onGoToPage: props.onGoToPage,
+            })
+          : nothing
+      }
+      <main class="viewport" part="viewport">
+        ${renderViewerViewport({
+          viewerState: st,
+          loadingLabel: messages.loadingDocument,
+          emptyHint: messages.emptyHint,
+          pageTexts: props.pageTexts,
+          search: props.search,
+          annotations: props.annotations,
+          annotationHandlers: {
+            onSelectAnnotation: props.onSelectAnnotation,
+            onPointerStart: props.onAnnotPointerStart,
+            onPointerMove: props.onAnnotPointerMove,
+            onPointerEnd: props.onAnnotPointerEnd,
+          },
+        })}
+      </main>
+    </div>
+  `;
+}

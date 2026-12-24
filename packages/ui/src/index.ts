@@ -1,5 +1,9 @@
 export * from "@vellum/core";
 export {
+  AnnotationController,
+  type AnnotationTool,
+} from "./controllers/annotation-controller.js";
+export {
   type CanvasLike,
   DEFAULT_MAX_CACHED_PAGES,
   PageCacheController,
