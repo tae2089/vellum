@@ -1,0 +1,255 @@
+import {
+  enMessages,
+  type MeasurementItem,
+  type PageTextDiffResult,
+  type PdfAttachment,
+  type PdfLayerState,
+  type VellumUiMessages,
+} from "@vellum/core";
+import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import "./attachment-panel.js";
+import "./encryption-dialog.js";
+import "./layer-panel.js";
+import "./measurement-layer.js";
+import "./signer-workflow-panel.js";
+import "./vellum-diff-viewer.js";
+
+export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
+
+export const DEFAULT_ENABLED_TOOLS: readonly ToolsHubTab[] = [
+  "layers",
+  "attachments",
+  "measurements",
+  "diff",
+  "security",
+];
+
+export function resolveToolsHubLabel(tab: ToolsHubTab, messages: VellumUiMessages): string {
+  switch (tab) {
+    case "layers":
+      return messages.toolLayers;
+    case "attachments":
+      return messages.toolAttachments;
+    case "measurements":
+      return messages.toolMeasurements;
+    case "diff":
+      return messages.toolDiff;
+    case "security":
+      return messages.toolSecurity;
+  }
+}
+
+export class VellumToolsHubElement extends LitElement {
+  static properties = {
+    open: { type: Boolean, reflect: true },
+    activeTab: { type: String },
+    enabledTools: { attribute: false },
+    messages: { attribute: false },
+    layers: { attribute: false },
+    attachments: { attribute: false },
+    measurements: { attribute: false },
+    diffResult: { attribute: false },
+  };
+
+  static styles = css`
+    :host {
+      display: inline-block;
+      position: relative;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .hub-trigger {
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .hub-trigger[aria-expanded="true"] {
+      background: #dbeafe;
+      border-color: #2563eb;
+      color: #1d4ed8;
+    }
+    .hub-drawer {
+      position: fixed;
+      top: 52px;
+      right: 12px;
+      width: min(400px, calc(100vw - 24px));
+      max-height: calc(100vh - 68px);
+      overflow-y: auto;
+      z-index: 50;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      background: #ffffff;
+      color: #0f172a;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+      padding: 12px;
+    }
+    .hub-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .hub-header strong {
+      font-size: 13px;
+    }
+    .hub-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 8px;
+    }
+    .hub-tab {
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .hub-tab[aria-selected="true"] {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #ffffff;
+    }
+    .hub-security {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .hub-close {
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      font-size: 12px;
+      cursor: pointer;
+    }
+  `;
+
+  open = false;
+  activeTab: ToolsHubTab = "layers";
+  enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
+  messages: VellumUiMessages = enMessages.ui;
+  layers: PdfLayerState[] = [];
+  attachments: PdfAttachment[] = [];
+  measurements: MeasurementItem[] = [];
+  diffResult: PageTextDiffResult | null = null;
+
+  getVisibleTabs(): ToolsHubTab[] {
+    const allowed = this.enabledTools.length > 0 ? this.enabledTools : DEFAULT_ENABLED_TOOLS;
+    return DEFAULT_ENABLED_TOOLS.filter((tab) => allowed.includes(tab));
+  }
+
+  selectTab(tab: ToolsHubTab): void {
+    this.activeTab = tab;
+    this.dispatchEvent(
+      new CustomEvent<ToolsHubTab>("vellum-tools-tab-change", {
+        detail: tab,
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  toggleOpen(): void {
+    this.open = !this.open;
+    if (!this.open) {
+      this.dispatchEvent(new CustomEvent("vellum-tools-close", { bubbles: true, composed: true }));
+    }
+  }
+
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new CustomEvent("vellum-tools-close", { bubbles: true, composed: true }));
+  }
+
+  private renderActivePanel(tab: ToolsHubTab): TemplateResult {
+    switch (tab) {
+      case "layers":
+        return html`<vellum-layer-panel .layers=${this.layers}></vellum-layer-panel>`;
+      case "attachments":
+        return html`<vellum-attachment-panel .attachments=${this.attachments}></vellum-attachment-panel>`;
+      case "measurements":
+        return html`<vellum-measurement-layer .measurements=${this.measurements}></vellum-measurement-layer>`;
+      case "diff":
+        return html`<vellum-diff-viewer .textDiff=${this.diffResult}></vellum-diff-viewer>`;
+      case "security":
+        return html`
+          <div class="hub-security">
+            <vellum-encryption-dialog></vellum-encryption-dialog>
+            <vellum-signer-workflow-panel></vellum-signer-workflow-panel>
+          </div>
+        `;
+    }
+  }
+
+  protected render(): TemplateResult {
+    const tabs = this.getVisibleTabs();
+    const resolvedTab = tabs.includes(this.activeTab) ? this.activeTab : (tabs[0] ?? "layers");
+
+    return html`
+      <button
+        type="button"
+        class="hub-trigger"
+        data-action="toggle-tools-hub"
+        aria-expanded=${this.open ? "true" : "false"}
+        @click=${this.toggleOpen}
+      >
+        ${this.messages.toolsHub}
+      </button>
+      ${
+        this.open
+          ? html`
+              <section
+                class="hub-drawer"
+                role="region"
+                aria-label=${this.messages.toolsHub}
+                data-active-tool=${resolvedTab}
+              >
+                <div class="hub-header">
+                  <strong>${this.messages.toolsHub}</strong>
+                  <button
+                    type="button"
+                    class="hub-close"
+                    data-action="close-tools-hub"
+                    @click=${this.close}
+                  >
+                    ${this.messages.close}
+                  </button>
+                </div>
+                <div class="hub-tabs" role="tablist" aria-label=${this.messages.toolsHub}>
+                  ${tabs.map(
+                    (tab) => html`
+                      <button
+                        type="button"
+                        role="tab"
+                        class="hub-tab"
+                        data-tool-tab=${tab}
+                        aria-selected=${tab === resolvedTab ? "true" : "false"}
+                        @click=${() => this.selectTab(tab)}
+                      >
+                        ${resolveToolsHubLabel(tab, this.messages)}
+                      </button>
+                    `,
+                  )}
+                </div>
+                <div role="tabpanel">${this.renderActivePanel(resolvedTab)}</div>
+              </section>
+            `
+          : nothing
+      }
+    `;
+  }
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("vellum-tools-hub")) {
+  customElements.define("vellum-tools-hub", VellumToolsHubElement);
+}

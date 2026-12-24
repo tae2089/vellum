@@ -12,6 +12,12 @@ export {
 } from "./components/measurement-layer.js";
 export { VellumSignerWorkflowPanelElement } from "./components/signer-workflow-panel.js";
 export {
+  DEFAULT_ENABLED_TOOLS,
+  resolveToolsHubLabel,
+  type ToolsHubTab,
+  VellumToolsHubElement,
+} from "./components/tools-hub-panel.js";
+export {
   type DiffViewMode,
   formatDiffSummary,
   renderDiffContent,
