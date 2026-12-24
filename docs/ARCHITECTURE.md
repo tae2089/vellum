@@ -181,7 +181,13 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Priority `PdfWorkerPool` with cancellation & single-worker fallback (`packages/core/src/worker/worker-pool.ts`)
   - HTTP `206` Range sparse chunk reader with `/Linearized` detection & full-GET fallback (`packages/core/src/range-chunk-reader.ts`)
   - Multi-tab & side-by-side Split View `<vellum-workspace>` (`packages/ui/src/components/vellum-workspace.ts`) and Playwright E2E (`workspace-split.spec.ts`)
+- **Phase 20 — Document Diff, OCG Layers, Attachments & Measurement Tools** (Done)
+  - LCS semantic text diff + RGBA visual pixel heatmap (`document-diff.ts`) and `<vellum-diff-viewer>` (Side-by-Side / Overlay)
+  - PDF `/OCProperties` / `/OCGs` layer extractor, `PdfLayerController`, `/OFF` toggle helper (`pdf-layers.ts`) and `<vellum-layer-panel>`
+  - PDF `/Filespec` + `/EmbeddedFile` extractor (`pdf-attachments.ts`) and `<vellum-attachment-panel>` Blob download UI
+  - Distance / Perimeter / Polygon Area (shoelace) + scale calibration + JSON/XFDF export (`measurement.ts`) and `<vellum-measurement-layer>` SVG overlay
+  - Content Edit architecture analysis (`docs/CONTENT_EDIT_FEASIBILITY.md`) and Playwright E2E (`phase20-tools.spec.ts`)
 
 ### Future Roadmap
 
-- PDF diff/OCG/attachments/measurements (Phase 20), X.509 CA trust-chain verification, encrypted PDF save, multi-signer workflow, and OCR plugin (Phase 21)
+- X.509 CA trust-chain verification, encrypted PDF save, multi-signer workflow, and OCR plugin (Phase 21)
