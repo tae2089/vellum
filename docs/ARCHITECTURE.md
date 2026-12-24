@@ -205,6 +205,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Touch gesture controller (`touch-gesture-controller.ts`), responsive styles (`responsive-styles.ts`), pen `PointerEvent.pressure` ink capture, split viewer lifecycle helpers (`annotation-filter.ts`, `viewer-annot-lifecycle.ts`, `viewer-host-actions.ts`)
   - Modular UI customization registry (`ui-customization.ts`): `disabledElements`, `registerHeaderItem`, `registerCustomPanel`, `toggleCustomPanel` on `<vellum-viewer>`
   - WCAG 2.1 AA accessibility (`a11y-controller.ts`): modal focus trap & Escape restore on `password-modal.ts`/`signature-modal.ts`, roving `role="tab"` navigation on `viewer-sidebar.ts`, polite `aria-live` `.sr-only` status region (`viewer-shell.ts`), `ko`/`en` a11y i18n keys (`a11yStatusRegion`, `a11yDialogEscapeHint`), and Playwright E2E (`phase28-enterprise-ux.spec.ts`)
+- **Phase 29 — Advanced Extensions: PDF/A-2b Converter, Safe AcroForm JS, Rich DOCX & CAD/DICOM** (Done)
+  - `convertToPdfA2b` (`packages/core/src/pdfa-converter.ts`): injects XMP `pdfaid:part="2"`/`conformance="B"`, sRGB `/OutputIntents` (`/GTS_PDFA1`), `/MarkInfo << /Marked true >>`, `/Lang`, and strips `/Encrypt` & JavaScript actions
+  - Zero-`eval` AcroForm JS sandbox (`packages/core/src/acroform-js.ts`): `AFSimple_Calculate`, `AFNumber_Format`, `AFPercent_Format`, `AFRange_Validate`, recursive-descent arithmetic, and injection blocking
+  - Rich `<vellum-docx-editor-overlay>` (underline, alignment, add/delete paragraph, local undo/redo), split/extended `dxf-adapter.ts` (layers + `LWPOLYLINE`) and `dicom-adapter.ts` (12/16-bit Window/Level LUT + HU readout), and Playwright E2E (`phase29-advanced-extensions.spec.ts`)
 
 ### Future Roadmap
 
