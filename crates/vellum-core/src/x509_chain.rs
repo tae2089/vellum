@@ -225,7 +225,8 @@ pub fn evaluate_certificate_chain_at(
         };
     }
 
-    let mut linked = ordered.len() == certs.len();
+    // Verify linkage along the ordered signer chain; ignore unrelated extra certs in the CMS bag.
+    let mut linked = !ordered.is_empty();
     for pair in ordered.windows(2) {
         if pair[0].issuer_cn != pair[1].subject_cn || !pair[1].is_ca {
             linked = false;

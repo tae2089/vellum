@@ -13,7 +13,7 @@ pub use search_ffi::{
 };
 pub use security_ffi::{
     vellum_rs_redact_content_stream, vellum_rs_validate_pdf_compliance,
-    vellum_rs_verify_pdf_signatures,
+    vellum_rs_verify_pdf_signatures, vellum_rs_verify_pdf_signatures_with_options,
 };
 
 pub(crate) fn into_c_string(s: String) -> *mut c_char {
@@ -219,6 +219,35 @@ pub unsafe extern "C" fn vellum_rs_store_import_xfdf(
         return -1;
     };
     store.replace_all(annotations);
+    count
+}
+
+/// Replaces `store` contents by importing an XFDF XML string using explicit page dimensions.
+///
+/// # Safety
+/// If non-null, `store` must be a valid pointer from `vellum_rs_store_create`, and `xfdf_ptr`
+/// must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_import_xfdf_with_page_size(
+    store: *mut AnnotationStore,
+    xfdf_ptr: *const c_char,
+    page_width: f32,
+    page_height: f32,
+) -> i32 {
+    if store.is_null() || xfdf_ptr.is_null() {
+        return -1;
+    }
+    let store = unsafe { &mut *store };
+    let Ok(xml) = (unsafe { CStr::from_ptr(xfdf_ptr) }).to_str() else {
+        return -1;
+    };
+    let Ok(report) = vellum_core::import_xfdf_with_page_size(xml, page_width, page_height) else {
+        return -1;
+    };
+    let Ok(count) = i32::try_from(report.annotations.len()) else {
+        return -1;
+    };
+    store.replace_all(report.annotations);
     count
 }
 

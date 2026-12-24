@@ -307,13 +307,13 @@ pub fn import_xfdf_with_page_size(
                 )
             };
         if is_supported_tag(tag) {
-            annotations.push(parse_annotation_element(
-                tag,
-                clean_attrs,
-                body,
-                page_width,
-                page_height,
-            )?);
+            match parse_annotation_element(tag, clean_attrs, body, page_width, page_height) {
+                Ok(annot) => annotations.push(annot),
+                Err(err) => skipped.push(SkippedXfdfItem {
+                    tag: tag.to_string(),
+                    reason: err.to_string(),
+                }),
+            }
         } else {
             skipped.push(SkippedXfdfItem {
                 tag: tag.to_string(),

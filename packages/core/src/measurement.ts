@@ -164,10 +164,13 @@ function escapeXmlAttr(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
-export function exportMeasurementsXfdf(items: MeasurementItem[]): string {
+export function exportMeasurementsXfdf(items: MeasurementItem[], pageHeight = 792): string {
   const body = items
     .map((item) => {
-      const pts = item.points.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(";");
+      // Export bottom-up PDF Y coordinates so XFDF importers restore top-down positions accurately.
+      const pts = item.points
+        .map((p) => `${p.x.toFixed(2)},${(pageHeight - p.y).toFixed(2)}`)
+        .join(";");
       const formatted = escapeXmlAttr(item.label ?? formatMeasurement(item));
       const tag =
         item.kind === "area" ? "polygon" : item.kind === "perimeter" ? "polyline" : "line";

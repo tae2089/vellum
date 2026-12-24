@@ -35,7 +35,9 @@ pub use office::{
 };
 pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
-pub use signature_verify::{PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures};
+pub use signature_verify::{
+    PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures, verify_pdf_signatures_with_options,
+};
 pub use x509::{
     CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,
     evaluate_certificate_chain_at, extract_cms_signer_serial, extract_x509_from_pkcs7,

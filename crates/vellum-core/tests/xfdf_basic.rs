@@ -200,8 +200,15 @@ fn imports_empty_annots_and_rejects_invalid_xml() {
     assert_eq!(import_xfdf(empty_self).expect("empty self").len(), 0);
     assert_eq!(import_xfdf(empty_pair).expect("empty pair").len(), 0);
     assert!(import_xfdf("<notxfdf/>").is_err());
-    assert!(import_xfdf(r#"<xfdf><annots><text page="0" /></annots></xfdf>"#).is_err());
-    assert!(
-        import_xfdf(r#"<xfdf><annots><text page="abc" rect="0,0,1,1" /></annots></xfdf>"#).is_err()
-    );
+    let missing_rect =
+        vellum_core::import_xfdf_with_report(r#"<xfdf><annots><text page="0" /></annots></xfdf>"#)
+            .expect("skips malformed annotation");
+    assert_eq!(missing_rect.annotations, []);
+    assert_eq!(missing_rect.skipped.len(), 1);
+    let bad_page = vellum_core::import_xfdf_with_report(
+        r#"<xfdf><annots><text page="abc" rect="0,0,1,1" /></annots></xfdf>"#,
+    )
+    .expect("skips invalid page attr");
+    assert_eq!(bad_page.annotations, []);
+    assert_eq!(bad_page.skipped.len(), 1);
 }

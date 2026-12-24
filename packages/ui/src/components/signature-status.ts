@@ -9,15 +9,44 @@ function isCryptoInvalid(sig: PdfSignatureInfo): boolean {
   return sig.status === "invalid_digest" || sig.status === "invalid_signature";
 }
 
+function isUntrustedChain(sig: PdfSignatureInfo): boolean {
+  return Boolean(
+    sig.chainStatus && sig.chainStatus !== "trusted_ca" && sig.chainStatus !== "no_certificate",
+  );
+}
+
 function statusLabel(sig: PdfSignatureInfo, messages: VellumUiMessages): string {
   if (isRevoked(sig)) return messages.signatureRevoked;
   if (isCryptoInvalid(sig)) return messages.signatureInvalid;
-  if (sig.cryptographicallyVerified === true) return messages.signatureValid;
+  if (sig.cryptographicallyVerified === true && !isUntrustedChain(sig)) {
+    return messages.signatureValid;
+  }
+  if (sig.status === "valid" && isUntrustedChain(sig)) {
+    return messages.signatureUnverified;
+  }
   if (sig.status === "unverified" || sig.status === "valid_structure") {
     return messages.signatureUnverified;
   }
   if (sig.status === "modified_after_signing") return messages.signatureModified;
   return messages.signatureInvalid;
+}
+
+function resolveBadgeAppearance(
+  report: PdfSignatureReport,
+  messages: VellumUiMessages,
+): { tone: string; label: string } {
+  const hasRevoked = report.signatures.some(isRevoked);
+  if (hasRevoked) return { tone: "warn", label: messages.signatureRevoked };
+  const hasInvalid = report.signatures.some(isCryptoInvalid);
+  if (hasInvalid) return { tone: "warn", label: messages.signatureInvalid };
+  const hasUntrusted = report.signatures.some(isUntrustedChain);
+  if (report.allCryptographicallyVerified === true && !hasUntrusted) {
+    return { tone: "ok", label: messages.signatureValid };
+  }
+  if (report.allValidStructure || (report.allCryptographicallyVerified && hasUntrusted)) {
+    return { tone: "neutral", label: messages.signatureUnverified };
+  }
+  return { tone: "warn", label: messages.signatureModified };
 }
 
 export function renderSignatureBadge(
@@ -29,20 +58,7 @@ export function renderSignatureBadge(
   if (!report?.hasSignatures) {
     return nothing;
   }
-  const hasRevoked = report.signatures.some(isRevoked);
-  const hasInvalid = report.signatures.some(isCryptoInvalid);
-  const cryptoOk = report.allCryptographicallyVerified === true && !hasRevoked && !hasInvalid;
-  const structOk = report.allValidStructure && !hasRevoked && !hasInvalid;
-  const tone = cryptoOk ? "ok" : structOk ? "neutral" : "warn";
-  const label = hasRevoked
-    ? messages.signatureRevoked
-    : hasInvalid
-      ? messages.signatureInvalid
-      : cryptoOk
-        ? messages.signatureValid
-        : structOk
-          ? messages.signatureUnverified
-          : messages.signatureModified;
+  const { tone, label } = resolveBadgeAppearance(report, messages);
   return html`
     <button
       class="badge sig-badge ${tone}"

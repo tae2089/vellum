@@ -136,11 +136,22 @@ pub(crate) fn parse_gestures(body: &str) -> Result<Vec<Vec<Point>>, XfdfError> {
 }
 
 pub(crate) fn extract_tag_text(body: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let start = body.find(&open)? + open.len();
-    let end = body[start..].find(&close)? + start;
-    Some(unescape_xml(&body[start..end]))
+    let prefix = format!("<{tag}");
+    let mut from = 0;
+    while let Some(rel) = body[from..].find(&prefix) {
+        let pos = from + rel;
+        let after = body[pos + prefix.len()..].chars().next();
+        if matches!(after, Some('>' | ' ' | '\t' | '\n' | '\r')) {
+            let tag_rest = &body[pos + prefix.len()..];
+            let gt = find_tag_end(tag_rest)?;
+            let start = pos + prefix.len() + gt + 1;
+            let close = format!("</{tag}>");
+            let end = body[start..].find(&close)? + start;
+            return Some(unescape_xml(&body[start..end]));
+        }
+        from = pos + prefix.len();
+    }
+    None
 }
 
 pub(crate) fn parse_optional_f32(
