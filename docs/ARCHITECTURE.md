@@ -199,6 +199,8 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Phase 25: PDFium text/image edit (`pdfium-content-edit.ts`, `pdfium-image-edit.ts`, `<vellum-content-edit-overlay>`), Rust PDF/A & PDF/UA validator (`compliance.rs`, `packages/core/src/compliance.ts`), `optimizePdfBytes` (`pdf-optimizer.ts`) + Playwright E2E (`phase25-content-edit-compliance.spec.ts`)
 - **Phase 26 — Office Charts/OMML, DOCX Inline Editor, TIFF/Email & CAD/DICOM Plugins** (Done)
   - OOXML charts/OMML/conditional formatting/preset shapes (`office-charts-omml.ts`), DOCX round-trip serializer & `<vellum-docx-editor-overlay>`, built-in `TiffDocumentAdapter` & `EmailDocumentAdapter`, lazy-loaded `DxfCadDocumentAdapter` / `DicomDocumentAdapter` (`docs/PLUGIN_ADAPTERS.md`), and Playwright E2E (`phase26-office-formats.spec.ts`)
+- **Phase 27 — PDF Fidelity: Rich Flattening, PAdES Signing & Deep Optimizer** (Done)
+  - Rich annotation appearance flattening (`pdfium-annot-appearance.ts`: raster signature/stamp image objects, arrowheads, scalloped Bezier cloud arcs, CJK fallback), incremental PAdES/PKCS#7 signature embedding with external signer hook (`pdf-signing.ts`, `VellumEngine.signDocument`), SHA-256 stream deduplication & reachability GC (`pdf-optimizer-gc.ts`, `pdf-optimizer.ts`), and Playwright E2E (`phase27-pdf-fidelity.spec.ts`)
 
 ### Future Roadmap
 
