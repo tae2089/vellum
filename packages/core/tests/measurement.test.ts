@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import {
+  calibrateScaleFromReference,
+  exportMeasurementsJson,
+  exportMeasurementsXfdf,
+  formatMeasurement,
+  importMeasurementsJson,
+  type MeasurementItem,
+  measureDistance,
+  measurePerimeter,
+  measurePolygonArea,
+} from "../src/measurement.js";
+
+describe("measurement", () => {
+  const scale = { pixelsPerUnit: 10, unit: "mm" as const };
+
+  it("computes distance, perimeter, polygon area, and reference scale calibration", () => {
+    expect(measureDistance({ x: 0, y: 0 }, { x: 30, y: 40 }, scale)).toBeCloseTo(5);
+
+    const rect = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 50 },
+      { x: 0, y: 50 },
+    ];
+    expect(measurePerimeter(rect, scale, true)).toBeCloseTo(30);
+    expect(measurePolygonArea(rect, scale)).toBeCloseTo(50);
+
+    const calibrated = calibrateScaleFromReference({ x: 0, y: 0 }, { x: 200, y: 0 }, 2, "m");
+    expect(calibrated).toEqual({ pixelsPerUnit: 100, unit: "m" });
+  });
+
+  it("formats values and round-trips JSON + XFDF serialization", () => {
+    const items: MeasurementItem[] = [
+      {
+        id: "m-1",
+        pageIndex: 0,
+        kind: "area",
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        scale,
+      },
+    ];
+
+    expect(formatMeasurement(items[0])).toBe("100.00 mm²");
+    const roundtripped = importMeasurementsJson(exportMeasurementsJson(items));
+    expect(roundtripped).toEqual(items);
+
+    const xfdf = exportMeasurementsXfdf(items);
+    expect(xfdf).toContain('subject="measurement:area"');
+    expect(xfdf).toContain('unit="mm"');
+    expect(xfdf).toContain("100.00 mm²");
+  });
+});
