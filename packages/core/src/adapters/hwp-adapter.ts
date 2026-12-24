@@ -1,4 +1,10 @@
 import { VellumError } from "../errors.js";
+import {
+  defaultWebFontLoader,
+  extractSvgFontFamilies,
+  rewriteSvgWithWebFonts,
+  type WebFontLoader,
+} from "../fonts/font-loader.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -91,11 +97,18 @@ async function rasterizeSvgToCanvas(
 export class HwpWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "hwp-wasm";
   private readonly workerClient: HwpWorkerClientLike;
+  private readonly fontLoader: WebFontLoader;
   private pages: PageInfo[] = [];
   private loaded = false;
+  private customFontUrl: string | null = null;
+  private disableBrowserFontSubstitution = false;
 
-  constructor(workerClient: HwpWorkerClientLike = new HwpWorkerClient()) {
+  constructor(
+    workerClient: HwpWorkerClientLike = new HwpWorkerClient(),
+    fontLoader: WebFontLoader = defaultWebFontLoader,
+  ) {
     this.workerClient = workerClient;
+    this.fontLoader = fontLoader;
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -127,6 +140,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     await this.workerClient.init(wasmBaseUrl);
     const docInfo = await this.workerClient.open(source.bytes, source.fileName, options.password);
     this.pages = docInfo.pages;
+    this.customFontUrl = options.customFontUrl ?? null;
+    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
     this.loaded = true;
     return docInfo;
   }
@@ -143,7 +158,19 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    const svg = await this.workerClient.renderPageSvg(pageIndex);
+    let svg = await this.workerClient.renderPageSvg(pageIndex);
+    if (this.customFontUrl) {
+      const families = extractSvgFontFamilies(svg);
+      const loadedFonts = await this.fontLoader.loadFontsForDocument(families, this.customFontUrl);
+      if (loadedFonts.loadedAssets.length > 0) {
+        svg = rewriteSvgWithWebFonts(
+          svg,
+          loadedFonts.familyMap,
+          loadedFonts.loadedAssets,
+          this.disableBrowserFontSubstitution,
+        );
+      }
+    }
     await rasterizeSvgToCanvas(svg, canvas, pageInfo, options);
   }
 
@@ -160,6 +187,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   dispose(): void {
     this.loaded = false;
     this.pages = [];
+    this.customFontUrl = null;
+    this.disableBrowserFontSubstitution = false;
     this.workerClient.dispose();
   }
 

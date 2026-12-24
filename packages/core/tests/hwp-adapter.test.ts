@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HwpWasmDocumentAdapter, type HwpWorkerClientLike } from "../src/adapters/hwp-adapter.js";
+import { WebFontLoader } from "../src/fonts/font-loader.js";
 import type { DocumentInfo } from "../src/types.js";
 
 function createMockClient(): HwpWorkerClientLike {
@@ -59,5 +60,40 @@ describe("HwpWasmDocumentAdapter", () => {
 
     adapter.dispose();
     expect(client.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("extracts SVG font families and requests custom webfonts during renderPage", async () => {
+    const client = createMockClient();
+    client.renderPageSvg = vi
+      .fn()
+      .mockResolvedValue(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text font-family="함초롬바탕">테스트</text></svg>',
+      );
+    const loader = new WebFontLoader({ fetchImpl: vi.fn() as unknown as typeof fetch });
+    const loadSpy = vi.spyOn(loader, "loadFontsForDocument").mockResolvedValue({
+      familyMap: new Map([["함초롬바탕", "Noto Sans KR"]]),
+      loadedAssets: [],
+    });
+
+    const adapter = new HwpWasmDocumentAdapter(client, loader);
+    const bytes = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    await adapter.load(
+      { bytes, fileName: "sample.hwp", mimeType: "application/x-hwp" },
+      { assetsPath: "/vellum-assets", customFontUrl: "/custom-fonts" },
+    );
+
+    const fakeCanvas = {
+      style: { width: "", height: "" },
+      width: 0,
+      height: 0,
+      getContext: () => null,
+    } as unknown as HTMLCanvasElement;
+    await adapter.renderPage(0, fakeCanvas, { scale: 1 });
+
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    const [families, baseUrl] = loadSpy.mock.calls[0] ?? [];
+    expect([...(families ?? [])]).toEqual(["함초롬바탕"]);
+    expect(baseUrl).toBe("/custom-fonts");
+    adapter.dispose();
   });
 });

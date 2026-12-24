@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import { VellumEngine } from "../src/engine.js";
+import { WebFontLoader } from "../src/fonts/font-loader.js";
 
 const encoder = new TextEncoder();
 
@@ -110,5 +112,48 @@ describe("DocxDocumentAdapter", () => {
     expect(dateHits.matches[0]?.pageIndex).toBe(1);
 
     engine.dispose();
+  });
+
+  it("loads only matched custom fonts when customFontUrl is configured and skips fetch when omitted", async () => {
+    const docx = buildStoredZip([
+      {
+        name: "word/document.xml",
+        content:
+          '<w:document><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="Malgun Gothic"/></w:rPr><w:t>한글 폰트</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]);
+    const requestedUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/fonts.json")) {
+        return new Response(
+          JSON.stringify({
+            fontList: [
+              { id: "NotoSansKR", family: "Noto Sans KR", file: "noto.woff2" },
+              { id: "Unused", family: "Unused", file: "unused.woff2" },
+            ],
+            matchPatterns: [{ match: "Malgun*Gothic*", target: "NotoSansKR", type: "wildcard" }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(new Uint8Array([0, 1, 2, 3]), { status: 200 });
+    });
+
+    const loader = new WebFontLoader({ fetchImpl: mockFetch as unknown as typeof fetch });
+    const adapter = new DocxDocumentAdapter(loader);
+    const source = {
+      bytes: docx,
+      fileName: "fonts.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    };
+
+    await adapter.load(source, {});
+    expect(requestedUrls).toEqual([]);
+
+    await adapter.load(source, { customFontUrl: "/custom-fonts" });
+    expect(requestedUrls).toEqual(["/custom-fonts/fonts.json", "/custom-fonts/noto.woff2"]);
+    adapter.dispose();
   });
 });

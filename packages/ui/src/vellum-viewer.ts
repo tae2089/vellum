@@ -41,6 +41,9 @@ export class VellumViewerElement extends LitElement {
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
     DEFAULT_MAX_CACHED_PAGES;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
+  @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
+  @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
+  disableBrowserFontSubstitution = false;
   @property({ type: String }) src = "";
 
   @state() private viewerState!: ViewerState;
@@ -108,7 +111,12 @@ export class VellumViewerElement extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this.renderer.setLimit(this.maxCachedPages);
-    this.engine = new VellumEngine({ assetsPath: this.assetsPath, locale: this.locale });
+    this.engine = new VellumEngine({
+      assetsPath: this.assetsPath,
+      customFontUrl: this.customFontUrl || undefined,
+      disableBrowserFontSubstitution: this.disableBrowserFontSubstitution,
+      locale: this.locale,
+    });
     this.unsubscribe = this.engine.subscribe((next) => {
       this.viewerState = next;
     });
