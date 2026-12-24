@@ -55,7 +55,7 @@ export interface ViewerActionContext {
   triggerRerender: () => void;
   emitError: (err: unknown) => void;
   emitMutation: (promise: Promise<unknown>) => void;
-  handleAnnotStart: (pageIndex: number, point: AnnotationPoint) => void;
+  handleAnnotStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   handleAnnotEnd: () => void;
   closeSignatureModal: () => void;
   toggleSignaturePanel: () => void;

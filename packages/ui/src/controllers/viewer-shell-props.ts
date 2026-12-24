@@ -77,7 +77,7 @@ export interface ViewerShellHost {
   exportXfdf: () => void;
   importXfdf: (xml: string) => Promise<number>;
   emitError: (err: unknown) => void;
-  handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
+  handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   handleAnnotPointerEnd: () => void;
   onJumpToAnnotation: (annot: Annotation) => void;
   onAddWatermark: () => void;
@@ -208,8 +208,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.requestUpdate();
     },
     onAnnotPointerStart: host.handleAnnotPointerStart,
-    onAnnotPointerMove: (pt) => {
-      if (host.annotations.moveDraft(pt, host.viewerState.rotation)) host.requestUpdate();
+    onAnnotPointerMove: (pt, pressure) => {
+      if (host.annotations.moveDraft(pt, host.viewerState.rotation, pressure)) host.requestUpdate();
     },
     onAnnotPointerEnd: host.handleAnnotPointerEnd,
     onReviewFilterTypeChange: (value) => {

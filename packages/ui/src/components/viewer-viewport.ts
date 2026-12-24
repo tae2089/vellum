@@ -18,8 +18,8 @@ import type { ViewMode } from "./viewer-toolbar.js";
 
 export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
-  onPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
-  onPointerMove: (point: AnnotationPoint) => void;
+  onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
+  onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
   onPointerEnd: () => void;
 }
 

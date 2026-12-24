@@ -1,5 +1,4 @@
 import {
-  type AnnotationPoint,
   type DocumentInfo,
   type DocumentSource,
   getMessages,
@@ -14,12 +13,19 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import { estimatePageAtScrollTop } from "../components/viewer-viewport.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import {
-  clearActiveViewerHost,
   dispatchViewerShortcut,
   isActiveViewerForShortcut,
   setActiveViewerHost,
 } from "./keyboard-controller.js";
 import { focusViewerSearch } from "./viewer-actions.js";
+import {
+  bindViewerHostListeners,
+  closeViewerSignatureModal,
+  createViewerAnnotHandlers,
+  handleViewerAnnotEnd,
+  handleViewerAnnotStart,
+  unbindViewerHostListeners,
+} from "./viewer-annot-lifecycle.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
 import { scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
@@ -140,31 +146,15 @@ export function handleViewerHostKeyDown(ctx: ViewerShortcutContext): void {
   );
 }
 
-export function createViewerAnnotHandlers(deps: {
-  annotations: AnnotationController;
-  getEngine: () => VellumEngine;
-  getViewerState: () => ViewerState | undefined;
-  getLocale: () => VellumLocale;
-  emitMutation: (p: Promise<unknown>) => void;
-  requestUpdate: () => void;
-}) {
-  const { annotations, getEngine, getViewerState, getLocale, emitMutation, requestUpdate } = deps;
-  return {
-    handleAnnotStart: (pageIndex: number, point: AnnotationPoint) =>
-      handleViewerAnnotStart(
-        annotations,
-        getEngine(),
-        pageIndex,
-        point,
-        getViewerState(),
-        getLocale(),
-        emitMutation,
-        requestUpdate,
-      ),
-    handleAnnotEnd: () =>
-      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate),
-  };
-}
+export {
+  bindViewerHostListeners,
+  closeViewerSignatureModal,
+  createViewerAnnotHandlers,
+  handleViewerAnnotEnd,
+  handleViewerAnnotStart,
+  setActiveViewerHost,
+  unbindViewerHostListeners,
+};
 
 export function syncViewerObserver(
   renderRoot: DocumentFragment | HTMLElement,
@@ -200,37 +190,6 @@ export function syncViewerObserver(
       fallback,
     );
   }
-}
-
-export function handleViewerAnnotStart(
-  annotations: AnnotationController,
-  engine: VellumEngine,
-  pageIndex: number,
-  point: AnnotationPoint,
-  viewerState: ViewerState | undefined,
-  locale: VellumLocale,
-  emitMutation: (p: Promise<unknown>) => void,
-  requestUpdate: () => void,
-): void {
-  const note = annotations.startDraft(
-    pageIndex,
-    point,
-    viewerState?.rotation ?? 0,
-    getMessages(locale).ui.note,
-  );
-  if (note) emitMutation(annotations.addAnnotation(engine, note));
-  else requestUpdate();
-}
-
-export function handleViewerAnnotEnd(
-  annotations: AnnotationController,
-  engine: VellumEngine,
-  emitMutation: (p: Promise<unknown>) => void,
-  requestUpdate: () => void,
-): void {
-  const created = annotations.finishDraft();
-  requestUpdate();
-  if (created) emitMutation(annotations.addAnnotation(engine, created));
 }
 
 export async function applyViewerRedactions(
@@ -319,18 +278,6 @@ export function goToViewerPage(
   });
 }
 
-export function closeViewerSignatureModal(
-  annotations: AnnotationController,
-  patch: (next: Record<string, unknown>) => void,
-  requestUpdate: () => void,
-): void {
-  patch({ signatureModalOpen: false });
-  if (annotations.tool === "signature" && !annotations.pendingSignatureDataUrl) {
-    annotations.setTool("select");
-  }
-  requestUpdate();
-}
-
 export async function runViewerPageMutation(
   op: () => Promise<unknown>,
   onSuccess: () => void,
@@ -343,29 +290,6 @@ export async function runViewerPageMutation(
     onError(err);
   }
 }
-
-export function bindViewerHostListeners(
-  host: HTMLElement,
-  onActivate: () => void,
-  onKeyDown: (e: KeyboardEvent) => void,
-): void {
-  host.addEventListener("pointerdown", onActivate);
-  host.addEventListener("focusin", onActivate);
-  if (typeof window !== "undefined") window.addEventListener("keydown", onKeyDown);
-}
-
-export function unbindViewerHostListeners(
-  host: HTMLElement,
-  onActivate: () => void,
-  onKeyDown: (e: KeyboardEvent) => void,
-): void {
-  host.removeEventListener("pointerdown", onActivate);
-  host.removeEventListener("focusin", onActivate);
-  clearActiveViewerHost(host);
-  if (typeof window !== "undefined") window.removeEventListener("keydown", onKeyDown);
-}
-
-export { setActiveViewerHost };
 
 export function resetViewerCaches(
   renderer: ViewportRenderController,

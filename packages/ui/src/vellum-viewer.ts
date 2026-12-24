@@ -17,12 +17,12 @@ import type { ViewMode } from "./components/viewer-toolbar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
-import { createViewerShellActions } from "./controllers/viewer-actions.js";
+import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
+import { createHostShellActions } from "./controllers/viewer-host-actions.js";
 import {
   applyViewerRedactions,
   bindViewerHostListeners,
   closeViewerSignatureModal,
-  createViewerAnnotHandlers,
   createViewerEngine,
   goToViewerPage,
   handleViewerHostKeyDown,
@@ -39,13 +39,14 @@ import { buildViewerPropsFromState } from "./controllers/viewer-shell-props.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
+import { responsiveStyles } from "./styles/responsive-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
 export type ViewerTheme = "light" | "dark";
 
 @customElement("vellum-viewer")
 export class VellumViewerElement extends LitElement {
-  static styles = [viewerStyles, annotationStyles];
+  static styles = [viewerStyles, annotationStyles, responsiveStyles];
 
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
@@ -80,60 +81,56 @@ export class VellumViewerElement extends LitElement {
   private loadEpoch = 0;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
+  private readonly touchGestures = new TouchGestureController();
   private readonly search = new SearchController();
   private readonly annotations = new AnnotationController();
   private readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly onActivateHost = () => setActiveViewerHost(this);
   private readonly patch = (next: Record<string, unknown>) => Object.assign(this, next);
 
-  private readonly shellActions = createViewerShellActions({
-    host: this,
-    renderRoot: () => this.renderRoot,
-    getEngine: () => this.engine,
-    getViewerState: () => this.viewerState,
-    getUi: () => ({
-      sidebarOpen: this.sidebarOpen,
-      searchOpen: this.searchOpen,
-      theme: this.theme,
-    }),
-    patch: (next) => Object.assign(this, next),
-    renderer: this.renderer,
-    search: this.search,
-    annotations: this.annotations,
-    loadDocument: (s, o) => this.loadDocument(s, o),
-    mergeDocument: (s) => this.mergeDocument(s),
-    extractPages: (i) => this.extractPages(i),
-    saveDocument: (o) => this.saveDocument(o),
-    exportXfdf: () => this.exportXfdf(),
-    importXfdf: (x) => this.importXfdf(x),
-    applyRedactions: () => this.applyRedactions(),
-    goToPage: (p) => this.goToPage(p),
-    runPageMutation: (op) => this.runPageMutation(op),
-    refreshAfterChange: () => this.refreshAfterDocumentChange(),
-    triggerRerender: () => this.triggerRerender(),
-    emitError: (e) => this.emitError(e),
-    emitMutation: (p) => this.emitMutation(p),
-    ...createViewerAnnotHandlers({
-      annotations: this.annotations,
-      getEngine: () => this.engine,
-      getViewerState: () => this.viewerState,
-      getLocale: () => this.locale,
-      emitMutation: (p) => this.emitMutation(p),
-      requestUpdate: () => this.requestUpdate(),
-    }),
-    closeSignatureModal: () =>
-      closeViewerSignatureModal(this.annotations, this.patch, () => this.requestUpdate()),
-    toggleSignaturePanel: () => this.patch({ signaturePanelOpen: !this.signaturePanelOpen }),
-    closeSignaturePanel: () => this.patch({ signaturePanelOpen: false }),
-    submitPassword: (p) => {
-      if (!this.pendingPasswordSource) return;
-      const { source, options } = this.pendingPasswordSource;
-      void this.loadDocument(source, { ...options, password: p });
-    },
-    cancelPassword: () =>
-      this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null }),
-    requestUpdate: () => this.requestUpdate(),
-  });
+  private readonly shellActions = (() => {
+    const self = this;
+    return createHostShellActions({
+      addEventListener: (...a: Parameters<HTMLElement["addEventListener"]>) =>
+        self.addEventListener(...a),
+      removeEventListener: (...a: Parameters<HTMLElement["removeEventListener"]>) =>
+        self.removeEventListener(...a),
+      dispatchEvent: (e: Event) => self.dispatchEvent(e),
+      get renderRoot() {
+        return self.renderRoot;
+      },
+      get locale() {
+        return self.locale;
+      },
+      getEngine: () => self.engine,
+      getViewerState: () => self.viewerState,
+      getUi: () => ({
+        sidebarOpen: self.sidebarOpen,
+        searchOpen: self.searchOpen,
+        theme: self.theme,
+      }),
+      getSignaturePanelOpen: () => self.signaturePanelOpen,
+      getPendingPasswordSource: () => self.pendingPasswordSource,
+      patch: self.patch,
+      renderer: self.renderer,
+      search: self.search,
+      annotations: self.annotations,
+      loadDocument: (s, o) => self.loadDocument(s, o),
+      mergeDocument: (s) => self.mergeDocument(s),
+      extractPages: (i) => self.extractPages(i),
+      saveDocument: (o) => self.saveDocument(o),
+      exportXfdf: () => self.exportXfdf(),
+      importXfdf: (x) => self.importXfdf(x),
+      applyRedactions: () => self.applyRedactions(),
+      goToPage: (p) => self.goToPage(p),
+      runPageMutation: (op) => self.runPageMutation(op),
+      refreshAfterChange: () => self.refreshAfterDocumentChange(),
+      triggerRerender: () => self.triggerRerender(),
+      emitError: (e) => self.emitError(e),
+      emitMutation: (p) => self.emitMutation(p),
+      requestUpdate: () => self.requestUpdate(),
+    });
+  })();
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -150,6 +147,7 @@ export class VellumViewerElement extends LitElement {
     super.disconnectedCallback();
     unbindViewerHostListeners(this, this.onActivateHost, this.onWindowKeyDown);
     this.scrollSync.detach();
+    this.touchGestures.detach();
     this.renderer.disconnect();
     this.resetCaches();
     this.initialSrcLoadedInConnect = null;
@@ -299,6 +297,16 @@ export class VellumViewerElement extends LitElement {
       () => this.requestUpdate(),
       (page) => this.emit("page-change", { page }),
     );
+    const vp = this.renderRoot.querySelector<HTMLElement>(".viewport");
+    if (vp)
+      this.touchGestures.attach(
+        vp,
+        () => this.viewerState?.zoom ?? 1,
+        (z) => {
+          this.engine.setZoom(z);
+          this.triggerRerender();
+        },
+      );
   }
   private refreshAfterDocumentChange(): void {
     this.renderer.clearTexts();
@@ -357,33 +365,30 @@ export class VellumViewerElement extends LitElement {
   }
 
   render() {
-    return renderViewerShell(
-      buildViewerPropsFromState(
-        {
-          viewerState: this.viewerState,
-          messages: getMessages(this.locale).ui,
-          sidebarOpen: this.sidebarOpen,
-          sidebarTab: this.sidebarTab,
-          thumbWindowCenterPage: this.renderer.thumbCenterPage,
-          searchOpen: this.searchOpen,
-          signatureModalOpen: this.signatureModalOpen,
-          signatureReport: this.signatureReport,
-          signaturePanelOpen: this.signaturePanelOpen,
-          passwordModalOpen: this.passwordModalOpen,
-          passwordError: this.passwordError,
-          redacting: this.redacting,
-          viewMode: this.viewMode,
-          theme: this.theme,
-          pageTexts: this.renderer.pageTexts,
-          pageFormFields: this.renderer.pageFormFields,
-          pageLinks: this.renderer.pageLinks,
-          search: this.search,
-          annotations: this.annotations,
-          engine: this.engine,
-        },
-        this.shellActions,
-      ),
-    );
+    const r = this.renderer;
+    const base = {
+      viewerState: this.viewerState,
+      messages: getMessages(this.locale).ui,
+      sidebarOpen: this.sidebarOpen,
+      sidebarTab: this.sidebarTab,
+      thumbWindowCenterPage: r.thumbCenterPage,
+      searchOpen: this.searchOpen,
+      signatureModalOpen: this.signatureModalOpen,
+      signatureReport: this.signatureReport,
+      signaturePanelOpen: this.signaturePanelOpen,
+      passwordModalOpen: this.passwordModalOpen,
+      passwordError: this.passwordError,
+      redacting: this.redacting,
+      viewMode: this.viewMode,
+      theme: this.theme,
+      pageTexts: r.pageTexts,
+      pageFormFields: r.pageFormFields,
+      pageLinks: r.pageLinks,
+      search: this.search,
+      annotations: this.annotations,
+      engine: this.engine,
+    };
+    return renderViewerShell(buildViewerPropsFromState(base, this.shellActions));
   }
 }
 
