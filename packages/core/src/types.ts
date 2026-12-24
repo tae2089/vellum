@@ -167,6 +167,10 @@ export interface DocumentAdapter {
 export interface EngineOptions {
   /** Self-hosted static path containing wasm/, fonts/, and cmaps/. */
   assetsPath?: string;
+  /** Base URL/path containing fonts.json and webfont files for on-demand substitution. */
+  customFontUrl?: string;
+  /** Disable generic browser/system font fallback when custom fonts are configured. */
+  disableBrowserFontSubstitution?: boolean;
   /** Optional password for encrypted PDFs. */
   password?: string;
   /** Custom DocumentAdapter instances (e.g., future Office/HWP adapters). */
