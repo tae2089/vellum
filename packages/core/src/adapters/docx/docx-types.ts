@@ -32,6 +32,7 @@ export interface DocxParagraph {
 export interface DocxTableCell {
   paragraphs: DocxParagraph[];
   colSpan: number;
+  vMerge?: "restart" | "continue";
   shading?: string;
   borderColor?: string;
 }
@@ -48,13 +49,29 @@ export interface DocxImageBlock {
   widthPt: number;
   heightPt: number;
   alt?: string;
+  floating?: boolean;
+}
+
+export interface DocxShapeBlock {
+  kind: "shape";
+  shapeType: "rect" | "roundRect" | "ellipse";
+  widthPt: number;
+  heightPt: number;
+  fill?: string;
+  stroke?: string;
+  text?: string;
 }
 
 export interface DocxPageBreak {
   kind: "pageBreak";
 }
 
-export type DocxBlock = DocxParagraph | DocxTable | DocxImageBlock | DocxPageBreak;
+export type DocxBlock = DocxParagraph | DocxTable | DocxImageBlock | DocxShapeBlock | DocxPageBreak;
+
+export interface DocxFootnote {
+  id: string;
+  text: string;
+}
 
 export interface DocxComment {
   id: string;
@@ -69,6 +86,7 @@ export interface DocxPageSetup {
   marginRight: number;
   marginBottom: number;
   marginLeft: number;
+  columnCount?: number;
 }
 
 export interface DocxRelationship {
@@ -92,6 +110,8 @@ export interface DocxParsedDocument {
   footerText: string;
   media: Map<string, Uint8Array>;
   comments: DocxComment[];
+  footnotes?: DocxFootnote[];
+  endnotes?: DocxFootnote[];
 }
 
 export const DEFAULT_RUN_STYLE: DocxRunStyle = {

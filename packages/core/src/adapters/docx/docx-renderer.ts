@@ -95,6 +95,66 @@ async function getCachedBitmap(
   return bitmap;
 }
 
+function drawShape(ctx: CanvasRenderingContext2D, shape: DocxLayoutPage["shapes"][number]): void {
+  ctx.save();
+  ctx.beginPath();
+  if (shape.shapeType === "ellipse") {
+    ctx.ellipse(
+      shape.x + shape.width / 2,
+      shape.y + shape.height / 2,
+      shape.width / 2,
+      shape.height / 2,
+      0,
+      0,
+      Math.PI * 2,
+    );
+  } else if (shape.shapeType === "roundRect" && typeof ctx.roundRect === "function") {
+    ctx.roundRect(shape.x, shape.y, shape.width, shape.height, 6);
+  } else {
+    ctx.rect(shape.x, shape.y, shape.width, shape.height);
+  }
+  if (shape.fill) {
+    ctx.fillStyle = shape.fill;
+    ctx.fill();
+  }
+  if (shape.stroke) {
+    ctx.strokeStyle = shape.stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  if (shape.text) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "400 10px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.fillText(shape.text, shape.x + 8, shape.y + shape.height / 2, shape.width - 16);
+  }
+  ctx.restore();
+}
+
+function drawHeaderFooter(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  doc: DocxParsedDocument,
+  totalPages: number,
+): void {
+  ctx.font = "400 9px sans-serif";
+  ctx.fillStyle = "#6b7280";
+  if (doc.headerText) {
+    ctx.fillText(
+      expandFieldText(doc.headerText, page.pageIndex + 1, totalPages),
+      doc.pageSetup.marginLeft,
+      Math.max(16, doc.pageSetup.marginTop * 0.4),
+    );
+  }
+  if (doc.footerText) {
+    ctx.fillText(
+      expandFieldText(doc.footerText, page.pageIndex + 1, totalPages),
+      doc.pageSetup.marginLeft,
+      page.height - Math.max(24, doc.pageSetup.marginBottom * 0.5),
+    );
+  }
+}
+
 export async function renderDocxPageToCanvas(
   page: DocxLayoutPage,
   doc: DocxParsedDocument,
@@ -135,24 +195,7 @@ export async function renderDocxPageToCanvas(
   ctx.translate(-page.width / 2, -page.height / 2);
   ctx.textBaseline = "top";
 
-  if (doc.headerText) {
-    ctx.font = "400 9px sans-serif";
-    ctx.fillStyle = "#6b7280";
-    ctx.fillText(
-      expandFieldText(doc.headerText, page.pageIndex + 1, totalPages),
-      doc.pageSetup.marginLeft,
-      Math.max(16, doc.pageSetup.marginTop * 0.4),
-    );
-  }
-  if (doc.footerText) {
-    ctx.font = "400 9px sans-serif";
-    ctx.fillStyle = "#6b7280";
-    ctx.fillText(
-      expandFieldText(doc.footerText, page.pageIndex + 1, totalPages),
-      doc.pageSetup.marginLeft,
-      page.height - Math.max(24, doc.pageSetup.marginBottom * 0.5),
-    );
-  }
+  drawHeaderFooter(ctx, page, doc, totalPages);
 
   for (const cell of page.cells) {
     if (cell.shading) {
@@ -169,6 +212,17 @@ export async function renderDocxPageToCanvas(
 
   for (const line of page.lines) {
     drawStyledLine(ctx, line, fontOptions);
+  }
+
+  for (const shape of page.shapes) drawShape(ctx, shape);
+
+  if (page.footnoteDividerY !== undefined) {
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(doc.pageSetup.marginLeft, page.footnoteDividerY);
+    ctx.lineTo(doc.pageSetup.marginLeft + 140, page.footnoteDividerY);
+    ctx.stroke();
   }
 
   for (const { img, bitmap } of bitmaps) {
