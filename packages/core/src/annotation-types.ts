@@ -17,6 +17,8 @@ export interface AnnotationColor {
   a: number;
 }
 
+export type AnnotationStatus = "accepted" | "rejected" | "cancelled" | "completed" | "none";
+
 export type AnnotationKind =
   | { type: "highlight"; quads: AnnotationRect[] }
   | { type: "underline"; quads: AnnotationRect[] }
@@ -26,7 +28,13 @@ export type AnnotationKind =
   | { type: "freeText"; text: string; fontSize: number }
   | { type: "note"; contents: string }
   | { type: "redact"; overlayText: string | null; applied: boolean }
-  | { type: "signature"; imageDataUrl: string | null };
+  | { type: "signature"; imageDataUrl: string | null }
+  | { type: "stamp"; label: string; imageDataUrl?: string | null }
+  | { type: "watermark"; text: string; opacity: number; rotationDeg: number }
+  | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; strokeWidth: number }
+  | { type: "cloud"; strokeWidth: number }
+  | { type: "polygon"; vertices: AnnotationPoint[]; strokeWidth: number }
+  | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };
 
 export interface Annotation {
   id: string;
@@ -35,6 +43,8 @@ export interface Annotation {
   color: AnnotationColor;
   author: string | null;
   createdAt: string | null;
+  inReplyTo?: string | null;
+  status?: AnnotationStatus | null;
   kind: AnnotationKind;
 }
 

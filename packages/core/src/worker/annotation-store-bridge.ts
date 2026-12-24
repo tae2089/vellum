@@ -5,6 +5,7 @@ import type {
   AnnotationKind,
   AnnotationPoint,
   AnnotationRect,
+  AnnotationStatus,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
@@ -21,7 +22,13 @@ type RustAnnotationKind =
   | { type: "freeText"; text: string; font_size: number }
   | { type: "note"; contents: string }
   | { type: "redact"; overlay_text: string | null; applied: boolean }
-  | { type: "signature"; image_data_url: string | null };
+  | { type: "signature"; image_data_url: string | null }
+  | { type: "stamp"; label: string; image_data_url?: string | null }
+  | { type: "watermark"; text: string; opacity: number; rotation_deg: number }
+  | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; stroke_width: number }
+  | { type: "cloud"; stroke_width: number }
+  | { type: "polygon"; vertices: AnnotationPoint[]; stroke_width: number }
+  | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };
 
 interface RustAnnotation {
   id: string;
@@ -30,6 +37,8 @@ interface RustAnnotation {
   color: AnnotationColor;
   author: string | null;
   createdAt: string | null;
+  inReplyTo?: string | null;
+  status?: AnnotationStatus | null;
   kind: RustAnnotationKind;
 }
 // biome-ignore-end lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
@@ -47,6 +56,32 @@ function toRustKind(kind: AnnotationKind): RustAnnotationKind {
       return { type: "redact", overlay_text: kind.overlayText, applied: kind.applied };
     case "signature":
       return { type: "signature", image_data_url: kind.imageDataUrl };
+    case "stamp":
+      return {
+        type: "stamp",
+        label: kind.label,
+        ...(kind.imageDataUrl !== undefined ? { image_data_url: kind.imageDataUrl } : {}),
+      };
+    case "watermark":
+      return {
+        type: "watermark",
+        text: kind.text,
+        opacity: kind.opacity,
+        rotation_deg: kind.rotationDeg,
+      };
+    case "arrow":
+      return {
+        type: "arrow",
+        start: kind.start,
+        end: kind.end,
+        stroke_width: kind.strokeWidth,
+      };
+    case "cloud":
+      return { type: "cloud", stroke_width: kind.strokeWidth };
+    case "polygon":
+      return { type: "polygon", vertices: kind.vertices, stroke_width: kind.strokeWidth };
+    case "callout":
+      return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
     default:
       return kind;
   }
@@ -65,6 +100,32 @@ function fromRustKind(kind: RustAnnotationKind): AnnotationKind {
       return { type: "redact", overlayText: kind.overlay_text, applied: kind.applied };
     case "signature":
       return { type: "signature", imageDataUrl: kind.image_data_url };
+    case "stamp":
+      return {
+        type: "stamp",
+        label: kind.label,
+        ...(kind.image_data_url !== undefined ? { imageDataUrl: kind.image_data_url } : {}),
+      };
+    case "watermark":
+      return {
+        type: "watermark",
+        text: kind.text,
+        opacity: kind.opacity,
+        rotationDeg: kind.rotation_deg,
+      };
+    case "arrow":
+      return {
+        type: "arrow",
+        start: kind.start,
+        end: kind.end,
+        strokeWidth: kind.stroke_width,
+      };
+    case "cloud":
+      return { type: "cloud", strokeWidth: kind.stroke_width };
+    case "polygon":
+      return { type: "polygon", vertices: kind.vertices, strokeWidth: kind.stroke_width };
+    case "callout":
+      return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
     default:
       return kind;
   }

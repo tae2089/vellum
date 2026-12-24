@@ -48,6 +48,16 @@ impl Color {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationStatus {
+    Accepted,
+    Rejected,
+    Cancelled,
+    Completed,
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AnnotationKind {
@@ -82,6 +92,33 @@ pub enum AnnotationKind {
     Signature {
         image_data_url: Option<String>,
     },
+    Stamp {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_data_url: Option<String>,
+    },
+    Watermark {
+        text: String,
+        opacity: f32,
+        rotation_deg: f32,
+    },
+    Arrow {
+        start: Point,
+        end: Point,
+        stroke_width: f32,
+    },
+    Cloud {
+        stroke_width: f32,
+    },
+    Polygon {
+        vertices: Vec<Point>,
+        stroke_width: f32,
+    },
+    Callout {
+        text: String,
+        anchor: Point,
+        knee: Point,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +130,10 @@ pub struct Annotation {
     pub color: Color,
     pub author: Option<String>,
     pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AnnotationStatus>,
     pub kind: AnnotationKind,
 }
 
@@ -105,6 +146,8 @@ impl Annotation {
             color,
             author: None,
             created_at: None,
+            in_reply_to: None,
+            status: None,
             kind,
         }
     }
@@ -241,6 +284,8 @@ mod tests {
             },
             author: Some("tester".to_string()),
             created_at: None,
+            in_reply_to: None,
+            status: None,
             kind: AnnotationKind::Note {
                 contents: text.to_string(),
             },
