@@ -1,0 +1,171 @@
+import { VellumError } from "../errors.js";
+import type {
+  DocumentAdapter,
+  DocumentInfo,
+  EngineOptions,
+  LoadedDocumentSource,
+  PageInfo,
+  PageTextContent,
+  RenderOptions,
+  SearchOptions,
+  SearchResult,
+} from "../types.js";
+import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
+
+const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+export interface HwpWorkerClientLike {
+  init(wasmBaseUrl: string): Promise<string>;
+  open(bytes: Uint8Array, fileName: string, password?: string): Promise<DocumentInfo>;
+  renderPageSvg(pageIndex: number): Promise<string>;
+  getPageText(pageIndex: number): Promise<PageTextContent>;
+  search(query: string, options?: SearchOptions): Promise<SearchResult>;
+  dispose(): void;
+}
+
+function resolveWasmBaseUrl(assetsPath: string): string {
+  const base = assetsPath.replace(/\/+$/, "");
+  const origin = typeof location !== "undefined" ? location.href : "http://localhost/";
+  return new URL(`${base}/wasm`, origin).href;
+}
+
+function hasOle2Magic(bytes: Uint8Array): boolean {
+  if (bytes.length < OLE2_MAGIC.length) {
+    return false;
+  }
+  return OLE2_MAGIC.every((value, idx) => bytes[idx] === value);
+}
+
+async function rasterizeSvgToCanvas(
+  svg: string,
+  canvas: HTMLCanvasElement,
+  pageInfo: PageInfo,
+  options: RenderOptions,
+): Promise<void> {
+  const dpr =
+    options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
+  const rotation = options.rotation ?? 0;
+  const swapped = rotation === 90 || rotation === 270;
+  const cssWidth = Math.max(
+    1,
+    Math.round((swapped ? pageInfo.height : pageInfo.width) * options.scale),
+  );
+  const cssHeight = Math.max(
+    1,
+    Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
+  );
+
+  canvas.style.width = `${cssWidth}px`;
+  canvas.style.height = `${cssHeight}px`;
+  canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+  canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+
+  const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new VellumError("RENDER_FAILED", "Failed to rasterize HWP SVG."));
+      el.src = url;
+    });
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    const drawW = swapped ? canvas.height : canvas.width;
+    const drawH = swapped ? canvas.width : canvas.height;
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export class HwpWasmDocumentAdapter implements DocumentAdapter {
+  readonly id = "hwp-wasm";
+  private readonly workerClient: HwpWorkerClientLike;
+  private pages: PageInfo[] = [];
+  private loaded = false;
+
+  constructor(workerClient: HwpWorkerClientLike = new HwpWorkerClient()) {
+    this.workerClient = workerClient;
+  }
+
+  canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
+    const lowerMime = mimeType.toLowerCase();
+    const lowerName = fileName.toLowerCase();
+    const isHwpx = lowerName.endsWith(".hwpx") || lowerMime.includes("hwpx");
+    if (isHwpx) {
+      // Use full @rhwp/core HWPX renderer in browsers; keep lightweight OfficeDocumentAdapter in Node tests
+      return typeof Worker !== "undefined";
+    }
+    if (
+      lowerName.endsWith(".hwp") ||
+      lowerName.endsWith(".hml") ||
+      lowerMime.includes("haansofthwp") ||
+      lowerMime.includes("x-hwp") ||
+      lowerMime.includes("haansofthml")
+    ) {
+      return true;
+    }
+    return (
+      hasOle2Magic(bytes) &&
+      (!lowerMime || lowerMime === "application/octet-stream" || lowerMime.includes("hwp"))
+    );
+  }
+
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const assetsPath = options.assetsPath ?? "/vellum-assets";
+    const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
+    await this.workerClient.init(wasmBaseUrl);
+    const docInfo = await this.workerClient.open(source.bytes, source.fileName, options.password);
+    this.pages = docInfo.pages;
+    this.loaded = true;
+    return docInfo;
+  }
+
+  async renderPage(
+    pageIndex: number,
+    canvas: HTMLCanvasElement,
+    options: RenderOptions,
+  ): Promise<void> {
+    this.ensureLoaded();
+    const pageInfo = this.pages[pageIndex];
+    if (!pageInfo) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid HWP page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    const svg = await this.workerClient.renderPageSvg(pageIndex);
+    await rasterizeSvgToCanvas(svg, canvas, pageInfo, options);
+  }
+
+  async getPageText(pageIndex: number): Promise<PageTextContent> {
+    this.ensureLoaded();
+    return this.workerClient.getPageText(pageIndex);
+  }
+
+  async search(query: string, options?: SearchOptions): Promise<SearchResult> {
+    this.ensureLoaded();
+    return this.workerClient.search(query, options);
+  }
+
+  dispose(): void {
+    this.loaded = false;
+    this.pages = [];
+    this.workerClient.dispose();
+  }
+
+  private ensureLoaded(): void {
+    if (!this.loaded) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "HWP document is not loaded.");
+    }
+  }
+}

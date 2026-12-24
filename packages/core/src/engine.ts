@@ -1,3 +1,4 @@
+import { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
@@ -41,6 +42,7 @@ export class VellumEngine {
     this.adapters = [
       ...(options.adapters ?? []),
       new PdfWasmDocumentAdapter(),
+      new HwpWasmDocumentAdapter(),
       new OfficeDocumentAdapter(),
       new ImageDocumentAdapter(),
     ];
