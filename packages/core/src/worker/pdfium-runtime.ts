@@ -1,5 +1,14 @@
 import { VellumError } from "../errors.js";
-import type { DocumentInfo, OutlineItem, PageInfo, PageTextContent, Rotation } from "../types.js";
+import type {
+  DocumentInfo,
+  OutlineItem,
+  PageInfo,
+  PageTextContent,
+  Rotation,
+  SearchOptions,
+  SearchResult,
+} from "../types.js";
+import { searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
 
@@ -302,6 +311,14 @@ export class PdfiumRuntime {
     } finally {
       pdfium._FPDF_ClosePage(page);
     }
+  }
+
+  search(query: string, options?: SearchOptions): SearchResult {
+    const { pdfium } = this.requireModules();
+    if (!this.docHandle) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    return searchDocument(pdfium, this.docHandle, this.pages, query, options);
   }
 
   exportXfdf(): string {

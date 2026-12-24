@@ -1,5 +1,11 @@
 import { VellumError } from "../errors.js";
-import type { DocumentInfo, PageTextContent, Rotation } from "../types.js";
+import type {
+  DocumentInfo,
+  PageTextContent,
+  Rotation,
+  SearchOptions,
+  SearchResult,
+} from "../types.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
 interface PendingRequest {
@@ -18,6 +24,7 @@ type RequestPayload =
       rotation: Rotation;
     }
   | { type: "getPageText"; pageIndex: number }
+  | { type: "search"; query: string; options?: SearchOptions }
   | { type: "exportXfdf" }
   | { type: "close" };
 
@@ -104,6 +111,14 @@ export class PdfWorkerClient {
       throw new VellumError("UNKNOWN", "Unexpected worker response for getPageText.");
     }
     return res.content;
+  }
+
+  async search(query: string, options?: SearchOptions): Promise<SearchResult> {
+    const res = await this.send({ type: "search", query, options });
+    if (res.type !== "search") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for search.");
+    }
+    return res.result;
   }
 
   async exportXfdf(): Promise<string> {

@@ -1,0 +1,150 @@
+import type {
+  NormalizedRect,
+  PageInfo,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
+} from "../types.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+
+const FPDF_MATCHCASE = 0x00000001;
+
+export function normalizePdfRect(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+  pageWidth: number,
+  pageHeight: number,
+): NormalizedRect {
+  const safeW = pageWidth > 0 ? pageWidth : 1;
+  const safeH = pageHeight > 0 ? pageHeight : 1;
+  const minX = Math.min(left, right);
+  const maxX = Math.max(left, right);
+  const minY = Math.min(bottom, top);
+  const maxY = Math.max(bottom, top);
+  return {
+    left: minX / safeW,
+    top: (safeH - maxY) / safeH,
+    width: Math.max(0, maxX - minX) / safeW,
+    height: Math.max(0, maxY - minY) / safeH,
+  };
+}
+
+function allocUtf16LeString(pdfium: PdfiumModule, value: string): number {
+  const byteLen = (value.length + 1) * 2;
+  const ptr = pdfium._malloc(byteLen);
+  const view = new DataView(pdfium.HEAPU8.buffer, pdfium.HEAPU8.byteOffset + ptr, byteLen);
+  for (let i = 0; i < value.length; i++) {
+    view.setUint16(i * 2, value.charCodeAt(i), true);
+  }
+  view.setUint16(value.length * 2, 0, true);
+  return ptr;
+}
+
+function collectMatchRects(
+  pdfium: PdfiumModule,
+  textPage: number,
+  startIndex: number,
+  count: number,
+  rectPtr: number,
+  pageInfo: PageInfo,
+): NormalizedRect[] {
+  const rectCount = pdfium._FPDFText_CountRects(textPage, startIndex, count);
+  const rects: NormalizedRect[] = [];
+  for (let i = 0; i < rectCount; i++) {
+    const ok = pdfium._FPDFText_GetRect(
+      textPage,
+      i,
+      rectPtr,
+      rectPtr + 8,
+      rectPtr + 16,
+      rectPtr + 24,
+    );
+    if (!ok) {
+      continue;
+    }
+    const base = rectPtr >> 3;
+    const left = pdfium.HEAPF64[base];
+    const top = pdfium.HEAPF64[base + 1];
+    const right = pdfium.HEAPF64[base + 2];
+    const bottom = pdfium.HEAPF64[base + 3];
+    rects.push(normalizePdfRect(left, top, right, bottom, pageInfo.width, pageInfo.height));
+  }
+  return rects;
+}
+
+function searchSinglePage(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageInfo: PageInfo,
+  queryPtr: number,
+  flags: number,
+  rectPtr: number,
+): SearchMatch[] {
+  const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
+  if (!page) {
+    return [];
+  }
+  const textPage = pdfium._FPDFText_LoadPage(page);
+  if (!textPage) {
+    pdfium._FPDF_ClosePage(page);
+    return [];
+  }
+
+  const findHandle = pdfium._FPDFText_FindStart(textPage, queryPtr, flags, 0);
+  if (!findHandle) {
+    pdfium._FPDFText_ClosePage(textPage);
+    pdfium._FPDF_ClosePage(page);
+    return [];
+  }
+
+  const matches: SearchMatch[] = [];
+  try {
+    while (pdfium._FPDFText_FindNext(findHandle)) {
+      const startIndex = pdfium._FPDFText_GetSchResultIndex(findHandle);
+      const count = pdfium._FPDFText_GetSchCount(findHandle);
+      if (count <= 0) {
+        continue;
+      }
+      const rects = collectMatchRects(pdfium, textPage, startIndex, count, rectPtr, pageInfo);
+      if (rects.length > 0) {
+        matches.push({ pageIndex: pageInfo.pageIndex, rects });
+      }
+    }
+  } finally {
+    pdfium._FPDFText_FindClose(findHandle);
+    pdfium._FPDFText_ClosePage(textPage);
+    pdfium._FPDF_ClosePage(page);
+  }
+  return matches;
+}
+
+export function searchDocument(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: PageInfo[],
+  query: string,
+  options?: SearchOptions,
+): SearchResult {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { query, matches: [] };
+  }
+
+  const flags = options?.caseSensitive ? FPDF_MATCHCASE : 0;
+  const queryPtr = allocUtf16LeString(pdfium, trimmed);
+  const rectPtr = pdfium._malloc(32);
+  const matches: SearchMatch[] = [];
+
+  try {
+    for (const pageInfo of pages) {
+      matches.push(...searchSinglePage(pdfium, docHandle, pageInfo, queryPtr, flags, rectPtr));
+    }
+  } finally {
+    pdfium._free(rectPtr);
+    pdfium._free(queryPtr);
+  }
+
+  return { query: trimmed, matches };
+}
