@@ -8,6 +8,8 @@ const FPDF_FORMFIELD_RADIO = 3;
 const FPDF_FORMFIELD_COMBOBOX = 4;
 const FPDF_FORMFIELD_LISTBOX = 5;
 const FORM_FLAG_READONLY = 1;
+const FORM_FLAG_MULTILINE = 1 << 12;
+const FORM_FLAG_PASSWORD = 1 << 13;
 const FORM_INFO_BYTES = 160;
 
 const utf16Decoder = new TextDecoder("utf-16le");
@@ -178,6 +180,8 @@ function readWidgetField(
     checked,
     options,
     readOnly: (flags & FORM_FLAG_READONLY) !== 0,
+    ...(type === "text" && (flags & FORM_FLAG_MULTILINE) !== 0 ? { multiline: true } : {}),
+    ...(type === "text" && (flags & FORM_FLAG_PASSWORD) !== 0 ? { password: true } : {}),
   };
 }
 

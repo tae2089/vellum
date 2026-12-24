@@ -20,7 +20,6 @@ import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
 import { exportWithOptionalEncryption } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
-import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
 import {
@@ -307,15 +306,6 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.value,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
-        return;
-      }
-      case "createFormField": {
-        const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const p = pages[request.draft.pageIndex];
-        const annotIndex = p
-          ? createPdfFormWidget(pdfium, docHandle, request.draft, p.width, p.height)
-          : -1;
-        workerSelf.postMessage({ id: request.id, ok: true, type: "createFormField", annotIndex });
         return;
       }
       case "getPageLinks": {

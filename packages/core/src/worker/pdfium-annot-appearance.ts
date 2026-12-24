@@ -161,6 +161,14 @@ export function createImageObjFromRgba(
   }
 }
 
+/** Converts normalized `strokeWidth` (ratio of page width when `0 < w < 1`) into PDF points. */
+export function resolveStrokeWidthPt(strokeWidth: number, pageWidth: number): number {
+  if (strokeWidth > 0 && strokeWidth < 1) {
+    return Math.max(0.5, strokeWidth * Math.max(1, pageWidth));
+  }
+  return Math.max(0.5, strokeWidth);
+}
+
 /** Builds a stroked arrow shaft and geometric arrowhead wings at `end`. */
 export function buildArrowObjects(
   pdfium: AppearancePdfiumModule,
@@ -175,7 +183,7 @@ export function buildArrowObjects(
   ) {
     return [];
   }
-  const width = Math.max(1, strokeWidth);
+  const width = Math.max(0.5, strokeWidth);
   const shaft = pdfium._FPDFPageObj_CreateNewPath(start.x, start.y);
   if (!shaft) return [];
   pdfium._FPDFPath_LineTo(shaft, end.x, end.y);
@@ -284,7 +292,7 @@ export function buildCloudRectObjects(
   );
   pdfium._FPDFPath_Close?.(path);
   pdfium._FPDFPageObj_SetStrokeColor?.(path, color.r, color.g, color.b, color.a);
-  pdfium._FPDFPageObj_SetStrokeWidth?.(path, Math.max(1, strokeWidth));
+  pdfium._FPDFPageObj_SetStrokeWidth?.(path, Math.max(0.5, strokeWidth));
   pdfium._FPDFPath_SetDrawMode(path, 0, 1);
   return [path];
 }

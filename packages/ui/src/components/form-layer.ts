@@ -23,10 +23,25 @@ function renderFieldControl(
 ): TemplateResult | typeof nothing {
   const style = fieldStyle(field);
   if (field.type === "text") {
+    if (field.multiline) {
+      return html`
+        <textarea
+          class="form-field-input"
+          data-field-name=${field.name}
+          data-annot-index=${field.annotIndex}
+          .value=${field.value}
+          ?disabled=${field.readOnly}
+          aria-label=${field.name || "Text field"}
+          style="${style};resize:none;white-space:pre-wrap;"
+          @change=${(e: Event) =>
+            onChange(field.pageIndex, field.annotIndex, (e.target as HTMLTextAreaElement).value)}
+        ></textarea>
+      `;
+    }
     return html`
       <input
         class="form-field-input"
-        type="text"
+        type=${field.password ? "password" : "text"}
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
         .value=${field.value}

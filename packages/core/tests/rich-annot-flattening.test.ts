@@ -126,7 +126,7 @@ describe("Slice 27.1 rich annotation flattening (#345)", () => {
     expect(objs).toEqual([20]);
   });
 
-  it("detects non-ASCII CJK text and avoids garbled Helvetica emission", () => {
+  it("detects non-ASCII CJK text and rejects silent stripping without a Unicode rasterizer (#394)", () => {
     expect(isNonAsciiText("한글 메모")).toBe(true);
     expect(isNonAsciiText("Hello")).toBe(false);
     const { mod, setText } = makeMockPdfium();
@@ -139,14 +139,15 @@ describe("Slice 27.1 rich annotation flattening (#345)", () => {
       createdAt: null,
       kind: { type: "note", contents: "한글 전용" },
     };
-    const objs = createAnnotationPageObjects(
-      mod,
-      1,
-      1,
-      { pageIndex: 0, width: 612, height: 792, rotation: 0 },
-      note,
-    );
-    expect(objs).toEqual([10]);
+    expect(() =>
+      createAnnotationPageObjects(
+        mod,
+        1,
+        1,
+        { pageIndex: 0, width: 612, height: 792, rotation: 0 },
+        note,
+      ),
+    ).toThrow(/Cannot flatten non-ASCII annotation text/);
     expect(setText).not.toHaveBeenCalled();
   });
 });

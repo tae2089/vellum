@@ -99,6 +99,8 @@ export interface FormField {
   checked: boolean;
   options: string[];
   readOnly: boolean;
+  multiline?: boolean;
+  password?: boolean;
 }
 
 export interface PageLink {
