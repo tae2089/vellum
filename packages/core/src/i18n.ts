@@ -75,6 +75,25 @@ export interface VellumUiMessages {
   signatureDetails: string;
   signedDigest: string;
   coversWholeDoc: string;
+  comments: string;
+  allTypes: string;
+  allStatuses: string;
+  statusAccepted: string;
+  statusRejected: string;
+  statusCompleted: string;
+  statusNone: string;
+  replyPlaceholder: string;
+  addReply: string;
+  noAnnotations: string;
+  stamp: string;
+  watermark: string;
+  stampApproved: string;
+  stampConfidential: string;
+  stampDraft: string;
+  stampReviewed: string;
+  readOnlyMode: string;
+  authorRestricted: string;
+  filterAuthorPlaceholder: string;
 }
 
 export interface VellumMessages {
@@ -174,6 +193,25 @@ export const koMessages: VellumMessages = {
     signatureDetails: "디지털 서명 정보",
     signedDigest: "SHA-256 다이제스트",
     coversWholeDoc: "전체 문서 포함",
+    comments: "주석",
+    allTypes: "모든 유형",
+    allStatuses: "모든 상태",
+    statusAccepted: "승인됨",
+    statusRejected: "반려됨",
+    statusCompleted: "완료됨",
+    statusNone: "미지정",
+    replyPlaceholder: "답글 입력...",
+    addReply: "답글",
+    noAnnotations: "표시할 주석이 없습니다",
+    stamp: "스탬프",
+    watermark: "워터마크",
+    stampApproved: "승인",
+    stampConfidential: "대외비",
+    stampDraft: "초안",
+    stampReviewed: "검토완료",
+    readOnlyMode: "읽기 전용 모드",
+    authorRestricted: "본인 주석만 수정 가능",
+    filterAuthorPlaceholder: "작성자 필터...",
   },
 };
 
@@ -269,6 +307,25 @@ export const enMessages: VellumMessages = {
     signatureDetails: "Digital Signature Details",
     signedDigest: "SHA-256 Digest",
     coversWholeDoc: "Covers Whole Document",
+    comments: "Comments",
+    allTypes: "All Types",
+    allStatuses: "All Statuses",
+    statusAccepted: "Accepted",
+    statusRejected: "Rejected",
+    statusCompleted: "Completed",
+    statusNone: "None",
+    replyPlaceholder: "Write a reply...",
+    addReply: "Reply",
+    noAnnotations: "No annotations to show",
+    stamp: "Stamp",
+    watermark: "Watermark",
+    stampApproved: "APPROVED",
+    stampConfidential: "CONFIDENTIAL",
+    stampDraft: "DRAFT",
+    stampReviewed: "REVIEWED",
+    readOnlyMode: "Read-only mode",
+    authorRestricted: "Only author can edit",
+    filterAuthorPlaceholder: "Filter author...",
   },
 };
 

@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::annotation::{Annotation, AnnotationKind, Color, Point, Rect};
+use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Color, Point, Rect};
 use crate::xfdf::{XfdfError, unescape_xml};
 
 fn parse_attrs(raw: &str) -> Result<Vec<(String, String)>, XfdfError> {
@@ -145,6 +145,47 @@ fn parse_optional_f32(
     }
 }
 
+fn parse_status(raw: &str) -> Option<AnnotationStatus> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "accepted" => Some(AnnotationStatus::Accepted),
+        "rejected" => Some(AnnotationStatus::Rejected),
+        "cancelled" => Some(AnnotationStatus::Cancelled),
+        "completed" => Some(AnnotationStatus::Completed),
+        "none" => Some(AnnotationStatus::None),
+        _ => None,
+    }
+}
+
+fn parse_point_attr(raw: Option<&str>, label: &str) -> Result<Point, XfdfError> {
+    let text = raw.ok_or_else(|| XfdfError::Parse(format!("missing '{label}' attribute")))?;
+    let nums = parse_f32_list(text, ',')?;
+    if nums.len() != 2 {
+        return Err(XfdfError::Parse(format!("{label} expects 2 floats")));
+    }
+    Ok(Point {
+        x: nums[0],
+        y: nums[1],
+    })
+}
+
+fn parse_vertices(body: &str) -> Result<Vec<Point>, XfdfError> {
+    let Some(raw) = extract_tag_text(body, "vertices") else {
+        return Ok(Vec::new());
+    };
+    let mut points = Vec::new();
+    for pair in raw.split(';').filter(|p| !p.trim().is_empty()) {
+        let nums = parse_f32_list(pair, ',')?;
+        if nums.len() != 2 {
+            return Err(XfdfError::Parse(format!("invalid vertex '{pair}'")));
+        }
+        points.push(Point {
+            x: nums[0],
+            y: nums[1],
+        });
+    }
+    Ok(points)
+}
+
 fn build_kind(
     tag: &str,
     attrs: &[(String, String)],
@@ -160,15 +201,44 @@ fn build_kind(
         "strikeout" => Ok(AnnotationKind::StrikeOut {
             quads: parse_quads(attr_value(attrs, "coords"))?,
         }),
+        "square" if attr_value(attrs, "style") == Some("cloudy") => Ok(AnnotationKind::Cloud {
+            stroke_width: parse_optional_f32(attrs, "width", 1.5)?,
+        }),
         "square" => Ok(AnnotationKind::Rectangle {
             stroke_width: parse_optional_f32(attrs, "width", 1.0)?,
             fill: attr_value(attrs, "interior-color")
                 .and_then(|hex| Color::from_hex_and_opacity(hex, 1.0)),
         }),
+        "line" => Ok(AnnotationKind::Arrow {
+            start: parse_point_attr(attr_value(attrs, "start"), "start")?,
+            end: parse_point_attr(attr_value(attrs, "end"), "end")?,
+            stroke_width: parse_optional_f32(attrs, "width", 2.0)?,
+        }),
+        "polygon" => Ok(AnnotationKind::Polygon {
+            vertices: parse_vertices(body)?,
+            stroke_width: parse_optional_f32(attrs, "width", 2.0)?,
+        }),
         "ink" => Ok(AnnotationKind::Ink {
             strokes: parse_gestures(body)?,
             stroke_width: parse_optional_f32(attrs, "width", 2.0)?,
         }),
+        "freetext" if attr_value(attrs, "intent") == Some("FreeTextCallout") => {
+            let nums = parse_f32_list(attr_value(attrs, "callout").unwrap_or("0,0,0,0"), ',')?;
+            if nums.len() != 4 {
+                return Err(XfdfError::Parse("callout expects 4 floats".to_string()));
+            }
+            Ok(AnnotationKind::Callout {
+                text: extract_tag_text(body, "contents").unwrap_or_default(),
+                anchor: Point {
+                    x: nums[0],
+                    y: nums[1],
+                },
+                knee: Point {
+                    x: nums[2],
+                    y: nums[3],
+                },
+            })
+        }
         "freetext" => Ok(AnnotationKind::FreeText {
             text: extract_tag_text(body, "contents").unwrap_or_default(),
             font_size: parse_optional_f32(attrs, "fontsize", 12.0)?,
@@ -180,9 +250,23 @@ fn build_kind(
             overlay_text: extract_tag_text(body, "contents"),
             applied: false,
         }),
-        "stamp" => Ok(AnnotationKind::Signature {
-            image_data_url: extract_tag_text(body, "imagedata"),
+        "watermark" => Ok(AnnotationKind::Watermark {
+            text: extract_tag_text(body, "contents").unwrap_or_default(),
+            opacity: parse_optional_f32(attrs, "wm-opacity", 0.2)?,
+            rotation_deg: parse_optional_f32(attrs, "rotation", -35.0)?,
         }),
+        "stamp" => {
+            if let Some(label) = attr_value(attrs, "icon") {
+                Ok(AnnotationKind::Stamp {
+                    label: label.to_string(),
+                    image_data_url: extract_tag_text(body, "imagedata"),
+                })
+            } else {
+                Ok(AnnotationKind::Signature {
+                    image_data_url: extract_tag_text(body, "imagedata"),
+                })
+            }
+        }
         _ => Err(XfdfError::Parse(format!(
             "unsupported annotation tag <{tag}>"
         ))),
@@ -216,6 +300,10 @@ fn parse_annotation_element(
         .filter(|s| !s.is_empty())
         .map_or_else(|| Uuid::new_v4().to_string(), ToString::to_string);
     let author = attr_value(&attrs, "title").map(ToString::to_string);
+    let in_reply_to = attr_value(&attrs, "inreplyto")
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let status = attr_value(&attrs, "state").and_then(parse_status);
     let kind = build_kind(tag, &attrs, body)?;
     Ok(Annotation {
         id,
@@ -224,6 +312,8 @@ fn parse_annotation_element(
         color,
         author,
         created_at: None,
+        in_reply_to,
+        status,
         kind,
     })
 }

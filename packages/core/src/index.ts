@@ -10,6 +10,7 @@ export type {
   AnnotationKind,
   AnnotationPoint,
   AnnotationRect,
+  AnnotationStatus,
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
