@@ -23,7 +23,9 @@ export type AnnotationKind =
   | { type: "highlight"; quads: AnnotationRect[] }
   | { type: "underline"; quads: AnnotationRect[] }
   | { type: "strikeOut"; quads: AnnotationRect[] }
+  /** Normalized ratio of page width when `0 < strokeWidth < 1` (e.g. `0.004 ≈ 2.4pt` on a 600pt page); values `>= 1` are treated as PDF points. */
   | { type: "ink"; strokes: AnnotationPoint[][]; strokeWidth: number }
+  /** `strokeWidth` is a ratio of page width when `0 < strokeWidth < 1`, or PDF points when `>= 1`. */
   | { type: "rectangle"; strokeWidth: number; fill: AnnotationColor | null }
   | { type: "freeText"; text: string; fontSize: number }
   | { type: "note"; contents: string }

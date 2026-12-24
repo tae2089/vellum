@@ -93,12 +93,16 @@ export function parseXfaXml(xml: string): XfaDocumentResult {
     const name = unescapeXml(nameMatch?.[1] ?? nameMatch?.[2] ?? "");
     if (!name) continue;
     const caption = extractFirstTagText(body, "caption") || name;
+    const valueBody = body
+      .replace(/<caption\b[^>]*>[\s\S]*?<\/caption>/gi, "")
+      .replace(/<ui\b[^>]*>[\s\S]*?<\/ui>/gi, "")
+      .replace(/<font\b[^>]*>[\s\S]*?<\/font>/gi, "");
     const inlineValue =
-      extractFirstTagText(body, "value") ||
-      extractFirstTagText(body, "text") ||
-      extractFirstTagText(body, "date") ||
-      extractFirstTagText(body, "integer") ||
-      extractFirstTagText(body, "decimal");
+      extractFirstTagText(valueBody, "value") ||
+      extractFirstTagText(valueBody, "text") ||
+      extractFirstTagText(valueBody, "date") ||
+      extractFirstTagText(valueBody, "integer") ||
+      extractFirstTagText(valueBody, "decimal");
     const value = datasetValues.get(name) ?? inlineValue;
     seenNames.add(name);
     fields.push({

@@ -6,7 +6,8 @@ import {
   type VellumUiMessages,
   type XfaFieldItem,
 } from "@vellum/core";
-import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { formBuilderStyles } from "../styles/form-builder-styles.js";
 
 const FIELD_TYPES: readonly FormBuilderFieldType[] = [
   "text",
@@ -25,112 +26,7 @@ export class VellumFormBuilderElement extends LitElement {
     messages: { attribute: false },
   };
 
-  static styles = css`
-    :host {
-      display: block;
-      font-family: system-ui, -apple-system, sans-serif;
-      color: #0f172a;
-    }
-    .panel {
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      background: #ffffff;
-      padding: 12px;
-    }
-    h4 {
-      margin: 0 0 8px;
-      font-size: 13px;
-    }
-    .palette {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 10px;
-    }
-    button {
-      padding: 4px 8px;
-      border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    button.danger {
-      color: #b91c1c;
-      border-color: #fecaca;
-      background: #fef2f2;
-    }
-    .list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      margin-bottom: 10px;
-    }
-    .list-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 6px 8px;
-      border: 1px solid #e2e8f0;
-      border-radius: 6px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .list-item[data-selected="true"] {
-      border-color: #2563eb;
-      background: #eff6ff;
-    }
-    .props {
-      display: grid;
-      gap: 8px;
-      padding-top: 8px;
-      border-top: 1px solid #e2e8f0;
-      font-size: 12px;
-    }
-    .props label {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-    .props input[type="text"],
-    .props input[type="number"] {
-      padding: 5px 7px;
-      border: 1px solid #cbd5e1;
-      border-radius: 5px;
-      font-size: 12px;
-    }
-    .coords {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 6px;
-    }
-    .flags {
-      display: flex;
-      gap: 12px;
-      align-items: center;
-    }
-    .flags label {
-      flex-direction: row;
-      align-items: center;
-      gap: 4px;
-    }
-    .xfa-banner {
-      padding: 8px;
-      border-radius: 6px;
-      background: #fef3c7;
-      border: 1px solid #fcd34d;
-      color: #92400e;
-      font-size: 12px;
-      margin-bottom: 8px;
-    }
-    .xfa-row {
-      display: flex;
-      justify-content: space-between;
-      padding: 5px 8px;
-      border-bottom: 1px solid #e2e8f0;
-      font-size: 12px;
-    }
-  `;
+  static styles = formBuilderStyles;
 
   readonly controller = new FormBuilderController();
   pageIndex = 0;
@@ -141,8 +37,9 @@ export class VellumFormBuilderElement extends LitElement {
   private nextSeq = 1;
   private unsubscribe: (() => void) | null = null;
 
-  constructor() {
-    super();
+  private ensureSubscribed(): void {
+    if (this.unsubscribe) return;
+    this.drafts = this.controller.listFields();
     this.unsubscribe = this.controller.subscribe((list) => {
       this.drafts = list;
       this.dispatchEvent(
@@ -155,6 +52,16 @@ export class VellumFormBuilderElement extends LitElement {
     });
   }
 
+  constructor() {
+    super();
+    this.ensureSubscribed();
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.ensureSubscribed();
+  }
+
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.unsubscribe?.();
@@ -162,13 +69,27 @@ export class VellumFormBuilderElement extends LitElement {
   }
 
   addFieldOfType(type: FormBuilderFieldType): FormFieldDraft {
-    const seq = this.nextSeq++;
+    const existing = this.controller.listFields();
+    const existingIds = new Set(existing.map((f) => f.id));
+    let maxSeq = 0;
+    for (const f of existing) {
+      const m = /^field-(\d+)$/.exec(f.id);
+      if (m?.[1]) maxSeq = Math.max(maxSeq, Number.parseInt(m[1], 10));
+    }
+    let seq = Math.max(this.nextSeq, maxSeq + 1);
+    while (existingIds.has(`field-${seq}`)) seq += 1;
+    this.nextSeq = seq + 1;
     const draft = this.controller.addField({
       id: `field-${seq}`,
       pageIndex: this.pageIndex,
       type,
       name: `${type}_${seq}`,
-      rect: { left: 0.1, top: Math.min(0.85, 0.1 + (seq - 1) * 0.08), width: 0.3, height: 0.05 },
+      rect: {
+        left: 0.1,
+        top: Math.min(0.85, 0.1 + existing.length * 0.08),
+        width: 0.3,
+        height: 0.05,
+      },
       ...(type === "select" ? { options: ["Option 1", "Option 2"] } : {}),
     });
     this.selectedId = draft.id;

@@ -1,4 +1,5 @@
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
+import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
 import {
   type AppearancePdfiumModule,
@@ -7,6 +8,7 @@ import {
   createImageObjFromRgba,
   type DecodedRasterImage,
   isNonAsciiText,
+  resolveStrokeWidthPt,
 } from "./pdfium-annot-appearance.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import type { PdfBox } from "./pdfium-redaction.js";
@@ -108,7 +110,7 @@ function createStrokedPathObj(
   for (let i = 1; i < points.length; i++) pdfium._FPDFPath_LineTo(path, points[i].x, points[i].y);
   if (closed && typeof pdfium._FPDFPath_Close === "function") pdfium._FPDFPath_Close(path);
   pdfium._FPDFPageObj_SetStrokeColor?.(path, color.r, color.g, color.b, color.a);
-  pdfium._FPDFPageObj_SetStrokeWidth?.(path, Math.max(1, strokeWidth));
+  pdfium._FPDFPageObj_SetStrokeWidth?.(path, Math.max(0.5, strokeWidth));
   pdfium._FPDFPath_SetDrawMode(path, 0, 1);
   return path;
 }
@@ -211,7 +213,7 @@ function createInkPageObjects(
       pdfium,
       pts,
       annotation.color,
-      annotation.kind.strokeWidth,
+      resolveStrokeWidthPt(annotation.kind.strokeWidth, pageInfo.width),
       false,
     );
     if (path) objs.push(path);
@@ -251,21 +253,66 @@ function createShapeAnnotationObjects(
       toPdfPoint(pdfium, page, kind.start, pageInfo),
       toPdfPoint(pdfium, page, kind.end, pageInfo),
       color,
-      kind.strokeWidth,
+      resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
     );
   }
   if (kind.type === "polygon" && kind.vertices.length >= 2) {
     const pts = kind.vertices.map((pt) => toPdfPoint(pdfium, page, pt, pageInfo));
-    const path = createStrokedPathObj(pdfium, pts, color, kind.strokeWidth, true);
+    const path = createStrokedPathObj(
+      pdfium,
+      pts,
+      color,
+      resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
+      true,
+    );
     return path ? [path] : [];
   }
   if (kind.type === "rectangle") {
-    return createRectangleObjects(pdfium, box, color, kind.strokeWidth, kind.fill);
+    return createRectangleObjects(
+      pdfium,
+      box,
+      color,
+      resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
+      kind.fill,
+    );
   }
   if (kind.type === "cloud") {
-    return buildCloudRectObjects(pdfium, box, color, kind.strokeWidth);
+    return buildCloudRectObjects(
+      pdfium,
+      box,
+      color,
+      resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
+    );
   }
   return kind.type === "redact" ? [] : null;
+}
+
+function appendTextLabelObject(
+  pdfium: ExtendedAnnotPdfiumModule,
+  docHandle: number,
+  box: PdfBox,
+  annotation: Annotation,
+  label: string,
+  objs: number[],
+): void {
+  const { kind, color } = annotation;
+  const fontSize = kind.type === "freeText" ? kind.fontSize : kind.type === "watermark" ? 24 : 11;
+  const alpha =
+    kind.type === "watermark" ? Math.round(color.a * Math.max(0.1, kind.opacity)) : color.a;
+  if (isNonAsciiText(label)) {
+    const raster = rasterizeUnicodeAnnotText(label, box, color, fontSize, alpha);
+    if (!raster) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Cannot flatten non-ASCII annotation text without a Unicode rasterizer: "${label.slice(0, 24)}"`,
+      );
+    }
+    const imgObj = createImageObjFromRgba(pdfium, docHandle, box, raster);
+    if (imgObj) objs.push(imgObj);
+    return;
+  }
+  const textObj = createTextPageObj(pdfium, docHandle, box, label, color, fontSize, alpha);
+  if (textObj) objs.push(textObj);
 }
 
 function createTextAnnotationObjects(
@@ -290,16 +337,33 @@ function createTextAnnotationObjects(
     if (border) objs.push(border);
   }
   const label = getAnnotationContents(annotation);
-  if (!label) return objs;
-  // Standard Helvetica drops non-ASCII/CJK glyphs; skip garbled text emission unless ASCII fallback exists.
-  const safeLabel = isNonAsciiText(label) ? label.replace(/[^\x20-\x7e]/g, "").trim() : label;
-  if (!safeLabel) return objs;
-  const fontSize = kind.type === "freeText" ? kind.fontSize : kind.type === "watermark" ? 24 : 11;
-  const alpha =
-    kind.type === "watermark" ? Math.round(color.a * Math.max(0.1, kind.opacity)) : color.a;
-  const textObj = createTextPageObj(pdfium, docHandle, box, safeLabel, color, fontSize, alpha);
-  if (textObj) objs.push(textObj);
+  if (label) appendTextLabelObject(pdfium, docHandle, box, annotation, label, objs);
   return objs;
+}
+
+function rasterizeUnicodeAnnotText(
+  label: string,
+  box: PdfBox,
+  color: Annotation["color"],
+  fontSize: number,
+  alpha: number,
+): DecodedRasterImage | null {
+  if (typeof OffscreenCanvas === "undefined") return null;
+  const wPt = Math.max(16, Math.round(box.right - box.left));
+  const hPt = Math.max(16, Math.round(box.top - box.bottom));
+  const width = Math.min(2048, wPt * 2);
+  const height = Math.min(2048, hPt * 2);
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, width, height);
+  const safeSize = Math.max(6, Math.min(72, fontSize)) * 2;
+  ctx.font = `600 ${safeSize}px "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
+  ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${(alpha / 255).toFixed(3)})`;
+  ctx.textBaseline = "top";
+  ctx.fillText(label, 4, 4, Math.max(8, width - 8));
+  const img = ctx.getImageData(0, 0, width, height);
+  return { width, height, rgba: new Uint8ClampedArray(img.data) };
 }
 
 export function createAnnotationPageObjects(

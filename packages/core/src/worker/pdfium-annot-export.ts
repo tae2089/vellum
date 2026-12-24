@@ -123,14 +123,30 @@ function writeAnnotationOnPage(
     const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
     pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
     pdfium._FPDFAnnot_SetRect(annot, rectPtr);
-    pdfium._FPDFAnnot_SetColor(
-      annot,
-      FPDFANNOT_COLORTYPE_COLOR,
-      annotation.color.r,
-      annotation.color.g,
-      annotation.color.b,
-      annotation.color.a,
-    );
+    if (annotation.kind.type === "freeText") {
+      // FreeText `/C` paints an opaque background box in PDFium; use `/DA` for colored text on transparent bg (#395).
+      const r = (annotation.color.r / 255).toFixed(3);
+      const g = (annotation.color.g / 255).toFixed(3);
+      const b = (annotation.color.b / 255).toFixed(3);
+      const da = `/Helv ${Math.max(6, Math.min(72, annotation.kind.fontSize))} Tf ${r} ${g} ${b} rg`;
+      const daKeyPtr = allocBytes(pdfium, utf8Encoder.encode("DA"));
+      const daValPtr = allocUtf16(pdfium, da);
+      try {
+        pdfium._FPDFAnnot_SetStringValue(annot, daKeyPtr, daValPtr);
+      } finally {
+        pdfium._free(daKeyPtr);
+        pdfium._free(daValPtr);
+      }
+    } else {
+      pdfium._FPDFAnnot_SetColor(
+        annot,
+        FPDFANNOT_COLORTYPE_COLOR,
+        annotation.color.r,
+        annotation.color.g,
+        annotation.color.b,
+        annotation.color.a,
+      );
+    }
 
     const contents = getAnnotationContents(annotation);
     if (contents !== null) {
