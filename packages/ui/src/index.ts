@@ -1,4 +1,5 @@
 export * from "@vellum/core";
+export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
 export {
   type DiffViewMode,
   formatDiffSummary,
