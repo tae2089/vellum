@@ -2,7 +2,26 @@
 
 Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchmark.mjs`](../scripts/run-perf-benchmark.mjs)) on `2026-12-24` (macOS, local Vite dev server with COOP/COEP headers, Playwright `chromium` and `webkit`).
 
-## Baseline Summary
+## Latest Summary (`2026-12-24`, After `#105`)
+
+| Browser      | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU Canvases | Plain / Regex Search (ms) | 500p Heap (MB) | 20.6 MB Local / Range TTFP (ms) |
+| ------------ | -------------: | ------------------: | -----------: | ------------------------: | -------------: | ------------------------------: |
+| **chromium** |             93 |             10 / 15 |            8 |                     7 / 9 |          12.78 |                        766 / 59 |
+| **webkit**   |            123 |             29 / 31 |           13 |                     5 / 8 |            n/a |                        396 / 83 |
+
+### Before vs After Optimization (`#105`: instant far-scroll + lazy thumbnails + `renderPageNow`)
+
+| Metric                      |     Chromium Before → After |      WebKit Before → After |
+| --------------------------- | --------------------------: | -------------------------: |
+| **500p Jump Avg (ms)**      | 1317 → **10** (131× faster) | 258 → **29** (8.9× faster) |
+| **500p Jump P95 (ms)**      |  1318 → **15** (88× faster) | 268 → **31** (8.6× faster) |
+| **500p TTFP (ms)**          |         140 → **93** (-34%) |       177 → **123** (-31%) |
+| **500p JS Heap (MB)**       |    20.69 → **12.78** (-38%) |                        n/a |
+| **500p Active Canvases**    |                  14 → **8** |                14 → **13** |
+| **20.6 MB Range TTFP (ms)** |          99 → **59** (-40%) |        129 → **83** (-36%) |
+| **120p Stress E2E**         |           ~8.4s → **0.79s** |           ~2.5s → **1.3s** |
+
+## Initial Baseline (`#87`, Before `#105`)
 
 | Browser      | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU Canvases | Plain / Regex Search (ms) | 500p Heap (MB) | 20.6 MB Local / Range TTFP (ms) |
 | ------------ | -------------: | ------------------: | -----------: | ------------------------: | -------------: | ------------------------------: |

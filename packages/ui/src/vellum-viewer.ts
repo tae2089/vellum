@@ -208,6 +208,12 @@ export class VellumViewerElement extends LitElement {
   goToPage(pageNumber: number): void {
     this.engine.setCurrentPage(pageNumber);
     scrollToPageSlot(this.renderRoot, pageNumber);
+    this.renderer.renderPageNow(
+      this.renderRoot,
+      this.viewerState.currentPage - 1,
+      this.engine,
+      () => this.requestUpdate(),
+    );
     this.emit("page-change", { page: this.viewerState.currentPage });
   }
 
