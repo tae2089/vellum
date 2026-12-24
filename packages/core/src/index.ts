@@ -1,3 +1,17 @@
+export {
+  type AcroFormFieldRule,
+  type AcroFormScriptResult,
+  type AcroFormValidationResult,
+  type AfSimpleOp,
+  afNumberFormat,
+  afPercentFormat,
+  afRangeValidate,
+  afSimpleCalculate,
+  evaluateFormCalculations,
+  evaluateSafeArithmetic,
+  executeAcroFormScript,
+  type FormEvaluationResult,
+} from "./acroform-js.js";
 export { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
 export {
   applyDocxParagraphEdits,
