@@ -2,9 +2,16 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
+use crate::sha256::{Sha256, digest_hex};
+
+pub use crate::x509_chain::{
+    evaluate_certificate_chain, evaluate_certificate_chain_at, has_catalog_dss, has_doc_timestamp,
+    order_certificate_chain, parse_asn1_time,
+};
+
 const OID_COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
 const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
-const OID_TIMESTAMP_TOKEN: &[u8] = &[
+pub(crate) const OID_TIMESTAMP_TOKEN: &[u8] = &[
     0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x0E,
 ];
 
@@ -12,6 +19,8 @@ const OID_TIMESTAMP_TOKEN: &[u8] = &[
 #[serde(rename_all = "camelCase")]
 pub struct X509CertificateInfo {
     pub serial_hex: String,
+    #[serde(default)]
+    pub fingerprint_sha256: String,
     pub subject_cn: Option<String>,
     pub issuer_cn: Option<String>,
     pub not_before: Option<String>,
@@ -37,13 +46,13 @@ pub struct CertificateChainReport {
     pub ltv: LtvStatus,
 }
 
-struct DerTlv<'a> {
-    tag: u8,
-    value: &'a [u8],
-    rest: &'a [u8],
+pub(crate) struct DerTlv<'a> {
+    pub(crate) tag: u8,
+    pub(crate) value: &'a [u8],
+    pub(crate) rest: &'a [u8],
 }
 
-fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
+pub(crate) fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
     if input.len() < 2 {
         return None;
     }
@@ -73,7 +82,7 @@ fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
     })
 }
 
-fn bytes_to_hex(bytes: &[u8]) -> String {
+pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         let _ = write!(out, "{b:02x}");
@@ -81,7 +90,7 @@ fn bytes_to_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+pub(crate) fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
@@ -101,13 +110,12 @@ fn extract_cn_from_name(name_der: &[u8]) -> Option<String> {
             let Some(oid) = read_tlv(attr_seq.value) else {
                 continue;
             };
-            if oid.tag == 0x06 && oid.value == OID_COMMON_NAME {
-                let Some(val) = read_tlv(oid.rest) else {
-                    continue;
-                };
-                if let Ok(s) = std::str::from_utf8(val.value) {
-                    return Some(s.to_string());
-                }
+            if oid.tag == 0x06
+                && oid.value == OID_COMMON_NAME
+                && let Some(val) = read_tlv(oid.rest)
+                && let Ok(s) = std::str::from_utf8(val.value)
+            {
+                return Some(s.to_string());
             }
         }
     }
@@ -130,12 +138,57 @@ fn parse_validity(validity_der: &[u8]) -> (Option<String>, Option<String>) {
     (nb, na)
 }
 
+/// Strictly parses the X.509 v3 `[3]` Extensions -> `BasicConstraints` (`2.5.29.19`) -> `cA` boolean.
 fn detect_basic_constraints_ca(tbs_rest: &[u8]) -> bool {
-    if !contains_subslice(tbs_rest, OID_BASIC_CONSTRAINTS) {
+    let mut cur = tbs_rest;
+    while let Some(item) = read_tlv(cur) {
+        cur = item.rest;
+        if item.tag != 0xA3 {
+            continue;
+        }
+        let Some(exts_seq) = read_tlv(item.value) else {
+            return false;
+        };
+        if exts_seq.tag != 0x30 {
+            return false;
+        }
+        let mut ext_cur = exts_seq.value;
+        while let Some(ext) = read_tlv(ext_cur) {
+            ext_cur = ext.rest;
+            if ext.tag != 0x30 {
+                continue;
+            }
+            let Some(oid) = read_tlv(ext.value) else {
+                continue;
+            };
+            if oid.tag != 0x06 || oid.value != OID_BASIC_CONSTRAINTS {
+                continue;
+            }
+            let mut next = read_tlv(oid.rest);
+            // Skip optional `critical BOOLEAN` field inside Extension.
+            if let Some(ref maybe_crit) = next
+                && maybe_crit.tag == 0x01
+            {
+                next = read_tlv(maybe_crit.rest);
+            }
+            let Some(ext_val) = next else {
+                return false;
+            };
+            if ext_val.tag != 0x04 {
+                return false;
+            }
+            let Some(bc_seq) = read_tlv(ext_val.value) else {
+                return false;
+            };
+            if bc_seq.tag != 0x30 {
+                return false;
+            }
+            return read_tlv(bc_seq.value)
+                .is_some_and(|ca_bool| ca_bool.tag == 0x01 && ca_bool.value == [0xFF]);
+        }
         return false;
     }
-    // Look for ASN.1 BOOLEAN TRUE (0x01 0x01 0xFF) following BasicConstraints OID.
-    contains_subslice(tbs_rest, &[0x01, 0x01, 0xFF])
+    false
 }
 
 /// Parses an ASN.1 DER-encoded X.509 certificate into structured metadata.
@@ -145,6 +198,7 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
     if cert_seq.tag != 0x30 {
         return None;
     }
+    let cert_len = der.len() - cert_seq.rest.len();
     let tbs = read_tlv(cert_seq.value)?;
     if tbs.tag != 0x30 {
         return None;
@@ -163,19 +217,10 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
     }
 
     let sig_alg = read_tlv(serial.rest)?;
-    if sig_alg.tag != 0x30 {
-        return None;
-    }
     let issuer = read_tlv(sig_alg.rest)?;
-    if issuer.tag != 0x30 {
-        return None;
-    }
     let validity = read_tlv(issuer.rest)?;
-    if validity.tag != 0x30 {
-        return None;
-    }
     let subject = read_tlv(validity.rest)?;
-    if subject.tag != 0x30 {
+    if sig_alg.tag != 0x30 || issuer.tag != 0x30 || validity.tag != 0x30 || subject.tag != 0x30 {
         return None;
     }
 
@@ -183,10 +228,15 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
     let issuer_cn = extract_cn_from_name(issuer.value);
     let (not_before, not_after) = parse_validity(validity.value);
     let self_signed = subject_cn.is_some() && subject_cn == issuer_cn;
-    let is_ca = detect_basic_constraints_ca(subject.rest) || self_signed;
+    let is_ca = detect_basic_constraints_ca(subject.rest);
+
+    let mut hasher = Sha256::new();
+    hasher.update(&der[..cert_len]);
+    let fingerprint_sha256 = digest_hex(&hasher.finalize());
 
     Some(X509CertificateInfo {
         serial_hex: bytes_to_hex(serial.value),
+        fingerprint_sha256,
         subject_cn,
         issuer_cn,
         not_before,
@@ -220,7 +270,6 @@ fn parse_x509_from_inner_seq(cert_inner: &[u8]) -> Option<X509CertificateInfo> {
     if tbs.tag != 0x30 {
         return None;
     }
-    // Check that TBSCertificate is followed by signatureAlgorithm SEQUENCE.
     let sig_alg = read_tlv(tbs.rest)?;
     if sig_alg.tag != 0x30 {
         return None;
@@ -249,136 +298,55 @@ fn encode_der_len(len: usize, out: &mut Vec<u8>) {
     }
 }
 
+/// Attempts to locate the signer's certificate serial hex from CMS `SignedData.signerInfos`.
+#[must_use]
+pub fn extract_cms_signer_serial(cms_der: &[u8]) -> Option<String> {
+    let content_info = read_tlv(cms_der)?;
+    if content_info.tag != 0x30 {
+        return None;
+    }
+    let content_oid = read_tlv(content_info.value)?;
+    let explicit_signed = read_tlv(content_oid.rest)?;
+    if explicit_signed.tag != 0xA0 {
+        return None;
+    }
+    let signed_data = read_tlv(explicit_signed.value)?;
+    if signed_data.tag != 0x30 {
+        return None;
+    }
+    let mut cur = signed_data.value;
+    let mut last_set: Option<&[u8]> = None;
+    while let Some(field) = read_tlv(cur) {
+        cur = field.rest;
+        if field.tag == 0x31 {
+            last_set = Some(field.value);
+        }
+    }
+    let signer_info = read_tlv(last_set?)?;
+    if signer_info.tag != 0x30 {
+        return None;
+    }
+    let version = read_tlv(signer_info.value)?;
+    if version.tag != 0x02 {
+        return None;
+    }
+    let sid = read_tlv(version.rest)?;
+    if sid.tag != 0x30 {
+        return None;
+    }
+    let issuer = read_tlv(sid.value)?;
+    let serial = read_tlv(issuer.rest)?;
+    if serial.tag == 0x02 {
+        Some(bytes_to_hex(serial.value))
+    } else {
+        None
+    }
+}
+
 /// Extracts embedded X.509 certificates from a DER-encoded PKCS#7/CMS payload.
 #[must_use]
 pub fn extract_x509_from_pkcs7(cms_der: &[u8]) -> Vec<X509CertificateInfo> {
     let mut certs = Vec::new();
     scan_der_for_certs(cms_der, &mut certs, 0);
     certs
-}
-
-/// Evaluates CA trust-chain linkage, revocation status, and LTV readiness.
-#[must_use]
-pub fn evaluate_certificate_chain(
-    certs: &[X509CertificateInfo],
-    trusted_roots: &[&str],
-    pdf_bytes: &[u8],
-    cms_der: &[u8],
-) -> CertificateChainReport {
-    let has_dss = contains_subslice(pdf_bytes, b"/DSS");
-    let has_timestamp_token = contains_subslice(cms_der, OID_TIMESTAMP_TOKEN)
-        || contains_subslice(pdf_bytes, b"/DocTimeStamp");
-    let ltv = LtvStatus {
-        has_dss,
-        has_timestamp_token,
-        ltv_enabled: has_dss && has_timestamp_token,
-    };
-
-    if certs.is_empty() {
-        return CertificateChainReport {
-            certificates: Vec::new(),
-            chain_status: "no_certificate".to_string(),
-            revocation_status: "not_checked".to_string(),
-            ltv,
-        };
-    }
-
-    let mut linked = true;
-    for pair in certs.windows(2) {
-        if pair[0].issuer_cn != pair[1].subject_cn || !pair[1].is_ca {
-            linked = false;
-            break;
-        }
-    }
-
-    let top = &certs[certs.len() - 1];
-    let root_trusted = top
-        .subject_cn
-        .as_deref()
-        .is_some_and(|cn| trusted_roots.contains(&cn));
-
-    let chain_status = if !linked {
-        "broken_chain"
-    } else if root_trusted {
-        "trusted_ca"
-    } else if top.self_signed {
-        "self_signed_untrusted"
-    } else {
-        "untrusted_root"
-    };
-
-    CertificateChainReport {
-        certificates: certs.to_vec(),
-        chain_status: chain_status.to_string(),
-        revocation_status: "not_checked".to_string(),
-        ltv,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tlv(tag: u8, value: &[u8]) -> Vec<u8> {
-        let mut out = vec![tag];
-        encode_der_len(value.len(), &mut out);
-        out.extend_from_slice(value);
-        out
-    }
-
-    fn rdn_cn(cn: &str) -> Vec<u8> {
-        let oid = tlv(0x06, OID_COMMON_NAME);
-        let val = tlv(0x0C, cn.as_bytes());
-        let mut attr = oid;
-        attr.extend_from_slice(&val);
-        let set = tlv(0x31, &tlv(0x30, &attr));
-        tlv(0x30, &set)
-    }
-
-    fn make_cert(serial: &[u8], issuer: &str, subject: &str, is_ca: bool) -> Vec<u8> {
-        let mut tbs = Vec::new();
-        tbs.extend_from_slice(&tlv(0x02, serial));
-        tbs.extend_from_slice(&tlv(0x30, &[])); // sigAlg
-        tbs.extend_from_slice(&rdn_cn(issuer));
-        let mut validity = tlv(0x17, b"260101000000Z");
-        validity.extend_from_slice(&tlv(0x17, b"300101000000Z"));
-        tbs.extend_from_slice(&tlv(0x30, &validity));
-        tbs.extend_from_slice(&rdn_cn(subject));
-        if is_ca {
-            let mut ext = tlv(0x06, OID_BASIC_CONSTRAINTS);
-            ext.extend_from_slice(&tlv(0x01, &[0xFF]));
-            tbs.extend_from_slice(&tlv(0xA3, &tlv(0x30, &ext)));
-        }
-        let mut cert_inner = tlv(0x30, &tbs);
-        cert_inner.extend_from_slice(&tlv(0x30, &[])); // outer sigAlg
-        tlv(0x30, &cert_inner)
-    }
-
-    #[test]
-    fn parses_x509_and_evaluates_ca_chain_and_ltv() {
-        let leaf = make_cert(&[0x01, 0xAB], "Vellum Root CA", "Alice Kim", false);
-        let root = make_cert(&[0x00, 0x01], "Vellum Root CA", "Vellum Root CA", true);
-
-        let parsed_leaf = parse_x509_certificate(&leaf).expect("leaf cert");
-        assert_eq!(parsed_leaf.subject_cn.as_deref(), Some("Alice Kim"));
-        assert_eq!(parsed_leaf.issuer_cn.as_deref(), Some("Vellum Root CA"));
-        assert_eq!(parsed_leaf.serial_hex, "01ab");
-        assert!(!parsed_leaf.self_signed);
-        assert!(!parsed_leaf.is_ca);
-
-        let mut cms_certs = leaf;
-        cms_certs.extend_from_slice(&root);
-        let cms = tlv(0x30, &tlv(0xA0, &cms_certs));
-        let extracted = extract_x509_from_pkcs7(&cms);
-        assert_eq!(extracted.len(), 2);
-
-        let report = evaluate_certificate_chain(
-            &extracted,
-            &["Vellum Root CA"],
-            b"%PDF-1.7 /DSS /DocTimeStamp",
-            &cms,
-        );
-        assert_eq!(report.chain_status, "trusted_ca");
-        assert!(report.ltv.ltv_enabled);
-    }
 }

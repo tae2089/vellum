@@ -93,14 +93,18 @@ export {
   measurePolygonArea,
 } from "./measurement.js";
 export {
+  type DocumentOcrOptions,
   type DocumentOcrPageTask,
+  type DocumentOcrReport,
   type MergeOcrOptions,
   mergeOcrWithPageText,
+  type OcrPageFailure,
   type OcrPageInput,
   type OcrPageResult,
   type OcrProvider,
   type OcrWordBox,
   runDocumentOcr,
+  runDocumentOcrWithReport,
   searchMergedPages,
 } from "./ocr.js";
 export {

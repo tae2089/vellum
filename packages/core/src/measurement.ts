@@ -109,16 +109,51 @@ export function exportMeasurementsJson(items: MeasurementItem[]): string {
   return JSON.stringify({ version: 1, measurements: items }, null, 2);
 }
 
+const VALID_MEASUREMENT_KINDS = new Set<MeasurementKind>(["distance", "perimeter", "area"]);
+const VALID_MEASUREMENT_UNITS = new Set<MeasurementUnit>(["px", "mm", "cm", "in", "m", "ft"]);
+
+function isValidPoint(value: unknown): value is MeasurementPoint {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as MeasurementPoint).x === "number" &&
+    Number.isFinite((value as MeasurementPoint).x) &&
+    typeof (value as MeasurementPoint).y === "number" &&
+    Number.isFinite((value as MeasurementPoint).y)
+  );
+}
+
+function isValidScale(value: unknown): value is MeasurementScale {
+  if (typeof value !== "object" || value === null) return false;
+  const s = value as MeasurementScale;
+  return (
+    typeof s.pixelsPerUnit === "number" &&
+    Number.isFinite(s.pixelsPerUnit) &&
+    s.pixelsPerUnit > 0 &&
+    VALID_MEASUREMENT_UNITS.has(s.unit)
+  );
+}
+
+function isValidMeasurementItem(item: unknown): item is MeasurementItem {
+  if (typeof item !== "object" || item === null) return false;
+  const m = item as MeasurementItem;
+  return (
+    typeof m.id === "string" &&
+    m.id.length > 0 &&
+    typeof m.pageIndex === "number" &&
+    Number.isInteger(m.pageIndex) &&
+    m.pageIndex >= 0 &&
+    VALID_MEASUREMENT_KINDS.has(m.kind) &&
+    Array.isArray(m.points) &&
+    m.points.every(isValidPoint) &&
+    isValidScale(m.scale)
+  );
+}
+
 export function importMeasurementsJson(json: string): MeasurementItem[] {
   const parsed = JSON.parse(json) as { measurements?: unknown };
   if (!parsed || !Array.isArray(parsed.measurements)) return [];
-  return parsed.measurements.filter(
-    (item): item is MeasurementItem =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as MeasurementItem).id === "string" &&
-      Array.isArray((item as MeasurementItem).points),
-  );
+  return parsed.measurements.filter(isValidMeasurementItem);
 }
 
 function escapeXmlAttr(value: string): string {

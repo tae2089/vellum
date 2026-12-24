@@ -1,3 +1,4 @@
+import { buildOfficeSearchRegex, findPageTextMatches } from "./adapters/office-adapter.js";
 import type {
   NormalizedRect,
   PageTextContent,
@@ -146,49 +147,82 @@ export function mergeOcrWithPageText(
   };
 }
 
+export interface OcrPageFailure {
+  pageIndex: number;
+  error: string;
+}
+
+export interface DocumentOcrOptions extends MergeOcrOptions {
+  onPageError?: (failure: OcrPageFailure) => void;
+}
+
+export interface DocumentOcrReport {
+  pages: PageTextContent[];
+  failures: OcrPageFailure[];
+}
+
+/**
+ * Runs an `OcrProvider` over the given scanned pages, preserving successful results
+ * and existing page text when individual pages fail.
+ */
+export async function runDocumentOcrWithReport(
+  pages: DocumentOcrPageTask[],
+  provider: OcrProvider,
+  options: DocumentOcrOptions = {},
+): Promise<DocumentOcrReport> {
+  const merged: PageTextContent[] = [];
+  const failures: OcrPageFailure[] = [];
+  for (const task of pages) {
+    try {
+      const ocrResult = await provider.recognizePage(task.input);
+      merged.push(mergeOcrWithPageText(task.existing, ocrResult, options));
+    } catch (err) {
+      const failure: OcrPageFailure = {
+        pageIndex: task.existing.pageIndex,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      failures.push(failure);
+      options.onPageError?.(failure);
+      merged.push({
+        pageIndex: task.existing.pageIndex,
+        pageWidth: task.existing.pageWidth,
+        pageHeight: task.existing.pageHeight,
+        fullText: task.existing.fullText,
+        spans: task.existing.spans.map((s) => ({ ...s, rect: { ...s.rect } })),
+      });
+    }
+  }
+  return { pages: merged, failures };
+}
+
 /**
  * Runs an `OcrProvider` over the given scanned pages and merges results into each page's text layer.
  */
 export async function runDocumentOcr(
   pages: DocumentOcrPageTask[],
   provider: OcrProvider,
-  options: MergeOcrOptions = {},
+  options: DocumentOcrOptions = {},
 ): Promise<PageTextContent[]> {
-  const merged: PageTextContent[] = [];
-  for (const task of pages) {
-    const ocrResult = await provider.recognizePage(task.input);
-    merged.push(mergeOcrWithPageText(task.existing, ocrResult, options));
-  }
-  return merged;
+  const report = await runDocumentOcrWithReport(pages, provider, options);
+  return report.pages;
 }
 
 /**
- * Searches merged OCR + native `PageTextContent[]` pages and returns highlight rects.
+ * Searches merged OCR + native `PageTextContent[]` pages supporting literal, whole-word,
+ * regex, and multi-word phrase queries within each page.
  */
 export function searchMergedPages(
   pages: PageTextContent[],
   query: string,
   options: SearchOptions = {},
 ): SearchResult {
-  const trimmed = query.trim();
-  if (!trimmed) {
+  const regex = buildOfficeSearchRegex(query, options);
+  if (!regex) {
     return { query, matches: [] };
   }
-  const needle = options.caseSensitive ? trimmed : trimmed.toLowerCase();
   const matches: SearchMatch[] = [];
-
   for (const page of pages) {
-    const rects: NormalizedRect[] = [];
-    for (const span of page.spans) {
-      const hay = options.caseSensitive ? span.text : span.text.toLowerCase();
-      if (hay.includes(needle)) {
-        rects.push({ ...span.rect });
-      }
-    }
-    if (rects.length > 0) {
-      matches.push({ pageIndex: page.pageIndex, rects });
-    }
+    matches.push(...findPageTextMatches(page.pageIndex, page.fullText, page.spans, regex));
   }
-
   return { query, matches };
 }

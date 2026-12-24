@@ -7,9 +7,13 @@ import {
   computeUserEntry,
   concatBytes,
   deriveObjectKey,
-  md5Bytes,
   rc4Transform,
 } from "./pdf-crypto.js";
+import {
+  hasTrailerEncryptEntry,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "./pdf-object-parser.js";
 import type { PdfEncryptionOptions } from "./types.js";
 
 export interface PdfEncryptionResult {
@@ -17,12 +21,6 @@ export interface PdfEncryptionResult {
   permissionFlags: number;
   documentIdHex: string;
   encryptObjectNumber: number;
-}
-
-interface ParsedIndirectObject {
-  objectNumber: number;
-  generationNumber: number;
-  bodyBytes: Uint8Array;
 }
 
 const ASCII_ENCODER = new TextEncoder();
@@ -127,12 +125,24 @@ function encryptDictStrings(dictText: string, objKey: Uint8Array): string {
       i = end;
       continue;
     }
-    const closeIdx = ch === "<" && dictText[i + 1] !== "<" ? dictText.indexOf(">", i + 1) : -1;
-    if (closeIdx !== -1) {
-      const encrypted = rc4Transform(objKey, parseHexToBytes(dictText.slice(i + 1, closeIdx)));
-      out += `<${bytesToHex(encrypted).toUpperCase()}>`;
-      i = closeIdx + 1;
+    if (ch === "<" && dictText[i + 1] === "<") {
+      out += "<<";
+      i += 2;
       continue;
+    }
+    if (ch === ">" && dictText[i + 1] === ">") {
+      out += ">>";
+      i += 2;
+      continue;
+    }
+    if (ch === "<") {
+      const closeIdx = dictText.indexOf(">", i + 1);
+      if (closeIdx !== -1) {
+        const encrypted = rc4Transform(objKey, parseHexToBytes(dictText.slice(i + 1, closeIdx)));
+        out += `<${bytesToHex(encrypted).toUpperCase()}>`;
+        i = closeIdx + 1;
+        continue;
+      }
     }
     out += ch;
     i++;
@@ -140,81 +150,25 @@ function encryptDictStrings(dictText: string, objKey: Uint8Array): string {
   return out;
 }
 
-function findBytesIndex(haystack: Uint8Array, needle: Uint8Array, fromIndex = 0): number {
-  const limit = haystack.length - needle.length;
-  for (let i = fromIndex; i <= limit; i++) {
-    let match = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) {
-        match = false;
-        break;
-      }
-    }
-    if (match) {
-      return i;
-    }
-  }
-  return -1;
-}
-
 function encryptObjectBody(bodyBytes: Uint8Array, objKey: Uint8Array): Uint8Array {
-  const streamToken = ASCII_ENCODER.encode("stream");
-  const endstreamToken = ASCII_ENCODER.encode("endstream");
-  const streamIdx = findBytesIndex(bodyBytes, streamToken);
-  if (streamIdx === -1) {
+  const split = splitObjectStream(bodyBytes);
+  if (!split) {
     return encodeLatin1(encryptDictStrings(decodeLatin1(bodyBytes), objKey));
   }
-
-  let dataStart = streamIdx + streamToken.length;
-  if (bodyBytes[dataStart] === 0x0d && bodyBytes[dataStart + 1] === 0x0a) {
-    dataStart += 2;
-  } else if (bodyBytes[dataStart] === 0x0a || bodyBytes[dataStart] === 0x0d) {
-    dataStart += 1;
-  }
-
-  const endIdx = findBytesIndex(bodyBytes, endstreamToken, dataStart);
-  if (endIdx === -1) {
-    return encodeLatin1(encryptDictStrings(decodeLatin1(bodyBytes), objKey));
-  }
-
-  let dataEnd = endIdx;
-  if (dataEnd > dataStart && bodyBytes[dataEnd - 1] === 0x0a) {
-    dataEnd--;
-    if (dataEnd > dataStart && bodyBytes[dataEnd - 1] === 0x0d) {
-      dataEnd--;
-    }
-  }
-
   const headerPart = encodeLatin1(
-    encryptDictStrings(decodeLatin1(bodyBytes.subarray(0, streamIdx)), objKey),
+    encryptDictStrings(decodeLatin1(bodyBytes.subarray(0, split.streamTokenStart)), objKey),
   );
-  const encryptedStream = rc4Transform(objKey, bodyBytes.subarray(dataStart, dataEnd));
+  const encryptedStream = rc4Transform(objKey, bodyBytes.subarray(split.dataStart, split.dataEnd));
   const streamPrefix = ASCII_ENCODER.encode("stream\n");
   const streamSuffix = ASCII_ENCODER.encode("\nendstream");
-  const tailPart = bodyBytes.subarray(endIdx + endstreamToken.length);
+  const tailPart = bodyBytes.subarray(split.endstreamEnd);
   return concatBytes([headerPart, streamPrefix, encryptedStream, streamSuffix, tailPart]);
 }
 
-function parseIndirectObjects(pdfBytes: Uint8Array): ParsedIndirectObject[] {
-  const text = decodeLatin1(pdfBytes);
-  const objects = new Map<number, ParsedIndirectObject>();
-  const objRegex = /(\d+)\s+(\d+)\s+obj\b/g;
-  const endobjToken = ASCII_ENCODER.encode("endobj");
-
-  for (let match = objRegex.exec(text); match !== null; match = objRegex.exec(text)) {
-    const objectNumber = Number.parseInt(match[1] ?? "0", 10);
-    const generationNumber = Number.parseInt(match[2] ?? "0", 10);
-    const bodyStart = match.index + match[0].length;
-    const endObjIdx = findBytesIndex(pdfBytes, endobjToken, bodyStart);
-    if (endObjIdx === -1) {
-      continue;
-    }
-    const bodyBytes = pdfBytes.subarray(bodyStart, endObjIdx);
-    objects.set(objectNumber, { objectNumber, generationNumber, bodyBytes });
-    objRegex.lastIndex = endObjIdx + endobjToken.length;
-  }
-
-  return Array.from(objects.values()).sort((a, b) => a.objectNumber - b.objectNumber);
+function generateRandomDocumentId(): Uint8Array {
+  const id = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(id);
+  return id;
 }
 
 function extractTrailerRefs(text: string): { rootRef: string; infoRef: string | null } {
@@ -253,17 +207,18 @@ export function encryptPdfBytes(
   }
 
   const fullText = decodeLatin1(pdfBytes);
+  if (hasTrailerEncryptEntry(fullText)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot encrypt an already-encrypted PDF without decrypted bytes.",
+    );
+  }
   const { rootRef, infoRef } = extractTrailerRefs(fullText);
 
   const documentId =
     options.documentId && options.documentId.length === 16
       ? options.documentId
-      : md5Bytes(
-          concatBytes([
-            pdfBytes.subarray(0, Math.min(pdfBytes.length, 256)),
-            ASCII_ENCODER.encode(options.userPassword),
-          ]),
-        );
+      : generateRandomDocumentId();
   const documentIdHex = bytesToHex(documentId).toUpperCase();
 
   const permissionFlags = computePdfPermissionFlags(options.permissions);

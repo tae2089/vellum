@@ -198,11 +198,12 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
   const recorded = await page.evaluate(
     () => (window as unknown as Record<string, string[]>).__phase21Events,
   );
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   expect(recorded).toEqual([
     "encrypt:open-2026:owner-admin:print=true:copy=false",
     "signed:f1:Kim Taebin",
-    `signed:f2:${todayIso}`,
+    `signed:f2:${todayLocal}`,
     "signed:f3:LJ",
   ]);
   expect(pageErrors).toEqual([]);

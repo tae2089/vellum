@@ -114,6 +114,8 @@ describe("RangeChunkReader", () => {
     const info = await reader.init();
     expect(info.rangeSupported).toBe(false);
     expect(info.linearized).toBe(true);
+    expect(reader.getStats().requestCount).toBe(2); // HEAD + single GET (no double download, #239)
+    expect(reader.getStats().bytesFetched).toBe(2048);
     expect(await reader.readSlice(0, 16)).toEqual(data.slice(0, 16));
   });
 });
