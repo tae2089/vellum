@@ -17,6 +17,7 @@ import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import type { StampPreset } from "./annotation-presets.js";
 import { readSelectedTextFile, takeSelectedFile } from "./document-io.js";
 import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
@@ -77,6 +78,7 @@ export interface ViewerShellHost {
   handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
   handleAnnotPointerEnd: () => void;
   onJumpToAnnotation: (annot: Annotation) => void;
+  onAddWatermark: () => void;
   onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;
   onSubmitReply: (parentId: string, contents: string) => void;
   requestUpdate: () => void;
@@ -172,6 +174,11 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.annotations.setTool(tool);
       host.requestUpdate();
     },
+    onStampPresetChange: (preset: StampPreset) => {
+      host.annotations.stampPreset = preset;
+      host.requestUpdate();
+    },
+    onAddWatermark: host.onAddWatermark,
     onSignatureApply: host.applySignature,
     onSignatureClose: host.closeSignatureModal,
     onToggleSignaturePanel: host.toggleSignaturePanel,

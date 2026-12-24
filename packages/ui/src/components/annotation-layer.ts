@@ -7,6 +7,7 @@ import {
   toDisplayPoint,
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
+import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
   pageIndex: number;
@@ -202,7 +203,7 @@ function renderAnnotationItem(
       `;
     }
     default:
-      return nothing;
+      return renderExtendedShape(annot, selectedClass, rotation, selectClick);
   }
 }
 

@@ -257,6 +257,34 @@ export const annotationStyles = css`
     flex: 1;
   }
 
+  .annot-stamp {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2.5px solid currentColor;
+    border-radius: 4px;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    background: rgba(255, 255, 255, 0.72);
+  }
+
+  .annot-watermark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    font-weight: 800;
+    font-size: clamp(28px, 6vw, 56px);
+    letter-spacing: 0.14em;
+    user-select: none;
+  }
+
+  .annot-cloud {
+    border: 2.5px dashed currentColor;
+    border-radius: 12px;
+  }
+
   .annot-freetext {
     padding: 2px 4px;
     font-size: 13px;

@@ -182,6 +182,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.goToPage(annot.pageIndex + 1);
       ctx.requestUpdate();
     },
+    onAddWatermark: () => {
+      const pageIdx = Math.max(0, (ctx.getViewerState()?.currentPage ?? 1) - 1);
+      const text = ctx.annotations.noteText.trim() || "CONFIDENTIAL";
+      ctx.emitMutation(ctx.annotations.addWatermark(ctx.getEngine(), pageIdx, text));
+    },
     onSetAnnotationStatus: (id, status) =>
       ctx.emitMutation(ctx.annotations.setAnnotationStatus(ctx.getEngine(), id, status)),
     onSubmitReply: (parentId, contents) =>

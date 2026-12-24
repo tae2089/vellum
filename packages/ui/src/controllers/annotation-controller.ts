@@ -17,6 +17,11 @@ import {
   toDisplayRect,
   toUnrotatedPoint,
 } from "./annotation-geometry.js";
+import {
+  createStampAnnotation,
+  createWatermarkAnnotation,
+  type StampPreset,
+} from "./annotation-presets.js";
 
 export { rectFromPoints, toDisplayPoint, toDisplayRect, toUnrotatedPoint };
 
@@ -29,12 +34,13 @@ export type AnnotationTool =
   | "ink"
   | "freeText"
   | "note"
+  | "stamp"
   | "signature"
   | "redact";
 
 export interface DraftAnnotation {
   pageIndex: number;
-  tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "signature">;
+  tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "stamp" | "signature">;
   start: AnnotationPoint;
   current: AnnotationPoint;
   points: AnnotationPoint[];
@@ -48,6 +54,7 @@ const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor>
   ink: { r: 220, g: 38, b: 38, a: 255 },
   freeText: { r: 17, g: 24, b: 39, a: 255 },
   note: { r: 245, g: 158, b: 11, a: 255 },
+  stamp: { r: 22, g: 163, b: 74, a: 255 },
   signature: { r: 17, g: 24, b: 39, a: 255 },
   redact: { r: 220, g: 38, b: 38, a: 255 },
 };
@@ -66,6 +73,7 @@ export class AnnotationController {
   selectedId: string | null = null;
   history: AnnotationHistoryState = { canUndo: false, canRedo: false };
   noteText = "";
+  stampPreset: StampPreset = "APPROVED";
   pendingSignatureDataUrl: string | null = null;
   draft: DraftAnnotation | null = null;
   filterType = "all";
@@ -136,6 +144,10 @@ export class AnnotationController {
         createdAt: now,
         kind: { type: "freeText", text: this.noteText.trim() || fallbackText, fontSize: 14 },
       };
+    }
+
+    if (this.tool === "stamp") {
+      return createStampAnnotation(createAnnotationId("stamp"), pageIndex, point, this.stampPreset);
     }
 
     if (this.tool === "signature") {
@@ -338,6 +350,13 @@ export class AnnotationController {
       kind: { type: "note", contents: trimmed },
     };
     return this.addAnnotation(engine, reply);
+  }
+
+  async addWatermark(engine: VellumEngine, pageIndex: number, text: string): Promise<string> {
+    return this.addAnnotation(
+      engine,
+      createWatermarkAnnotation(createAnnotationId("wm"), pageIndex, text),
+    );
   }
 
   async setAnnotationStatus(
