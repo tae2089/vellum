@@ -28,7 +28,7 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 - **수직 슬라이스 분해 (`[Slice]` Sub-Issue)**: Spec을 단일 PR / 단일 세션 크기의 Vertical Slice 이슈(`.github/ISSUE_TEMPLATE/vertical-slice.yml`)로 분해합니다. 각 이슈는 `Parent Spec`, `AFK`/`HITL`, `Blocked by #N`, 할 일, 완료 조건(DoD)을 포함합니다.
 - **수직 슬라이스 순서**: `Phase 1 → 2 → 3 → 4 → 5` 순으로 진행합니다. 이전 Phase의 DoD(완료 기준)를 통과하기 전에는 다음 Phase를 시작하지 않습니다.
 - **Phase 1 주의 (결정 완료 — #3)**: 프리빌드 `pdfium-wasm.tgz`(PDFium 162)에는 `libpdfium.a`가 없고 `pdfium.js` + `pdfium.wasm`이 제공되므로, 전용 Web Worker 내 듀얼 WASM(`pdfium.wasm` + `vellum_core.wasm`) 구성을 사용합니다. `native/pdfium_bridge.cpp`는 추후 커스텀 단일 WASM 빌드 참고용으로 보존합니다.
-- **Git 워크플로우**: 한 번에 1개 `[Slice]` 이슈만 잡아 기능 브랜치(예: `feat/issue-12-wasm-worker`)에서 구현하고, Conventional Commits(`<type>(<scope>): <subject>`) 및 `pnpm verify` 통과·리뷰 후 `Closes #<num>` PR로 마무리합니다.
+- **Git 워크플로우**: 한 번에 1개 `[Slice]` 이슈만 잡아 기능 브랜치(예: `feat/issue-12-wasm-worker`)에서 구현하고, Conventional Commits(`<type>(<scope>): <subject>`) 및 `pnpm verify` 통과·리뷰 후 `Closes #<num>` PR로 마무리합니다. UI·렌더링 PR은 orphan 브랜치 `pr-assets`에 캡처/영상을 올려 PR 본문에 인라인 첨부합니다.
 - **에러 & i18n**: SDK 에러는 `VellumError`(`VellumErrorCode`)로 던지고, 기본 UI/에러 문구는 `packages/core/src/i18n.ts`의 `ko`/`en` 번들에 함께 추가합니다.
 - **WASM · 브라우저 · 메모리**: `.wasm` 빌드 산출물은 Git에 커밋하지 마세요(`.gitignore`). 지원 브라우저는 **Chrome, Safari, Firefox**(`chromium`/`webkit`/`firefox`)이며, 대용량 문서(100페이지+)는 뷰포트 밖 캔버스 LRU 캐시 상한(최대 12~16페이지)을 유지합니다.
 

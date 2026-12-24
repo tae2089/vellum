@@ -15,3 +15,7 @@ apps/demo-*/public/vellum-assets/wasm/
 *.log
 .vscode/*
 !.vscode/settings.json
+
+# Playwright outputs
+playwright-report/
+test-results/
