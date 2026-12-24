@@ -123,15 +123,20 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Page delete, reorder, rotate, merge PDFs, and `saveDocument()` PDF binary export
   - Draw/upload signature modal (`<vellum-signature-modal>`) with XFDF `<stamp><imagedata>` round-trip
   - Playwright E2E verifying saved PDF reload persistence and signature XFDF round-trip
-- **Phase 5 — Permanent Redaction, Accessibility & v1 Docs** (Final verification in progress)
+- **Phase 5 — Permanent Redaction, Accessibility & v1 Docs** (Done)
   - Two-stage permanent PDF redaction (`redact` tool → `applyRedactions()` removing intersecting PDF objects and writing filled black rectangles)
-  - High-DPI print pipeline (`print-controller.ts`)
-  - Keyboard shortcuts (`keyboard-controller.ts`), ARIA polish across toolbars/sidebar/search, and v1 SDK documentation
+  - High-DPI print pipeline (`print-controller.ts`), keyboard shortcuts (`keyboard-controller.ts`), ARIA polish, and SDK documentation
+- **Phase 6 — URL Loading Options, Password PDF & HTTP Range Streaming** (Done)
+  - `LoadDocumentOptions` (`headers`, `credentials`, `signal`, `password`, `enableRangeStreaming`, `rangeChunkSize`, `onProgress`) and `document-loader.ts` (`HEAD` + HTTP `206` Range chunked download with automatic streaming `GET` fallback)
+  - `_FPDF_GetLastError() === 4` (`INVALID_PASSWORD`) detection, `<vellum-password-modal>`, and download progress bar
+- **Phase 7 — AcroForm Editing, Expanded Annotations & Native PDF / Flatten Export** (Done)
+  - Worker AcroForm extraction/update (`pdfium-forms.ts` with `_FORM_OnAfterLoadPage`/`_FORM_OnBeforeClosePage` and `FS_RECTF` normalization) + `<div class="form-layer">` interactive overlay
+  - Expanded annotations (`underline`, `strikeOut`, `freeText`) and non-destructive cloned-doc `saveDocument({ includeAnnotations, flatten })` (`pdfium-annot-export.ts`)
+- **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
+  - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Post-v1 Roadmap
+### Next (`v0.1.0` Stabilization — Phase 9)
 
-- Interactive AcroForm field editing and submission
-- Native PDF annotation appearance baking & flattened PDF export
-- Sub-object glyph/path clipping inside grouped Form XObjects for finer-grained redaction
-- Pluggable `DocumentAdapter` implementations for Office/HWP formats
-- Multi-worker rendering pool scaling and streaming/linearized PDF optimization
+- Large-document (100–300p+) / CJK / scanned / encrypted PDF stress & memory profiling
+- Cross-browser bug fixes across Chrome, Safari, and Firefox and `v0.1.0` release tag
+- Future adapters (Office/HWP), multi-worker tile pool, and streaming `FPDF_LoadCustomDocument`

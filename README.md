@@ -8,13 +8,15 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
 - **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
 
-## Vellum v1 Features
+## Key Features (Phases 1–8)
 
-- **Document Rendering**: Client-side PDF (with Korean/CJK fonts & outlines) and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), zoom/fit-width, rotation, dark mode, and drag-and-drop.
-- **Text Layer & Search**: Selectable transparent text overlay and multi-page keyword search with match navigation and highlighting.
-- **Annotations & Serialization**: Highlight, rectangle, ink, sticky note, and signature annotations with Rust-backed Undo/Redo command stack and bidirectional **XFDF** / **JSON** import & export.
-- **Page Manipulation & Persistence**: Rotate, reorder, delete, merge PDFs, and save modified PDF binaries (`saveDocument()`).
-- **Signatures & Redaction**: Draw or upload image signatures with XFDF `<stamp><imagedata>` round-trip; two-stage permanent PDF redaction (`redact` tool → `applyRedactions()`) that strips underlying intersecting PDF objects and overlays black fills.
+- **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines) and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
+- **URL Loading, Streaming & Password PDF**: Custom `headers`, `credentials`, `AbortSignal`, download progress bar, `HEAD` + HTTP `206` Range chunked loading with automatic streaming `GET` fallback, and accessible `<vellum-password-modal>` for encrypted PDFs.
+- **Text Layer, Search & PDF Links**: Selectable transparent text overlay, multi-page keyword search with highlighting/navigation, and clickable internal page-jump & safe external `http(s)` PDF links.
+- **Annotations & Native / Flatten Export**: Highlight, **underline**, **strikethrough**, rectangle, ink, **free text**, sticky note, and signature annotations with Rust-backed Undo/Redo command stack, bidirectional **XFDF** / **JSON** import & export, and non-destructive cloned-doc **Flatten PDF** export.
+- **AcroForm Editing**: Interactive HTML overlay for PDF text, checkbox, radio, and select widgets with persistent `saveDocument()` updates.
+- **Page Manipulation & Split/Extract**: Rotate, reorder, delete, merge PDFs, and **extract selected pages** (`extractPages([i])`) into standalone PDF binaries.
+- **Signatures & Redaction**: Draw or upload image signatures with XFDF `<stamp><imagedata>` round-trip; two-stage permanent PDF redaction, **bulk search-match redaction** (`redactSearchMatches`), and recursive **Form XObject** sub-object deletion.
 - **Print, Accessibility & i18n**: High-DPI print pipeline, keyboard shortcuts (`Ctrl/Cmd+F`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`/`Ctrl/Cmd+Y`, `Delete`/`Backspace`, `Escape`), ARIA roles/labels, and `ko`/`en` localization bundles.
 
 ## Usage
