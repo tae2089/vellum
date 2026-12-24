@@ -114,6 +114,15 @@ export interface VellumUiMessages {
   toolMeasurements: string;
   toolDiff: string;
   toolSecurity: string;
+  formBuilderTitle: string;
+  addField: string;
+  fieldName: string;
+  fieldValue: string;
+  fieldOptions: string;
+  fieldRequired: string;
+  fieldReadOnly: string;
+  deleteField: string;
+  xfaReadOnlyNotice: string;
 }
 
 export interface VellumMessages {
