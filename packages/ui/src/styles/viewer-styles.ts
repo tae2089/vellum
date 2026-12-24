@@ -22,6 +22,7 @@ export const viewerStyles = css`
     font-size: 13px;
     box-sizing: border-box;
     overflow: hidden;
+    overflow: clip;
   }
 
   :host([theme="dark"]) {
@@ -108,12 +109,15 @@ export const viewerStyles = css`
     display: flex;
     flex: 1;
     min-height: 0;
+    overflow: hidden;
     position: relative;
   }
 
   .sidebar {
     width: 240px;
     flex-shrink: 0;
+    min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     background: var(--vellum-surface);
@@ -142,6 +146,7 @@ export const viewerStyles = css`
 
   .sidebar-content {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 12px;
     display: flex;
@@ -169,6 +174,26 @@ export const viewerStyles = css`
     max-width: 160px;
     background: #ffffff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+
+  .thumb-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+  }
+
+  .thumb-action-btn {
+    min-width: 24px;
+    height: 22px;
+    padding: 0 5px;
+    font-size: 11px;
+    border-radius: 4px;
+  }
+
+  .thumb-action-btn.danger:hover:not(:disabled) {
+    border-color: #ef4444;
+    color: #ef4444;
   }
 
   .outline-list {

@@ -23,8 +23,14 @@ export interface ViewerShellProps {
   onToggleSearch: () => void;
   onOpenFileClick: () => void;
   onFileInputChange: (event: Event) => void;
+  onMergePdfClick: () => void;
+  onMergePdfFile: (event: Event) => void;
+  onSavePdf: () => void;
   onDropFile: (file: File) => void;
   onGoToPage: (pageNumber: number) => void;
+  onRotatePage: (pageIndex: number) => void;
+  onMovePage: (fromIndex: number, toIndex: number) => void;
+  onDeletePage: (pageIndex: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
   onRotate: () => void;
@@ -64,6 +70,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onToggleSearch: props.onToggleSearch,
       onOpenFileClick: props.onOpenFileClick,
       onFileInputChange: props.onFileInputChange,
+      onMergePdfClick: props.onMergePdfClick,
+      onMergePdfFile: props.onMergePdfFile,
+      onSavePdf: props.onSavePdf,
       onGoToPage: props.onGoToPage,
       onZoomChange: props.onZoomChange,
       onFitWidth: props.onFitWidth,
@@ -123,6 +132,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               activeTab: sidebarTab,
               onSelectTab: props.onSelectSidebarTab,
               onGoToPage: props.onGoToPage,
+              onRotatePage: props.onRotatePage,
+              onMovePage: props.onMovePage,
+              onDeletePage: props.onDeletePage,
             })
           : nothing
       }

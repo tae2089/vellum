@@ -94,7 +94,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       locale,
       src: typeof src === "string" ? src : undefined,
       class: className,
-      style: { display: "block", width: "100%", height: "100%", ...style },
+      style: { width: "100%", height: "100%", ...style },
     });
   },
 );
