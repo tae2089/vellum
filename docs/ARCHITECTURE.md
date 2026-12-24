@@ -10,7 +10,7 @@ Vellum is a multi-framework, high-performance web document viewer SDK inspired b
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | **Core Engine**             | **Dual WASM inside Dedicated Web Worker**: prebuilt PDFium (`pdfium.js` + `pdfium.wasm`) + Rust (`vellum_core.mjs` + `vellum_core.wasm`) | Fast reproducible builds tracking latest PDFium binaries while keeping Rust domain/XFDF/search logic isolated in WASM |
 | **Threading Model**         | **Dedicated Web Worker + Transferable / `SharedArrayBuffer`**                                                                            | Non-blocking UI thread; ready for multi-worker pool scaling; host apps serve COOP/COEP headers when SAB is enabled    |
-| **Document Formats**        | PDF + Images (`PNG`, `JPG`, `WebP`, `GIF`) + **HWPX/DOCX** (`OfficeDocumentAdapter`); pluggable `DocumentAdapter`                        | Keeps core fast and self-contained while supporting Korean/global office docs without heavy runtimes                  |
+| **Document Formats**        | PDF + **HWP 5.0/HWPX/HML** (lazy Worker `@rhwp/core`) + **DOCX** (`OfficeDocumentAdapter`) + Images (`PNG`, `JPG`, `WebP`, `GIF`)        | Keeps PDF-only apps lightweight while delivering full Korean HWP layout fidelity via MIT `@rhwp/core`                 |
 | **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + thin `@vellum/react` & `@vellum/vue` wrappers                    | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
 | **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export  | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                    |
 | **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                                | 100% offline and air-gapped / intranet compatible                                                                     |
@@ -70,7 +70,8 @@ Host App (React / Vue / Angular / Vanilla)
 @vellum/core (Headless TS SDK)
    ├── DocumentManager & ViewportController (Virtual Scroll, Zoom, Rotation)
    ├── ImageDocumentAdapter (PNG/JPG/WebP via createImageBitmap)
-   ├── OfficeDocumentAdapter (ZIP + HWPX/DOCX IR parser, canvas renderer, search)
+   ├── HwpWasmDocumentAdapter (lazy Dedicated Web Worker → @rhwp/core SVG→Canvas, text layout, search)
+   ├── OfficeDocumentAdapter (ZIP + DOCX IR parser / HWPX Node fallback, canvas renderer, search)
    └── PdfDocumentAdapter (assetsPath WASM loader + Dedicated Web Worker Bridge)
           │
           ▼  (postMessage / Transferable / SharedArrayBuffer)
@@ -93,7 +94,9 @@ assetsPath/
 │   ├── pdfium.js
 │   ├── pdfium.wasm
 │   ├── vellum_core.mjs
-│   └── vellum_core.wasm
+│   ├── vellum_core.wasm
+│   ├── rhwp.js                  # Copied via pnpm sync:rhwp (MIT @rhwp/core)
+│   └── rhwp_bg.wasm             # Lazy-loaded only when opening HWP/HWPX/HML
 ├── fonts/
 │   └── NotoSansKR-Regular.otf   # Optional Korean/CJK fallback font
 └── cmaps/
@@ -136,7 +139,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Completed Post-v1 Expansion (`Phases 9–12`)
+### Completed Post-v1 Expansion (`Phases 9–13`)
 
 - **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
   - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
@@ -149,6 +152,12 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 12 — Rust PDF Digital Signature Verification & Content-Stream Redaction** (Done)
   - Zero-dependency FIPS 180-4 SHA-256 (`sha256.rs`), `/ByteRange` + `/Contents` PKCS#7 structural verifier (`signature_verify.rs`), and `BT ... ET` literal-string precision redactor (`content_stream.rs`)
   - `security_ffi.rs`, `security-bridge.ts`, and `VellumEngine.verifySignatures()` Worker RPC
+
+- **Phase 13 — Dedicated Worker HWP 5.0 / HWPX / HML Engine (`@rhwp/core`, MIT)** (Done)
+  - `scripts/sync-rhwp-assets.mjs` (`pnpm sync:rhwp`) copying untracked `rhwp.js`/`rhwp_bg.wasm` into `assets/wasm/`
+  - Rule 3 & Rule 5 boundary isolation for `rhwp.js`/`rhwp_bg.wasm`
+  - `packages/core/src/worker/{hwp-protocol,hwp-runtime,hwp-worker,hwp-worker-client}.ts` + `HwpWasmDocumentAdapter` (`SVG → <canvas>`, `OffscreenCanvas` `measureTextWidth`, `INVALID_PASSWORD`, `setRenderCacheLimit(12)`, text layer & search)
+  - Real binary HWP 5.0 fixture (`tests/fixtures/korean-sample.hwp`) and Playwright E2E (`tests/e2e/hwp-viewer.spec.ts`)
 
 ### Future Roadmap
 

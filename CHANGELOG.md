@@ -9,6 +9,7 @@ All notable changes to **Vellum** will be documented in this file.
 - **Phase 10 — Rust Inverted-Index & Regex Search Engine**: Added `mini_regex.rs`, `search_index.rs`, `search_ffi.rs` (`_vellum_rs_index_*`), `search-index-bridge.ts`, and `wholeWord`/`regex` options in `SearchOptions`; extracted `pdfium-outline.ts`.
 - **Phase 11 — Rust HWPX/DOCX Parser & `OfficeDocumentAdapter`**: Added zero-dependency `office.rs` + `office_ffi.rs` (`_vellum_rs_parse_office_xml`), minimal ZIP reader (`office-zip.ts`, Stored/Deflate), and `OfficeDocumentAdapter` registered in `VellumEngine`.
 - **Phase 12 — Rust PDF Signature Verification & Content-Stream Redaction**: Added zero-dependency FIPS 180-4 `sha256.rs`, `/ByteRange` + `/Contents` PKCS#7 structural verifier (`signature_verify.rs`), character-level `BT ... ET` literal-string redactor (`content_stream.rs`), `security_ffi.rs`, `security-bridge.ts`, and `VellumEngine.verifySignatures()` Worker RPC.
+- **Phase 13 — Dedicated Worker HWP 5.0 / HWPX / HML Engine (`@rhwp/core`, MIT)**: Added `pnpm sync:rhwp` (`scripts/sync-rhwp-assets.mjs`), `rhwp.js`/`rhwp_bg.wasm` boundary isolation (Rules 3 & 5), lazy-loaded HWP Worker runtime/client (`hwp-protocol.ts`, `hwp-runtime.ts`, `hwp-worker.ts`, `hwp-worker-client.ts`), `HwpWasmDocumentAdapter` (SVG→`<canvas>`, text layer, search, password detection), toolbar `accept` support, HWP 5.0 fixture, and Playwright E2E (`hwp-viewer.spec.ts`).
 
 ## [0.1.0] - 2026-12-24
 
