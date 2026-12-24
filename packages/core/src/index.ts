@@ -238,6 +238,11 @@ export type {
   X509CertificateInfo,
 } from "./types.js";
 export type {
+  PdfTextObjectInfo,
+  ReplaceTextObjectOptions,
+  ReplaceTextObjectResult,
+} from "./worker/pdfium-content-edit.js";
+export type {
   WorkerErrorResponse,
   WorkerRequest,
   WorkerResponse,

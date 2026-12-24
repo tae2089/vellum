@@ -17,6 +17,11 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import type {
+  PdfTextObjectInfo,
+  ReplaceTextObjectOptions,
+  ReplaceTextObjectResult,
+} from "./pdfium-content-edit.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 
 export type WorkerRequest =
@@ -59,6 +64,15 @@ export type WorkerRequest =
       value: string | boolean;
     }
   | { id: number; type: "createFormField"; draft: FormFieldDraft }
+  | { id: number; type: "getTextObjects"; pageIndex: number }
+  | {
+      id: number;
+      type: "replaceTextObject";
+      pageIndex: number;
+      objectIndex: number;
+      newText: string;
+      options?: ReplaceTextObjectOptions;
+    }
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
   | { id: number; type: "verifySignatures" }
@@ -88,6 +102,8 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "getFormFields"; fields: FormField[] }
   | { id: number; ok: true; type: "setFormFieldValue"; updated: boolean }
   | { id: number; ok: true; type: "createFormField"; annotIndex: number }
+  | { id: number; ok: true; type: "getTextObjects"; objects: PdfTextObjectInfo[] }
+  | { id: number; ok: true; type: "replaceTextObject"; result: ReplaceTextObjectResult }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
