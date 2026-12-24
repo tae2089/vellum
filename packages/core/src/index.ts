@@ -8,6 +8,12 @@ export {
   repackageDocxZip,
   type StoredZipFile,
 } from "./adapters/docx/docx-serializer.js";
+export {
+  EmailDocumentAdapter,
+  type ParsedEmail,
+  type ParsedEmailAttachment,
+  parseEmailBytes,
+} from "./adapters/email-adapter.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
@@ -28,6 +34,12 @@ export {
 } from "./adapters/office-charts-omml.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export { PptxDocumentAdapter } from "./adapters/pptx/pptx-adapter.js";
+export {
+  isTiffMagic,
+  parseTiffIfds,
+  TiffDocumentAdapter,
+  type TiffPageData,
+} from "./adapters/tiff-adapter.js";
 export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
 export {
   isSafeAnnotationImageDataUrl,
