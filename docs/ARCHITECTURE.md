@@ -201,6 +201,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - OOXML charts/OMML/conditional formatting/preset shapes (`office-charts-omml.ts`), DOCX round-trip serializer & `<vellum-docx-editor-overlay>`, built-in `TiffDocumentAdapter` & `EmailDocumentAdapter`, lazy-loaded `DxfCadDocumentAdapter` / `DicomDocumentAdapter` (`docs/PLUGIN_ADAPTERS.md`), and Playwright E2E (`phase26-office-formats.spec.ts`)
 - **Phase 27 — PDF Fidelity: Rich Flattening, PAdES Signing & Deep Optimizer** (Done)
   - Rich annotation appearance flattening (`pdfium-annot-appearance.ts`: raster signature/stamp image objects, arrowheads, scalloped Bezier cloud arcs, CJK fallback), incremental PAdES/PKCS#7 signature embedding with external signer hook (`pdf-signing.ts`, `VellumEngine.signDocument`), SHA-256 stream deduplication & reachability GC (`pdf-optimizer-gc.ts`, `pdf-optimizer.ts`), and Playwright E2E (`phase27-pdf-fidelity.spec.ts`)
+- **Phase 28 — Enterprise UX: Mobile/Stylus, Modular UI Customization & WCAG 2.1 AA** (Done)
+  - Touch gesture controller (`touch-gesture-controller.ts`), responsive styles (`responsive-styles.ts`), pen `PointerEvent.pressure` ink capture, split viewer lifecycle helpers (`annotation-filter.ts`, `viewer-annot-lifecycle.ts`, `viewer-host-actions.ts`)
+  - Modular UI customization registry (`ui-customization.ts`): `disabledElements`, `registerHeaderItem`, `registerCustomPanel`, `toggleCustomPanel` on `<vellum-viewer>`
+  - WCAG 2.1 AA accessibility (`a11y-controller.ts`): modal focus trap & Escape restore on `password-modal.ts`/`signature-modal.ts`, roving `role="tab"` navigation on `viewer-sidebar.ts`, polite `aria-live` `.sr-only` status region (`viewer-shell.ts`), `ko`/`en` a11y i18n keys (`a11yStatusRegion`, `a11yDialogEscapeHint`), and Playwright E2E (`phase28-enterprise-ux.spec.ts`)
 
 ### Future Roadmap
 
