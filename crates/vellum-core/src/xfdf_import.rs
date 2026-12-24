@@ -181,7 +181,7 @@ fn build_kind(
             applied: false,
         }),
         "stamp" => Ok(AnnotationKind::Signature {
-            image_data_url: None,
+            image_data_url: extract_tag_text(body, "imagedata"),
         }),
         _ => Err(XfdfError::Parse(format!(
             "unsupported annotation tag <{tag}>"

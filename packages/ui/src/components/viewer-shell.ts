@@ -4,6 +4,7 @@ import type { AnnotationController, AnnotationTool } from "../controllers/annota
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import { renderSearchBar } from "./search-bar.js";
+import "./signature-modal.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
@@ -14,6 +15,7 @@ export interface ViewerShellProps {
   sidebarOpen: boolean;
   sidebarTab: SidebarTab;
   searchOpen: boolean;
+  signatureModalOpen: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
   search: SearchController;
@@ -53,6 +55,8 @@ export interface ViewerShellProps {
   onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
   onAnnotPointerMove: (point: AnnotationPoint) => void;
   onAnnotPointerEnd: () => void;
+  onSignatureApply: (dataUrl: string) => void;
+  onSignatureClose: () => void;
 }
 
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
@@ -155,5 +159,17 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         })}
       </main>
     </div>
+    ${
+      props.signatureModalOpen
+        ? html`
+            <vellum-signature-modal
+              .messages=${messages}
+              @signature-apply=${(e: CustomEvent<{ dataUrl: string }>) =>
+                props.onSignatureApply(e.detail.dataUrl)}
+              @signature-close=${props.onSignatureClose}
+            ></vellum-signature-modal>
+          `
+        : nothing
+    }
   `;
 }

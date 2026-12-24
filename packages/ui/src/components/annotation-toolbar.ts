@@ -18,7 +18,14 @@ export interface AnnotationToolbarProps {
   onImportXfdfFile: (event: Event) => void;
 }
 
-const TOOL_ORDER: AnnotationTool[] = ["select", "highlight", "rectangle", "ink", "note"];
+const TOOL_ORDER: AnnotationTool[] = [
+  "select",
+  "highlight",
+  "rectangle",
+  "ink",
+  "note",
+  "signature",
+];
 
 function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
   switch (tool) {
@@ -32,6 +39,8 @@ function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
       return messages.ink;
     case "note":
       return messages.note;
+    case "signature":
+      return messages.signature;
   }
 }
 

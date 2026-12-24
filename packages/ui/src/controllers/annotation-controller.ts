@@ -8,11 +8,11 @@ import type {
   VellumEngine,
 } from "@vellum/core";
 
-export type AnnotationTool = "select" | "highlight" | "rectangle" | "ink" | "note";
+export type AnnotationTool = "select" | "highlight" | "rectangle" | "ink" | "note" | "signature";
 
 export interface DraftAnnotation {
   pageIndex: number;
-  tool: Exclude<AnnotationTool, "select" | "note">;
+  tool: Exclude<AnnotationTool, "select" | "note" | "signature">;
   start: AnnotationPoint;
   current: AnnotationPoint;
   points: AnnotationPoint[];
@@ -23,6 +23,7 @@ const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor>
   rectangle: { r: 37, g: 99, b: 235, a: 255 },
   ink: { r: 220, g: 38, b: 38, a: 255 },
   note: { r: 245, g: 158, b: 11, a: 255 },
+  signature: { r: 17, g: 24, b: 39, a: 255 },
 };
 
 const MIN_RECT_SIZE = 0.005;
@@ -128,6 +129,7 @@ export class AnnotationController {
   selectedId: string | null = null;
   history: AnnotationHistoryState = { canUndo: false, canRedo: false };
   noteText = "";
+  pendingSignatureDataUrl: string | null = null;
   draft: DraftAnnotation | null = null;
 
   setTool(tool: AnnotationTool): void {
@@ -135,6 +137,13 @@ export class AnnotationController {
     this.draft = null;
     if (tool !== "select") {
       this.selectedId = null;
+    }
+  }
+
+  setSignatureDataUrl(dataUrl: string | null): void {
+    this.pendingSignatureDataUrl = dataUrl;
+    if (dataUrl) {
+      this.setTool("signature");
     }
   }
 
@@ -172,6 +181,28 @@ export class AnnotationController {
         author: null,
         createdAt: new Date().toISOString(),
         kind: { type: "note", contents },
+      };
+    }
+
+    if (this.tool === "signature") {
+      if (!this.pendingSignatureDataUrl) {
+        return null;
+      }
+      const width = 0.22;
+      const height = 0.08;
+      return {
+        id: createAnnotationId("sig"),
+        pageIndex,
+        rect: {
+          x: clamp01(Math.min(1 - width, point.x - width / 2)),
+          y: clamp01(Math.min(1 - height, point.y - height / 2)),
+          width,
+          height,
+        },
+        color: DEFAULT_COLORS.signature,
+        author: null,
+        createdAt: new Date().toISOString(),
+        kind: { type: "signature", imageDataUrl: this.pendingSignatureDataUrl },
       };
     }
 
@@ -309,6 +340,7 @@ export class AnnotationController {
     this.selectedId = null;
     this.history = { canUndo: false, canRedo: false };
     this.noteText = "";
+    this.pendingSignatureDataUrl = null;
     this.draft = null;
   }
 }

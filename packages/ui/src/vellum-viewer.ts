@@ -36,6 +36,7 @@ export class VellumViewerElement extends LitElement {
   @state() private sidebarOpen = true;
   @state() private sidebarTab: SidebarTab = "thumbnails";
   @state() private searchOpen = false;
+  @state() private signatureModalOpen = false;
 
   private engine!: VellumEngine;
   private unsubscribe: (() => void) | null = null;
@@ -263,6 +264,7 @@ export class VellumViewerElement extends LitElement {
       sidebarOpen: this.sidebarOpen,
       sidebarTab: this.sidebarTab,
       searchOpen: this.searchOpen,
+      signatureModalOpen: this.signatureModalOpen,
       theme: this.theme,
       pageTexts: this.renderer.pageTexts,
       search: this.search,
@@ -325,7 +327,23 @@ export class VellumViewerElement extends LitElement {
         this.search.clear();
       },
       onSelectTool: (tool) => {
+        if (tool === "signature") {
+          this.signatureModalOpen = true;
+          return;
+        }
         this.annotations.setTool(tool);
+        this.requestUpdate();
+      },
+      onSignatureApply: (dataUrl) => {
+        this.signatureModalOpen = false;
+        this.annotations.setSignatureDataUrl(dataUrl);
+        this.requestUpdate();
+      },
+      onSignatureClose: () => {
+        this.signatureModalOpen = false;
+        if (this.annotations.tool === "signature" && !this.annotations.pendingSignatureDataUrl) {
+          this.annotations.setTool("select");
+        }
         this.requestUpdate();
       },
       onNoteTextChange: (text) => {

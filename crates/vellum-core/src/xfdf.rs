@@ -153,6 +153,11 @@ pub fn export_xfdf(annotations: &[Annotation]) -> String {
                     escape_xml(contents)
                 );
             }
+            AnnotationKind::Signature {
+                image_data_url: Some(url),
+            } => {
+                let _ = writeln!(out, "><imagedata>{}</imagedata></{tag}>", escape_xml(url));
+            }
             _ => out.push_str(" />\n"),
         }
     }
@@ -298,6 +303,36 @@ mod tests {
             AnnotationKind::Ink {
                 strokes: vec![vec![Point { x: 0.1, y: 0.2 }, Point { x: 0.3, y: 0.35 }]],
                 stroke_width: 0.004,
+            }
+        );
+    }
+
+    #[test]
+    fn roundtrips_signature_image_data_url() {
+        let mut store = AnnotationStore::new();
+        let data_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==".to_string();
+        store.add(Annotation::new(
+            0,
+            sample_rect(),
+            Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            },
+            AnnotationKind::Signature {
+                image_data_url: Some(data_url.clone()),
+            },
+        ));
+        let xfdf = export_xfdf(store.list());
+        assert!(xfdf.contains("<stamp"));
+        assert!(xfdf.contains("<imagedata>data:image/png;base64,"));
+        let imported = import_xfdf(&xfdf).expect("import signature");
+        assert_eq!(imported.len(), 1);
+        assert_eq!(
+            imported[0].kind,
+            AnnotationKind::Signature {
+                image_data_url: Some(data_url),
             }
         );
     }
