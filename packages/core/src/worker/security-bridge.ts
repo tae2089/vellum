@@ -1,3 +1,4 @@
+import type { PdfComplianceReport } from "../compliance.js";
 import type { PdfSignatureReport } from "../types.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
@@ -31,6 +32,46 @@ export function verifyPdfSignaturesViaRust(
     }
     const raw = core.UTF8ToString(outPtr);
     return JSON.parse(raw) as PdfSignatureReport;
+  } finally {
+    if (outPtr) {
+      core._vellum_rs_free_string(outPtr);
+    }
+    core._free(ptr);
+  }
+}
+
+const EMPTY_COMPLIANCE_REPORT: PdfComplianceReport = {
+  isPdfaCompliant: false,
+  isPdfuaCompliant: false,
+  hasXmpMetadata: false,
+  hasOutputIntents: false,
+  fontDescriptorCount: 0,
+  embeddedFontCount: 0,
+  hasStructTreeRoot: false,
+  isMarked: false,
+  hasDocumentLang: false,
+  figureCount: 0,
+  figureMissingAltCount: 0,
+  issues: [],
+};
+
+export function validatePdfComplianceViaRust(
+  core: VellumCoreModule,
+  pdfBytes: Uint8Array,
+): PdfComplianceReport {
+  if (pdfBytes.byteLength === 0) {
+    return EMPTY_COMPLIANCE_REPORT;
+  }
+  const ptr = checkedMalloc(core, pdfBytes.byteLength, "compliance check PDF bytes");
+  let outPtr = 0;
+  try {
+    core.HEAPU8.set(pdfBytes, ptr);
+    outPtr = core._vellum_rs_validate_pdf_compliance(ptr, pdfBytes.byteLength);
+    if (!outPtr) {
+      return EMPTY_COMPLIANCE_REPORT;
+    }
+    const raw = core.UTF8ToString(outPtr);
+    return JSON.parse(raw) as PdfComplianceReport;
   } finally {
     if (outPtr) {
       core._vellum_rs_free_string(outPtr);

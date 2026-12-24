@@ -1,7 +1,7 @@
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
-use vellum_core::{redact_content_stream_text, verify_pdf_signatures};
+use vellum_core::{redact_content_stream_text, validate_pdf_compliance, verify_pdf_signatures};
 
 use crate::into_c_string;
 
@@ -19,6 +19,26 @@ pub unsafe extern "C" fn vellum_rs_verify_pdf_signatures(
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
     let report = verify_pdf_signatures(slice);
+    match serde_json::to_string(&report) {
+        Ok(json) => into_c_string(json),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Inspects raw PDF bytes for PDF/A and PDF/UA compliance and returns a JSON report.
+///
+/// # Safety
+/// If non-null, `bytes_ptr` must point to at least `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_validate_pdf_compliance(
+    bytes_ptr: *const u8,
+    len: usize,
+) -> *mut c_char {
+    if bytes_ptr.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
+    let report = validate_pdf_compliance(slice);
     match serde_json::to_string(&report) {
         Ok(json) => into_c_string(json),
         Err(_) => std::ptr::null_mut(),
@@ -77,6 +97,13 @@ mod tests {
             assert!(red_json.contains("\"replacements\":1"));
             assert!(red_json.contains("(Token Keep)"));
             vellum_rs_free_string(red_ptr);
+
+            let comp_ptr = vellum_rs_validate_pdf_compliance(pdf.as_ptr(), pdf.len());
+            assert!(!comp_ptr.is_null());
+            let comp_json = CStr::from_ptr(comp_ptr).to_str().expect("compliance json");
+            assert!(comp_json.contains("\"isPdfaCompliant\":false"));
+            assert!(comp_json.contains("\"isPdfuaCompliant\":false"));
+            vellum_rs_free_string(comp_ptr);
         }
     }
 }

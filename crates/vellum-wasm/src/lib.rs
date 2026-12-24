@@ -11,7 +11,10 @@ pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,
     vellum_rs_index_search_json, vellum_rs_index_set_page,
 };
-pub use security_ffi::{vellum_rs_redact_content_stream, vellum_rs_verify_pdf_signatures};
+pub use security_ffi::{
+    vellum_rs_redact_content_stream, vellum_rs_validate_pdf_compliance,
+    vellum_rs_verify_pdf_signatures,
+};
 
 pub(crate) fn into_c_string(s: String) -> *mut c_char {
     CString::new(s).unwrap_or_default().into_raw()
