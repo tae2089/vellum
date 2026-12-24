@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
 import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 
 const encoder = new TextEncoder();
@@ -169,5 +170,46 @@ describe("docx-parser", () => {
     }
 
     expect(doc.blocks[6]?.kind).toBe("pageBreak");
+  });
+
+  it("parses and lays out vMerge tables, 2-column sections, footnotes, floating images, and shapes", async () => {
+    const zip = buildStoredZip([
+      {
+        name: "word/_rels/document.xml.rels",
+        content: `<Relationships><Relationship Id="rImg" Type="image" Target="media/float.png"/></Relationships>`,
+      },
+      { name: "word/media/float.png", content: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) },
+      {
+        name: "word/footnotes.xml",
+        content: `<w:footnotes><w:footnote w:id="0"><w:p><w:r><w:t>sep</w:t></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:t>각주 내용입니다</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+      },
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body>
+          <w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1270000" cy="635000"/><a:blip r:embed="rImg"/></wp:anchor></w:drawing></w:r></w:p>
+          <w:p><w:r><wps:wsp><a:prstGeom prst="roundRect"/><a:ext cx="1905000" cy="508000"/><wps:spPr><a:solidFill><a:srgbClr val="DBEAFE"/></a:solidFill></wps:spPr><wps:txbx><w:p><w:r><w:t>도형 텍스트</w:t></w:r></w:p></wps:txbx></wps:wsp></w:r></w:p>
+          <w:tbl>
+            <w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>
+            <w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>그룹</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>항목 1</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p><w:r><w:t>항목 2</w:t></w:r></w:p></w:tc></w:tr>
+          </w:tbl>
+          <w:sectPr><w:cols w:num="2"/></w:sectPr>
+        </w:body></w:document>`,
+      },
+    ]);
+
+    const doc = await parseDocxArchive(zip, "advanced.docx");
+    expect(doc.pageSetup.columnCount).toBe(2);
+    expect(doc.footnotes).toEqual([{ id: "1", text: "각주 내용입니다" }]);
+    expect(doc.blocks.some((b) => b.kind === "image" && b.floating)).toBe(true);
+    expect(doc.blocks.some((b) => b.kind === "shape" && b.shapeType === "roundRect")).toBe(true);
+
+    const laid = layoutDocxDocument(doc);
+    const page0 = laid.pages[0];
+    expect(page0?.cells).toHaveLength(3); // 1 merged restart + 2 right-column cells
+    expect(page0?.cells[0]?.height).toBeGreaterThanOrEqual(44);
+    expect(page0?.shapes).toHaveLength(1);
+    expect(page0?.footnoteDividerY).toBeDefined();
+    expect(page0?.fullText).toContain("각주 내용입니다");
   });
 });

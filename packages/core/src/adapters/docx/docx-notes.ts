@@ -1,0 +1,85 @@
+import type { DocxFootnote, DocxShapeBlock } from "./docx-types.js";
+import { decodeXmlEntities, extractPlainText, getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+
+const EMU_PER_PT = 12700;
+
+export function parseColumnCount(bodyXml: string): number {
+  const cols = matchTagBlocks(bodyXml, "w:cols")[0];
+  if (!cols) return 1;
+  const raw = Number.parseInt(getXmlAttr(cols.header, "w:num") ?? "1", 10);
+  return Number.isFinite(raw) && raw >= 2 ? Math.min(4, raw) : 1;
+}
+
+export function parseVMerge(tcPrXml: string): "restart" | "continue" | undefined {
+  const vm = matchTagBlocks(tcPrXml, "w:vMerge")[0];
+  if (!vm) return undefined;
+  const val = getXmlAttr(vm.header, "w:val")?.toLowerCase();
+  return val === "restart" ? "restart" : "continue";
+}
+
+export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"): DocxFootnote[] {
+  const notes: DocxFootnote[] = [];
+  for (const block of matchTagBlocks(xml, tag)) {
+    const id = getXmlAttr(block.header, "w:id") ?? "";
+    const numericId = Number.parseInt(id, 10);
+    if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
+    const text = extractPlainText(block.body).trim();
+    if (text) notes.push({ id, text });
+  }
+  return notes;
+}
+
+function normalizeShapeHex(xml: string, parentTag: string): string | undefined {
+  const parent = matchTagBlocks(xml, parentTag)[0];
+  if (!parent) return undefined;
+  const srgb = matchTagBlocks(parent.body, "a:srgbClr")[0];
+  const hex = srgb ? getXmlAttr(srgb.header, "val") : null;
+  return hex && /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex.toLowerCase()}` : undefined;
+}
+
+function extractShapeText(wspBody: string): string | undefined {
+  const txbx = matchTagBlocks(wspBody, "wps:txbx")[0];
+  if (!txbx) return undefined;
+  const text = matchTagBlocks(txbx.body, "w:t")
+    .map((t) => decodeXmlEntities(t.body))
+    .join("")
+    .trim();
+  return text || undefined;
+}
+
+function readExtentPt(wspBody: string, runXml: string): { widthPt: number; heightPt: number } {
+  const ext = matchTagBlocks(wspBody, "a:ext")[0] ?? matchTagBlocks(runXml, "wp:extent")[0];
+  const cx = Number.parseInt(ext ? (getXmlAttr(ext.header, "cx") ?? "0") : "0", 10);
+  const cy = Number.parseInt(ext ? (getXmlAttr(ext.header, "cy") ?? "0") : "0", 10);
+  return {
+    widthPt: cx > 0 ? cx / EMU_PER_PT : 140,
+    heightPt: cy > 0 ? cy / EMU_PER_PT : 48,
+  };
+}
+
+export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
+  const wsp = matchTagBlocks(runXml, "wps:wsp")[0];
+  if (!wsp) return null;
+  const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
+  const rawType = prst ? (getXmlAttr(prst.header, "prst") ?? "rect") : "rect";
+  let shapeType: DocxShapeBlock["shapeType"] = "rect";
+  if (rawType === "ellipse") shapeType = "ellipse";
+  else if (rawType === "roundRect") shapeType = "roundRect";
+
+  const { widthPt, heightPt } = readExtentPt(wsp.body, runXml);
+  const spPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
+  const fill = normalizeShapeHex(spPr, "a:solidFill");
+  const ln = matchTagBlocks(spPr, "a:ln")[0]?.body ?? "";
+  const stroke = normalizeShapeHex(ln, "a:solidFill");
+  const text = extractShapeText(wsp.body);
+
+  return {
+    kind: "shape",
+    shapeType,
+    widthPt,
+    heightPt,
+    ...(fill ? { fill } : {}),
+    ...(stroke ? { stroke } : {}),
+    ...(text ? { text } : {}),
+  };
+}

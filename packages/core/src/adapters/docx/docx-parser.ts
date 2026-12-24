@@ -6,6 +6,12 @@ import {
   type ZipEntryMeta,
 } from "../office-zip.js";
 import {
+  extractShapeFromRun,
+  parseColumnCount,
+  parseFootnotesXml,
+  parseVMerge,
+} from "./docx-notes.js";
+import {
   DEFAULT_RUN_STYLE,
   type DocxBlock,
   type DocxImageBlock,
@@ -107,12 +113,14 @@ function extractImageFromRun(runXml: string, ctx: ParseContext): DocxImageBlock 
   const widthPt = cx > 0 ? cx / EMU_PER_PT : 180;
   const heightPt = cy > 0 ? cy / EMU_PER_PT : 110;
   const docPr = matchTagBlocks(runXml, "wp:docPr")[0];
+  const floating = runXml.includes("<wp:anchor");
   return {
     kind: "image",
     mediaPath: resolveWordPath(rel.target),
     widthPt,
     heightPt,
     alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
+    ...(floating ? { floating: true } : {}),
   };
 }
 
@@ -130,6 +138,10 @@ function parseRunItems(
     const img = extractImageFromRun(r.body, ctx);
     if (img) {
       extras.push(img);
+    }
+    const shape = extractShapeFromRun(r.body);
+    if (shape) {
+      extras.push(shape);
     }
     const br = matchTagBlocks(r.body, "w:br")[0];
     if (br && getXmlAttr(br.header, "w:type") === "page") {
@@ -240,13 +252,19 @@ function parseTableCell(tcXml: string, ctx: ParseContext): DocxTableCell {
   const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
   const shading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
+  const vMerge = parseVMerge(tcPr);
   const paragraphs: DocxParagraph[] = [];
   for (const p of matchTagBlocks(tcXml, "w:p")) {
     for (const blk of parseParagraphBlocks(p.full, ctx)) {
       if (blk.kind === "paragraph") paragraphs.push(blk);
     }
   }
-  return { paragraphs, colSpan, ...(shading ? { shading } : {}) };
+  return {
+    paragraphs,
+    colSpan,
+    ...(vMerge ? { vMerge } : {}),
+    ...(shading ? { shading } : {}),
+  };
 }
 
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
@@ -297,6 +315,19 @@ async function readOptionalText(
   return entry ? readZipEntryText(bytes, entry) : "";
 }
 
+async function readHeaderFooterText(
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  bodyXml: string,
+  rels: Map<string, DocxRelationship>,
+  refTag: "w:headerReference" | "w:footerReference",
+): Promise<string> {
+  const ref = matchTagBlocks(bodyXml, refTag)[0];
+  const target = ref ? rels.get(getXmlAttr(ref.header, "r:id") ?? "")?.target : undefined;
+  if (!target) return "";
+  return extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(target)));
+}
+
 export async function parseDocxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -308,12 +339,15 @@ export async function parseDocxArchive(
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Missing word/document.xml inside DOCX archive.");
   }
 
-  const [relsXml, stylesXml, numberingXml, commentsXml] = await Promise.all([
-    readOptionalText(bytes, byName, "word/_rels/document.xml.rels"),
-    readOptionalText(bytes, byName, "word/styles.xml"),
-    readOptionalText(bytes, byName, "word/numbering.xml"),
-    readOptionalText(bytes, byName, "word/comments.xml"),
-  ]);
+  const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml] =
+    await Promise.all([
+      readOptionalText(bytes, byName, "word/_rels/document.xml.rels"),
+      readOptionalText(bytes, byName, "word/styles.xml"),
+      readOptionalText(bytes, byName, "word/numbering.xml"),
+      readOptionalText(bytes, byName, "word/comments.xml"),
+      readOptionalText(bytes, byName, "word/footnotes.xml"),
+      readOptionalText(bytes, byName, "word/endnotes.xml"),
+    ]);
 
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
   const ctx: ParseContext = {
@@ -327,22 +361,12 @@ export async function parseDocxArchive(
 
   const bodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
   const blocks = parseBodyBlocks(bodyXml, ctx);
-  const pageSetup = parseSectPr(bodyXml);
-  const headerRef = matchTagBlocks(bodyXml, "w:headerReference")[0];
-  const footerRef = matchTagBlocks(bodyXml, "w:footerReference")[0];
-  const headerTarget = headerRef
-    ? rels.get(getXmlAttr(headerRef.header, "r:id") ?? "")?.target
-    : undefined;
-  const footerTarget = footerRef
-    ? rels.get(getXmlAttr(footerRef.header, "r:id") ?? "")?.target
-    : undefined;
-
-  const headerText = headerTarget
-    ? extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(headerTarget)))
-    : "";
-  const footerText = footerTarget
-    ? extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(footerTarget)))
-    : "";
+  const columnCount = parseColumnCount(bodyXml);
+  const pageSetup = { ...parseSectPr(bodyXml), ...(columnCount > 1 ? { columnCount } : {}) };
+  const [headerText, footerText] = await Promise.all([
+    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:headerReference"),
+    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:footerReference"),
+  ]);
 
   const media = new Map<string, Uint8Array>();
   for (const entry of entries) {
@@ -359,5 +383,7 @@ export async function parseDocxArchive(
     footerText,
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
+    ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
+    ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
   };
 }
