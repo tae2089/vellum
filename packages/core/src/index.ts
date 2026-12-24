@@ -14,6 +14,15 @@ export {
   type ParsedEmailAttachment,
   parseEmailBytes,
 } from "./adapters/email-adapter.js";
+export {
+  DicomDocumentAdapter,
+  type DicomImageData,
+  DxfCadDocumentAdapter,
+  type DxfEntity,
+  isDicomPart10Magic,
+  parseDicomPart10,
+  parseDxfEntities,
+} from "./adapters/extension-plugins.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";

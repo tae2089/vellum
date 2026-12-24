@@ -197,6 +197,8 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Phase 23: Clip-based `renderTile` (`pdfium-tile.ts`), `ProgressivePdfLoader` + `FX_FILEAVAIL` (`pdfium-avail.ts`), `<vellum-tools-hub>`
   - Phase 24: `FormBuilderController` (`form-builder.ts`), XFA read-only parser (`xfa-parser.ts`), `<vellum-form-builder>`, `LazyWasmOcrProvider` + `3 Tr` Searchable PDF (`searchable-pdf.ts`)
   - Phase 25: PDFium text/image edit (`pdfium-content-edit.ts`, `pdfium-image-edit.ts`, `<vellum-content-edit-overlay>`), Rust PDF/A & PDF/UA validator (`compliance.rs`, `packages/core/src/compliance.ts`), `optimizePdfBytes` (`pdf-optimizer.ts`) + Playwright E2E (`phase25-content-edit-compliance.spec.ts`)
+- **Phase 26 — Office Charts/OMML, DOCX Inline Editor, TIFF/Email & CAD/DICOM Plugins** (Done)
+  - OOXML charts/OMML/conditional formatting/preset shapes (`office-charts-omml.ts`), DOCX round-trip serializer & `<vellum-docx-editor-overlay>`, built-in `TiffDocumentAdapter` & `EmailDocumentAdapter`, lazy-loaded `DxfCadDocumentAdapter` / `DicomDocumentAdapter` (`docs/PLUGIN_ADAPTERS.md`), and Playwright E2E (`phase26-office-formats.spec.ts`)
 
 ### Future Roadmap
 
