@@ -119,4 +119,87 @@ describe("signature-status", () => {
     expect(panelHtml).toContain("LTV");
     expect(panelHtml).toContain("Unverified Signer:");
   });
+
+  it("renders verified trust badge with OCSP revocation and TSA timestamp details (#256)", () => {
+    const verified: PdfSignatureReport = {
+      hasSignatures: true,
+      allValidStructure: true,
+      allCryptographicallyVerified: true,
+      signatures: [
+        {
+          ...validReport.signatures[0],
+          status: "valid",
+          cryptographicallyVerified: true,
+          chainStatus: "trusted_ca",
+          revocationStatus: "good",
+          revocationSource: "ocsp",
+          ltvEnabled: true,
+          timestampToken: {
+            genTime: "2026-12-25T01:00:00Z",
+            digestAlgorithm: "SHA-256",
+          },
+          certificate: {
+            serialHex: "01ab",
+            subjectCn: "Alice Kim",
+            issuerCn: "Vellum Root CA",
+            notBefore: "260101000000Z",
+            notAfter: "300101000000Z",
+            selfSigned: false,
+            isCa: false,
+          },
+        },
+      ],
+    };
+    const badgeHtml = renderToString(
+      renderSignatureBadge(verified, false, enMessages.ui, () => undefined),
+    );
+    expect(badgeHtml).toContain("sig-badge ok");
+    expect(badgeHtml).toContain("Signed (Verified) (1)");
+
+    const panelHtml = renderToString(
+      renderSignaturePopover(verified, true, enMessages.ui, () => undefined),
+    );
+    expect(panelHtml).toContain("Signer:");
+    expect(panelHtml).toContain("good (ocsp)");
+    expect(panelHtml).toContain("2026-12-25T01:00:00Z");
+    expect(panelHtml).toContain("LTV");
+  });
+
+  it("renders warning badges for revoked and cryptographically invalid signatures (#256)", () => {
+    const revoked: PdfSignatureReport = {
+      hasSignatures: true,
+      allValidStructure: false,
+      allCryptographicallyVerified: false,
+      signatures: [
+        {
+          ...validReport.signatures[0],
+          status: "certificate_revoked",
+          revocationStatus: "revoked",
+          revocationSource: "crl",
+          revocationReason: "keyCompromise",
+        },
+      ],
+    };
+    const revokedBadge = renderToString(
+      renderSignatureBadge(revoked, false, enMessages.ui, () => undefined),
+    );
+    expect(revokedBadge).toContain("sig-badge warn");
+    expect(revokedBadge).toContain("Certificate Revoked (1)");
+    const revokedPanel = renderToString(
+      renderSignaturePopover(revoked, true, enMessages.ui, () => undefined),
+    );
+    expect(revokedPanel).toContain("keyCompromise");
+
+    const invalid: PdfSignatureReport = {
+      hasSignatures: true,
+      allValidStructure: false,
+      allCryptographicallyVerified: false,
+      signatures: [{ ...validReport.signatures[0], status: "invalid_digest" }],
+    };
+    const invalidBadge = renderToString(
+      renderSignatureBadge(invalid, false, enMessages.ui, () => undefined),
+    );
+    expect(invalidBadge).toContain("sig-badge warn");
+    expect(invalidBadge).toContain("Invalid Signature (1)");
+  });
 });
