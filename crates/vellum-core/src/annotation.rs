@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::history::AnnotationCommand;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: f32,
@@ -30,6 +32,19 @@ impl Color {
 
     pub fn opacity(self) -> f32 {
         f32::from(self.a) / 255.0
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn from_hex_and_opacity(hex: &str, opacity: f32) -> Option<Self> {
+        let stripped = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+        if stripped.len() != 6 || !stripped.is_ascii() {
+            return None;
+        }
+        let r = u8::from_str_radix(&stripped[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&stripped[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&stripped[4..6], 16).ok()?;
+        let a = (opacity.clamp(0.0, 1.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+        Some(Self { r, g, b, a })
     }
 }
 
@@ -98,6 +113,10 @@ impl Annotation {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AnnotationStore {
     annotations: Vec<Annotation>,
+    #[serde(skip)]
+    undo_stack: Vec<AnnotationCommand>,
+    #[serde(skip)]
+    redo_stack: Vec<AnnotationCommand>,
 }
 
 impl AnnotationStore {
@@ -105,16 +124,84 @@ impl AnnotationStore {
         Self::default()
     }
 
-    pub fn add(&mut self, annotation: Annotation) -> String {
+    pub fn add(&mut self, mut annotation: Annotation) -> String {
+        if annotation.id.is_empty() {
+            annotation.id = Uuid::new_v4().to_string();
+        }
         let id = annotation.id.clone();
-        self.annotations.push(annotation);
+        let command = AnnotationCommand::Add { annotation };
+        command.apply(&mut self.annotations);
+        self.undo_stack.push(command);
+        self.redo_stack.clear();
         id
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
-        let before = self.annotations.len();
-        self.annotations.retain(|a| a.id != id);
-        self.annotations.len() != before
+        let Some(index) = self.annotations.iter().position(|a| a.id == id) else {
+            return false;
+        };
+        let removed = self.annotations.remove(index);
+        self.undo_stack.push(AnnotationCommand::Remove {
+            index,
+            annotation: removed,
+        });
+        self.redo_stack.clear();
+        true
+    }
+
+    pub fn update(&mut self, annotation: Annotation) -> bool {
+        let Some(index) = self.annotations.iter().position(|a| a.id == annotation.id) else {
+            return false;
+        };
+        let previous = std::mem::replace(&mut self.annotations[index], annotation.clone());
+        self.undo_stack.push(AnnotationCommand::Update {
+            index,
+            previous,
+            next: annotation,
+        });
+        self.redo_stack.clear();
+        true
+    }
+
+    pub fn replace_all(&mut self, next: Vec<Annotation>) {
+        let previous = std::mem::replace(&mut self.annotations, next.clone());
+        self.undo_stack
+            .push(AnnotationCommand::ReplaceAll { previous, next });
+        self.redo_stack.clear();
+    }
+
+    pub fn clear(&mut self) -> bool {
+        if self.annotations.is_empty() {
+            return false;
+        }
+        self.replace_all(Vec::new());
+        true
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(command) = self.undo_stack.pop() else {
+            return false;
+        };
+        command.revert(&mut self.annotations);
+        self.redo_stack.push(command);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(command) = self.redo_stack.pop() else {
+            return false;
+        };
+        command.apply(&mut self.annotations);
+        self.undo_stack.push(command);
+        true
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
     }
 
     pub fn list(&self) -> &[Annotation] {
@@ -127,7 +214,95 @@ impl AnnotationStore {
 
     pub fn load_json(&mut self, json: &str) -> Result<(), serde_json::Error> {
         let parsed: Vec<Annotation> = serde_json::from_str(json)?;
-        self.annotations = parsed;
+        self.replace_all(parsed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_note(id: &str, text: &str) -> Annotation {
+        Annotation {
+            id: id.to_string(),
+            page_index: 0,
+            rect: Rect {
+                x: 0.1,
+                y: 0.2,
+                width: 0.3,
+                height: 0.1,
+            },
+            color: Color {
+                r: 255,
+                g: 235,
+                b: 59,
+                a: 128,
+            },
+            author: Some("tester".to_string()),
+            created_at: None,
+            kind: AnnotationKind::Note {
+                contents: text.to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn color_hex_and_opacity_roundtrip() {
+        let color = Color::from_hex_and_opacity("#1a2b3c", 0.5).expect("valid color");
+        assert_eq!(color.to_hex_rgb(), "#1A2B3C");
+        assert_eq!(color.a, 128);
+        assert!(Color::from_hex_and_opacity("12345", 1.0).is_none());
+        assert!(Color::from_hex_and_opacity("#ZZZZZZ", 1.0).is_none());
+    }
+
+    #[test]
+    fn empty_id_generates_uuid() {
+        let mut store = AnnotationStore::new();
+        let id = store.add(sample_note("", "자동 ID"));
+        assert_ne!(id, "");
+        assert_eq!(store.list()[0].id, id);
+    }
+
+    #[test]
+    fn undo_redo_transitions_and_branch_clear() {
+        let mut store = AnnotationStore::new();
+        assert!(!store.can_undo());
+        assert!(!store.can_redo());
+
+        store.add(sample_note("a1", "first"));
+        store.add(sample_note("a2", "second"));
+        assert_eq!(store.list().len(), 2);
+        assert!(store.can_undo());
+
+        let mut updated = sample_note("a1", "updated");
+        updated.page_index = 1;
+        assert!(store.update(updated.clone()));
+        assert!(!store.update(sample_note("missing", "nope")));
+        assert_eq!(store.list()[0], updated);
+
+        assert!(store.remove("a2"));
+        assert!(!store.remove("missing"));
+        assert_eq!(store.list().len(), 1);
+
+        assert!(store.undo());
+        assert_eq!(store.list().len(), 2);
+        assert_eq!(store.list()[1].id, "a2");
+
+        assert!(store.undo());
+        assert_eq!(store.list()[0].page_index, 0);
+        assert!(store.can_redo());
+
+        assert!(store.redo());
+        assert_eq!(store.list()[0].page_index, 1);
+
+        // New mutation clears redo stack.
+        assert!(store.clear());
+        assert_eq!(store.list(), []);
+        assert!(!store.clear());
+        assert!(!store.can_redo());
+
+        assert!(store.undo());
+        assert_eq!(store.list().len(), 2);
     }
 }

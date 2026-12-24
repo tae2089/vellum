@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
-use vellum_core::{Annotation, AnnotationStore, ENGINE_VERSION, export_xfdf};
+use vellum_core::{Annotation, AnnotationStore, ENGINE_VERSION, export_xfdf, import_xfdf};
 
 fn into_c_string(s: String) -> *mut c_char {
     CString::new(s).unwrap_or_default().into_raw()
@@ -68,6 +68,147 @@ pub unsafe extern "C" fn vellum_rs_store_add_json(
     into_c_string(store.add(annotation))
 }
 
+/// Removes an annotation by ID from `store`, returning `1` if removed or `0` otherwise.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`, and `id_ptr` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_remove(
+    store: *mut AnnotationStore,
+    id_ptr: *const c_char,
+) -> i32 {
+    if store.is_null() || id_ptr.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    let Ok(id) = (unsafe { CStr::from_ptr(id_ptr) }).to_str() else {
+        return 0;
+    };
+    i32::from(store.remove(id))
+}
+
+/// Parses a JSON annotation and updates the matching entry in `store`, returning `1` if updated.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`, and `json_ptr` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_update_json(
+    store: *mut AnnotationStore,
+    json_ptr: *const c_char,
+) -> i32 {
+    if store.is_null() || json_ptr.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    let Ok(raw_json) = (unsafe { CStr::from_ptr(json_ptr) }).to_str() else {
+        return 0;
+    };
+    let Ok(annotation) = serde_json::from_str::<Annotation>(raw_json) else {
+        return 0;
+    };
+    i32::from(store.update(annotation))
+}
+
+/// Clears all annotations in `store` as a single undoable command, returning `1` if changed.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_clear(store: *mut AnnotationStore) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    i32::from(store.clear())
+}
+
+/// Undoes the last mutation in `store`, returning `1` if state changed or `0` otherwise.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_undo(store: *mut AnnotationStore) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    i32::from(store.undo())
+}
+
+/// Redoes the last undone mutation in `store`, returning `1` if state changed or `0` otherwise.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_redo(store: *mut AnnotationStore) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    i32::from(store.redo())
+}
+
+/// Returns `1` if `store` has an undoable mutation, or `0` otherwise.
+///
+/// # Safety
+/// If non-null, `store` must be a valid pointer returned by `vellum_rs_store_create`
+/// with no concurrent mutable access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_can_undo(store: *const AnnotationStore) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &*store };
+    i32::from(store.can_undo())
+}
+
+/// Returns `1` if `store` has a redoable mutation, or `0` otherwise.
+///
+/// # Safety
+/// If non-null, `store` must be a valid pointer returned by `vellum_rs_store_create`
+/// with no concurrent mutable access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_can_redo(store: *const AnnotationStore) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &*store };
+    i32::from(store.can_redo())
+}
+
+/// Replaces `store` contents by importing an XFDF XML string.
+/// Returns the imported annotation count (`>= 0`), or `-1` on null/invalid UTF-8/XFDF error.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`, and `xfdf_ptr` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_import_xfdf(
+    store: *mut AnnotationStore,
+    xfdf_ptr: *const c_char,
+) -> i32 {
+    if store.is_null() || xfdf_ptr.is_null() {
+        return -1;
+    }
+    let store = unsafe { &mut *store };
+    let Ok(xml) = (unsafe { CStr::from_ptr(xfdf_ptr) }).to_str() else {
+        return -1;
+    };
+    let Ok(annotations) = import_xfdf(xml) else {
+        return -1;
+    };
+    let Ok(count) = i32::try_from(annotations.len()) else {
+        return -1;
+    };
+    store.replace_all(annotations);
+    count
+}
+
 /// Exports all annotations in `store` as a JSON C string.
 ///
 /// # Safety
@@ -97,4 +238,50 @@ pub unsafe extern "C" fn vellum_rs_store_export_xfdf(store: *const AnnotationSto
     }
     let store = unsafe { &*store };
     into_c_string(export_xfdf(store.list()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_lifecycle_history_and_xfdf_roundtrip() {
+        let store = vellum_rs_store_create();
+        let raw = r#"{"id":"n1","pageIndex":0,"rect":{"x":0.1,"y":0.2,"width":0.3,"height":0.1},"color":{"r":255,"g":235,"b":59,"a":255},"author":null,"createdAt":null,"kind":{"type":"note","contents":"한글 메모"}}"#;
+        let json_c = CString::new(raw).expect("valid c string");
+
+        unsafe {
+            assert_eq!(vellum_rs_store_can_undo(store), 0);
+            let id_ptr = vellum_rs_store_add_json(store, json_c.as_ptr());
+            assert!(!id_ptr.is_null());
+            assert_eq!(CStr::from_ptr(id_ptr).to_str().expect("utf8"), "n1");
+            vellum_rs_free_string(id_ptr);
+
+            assert_eq!(vellum_rs_store_can_undo(store), 1);
+            assert_eq!(vellum_rs_store_undo(store), 1);
+            assert_eq!(vellum_rs_store_can_redo(store), 1);
+            assert_eq!(vellum_rs_store_redo(store), 1);
+
+            let xfdf_ptr = vellum_rs_store_export_xfdf(store);
+            let xfdf_xml = CStr::from_ptr(xfdf_ptr).to_str().expect("xfdf").to_string();
+            vellum_rs_free_string(xfdf_ptr);
+
+            let id_to_remove = CString::new("n1").expect("id");
+            assert_eq!(vellum_rs_store_remove(store, id_to_remove.as_ptr()), 1);
+            assert_eq!(vellum_rs_store_clear(store), 0);
+
+            let xfdf_c = CString::new(xfdf_xml).expect("xfdf c");
+            assert_eq!(vellum_rs_store_import_xfdf(store, xfdf_c.as_ptr()), 1);
+
+            let exported_ptr = vellum_rs_store_export_json(store);
+            let exported = CStr::from_ptr(exported_ptr).to_str().expect("json");
+            assert!(exported.contains("한글 메모"));
+            vellum_rs_free_string(exported_ptr);
+
+            let bad = CString::new("<bad/>").expect("bad");
+            assert_eq!(vellum_rs_store_import_xfdf(store, bad.as_ptr()), -1);
+
+            vellum_rs_store_destroy(store);
+        }
+    }
 }
