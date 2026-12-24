@@ -4,6 +4,10 @@ export {
   triggerAttachmentDownload,
   VellumAttachmentPanelElement,
 } from "./components/attachment-panel.js";
+export {
+  type SelectedContentTarget,
+  VellumContentEditOverlayElement,
+} from "./components/content-edit-overlay.js";
 export { VellumEncryptionDialogElement } from "./components/encryption-dialog.js";
 export { VellumFormBuilderElement } from "./components/form-builder.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
