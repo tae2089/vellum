@@ -360,7 +360,8 @@ export class VellumWorkspaceElement extends LitElement {
                       }}
                     >
                       ${this.ws.tabs.map(
-                        (tab) => html`<option value=${tab.id}>${tab.title}</option>`,
+                        (tab) =>
+                          html`<option value=${tab.id} ?selected=${tab.id === secondaryTab?.id}>${tab.title}</option>`,
                       )}
                     </select>
                   </div>

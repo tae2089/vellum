@@ -204,6 +204,7 @@ function advanceFlow(st: LayoutState): void {
 function startNewPage(st: LayoutState): void {
   st.current = createEmptyPage(st.pages.length, st.widthPt, st.heightPt);
   st.curTexts = [];
+  st.textCursor.value = 0;
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
   st.columnIndex = 0;
@@ -248,31 +249,37 @@ function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
 
 function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
   if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
+  st.y += block.spaceBefore;
+  if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+
   const activeReserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
   const effWidth = Math.max(80, st.columnWidth - activeReserve);
-  const x = columnLeft(st);
-  let laid = layoutParagraphIntoLines(block, x, st.y + block.spaceBefore, effWidth);
-  if (st.y + block.spaceBefore + laid.totalHeight > st.bottomLimit && st.y > st.marginTop) {
-    advanceFlow(st);
-    laid = layoutParagraphIntoLines(
-      block,
-      columnLeft(st),
-      st.y + block.spaceBefore,
-      st.columnWidth,
-    );
-  }
-  if (block.headingLevel !== null) {
-    st.outline.push({
-      title: block.runs.map((r) => r.text).join(""),
-      pageIndex: st.current.pageIndex,
-      children: [],
-    });
-  }
+  const origX = columnLeft(st);
+  const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
+
+  let outlineRecorded = false;
   for (const line of laid.lines) {
-    st.current.lines.push(line);
-    st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
+    if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) {
+      advanceFlow(st);
+    }
+    if (block.headingLevel !== null && !outlineRecorded) {
+      st.outline.push({
+        title: block.runs.map((r) => r.text).join(""),
+        pageIndex: st.current.pageIndex,
+        children: [],
+      });
+      outlineRecorded = true;
+    }
+    const positioned: LayoutLine = {
+      ...line,
+      x: columnLeft(st) + (line.x - origX),
+      y: st.y,
+    };
+    st.current.lines.push(positioned);
+    st.curTexts.push(pushLineArtifacts(st.current, positioned, st.textCursor, st.linkCounter));
+    st.y += line.height;
   }
-  st.y += block.spaceBefore + laid.totalHeight + block.spaceAfter;
+  st.y += block.spaceAfter;
 }
 
 function appendNotes(st: LayoutState, notes: DocxFootnote[]): void {
@@ -352,6 +359,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     else {
       layoutDocxTable(block, {
         startX: columnLeft(st),
+        getStartX: () => columnLeft(st),
         contentWidth: st.columnWidth,
         marginTop: st.marginTop,
         bottomLimit: st.bottomLimit,

@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import { VellumEngine } from "../src/engine.js";
+import { VellumError } from "../src/errors.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
 
 const encoder = new TextEncoder();
@@ -192,5 +195,81 @@ describe("DocxDocumentAdapter", () => {
     expect(pdfText).toContain("Page 2 Export");
 
     engine.dispose();
+  });
+
+  it("supports Korean wholeWord search and multiple matches per page (#183, #184)", async () => {
+    const fixtureBytes = readFileSync(
+      resolve(import.meta.dirname, "../../../tests/fixtures/rich-korean-sample.docx"),
+    );
+    const engine = new VellumEngine();
+    await engine.load(
+      new File([fixtureBytes], "rich-korean-sample.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+
+    const wholeHit = await engine.search("기술", { wholeWord: true });
+    expect(wholeHit.matches.length).toBeGreaterThanOrEqual(1);
+    engine.dispose();
+
+    // Negative control: 서울 should not match 서울시 with wholeWord: true; multi-match & multi-span
+    const docx = buildStoredZip([
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body>
+          <w:p><w:r><w:t>서울시</w:t></w:r></w:p>
+          <w:p><w:r><w:t>서울 특별시 서울</w:t></w:r></w:p>
+          <w:p><w:r><w:t>hello </w:t></w:r><w:r><w:t>world</w:t></w:r></w:p>
+        </w:body></w:document>`,
+      },
+    ]);
+    const engine2 = new VellumEngine();
+    await engine2.load(
+      new File([docx], "search.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+    const seoulHits = await engine2.search("서울", { wholeWord: true });
+    expect(seoulHits.matches).toHaveLength(2);
+    const multiSpan = await engine2.search("hello world");
+    expect(multiSpan.matches).toHaveLength(1);
+    expect(multiSpan.matches[0]?.rects).toHaveLength(2);
+    engine2.dispose();
+  });
+
+  it("exports Korean text and embedded images to PDF and rejects unsupported characters (#204)", async () => {
+    const fixtureBytes = readFileSync(
+      resolve(import.meta.dirname, "../../../tests/fixtures/rich-korean-sample.docx"),
+    );
+    const engine = new VellumEngine();
+    await engine.load(
+      new File([fixtureBytes], "rich-korean-sample.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+    const pdfBytes = await engine.saveDocument();
+    const pdfLatin1 = new TextDecoder("latin1").decode(pdfBytes);
+
+    expect(pdfLatin1).toContain("/HYGoThic-Medium");
+    expect(pdfLatin1).toContain("/UniKS-UTF16-H");
+    expect(pdfLatin1).toContain("/Subtype /Image");
+    expect(pdfLatin1).toContain("/Im1 Do");
+    expect(pdfLatin1).not.toContain("(??");
+    engine.dispose();
+
+    const unsupportedDocx = buildStoredZip([
+      {
+        name: "word/document.xml",
+        content: `<w:document><w:body><w:p><w:r><w:t>Emoji 😀</w:t></w:r></w:p></w:body></w:document>`,
+      },
+    ]);
+    const engine2 = new VellumEngine();
+    await engine2.load(
+      new File([unsupportedDocx], "emoji.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+    await expect(engine2.saveDocument()).rejects.toThrow(VellumError);
+    engine2.dispose();
   });
 });

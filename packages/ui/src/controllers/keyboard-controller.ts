@@ -83,6 +83,42 @@ function dispatchEscape(
   }
 }
 
+let lastActiveViewerHost: HTMLElement | null = null;
+
+export function setActiveViewerHost(host: HTMLElement): void {
+  lastActiveViewerHost = host;
+}
+
+export function clearActiveViewerHost(host: HTMLElement): void {
+  if (lastActiveViewerHost === host) {
+    lastActiveViewerHost = null;
+  }
+}
+
+export function isActiveViewerForShortcut(host: HTMLElement, event: KeyboardEventLike): boolean {
+  const path = event.composedPath?.() ?? [];
+  if (path.includes(host)) return true;
+  for (const node of path) {
+    if (
+      node &&
+      typeof node === "object" &&
+      "tagName" in node &&
+      (node as { tagName?: string }).tagName === "VELLUM-VIEWER" &&
+      node !== host
+    ) {
+      return false;
+    }
+  }
+  if (typeof document !== "undefined" && document.activeElement instanceof Element) {
+    const focusedViewer = document.activeElement.closest("vellum-viewer");
+    if (focusedViewer) return focusedViewer === host;
+  }
+  if (lastActiveViewerHost?.isConnected) {
+    return lastActiveViewerHost === host;
+  }
+  return true;
+}
+
 export function dispatchViewerShortcut(
   event: KeyboardEventLike & { preventDefault?: () => void },
   handlers: ViewerShortcutHandlers,

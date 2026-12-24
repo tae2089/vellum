@@ -1,7 +1,44 @@
+import { isZipBuffer, listZipEntries } from "./adapters/office-zip.js";
 import { VellumError } from "./errors.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 
 const DEFAULT_RANGE_CHUNK_SIZE = 512 * 1024;
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+function sniffOfficeMimeType(bytes: Uint8Array): string {
+  if (!isZipBuffer(bytes)) return "";
+  try {
+    const entries = listZipEntries(bytes);
+    for (const entry of entries) {
+      if (entry.name === "word/document.xml") return DOCX_MIME;
+      if (entry.name === "xl/workbook.xml") return XLSX_MIME;
+      if (entry.name === "ppt/presentation.xml") return PPTX_MIME;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function isValidContentRange(
+  header: string | null,
+  expectedStart: number,
+  expectedTotal: number,
+  chunkLength: number,
+): boolean {
+  if (!header) return false;
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim());
+  if (!match) return false;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const totalStr = match[3];
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+  if (start !== expectedStart || end < start || end >= expectedTotal) return false;
+  if (totalStr !== "*" && Number(totalStr) !== expectedTotal) return false;
+  return chunkLength === end - start + 1 && chunkLength <= expectedTotal - expectedStart;
+}
 
 function extractFileName(urlStr: string): string {
   return urlStr.split("?")[0]?.split("/").pop() || "document";
@@ -60,8 +97,13 @@ async function tryRangeDownload(
       return null;
     }
     const chunk = new Uint8Array(await rangeRes.arrayBuffer());
-    if (chunk.byteLength === 0) return null;
-    buffer.set(chunk.subarray(0, Math.min(chunk.byteLength, total - loaded)), loaded);
+    if (
+      chunk.byteLength === 0 ||
+      !isValidContentRange(rangeRes.headers.get("content-range"), loaded, total, chunk.byteLength)
+    ) {
+      return null;
+    }
+    buffer.set(chunk, loaded);
     loaded += chunk.byteLength;
     options?.onProgress?.({
       loaded: Math.min(loaded, total),
@@ -145,11 +187,13 @@ export async function resolveDocumentSource(
     return { bytes: new Uint8Array(buf), fileName: source.name, mimeType: source.type || "" };
   }
   if (source instanceof Blob) {
-    const buf = await source.arrayBuffer();
-    return { bytes: new Uint8Array(buf), fileName: "document", mimeType: source.type || "" };
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    const mimeType = source.type || sniffOfficeMimeType(bytes);
+    return { bytes, fileName: "document", mimeType };
   }
   if (source instanceof Uint8Array) {
-    return { bytes: source, fileName: "document", mimeType: "" };
+    return { bytes: source, fileName: "document", mimeType: sniffOfficeMimeType(source) };
   }
-  return { bytes: new Uint8Array(source), fileName: "document", mimeType: "" };
+  const bytes = new Uint8Array(source);
+  return { bytes, fileName: "document", mimeType: sniffOfficeMimeType(bytes) };
 }

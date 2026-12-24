@@ -20,6 +20,11 @@ function isCjk(code: number): boolean {
 export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   let width = 0;
   for (const ch of text) {
+    if (ch === "\n") continue;
+    if (ch === "\t") {
+      width += style.fontSize * 1.6;
+      continue;
+    }
     const code = ch.codePointAt(0) ?? 32;
     if (isCjk(code)) width += style.fontSize * 0.96;
     else if (ch === " ") width += style.fontSize * 0.3;
@@ -71,6 +76,15 @@ export function wrapRuns(
     };
 
     for (const ch of run.text) {
+      if (ch === "\n") {
+        pushBuffer();
+        if (curRuns.length > 0) {
+          flush();
+        } else {
+          lines.push({ runs: [], width: 0, height: run.style.fontSize * 1.45 });
+        }
+        continue;
+      }
       const chW = estimateTextWidth(ch, run.style);
       if (curX + bufWidth + chW > safeMax && (curRuns.length > 0 || buffer.length > 0)) {
         pushBuffer();

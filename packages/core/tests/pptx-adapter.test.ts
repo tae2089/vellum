@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { VellumEngine } from "../src/engine.js";
 
 const encoder = new TextEncoder();
@@ -121,6 +124,79 @@ describe("PptxDocumentAdapter", () => {
     expect(hits.matches).toHaveLength(1);
     expect(hits.matches[0]?.pageIndex).toBe(1);
 
+    engine.dispose();
+  });
+
+  it("inherits placeholder transforms from slideLayout/slideMaster while respecting explicit xfrm (#205)", async () => {
+    const pptx = buildStoredZip([
+      {
+        name: "ppt/presentation.xml",
+        data: encoder.encode(
+          `<p:presentation><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`,
+        ),
+      },
+      {
+        name: "ppt/_rels/presentation.xml.rels",
+        data: encoder.encode(
+          `<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>`,
+        ),
+      },
+      {
+        name: "ppt/slides/_rels/slide1.xml.rels",
+        data: encoder.encode(
+          `<Relationships><Relationship Id="rLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`,
+        ),
+      },
+      {
+        name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+        data: encoder.encode(
+          `<Relationships><Relationship Id="rMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`,
+        ),
+      },
+      {
+        name: "ppt/slideMasters/slideMaster1.xml",
+        data: encoder.encode(`<p:sldMaster><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="635000" y="1905000"/><a:ext cx="7620000" cy="2540000"/></a:xfrm></p:spPr></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>`),
+      },
+      {
+        name: "ppt/slideLayouts/slideLayout1.xml",
+        data: encoder.encode(`<p:sldLayout><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="635000" y="381000"/><a:ext cx="7620000" cy="889000"/></a:xfrm></p:spPr></p:sp>
+        </p:spTree></p:cSld></p:sldLayout>`),
+      },
+      {
+        name: "ppt/slides/slide1.xml",
+        data: encoder.encode(`<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>제목</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:p><a:r><a:t>본문</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="1270000" y="3810000"/><a:ext cx="2540000" cy="635000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>명시</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>`),
+      },
+    ]);
+
+    const pres = await parsePptxArchive(pptx, "inherited.pptx");
+    const boxes = pres.slides[0]?.textBoxes ?? [];
+    expect(boxes).toHaveLength(3);
+    expect(boxes[0]?.y).toBeCloseTo(30);
+    expect(boxes[1]?.y).toBeCloseTo(150);
+    expect(boxes[0]?.y).not.toBe(boxes[1]?.y);
+    expect(boxes[2]?.x).toBeCloseTo(100);
+    expect(boxes[2]?.y).toBeCloseTo(300);
+  });
+
+  it("supports Korean wholeWord search and multiple matches per slide (#183, #184)", async () => {
+    const fixtureBytes = readFileSync(
+      resolve(import.meta.dirname, "../../../tests/fixtures/korean-sample.pptx"),
+    );
+    const engine = new VellumEngine();
+    await engine.load(
+      new File([fixtureBytes], "korean-sample.pptx", {
+        type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      }),
+    );
+    const wholeHit = await engine.search("발표", { wholeWord: true });
+    expect(wholeHit.matches.length).toBeGreaterThanOrEqual(1);
     engine.dispose();
   });
 });

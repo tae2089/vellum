@@ -143,4 +143,70 @@ describe("PdfWorkerPool", () => {
     await pool.dispose();
     await expect(pool.enqueue(async () => 1)).rejects.toThrow(/disposed/i);
   });
+
+  it("terminates already-created workers when pool construction fails with fallbackToSingle=false", () => {
+    const created: MockWorker[] = [];
+    expect(
+      () =>
+        new PdfWorkerPool<MockWorker>({
+          size: 3,
+          fallbackToSingle: false,
+          createWorker: (i) => {
+            if (i === 2) {
+              throw new Error("boom at 2");
+            }
+            const worker = makeWorker(i);
+            created.push(worker);
+            return worker;
+          },
+        }),
+    ).toThrow("boom at 2");
+
+    expect(created).toHaveLength(2);
+    expect(created[0]?.terminate).toHaveBeenCalledTimes(1);
+    expect(created[1]?.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps only 1 worker and terminates extras when falling back to single worker after index 1", async () => {
+    const created: MockWorker[] = [];
+    const pool = new PdfWorkerPool<MockWorker>({
+      size: 3,
+      fallbackToSingle: true,
+      createWorker: (i) => {
+        if (i === 2) {
+          throw new Error("quota at 2");
+        }
+        const worker = makeWorker(i);
+        created.push(worker);
+        return worker;
+      },
+    });
+
+    expect(pool.getStats().workerCount).toBe(1);
+    expect(pool.getStats().fallbackToSingle).toBe(true);
+    expect(created[0]?.terminate).not.toHaveBeenCalled();
+    expect(created[1]?.terminate).toHaveBeenCalledTimes(1);
+
+    const gate = deferred<void>();
+    let active = 0;
+    let maxActive = 0;
+    const t1 = pool.enqueue(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await gate.promise;
+      active -= 1;
+    });
+    const t2 = pool.enqueue(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      active -= 1;
+    });
+    await Promise.resolve();
+    expect(pool.getStats().busyWorkers).toBe(1);
+    expect(pool.getStats().pendingCount).toBe(1);
+    gate.resolve();
+    await Promise.all([t1, t2]);
+    expect(maxActive).toBe(1);
+    await pool.dispose();
+  });
 });

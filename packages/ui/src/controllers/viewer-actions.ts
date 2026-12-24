@@ -145,11 +145,21 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     redactMatches: () => {
       const query = ctx.search.query.trim();
       if (!query) return;
+      const options =
+        ctx.search.wholeWord || ctx.search.regex
+          ? { wholeWord: ctx.search.wholeWord, regex: ctx.search.regex }
+          : undefined;
       ctx.patch({ redacting: true });
       void ctx
         .getEngine()
-        .redactSearchMatches(query)
-        .then(() => ctx.refreshAfterChange())
+        .redactSearchMatches(query, options)
+        .then((result) => {
+          if (result && result.appliedRegions === 0 && result.removedObjects === 0) {
+            ctx.emitError(new Error("No matching items were redacted."));
+            return;
+          }
+          ctx.refreshAfterChange();
+        })
         .catch(ctx.emitError)
         .finally(() => ctx.patch({ redacting: false }));
     },

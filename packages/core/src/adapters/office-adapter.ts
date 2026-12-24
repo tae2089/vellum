@@ -139,15 +139,74 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
+export function buildOfficeSearchRegex(query: string, options?: SearchOptions): RegExp | null {
+  if (!query) return null;
   const source = options?.regex ? query : escapeRegExp(query);
-  const pattern = options?.wholeWord ? `\\b(?:${source})\\b` : source;
-  const flags = options?.caseSensitive ? "g" : "gi";
+  const pattern = options?.wholeWord
+    ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`
+    : source;
+  const flags = `${options?.caseSensitive ? "" : "i"}gu`;
   try {
     return new RegExp(pattern, flags);
   } catch {
+    if (!options?.wholeWord) {
+      try {
+        return new RegExp(pattern, options?.caseSensitive ? "g" : "gi");
+      } catch {
+        return null;
+      }
+    }
     return null;
   }
+}
+
+function computeMatchSpanRect(
+  span: TextSpan,
+  matchStart: number,
+  matchEnd: number,
+): NormalizedRect {
+  const localStart = Math.max(0, matchStart - span.charStart);
+  const localEnd = Math.min(span.text.length, matchEnd - span.charStart);
+  if (localStart === 0 && localEnd === span.text.length) {
+    return span.rect;
+  }
+  const len = Math.max(1, span.text.length);
+  return {
+    left: span.rect.left + (span.rect.width * localStart) / len,
+    top: span.rect.top,
+    width: Math.max(0.002, (span.rect.width * (localEnd - localStart)) / len),
+    height: span.rect.height,
+  };
+}
+
+export function findPageTextMatches(
+  pageIndex: number,
+  fullText: string,
+  spans: TextSpan[],
+  regex: RegExp,
+): SearchMatch[] {
+  const matches: SearchMatch[] = [];
+  regex.lastIndex = 0;
+  let m = regex.exec(fullText);
+  while (m !== null) {
+    const matchStart = m.index;
+    const matchEnd = matchStart + m[0].length;
+    if (m[0].length === 0) {
+      regex.lastIndex += 1;
+    } else {
+      const rects: NormalizedRect[] = [];
+      for (const span of spans) {
+        if (span.charStart < matchEnd && span.charEnd > matchStart) {
+          rects.push(computeMatchSpanRect(span, matchStart, matchEnd));
+        }
+      }
+      if (rects.length > 0) {
+        matches.push({ pageIndex, rects });
+      }
+    }
+    m = regex.exec(fullText);
+  }
+  return matches;
 }
 
 export class OfficeDocumentAdapter implements DocumentAdapter {
@@ -307,23 +366,14 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildSearchRegex(query, options);
+    const regex = buildOfficeSearchRegex(query, options);
     if (!regex) {
       return { query, matches: [] };
     }
     const matches: SearchMatch[] = [];
     for (const page of this.pages) {
       const content = await this.getPageText(page.pageIndex);
-      const rects: NormalizedRect[] = [];
-      for (const span of content.spans) {
-        regex.lastIndex = 0;
-        if (regex.test(span.text)) {
-          rects.push(span.rect);
-        }
-      }
-      if (rects.length > 0) {
-        matches.push({ pageIndex: page.pageIndex, rects });
-      }
+      matches.push(...findPageTextMatches(page.pageIndex, content.fullText, content.spans, regex));
     }
     return { query, matches };
   }

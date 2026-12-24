@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImageDocumentAdapter } from "../src/adapters/image-adapter.js";
 import { PdfWasmDocumentAdapter } from "../src/adapters/pdf-wasm-adapter.js";
 import { VellumError } from "../src/errors.js";
+import { HwpWorkerClient } from "../src/worker/hwp-worker-client.js";
 import type { WorkerRequest, WorkerResponse } from "../src/worker/protocol.js";
 import { PdfWorkerClient } from "../src/worker/worker-client.js";
 
@@ -133,5 +134,76 @@ describe("Adapters and PdfWorkerClient", () => {
 
     await client.close();
     client.dispose();
+  });
+
+  it("recovers and creates a fresh worker after onerror in PdfWorkerClient and HwpWorkerClient", async () => {
+    let pdfAttempts = 0;
+    let pdfFirstTerminated = false;
+    class RecoveringPdfWorker extends MockWorker {
+      override postMessage(message: WorkerRequest): void {
+        pdfAttempts += 1;
+        if (pdfAttempts === 1) {
+          queueMicrotask(() => {
+            this.onerror?.({ message: "network load failed" } as ErrorEvent);
+          });
+          return;
+        }
+        super.postMessage(message);
+      }
+      override terminate(): void {
+        super.terminate();
+        if (pdfAttempts === 1) {
+          pdfFirstTerminated = true;
+        }
+      }
+    }
+
+    globalThis.Worker = RecoveringPdfWorker as unknown as typeof globalThis.Worker;
+    const pdfClient = new PdfWorkerClient();
+    await expect(pdfClient.init("http://localhost/wasm")).rejects.toMatchObject({
+      code: "WASM_LOAD_FAILED",
+    });
+    expect(pdfFirstTerminated).toBe(true);
+    expect(await pdfClient.init("http://localhost/wasm")).toBe("0.1.0+pdfium-wasm");
+    pdfClient.dispose();
+
+    let hwpAttempts = 0;
+    let hwpFirstTerminated = false;
+    class RecoveringHwpWorker {
+      onmessage:
+        | ((
+            event: MessageEvent<{ id: number; ok: true; type: "init"; engineVersion: string }>,
+          ) => void)
+        | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+      postMessage(message: { id: number; type: string }): void {
+        hwpAttempts += 1;
+        if (hwpAttempts === 1) {
+          queueMicrotask(() => {
+            this.onerror?.({ message: "hwp load failed" } as ErrorEvent);
+          });
+          return;
+        }
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: { id: message.id, ok: true, type: "init", engineVersion: "0.2.0" },
+          } as MessageEvent<{ id: number; ok: true; type: "init"; engineVersion: string }>);
+        });
+      }
+      terminate(): void {
+        if (hwpAttempts === 1) {
+          hwpFirstTerminated = true;
+        }
+      }
+    }
+
+    globalThis.Worker = RecoveringHwpWorker as unknown as typeof globalThis.Worker;
+    const hwpClient = new HwpWorkerClient();
+    await expect(hwpClient.init("http://localhost/wasm")).rejects.toMatchObject({
+      code: "WASM_LOAD_FAILED",
+    });
+    expect(hwpFirstTerminated).toBe(true);
+    expect(await hwpClient.init("http://localhost/wasm")).toBe("0.2.0");
+    hwpClient.dispose();
   });
 });

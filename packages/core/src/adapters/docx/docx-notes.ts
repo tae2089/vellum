@@ -1,7 +1,44 @@
-import type { DocxFootnote, DocxShapeBlock } from "./docx-types.js";
+import type {
+  DocxFootnote,
+  DocxImageBlock,
+  DocxRelationship,
+  DocxShapeBlock,
+} from "./docx-types.js";
 import { decodeXmlEntities, extractPlainText, getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
 const EMU_PER_PT = 12700;
+
+export function resolveWordPath(target: string): string {
+  const clean = target.replace(/^\/+/, "");
+  return clean.startsWith("word/") ? clean : `word/${clean}`;
+}
+
+export function extractImageFromRun(
+  runXml: string,
+  rels: Map<string, DocxRelationship>,
+): DocxImageBlock | null {
+  const blip = matchTagBlocks(runXml, "a:blip")[0];
+  if (!blip) return null;
+  const embedId = getXmlAttr(blip.header, "r:embed");
+  if (!embedId) return null;
+  const rel = rels.get(embedId);
+  if (!rel) return null;
+  const extent = matchTagBlocks(runXml, "wp:extent")[0];
+  const cx = Number.parseInt(extent ? (getXmlAttr(extent.header, "cx") ?? "0") : "0", 10);
+  const cy = Number.parseInt(extent ? (getXmlAttr(extent.header, "cy") ?? "0") : "0", 10);
+  const widthPt = cx > 0 ? cx / EMU_PER_PT : 180;
+  const heightPt = cy > 0 ? cy / EMU_PER_PT : 110;
+  const docPr = matchTagBlocks(runXml, "wp:docPr")[0];
+  const floating = runXml.includes("<wp:anchor");
+  return {
+    kind: "image",
+    mediaPath: resolveWordPath(rel.target),
+    widthPt,
+    heightPt,
+    alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
+    ...(floating ? { floating: true } : {}),
+  };
+}
 
 export function parseColumnCount(bodyXml: string): number {
   const cols = matchTagBlocks(bodyXml, "w:cols")[0];

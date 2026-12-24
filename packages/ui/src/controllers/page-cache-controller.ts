@@ -17,13 +17,17 @@ export class PageCacheController {
     return this.maxPages;
   }
 
-  setLimit(maxPages: number): number[] {
+  setLimit(maxPages: number, protectedPages?: ReadonlySet<number>): number[] {
     this.maxPages = Math.max(1, Math.floor(maxPages));
-    return this.evictOverflow();
+    return this.evictOverflow(protectedPages);
   }
 
   has(pageIndex: number): boolean {
     return this.entries.has(pageIndex);
+  }
+
+  get(pageIndex: number): CanvasLike | undefined {
+    return this.entries.get(pageIndex);
   }
 
   size(): number {
@@ -39,12 +43,25 @@ export class PageCacheController {
     this.entries.set(pageIndex, existing);
   }
 
-  markRendered(pageIndex: number, canvas: CanvasLike): number[] {
+  markRendered(
+    pageIndex: number,
+    canvas: CanvasLike,
+    protectedPages?: ReadonlySet<number>,
+  ): number[] {
+    for (const [existingPage, existingCanvas] of this.entries.entries()) {
+      if (existingPage !== pageIndex && existingCanvas === canvas) {
+        this.entries.delete(existingPage);
+      }
+    }
     if (this.entries.has(pageIndex)) {
       this.entries.delete(pageIndex);
     }
     this.entries.set(pageIndex, canvas);
-    return this.evictOverflow();
+    return this.evictOverflow(protectedPages);
+  }
+
+  prune(protectedPages?: ReadonlySet<number>): number[] {
+    return this.evictOverflow(protectedPages);
   }
 
   remove(pageIndex: number): void {
@@ -62,14 +79,15 @@ export class PageCacheController {
     this.entries.clear();
   }
 
-  private evictOverflow(): number[] {
+  private evictOverflow(protectedPages?: ReadonlySet<number>): number[] {
     const evicted: number[] = [];
-    while (this.entries.size > this.maxPages) {
-      const oldest = this.entries.entries().next();
-      if (oldest.done) {
+    for (const [pageIndex, canvas] of this.entries.entries()) {
+      if (this.entries.size <= this.maxPages) {
         break;
       }
-      const [pageIndex, canvas] = oldest.value;
+      if (protectedPages?.has(pageIndex)) {
+        continue;
+      }
       releaseCanvas(canvas);
       this.entries.delete(pageIndex);
       evicted.push(pageIndex);

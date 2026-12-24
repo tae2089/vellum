@@ -92,14 +92,45 @@ describe("pdfium-page-ops", () => {
     expect(pdfium._FPDF_ClosePage).toHaveBeenCalledWith(99);
   });
 
-  it("moves pages with int32 buffer and PDFium destination indexing", () => {
+  it("moves pages with int32 buffer and PDFium final destination indexing (#198)", () => {
     const { pdfium, freed } = createMockPdfium();
     movePdfPage(pdfium, 1, 1, 1, 3);
     expect(pdfium._FPDF_MovePages).not.toHaveBeenCalled();
 
     movePdfPage(pdfium, 1, 0, 2, 3);
-    expect(pdfium._FPDF_MovePages).toHaveBeenCalledWith(1, expect.any(Number), 1, 3);
+    expect(pdfium._FPDF_MovePages).toHaveBeenCalledWith(1, expect.any(Number), 1, 2);
     expect(freed.length).toBe(1);
+  });
+
+  it("reorders 2-page and 3-page documents forward, backward, and to the end (#198)", () => {
+    const runMove = (initial: string[], from: number, to: number) => {
+      const order = [...initial];
+      const mem = new ArrayBuffer(64);
+      const heap32 = new Int32Array(mem);
+      // biome-ignore-start lint/style/useNamingConvention: Mock matches external C ABI symbols
+      const mod = {
+        HEAP32: heap32,
+        _malloc: () => 16,
+        _free: vi.fn(),
+        _FPDF_MovePages: vi.fn((_doc: number, idxPtr: number, count: number, dest: number) => {
+          if (count !== 1 || dest < 0 || dest >= order.length) return 0;
+          const src = heap32[idxPtr >> 2];
+          const [moved] = order.splice(src, 1);
+          order.splice(dest, 0, moved);
+          return 1;
+        }),
+      } as unknown as PdfiumModule;
+      // biome-ignore-end lint/style/useNamingConvention: Mock matches external C ABI symbols
+      movePdfPage(mod, 1, from, to, order.length);
+      return order;
+    };
+
+    expect(runMove(["A", "B", "C"], 0, 1)).toEqual(["B", "A", "C"]);
+    expect(runMove(["A", "B", "C"], 0, 2)).toEqual(["B", "C", "A"]);
+    expect(runMove(["A", "B", "C"], 1, 2)).toEqual(["A", "C", "B"]);
+    expect(runMove(["A", "B", "C"], 2, 0)).toEqual(["C", "A", "B"]);
+    expect(runMove(["A", "B", "C"], 1, 0)).toEqual(["B", "A", "C"]);
+    expect(runMove(["A", "B"], 0, 1)).toEqual(["B", "A"]);
   });
 
   it("merges source PDF and cleans up document & heap buffer", () => {

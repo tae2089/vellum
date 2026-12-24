@@ -51,17 +51,87 @@ function parseRels(xml: string, baseDir: string): Map<string, string> {
   return rels;
 }
 
-function parseTransform(xml: string): { x: number; y: number; width: number; height: number } {
+interface PptxBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface PlaceholderBoxMap {
+  byIdx: Map<string, PptxBox>;
+  byType: Map<string, PptxBox>;
+}
+
+const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
+
+function parseOptionalTransform(xml: string): PptxBox | null {
   const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
-  if (!xfrm) return { x: 40, y: 40, width: 640, height: 120 };
+  if (!xfrm) return null;
   const off = matchTagBlocks(xfrm.body, "a:off")[0];
   const ext = matchTagBlocks(xfrm.body, "a:ext")[0];
+  if (!off && !ext) return null;
   return {
     x: emuToPt(off ? getXmlAttr(off.header, "x") : null, 40),
     y: emuToPt(off ? getXmlAttr(off.header, "y") : null, 40),
     width: Math.max(20, emuToPt(ext ? getXmlAttr(ext.header, "cx") : null, 640)),
     height: Math.max(16, emuToPt(ext ? getXmlAttr(ext.header, "cy") : null, 80)),
   };
+}
+
+function extractPlaceholderRef(xml: string): { type: string | null; idx: string | null } | null {
+  const ph = matchTagBlocks(xml, "p:ph")[0];
+  if (!ph) return null;
+  const type = getXmlAttr(ph.header, "type");
+  const idx = getXmlAttr(ph.header, "idx");
+  return { type: type ?? (idx ? null : "body"), idx };
+}
+
+function collectPlaceholderBoxes(xml: string): PlaceholderBoxMap {
+  const byIdx = new Map<string, PptxBox>();
+  const byType = new Map<string, PptxBox>();
+  for (const sp of matchTagBlocks(xml, "p:sp")) {
+    const ref = extractPlaceholderRef(sp.body);
+    const box = parseOptionalTransform(sp.body);
+    if (!ref || !box) continue;
+    if (ref.idx && !byIdx.has(ref.idx)) byIdx.set(ref.idx, box);
+    if (ref.type && !byType.has(ref.type)) byType.set(ref.type, box);
+  }
+  return { byIdx, byType };
+}
+
+function lookupPlaceholderBox(
+  ref: { type: string | null; idx: string | null },
+  map: PlaceholderBoxMap | undefined,
+): PptxBox | null {
+  if (!map) return null;
+  if (ref.idx) {
+    const byIdx = map.byIdx.get(ref.idx);
+    if (byIdx) return byIdx;
+  }
+  if (ref.type) {
+    const byType = map.byType.get(ref.type);
+    if (byType) return byType;
+    if (ref.type === "ctrTitle") return map.byType.get("title") ?? null;
+    if (ref.type === "subTitle") return map.byType.get("body") ?? null;
+  }
+  return null;
+}
+
+function resolveTransform(
+  xml: string,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxBox {
+  const explicit = parseOptionalTransform(xml);
+  if (explicit) return explicit;
+  const ref = extractPlaceholderRef(xml);
+  if (ref) {
+    const inherited =
+      lookupPlaceholderBox(ref, layoutBoxes) ?? lookupPlaceholderBox(ref, masterBoxes);
+    if (inherited) return inherited;
+  }
+  return { ...DEFAULT_BOX };
 }
 
 function parseFirstRunStyle(runBody: string): {
@@ -100,8 +170,12 @@ function parseParagraph(xml: string): PptxParagraph | null {
   return { text, ...style, align };
 }
 
-function parseShapeTextBox(spXml: string): PptxTextBox | null {
-  const box = parseTransform(spXml);
+function parseShapeTextBox(
+  spXml: string,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxTextBox | null {
+  const box = resolveTransform(spXml, layoutBoxes, masterBoxes);
   const txBody = matchTagBlocks(spXml, "p:txBody")[0];
   if (!txBody) return null;
   const paragraphs: PptxParagraph[] = [];
@@ -112,15 +186,24 @@ function parseShapeTextBox(spXml: string): PptxTextBox | null {
   return paragraphs.length > 0 ? { ...box, paragraphs } : null;
 }
 
-function parsePicture(picXml: string, rels: Map<string, string>): PptxImage | null {
+function parsePicture(
+  picXml: string,
+  rels: Map<string, string>,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxImage | null {
   const blip = matchTagBlocks(picXml, "a:blip")[0];
   const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
   const mediaPath = rId ? rels.get(rId) : undefined;
   if (!mediaPath) return null;
-  return { ...parseTransform(picXml), mediaPath };
+  return { ...resolveTransform(picXml, layoutBoxes, masterBoxes), mediaPath };
 }
 
-function parseGraphicTable(frameXml: string): PptxTable | null {
+function parseGraphicTable(
+  frameXml: string,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxTable | null {
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
   const rows: string[][] = [];
@@ -132,7 +215,7 @@ function parseGraphicTable(frameXml: string): PptxTable | null {
     );
     if (cells.length > 0) rows.push(cells);
   }
-  return rows.length > 0 ? { ...parseTransform(frameXml), rows } : null;
+  return rows.length > 0 ? { ...resolveTransform(frameXml, layoutBoxes, masterBoxes), rows } : null;
 }
 
 function parseSlideBackground(xml: string): string {
@@ -143,22 +226,28 @@ function parseSlideBackground(xml: string): string {
   return hex && /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex.toLowerCase()}` : "#ffffff";
 }
 
-function parseSlide(slideIndex: number, xml: string, rels: Map<string, string>): PptxSlide {
+function parseSlide(
+  slideIndex: number,
+  xml: string,
+  rels: Map<string, string>,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxSlide {
   const textBoxes: PptxTextBox[] = [];
   for (const sp of matchTagBlocks(xml, "p:sp")) {
-    const tb = parseShapeTextBox(sp.body);
+    const tb = parseShapeTextBox(sp.body, layoutBoxes, masterBoxes);
     if (tb) textBoxes.push(tb);
   }
 
   const images: PptxImage[] = [];
   for (const pic of matchTagBlocks(xml, "p:pic")) {
-    const img = parsePicture(pic.body, rels);
+    const img = parsePicture(pic.body, rels, layoutBoxes, masterBoxes);
     if (img) images.push(img);
   }
 
   const tables: PptxTable[] = [];
   for (const frame of matchTagBlocks(xml, "p:graphicFrame")) {
-    const tbl = parseGraphicTable(frame.body);
+    const tbl = parseGraphicTable(frame.body, layoutBoxes, masterBoxes);
     if (tbl) tables.push(tbl);
   }
 
@@ -200,6 +289,36 @@ function collectSlidePaths(
     .sort();
 }
 
+async function loadSlidePlaceholders(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  rels: Map<string, string>,
+  cache: Map<string, PlaceholderBoxMap>,
+): Promise<{ layoutBoxes?: PlaceholderBoxMap; masterBoxes?: PlaceholderBoxMap }> {
+  const loadBoxes = async (targetPath: string): Promise<PlaceholderBoxMap | undefined> => {
+    const key = targetPath.toLowerCase();
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const entry = findEntry(entries, targetPath);
+    if (!entry) return undefined;
+    const boxes = collectPlaceholderBoxes(await readZipEntryText(bytes, entry));
+    cache.set(key, boxes);
+    return boxes;
+  };
+  const layoutPath = [...rels.values()].find((v) => /slidelayouts\/slideLayout\d+\.xml$/i.test(v));
+  if (!layoutPath) return {};
+  const layoutBoxes = await loadBoxes(layoutPath);
+  const layoutFile = layoutPath.split("/").pop() ?? "";
+  const layoutRelsEntry = findEntry(entries, `ppt/slideLayouts/_rels/${layoutFile}.rels`);
+  if (!layoutRelsEntry) return { layoutBoxes };
+  const layoutRels = parseRels(await readZipEntryText(bytes, layoutRelsEntry), "ppt/slideLayouts");
+  const masterPath = [...layoutRels.values()].find((v) =>
+    /slidemasters\/slideMaster\d+\.xml$/i.test(v),
+  );
+  const masterBoxes = masterPath ? await loadBoxes(masterPath) : undefined;
+  return { layoutBoxes, masterBoxes };
+}
+
 export async function parsePptxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -224,18 +343,26 @@ export async function parsePptxArchive(
     : new Map<string, string>();
   const slidePaths = collectSlidePaths(presXml, presRels, entries);
 
+  const placeholderCache = new Map<string, PlaceholderBoxMap>();
   const slides: PptxSlide[] = [];
   for (let i = 0; i < slidePaths.length; i++) {
     const path = slidePaths[i];
-    if (!path) continue;
-    const slideEntry = findEntry(entries, path);
-    if (!slideEntry) continue;
+    const slideEntry = path ? findEntry(entries, path) : undefined;
+    if (!path || !slideEntry) continue;
     const file = path.split("/").pop() ?? "";
     const relsEntry = findEntry(entries, `ppt/slides/_rels/${file}.rels`);
     const rels = relsEntry
       ? parseRels(await readZipEntryText(bytes, relsEntry), "ppt/slides")
       : new Map<string, string>();
-    slides.push(parseSlide(i, await readZipEntryText(bytes, slideEntry), rels));
+    const { layoutBoxes, masterBoxes } = await loadSlidePlaceholders(
+      bytes,
+      entries,
+      rels,
+      placeholderCache,
+    );
+    slides.push(
+      parseSlide(i, await readZipEntryText(bytes, slideEntry), rels, layoutBoxes, masterBoxes),
+    );
   }
 
   return { title, slideWidthPt: size.width, slideHeightPt: size.height, slides, media };

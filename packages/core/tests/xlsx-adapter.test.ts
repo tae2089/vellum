@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MAX_XLSX_CANVAS_DIM } from "../src/adapters/xlsx/xlsx-renderer.js";
 import { VellumEngine } from "../src/engine.js";
 
 const encoder = new TextEncoder();
@@ -101,6 +104,118 @@ describe("XlsxDocumentAdapter", () => {
     expect(hits.matches).toHaveLength(1);
     expect(hits.matches[0]?.pageIndex).toBe(1);
 
+    engine.dispose();
+  });
+
+  it("supports Korean wholeWord search and separates multiple matches on the same sheet (#183, #184)", async () => {
+    const fixtureBytes = readFileSync(
+      resolve(import.meta.dirname, "../../../tests/fixtures/korean-sample.xlsx"),
+    );
+    const engine = new VellumEngine();
+    await engine.load(
+      new File([fixtureBytes], "korean-sample.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    );
+
+    const wholeHit = await engine.search("매출", { wholeWord: true });
+    expect(wholeHit.matches.length).toBeGreaterThanOrEqual(1);
+
+    const sumHits = await engine.search("합계");
+    const sheet0Hits = sumHits.matches.filter((m) => m.pageIndex === 0);
+    expect(sheet0Hits.length).toBeGreaterThanOrEqual(2);
+    engine.dispose();
+
+    // Intra-span multiple matches
+    const xlsx = buildStoredZip([
+      {
+        name: "xl/workbook.xml",
+        content: `<workbook><sheets><sheet name="S1" r:id="r1"/></sheets></workbook>`,
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        content: `<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        content: `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>합계와 합계</t></is></c></row></sheetData></worksheet>`,
+      },
+    ]);
+    const engine2 = new VellumEngine();
+    await engine2.load(
+      new File([xlsx], "intra.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    );
+    const intraHits = await engine2.search("합계");
+    expect(intraHits.matches).toHaveLength(2);
+    expect(intraHits.matches[0]?.rects[0]?.left).not.toBe(intraHits.matches[1]?.rects[0]?.left);
+    engine2.dispose();
+  });
+
+  it("paginates 3000+ row sheets and caps extreme A1:XFD1 merges within canvas limits (#213)", async () => {
+    const rowsXml = Array.from(
+      { length: 3000 },
+      (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><v>${i + 1}</v></c></row>`,
+    ).join("");
+    const bigXlsx = buildStoredZip([
+      {
+        name: "xl/workbook.xml",
+        content: `<workbook><sheets><sheet name="Big" r:id="r1"/><sheet name="Wide" r:id="r2"/></sheets></workbook>`,
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        content: `<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Target="worksheets/sheet2.xml"/></Relationships>`,
+      },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        content: `<worksheet><sheetData>${rowsXml}</sheetData></worksheet>`,
+      },
+      {
+        name: "xl/worksheets/sheet2.xml",
+        content: `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>전체 병합</t></is></c></row></sheetData><mergeCells><mergeCell ref="A1:XFD1"/></mergeCells></worksheet>`,
+      },
+    ]);
+
+    const engine = new VellumEngine();
+    const info = await engine.load(
+      new File([bigXlsx], "big.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    );
+    expect(info.pageCount).toBe(9); // 8 pages for 3000 rows + 1 page for Wide sheet
+    for (const p of info.pages) {
+      expect(p.width).toBeLessThanOrEqual(MAX_XLSX_CANVAS_DIM);
+      expect(p.height).toBeLessThanOrEqual(MAX_XLSX_CANVAS_DIM);
+    }
+
+    const drawnTexts: string[] = [];
+    const mockCtx = {
+      save() {},
+      restore() {},
+      fillRect() {},
+      strokeRect() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      fillText(text: string) {
+        drawnTexts.push(text);
+      },
+    };
+    const mockCanvas = {
+      width: 0,
+      height: 0,
+      style: { width: "", height: "" },
+      getContext: () => mockCtx,
+    } as unknown as HTMLCanvasElement;
+
+    await engine.renderPage(8, mockCanvas, { scale: 1, devicePixelRatio: 1 });
+    expect(mockCanvas.width).toBeLessThanOrEqual(MAX_XLSX_CANVAS_DIM);
+    expect(drawnTexts).toContain("전체 병합");
+    expect(drawnTexts.some((t) => t.includes("캔버스 한도"))).toBe(true);
     engine.dispose();
   });
 });

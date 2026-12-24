@@ -62,8 +62,7 @@ export function movePdfPage(
   const idxPtr = pdfium._malloc(4);
   try {
     pdfium.HEAP32[idxPtr >> 2] = fromIndex;
-    const dest = toIndex > fromIndex ? toIndex + 1 : toIndex;
-    const ok = pdfium._FPDF_MovePages(docHandle, idxPtr, 1, dest);
+    const ok = pdfium._FPDF_MovePages(docHandle, idxPtr, 1, toIndex);
     if (!ok) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",

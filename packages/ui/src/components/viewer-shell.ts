@@ -169,6 +169,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             hasSelection: Boolean(props.annotations.selectedId),
             pendingRedactionCount: props.annotations.getPendingRedactions().length,
             redacting: props.redacting,
+            annotationsSupported: doc.mimeType === "application/pdf",
             messages,
             onSelectTool: props.onSelectTool,
             onStampPresetChange: props.onStampPresetChange,

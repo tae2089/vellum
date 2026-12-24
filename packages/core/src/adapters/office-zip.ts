@@ -70,29 +70,38 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
       "DecompressionStream is unavailable in this runtime for deflate ZIP entries.",
     );
   }
-  const stream = new DecompressionStream("deflate-raw");
-  const writer = stream.writable.getWriter();
   const copy = new Uint8Array(compressed.byteLength);
   copy.set(compressed);
-  await writer.write(copy);
-  await writer.close();
+  try {
+    const stream = new DecompressionStream("deflate-raw");
+    const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(copy);
+        controller.close();
+      },
+    }).pipeThrough(stream);
 
-  const reader = stream.readable.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
+    const reader = readable.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const output = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      output.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return output;
+  } catch (error) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "Corrupt deflate stream in ZIP entry.", {
+      cause: error,
+    });
   }
-  const output = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
 }
 
 export async function readZipEntryBytes(

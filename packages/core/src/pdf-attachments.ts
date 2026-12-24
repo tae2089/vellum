@@ -8,6 +8,14 @@ export interface PdfAttachment {
   compressed: boolean;
 }
 
+function bytesToLatin1String(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  }
+  return parts.join("");
+}
+
 function decodeHexString(hexRaw: string): string {
   const hex = hexRaw.replace(/\s+/g, "");
   const padded = hex.length % 2 === 1 ? `${hex}0` : hex;
@@ -18,21 +26,91 @@ function decodeHexString(hexRaw: string): string {
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
-  return new TextDecoder("latin1").decode(bytes);
+  return bytesToLatin1String(bytes);
+}
+
+const ESCAPE_MAP: Record<string, number> = {
+  n: 0x0a,
+  r: 0x0d,
+  t: 0x09,
+  b: 0x08,
+  f: 0x0c,
+};
+
+function readPdfEscape(dict: string, slashIdx: number, out: number[]): number {
+  const next = dict[slashIdx + 1] ?? "";
+  if (next === "\r" && dict[slashIdx + 2] === "\n") return slashIdx + 3;
+  if (next === "\n" || next === "\r") return slashIdx + 2;
+  const mapped = ESCAPE_MAP[next];
+  if (mapped !== undefined) {
+    out.push(mapped);
+    return slashIdx + 2;
+  }
+  if (/[0-7]/.test(next)) {
+    const oct = /^[0-7]{1,3}/.exec(dict.slice(slashIdx + 1))?.[0] ?? "";
+    out.push(Number.parseInt(oct, 8) & 0xff);
+    return slashIdx + 1 + oct.length;
+  }
+  out.push((next.charCodeAt(0) || 0) & 0xff);
+  return slashIdx + 2;
+}
+
+function parsePdfLiteralBytes(dict: string, openParenIdx: number): Uint8Array {
+  const out: number[] = [];
+  let depth = 1;
+  let i = openParenIdx + 1;
+  while (i < dict.length && depth > 0) {
+    const ch = dict[i] ?? "";
+    if (ch === "\\") {
+      i = readPdfEscape(dict, i, out);
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+    out.push(ch.charCodeAt(0) & 0xff);
+    i += 1;
+  }
+  return new Uint8Array(out);
 }
 
 function readPdfStringField(dict: string, key: string): string {
-  const lit = new RegExp(`/${key}\\s*\\(([^)]*)\\)`).exec(dict);
-  if (lit?.[1] !== undefined) return lit[1];
-  const hex = new RegExp(`/${key}\\s*<([0-9A-Fa-f\\s]+)>`).exec(dict);
-  if (hex?.[1] !== undefined) return decodeHexString(hex[1]);
-  return "";
+  const keyMatch = new RegExp(`/${key}\\s*([(<])`).exec(dict);
+  if (!keyMatch?.[1]) return "";
+  const tokenIdx = keyMatch.index + keyMatch[0].length - 1;
+  if (keyMatch[1] === "(") {
+    const bytes = parsePdfLiteralBytes(dict, tokenIdx);
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+    }
+    return bytesToLatin1String(bytes);
+  }
+  const closeIdx = dict.indexOf(">", tokenIdx + 1);
+  if (closeIdx === -1) return "";
+  return decodeHexString(dict.slice(tokenIdx + 1, closeIdx));
 }
 
 function decodePdfName(raw: string): string {
   return raw.replace(/#([0-9A-Fa-f]{2})/g, (_, h: string) =>
     String.fromCharCode(Number.parseInt(h, 16)),
   );
+}
+
+function findBalancedDictEnd(text: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < text.length - 1; i++) {
+    if (text[i] === "<" && text[i + 1] === "<") {
+      depth += 1;
+      i += 1;
+    } else if (text[i] === ">" && text[i + 1] === ">") {
+      depth -= 1;
+      i += 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
 }
 
 function findObjectSlice(
@@ -44,26 +122,35 @@ function findObjectSlice(
   const match = regex.exec(text);
   if (!match) return null;
   const objStart = match.index + match[0].length;
-  const endObjIdx = text.indexOf("endobj", objStart);
-  if (endObjIdx === -1) return null;
+  const dictOpen = text.indexOf("<<", objStart);
+  const dictEnd = dictOpen === -1 ? -1 : findBalancedDictEnd(text, dictOpen);
+  const searchAfter = dictEnd !== -1 ? dictEnd : objStart;
 
-  const streamIdx = text.indexOf("stream", objStart);
-  if (streamIdx === -1 || streamIdx > endObjIdx) {
+  const afterDict = text.slice(searchAfter);
+  const streamKeywordMatch = /^\s*stream(?:\r\n|\r|\n)/.exec(afterDict);
+  if (!streamKeywordMatch) {
+    const endObjIdx = text.indexOf("endobj", searchAfter);
+    if (endObjIdx === -1) return null;
     return { start: objStart, end: objStart, header: text.slice(objStart, endObjIdx) };
   }
 
+  const streamIdx = searchAfter + afterDict.indexOf("stream");
+  const header = text.slice(objStart, streamIdx);
   let dataStart = streamIdx + 6;
   if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
   else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
 
-  const endStreamIdx = text.indexOf("endstream", dataStart);
-  if (endStreamIdx === -1 || endStreamIdx > endObjIdx) return null;
+  const lenMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)\b/.exec(header);
+  if (lenMatch?.[1]) {
+    const len = Number.parseInt(lenMatch[1], 10);
+    if (Number.isFinite(len) && dataStart + len <= bytes.length) {
+      return { start: dataStart, end: dataStart + len, header };
+    }
+  }
 
-  let dataEnd = endStreamIdx;
-  if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0a) dataEnd -= 1;
-  if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0d) dataEnd -= 1;
-
-  return { start: dataStart, end: dataEnd, header: text.slice(objStart, streamIdx) };
+  const endMarker = /\r?\n?endstream\s+endobj/.exec(text.slice(dataStart));
+  if (!endMarker) return null;
+  return { start: dataStart, end: dataStart + endMarker.index, header };
 }
 
 async function tryInflateFlate(raw: Uint8Array): Promise<{ data: Uint8Array; inflated: boolean }> {
@@ -80,7 +167,7 @@ async function tryInflateFlate(raw: Uint8Array): Promise<{ data: Uint8Array; inf
 }
 
 export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
-  const text = new TextDecoder("latin1").decode(bytes);
+  const text = bytesToLatin1String(bytes);
   const filespecRegex = /(\d+)\s+0\s+obj\b([\s\S]*?)endobj/g;
   const attachments: PdfAttachment[] = [];
 

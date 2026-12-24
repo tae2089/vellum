@@ -88,6 +88,137 @@ describe("pdfium-redaction", () => {
       ]),
     ).toThrowError(expect.objectContaining({ code: "INVALID_PAGE_INDEX" }));
   });
+
+  it("maps rotated and CropBox coordinates accurately (#196)", () => {
+    const box90 = denormalizeToPdfRect({ x: 0.1, y: 0.2, width: 0.2, height: 0.1 }, 800, 600, 90);
+    expect(box90.left).toBeCloseTo(120);
+    expect(box90.right).toBeCloseTo(180);
+    expect(box90.bottom).toBeCloseTo(80);
+    expect(box90.top).toBeCloseTo(240);
+
+    const box180 = denormalizeToPdfRect({ x: 0.1, y: 0.2, width: 0.2, height: 0.1 }, 600, 800, 180);
+    expect(box180.left).toBeCloseTo(420);
+    expect(box180.right).toBeCloseTo(540);
+    expect(box180.bottom).toBeCloseTo(160);
+    expect(box180.top).toBeCloseTo(240);
+
+    const cropBox = { left: 100, bottom: 300, right: 500, top: 750 };
+    const boxCrop = denormalizeToPdfRect(
+      { x: 0.25, y: 0.2, width: 0.5, height: 0.2 },
+      400,
+      450,
+      0,
+      cropBox,
+    );
+    expect(boxCrop.left).toBeCloseTo(200);
+    expect(boxCrop.right).toBeCloseTo(400);
+    expect(boxCrop.bottom).toBeCloseTo(570);
+    expect(boxCrop.top).toBeCloseTo(660);
+  });
+
+  it("uses FPDF_DeviceToPage when available for rotated/cropped pages (#196)", () => {
+    const { pdfium } = createMockPdfium();
+    const mem = new ArrayBuffer(256);
+    const heapF64 = new Float64Array(mem);
+    const heapF32 = new Float32Array(mem);
+    // biome-ignore-start lint/style/useNamingConvention: Mock matches external C ABI symbols
+    const ext = pdfium as PdfiumModule & {
+      _FPDF_DeviceToPage?: (...args: number[]) => number;
+    };
+    // biome-ignore-end lint/style/useNamingConvention: Mock matches external C ABI symbols
+    ext.HEAPF64 = heapF64;
+    ext.HEAPF32 = heapF32;
+    ext._malloc = () => 32;
+    ext._FPDF_DeviceToPage = vi.fn(
+      (
+        _page: number,
+        _sx: number,
+        _sy: number,
+        _w: number,
+        _h: number,
+        _rot: number,
+        dx: number,
+        dy: number,
+        pxPtr: number,
+        pyPtr: number,
+      ) => {
+        heapF64[pxPtr >> 3] = 100 + dx * 0.04;
+        heapF64[pyPtr >> 3] = 300 + dy * 0.045;
+        return 1;
+      },
+    );
+
+    const result = applyPdfRedactions(
+      ext,
+      1,
+      [{ pageIndex: 0, width: 400, height: 450, rotation: 90 }],
+      [{ pageIndex: 0, rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } }],
+    );
+    expect(result.appliedRegions).toBe(1);
+    expect(ext._FPDF_DeviceToPage).toHaveBeenCalledTimes(2);
+    expect(ext._FPDFPageObj_CreateNewRect).toHaveBeenCalledWith(140, 345, 80, 90);
+  });
+
+  it("removes overlapping annotations and form widgets and throws if removal fails (#201)", () => {
+    const { pdfium } = createMockPdfium();
+    const mem = new ArrayBuffer(512);
+    const heapF32 = new Float32Array(mem);
+    const heapU8 = new Uint8Array(mem);
+    // biome-ignore-start lint/style/useNamingConvention: Mock matches external C ABI symbols
+    const ext = pdfium as PdfiumModule & {
+      _FPDFPage_RemoveAnnot?: (page: number, index: number) => number;
+    };
+    // biome-ignore-end lint/style/useNamingConvention: Mock matches external C ABI symbols
+    ext.HEAPF32 = heapF32;
+    ext.HEAPU8 = heapU8;
+    let nextPtr = 64;
+    ext._malloc = (size: number) => {
+      const p = (nextPtr + 7) & ~7;
+      nextPtr = p + size;
+      return p;
+    };
+    ext._FPDFPage_CountObjects = vi.fn(() => 0);
+    ext._FPDFPage_GetAnnotCount = vi.fn(() => 2);
+    ext._FPDFPage_GetAnnot = vi.fn((_p: number, idx: number) => 200 + idx);
+    ext._FPDFPage_CloseAnnot = vi.fn();
+    ext._FPDFAnnot_SetStringValue = vi.fn(() => 1);
+    ext._FPDFAnnot_GetRect = vi.fn((annot: number, ptr: number) => {
+      const b = ptr >> 2;
+      if (annot === 200) {
+        heapF32[b] = 60;
+        heapF32[b + 1] = 710;
+        heapF32[b + 2] = 220;
+        heapF32[b + 3] = 680;
+      } else {
+        heapF32[b] = 60;
+        heapF32[b + 1] = 140;
+        heapF32[b + 2] = 220;
+        heapF32[b + 3] = 100;
+      }
+      return 1;
+    });
+    ext._FPDFPage_RemoveAnnot = vi.fn(() => 1);
+
+    const res = applyPdfRedactions(
+      ext,
+      1,
+      [{ pageIndex: 0, width: 600, height: 800, rotation: 0 }],
+      [{ pageIndex: 0, rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.06 } }],
+    );
+    expect(res).toEqual({ pagesModified: 1, removedObjects: 1, appliedRegions: 1 });
+    expect(ext._FPDFAnnot_SetStringValue).toHaveBeenCalled();
+    expect(ext._FPDFPage_RemoveAnnot).toHaveBeenCalledWith(55, 0);
+
+    ext._FPDFPage_RemoveAnnot = vi.fn(() => 0);
+    expect(() =>
+      applyPdfRedactions(
+        ext,
+        1,
+        [{ pageIndex: 0, width: 600, height: 800, rotation: 0 }],
+        [{ pageIndex: 0, rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.06 } }],
+      ),
+    ).toThrowError(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+  });
 });
 
 describe("VellumEngine.applyRedactions", () => {
