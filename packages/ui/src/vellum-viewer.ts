@@ -108,10 +108,13 @@ export class VellumViewerElement extends LitElement {
 
   goToPage(pageNumber: number): void {
     this.engine.setCurrentPage(pageNumber);
+    const viewport = this.renderRoot.querySelector<HTMLElement>(".viewport");
     const slot = this.renderRoot.querySelector<HTMLElement>(
       `.page-slot[data-page="${pageNumber - 1}"]`,
     );
-    slot?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (viewport && slot) {
+      viewport.scrollTo({ top: Math.max(0, slot.offsetTop - 24), behavior: "smooth" });
+    }
     this.dispatchEvent(
       new CustomEvent("page-change", {
         detail: { page: this.viewerState.currentPage },
