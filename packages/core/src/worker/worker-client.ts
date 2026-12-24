@@ -5,6 +5,7 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
+import type { FormFieldDraft } from "../form-builder.js";
 import type {
   DocumentInfo,
   FormField,
@@ -59,6 +60,7 @@ type RequestPayload =
   | { type: "applyRedactions"; regions: RedactionRegion[] }
   | { type: "getFormFields"; pageIndex: number }
   | { type: "setFormFieldValue"; pageIndex: number; annotIndex: number; value: string | boolean }
+  | { type: "createFormField"; draft: FormFieldDraft }
   | { type: "getPageLinks"; pageIndex: number }
   | { type: "extractPages"; pageIndices: number[] }
   | { type: "verifySignatures" }
@@ -319,6 +321,11 @@ export class PdfWorkerClient {
   ): Promise<boolean> {
     const res = await this.send({ type: "setFormFieldValue", pageIndex, annotIndex, value });
     return res.type === "setFormFieldValue" ? res.updated : false;
+  }
+
+  async createFormField(draft: FormFieldDraft): Promise<number> {
+    const res = await this.send({ type: "createFormField", draft });
+    return res.type === "createFormField" ? res.annotIndex : -1;
   }
 
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {

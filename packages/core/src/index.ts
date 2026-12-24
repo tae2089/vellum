@@ -68,6 +68,14 @@ export {
   resolveFontMatch,
 } from "./fonts/font-manifest.js";
 export {
+  appendAcroFormFieldsToPdf,
+  FormBuilderController,
+  type FormBuilderFieldType,
+  type FormBuilderValidationIssue,
+  type FormFieldDraft,
+  validateFormFieldDrafts,
+} from "./form-builder.js";
+export {
   enMessages,
   formatErrorMessage,
   getMessages,
