@@ -1,5 +1,5 @@
 import { VellumError } from "../errors.js";
-import type { DocumentInfo, Rotation } from "../types.js";
+import type { DocumentInfo, PageTextContent, Rotation } from "../types.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
 interface PendingRequest {
@@ -17,6 +17,7 @@ type RequestPayload =
       pixelHeight: number;
       rotation: Rotation;
     }
+  | { type: "getPageText"; pageIndex: number }
   | { type: "exportXfdf" }
   | { type: "close" };
 
@@ -95,6 +96,14 @@ export class PdfWorkerClient {
       throw new VellumError("UNKNOWN", "Unexpected worker response for render.");
     }
     return new Uint8ClampedArray(res.pixels);
+  }
+
+  async getPageText(pageIndex: number): Promise<PageTextContent> {
+    const res = await this.send({ type: "getPageText", pageIndex });
+    if (res.type !== "getPageText") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for getPageText.");
+    }
+    return res.content;
   }
 
   async exportXfdf(): Promise<string> {

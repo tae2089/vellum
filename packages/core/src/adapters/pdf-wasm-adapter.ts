@@ -5,6 +5,7 @@ import type {
   EngineOptions,
   LoadedDocumentSource,
   PageInfo,
+  PageTextContent,
   RenderOptions,
 } from "../types.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
@@ -96,6 +97,13 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     if (ctx) {
       ctx.putImageData(new ImageData(pixels, pixelWidth, pixelHeight), 0, 0);
     }
+  }
+
+  async getPageText(pageIndex: number): Promise<PageTextContent> {
+    if (!this.loaded) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    return this.workerClient.getPageText(pageIndex);
   }
 
   async exportXfdf(): Promise<string> {

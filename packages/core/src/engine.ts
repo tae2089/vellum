@@ -7,6 +7,7 @@ import type {
   DocumentSource,
   EngineOptions,
   LoadedDocumentSource,
+  PageTextContent,
   RenderOptions,
   Rotation,
   ViewerState,
@@ -161,6 +162,23 @@ export class VellumEngine {
       rotation: overrides?.rotation ?? this.state.rotation,
       devicePixelRatio: overrides?.devicePixelRatio,
     });
+  }
+
+  async getPageText(pageIndex: number): Promise<PageTextContent> {
+    if (!this.activeAdapter) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    }
+    const pageInfo = this.state.document?.pages[pageIndex];
+    if (!this.activeAdapter.getPageText) {
+      return {
+        pageIndex,
+        pageWidth: pageInfo?.width ?? 0,
+        pageHeight: pageInfo?.height ?? 0,
+        fullText: "",
+        spans: [],
+      };
+    }
+    return this.activeAdapter.getPageText(pageIndex);
   }
 
   setZoom(zoom: number): void {

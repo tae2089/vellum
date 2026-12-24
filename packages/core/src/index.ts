@@ -22,10 +22,13 @@ export type {
   DocumentSource,
   EngineOptions,
   LoadedDocumentSource,
+  NormalizedRect,
   OutlineItem,
   PageInfo,
+  PageTextContent,
   RenderOptions,
   Rotation,
+  TextSpan,
   ViewerState,
 } from "./types.js";
 export type {

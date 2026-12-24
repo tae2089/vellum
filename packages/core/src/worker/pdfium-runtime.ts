@@ -1,69 +1,7 @@
 import { VellumError } from "../errors.js";
-import type { DocumentInfo, OutlineItem, PageInfo, Rotation } from "../types.js";
-
-// biome-ignore-start lint/style/useNamingConvention: External PDFium & Rust Emscripten C ABI symbols
-interface PdfiumModule {
-  _malloc(size: number): number;
-  _free(ptr: number): void;
-  _FPDF_InitLibrary(): void;
-  _FPDF_LoadMemDocument(dataPtr: number, length: number, passwordPtr: number): number;
-  _FPDF_CloseDocument(doc: number): void;
-  _FPDF_GetPageCount(doc: number): number;
-  _FPDF_GetPageSizeByIndex(doc: number, pageIndex: number, outW: number, outH: number): number;
-  _FPDF_LoadPage(doc: number, pageIndex: number): number;
-  _FPDF_ClosePage(page: number): void;
-  _FPDFBitmap_CreateEx(
-    width: number,
-    height: number,
-    format: number,
-    firstScan: number,
-    stride: number,
-  ): number;
-  _FPDFBitmap_FillRect(
-    bitmap: number,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-    color: number,
-  ): void;
-  _FPDFBitmap_Destroy(bitmap: number): void;
-  _FPDF_RenderPageBitmap(
-    bitmap: number,
-    page: number,
-    startX: number,
-    startY: number,
-    sizeX: number,
-    sizeY: number,
-    rotate: number,
-    flags: number,
-  ): void;
-  _FPDFBookmark_GetFirstChild(doc: number, bookmark: number): number;
-  _FPDFBookmark_GetNextSibling(doc: number, bookmark: number): number;
-  _FPDFBookmark_GetTitle(bookmark: number, buffer: number, bufLen: number): number;
-  _FPDFBookmark_GetDest(doc: number, bookmark: number): number;
-  _FPDFDest_GetDestPageIndex(doc: number, dest: number): number;
-  HEAPU8: Uint8Array;
-  HEAPF64: Float64Array;
-}
-
-interface VellumCoreModule {
-  _malloc(size: number): number;
-  _free(ptr: number): void;
-  _vellum_rs_version(): number;
-  _vellum_rs_free_string(ptr: number): void;
-  _vellum_rs_store_create(): number;
-  _vellum_rs_store_destroy(store: number): void;
-  _vellum_rs_store_export_xfdf(store: number): number;
-  UTF8ToString(ptr: number): string;
-}
-
-interface PdfiumModuleConfig {
-  locateFile: (file: string) => string;
-  onRuntimeInitialized: () => void;
-  onAbort: (reason: unknown) => void;
-}
-// biome-ignore-end lint/style/useNamingConvention: External PDFium & Rust Emscripten C ABI symbols
+import type { DocumentInfo, OutlineItem, PageInfo, PageTextContent, Rotation } from "../types.js";
+import { extractPageText } from "./pdfium-text.js";
+import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -338,6 +276,30 @@ export class PdfiumRuntime {
     } finally {
       pdfium._FPDFBitmap_Destroy(bitmap);
       pdfium._free(bufPtr);
+      pdfium._FPDF_ClosePage(page);
+    }
+  }
+
+  getPageText(pageIndex: number): PageTextContent {
+    const { pdfium } = this.requireModules();
+    if (!this.docHandle) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    const pageInfo = this.pages[pageIndex];
+    if (!pageInfo) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    const page = pdfium._FPDF_LoadPage(this.docHandle, pageIndex);
+    if (!page) {
+      throw new VellumError("RENDER_FAILED", `Failed to load PDF page ${pageIndex + 1}`, {
+        details: { pageIndex },
+      });
+    }
+    try {
+      return extractPageText(pdfium, page, pageIndex, pageInfo.width, pageInfo.height);
+    } finally {
       pdfium._FPDF_ClosePage(page);
     }
   }

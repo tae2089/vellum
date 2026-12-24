@@ -47,6 +47,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         );
         return;
       }
+      case "getPageText": {
+        const content = runtime.getPageText(request.pageIndex);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "getPageText", content });
+        return;
+      }
       case "exportXfdf": {
         const xfdf = runtime.exportXfdf();
         workerSelf.postMessage({ id: request.id, ok: true, type: "exportXfdf", xfdf });
