@@ -4,10 +4,10 @@ Vellum keeps its core bundle lightweight by registering extension formats (such 
 
 ## Reference Adapters
 
-`@vellum/core` ships two zero-dependency reference adapters in `packages/core/src/adapters/extension-plugins.ts`:
+`@vellum/core` ships two zero-dependency reference adapters split into dedicated modules (re-exported via `packages/core/src/adapters/extension-plugins.ts` for backward compatibility):
 
-- **`DxfCadDocumentAdapter`** (`id: "dxf-cad"`): Parses ASCII DXF 2D entities (`LINE`, `CIRCLE`, `ARC`, `TEXT`) with bounding-box auto-fit onto a 2D `<canvas>`.
-- **`DicomDocumentAdapter`** (`id: "dicom"`): Parses DICOM Part 10 (`DICM` preamble) Explicit VR Little Endian tags (`Rows`, `Columns`, `BitsAllocated`, `WindowCenter`, `WindowWidth`, `PixelData`) with 8/16-bit grayscale windowing.
+- **`DxfCadDocumentAdapter`** (`packages/core/src/adapters/dxf-adapter.ts`, `id: "dxf-cad"`): Parses ASCII DXF 2D entities (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `TEXT`) with layer metadata, layer extraction (`extractDxfLayers`), and visibility filtering (`filterDxfByLayers`, `getLayers`, `setVisibleLayers`).
+- **`DicomDocumentAdapter`** (`packages/core/src/adapters/dicom-adapter.ts`, `id: "dicom"`): Parses DICOM Part 10 (`DICM` preamble) Explicit VR Little Endian tags (`Rows`, `Columns`, `BitsAllocated`, `PixelRepresentation`, `WindowCenter`, `WindowWidth`, `RescaleSlope`, `RescaleIntercept`, `PixelData`) with 8/12/16-bit Window/Level LUT mapping (`applyDicomWindowLevel`, `setWindowLevel`) and calibrated Hounsfield Unit readout (`readDicomHounsfieldUnit`, `readHounsfieldUnit`).
 
 ## Registering Lazy-Loaded Adapters
 
