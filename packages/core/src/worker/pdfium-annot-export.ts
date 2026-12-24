@@ -77,9 +77,9 @@ function writeAnnotationOnPage(
 
     const base = rectPtr >> 2;
     pdfium.HEAPF32[base] = left;
-    pdfium.HEAPF32[base + 1] = bottom;
+    pdfium.HEAPF32[base + 1] = top;
     pdfium.HEAPF32[base + 2] = right;
-    pdfium.HEAPF32[base + 3] = top;
+    pdfium.HEAPF32[base + 3] = bottom;
     pdfium._FPDFAnnot_SetRect(annot, rectPtr);
     pdfium._FPDFAnnot_SetColor(
       annot,

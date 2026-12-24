@@ -42,6 +42,8 @@ function createMockPdfium() {
     _FPDF_ClosePage: vi.fn(),
     _FPDFDOC_InitFormFillEnvironment: vi.fn(() => 99),
     _FPDFDOC_ExitFormFillEnvironment: vi.fn(),
+    _FORM_OnAfterLoadPage: vi.fn(),
+    _FORM_OnBeforeClosePage: vi.fn(),
     _FPDFPage_GetAnnotCount: vi.fn(() => 2),
     _FPDFPage_GetAnnot: vi.fn((_p: number, idx: number) => 100 + idx),
     _FPDFPage_CloseAnnot: vi.fn(),
@@ -51,14 +53,14 @@ function createMockPdfium() {
       const b = ptr >> 2;
       if (annot === 100) {
         f[b] = 50;
-        f[b + 1] = 600;
+        f[b + 1] = 640;
         f[b + 2] = 250;
-        f[b + 3] = 640;
+        f[b + 3] = 600;
       } else {
         f[b] = 50;
-        f[b + 1] = 500;
+        f[b + 1] = 520;
         f[b + 2] = 70;
-        f[b + 3] = 520;
+        f[b + 3] = 500;
       }
       return 1;
     }),

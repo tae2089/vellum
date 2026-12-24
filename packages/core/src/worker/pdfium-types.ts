@@ -103,6 +103,8 @@ export interface PdfiumModule {
   _FPDF_CreateNewDocument(): number;
   _FPDFDOC_InitFormFillEnvironment(doc: number, formInfoPtr: number): number;
   _FPDFDOC_ExitFormFillEnvironment(formHandle: number): void;
+  _FORM_OnAfterLoadPage(page: number, formHandle: number): void;
+  _FORM_OnBeforeClosePage(page: number, formHandle: number): void;
   _FPDFPage_GetAnnotCount(page: number): number;
   _FPDFPage_GetAnnot(page: number, index: number): number;
   _FPDFPage_CloseAnnot(annot: number): void;

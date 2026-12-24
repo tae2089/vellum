@@ -94,10 +94,14 @@ function normalizeAnnotRect(
   pageHeight: number,
 ) {
   const base = rectPtr >> 2;
-  const left = pdfium.HEAPF32[base];
-  const bottom = pdfium.HEAPF32[base + 1];
-  const right = pdfium.HEAPF32[base + 2];
-  const top = pdfium.HEAPF32[base + 3];
+  const x1 = pdfium.HEAPF32[base];
+  const y1 = pdfium.HEAPF32[base + 1];
+  const x2 = pdfium.HEAPF32[base + 2];
+  const y2 = pdfium.HEAPF32[base + 3];
+  const left = Math.min(x1, x2);
+  const right = Math.max(x1, x2);
+  const bottom = Math.min(y1, y2);
+  const top = Math.max(y1, y2);
   return {
     left: pageWidth > 0 ? Math.max(0, left / pageWidth) : 0,
     top: pageHeight > 0 ? Math.max(0, (pageHeight - top) / pageHeight) : 0,
@@ -159,28 +163,33 @@ export function extractPageFormFields(
   try {
     return withFormEnv(pdfium, docHandle, (formHandle) => {
       if (!formHandle) return [];
-      const count = pdfium._FPDFPage_GetAnnotCount(page);
-      const fields: FormField[] = [];
-      for (let i = 0; i < count; i++) {
-        const annot = pdfium._FPDFPage_GetAnnot(page, i);
-        if (!annot) continue;
-        try {
-          const field = readWidgetField(
-            pdfium,
-            formHandle,
-            annot,
-            rectPtr,
-            pageIndex,
-            i,
-            pageWidth,
-            pageHeight,
-          );
-          if (field) fields.push(field);
-        } finally {
-          pdfium._FPDFPage_CloseAnnot(annot);
+      pdfium._FORM_OnAfterLoadPage(page, formHandle);
+      try {
+        const count = pdfium._FPDFPage_GetAnnotCount(page);
+        const fields: FormField[] = [];
+        for (let i = 0; i < count; i++) {
+          const annot = pdfium._FPDFPage_GetAnnot(page, i);
+          if (!annot) continue;
+          try {
+            const field = readWidgetField(
+              pdfium,
+              formHandle,
+              annot,
+              rectPtr,
+              pageIndex,
+              i,
+              pageWidth,
+              pageHeight,
+            );
+            if (field) fields.push(field);
+          } finally {
+            pdfium._FPDFPage_CloseAnnot(annot);
+          }
         }
+        return fields;
+      } finally {
+        pdfium._FORM_OnBeforeClosePage(page, formHandle);
       }
-      return fields;
     });
   } finally {
     pdfium._free(rectPtr);
@@ -205,34 +214,39 @@ export function updatePageFormFieldValue(
 
   try {
     return withFormEnv(pdfium, docHandle, (formHandle) => {
-      if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return false;
-      const keyV = allocUtf8(pdfium, "V");
-      let valPtr = 0;
-      let keyAs = 0;
+      if (formHandle) pdfium._FORM_OnAfterLoadPage(page, formHandle);
       try {
-        if (typeof value === "boolean") {
-          const exportVal =
-            (formHandle &&
-              readUtf16(pdfium, (ptr, len) =>
-                pdfium._FPDFAnnot_GetFormFieldExportValue(formHandle, annot, ptr, len),
-              )) ||
-            "Yes";
-          const next = value ? exportVal : "Off";
-          valPtr = allocUtf16(pdfium, next);
-          keyAs = allocUtf8(pdfium, "AS");
-          pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
-          pdfium._FPDFAnnot_SetStringValue(annot, keyAs, valPtr);
-        } else {
-          valPtr = allocUtf16(pdfium, value);
-          pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
+        if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return false;
+        const keyV = allocUtf8(pdfium, "V");
+        let valPtr = 0;
+        let keyAs = 0;
+        try {
+          if (typeof value === "boolean") {
+            const exportVal =
+              (formHandle &&
+                readUtf16(pdfium, (ptr, len) =>
+                  pdfium._FPDFAnnot_GetFormFieldExportValue(formHandle, annot, ptr, len),
+                )) ||
+              "Yes";
+            const next = value ? exportVal : "Off";
+            valPtr = allocUtf16(pdfium, next);
+            keyAs = allocUtf8(pdfium, "AS");
+            pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
+            pdfium._FPDFAnnot_SetStringValue(annot, keyAs, valPtr);
+          } else {
+            valPtr = allocUtf16(pdfium, value);
+            pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
+          }
+          pdfium._FPDFAnnot_SetAP(annot, 0, 0);
+          pdfium._FPDFPage_GenerateContent(page);
+          return true;
+        } finally {
+          pdfium._free(keyV);
+          if (keyAs) pdfium._free(keyAs);
+          if (valPtr) pdfium._free(valPtr);
         }
-        pdfium._FPDFAnnot_SetAP(annot, 0, 0);
-        pdfium._FPDFPage_GenerateContent(page);
-        return true;
       } finally {
-        pdfium._free(keyV);
-        if (keyAs) pdfium._free(keyAs);
-        if (valPtr) pdfium._free(valPtr);
+        if (formHandle) pdfium._FORM_OnBeforeClosePage(page, formHandle);
       }
     });
   } finally {
