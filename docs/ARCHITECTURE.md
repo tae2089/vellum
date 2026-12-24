@@ -140,7 +140,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Completed Post-v1 Expansion (`Phases 9–15`)
+### Completed Post-v1 Expansion (`Phases 9–16`)
 
 - **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
   - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
@@ -165,6 +165,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 15 — PDFTron-grade Rich DOCX Engine** (Done)
   - Modular OOXML suite (`packages/core/src/adapters/docx/{docx-types,docx-xml,docx-parser,docx-layout,docx-renderer,docx-adapter}.ts`) with zero new dependencies
   - Styles, inline formatting (`b`/`i`/`u`/`strike`/`sz`/`color`/`highlight`), lists, shaded/merged tables (`gridSpan`/`shd`), embedded PNG/JPEG images (`createImageBitmap`), headers/footers (`PAGE`/`NUMPAGES`), clickable hyperlinks, Word comments mapped to sticky notes, outline navigation, dynamic CJK/Latin wrapping & pagination, and Playwright E2E (`docx-viewer.spec.ts`)
+- **Phase 16 — PDFTron-style `fonts.json` Manifest & On-Demand WebFont Loader** (Done)
+  - `packages/core/src/fonts/{font-manifest,font-loader}.ts`: `fontList` + `exact`/`wildcard`/`regex` `matchPatterns` + `DEFAULT_KOREAN_FONT_PATTERNS`, lazy per-document font fetching & caching, graceful 404/decode fallback
+  - Integrated into `DocxDocumentAdapter` (`FontFace` + Canvas font stack), `HwpWasmDocumentAdapter` (SVG font extraction + base64 `@font-face` injection), and `<vellum-viewer>` (`custom-font-url`, `disable-browser-font-substitution`)
+  - Playwright E2E (`tests/e2e/custom-fonts.spec.ts`) verifying on-demand fetch and unused font exclusion across DOCX and HWP
 
 ### Future Roadmap
 

@@ -158,7 +158,8 @@ export class WebFontLoader {
   private readonly registeredKeys = new Set<string>();
 
   constructor(options: WebFontLoaderOptions = {}) {
-    this.fetchImpl = options.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
+    this.fetchImpl =
+      options.fetchImpl ?? (typeof fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
   }
 
   async loadManifest(baseUrl: string): Promise<FontManifest | null> {
