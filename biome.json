@@ -8,6 +8,8 @@
       "!**/.cache",
       "!**/packages/core/assets/wasm",
       "!**/vellum-assets/wasm",
+      "!**/playwright-report",
+      "!**/test-results",
       "!pnpm-lock.yaml",
       "!Cargo.lock"
     ]

@@ -13,6 +13,7 @@
     "typecheck": "pnpm -r typecheck",
     "test:rust": "cargo test --workspace",
     "test:ts": "vitest run",
+    "test:e2e": "playwright test",
     "lint:ts": "biome check .",
     "format:ts": "biome check --write .",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.66.1",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^5.1.2"
