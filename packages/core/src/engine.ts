@@ -1,3 +1,4 @@
+import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import type {
   Annotation,
   AnnotationHistoryState,
@@ -107,9 +108,7 @@ export class VellumEngine {
   }
 
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
-    if (this.disposed) {
-      throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
-    }
+    if (this.disposed) throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
     const reqId = ++this.loadRequestId;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
@@ -121,16 +120,15 @@ export class VellumEngine {
           loadOptions?.onProgress?.(progress);
         },
       });
-      if (this.isStaleRequest(reqId)) {
+      if (this.isStaleRequest(reqId))
         throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
-      }
       const adapter = findMatchingAdapter(this.adapters, resolved);
       this.activateAdapter(adapter);
-      const adapterOptions =
+      const opts =
         loadOptions?.password !== undefined
           ? { ...this.options, password: loadOptions.password }
           : this.options;
-      const docInfo = await adapter.load(resolved, adapterOptions);
+      const docInfo = await adapter.load(resolved, opts);
       if (this.isStaleRequest(reqId)) {
         if (this.disposed && this.activeAdapter !== adapter) adapter.dispose();
         return docInfo;
@@ -203,27 +201,34 @@ export class VellumEngine {
     if (!this.activeAdapter) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
     }
-    return this.activeAdapter;
+    return this.activeAdapter instanceof LazyDocumentAdapter
+      ? (this.activeAdapter.getLoadedAdapter() ?? this.activeAdapter)
+      : this.activeAdapter;
   }
 
-  private requireAnnotOp<K extends keyof DocumentAdapter>(key: K): NonNullable<DocumentAdapter[K]> {
-    const fn = this.requireAdapter()[key];
+  private requireAnnotOp<K extends keyof DocumentAdapter>(key: K) {
+    const adapter = this.requireAdapter();
+    const fn = adapter[key];
     if (!fn)
       throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    return fn as NonNullable<DocumentAdapter[K]>;
+    return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
   }
 
-  async addAnnotation(annotation: Annotation): Promise<string> {
-    return this.requireAnnotOp("addAnnotation").bind(this.activeAdapter)(annotation);
+  async addAnnotation(a: Annotation): Promise<string> {
+    const { adapter, fn } = this.requireAnnotOp("addAnnotation");
+    return fn.call(adapter, a);
   }
   async removeAnnotation(id: string): Promise<boolean> {
-    return this.requireAnnotOp("removeAnnotation").bind(this.activeAdapter)(id);
+    const { adapter, fn } = this.requireAnnotOp("removeAnnotation");
+    return fn.call(adapter, id);
   }
-  async updateAnnotation(annotation: Annotation): Promise<boolean> {
-    return this.requireAnnotOp("updateAnnotation").bind(this.activeAdapter)(annotation);
+  async updateAnnotation(a: Annotation): Promise<boolean> {
+    const { adapter, fn } = this.requireAnnotOp("updateAnnotation");
+    return fn.call(adapter, a);
   }
   async clearAnnotations(): Promise<boolean> {
-    return this.requireAnnotOp("clearAnnotations").bind(this.activeAdapter)();
+    const { adapter, fn } = this.requireAnnotOp("clearAnnotations");
+    return fn.call(adapter);
   }
   async listAnnotations(): Promise<Annotation[]> {
     const adapter = this.requireAdapter();
@@ -264,56 +269,55 @@ export class VellumEngine {
     return docInfo;
   }
 
-  private requirePageOp<K extends keyof DocumentAdapter>(
-    key: K,
-    label: string,
-  ): NonNullable<DocumentAdapter[K]> {
-    const fn = this.requireAdapter()[key];
+  private requirePageOp<K extends keyof DocumentAdapter>(key: K, label: string) {
+    const adapter = this.requireAdapter();
+    const fn = adapter[key];
     if (!fn) throw new VellumError("PAGE_OPERATION_FAILED", `Active adapter lacks ${label}.`);
-    return fn as NonNullable<DocumentAdapter[K]>;
+    return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
   }
 
   async deletePage(pageIndex: number): Promise<DocumentInfo> {
-    const fn = this.requirePageOp("deletePage", "page deletion").bind(this.activeAdapter);
-    return this.applyDocumentUpdate(await fn(pageIndex));
+    const { adapter, fn } = this.requirePageOp("deletePage", "page deletion");
+    return this.applyDocumentUpdate(await fn.call(adapter, pageIndex));
   }
 
   async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
-    const fn = this.requirePageOp("rotatePage", "page rotation").bind(this.activeAdapter);
-    return this.applyDocumentUpdate(await fn(pageIndex, deltaDegrees));
+    const { adapter, fn } = this.requirePageOp("rotatePage", "page rotation");
+    return this.applyDocumentUpdate(await fn.call(adapter, pageIndex, deltaDegrees));
   }
 
   async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    const fn = this.requirePageOp("movePage", "page reordering").bind(this.activeAdapter);
-    return this.applyDocumentUpdate(await fn(fromIndex, toIndex));
+    const { adapter, fn } = this.requirePageOp("movePage", "page reordering");
+    return this.applyDocumentUpdate(await fn.call(adapter, fromIndex, toIndex));
   }
 
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
     const reqId = this.loadRequestId;
-    const adapter = this.requireAdapter();
-    const fn = this.requirePageOp("mergeDocument", "PDF merging").bind(adapter);
+    const rawAdapter = this.activeAdapter;
+    const { adapter, fn } = this.requirePageOp("mergeDocument", "PDF merging");
     const resolved = await resolveDocumentSource(source);
     const assertCurrent = (msg: string) => {
-      if (this.isStaleRequest(reqId) || this.activeAdapter !== adapter) {
+      if (this.isStaleRequest(reqId) || this.activeAdapter !== rawAdapter) {
         throw new VellumError("PAGE_OPERATION_FAILED", msg);
       }
     };
     assertCurrent("Merge cancelled because the active document changed.");
-    const merged = await fn(resolved.bytes, resolved.fileName);
+    const merged = await fn.call(adapter, resolved.bytes, resolved.fileName);
     assertCurrent("Merge result discarded because the active document changed.");
     return this.applyDocumentUpdate(merged);
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    return this.requirePageOp("saveDocument", "document saving").call(this.activeAdapter, options);
+    const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
+    return fn.call(adapter, options);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     return signPdfBytes(await this.saveDocument(), options);
   }
   async verifySignatures(): Promise<PdfSignatureReport> {
-    const fn = this.requireAdapter().verifySignatures;
-    return fn
-      ? fn.call(this.activeAdapter)
+    const adapter = this.requireAdapter();
+    return adapter.verifySignatures
+      ? adapter.verifySignatures()
       : { hasSignatures: false, allValidStructure: false, signatures: [] };
   }
   validateCompliance() {
@@ -326,33 +330,28 @@ export class VellumEngine {
     return runEngineConvertToPdfA2b(this.requireAdapter(), options);
   }
   async getFormFields(pageIndex: number): Promise<FormField[]> {
-    const fn = this.requireAdapter().getFormFields;
-    return fn ? fn.call(this.activeAdapter, pageIndex) : [];
+    const adapter = this.requireAdapter();
+    return adapter.getFormFields ? adapter.getFormFields(pageIndex) : [];
   }
-  async setFormFieldValue(
-    pageIndex: number,
-    annotIndex: number,
-    value: string | boolean,
-  ): Promise<boolean> {
-    const fn = this.requireAdapter().setFormFieldValue;
-    return fn ? fn.call(this.activeAdapter, pageIndex, annotIndex, value) : false;
+  async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    return adapter.setFormFieldValue ? adapter.setFormFieldValue(p, a, v) : false;
   }
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {
-    const fn = this.requireAdapter().getPageLinks;
-    return fn ? fn.call(this.activeAdapter, pageIndex) : [];
+    const adapter = this.requireAdapter();
+    return adapter.getPageLinks ? adapter.getPageLinks(pageIndex) : [];
   }
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    return this.requirePageOp("extractPages", "page extraction").call(
-      this.activeAdapter,
-      pageIndices,
-    );
+    const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
+    return fn.call(adapter, pageIndices);
   }
   async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     return this.applyRedactions(collectRedactionRegions(await this.search(query, options)));
   }
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    return this.requirePageOp("applyRedactions", "redaction").call(this.activeAdapter, regions);
+    const { adapter, fn } = this.requirePageOp("applyRedactions", "redaction");
+    return fn.call(adapter, regions);
   }
 
   setZoom(zoom: number): void {
@@ -367,10 +366,14 @@ export class VellumEngine {
     const clamped = Math.min(max, Math.max(1, Math.floor(pageNumber)));
     if (clamped !== this.state.currentPage) this.setState({ currentPage: clamped });
   }
-  /** Resets viewer state to unloaded while keeping the active adapter/worker warm (#311). */
+  /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {
     this.loadRequestId += 1;
+    const pending = this.pendingPasswordAdapter;
     this.pendingPasswordAdapter = null;
+    if (pending && pending !== this.activeAdapter) pending.dispose();
+    this.activeAdapter?.dispose();
+    this.activeAdapter = null;
     this.setState(createUnloadedStatePatch());
   }
 

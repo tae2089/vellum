@@ -46,7 +46,8 @@ export class AnnotationCollabBridge {
   private readonly author: string | null;
   private readonly onRemoteApplied?: () => void;
   private readonly unsubscribe: () => void;
-  private applyingRemote = false;
+  private activeRemoteCount = 0;
+  private pendingBroadcast: { type: AnnotationSyncEventType; annotationId?: string } | null = null;
 
   constructor(
     target: AnnotationSyncTarget,
@@ -63,7 +64,10 @@ export class AnnotationCollabBridge {
   }
 
   async broadcast(type: AnnotationSyncEventType, annotationId?: string): Promise<void> {
-    if (this.applyingRemote) return;
+    if (this.activeRemoteCount > 0) {
+      this.pendingBroadcast = { type, annotationId };
+      return;
+    }
     const xfdf = await this.target.exportXfdf();
     this.transport.send({
       type,
@@ -75,13 +79,18 @@ export class AnnotationCollabBridge {
   }
 
   async applyRemote(event: AnnotationSyncEvent): Promise<number> {
-    this.applyingRemote = true;
+    this.activeRemoteCount += 1;
     try {
       const count = await this.target.importXfdf(event.xfdf);
       this.onRemoteApplied?.();
       return count;
     } finally {
-      this.applyingRemote = false;
+      this.activeRemoteCount = Math.max(0, this.activeRemoteCount - 1);
+      if (this.activeRemoteCount === 0 && this.pendingBroadcast) {
+        const pending = this.pendingBroadcast;
+        this.pendingBroadcast = null;
+        await this.broadcast(pending.type, pending.annotationId);
+      }
     }
   }
 
