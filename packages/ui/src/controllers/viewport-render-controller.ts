@@ -19,12 +19,14 @@ export class ViewportRenderController {
   private readonly visiblePages = new Set<number>();
   private readonly renderedThumbs = new Set<number>();
   private readonly inflightThumbs = new Set<number>();
+  private renderEpoch = 0;
+  private textEpoch = 0;
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
 
   setLimit(limit: number): void {
-    this.pageCache.setLimit(limit);
+    this.pageCache.setLimit(limit, this.visiblePages);
   }
 
   disconnect(): void {
@@ -35,6 +37,7 @@ export class ViewportRenderController {
   }
 
   clearPageCache(): void {
+    this.renderEpoch += 1;
     this.pageCache.clear();
     this.inflightPages.clear();
     this.visiblePages.clear();
@@ -43,6 +46,7 @@ export class ViewportRenderController {
   }
 
   clearTexts(): void {
+    this.textEpoch += 1;
     this.pageTexts.clear();
     this.pageFormFields.clear();
     this.pageLinks.clear();
@@ -73,12 +77,14 @@ export class ViewportRenderController {
           if (!Number.isFinite(idx)) continue;
           if (!entry.isIntersecting) {
             this.visiblePages.delete(idx);
+            this.pageCache.prune(this.visiblePages);
             continue;
           }
           this.visiblePages.add(idx);
-          if (this.pageCache.has(idx)) {
+          if (this.isSlotCached(idx, el)) {
             this.pageCache.touch(idx);
           } else {
+            this.pageCache.remove(idx);
             void this.renderVisiblePage(idx, el, engine, onTextLoaded);
           }
         }
@@ -100,11 +106,19 @@ export class ViewportRenderController {
     const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageIndex}"]`);
     if (!slot) return;
     this.visiblePages.add(pageIndex);
-    if (this.pageCache.has(pageIndex)) {
+    if (this.isSlotCached(pageIndex, slot)) {
       this.pageCache.touch(pageIndex);
       return;
     }
+    this.pageCache.remove(pageIndex);
     void this.renderVisiblePage(pageIndex, slot, engine, onTextLoaded);
+  }
+
+  private isSlotCached(pageIndex: number, slot: HTMLElement): boolean {
+    if (!this.pageCache.has(pageIndex)) return false;
+    const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
+    if (!canvas) return false;
+    return this.pageCache.get(pageIndex) === canvas && canvas.width > 0 && canvas.height > 0;
   }
 
   private async renderVisiblePage(
@@ -113,18 +127,24 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): Promise<void> {
-    if (this.pageCache.has(pageIndex) || this.inflightPages.has(pageIndex)) return;
+    if (this.isSlotCached(pageIndex, slot) || this.inflightPages.has(pageIndex)) return;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas) return;
+    const epoch = this.renderEpoch;
     this.inflightPages.add(pageIndex);
     try {
       await engine.renderPage(pageIndex, canvas);
-      this.pageCache.markRendered(pageIndex, canvas);
+      if (epoch !== this.renderEpoch) return;
+      this.pageCache.markRendered(pageIndex, canvas, this.visiblePages);
       void this.loadPageText(pageIndex, engine, onTextLoaded);
     } catch {
-      this.pageCache.remove(pageIndex);
+      if (epoch === this.renderEpoch) {
+        this.pageCache.remove(pageIndex);
+      }
     } finally {
-      this.inflightPages.delete(pageIndex);
+      if (epoch === this.renderEpoch) {
+        this.inflightPages.delete(pageIndex);
+      }
     }
   }
 
@@ -134,21 +154,33 @@ export class ViewportRenderController {
     onTextLoaded: () => void,
   ): Promise<void> {
     if (this.pageTexts.has(pageIndex) || this.inflightTexts.has(pageIndex)) return;
+    const epoch = this.textEpoch;
     this.inflightTexts.add(pageIndex);
     try {
-      const [text, fields, links] = await Promise.all([
+      const [textRes, fieldsRes, linksRes] = await Promise.allSettled([
         engine.getPageText(pageIndex),
         engine.getFormFields(pageIndex),
         engine.getPageLinks(pageIndex),
       ]);
-      this.pageTexts.set(pageIndex, text);
-      this.pageFormFields.set(pageIndex, fields);
-      this.pageLinks.set(pageIndex, links);
-      onTextLoaded();
-    } catch {
-      // Ignore individual text extraction failures
+      if (epoch !== this.textEpoch) return;
+      let loadedAny = false;
+      if (textRes.status === "fulfilled") {
+        this.pageTexts.set(pageIndex, textRes.value);
+        loadedAny = true;
+      }
+      if (fieldsRes.status === "fulfilled") {
+        this.pageFormFields.set(pageIndex, fieldsRes.value);
+        loadedAny = true;
+      }
+      if (linksRes.status === "fulfilled") {
+        this.pageLinks.set(pageIndex, linksRes.value);
+        loadedAny = true;
+      }
+      if (loadedAny) onTextLoaded();
     } finally {
-      this.inflightTexts.delete(pageIndex);
+      if (epoch === this.textEpoch) {
+        this.inflightTexts.delete(pageIndex);
+      }
     }
   }
 
@@ -176,6 +208,7 @@ export class ViewportRenderController {
     const idx = Number(canvas.dataset.page);
     const page = doc.pages[idx];
     if (!page || this.renderedThumbs.has(idx) || this.inflightThumbs.has(idx)) return;
+    const epoch = this.renderEpoch;
     this.inflightThumbs.add(idx);
     try {
       await engine.renderPage(idx, canvas, {
@@ -183,11 +216,15 @@ export class ViewportRenderController {
         rotation,
         devicePixelRatio: 1,
       });
-      this.renderedThumbs.add(idx);
+      if (epoch === this.renderEpoch) {
+        this.renderedThumbs.add(idx);
+      }
     } catch {
       // Ignore individual thumbnail failures
     } finally {
-      this.inflightThumbs.delete(idx);
+      if (epoch === this.renderEpoch) {
+        this.inflightThumbs.delete(idx);
+      }
     }
   }
 

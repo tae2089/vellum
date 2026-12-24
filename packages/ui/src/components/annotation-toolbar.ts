@@ -11,6 +11,7 @@ export interface AnnotationToolbarProps {
   hasSelection: boolean;
   pendingRedactionCount: number;
   redacting: boolean;
+  annotationsSupported?: boolean;
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
   onStampPresetChange: (preset: StampPreset) => void;
@@ -80,8 +81,16 @@ function stampLabel(preset: StampPreset, messages: VellumUiMessages): string {
 }
 
 export function renderAnnotationToolbar(props: AnnotationToolbarProps): TemplateResult {
-  const { tool, noteText, history, hasSelection, pendingRedactionCount, redacting, messages } =
-    props;
+  const {
+    tool,
+    noteText,
+    history,
+    hasSelection,
+    pendingRedactionCount,
+    redacting,
+    annotationsSupported = true,
+    messages,
+  } = props;
   return html`
     <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-label="Annotation toolbar">
       <div class="toolbar-group">
@@ -91,6 +100,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
               class="tool-btn ${tool === item ? "active" : ""}"
               data-tool=${item}
               aria-pressed=${tool === item ? "true" : "false"}
+              ?disabled=${!annotationsSupported && item !== "select"}
               @click=${() => props.onSelectTool(item)}
             >
               ${toolLabel(item, messages)}
@@ -116,7 +126,11 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
               `
             : nothing
         }
-        <button data-action="add-watermark" @click=${props.onAddWatermark}>
+        <button
+          data-action="add-watermark"
+          ?disabled=${!annotationsSupported}
+          @click=${props.onAddWatermark}
+        >
           ${messages.watermark}
         </button>
         ${

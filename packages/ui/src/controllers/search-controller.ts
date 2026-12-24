@@ -12,6 +12,7 @@ export class SearchController {
   hasSearched = false;
   wholeWord = false;
   regex = false;
+  private searchEpoch = 0;
 
   get total(): number {
     return this.matches.length;
@@ -82,21 +83,31 @@ export class SearchController {
       this.clear();
       return onUpdate();
     }
+    this.searchEpoch += 1;
+    const epoch = this.searchEpoch;
     this.setSearching(query);
     onUpdate();
     try {
       const options =
         this.wholeWord || this.regex ? { wholeWord: this.wholeWord, regex: this.regex } : undefined;
-      const active = this.setResult(await engine.search(query, options));
+      const result = await engine.search(query, options);
+      if (epoch !== this.searchEpoch) {
+        return;
+      }
+      const active = this.setResult(result);
       onUpdate();
       onMatch(active);
     } catch {
+      if (epoch !== this.searchEpoch) {
+        return;
+      }
       this.setResult({ query, matches: [] });
       onUpdate();
     }
   }
 
   clear(): void {
+    this.searchEpoch += 1;
     this.query = "";
     this.matches = [];
     this.activeIndex = -1;
