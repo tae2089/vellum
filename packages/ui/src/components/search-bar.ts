@@ -6,8 +6,12 @@ export interface SearchBarProps {
   activeIndex: number;
   total: number;
   hasSearched: boolean;
+  wholeWord: boolean;
+  regex: boolean;
   messages: VellumUiMessages;
   onQueryChange: (query: string) => void;
+  onToggleWholeWord: () => void;
+  onToggleRegex: () => void;
   onSubmitSearch: () => void;
   onNext: () => void;
   onPrev: () => void;
@@ -49,6 +53,22 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
         @input=${(e: Event) => props.onQueryChange((e.target as HTMLInputElement).value)}
         @keydown=${handleKeyDown}
       />
+      <button
+        class=${props.wholeWord ? "active-toggle" : ""}
+        data-action="toggle-whole-word"
+        aria-pressed=${props.wholeWord ? "true" : "false"}
+        @click=${props.onToggleWholeWord}
+      >
+        ${messages.wholeWord}
+      </button>
+      <button
+        class=${props.regex ? "active-toggle" : ""}
+        data-action="toggle-regex"
+        aria-pressed=${props.regex ? "true" : "false"}
+        @click=${props.onToggleRegex}
+      >
+        ${messages.regex}
+      </button>
       <button @click=${props.onSubmitSearch}>${messages.search}</button>
       <span class="search-count" role="status" aria-live="polite">${countText}</span>
       <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>

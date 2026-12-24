@@ -194,4 +194,83 @@ export const annotationStyles = css`
     background: rgba(239, 246, 255, 0.72);
     color: #111827;
   }
+
+  .active-toggle {
+    border-color: var(--vellum-accent);
+    background: rgba(37, 99, 235, 0.14);
+    color: var(--vellum-accent);
+    font-weight: 600;
+  }
+
+  .sig-badge {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .sig-badge.ok {
+    color: #15803d;
+    border-color: rgba(22, 163, 74, 0.45);
+    background: rgba(220, 252, 231, 0.7);
+  }
+
+  .sig-badge.warn {
+    color: #b45309;
+    border-color: rgba(217, 119, 6, 0.5);
+    background: rgba(254, 243, 199, 0.85);
+  }
+
+  .sig-panel {
+    position: relative;
+    padding: 10px 12px;
+    background: var(--vellum-surface);
+    border-bottom: 1px solid var(--vellum-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .sig-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sig-panel-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .sig-item {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface-alt);
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sig-item-title {
+    font-weight: 600;
+  }
+
+  .sig-item-meta {
+    display: flex;
+    gap: 12px;
+    color: var(--vellum-text-muted);
+    font-size: 11px;
+  }
+
+  .sig-digest {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    word-break: break-all;
+  }
 `;

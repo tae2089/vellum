@@ -3,6 +3,7 @@ import {
   type DocumentSource,
   getMessages,
   type LoadDocumentOptions,
+  type PdfSignatureReport,
   type RedactionResult,
   type SaveDocumentOptions,
   VellumEngine,
@@ -47,6 +48,8 @@ export class VellumViewerElement extends LitElement {
   @state() private sidebarTab: SidebarTab = "thumbnails";
   @state() private searchOpen = false;
   @state() private signatureModalOpen = false;
+  @state() private signatureReport: PdfSignatureReport | null = null;
+  @state() private signaturePanelOpen = false;
   @state() private passwordModalOpen = false;
   @state() private passwordError = "";
   @state() private redacting = false;
@@ -91,6 +94,12 @@ export class VellumViewerElement extends LitElement {
     handleAnnotStart: (p, pt) => this.handleAnnotPointerStart(p, pt),
     handleAnnotEnd: () => this.handleAnnotPointerEnd(),
     closeSignatureModal: () => this.closeSignatureModal(),
+    toggleSignaturePanel: () => {
+      this.signaturePanelOpen = !this.signaturePanelOpen;
+    },
+    closeSignaturePanel: () => {
+      this.signaturePanelOpen = false;
+    },
     submitPassword: (p) => this.submitPassword(p),
     cancelPassword: () => this.cancelPassword(),
     requestUpdate: () => this.requestUpdate(),
@@ -179,6 +188,11 @@ export class VellumViewerElement extends LitElement {
         this.viewerState.rotation,
       );
       void this.annotations.syncFromEngine(this.engine).then(() => this.requestUpdate());
+      if (doc.mimeType === "application/pdf") {
+        void this.engine.verifySignatures().then((report) => {
+          this.signatureReport = report;
+        });
+      }
     } catch (err) {
       if (isInvalidPasswordError(err, this.viewerState?.errorCode)) {
         this.pendingPasswordSource = { source, options };
@@ -209,6 +223,8 @@ export class VellumViewerElement extends LitElement {
     this.renderer.reset();
     this.search.clear();
     this.annotations.reset();
+    this.signatureReport = null;
+    this.signaturePanelOpen = false;
   }
 
   private setupObserver(forceRerender: boolean): void {
@@ -335,6 +351,8 @@ export class VellumViewerElement extends LitElement {
           sidebarTab: this.sidebarTab,
           searchOpen: this.searchOpen,
           signatureModalOpen: this.signatureModalOpen,
+          signatureReport: this.signatureReport,
+          signaturePanelOpen: this.signaturePanelOpen,
           passwordModalOpen: this.passwordModalOpen,
           passwordError: this.passwordError,
           redacting: this.redacting,

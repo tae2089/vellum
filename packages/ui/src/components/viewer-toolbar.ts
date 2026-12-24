@@ -1,5 +1,6 @@
-import type { VellumUiMessages, ViewerState } from "@vellum/core";
+import type { PdfSignatureReport, VellumUiMessages, ViewerState } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
+import { renderSignatureBadge } from "./signature-status.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
 
@@ -10,6 +11,9 @@ export interface ViewerToolbarProps {
   searchOpen: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  signatureReport: PdfSignatureReport | null;
+  signaturePanelOpen: boolean;
+  onToggleSignaturePanel: () => void;
   onToggleSidebar: () => void;
   onToggleSearch: () => void;
   onOpenFileClick: () => void;
@@ -65,6 +69,12 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
           SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
         </span>
+        ${renderSignatureBadge(
+          props.signatureReport,
+          props.signaturePanelOpen,
+          messages,
+          props.onToggleSignaturePanel,
+        )}
       </div>
 
       <div class="toolbar-group">

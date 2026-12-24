@@ -4,6 +4,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   SearchMatch,
   VellumEngine,
   VellumUiMessages,
@@ -25,6 +26,8 @@ export interface ViewerShellHost {
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  signatureReport: PdfSignatureReport | null;
+  signaturePanelOpen: boolean;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -60,6 +63,8 @@ export interface ViewerShellHost {
   openSignatureModal: () => void;
   applySignature: (dataUrl: string) => void;
   closeSignatureModal: () => void;
+  toggleSignaturePanel: () => void;
+  closeSignaturePanel: () => void;
   submitPassword: (password: string) => void;
   cancelPassword: () => void;
   emitMutation: (promise: Promise<unknown>) => void;
@@ -80,6 +85,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     sidebarTab: host.sidebarTab,
     searchOpen: host.searchOpen,
     signatureModalOpen: host.signatureModalOpen,
+    signatureReport: host.signatureReport,
+    signaturePanelOpen: host.signaturePanelOpen,
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     redacting: host.redacting,
@@ -133,6 +140,14 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.search.hasSearched = false;
       host.requestUpdate();
     },
+    onToggleWholeWord: () => {
+      host.search.toggleWholeWord();
+      host.requestUpdate();
+    },
+    onToggleRegex: () => {
+      host.search.toggleRegex();
+      host.requestUpdate();
+    },
     onSearchSubmit: () => void host.runSearch(),
     onSearchNext: () => {
       host.focusSearchMatch(host.search.nextMatch());
@@ -154,6 +169,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     },
     onSignatureApply: host.applySignature,
     onSignatureClose: host.closeSignatureModal,
+    onToggleSignaturePanel: host.toggleSignaturePanel,
+    onCloseSignaturePanel: host.closeSignaturePanel,
     onPasswordSubmit: host.submitPassword,
     onPasswordCancel: host.cancelPassword,
     onNoteTextChange: (text) => {
@@ -226,6 +243,8 @@ export function buildViewerPropsFromState(
     sidebarTab: SidebarTab;
     searchOpen: boolean;
     signatureModalOpen: boolean;
+    signatureReport: PdfSignatureReport | null;
+    signaturePanelOpen: boolean;
     passwordModalOpen: boolean;
     passwordError: string;
     redacting: boolean;
@@ -246,6 +265,8 @@ export function buildViewerPropsFromState(
     | "sidebarTab"
     | "searchOpen"
     | "signatureModalOpen"
+    | "signatureReport"
+    | "signaturePanelOpen"
     | "passwordModalOpen"
     | "passwordError"
     | "redacting"
