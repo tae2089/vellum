@@ -38,17 +38,18 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
   };
 
   return html`
-    <div class="search-bar" part="search-bar">
+    <div class="search-bar" part="search-bar" role="search" aria-label=${messages.search}>
       <input
         class="search-input"
         type="text"
         .value=${query}
         placeholder=${messages.searchPlaceholder}
+        aria-label=${messages.searchPlaceholder}
         @input=${(e: Event) => props.onQueryChange((e.target as HTMLInputElement).value)}
         @keydown=${handleKeyDown}
       />
       <button @click=${props.onSubmitSearch}>${messages.search}</button>
-      <span class="search-count">${countText}</span>
+      <span class="search-count" role="status" aria-live="polite">${countText}</span>
       <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
       <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
       <button @click=${props.onClose}>${messages.close}</button>
