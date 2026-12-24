@@ -13,6 +13,7 @@ import {
   findMatchingAdapter,
 } from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
+import { type PdfSignOptions, type PdfSignResult, signPdfBytes } from "./pdf-signing.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -304,6 +305,9 @@ export class VellumEngine {
       throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter cannot save documents.");
     return adapter.saveDocument(options);
   }
+  async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
+    return signPdfBytes(await this.saveDocument(), options);
+  }
 
   async verifySignatures(): Promise<PdfSignatureReport> {
     const adapter = this.requireAdapter();
@@ -342,18 +346,13 @@ export class VellumEngine {
   }
 
   async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
-    const result = await this.search(query, options);
-    return this.applyRedactions(collectRedactionRegions(result));
+    return this.applyRedactions(collectRedactionRegions(await this.search(query, options)));
   }
-
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     const adapter = this.requireAdapter();
-    if (regions.length === 0) {
-      return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    }
-    if (!adapter.applyRedactions) {
+    if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
+    if (!adapter.applyRedactions)
       throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter does not support redaction.");
-    }
     return adapter.applyRedactions(regions);
   }
 
