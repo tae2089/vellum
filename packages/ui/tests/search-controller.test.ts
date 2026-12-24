@@ -37,4 +37,25 @@ describe("SearchController", () => {
     expect(ctrl.activeIndex).toBe(-1);
     expect(ctrl.hasSearched).toBe(false);
   });
+
+  it("toggles wholeWord and regex options and forwards them to engine.search", async () => {
+    const ctrl = new SearchController();
+    let capturedOpts: unknown;
+    const mockEngine = {
+      async search(query: string, opts?: unknown) {
+        capturedOpts = opts;
+        return { query, matches: [] };
+      },
+    };
+
+    expect(ctrl.toggleWholeWord()).toBe(true);
+    expect(ctrl.toggleRegex()).toBe(true);
+    ctrl.query = "token-\\d+";
+    await ctrl.execute(
+      mockEngine as never,
+      () => undefined,
+      () => undefined,
+    );
+    expect(capturedOpts).toEqual({ wholeWord: true, regex: true });
+  });
 });

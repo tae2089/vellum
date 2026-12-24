@@ -20,6 +20,7 @@ export type ViewerUiPatch = Partial<{
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  signaturePanelOpen: boolean;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -57,6 +58,8 @@ export interface ViewerActionContext {
   handleAnnotStart: (pageIndex: number, point: AnnotationPoint) => void;
   handleAnnotEnd: () => void;
   closeSignatureModal: () => void;
+  toggleSignaturePanel: () => void;
+  closeSignaturePanel: () => void;
   submitPassword: (password: string) => void;
   cancelPassword: () => void;
   requestUpdate: () => void;
@@ -70,6 +73,8 @@ export type ViewerShellActions = Omit<
   | "sidebarTab"
   | "searchOpen"
   | "signatureModalOpen"
+  | "signatureReport"
+  | "signaturePanelOpen"
   | "passwordModalOpen"
   | "passwordError"
   | "redacting"
@@ -161,6 +166,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.requestUpdate();
     },
     closeSignatureModal: ctx.closeSignatureModal,
+    toggleSignaturePanel: ctx.toggleSignaturePanel,
+    closeSignaturePanel: ctx.closeSignaturePanel,
     submitPassword: ctx.submitPassword,
     cancelPassword: ctx.cancelPassword,
     emitMutation: ctx.emitMutation,

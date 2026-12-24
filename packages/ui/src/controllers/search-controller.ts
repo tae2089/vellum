@@ -10,6 +10,8 @@ export class SearchController {
   activeIndex = -1;
   searching = false;
   hasSearched = false;
+  wholeWord = false;
+  regex = false;
 
   get total(): number {
     return this.matches.length;
@@ -60,6 +62,16 @@ export class SearchController {
     return out;
   }
 
+  toggleWholeWord(): boolean {
+    this.wholeWord = !this.wholeWord;
+    return this.wholeWord;
+  }
+
+  toggleRegex(): boolean {
+    this.regex = !this.regex;
+    return this.regex;
+  }
+
   async execute(
     engine: VellumEngine,
     onUpdate: () => void,
@@ -73,7 +85,9 @@ export class SearchController {
     this.setSearching(query);
     onUpdate();
     try {
-      const active = this.setResult(await engine.search(query));
+      const options =
+        this.wholeWord || this.regex ? { wholeWord: this.wholeWord, regex: this.regex } : undefined;
+      const active = this.setResult(await engine.search(query, options));
       onUpdate();
       onMatch(active);
     } catch {

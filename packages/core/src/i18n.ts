@@ -67,6 +67,14 @@ export interface VellumUiMessages {
   viewFacing: string;
   extractPage: string;
   redactAllMatches: string;
+  wholeWord: string;
+  regex: string;
+  signatureValid: string;
+  signatureModified: string;
+  signatureInvalid: string;
+  signatureDetails: string;
+  signedDigest: string;
+  coversWholeDoc: string;
 }
 
 export interface VellumMessages {
@@ -158,6 +166,14 @@ export const koMessages: VellumMessages = {
     viewFacing: "양면 보기",
     extractPage: "페이지 추출",
     redactAllMatches: "검색어 일괄 삭제",
+    wholeWord: "단어 일치",
+    regex: "정규식",
+    signatureValid: "서명 구조 유효",
+    signatureModified: "서명 후 변조됨",
+    signatureInvalid: "서명 형식 오류",
+    signatureDetails: "디지털 서명 정보",
+    signedDigest: "SHA-256 다이제스트",
+    coversWholeDoc: "전체 문서 포함",
   },
 };
 
@@ -245,6 +261,14 @@ export const enMessages: VellumMessages = {
     viewFacing: "Facing",
     extractPage: "Extract Page",
     redactAllMatches: "Redact Matches",
+    wholeWord: "Whole Word",
+    regex: "Regex",
+    signatureValid: "Signature Valid",
+    signatureModified: "Modified After Signing",
+    signatureInvalid: "Invalid Signature",
+    signatureDetails: "Digital Signature Details",
+    signedDigest: "SHA-256 Digest",
+    coversWholeDoc: "Covers Whole Document",
   },
 };
 

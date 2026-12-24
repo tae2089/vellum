@@ -3,6 +3,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   VellumUiMessages,
   ViewerState,
 } from "@vellum/core";
@@ -14,6 +15,7 @@ import type { FormFieldChangeHandler } from "./form-layer.js";
 import "./password-modal.js";
 import { renderSearchBar } from "./search-bar.js";
 import "./signature-modal.js";
+import { renderSignaturePopover } from "./signature-status.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
@@ -25,6 +27,8 @@ export interface ViewerShellProps {
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  signatureReport: PdfSignatureReport | null;
+  signaturePanelOpen: boolean;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -59,6 +63,8 @@ export interface ViewerShellProps {
   onPrint: () => void;
   onToggleTheme: () => void;
   onSearchQueryChange: (query: string) => void;
+  onToggleWholeWord: () => void;
+  onToggleRegex: () => void;
   onSearchSubmit: () => void;
   onSearchNext: () => void;
   onSearchPrev: () => void;
@@ -79,6 +85,8 @@ export interface ViewerShellProps {
   onAnnotPointerEnd: () => void;
   onSignatureApply: (dataUrl: string) => void;
   onSignatureClose: () => void;
+  onToggleSignaturePanel: () => void;
+  onCloseSignaturePanel: () => void;
   onPasswordSubmit: (password: string) => void;
   onPasswordCancel: () => void;
 }
@@ -95,6 +103,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       searchOpen,
       viewMode: props.viewMode,
       theme,
+      signatureReport: props.signatureReport,
+      signaturePanelOpen: props.signaturePanelOpen,
+      onToggleSignaturePanel: props.onToggleSignaturePanel,
       onToggleSidebar: props.onToggleSidebar,
       onToggleSearch: props.onToggleSearch,
       onOpenFileClick: props.onOpenFileClick,
@@ -112,6 +123,12 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onPrint: props.onPrint,
       onToggleTheme: props.onToggleTheme,
     })}
+    ${renderSignaturePopover(
+      props.signatureReport,
+      props.signaturePanelOpen,
+      messages,
+      props.onCloseSignaturePanel,
+    )}
     ${
       st?.loading && st.loadProgress
         ? html`
@@ -160,8 +177,12 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             activeIndex: props.search.activeIndex,
             total: props.search.total,
             hasSearched: props.search.hasSearched,
+            wholeWord: props.search.wholeWord,
+            regex: props.search.regex,
             messages,
             onQueryChange: props.onSearchQueryChange,
+            onToggleWholeWord: props.onToggleWholeWord,
+            onToggleRegex: props.onToggleRegex,
             onSubmitSearch: props.onSearchSubmit,
             onNext: props.onSearchNext,
             onPrev: props.onSearchPrev,
