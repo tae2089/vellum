@@ -1,3 +1,4 @@
+import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentAdapter,
@@ -115,16 +116,70 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.search(query, options);
   }
 
+  async addAnnotation(annotation: Annotation): Promise<string> {
+    this.ensureLoaded();
+    return this.workerClient.addAnnotation(annotation);
+  }
+
+  async removeAnnotation(id: string): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.removeAnnotation(id);
+  }
+
+  async updateAnnotation(annotation: Annotation): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.updateAnnotation(annotation);
+  }
+
+  async clearAnnotations(): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.clearAnnotations();
+  }
+
+  async listAnnotations(): Promise<Annotation[]> {
+    this.ensureLoaded();
+    return this.workerClient.listAnnotations();
+  }
+
+  async undo(): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.undo();
+  }
+
+  async redo(): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.redo();
+  }
+
+  async getHistoryState(): Promise<AnnotationHistoryState> {
+    this.ensureLoaded();
+    return this.workerClient.getHistoryState();
+  }
+
   async exportXfdf(): Promise<string> {
-    if (!this.loaded) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
+    this.ensureLoaded();
     return this.workerClient.exportXfdf();
+  }
+
+  async importXfdf(xfdf: string): Promise<number> {
+    this.ensureLoaded();
+    return this.workerClient.importXfdf(xfdf);
+  }
+
+  async exportAnnotationsJson(): Promise<string> {
+    this.ensureLoaded();
+    return this.workerClient.exportAnnotationsJson();
   }
 
   dispose(): void {
     this.loaded = false;
     this.pages = [];
     this.workerClient.dispose();
+  }
+
+  private ensureLoaded(): void {
+    if (!this.loaded) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
   }
 }

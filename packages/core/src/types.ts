@@ -1,3 +1,4 @@
+import type { Annotation, AnnotationHistoryState } from "./annotation-types.js";
 import type { VellumErrorCode } from "./errors.js";
 import type { VellumLocale } from "./i18n.js";
 
@@ -82,6 +83,17 @@ export interface DocumentAdapter {
   renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
   getPageText?(pageIndex: number): Promise<PageTextContent>;
   search?(query: string, options?: SearchOptions): Promise<SearchResult>;
+  addAnnotation?(annotation: Annotation): Promise<string>;
+  removeAnnotation?(id: string): Promise<boolean>;
+  updateAnnotation?(annotation: Annotation): Promise<boolean>;
+  clearAnnotations?(): Promise<boolean>;
+  listAnnotations?(): Promise<Annotation[]>;
+  undo?(): Promise<boolean>;
+  redo?(): Promise<boolean>;
+  getHistoryState?(): Promise<AnnotationHistoryState>;
+  exportXfdf?(): Promise<string>;
+  importXfdf?(xfdf: string): Promise<number>;
+  exportAnnotationsJson?(): Promise<string>;
   dispose(): void;
 }
 

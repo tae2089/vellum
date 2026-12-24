@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { VellumEngine } from "../src/engine.js";
 import type { DocumentAdapter, SearchResult } from "../src/types.js";
-import { normalizePdfRect } from "../src/worker/pdfium-search.js";
+import { mergeAdjacentLineRects, normalizePdfRect } from "../src/worker/pdfium-search.js";
 
 describe("Search API and coordinate normalization", () => {
   it("converts PDFium GetRect (left, top, right, bottom) to normalized top-left rect", () => {
@@ -50,5 +50,29 @@ describe("Search API and coordinate normalization", () => {
     const engine2 = new VellumEngine({ adapters: [plainAdapter] });
     await engine2.load(new Uint8Array([1, 2, 3]));
     expect(await engine2.search("페이지")).toEqual({ query: "페이지", matches: [] });
+  });
+
+  it("merges adjacent same-line glyph rects while keeping separate lines and gaps split", () => {
+    const koreanWord = [
+      { left: 0.1, top: 0.2, width: 0.02, height: 0.025 },
+      { left: 0.122, top: 0.2, width: 0.02, height: 0.025 },
+      { left: 0.144, top: 0.201, width: 0.02, height: 0.024 },
+    ];
+    const merged = mergeAdjacentLineRects(koreanWord);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].left).toBeCloseTo(0.1);
+    expect(merged[0].width).toBeCloseTo(0.064);
+
+    const separateLines = [
+      { left: 0.8, top: 0.2, width: 0.1, height: 0.025 },
+      { left: 0.1, top: 0.24, width: 0.1, height: 0.025 },
+    ];
+    expect(mergeAdjacentLineRects(separateLines)).toHaveLength(2);
+
+    const wideGap = [
+      { left: 0.1, top: 0.2, width: 0.04, height: 0.025 },
+      { left: 0.2, top: 0.2, width: 0.04, height: 0.025 },
+    ];
+    expect(mergeAdjacentLineRects(wideGap)).toHaveLength(2);
   });
 });

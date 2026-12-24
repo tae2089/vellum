@@ -1,5 +1,6 @@
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+import type { Annotation, AnnotationHistoryState } from "./annotation-types.js";
 import { toVellumError, VellumError } from "./errors.js";
 import type {
   DocumentAdapter,
@@ -194,6 +195,83 @@ export class VellumEngine {
       return { query, matches: [] };
     }
     return this.activeAdapter.search(query, options);
+  }
+
+  private requireAdapter(): DocumentAdapter {
+    if (!this.activeAdapter) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    }
+    return this.activeAdapter;
+  }
+
+  async addAnnotation(annotation: Annotation): Promise<string> {
+    const adapter = this.requireAdapter();
+    if (!adapter.addAnnotation) {
+      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
+    }
+    return adapter.addAnnotation(annotation);
+  }
+
+  async removeAnnotation(id: string): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    if (!adapter.removeAnnotation) {
+      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
+    }
+    return adapter.removeAnnotation(id);
+  }
+
+  async updateAnnotation(annotation: Annotation): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    if (!adapter.updateAnnotation) {
+      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
+    }
+    return adapter.updateAnnotation(annotation);
+  }
+
+  async clearAnnotations(): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    if (!adapter.clearAnnotations) {
+      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
+    }
+    return adapter.clearAnnotations();
+  }
+
+  async listAnnotations(): Promise<Annotation[]> {
+    const adapter = this.requireAdapter();
+    return adapter.listAnnotations ? adapter.listAnnotations() : [];
+  }
+
+  async undo(): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    return adapter.undo ? adapter.undo() : false;
+  }
+
+  async redo(): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    return adapter.redo ? adapter.redo() : false;
+  }
+
+  async getHistoryState(): Promise<AnnotationHistoryState> {
+    const adapter = this.requireAdapter();
+    return adapter.getHistoryState ? adapter.getHistoryState() : { canUndo: false, canRedo: false };
+  }
+
+  async exportXfdf(): Promise<string> {
+    const adapter = this.requireAdapter();
+    return adapter.exportXfdf ? adapter.exportXfdf() : "";
+  }
+
+  async importXfdf(xfdf: string): Promise<number> {
+    const adapter = this.requireAdapter();
+    if (!adapter.importXfdf) {
+      throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
+    }
+    return adapter.importXfdf(xfdf);
+  }
+
+  async exportAnnotationsJson(): Promise<string> {
+    const adapter = this.requireAdapter();
+    return adapter.exportAnnotationsJson ? adapter.exportAnnotationsJson() : "[]";
   }
 
   setZoom(zoom: number): void {

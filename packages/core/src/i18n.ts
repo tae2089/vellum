@@ -23,6 +23,18 @@ export interface VellumUiMessages {
   searchPlaceholder: string;
   noResults: string;
   close: string;
+  select: string;
+  highlight: string;
+  rectangle: string;
+  ink: string;
+  note: string;
+  undo: string;
+  redo: string;
+  exportXfdf: string;
+  importXfdf: string;
+  deleteAnnotation: string;
+  clearAnnotations: string;
+  notePlaceholder: string;
 }
 
 export interface VellumMessages {
@@ -43,6 +55,8 @@ export const koMessages: VellumMessages = {
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",
     INVALID_PAGE_INDEX: "유효하지 않은 페이지 번호입니다.",
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
+    ANNOTATION_FAILED: "주석 작업을 처리하지 못했습니다.",
+    XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
     UNKNOWN: "알 수 없는 오류가 발생했습니다.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
@@ -67,6 +81,18 @@ export const koMessages: VellumMessages = {
     searchPlaceholder: "문서 내 검색...",
     noResults: "결과 없음",
     close: "닫기",
+    select: "선택",
+    highlight: "하이라이트",
+    rectangle: "사각형",
+    ink: "펜",
+    note: "메모",
+    undo: "실행 취소",
+    redo: "다시 실행",
+    exportXfdf: "XFDF 내보내기",
+    importXfdf: "XFDF 불러오기",
+    deleteAnnotation: "주석 삭제",
+    clearAnnotations: "주석 전체 삭제",
+    notePlaceholder: "메모 내용을 입력하세요...",
   },
 };
 
@@ -83,6 +109,8 @@ export const enMessages: VellumMessages = {
     DOCUMENT_NOT_LOADED: "No document loaded.",
     INVALID_PAGE_INDEX: "Invalid page index.",
     RENDER_FAILED: "Failed to render page.",
+    ANNOTATION_FAILED: "Failed to process annotation operation.",
+    XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
     UNKNOWN: "An unknown error occurred.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
@@ -107,6 +135,18 @@ export const enMessages: VellumMessages = {
     searchPlaceholder: "Search in document...",
     noResults: "No results",
     close: "Close",
+    select: "Select",
+    highlight: "Highlight",
+    rectangle: "Rectangle",
+    ink: "Ink",
+    note: "Note",
+    undo: "Undo",
+    redo: "Redo",
+    exportXfdf: "Export XFDF",
+    importXfdf: "Import XFDF",
+    deleteAnnotation: "Delete Annotation",
+    clearAnnotations: "Clear Annotations",
+    notePlaceholder: "Enter note contents...",
   },
 };
 

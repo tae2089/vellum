@@ -83,7 +83,18 @@ export interface VellumCoreModule {
   _vellum_rs_free_string(ptr: number): void;
   _vellum_rs_store_create(): number;
   _vellum_rs_store_destroy(store: number): void;
+  _vellum_rs_store_add_json(store: number, jsonPtr: number): number;
+  _vellum_rs_store_remove(store: number, idPtr: number): number;
+  _vellum_rs_store_update_json(store: number, jsonPtr: number): number;
+  _vellum_rs_store_clear(store: number): number;
+  _vellum_rs_store_undo(store: number): number;
+  _vellum_rs_store_redo(store: number): number;
+  _vellum_rs_store_can_undo(store: number): number;
+  _vellum_rs_store_can_redo(store: number): number;
+  _vellum_rs_store_import_xfdf(store: number, xfdfPtr: number): number;
+  _vellum_rs_store_export_json(store: number): number;
   _vellum_rs_store_export_xfdf(store: number): number;
+  HEAPU8: Uint8Array;
   UTF8ToString(ptr: number): string;
 }
 

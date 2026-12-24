@@ -1,3 +1,4 @@
+import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
 import type { VellumErrorCode } from "../errors.js";
 import type {
   DocumentInfo,
@@ -20,7 +21,17 @@ export type WorkerRequest =
     }
   | { id: number; type: "getPageText"; pageIndex: number }
   | { id: number; type: "search"; query: string; options?: SearchOptions }
+  | { id: number; type: "addAnnotation"; annotation: Annotation }
+  | { id: number; type: "removeAnnotation"; annotationId: string }
+  | { id: number; type: "updateAnnotation"; annotation: Annotation }
+  | { id: number; type: "clearAnnotations" }
+  | { id: number; type: "listAnnotations" }
+  | { id: number; type: "undo" }
+  | { id: number; type: "redo" }
+  | { id: number; type: "getHistoryState" }
   | { id: number; type: "exportXfdf" }
+  | { id: number; type: "importXfdf"; xfdf: string }
+  | { id: number; type: "exportAnnotationsJson" }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -29,7 +40,17 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "render"; width: number; height: number; pixels: ArrayBuffer }
   | { id: number; ok: true; type: "getPageText"; content: PageTextContent }
   | { id: number; ok: true; type: "search"; result: SearchResult }
+  | { id: number; ok: true; type: "addAnnotation"; annotationId: string }
+  | { id: number; ok: true; type: "removeAnnotation"; changed: boolean }
+  | { id: number; ok: true; type: "updateAnnotation"; changed: boolean }
+  | { id: number; ok: true; type: "clearAnnotations"; changed: boolean }
+  | { id: number; ok: true; type: "listAnnotations"; annotations: Annotation[] }
+  | { id: number; ok: true; type: "undo"; changed: boolean }
+  | { id: number; ok: true; type: "redo"; changed: boolean }
+  | { id: number; ok: true; type: "getHistoryState"; history: AnnotationHistoryState }
   | { id: number; ok: true; type: "exportXfdf"; xfdf: string }
+  | { id: number; ok: true; type: "importXfdf"; count: number }
+  | { id: number; ok: true; type: "exportAnnotationsJson"; json: string }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

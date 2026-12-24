@@ -42,6 +42,37 @@ function allocUtf16LeString(pdfium: PdfiumModule, value: string): number {
   return ptr;
 }
 
+export function mergeAdjacentLineRects(rects: NormalizedRect[]): NormalizedRect[] {
+  if (rects.length <= 1) {
+    return rects;
+  }
+  const merged: NormalizedRect[] = [{ ...rects[0] }];
+  for (let i = 1; i < rects.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = rects[i];
+    const prevBottom = prev.top + prev.height;
+    const currBottom = curr.top + curr.height;
+    const verticalOverlap = Math.min(prevBottom, currBottom) - Math.max(prev.top, curr.top);
+    const minH = Math.min(prev.height, curr.height);
+    const maxH = Math.max(prev.height, curr.height);
+    const prevRight = prev.left + prev.width;
+    const horizontalGap = curr.left - prevRight;
+
+    const sameLine = minH > 0 && verticalOverlap >= minH * 0.5;
+    const adjacent = horizontalGap <= maxH * 0.6 && horizontalGap >= -maxH * 0.5;
+    if (sameLine && adjacent) {
+      const left = Math.min(prev.left, curr.left);
+      const top = Math.min(prev.top, curr.top);
+      const right = Math.max(prevRight, curr.left + curr.width);
+      const bottom = Math.max(prevBottom, currBottom);
+      merged[merged.length - 1] = { left, top, width: right - left, height: bottom - top };
+    } else {
+      merged.push({ ...curr });
+    }
+  }
+  return merged;
+}
+
 function collectMatchRects(
   pdfium: PdfiumModule,
   textPage: number,
@@ -71,7 +102,7 @@ function collectMatchRects(
     const bottom = pdfium.HEAPF64[base + 3];
     rects.push(normalizePdfRect(left, top, right, bottom, pageInfo.width, pageInfo.height));
   }
-  return rects;
+  return mergeAdjacentLineRects(rects);
 }
 
 function searchSinglePage(
