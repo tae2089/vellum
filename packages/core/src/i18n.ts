@@ -56,6 +56,11 @@ export interface VellumUiMessages {
   unlock: string;
   cancel: string;
   downloading: string;
+  underline: string;
+  strikeOut: string;
+  freeText: string;
+  freeTextPlaceholder: string;
+  flattenPdf: string;
 }
 
 export interface VellumMessages {
@@ -136,6 +141,11 @@ export const koMessages: VellumMessages = {
     unlock: "열기",
     cancel: "취소",
     downloading: "다운로드 중...",
+    underline: "밑줄",
+    strikeOut: "취소선",
+    freeText: "텍스트",
+    freeTextPlaceholder: "텍스트를 입력하세요...",
+    flattenPdf: "평탄화 저장",
   },
 };
 
@@ -212,6 +222,11 @@ export const enMessages: VellumMessages = {
     unlock: "Unlock",
     cancel: "Cancel",
     downloading: "Downloading...",
+    underline: "Underline",
+    strikeOut: "Strikethrough",
+    freeText: "Free Text",
+    freeTextPlaceholder: "Enter text...",
+    flattenPdf: "Flatten PDF",
   },
 };
 

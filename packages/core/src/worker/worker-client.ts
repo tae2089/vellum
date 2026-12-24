@@ -7,8 +7,10 @@ import type {
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
+  FormField,
   PageTextContent,
   Rotation,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../types.js";
@@ -46,8 +48,10 @@ type RequestPayload =
   | { type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }
   | { type: "movePage"; fromIndex: number; toIndex: number }
   | { type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
-  | { type: "saveDocument" }
+  | { type: "saveDocument"; options?: SaveDocumentOptions }
   | { type: "applyRedactions"; regions: RedactionRegion[] }
+  | { type: "getFormFields"; pageIndex: number }
+  | { type: "setFormFieldValue"; pageIndex: number; annotIndex: number; value: string | boolean }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -243,8 +247,8 @@ export class PdfWorkerClient {
     return res.document;
   }
 
-  async saveDocument(): Promise<Uint8Array> {
-    const res = await this.send({ type: "saveDocument" });
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    const res = await this.send({ type: "saveDocument", options });
     if (res.type !== "saveDocument") {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
@@ -252,6 +256,20 @@ export class PdfWorkerClient {
       );
     }
     return new Uint8Array(res.pdfBytes);
+  }
+
+  async getFormFields(pageIndex: number): Promise<FormField[]> {
+    const res = await this.send({ type: "getFormFields", pageIndex });
+    return res.type === "getFormFields" ? res.fields : [];
+  }
+
+  async setFormFieldValue(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+  ): Promise<boolean> {
+    const res = await this.send({ type: "setFormFieldValue", pageIndex, annotIndex, value });
+    return res.type === "setFormFieldValue" ? res.updated : false;
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
