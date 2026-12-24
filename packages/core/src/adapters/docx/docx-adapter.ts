@@ -17,6 +17,7 @@ import type {
 import { isZipBuffer } from "../office-zip.js";
 import { type DocxLayoutPage, layoutDocxDocument } from "./docx-layout.js";
 import { parseDocxArchive } from "./docx-parser.js";
+import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -164,6 +165,13 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   async listAnnotations(): Promise<Annotation[]> {
     return [...this.commentAnnotations];
+  }
+
+  async saveDocument(): Promise<Uint8Array> {
+    if (!this.parsed) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "DOCX document is not loaded.");
+    }
+    return exportDocxLayoutToPdf(this.pages, this.parsed);
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {

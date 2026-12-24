@@ -156,4 +156,41 @@ describe("DocxDocumentAdapter", () => {
     expect(requestedUrls).toEqual(["/custom-fonts/fonts.json", "/custom-fonts/noto.woff2"]);
     adapter.dispose();
   });
+
+  it("exports loaded DOCX to a valid PDF 1.4 binary preserving pages and URI links", async () => {
+    const docx = buildStoredZip([
+      {
+        name: "word/_rels/document.xml.rels",
+        content:
+          '<Relationships><Relationship Id="r1" Target="https://github.com/tae2089/vellum"/></Relationships>',
+      },
+      {
+        name: "word/document.xml",
+        content: `
+          <w:document><w:body>
+            <w:p><w:r><w:t>Page 1 Export</w:t></w:r><w:hyperlink r:id="r1"><w:r><w:t>Vellum</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>Page 2 Export</w:t></w:r></w:p>
+          </w:body></w:document>`,
+      },
+    ]);
+
+    const engine = new VellumEngine();
+    await engine.load(
+      new File([docx], "export.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
+    const pdfBytes = await engine.saveDocument();
+    const pdfText = new TextDecoder().decode(pdfBytes);
+
+    expect(pdfText.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(pdfText).toContain("/Count 2");
+    expect(pdfText).toContain("/URI (https://github.com/tae2089/vellum)");
+    expect(pdfText).toContain("Page 1 Export");
+    expect(pdfText).toContain("Page 2 Export");
+
+    engine.dispose();
+  });
 });
