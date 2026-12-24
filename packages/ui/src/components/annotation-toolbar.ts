@@ -1,16 +1,20 @@
 import type { AnnotationHistoryState, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationTool } from "../controllers/annotation-controller.js";
+import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
 
 export interface AnnotationToolbarProps {
   tool: AnnotationTool;
   noteText: string;
+  stampPreset: StampPreset;
   history: AnnotationHistoryState;
   hasSelection: boolean;
   pendingRedactionCount: number;
   redacting: boolean;
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
+  onStampPresetChange: (preset: StampPreset) => void;
+  onAddWatermark: () => void;
   onNoteTextChange: (text: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -30,6 +34,7 @@ const TOOL_ORDER: AnnotationTool[] = [
   "ink",
   "freeText",
   "note",
+  "stamp",
   "signature",
   "redact",
 ];
@@ -52,10 +57,25 @@ function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
       return messages.freeText;
     case "note":
       return messages.note;
+    case "stamp":
+      return messages.stamp;
     case "signature":
       return messages.signature;
     case "redact":
       return messages.redact;
+  }
+}
+
+function stampLabel(preset: StampPreset, messages: VellumUiMessages): string {
+  switch (preset) {
+    case "APPROVED":
+      return messages.stampApproved;
+    case "CONFIDENTIAL":
+      return messages.stampConfidential;
+    case "DRAFT":
+      return messages.stampDraft;
+    case "REVIEWED":
+      return messages.stampReviewed;
   }
 }
 
@@ -77,6 +97,28 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
             </button>
           `,
         )}
+        ${
+          tool === "stamp"
+            ? html`
+                <select
+                  class="review-select"
+                  data-action="select-stamp-preset"
+                  aria-label=${messages.stamp}
+                  .value=${props.stampPreset}
+                  @change=${(e: Event) =>
+                    props.onStampPresetChange((e.target as HTMLSelectElement).value as StampPreset)}
+                >
+                  ${STAMP_PRESETS.map(
+                    (preset) =>
+                      html`<option value=${preset}>${stampLabel(preset, messages)}</option>`,
+                  )}
+                </select>
+              `
+            : nothing
+        }
+        <button data-action="add-watermark" @click=${props.onAddWatermark}>
+          ${messages.watermark}
+        </button>
         ${
           tool === "note" || tool === "freeText"
             ? html`

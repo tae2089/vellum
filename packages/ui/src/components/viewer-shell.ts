@@ -11,6 +11,7 @@ import type {
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
+import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
@@ -73,6 +74,8 @@ export interface ViewerShellProps {
   onRedactMatches: () => void;
   onSearchClose: () => void;
   onSelectTool: (tool: AnnotationTool) => void;
+  onStampPresetChange: (preset: StampPreset) => void;
+  onAddWatermark: () => void;
   onNoteTextChange: (text: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -161,12 +164,15 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         ? renderAnnotationToolbar({
             tool: props.annotations.tool,
             noteText: props.annotations.noteText,
+            stampPreset: props.annotations.stampPreset,
             history: props.annotations.history,
             hasSelection: Boolean(props.annotations.selectedId),
             pendingRedactionCount: props.annotations.getPendingRedactions().length,
             redacting: props.redacting,
             messages,
             onSelectTool: props.onSelectTool,
+            onStampPresetChange: props.onStampPresetChange,
+            onAddWatermark: props.onAddWatermark,
             onNoteTextChange: props.onNoteTextChange,
             onUndo: props.onUndo,
             onRedo: props.onRedo,

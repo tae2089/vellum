@@ -180,4 +180,23 @@ describe("AnnotationController tools and engine sync", () => {
     expect(ctrl.getPendingRedactions()).toHaveLength(0);
     expect(ctrl.annotations).toHaveLength(0);
   });
+
+  it("creates preset stamp and watermark annotations", async () => {
+    const engine = createMockEngine();
+    const ctrl = new AnnotationController();
+    ctrl.setTool("stamp");
+    ctrl.stampPreset = "CONFIDENTIAL";
+    const stamp = ctrl.startDraft(0, { x: 0.5, y: 0.3 }, 0, "Stamp");
+    expect(stamp?.kind).toEqual({ type: "stamp", label: "CONFIDENTIAL" });
+    if (stamp) await ctrl.addAnnotation(engine, stamp);
+
+    await ctrl.addWatermark(engine, 0, "DRAFT ONLY");
+    expect(ctrl.annotations).toHaveLength(2);
+    expect(ctrl.annotations[1]?.kind).toEqual({
+      type: "watermark",
+      text: "DRAFT ONLY",
+      opacity: 0.18,
+      rotationDeg: -35,
+    });
+  });
 });
