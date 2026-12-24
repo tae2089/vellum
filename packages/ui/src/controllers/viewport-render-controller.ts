@@ -1,6 +1,7 @@
 import type {
   DocumentInfo,
   FormField,
+  PageLink,
   PageTextContent,
   Rotation,
   VellumEngine,
@@ -14,6 +15,7 @@ export class ViewportRenderController {
   private readonly inflightTexts = new Set<number>();
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
+  readonly pageLinks = new Map<number, PageLink[]>();
 
   setLimit(limit: number): void {
     this.pageCache.setLimit(limit);
@@ -32,6 +34,7 @@ export class ViewportRenderController {
   clearTexts(): void {
     this.pageTexts.clear();
     this.pageFormFields.clear();
+    this.pageLinks.clear();
     this.inflightTexts.clear();
   }
 
@@ -100,12 +103,14 @@ export class ViewportRenderController {
     if (this.pageTexts.has(pageIndex) || this.inflightTexts.has(pageIndex)) return;
     this.inflightTexts.add(pageIndex);
     try {
-      const [text, fields] = await Promise.all([
+      const [text, fields, links] = await Promise.all([
         engine.getPageText(pageIndex),
         engine.getFormFields(pageIndex),
+        engine.getPageLinks(pageIndex),
       ]);
       this.pageTexts.set(pageIndex, text);
       this.pageFormFields.set(pageIndex, fields);
+      this.pageLinks.set(pageIndex, links);
       onTextLoaded();
     } catch {
       // Ignore individual text extraction failures

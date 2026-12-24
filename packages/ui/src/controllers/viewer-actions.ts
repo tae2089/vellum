@@ -1,0 +1,179 @@
+import type {
+  AnnotationPoint,
+  DocumentSource,
+  SaveDocumentOptions,
+  SearchMatch,
+  VellumEngine,
+  ViewerState,
+} from "@vellum/core";
+import type { SidebarTab } from "../components/viewer-sidebar.js";
+import type { ViewMode } from "../components/viewer-toolbar.js";
+import type { AnnotationController } from "./annotation-controller.js";
+import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js";
+import type { SearchController } from "./search-controller.js";
+import type { ViewerShellHost } from "./viewer-shell-props.js";
+import { computeFitZoom, focusSearchInput } from "./viewport-dom.js";
+import type { ViewportRenderController } from "./viewport-render-controller.js";
+
+export type ViewerUiPatch = Partial<{
+  sidebarOpen: boolean;
+  sidebarTab: SidebarTab;
+  searchOpen: boolean;
+  signatureModalOpen: boolean;
+  passwordModalOpen: boolean;
+  passwordError: string;
+  redacting: boolean;
+  viewMode: ViewMode;
+  theme: "light" | "dark";
+}>;
+
+export interface ViewerActionContext {
+  host: EventTarget;
+  renderRoot: () => DocumentFragment | HTMLElement;
+  getEngine: () => VellumEngine;
+  getViewerState: () => ViewerState;
+  getUi: () => {
+    sidebarOpen: boolean;
+    searchOpen: boolean;
+    theme: "light" | "dark";
+  };
+  patch: (next: ViewerUiPatch) => void;
+  renderer: ViewportRenderController;
+  search: SearchController;
+  annotations: AnnotationController;
+  loadDocument: (source: DocumentSource, options?: { password?: string }) => Promise<void>;
+  mergeDocument: (source: DocumentSource) => Promise<void>;
+  extractPages: (indices: number[]) => Promise<Uint8Array>;
+  saveDocument: (options?: SaveDocumentOptions) => Promise<Uint8Array>;
+  exportXfdf: () => Promise<string>;
+  importXfdf: (xml: string) => Promise<number>;
+  applyRedactions: () => Promise<unknown>;
+  goToPage: (pageNumber: number) => void;
+  runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
+  refreshAfterChange: () => void;
+  triggerRerender: () => void;
+  emitError: (err: unknown) => void;
+  emitMutation: (promise: Promise<unknown>) => void;
+  handleAnnotStart: (pageIndex: number, point: AnnotationPoint) => void;
+  handleAnnotEnd: () => void;
+  closeSignatureModal: () => void;
+  submitPassword: (password: string) => void;
+  cancelPassword: () => void;
+  requestUpdate: () => void;
+}
+
+export type ViewerShellActions = Omit<
+  ViewerShellHost,
+  | "viewerState"
+  | "messages"
+  | "sidebarOpen"
+  | "sidebarTab"
+  | "searchOpen"
+  | "signatureModalOpen"
+  | "passwordModalOpen"
+  | "passwordError"
+  | "redacting"
+  | "viewMode"
+  | "theme"
+  | "pageTexts"
+  | "pageFormFields"
+  | "pageLinks"
+  | "search"
+  | "annotations"
+  | "engine"
+>;
+
+export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellActions {
+  const focusMatch = (m: SearchMatch | null) => {
+    if (m) ctx.goToPage(m.pageIndex + 1);
+  };
+  const fit = (mode: "width" | "page") => {
+    const st = ctx.getViewerState();
+    const first = st?.document?.pages[0];
+    if (!first) return;
+    const zoom = computeFitZoom(ctx.renderRoot(), first, st.rotation, mode);
+    if (zoom === null) return;
+    ctx.getEngine().setZoom(zoom);
+    ctx.triggerRerender();
+  };
+  const save = (opts?: SaveDocumentOptions) =>
+    void runPdfSave(
+      ctx.host,
+      () => ctx.saveDocument(opts),
+      ctx.getViewerState()?.document?.title,
+      ctx.emitError,
+    );
+
+  return {
+    onFormFieldChange: (p, a, v) =>
+      ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError),
+    toggleSidebar: () => ctx.patch({ sidebarOpen: !ctx.getUi().sidebarOpen }),
+    selectSidebarTab: (t) => ctx.patch({ sidebarTab: t }),
+    toggleSearch: () => {
+      const next = !ctx.getUi().searchOpen;
+      ctx.patch({ searchOpen: next });
+      if (!next) ctx.search.clear();
+    },
+    toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
+    pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
+    loadDocument: (s) => ctx.loadDocument(s),
+    mergeDocument: (s) => ctx.mergeDocument(s),
+    savePdf: () => save(),
+    flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
+    goToPage: (p) => ctx.goToPage(p),
+    runPageMutation: (op) => ctx.runPageMutation(op),
+    triggerRerender: () => ctx.triggerRerender(),
+    handleFitWidth: () => fit("width"),
+    handleFitPage: () => fit("page"),
+    setViewMode: (m) => {
+      ctx.patch({ viewMode: m });
+      ctx.triggerRerender();
+    },
+    extractPage: (p) =>
+      void runExtractPage(
+        ctx.host,
+        ctx.extractPages,
+        p,
+        ctx.getViewerState()?.document?.title,
+        ctx.emitError,
+      ),
+    redactMatches: () => {
+      const query = ctx.search.query.trim();
+      if (!query) return;
+      ctx.patch({ redacting: true });
+      void ctx
+        .getEngine()
+        .redactSearchMatches(query)
+        .then(() => ctx.refreshAfterChange())
+        .catch(ctx.emitError)
+        .finally(() => ctx.patch({ redacting: false }));
+    },
+    runSearch: () => ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch),
+    focusSearchMatch: focusMatch,
+    closeSearch: () => {
+      ctx.patch({ searchOpen: false });
+      ctx.search.clear();
+    },
+    openSignatureModal: () => ctx.patch({ signatureModalOpen: true }),
+    applySignature: (dataUrl) => {
+      ctx.patch({ signatureModalOpen: false });
+      ctx.annotations.setSignatureDataUrl(dataUrl);
+      ctx.requestUpdate();
+    },
+    closeSignatureModal: ctx.closeSignatureModal,
+    submitPassword: ctx.submitPassword,
+    cancelPassword: ctx.cancelPassword,
+    emitMutation: ctx.emitMutation,
+    applyRedactions: ctx.applyRedactions,
+    exportXfdf: () => void ctx.exportXfdf().then((xfdf) => dispatchXfdfExport(ctx.host, xfdf)),
+    importXfdf: ctx.importXfdf,
+    emitError: ctx.emitError,
+    handleAnnotPointerStart: ctx.handleAnnotStart,
+    handleAnnotPointerEnd: ctx.handleAnnotEnd,
+    requestUpdate: ctx.requestUpdate,
+  };
+}
+
+export function focusViewerSearch(root: DocumentFragment | HTMLElement): void {
+  focusSearchInput(root);
+}

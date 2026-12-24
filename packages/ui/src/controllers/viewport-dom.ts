@@ -17,6 +17,32 @@ export function computeFitWidthZoom(
   return Math.max(200, viewport.clientWidth - 64) / base;
 }
 
+export function computeFitPageZoom(
+  root: ParentNode,
+  page: { width: number; height: number },
+  rotation: number,
+): number | null {
+  const viewport = root.querySelector<HTMLElement>(".viewport");
+  if (!viewport) return null;
+  const swapped = rotation % 180 !== 0;
+  const w = swapped ? page.height : page.width;
+  const h = swapped ? page.width : page.height;
+  const zx = Math.max(200, viewport.clientWidth - 64) / w;
+  const zy = Math.max(200, viewport.clientHeight - 64) / h;
+  return Math.min(zx, zy);
+}
+
+export function computeFitZoom(
+  root: ParentNode,
+  page: { width: number; height: number },
+  rotation: number,
+  mode: "width" | "page",
+): number | null {
+  return mode === "page"
+    ? computeFitPageZoom(root, page, rotation)
+    : computeFitWidthZoom(root, page, rotation);
+}
+
 export function focusSearchInput(root: ParentNode): void {
   const input = root.querySelector<HTMLInputElement>(".search-input");
   if (!input) return;

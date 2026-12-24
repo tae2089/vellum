@@ -1,6 +1,7 @@
 import type {
   AnnotationPoint,
   FormField,
+  PageLink,
   PageTextContent,
   VellumUiMessages,
   ViewerState,
@@ -14,7 +15,7 @@ import "./password-modal.js";
 import { renderSearchBar } from "./search-bar.js";
 import "./signature-modal.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
-import { renderViewerToolbar } from "./viewer-toolbar.js";
+import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 
 export interface ViewerShellProps {
@@ -27,9 +28,11 @@ export interface ViewerShellProps {
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
+  viewMode: ViewMode;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
+  pageLinks: Map<number, PageLink[]>;
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
@@ -47,8 +50,11 @@ export interface ViewerShellProps {
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
   onDeletePage: (pageIndex: number) => void;
+  onExtractPage: (pageIndex: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
+  onFitPage: () => void;
+  onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
   onPrint: () => void;
   onToggleTheme: () => void;
@@ -56,6 +62,7 @@ export interface ViewerShellProps {
   onSearchSubmit: () => void;
   onSearchNext: () => void;
   onSearchPrev: () => void;
+  onRedactMatches: () => void;
   onSearchClose: () => void;
   onSelectTool: (tool: AnnotationTool) => void;
   onNoteTextChange: (text: string) => void;
@@ -86,6 +93,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       messages,
       sidebarOpen,
       searchOpen,
+      viewMode: props.viewMode,
       theme,
       onToggleSidebar: props.onToggleSidebar,
       onToggleSearch: props.onToggleSearch,
@@ -98,6 +106,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onGoToPage: props.onGoToPage,
       onZoomChange: props.onZoomChange,
       onFitWidth: props.onFitWidth,
+      onFitPage: props.onFitPage,
+      onViewModeChange: props.onViewModeChange,
       onRotate: props.onRotate,
       onPrint: props.onPrint,
       onToggleTheme: props.onToggleTheme,
@@ -155,6 +165,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             onSubmitSearch: props.onSearchSubmit,
             onNext: props.onSearchNext,
             onPrev: props.onSearchPrev,
+            onRedactMatches: props.onRedactMatches,
             onClose: props.onSearchClose,
           })
         : nothing
@@ -179,16 +190,20 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               onRotatePage: props.onRotatePage,
               onMovePage: props.onMovePage,
               onDeletePage: props.onDeletePage,
+              onExtractPage: props.onExtractPage,
             })
           : nothing
       }
-      <main class="viewport" part="viewport">
+      <main class="viewport view-${props.viewMode}" part="viewport">
         ${renderViewerViewport({
           viewerState: st,
           loadingLabel: messages.loadingDocument,
           emptyHint: messages.emptyHint,
           pageTexts: props.pageTexts,
           pageFormFields: props.pageFormFields,
+          pageLinks: props.pageLinks,
+          viewMode: props.viewMode,
+          onGoToPage: props.onGoToPage,
           onFormFieldChange: props.onFormFieldChange,
           search: props.search,
           annotations: props.annotations,

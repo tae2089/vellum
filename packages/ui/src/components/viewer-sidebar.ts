@@ -13,6 +13,7 @@ export interface ViewerSidebarProps {
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
   onDeletePage: (pageIndex: number) => void;
+  onExtractPage: (pageIndex: number) => void;
 }
 
 function renderOutlineTree(
@@ -114,6 +115,15 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                                 @click=${() => props.onRotatePage(page.pageIndex)}
                               >
                                 ↻
+                              </button>
+                              <button
+                                class="thumb-action-btn"
+                                data-page-action="extract"
+                                title=${messages.extractPage}
+                                aria-label=${messages.extractPage}
+                                @click=${() => props.onExtractPage(page.pageIndex)}
+                              >
+                                ⤓
                               </button>
                               <button
                                 class="thumb-action-btn danger"

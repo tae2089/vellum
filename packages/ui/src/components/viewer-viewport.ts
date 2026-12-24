@@ -2,6 +2,7 @@ import type {
   AnnotationPoint,
   FormField,
   PageInfo,
+  PageLink,
   PageTextContent,
   ViewerState,
 } from "@vellum/core";
@@ -10,8 +11,10 @@ import type { AnnotationController } from "../controllers/annotation-controller.
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
+import { renderLinkLayer } from "./link-layer.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
+import type { ViewMode } from "./viewer-toolbar.js";
 
 export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
@@ -26,6 +29,9 @@ export interface ViewerViewportProps {
   emptyHint: string;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
+  pageLinks: Map<number, PageLink[]>;
+  viewMode: ViewMode;
+  onGoToPage: (pageNumber: number) => void;
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
@@ -48,6 +54,9 @@ export function renderViewerViewport(
     emptyHint,
     pageTexts,
     pageFormFields,
+    pageLinks,
+    viewMode,
+    onGoToPage,
     onFormFieldChange,
     search,
     annotations,
@@ -61,7 +70,11 @@ export function renderViewerViewport(
     return html`<div class="error-banner"><strong>Error:</strong> ${st.error}</div>`;
   }
   if (doc) {
-    return doc.pages.map(
+    const visiblePages =
+      viewMode === "single"
+        ? doc.pages.slice(Math.max(0, st.currentPage - 1), Math.max(1, st.currentPage))
+        : doc.pages;
+    return visiblePages.map(
       (page) => html`
         <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}>
           <canvas></canvas>
@@ -71,6 +84,7 @@ export function renderViewerViewport(
             st.rotation,
           )}
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
+          ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage)}
           ${renderFormLayer(pageFormFields.get(page.pageIndex), st.rotation, onFormFieldChange)}
           ${renderAnnotationLayer({
             pageIndex: page.pageIndex,
