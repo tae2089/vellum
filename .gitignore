@@ -1,0 +1,17 @@
+# Build caches & SSD-local artifacts
+.cache/
+target/
+dist/
+node_modules/
+
+# Generated WASM outputs (built via build:wasm or build:wasm:docker)
+packages/core/assets/wasm/*.wasm
+packages/core/assets/wasm/*.js
+packages/core/assets/wasm/*.mjs
+apps/demo-*/public/vellum-assets/wasm/
+
+# OS & editor
+.DS_Store
+*.log
+.vscode/*
+!.vscode/settings.json

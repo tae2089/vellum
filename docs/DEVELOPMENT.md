@@ -1,0 +1,156 @@
+# Vellum 개발 가이드 (Development Guidelines)
+
+이 문서는 Vellum 프로젝트의 목표, 아키텍처 원칙, 계층별 책임, 테스트 기준(DoD), 그리고 작업 워크플로우를 정의합니다. 기술 아키텍처 상세는 [ARCHITECTURE.md](./ARCHITECTURE.md)를 참고하세요.
+
+---
+
+## 1. 프로젝트 목표 및 범위 정책
+
+- **1차 목표**: 개인 오픈소스(MIT) 멀티 프레임워크 웹 문서 뷰어 SDK **Vellum**.
+- **우선순위**: 공개 저장소 기반으로 실용적인 사용성과 빠른 검증을 우선하며, GitHub Actions 무료 CI 한도를 고려해 경량·명확한 검증 파이프라인을 유지합니다.
+- **확장성**: 패키지 경계(`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`)와 공개 API 인터페이스를 깔끔하게 유지합니다.
+
+---
+
+## 2. 엔진 실행 및 스레딩 원칙
+
+- **실행 모델**: **전용 Web Worker + `SharedArrayBuffer` + Emscripten pthreads (`-pthread`)**.
+- **메인 스레드 보호**: PDFium 렌더링·파싱·검색 등 무거운 WASM 연산을 메인 스레드에서 동기적으로 호출하지 않습니다. UI 블로킹을 방지하기 위해 모든 WASM 호출은 전용 Web Worker 브릿지를 통해 비동기로 통신합니다.
+- **호스트 보안 헤더**: `SharedArrayBuffer` 사용을 위해 호스트 앱은 아래 헤더를 제공해야 합니다.
+
+  ```http
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  ```
+- **진단**: `@vellum/core`는 시작 시 `self.crossOriginIsolated`를 확인하고 헤더가 누락된 경우 명확한 오류 메시지를 제공합니다.
+
+---
+
+## 3. 계층별 책임 경계
+
+| 계층                | 경로                                       | 책임                                                                                            | 금지 사항                              |
+| ------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **Rust 코어 / FFI** | `crates/vellum-core`, `crates/vellum-wasm` | 도메인 IR(Document/Page/Annotation), XFDF/JSON 직렬화, Command/Undo-Redo 스택, 검색/인덱싱 로직 | 브라우저 DOM/UI 의존 코드              |
+| **C++ 브릿지**      | `native/pdfium_bridge.cpp`                 | PDFium(`FPDF_*`) 호출과 Rust staticlib을 잇는 얇은 FFI 래퍼                                     | 복잡한 도메인 상태/비즈니스 로직 누적  |
+| **Headless SDK**    | `packages/core` (`@vellum/core`)           | `VellumEngine`, `DocumentAdapter`, 전용 Web Worker 브릿지, 뷰포트/상태 관리, COOP/COEP 검사     | 특정 UI 프레임워크(React/Vue/Lit) 의존 |
+| **UI 컴포넌트**     | `packages/ui` (`@vellum/ui`)               | Lit Shadow DOM `<vellum-viewer>` 컴포넌트, 슬롯/`::part()` 커스터마이징, 가상 스크롤 UI         | 엔진 내부 렌더링/파싱 로직 직접 구현   |
+| **프레임워크 래퍼** | `packages/react`, `packages/vue`           | `<vellum-viewer>`의 props/events/ref를 각 프레임워크 방식으로 감싸는 얇은 어댑터                | 자체 뷰어 상태·비즈니스 로직 중복 구현 |
+
+---
+
+## 4. 개발 방식: 수직 슬라이스 (Vertical Slice)
+
+- 모든 마일스톤은 **엔드투엔드(E2E)로 동작하는 수직 슬라이스** 단위로 진행합니다.
+- Mock이나 임시 엔진으로 UI를 선행 구현하는 대신, **Phase 1에서 실제 PDFium + Rust WASM 빌드 → 전용 Web Worker 브릿지 → 브라우저 내 한글 PDF 렌더링 E2E**를 완전히 통과시킨 뒤 다음 단계로 넘어갑니다.
+- 진행 순서: `Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5`
+- **선행 Phase 완료 게이트**: 이전 Phase의 완료 기준(DoD)을 통과하기 전에는 다음 Phase 구현에 착수하지 않습니다.
+
+> **Phase 1 Spec 기술 확인 항목**
+>
+> 현재 `native/build-wasm.sh`는 사전 빌드된 `bblanchon/pdfium-binaries`의 `pdfium-wasm.tgz`를 `-pthread -sSHARED_MEMORY=1` 플래그로 링크하도록 구성되어 있습니다. Phase 1 착수 시 해당 프리빌드 아카이브가 `atomics`/`pthreads`를 지원하는지 검증해야 합니다.
+> - 지원하지 않는 경우: Docker 빌드 파이프라인(`docker/Dockerfile.wasm`)에서 pthreads 지원 PDFium을 직접 빌드하거나, Phase 1 Spec에서 Worker+SAB 구성을 조정합니다.
+
+---
+
+## 5. 작업 리듬 및 Git 워크플로우 (GitHub Issue 기반 Intent → Spec → Slice)
+
+각 Phase 또는 주요 기능 단위는 Matt Pocock의 `grill-me` / `to-intent` / `to-spec` / `to-issues` 패턴을 참고한 아래 5단계 GitHub Issue 사이클을 따릅니다.
+
+1. **요구사항 정리 (`/grill-me`)**: 모호한 설계 결정, 제약 조건, 트레이드오프를 인터뷰로 합의합니다.
+2. **Intent 이슈 기록 (`[Intent]`)**: [intent.yml](../.github/ISSUE_TEMPLATE/intent.yml) 템플릿으로 `/grill-me` 결과(**왜 하는지(Why), Decision Log, 버린 대안, 제약 조건**)를 GitHub Issue에 보존합니다.
+3. **Spec 이슈 작성 (`[Spec]`)**: [spec.yml](../.github/ISSUE_TEMPLATE/spec.yml) 템플릿으로 상위 Intent를 연결하고 **문제 정의, 범위/비범위(Non-Goals), 아키텍처 & 인터페이스 경계, 기술 리스크, 전체 완료 기준(Acceptance Criteria)**을 정의합니다.
+4. **수직 슬라이스 분해 (`[Slice]`)**: [vertical-slice.yml](../.github/ISSUE_TEMPLATE/vertical-slice.yml) 템플릿으로 Spec을 **단일 PR / 단일 에이전트 세션 크기**의 Tracer-Bullet 수직 슬라이스 이슈들로 분해합니다. 각 이슈에 `Parent Spec`, 실행 모드(`AFK` / `HITL`), 선행 의존성(`Blocked by #N`), 할 일, 완료 조건(DoD)을 명시합니다.
+5. **이슈 기반 브랜치 & PR**: **이슈 1개 = 기능 브랜치 1개 = PR 1개** 원칙으로 진행합니다.
+   - 브랜치 예: `feat/issue-12-wasm-worker`
+   - PR 본문에 `Closes #12` 연결
+   - `pnpm verify` 및 관련 계층 테스트(CI) 통과 후 리뷰·머지
+
+---
+
+## 6. 기계식 검증 (Mechanical Verification)
+
+문서화된 계층 경계와 코드 품질 규칙이 사람·에이전트 실수로 무너지지 않도록, 아래 자동 검증을 로컬 통합 명령어(`pnpm verify`)와 GitHub Actions CI([ci.yml](../.github/workflows/ci.yml))에서 강제합니다.
+
+| 항목                     | 명령어 / 설정                                             | 검증 내용                                                                                                                                                                                        |
+| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **통합 검증**            | `pnpm verify`                                             | 경계 검사 → TS 린트/포맷 → Rust 린트/포맷 → 타입 체크 → Rust 테스트 → 전체 빌드                                                                                                                  |
+| **아키텍처 경계 · 규칙** | `pnpm verify:boundaries` (`scripts/check-boundaries.mjs`) | Rust 코어 DOM 금지, `@vellum/core` UI 의존 금지, UI/래퍼 직접 WASM/PDFium 호출 금지, 래퍼 얇은 계층 유지, Worker WASM 격리, 언어별 파일명(`kebab-case`/`snake_case`), 파일 크기 상한(`<= 400줄`) |
+| **TS/JS/JSON 린트·포맷** | `pnpm lint:ts` / `pnpm format:ts` (`biome.json`)          | Biome 포맷 + 베스트 프랙티스(`noExplicitAny`, `useImportType`/`useExportType`, `noNonNullAssertion`, `useFilenamingConvention`, `useNamingConvention`, `noExcessiveCognitiveComplexity <= 18`)   |
+| **Rust 린트·포맷**       | `pnpm lint:rust` (`Cargo.toml`, `rustfmt.toml`)           | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` (`pedantic`, `unsafe_op_in_unsafe_fn`, `dbg_macro` deny, `unwrap_used` warn)                              |
+| **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                   |
+| **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                               |
+
+### 코드 스타일 · 네이밍 · 폴더 구조 규칙
+
+| 영역                        | 규칙                                                                                                                                         |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| **TypeScript / JavaScript** | 파일명 `kebab-case` / 함수·변수 `camelCase` / 타입·클래스·컴포넌트 `PascalCase` / 상수 `CONSTANT_CASE`                                       |
+| **Rust / C++**              | 파일명·함수·변수 `snake_case` / 타입·트레이트·구조체 `PascalCase`                                                                            |
+| **파일 크기 상한**          | 모든 소스 파일 `400줄` 이하 (`scripts/check-boundaries.mjs` Rule 7에서 초과 시 차단)                                                         |
+| **권장 폴더 구조**          | `packages/core/src/{adapters,worker,viewport,state}` · `packages/ui/src/{components,styles,controllers}` · `crates/vellum-core/src/<domain>` |
+
+> **PR 기반 CI & `main` 브랜치 보호 설정**
+>
+> - PR 생성/업데이트 시 `.github/workflows/ci.yml`의 `verify` 잡이 자동 실행되며, 동일 PR에 새 커밋이 푸시되면 이전 실행은 자동 취소됩니다.
+> - GitHub 저장소 연결 후 `Settings → Branches / Rulesets`에서 `main` 브랜치에 **PR 머지 필수** 및 **Required status check: `verify`**를 활성화하여 CI 미통과 머지를 차단하세요.
+
+> **Worker 격리 규칙 참고**
+>
+> `packages/core/src/worker/` 디렉터리가 생성되면 `scripts/check-boundaries.mjs`는 자동으로 `worker/` 외부에서의 `vellum_engine.mjs` 참조를 차단합니다.
+
+---
+
+## 7. 테스트 전략 및 완료 기준 (Definition of Done)
+
+각 Phase 및 기능 완료 시 아래 기준을 충족해야 합니다.
+
+| 검증 계층              | 도구 / 명령어            | 대상 및 기준                                                                                    |
+| ---------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- |
+| **기계식 검증 (통합)** | `pnpm verify`            | 아키텍처 경계, Biome, rustfmt/clippy, `typecheck`, `test:rust`, `build:all` 모두 통과           |
+| **Rust 단위 테스트**   | `cargo test --workspace` | `vellum-core` 도메인 IR, 직렬화(XFDF/JSON), 명령 스택 로직                                      |
+| **SDK 단위 테스트**    | Vitest (`@vellum/core`)  | 엔진 상태 전이, 어댑터 선택, Worker 메시지 프로토콜, 에러/COOP-COEP 진단                        |
+| **E2E 테스트**         | Playwright               | 주요 사용자 시나리오(Phase 1 한글 PDF 렌더링, Phase 2 검색, Phase 3 주석 등) 실제 브라우저 검증 |
+| **타입 체크**          | `pnpm typecheck`         | 모노레포 전체 TypeScript 타입 오류 없음                                                         |
+| **전체 빌드**          | `pnpm build:all`         | 모든 패키지(`packages/*`) 및 데모 앱(`apps/*`) 빌드 성공                                        |
+
+- 새 기능이 추가될 때는 해당 계층의 핵심 테스트를 함께 추가합니다.
+- Vitest/Playwright 설정이 아직 추가되기 전 단계에서는, 해당 Phase의 Spec에 테스트 도구 셋업 작업을 포함하여 도입합니다.
+
+---
+
+## 8. WASM 바이너리 & 테스트 픽스처 정책
+
+- **WASM 산출물 Git 커밋 금지**: PDFium이 링크된 `.wasm`/`.js`/`.mjs` 빌드 산출물(`packages/core/assets/wasm/`, `apps/demo-*/public/vellum-assets/wasm/`)은 `.gitignore`로 제외합니다.
+- 로컬 개발 및 CI에서는 `pnpm build:wasm:docker` 또는 GitHub Releases 아티팩트 다운로드를 통해 WASM 엔진을 준비합니다.
+- **테스트 픽스처**: Playwright E2E용 경량 PDF 픽스처(한글 폰트 포함, 저작권 문제 없는 파일)는 `tests/fixtures/`에서 관리합니다.
+
+---
+
+## 9. 에러 규약 & 다국어(i18n) 정책
+
+- 모든 SDK 에러는 단순 `Error` 문자열 대신 **`VellumError`**([errors.ts](../packages/core/src/errors.ts))와 `VellumErrorCode`로 구조화합니다.
+- 기본 메시지 번들(`ko` / `en`)은 [i18n.ts](../packages/core/src/i18n.ts)에서 제공하며, 호스트 앱은 `getMessages(locale, overrides)`로 문구를 확장·오버라이드할 수 있습니다.
+- UI 및 에러 안내 문구를 새로 추가할 때는 `koMessages`와 `enMessages` 양쪽에 함께 추가합니다.
+
+---
+
+## 10. 커밋 컨벤션 (Conventional Commits)
+
+공개 저장소의 히스토리 가독성과 추후 릴리즈 노트 자동화를 위해 Conventional Commits를 사용합니다.
+
+- 형식: `<type>(<scope>): <subject>`
+- `<type>`: `feat`, `fix`, `refactor`, `docs`, `test`, `ci`, `chore`, `perf`, `build`
+- `<scope>` (선택): `core`, `ui`, `react`, `vue`, `rust`, `wasm`, `native`, `ci`, `docs`
+- 예: `feat(core): add dedicated web worker bridge`, `fix(ui): clamp page input range`
+
+---
+
+## 11. 지원 브라우저 & 성능·메모리 기준
+
+- **지원 브라우저 (Evergreen 최신 버전)**: **Chrome, Safari, Firefox**
+  - Playwright E2E 검증 엔진: `chromium`, `webkit`, `firefox`
+  - 참고: Microsoft Edge는 Chromium 기반이므로 Chrome과 동일 엔진으로 동작합니다.
+- **성능 및 메모리 기준**:
+  - 모든 무거운 WASM 연산은 전용 Web Worker에서 비동기로 실행하여 메인 스레드 UI 블로킹을 방지합니다.
+  - 대용량 문서(100페이지+) 렌더링 시 뷰포트 밖 페이지 캔버스는 **LRU 캐시 상한(최대 12~16페이지)**을 초과하면 해제하여 메모리 폭주를 방지합니다.
+  - WASM 초기화 완료 후 일반 문서 첫 페이지 렌더 시간은 `< 300ms`를 목표로 합니다.

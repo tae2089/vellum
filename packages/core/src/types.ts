@@ -1,0 +1,70 @@
+import type { VellumErrorCode } from "./errors.js";
+import type { VellumLocale } from "./i18n.js";
+
+export type Rotation = 0 | 90 | 180 | 270;
+
+export interface PageInfo {
+  pageIndex: number;
+  width: number;
+  height: number;
+  rotation: Rotation;
+}
+
+export interface OutlineItem {
+  title: string;
+  pageIndex: number | null;
+  children: OutlineItem[];
+}
+
+export interface DocumentInfo {
+  title: string;
+  mimeType: string;
+  pageCount: number;
+  pages: PageInfo[];
+  outline: OutlineItem[];
+}
+
+export interface RenderOptions {
+  scale: number;
+  rotation?: Rotation;
+  devicePixelRatio?: number;
+}
+
+export type DocumentSource = string | URL | File | Blob | ArrayBuffer | Uint8Array;
+
+export interface LoadedDocumentSource {
+  bytes: Uint8Array;
+  fileName: string;
+  mimeType: string;
+}
+
+export interface DocumentAdapter {
+  readonly id: string;
+  canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
+  load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo>;
+  renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
+  dispose(): void;
+}
+
+export interface EngineOptions {
+  /** Self-hosted static path containing wasm/, fonts/, and cmaps/. */
+  assetsPath?: string;
+  /** Optional password for encrypted PDFs. */
+  password?: string;
+  /** Custom DocumentAdapter instances (e.g., future Office/HWP adapters). */
+  adapters?: DocumentAdapter[];
+  /** Locale for default error and UI messages. */
+  locale?: VellumLocale;
+}
+
+export interface ViewerState {
+  loaded: boolean;
+  loading: boolean;
+  error: string | null;
+  errorCode: VellumErrorCode | null;
+  document: DocumentInfo | null;
+  currentPage: number;
+  zoom: number;
+  rotation: Rotation;
+  crossOriginIsolated: boolean;
+}

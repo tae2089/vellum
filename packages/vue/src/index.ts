@@ -1,0 +1,57 @@
+import { defineComponent, h, type PropType, ref, watch } from "vue";
+import "@vellum/ui";
+import type { DocumentInfo, DocumentSource, VellumViewerElement, ViewerTheme } from "@vellum/ui";
+
+export const VellumViewer = defineComponent({
+  name: "VellumViewer",
+  props: {
+    src: {
+      type: [String, Object] as PropType<DocumentSource | undefined>,
+      default: undefined,
+    },
+    assetsPath: {
+      type: String,
+      default: "/vellum-assets",
+    },
+    theme: {
+      type: String as PropType<ViewerTheme>,
+      default: "light",
+    },
+  },
+  emits: {
+    "document-load": (_doc: DocumentInfo) => true,
+    "page-change": (_page: number) => true,
+    error: (_message: string) => true,
+  },
+  setup(props, { emit, expose }) {
+    const viewerRef = ref<VellumViewerElement | null>(null);
+
+    watch(
+      () => props.src,
+      (next) => {
+        if (next && typeof next !== "string") {
+          void viewerRef.value?.loadDocument(next);
+        }
+      },
+    );
+
+    expose({
+      loadDocument: (source: DocumentSource) => viewerRef.value?.loadDocument(source),
+      goToPage: (pageNumber: number) => viewerRef.value?.goToPage(pageNumber),
+    });
+
+    return () =>
+      h("vellum-viewer", {
+        ref: viewerRef,
+        "assets-path": props.assetsPath,
+        theme: props.theme,
+        src: typeof props.src === "string" ? props.src : undefined,
+        style: { display: "block", width: "100%", height: "100%" },
+        onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
+        onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),
+        onViewerError: (e: CustomEvent<{ message: string }>) => emit("error", e.detail.message),
+      });
+  },
+});
+
+export type { DocumentInfo, DocumentSource, ViewerTheme };

@@ -1,0 +1,46 @@
+name: Intent (Decision & Direction)
+description: /grill-me 인터뷰를 통해 합의된 의도(Why), 핵심 결정 사항(Decision Log), 버린 대안, 제약 조건을 기록합니다.
+title: "[Intent] "
+labels: ["intent"]
+body:
+  - type: textarea
+    id: intent_why
+    attributes:
+      label: 배경 & 의도 (Why / Intent)
+      description: 왜 이 방향·기능·아키텍처가 필요한지 핵심 의도를 작성하세요.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: 핵심 결정 사항 & 버린 대안 (Decision Log)
+      description: /grill-me 인터뷰에서 확정한 선택과 근거, 검토 후 제외한 대안을 기록하세요.
+      value: |
+        | 결정 항목 | 선택 | 근거 | 버린 대안 |
+        | --- | --- | --- | --- |
+        |  |  |  |  |
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 제약 조건 & 비범위 (Constraints / Non-Goals)
+      description: 반드시 지켜야 할 제약 조건과 이번 방향에서 명시적으로 제외할 항목을 작성하세요.
+      value: |
+        ### 제약 조건 (Constraints)
+        - 
+
+        ### 비범위 (Non-Goals)
+        - 
+    validations:
+      required: true
+  - type: textarea
+    id: specs
+    attributes:
+      label: 연결된 Spec 이슈
+      description: 이 Intent에서 파생된 `[Spec]` 이슈 목록을 체크리스트로 관리하세요.
+      placeholder: |
+        - [ ] #
+        - [ ] #
+    validations:
+      required: false

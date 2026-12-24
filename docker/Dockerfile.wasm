@@ -1,0 +1,17 @@
+# Reproducible Emscripten + Rust + PDFium unified multi-threaded WASM builder
+FROM emscripten/emsdk:3.1.74
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      curl ca-certificates pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --default-toolchain stable --profile minimal \
+    && rustup target add wasm32-unknown-emscripten
+
+WORKDIR /workspace
+
+CMD ["bash", "native/build-wasm.sh"]

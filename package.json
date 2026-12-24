@@ -1,0 +1,27 @@
+{
+  "name": "vellum-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.22.0",
+  "scripts": {
+    "build": "pnpm --filter './packages/*' build",
+    "build:all": "pnpm -r build",
+    "build:wasm": "bash native/build-wasm.sh",
+    "build:wasm:docker": "bash docker/build-wasm-docker.sh",
+    "dev:react": "pnpm --filter @vellum/demo-react dev",
+    "dev:vue": "pnpm --filter @vellum/demo-vue dev",
+    "typecheck": "pnpm -r typecheck",
+    "test:rust": "cargo test --workspace",
+    "lint:ts": "biome check .",
+    "format:ts": "biome check --write .",
+    "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "verify:boundaries": "node scripts/check-boundaries.mjs",
+    "verify": "pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm typecheck",
+    "clean": "rm -rf packages/*/dist apps/*/dist .cache/cargo-target"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

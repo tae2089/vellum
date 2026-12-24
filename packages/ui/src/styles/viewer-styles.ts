@@ -1,0 +1,231 @@
+import { css } from "lit";
+
+export const viewerStyles = css`
+  :host {
+    --vellum-bg: #eef1f5;
+    --vellum-surface: #ffffff;
+    --vellum-surface-alt: #f7f9fc;
+    --vellum-border: #d8dee9;
+    --vellum-text: #1f2937;
+    --vellum-text-muted: #6b7280;
+    --vellum-accent: #2563eb;
+    --vellum-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 480px;
+    background: var(--vellum-bg);
+    color: var(--vellum-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  :host([theme="dark"]) {
+    --vellum-bg: #111827;
+    --vellum-surface: #1f2937;
+    --vellum-surface-alt: #182230;
+    --vellum-border: #374151;
+    --vellum-text: #f3f4f6;
+    --vellum-text-muted: #9ca3af;
+    --vellum-accent: #60a5fa;
+    --vellum-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 46px;
+    padding: 0 12px;
+    background: var(--vellum-surface);
+    border-bottom: 1px solid var(--vellum-border);
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  button:hover:not(:disabled) {
+    border-color: var(--vellum-accent);
+    color: var(--vellum-accent);
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .page-input {
+    width: 48px;
+    height: 28px;
+    text-align: center;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface-alt);
+    color: var(--vellum-text);
+    font-size: 12px;
+  }
+
+  .badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--vellum-surface-alt);
+    border: 1px solid var(--vellum-border);
+    color: var(--vellum-text-muted);
+  }
+
+  .badge.ok {
+    color: #16a34a;
+    border-color: rgba(22, 163, 74, 0.35);
+  }
+
+  .body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+
+  .sidebar {
+    width: 240px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--vellum-surface);
+    border-right: 1px solid var(--vellum-border);
+  }
+
+  .sidebar-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--vellum-border);
+  }
+
+  .sidebar-tab {
+    flex: 1;
+    border: none;
+    border-radius: 0;
+    height: 36px;
+    background: transparent;
+    color: var(--vellum-text-muted);
+    font-weight: 500;
+  }
+
+  .sidebar-tab.active {
+    color: var(--vellum-accent);
+    border-bottom: 2px solid var(--vellum-accent);
+  }
+
+  .sidebar-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .thumb-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background: var(--vellum-surface-alt);
+    cursor: pointer;
+  }
+
+  .thumb-item.active {
+    border-color: var(--vellum-accent);
+  }
+
+  .thumb-canvas {
+    max-width: 160px;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+
+  .outline-list {
+    list-style: none;
+    margin: 0;
+    padding-left: 12px;
+  }
+
+  .outline-btn {
+    width: 100%;
+    justify-content: flex-start;
+    border: none;
+    background: transparent;
+    text-align: left;
+    height: auto;
+    padding: 6px 8px;
+  }
+
+  .viewport {
+    flex: 1;
+    overflow: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .page-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    box-shadow: var(--vellum-shadow);
+    flex-shrink: 0;
+  }
+
+  .empty-state,
+  .error-banner {
+    margin: auto;
+    max-width: 460px;
+    padding: 28px;
+    border-radius: 12px;
+    background: var(--vellum-surface);
+    border: 1px dashed var(--vellum-border);
+    text-align: center;
+    line-height: 1.5;
+  }
+
+  .error-banner {
+    border-style: solid;
+    border-color: #ef4444;
+    color: #ef4444;
+  }
+
+  input[type="file"] {
+    display: none;
+  }
+`;

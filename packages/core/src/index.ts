@@ -1,0 +1,30 @@
+export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
+export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+export { VellumEngine } from "./engine.js";
+export {
+  toVellumError,
+  VellumError,
+  type VellumErrorCode,
+  type VellumErrorOptions,
+} from "./errors.js";
+export {
+  enMessages,
+  formatErrorMessage,
+  getMessages,
+  koMessages,
+  type VellumLocale,
+  type VellumMessages,
+  type VellumUiMessages,
+} from "./i18n.js";
+export type {
+  DocumentAdapter,
+  DocumentInfo,
+  DocumentSource,
+  EngineOptions,
+  LoadedDocumentSource,
+  OutlineItem,
+  PageInfo,
+  RenderOptions,
+  Rotation,
+  ViewerState,
+} from "./types.js";

@@ -1,0 +1,36 @@
+export type VellumErrorCode =
+  | "COOP_COEP_MISSING"
+  | "WASM_LOAD_FAILED"
+  | "FETCH_FAILED"
+  | "UNSUPPORTED_FORMAT"
+  | "INVALID_PASSWORD"
+  | "DOCUMENT_OPEN_FAILED"
+  | "DOCUMENT_NOT_LOADED"
+  | "INVALID_PAGE_INDEX"
+  | "RENDER_FAILED"
+  | "UNKNOWN";
+
+export interface VellumErrorOptions {
+  cause?: unknown;
+  details?: Record<string, string | number>;
+}
+
+export class VellumError extends Error {
+  readonly code: VellumErrorCode;
+  readonly details?: Record<string, string | number>;
+
+  constructor(code: VellumErrorCode, message: string, options?: VellumErrorOptions) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "VellumError";
+    this.code = code;
+    this.details = options?.details;
+  }
+}
+
+export function toVellumError(err: unknown): VellumError {
+  if (err instanceof VellumError) {
+    return err;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return new VellumError("UNKNOWN", message, { cause: err });
+}

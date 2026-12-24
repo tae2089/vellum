@@ -1,0 +1,59 @@
+name: Vertical Slice Issue
+description: 단일 PR / 단일 에이전트 세션 크기로 끝낼 수 있는 수직 슬라이스 구현 티켓입니다.
+title: "[Slice] "
+labels: ["slice"]
+body:
+  - type: input
+    id: parent_spec
+    attributes:
+      label: Parent Spec 이슈
+      description: 이 슬라이스가 속한 상위 `[Spec]` 이슈 번호를 입력하세요.
+      placeholder: "#12"
+    validations:
+      required: true
+  - type: dropdown
+    id: execution_mode
+    attributes:
+      label: 실행 모드
+      description: 작업 중 사람의 설계/UX/보안 확인이 필요한지 선택하세요.
+      options:
+        - AFK (에이전트 자율 구현 가능)
+        - HITL (중간 설계/UX/보안 확인 필요)
+    validations:
+      required: true
+  - type: textarea
+    id: problem_goal
+    attributes:
+      label: 문제 정의 & 목표
+      description: 이 슬라이스가 끝났을 때 실제로 동작해야 하는 사용자/시스템 결과를 작성하세요.
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: 할 일 (Tasks)
+      description: 체크리스트 형태의 구체적인 구현 작업을 작성하세요.
+      value: |
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+  - type: input
+    id: dependencies
+    attributes:
+      label: 선행 의존성 (Blocked by)
+      description: 먼저 완료되어야 하는 이슈가 있다면 입력하세요. 없으면 `None`.
+      placeholder: "Blocked by #13"
+    validations:
+      required: false
+  - type: textarea
+    id: dod
+    attributes:
+      label: 완료 조건 (Definition of Done)
+      description: 머지 전 반드시 충족해야 하는 검증 항목입니다.
+      value: |
+        - [ ] 기능 수용 기준 충족
+        - [ ] 해당 계층 테스트 추가 및 통과 (Rust / Vitest / Playwright E2E)
+        - [ ] `pnpm verify` 통과 (`verify:boundaries`, Biome, rustfmt/clippy, `test:rust`, `build:all`, `typecheck`)
+    validations:
+      required: true

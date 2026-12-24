@@ -1,0 +1,68 @@
+name: Spec (Parent Issue)
+description: Phase 또는 주요 기능의 문제 정의, 범위, 아키텍처·인터페이스, 리스크, 전체 완료 기준을 정의합니다.
+title: "[Spec] "
+labels: ["spec"]
+body:
+  - type: input
+    id: intent_issue
+    attributes:
+      label: 상위 Intent 이슈 (선택)
+      description: 이 Spec의 근거가 되는 `[Intent]` 이슈 번호가 있다면 입력하세요.
+      placeholder: "#1"
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: 문제 정의 (Problem Statement)
+      description: 해결하려는 문제와 배경을 간결하게 작성하세요.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 범위 & 비범위 (Scope / Non-Goals)
+      description: 이번 Spec에 포함할 것과 명시적으로 제외할 것을 구분해 작성하세요.
+      value: |
+        ### 포함 (In Scope)
+        - 
+
+        ### 제외 (Non-Goals)
+        - 
+    validations:
+      required: true
+  - type: textarea
+    id: architecture
+    attributes:
+      label: 아키텍처 & 인터페이스 경계
+      description: Rust/C++/Worker/@vellum/core/@vellum/ui 변경 경계 및 주요 API/프로토콜을 작성하세요.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: 기술 리스크 & 확인 항목
+      description: 예) PDFium WASM pthreads/atomics 호환성, COOP/COEP 제약, 번들 크기 등
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 전체 완료 기준 (Acceptance Criteria)
+      description: 이 Spec이 완료되었다고 판단할 수 있는 검증 가능한 조건을 작성하세요.
+      value: |
+        - [ ] 
+        - [ ] 모든 하위 수직 슬라이스 이슈 완료
+        - [ ] `pnpm verify` 및 관련 E2E 테스트 통과
+    validations:
+      required: true
+  - type: textarea
+    id: slices
+    attributes:
+      label: 하위 수직 슬라이스 이슈 목록
+      description: 분해된 Sub-Issue 링크를 체크리스트로 관리하세요.
+      placeholder: |
+        - [ ] #
+        - [ ] #
+    validations:
+      required: false
