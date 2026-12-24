@@ -164,6 +164,99 @@ export const annotationStyles = css`
     background: currentColor;
   }
 
+  .review-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .review-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .review-select,
+  .review-filter-input,
+  .reply-input {
+    height: 26px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font-size: 12px;
+    min-width: 0;
+  }
+
+  .review-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .review-item {
+    border: 1px solid var(--vellum-border);
+    border-radius: 8px;
+    padding: 8px;
+    background: var(--vellum-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .review-item.active {
+    border-color: var(--vellum-accent);
+  }
+
+  .review-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    color: var(--vellum-text);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .review-type-badge {
+    text-transform: uppercase;
+    color: var(--vellum-accent);
+  }
+
+  .review-page-badge,
+  .review-author,
+  .review-empty {
+    color: var(--vellum-text-muted);
+    font-size: 11px;
+  }
+
+  .review-preview {
+    word-break: break-word;
+  }
+
+  .review-replies {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-left: 8px;
+    border-left: 2px solid var(--vellum-border);
+  }
+
+  .review-reply-form {
+    display: flex;
+    gap: 4px;
+  }
+
+  .review-reply-form .reply-input {
+    flex: 1;
+  }
+
   .annot-freetext {
     padding: 2px 4px;
     font-size: 13px;

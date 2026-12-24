@@ -1,13 +1,24 @@
-import type { DocumentInfo, OutlineItem, VellumUiMessages } from "@vellum/core";
+import type {
+  Annotation,
+  AnnotationStatus,
+  DocumentInfo,
+  OutlineItem,
+  VellumUiMessages,
+} from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import {
+  type AnnotationReviewPanelProps,
+  renderAnnotationReviewPanel,
+} from "./annotation-review-panel.js";
 
-export type SidebarTab = "thumbnails" | "outline";
+export type SidebarTab = "thumbnails" | "outline" | "comments";
 
 export interface ViewerSidebarProps {
   document: DocumentInfo | null;
   messages: VellumUiMessages;
   currentPage: number;
   activeTab: SidebarTab;
+  reviewPanel?: Omit<AnnotationReviewPanelProps, "messages">;
   onSelectTab: (tab: SidebarTab) => void;
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
@@ -15,6 +26,8 @@ export interface ViewerSidebarProps {
   onDeletePage: (pageIndex: number) => void;
   onExtractPage: (pageIndex: number) => void;
 }
+
+export type { Annotation, AnnotationStatus };
 
 function renderOutlineTree(
   items: OutlineItem[],
@@ -67,12 +80,22 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
         >
           ${messages.outline}
         </button>
+        <button
+          class="sidebar-tab ${activeTab === "comments" ? "active" : ""}"
+          role="tab"
+          aria-selected=${activeTab === "comments" ? "true" : "false"}
+          @click=${() => onSelectTab("comments")}
+        >
+          ${messages.comments}
+        </button>
       </div>
       <div class="sidebar-content" role="tabpanel">
         ${
-          activeTab === "thumbnails"
-            ? doc?.pages.map(
-                (page) => html`
+          activeTab === "comments" && props.reviewPanel
+            ? renderAnnotationReviewPanel({ ...props.reviewPanel, messages })
+            : activeTab === "thumbnails"
+              ? doc?.pages.map(
+                  (page) => html`
                   <div
                     class="thumb-item ${currentPage === page.pageIndex + 1 ? "active" : ""}"
                     data-thumb-page=${page.pageIndex}
@@ -141,8 +164,8 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     }
                   </div>
                 `,
-              )
-            : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)
+                )
+              : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)
         }
       </div>
     </aside>

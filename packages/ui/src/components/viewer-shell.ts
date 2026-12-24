@@ -1,5 +1,7 @@
 import type {
+  Annotation,
   AnnotationPoint,
+  AnnotationStatus,
   FormField,
   PageLink,
   PageTextContent,
@@ -83,6 +85,12 @@ export interface ViewerShellProps {
   onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
   onAnnotPointerMove: (point: AnnotationPoint) => void;
   onAnnotPointerEnd: () => void;
+  onReviewFilterTypeChange: (value: string) => void;
+  onReviewFilterStatusChange: (value: string) => void;
+  onReviewFilterAuthorChange: (value: string) => void;
+  onJumpToAnnotation: (annot: Annotation) => void;
+  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;
+  onSubmitReply: (parentId: string, contents: string) => void;
   onSignatureApply: (dataUrl: string) => void;
   onSignatureClose: () => void;
   onToggleSignaturePanel: () => void;
@@ -206,6 +214,20 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               messages,
               currentPage: st?.currentPage ?? 1,
               activeTab: sidebarTab,
+              reviewPanel: {
+                annotations: props.annotations.getFilteredAnnotations(),
+                repliesByParent: props.annotations.getRepliesMap(),
+                selectedId: props.annotations.selectedId,
+                filterType: props.annotations.filterType,
+                filterStatus: props.annotations.filterStatus,
+                filterAuthor: props.annotations.filterAuthor,
+                onFilterTypeChange: props.onReviewFilterTypeChange,
+                onFilterStatusChange: props.onReviewFilterStatusChange,
+                onFilterAuthorChange: props.onReviewFilterAuthorChange,
+                onJumpToAnnotation: props.onJumpToAnnotation,
+                onStatusChange: props.onSetAnnotationStatus,
+                onSubmitReply: props.onSubmitReply,
+              },
               onSelectTab: props.onSelectSidebarTab,
               onGoToPage: props.onGoToPage,
               onRotatePage: props.onRotatePage,

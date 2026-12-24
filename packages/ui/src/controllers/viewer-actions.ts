@@ -177,6 +177,15 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     emitError: ctx.emitError,
     handleAnnotPointerStart: ctx.handleAnnotStart,
     handleAnnotPointerEnd: ctx.handleAnnotEnd,
+    onJumpToAnnotation: (annot) => {
+      ctx.annotations.selectAnnotation(annot.id);
+      ctx.goToPage(annot.pageIndex + 1);
+      ctx.requestUpdate();
+    },
+    onSetAnnotationStatus: (id, status) =>
+      ctx.emitMutation(ctx.annotations.setAnnotationStatus(ctx.getEngine(), id, status)),
+    onSubmitReply: (parentId, contents) =>
+      ctx.emitMutation(ctx.annotations.replyToAnnotation(ctx.getEngine(), parentId, contents)),
     requestUpdate: ctx.requestUpdate,
   };
 }

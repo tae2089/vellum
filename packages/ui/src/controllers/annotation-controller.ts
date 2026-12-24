@@ -3,6 +3,7 @@ import type {
   AnnotationColor,
   AnnotationHistoryState,
   AnnotationPoint,
+  AnnotationStatus,
   RedactionResult,
   Rotation,
   VellumEngine,
@@ -67,6 +68,9 @@ export class AnnotationController {
   noteText = "";
   pendingSignatureDataUrl: string | null = null;
   draft: DraftAnnotation | null = null;
+  filterType = "all";
+  filterStatus = "all";
+  filterAuthor = "";
 
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
@@ -288,6 +292,67 @@ export class AnnotationController {
     return count;
   }
 
+  getFilteredAnnotations(): Annotation[] {
+    const authorNeedle = this.filterAuthor.trim().toLowerCase();
+    return this.annotations.filter((annot) => {
+      if (annot.inReplyTo) return false;
+      if (this.filterType !== "all" && annot.kind.type !== this.filterType) return false;
+      if (this.filterStatus !== "all") {
+        const status = annot.status ?? "none";
+        if (status !== this.filterStatus) return false;
+      }
+      if (authorNeedle && !(annot.author ?? "").toLowerCase().includes(authorNeedle)) return false;
+      return true;
+    });
+  }
+
+  getRepliesMap(): Map<string, Annotation[]> {
+    const map = new Map<string, Annotation[]>();
+    for (const annot of this.annotations) {
+      if (!annot.inReplyTo) continue;
+      const list = map.get(annot.inReplyTo) ?? [];
+      list.push(annot);
+      map.set(annot.inReplyTo, list);
+    }
+    return map;
+  }
+
+  async replyToAnnotation(
+    engine: VellumEngine,
+    parentId: string,
+    contents: string,
+    author: string | null = null,
+  ): Promise<string | null> {
+    const parent = this.annotations.find((a) => a.id === parentId);
+    const trimmed = contents.trim();
+    if (!parent || !trimmed) return null;
+    const reply: Annotation = {
+      id: createAnnotationId("reply"),
+      pageIndex: parent.pageIndex,
+      rect: parent.rect,
+      color: DEFAULT_COLORS.note,
+      author,
+      createdAt: new Date().toISOString(),
+      inReplyTo: parent.id,
+      status: null,
+      kind: { type: "note", contents: trimmed },
+    };
+    return this.addAnnotation(engine, reply);
+  }
+
+  async setAnnotationStatus(
+    engine: VellumEngine,
+    id: string,
+    status: AnnotationStatus,
+  ): Promise<boolean> {
+    const target = this.annotations.find((a) => a.id === id);
+    if (!target) return false;
+    const updated: Annotation = { ...target, status };
+    const changed = await engine.updateAnnotation(updated);
+    if (changed) await this.syncFromEngine(engine);
+    return changed;
+  }
+
   reset(): void {
     this.tool = "select";
     this.annotations = [];
@@ -296,5 +361,8 @@ export class AnnotationController {
     this.noteText = "";
     this.pendingSignatureDataUrl = null;
     this.draft = null;
+    this.filterType = "all";
+    this.filterStatus = "all";
+    this.filterAuthor = "";
   }
 }

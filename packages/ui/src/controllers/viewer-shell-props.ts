@@ -1,5 +1,7 @@
 import type {
+  Annotation,
   AnnotationPoint,
+  AnnotationStatus,
   DocumentSource,
   FormField,
   PageLink,
@@ -74,6 +76,9 @@ export interface ViewerShellHost {
   emitError: (err: unknown) => void;
   handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
   handleAnnotPointerEnd: () => void;
+  onJumpToAnnotation: (annot: Annotation) => void;
+  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;
+  onSubmitReply: (parentId: string, contents: string) => void;
   requestUpdate: () => void;
 }
 
@@ -197,6 +202,21 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       if (host.annotations.moveDraft(pt, host.viewerState.rotation)) host.requestUpdate();
     },
     onAnnotPointerEnd: host.handleAnnotPointerEnd,
+    onReviewFilterTypeChange: (value) => {
+      host.annotations.filterType = value;
+      host.requestUpdate();
+    },
+    onReviewFilterStatusChange: (value) => {
+      host.annotations.filterStatus = value;
+      host.requestUpdate();
+    },
+    onReviewFilterAuthorChange: (value) => {
+      host.annotations.filterAuthor = value;
+      host.requestUpdate();
+    },
+    onJumpToAnnotation: host.onJumpToAnnotation,
+    onSetAnnotationStatus: host.onSetAnnotationStatus,
+    onSubmitReply: host.onSubmitReply,
   };
 }
 
