@@ -321,22 +321,6 @@ export class PdfiumRuntime {
     return searchDocument(pdfium, this.docHandle, this.pages, query, options);
   }
 
-  exportXfdf(): string {
-    const { core } = this.requireModules();
-    if (!this.storeHandle) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
-    const ptr = core._vellum_rs_store_export_xfdf(this.storeHandle);
-    if (!ptr) {
-      return "";
-    }
-    try {
-      return core.UTF8ToString(ptr);
-    } finally {
-      core._vellum_rs_free_string(ptr);
-    }
-  }
-
   close(): void {
     if (this.pdfium && this.docHandle) {
       this.pdfium._FPDF_CloseDocument(this.docHandle);
@@ -351,6 +335,14 @@ export class PdfiumRuntime {
       this.storeHandle = 0;
     }
     this.pages = [];
+  }
+
+  requireStore(): { core: VellumCoreModule; storeHandle: number } {
+    const { core } = this.requireModules();
+    if (!this.storeHandle) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    return { core, storeHandle: this.storeHandle };
   }
 
   private requireModules(): { pdfium: PdfiumModule; core: VellumCoreModule } {

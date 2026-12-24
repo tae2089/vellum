@@ -1,0 +1,195 @@
+import type {
+  Annotation,
+  AnnotationColor,
+  AnnotationHistoryState,
+  AnnotationKind,
+  AnnotationPoint,
+  AnnotationRect,
+} from "../annotation-types.js";
+import { VellumError } from "../errors.js";
+import type { VellumCoreModule } from "./pdfium-types.js";
+
+const textEncoder = new TextEncoder();
+
+// biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
+type RustAnnotationKind =
+  | { type: "highlight"; quads: AnnotationRect[] }
+  | { type: "underline"; quads: AnnotationRect[] }
+  | { type: "strikeOut"; quads: AnnotationRect[] }
+  | { type: "ink"; strokes: AnnotationPoint[][]; stroke_width: number }
+  | { type: "rectangle"; stroke_width: number; fill: AnnotationColor | null }
+  | { type: "freeText"; text: string; font_size: number }
+  | { type: "note"; contents: string }
+  | { type: "redact"; overlay_text: string | null; applied: boolean }
+  | { type: "signature"; image_data_url: string | null };
+
+interface RustAnnotation {
+  id: string;
+  pageIndex: number;
+  rect: AnnotationRect;
+  color: AnnotationColor;
+  author: string | null;
+  createdAt: string | null;
+  kind: RustAnnotationKind;
+}
+// biome-ignore-end lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
+
+// biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
+function toRustKind(kind: AnnotationKind): RustAnnotationKind {
+  switch (kind.type) {
+    case "ink":
+      return { type: "ink", strokes: kind.strokes, stroke_width: kind.strokeWidth };
+    case "rectangle":
+      return { type: "rectangle", stroke_width: kind.strokeWidth, fill: kind.fill };
+    case "freeText":
+      return { type: "freeText", text: kind.text, font_size: kind.fontSize };
+    case "redact":
+      return { type: "redact", overlay_text: kind.overlayText, applied: kind.applied };
+    case "signature":
+      return { type: "signature", image_data_url: kind.imageDataUrl };
+    default:
+      return kind;
+  }
+}
+// biome-ignore-end lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
+
+function fromRustKind(kind: RustAnnotationKind): AnnotationKind {
+  switch (kind.type) {
+    case "ink":
+      return { type: "ink", strokes: kind.strokes, strokeWidth: kind.stroke_width };
+    case "rectangle":
+      return { type: "rectangle", strokeWidth: kind.stroke_width, fill: kind.fill };
+    case "freeText":
+      return { type: "freeText", text: kind.text, fontSize: kind.font_size };
+    case "redact":
+      return { type: "redact", overlayText: kind.overlay_text, applied: kind.applied };
+    case "signature":
+      return { type: "signature", imageDataUrl: kind.image_data_url };
+    default:
+      return kind;
+  }
+}
+
+function toRustAnnotation(annotation: Annotation): RustAnnotation {
+  return { ...annotation, kind: toRustKind(annotation.kind) };
+}
+
+function fromRustAnnotation(annotation: RustAnnotation): Annotation {
+  return { ...annotation, kind: fromRustKind(annotation.kind) };
+}
+
+function allocCoreUtf8(core: VellumCoreModule, value: string): number {
+  const encoded = textEncoder.encode(value);
+  const ptr = core._malloc(encoded.byteLength + 1);
+  core.HEAPU8.set(encoded, ptr);
+  core.HEAPU8[ptr + encoded.byteLength] = 0;
+  return ptr;
+}
+
+function readAndFreeString(core: VellumCoreModule, ptr: number): string {
+  if (!ptr) {
+    return "";
+  }
+  try {
+    return core.UTF8ToString(ptr);
+  } finally {
+    core._vellum_rs_free_string(ptr);
+  }
+}
+
+export function addStoreAnnotation(
+  core: VellumCoreModule,
+  storeHandle: number,
+  annotation: Annotation,
+): string {
+  const jsonPtr = allocCoreUtf8(core, JSON.stringify(toRustAnnotation(annotation)));
+  try {
+    const idPtr = core._vellum_rs_store_add_json(storeHandle, jsonPtr);
+    if (!idPtr) {
+      throw new VellumError("ANNOTATION_FAILED", "Rust annotation store rejected annotation JSON.");
+    }
+    return readAndFreeString(core, idPtr);
+  } finally {
+    core._free(jsonPtr);
+  }
+}
+
+export function removeStoreAnnotation(
+  core: VellumCoreModule,
+  storeHandle: number,
+  id: string,
+): boolean {
+  const idPtr = allocCoreUtf8(core, id);
+  try {
+    return core._vellum_rs_store_remove(storeHandle, idPtr) === 1;
+  } finally {
+    core._free(idPtr);
+  }
+}
+
+export function updateStoreAnnotation(
+  core: VellumCoreModule,
+  storeHandle: number,
+  annotation: Annotation,
+): boolean {
+  const jsonPtr = allocCoreUtf8(core, JSON.stringify(toRustAnnotation(annotation)));
+  try {
+    return core._vellum_rs_store_update_json(storeHandle, jsonPtr) === 1;
+  } finally {
+    core._free(jsonPtr);
+  }
+}
+
+export function clearStoreAnnotations(core: VellumCoreModule, storeHandle: number): boolean {
+  return core._vellum_rs_store_clear(storeHandle) === 1;
+}
+
+export function undoStore(core: VellumCoreModule, storeHandle: number): boolean {
+  return core._vellum_rs_store_undo(storeHandle) === 1;
+}
+
+export function redoStore(core: VellumCoreModule, storeHandle: number): boolean {
+  return core._vellum_rs_store_redo(storeHandle) === 1;
+}
+
+export function getStoreHistoryState(
+  core: VellumCoreModule,
+  storeHandle: number,
+): AnnotationHistoryState {
+  return {
+    canUndo: core._vellum_rs_store_can_undo(storeHandle) === 1,
+    canRedo: core._vellum_rs_store_can_redo(storeHandle) === 1,
+  };
+}
+
+export function exportStoreJson(core: VellumCoreModule, storeHandle: number): string {
+  const ptr = core._vellum_rs_store_export_json(storeHandle);
+  return readAndFreeString(core, ptr);
+}
+
+export function listStoreAnnotations(core: VellumCoreModule, storeHandle: number): Annotation[] {
+  const raw = exportStoreJson(core, storeHandle);
+  if (!raw) {
+    return [];
+  }
+  const parsed = JSON.parse(raw) as RustAnnotation[];
+  return parsed.map(fromRustAnnotation);
+}
+
+export function exportStoreXfdf(core: VellumCoreModule, storeHandle: number): string {
+  const ptr = core._vellum_rs_store_export_xfdf(storeHandle);
+  return readAndFreeString(core, ptr);
+}
+
+export function importStoreXfdf(core: VellumCoreModule, storeHandle: number, xfdf: string): number {
+  const xfdfPtr = allocCoreUtf8(core, xfdf);
+  try {
+    const count = core._vellum_rs_store_import_xfdf(storeHandle, xfdfPtr);
+    if (count < 0) {
+      throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
+    }
+    return count;
+  } finally {
+    core._free(xfdfPtr);
+  }
+}

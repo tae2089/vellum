@@ -8,6 +8,8 @@ export type VellumErrorCode =
   | "DOCUMENT_NOT_LOADED"
   | "INVALID_PAGE_INDEX"
   | "RENDER_FAILED"
+  | "ANNOTATION_FAILED"
+  | "XFDF_IMPORT_FAILED"
   | "UNKNOWN";
 
 export interface VellumErrorOptions {

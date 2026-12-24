@@ -1,5 +1,13 @@
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+export type {
+  Annotation,
+  AnnotationColor,
+  AnnotationHistoryState,
+  AnnotationKind,
+  AnnotationPoint,
+  AnnotationRect,
+} from "./annotation-types.js";
 export { VellumEngine } from "./engine.js";
 export {
   toVellumError,

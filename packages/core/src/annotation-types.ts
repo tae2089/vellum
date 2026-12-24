@@ -1,0 +1,44 @@
+export interface AnnotationPoint {
+  x: number;
+  y: number;
+}
+
+export interface AnnotationRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AnnotationColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+export type AnnotationKind =
+  | { type: "highlight"; quads: AnnotationRect[] }
+  | { type: "underline"; quads: AnnotationRect[] }
+  | { type: "strikeOut"; quads: AnnotationRect[] }
+  | { type: "ink"; strokes: AnnotationPoint[][]; strokeWidth: number }
+  | { type: "rectangle"; strokeWidth: number; fill: AnnotationColor | null }
+  | { type: "freeText"; text: string; fontSize: number }
+  | { type: "note"; contents: string }
+  | { type: "redact"; overlayText: string | null; applied: boolean }
+  | { type: "signature"; imageDataUrl: string | null };
+
+export interface Annotation {
+  id: string;
+  pageIndex: number;
+  rect: AnnotationRect;
+  color: AnnotationColor;
+  author: string | null;
+  createdAt: string | null;
+  kind: AnnotationKind;
+}
+
+export interface AnnotationHistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}

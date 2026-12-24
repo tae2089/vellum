@@ -1,3 +1,4 @@
+import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
@@ -25,7 +26,17 @@ type RequestPayload =
     }
   | { type: "getPageText"; pageIndex: number }
   | { type: "search"; query: string; options?: SearchOptions }
+  | { type: "addAnnotation"; annotation: Annotation }
+  | { type: "removeAnnotation"; annotationId: string }
+  | { type: "updateAnnotation"; annotation: Annotation }
+  | { type: "clearAnnotations" }
+  | { type: "listAnnotations" }
+  | { type: "undo" }
+  | { type: "redo" }
+  | { type: "getHistoryState" }
   | { type: "exportXfdf" }
+  | { type: "importXfdf"; xfdf: string }
+  | { type: "exportAnnotationsJson" }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -121,9 +132,65 @@ export class PdfWorkerClient {
     return res.result;
   }
 
+  async addAnnotation(annotation: Annotation): Promise<string> {
+    const res = await this.send({ type: "addAnnotation", annotation });
+    if (res.type !== "addAnnotation") {
+      throw new VellumError("ANNOTATION_FAILED", "Unexpected worker response for addAnnotation.");
+    }
+    return res.annotationId;
+  }
+
+  async removeAnnotation(annotationId: string): Promise<boolean> {
+    const res = await this.send({ type: "removeAnnotation", annotationId });
+    return res.type === "removeAnnotation" ? res.changed : false;
+  }
+
+  async updateAnnotation(annotation: Annotation): Promise<boolean> {
+    const res = await this.send({ type: "updateAnnotation", annotation });
+    return res.type === "updateAnnotation" ? res.changed : false;
+  }
+
+  async clearAnnotations(): Promise<boolean> {
+    const res = await this.send({ type: "clearAnnotations" });
+    return res.type === "clearAnnotations" ? res.changed : false;
+  }
+
+  async listAnnotations(): Promise<Annotation[]> {
+    const res = await this.send({ type: "listAnnotations" });
+    return res.type === "listAnnotations" ? res.annotations : [];
+  }
+
+  async undo(): Promise<boolean> {
+    const res = await this.send({ type: "undo" });
+    return res.type === "undo" ? res.changed : false;
+  }
+
+  async redo(): Promise<boolean> {
+    const res = await this.send({ type: "redo" });
+    return res.type === "redo" ? res.changed : false;
+  }
+
+  async getHistoryState(): Promise<AnnotationHistoryState> {
+    const res = await this.send({ type: "getHistoryState" });
+    return res.type === "getHistoryState" ? res.history : { canUndo: false, canRedo: false };
+  }
+
   async exportXfdf(): Promise<string> {
     const res = await this.send({ type: "exportXfdf" });
     return res.type === "exportXfdf" ? res.xfdf : "";
+  }
+
+  async importXfdf(xfdf: string): Promise<number> {
+    const res = await this.send({ type: "importXfdf", xfdf });
+    if (res.type !== "importXfdf") {
+      throw new VellumError("XFDF_IMPORT_FAILED", "Unexpected worker response for importXfdf.");
+    }
+    return res.count;
+  }
+
+  async exportAnnotationsJson(): Promise<string> {
+    const res = await this.send({ type: "exportAnnotationsJson" });
+    return res.type === "exportAnnotationsJson" ? res.json : "[]";
   }
 
   async close(): Promise<void> {
