@@ -173,10 +173,14 @@ export class PdfiumRuntime {
       }
       const handle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
       if (!handle) {
+        const lastErr = pdfium._FPDF_GetLastError();
         pdfium._free(dataPtr);
+        if (lastErr === 4) {
+          throw new VellumError("INVALID_PASSWORD", "PDF document requires a valid password.");
+        }
         throw new VellumError(
           "DOCUMENT_OPEN_FAILED",
-          "PDFium failed to open PDF document (corrupted file or invalid password).",
+          `PDFium failed to open PDF document (error code ${lastErr}).`,
         );
       }
       this.docHandle = handle;

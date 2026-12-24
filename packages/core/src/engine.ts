@@ -6,13 +6,14 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+import { resolveDocumentSource } from "./document-loader.js";
 import { toVellumError, VellumError } from "./errors.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
   DocumentSource,
   EngineOptions,
-  LoadedDocumentSource,
+  LoadDocumentOptions,
   PageTextContent,
   RenderOptions,
   Rotation,
@@ -22,47 +23,6 @@ import type {
 } from "./types.js";
 
 type StateListener = (state: ViewerState) => void;
-
-async function resolveSource(source: DocumentSource): Promise<LoadedDocumentSource> {
-  if (typeof source === "string" || source instanceof URL) {
-    const urlStr = source.toString();
-    const res = await fetch(urlStr);
-    if (!res.ok) {
-      throw new VellumError(
-        "FETCH_FAILED",
-        `Failed to fetch document (${res.status} ${res.statusText}): ${urlStr}`,
-        { details: { status: res.status, url: urlStr } },
-      );
-    }
-    const buf = await res.arrayBuffer();
-    const fileName = urlStr.split("?")[0]?.split("/").pop() || "document";
-    return {
-      bytes: new Uint8Array(buf),
-      fileName,
-      mimeType: res.headers.get("content-type") || "",
-    };
-  }
-  if (typeof File !== "undefined" && source instanceof File) {
-    const buf = await source.arrayBuffer();
-    return {
-      bytes: new Uint8Array(buf),
-      fileName: source.name,
-      mimeType: source.type || "",
-    };
-  }
-  if (source instanceof Blob) {
-    const buf = await source.arrayBuffer();
-    return {
-      bytes: new Uint8Array(buf),
-      fileName: "document",
-      mimeType: source.type || "",
-    };
-  }
-  if (source instanceof Uint8Array) {
-    return { bytes: source, fileName: "document", mimeType: "" };
-  }
-  return { bytes: new Uint8Array(source), fileName: "document", mimeType: "" };
-}
 
 export class VellumEngine {
   private readonly options: EngineOptions;
@@ -81,6 +41,7 @@ export class VellumEngine {
     this.state = {
       loaded: false,
       loading: false,
+      loadProgress: null,
       error: null,
       errorCode: null,
       document: null,
@@ -114,10 +75,16 @@ export class VellumEngine {
     }
   }
 
-  async load(source: DocumentSource): Promise<DocumentInfo> {
-    this.setState({ loading: true, error: null, errorCode: null });
+  async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
+    this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
-      const resolved = await resolveSource(source);
+      const resolved = await resolveDocumentSource(source, {
+        ...loadOptions,
+        onProgress: (progress) => {
+          this.setState({ loadProgress: progress });
+          loadOptions?.onProgress?.(progress);
+        },
+      });
       const adapter = this.adapters.find((a) =>
         a.canHandle(resolved.mimeType, resolved.fileName, resolved.bytes),
       );
@@ -134,10 +101,15 @@ export class VellumEngine {
       }
       this.activeAdapter = adapter;
 
-      const docInfo = await adapter.load(resolved, this.options);
+      const adapterOptions =
+        loadOptions?.password !== undefined
+          ? { ...this.options, password: loadOptions.password }
+          : this.options;
+      const docInfo = await adapter.load(resolved, adapterOptions);
       this.setState({
         loaded: true,
         loading: false,
+        loadProgress: null,
         error: null,
         errorCode: null,
         document: docInfo,
@@ -150,6 +122,7 @@ export class VellumEngine {
       this.setState({
         loading: false,
         loaded: false,
+        loadProgress: null,
         error: vellumErr.message,
         errorCode: vellumErr.code,
       });
@@ -328,7 +301,7 @@ export class VellumEngine {
         "Active adapter does not support PDF merging.",
       );
     }
-    const resolved = await resolveSource(source);
+    const resolved = await resolveDocumentSource(source);
     return this.applyDocumentUpdate(await adapter.mergeDocument(resolved.bytes, resolved.fileName));
   }
 
