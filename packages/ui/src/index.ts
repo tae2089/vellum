@@ -1,5 +1,11 @@
 export * from "@vellum/core";
 export {
+  type DiffViewMode,
+  formatDiffSummary,
+  renderDiffContent,
+  VellumDiffViewerElement,
+} from "./components/vellum-diff-viewer.js";
+export {
   VellumWorkspaceElement,
   WorkspaceState,
   type WorkspaceTab,

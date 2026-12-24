@@ -26,6 +26,15 @@ export {
   canCreateAnnotation,
   canEditAnnotation,
 } from "./collaboration.js";
+export {
+  diffPageTexts,
+  diffRgbaBuffers,
+  type PageTextDiffResult,
+  type TextDiffKind,
+  type TextDiffOp,
+  type VisualDiffOptions,
+  type VisualDiffResult,
+} from "./document-diff.js";
 export { resolveDocumentSource } from "./document-loader.js";
 export { VellumEngine } from "./engine.js";
 export {
