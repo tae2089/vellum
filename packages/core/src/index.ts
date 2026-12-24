@@ -29,13 +29,18 @@ export {
   parseEmailBytes,
 } from "./adapters/email-adapter.js";
 export {
+  applyDicomWindowLevel,
   DicomDocumentAdapter,
   type DicomImageData,
   DxfCadDocumentAdapter,
   type DxfEntity,
+  type DxfPoint,
+  extractDxfLayers,
+  filterDxfByLayers,
   isDicomPart10Magic,
   parseDicomPart10,
   parseDxfEntities,
+  readDicomHounsfieldUnit,
 } from "./adapters/extension-plugins.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
