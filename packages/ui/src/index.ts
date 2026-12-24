@@ -6,6 +6,10 @@ export {
 } from "./components/attachment-panel.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
 export {
+  renderMeasurementShapes,
+  VellumMeasurementLayerElement,
+} from "./components/measurement-layer.js";
+export {
   type DiffViewMode,
   formatDiffSummary,
   renderDiffContent,

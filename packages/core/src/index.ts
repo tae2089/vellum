@@ -73,6 +73,22 @@ export {
   type VellumUiMessages,
 } from "./i18n.js";
 export {
+  calibrateScaleFromReference,
+  computeMeasurementValue,
+  exportMeasurementsJson,
+  exportMeasurementsXfdf,
+  formatMeasurement,
+  importMeasurementsJson,
+  type MeasurementItem,
+  type MeasurementKind,
+  type MeasurementPoint,
+  type MeasurementScale,
+  type MeasurementUnit,
+  measureDistance,
+  measurePerimeter,
+  measurePolygonArea,
+} from "./measurement.js";
+export {
   extractPdfAttachments,
   formatAttachmentSize,
   type PdfAttachment,
