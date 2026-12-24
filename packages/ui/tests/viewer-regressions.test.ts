@@ -101,14 +101,30 @@ describe("UI viewer regressions", () => {
     expect(refreshAfterChange).not.toHaveBeenCalled();
   });
 
-  it("#206 & #207: skips duplicate initial src load in updated() and clears on empty src", () => {
+  it("#206, #207 & #306: skips duplicate initial src load, ignores initial empty mount, clears on non-empty->empty", () => {
     const loadDoc = vi.fn();
     const clearDoc = vi.fn();
     let initial: string | null = "/f/a.pdf";
 
+    // Initial mount with empty src (prevSrc === undefined) must NOT clear (#306)
+    handleViewerSrcChange(
+      "",
+      undefined,
+      null,
+      () => {
+        initial = null;
+      },
+      loadDoc,
+      clearDoc,
+    );
+    expect(loadDoc).not.toHaveBeenCalled();
+    expect(clearDoc).not.toHaveBeenCalled();
+    initial = "/f/a.pdf";
+
     // First updated() with same src as connectedCallback -> skipped
     handleViewerSrcChange(
       "/f/a.pdf",
+      undefined,
       initial,
       () => {
         initial = null;
@@ -119,9 +135,10 @@ describe("UI viewer regressions", () => {
     expect(loadDoc).not.toHaveBeenCalled();
     expect(clearDoc).not.toHaveBeenCalled();
 
-    // Switching to empty tab (#207) -> clears document
+    // Switching from non-empty src to empty tab (#207) -> clears document
     handleViewerSrcChange(
       "",
+      "/f/a.pdf",
       initial,
       () => {
         initial = null;
@@ -134,6 +151,7 @@ describe("UI viewer regressions", () => {
     // Switching to a new src -> loads document
     handleViewerSrcChange(
       "/f/b.pdf",
+      "",
       initial,
       () => {
         initial = null;

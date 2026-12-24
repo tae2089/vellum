@@ -1,38 +1,51 @@
-export function computeVisiblePageNumber(viewport: HTMLElement): number | null {
-  const slots = viewport.querySelectorAll<HTMLElement>(".page-slot");
-  if (slots.length === 0) return null;
+export type ScrollPageFallback = (scrollTop: number, clientHeight: number) => number | null;
 
-  const viewTop = viewport.scrollTop;
-  const viewHeight = viewport.clientHeight;
+function findMostVisibleSlotPage(
+  slots: NodeListOf<HTMLElement>,
+  viewTop: number,
+  viewHeight: number,
+): { bestPage: number | null; firstIdxPage: number | null } {
   const viewBottom = viewTop + viewHeight;
-
   let bestPage: number | null = null;
-  let bestVisible = -1;
+  let bestVisible = 0;
+  let firstIdxPage: number | null = null;
 
   for (const slot of slots) {
     const idx = Number(slot.dataset.page);
     if (!Number.isFinite(idx)) continue;
-    const slotTop = slot.offsetTop;
-    const slotHeight = slot.offsetHeight;
-    if (viewHeight > 0 && slotHeight > 0) {
-      const visible = Math.max(
-        0,
-        Math.min(slotTop + slotHeight, viewBottom) - Math.max(slotTop, viewTop),
-      );
-      if (visible > bestVisible) {
-        bestVisible = visible;
-        bestPage = idx + 1;
-      }
-    } else if (bestPage === null) {
+    if (firstIdxPage === null) firstIdxPage = idx + 1;
+    if (viewHeight <= 0 || slot.offsetHeight <= 0) continue;
+    const visible = Math.max(
+      0,
+      Math.min(slot.offsetTop + slot.offsetHeight, viewBottom) - Math.max(slot.offsetTop, viewTop),
+    );
+    if (visible > bestVisible) {
+      bestVisible = visible;
       bestPage = idx + 1;
     }
   }
-  return bestPage;
+  return { bestPage, firstIdxPage };
+}
+
+export function computeVisiblePageNumber(
+  viewport: HTMLElement,
+  fallback?: ScrollPageFallback | null,
+): number | null {
+  const slots = viewport.querySelectorAll<HTMLElement>(".page-slot");
+  const viewTop = viewport.scrollTop;
+  const viewHeight = viewport.clientHeight;
+  if (slots.length === 0) return fallback ? fallback(viewTop, viewHeight) : null;
+
+  const { bestPage, firstIdxPage } = findMostVisibleSlotPage(slots, viewTop, viewHeight);
+  if (bestPage !== null) return bestPage;
+  const estimated = fallback?.(viewTop, viewHeight) ?? null;
+  return estimated ?? firstIdxPage;
 }
 
 export class ViewportScrollSync {
   private viewport: HTMLElement | null = null;
   private onPageDetected: ((page: number) => void) | null = null;
+  private fallbackEstimator: ScrollPageFallback | null = null;
   private pendingTargetPage: number | null = null;
   private targetTimer: ReturnType<typeof setTimeout> | null = null;
   private enabled = true;
@@ -56,8 +69,13 @@ export class ViewportScrollSync {
     }, 600);
   }
 
-  attach(viewport: HTMLElement, onPageDetected: (page: number) => void): void {
+  attach(
+    viewport: HTMLElement,
+    onPageDetected: (page: number) => void,
+    fallbackEstimator?: ScrollPageFallback | null,
+  ): void {
     this.onPageDetected = onPageDetected;
+    this.fallbackEstimator = fallbackEstimator ?? null;
     if (this.viewport === viewport) return;
     this.detachListeners();
     this.viewport = viewport;
@@ -70,6 +88,7 @@ export class ViewportScrollSync {
     this.detachListeners();
     this.viewport = null;
     this.onPageDetected = null;
+    this.fallbackEstimator = null;
   }
 
   private detachListeners(): void {
@@ -88,7 +107,7 @@ export class ViewportScrollSync {
 
   private handleScroll(): void {
     if (!this.enabled || !this.viewport || !this.onPageDetected) return;
-    const detected = computeVisiblePageNumber(this.viewport);
+    const detected = computeVisiblePageNumber(this.viewport, this.fallbackEstimator);
     if (detected === null) return;
     if (this.pendingTargetPage !== null) {
       if (detected !== this.pendingTargetPage) return;

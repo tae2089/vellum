@@ -71,6 +71,7 @@ export type ViewerShellActions = Omit<
   | "messages"
   | "sidebarOpen"
   | "sidebarTab"
+  | "thumbWindowCenterPage"
   | "searchOpen"
   | "signatureModalOpen"
   | "signatureReport"
@@ -114,6 +115,20 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError),
     toggleSidebar: () => ctx.patch({ sidebarOpen: !ctx.getUi().sidebarOpen }),
     selectSidebarTab: (t) => ctx.patch({ sidebarTab: t }),
+    onThumbScroll: (scrollTop, clientHeight) => {
+      const st = ctx.getViewerState();
+      const total = st?.document?.pages.length ?? 0;
+      if (!ctx.renderer.setThumbScroll(scrollTop, clientHeight, total)) return;
+      ctx.requestUpdate();
+      setTimeout(() => {
+        void ctx.renderer.renderThumbnails(
+          ctx.renderRoot(),
+          st?.document ?? null,
+          ctx.getEngine(),
+          st?.rotation ?? 0,
+        );
+      }, 0);
+    },
     toggleSearch: () => {
       const next = !ctx.getUi().searchOpen;
       ctx.patch({ searchOpen: next });

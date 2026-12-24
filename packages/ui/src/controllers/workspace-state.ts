@@ -1,0 +1,85 @@
+export interface WorkspaceTab {
+  id: string;
+  title: string;
+  src: string;
+}
+
+export class WorkspaceState {
+  tabs: WorkspaceTab[] = [];
+  activeTabId = "";
+  secondaryTabId = "";
+  splitMode = false;
+  private seq = 1;
+
+  constructor(initialTabs?: WorkspaceTab[]) {
+    if (initialTabs && initialTabs.length > 0) {
+      this.tabs = initialTabs.map((t) => ({ ...t }));
+      this.activeTabId = this.tabs[0]?.id ?? "";
+      this.secondaryTabId = this.tabs[1]?.id ?? this.activeTabId;
+      this.seq = this.tabs.length + 1;
+    } else {
+      const first = this.createTab("Document 1", "");
+      this.tabs = [first];
+      this.activeTabId = first.id;
+      this.secondaryTabId = first.id;
+    }
+  }
+
+  private createTab(title?: string, src = ""): WorkspaceTab {
+    const n = this.seq++;
+    return {
+      id: `tab-${n}`,
+      title: title?.trim() || `Document ${n}`,
+      src,
+    };
+  }
+
+  addTab(title?: string, src = ""): WorkspaceTab {
+    const tab = this.createTab(title, src);
+    this.tabs = [...this.tabs, tab];
+    this.activeTabId = tab.id;
+    if (!this.secondaryTabId || this.tabs.length === 2) {
+      this.secondaryTabId = tab.id;
+    }
+    return tab;
+  }
+
+  selectTab(id: string): boolean {
+    if (!this.tabs.some((t) => t.id === id)) return false;
+    this.activeTabId = id;
+    return true;
+  }
+
+  selectSecondaryTab(id: string): boolean {
+    if (!this.tabs.some((t) => t.id === id)) return false;
+    this.secondaryTabId = id;
+    return true;
+  }
+
+  closeTab(id: string): boolean {
+    if (this.tabs.length <= 1) return false;
+    const idx = this.tabs.findIndex((t) => t.id === id);
+    if (idx === -1) return false;
+    const next = this.tabs.filter((t) => t.id !== id);
+    this.tabs = next;
+    if (this.activeTabId === id) {
+      this.activeTabId = (next[Math.min(idx, next.length - 1)] ?? next[0])?.id ?? "";
+    }
+    if (this.secondaryTabId === id) {
+      this.secondaryTabId = (next[0] ?? next[next.length - 1])?.id ?? this.activeTabId;
+    }
+    return true;
+  }
+
+  toggleSplitView(): boolean {
+    this.splitMode = !this.splitMode;
+    if (this.splitMode && (!this.secondaryTabId || !this.getTab(this.secondaryTabId))) {
+      this.secondaryTabId = this.tabs[1]?.id ?? this.activeTabId;
+    }
+    return this.splitMode;
+  }
+
+  getTab(id: string): WorkspaceTab | undefined {
+    return this.tabs.find((t) => t.id === id);
+  }
+}

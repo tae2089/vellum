@@ -76,6 +76,7 @@ export class VellumViewerElement extends LitElement {
     null;
   private unsubscribe: (() => void) | null = null;
   private initialSrcLoadedInConnect: string | null = null;
+  private lastLoadedSource: DocumentSource | null = null;
   private loadEpoch = 0;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
@@ -158,7 +159,7 @@ export class VellumViewerElement extends LitElement {
 
   protected updated(changed: Map<string, unknown>): void {
     if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
-    if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode === "continuous");
+    if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode !== "single");
     if (changed.has("currentUser") || changed.has("readOnly"))
       this.annotations.permissions = {
         currentUser: this.currentUser || null,
@@ -167,6 +168,7 @@ export class VellumViewerElement extends LitElement {
     if (changed.has("src"))
       handleViewerSrcChange(
         this.src,
+        changed.get("src"),
         this.initialSrcLoadedInConnect,
         () => {
           this.initialSrcLoadedInConnect = null;
@@ -191,35 +193,34 @@ export class VellumViewerElement extends LitElement {
     });
   }
 
-  private clearDocument(): void {
+  clearDocument(): void {
     this.loadEpoch += 1;
+    this.lastLoadedSource = null;
     this.resetCaches();
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
-    this.initEngine();
+    this.engine.clear();
+  }
+  getLastLoadedSource(): DocumentSource | null {
+    return this.lastLoadedSource;
   }
 
   getEngine(): VellumEngine {
     return this.engine;
   }
-
   async exportXfdf(): Promise<string> {
     return this.annotations.exportXfdf(this.engine);
   }
-
   async importXfdf(xml: string): Promise<number> {
     const count = await this.annotations.importXfdf(this.engine, xml);
     this.requestUpdate();
     return count;
   }
-
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     return this.engine.saveDocument(options);
   }
-
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
     return this.engine.extractPages(pageIndices);
   }
-
   async mergeDocument(source: DocumentSource): Promise<void> {
     await this.runPageMutation(() => this.engine.mergeDocument(source));
   }
@@ -237,6 +238,7 @@ export class VellumViewerElement extends LitElement {
   }
 
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
+    this.lastLoadedSource = source;
     const epoch = ++this.loadEpoch;
     await loadViewerDocument(
       {
@@ -279,15 +281,12 @@ export class VellumViewerElement extends LitElement {
   private emit(name: string, detail: unknown): void {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }
-
   private emitError(err: unknown): void {
     this.emit("viewer-error", { message: err instanceof Error ? err.message : String(err) });
   }
-
   private resetCaches(): void {
-    resetViewerCaches(this.renderer, this.search, this.annotations, (n) => Object.assign(this, n));
+    resetViewerCaches(this.renderer, this.search, this.annotations, this.patch);
   }
-
   private setupObserver(forceRerender: boolean): void {
     syncViewerObserver(
       this.renderRoot,
@@ -295,20 +294,18 @@ export class VellumViewerElement extends LitElement {
       this.engine,
       this.renderer,
       this.scrollSync,
-      this.viewMode === "continuous",
+      this.viewMode,
       forceRerender,
       () => this.requestUpdate(),
       (page) => this.emit("page-change", { page }),
     );
   }
-
   private refreshAfterDocumentChange(): void {
     this.renderer.clearTexts();
     this.search.clear();
     this.triggerRerender();
     this.requestUpdate();
   }
-
   private async runPageMutation(op: () => Promise<unknown>): Promise<void> {
     await runViewerPageMutation(
       op,
@@ -316,7 +313,6 @@ export class VellumViewerElement extends LitElement {
       (err) => this.emitError(err),
     );
   }
-
   private triggerRerender(): void {
     triggerViewerRerender(
       this.renderer,
@@ -368,6 +364,7 @@ export class VellumViewerElement extends LitElement {
           messages: getMessages(this.locale).ui,
           sidebarOpen: this.sidebarOpen,
           sidebarTab: this.sidebarTab,
+          thumbWindowCenterPage: this.renderer.thumbCenterPage,
           searchOpen: this.searchOpen,
           signatureModalOpen: this.signatureModalOpen,
           signatureReport: this.signatureReport,

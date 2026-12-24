@@ -215,6 +215,7 @@ export const viewerStyles = css`
   .viewport {
     flex: 1;
     overflow: auto;
+    overflow-anchor: none;
     padding: 24px;
     display: flex;
     flex-direction: column;
@@ -384,6 +385,7 @@ export const viewerStyles = css`
 
   .page-spacer {
     width: 1px;
+    grid-column: 1 / -1;
     flex-shrink: 0;
     pointer-events: none;
   }

@@ -4,10 +4,31 @@ import { describe, expect, it, vi } from "vitest";
 import { renderViewerSidebar } from "../src/components/viewer-sidebar.js";
 import { buildSavedFileName } from "../src/controllers/document-io.js";
 
+function unwrapDirective(value: unknown): unknown[] | null {
+  if (value && typeof value === "object" && "values" in value && !("strings" in value)) {
+    const dir = value as { values: unknown[] };
+    if (Array.isArray(dir.values) && dir.values.length >= 3) {
+      const [items, , templateFn] = dir.values;
+      if (Array.isArray(items) && typeof templateFn === "function") {
+        return items.map((item, idx) =>
+          (templateFn as (x: unknown, i: number) => unknown)(item, idx),
+        );
+      }
+    }
+  }
+  return null;
+}
+
+function asChildren(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  return unwrapDirective(value);
+}
+
 function collectTemplates(value: unknown, out: string[] = []): string[] {
   if (!value || value === nothing) return out;
-  if (Array.isArray(value)) {
-    for (const item of value) collectTemplates(item, out);
+  const children = asChildren(value);
+  if (children) {
+    for (const item of children) collectTemplates(item, out);
     return out;
   }
   if (typeof value === "object" && "strings" in value && "values" in value) {
@@ -23,8 +44,9 @@ function findDisabledFlags(
   out: Record<string, boolean> = {},
 ): Record<string, boolean> {
   if (!value || value === nothing) return out;
-  if (Array.isArray(value)) {
-    for (const item of value) findDisabledFlags(item, out);
+  const children = asChildren(value);
+  if (children) {
+    for (const item of children) findDisabledFlags(item, out);
     return out;
   }
   if (typeof value === "object" && "strings" in value && "values" in value) {
