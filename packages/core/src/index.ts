@@ -3,6 +3,7 @@ export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
 export type {
   Annotation,
   AnnotationColor,

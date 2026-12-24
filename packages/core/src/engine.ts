@@ -1,14 +1,10 @@
-import { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
-import { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
-import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
-import { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
-import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 import type {
   Annotation,
   AnnotationHistoryState,
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
 import { toVellumError, VellumError } from "./errors.js";
 import type {
@@ -40,14 +36,7 @@ export class VellumEngine {
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
-    this.adapters = [
-      ...(options.adapters ?? []),
-      new PdfWasmDocumentAdapter(),
-      new HwpWasmDocumentAdapter(),
-      new DocxDocumentAdapter(),
-      new OfficeDocumentAdapter(),
-      new ImageDocumentAdapter(),
-    ];
+    this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
     this.state = {
       loaded: false,
       loading: false,
