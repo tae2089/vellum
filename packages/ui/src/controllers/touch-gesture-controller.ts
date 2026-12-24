@@ -1,0 +1,76 @@
+/**
+ * Computes average stylus ink stroke width scaled by `PointerEvent.pressure`
+ * values recorded during a pen stroke (`0.5` is neutral default).
+ */
+export function scaleInkStrokeWidth(baseWidth: number, pressures: readonly number[]): number {
+  const valid = pressures.filter((p) => Number.isFinite(p) && p > 0 && p <= 1);
+  if (valid.length === 0) return baseWidth;
+  const avg = valid.reduce((sum, p) => sum + p, 0) / valid.length;
+  const factor = Math.max(0.5, Math.min(2.2, 0.4 + avg * 1.4));
+  return Number((baseWidth * factor).toFixed(5));
+}
+
+function touchDistance(t1: Touch, t2: Touch): number {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
+/**
+ * Tracks two-finger pinch-to-zoom gestures on a viewport scroll container and
+ * invokes `onZoomChange` with clamped zoom values `[0.25, 4]`.
+ */
+export class TouchGestureController {
+  private viewport: HTMLElement | null = null;
+  private startDistance = 0;
+  private startZoom = 1;
+  private getZoom: () => number = () => 1;
+  private onZoomChange: ((zoom: number) => void) | null = null;
+
+  private readonly onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length === 2 && e.touches[0] && e.touches[1]) {
+      this.startDistance = touchDistance(e.touches[0], e.touches[1]);
+      this.startZoom = this.getZoom();
+    }
+  };
+
+  private readonly onTouchMove = (e: TouchEvent) => {
+    if (e.touches.length !== 2 || !e.touches[0] || !e.touches[1] || this.startDistance <= 0) return;
+    e.preventDefault();
+    const dist = touchDistance(e.touches[0], e.touches[1]);
+    const rawZoom = this.startZoom * (dist / this.startDistance);
+    const clamped = Math.min(4, Math.max(0.25, Math.round(rawZoom * 100) / 100));
+    if (Math.abs(clamped - this.getZoom()) >= 0.02) {
+      this.onZoomChange?.(clamped);
+    }
+  };
+
+  private readonly onTouchEnd = (e: TouchEvent) => {
+    if (e.touches.length < 2) this.startDistance = 0;
+  };
+
+  attach(viewport: HTMLElement, getZoom: () => number, onZoomChange: (zoom: number) => void): void {
+    this.getZoom = getZoom;
+    this.onZoomChange = onZoomChange;
+    if (this.viewport === viewport) return;
+    this.detachListeners();
+    this.viewport = viewport;
+    viewport.addEventListener("touchstart", this.onTouchStart, { passive: true });
+    viewport.addEventListener("touchmove", this.onTouchMove, { passive: false });
+    viewport.addEventListener("touchend", this.onTouchEnd, { passive: true });
+    viewport.addEventListener("touchcancel", this.onTouchEnd, { passive: true });
+  }
+
+  detach(): void {
+    this.detachListeners();
+    this.viewport = null;
+    this.onZoomChange = null;
+    this.startDistance = 0;
+  }
+
+  private detachListeners(): void {
+    if (!this.viewport) return;
+    this.viewport.removeEventListener("touchstart", this.onTouchStart);
+    this.viewport.removeEventListener("touchmove", this.onTouchMove);
+    this.viewport.removeEventListener("touchend", this.onTouchEnd);
+    this.viewport.removeEventListener("touchcancel", this.onTouchEnd);
+  }
+}

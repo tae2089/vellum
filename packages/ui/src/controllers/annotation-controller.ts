@@ -11,6 +11,7 @@ import {
   type Rotation,
   type VellumEngine,
 } from "@vellum/core";
+import { filterAnnotationsList, groupAnnotationReplies } from "./annotation-filter.js";
 import {
   boundingRectFromPoints,
   clamp01,
@@ -25,6 +26,7 @@ import {
   createWatermarkAnnotation,
   type StampPreset,
 } from "./annotation-presets.js";
+import { scaleInkStrokeWidth } from "./touch-gesture-controller.js";
 
 export { rectFromPoints, toDisplayPoint, toDisplayRect, toUnrotatedPoint };
 
@@ -47,6 +49,7 @@ export interface DraftAnnotation {
   start: AnnotationPoint;
   current: AnnotationPoint;
   points: AnnotationPoint[];
+  pressures?: number[];
 }
 
 const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor> = {
@@ -108,32 +111,26 @@ export class AnnotationController {
     displayPoint: AnnotationPoint,
     rotation: Rotation,
     fallbackText: string,
+    pressure?: number,
   ): Annotation | null {
     if (this.tool === "select") return null;
     const point = toUnrotatedPoint(displayPoint, rotation);
     const now = new Date().toISOString();
 
     if (this.tool === "note") {
-      const size = 0.032;
+      const s = 0.032;
       return {
         id: createAnnotationId("note"),
         pageIndex,
-        rect: {
-          x: clamp01(point.x - size / 2),
-          y: clamp01(point.y - size / 2),
-          width: size,
-          height: size,
-        },
+        rect: { x: clamp01(point.x - s / 2), y: clamp01(point.y - s / 2), width: s, height: s },
         color: DEFAULT_COLORS.note,
         author: null,
         createdAt: now,
         kind: { type: "note", contents: this.noteText.trim() || fallbackText },
       };
     }
-
     if (this.tool === "freeText") {
-      const width = 0.24;
-      const height = 0.045;
+      const [width, height] = [0.24, 0.045];
       return {
         id: createAnnotationId("ft"),
         pageIndex,
@@ -149,15 +146,12 @@ export class AnnotationController {
         kind: { type: "freeText", text: this.noteText.trim() || fallbackText, fontSize: 14 },
       };
     }
-
     if (this.tool === "stamp") {
       return createStampAnnotation(createAnnotationId("stamp"), pageIndex, point, this.stampPreset);
     }
-
     if (this.tool === "signature") {
       if (!this.pendingSignatureDataUrl) return null;
-      const width = 0.22;
-      const height = 0.08;
+      const [width, height] = [0.22, 0.08];
       return {
         id: createAnnotationId("sig"),
         pageIndex,
@@ -174,15 +168,28 @@ export class AnnotationController {
       };
     }
 
-    this.draft = { pageIndex, tool: this.tool, start: point, current: point, points: [point] };
+    this.draft = {
+      pageIndex,
+      tool: this.tool,
+      start: point,
+      current: point,
+      points: [point],
+      ...(pressure !== undefined ? { pressures: [pressure] } : {}),
+    };
     return null;
   }
 
-  moveDraft(displayPoint: AnnotationPoint, rotation: Rotation): boolean {
+  moveDraft(displayPoint: AnnotationPoint, rotation: Rotation, pressure?: number): boolean {
     if (!this.draft) return false;
     const point = toUnrotatedPoint(displayPoint, rotation);
     this.draft.current = point;
-    if (this.draft.tool === "ink") this.draft.points.push(point);
+    if (this.draft.tool === "ink") {
+      this.draft.points.push(point);
+      if (pressure !== undefined) {
+        this.draft.pressures = this.draft.pressures ?? [];
+        this.draft.pressures.push(pressure);
+      }
+    }
     return true;
   }
 
@@ -201,7 +208,11 @@ export class AnnotationController {
         color: DEFAULT_COLORS.ink,
         author: null,
         createdAt: now,
-        kind: { type: "ink", strokes: [active.points], strokeWidth: 0.004 },
+        kind: {
+          type: "ink",
+          strokes: [active.points],
+          strokeWidth: scaleInkStrokeWidth(0.004, active.pressures ?? []),
+        },
       };
     }
 
@@ -316,28 +327,16 @@ export class AnnotationController {
   }
 
   getFilteredAnnotations(): Annotation[] {
-    const authorNeedle = this.filterAuthor.trim().toLowerCase();
-    return this.annotations.filter((annot) => {
-      if (annot.inReplyTo) return false;
-      if (this.filterType !== "all" && annot.kind.type !== this.filterType) return false;
-      if (this.filterStatus !== "all") {
-        const status = annot.status ?? "none";
-        if (status !== this.filterStatus) return false;
-      }
-      if (authorNeedle && !(annot.author ?? "").toLowerCase().includes(authorNeedle)) return false;
-      return true;
-    });
+    return filterAnnotationsList(
+      this.annotations,
+      this.filterType,
+      this.filterStatus,
+      this.filterAuthor,
+    );
   }
 
   getRepliesMap(): Map<string, Annotation[]> {
-    const map = new Map<string, Annotation[]>();
-    for (const annot of this.annotations) {
-      if (!annot.inReplyTo) continue;
-      const list = map.get(annot.inReplyTo) ?? [];
-      list.push(annot);
-      map.set(annot.inReplyTo, list);
-    }
-    return map;
+    return groupAnnotationReplies(this.annotations);
   }
 
   async replyToAnnotation(

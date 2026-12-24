@@ -87,8 +87,8 @@ export interface ViewerShellProps {
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
   onSelectAnnotation: (id: string | null) => void;
-  onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint) => void;
-  onAnnotPointerMove: (point: AnnotationPoint) => void;
+  onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
+  onAnnotPointerMove: (point: AnnotationPoint, pressure?: number) => void;
   onAnnotPointerEnd: () => void;
   onReviewFilterTypeChange: (value: string) => void;
   onReviewFilterStatusChange: (value: string) => void;

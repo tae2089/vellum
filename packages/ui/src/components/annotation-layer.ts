@@ -23,8 +23,8 @@ export interface AnnotationLayerProps {
   rotation: Rotation;
   draft: DraftAnnotation | null;
   onSelectAnnotation: (id: string | null) => void;
-  onPointerStart: (pageIndex: number, displayPoint: AnnotationPoint) => void;
-  onPointerMove: (displayPoint: AnnotationPoint) => void;
+  onPointerStart: (pageIndex: number, displayPoint: AnnotationPoint, pressure?: number) => void;
+  onPointerMove: (displayPoint: AnnotationPoint, pressure?: number) => void;
   onPointerEnd: () => void;
 }
 
@@ -242,6 +242,9 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
   const { pageIndex, annotations, selectedId, tool, rotation, draft } = props;
   const isDrawing = tool !== "select";
 
+  const penPressure = (event: PointerEvent): number | undefined =>
+    event.pointerType === "pen" && event.pressure > 0 ? event.pressure : undefined;
+
   const onPointerDown = (event: PointerEvent) => {
     if (!isDrawing) {
       return;
@@ -249,14 +252,14 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
     target.setPointerCapture?.(event.pointerId);
-    props.onPointerStart(pageIndex, pointerToNormalized(event));
+    props.onPointerStart(pageIndex, pointerToNormalized(event), penPressure(event));
   };
 
   const onPointerMove = (event: PointerEvent) => {
     if (!isDrawing) {
       return;
     }
-    props.onPointerMove(pointerToNormalized(event));
+    props.onPointerMove(pointerToNormalized(event), penPressure(event));
   };
 
   const onPointerUp = (event: PointerEvent) => {
