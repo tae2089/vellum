@@ -57,7 +57,7 @@ export const VellumViewer = defineComponent({
         theme: props.theme,
         locale: props.locale,
         src: typeof props.src === "string" ? props.src : undefined,
-        style: { display: "block", width: "100%", height: "100%" },
+        style: { width: "100%", height: "100%" },
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
         onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),
         onViewerError: (e: CustomEvent<{ message: string }>) => emit("error", e.detail.message),

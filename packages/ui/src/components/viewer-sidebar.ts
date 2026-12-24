@@ -10,6 +10,9 @@ export interface ViewerSidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
   onGoToPage: (pageNumber: number) => void;
+  onRotatePage: (pageIndex: number) => void;
+  onMovePage: (fromIndex: number, toIndex: number) => void;
+  onDeletePage: (pageIndex: number) => void;
 }
 
 function renderOutlineTree(
@@ -42,6 +45,7 @@ function renderOutlineTree(
 
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
+  const isPdf = doc?.mimeType === "application/pdf";
 
   return html`
     <aside class="sidebar" part="sidebar">
@@ -66,10 +70,61 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                 (page) => html`
                   <div
                     class="thumb-item ${currentPage === page.pageIndex + 1 ? "active" : ""}"
+                    data-thumb-page=${page.pageIndex}
                     @click=${() => onGoToPage(page.pageIndex + 1)}
                   >
                     <canvas class="thumb-canvas" data-page=${page.pageIndex}></canvas>
                     <span>${messages.page} ${page.pageIndex + 1}</span>
+                    ${
+                      isPdf
+                        ? html`
+                            <div
+                              class="thumb-actions"
+                              @click=${(e: Event) => e.stopPropagation()}
+                            >
+                              <button
+                                class="thumb-action-btn"
+                                data-page-action="move-up"
+                                title=${messages.movePageUp}
+                                aria-label=${messages.movePageUp}
+                                ?disabled=${page.pageIndex === 0}
+                                @click=${() => props.onMovePage(page.pageIndex, page.pageIndex - 1)}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                class="thumb-action-btn"
+                                data-page-action="move-down"
+                                title=${messages.movePageDown}
+                                aria-label=${messages.movePageDown}
+                                ?disabled=${page.pageIndex >= doc.pageCount - 1}
+                                @click=${() => props.onMovePage(page.pageIndex, page.pageIndex + 1)}
+                              >
+                                ↓
+                              </button>
+                              <button
+                                class="thumb-action-btn"
+                                data-page-action="rotate"
+                                title=${messages.rotatePage}
+                                aria-label=${messages.rotatePage}
+                                @click=${() => props.onRotatePage(page.pageIndex)}
+                              >
+                                ↻
+                              </button>
+                              <button
+                                class="thumb-action-btn danger"
+                                data-page-action="delete"
+                                title=${messages.deletePage}
+                                aria-label=${messages.deletePage}
+                                ?disabled=${doc.pageCount <= 1}
+                                @click=${() => props.onDeletePage(page.pageIndex)}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          `
+                        : nothing
+                    }
                   </div>
                 `,
               )

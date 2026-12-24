@@ -1,0 +1,108 @@
+import { type DocumentInfo, enMessages } from "@vellum/core";
+import { nothing } from "lit";
+import { describe, expect, it, vi } from "vitest";
+import { renderViewerSidebar } from "../src/components/viewer-sidebar.js";
+import { buildSavedFileName } from "../src/controllers/document-io.js";
+
+function collectTemplates(value: unknown, out: string[] = []): string[] {
+  if (!value || value === nothing) return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectTemplates(item, out);
+    return out;
+  }
+  if (typeof value === "object" && "strings" in value && "values" in value) {
+    const tpl = value as { strings: TemplateStringsArray; values: unknown[] };
+    out.push(tpl.strings.join("__SLOT__"));
+    for (const nested of tpl.values) collectTemplates(nested, out);
+  }
+  return out;
+}
+
+function findDisabledFlags(
+  value: unknown,
+  out: Record<string, boolean> = {},
+): Record<string, boolean> {
+  if (!value || value === nothing) return out;
+  if (Array.isArray(value)) {
+    for (const item of value) findDisabledFlags(item, out);
+    return out;
+  }
+  if (typeof value === "object" && "strings" in value && "values" in value) {
+    const tpl = value as { strings: TemplateStringsArray; values: unknown[] };
+    let currentAction: string | null = null;
+    for (let i = 0; i < tpl.values.length; i++) {
+      const segment = tpl.strings[i] ?? "";
+      const actionMatch = segment.match(/data-page-action="([^"]+)"/);
+      if (actionMatch) currentAction = actionMatch[1];
+      if (currentAction && /\?disabled=$/.test(segment) && typeof tpl.values[i] === "boolean") {
+        out[currentAction] = tpl.values[i] as boolean;
+        currentAction = null;
+      }
+      findDisabledFlags(tpl.values[i], out);
+    }
+  }
+  return out;
+}
+
+describe("document-io helpers", () => {
+  it("builds edited PDF file names cleanly", () => {
+    expect(buildSavedFileName("contract.pdf")).toBe("contract-edited.pdf");
+    expect(buildSavedFileName("REPORT.PDF")).toBe("REPORT-edited.pdf");
+    expect(buildSavedFileName("notes")).toBe("notes-edited.pdf");
+    expect(buildSavedFileName("  ")).toBe("document-edited.pdf");
+    expect(buildSavedFileName(undefined)).toBe("document-edited.pdf");
+  });
+});
+
+describe("renderViewerSidebar page actions", () => {
+  const baseProps = {
+    messages: enMessages.ui,
+    currentPage: 1,
+    activeTab: "thumbnails" as const,
+    onSelectTab: vi.fn(),
+    onGoToPage: vi.fn(),
+    onRotatePage: vi.fn(),
+    onMovePage: vi.fn(),
+    onDeletePage: vi.fn(),
+  };
+
+  it("renders thumbnail page action controls for PDF documents", () => {
+    const pdfDoc: DocumentInfo = {
+      title: "sample.pdf",
+      mimeType: "application/pdf",
+      pageCount: 2,
+      pages: [
+        { pageIndex: 0, width: 600, height: 800, rotation: 0 },
+        { pageIndex: 1, width: 600, height: 800, rotation: 0 },
+      ],
+      outline: [],
+    };
+    const rendered = renderViewerSidebar({ ...baseProps, document: pdfDoc });
+    const joined = collectTemplates(rendered).join("\n");
+    expect(joined).toContain('data-page-action="move-up"');
+    expect(joined).toContain('data-page-action="move-down"');
+    expect(joined).toContain('data-page-action="rotate"');
+    expect(joined).toContain('data-page-action="delete"');
+  });
+
+  it("sets disabled states correctly for single-page PDF and hides controls for images", () => {
+    const singlePagePdf: DocumentInfo = {
+      title: "one.pdf",
+      mimeType: "application/pdf",
+      pageCount: 1,
+      pages: [{ pageIndex: 0, width: 600, height: 800, rotation: 0 }],
+      outline: [],
+    };
+    const renderedPdf = renderViewerSidebar({ ...baseProps, document: singlePagePdf });
+    const flags = findDisabledFlags(renderedPdf);
+    expect(flags["move-up"]).toBe(true);
+    expect(flags["move-down"]).toBe(true);
+    expect(flags.delete).toBe(true);
+
+    const imageDoc: DocumentInfo = { ...singlePagePdf, title: "a.png", mimeType: "image/png" };
+    const joinedImg = collectTemplates(
+      renderViewerSidebar({ ...baseProps, document: imageDoc }),
+    ).join("\n");
+    expect(joinedImg).not.toContain("thumb-actions");
+  });
+});

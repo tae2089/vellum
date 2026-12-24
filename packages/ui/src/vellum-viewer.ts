@@ -2,7 +2,6 @@ import {
   type AnnotationPoint,
   type DocumentSource,
   getMessages,
-  type PageTextContent,
   type SearchMatch,
   VellumEngine,
   type VellumLocale,
@@ -13,11 +12,10 @@ import { customElement, property, state } from "lit/decorators.js";
 import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
-import {
-  DEFAULT_MAX_CACHED_PAGES,
-  PageCacheController,
-} from "./controllers/page-cache-controller.js";
+import { buildSavedFileName, downloadBlob, takeSelectedFile } from "./controllers/document-io.js";
+import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
+import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
@@ -41,17 +39,13 @@ export class VellumViewerElement extends LitElement {
 
   private engine!: VellumEngine;
   private unsubscribe: (() => void) | null = null;
-  private observer: IntersectionObserver | null = null;
-  private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
-  private readonly inflightPages = new Set<number>();
-  private readonly pageTexts = new Map<number, PageTextContent>();
-  private readonly inflightTexts = new Set<number>();
+  private readonly renderer = new ViewportRenderController();
   private readonly search = new SearchController();
   private readonly annotations = new AnnotationController();
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.pageCache.setLimit(this.maxCachedPages);
+    this.renderer.setLimit(this.maxCachedPages);
     this.engine = new VellumEngine({ assetsPath: this.assetsPath, locale: this.locale });
     this.unsubscribe = this.engine.subscribe((next) => {
       this.viewerState = next;
@@ -61,16 +55,16 @@ export class VellumViewerElement extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.observer?.disconnect();
+    this.renderer.disconnect();
     this.resetCaches();
     this.unsubscribe?.();
     this.engine?.dispose();
   }
 
   protected updated(changed: Map<string, unknown>): void {
-    if (changed.has("maxCachedPages")) this.pageCache.setLimit(this.maxCachedPages);
+    if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
     if (changed.has("src") && this.src) void this.loadDocument(this.src);
-    if (changed.has("viewerState")) this.setupVirtualObserver();
+    if (changed.has("viewerState")) this.setupObserver(false);
   }
 
   getEngine(): VellumEngine {
@@ -87,6 +81,14 @@ export class VellumViewerElement extends LitElement {
     return count;
   }
 
+  async saveDocument(): Promise<Uint8Array> {
+    return this.engine.saveDocument();
+  }
+
+  async mergeDocument(source: DocumentSource): Promise<void> {
+    await this.runPageMutation(() => this.engine.mergeDocument(source));
+  }
+
   async loadDocument(source: DocumentSource): Promise<void> {
     this.resetCaches();
     try {
@@ -95,14 +97,16 @@ export class VellumViewerElement extends LitElement {
         new CustomEvent("document-load", { detail: doc, bubbles: true, composed: true }),
       );
       await this.updateComplete;
-      this.setupVirtualObserver(true);
-      void this.renderThumbnails();
+      this.setupObserver(true);
+      void this.renderer.renderThumbnails(
+        this.renderRoot,
+        doc,
+        this.engine,
+        this.viewerState.rotation,
+      );
       void this.annotations.syncFromEngine(this.engine).then(() => this.requestUpdate());
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.dispatchEvent(
-        new CustomEvent("viewer-error", { detail: { message }, bubbles: true, composed: true }),
-      );
+      this.emitError(err);
     }
   }
 
@@ -124,87 +128,37 @@ export class VellumViewerElement extends LitElement {
     );
   }
 
+  private emitError(err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.dispatchEvent(
+      new CustomEvent("viewer-error", { detail: { message }, bubbles: true, composed: true }),
+    );
+  }
+
   private resetCaches(): void {
-    this.clearPageCache();
-    this.pageTexts.clear();
-    this.inflightTexts.clear();
+    this.renderer.reset();
     this.search.clear();
     this.annotations.reset();
   }
 
-  private clearPageCache(): void {
-    this.pageCache.clear();
-    this.inflightPages.clear();
-  }
-
-  private setupVirtualObserver(forceRerender = false): void {
-    const viewport = this.renderRoot.querySelector<HTMLElement>(".viewport");
-    if (!viewport || !this.viewerState?.document) return;
-    if (forceRerender) this.clearPageCache();
-    this.observer?.disconnect();
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const el = entry.target as HTMLElement;
-          const idx = Number(el.dataset.page);
-          if (!Number.isFinite(idx) || !entry.isIntersecting) continue;
-          if (this.pageCache.has(idx)) this.pageCache.touch(idx);
-          else void this.renderVisiblePage(idx, el);
-        }
-      },
-      { root: viewport, rootMargin: "400px 0px" },
+  private setupObserver(forceRerender: boolean): void {
+    this.renderer.setupObserver(
+      this.renderRoot,
+      this.viewerState?.document ?? null,
+      this.engine,
+      () => this.requestUpdate(),
+      forceRerender,
     );
-    this.renderRoot.querySelectorAll<HTMLElement>(".page-slot").forEach((slot) => {
-      this.observer?.observe(slot);
-    });
   }
 
-  private async renderVisiblePage(pageIndex: number, slot: HTMLElement): Promise<void> {
-    if (this.pageCache.has(pageIndex) || this.inflightPages.has(pageIndex)) return;
-    const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
-    if (!canvas) return;
-    this.inflightPages.add(pageIndex);
+  private async runPageMutation(op: () => Promise<unknown>): Promise<void> {
     try {
-      await this.engine.renderPage(pageIndex, canvas);
-      this.pageCache.markRendered(pageIndex, canvas);
-      void this.loadPageText(pageIndex);
-    } catch {
-      this.pageCache.remove(pageIndex);
-    } finally {
-      this.inflightPages.delete(pageIndex);
-    }
-  }
-
-  private async loadPageText(pageIndex: number): Promise<void> {
-    if (this.pageTexts.has(pageIndex) || this.inflightTexts.has(pageIndex)) return;
-    this.inflightTexts.add(pageIndex);
-    try {
-      this.pageTexts.set(pageIndex, await this.engine.getPageText(pageIndex));
-      this.requestUpdate();
-    } catch {
-      // Ignore individual text extraction failures
-    } finally {
-      this.inflightTexts.delete(pageIndex);
-    }
-  }
-
-  private async renderThumbnails(): Promise<void> {
-    const doc = this.viewerState?.document;
-    if (!doc) return;
-    for (const canvas of this.renderRoot.querySelectorAll<HTMLCanvasElement>(".thumb-canvas")) {
-      const idx = Number(canvas.dataset.page);
-      const page = doc.pages[idx];
-      if (!page) continue;
-      const thumbScale = Math.min(140 / page.width, 0.35);
-      try {
-        await this.engine.renderPage(idx, canvas, {
-          scale: thumbScale,
-          rotation: this.viewerState.rotation,
-          devicePixelRatio: 1,
-        });
-      } catch {
-        // Ignore individual thumbnail failures
-      }
+      await op();
+      this.renderer.clearTexts();
+      this.search.clear();
+      this.triggerRerender();
+    } catch (err) {
+      this.emitError(err);
     }
   }
 
@@ -212,8 +166,7 @@ export class VellumViewerElement extends LitElement {
     const query = this.search.query.trim();
     if (!query) {
       this.search.clear();
-      this.requestUpdate();
-      return;
+      return this.requestUpdate();
     }
     this.search.setSearching(query);
     this.requestUpdate();
@@ -232,10 +185,15 @@ export class VellumViewerElement extends LitElement {
   }
 
   private triggerRerender(): void {
-    this.clearPageCache();
+    this.renderer.clearPageCache();
     void this.updateComplete.then(() => {
-      this.setupVirtualObserver(true);
-      void this.renderThumbnails();
+      this.setupObserver(true);
+      void this.renderer.renderThumbnails(
+        this.renderRoot,
+        this.viewerState?.document ?? null,
+        this.engine,
+        this.viewerState.rotation,
+      );
     });
   }
 
@@ -249,47 +207,36 @@ export class VellumViewerElement extends LitElement {
     this.triggerRerender();
   }
 
-  private handleFileInput(e: Event): void {
-    const input = e.target as HTMLInputElement;
-    if (input.files?.[0]) void this.loadDocument(input.files[0]);
-    input.value = "";
-  }
-
   private async handleXfdfExport(): Promise<void> {
     const xfdf = await this.exportXfdf();
     this.dispatchEvent(
       new CustomEvent("vellum-xfdf-export", { detail: { xfdf }, bubbles: true, composed: true }),
     );
-    const url = URL.createObjectURL(new Blob([xfdf], { type: "application/vnd.adobe.xfdf" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "annotations.xfdf";
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(xfdf, "application/vnd.adobe.xfdf", "annotations.xfdf");
   }
 
-  private async handleXfdfImport(e: Event): Promise<void> {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
+  private async handleSavePdf(): Promise<void> {
     try {
-      await this.importXfdf(await file.text());
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const bytes = await this.saveDocument();
       this.dispatchEvent(
-        new CustomEvent("viewer-error", { detail: { message }, bubbles: true, composed: true }),
+        new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
       );
+      downloadBlob(
+        new Uint8Array(bytes),
+        "application/pdf",
+        buildSavedFileName(this.viewerState?.document?.title),
+      );
+    } catch (err) {
+      this.emitError(err);
     }
   }
 
   private handleAnnotPointerStart(pageIndex: number, point: AnnotationPoint): void {
-    const fallback = getMessages(this.locale).ui.note;
     const immediate = this.annotations.startDraft(
       pageIndex,
       point,
       this.viewerState.rotation,
-      fallback,
+      getMessages(this.locale).ui.note,
     );
     if (immediate) this.emitMutation(this.annotations.addAnnotation(this.engine, immediate));
     else this.requestUpdate();
@@ -305,6 +252,10 @@ export class VellumViewerElement extends LitElement {
     void promise.then(() => this.requestUpdate());
   }
 
+  private pickFile(id: string): void {
+    this.renderRoot.querySelector<HTMLInputElement>(id)?.click();
+  }
+
   render() {
     return renderViewerShell({
       viewerState: this.viewerState,
@@ -313,7 +264,7 @@ export class VellumViewerElement extends LitElement {
       sidebarTab: this.sidebarTab,
       searchOpen: this.searchOpen,
       theme: this.theme,
-      pageTexts: this.pageTexts,
+      pageTexts: this.renderer.pageTexts,
       search: this.search,
       annotations: this.annotations,
       onToggleSidebar: () => {
@@ -326,11 +277,22 @@ export class VellumViewerElement extends LitElement {
         this.searchOpen = !this.searchOpen;
         if (!this.searchOpen) this.search.clear();
       },
-      onOpenFileClick: () =>
-        this.renderRoot.querySelector<HTMLInputElement>("#file-picker")?.click(),
-      onFileInputChange: (e) => this.handleFileInput(e),
+      onOpenFileClick: () => this.pickFile("#file-picker"),
+      onFileInputChange: (e) => {
+        const file = takeSelectedFile(e);
+        if (file) void this.loadDocument(file);
+      },
+      onMergePdfClick: () => this.pickFile("#merge-picker"),
+      onMergePdfFile: (e) => {
+        const file = takeSelectedFile(e);
+        if (file) void this.mergeDocument(file);
+      },
+      onSavePdf: () => void this.handleSavePdf(),
       onDropFile: (file) => void this.loadDocument(file),
       onGoToPage: (p) => this.goToPage(p),
+      onRotatePage: (p) => void this.runPageMutation(() => this.engine.rotatePage(p, 90)),
+      onMovePage: (from, to) => void this.runPageMutation(() => this.engine.movePage(from, to)),
+      onDeletePage: (p) => void this.runPageMutation(() => this.engine.deletePage(p)),
       onZoomChange: (d) => {
         this.engine.setZoom(this.viewerState.zoom + d);
         this.triggerRerender();
@@ -373,9 +335,16 @@ export class VellumViewerElement extends LitElement {
       onRedo: () => this.emitMutation(this.annotations.redo(this.engine)),
       onDeleteAnnotation: () => this.emitMutation(this.annotations.removeSelected(this.engine)),
       onExportXfdf: () => void this.handleXfdfExport(),
-      onImportXfdfClick: () =>
-        this.renderRoot.querySelector<HTMLInputElement>("#xfdf-picker")?.click(),
-      onImportXfdfFile: (e) => void this.handleXfdfImport(e),
+      onImportXfdfClick: () => this.pickFile("#xfdf-picker"),
+      onImportXfdfFile: (e) => {
+        const file = takeSelectedFile(e);
+        if (file) {
+          void file
+            .text()
+            .then((xml) => this.importXfdf(xml))
+            .catch((err) => this.emitError(err));
+        }
+      },
       onSelectAnnotation: (id) => {
         this.annotations.selectAnnotation(id);
         this.requestUpdate();

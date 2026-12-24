@@ -11,6 +11,9 @@ export interface ViewerToolbarProps {
   onToggleSearch: () => void;
   onOpenFileClick: () => void;
   onFileInputChange: (event: Event) => void;
+  onMergePdfClick: () => void;
+  onMergePdfFile: (event: Event) => void;
+  onSavePdf: () => void;
   onGoToPage: (pageNumber: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
@@ -22,6 +25,7 @@ export interface ViewerToolbarProps {
 export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
   const { viewerState, messages, sidebarOpen, theme } = props;
   const doc = viewerState?.document;
+  const isPdf = doc?.mimeType === "application/pdf";
   const pageCount = doc?.pageCount ?? 0;
 
   return html`
@@ -37,6 +41,18 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
           accept=".pdf,image/png,image/jpeg,image/webp,image/gif"
           @change=${props.onFileInputChange}
         />
+        <button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
+          ${messages.mergePdf}
+        </button>
+        <input
+          id="merge-picker"
+          type="file"
+          accept=".pdf,application/pdf"
+          @change=${props.onMergePdfFile}
+        />
+        <button data-action="save-pdf" ?disabled=${!isPdf} @click=${props.onSavePdf}>
+          ${messages.savePdf}
+        </button>
         <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
           SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
         </span>
