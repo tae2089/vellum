@@ -78,7 +78,7 @@ Host App (React / Vue / Angular / Vanilla)
           ▼  (postMessage / Transferable / SharedArrayBuffer)
        Dedicated Web Worker
           ├── pdfium.js + pdfium.wasm (prebuilt PDFium 162, _FPDF_*): Page rendering, CJK fonts, Outline, Text, AcroForm, Redaction
-          └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, HWPX/DOCX IR, SHA-256 signature verification, content-stream redaction
+          └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, HWPX/DOCX IR, CMS/PKCS#7 RSA/ECDSA & X.509 signature verification, content-stream redaction
 ```
 
 > Note: `native/pdfium_bridge.cpp` is retained as a reference for optional custom single-WASM builds if a self-compiled `libpdfium.a` is ever introduced later.
