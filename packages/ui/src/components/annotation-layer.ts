@@ -74,6 +74,38 @@ function renderAnnotationItem(
         `;
       })}`;
     }
+    case "underline":
+    case "strikeOut": {
+      const quads = annot.kind.quads.length > 0 ? annot.kind.quads : [annot.rect];
+      const cls = annot.kind.type === "underline" ? "annot-underline" : "annot-strikeout";
+      const type = annot.kind.type;
+      return html`${quads.map((quad) => {
+        const display = toDisplayRect(quad, rotation);
+        return html`
+          <div
+            class="annot-item ${cls} ${selectedClass}"
+            data-annot-id=${annot.id}
+            data-annot-type=${type}
+            style="${rectCss(display)};color:${toRgba(annot.color)};"
+            @click=${selectClick}
+          ></div>
+        `;
+      })}`;
+    }
+    case "freeText": {
+      const display = toDisplayRect(annot.rect, rotation);
+      return html`
+        <div
+          class="annot-item annot-freetext ${selectedClass}"
+          data-annot-id=${annot.id}
+          data-annot-type="freeText"
+          style="${rectCss(display)};color:${toRgba(annot.color)};"
+          @click=${selectClick}
+        >
+          ${annot.kind.text}
+        </div>
+      `;
+    }
     case "rectangle": {
       const display = toDisplayRect(annot.rect, rotation);
       const borderWidth = Math.max(1.5, annot.kind.strokeWidth * 600);

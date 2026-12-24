@@ -1,4 +1,10 @@
-import type { DocumentInfo, PageTextContent, Rotation, VellumEngine } from "@vellum/core";
+import type {
+  DocumentInfo,
+  FormField,
+  PageTextContent,
+  Rotation,
+  VellumEngine,
+} from "@vellum/core";
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
 
 export class ViewportRenderController {
@@ -7,6 +13,7 @@ export class ViewportRenderController {
   private readonly inflightPages = new Set<number>();
   private readonly inflightTexts = new Set<number>();
   readonly pageTexts = new Map<number, PageTextContent>();
+  readonly pageFormFields = new Map<number, FormField[]>();
 
   setLimit(limit: number): void {
     this.pageCache.setLimit(limit);
@@ -24,6 +31,7 @@ export class ViewportRenderController {
 
   clearTexts(): void {
     this.pageTexts.clear();
+    this.pageFormFields.clear();
     this.inflightTexts.clear();
   }
 
@@ -92,13 +100,33 @@ export class ViewportRenderController {
     if (this.pageTexts.has(pageIndex) || this.inflightTexts.has(pageIndex)) return;
     this.inflightTexts.add(pageIndex);
     try {
-      this.pageTexts.set(pageIndex, await engine.getPageText(pageIndex));
+      const [text, fields] = await Promise.all([
+        engine.getPageText(pageIndex),
+        engine.getFormFields(pageIndex),
+      ]);
+      this.pageTexts.set(pageIndex, text);
+      this.pageFormFields.set(pageIndex, fields);
       onTextLoaded();
     } catch {
       // Ignore individual text extraction failures
     } finally {
       this.inflightTexts.delete(pageIndex);
     }
+  }
+
+  updateFormField(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+    engine: VellumEngine,
+    onError: (err: unknown) => void,
+  ): void {
+    const field = this.pageFormFields.get(pageIndex)?.find((f) => f.annotIndex === annotIndex);
+    if (field) {
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = value;
+    }
+    void engine.setFormFieldValue(pageIndex, annotIndex, value).catch(onError);
   }
 
   async renderThumbnails(

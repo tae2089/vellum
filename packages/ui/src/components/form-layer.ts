@@ -1,0 +1,91 @@
+import type { FormField, Rotation } from "@vellum/core";
+import { html, nothing, type TemplateResult } from "lit";
+
+export type FormFieldChangeHandler = (
+  pageIndex: number,
+  annotIndex: number,
+  value: string | boolean,
+) => void;
+
+function fieldStyle(field: FormField): string {
+  const { left, top, width, height } = field.rect;
+  return [
+    `left:${(left * 100).toFixed(4)}%`,
+    `top:${(top * 100).toFixed(4)}%`,
+    `width:${(width * 100).toFixed(4)}%`,
+    `height:${(height * 100).toFixed(4)}%`,
+  ].join(";");
+}
+
+function renderFieldControl(
+  field: FormField,
+  onChange: FormFieldChangeHandler,
+): TemplateResult | typeof nothing {
+  const style = fieldStyle(field);
+  if (field.type === "text") {
+    return html`
+      <input
+        class="form-field-input"
+        type="text"
+        data-field-name=${field.name}
+        data-annot-index=${field.annotIndex}
+        .value=${field.value}
+        ?disabled=${field.readOnly}
+        aria-label=${field.name || "Text field"}
+        style=${style}
+        @change=${(e: Event) =>
+          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLInputElement).value)}
+      />
+    `;
+  }
+  if (field.type === "checkbox" || field.type === "radio") {
+    return html`
+      <input
+        class="form-field-checkbox"
+        type=${field.type === "radio" ? "radio" : "checkbox"}
+        data-field-name=${field.name}
+        data-annot-index=${field.annotIndex}
+        .checked=${field.checked}
+        ?disabled=${field.readOnly}
+        aria-label=${field.name || "Checkbox field"}
+        style=${style}
+        @change=${(e: Event) =>
+          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLInputElement).checked)}
+      />
+    `;
+  }
+  if (field.type === "select") {
+    return html`
+      <select
+        class="form-field-select"
+        data-field-name=${field.name}
+        data-annot-index=${field.annotIndex}
+        ?disabled=${field.readOnly}
+        aria-label=${field.name || "Select field"}
+        style=${style}
+        @change=${(e: Event) =>
+          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLSelectElement).value)}
+      >
+        ${field.options.map(
+          (opt) => html`<option value=${opt} ?selected=${opt === field.value}>${opt}</option>`,
+        )}
+      </select>
+    `;
+  }
+  return nothing;
+}
+
+export function renderFormLayer(
+  fields: FormField[] | undefined,
+  rotation: Rotation,
+  onChange: FormFieldChangeHandler,
+): TemplateResult | typeof nothing {
+  if (!fields || fields.length === 0 || rotation !== 0) {
+    return nothing;
+  }
+  return html`
+    <div class="form-layer" part="form-layer">
+      ${fields.map((field) => renderFieldControl(field, onChange))}
+    </div>
+  `;
+}

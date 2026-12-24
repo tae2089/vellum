@@ -24,8 +24,11 @@ export interface AnnotationToolbarProps {
 const TOOL_ORDER: AnnotationTool[] = [
   "select",
   "highlight",
+  "underline",
+  "strikeOut",
   "rectangle",
   "ink",
+  "freeText",
   "note",
   "signature",
   "redact",
@@ -37,10 +40,16 @@ function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
       return messages.select;
     case "highlight":
       return messages.highlight;
+    case "underline":
+      return messages.underline;
+    case "strikeOut":
+      return messages.strikeOut;
     case "rectangle":
       return messages.rectangle;
     case "ink":
       return messages.ink;
+    case "freeText":
+      return messages.freeText;
     case "note":
       return messages.note;
     case "signature":
@@ -69,14 +78,14 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
           `,
         )}
         ${
-          tool === "note"
+          tool === "note" || tool === "freeText"
             ? html`
                 <input
                   class="note-input"
                   type="text"
                   .value=${noteText}
-                  placeholder=${messages.notePlaceholder}
-                  aria-label=${messages.note}
+                  placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
+                  aria-label=${tool === "freeText" ? messages.freeText : messages.note}
                   @input=${(e: Event) =>
                     props.onNoteTextChange((e.target as HTMLInputElement).value)}
                 />

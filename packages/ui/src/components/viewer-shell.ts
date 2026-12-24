@@ -1,8 +1,15 @@
-import type { AnnotationPoint, PageTextContent, VellumUiMessages, ViewerState } from "@vellum/core";
+import type {
+  AnnotationPoint,
+  FormField,
+  PageTextContent,
+  VellumUiMessages,
+  ViewerState,
+} from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
+import type { FormFieldChangeHandler } from "./form-layer.js";
 import "./password-modal.js";
 import { renderSearchBar } from "./search-bar.js";
 import "./signature-modal.js";
@@ -22,6 +29,8 @@ export interface ViewerShellProps {
   redacting: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
+  pageFormFields: Map<number, FormField[]>;
+  onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
   onToggleSidebar: () => void;
@@ -32,6 +41,7 @@ export interface ViewerShellProps {
   onMergePdfClick: () => void;
   onMergePdfFile: (event: Event) => void;
   onSavePdf: () => void;
+  onFlattenPdf: () => void;
   onDropFile: (file: File) => void;
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
@@ -84,6 +94,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onMergePdfClick: props.onMergePdfClick,
       onMergePdfFile: props.onMergePdfFile,
       onSavePdf: props.onSavePdf,
+      onFlattenPdf: props.onFlattenPdf,
       onGoToPage: props.onGoToPage,
       onZoomChange: props.onZoomChange,
       onFitWidth: props.onFitWidth,
@@ -177,6 +188,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           loadingLabel: messages.loadingDocument,
           emptyHint: messages.emptyHint,
           pageTexts: props.pageTexts,
+          pageFormFields: props.pageFormFields,
+          onFormFieldChange: props.onFormFieldChange,
           search: props.search,
           annotations: props.annotations,
           annotationHandlers: {

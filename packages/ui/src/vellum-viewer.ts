@@ -4,6 +4,7 @@ import {
   getMessages,
   type LoadDocumentOptions,
   type RedactionResult,
+  type SaveDocumentOptions,
   type SearchMatch,
   VellumEngine,
   type VellumLocale,
@@ -18,7 +19,7 @@ import { dispatchPdfSave, dispatchXfdfExport } from "./controllers/document-io.j
 import { dispatchViewerShortcut } from "./controllers/keyboard-controller.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
-import { buildViewerShellProps } from "./controllers/viewer-shell-props.js";
+import { buildViewerShellProps, isInvalidPasswordError } from "./controllers/viewer-shell-props.js";
 import {
   computeFitWidthZoom,
   focusSearchInput,
@@ -99,8 +100,8 @@ export class VellumViewerElement extends LitElement {
     return count;
   }
 
-  async saveDocument(): Promise<Uint8Array> {
-    return this.engine.saveDocument();
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    return this.engine.saveDocument(options);
   }
 
   async mergeDocument(source: DocumentSource): Promise<void> {
@@ -139,8 +140,7 @@ export class VellumViewerElement extends LitElement {
       );
       void this.annotations.syncFromEngine(this.engine).then(() => this.requestUpdate());
     } catch (err) {
-      const code = (err as { code?: string } | null)?.code ?? this.viewerState?.errorCode;
-      if (code === "INVALID_PASSWORD") {
+      if (isInvalidPasswordError(err, this.viewerState?.errorCode)) {
         this.pendingPasswordSource = { source, options };
         this.passwordModalOpen = true;
         this.passwordError =
@@ -198,21 +198,11 @@ export class VellumViewerElement extends LitElement {
   }
 
   private async runSearch(): Promise<void> {
-    const query = this.search.query.trim();
-    if (!query) {
-      this.search.clear();
-      return this.requestUpdate();
-    }
-    this.search.setSearching(query);
-    this.requestUpdate();
-    try {
-      const active = this.search.setResult(await this.engine.search(query));
-      this.requestUpdate();
-      this.focusSearchMatch(active);
-    } catch {
-      this.search.setResult({ query, matches: [] });
-      this.requestUpdate();
-    }
+    await this.search.execute(
+      this.engine,
+      () => this.requestUpdate(),
+      (m) => this.focusSearchMatch(m),
+    );
   }
 
   private focusSearchMatch(match: SearchMatch | null): void {
@@ -287,9 +277,9 @@ export class VellumViewerElement extends LitElement {
     dispatchXfdfExport(this, await this.exportXfdf());
   }
 
-  private async handleSavePdf(): Promise<void> {
+  private async handleSavePdf(options?: SaveDocumentOptions): Promise<void> {
     try {
-      dispatchPdfSave(this, await this.saveDocument(), this.viewerState?.document?.title);
+      dispatchPdfSave(this, await this.saveDocument(options), this.viewerState?.document?.title);
     } catch (err) {
       this.emitError(err);
     }
@@ -316,6 +306,18 @@ export class VellumViewerElement extends LitElement {
     void promise.then(() => this.requestUpdate());
   }
 
+  private submitPassword(password: string): void {
+    if (this.pendingPasswordSource)
+      void this.loadDocument(this.pendingPasswordSource.source, {
+        ...this.pendingPasswordSource.options,
+        password,
+      });
+  }
+  private cancelPassword(): void {
+    this.passwordModalOpen = false;
+    this.passwordError = "";
+    this.pendingPasswordSource = null;
+  }
   private pickFile(id: string): void {
     this.renderRoot.querySelector<HTMLInputElement>(id)?.click();
   }
@@ -334,6 +336,9 @@ export class VellumViewerElement extends LitElement {
         redacting: this.redacting,
         theme: this.theme,
         pageTexts: this.renderer.pageTexts,
+        pageFormFields: this.renderer.pageFormFields,
+        onFormFieldChange: (p, a, v) =>
+          this.renderer.updateFormField(p, a, v, this.engine, (e) => this.emitError(e)),
         search: this.search,
         annotations: this.annotations,
         engine: this.engine,
@@ -354,6 +359,7 @@ export class VellumViewerElement extends LitElement {
         loadDocument: (source) => this.loadDocument(source),
         mergeDocument: (source) => this.mergeDocument(source),
         savePdf: () => void this.handleSavePdf(),
+        flattenPdf: () => void this.handleSavePdf({ includeAnnotations: true, flatten: true }),
         goToPage: (p) => this.goToPage(p),
         runPageMutation: (op) => this.runPageMutation(op),
         triggerRerender: () => this.triggerRerender(),
@@ -370,15 +376,8 @@ export class VellumViewerElement extends LitElement {
           this.requestUpdate();
         },
         closeSignatureModal: () => this.closeSignatureModal(),
-        submitPassword: (password) => {
-          const pending = this.pendingPasswordSource;
-          if (pending) void this.loadDocument(pending.source, { ...pending.options, password });
-        },
-        cancelPassword: () => {
-          this.passwordModalOpen = false;
-          this.passwordError = "";
-          this.pendingPasswordSource = null;
-        },
+        submitPassword: (p) => this.submitPassword(p),
+        cancelPassword: () => this.cancelPassword(),
         emitMutation: (promise) => this.emitMutation(promise),
         applyRedactions: () => this.applyRedactions(),
         exportXfdf: () => void this.handleXfdfExport(),
