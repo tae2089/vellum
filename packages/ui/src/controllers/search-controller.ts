@@ -22,6 +22,15 @@ export class SearchController {
     return this.activeIndex >= 0 ? (this.matches[this.activeIndex] ?? null) : null;
   }
 
+  setQuery(query: string): void {
+    if (query !== this.query) {
+      this.searchEpoch += 1;
+      this.searching = false;
+    }
+    this.query = query;
+    this.hasSearched = false;
+  }
+
   setSearching(query: string): void {
     this.query = query;
     this.searching = true;
