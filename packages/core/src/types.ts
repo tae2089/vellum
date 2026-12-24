@@ -111,6 +111,23 @@ export interface SaveDocumentOptions {
   flatten?: boolean;
 }
 
+export interface PdfSignatureInfo {
+  index: number;
+  byteRange: [number, number, number, number];
+  validByteRange: boolean;
+  coversWholeDocument: boolean;
+  hasPkcs7Payload: boolean;
+  contentsByteLength: number;
+  digestSha256: string | null;
+  status: string;
+}
+
+export interface PdfSignatureReport {
+  hasSignatures: boolean;
+  allValidStructure: boolean;
+  signatures: PdfSignatureInfo[];
+}
+
 export interface DocumentAdapter {
   readonly id: string;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
@@ -143,6 +160,7 @@ export interface DocumentAdapter {
   ): Promise<boolean>;
   getPageLinks?(pageIndex: number): Promise<PageLink[]>;
   extractPages?(pageIndices: number[]): Promise<Uint8Array>;
+  verifySignatures?(): Promise<PdfSignatureReport>;
   dispose(): void;
 }
 

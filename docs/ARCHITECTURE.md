@@ -10,7 +10,7 @@ Vellum is a multi-framework, high-performance web document viewer SDK inspired b
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | **Core Engine**             | **Dual WASM inside Dedicated Web Worker**: prebuilt PDFium (`pdfium.js` + `pdfium.wasm`) + Rust (`vellum_core.mjs` + `vellum_core.wasm`) | Fast reproducible builds tracking latest PDFium binaries while keeping Rust domain/XFDF/search logic isolated in WASM |
 | **Threading Model**         | **Dedicated Web Worker + Transferable / `SharedArrayBuffer`**                                                                            | Non-blocking UI thread; ready for multi-worker pool scaling; host apps serve COOP/COEP headers when SAB is enabled    |
-| **Document Formats**        | **v1**: PDF + Images (`PNG`, `JPG`, `WebP`) client-side; pluggable `DocumentAdapter` for future Office/HWP                               | Keeps v1 fast and self-contained while preventing format lock-in                                                      |
+| **Document Formats**        | PDF + Images (`PNG`, `JPG`, `WebP`, `GIF`) + **HWPX/DOCX** (`OfficeDocumentAdapter`); pluggable `DocumentAdapter`                        | Keeps core fast and self-contained while supporting Korean/global office docs without heavy runtimes                  |
 | **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + thin `@vellum/react` & `@vellum/vue` wrappers                    | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
 | **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export  | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                    |
 | **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                                | 100% offline and air-gapped / intranet compatible                                                                     |
@@ -70,12 +70,13 @@ Host App (React / Vue / Angular / Vanilla)
 @vellum/core (Headless TS SDK)
    ├── DocumentManager & ViewportController (Virtual Scroll, Zoom, Rotation)
    ├── ImageDocumentAdapter (PNG/JPG/WebP via createImageBitmap)
+   ├── OfficeDocumentAdapter (ZIP + HWPX/DOCX IR parser, canvas renderer, search)
    └── PdfDocumentAdapter (assetsPath WASM loader + Dedicated Web Worker Bridge)
           │
           ▼  (postMessage / Transferable / SharedArrayBuffer)
        Dedicated Web Worker
           ├── pdfium.js + pdfium.wasm (prebuilt PDFium 162, _FPDF_*): Page rendering, CJK fonts, Outline, Text, AcroForm, Redaction
-          └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, Search index
+          └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, HWPX/DOCX IR, SHA-256 signature verification, content-stream redaction
 ```
 
 > Note: `native/pdfium_bridge.cpp` is retained as a reference for optional custom single-WASM builds if a self-compiled `libpdfium.a` is ever introduced later.
@@ -135,8 +136,20 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Next (`v0.1.0` Stabilization — Phase 9)
+### Completed Post-v1 Expansion (`Phases 9–12`)
 
-- Large-document (100–300p+) / CJK / scanned / encrypted PDF stress & memory profiling
-- Cross-browser bug fixes across Chrome, Safari, and Firefox and `v0.1.0` release tag
-- Future adapters (Office/HWP), multi-worker tile pool, and streaming `FPDF_LoadCustomDocument`
+- **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
+  - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
+- **Phase 10 — Rust Inverted-Index & Regex Search Engine** (Done)
+  - `crates/vellum-core/src/{mini_regex,search_index}.rs` + `search_ffi.rs` (`_vellum_rs_index_*`)
+  - `search-index-bridge.ts` and `SearchOptions` (`wholeWord`, `regex`)
+- **Phase 11 — Rust HWPX/DOCX Parser & `OfficeDocumentAdapter`** (Done)
+  - `crates/vellum-core/src/office.rs` + `office_ffi.rs` (`_vellum_rs_parse_office_xml`)
+  - `packages/core/src/adapters/{office-zip,office-adapter}.ts` registered in `VellumEngine`
+- **Phase 12 — Rust PDF Digital Signature Verification & Content-Stream Redaction** (Done)
+  - Zero-dependency FIPS 180-4 SHA-256 (`sha256.rs`), `/ByteRange` + `/Contents` PKCS#7 structural verifier (`signature_verify.rs`), and `BT ... ET` literal-string precision redactor (`content_stream.rs`)
+  - `security_ffi.rs`, `security-bridge.ts`, and `VellumEngine.verifySignatures()` Worker RPC
+
+### Future Roadmap
+
+- X.509 CA trust-chain verification, multi-worker tile pool, and streaming `FPDF_LoadCustomDocument`

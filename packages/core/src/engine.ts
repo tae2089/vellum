@@ -18,6 +18,7 @@ import type {
   LoadDocumentOptions,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   RenderOptions,
   Rotation,
   SaveDocumentOptions,
@@ -297,13 +298,16 @@ export class VellumEngine {
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     const adapter = this.requireAdapter();
-    if (!adapter.saveDocument) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support saving documents.",
-      );
-    }
+    if (!adapter.saveDocument)
+      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter cannot save documents.");
     return adapter.saveDocument(options);
+  }
+
+  async verifySignatures(): Promise<PdfSignatureReport> {
+    const adapter = this.requireAdapter();
+    if (!adapter.verifySignatures)
+      return { hasSignatures: false, allValidStructure: false, signatures: [] };
+    return adapter.verifySignatures();
   }
 
   async getFormFields(pageIndex: number): Promise<FormField[]> {
@@ -330,12 +334,8 @@ export class VellumEngine {
 
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
     const adapter = this.requireAdapter();
-    if (!adapter.extractPages) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Active adapter does not support extracting pages.",
-      );
-    }
+    if (!adapter.extractPages)
+      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter cannot extract pages.");
     return adapter.extractPages(pageIndices);
   }
 

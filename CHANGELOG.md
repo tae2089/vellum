@@ -2,6 +2,14 @@
 
 All notable changes to **Vellum** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Phase 10 — Rust Inverted-Index & Regex Search Engine**: Added `mini_regex.rs`, `search_index.rs`, `search_ffi.rs` (`_vellum_rs_index_*`), `search-index-bridge.ts`, and `wholeWord`/`regex` options in `SearchOptions`; extracted `pdfium-outline.ts`.
+- **Phase 11 — Rust HWPX/DOCX Parser & `OfficeDocumentAdapter`**: Added zero-dependency `office.rs` + `office_ffi.rs` (`_vellum_rs_parse_office_xml`), minimal ZIP reader (`office-zip.ts`, Stored/Deflate), and `OfficeDocumentAdapter` registered in `VellumEngine`.
+- **Phase 12 — Rust PDF Signature Verification & Content-Stream Redaction**: Added zero-dependency FIPS 180-4 `sha256.rs`, `/ByteRange` + `/Contents` PKCS#7 structural verifier (`signature_verify.rs`), character-level `BT ... ET` literal-string redactor (`content_stream.rs`), `security_ffi.rs`, `security-bridge.ts`, and `VellumEngine.verifySignatures()` Worker RPC.
+
 ## [0.1.0] - 2026-12-24
 
 Initial public release covering Phases 1–9 of the Dual-WASM Dedicated Web Worker document viewer SDK.

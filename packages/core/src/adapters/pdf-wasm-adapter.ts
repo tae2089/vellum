@@ -14,6 +14,7 @@ import type {
   PageInfo,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   RenderOptions,
   SaveDocumentOptions,
   SearchOptions,
@@ -239,6 +240,11 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     this.ensureLoaded();
     return this.workerClient.applyRedactions(regions);
+  }
+
+  async verifySignatures(): Promise<PdfSignatureReport> {
+    this.ensureLoaded();
+    return this.workerClient.verifySignatures();
   }
 
   dispose(): void {

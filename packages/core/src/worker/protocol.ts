@@ -10,6 +10,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   Rotation,
   SaveDocumentOptions,
   SearchOptions,
@@ -56,6 +57,7 @@ export type WorkerRequest =
     }
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
+  | { id: number; type: "verifySignatures" }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -82,6 +84,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "setFormFieldValue"; updated: boolean }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
+  | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

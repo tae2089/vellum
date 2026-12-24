@@ -272,6 +272,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }
+      case "verifySignatures": {
+        const report = runtime.verifySignatures();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "verifySignatures", report });
+        return;
+      }
       case "close": {
         runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
