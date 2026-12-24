@@ -34,11 +34,13 @@ function collectMergeVisibility(
   const mergeByOrigin = new Map<string, XlsxMergeRange>();
   const hiddenCells = new Set<string>();
   for (const m of merges) {
-    if (m.endRow < safeStart || m.startRow >= safeEnd) continue;
+    if (m.endRow < safeStart || m.startRow >= safeEnd || m.startCol > maxRenderedCol) continue;
     mergeByOrigin.set(`${m.startRow}:${m.startCol}`, m);
+    const startR = Math.max(m.startRow, safeStart);
     const endR = Math.min(m.endRow, safeEnd - 1);
     const endC = Math.min(m.endCol, maxRenderedCol);
-    for (let r = Math.max(m.startRow, safeStart); r <= endR; r++) {
+    if ((endR - startR + 1) * (endC - m.startCol + 1) > 50_000) continue;
+    for (let r = startR; r <= endR; r++) {
       for (let c = m.startCol; c <= endC; c++) {
         if (r !== m.startRow || c !== m.startCol) hiddenCells.add(`${r}:${c}`);
       }

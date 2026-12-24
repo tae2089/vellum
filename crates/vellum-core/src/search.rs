@@ -25,6 +25,18 @@ fn extract_snippet(chars: &[char], start: usize, len: usize) -> String {
     chars[from..to].iter().collect()
 }
 
+fn build_lower_with_map(original_chars: &[char]) -> (Vec<char>, Vec<usize>) {
+    let mut folded = Vec::with_capacity(original_chars.len());
+    let mut map = Vec::with_capacity(original_chars.len());
+    for (orig_idx, ch) in original_chars.iter().enumerate() {
+        for lower in ch.to_lowercase() {
+            folded.push(lower);
+            map.push(orig_idx);
+        }
+    }
+    (folded, map)
+}
+
 fn find_page_matches(
     page_index: u32,
     page_text: &str,
@@ -32,13 +44,10 @@ fn find_page_matches(
     case_sensitive: bool,
 ) -> Vec<TextMatchRange> {
     let original_chars: Vec<char> = page_text.chars().collect();
-    let haystack: Vec<char> = if case_sensitive {
-        original_chars.clone()
+    let (haystack, hay_to_orig) = if case_sensitive {
+        (original_chars.clone(), (0..original_chars.len()).collect())
     } else {
-        original_chars
-            .iter()
-            .flat_map(|ch| ch.to_lowercase())
-            .collect()
+        build_lower_with_map(&original_chars)
     };
 
     if needle_chars.is_empty() || haystack.len() < needle_chars.len() {
@@ -49,12 +58,14 @@ fn find_page_matches(
     let mut cursor = 0;
     while cursor + needle_chars.len() <= haystack.len() {
         if haystack[cursor..cursor + needle_chars.len()] == *needle_chars {
-            let safe_start = cursor.min(original_chars.len());
-            let snippet = extract_snippet(&original_chars, safe_start, needle_chars.len());
+            let orig_start = hay_to_orig[cursor];
+            let orig_end = hay_to_orig[cursor + needle_chars.len() - 1] + 1;
+            let orig_len = orig_end - orig_start;
+            let snippet = extract_snippet(&original_chars, orig_start, orig_len);
             matches.push(TextMatchRange {
                 page_index,
-                start_char: safe_start,
-                char_len: needle_chars.len(),
+                start_char: orig_start,
+                char_len: orig_len,
                 snippet,
             });
             cursor += needle_chars.len();
@@ -146,5 +157,23 @@ mod tests {
             },
         );
         assert_eq!(matches, Vec::<TextMatchRange>::new());
+    }
+
+    #[test]
+    fn maps_unicode_case_folding_offsets_back_to_original_chars() {
+        let prefix = format!("{} secret ", "İ".repeat(12));
+        let text = format!("{prefix}target");
+        let expected_start = prefix.chars().count();
+        let pages = [text.as_str()];
+        let matches = search_pages(
+            &pages,
+            &SearchQuery {
+                query: "target".to_string(),
+                case_sensitive: false,
+            },
+        );
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].start_char, expected_start);
+        assert_eq!(matches[0].char_len, 6);
     }
 }

@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationColor, Rotation } from "@vellum/core";
+import {
+  type Annotation,
+  type AnnotationColor,
+  isSafeAnnotationImageDataUrl,
+  type Rotation,
+} from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { toDisplayPoint, toDisplayRect } from "../controllers/annotation-controller.js";
 
@@ -36,7 +41,7 @@ export function renderExtendedShape(
           @click=${selectClick}
         >
           ${
-            annot.kind.imageDataUrl
+            isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)
               ? html`<img class="annot-signature-img" src=${annot.kind.imageDataUrl} alt=${annot.kind.label} draggable="false" />`
               : annot.kind.label
           }

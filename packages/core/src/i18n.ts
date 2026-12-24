@@ -70,6 +70,7 @@ export interface VellumUiMessages {
   wholeWord: string;
   regex: string;
   signatureValid: string;
+  signatureUnverified: string;
   signatureModified: string;
   signatureInvalid: string;
   signatureDetails: string;
@@ -187,7 +188,8 @@ export const koMessages: VellumMessages = {
     redactAllMatches: "검색어 일괄 삭제",
     wholeWord: "단어 일치",
     regex: "정규식",
-    signatureValid: "서명 구조 유효",
+    signatureValid: "서명 있음 (검증 안 됨)",
+    signatureUnverified: "서명 있음 (검증 안 됨)",
     signatureModified: "서명 후 변조됨",
     signatureInvalid: "서명 형식 오류",
     signatureDetails: "디지털 서명 정보",
@@ -301,7 +303,8 @@ export const enMessages: VellumMessages = {
     redactAllMatches: "Redact Matches",
     wholeWord: "Whole Word",
     regex: "Regex",
-    signatureValid: "Signature Valid",
+    signatureValid: "Signed (Unverified)",
+    signatureUnverified: "Signed (Unverified)",
     signatureModified: "Modified After Signing",
     signatureInvalid: "Invalid Signature",
     signatureDetails: "Digital Signature Details",

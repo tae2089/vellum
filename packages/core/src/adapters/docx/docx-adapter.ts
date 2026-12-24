@@ -13,10 +13,10 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../../types.js";
+import { parseDocxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import { type DocxLayoutPage, layoutDocxDocument } from "./docx-layout.js";
-import { parseDocxArchive } from "./docx-parser.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -69,7 +69,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
-    const parsed = await parseDocxArchive(source.bytes, source.fileName);
+    const parsed = await parseDocxOffThread(source.bytes, source.fileName);
     this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
     if (options.customFontUrl) {
       const families = collectDocxFontFamilies(parsed);

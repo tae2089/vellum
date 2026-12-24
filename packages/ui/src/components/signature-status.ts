@@ -2,7 +2,10 @@ import type { PdfSignatureInfo, PdfSignatureReport, VellumUiMessages } from "@ve
 import { html, nothing, type TemplateResult } from "lit";
 
 function statusLabel(sig: PdfSignatureInfo, messages: VellumUiMessages): string {
-  if (sig.status === "valid_structure") return messages.signatureValid;
+  if (sig.cryptographicallyVerified === true) return messages.signatureValid;
+  if (sig.status === "unverified" || sig.status === "valid_structure") {
+    return messages.signatureUnverified;
+  }
   if (sig.status === "modified_after_signing") return messages.signatureModified;
   return messages.signatureInvalid;
 }
@@ -16,11 +19,17 @@ export function renderSignatureBadge(
   if (!report?.hasSignatures) {
     return nothing;
   }
-  const ok = report.allValidStructure;
-  const label = ok ? messages.signatureValid : messages.signatureModified;
+  const cryptoOk = report.allCryptographicallyVerified === true;
+  const structOk = report.allValidStructure;
+  const tone = cryptoOk ? "ok" : structOk ? "neutral" : "warn";
+  const label = cryptoOk
+    ? messages.signatureValid
+    : structOk
+      ? messages.signatureUnverified
+      : messages.signatureModified;
   return html`
     <button
-      class="badge sig-badge ${ok ? "ok" : "warn"}"
+      class="badge sig-badge ${tone}"
       data-action="toggle-signature-panel"
       aria-expanded=${open ? "true" : "false"}
       @click=${onToggle}
@@ -70,7 +79,8 @@ export function renderSignaturePopover(
                 sig.certificate
                   ? html`
                       <div class="sig-cert" data-cert-subject=${sig.certificate.subjectCn ?? ""}>
-                        Signer: ${sig.certificate.subjectCn ?? "Unknown"} · Issuer:
+                        ${sig.cryptographicallyVerified === true ? "Signer" : "Unverified Signer"}:
+                        ${sig.certificate.subjectCn ?? "Unknown"} · Issuer:
                         ${sig.certificate.issuerCn ?? "Unknown"}
                       </div>
                     `

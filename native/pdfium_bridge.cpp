@@ -8,6 +8,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <emscripten/emscripten.h>
@@ -79,10 +80,28 @@ std::string escape_json(const std::string& s) {
     return out;
 }
 
-void collect_bookmarks_json(FPDF_DOCUMENT doc, FPDF_BOOKMARK bm, std::string& out) {
+constexpr int MAX_OUTLINE_DEPTH = 64;
+constexpr size_t MAX_OUTLINE_NODES = 5000;
+
+void collect_bookmarks_json(
+    FPDF_DOCUMENT doc,
+    FPDF_BOOKMARK bm,
+    std::string& out,
+    std::unordered_set<FPDF_BOOKMARK>& visited,
+    int depth,
+    size_t& count
+) {
     out.push_back('[');
+    if (depth >= MAX_OUTLINE_DEPTH || count >= MAX_OUTLINE_NODES) {
+        out.push_back(']');
+        return;
+    }
     bool first = true;
-    while (bm) {
+    while (bm && count < MAX_OUTLINE_NODES) {
+        if (!visited.insert(bm).second) {
+            break;
+        }
+        ++count;
         if (!first) out.push_back(',');
         first = false;
 
@@ -104,8 +123,8 @@ void collect_bookmarks_json(FPDF_DOCUMENT doc, FPDF_BOOKMARK bm, std::string& ou
         }
         out += ",\"children\":";
         FPDF_BOOKMARK child = FPDFBookmark_GetFirstChild(doc, bm);
-        if (child) {
-            collect_bookmarks_json(doc, child, out);
+        if (child && visited.find(child) == visited.end()) {
+            collect_bookmarks_json(doc, child, out, visited, depth + 1, count);
         } else {
             out += "[]";
         }
@@ -250,7 +269,9 @@ char* vellum_get_outline_json(void* handle) {
     std::string json;
     FPDF_BOOKMARK root = FPDFBookmark_GetFirstChild(session->doc, nullptr);
     if (root) {
-        collect_bookmarks_json(session->doc, root, json);
+        std::unordered_set<FPDF_BOOKMARK> visited;
+        size_t count = 0;
+        collect_bookmarks_json(session->doc, root, json, visited, 0, count);
     } else {
         json = "[]";
     }

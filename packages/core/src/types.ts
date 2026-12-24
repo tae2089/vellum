@@ -146,6 +146,7 @@ export interface PdfSignatureInfo {
   contentsByteLength: number;
   digestSha256: string | null;
   status: string;
+  cryptographicallyVerified?: boolean;
   certificate?: X509CertificateInfo | null;
   chainStatus?: string;
   revocationStatus?: string;
@@ -155,6 +156,7 @@ export interface PdfSignatureInfo {
 export interface PdfSignatureReport {
   hasSignatures: boolean;
   allValidStructure: boolean;
+  allCryptographicallyVerified?: boolean;
   signatures: PdfSignatureInfo[];
 }
 
@@ -228,6 +230,8 @@ export interface LoadDocumentOptions {
   enableRangeStreaming?: boolean;
   /** Chunk size in bytes for HTTP Range requests (default: 512 KiB). */
   rangeChunkSize?: number;
+  /** Maximum permitted downloaded document size in bytes (default: 100 MiB). */
+  maxDocumentBytes?: number;
   /** Incremental download progress callback. */
   onProgress?: (progress: LoadProgress) => void;
 }

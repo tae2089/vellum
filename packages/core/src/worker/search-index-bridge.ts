@@ -1,22 +1,13 @@
 import type { PageInfo, SearchOptions, SearchResult } from "../types.js";
 import { collectCharRangeRects } from "./pdfium-search.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
-
-const textEncoder = new TextEncoder();
+import { allocUtf8Checked } from "./wasm-memory.js";
 
 export interface RustTextMatchRange {
   pageIndex: number;
   startChar: number;
   charLen: number;
   snippet: string;
-}
-
-function allocUtf8(core: VellumCoreModule, value: string): number {
-  const bytes = textEncoder.encode(value);
-  const ptr = core._malloc(bytes.byteLength + 1);
-  core.HEAPU8.set(bytes, ptr);
-  core.HEAPU8[ptr + bytes.byteLength] = 0;
-  return ptr;
 }
 
 export function createSearchIndex(core: VellumCoreModule): number {
@@ -42,7 +33,7 @@ export function setSearchIndexPage(
   text: string,
 ): boolean {
   if (!handle || typeof core._vellum_rs_index_set_page !== "function") return false;
-  const ptr = allocUtf8(core, text);
+  const ptr = allocUtf8Checked(core, text, "search index page text");
   try {
     return core._vellum_rs_index_set_page(handle, pageIndex, ptr) === 1;
   } finally {
@@ -63,7 +54,7 @@ export function querySearchIndex(
     wholeWord: Boolean(options?.wholeWord),
     regex: Boolean(options?.regex),
   });
-  const qPtr = allocUtf8(core, payload);
+  const qPtr = allocUtf8Checked(core, payload, "search index query");
   let outPtr = 0;
   try {
     outPtr = core._vellum_rs_index_search_json(handle, qPtr);

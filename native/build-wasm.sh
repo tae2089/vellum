@@ -3,7 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE_DIR="${ROOT_DIR}/.cache"
-PDFIUM_DIR="${CACHE_DIR}/pdfium-wasm"
+PDFIUM_TAG="chromium/8230"
+PDFIUM_VERSION="162.0.8230.0"
+PDFIUM_SHA256="d745eed8ab8e8c966936a92f63c7f575d60e291abb52291ebbee6c860c465560"
+PDFIUM_DIR="${CACHE_DIR}/pdfium-wasm-${PDFIUM_TAG//\//-}"
 OUT_DIR="${ROOT_DIR}/packages/core/assets/wasm"
 
 mkdir -p "${PDFIUM_DIR}" "${OUT_DIR}"
@@ -18,13 +21,40 @@ if ! rustup target list --installed | grep -q "wasm32-unknown-emscripten"; then
   rustup target add wasm32-unknown-emscripten
 fi
 
-if [ ! -f "${PDFIUM_DIR}/lib/pdfium.wasm" ]; then
-  echo "[vellum] Downloading prebuilt PDFium WASM archive into ${PDFIUM_DIR}..."
-  curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-wasm.tgz" \
-    | tar -xz -C "${PDFIUM_DIR}"
+verify_sha256() {
+  local file="$1"
+  local expected="$2"
+  local actual=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${file}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "${file}" | awk '{print $1}')"
+  else
+    echo "[vellum] Error: neither sha256sum nor shasum found to verify PDFium integrity." >&2
+    exit 1
+  fi
+  if [ "${actual}" != "${expected}" ]; then
+    echo "[vellum] Error: PDFium archive SHA-256 mismatch (expected ${expected}, got ${actual})." >&2
+    exit 1
+  fi
+}
+
+if [ ! -f "${PDFIUM_DIR}/lib/pdfium.wasm" ] || [ "$(cat "${PDFIUM_DIR}/.sha256" 2>/dev/null || true)" != "${PDFIUM_SHA256}" ]; then
+  echo "[vellum] Downloading pinned PDFium ${PDFIUM_VERSION} (${PDFIUM_TAG})..."
+  TMP_TGZ="$(mktemp "${CACHE_DIR}/pdfium-wasm.XXXXXX.tgz")"
+  trap 'rm -f "${TMP_TGZ}"' EXIT
+  curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_TAG}/pdfium-wasm.tgz" \
+    -o "${TMP_TGZ}"
+  verify_sha256 "${TMP_TGZ}" "${PDFIUM_SHA256}"
+  rm -rf "${PDFIUM_DIR}"
+  mkdir -p "${PDFIUM_DIR}"
+  tar -xzf "${TMP_TGZ}" -C "${PDFIUM_DIR}"
+  printf '%s\n' "${PDFIUM_SHA256}" > "${PDFIUM_DIR}/.sha256"
+  rm -f "${TMP_TGZ}"
+  trap - EXIT
 fi
 
-echo "[vellum] Copying prebuilt PDFium WASM (pdfium.js + pdfium.wasm) into ${OUT_DIR}..."
+echo "[vellum] Copying pinned PDFium WASM ${PDFIUM_TAG} (pdfium.js + pdfium.wasm) into ${OUT_DIR}..."
 cp "${PDFIUM_DIR}/lib/pdfium.js" "${OUT_DIR}/pdfium.js"
 cp "${PDFIUM_DIR}/lib/pdfium.wasm" "${OUT_DIR}/pdfium.wasm"
 

@@ -13,6 +13,10 @@ import {
 
 export type SidebarTab = "thumbnails" | "outline" | "comments";
 
+const THUMB_VIRTUALIZE_THRESHOLD = 60;
+const THUMB_WINDOW_RADIUS = 30;
+const THUMB_ESTIMATED_HEIGHT_PX = 160;
+
 export interface ViewerSidebarProps {
   document: DocumentInfo | null;
   messages: VellumUiMessages;
@@ -94,8 +98,20 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
           activeTab === "comments" && props.reviewPanel
             ? renderAnnotationReviewPanel({ ...props.reviewPanel, messages })
             : activeTab === "thumbnails"
-              ? doc?.pages.map(
-                  (page) => html`
+              ? (() => {
+                  if (!doc) return nothing;
+                  const total = doc.pages.length;
+                  let startIdx = 0;
+                  let endIdx = total;
+                  if (total > THUMB_VIRTUALIZE_THRESHOLD) {
+                    const center = Math.max(0, Math.min(total - 1, currentPage - 1));
+                    startIdx = Math.max(0, center - THUMB_WINDOW_RADIUS);
+                    endIdx = Math.min(total, center + THUMB_WINDOW_RADIUS + 1);
+                  }
+                  const topPx = startIdx * THUMB_ESTIMATED_HEIGHT_PX;
+                  const bottomPx = (total - endIdx) * THUMB_ESTIMATED_HEIGHT_PX;
+                  const items = doc.pages.slice(startIdx, endIdx).map(
+                    (page) => html`
                   <div
                     class="thumb-item ${currentPage === page.pageIndex + 1 ? "active" : ""}"
                     data-thumb-page=${page.pageIndex}
@@ -164,7 +180,13 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     }
                   </div>
                 `,
-                )
+                  );
+                  return html`
+                    ${topPx > 0 ? html`<div class="thumb-spacer" style="height:${topPx}px;"></div>` : nothing}
+                    ${items}
+                    ${bottomPx > 0 ? html`<div class="thumb-spacer" style="height:${bottomPx}px;"></div>` : nothing}
+                  `;
+                })()
               : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)
         }
       </div>

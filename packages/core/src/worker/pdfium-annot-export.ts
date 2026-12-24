@@ -4,6 +4,7 @@ import type { PageInfo, SaveDocumentOptions } from "../types.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import { denormalizeToPdfRect, type PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 const FLAT_NORMALDISPLAY = 0;
 const FPDFANNOT_COLORTYPE_COLOR = 0;
@@ -44,14 +45,14 @@ function toPdfBox(rect: AnnotationRect, pageInfo: PageInfo): PdfBox {
 }
 
 function allocBytes(pdfium: PdfiumModule, bytes: Uint8Array): number {
-  const ptr = pdfium._malloc(bytes.byteLength + 1);
+  const ptr = checkedMalloc(pdfium, bytes.byteLength + 1, "annot bytes");
   pdfium.HEAPU8.set(bytes, ptr);
   pdfium.HEAPU8[ptr + bytes.byteLength] = 0;
   return ptr;
 }
 
 function allocUtf16(pdfium: PdfiumModule, value: string): number {
-  const ptr = pdfium._malloc((value.length + 1) * 2);
+  const ptr = checkedMalloc(pdfium, (value.length + 1) * 2, "annot utf16");
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
@@ -218,7 +219,7 @@ function appendQuadPoints(
   quads: AnnotationRect[],
 ): void {
   if (typeof pdfium._FPDFAnnot_AppendAttachmentPoints !== "function") return;
-  const quadPtr = pdfium._malloc(32);
+  const quadPtr = checkedMalloc(pdfium, 32, "annot quad points");
   try {
     const base = quadPtr >> 2;
     for (const q of quads) {
@@ -242,7 +243,7 @@ function writeInkStrokes(
 ): void {
   for (const stroke of strokes) {
     if (stroke.length < 2) continue;
-    const ptsPtr = pdfium._malloc(stroke.length * 8);
+    const ptsPtr = checkedMalloc(pdfium, stroke.length * 8, "ink stroke points");
     try {
       const pBase = ptsPtr >> 2;
       for (let i = 0; i < stroke.length; i++) {
@@ -271,7 +272,7 @@ function writeAnnotationOnPage(
     );
   }
 
-  const rectPtr = pdfium._malloc(16);
+  const rectPtr = checkedMalloc(pdfium, 16, "annot rect");
   try {
     const box = toPdfBox(annotation.rect, pageInfo);
     pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
@@ -371,7 +372,7 @@ export function bakeAnnotationsAndSave(
   }
 
   const baseBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const bufPtr = pdfium._malloc(baseBytes.byteLength);
+  const bufPtr = checkedMalloc(pdfium, baseBytes.byteLength, "temp export PDF");
   let tempDoc = 0;
   try {
     pdfium.HEAPU8.set(baseBytes, bufPtr);

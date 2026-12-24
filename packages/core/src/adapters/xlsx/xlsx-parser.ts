@@ -1,4 +1,13 @@
+import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import {
+  XLSX_MAX_COLS,
+  XLSX_MAX_MERGE_SPAN_CELLS,
+  XLSX_MAX_MERGES_PER_SHEET,
+  XLSX_MAX_ROWS,
+  XLSX_MAX_SHEETS,
+  XLSX_MAX_TOTAL_CELLS,
+} from "../office-limits.js";
 import { listZipEntries, readZipEntryText, type ZipEntryMeta } from "../office-zip.js";
 import type {
   XlsxCell,
@@ -126,12 +135,24 @@ function parseMergeRange(ref: string): XlsxMergeRange | null {
   if (!a || !b) return null;
   const start = parseCellRef(a);
   const end = parseCellRef(b);
-  return {
-    startRow: Math.min(start.row, end.row),
-    startCol: Math.min(start.col, end.col),
-    endRow: Math.max(start.row, end.row),
-    endCol: Math.max(start.col, end.col),
-  };
+  const startRow = Math.min(start.row, end.row);
+  const startCol = Math.min(start.col, end.col);
+  const endRow = Math.max(start.row, end.row);
+  const endCol = Math.max(start.col, end.col);
+  if (endRow >= XLSX_MAX_ROWS || endCol >= XLSX_MAX_COLS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX merge range "${ref}" exceeds Excel row/column limits.`,
+    );
+  }
+  const spanCells = (endRow - startRow + 1) * (endCol - startCol + 1);
+  if (spanCells > XLSX_MAX_MERGE_SPAN_CELLS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX merge range "${ref}" spans ${spanCells} cells (limit: ${XLSX_MAX_MERGE_SPAN_CELLS}).`,
+    );
+  }
+  return { startRow, startCol, endRow, endCol };
 }
 
 function parseColWidths(xml: string): Map<number, number> {
@@ -178,18 +199,69 @@ function parseCellBlock(
   };
 }
 
+function parseWorksheetCells(
+  rowBlock: { header: string; body: string },
+  nextRow: number,
+  sharedStrings: string[],
+  styles: StyleInfo[],
+  budget: { remainingCells: number },
+  cells: Map<string, XlsxCell>,
+): { rowIdx: number; maxRow: number; maxCol: number } {
+  const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
+  const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
+  const rowIdx = Number.isFinite(parsedRow) && parsedRow > 0 ? parsedRow - 1 : nextRow;
+  if (rowIdx >= XLSX_MAX_ROWS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX row index (${rowIdx + 1}) exceeds Excel limit (${XLSX_MAX_ROWS}).`,
+    );
+  }
+  let maxRow = rowIdx;
+  let maxCol = 0;
+  let nextCol = 0;
+  for (const c of matchTagBlocks(rowBlock.body, "c")) {
+    if (budget.remainingCells <= 0) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `XLSX workbook cell count exceeds limit (${XLSX_MAX_TOTAL_CELLS}).`,
+      );
+    }
+    const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles);
+    if (cell.row >= XLSX_MAX_ROWS || cell.col >= XLSX_MAX_COLS) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `XLSX cell "${cell.ref}" exceeds Excel row/column limits.`,
+      );
+    }
+    budget.remainingCells -= 1;
+    nextCol = cell.col + 1;
+    cells.set(`${cell.row}:${cell.col}`, cell);
+    maxRow = Math.max(maxRow, cell.row);
+    maxCol = Math.max(maxCol, cell.col);
+  }
+  return { rowIdx, maxRow, maxCol };
+}
+
 function parseWorksheet(
   name: string,
   xml: string,
   sharedStrings: string[],
   styles: StyleInfo[],
+  budget: { remainingCells: number },
 ): XlsxSheet {
   const cells = new Map<string, XlsxCell>();
   const merges: XlsxMergeRange[] = [];
   let maxRow = 0;
   let maxCol = 0;
 
-  for (const mc of matchTagBlocks(xml, "mergeCell")) {
+  const mergeBlocks = matchTagBlocks(xml, "mergeCell");
+  if (mergeBlocks.length > XLSX_MAX_MERGES_PER_SHEET) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX sheet "${name}" merge count exceeds limit (${XLSX_MAX_MERGES_PER_SHEET}).`,
+    );
+  }
+  for (const mc of mergeBlocks) {
     const ref = getXmlAttr(mc.header, "ref");
     const parsed = ref ? parseMergeRange(ref) : null;
     if (!parsed) continue;
@@ -200,18 +272,10 @@ function parseWorksheet(
 
   let nextRow = 0;
   for (const rowBlock of matchTagBlocks(xml, "row")) {
-    const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
-    const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
-    const rowIdx = Number.isFinite(parsedRow) && parsedRow > 0 ? parsedRow - 1 : nextRow;
-    nextRow = rowIdx + 1;
-    let nextCol = 0;
-    for (const c of matchTagBlocks(rowBlock.body, "c")) {
-      const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles);
-      nextCol = cell.col + 1;
-      cells.set(`${cell.row}:${cell.col}`, cell);
-      maxRow = Math.max(maxRow, cell.row);
-      maxCol = Math.max(maxCol, cell.col);
-    }
+    const res = parseWorksheetCells(rowBlock, nextRow, sharedStrings, styles, budget, cells);
+    nextRow = res.rowIdx + 1;
+    maxRow = Math.max(maxRow, res.maxRow);
+    maxCol = Math.max(maxCol, res.maxCol);
   }
 
   return {
@@ -254,6 +318,13 @@ export async function parseXlsxArchive(
   if (wbEntry) {
     const wbXml = await readZipEntryText(bytes, wbEntry);
     const sheetTags = matchTagBlocks(wbXml, "sheet");
+    if (sheetTags.length > XLSX_MAX_SHEETS) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `XLSX sheet count (${sheetTags.length}) exceeds limit (${XLSX_MAX_SHEETS}).`,
+      );
+    }
+    const budget = { remainingCells: XLSX_MAX_TOTAL_CELLS };
     for (let i = 0; i < sheetTags.length; i++) {
       const tag = sheetTags[i];
       if (!tag) continue;
@@ -263,7 +334,13 @@ export async function parseXlsxArchive(
       const sheetEntry = findEntry(entries, path);
       if (!sheetEntry) continue;
       sheets.push(
-        parseWorksheet(name, await readZipEntryText(bytes, sheetEntry), sharedStrings, styles),
+        parseWorksheet(
+          name,
+          await readZipEntryText(bytes, sheetEntry),
+          sharedStrings,
+          styles,
+          budget,
+        ),
       );
     }
   }

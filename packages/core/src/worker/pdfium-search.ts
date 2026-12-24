@@ -6,6 +6,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_MATCHCASE = 0x00000001;
 
@@ -33,7 +34,7 @@ export function normalizePdfRect(
 
 function allocUtf16LeString(pdfium: PdfiumModule, value: string): number {
   const byteLen = (value.length + 1) * 2;
-  const ptr = pdfium._malloc(byteLen);
+  const ptr = checkedMalloc(pdfium, byteLen, "search utf16 query");
   const view = new DataView(pdfium.HEAPU8.buffer, pdfium.HEAPU8.byteOffset + ptr, byteLen);
   for (let i = 0; i < value.length; i++) {
     view.setUint16(i * 2, value.charCodeAt(i), true);
@@ -165,7 +166,7 @@ export function collectCharRangeRects(
     pdfium._FPDF_ClosePage(page);
     return [];
   }
-  const rectPtr = pdfium._malloc(32);
+  const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
   try {
     return collectMatchRects(pdfium, textPage, startIndex, count, rectPtr, pageInfo);
   } finally {
@@ -189,7 +190,7 @@ export function searchDocument(
 
   const flags = options?.caseSensitive ? FPDF_MATCHCASE : 0;
   const queryPtr = allocUtf16LeString(pdfium, trimmed);
-  const rectPtr = pdfium._malloc(32);
+  const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
   const matches: SearchMatch[] = [];
 
   try {

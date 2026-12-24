@@ -376,4 +376,21 @@ export const viewerStyles = css`
   input[type="file"] {
     display: none;
   }
+  .sig-badge.neutral {
+    color: #334155;
+    border-color: rgba(100, 116, 139, 0.5);
+    background: rgba(241, 245, 249, 0.9);
+  }
+
+  .page-spacer {
+    width: 1px;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+
+  .thumb-spacer {
+    width: 1px;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
 `;

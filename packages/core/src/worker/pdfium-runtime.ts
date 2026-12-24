@@ -12,6 +12,7 @@ import { collectOutline } from "./pdfium-outline.js";
 import { searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
+import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
 import {
   clearSearchIndex,
   createSearchIndex,
@@ -20,6 +21,7 @@ import {
   setSearchIndexPage,
 } from "./search-index-bridge.js";
 import { verifyPdfSignaturesViaRust } from "./security-bridge.js";
+import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -28,16 +30,7 @@ type VellumCoreFactory = (opts?: {
 const FPDF_BITMAP_BGRA = 4;
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
-
-const textEncoder = new TextEncoder();
-
-function allocUtf8String(mod: PdfiumModule, value: string): number {
-  const encoded = textEncoder.encode(value);
-  const ptr = mod._malloc(encoded.byteLength + 1);
-  mod.HEAPU8.set(encoded, ptr);
-  mod.HEAPU8[ptr + encoded.byteLength] = 0;
-  return ptr;
-}
+const PDFIUM_BUILD_TAG = "chromium/8230";
 
 function swizzleBgraToRgba(src: Uint8Array, width: number, height: number): Uint8ClampedArray {
   const pixelCount = width * height;
@@ -125,7 +118,7 @@ export class PdfiumRuntime {
     const ptr = core._vellum_rs_version();
     if (!ptr) return "unknown";
     try {
-      return `${core.UTF8ToString(ptr)}+pdfium-wasm`;
+      return `${core.UTF8ToString(ptr)}+pdfium-wasm(${PDFIUM_BUILD_TAG})`;
     } finally {
       core._vellum_rs_free_string(ptr);
     }
@@ -135,12 +128,12 @@ export class PdfiumRuntime {
     const { pdfium, core } = this.requireModules();
     this.close();
 
-    const dataPtr = pdfium._malloc(bytes.byteLength);
+    const dataPtr = checkedMalloc(pdfium, bytes.byteLength, "PDF document");
     let passPtr = 0;
     try {
       pdfium.HEAPU8.set(bytes, dataPtr);
       if (password) {
-        passPtr = allocUtf8String(pdfium, password);
+        passPtr = allocUtf8Checked(pdfium, password, "PDF password");
       }
       const handle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
       if (!handle) {
@@ -197,8 +190,14 @@ export class PdfiumRuntime {
 
   private readPages(pdfium: PdfiumModule, docHandle: number): PageInfo[] {
     const count = pdfium._FPDF_GetPageCount(docHandle);
+    if (count <= 0 || count > MAX_PDF_PAGE_COUNT) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `PDF page count (${count}) exceeds maximum allowed (${MAX_PDF_PAGE_COUNT}).`,
+      );
+    }
     const pages: PageInfo[] = [];
-    const sizePtr = pdfium._malloc(16);
+    const sizePtr = checkedMalloc(pdfium, 16, "page size");
     try {
       for (let i = 0; i < count; i++) {
         const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
@@ -242,13 +241,14 @@ export class PdfiumRuntime {
     pixelHeight: number,
     rotation: Rotation,
   ): ArrayBuffer {
+    assertSafeRenderDimensions(pixelWidth, pixelHeight);
     const { pdfium, page } = this.loadPageHandle(
       pageIndex,
       `Failed to load PDF page ${pageIndex + 1}`,
     );
 
     const byteSize = pixelWidth * pixelHeight * 4;
-    const bufPtr = pdfium._malloc(byteSize);
+    const bufPtr = checkedMalloc(pdfium, byteSize, "render bitmap");
     const bitmap = pdfium._FPDFBitmap_CreateEx(
       pixelWidth,
       pixelHeight,

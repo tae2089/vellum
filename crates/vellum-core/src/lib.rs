@@ -2,6 +2,7 @@ pub mod annotation;
 pub mod content_stream;
 pub mod document;
 pub mod history;
+pub mod image_url;
 mod mini_regex;
 pub mod office;
 pub mod search;
@@ -18,6 +19,7 @@ pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, 
 pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
 pub use history::AnnotationCommand;
+pub use image_url::is_safe_annotation_image_data_url;
 pub use office::{
     OfficeBlock, OfficeDocumentIr, OfficeFormat, OfficePage, parse_docx_xml, parse_hwpx_xml,
 };

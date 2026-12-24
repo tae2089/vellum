@@ -277,13 +277,25 @@ export function goToViewerPage(
   getCurrentPage: () => number,
   requestUpdate: () => void,
   emitPageChange: (page: number) => void,
+  afterRender?: () => Promise<boolean>,
+  onWindowChanged?: () => void,
 ): void {
   engine.setCurrentPage(pageNumber);
   const current = getCurrentPage();
   scrollSync.lockTarget(current);
-  scrollToPageSlot(renderRoot, pageNumber);
-  renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
   emitPageChange(current);
+  const targetSlot = renderRoot.querySelector(`.page-slot[data-page="${current - 1}"]`);
+  if (targetSlot || !afterRender) {
+    scrollToPageSlot(renderRoot, current);
+    renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+    return;
+  }
+  requestUpdate();
+  void afterRender().then(() => {
+    onWindowChanged?.();
+    scrollToPageSlot(renderRoot, current);
+    renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+  });
 }
 
 export function closeViewerSignatureModal(

@@ -168,6 +168,32 @@ fn roundtrips_signature_image_data_url() {
 }
 
 #[test]
+fn rejects_unsafe_imagedata_urls_on_xfdf_import() {
+    let xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve"><annots>"#,
+        r#"<stamp page="0" rect="0.1,0.1,0.3,0.2" name="s1"><imagedata>https://evil.example/leak.png</imagedata></stamp>"#,
+        r#"<stamp page="0" rect="0.1,0.3,0.3,0.4" name="s2" icon="APPROVED"><imagedata>/same-origin</imagedata></stamp>"#,
+        r#"</annots></xfdf>"#,
+    );
+    let imported = import_xfdf(xml).expect("import xfdf");
+    assert_eq!(imported.len(), 2);
+    assert_eq!(
+        imported[0].kind,
+        AnnotationKind::Signature {
+            image_data_url: None
+        }
+    );
+    assert_eq!(
+        imported[1].kind,
+        AnnotationKind::Stamp {
+            label: "APPROVED".to_string(),
+            image_data_url: None
+        }
+    );
+}
+
+#[test]
 fn imports_empty_annots_and_rejects_invalid_xml() {
     let empty_self = r#"<?xml version="1.0"?><xfdf><annots/></xfdf>"#;
     let empty_pair = r#"<?xml version="1.0"?><xfdf><annots></annots></xfdf>"#;
