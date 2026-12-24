@@ -286,3 +286,11 @@ export function hasTrailerEncryptEntry(text: string): boolean {
   }
   return /\/Type\s*\/XRef[\s\S]*\/Encrypt\s+\d+\s+\d+\s+R/.test(text);
 }
+
+/**
+ * Returns true if the PDF uses compressed object streams (`/Type /ObjStm`)
+ * or cross-reference streams (`/Type /XRef`) that cannot be rewritten naively.
+ */
+export function hasCompressedObjectOrXrefStream(text: string): boolean {
+  return /\/Type\s*\/(?:ObjStm|XRef)\b/.test(text);
+}

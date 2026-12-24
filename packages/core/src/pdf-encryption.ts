@@ -16,6 +16,7 @@ import {
   rc4Transform,
 } from "./pdf-crypto.js";
 import {
+  hasCompressedObjectOrXrefStream,
   hasTrailerEncryptEntry,
   parseIndirectObjects,
   splitObjectStream,
@@ -287,6 +288,12 @@ export function encryptPdfBytes(
     throw new VellumError("UNSUPPORTED_FORMAT", "No indirect PDF objects found to encrypt.");
   }
   const fullText = decodeLatin1(pdfBytes);
+  if (hasCompressedObjectOrXrefStream(fullText)) {
+    throw new VellumError(
+      "UNSUPPORTED_FORMAT",
+      "PDFs with compressed object streams (/ObjStm) or xref streams (/XRef) must be normalized before direct encryption.",
+    );
+  }
   if (hasTrailerEncryptEntry(fullText)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",

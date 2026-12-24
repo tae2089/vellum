@@ -13,6 +13,7 @@ pub mod search;
 pub mod search_index;
 pub mod sha256;
 mod signature_multi;
+mod signature_scan;
 pub mod signature_verify;
 pub mod x509;
 mod x509_chain;

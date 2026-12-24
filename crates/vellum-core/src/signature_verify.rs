@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::cms_verify::{CmsVerifyOutcome, verify_cms_signature};
 use crate::sha256::{Sha256, digest_hex};
 use crate::signature_multi::{find_subslice, invalid_byte_range_info, reconcile_multi_signatures};
+use crate::signature_scan::{skip_non_code, skip_stream_end};
 use crate::x509::{X509CertificateInfo, evaluate_certificate_chain_at, extract_x509_from_pkcs7};
 
 const MAX_SIGNATURES_PER_DOC: usize = 32;
@@ -59,15 +60,22 @@ fn has_type_sig(dict_slice: &[u8]) -> bool {
     false
 }
 
-/// Updates `dict_stack` with all `<<`/`>>` tokens in `gap` in O(|gap|) time,
-/// skipping single-angle `<hex>` strings cleanly so nested dicts are tracked accurately.
+/// Updates `dict_stack` with `<<`/`>>` tokens in `gap` while skipping binary
+/// `stream ... endstream` payloads, `(...)` literal strings, and `%` comments.
 fn advance_dict_stack(pdf: &[u8], from: usize, to: usize, stack: &mut Vec<usize>) {
     let mut i = from;
-    while i + 1 < to {
-        if pdf[i] == b'<' && pdf[i + 1] == b'<' {
+    while i < to {
+        if let Some(next) = skip_non_code(pdf, i, to) {
+            i = next;
+        } else if pdf[i] == b's'
+            && pdf[i..].starts_with(b"stream")
+            && let Some(end) = skip_stream_end(pdf, i)
+        {
+            i = end;
+        } else if pdf[i] == b'<' && i + 1 < to && pdf[i + 1] == b'<' {
             stack.push(i);
             i += 2;
-        } else if pdf[i] == b'>' && pdf[i + 1] == b'>' {
+        } else if pdf[i] == b'>' && i + 1 < to && pdf[i + 1] == b'>' {
             stack.pop();
             i += 2;
         } else {
@@ -81,11 +89,13 @@ fn find_enclosing_sig_dict(pdf: &[u8], dict_start: usize, byte_range_pos: usize)
     let mut fwd_depth = 1usize;
     let mut j = dict_start + 2;
     let mut dict_end = None;
-    while j + 1 < fwd_limit {
-        if pdf[j] == b'<' && pdf[j + 1] == b'<' {
+    while j < fwd_limit {
+        if let Some(next) = skip_non_code(pdf, j, fwd_limit) {
+            j = next;
+        } else if pdf[j] == b'<' && j + 1 < fwd_limit && pdf[j + 1] == b'<' {
             fwd_depth += 1;
             j += 2;
-        } else if pdf[j] == b'>' && pdf[j + 1] == b'>' {
+        } else if pdf[j] == b'>' && j + 1 < fwd_limit && pdf[j + 1] == b'>' {
             fwd_depth -= 1;
             j += 2;
             if fwd_depth == 0 {
@@ -305,7 +315,7 @@ pub fn verify_pdf_signatures_with_options(
         if signatures.len() >= MAX_SIGNATURES_PER_DOC {
             break;
         }
-        let Some(&dict_start) = dict_stack.first() else {
+        let Some(&dict_start) = dict_stack.last() else {
             continue;
         };
         let Some(byte_range) = parse_byte_range(pdf_bytes, after_key) else {

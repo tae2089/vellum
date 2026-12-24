@@ -42,6 +42,8 @@ export interface LtvEnrichOptions {
   timestampProvider?: TimestampProvider;
   issuerCert?: X509CertificateInfo | null;
   digestAlgorithm?: TimestampDigestAlgorithm;
+  /** Original PDF bytes required when requesting SHA-384 or SHA-512 RFC 3161 timestamps. */
+  pdfBytes?: Uint8Array;
   /** Indicates whether the PDF catalog already contains a valid `/DSS` dictionary. */
   hasDss?: boolean;
 }
@@ -60,20 +62,48 @@ async function resolveRevocation(
   }
 }
 
+async function computeTimestampDigest(
+  sig: PdfSignatureInfo,
+  alg: TimestampDigestAlgorithm,
+  pdfBytes?: Uint8Array,
+): Promise<{ digestHex?: string; error?: string }> {
+  if (alg === "SHA-256") {
+    return sig.digestSha256 ? { digestHex: sig.digestSha256 } : { error: "missing_sha256_digest" };
+  }
+  if (!pdfBytes) {
+    return { error: `pdf_bytes_required_for_${alg.toLowerCase()}` };
+  }
+  const [o1, l1, o2, l2] = sig.byteRange;
+  if (o1 + l1 > pdfBytes.byteLength || o2 + l2 > pdfBytes.byteLength) {
+    return { error: "invalid_byte_range" };
+  }
+  const signed = concatBytes([pdfBytes.subarray(o1, o1 + l1), pdfBytes.subarray(o2, o2 + l2)]);
+  if (typeof globalThis.crypto?.subtle?.digest !== "function") {
+    return { error: `webcrypto_unavailable_for_${alg.toLowerCase()}` };
+  }
+  const buf = new ArrayBuffer(signed.byteLength);
+  new Uint8Array(buf).set(signed);
+  const hashed = new Uint8Array(await globalThis.crypto.subtle.digest(alg, buf));
+  return { digestHex: bytesToHex(hashed) };
+}
+
 async function resolveTimestamp(
   sig: PdfSignatureInfo,
   options: LtvEnrichOptions,
-): Promise<TimestampToken | null> {
-  if (!options.timestampProvider || !sig.digestSha256) {
-    return null;
+): Promise<{ token: TimestampToken | null; error?: string }> {
+  if (!options.timestampProvider) {
+    return { token: null };
+  }
+  const alg = options.digestAlgorithm ?? "SHA-256";
+  const digest = await computeTimestampDigest(sig, alg, options.pdfBytes);
+  if (!digest.digestHex) {
+    return { token: null, error: digest.error };
   }
   try {
-    return await options.timestampProvider.requestTimestamp(
-      sig.digestSha256,
-      options.digestAlgorithm ?? "SHA-256",
-    );
-  } catch {
-    return null;
+    return { token: await options.timestampProvider.requestTimestamp(digest.digestHex, alg) };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "tsa_request_failed";
+    return { token: null, error: reason };
   }
 }
 
@@ -93,12 +123,12 @@ export async function enrichSignatureReportWithLtv(
 
   for (const sig of report.signatures) {
     const rev = await resolveRevocation(sig.certificate, options);
-    const ts = await resolveTimestamp(sig, options);
+    const tsRes = await resolveTimestamp(sig, options);
     const revocationStatus = rev?.status ?? sig.revocationStatus ?? "not_checked";
     const revocationSource = rev?.source ?? sig.revocationSource ?? "none";
     const isRevoked = revocationStatus === "revoked";
     const nextStatus = isRevoked ? "certificate_revoked" : sig.status;
-    const timestampToken = ts ?? sig.timestampToken ?? null;
+    const timestampToken = tsRes.token ?? sig.timestampToken ?? null;
     const ltvEnabled = Boolean(sig.ltvEnabled || (hasDss && timestampToken !== null));
     const updated: PdfSignatureInfo = {
       ...sig,
@@ -107,6 +137,7 @@ export async function enrichSignatureReportWithLtv(
       revocationSource,
       ...(rev?.reason ? { revocationReason: rev.reason } : {}),
       timestampToken,
+      ...(tsRes.error ? { timestampError: tsRes.error } : {}),
       ltvEnabled,
       ...(isRevoked ? { cryptographicallyVerified: false } : {}),
     };
@@ -138,14 +169,6 @@ export interface PadesLtvDssPayload {
 }
 
 const ASCII_ENCODER = new TextEncoder();
-
-function decodeLatin1(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return out;
-}
 
 function findRootObjectNumber(latin1: string): number {
   const match = latin1.match(/\/Root\s+(\d+)\s+\d+\s+R/);
@@ -244,9 +267,10 @@ export function appendPadesLtvDssIncrement(
   pdfBytes: Uint8Array,
   payload: PadesLtvDssPayload,
 ): Uint8Array {
-  const latin1 = decodeLatin1(pdfBytes);
+  const latin1 = new TextDecoder("latin1").decode(pdfBytes);
   const rootObjNum = findRootObjectNumber(latin1);
   const prevXref = findPrevStartXref(latin1);
+  const existingObjects = parseIndirectObjects(pdfBytes);
   let nextObjNum = Math.max(findMaxObjectNumber(pdfBytes, latin1), rootObjNum) + 1;
   const allocObj = (): number => nextObjNum++;
 
@@ -283,7 +307,20 @@ export function appendPadesLtvDssIncrement(
     pushObject(tsObjNum, ASCII_ENCODER.encode(tsDict));
   }
 
-  pushObject(rootObjNum, ASCII_ENCODER.encode(`<< /Type /Catalog /DSS ${dssObjNum} 0 R >>`));
+  // Preserve ALL existing catalog entries (/Pages, /AcroForm, /Outlines, etc.) when adding /DSS (#415).
+  const existingCatalog = existingObjects.find((o) => o.objectNumber === rootObjNum);
+  const prevCatalogText = existingCatalog
+    ? new TextDecoder("latin1").decode(existingCatalog.bodyBytes)
+    : "<< /Type /Catalog >>";
+  const withoutOldDss = prevCatalogText
+    .replace(/\/DSS\s+\d+\s+\d+\s+R\b/g, "")
+    .replace(/\/DSS\s*<<[\s\S]*?>>/g, "");
+  const closeIdx = withoutOldDss.lastIndexOf(">>");
+  const nextCatalogText =
+    closeIdx >= 0
+      ? `${withoutOldDss.slice(0, closeIdx).trimEnd()} /DSS ${dssObjNum} 0 R ${withoutOldDss.slice(closeIdx)}`
+      : `<< /Type /Catalog /DSS ${dssObjNum} 0 R >>`;
+  pushObject(rootObjNum, ASCII_ENCODER.encode(nextCatalogText));
 
   const xrefOffset = cursor;
   const xrefBytes = buildIncrementalXref(entries, nextObjNum - 1, prevXref, rootObjNum, xrefOffset);
