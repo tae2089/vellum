@@ -94,6 +94,18 @@ export {
   type PdfAttachment,
 } from "./pdf-attachments.js";
 export {
+  bytesToHex,
+  computeFileEncryptionKey,
+  computeOwnerEntry,
+  computePdfPermissionFlags,
+  computeUserEntry,
+  deriveObjectKey,
+  md5Bytes,
+  padPdfPassword,
+  rc4Transform,
+} from "./pdf-crypto.js";
+export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
+export {
   applyPdfLayerVisibility,
   extractPdfLayers,
   type PdfLayer,
@@ -132,6 +144,8 @@ export type {
   PageInfo,
   PageLink,
   PageTextContent,
+  PdfEncryptionOptions,
+  PdfEncryptionPermissions,
   PdfSignatureInfo,
   PdfSignatureReport,
   RenderOptions,

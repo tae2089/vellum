@@ -4,6 +4,7 @@ export {
   triggerAttachmentDownload,
   VellumAttachmentPanelElement,
 } from "./components/attachment-panel.js";
+export { VellumEncryptionDialogElement } from "./components/encryption-dialog.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
 export {
   renderMeasurementShapes,

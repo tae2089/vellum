@@ -106,9 +106,25 @@ export interface PageLink {
   destPageIndex: number | null;
 }
 
+export interface PdfEncryptionPermissions {
+  print?: boolean;
+  copy?: boolean;
+  modify?: boolean;
+  annotate?: boolean;
+}
+
+export interface PdfEncryptionOptions {
+  userPassword: string;
+  ownerPassword?: string;
+  permissions?: PdfEncryptionPermissions;
+  /** Optional deterministic 16-byte PDF `/ID` (defaults to MD5 derived from document bytes). */
+  documentId?: Uint8Array;
+}
+
 export interface SaveDocumentOptions {
   includeAnnotations?: boolean;
   flatten?: boolean;
+  encryption?: PdfEncryptionOptions;
 }
 
 export interface X509CertificateInfo {
