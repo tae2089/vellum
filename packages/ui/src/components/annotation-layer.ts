@@ -157,6 +157,18 @@ function renderAnnotationItem(
         </div>
       `;
     }
+    case "redact": {
+      const display = toDisplayRect(annot.rect, rotation);
+      return html`
+        <div
+          class="annot-item annot-redact ${selectedClass}"
+          data-annot-id=${annot.id}
+          data-annot-type="redact"
+          style=${rectCss(display)}
+          @click=${selectClick}
+        ></div>
+      `;
+    }
     default:
       return nothing;
   }
@@ -182,9 +194,9 @@ function renderDraft(draft: DraftAnnotation, rotation: Rotation): TemplateResult
     `;
   }
   const rect = toDisplayRect(rectFromPoints(draft.start, draft.current), rotation);
-  return html`
-    <div class="annot-draft ${draft.tool === "highlight" ? "highlight" : ""}" style=${rectCss(rect)}></div>
-  `;
+  const draftClass =
+    draft.tool === "highlight" ? "highlight" : draft.tool === "redact" ? "redact" : "";
+  return html`<div class="annot-draft ${draftClass}" style=${rectCss(rect)}></div>`;
 }
 
 export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResult {

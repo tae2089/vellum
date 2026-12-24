@@ -4,11 +4,13 @@ import type {
   AnnotationHistoryState,
   AnnotationPoint,
   AnnotationRect,
+  RedactionResult,
   Rotation,
   VellumEngine,
 } from "@vellum/core";
 
-export type AnnotationTool = "select" | "highlight" | "rectangle" | "ink" | "note" | "signature";
+export type AnnotationTool =
+  "select" | "highlight" | "rectangle" | "ink" | "note" | "signature" | "redact";
 
 export interface DraftAnnotation {
   pageIndex: number;
@@ -24,6 +26,7 @@ const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor>
   ink: { r: 220, g: 38, b: 38, a: 255 },
   note: { r: 245, g: 158, b: 11, a: 255 },
   signature: { r: 17, g: 24, b: 39, a: 255 },
+  redact: { r: 220, g: 38, b: 38, a: 255 },
 };
 
 const MIN_RECT_SIZE = 0.005;
@@ -267,6 +270,18 @@ export class AnnotationController {
       };
     }
 
+    if (active.tool === "redact") {
+      return {
+        id: createAnnotationId("redact"),
+        pageIndex: active.pageIndex,
+        rect,
+        color: DEFAULT_COLORS.redact,
+        author: null,
+        createdAt: new Date().toISOString(),
+        kind: { type: "redact", overlayText: null, applied: false },
+      };
+    }
+
     return {
       id: createAnnotationId("rect"),
       pageIndex: active.pageIndex,
@@ -276,6 +291,25 @@ export class AnnotationController {
       createdAt: new Date().toISOString(),
       kind: { type: "rectangle", strokeWidth: 0.004, fill: null },
     };
+  }
+
+  getPendingRedactions(): Annotation[] {
+    return this.annotations.filter((a) => a.kind.type === "redact" && !a.kind.applied);
+  }
+
+  async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
+    const pending = this.getPendingRedactions();
+    if (pending.length === 0) {
+      return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
+    }
+    const result = await engine.applyRedactions(
+      pending.map((annot) => ({ pageIndex: annot.pageIndex, rect: annot.rect })),
+    );
+    for (const annot of pending) {
+      await engine.removeAnnotation(annot.id);
+    }
+    await this.syncFromEngine(engine);
+    return result;
   }
 
   async syncFromEngine(engine: VellumEngine): Promise<void> {

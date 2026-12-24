@@ -16,6 +16,7 @@ export interface ViewerShellProps {
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  redacting: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
   search: SearchController;
@@ -48,6 +49,7 @@ export interface ViewerShellProps {
   onUndo: () => void;
   onRedo: () => void;
   onDeleteAnnotation: () => void;
+  onApplyRedactions: () => void;
   onExportXfdf: () => void;
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
@@ -91,12 +93,15 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             noteText: props.annotations.noteText,
             history: props.annotations.history,
             hasSelection: Boolean(props.annotations.selectedId),
+            pendingRedactionCount: props.annotations.getPendingRedactions().length,
+            redacting: props.redacting,
             messages,
             onSelectTool: props.onSelectTool,
             onNoteTextChange: props.onNoteTextChange,
             onUndo: props.onUndo,
             onRedo: props.onRedo,
             onDelete: props.onDeleteAnnotation,
+            onApplyRedactions: props.onApplyRedactions,
             onExportXfdf: props.onExportXfdf,
             onImportXfdfClick: props.onImportXfdfClick,
             onImportXfdfFile: props.onImportXfdfFile,
