@@ -48,22 +48,26 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const isPdf = doc?.mimeType === "application/pdf";
 
   return html`
-    <aside class="sidebar" part="sidebar">
-      <div class="sidebar-tabs">
+    <aside class="sidebar" part="sidebar" aria-label=${messages.pages}>
+      <div class="sidebar-tabs" role="tablist" aria-label=${messages.pages}>
         <button
           class="sidebar-tab ${activeTab === "thumbnails" ? "active" : ""}"
+          role="tab"
+          aria-selected=${activeTab === "thumbnails" ? "true" : "false"}
           @click=${() => onSelectTab("thumbnails")}
         >
           ${messages.pages}
         </button>
         <button
           class="sidebar-tab ${activeTab === "outline" ? "active" : ""}"
+          role="tab"
+          aria-selected=${activeTab === "outline" ? "true" : "false"}
           @click=${() => onSelectTab("outline")}
         >
           ${messages.outline}
         </button>
       </div>
-      <div class="sidebar-content">
+      <div class="sidebar-content" role="tabpanel">
         ${
           activeTab === "thumbnails"
             ? doc?.pages.map(

@@ -29,9 +29,9 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
   const pageCount = doc?.pageCount ?? 0;
 
   return html`
-    <div class="toolbar" part="toolbar">
+    <div class="toolbar" part="toolbar" role="toolbar" aria-label="Document toolbar">
       <div class="toolbar-group">
-        <button @click=${props.onToggleSidebar}>
+        <button aria-pressed=${sidebarOpen ? "true" : "false"} @click=${props.onToggleSidebar}>
           ${sidebarOpen ? messages.hidePanel : messages.showPanel}
         </button>
         <button @click=${props.onOpenFileClick}>${messages.openFile}</button>
@@ -71,6 +71,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
           min="1"
           max=${pageCount || 1}
           .value=${String(viewerState?.currentPage ?? 1)}
+          aria-label=${messages.page}
           ?disabled=${!doc}
           @change=${(e: Event) => props.onGoToPage(Number((e.target as HTMLInputElement).value))}
         />
@@ -84,12 +85,18 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
       </div>
 
       <div class="toolbar-group">
-        <button ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
+        <button title="Zoom out" ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
         <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
-        <button ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
+        <button title="Zoom in" ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
         <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
         <button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>
-        <button ?disabled=${!doc} @click=${props.onToggleSearch}>${messages.search}</button>
+        <button
+          ?disabled=${!doc}
+          aria-pressed=${props.searchOpen ? "true" : "false"}
+          @click=${props.onToggleSearch}
+        >
+          ${messages.search}
+        </button>
         <button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>
         <button @click=${props.onToggleTheme}>
           ${theme === "light" ? messages.dark : messages.light}

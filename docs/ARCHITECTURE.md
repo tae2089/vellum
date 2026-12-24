@@ -47,14 +47,14 @@ vellum/
 
 ## 3. SharedArrayBuffer & Host Security Headers
 
-Because the unified WASM engine runs with Emscripten pthreads on `SharedArrayBuffer`, any host application embedding Vellum must serve the page with:
+Because Vellum executes its Dual-WASM engine inside a Dedicated Web Worker with Transferable buffers and optional `SharedArrayBuffer`, host applications embedding Vellum should serve the page with:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-`@vellum/core` checks `self.crossOriginIsolated` at startup and emits a clear diagnostic error if the headers are missing.
+`@vellum/core` exposes `crossOriginIsolated` in `ViewerState` and surfaces structured `VellumError` codes (`ko`/`en` i18n) when required capabilities or headers are unavailable.
 
 ---
 
@@ -100,27 +100,38 @@ assetsPath/
 
 ---
 
-## 6. Implementation Milestones (Vertical Slices)
+## 6. Implementation Milestones & Roadmap
 
 For development rules, Spec-First workflow, and Definition of Done (DoD) verification gates, see [DEVELOPMENT.md](./DEVELOPMENT.md).
 
-- **Phase 1 — Foundation & Rendering Pipeline**
-  - Cargo + pnpm monorepo, SSD-local `.cache` config
+### Vellum v1 (Implemented)
+
+- **Phase 1 — Foundation & Rendering Pipeline** (Done)
+  - Cargo + pnpm monorepo, boundary checks, Biome, rustfmt/clippy, GitHub Actions CI
   - Docker + local Emscripten Dual-WASM build pipeline (prebuilt `pdfium.wasm` + Rust `vellum_core.wasm`)
-  - `@vellum/core` (`DocumentAdapter`, `ImageDocumentAdapter`, `PdfDocumentAdapter`, Dedicated Web Worker bridge, `ViewerEngine`)
-  - `@vellum/ui` (`<vellum-viewer>`: virtualized page viewport, zoom/fit, rotation, thumbnails, outline, print, dark mode, drag-and-drop)
-  - `@vellum/react`, `@vellum/vue`, and COOP/COEP Vite demos
-  - Playwright E2E verification of Korean PDF rendering in browser (gate before Phase 2)
-- **Phase 2 — Text Layer & Search**
+  - `@vellum/core` (`DocumentAdapter`, `ImageDocumentAdapter`, `PdfDocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, structured `VellumError`, `ko`/`en` i18n)
+  - `@vellum/ui` (`<vellum-viewer>`: virtualized LRU viewport, zoom/fit-width, rotation, thumbnails, outline, dark mode, drag-and-drop)
+  - `@vellum/react`, `@vellum/vue`, and COOP/COEP Vite demos; Playwright Korean PDF rendering E2E
+- **Phase 2 — Text Layer & Search** (Done)
   - PDFium character bounding boxes → selectable transparent text layer overlay
-  - Multi-threaded keyword search across pages with highlight navigation
-- **Phase 3 — Annotations & Serialization**
-  - Highlight, underline, strikethrough, ink, shapes, sticky notes/comments
-  - Rust IR ↔ XFDF / JSON bidirectional serialization
-  - Export PDF with native annotations or flattened appearance streams
-- **Phase 4 — Page Manipulation, AcroForm & Signatures**
-  - Page delete, reorder, rotate-save, merge/split
-  - Interactive AcroForm fields & signature pad / image signature placement
-- **Phase 5 — Permanent Redaction & Polish**
-  - Two-stage Redaction (mark redaction annotations → permanently strip underlying text/vector/image content)
-  - High-DPI print pipeline, accessibility, API docs, bundle optimization
+  - Cross-page keyword search with match highlighting and navigation
+- **Phase 3 — Annotations & Serialization** (Done)
+  - Highlight, rectangle, ink, and sticky note annotations with Rust-backed Undo/Redo command stack
+  - Bidirectional Rust IR ↔ **XFDF** / **JSON** import & export
+  - Annotation UI toolbar/layer and Playwright E2E verification
+- **Phase 4 — Page Manipulation & Signatures** (Done)
+  - Page delete, reorder, rotate, merge PDFs, and `saveDocument()` PDF binary export
+  - Draw/upload signature modal (`<vellum-signature-modal>`) with XFDF `<stamp><imagedata>` round-trip
+  - Playwright E2E verifying saved PDF reload persistence and signature XFDF round-trip
+- **Phase 5 — Permanent Redaction, Accessibility & v1 Docs** (Final verification in progress)
+  - Two-stage permanent PDF redaction (`redact` tool → `applyRedactions()` removing intersecting PDF objects and writing filled black rectangles)
+  - High-DPI print pipeline (`print-controller.ts`)
+  - Keyboard shortcuts (`keyboard-controller.ts`), ARIA polish across toolbars/sidebar/search, and v1 SDK documentation
+
+### Post-v1 Roadmap
+
+- Interactive AcroForm field editing and submission
+- Native PDF annotation appearance baking & flattened PDF export
+- Sub-object glyph/path clipping inside grouped Form XObjects for finer-grained redaction
+- Pluggable `DocumentAdapter` implementations for Office/HWP formats
+- Multi-worker rendering pool scaling and streaming/linearized PDF optimization

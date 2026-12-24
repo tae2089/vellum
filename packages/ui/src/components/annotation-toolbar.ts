@@ -54,7 +54,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
   const { tool, noteText, history, hasSelection, pendingRedactionCount, redacting, messages } =
     props;
   return html`
-    <div class="annotation-toolbar" part="annotation-toolbar">
+    <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-label="Annotation toolbar">
       <div class="toolbar-group">
         ${TOOL_ORDER.map(
           (item) => html`
@@ -89,6 +89,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
         <button
           class="danger-btn"
           data-action="apply-redactions"
+          aria-busy=${redacting ? "true" : "false"}
           ?disabled=${pendingRedactionCount === 0 || redacting}
           @click=${props.onApplyRedactions}
         >
