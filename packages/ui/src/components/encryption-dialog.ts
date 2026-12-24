@@ -1,0 +1,191 @@
+import type { PdfEncryptionOptions } from "@vellum/core";
+import { css, html, LitElement, type TemplateResult } from "lit";
+
+export class VellumEncryptionDialogElement extends LitElement {
+  static properties = {
+    open: { type: Boolean, reflect: true },
+    userPassword: { state: true },
+    ownerPassword: { state: true },
+    allowPrint: { state: true },
+    allowCopy: { state: true },
+    allowModify: { state: true },
+    allowAnnotate: { state: true },
+  };
+
+  static styles = css`
+    :host {
+      display: block;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      background: #ffffff;
+      color: #111827;
+      padding: 16px;
+      max-width: 360px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    input[type="password"] {
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .perms {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin: 10px 0 14px;
+      font-size: 12px;
+    }
+    label.perm {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    button {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #ffffff;
+    }
+  `;
+
+  open = true;
+  userPassword = "";
+  ownerPassword = "";
+  allowPrint = true;
+  allowCopy = true;
+  allowModify = false;
+  allowAnnotate = false;
+
+  getOptions(): PdfEncryptionOptions {
+    return {
+      userPassword: this.userPassword,
+      ownerPassword: this.ownerPassword || undefined,
+      permissions: {
+        print: this.allowPrint,
+        copy: this.allowCopy,
+        modify: this.allowModify,
+        annotate: this.allowAnnotate,
+      },
+    };
+  }
+
+  private handleSubmit(event: Event): void {
+    event.preventDefault();
+    this.dispatchEvent(
+      new CustomEvent<PdfEncryptionOptions>("vellum-encrypt-save", {
+        detail: this.getOptions(),
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  protected render(): TemplateResult {
+    if (!this.open) {
+      return html``;
+    }
+    return html`
+      <form class="card" @submit=${this.handleSubmit} aria-label="PDF Encryption Options">
+        <h3>Encrypt & Save PDF</h3>
+        <label class="field">
+          <span>User Password (Open)</span>
+          <input
+            type="password"
+            name="userPassword"
+            .value=${this.userPassword}
+            @input=${(e: Event) => {
+              this.userPassword = (e.target as HTMLInputElement).value;
+            }}
+          />
+        </label>
+        <label class="field">
+          <span>Owner Password (Permissions)</span>
+          <input
+            type="password"
+            name="ownerPassword"
+            .value=${this.ownerPassword}
+            @input=${(e: Event) => {
+              this.ownerPassword = (e.target as HTMLInputElement).value;
+            }}
+          />
+        </label>
+        <div class="perms">
+          <label class="perm">
+            <input
+              type="checkbox"
+              .checked=${this.allowPrint}
+              @change=${(e: Event) => {
+                this.allowPrint = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            Allow Print
+          </label>
+          <label class="perm">
+            <input
+              type="checkbox"
+              .checked=${this.allowCopy}
+              @change=${(e: Event) => {
+                this.allowCopy = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            Allow Copy
+          </label>
+          <label class="perm">
+            <input
+              type="checkbox"
+              .checked=${this.allowModify}
+              @change=${(e: Event) => {
+                this.allowModify = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            Allow Modify
+          </label>
+          <label class="perm">
+            <input
+              type="checkbox"
+              .checked=${this.allowAnnotate}
+              @change=${(e: Event) => {
+                this.allowAnnotate = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            Allow Annotate
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">Encrypt & Save</button>
+        </div>
+      </form>
+    `;
+  }
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("vellum-encryption-dialog")) {
+  customElements.define("vellum-encryption-dialog", VellumEncryptionDialogElement);
+}

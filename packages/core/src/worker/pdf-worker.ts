@@ -1,4 +1,5 @@
 import { toVellumError } from "../errors.js";
+import { encryptPdfBytes } from "../pdf-encryption.js";
 import {
   addStoreAnnotation,
   clearStoreAnnotations,
@@ -216,13 +217,17 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
                 return listStoreAnnotations(core, storeHandle);
               })()
             : [];
-        const pdfBytes = bakeAnnotationsAndSave(
+        const rawPdfBytes = bakeAnnotationsAndSave(
           pdfium,
           docHandle,
           pages,
           annotations,
           request.options,
         );
+        const pdfBytes = request.options?.encryption
+          ? (encryptPdfBytes(new Uint8Array(rawPdfBytes), request.options.encryption).bytes
+              .buffer as ArrayBuffer)
+          : rawPdfBytes;
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
         ]);
