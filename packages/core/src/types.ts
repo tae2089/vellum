@@ -130,6 +130,8 @@ export interface PdfOptimizeOptions {
   downsampleDpi?: number;
   /** Remove indirect objects unreachable from trailer `/Root` and `/Info` (default `true`). */
   removeUnusedObjects?: boolean;
+  /** Deduplicate identical indirect stream objects via SHA-256 hashing (default `true`). */
+  deduplicateStreams?: boolean;
   /** Prepend a Fast Web View `/Linearized 1` hint dictionary header. */
   linearize?: boolean;
 }
@@ -139,6 +141,7 @@ export interface PdfOptimizeResult {
   originalSize: number;
   optimizedSize: number;
   removedObjectCount: number;
+  deduplicatedStreamCount?: number;
   linearized: boolean;
 }
 

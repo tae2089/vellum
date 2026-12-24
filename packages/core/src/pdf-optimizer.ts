@@ -4,6 +4,7 @@ import {
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { deduplicatePdfStreams } from "./pdf-optimizer-gc.js";
 import type { PdfOptimizeOptions, PdfOptimizeResult } from "./types.js";
 
 const latin1Decoder = new TextDecoder("latin1");
@@ -240,8 +241,14 @@ export function optimizePdfBytes(
       kept = parsed.filter((obj) => reachable.has(obj.objectNumber));
     }
   }
-
   const removedObjectCount = parsed.length - kept.length;
+  let deduplicatedStreamCount = 0;
+  if (options?.deduplicateStreams !== false) {
+    const dedup = deduplicatePdfStreams(kept);
+    kept = dedup.objects;
+    deduplicatedStreamCount = dedup.deduplicatedStreamCount;
+  }
+
   const linearize = options?.linearize === true;
   const optimizedBytes = assembleOptimizedPdf(extractHeader(pdfText), kept, trailerRefs, linearize);
 
@@ -250,6 +257,7 @@ export function optimizePdfBytes(
     originalSize,
     optimizedSize: optimizedBytes.byteLength,
     removedObjectCount,
+    deduplicatedStreamCount,
     linearized: linearize,
   };
 }
