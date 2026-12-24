@@ -71,7 +71,8 @@ Host App (React / Vue / Angular / Vanilla)
    ├── DocumentManager & ViewportController (Virtual Scroll, Zoom, Rotation)
    ├── ImageDocumentAdapter (PNG/JPG/WebP via createImageBitmap)
    ├── HwpWasmDocumentAdapter (lazy Dedicated Web Worker → @rhwp/core SVG→Canvas, text layout, search)
-   ├── OfficeDocumentAdapter (ZIP + DOCX IR parser / HWPX Node fallback, canvas renderer, search)
+   ├── DocxDocumentAdapter (modular OOXML parser, CJK/Latin layout, Canvas renderer, outline, links, comments)
+   ├── OfficeDocumentAdapter (ZIP + HWPX Node fallback)
    └── PdfDocumentAdapter (assetsPath WASM loader + Dedicated Web Worker Bridge)
           │
           ▼  (postMessage / Transferable / SharedArrayBuffer)
@@ -139,7 +140,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Completed Post-v1 Expansion (`Phases 9–13`)
+### Completed Post-v1 Expansion (`Phases 9–15`)
 
 - **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
   - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
@@ -158,6 +159,12 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Rule 3 & Rule 5 boundary isolation for `rhwp.js`/`rhwp_bg.wasm`
   - `packages/core/src/worker/{hwp-protocol,hwp-runtime,hwp-worker,hwp-worker-client}.ts` + `HwpWasmDocumentAdapter` (`SVG → <canvas>`, `OffscreenCanvas` `measureTextWidth`, `INVALID_PASSWORD`, `setRenderCacheLimit(12)`, text layer & search)
   - Real binary HWP 5.0 fixture (`tests/fixtures/korean-sample.hwp`) and Playwright E2E (`tests/e2e/hwp-viewer.spec.ts`)
+
+- **Phase 14 — Search Options & Signature Verification UI** (Done)
+  - `Whole Word` / `Regex` accessible search bar toggles (`aria-pressed`, `ko`/`en` i18n) and toolbar digital signature verification badge + SHA-256 details panel (`signature-status.ts`)
+- **Phase 15 — PDFTron-grade Rich DOCX Engine** (Done)
+  - Modular OOXML suite (`packages/core/src/adapters/docx/{docx-types,docx-xml,docx-parser,docx-layout,docx-renderer,docx-adapter}.ts`) with zero new dependencies
+  - Styles, inline formatting (`b`/`i`/`u`/`strike`/`sz`/`color`/`highlight`), lists, shaded/merged tables (`gridSpan`/`shd`), embedded PNG/JPEG images (`createImageBitmap`), headers/footers (`PAGE`/`NUMPAGES`), clickable hyperlinks, Word comments mapped to sticky notes, outline navigation, dynamic CJK/Latin wrapping & pagination, and Playwright E2E (`docx-viewer.spec.ts`)
 
 ### Future Roadmap
 
