@@ -22,6 +22,26 @@ export {
   type VellumErrorOptions,
 } from "./errors.js";
 export {
+  defaultWebFontLoader,
+  extractSvgFontFamilies,
+  type LoadedFontAsset,
+  rewriteSvgWithWebFonts,
+  WebFontLoader,
+  type WebFontLoaderOptions,
+  type WebFontLoadResult,
+} from "./fonts/font-loader.js";
+export {
+  DEFAULT_KOREAN_FONT_PATTERNS,
+  type FontFormat,
+  type FontManifest,
+  type FontManifestEntry,
+  type FontMatchPattern,
+  type FontMatchType,
+  matchFontPattern,
+  parseFontManifest,
+  resolveFontMatch,
+} from "./fonts/font-manifest.js";
+export {
   enMessages,
   formatErrorMessage,
   getMessages,

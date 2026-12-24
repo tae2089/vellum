@@ -1,0 +1,278 @@
+import {
+  type FontFormat,
+  type FontManifest,
+  type FontManifestEntry,
+  fontFormatToMimeType,
+  inferFontFormat,
+  normalizeFontFamilyName,
+  parseFontManifest,
+  resolveFontMatch,
+} from "./font-manifest.js";
+
+export interface LoadedFontAsset {
+  entry: FontManifestEntry;
+  bytes: Uint8Array;
+  mimeType: string;
+  format: FontFormat;
+}
+
+export interface WebFontLoadResult {
+  familyMap: Map<string, string>;
+  loadedAssets: LoadedFontAsset[];
+}
+
+export interface WebFontLoaderOptions {
+  fetchImpl?: typeof fetch;
+}
+
+const GENERIC_FONT_FAMILIES = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+  "inherit",
+  "initial",
+  "unset",
+]);
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+
+function resolveAssetUrl(baseUrl: string, file: string): string {
+  if (/^(https?:|data:|blob:)/i.test(file)) return file;
+  return `${normalizeBaseUrl(baseUrl)}/${file.replace(/^\/+/, "")}`;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function addFamilyCandidates(rawValue: string, target: Set<string>): void {
+  for (const part of rawValue.split(",")) {
+    const cleaned = normalizeFontFamilyName(part);
+    if (cleaned && !GENERIC_FONT_FAMILIES.has(cleaned.toLowerCase())) {
+      target.add(cleaned);
+    }
+  }
+}
+
+export function extractSvgFontFamilies(svg: string): Set<string> {
+  const families = new Set<string>();
+  const attrRegex = /\bfont-family\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  let match = attrRegex.exec(svg);
+  while (match !== null) {
+    addFamilyCandidates(match[1] ?? match[2] ?? "", families);
+    match = attrRegex.exec(svg);
+  }
+  const styleRegex = /\bfont-family\s*:\s*([^;"'}]+)/gi;
+  match = styleRegex.exec(svg);
+  while (match !== null) {
+    addFamilyCandidates(match[1] ?? "", families);
+    match = styleRegex.exec(svg);
+  }
+  return families;
+}
+
+function buildSvgFontFaceCss(assets: LoadedFontAsset[]): string {
+  const rules: string[] = [];
+  for (const asset of assets) {
+    const b64 = encodeBase64(asset.bytes);
+    const weight = asset.entry.weight ?? "400";
+    const style = asset.entry.style ?? "normal";
+    rules.push(
+      `@font-face{font-family:"${asset.entry.family}";src:url("data:${asset.mimeType};base64,${b64}") format("${asset.format}");font-weight:${weight};font-style:${style};}`,
+    );
+  }
+  return rules.join("");
+}
+
+function buildFontFamilyReplacement(
+  rawList: string,
+  lookup: Map<string, string>,
+  disableBrowserFallback: boolean,
+): string | null {
+  let replaced: string | null = null;
+  for (const part of rawList.split(",")) {
+    const cleaned = normalizeFontFamilyName(part);
+    const mapped = lookup.get(cleaned.toLowerCase());
+    if (mapped) {
+      replaced = mapped;
+      break;
+    }
+  }
+  if (!replaced) return null;
+  return disableBrowserFallback ? `'${replaced}'` : `'${replaced}', sans-serif`;
+}
+
+export function rewriteSvgWithWebFonts(
+  svg: string,
+  familyMap: Map<string, string>,
+  loadedAssets: LoadedFontAsset[],
+  disableBrowserFallback: boolean,
+): string {
+  if (loadedAssets.length === 0) return svg;
+  const lookup = new Map<string, string>();
+  for (const [source, target] of familyMap.entries()) {
+    lookup.set(normalizeFontFamilyName(source).toLowerCase(), target);
+  }
+
+  let result = svg.replace(
+    /\bfont-family\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (full, dq?: string, sq?: string) => {
+      const replacement = buildFontFamilyReplacement(
+        dq ?? sq ?? "",
+        lookup,
+        disableBrowserFallback,
+      );
+      return replacement ? `font-family="${replacement}"` : full;
+    },
+  );
+
+  result = result.replace(/\bfont-family\s*:\s*([^;"'}]+)/gi, (full, val: string) => {
+    const replacement = buildFontFamilyReplacement(val, lookup, disableBrowserFallback);
+    return replacement ? `font-family:${replacement}` : full;
+  });
+
+  const css = buildSvgFontFaceCss(loadedAssets);
+  if (!css) return result;
+  const styleTag = `<style type="text/css"><![CDATA[${css}]]></style>`;
+  return result.replace(/<svg\b[^>]*>/i, (openTag) => `${openTag}${styleTag}`);
+}
+
+export class WebFontLoader {
+  private readonly fetchImpl: typeof fetch | null;
+  private readonly manifestCache = new Map<string, FontManifest | null>();
+  private readonly assetCache = new Map<string, Uint8Array | null>();
+  private readonly registeredKeys = new Set<string>();
+
+  constructor(options: WebFontLoaderOptions = {}) {
+    this.fetchImpl = options.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
+  }
+
+  async loadManifest(baseUrl: string): Promise<FontManifest | null> {
+    const normalized = normalizeBaseUrl(baseUrl);
+    if (!normalized || !this.fetchImpl) return null;
+    if (this.manifestCache.has(normalized)) {
+      return this.manifestCache.get(normalized) ?? null;
+    }
+    try {
+      const res = await this.fetchImpl(`${normalized}/fonts.json`);
+      if (!res.ok) {
+        this.manifestCache.set(normalized, null);
+        return null;
+      }
+      const manifest = parseFontManifest(await res.json());
+      this.manifestCache.set(normalized, manifest);
+      return manifest;
+    } catch {
+      this.manifestCache.set(normalized, null);
+      return null;
+    }
+  }
+
+  private async fetchFontBytes(url: string): Promise<Uint8Array | null> {
+    if (!this.fetchImpl) return null;
+    if (this.assetCache.has(url)) return this.assetCache.get(url) ?? null;
+    try {
+      const res = await this.fetchImpl(url);
+      if (!res.ok) {
+        this.assetCache.set(url, null);
+        return null;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      this.assetCache.set(url, bytes);
+      return bytes;
+    } catch {
+      this.assetCache.set(url, null);
+      return null;
+    }
+  }
+
+  private async registerFontFace(asset: LoadedFontAsset): Promise<void> {
+    if (typeof FontFace === "undefined" || typeof document === "undefined" || !document.fonts) {
+      return;
+    }
+    const weight = asset.entry.weight ?? "400";
+    const style = asset.entry.style ?? "normal";
+    const key = `${asset.entry.family}|${weight}|${style}`;
+    if (this.registeredKeys.has(key)) return;
+    this.registeredKeys.add(key);
+    try {
+      const bufferCopy = new Uint8Array(asset.bytes.byteLength);
+      bufferCopy.set(asset.bytes);
+      const face = new FontFace(asset.entry.family, bufferCopy.buffer, { weight, style });
+      const loaded = await face.load();
+      document.fonts.add(loaded);
+    } catch {
+      // Graceful degradation: browser rejects invalid/unsupported font binaries without breaking render
+    }
+  }
+
+  async loadFontsForDocument(
+    requestedFamilies: Iterable<string>,
+    baseUrl: string,
+  ): Promise<WebFontLoadResult> {
+    const familyMap = new Map<string, string>();
+    const loadedAssets: LoadedFontAsset[] = [];
+    const manifest = await this.loadManifest(baseUrl);
+    if (!manifest) return { familyMap, loadedAssets };
+
+    const seenAssets = new Set<string>();
+    const seenRequested = new Set<string>();
+    for (const raw of requestedFamilies) {
+      const requested = normalizeFontFamilyName(raw);
+      if (!requested || seenRequested.has(requested)) continue;
+      seenRequested.add(requested);
+
+      const entries = resolveFontMatch(requested, manifest);
+      if (entries.length === 0) continue;
+      const loadedForFamily = await this.loadEntries(entries, baseUrl, seenAssets, loadedAssets);
+      if (loadedForFamily.length > 0) {
+        familyMap.set(requested, loadedForFamily[0]?.entry.family ?? entries[0]?.family ?? "");
+      }
+    }
+    return { familyMap, loadedAssets };
+  }
+
+  private async loadEntries(
+    entries: FontManifestEntry[],
+    baseUrl: string,
+    seenAssets: Set<string>,
+    loadedAssets: LoadedFontAsset[],
+  ): Promise<LoadedFontAsset[]> {
+    const result: LoadedFontAsset[] = [];
+    for (const entry of entries) {
+      const url = resolveAssetUrl(baseUrl, entry.file);
+      const bytes = await this.fetchFontBytes(url);
+      if (!bytes) continue;
+      const format = entry.format ?? inferFontFormat(entry.file);
+      const asset: LoadedFontAsset = {
+        entry,
+        bytes,
+        mimeType: fontFormatToMimeType(format),
+        format,
+      };
+      await this.registerFontFace(asset);
+      result.push(asset);
+      if (!seenAssets.has(url)) {
+        seenAssets.add(url);
+        loadedAssets.push(asset);
+      }
+    }
+    return result;
+  }
+}
+
+export const defaultWebFontLoader = new WebFontLoader();
