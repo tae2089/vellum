@@ -109,12 +109,25 @@ export interface ViewerShellProps {
   onPasswordCancel: () => void;
 }
 
+function computeLiveStatus(st: ViewerState | undefined, messages: VellumUiMessages): string {
+  if (st?.loading) return messages.loadingDocument;
+  if (st?.document) return `${messages.page} ${st.currentPage} / ${st.document.pageCount}`;
+  return "";
+}
+
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
   const disabledSet = new Set(props.disabledElements ?? []);
 
   return html`
+    <div
+      class="sr-only"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-label=${messages.a11yStatusRegion}
+    >${computeLiveStatus(st, messages)}</div>
     ${renderViewerToolbar({
       viewerState: st,
       messages,

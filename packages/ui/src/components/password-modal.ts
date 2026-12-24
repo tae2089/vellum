@@ -1,6 +1,7 @@
 import type { VellumUiMessages } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 
 @customElement("vellum-password-modal")
 export class VellumPasswordModalElement extends LitElement {
@@ -94,9 +95,17 @@ export class VellumPasswordModalElement extends LitElement {
   @property({ type: Object }) messages!: VellumUiMessages;
   @property({ type: String }) errorMessage = "";
   @state() private password = "";
+  private previousFocus: HTMLElement | null = null;
 
   protected firstUpdated(): void {
+    this.previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.renderRoot.querySelector<HTMLInputElement>(".password-input")?.focus();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.previousFocus?.focus?.();
   }
 
   private submit(): void {
@@ -114,10 +123,8 @@ export class VellumPasswordModalElement extends LitElement {
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      this.cancel();
-    } else if (event.key === "Enter") {
+    if (trapFocusInContainer(this.renderRoot, event, () => this.cancel())) return;
+    if (event.key === "Enter") {
       event.preventDefault();
       this.submit();
     }
@@ -131,6 +138,8 @@ export class VellumPasswordModalElement extends LitElement {
           role="dialog"
           aria-modal="true"
           aria-label=${this.messages.passwordRequired}
+          aria-description=${this.messages.a11yDialogEscapeHint}
+          @keydown=${(e: KeyboardEvent) => trapFocusInContainer(this.renderRoot, e, () => this.cancel())}
         >
           <h2 class="password-title">${this.messages.passwordRequired}</h2>
           <p class="password-hint">${this.messages.passwordPrompt}</p>

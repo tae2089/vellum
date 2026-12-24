@@ -139,5 +139,7 @@ export const koMessages: VellumMessages = {
     docxEditorSave: "DOCX 저장",
     docxEditorCancel: "취소",
     docxEditorParagraph: "문단",
+    a11yStatusRegion: "문서 상태 알림",
+    a11yDialogEscapeHint: "Escape 키로 닫기",
   },
 };
