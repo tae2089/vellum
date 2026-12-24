@@ -105,6 +105,39 @@ export function mergePdfDocument(
   }
 }
 
+export function extractPdfPages(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndices: number[],
+  pageCount: number,
+): ArrayBuffer {
+  if (pageIndices.length === 0) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "No pages selected for extraction.");
+  }
+  for (const idx of pageIndices) {
+    assertValidPageIndex(idx, pageCount);
+  }
+  const destDoc = pdfium._FPDF_CreateNewDocument();
+  if (!destDoc) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Failed to create target PDF for extraction.");
+  }
+  const idxPtr = pdfium._malloc(pageIndices.length * 4);
+  try {
+    const base = idxPtr >> 2;
+    for (let i = 0; i < pageIndices.length; i++) {
+      pdfium.HEAP32[base + i] = pageIndices[i];
+    }
+    const ok = pdfium._FPDF_ImportPagesByIndex(destDoc, docHandle, idxPtr, pageIndices.length, 0);
+    if (!ok) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Failed to extract selected pages.");
+    }
+    return savePdfDocument(pdfium, destDoc);
+  } finally {
+    pdfium._free(idxPtr);
+    pdfium._FPDF_CloseDocument(destDoc);
+  }
+}
+
 export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayBuffer {
   const chunks: Uint8Array[] = [];
   const cbPtr = pdfium.addFunction((_pThis: number, pData: number, size: number) => {

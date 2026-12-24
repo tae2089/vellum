@@ -40,6 +40,7 @@ export type {
   NormalizedRect,
   OutlineItem,
   PageInfo,
+  PageLink,
   PageTextContent,
   RenderOptions,
   Rotation,

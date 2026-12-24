@@ -8,6 +8,7 @@ import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
   FormField,
+  PageLink,
   PageTextContent,
   Rotation,
   SaveDocumentOptions,
@@ -52,6 +53,8 @@ type RequestPayload =
   | { type: "applyRedactions"; regions: RedactionRegion[] }
   | { type: "getFormFields"; pageIndex: number }
   | { type: "setFormFieldValue"; pageIndex: number; annotIndex: number; value: string | boolean }
+  | { type: "getPageLinks"; pageIndex: number }
+  | { type: "extractPages"; pageIndices: number[] }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -270,6 +273,22 @@ export class PdfWorkerClient {
   ): Promise<boolean> {
     const res = await this.send({ type: "setFormFieldValue", pageIndex, annotIndex, value });
     return res.type === "setFormFieldValue" ? res.updated : false;
+  }
+
+  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+    const res = await this.send({ type: "getPageLinks", pageIndex });
+    return res.type === "getPageLinks" ? res.links : [];
+  }
+
+  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
+    const res = await this.send({ type: "extractPages", pageIndices });
+    if (res.type !== "extractPages") {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Unexpected worker response for extractPages.",
+      );
+    }
+    return new Uint8Array(res.pdfBytes);
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
