@@ -59,7 +59,23 @@ export function renderSignaturePopover(
               <div class="sig-item-meta">
                 <span>${messages.coversWholeDoc}: ${sig.coversWholeDocument ? "Yes" : "No"}</span>
                 <span>Bytes: ${sig.contentsByteLength}</span>
+                ${
+                  sig.chainStatus
+                    ? html`<span data-chain-status=${sig.chainStatus}>Chain: ${sig.chainStatus}</span>`
+                    : nothing
+                }
+                ${sig.ltvEnabled ? html`<span data-ltv="enabled">LTV</span>` : nothing}
               </div>
+              ${
+                sig.certificate
+                  ? html`
+                      <div class="sig-cert" data-cert-subject=${sig.certificate.subjectCn ?? ""}>
+                        Signer: ${sig.certificate.subjectCn ?? "Unknown"} · Issuer:
+                        ${sig.certificate.issuerCn ?? "Unknown"}
+                      </div>
+                    `
+                  : nothing
+              }
               ${
                 sig.digestSha256
                   ? html`

@@ -86,4 +86,35 @@ describe("signature-status", () => {
     expect(badgeHtml).toContain("sig-badge warn");
     expect(badgeHtml).toContain("Modified After Signing (1)");
   });
+
+  it("renders X.509 certificate subject/issuer, chain status, and LTV badge", () => {
+    const withCert: PdfSignatureReport = {
+      hasSignatures: true,
+      allValidStructure: true,
+      signatures: [
+        {
+          ...validReport.signatures[0],
+          certificate: {
+            serialHex: "01ab",
+            subjectCn: "Alice Kim",
+            issuerCn: "Vellum Root CA",
+            notBefore: "260101000000Z",
+            notAfter: "300101000000Z",
+            selfSigned: false,
+            isCa: false,
+          },
+          chainStatus: "trusted_ca",
+          revocationStatus: "not_checked",
+          ltvEnabled: true,
+        },
+      ],
+    };
+    const panelHtml = renderToString(
+      renderSignaturePopover(withCert, true, enMessages.ui, () => undefined),
+    );
+    expect(panelHtml).toContain("Alice Kim");
+    expect(panelHtml).toContain("Vellum Root CA");
+    expect(panelHtml).toContain("trusted_ca");
+    expect(panelHtml).toContain("LTV");
+  });
 });
