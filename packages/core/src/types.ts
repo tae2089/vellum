@@ -125,10 +125,28 @@ export interface PdfEncryptionOptions {
   documentId?: Uint8Array;
 }
 
+export interface PdfOptimizeOptions {
+  /** Target DPI threshold for image downsampling metadata (e.g. `150` or `96`). */
+  downsampleDpi?: number;
+  /** Remove indirect objects unreachable from trailer `/Root` and `/Info` (default `true`). */
+  removeUnusedObjects?: boolean;
+  /** Prepend a Fast Web View `/Linearized 1` hint dictionary header. */
+  linearize?: boolean;
+}
+
+export interface PdfOptimizeResult {
+  bytes: Uint8Array;
+  originalSize: number;
+  optimizedSize: number;
+  removedObjectCount: number;
+  linearized: boolean;
+}
+
 export interface SaveDocumentOptions {
   includeAnnotations?: boolean;
   flatten?: boolean;
   encryption?: PdfEncryptionOptions;
+  optimize?: PdfOptimizeOptions;
 }
 
 export interface X509CertificateInfo {
