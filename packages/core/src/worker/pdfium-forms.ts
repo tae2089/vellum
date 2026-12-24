@@ -2,11 +2,44 @@ import type { FormField, FormFieldType } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 
 const FPDF_ANNOT_WIDGET = 20;
+const FPDF_FORMFIELD_RADIO = 3;
+const FPDF_FORMFIELD_COMBOBOX = 4;
+const FPDF_FORMFIELD_LISTBOX = 5;
 const FORM_FLAG_READONLY = 1;
 const FORM_INFO_BYTES = 160;
 
 const utf8Encoder = new TextEncoder();
 const utf16Decoder = new TextDecoder("utf-16le");
+
+// biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
+interface ExtendedPdfiumModule extends PdfiumModule {
+  _FORM_OnMouseMove?: (
+    formHandle: number,
+    page: number,
+    modifier: number,
+    pageX: number,
+    pageY: number,
+  ) => number;
+  _FORM_OnLButtonDown?: (
+    formHandle: number,
+    page: number,
+    modifier: number,
+    pageX: number,
+    pageY: number,
+  ) => number;
+  _FORM_OnLButtonUp?: (
+    formHandle: number,
+    page: number,
+    modifier: number,
+    pageX: number,
+    pageY: number,
+  ) => number;
+  _FORM_SetFocusedAnnot?: (formHandle: number, annot: number) => number;
+  _FORM_SelectAllText?: (formHandle: number, page: number) => number;
+  _FORM_ReplaceSelection?: (formHandle: number, page: number, wsTextPtr: number) => void;
+  _FORM_ForceToKillFocus?: (formHandle: number) => number;
+}
+// biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
 
 function allocUtf8(pdfium: PdfiumModule, value: string): number {
   const bytes = utf8Encoder.encode(value);
@@ -197,6 +230,97 @@ export function extractPageFormFields(
   }
 }
 
+function updateToggleField(
+  pdfium: ExtendedPdfiumModule,
+  formHandle: number,
+  page: number,
+  annot: number,
+  fieldType: number,
+  value: boolean,
+): void {
+  if (
+    formHandle &&
+    typeof pdfium._FORM_OnLButtonDown === "function" &&
+    typeof pdfium._FORM_OnLButtonUp === "function"
+  ) {
+    const isChecked = pdfium._FPDFAnnot_IsChecked(formHandle, annot) !== 0;
+    const shouldClick =
+      fieldType === FPDF_FORMFIELD_RADIO ? value && !isChecked : isChecked !== value;
+    if (!shouldClick) return;
+
+    const rectPtr = pdfium._malloc(16);
+    try {
+      if (pdfium._FPDFAnnot_GetRect(annot, rectPtr)) {
+        const base = rectPtr >> 2;
+        const cx = (pdfium.HEAPF32[base] + pdfium.HEAPF32[base + 2]) / 2;
+        const cy = (pdfium.HEAPF32[base + 1] + pdfium.HEAPF32[base + 3]) / 2;
+        pdfium._FORM_OnMouseMove?.(formHandle, page, 0, cx, cy);
+        pdfium._FORM_OnLButtonDown(formHandle, page, 0, cx, cy);
+        pdfium._FORM_OnLButtonUp(formHandle, page, 0, cx, cy);
+        pdfium._FORM_ForceToKillFocus?.(formHandle);
+        return;
+      }
+    } finally {
+      pdfium._free(rectPtr);
+    }
+  }
+
+  const exportVal =
+    (formHandle &&
+      readUtf16(pdfium, (ptr, len) =>
+        pdfium._FPDFAnnot_GetFormFieldExportValue(formHandle, annot, ptr, len),
+      )) ||
+    "Yes";
+  const keyV = allocUtf8(pdfium, "V");
+  const keyAs = allocUtf8(pdfium, "AS");
+  const valPtr = allocUtf16(pdfium, value ? exportVal : "Off");
+  try {
+    pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
+    pdfium._FPDFAnnot_SetStringValue(annot, keyAs, valPtr);
+  } finally {
+    pdfium._free(keyV);
+    pdfium._free(keyAs);
+    pdfium._free(valPtr);
+  }
+}
+
+function updateStringField(
+  pdfium: ExtendedPdfiumModule,
+  formHandle: number,
+  page: number,
+  annot: number,
+  fieldType: number,
+  value: string,
+): void {
+  const valPtr = allocUtf16(pdfium, value);
+  try {
+    if (
+      formHandle &&
+      fieldType !== FPDF_FORMFIELD_COMBOBOX &&
+      fieldType !== FPDF_FORMFIELD_LISTBOX &&
+      typeof pdfium._FORM_SetFocusedAnnot === "function" &&
+      typeof pdfium._FORM_SelectAllText === "function" &&
+      typeof pdfium._FORM_ReplaceSelection === "function" &&
+      typeof pdfium._FORM_ForceToKillFocus === "function"
+    ) {
+      pdfium._FORM_SetFocusedAnnot(formHandle, annot);
+      pdfium._FORM_SelectAllText(formHandle, page);
+      pdfium._FORM_ReplaceSelection(formHandle, page, valPtr);
+      pdfium._FORM_ForceToKillFocus(formHandle);
+      return;
+    }
+
+    const keyV = allocUtf8(pdfium, "V");
+    try {
+      pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
+    } finally {
+      pdfium._free(keyV);
+    }
+  } finally {
+    pdfium._free(valPtr);
+  }
+}
+
 export function updatePageFormFieldValue(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -217,34 +341,14 @@ export function updatePageFormFieldValue(
       if (formHandle) pdfium._FORM_OnAfterLoadPage(page, formHandle);
       try {
         if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return false;
-        const keyV = allocUtf8(pdfium, "V");
-        let valPtr = 0;
-        let keyAs = 0;
-        try {
-          if (typeof value === "boolean") {
-            const exportVal =
-              (formHandle &&
-                readUtf16(pdfium, (ptr, len) =>
-                  pdfium._FPDFAnnot_GetFormFieldExportValue(formHandle, annot, ptr, len),
-                )) ||
-              "Yes";
-            const next = value ? exportVal : "Off";
-            valPtr = allocUtf16(pdfium, next);
-            keyAs = allocUtf8(pdfium, "AS");
-            pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
-            pdfium._FPDFAnnot_SetStringValue(annot, keyAs, valPtr);
-          } else {
-            valPtr = allocUtf16(pdfium, value);
-            pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
-          }
-          pdfium._FPDFAnnot_SetAP(annot, 0, 0);
-          pdfium._FPDFPage_GenerateContent(page);
-          return true;
-        } finally {
-          pdfium._free(keyV);
-          if (keyAs) pdfium._free(keyAs);
-          if (valPtr) pdfium._free(valPtr);
+        const fieldType = formHandle ? pdfium._FPDFAnnot_GetFormFieldType(formHandle, annot) : 0;
+        if (typeof value === "boolean") {
+          updateToggleField(pdfium, formHandle, page, annot, fieldType, value);
+        } else {
+          updateStringField(pdfium, formHandle, page, annot, fieldType, value);
         }
+        pdfium._FPDFPage_GenerateContent(page);
+        return true;
       } finally {
         if (formHandle) pdfium._FORM_OnBeforeClosePage(page, formHandle);
       }
