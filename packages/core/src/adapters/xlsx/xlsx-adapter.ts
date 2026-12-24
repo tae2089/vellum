@@ -38,6 +38,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   private readonly fontLoader: WebFontLoader;
   private pages: SheetPageState[] = [];
   private mappedFont: string | undefined;
+  private loadEpoch = 0;
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -50,35 +51,46 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
+    const epoch = ++this.loadEpoch;
+    this.pages = [];
+    this.mappedFont = undefined;
     const wb = await parseXlsxOffThread(source.bytes, source.fileName);
+    if (epoch !== this.loadEpoch) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");
+    }
+    let nextFont: string | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
       );
-      this.mappedFont = loaded.familyMap.get("sans-serif");
+      if (epoch !== this.loadEpoch) {
+        throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");
+      }
+      nextFont = loaded.familyMap.get("sans-serif");
     }
 
     const outline: DocumentInfo["outline"] = [];
-    this.pages = [];
+    const nextPages: SheetPageState[] = [];
     for (const sheet of wb.sheets) {
-      const startPageIndex = this.pages.length;
+      const startPageIndex = nextPages.length;
       outline.push({ title: sheet.name, pageIndex: startPageIndex, children: [] });
       const totalRows = Math.max(1, sheet.rows);
       for (let rowStart = 0; rowStart < totalRows; rowStart += XLSX_MAX_ROWS_PER_PAGE) {
         const rowEnd = Math.min(totalRows, rowStart + XLSX_MAX_ROWS_PER_PAGE);
         const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
         const { spans, fullText } = buildXlsxPageSpans(sheet, layout);
-        this.pages.push({ sheet, layout, spans, fullText });
+        nextPages.push({ sheet, layout, spans, fullText });
       }
     }
 
+    this.mappedFont = nextFont;
+    this.pages = nextPages;
     return {
       title: wb.title,
       mimeType: XLSX_MIME,
-      pageCount: this.pages.length,
-      pages: this.pages.map((p, pageIndex) => ({
+      pageCount: nextPages.length,
+      pages: nextPages.map((p, pageIndex) => ({
         pageIndex,
         width: p.layout.width,
         height: p.layout.height,
@@ -131,6 +143,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loadEpoch += 1;
     this.pages = [];
     this.mappedFont = undefined;
   }

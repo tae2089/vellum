@@ -6,6 +6,13 @@ const LFH_SIGNATURE = 0x04034b50;
 const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
 
+export const ZIP_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+export const ZIP_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+
+export interface ZipReadBudget {
+  remainingBytes: number;
+}
+
 const textDecoder = new TextDecoder("utf-8");
 
 export interface ZipEntryMeta {
@@ -63,7 +70,11 @@ export function listZipEntries(bytes: Uint8Array): ZipEntryMeta[] {
   return entries;
 }
 
-async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
+async function inflateRaw(
+  compressed: Uint8Array,
+  maxBytes: number,
+  budget?: ZipReadBudget,
+): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
@@ -72,6 +83,7 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   }
   const copy = new Uint8Array(compressed.byteLength);
   copy.set(compressed);
+  const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
   try {
     const stream = new DecompressionStream("deflate-raw");
     const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -87,9 +99,17 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      chunks.push(value);
       total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
+        );
+      }
+      chunks.push(value);
     }
+    if (budget) budget.remainingBytes -= total;
     const output = new Uint8Array(total);
     let offset = 0;
     for (const chunk of chunks) {
@@ -98,6 +118,7 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
     }
     return output;
   } catch (error) {
+    if (error instanceof VellumError) throw error;
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Corrupt deflate stream in ZIP entry.", {
       cause: error,
     });
@@ -107,7 +128,10 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
 export async function readZipEntryBytes(
   bytes: Uint8Array,
   entry: ZipEntryMeta,
+  options?: { maxBytes?: number; budget?: ZipReadBudget },
 ): Promise<Uint8Array> {
+  const maxBytes = options?.maxBytes ?? ZIP_MAX_ENTRY_BYTES;
+  const budget = options?.budget;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const offset = entry.localHeaderOffset;
   if (offset + 30 > bytes.length || view.getUint32(offset, true) !== LFH_SIGNATURE) {
@@ -119,10 +143,18 @@ export async function readZipEntryBytes(
   const raw = bytes.subarray(dataStart, dataStart + entry.compressedSize);
 
   if (entry.method === METHOD_STORED) {
+    const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
+    if (raw.byteLength > limit) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
+      );
+    }
+    if (budget) budget.remainingBytes -= raw.byteLength;
     return raw;
   }
   if (entry.method === METHOD_DEFLATE) {
-    return inflateRaw(raw);
+    return inflateRaw(raw, maxBytes, budget);
   }
   throw new VellumError(
     "DOCUMENT_OPEN_FAILED",
@@ -130,7 +162,11 @@ export async function readZipEntryBytes(
   );
 }
 
-export async function readZipEntryText(bytes: Uint8Array, entry: ZipEntryMeta): Promise<string> {
-  const data = await readZipEntryBytes(bytes, entry);
+export async function readZipEntryText(
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+  options?: { maxBytes?: number; budget?: ZipReadBudget },
+): Promise<string> {
+  const data = await readZipEntryBytes(bytes, entry, options);
   return textDecoder.decode(data);
 }

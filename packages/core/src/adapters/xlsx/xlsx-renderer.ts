@@ -130,7 +130,13 @@ export function buildXlsxPageSpans(
     .sort((a, b) => a.row - b.row || a.col - b.col);
 
   for (const cell of sorted) {
-    if (!cell.value || layout.hiddenCells.has(`${cell.row}:${cell.col}`)) continue;
+    if (
+      !cell.value ||
+      cell.col >= layout.colWidths.length ||
+      layout.hiddenCells.has(`${cell.row}:${cell.col}`)
+    ) {
+      continue;
+    }
     const rect = cellRect(
       layout,
       cell.row,

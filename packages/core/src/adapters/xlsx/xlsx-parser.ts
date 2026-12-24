@@ -2,7 +2,6 @@ import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import {
   XLSX_MAX_COLS,
-  XLSX_MAX_MERGE_SPAN_CELLS,
   XLSX_MAX_MERGES_PER_SHEET,
   XLSX_MAX_ROWS,
   XLSX_MAX_SHEETS,
@@ -145,13 +144,6 @@ function parseMergeRange(ref: string): XlsxMergeRange | null {
       `XLSX merge range "${ref}" exceeds Excel row/column limits.`,
     );
   }
-  const spanCells = (endRow - startRow + 1) * (endCol - startCol + 1);
-  if (spanCells > XLSX_MAX_MERGE_SPAN_CELLS) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `XLSX merge range "${ref}" spans ${spanCells} cells (limit: ${XLSX_MAX_MERGE_SPAN_CELLS}).`,
-    );
-  }
   return { startRow, startCol, endRow, endCol };
 }
 
@@ -221,10 +213,7 @@ function parseWorksheetCells(
   let nextCol = 0;
   for (const c of matchTagBlocks(rowBlock.body, "c")) {
     if (budget.remainingCells <= 0) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `XLSX workbook cell count exceeds limit (${XLSX_MAX_TOTAL_CELLS}).`,
-      );
+      break;
     }
     const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles);
     if (cell.row >= XLSX_MAX_ROWS || cell.col >= XLSX_MAX_COLS) {
