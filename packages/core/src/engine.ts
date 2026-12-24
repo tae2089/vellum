@@ -7,6 +7,11 @@ import type {
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
 import {
+  runEngineConvertToPdfA2b,
+  runEngineOptimizeDocument,
+  runEngineValidateCompliance,
+} from "./engine-pdf-ops.js";
+import {
   collectRedactionRegions,
   createInitialViewerState,
   createUnloadedStatePatch,
@@ -300,60 +305,54 @@ export class VellumEngine {
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    const adapter = this.requireAdapter();
-    if (!adapter.saveDocument)
-      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter cannot save documents.");
-    return adapter.saveDocument(options);
+    return this.requirePageOp("saveDocument", "document saving").call(this.activeAdapter, options);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     return signPdfBytes(await this.saveDocument(), options);
   }
-
   async verifySignatures(): Promise<PdfSignatureReport> {
-    const adapter = this.requireAdapter();
-    if (!adapter.verifySignatures)
-      return { hasSignatures: false, allValidStructure: false, signatures: [] };
-    return adapter.verifySignatures();
+    const fn = this.requireAdapter().verifySignatures;
+    return fn
+      ? fn.call(this.activeAdapter)
+      : { hasSignatures: false, allValidStructure: false, signatures: [] };
   }
-
+  validateCompliance() {
+    return runEngineValidateCompliance(this.requireAdapter());
+  }
+  optimizeDocument(options?: import("./types.js").PdfOptimizeOptions) {
+    return runEngineOptimizeDocument(this.requireAdapter(), options);
+  }
+  convertToPdfA2b(options?: import("./pdfa-converter.js").PdfAConvertOptions) {
+    return runEngineConvertToPdfA2b(this.requireAdapter(), options);
+  }
   async getFormFields(pageIndex: number): Promise<FormField[]> {
-    const adapter = this.requireAdapter();
-    if (!adapter.getFormFields) return [];
-    return adapter.getFormFields(pageIndex);
+    const fn = this.requireAdapter().getFormFields;
+    return fn ? fn.call(this.activeAdapter, pageIndex) : [];
   }
-
   async setFormFieldValue(
     pageIndex: number,
     annotIndex: number,
     value: string | boolean,
   ): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    if (!adapter.setFormFieldValue) return false;
-    return adapter.setFormFieldValue(pageIndex, annotIndex, value);
+    const fn = this.requireAdapter().setFormFieldValue;
+    return fn ? fn.call(this.activeAdapter, pageIndex, annotIndex, value) : false;
   }
-
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {
-    const adapter = this.requireAdapter();
-    if (!adapter.getPageLinks) return [];
-    return adapter.getPageLinks(pageIndex);
+    const fn = this.requireAdapter().getPageLinks;
+    return fn ? fn.call(this.activeAdapter, pageIndex) : [];
   }
-
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    const adapter = this.requireAdapter();
-    if (!adapter.extractPages)
-      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter cannot extract pages.");
-    return adapter.extractPages(pageIndices);
+    return this.requirePageOp("extractPages", "page extraction").call(
+      this.activeAdapter,
+      pageIndices,
+    );
   }
-
   async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     return this.applyRedactions(collectRedactionRegions(await this.search(query, options)));
   }
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    const adapter = this.requireAdapter();
     if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    if (!adapter.applyRedactions)
-      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter does not support redaction.");
-    return adapter.applyRedactions(regions);
+    return this.requirePageOp("applyRedactions", "redaction").call(this.activeAdapter, regions);
   }
 
   setZoom(zoom: number): void {
@@ -380,15 +379,9 @@ export class VellumEngine {
     this.loadRequestId += 1;
     const pending = this.pendingPasswordAdapter;
     this.pendingPasswordAdapter = null;
-    if (this.activeAdapter) {
-      if (pending && pending !== this.activeAdapter) {
-        pending.dispose();
-      }
-      this.activeAdapter.dispose();
-      this.activeAdapter = null;
-    } else if (pending) {
-      pending.dispose();
-    }
+    if (pending && pending !== this.activeAdapter) pending.dispose();
+    this.activeAdapter?.dispose();
+    this.activeAdapter = null;
     this.setState(createUnloadedStatePatch());
     this.listeners.clear();
   }

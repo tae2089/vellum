@@ -4,8 +4,11 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+import type { PdfComplianceReport } from "./compliance.js";
 import type { VellumErrorCode } from "./errors.js";
 import type { VellumLocale } from "./i18n.js";
+import type { PdfAConvertOptions } from "./pdfa-converter.js";
+import type { WorkerPdfAConvertResult } from "./worker/worker-client-ops.js";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -233,6 +236,9 @@ export interface DocumentAdapter {
   getPageLinks?(pageIndex: number): Promise<PageLink[]>;
   extractPages?(pageIndices: number[]): Promise<Uint8Array>;
   verifySignatures?(): Promise<PdfSignatureReport>;
+  validateCompliance?(): Promise<PdfComplianceReport>;
+  optimizeDocument?(options?: PdfOptimizeOptions): Promise<PdfOptimizeResult>;
+  convertToPdfA2b?(options?: PdfAConvertOptions): Promise<WorkerPdfAConvertResult>;
   dispose(): void;
 }
 

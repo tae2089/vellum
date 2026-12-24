@@ -16,6 +16,7 @@ import {
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
+import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
 import { exportWithOptionalEncryption } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
@@ -357,6 +358,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "getTextObjects":
       case "replaceTextObject":
         return;
+      case "validateCompliance":
+      case "optimizeDocument":
+      case "convertToPdfA2b": {
+        handlePdfWorkerOffloadOp(runtime, request, (m, t) => workerSelf.postMessage(m, t));
+        return;
+      }
       case "close": {
         redactedFieldNames.clear();
         runtime.close();
