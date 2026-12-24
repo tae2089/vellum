@@ -2,6 +2,16 @@
 
 All notable changes to **Vellum** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Phase 15 — PDFTron-grade Rich DOCX Engine**: Modular OOXML parser/layout/renderer (`packages/core/src/adapters/docx/`), `DocxDocumentAdapter` registered ahead of `OfficeDocumentAdapter` (styles, bold/italic/underline/strike/color/highlight, lists, shaded/merged tables, embedded images, headers/footers, hyperlinks, Word comments as sticky notes, outline navigation, dynamic CJK/Latin wrapping & pagination), `rich-korean-sample.docx`, and Playwright E2E (`docx-viewer.spec.ts`).
+
+### Performance
+
+- **Issue #105 — 500p Far-Page Jump Optimization**: Snapped far jumps (`behavior: "auto"`), virtualized sidebar thumbnails with `IntersectionObserver`, and added `renderPageNow()` in `goToPage()` — Chromium 500p jump avg dropped `1317 ms → 10 ms` (131× faster) and WebKit `258 ms → 29 ms` (8.9× faster).
+
 ## [0.2.0] - 2026-12-24
 
 Major feature release adding Rust-backed inverted-index/regex search, HWPX/DOCX/HWP 5.0 support (`@rhwp/core`), digital signature verification, content-stream precision redaction, search/signature UI exposure, and large-PDF performance benchmarks.
