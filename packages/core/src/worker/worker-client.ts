@@ -17,6 +17,11 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import type {
+  PdfTextObjectInfo,
+  ReplaceTextObjectOptions,
+  ReplaceTextObjectResult,
+} from "./pdfium-content-edit.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
@@ -28,43 +33,8 @@ interface PendingRequest {
 
 const DEFAULT_WORKER_TIMEOUT_MS = 30_000;
 
-type RequestPayload =
-  | { type: "init"; wasmBaseUrl: string }
-  | { type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
-  | {
-      type: "render";
-      pageIndex: number;
-      pixelWidth: number;
-      pixelHeight: number;
-      rotation: Rotation;
-    }
-  | ({ type: "renderTile" } & TileRenderRequest)
-  | { type: "getPageText"; pageIndex: number }
-  | { type: "search"; query: string; options?: SearchOptions }
-  | { type: "addAnnotation"; annotation: Annotation }
-  | { type: "removeAnnotation"; annotationId: string }
-  | { type: "updateAnnotation"; annotation: Annotation }
-  | { type: "clearAnnotations" }
-  | { type: "listAnnotations" }
-  | { type: "undo" }
-  | { type: "redo" }
-  | { type: "getHistoryState" }
-  | { type: "exportXfdf" }
-  | { type: "importXfdf"; xfdf: string }
-  | { type: "exportAnnotationsJson" }
-  | { type: "deletePage"; pageIndex: number }
-  | { type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }
-  | { type: "movePage"; fromIndex: number; toIndex: number }
-  | { type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
-  | { type: "saveDocument"; options?: SaveDocumentOptions }
-  | { type: "applyRedactions"; regions: RedactionRegion[] }
-  | { type: "getFormFields"; pageIndex: number }
-  | { type: "setFormFieldValue"; pageIndex: number; annotIndex: number; value: string | boolean }
-  | { type: "createFormField"; draft: FormFieldDraft }
-  | { type: "getPageLinks"; pageIndex: number }
-  | { type: "extractPages"; pageIndices: number[] }
-  | { type: "verifySignatures" }
-  | { type: "close" };
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type RequestPayload = DistributiveOmit<WorkerRequest, "id">;
 
 export class PdfWorkerClient {
   private worker: Worker | null = null;
@@ -326,6 +296,29 @@ export class PdfWorkerClient {
   async createFormField(draft: FormFieldDraft): Promise<number> {
     const res = await this.send({ type: "createFormField", draft });
     return res.type === "createFormField" ? res.annotIndex : -1;
+  }
+
+  async getTextObjects(pageIndex: number): Promise<PdfTextObjectInfo[]> {
+    const res = await this.send({ type: "getTextObjects", pageIndex });
+    return res.type === "getTextObjects" ? res.objects : [];
+  }
+
+  async replaceTextObject(
+    pageIndex: number,
+    objectIndex: number,
+    newText: string,
+    options?: ReplaceTextObjectOptions,
+  ): Promise<ReplaceTextObjectResult> {
+    const res = await this.send({
+      type: "replaceTextObject",
+      pageIndex,
+      objectIndex,
+      newText,
+      options,
+    });
+    return res.type === "replaceTextObject"
+      ? res.result
+      : { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
   }
 
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {

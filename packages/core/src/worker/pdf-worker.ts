@@ -17,6 +17,7 @@ import {
   undoStore,
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
+import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
@@ -176,6 +177,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
     const annotRes = handleAnnotationRequest(request);
     if (annotRes) {
       workerSelf.postMessage(annotRes);
+      return;
+    }
+    const editRes = handleContentEditWorkerRequest(runtime, request);
+    if (editRes) {
+      workerSelf.postMessage(editRes);
       return;
     }
 
@@ -363,6 +369,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         workerSelf.postMessage({ id: request.id, ok: true, type: "verifySignatures", report });
         return;
       }
+      case "getTextObjects":
+      case "replaceTextObject":
+        return;
       case "close": {
         runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
