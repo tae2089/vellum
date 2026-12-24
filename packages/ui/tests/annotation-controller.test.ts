@@ -155,4 +155,29 @@ describe("AnnotationController tools and engine sync", () => {
     expect(ctrl.pendingSignatureDataUrl).toBeNull();
     expect(ctrl.tool).toBe("select");
   });
+
+  it("marks and applies pending redaction annotations via engine", async () => {
+    const engine = createMockEngine();
+    (engine as unknown as Record<string, unknown>).applyRedactions = vi.fn(async () => ({
+      pagesModified: 1,
+      removedObjects: 2,
+      appliedRegions: 1,
+    }));
+
+    const ctrl = new AnnotationController();
+    ctrl.setTool("redact");
+    ctrl.startDraft(0, { x: 0.1, y: 0.1 }, 0, "Note");
+    ctrl.moveDraft({ x: 0.5, y: 0.2 }, 0);
+    const redact = ctrl.finishDraft();
+    expect(redact?.kind).toEqual({ type: "redact", overlayText: null, applied: false });
+    if (!redact) return;
+
+    await ctrl.addAnnotation(engine, redact);
+    expect(ctrl.getPendingRedactions()).toHaveLength(1);
+
+    const res = await ctrl.applyPendingRedactions(engine);
+    expect(res).toEqual({ pagesModified: 1, removedObjects: 2, appliedRegions: 1 });
+    expect(ctrl.getPendingRedactions()).toHaveLength(0);
+    expect(ctrl.annotations).toHaveLength(0);
+  });
 });

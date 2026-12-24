@@ -124,4 +124,27 @@ export const annotationStyles = css`
     object-fit: contain;
     pointer-events: none;
   }
+
+  .annot-redact {
+    border: 2px dashed rgba(220, 38, 38, 0.95);
+    background: rgba(220, 38, 38, 0.22);
+    border-radius: 2px;
+  }
+
+  .annot-draft.redact {
+    border: 2px dashed rgba(220, 38, 38, 0.95);
+    background: rgba(220, 38, 38, 0.28);
+  }
+
+  .danger-btn:not(:disabled) {
+    border-color: #dc2626;
+    color: #dc2626;
+    font-weight: 600;
+  }
+
+  .danger-btn:hover:not(:disabled) {
+    background: rgba(220, 38, 38, 0.1);
+    border-color: #b91c1c;
+    color: #b91c1c;
+  }
 `;

@@ -22,3 +22,30 @@ export function takeSelectedFile(event: Event): File | null {
   input.value = "";
   return file;
 }
+
+export function dispatchXfdfExport(host: EventTarget, xfdf: string): void {
+  host.dispatchEvent(
+    new CustomEvent("vellum-xfdf-export", { detail: { xfdf }, bubbles: true, composed: true }),
+  );
+  downloadBlob(xfdf, "application/vnd.adobe.xfdf", "annotations.xfdf");
+}
+
+export function dispatchPdfSave(host: EventTarget, bytes: Uint8Array, title?: string): void {
+  host.dispatchEvent(
+    new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
+  );
+  downloadBlob(new Uint8Array(bytes), "application/pdf", buildSavedFileName(title));
+}
+
+export function readSelectedTextFile(
+  event: Event,
+  onText: (text: string) => unknown,
+  onError: (err: unknown) => void,
+): void {
+  const file = takeSelectedFile(event);
+  if (!file) return;
+  void file
+    .text()
+    .then((text) => onText(text))
+    .catch(onError);
+}

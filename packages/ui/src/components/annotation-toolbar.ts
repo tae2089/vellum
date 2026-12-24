@@ -7,12 +7,15 @@ export interface AnnotationToolbarProps {
   noteText: string;
   history: AnnotationHistoryState;
   hasSelection: boolean;
+  pendingRedactionCount: number;
+  redacting: boolean;
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
   onNoteTextChange: (text: string) => void;
   onUndo: () => void;
   onRedo: () => void;
   onDelete: () => void;
+  onApplyRedactions: () => void;
   onExportXfdf: () => void;
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
@@ -25,6 +28,7 @@ const TOOL_ORDER: AnnotationTool[] = [
   "ink",
   "note",
   "signature",
+  "redact",
 ];
 
 function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
@@ -41,11 +45,14 @@ function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
       return messages.note;
     case "signature":
       return messages.signature;
+    case "redact":
+      return messages.redact;
   }
 }
 
 export function renderAnnotationToolbar(props: AnnotationToolbarProps): TemplateResult {
-  const { tool, noteText, history, hasSelection, messages } = props;
+  const { tool, noteText, history, hasSelection, pendingRedactionCount, redacting, messages } =
+    props;
   return html`
     <div class="annotation-toolbar" part="annotation-toolbar">
       <div class="toolbar-group">
@@ -79,6 +86,14 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
       </div>
 
       <div class="toolbar-group">
+        <button
+          class="danger-btn"
+          data-action="apply-redactions"
+          ?disabled=${pendingRedactionCount === 0 || redacting}
+          @click=${props.onApplyRedactions}
+        >
+          ${redacting ? messages.redacting : messages.applyRedactions}
+        </button>
         <button data-action="undo" ?disabled=${!history.canUndo} @click=${props.onUndo}>
           ${messages.undo}
         </button>

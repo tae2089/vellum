@@ -2,6 +2,7 @@ import {
   type AnnotationPoint,
   type DocumentSource,
   getMessages,
+  type RedactionResult,
   type SearchMatch,
   VellumEngine,
   type VellumLocale,
@@ -12,8 +13,14 @@ import { customElement, property, state } from "lit/decorators.js";
 import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
-import { buildSavedFileName, downloadBlob, takeSelectedFile } from "./controllers/document-io.js";
+import {
+  dispatchPdfSave,
+  dispatchXfdfExport,
+  readSelectedTextFile,
+  takeSelectedFile,
+} from "./controllers/document-io.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
+import { printDocumentHighDpi } from "./controllers/print-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
@@ -37,6 +44,7 @@ export class VellumViewerElement extends LitElement {
   @state() private sidebarTab: SidebarTab = "thumbnails";
   @state() private searchOpen = false;
   @state() private signatureModalOpen = false;
+  @state() private redacting = false;
 
   private engine!: VellumEngine;
   private unsubscribe: (() => void) | null = null;
@@ -88,6 +96,20 @@ export class VellumViewerElement extends LitElement {
 
   async mergeDocument(source: DocumentSource): Promise<void> {
     await this.runPageMutation(() => this.engine.mergeDocument(source));
+  }
+
+  async applyRedactions(): Promise<RedactionResult> {
+    this.redacting = true;
+    try {
+      const result = await this.annotations.applyPendingRedactions(this.engine);
+      this.refreshAfterDocumentChange();
+      return result;
+    } catch (err) {
+      this.emitError(err);
+      throw err;
+    } finally {
+      this.redacting = false;
+    }
   }
 
   async loadDocument(source: DocumentSource): Promise<void> {
@@ -152,12 +174,17 @@ export class VellumViewerElement extends LitElement {
     );
   }
 
+  private refreshAfterDocumentChange(): void {
+    this.renderer.clearTexts();
+    this.search.clear();
+    this.triggerRerender();
+    this.requestUpdate();
+  }
+
   private async runPageMutation(op: () => Promise<unknown>): Promise<void> {
     try {
       await op();
-      this.renderer.clearTexts();
-      this.search.clear();
-      this.triggerRerender();
+      this.refreshAfterDocumentChange();
     } catch (err) {
       this.emitError(err);
     }
@@ -200,46 +227,33 @@ export class VellumViewerElement extends LitElement {
 
   private handleFitWidth(): void {
     const viewport = this.renderRoot.querySelector<HTMLElement>(".viewport");
-    const firstPage = this.viewerState?.document?.pages[0];
-    if (!viewport || !firstPage) return;
-    const swapped = this.viewerState.rotation === 90 || this.viewerState.rotation === 270;
-    const baseWidth = swapped ? firstPage.height : firstPage.width;
-    this.engine.setZoom(Math.max(200, viewport.clientWidth - 64) / baseWidth);
+    const first = this.viewerState?.document?.pages[0];
+    if (!viewport || !first) return;
+    const base = this.viewerState.rotation % 180 !== 0 ? first.height : first.width;
+    this.engine.setZoom(Math.max(200, viewport.clientWidth - 64) / base);
     this.triggerRerender();
   }
 
   private async handleXfdfExport(): Promise<void> {
-    const xfdf = await this.exportXfdf();
-    this.dispatchEvent(
-      new CustomEvent("vellum-xfdf-export", { detail: { xfdf }, bubbles: true, composed: true }),
-    );
-    downloadBlob(xfdf, "application/vnd.adobe.xfdf", "annotations.xfdf");
+    dispatchXfdfExport(this, await this.exportXfdf());
   }
 
   private async handleSavePdf(): Promise<void> {
     try {
-      const bytes = await this.saveDocument();
-      this.dispatchEvent(
-        new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
-      );
-      downloadBlob(
-        new Uint8Array(bytes),
-        "application/pdf",
-        buildSavedFileName(this.viewerState?.document?.title),
-      );
+      dispatchPdfSave(this, await this.saveDocument(), this.viewerState?.document?.title);
     } catch (err) {
       this.emitError(err);
     }
   }
 
   private handleAnnotPointerStart(pageIndex: number, point: AnnotationPoint): void {
-    const immediate = this.annotations.startDraft(
+    const note = this.annotations.startDraft(
       pageIndex,
       point,
       this.viewerState.rotation,
       getMessages(this.locale).ui.note,
     );
-    if (immediate) this.emitMutation(this.annotations.addAnnotation(this.engine, immediate));
+    if (note) this.emitMutation(this.annotations.addAnnotation(this.engine, note));
     else this.requestUpdate();
   }
 
@@ -265,6 +279,7 @@ export class VellumViewerElement extends LitElement {
       sidebarTab: this.sidebarTab,
       searchOpen: this.searchOpen,
       signatureModalOpen: this.signatureModalOpen,
+      redacting: this.redacting,
       theme: this.theme,
       pageTexts: this.renderer.pageTexts,
       search: this.search,
@@ -304,7 +319,10 @@ export class VellumViewerElement extends LitElement {
         this.engine.rotateClockwise();
         this.triggerRerender();
       },
-      onPrint: () => window.print(),
+      onPrint: () =>
+        void printDocumentHighDpi(this.engine, { rotation: this.viewerState.rotation }).catch(
+          (err) => this.emitError(err),
+        ),
       onToggleTheme: () => {
         this.theme = this.theme === "light" ? "dark" : "light";
       },
@@ -352,17 +370,15 @@ export class VellumViewerElement extends LitElement {
       onUndo: () => this.emitMutation(this.annotations.undo(this.engine)),
       onRedo: () => this.emitMutation(this.annotations.redo(this.engine)),
       onDeleteAnnotation: () => this.emitMutation(this.annotations.removeSelected(this.engine)),
+      onApplyRedactions: () => void this.applyRedactions().catch(() => undefined),
       onExportXfdf: () => void this.handleXfdfExport(),
       onImportXfdfClick: () => this.pickFile("#xfdf-picker"),
-      onImportXfdfFile: (e) => {
-        const file = takeSelectedFile(e);
-        if (file) {
-          void file
-            .text()
-            .then((xml) => this.importXfdf(xml))
-            .catch((err) => this.emitError(err));
-        }
-      },
+      onImportXfdfFile: (e) =>
+        readSelectedTextFile(
+          e,
+          (xml) => this.importXfdf(xml),
+          (err) => this.emitError(err),
+        ),
       onSelectAnnotation: (id) => {
         this.annotations.selectAnnotation(id);
         this.requestUpdate();
