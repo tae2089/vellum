@@ -8,9 +8,10 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
 - **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
 
-## Key Features (Phases 1–15)
+## Key Features (Phases 1–16)
 
 - **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines), **HWP 5.0 / HWPX / HML** (`HwpWasmDocumentAdapter` powered by MIT [`@rhwp/core`](https://github.com/edwardkim/rhwp) inside a dedicated lazy-loaded Web Worker), **Rich DOCX** (`DocxDocumentAdapter`: styles, inline formatting, lists, shaded/merged tables, embedded images, headers/footers, links, comments, outline, dynamic CJK/Latin wrapping), and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
+- **On-Demand WebFonts (`fonts.json`)**: PDFTron-style manifest (`fontList`, wildcard/regex `matchPatterns`, `fallback`) with lazy fetching via `customFontUrl` / `custom-font-url` and optional `disableBrowserFontSubstitution`. DOCX uses `FontFace` + Canvas font mapping; HWP embeds matched fonts as base64 `@font-face` rules inside rendered SVG before rasterization.
 - **URL Loading, Streaming & Password PDF**: Custom `headers`, `credentials`, `AbortSignal`, download progress bar, `HEAD` + HTTP `206` Range chunked loading with automatic streaming `GET` fallback, and accessible `<vellum-password-modal>` for encrypted PDFs.
 - **Text Layer, Rust Search Index & PDF Links**: Selectable transparent text overlay, Rust-backed inverted-index search with `wholeWord` and lightweight `regex` options, match highlighting/navigation, and clickable internal page-jump & safe external `http(s)` PDF links.
 - **Annotations & Native / Flatten Export**: Highlight, **underline**, **strikethrough**, rectangle, ink, **free text**, sticky note, and signature annotations with Rust-backed Undo/Redo command stack, bidirectional **XFDF** / **JSON** import & export, and non-destructive cloned-doc **Flatten PDF** export.
@@ -27,6 +28,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 <vellum-viewer
   src="/sample.pdf"
   assets-path="/vellum-assets"
+  custom-font-url="/custom-fonts"
   locale="ko"
   theme="light"
 ></vellum-viewer>

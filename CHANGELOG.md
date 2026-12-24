@@ -6,6 +6,7 @@ All notable changes to **Vellum** will be documented in this file.
 
 ### Added
 
+- **Phase 16 — PDFTron-style `fonts.json` Manifest & On-Demand WebFont Loader**: Added `font-manifest.ts` (`parseFontManifest`, `exact`/`wildcard`/`regex` matching, `DEFAULT_KOREAN_FONT_PATTERNS`) and `font-loader.ts` (`WebFontLoader` lazy fetching/caching, SVG base64 `@font-face` injection), `EngineOptions` (`customFontUrl`, `disableBrowserFontSubstitution`), `<vellum-viewer>` attributes, DOCX/HWP adapter integration, and Playwright E2E (`custom-fonts.spec.ts`).
 - **Phase 15 — PDFTron-grade Rich DOCX Engine**: Modular OOXML parser/layout/renderer (`packages/core/src/adapters/docx/`), `DocxDocumentAdapter` registered ahead of `OfficeDocumentAdapter` (styles, bold/italic/underline/strike/color/highlight, lists, shaded/merged tables, embedded images, headers/footers, hyperlinks, Word comments as sticky notes, outline navigation, dynamic CJK/Latin wrapping & pagination), `rich-korean-sample.docx`, and Playwright E2E (`docx-viewer.spec.ts`).
 
 ### Performance
