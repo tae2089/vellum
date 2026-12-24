@@ -3,7 +3,9 @@ use std::os::raw::c_char;
 
 use vellum_core::{Annotation, AnnotationStore, ENGINE_VERSION, export_xfdf, import_xfdf};
 
+mod office_ffi;
 mod search_ffi;
+pub use office_ffi::vellum_rs_parse_office_xml;
 pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,
     vellum_rs_index_search_json, vellum_rs_index_set_page,
