@@ -143,6 +143,12 @@ export {
 } from "./pdf-layers.js";
 export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 export {
+  type ByteRangeSegment,
+  type ProgressiveAvailabilityState,
+  ProgressivePdfLoader,
+  type ProgressivePdfLoaderOptions,
+} from "./progressive-pdf-loader.js";
+export {
   isLinearizedPdfHeader,
   RangeChunkReader,
   type RangeChunkReaderInitResult,
