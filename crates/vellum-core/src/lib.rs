@@ -1,14 +1,18 @@
 pub mod annotation;
+pub mod content_stream;
 pub mod document;
 pub mod history;
 mod mini_regex;
 pub mod office;
 pub mod search;
 pub mod search_index;
+pub mod sha256;
+pub mod signature_verify;
 pub mod xfdf;
 mod xfdf_import;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
+pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
 pub use history::AnnotationCommand;
 pub use office::{
@@ -16,6 +20,7 @@ pub use office::{
 };
 pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
+pub use signature_verify::{PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures};
 pub use xfdf::{XfdfError, export_xfdf, import_xfdf};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
