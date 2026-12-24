@@ -139,6 +139,17 @@ export {
   type RangeChunkReaderStats,
 } from "./range-chunk-reader.js";
 export {
+  appendPadesLtvDssIncrement,
+  enrichSignatureReportWithLtv,
+  type LtvEnrichOptions,
+  type PadesLtvDssPayload,
+  type RevocationCheckResult,
+  type RevocationProvider,
+  type TimestampDigestAlgorithm,
+  type TimestampProvider,
+  type TimestampToken,
+} from "./signature-ltv.js";
+export {
   type CompleteFieldOptions,
   type Pkcs7SignerHook,
   type Pkcs7SignRequest,
@@ -180,11 +191,14 @@ export type {
   PdfSignatureInfo,
   PdfSignatureReport,
   RenderOptions,
+  RevocationSource,
+  RevocationStatus,
   Rotation,
   SaveDocumentOptions,
   SearchMatch,
   SearchOptions,
   SearchResult,
+  SignatureTimestampInfo,
   TextSpan,
   ViewerState,
   X509CertificateInfo,
