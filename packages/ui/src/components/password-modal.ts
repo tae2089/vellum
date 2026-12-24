@@ -5,6 +5,13 @@ import { customElement, property, state } from "lit/decorators.js";
 @customElement("vellum-password-modal")
 export class VellumPasswordModalElement extends LitElement {
   static styles = css`
+    :host {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+    }
+
     .password-backdrop {
       position: fixed;
       inset: 0;
