@@ -44,7 +44,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         <input
           id="file-picker"
           type="file"
-          accept=".pdf,image/png,image/jpeg,image/webp,image/gif"
+          accept=".pdf,.hwp,.hwpx,.hml,.docx,image/png,image/jpeg,image/webp,image/gif"
           @change=${props.onFileInputChange}
         />
         <button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
