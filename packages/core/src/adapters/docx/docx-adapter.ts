@@ -1,5 +1,6 @@
 import type { Annotation } from "../../annotation-types.js";
 import { VellumError } from "../../errors.js";
+import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -36,12 +37,43 @@ function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null
   }
 }
 
+function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
+  const families = new Set<string>();
+  const addRuns = (runs: Array<{ style: { fontFamily: string } }>) => {
+    for (const run of runs) {
+      const name = run.style.fontFamily.trim();
+      if (name) families.add(name);
+    }
+  };
+  for (const block of parsed.blocks) {
+    if (block.kind === "paragraph") {
+      addRuns(block.runs);
+    } else if (block.kind === "table") {
+      for (const row of block.rows) {
+        for (const cell of row) {
+          for (const para of cell.paragraphs) {
+            addRuns(para.runs);
+          }
+        }
+      }
+    }
+  }
+  return families;
+}
+
 export class DocxDocumentAdapter implements DocumentAdapter {
   readonly id = "docx";
+  private readonly fontLoader: WebFontLoader;
   private parsed: DocxParsedDocument | null = null;
   private pages: DocxLayoutPage[] = [];
   private commentAnnotations: Annotation[] = [];
+  private fontFamilyMap = new Map<string, string>();
+  private disableBrowserFontSubstitution = false;
   private readonly bitmapCache = new Map<string, ImageBitmap>();
+
+  constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
+    this.fontLoader = fontLoader;
+  }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -49,9 +81,15 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     return (lowerName.endsWith(".docx") || lowerMime.startsWith(DOCX_MIME)) && isZipBuffer(bytes);
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
     const parsed = await parseDocxArchive(source.bytes, source.fileName);
+    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+    if (options.customFontUrl) {
+      const families = collectDocxFontFamilies(parsed);
+      const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
+      this.fontFamilyMap = loaded.familyMap;
+    }
     const { pages, outline } = layoutDocxDocument(parsed);
     this.parsed = parsed;
     this.pages = pages;
@@ -97,6 +135,10 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       canvas,
       options,
       this.bitmapCache,
+      {
+        familyMap: this.fontFamilyMap,
+        disableBrowserFallback: this.disableBrowserFontSubstitution,
+      },
     );
   }
 
@@ -151,5 +193,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.parsed = null;
     this.pages = [];
     this.commentAnnotations = [];
+    this.fontFamilyMap = new Map();
+    this.disableBrowserFontSubstitution = false;
   }
 }

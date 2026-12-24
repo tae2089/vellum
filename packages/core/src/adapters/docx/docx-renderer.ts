@@ -28,7 +28,31 @@ function drawRunDecoration(
   }
 }
 
-function drawStyledLine(ctx: CanvasRenderingContext2D, line: LayoutLine): void {
+export interface DocxFontRenderOptions {
+  familyMap?: Map<string, string>;
+  disableBrowserFallback?: boolean;
+}
+
+function formatCanvasFont(
+  style: LayoutLine["runs"][number]["style"],
+  fontOptions?: DocxFontRenderOptions,
+): string {
+  const fontWeight = style.bold ? "700" : "400";
+  const fontStyle = style.italic ? "italic" : "normal";
+  const mapped = fontOptions?.familyMap?.get(style.fontFamily) ?? style.fontFamily;
+  const quoted =
+    mapped.toLowerCase() === "sans-serif" || mapped.toLowerCase() === "serif"
+      ? mapped
+      : `"${mapped}"`;
+  const stack = fontOptions?.disableBrowserFallback ? quoted : `${quoted}, sans-serif`;
+  return `${fontStyle} ${fontWeight} ${style.fontSize}px ${stack}`;
+}
+
+function drawStyledLine(
+  ctx: CanvasRenderingContext2D,
+  line: LayoutLine,
+  fontOptions?: DocxFontRenderOptions,
+): void {
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
@@ -42,9 +66,7 @@ function drawStyledLine(ctx: CanvasRenderingContext2D, line: LayoutLine): void {
       ctx.fillStyle = style.highlight;
       ctx.fillRect(rx, line.y, run.width, style.fontSize * 1.2);
     }
-    const fontWeight = style.bold ? "700" : "400";
-    const fontStyle = style.italic ? "italic" : "normal";
-    ctx.font = `${fontStyle} ${fontWeight} ${style.fontSize}px ${style.fontFamily}, sans-serif`;
+    ctx.font = formatCanvasFont(style, fontOptions);
     ctx.fillStyle = run.hyperlink ? "#2563eb" : style.color;
     ctx.fillText(run.text, rx, line.y);
     drawRunDecoration(ctx, rx, line.y, run.width, style, Boolean(run.hyperlink));
@@ -80,6 +102,7 @@ export async function renderDocxPageToCanvas(
   canvas: HTMLCanvasElement,
   options: RenderOptions,
   bitmapCache: Map<string, ImageBitmap>,
+  fontOptions?: DocxFontRenderOptions,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
@@ -140,12 +163,12 @@ export async function renderDocxPageToCanvas(
     ctx.lineWidth = 0.75;
     ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
     for (const line of cell.lines) {
-      drawStyledLine(ctx, line);
+      drawStyledLine(ctx, line, fontOptions);
     }
   }
 
   for (const line of page.lines) {
-    drawStyledLine(ctx, line);
+    drawStyledLine(ctx, line, fontOptions);
   }
 
   for (const { img, bitmap } of bitmaps) {
