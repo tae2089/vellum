@@ -1,0 +1,194 @@
+import type {
+  NormalizedRect,
+  PageTextContent,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
+  TextSpan,
+} from "./types.js";
+
+export interface OcrWordBox {
+  text: string;
+  rect: NormalizedRect;
+  /** Optional recognition confidence in [0, 1]. */
+  confidence?: number;
+}
+
+export interface OcrPageInput {
+  pageIndex: number;
+  pageWidth: number;
+  pageHeight: number;
+  /** Rasterized page image bytes (e.g. PNG/JPEG/RGBA payload expected by the provider). */
+  imageData: Uint8Array;
+  mimeType?: string;
+  languages?: string[];
+}
+
+export interface OcrPageResult {
+  pageIndex: number;
+  words: OcrWordBox[];
+  language?: string;
+  elapsedMs?: number;
+}
+
+/**
+ * Swappable OCR backend interface (client-side WASM OCR or server-side OCR API).
+ */
+export interface OcrProvider {
+  readonly id: string;
+  recognizePage(input: OcrPageInput): Promise<OcrPageResult>;
+  dispose?(): void;
+}
+
+export interface MergeOcrOptions {
+  /** Minimum word confidence in [0, 1] to include (default: 0.2). */
+  minConfidence?: number;
+  /** Overlap ratio threshold against existing text spans above which OCR word is skipped (default: 0.5). */
+  overlapThreshold?: number;
+}
+
+export interface DocumentOcrPageTask {
+  existing: PageTextContent;
+  input: OcrPageInput;
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function normalizeRect(rect: NormalizedRect): NormalizedRect {
+  const left = clamp01(rect.left);
+  const top = clamp01(rect.top);
+  return {
+    left,
+    top,
+    width: Math.max(0, Math.min(1 - left, rect.width)),
+    height: Math.max(0, Math.min(1 - top, rect.height)),
+  };
+}
+
+function computeOverlapRatio(a: NormalizedRect, b: NormalizedRect): number {
+  const x1 = Math.max(a.left, b.left);
+  const y1 = Math.max(a.top, b.top);
+  const x2 = Math.min(a.left + a.width, b.left + b.width);
+  const y2 = Math.min(a.top + a.height, b.top + b.height);
+  if (x2 <= x1 || y2 <= y1) {
+    return 0;
+  }
+  const inter = (x2 - x1) * (y2 - y1);
+  const areaA = a.width * a.height;
+  const areaB = b.width * b.height;
+  const minArea = Math.min(areaA, areaB);
+  return minArea > 0 ? inter / minArea : 0;
+}
+
+function overlapsExistingSpans(
+  candidate: NormalizedRect,
+  existingSpans: TextSpan[],
+  threshold: number,
+): boolean {
+  for (const span of existingSpans) {
+    if (computeOverlapRatio(candidate, span.rect) >= threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Merges OCR bounding-box words into an existing `PageTextContent` without duplicating
+ * regions that already have selectable native PDF text.
+ */
+export function mergeOcrWithPageText(
+  existing: PageTextContent,
+  ocrResult: OcrPageResult,
+  options: MergeOcrOptions = {},
+): PageTextContent {
+  const minConfidence = options.minConfidence ?? 0.2;
+  const overlapThreshold = options.overlapThreshold ?? 0.5;
+  const spans: TextSpan[] = existing.spans.map((s) => ({ ...s, rect: { ...s.rect } }));
+  let fullText = existing.fullText;
+
+  for (const word of ocrResult.words) {
+    const trimmed = word.text.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (word.confidence !== undefined && word.confidence < minConfidence) {
+      continue;
+    }
+    const rect = normalizeRect(word.rect);
+    if (overlapsExistingSpans(rect, existing.spans, overlapThreshold)) {
+      continue;
+    }
+    if (fullText.length > 0 && !/\s$/.test(fullText)) {
+      fullText += " ";
+    }
+    const charStart = fullText.length;
+    fullText += trimmed;
+    const charEnd = fullText.length;
+    const fontSize = Math.max(8, Math.round(rect.height * existing.pageHeight));
+    spans.push({
+      text: trimmed,
+      rect,
+      fontSize,
+      charStart,
+      charEnd,
+    });
+  }
+
+  return {
+    pageIndex: existing.pageIndex,
+    pageWidth: existing.pageWidth,
+    pageHeight: existing.pageHeight,
+    fullText,
+    spans,
+  };
+}
+
+/**
+ * Runs an `OcrProvider` over the given scanned pages and merges results into each page's text layer.
+ */
+export async function runDocumentOcr(
+  pages: DocumentOcrPageTask[],
+  provider: OcrProvider,
+  options: MergeOcrOptions = {},
+): Promise<PageTextContent[]> {
+  const merged: PageTextContent[] = [];
+  for (const task of pages) {
+    const ocrResult = await provider.recognizePage(task.input);
+    merged.push(mergeOcrWithPageText(task.existing, ocrResult, options));
+  }
+  return merged;
+}
+
+/**
+ * Searches merged OCR + native `PageTextContent[]` pages and returns highlight rects.
+ */
+export function searchMergedPages(
+  pages: PageTextContent[],
+  query: string,
+  options: SearchOptions = {},
+): SearchResult {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { query, matches: [] };
+  }
+  const needle = options.caseSensitive ? trimmed : trimmed.toLowerCase();
+  const matches: SearchMatch[] = [];
+
+  for (const page of pages) {
+    const rects: NormalizedRect[] = [];
+    for (const span of page.spans) {
+      const hay = options.caseSensitive ? span.text : span.text.toLowerCase();
+      if (hay.includes(needle)) {
+        rects.push({ ...span.rect });
+      }
+    }
+    if (rects.length > 0) {
+      matches.push({ pageIndex: page.pageIndex, rects });
+    }
+  }
+
+  return { query, matches };
+}
