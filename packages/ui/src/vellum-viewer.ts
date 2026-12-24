@@ -2,6 +2,7 @@ import {
   type AnnotationPoint,
   type DocumentSource,
   getMessages,
+  type LoadDocumentOptions,
   type RedactionResult,
   type SearchMatch,
   VellumEngine,
@@ -45,9 +46,13 @@ export class VellumViewerElement extends LitElement {
   @state() private sidebarTab: SidebarTab = "thumbnails";
   @state() private searchOpen = false;
   @state() private signatureModalOpen = false;
+  @state() private passwordModalOpen = false;
+  @state() private passwordError = "";
   @state() private redacting = false;
 
   private engine!: VellumEngine;
+  private pendingPasswordSource: { source: DocumentSource; options?: LoadDocumentOptions } | null =
+    null;
   private unsubscribe: (() => void) | null = null;
   private readonly renderer = new ViewportRenderController();
   private readonly search = new SearchController();
@@ -116,10 +121,13 @@ export class VellumViewerElement extends LitElement {
     }
   }
 
-  async loadDocument(source: DocumentSource): Promise<void> {
+  async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     this.resetCaches();
     try {
-      const doc = await this.engine.load(source);
+      const doc = await this.engine.load(source, options);
+      this.passwordModalOpen = false;
+      this.passwordError = "";
+      this.pendingPasswordSource = null;
       this.emit("document-load", doc);
       await this.updateComplete;
       this.setupObserver(true);
@@ -131,6 +139,14 @@ export class VellumViewerElement extends LitElement {
       );
       void this.annotations.syncFromEngine(this.engine).then(() => this.requestUpdate());
     } catch (err) {
+      const code = (err as { code?: string } | null)?.code ?? this.viewerState?.errorCode;
+      if (code === "INVALID_PASSWORD") {
+        this.pendingPasswordSource = { source, options };
+        this.passwordModalOpen = true;
+        this.passwordError =
+          options?.password !== undefined ? getMessages(this.locale).ui.incorrectPassword : "";
+        return;
+      }
       this.emitError(err);
     }
   }
@@ -313,6 +329,8 @@ export class VellumViewerElement extends LitElement {
         sidebarTab: this.sidebarTab,
         searchOpen: this.searchOpen,
         signatureModalOpen: this.signatureModalOpen,
+        passwordModalOpen: this.passwordModalOpen,
+        passwordError: this.passwordError,
         redacting: this.redacting,
         theme: this.theme,
         pageTexts: this.renderer.pageTexts,
@@ -352,6 +370,15 @@ export class VellumViewerElement extends LitElement {
           this.requestUpdate();
         },
         closeSignatureModal: () => this.closeSignatureModal(),
+        submitPassword: (password) => {
+          const pending = this.pendingPasswordSource;
+          if (pending) void this.loadDocument(pending.source, { ...pending.options, password });
+        },
+        cancelPassword: () => {
+          this.passwordModalOpen = false;
+          this.passwordError = "";
+          this.pendingPasswordSource = null;
+        },
         emitMutation: (promise) => this.emitMutation(promise),
         applyRedactions: () => this.applyRedactions(),
         exportXfdf: () => void this.handleXfdfExport(),

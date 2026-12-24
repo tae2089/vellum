@@ -317,6 +317,20 @@ export const viewerStyles = css`
     color: #ef4444;
   }
 
+  .load-progress {
+    height: 3px;
+    width: 100%;
+    background: var(--vellum-surface-alt);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .load-progress-bar {
+    height: 100%;
+    background: var(--vellum-accent);
+    transition: width 120ms linear;
+  }
+
   input[type="file"] {
     display: none;
   }

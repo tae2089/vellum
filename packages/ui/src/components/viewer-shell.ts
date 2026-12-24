@@ -3,6 +3,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
+import "./password-modal.js";
 import { renderSearchBar } from "./search-bar.js";
 import "./signature-modal.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
@@ -16,6 +17,8 @@ export interface ViewerShellProps {
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  passwordModalOpen: boolean;
+  passwordError: string;
   redacting: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
@@ -59,6 +62,8 @@ export interface ViewerShellProps {
   onAnnotPointerEnd: () => void;
   onSignatureApply: (dataUrl: string) => void;
   onSignatureClose: () => void;
+  onPasswordSubmit: (password: string) => void;
+  onPasswordCancel: () => void;
 }
 
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
@@ -86,6 +91,25 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onPrint: props.onPrint,
       onToggleTheme: props.onToggleTheme,
     })}
+    ${
+      st?.loading && st.loadProgress
+        ? html`
+            <div
+              class="load-progress"
+              role="progressbar"
+              aria-label=${messages.downloading}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow=${st.loadProgress.ratio !== null ? Math.round(st.loadProgress.ratio * 100) : nothing}
+            >
+              <div
+                class="load-progress-bar"
+                style="width: ${st.loadProgress.ratio !== null ? Math.round(st.loadProgress.ratio * 100) : 35}%"
+              ></div>
+            </div>
+          `
+        : nothing
+    }
     ${
       doc
         ? renderAnnotationToolbar({
@@ -173,6 +197,19 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
                 props.onSignatureApply(e.detail.dataUrl)}
               @signature-close=${props.onSignatureClose}
             ></vellum-signature-modal>
+          `
+        : nothing
+    }
+    ${
+      props.passwordModalOpen
+        ? html`
+            <vellum-password-modal
+              .messages=${messages}
+              .errorMessage=${props.passwordError}
+              @password-submit=${(e: CustomEvent<{ password: string }>) =>
+                props.onPasswordSubmit(e.detail.password)}
+              @password-cancel=${props.onPasswordCancel}
+            ></vellum-password-modal>
           `
         : nothing
     }
