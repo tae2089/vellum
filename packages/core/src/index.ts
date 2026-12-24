@@ -31,6 +31,11 @@ export {
   canEditAnnotation,
 } from "./collaboration.js";
 export {
+  type ContentEditCommand,
+  ContentEditHistory,
+  type ContentEditHistoryState,
+} from "./content-edit-history.js";
+export {
   diffPageTexts,
   diffRgbaBuffers,
   type PageTextDiffResult,
@@ -242,6 +247,10 @@ export type {
   ReplaceTextObjectOptions,
   ReplaceTextObjectResult,
 } from "./worker/pdfium-content-edit.js";
+export {
+  type PdfImageObjectInfo,
+  reflowParagraphLines,
+} from "./worker/pdfium-image-edit.js";
 export type {
   WorkerErrorResponse,
   WorkerRequest,
