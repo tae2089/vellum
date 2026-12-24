@@ -72,7 +72,21 @@ export interface PdfiumModule {
     right: number,
     bottom: number,
   ): number;
+  _FPDFPage_Delete(doc: number, pageIndex: number): void;
+  _FPDFPage_GetRotation(page: number): number;
+  _FPDFPage_SetRotation(page: number, rotate: number): void;
+  _FPDF_MovePages(
+    doc: number,
+    pageIndicesPtr: number,
+    count: number,
+    destPageIndex: number,
+  ): number;
+  _FPDF_ImportPages(destDoc: number, srcDoc: number, pageRangePtr: number, index: number): number;
+  _FPDF_SaveAsCopy(doc: number, fileWritePtr: number, flags: number): number;
+  addFunction(fn: (...args: number[]) => number, sig: string): number;
+  removeFunction(ptr: number): void;
   HEAPU8: Uint8Array;
+  HEAP32: Int32Array;
   HEAPF64: Float64Array;
 }
 

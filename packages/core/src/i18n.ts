@@ -35,6 +35,17 @@ export interface VellumUiMessages {
   deleteAnnotation: string;
   clearAnnotations: string;
   notePlaceholder: string;
+  deletePage: string;
+  rotatePage: string;
+  movePageUp: string;
+  movePageDown: string;
+  mergePdf: string;
+  savePdf: string;
+  signature: string;
+  clearSignature: string;
+  applySignature: string;
+  uploadSignatureImage: string;
+  drawSignatureHint: string;
 }
 
 export interface VellumMessages {
@@ -57,6 +68,7 @@ export const koMessages: VellumMessages = {
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
     ANNOTATION_FAILED: "주석 작업을 처리하지 못했습니다.",
     XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
+    PAGE_OPERATION_FAILED: "페이지 편집 또는 저장 작업을 처리하지 못했습니다.",
     UNKNOWN: "알 수 없는 오류가 발생했습니다.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
@@ -93,6 +105,17 @@ export const koMessages: VellumMessages = {
     deleteAnnotation: "주석 삭제",
     clearAnnotations: "주석 전체 삭제",
     notePlaceholder: "메모 내용을 입력하세요...",
+    deletePage: "페이지 삭제",
+    rotatePage: "페이지 회전",
+    movePageUp: "위로 이동",
+    movePageDown: "아래로 이동",
+    mergePdf: "PDF 병합",
+    savePdf: "PDF 저장",
+    signature: "서명",
+    clearSignature: "지우기",
+    applySignature: "서명 적용",
+    uploadSignatureImage: "이미지 업로드",
+    drawSignatureHint: "아래 영역에 서명을 그리거나 이미지를 업로드하세요.",
   },
 };
 
@@ -111,6 +134,7 @@ export const enMessages: VellumMessages = {
     RENDER_FAILED: "Failed to render page.",
     ANNOTATION_FAILED: "Failed to process annotation operation.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
+    PAGE_OPERATION_FAILED: "Failed to complete page operation or save PDF.",
     UNKNOWN: "An unknown error occurred.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
@@ -147,6 +171,17 @@ export const enMessages: VellumMessages = {
     deleteAnnotation: "Delete Annotation",
     clearAnnotations: "Clear Annotations",
     notePlaceholder: "Enter note contents...",
+    deletePage: "Delete Page",
+    rotatePage: "Rotate Page",
+    movePageUp: "Move Up",
+    movePageDown: "Move Down",
+    mergePdf: "Merge PDF",
+    savePdf: "Save PDF",
+    signature: "Signature",
+    clearSignature: "Clear",
+    applySignature: "Apply Signature",
+    uploadSignatureImage: "Upload Image",
+    drawSignatureHint: "Draw your signature below or upload an image.",
   },
 };
 

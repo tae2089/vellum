@@ -274,6 +274,70 @@ export class VellumEngine {
     return adapter.exportAnnotationsJson ? adapter.exportAnnotationsJson() : "[]";
   }
 
+  private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
+    this.setState({
+      document: docInfo,
+      currentPage: Math.min(Math.max(1, this.state.currentPage), Math.max(1, docInfo.pageCount)),
+    });
+    return docInfo;
+  }
+
+  async deletePage(pageIndex: number): Promise<DocumentInfo> {
+    const adapter = this.requireAdapter();
+    if (!adapter.deletePage) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support page deletion.",
+      );
+    }
+    return this.applyDocumentUpdate(await adapter.deletePage(pageIndex));
+  }
+
+  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
+    const adapter = this.requireAdapter();
+    if (!adapter.rotatePage) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support page rotation.",
+      );
+    }
+    return this.applyDocumentUpdate(await adapter.rotatePage(pageIndex, deltaDegrees));
+  }
+
+  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
+    const adapter = this.requireAdapter();
+    if (!adapter.movePage) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support page reordering.",
+      );
+    }
+    return this.applyDocumentUpdate(await adapter.movePage(fromIndex, toIndex));
+  }
+
+  async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
+    const adapter = this.requireAdapter();
+    if (!adapter.mergeDocument) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support PDF merging.",
+      );
+    }
+    const resolved = await resolveSource(source);
+    return this.applyDocumentUpdate(await adapter.mergeDocument(resolved.bytes, resolved.fileName));
+  }
+
+  async saveDocument(): Promise<Uint8Array> {
+    const adapter = this.requireAdapter();
+    if (!adapter.saveDocument) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Active adapter does not support saving documents.",
+      );
+    }
+    return adapter.saveDocument();
+  }
+
   setZoom(zoom: number): void {
     const clamped = Math.min(4, Math.max(0.25, Math.round(zoom * 100) / 100));
     if (clamped !== this.state.zoom) {
