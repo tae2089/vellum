@@ -28,6 +28,15 @@ Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchma
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 19 — High-Zoom Tile, Worker Pool & Range Streaming Architecture (`#123`)
+
+| Capability                     | Module                                           | Key Ceiling / Behavior                                                                                                                                                                                    |
+| ------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **High-Zoom Tile Rendering**   | `packages/core/src/tile-scheduler.ts`            | Activates at `scale >= 2.5`; `512px` tiles with configurable `overscan` and bounded `TileLruCache` (`maxTiles = 64` default, evicts oldest with `onEvict` cleanup).                                       |
+| **Multi-Worker Pool**          | `packages/core/src/worker/worker-pool.ts`        | Priority queue (`high` > `normal` > `low`), `AbortSignal` & tag-based `cancelPending()`, bounded default pool (`clamp(hardwareConcurrency - 1, 1, 4)`), safe single-worker fallback.                      |
+| **HTTP Range Chunk Streaming** | `packages/core/src/range-chunk-reader.ts`        | `HEAD` probe + `/Linearized` header detection + sparse HTTP `206` chunk LRU (`256 KiB`, `maxCachedChunks = 32`), concurrent read deduplication, automatic full-GET fallback on `200`/unsupported servers. |
+| **Multi-Tab & Split View**     | `packages/ui/src/components/vellum-workspace.ts` | `<vellum-workspace>` renders 2 independent `<vellum-viewer>` panes side-by-side (`1fr 1fr`) with separate viewport, zoom, and page state.                                                                 |
+
 > `performance.memory` is Chromium-only (`n/a` on WebKit).
 
 ## Scenarios

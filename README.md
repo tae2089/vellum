@@ -8,7 +8,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
 - **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
 
-## Key Features (Phases 1–18)
+## Key Features (Phases 1–19)
 
 - **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines), **HWP 5.0 / HWPX / HML** (`HwpWasmDocumentAdapter` powered by MIT [`@rhwp/core`](https://github.com/edwardkim/rhwp) inside a dedicated lazy-loaded Web Worker), **Rich DOCX** (`DocxDocumentAdapter`: styles, inline formatting, lists, shaded/merged tables with `vMerge`, multi-column, footnotes/endnotes, floating wrap, basic shapes, images, headers/footers, links, comments, outline, and client **DOCX → PDF** export), **XLSX** (`XlsxDocumentAdapter`: multi-sheet grid, shared strings, merges, formulas, styles), **PPTX** (`PptxDocumentAdapter`: slides, text boxes, tables, embedded images), and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
 - **Annotation Review, Stamps, Watermarks & Collaboration**: Sidebar **Comments** tab (type/status/author filters, threaded replies, `accepted`/`rejected`/`completed` status), preset **stamps** (`APPROVED`/`CONFIDENTIAL`/`DRAFT`/`REVIEWED`), **watermarks**, extended shapes (`arrow`/`cloud`/`polygon`/`callout`), permission model (`current-user`, `read-only`), and `AnnotationCollabBridge` real-time XFDF sync hooks.
@@ -19,6 +19,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **AcroForm Editing**: Interactive HTML overlay for PDF text, checkbox, radio, and select widgets with persistent `saveDocument()` updates.
 - **Page Manipulation & Split/Extract**: Rotate, reorder, delete, merge PDFs, and **extract selected pages** (`extractPages([i])`) into standalone PDF binaries.
 - **Signatures, Verification & Redaction**: Draw or upload image signatures with XFDF `<stamp><imagedata>` round-trip; Rust **SHA-256 + `/ByteRange` digital signature verification** (`verifySignatures()`), two-stage permanent PDF redaction, **bulk search-match redaction** (`redactSearchMatches`), recursive **Form XObject** sub-object deletion, and Rust **character-level content-stream redaction**.
+- **High-Zoom Tiling, Worker Pool, Range Streaming & Split View**: Viewport tile scheduler + bounded `TileLruCache` (`scale >= 2.5`), priority `PdfWorkerPool` with cancellation & single-worker fallback, `RangeChunkReader` (sparse HTTP `206` chunks, `/Linearized` detection, full-GET fallback), and `<vellum-workspace>` multi-tab / side-by-side **Split View** UI.
 - **Print, Accessibility & i18n**: High-DPI print pipeline, keyboard shortcuts (`Ctrl/Cmd+F`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`/`Ctrl/Cmd+Y`, `Delete`/`Backspace`, `Escape`), ARIA roles/labels, and `ko`/`en` localization bundles.
 
 ## Usage
