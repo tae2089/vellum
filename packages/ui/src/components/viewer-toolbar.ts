@@ -1,6 +1,7 @@
 import type { PdfSignatureReport, VellumUiMessages, ViewerState } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
 import { renderSignatureBadge } from "./signature-status.js";
+import "./tools-hub-panel.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
 
@@ -142,6 +143,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         <button @click=${props.onToggleTheme}>
           ${theme === "light" ? messages.dark : messages.light}
         </button>
+        <vellum-tools-hub .messages=${messages}></vellum-tools-hub>
         <slot name="toolbar-end"></slot>
       </div>
     </div>
