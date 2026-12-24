@@ -28,6 +28,15 @@ Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchma
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 23 — Clip-Based Tile Rendering, `FX_FILEAVAIL` Streaming & Tools Hub (`#258`)
+
+| Capability                         | Module                                           | Key Ceiling / Behavior                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Clip-Based Tile Rendering**      | `packages/core/src/worker/pdfium-tile.ts`        | Allocates only `tileWidth × tileHeight × 4` BGRA bytes (`512px` tiles at `scale >= 2.5`), shifting PDFium origin by `(-tileX, -tileY)`.          |
+| **Adapter Tile LRU Integration**   | `packages/core/src/adapters/pdf-wasm-adapter.ts` | `TileLruCache(64)` with automatic invalidation on page mutations, redactions, and `dispose()`.                                                   |
+| **Progressive Linearized Loader**  | `packages/core/src/progressive-pdf-loader.ts`    | Coalesced `ByteRangeSegment` tracking over `RangeChunkReader` with `/Linearized` header detection, `onFirstChunkReady`, and HTTP `200` fallback. |
+| **PDFium `FX_FILEAVAIL` Bindings** | `packages/core/src/worker/pdfium-avail.ts`       | Binds exported PDFium 162 `_FPDFAvail_*` C ABI callbacks (`IsDataAvail`, `m_GetBlock`, `AddSegment`) for async HTTP `206` hint queuing.          |
+
 ## Phase 19 — High-Zoom Tile, Worker Pool & Range Streaming Architecture (`#123`)
 
 | Capability                     | Module                                           | Key Ceiling / Behavior                                                                                                                                                                                    |

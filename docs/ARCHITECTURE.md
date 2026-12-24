@@ -77,7 +77,7 @@ Host App (React / Vue / Angular / Vanilla)
           │
           ▼  (postMessage / Transferable / SharedArrayBuffer)
        Dedicated Web Worker
-          ├── pdfium.js + pdfium.wasm (prebuilt PDFium 162, _FPDF_*): Page rendering, CJK fonts, Outline, Text, AcroForm, Redaction
+          ├── pdfium.js + pdfium.wasm (prebuilt PDFium 162, _FPDF_*): Page & clipped-tile rendering, FX_FILEAVAIL streaming, CJK fonts, Outline, Text, AcroForm, Redaction
           └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, HWPX/DOCX IR, CMS/PKCS#7 RSA/ECDSA & X.509 signature verification, content-stream redaction
 ```
 
