@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from "vitest";
+import { PdfWorkerPool, type PoolWorkerLike } from "../src/worker/worker-pool.js";
+
+interface MockWorker extends PoolWorkerLike {
+  id: number;
+  close: ReturnType<typeof vi.fn>;
+  terminate: ReturnType<typeof vi.fn>;
+}
+
+function makeWorker(id: number): MockWorker {
+  return {
+    id,
+    close: vi.fn(),
+    terminate: vi.fn(),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("PdfWorkerPool", () => {
+  it("runs tasks in parallel across pool workers and respects priority ordering", async () => {
+    const started: string[] = [];
+    const gate = deferred<void>();
+    const pool = new PdfWorkerPool<MockWorker>({
+      size: 2,
+      createWorker: (i) => makeWorker(i),
+    });
+
+    const p1 = pool.enqueue(async (w) => {
+      started.push(`hold-0:${w.id}`);
+      await gate.promise;
+      return "h0";
+    });
+    const p2 = pool.enqueue(async (w) => {
+      started.push(`hold-1:${w.id}`);
+      await gate.promise;
+      return "h1";
+    });
+
+    const low = pool.enqueue(
+      async () => {
+        started.push("low");
+        return "low";
+      },
+      { priority: "low" },
+    );
+    const high = pool.enqueue(
+      async () => {
+        started.push("high");
+        return "high";
+      },
+      { priority: "high" },
+    );
+    const normal = pool.enqueue(
+      async () => {
+        started.push("normal");
+        return "normal";
+      },
+      { priority: "normal" },
+    );
+
+    await Promise.resolve();
+    expect(pool.getStats().busyWorkers).toBe(2);
+    expect(pool.getStats().pendingCount).toBe(3);
+
+    gate.resolve();
+    const results = await Promise.all([p1, p2, low, high, normal]);
+    expect(results).toEqual(["h0", "h1", "low", "high", "normal"]);
+    expect(started.slice(2)).toEqual(["high", "normal", "low"]);
+    expect(pool.getStats().completedCount).toBe(5);
+    await pool.dispose();
+  });
+
+  it("cancels queued tasks via AbortSignal and tag", async () => {
+    const gate = deferred<void>();
+    const pool = new PdfWorkerPool<MockWorker>({
+      size: 1,
+      createWorker: (i) => makeWorker(i),
+    });
+
+    const blocker = pool.enqueue(async () => {
+      await gate.promise;
+      return "done";
+    });
+
+    const ac = new AbortController();
+    const abortedTask = pool.enqueue(async () => "never-abort", { signal: ac.signal });
+    const taggedTask = pool.enqueue(async () => "never-tag", { tag: "tile-p1" });
+    const keptTask = pool.enqueue(async () => "kept", { tag: "tile-p2" });
+
+    ac.abort();
+    await expect(abortedTask).rejects.toThrow(/aborted/i);
+
+    expect(pool.cancelPending("tile-p1")).toBe(1);
+    await expect(taggedTask).rejects.toThrow(/tile-p1/);
+
+    gate.resolve();
+    expect(await blocker).toBe("done");
+    expect(await keptTask).toBe("kept");
+    expect(pool.getStats().cancelledCount).toBe(2);
+    await pool.dispose();
+  });
+
+  it("falls back to single worker when spawning additional workers fails", async () => {
+    const workers: MockWorker[] = [];
+    const pool = new PdfWorkerPool<MockWorker>({
+      size: 4,
+      createWorker: (i) => {
+        if (i >= 1) {
+          throw new Error("worker quota reached");
+        }
+        const worker = makeWorker(i);
+        workers.push(worker);
+        return worker;
+      },
+    });
+
+    const stats = pool.getStats();
+    expect(stats.workerCount).toBe(1);
+    expect(stats.fallbackToSingle).toBe(true);
+
+    const val = await pool.enqueue(async (w) => w.id);
+    expect(val).toBe(0);
+
+    await pool.dispose();
+    expect(workers[0]?.close).toHaveBeenCalledTimes(1);
+    expect(workers[0]?.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects new tasks after dispose", async () => {
+    const pool = new PdfWorkerPool<MockWorker>({
+      size: 1,
+      createWorker: (i) => makeWorker(i),
+    });
+    await pool.dispose();
+    await expect(pool.enqueue(async () => 1)).rejects.toThrow(/disposed/i);
+  });
+});
