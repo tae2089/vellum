@@ -1,0 +1,114 @@
+import { css } from "lit";
+
+export const annotationStyles = css`
+  .annotation-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--vellum-surface-alt);
+    border-bottom: 1px solid var(--vellum-border);
+    flex-shrink: 0;
+  }
+
+  .tool-btn.active {
+    border-color: var(--vellum-accent);
+    background: rgba(37, 99, 235, 0.12);
+    color: var(--vellum-accent);
+    font-weight: 600;
+  }
+
+  .note-input {
+    width: 180px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font-size: 12px;
+  }
+
+  .annotation-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+    touch-action: none;
+  }
+
+  .annotation-layer.drawing {
+    pointer-events: auto;
+    cursor: crosshair;
+  }
+
+  .annot-item {
+    position: absolute;
+    box-sizing: border-box;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .annot-item.selected {
+    outline: 2px dashed var(--vellum-accent);
+    outline-offset: 2px;
+  }
+
+  .annot-highlight {
+    border-radius: 2px;
+    mix-blend-mode: multiply;
+  }
+
+  .annot-rect {
+    border-style: solid;
+    border-radius: 2px;
+    background: transparent;
+  }
+
+  .annot-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .annot-svg polyline {
+    pointer-events: stroke;
+    cursor: pointer;
+  }
+
+  .annot-svg.selected polyline {
+    filter: drop-shadow(0 0 2px #2563eb);
+  }
+
+  .annot-note {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 6px;
+    border: 1px solid rgba(180, 83, 9, 0.7);
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 12px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+  }
+
+  .annot-draft {
+    position: absolute;
+    box-sizing: border-box;
+    pointer-events: none;
+    border: 1px dashed #2563eb;
+    background: rgba(37, 99, 235, 0.14);
+  }
+
+  .annot-draft.highlight {
+    border-color: rgba(202, 138, 4, 0.9);
+    background: rgba(250, 204, 21, 0.42);
+  }
+`;
