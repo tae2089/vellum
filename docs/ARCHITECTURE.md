@@ -140,7 +140,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Completed Post-v1 Expansion (`Phases 9–17`)
+### Completed Post-v1 Expansion (`Phases 9–18`)
 
 - **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
   - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
@@ -172,6 +172,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 17 — Annotation Review Panel, Stamps/Watermarks & Collaboration Hooks** (Done)
   - Rust IR/XFDF extended with `AnnotationStatus`, `in_reply_to`, `Stamp`, `Watermark`, `Arrow`, `Cloud`, `Polygon`, `Callout` (`crates/vellum-core/tests/xfdf_extended.rs`)
   - Sidebar **Comments** review panel (`annotation-review-panel.ts`), preset stamps/watermarks/shapes (`annotation-presets.ts`, `annotation-shapes.ts`), permission helpers & `AnnotationCollabBridge` (`collaboration.ts`), and Playwright E2E (`annotation-review.spec.ts`)
+- **Phase 18 — XLSX / PPTX Office Adapters & DOCX Advanced Layout** (Done)
+  - Zero-dependency `XlsxDocumentAdapter` (`packages/core/src/adapters/xlsx/`) and `PptxDocumentAdapter` (`packages/core/src/adapters/pptx/`), extracted `default-adapters.ts`
+  - DOCX advanced layout (`docx-notes.ts`, `docx-table-layout.ts`, `docx-wrap.ts`): `vMerge`, multi-column sections, footnotes/endnotes, floating image wrap, basic shapes, and client-side PDF 1.4 export (`docx-pdf-export.ts`)
+  - Playwright E2E (`tests/e2e/office-suite.spec.ts`) covering XLSX, PPTX, and DOCX→PDF reload
 
 ### Future Roadmap
 
