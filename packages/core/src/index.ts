@@ -63,6 +63,16 @@ export {
   type VellumMessages,
   type VellumUiMessages,
 } from "./i18n.js";
+export {
+  computeVisibleTiles,
+  makeTileKey,
+  shouldUseTiledRendering,
+  type TileKey,
+  TileLruCache,
+  type TileRect,
+  type TileScheduleOptions,
+  type ViewportBounds,
+} from "./tile-scheduler.js";
 export type {
   DocumentAdapter,
   DocumentInfo,
