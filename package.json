@@ -8,6 +8,7 @@
     "build:all": "pnpm -r build",
     "build:wasm": "bash native/build-wasm.sh",
     "build:wasm:docker": "bash docker/build-wasm-docker.sh",
+    "sync:rhwp": "node scripts/sync-rhwp-assets.mjs",
     "dev:react": "pnpm --filter @vellum/demo-react dev",
     "dev:vue": "pnpm --filter @vellum/demo-vue dev",
     "typecheck": "pnpm -r typecheck",
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
+    "@rhwp/core": "^0.9.3",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^5.1.2"
