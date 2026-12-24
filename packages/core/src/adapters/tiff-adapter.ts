@@ -15,8 +15,21 @@ const TAG_PHOTOMETRIC = 262;
 const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
 const TAG_STRIP_BYTE_COUNTS = 279;
+const TAG_TILE_WIDTH = 322;
+const TAG_TILE_OFFSETS = 324;
 
 const MAX_TIFF_PAGES = 512;
+const MAX_TIFF_PAGE_PIXELS = 64_000_000;
+const MAX_TIFF_TOTAL_PIXELS = 256_000_000;
+
+const COMPRESSION_NAMES: Record<number, string> = {
+  4: "CCITT Group 4",
+  5: "LZW",
+  6: "JPEG (old)",
+  7: "JPEG",
+  8: "Deflate/ZIP",
+  32946: "Deflate/ZIP",
+};
 
 export interface TiffPageData {
   width: number;
@@ -57,7 +70,8 @@ function decodePackBits(src: Uint8Array, expectedLen: number): Uint8Array {
   let si = 0;
   let di = 0;
   while (si < src.length && di < expectedLen) {
-    const header = (src[si] ?? 0) > 127 ? (src[si] ?? 0) - 256 : (src[si] ?? 0);
+    const rawByte = src[si] ?? 0;
+    const header = rawByte > 127 ? rawByte - 256 : rawByte;
     si += 1;
     if (header >= 0) {
       const count = Math.min(header + 1, expectedLen - di, src.length - si);
@@ -73,6 +87,30 @@ function decodePackBits(src: Uint8Array, expectedLen: number): Uint8Array {
     }
   }
   return out;
+}
+
+function unpackBilevelToRgba(
+  raw: Uint8Array,
+  width: number,
+  height: number,
+  photometric: number,
+): Uint8ClampedArray {
+  const rowBytes = Math.ceil(width / 8);
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * rowBytes;
+    for (let x = 0; x < width; x++) {
+      const byte = raw[rowOff + (x >> 3)] ?? 0;
+      const bit = (byte >> (7 - (x & 7))) & 1;
+      const gray = photometric === 0 ? (bit ? 0 : 255) : bit ? 255 : 0;
+      const dst = (y * width + x) * 4;
+      rgba[dst] = gray;
+      rgba[dst + 1] = gray;
+      rgba[dst + 2] = gray;
+      rgba[dst + 3] = 255;
+    }
+  }
+  return rgba;
 }
 
 function samplesToRgba(
@@ -113,9 +151,17 @@ function mergeStripChunks(
   expectedBytes: number,
 ): Uint8Array {
   if (stripChunks.length === 1 && stripChunks[0]) {
-    return compression === 32773
-      ? decodePackBits(stripChunks[0], expectedBytes)
-      : stripChunks[0].subarray(0, expectedBytes);
+    const out =
+      compression === 32773
+        ? decodePackBits(stripChunks[0], expectedBytes)
+        : stripChunks[0].subarray(0, expectedBytes);
+    if (out.byteLength < expectedBytes) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `TIFF pixel data is truncated (${out.byteLength} < ${expectedBytes} bytes).`,
+      );
+    }
+    return out;
   }
   const merged = new Uint8Array(expectedBytes);
   let cursor = 0;
@@ -127,6 +173,12 @@ function mergeStripChunks(
     merged.set(decoded.subarray(0, copyLen), cursor);
     cursor += copyLen;
   }
+  if (cursor < expectedBytes) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `TIFF pixel data is truncated (${cursor} < ${expectedBytes} bytes).`,
+    );
+  }
   return merged;
 }
 
@@ -135,39 +187,75 @@ function decodeIfdPage(
   bytes: Uint8Array,
   entries: Map<number, IfdEntry>,
   littleEndian: boolean,
+  cumulativePixels: { total: number },
 ): TiffPageData {
   const getOne = (tag: number, fallback: number): number => {
     const e = entries.get(tag);
     if (!e) return fallback;
     return readIntValues(view, bytes, e, littleEndian)[0] ?? fallback;
   };
+  if (entries.has(TAG_TILE_WIDTH) || entries.has(TAG_TILE_OFFSETS)) {
+    throw new VellumError("UNSUPPORTED_FORMAT", "Tiled TIFF format is not supported.");
+  }
+  const compression = getOne(TAG_COMPRESSION, 1);
+  if (compression !== 1 && compression !== 32773) {
+    const label = COMPRESSION_NAMES[compression] ?? `code ${compression}`;
+    throw new VellumError("UNSUPPORTED_FORMAT", `Unsupported TIFF compression: ${label}.`);
+  }
+
   const width = getOne(TAG_IMAGE_WIDTH, 1);
   const height = getOne(TAG_IMAGE_LENGTH, 1);
-  const compression = getOne(TAG_COMPRESSION, 1);
+  const pixelCount = width * height;
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(pixelCount) ||
+    pixelCount > MAX_TIFF_PAGE_PIXELS
+  ) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `TIFF page dimensions (${width}x${height}) exceed maximum allowed pixel limit.`,
+    );
+  }
+  cumulativePixels.total += pixelCount;
+  if (cumulativePixels.total > MAX_TIFF_TOTAL_PIXELS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      "TIFF document total pixel count exceeds maximum allowed memory limit.",
+    );
+  }
+
   const photometric = getOne(TAG_PHOTOMETRIC, 2);
-  const samplesPerPixel = getOne(TAG_SAMPLES_PER_PIXEL, photometric === 2 ? 3 : 1);
   const bpsEntry = entries.get(TAG_BITS_PER_SAMPLE);
   const bitsPerSample = bpsEntry ? (readIntValues(view, bytes, bpsEntry, littleEndian)[0] ?? 8) : 8;
-  const bytesPerSample = Math.max(1, Math.ceil(bitsPerSample / 8));
-  const pixelCount = width * height;
-  const expectedBytes = pixelCount * samplesPerPixel * bytesPerSample;
+  const samplesPerPixel = getOne(TAG_SAMPLES_PER_PIXEL, photometric === 2 ? 3 : 1);
+  const expectedBytes =
+    bitsPerSample === 1
+      ? Math.ceil(width / 8) * height
+      : pixelCount * samplesPerPixel * Math.max(1, Math.ceil(bitsPerSample / 8));
 
   const offEntry = entries.get(TAG_STRIP_OFFSETS);
   const cntEntry = entries.get(TAG_STRIP_BYTE_COUNTS);
   const offsets = offEntry ? readIntValues(view, bytes, offEntry, littleEndian) : [];
   const counts = cntEntry ? readIntValues(view, bytes, cntEntry, littleEndian) : [];
+  if (offsets.length === 0) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "TIFF page is missing strip offsets.");
+  }
 
   const stripChunks = offsets.map((off, i) => {
     const len = counts[i] ?? Math.max(0, bytes.length - off);
-    return bytes.subarray(off, Math.min(bytes.length, off + len));
+    if (off < 0 || off + len > bytes.length) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "TIFF strip data exceeds file length.");
+    }
+    return bytes.subarray(off, off + len);
   });
   const rawBytes = mergeStripChunks(stripChunks, compression, expectedBytes);
+  const rgba =
+    bitsPerSample === 1
+      ? unpackBilevelToRgba(rawBytes, width, height, photometric)
+      : samplesToRgba(rawBytes, pixelCount, samplesPerPixel, photometric);
 
-  return {
-    width,
-    height,
-    rgba: samplesToRgba(rawBytes, pixelCount, samplesPerPixel, photometric),
-  };
+  return { width, height, rgba };
 }
 
 export function isTiffMagic(bytes: Uint8Array): boolean {
@@ -177,7 +265,7 @@ export function isTiffMagic(bytes: Uint8Array): boolean {
   return isLe || isBe;
 }
 
-/** Parses baseline single- and multi-page TIFF binaries (uncompressed or PackBits). */
+/** Parses baseline single- and multi-page TIFF binaries (1-bit bilevel, 8-bit, PackBits). */
 export function parseTiffIfds(bytes: Uint8Array): TiffPageData[] {
   if (!isTiffMagic(bytes)) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid TIFF magic header.");
@@ -187,6 +275,7 @@ export function parseTiffIfds(bytes: Uint8Array): TiffPageData[] {
   let ifdOffset = view.getUint32(4, littleEndian);
   const visited = new Set<number>();
   const pages: TiffPageData[] = [];
+  const cumulativePixels = { total: 0 };
 
   while (ifdOffset > 0 && ifdOffset + 2 <= bytes.length && pages.length < MAX_TIFF_PAGES) {
     if (visited.has(ifdOffset)) break;
@@ -204,7 +293,7 @@ export function parseTiffIfds(bytes: Uint8Array): TiffPageData[] {
       });
       cursor += 12;
     }
-    pages.push(decodeIfdPage(view, bytes, entries, littleEndian));
+    pages.push(decodeIfdPage(view, bytes, entries, littleEndian, cumulativePixels));
     ifdOffset = cursor + 4 <= bytes.length ? view.getUint32(cursor, littleEndian) : 0;
   }
 
@@ -257,10 +346,10 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     }
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-    const rotation = options.rotation ?? 0;
-    const swapped = rotation === 90 || rotation === 270;
-    const cssW = Math.max(1, Math.round((swapped ? page.height : page.width) * options.scale));
-    const cssH = Math.max(1, Math.round((swapped ? page.width : page.height) * options.scale));
+    const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const cssW = Math.max(1, Math.round((swap ? page.height : page.width) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? page.width : page.height) * options.scale));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -268,23 +357,21 @@ export class TiffDocumentAdapter implements DocumentAdapter {
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const tempCanvas = document.createElement("canvas");
-    tempCanvas.width = page.width;
-    tempCanvas.height = page.height;
-    const tctx = tempCanvas.getContext("2d");
+    const temp = document.createElement("canvas");
+    temp.width = page.width;
+    temp.height = page.height;
+    const tctx = temp.getContext("2d");
     if (!tctx) return;
     const safeRgba = new Uint8ClampedArray(page.rgba.byteLength);
     safeRgba.set(page.rgba);
     tctx.putImageData(new ImageData(safeRgba, page.width, page.height), 0, 0);
 
     ctx.save();
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
-    const drawW = swapped ? canvas.height : canvas.width;
-    const drawH = swapped ? canvas.width : canvas.height;
-    ctx.drawImage(tempCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+    const drawW = page.width * options.scale * dpr;
+    const drawH = page.height * options.scale * dpr;
+    ctx.drawImage(temp, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
   }
 

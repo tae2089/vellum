@@ -6,139 +6,16 @@ import type {
   RenderOptions,
 } from "../types.js";
 
-export interface DxfPoint {
-  x: number;
-  y: number;
-}
+import {
+  type DxfEntity,
+  type DxfPoint,
+  type ParsedDxfDocument,
+  parseDxfDocument,
+  parseDxfEntities,
+} from "./dxf-parser.js";
 
-export type DxfEntity =
-  | { kind: "line"; layer?: string; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "circle"; layer?: string; cx: number; cy: number; r: number }
-  | {
-      kind: "arc";
-      layer?: string;
-      cx: number;
-      cy: number;
-      r: number;
-      startDeg: number;
-      endDeg: number;
-    }
-  | { kind: "lwpolyline"; layer?: string; points: DxfPoint[]; closed: boolean }
-  | { kind: "text"; layer?: string; x: number; y: number; height: number; text: string };
-
-const DXF_W = 800;
-const DXF_H = 600;
-
-function readLwPolylinePoints(pairs: Array<[number, string]>, start: number, end: number) {
-  const points: DxfPoint[] = [];
-  let pendingX: number | null = null;
-  for (let i = start; i < end; i++) {
-    const code = pairs[i]?.[0];
-    const val = Number.parseFloat(pairs[i]?.[1] ?? "");
-    if (!Number.isFinite(val)) continue;
-    if (code === 10) pendingX = val;
-    else if (code === 20 && pendingX !== null) {
-      points.push({ x: pendingX, y: val });
-      pendingX = null;
-    }
-  }
-  return points;
-}
-
-function readEntityMap(
-  pairs: Array<[number, string]>,
-  startIdx: number,
-): { kind: string; values: Map<number, string>; endIdx: number } {
-  const kind = (pairs[startIdx]?.[1] ?? "").trim().toUpperCase();
-  const values = new Map<number, string>();
-  let idx = startIdx + 1;
-  while (idx < pairs.length && pairs[idx]?.[0] !== 0) {
-    const code = pairs[idx]?.[0];
-    const val = pairs[idx]?.[1];
-    if (code !== undefined && val !== undefined && !values.has(code)) {
-      values.set(code, val.trim());
-    }
-    idx += 1;
-  }
-  return { kind, values, endIdx: idx };
-}
-
-function buildDxfEntity(
-  kind: string,
-  values: Map<number, string>,
-  pairs: Array<[number, string]>,
-  startIdx: number,
-  endIdx: number,
-): DxfEntity | null {
-  const num = (code: number, fallback = 0): number => {
-    const parsed = Number.parseFloat(values.get(code) ?? "");
-    return Number.isFinite(parsed) ? parsed : fallback;
-  };
-  const layer = values.get(8)?.trim() || undefined;
-  const withLayer = <T extends object>(base: T) => (layer ? { ...base, layer } : base);
-
-  if (kind === "LINE") {
-    return withLayer({ kind: "line" as const, x1: num(10), y1: num(20), x2: num(11), y2: num(21) });
-  }
-  if (kind === "CIRCLE") {
-    return withLayer({
-      kind: "circle" as const,
-      cx: num(10),
-      cy: num(20),
-      r: Math.max(0.1, num(40, 1)),
-    });
-  }
-  if (kind === "ARC") {
-    return withLayer({
-      kind: "arc" as const,
-      cx: num(10),
-      cy: num(20),
-      r: Math.max(0.1, num(40, 1)),
-      startDeg: num(50, 0),
-      endDeg: num(51, 360),
-    });
-  }
-  if (kind === "LWPOLYLINE") {
-    const points = readLwPolylinePoints(pairs, startIdx + 1, endIdx);
-    const closed = (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1;
-    return withLayer({ kind: "lwpolyline" as const, points, closed });
-  }
-  if (kind === "TEXT") {
-    return withLayer({
-      kind: "text" as const,
-      x: num(10),
-      y: num(20),
-      height: num(40, 12),
-      text: values.get(1) ?? "",
-    });
-  }
-  return null;
-}
-
-/** Parses ASCII DXF 2D entities (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `TEXT`) with layers. */
-export function parseDxfEntities(dxfText: string): DxfEntity[] {
-  const lines = dxfText.split(/\r?\n/);
-  const pairs: Array<[number, string]> = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = Number.parseInt((lines[i] ?? "").trim(), 10);
-    if (Number.isFinite(code)) {
-      pairs.push([code, lines[i + 1] ?? ""]);
-    }
-  }
-  const entities: DxfEntity[] = [];
-  let cursor = 0;
-  while (cursor < pairs.length) {
-    if (pairs[cursor]?.[0] === 0) {
-      const { kind, values, endIdx } = readEntityMap(pairs, cursor);
-      const entity = buildDxfEntity(kind, values, pairs, cursor, endIdx);
-      if (entity) entities.push(entity);
-      cursor = endIdx;
-    } else {
-      cursor += 1;
-    }
-  }
-  return entities;
-}
+export type { DxfEntity, DxfPoint, ParsedDxfDocument };
+export { parseDxfDocument, parseDxfEntities };
 
 /** Returns sorted unique layer names present in a parsed DXF entity list. */
 export function extractDxfLayers(entities: readonly DxfEntity[]): string[] {
@@ -155,6 +32,9 @@ export function filterDxfByLayers(
   if (!visibleLayers) return [...entities];
   return entities.filter((e) => visibleLayers.has(e.layer ?? "0"));
 }
+
+const DXF_W = 800;
+const DXF_H = 600;
 
 function computeDxfBounds(entities: readonly DxfEntity[]) {
   let minX = Number.POSITIVE_INFINITY;
@@ -228,6 +108,8 @@ function drawDxfEntity(
 export class DxfCadDocumentAdapter implements DocumentAdapter {
   readonly id = "dxf-cad";
   private entities: DxfEntity[] = [];
+  private unsupportedEntities: Record<string, number> = {};
+  private warnings: string[] = [];
   private visibleLayers: Set<string> | null = null;
 
   canHandle(mimeType: string, fileName: string): boolean {
@@ -248,8 +130,19 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     this.visibleLayers = layers ? new Set(layers) : null;
   }
 
+  getUnsupportedEntities(): Record<string, number> {
+    return { ...this.unsupportedEntities };
+  }
+
+  getWarnings(): string[] {
+    return [...this.warnings];
+  }
+
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.entities = parseDxfEntities(new TextDecoder("utf-8").decode(source.bytes));
+    const parsed = parseDxfDocument(new TextDecoder("utf-8").decode(source.bytes));
+    this.entities = parsed.entities;
+    this.unsupportedEntities = parsed.unsupportedEntities;
+    this.warnings = parsed.warnings;
     this.visibleLayers = null;
     return {
       title: source.fileName || "CAD Drawing",
@@ -267,8 +160,10 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
   ): Promise<void> {
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-    const cssW = Math.max(1, Math.round(DXF_W * options.scale));
-    const cssH = Math.max(1, Math.round(DXF_H * options.scale));
+    const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const cssW = Math.max(1, Math.round((swap ? DXF_H : DXF_W) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? DXF_W : DXF_H) * options.scale));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -286,7 +181,10 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     const mapY = (y: number) => DXF_H - pad - (y - bounds.minY) * fitScale;
 
     ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
+    ctx.translate(-DXF_W / 2, -DXF_H / 2);
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(0, 0, DXF_W, DXF_H);
     ctx.strokeStyle = "#1d4ed8";
@@ -299,6 +197,8 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
 
   dispose(): void {
     this.entities = [];
+    this.unsupportedEntities = {};
+    this.warnings = [];
     this.visibleLayers = null;
   }
 }
