@@ -3,18 +3,37 @@ import type {
   AnnotationColor,
   AnnotationHistoryState,
   AnnotationPoint,
-  AnnotationRect,
   RedactionResult,
   Rotation,
   VellumEngine,
 } from "@vellum/core";
+import {
+  boundingRectFromPoints,
+  clamp01,
+  MIN_RECT_SIZE,
+  rectFromPoints,
+  toDisplayPoint,
+  toDisplayRect,
+  toUnrotatedPoint,
+} from "./annotation-geometry.js";
+
+export { rectFromPoints, toDisplayPoint, toDisplayRect, toUnrotatedPoint };
 
 export type AnnotationTool =
-  "select" | "highlight" | "rectangle" | "ink" | "note" | "signature" | "redact";
+  | "select"
+  | "highlight"
+  | "underline"
+  | "strikeOut"
+  | "rectangle"
+  | "ink"
+  | "freeText"
+  | "note"
+  | "signature"
+  | "redact";
 
 export interface DraftAnnotation {
   pageIndex: number;
-  tool: Exclude<AnnotationTool, "select" | "note" | "signature">;
+  tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "signature">;
   start: AnnotationPoint;
   current: AnnotationPoint;
   points: AnnotationPoint[];
@@ -22,101 +41,15 @@ export interface DraftAnnotation {
 
 const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor> = {
   highlight: { r: 250, g: 204, b: 21, a: 110 },
+  underline: { r: 37, g: 99, b: 235, a: 255 },
+  strikeOut: { r: 220, g: 38, b: 38, a: 255 },
   rectangle: { r: 37, g: 99, b: 235, a: 255 },
   ink: { r: 220, g: 38, b: 38, a: 255 },
+  freeText: { r: 17, g: 24, b: 39, a: 255 },
   note: { r: 245, g: 158, b: 11, a: 255 },
   signature: { r: 17, g: 24, b: 39, a: 255 },
   redact: { r: 220, g: 38, b: 38, a: 255 },
 };
-
-const MIN_RECT_SIZE = 0.005;
-
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
-export function toUnrotatedPoint(point: AnnotationPoint, rotation: Rotation): AnnotationPoint {
-  const x = clamp01(point.x);
-  const y = clamp01(point.y);
-  switch (rotation) {
-    case 90:
-      return { x: y, y: 1 - x };
-    case 180:
-      return { x: 1 - x, y: 1 - y };
-    case 270:
-      return { x: 1 - y, y: x };
-    default:
-      return { x, y };
-  }
-}
-
-export function toDisplayPoint(point: AnnotationPoint, rotation: Rotation): AnnotationPoint {
-  switch (rotation) {
-    case 90:
-      return { x: 1 - point.y, y: point.x };
-    case 180:
-      return { x: 1 - point.x, y: 1 - point.y };
-    case 270:
-      return { x: point.y, y: 1 - point.x };
-    default:
-      return { ...point };
-  }
-}
-
-export function toDisplayRect(rect: AnnotationRect, rotation: Rotation): AnnotationRect {
-  switch (rotation) {
-    case 90:
-      return {
-        x: 1 - rect.y - rect.height,
-        y: rect.x,
-        width: rect.height,
-        height: rect.width,
-      };
-    case 180:
-      return {
-        x: 1 - rect.x - rect.width,
-        y: 1 - rect.y - rect.height,
-        width: rect.width,
-        height: rect.height,
-      };
-    case 270:
-      return {
-        x: rect.y,
-        y: 1 - rect.x - rect.width,
-        width: rect.height,
-        height: rect.width,
-      };
-    default:
-      return { ...rect };
-  }
-}
-
-export function rectFromPoints(a: AnnotationPoint, b: AnnotationPoint): AnnotationRect {
-  const minX = clamp01(Math.min(a.x, b.x));
-  const minY = clamp01(Math.min(a.y, b.y));
-  const maxX = clamp01(Math.max(a.x, b.x));
-  const maxY = clamp01(Math.max(a.y, b.y));
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
-}
-
-function boundingRectFromPoints(points: AnnotationPoint[]): AnnotationRect {
-  let minX = 1;
-  let minY = 1;
-  let maxX = 0;
-  let maxY = 0;
-  for (const pt of points) {
-    minX = Math.min(minX, clamp01(pt.x));
-    minY = Math.min(minY, clamp01(pt.y));
-    maxX = Math.max(maxX, clamp01(pt.x));
-    maxY = Math.max(maxY, clamp01(pt.y));
-  }
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(MIN_RECT_SIZE, maxX - minX),
-    height: Math.max(MIN_RECT_SIZE, maxY - minY),
-  };
-}
 
 function createAnnotationId(prefix: string): string {
   const random =
@@ -138,16 +71,12 @@ export class AnnotationController {
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
     this.draft = null;
-    if (tool !== "select") {
-      this.selectedId = null;
-    }
+    if (tool !== "select") this.selectedId = null;
   }
 
   setSignatureDataUrl(dataUrl: string | null): void {
     this.pendingSignatureDataUrl = dataUrl;
-    if (dataUrl) {
-      this.setTool("signature");
-    }
+    if (dataUrl) this.setTool("signature");
   }
 
   selectAnnotation(id: string | null): void {
@@ -162,14 +91,13 @@ export class AnnotationController {
     pageIndex: number,
     displayPoint: AnnotationPoint,
     rotation: Rotation,
-    fallbackNote: string,
+    fallbackText: string,
   ): Annotation | null {
-    if (this.tool === "select") {
-      return null;
-    }
+    if (this.tool === "select") return null;
     const point = toUnrotatedPoint(displayPoint, rotation);
+    const now = new Date().toISOString();
+
     if (this.tool === "note") {
-      const contents = this.noteText.trim() || fallbackNote;
       const size = 0.032;
       return {
         id: createAnnotationId("note"),
@@ -182,15 +110,32 @@ export class AnnotationController {
         },
         color: DEFAULT_COLORS.note,
         author: null,
-        createdAt: new Date().toISOString(),
-        kind: { type: "note", contents },
+        createdAt: now,
+        kind: { type: "note", contents: this.noteText.trim() || fallbackText },
+      };
+    }
+
+    if (this.tool === "freeText") {
+      const width = 0.24;
+      const height = 0.045;
+      return {
+        id: createAnnotationId("ft"),
+        pageIndex,
+        rect: {
+          x: clamp01(Math.min(1 - width, point.x)),
+          y: clamp01(Math.min(1 - height, point.y)),
+          width,
+          height,
+        },
+        color: DEFAULT_COLORS.freeText,
+        author: null,
+        createdAt: now,
+        kind: { type: "freeText", text: this.noteText.trim() || fallbackText, fontSize: 14 },
       };
     }
 
     if (this.tool === "signature") {
-      if (!this.pendingSignatureDataUrl) {
-        return null;
-      }
+      if (!this.pendingSignatureDataUrl) return null;
       const width = 0.22;
       const height = 0.08;
       return {
@@ -204,69 +149,54 @@ export class AnnotationController {
         },
         color: DEFAULT_COLORS.signature,
         author: null,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
         kind: { type: "signature", imageDataUrl: this.pendingSignatureDataUrl },
       };
     }
 
-    this.draft = {
-      pageIndex,
-      tool: this.tool,
-      start: point,
-      current: point,
-      points: [point],
-    };
+    this.draft = { pageIndex, tool: this.tool, start: point, current: point, points: [point] };
     return null;
   }
 
   moveDraft(displayPoint: AnnotationPoint, rotation: Rotation): boolean {
-    if (!this.draft) {
-      return false;
-    }
+    if (!this.draft) return false;
     const point = toUnrotatedPoint(displayPoint, rotation);
     this.draft.current = point;
-    if (this.draft.tool === "ink") {
-      this.draft.points.push(point);
-    }
+    if (this.draft.tool === "ink") this.draft.points.push(point);
     return true;
   }
 
   finishDraft(): Annotation | null {
     const active = this.draft;
     this.draft = null;
-    if (!active) {
-      return null;
-    }
+    if (!active) return null;
+    const now = new Date().toISOString();
 
     if (active.tool === "ink") {
-      if (active.points.length < 2) {
-        return null;
-      }
+      if (active.points.length < 2) return null;
       return {
         id: createAnnotationId("ink"),
         pageIndex: active.pageIndex,
         rect: boundingRectFromPoints(active.points),
         color: DEFAULT_COLORS.ink,
         author: null,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
         kind: { type: "ink", strokes: [active.points], strokeWidth: 0.004 },
       };
     }
 
     const rect = rectFromPoints(active.start, active.current);
-    if (rect.width < MIN_RECT_SIZE || rect.height < MIN_RECT_SIZE) {
-      return null;
-    }
+    if (rect.width < MIN_RECT_SIZE || rect.height < MIN_RECT_SIZE) return null;
 
-    if (active.tool === "highlight") {
+    if (active.tool === "highlight" || active.tool === "underline" || active.tool === "strikeOut") {
       return {
-        id: createAnnotationId("hl"),
+        id: createAnnotationId(active.tool),
         pageIndex: active.pageIndex,
         rect,
-        color: DEFAULT_COLORS.highlight,
+        color: DEFAULT_COLORS[active.tool],
         author: null,
-        createdAt: new Date().toISOString(),
-        kind: { type: "highlight", quads: [rect] },
+        createdAt: now,
+        kind: { type: active.tool, quads: [rect] },
       };
     }
 
@@ -277,7 +207,7 @@ export class AnnotationController {
         rect,
         color: DEFAULT_COLORS.redact,
         author: null,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
         kind: { type: "redact", overlayText: null, applied: false },
       };
     }
@@ -288,7 +218,7 @@ export class AnnotationController {
       rect,
       color: DEFAULT_COLORS.rectangle,
       author: null,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
       kind: { type: "rectangle", strokeWidth: 0.004, fill: null },
     };
   }
@@ -299,15 +229,11 @@ export class AnnotationController {
 
   async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
     const pending = this.getPendingRedactions();
-    if (pending.length === 0) {
-      return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    }
+    if (pending.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const result = await engine.applyRedactions(
       pending.map((annot) => ({ pageIndex: annot.pageIndex, rect: annot.rect })),
     );
-    for (const annot of pending) {
-      await engine.removeAnnotation(annot.id);
-    }
+    for (const annot of pending) await engine.removeAnnotation(annot.id);
     await this.syncFromEngine(engine);
     return result;
   }
@@ -331,9 +257,7 @@ export class AnnotationController {
   }
 
   async removeSelected(engine: VellumEngine): Promise<boolean> {
-    if (!this.selectedId) {
-      return false;
-    }
+    if (!this.selectedId) return false;
     const changed = await engine.removeAnnotation(this.selectedId);
     if (changed) {
       this.selectedId = null;
@@ -344,17 +268,13 @@ export class AnnotationController {
 
   async undo(engine: VellumEngine): Promise<boolean> {
     const changed = await engine.undo();
-    if (changed) {
-      await this.syncFromEngine(engine);
-    }
+    if (changed) await this.syncFromEngine(engine);
     return changed;
   }
 
   async redo(engine: VellumEngine): Promise<boolean> {
     const changed = await engine.redo();
-    if (changed) {
-      await this.syncFromEngine(engine);
-    }
+    if (changed) await this.syncFromEngine(engine);
     return changed;
   }
 

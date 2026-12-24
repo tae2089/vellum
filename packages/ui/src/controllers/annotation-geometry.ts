@@ -1,0 +1,90 @@
+import type { AnnotationPoint, AnnotationRect, Rotation } from "@vellum/core";
+
+export const MIN_RECT_SIZE = 0.005;
+
+export function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+export function toUnrotatedPoint(point: AnnotationPoint, rotation: Rotation): AnnotationPoint {
+  const x = clamp01(point.x);
+  const y = clamp01(point.y);
+  switch (rotation) {
+    case 90:
+      return { x: y, y: 1 - x };
+    case 180:
+      return { x: 1 - x, y: 1 - y };
+    case 270:
+      return { x: 1 - y, y: x };
+    default:
+      return { x, y };
+  }
+}
+
+export function toDisplayPoint(point: AnnotationPoint, rotation: Rotation): AnnotationPoint {
+  switch (rotation) {
+    case 90:
+      return { x: 1 - point.y, y: point.x };
+    case 180:
+      return { x: 1 - point.x, y: 1 - point.y };
+    case 270:
+      return { x: point.y, y: 1 - point.x };
+    default:
+      return { ...point };
+  }
+}
+
+export function toDisplayRect(rect: AnnotationRect, rotation: Rotation): AnnotationRect {
+  switch (rotation) {
+    case 90:
+      return {
+        x: 1 - rect.y - rect.height,
+        y: rect.x,
+        width: rect.height,
+        height: rect.width,
+      };
+    case 180:
+      return {
+        x: 1 - rect.x - rect.width,
+        y: 1 - rect.y - rect.height,
+        width: rect.width,
+        height: rect.height,
+      };
+    case 270:
+      return {
+        x: rect.y,
+        y: 1 - rect.x - rect.width,
+        width: rect.height,
+        height: rect.width,
+      };
+    default:
+      return { ...rect };
+  }
+}
+
+export function rectFromPoints(a: AnnotationPoint, b: AnnotationPoint): AnnotationRect {
+  const minX = clamp01(Math.min(a.x, b.x));
+  const minY = clamp01(Math.min(a.y, b.y));
+  const maxX = clamp01(Math.max(a.x, b.x));
+  const maxY = clamp01(Math.max(a.y, b.y));
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+export function boundingRectFromPoints(points: AnnotationPoint[]): AnnotationRect {
+  let minX = 1;
+  let minY = 1;
+  let maxX = 0;
+  let maxY = 0;
+  for (const pt of points) {
+    minX = Math.min(minX, clamp01(pt.x));
+    minY = Math.min(minY, clamp01(pt.y));
+    maxX = Math.max(maxX, clamp01(pt.x));
+    maxY = Math.max(maxY, clamp01(pt.y));
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(MIN_RECT_SIZE, maxX - minX),
+    height: Math.max(MIN_RECT_SIZE, maxY - minY),
+  };
+}

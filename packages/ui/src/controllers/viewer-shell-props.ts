@@ -1,12 +1,14 @@
 import type {
   AnnotationPoint,
   DocumentSource,
+  FormField,
   PageTextContent,
   SearchMatch,
   VellumEngine,
   VellumUiMessages,
   ViewerState,
 } from "@vellum/core";
+import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { AnnotationController } from "./annotation-controller.js";
@@ -26,6 +28,8 @@ export interface ViewerShellHost {
   redacting: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
+  pageFormFields: Map<number, FormField[]>;
+  onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
   engine: VellumEngine;
@@ -37,6 +41,7 @@ export interface ViewerShellHost {
   loadDocument: (source: DocumentSource) => Promise<void>;
   mergeDocument: (source: DocumentSource) => Promise<void>;
   savePdf: () => void;
+  flattenPdf: () => void;
   goToPage: (pageNumber: number) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   triggerRerender: () => void;
@@ -72,6 +77,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     redacting: host.redacting,
     theme: host.theme,
     pageTexts: host.pageTexts,
+    pageFormFields: host.pageFormFields,
+    onFormFieldChange: host.onFormFieldChange,
     search: host.search,
     annotations: host.annotations,
     onToggleSidebar: host.toggleSidebar,
@@ -88,6 +95,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       if (file) void host.mergeDocument(file);
     },
     onSavePdf: host.savePdf,
+    onFlattenPdf: host.flattenPdf,
     onDropFile: (file) => void host.loadDocument(file),
     onGoToPage: host.goToPage,
     onRotatePage: (p) => void host.runPageMutation(() => host.engine.rotatePage(p, 90)),
@@ -159,4 +167,12 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     },
     onAnnotPointerEnd: host.handleAnnotPointerEnd,
   };
+}
+
+export function isInvalidPasswordError(
+  err: unknown,
+  fallbackCode: string | null | undefined,
+): boolean {
+  const code = (err as { code?: string } | null)?.code ?? fallbackCode;
+  return code === "INVALID_PASSWORD";
 }

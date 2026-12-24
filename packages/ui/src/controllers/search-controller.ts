@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchResult } from "@vellum/core";
+import type { SearchMatch, SearchResult, VellumEngine } from "@vellum/core";
 
 export interface IndexedSearchMatch extends SearchMatch {
   globalIndex: number;
@@ -58,6 +58,28 @@ export class SearchController {
       }
     }
     return out;
+  }
+
+  async execute(
+    engine: VellumEngine,
+    onUpdate: () => void,
+    onMatch: (match: SearchMatch | null) => void,
+  ): Promise<void> {
+    const query = this.query.trim();
+    if (!query) {
+      this.clear();
+      return onUpdate();
+    }
+    this.setSearching(query);
+    onUpdate();
+    try {
+      const active = this.setResult(await engine.search(query));
+      onUpdate();
+      onMatch(active);
+    } catch {
+      this.setResult({ query, matches: [] });
+      onUpdate();
+    }
   }
 
   clear(): void {

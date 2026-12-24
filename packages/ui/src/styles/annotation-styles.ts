@@ -147,4 +147,51 @@ export const annotationStyles = css`
     border-color: #b91c1c;
     color: #b91c1c;
   }
+
+  .annot-underline {
+    border-bottom: 2px solid currentColor;
+  }
+
+  .annot-strikeout {
+    display: flex;
+    align-items: center;
+  }
+
+  .annot-strikeout::after {
+    content: "";
+    width: 100%;
+    height: 2px;
+    background: currentColor;
+  }
+
+  .annot-freetext {
+    padding: 2px 4px;
+    font-size: 13px;
+    line-height: 1.25;
+    background: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(100, 116, 139, 0.45);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .form-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .form-field-input,
+  .form-field-checkbox,
+  .form-field-select {
+    position: absolute;
+    box-sizing: border-box;
+    pointer-events: auto;
+    margin: 0;
+    font-family: inherit;
+    font-size: 12px;
+    border: 1px solid rgba(37, 99, 235, 0.6);
+    background: rgba(239, 246, 255, 0.72);
+    color: #111827;
+  }
 `;

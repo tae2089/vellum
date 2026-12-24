@@ -14,6 +14,7 @@ export interface ViewerToolbarProps {
   onMergePdfClick: () => void;
   onMergePdfFile: (event: Event) => void;
   onSavePdf: () => void;
+  onFlattenPdf: () => void;
   onGoToPage: (pageNumber: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
@@ -52,6 +53,9 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         />
         <button data-action="save-pdf" ?disabled=${!isPdf} @click=${props.onSavePdf}>
           ${messages.savePdf}
+        </button>
+        <button data-action="flatten-pdf" ?disabled=${!isPdf} @click=${props.onFlattenPdf}>
+          ${messages.flattenPdf}
         </button>
         <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
           SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
