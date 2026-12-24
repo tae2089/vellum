@@ -210,4 +210,33 @@ describe("VellumEngine", () => {
     expect(engine.getState().document).toBeNull();
     expect(adapter.dispose).toHaveBeenCalled();
   });
+
+  it("keeps adapter worker alive on INVALID_PASSWORD while clearing active document state", async () => {
+    const adapter: DocumentAdapter = {
+      id: "mock-pw",
+      canHandle: () => true,
+      load: vi.fn(async (_src, opts) => {
+        if (opts.password !== "secret") {
+          throw new VellumError("INVALID_PASSWORD", "Password required.");
+        }
+        return createMockDoc(2);
+      }),
+      renderPage: vi.fn(async () => undefined),
+      saveDocument: vi.fn(async () => new Uint8Array([1])),
+      dispose: vi.fn(),
+    };
+
+    const engine = new VellumEngine({ adapters: [adapter] });
+    await expect(engine.load(new Uint8Array([1]))).rejects.toMatchObject({
+      code: "INVALID_PASSWORD",
+    });
+    expect(adapter.dispose).not.toHaveBeenCalled();
+    expect(engine.getState().loaded).toBe(false);
+    expect(engine.getState().document).toBeNull();
+    await expect(engine.saveDocument()).rejects.toMatchObject({ code: "DOCUMENT_NOT_LOADED" });
+
+    const doc = await engine.load(new Uint8Array([1]), { password: "secret" });
+    expect(doc.pageCount).toBe(2);
+    expect(engine.getState().loaded).toBe(true);
+  });
 });

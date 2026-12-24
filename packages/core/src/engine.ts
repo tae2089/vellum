@@ -123,7 +123,9 @@ export class VellumEngine {
       const vellumErr = toVellumError(err);
       if (this.isStaleRequest(reqId)) throw vellumErr;
       if (this.activeAdapter) {
-        this.activeAdapter.dispose();
+        if (vellumErr.code !== "INVALID_PASSWORD") {
+          this.activeAdapter.dispose();
+        }
         this.activeAdapter = null;
       }
       this.setState(createUnloadedStatePatch(vellumErr.message, vellumErr.code));
