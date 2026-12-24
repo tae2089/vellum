@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationHistoryState } from "./annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  RedactionRegion,
+  RedactionResult,
+} from "./annotation-types.js";
 import type { VellumErrorCode } from "./errors.js";
 import type { VellumLocale } from "./i18n.js";
 
@@ -99,6 +104,7 @@ export interface DocumentAdapter {
   movePage?(fromIndex: number, toIndex: number): Promise<DocumentInfo>;
   mergeDocument?(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo>;
   saveDocument?(): Promise<Uint8Array>;
+  applyRedactions?(regions: RedactionRegion[]): Promise<RedactionResult>;
   dispose(): void;
 }
 

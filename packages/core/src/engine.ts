@@ -1,6 +1,11 @@
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
-import type { Annotation, AnnotationHistoryState } from "./annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  RedactionRegion,
+  RedactionResult,
+} from "./annotation-types.js";
 import { toVellumError, VellumError } from "./errors.js";
 import type {
   DocumentAdapter,
@@ -336,6 +341,17 @@ export class VellumEngine {
       );
     }
     return adapter.saveDocument();
+  }
+
+  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+    const adapter = this.requireAdapter();
+    if (regions.length === 0) {
+      return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
+    }
+    if (!adapter.applyRedactions) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter does not support redaction.");
+    }
+    return adapter.applyRedactions(regions);
   }
 
   setZoom(zoom: number): void {

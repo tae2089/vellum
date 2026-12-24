@@ -46,6 +46,9 @@ export interface VellumUiMessages {
   applySignature: string;
   uploadSignatureImage: string;
   drawSignatureHint: string;
+  redact: string;
+  applyRedactions: string;
+  redacting: string;
 }
 
 export interface VellumMessages {
@@ -116,6 +119,9 @@ export const koMessages: VellumMessages = {
     applySignature: "서명 적용",
     uploadSignatureImage: "이미지 업로드",
     drawSignatureHint: "아래 영역에 서명을 그리거나 이미지를 업로드하세요.",
+    redact: "영구 삭제",
+    applyRedactions: "삭제 적용",
+    redacting: "적용 중...",
   },
 };
 
@@ -182,6 +188,9 @@ export const enMessages: VellumMessages = {
     applySignature: "Apply Signature",
     uploadSignatureImage: "Upload Image",
     drawSignatureHint: "Draw your signature below or upload an image.",
+    redact: "Redact",
+    applyRedactions: "Apply Redactions",
+    redacting: "Redacting...",
   },
 };
 

@@ -19,6 +19,7 @@ import {
   rotatePdfPage,
   savePdfDocument,
 } from "./pdfium-page-ops.js";
+import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -209,6 +210,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
         ]);
+        return;
+      }
+      case "applyRedactions": {
+        const { pdfium, docHandle, pages } = runtime.requireDoc();
+        const result = applyPdfRedactions(pdfium, docHandle, pages, request.regions);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }
       case "close": {

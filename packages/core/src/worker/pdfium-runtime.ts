@@ -209,12 +209,12 @@ export class PdfiumRuntime {
     };
   }
 
-  requireDoc(): { pdfium: PdfiumModule; docHandle: number; pageCount: number } {
+  requireDoc(): { pdfium: PdfiumModule; docHandle: number; pageCount: number; pages: PageInfo[] } {
     const { pdfium } = this.requireModules();
     if (!this.docHandle) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     }
-    return { pdfium, docHandle: this.docHandle, pageCount: this.pages.length };
+    return { pdfium, docHandle: this.docHandle, pageCount: this.pages.length, pages: this.pages };
   }
 
   private readPages(pdfium: PdfiumModule, docHandle: number): PageInfo[] {

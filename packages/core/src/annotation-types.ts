@@ -42,3 +42,14 @@ export interface AnnotationHistoryState {
   canUndo: boolean;
   canRedo: boolean;
 }
+
+export interface RedactionRegion {
+  pageIndex: number;
+  rect: AnnotationRect;
+}
+
+export interface RedactionResult {
+  pagesModified: number;
+  removedObjects: number;
+  appliedRegions: number;
+}

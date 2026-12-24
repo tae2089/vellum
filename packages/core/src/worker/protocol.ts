@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  RedactionRegion,
+  RedactionResult,
+} from "../annotation-types.js";
 import type { VellumErrorCode } from "../errors.js";
 import type {
   DocumentInfo,
@@ -37,6 +42,7 @@ export type WorkerRequest =
   | { id: number; type: "movePage"; fromIndex: number; toIndex: number }
   | { id: number; type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
   | { id: number; type: "saveDocument" }
+  | { id: number; type: "applyRedactions"; regions: RedactionRegion[] }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -58,6 +64,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "exportAnnotationsJson"; json: string }
   | { id: number; ok: true; type: "pageOp"; document: DocumentInfo }
   | { id: number; ok: true; type: "saveDocument"; pdfBytes: ArrayBuffer }
+  | { id: number; ok: true; type: "applyRedactions"; result: RedactionResult }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  RedactionRegion,
+  RedactionResult,
+} from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentAdapter,
@@ -202,6 +207,11 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   async saveDocument(): Promise<Uint8Array> {
     this.ensureLoaded();
     return this.workerClient.saveDocument();
+  }
+
+  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+    this.ensureLoaded();
+    return this.workerClient.applyRedactions(regions);
   }
 
   dispose(): void {
