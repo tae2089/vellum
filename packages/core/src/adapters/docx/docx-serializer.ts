@@ -7,6 +7,8 @@ export interface DocxParagraphEdit {
   text: string;
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  align?: "left" | "center" | "right";
 }
 
 export interface StoredZipFile {

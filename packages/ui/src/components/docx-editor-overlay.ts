@@ -1,11 +1,19 @@
 import { type DocxParagraphEdit, getMessages, type VellumLocale } from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 
+export type DocxParagraphAlign = "left" | "center" | "right";
+
 export interface DocxEditorParagraphItem {
   index: number;
   text: string;
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  align?: DocxParagraphAlign;
+}
+
+function cloneParagraphs(items: readonly DocxEditorParagraphItem[]): DocxEditorParagraphItem[] {
+  return items.map((p) => ({ ...p }));
 }
 
 export class VellumDocxEditorOverlayElement extends LitElement {
@@ -32,11 +40,17 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       margin-bottom: 10px;
       font-size: 13px;
       font-weight: 700;
+      gap: 8px;
+    }
+    .header-tools {
+      display: flex;
+      gap: 4px;
+      align-items: center;
     }
     .list {
       display: grid;
       gap: 8px;
-      max-height: 280px;
+      max-height: 300px;
       overflow-y: auto;
     }
     .item {
@@ -53,10 +67,13 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       justify-content: space-between;
       font-size: 11px;
       color: #475569;
+      gap: 6px;
+      flex-wrap: wrap;
     }
     .style-toggles {
       display: flex;
       gap: 4px;
+      flex-wrap: wrap;
     }
     textarea {
       width: 100%;
@@ -78,11 +95,19 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       font-size: 11px;
       cursor: pointer;
     }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     button[aria-pressed="true"] {
       background: #dbeafe;
       border-color: #2563eb;
       color: #1d4ed8;
       font-weight: 700;
+    }
+    button.danger {
+      color: #b91c1c;
+      border-color: #fecaca;
     }
     .actions {
       display: flex;
@@ -99,15 +124,67 @@ export class VellumDocxEditorOverlayElement extends LitElement {
 
   paragraphs: DocxEditorParagraphItem[] = [];
   locale: VellumLocale = "en";
+  private undoStack: DocxEditorParagraphItem[][] = [];
+  private redoStack: DocxEditorParagraphItem[][] = [];
 
-  updateParagraphText(index: number, text: string): void {
-    this.paragraphs = this.paragraphs.map((p) => (p.index === index ? { ...p, text } : p));
+  private commitSnapshot(next: DocxEditorParagraphItem[]): void {
+    this.undoStack.push(cloneParagraphs(this.paragraphs));
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack = [];
+    this.paragraphs = next;
+    this.requestUpdate?.();
   }
 
-  toggleParagraphStyle(index: number, style: "bold" | "italic"): void {
-    this.paragraphs = this.paragraphs.map((p) =>
-      p.index === index ? { ...p, [style]: !p[style] } : p,
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  undo(): boolean {
+    const prev = this.undoStack.pop();
+    if (!prev) return false;
+    this.redoStack.push(cloneParagraphs(this.paragraphs));
+    this.paragraphs = prev;
+    this.requestUpdate?.();
+    return true;
+  }
+
+  redo(): boolean {
+    const next = this.redoStack.pop();
+    if (!next) return false;
+    this.undoStack.push(cloneParagraphs(this.paragraphs));
+    this.paragraphs = next;
+    this.requestUpdate?.();
+    return true;
+  }
+
+  updateParagraphText(index: number, text: string): void {
+    this.commitSnapshot(this.paragraphs.map((p) => (p.index === index ? { ...p, text } : p)));
+  }
+
+  toggleParagraphStyle(index: number, style: "bold" | "italic" | "underline"): void {
+    this.commitSnapshot(
+      this.paragraphs.map((p) => (p.index === index ? { ...p, [style]: !p[style] } : p)),
     );
+  }
+
+  setParagraphAlign(index: number, align: DocxParagraphAlign): void {
+    this.commitSnapshot(this.paragraphs.map((p) => (p.index === index ? { ...p, align } : p)));
+  }
+
+  addParagraph(text = ""): void {
+    const nextIdx = this.paragraphs.reduce((max, p) => Math.max(max, p.index), -1) + 1;
+    this.commitSnapshot([...this.paragraphs, { index: nextIdx, text, align: "left" }]);
+  }
+
+  deleteParagraph(index: number): void {
+    if (this.paragraphs.length <= 0) return;
+    const filtered = this.paragraphs.filter((p) => p.index !== index);
+    if (filtered.length === this.paragraphs.length) return;
+    this.commitSnapshot(filtered);
   }
 
   collectEdits(): DocxParagraphEdit[] {
@@ -116,6 +193,8 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       text: p.text,
       ...(p.bold !== undefined ? { bold: p.bold } : {}),
       ...(p.italic !== undefined ? { italic: p.italic } : {}),
+      ...(p.underline !== undefined ? { underline: p.underline } : {}),
+      ...(p.align !== undefined ? { align: p.align } : {}),
     }));
   }
 
@@ -138,46 +217,91 @@ export class VellumDocxEditorOverlayElement extends LitElement {
     );
   }
 
+  private renderParagraphItem(p: DocxEditorParagraphItem, labelPrefix: string): TemplateResult {
+    const align = p.align ?? "left";
+    const textStyle = `font-weight:${p.bold ? "700" : "400"};font-style:${
+      p.italic ? "italic" : "normal"
+    };text-decoration:${p.underline ? "underline" : "none"};text-align:${align};`;
+    return html`
+      <div class="item" data-paragraph-index=${p.index}>
+        <div class="item-meta">
+          <span>${labelPrefix} ${p.index + 1}</span>
+          <div class="style-toggles">
+            <button
+              type="button"
+              data-toggle-bold=${p.index}
+              aria-pressed=${p.bold ? "true" : "false"}
+              @click=${() => this.toggleParagraphStyle(p.index, "bold")}
+            >B</button>
+            <button
+              type="button"
+              data-toggle-italic=${p.index}
+              aria-pressed=${p.italic ? "true" : "false"}
+              @click=${() => this.toggleParagraphStyle(p.index, "italic")}
+            >I</button>
+            <button
+              type="button"
+              data-toggle-underline=${p.index}
+              aria-pressed=${p.underline ? "true" : "false"}
+              @click=${() => this.toggleParagraphStyle(p.index, "underline")}
+            >U</button>
+            ${(["left", "center", "right"] as const).map(
+              (a) => html`
+                <button
+                  type="button"
+                  data-align=${a}
+                  data-align-index=${p.index}
+                  aria-pressed=${align === a ? "true" : "false"}
+                  @click=${() => this.setParagraphAlign(p.index, a)}
+                >${a === "left" ? "L" : a === "center" ? "C" : "R"}</button>
+              `,
+            )}
+            <button
+              type="button"
+              class="danger"
+              data-delete-paragraph=${p.index}
+              @click=${() => this.deleteParagraph(p.index)}
+            >×</button>
+          </div>
+        </div>
+        <textarea
+          aria-label="${labelPrefix} ${p.index + 1}"
+          style=${textStyle}
+          .value=${p.text}
+          @input=${(e: Event) =>
+            this.updateParagraphText(p.index, (e.target as HTMLTextAreaElement).value)}
+        ></textarea>
+      </div>
+    `;
+  }
+
   protected render(): TemplateResult {
     const ui = getMessages(this.locale).ui;
     return html`
       <div class="header">
         <span>${ui.docxEditorTitle}</span>
+        <div class="header-tools">
+          <button
+            type="button"
+            data-action="docx-undo"
+            ?disabled=${!this.canUndo}
+            @click=${() => this.undo()}
+          >${ui.undo}</button>
+          <button
+            type="button"
+            data-action="docx-redo"
+            ?disabled=${!this.canRedo}
+            @click=${() => this.redo()}
+          >${ui.redo}</button>
+          <button
+            type="button"
+            data-action="docx-add-paragraph"
+            @click=${() => this.addParagraph("")}
+          >+ ${ui.docxEditorParagraph}</button>
+        </div>
       </div>
       <div class="list">
-        ${this.paragraphs.map(
-          (p) => html`
-            <div class="item" data-paragraph-index=${p.index}>
-              <div class="item-meta">
-                <span>${ui.docxEditorParagraph} ${p.index + 1}</span>
-                <div class="style-toggles">
-                  <button
-                    type="button"
-                    data-toggle-bold=${p.index}
-                    aria-pressed=${p.bold ? "true" : "false"}
-                    @click=${() => this.toggleParagraphStyle(p.index, "bold")}
-                  >
-                    B
-                  </button>
-                  <button
-                    type="button"
-                    data-toggle-italic=${p.index}
-                    aria-pressed=${p.italic ? "true" : "false"}
-                    @click=${() => this.toggleParagraphStyle(p.index, "italic")}
-                  >
-                    I
-                  </button>
-                </div>
-              </div>
-              <textarea
-                aria-label="${ui.docxEditorParagraph} ${p.index + 1}"
-                .value=${p.text}
-                @input=${(e: Event) =>
-                  this.updateParagraphText(p.index, (e.target as HTMLTextAreaElement).value)}
-              ></textarea>
-            </div>
-          `,
-        )}
+        ${this.paragraphs.map((p) => this.renderParagraphItem(p, ui.docxEditorParagraph))}
       </div>
       <div class="actions">
         <button type="button" data-action="docx-cancel" @click=${() => this.handleCancel()}>
