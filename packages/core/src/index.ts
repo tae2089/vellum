@@ -28,6 +28,9 @@ export type {
   PageTextContent,
   RenderOptions,
   Rotation,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
   TextSpan,
   ViewerState,
 } from "./types.js";

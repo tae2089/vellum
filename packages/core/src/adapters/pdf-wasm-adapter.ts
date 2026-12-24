@@ -7,6 +7,8 @@ import type {
   PageInfo,
   PageTextContent,
   RenderOptions,
+  SearchOptions,
+  SearchResult,
 } from "../types.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
 
@@ -104,6 +106,13 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     }
     return this.workerClient.getPageText(pageIndex);
+  }
+
+  async search(query: string, options?: SearchOptions): Promise<SearchResult> {
+    if (!this.loaded) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    return this.workerClient.search(query, options);
   }
 
   async exportXfdf(): Promise<string> {

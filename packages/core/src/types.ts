@@ -61,12 +61,27 @@ export interface PageTextContent {
   spans: TextSpan[];
 }
 
+export interface SearchOptions {
+  caseSensitive?: boolean;
+}
+
+export interface SearchMatch {
+  pageIndex: number;
+  rects: NormalizedRect[];
+}
+
+export interface SearchResult {
+  query: string;
+  matches: SearchMatch[];
+}
+
 export interface DocumentAdapter {
   readonly id: string;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
   load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo>;
   renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
   getPageText?(pageIndex: number): Promise<PageTextContent>;
+  search?(query: string, options?: SearchOptions): Promise<SearchResult>;
   dispose(): void;
 }
 

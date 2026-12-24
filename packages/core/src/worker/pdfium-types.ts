@@ -53,6 +53,25 @@ export interface PdfiumModule {
     bottom: number,
     top: number,
   ): number;
+  _FPDFText_FindStart(
+    textPage: number,
+    findWhat: number,
+    flags: number,
+    startIndex: number,
+  ): number;
+  _FPDFText_FindNext(findHandle: number): number;
+  _FPDFText_FindClose(findHandle: number): void;
+  _FPDFText_GetSchResultIndex(findHandle: number): number;
+  _FPDFText_GetSchCount(findHandle: number): number;
+  _FPDFText_CountRects(textPage: number, startIndex: number, count: number): number;
+  _FPDFText_GetRect(
+    textPage: number,
+    rectIndex: number,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): number;
   HEAPU8: Uint8Array;
   HEAPF64: Float64Array;
 }

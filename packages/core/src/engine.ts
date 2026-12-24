@@ -10,6 +10,8 @@ import type {
   PageTextContent,
   RenderOptions,
   Rotation,
+  SearchOptions,
+  SearchResult,
   ViewerState,
 } from "./types.js";
 
@@ -179,6 +181,19 @@ export class VellumEngine {
       };
     }
     return this.activeAdapter.getPageText(pageIndex);
+  }
+
+  async search(query: string, options?: SearchOptions): Promise<SearchResult> {
+    if (!this.activeAdapter) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    }
+    if (!query.trim()) {
+      return { query, matches: [] };
+    }
+    if (!this.activeAdapter.search) {
+      return { query, matches: [] };
+    }
+    return this.activeAdapter.search(query, options);
   }
 
   setZoom(zoom: number): void {
