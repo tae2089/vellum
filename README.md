@@ -8,9 +8,9 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
 - **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
 
-## Key Features (Phases 1–12)
+## Key Features (Phases 1–13)
 
-- **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines), **HWPX / DOCX** (`OfficeDocumentAdapter`), and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
+- **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines), **HWP 5.0 / HWPX / HML** (`HwpWasmDocumentAdapter` powered by MIT [`@rhwp/core`](https://github.com/edwardkim/rhwp) inside a dedicated lazy-loaded Web Worker), **DOCX** (`OfficeDocumentAdapter`), and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
 - **URL Loading, Streaming & Password PDF**: Custom `headers`, `credentials`, `AbortSignal`, download progress bar, `HEAD` + HTTP `206` Range chunked loading with automatic streaming `GET` fallback, and accessible `<vellum-password-modal>` for encrypted PDFs.
 - **Text Layer, Rust Search Index & PDF Links**: Selectable transparent text overlay, Rust-backed inverted-index search with `wholeWord` and lightweight `regex` options, match highlighting/navigation, and clickable internal page-jump & safe external `http(s)` PDF links.
 - **Annotations & Native / Flatten Export**: Highlight, **underline**, **strikethrough**, rectangle, ink, **free text**, sticky note, and signature annotations with Rust-backed Undo/Redo command stack, bidirectional **XFDF** / **JSON** import & export, and non-destructive cloned-doc **Flatten PDF** export.
@@ -103,6 +103,9 @@ pnpm dev:vue
 
 # Build Dual-WASM artifacts via Docker (not committed to Git)
 pnpm build:wasm:docker
+
+# Sync @rhwp/core HWP WASM assets (rhwp.js + rhwp_bg.wasm) into self-hosted wasm/ folders
+pnpm sync:rhwp
 ```
 
 ## Documentation
@@ -110,6 +113,7 @@ pnpm build:wasm:docker
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — System architecture, Dual-WASM boundaries, v1 status & post-v1 roadmap
 - [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) — Development workflow, layer boundaries, mechanical verification & DoD
 
-## License
+## License & Third-Party Attribution
 
-[MIT](./LICENSE)
+- [MIT](./LICENSE)
+- HWP 5.0 / HWPX / HML rendering engine: [`@rhwp/core`](https://github.com/edwardkim/rhwp) (MIT License, Copyright Edward Kim). "한글", "한컴", "HWP", "HWPX" are registered trademarks of Hancom Inc.
