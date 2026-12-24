@@ -1,5 +1,12 @@
 import { VellumError } from "../../errors.js";
+import {
+  formatOmmlToPlainText,
+  type OoxmlChart,
+  parseOmmlMath,
+  parseOoxmlChartXml,
+} from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   listZipEntries,
   readZipEntryBytes,
@@ -7,6 +14,7 @@ import {
   type ZipEntryMeta,
 } from "../office-zip.js";
 import {
+  extractChartFromRun,
   extractImageFromRun,
   extractShapeFromRun,
   parseColumnCount,
@@ -24,6 +32,7 @@ import type {
   DocxStyleDef,
   DocxTable,
 } from "./docx-types.js";
+import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
   decodeXmlEntities,
   extractPlainText,
@@ -45,6 +54,7 @@ interface ParseContext {
   styles: Map<string, DocxStyleDef>;
   numbering: Map<string, "bullet" | "decimal">;
   listCounters: Map<string, number>;
+  charts: Map<string, OoxmlChart>;
 }
 
 type ParagraphSegment = { kind: "runs"; runs: DocxRun[] } | { kind: "pageBreak" };
@@ -115,14 +125,21 @@ function parseRunItems(
     segments.push({ kind: "runs", runs: next });
     return next;
   };
-  for (const r of matchTagBlocks(stripAlternateContentFallbacks(xml), "w:r")) {
-    const style = parseRunStyle(matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "", styleDef);
+  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), ["w:r", "m:oMath"])) {
+    if (node.tag === "m:oMath") {
+      const text = formatOmmlToPlainText(parseOmmlMath(node.full)).trim();
+      if (text) getCurrentRuns().push({ text, style: { ...DEFAULT_RUN_STYLE, italic: true } });
+      continue;
+    }
+    const style = parseRunStyle(matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "", styleDef);
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
-    const img = extractImageFromRun(r.body, ctx.rels);
+    const img = extractImageFromRun(node.body, ctx.rels);
     if (img) target.push(img);
-    const shape = extractShapeFromRun(r.body);
+    const chart = extractChartFromRun(node.body, ctx.rels, ctx.charts);
+    if (chart) target.push(chart);
+    const shape = extractShapeFromRun(node.body);
     if (shape) target.push(shape);
-    parseSingleRunBody(r.body, style, hyperlink, getCurrentRuns, segments);
+    parseSingleRunBody(node.body, style, hyperlink, getCurrentRuns, segments);
   }
 }
 
@@ -332,6 +349,17 @@ export async function parseDocxArchive(
       readOptionalText(bytes, byName, "word/endnotes.xml"),
     ]);
 
+  const media = new Map<string, Uint8Array>();
+  const charts = new Map<string, OoxmlChart>();
+  for (const entry of entries) {
+    const lower = entry.name.toLowerCase();
+    if (lower.startsWith("word/media/")) {
+      media.set(entry.name, await readZipEntryBytes(bytes, entry));
+    } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
+      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry)));
+    }
+  }
+
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
   const ctx: ParseContext = {
     rels,
@@ -340,6 +368,7 @@ export async function parseDocxArchive(
       ? parseNumbering(numberingXml)
       : new Map<string, "bullet" | "decimal">(),
     listCounters: new Map<string, number>(),
+    charts,
   };
 
   const bodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
@@ -350,13 +379,6 @@ export async function parseDocxArchive(
     readHeaderFooterText(bytes, byName, bodyXml, rels, "w:headerReference"),
     readHeaderFooterText(bytes, byName, bodyXml, rels, "w:footerReference"),
   ]);
-
-  const media = new Map<string, Uint8Array>();
-  for (const entry of entries) {
-    if (entry.name.toLowerCase().startsWith("word/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry));
-    }
-  }
 
   return {
     title: fileName || "DOCX Document",

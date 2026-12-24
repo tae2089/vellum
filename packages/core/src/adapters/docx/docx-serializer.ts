@@ -9,6 +9,8 @@ export interface DocxParagraphEdit {
   italic?: boolean;
   underline?: boolean;
   align?: "left" | "center" | "right";
+  action?: "update" | "add" | "delete";
+  unchanged?: boolean;
 }
 
 export interface StoredZipFile {
@@ -46,21 +48,26 @@ export function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** Extracts plain text for each `<w:p>` paragraph in `word/document.xml`. */
+const DOCX_PARAGRAPH_REGEX = /<w:p(\s[^>]*?)?\/>|<w:p(\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+
+function extractParagraphPlainText(inner: string): string {
+  const textParts: string[] = [];
+  const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+  let tMatch = tRegex.exec(inner);
+  while (tMatch !== null) {
+    textParts.push(decodeXml(tMatch[1] ?? ""));
+    tMatch = tRegex.exec(inner);
+  }
+  return textParts.join("");
+}
+
+/** Extracts plain text for each `<w:p>` paragraph (including self-closing empty ones) in `word/document.xml`. */
 export function extractDocxParagraphTexts(documentXml: string): string[] {
   const results: string[] = [];
-  const pRegex = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+  const pRegex = new RegExp(DOCX_PARAGRAPH_REGEX.source, "g");
   let match = pRegex.exec(documentXml);
   while (match !== null) {
-    const inner = match[1] ?? "";
-    const textParts: string[] = [];
-    const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
-    let tMatch = tRegex.exec(inner);
-    while (tMatch !== null) {
-      textParts.push(decodeXml(tMatch[1] ?? ""));
-      tMatch = tRegex.exec(inner);
-    }
-    results.push(textParts.join(""));
+    results.push(match[3] !== undefined ? extractParagraphPlainText(match[3]) : "");
     match = pRegex.exec(documentXml);
   }
   return results;
@@ -70,27 +77,81 @@ function buildRunXml(edit: DocxParagraphEdit): string {
   const props: string[] = [];
   if (edit.bold) props.push("<w:b/>");
   if (edit.italic) props.push("<w:i/>");
+  if (edit.underline) props.push('<w:u w:val="single"/>');
   const rPr = props.length > 0 ? `<w:rPr>${props.join("")}</w:rPr>` : "";
   const spaceAttr = /^\s|\s$/.test(edit.text) ? ' xml:space="preserve"' : "";
   return `<w:r>${rPr}<w:t${spaceAttr}>${escapeXml(edit.text)}</w:t></w:r>`;
 }
 
-/** Applies paragraph edits to `word/document.xml` while preserving `<w:pPr>` and untouched paragraphs. */
+function applyParagraphAlign(pPr: string, align?: "left" | "center" | "right"): string {
+  if (!align) return pPr;
+  const jcTag = `<w:jc w:val="${align}"/>`;
+  if (!pPr) return `<w:pPr>${jcTag}</w:pPr>`;
+  if (/<w:jc\b[^>]*\/>/.test(pPr)) {
+    return pPr.replace(/<w:jc\b[^>]*\/>/, jcTag);
+  }
+  return pPr.replace(/<\/w:pPr>$/, `${jcTag}</w:pPr>`);
+}
+
+function hasStyleEdit(edit: DocxParagraphEdit): boolean {
+  return (
+    edit.bold !== undefined ||
+    edit.italic !== undefined ||
+    edit.underline !== undefined ||
+    edit.align !== undefined
+  );
+}
+
+/**
+ * Applies paragraph updates, additions, and deletions to `word/document.xml` while preserving
+ * self-closing empty paragraphs (`#408`), untouched rich XML (`#374`), and paragraph properties (`#376`).
+ */
 export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagraphEdit[]): string {
   const editMap = new Map<number, DocxParagraphEdit>();
+  const added: DocxParagraphEdit[] = [];
   for (const edit of edits) {
-    editMap.set(edit.index, edit);
+    if (edit.action === "add") added.push(edit);
+    else editMap.set(edit.index, edit);
   }
+
   let pIndex = 0;
-  return documentXml.replace(/<w:p(\s[^>]*)?>([\s\S]*?)<\/w:p>/g, (full, attrs, inner) => {
-    const edit = editMap.get(pIndex);
-    pIndex += 1;
-    if (!edit) return full;
-    const pPrMatch = /<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/.exec(inner ?? "");
-    const pPr = pPrMatch ? pPrMatch[0] : "";
-    const openAttrs = attrs ?? "";
-    return `<w:p${openAttrs}>${pPr}${buildRunXml(edit)}</w:p>`;
-  });
+  const replaced = documentXml.replace(
+    new RegExp(DOCX_PARAGRAPH_REGEX.source, "g"),
+    (
+      full,
+      selfAttrs: string | undefined,
+      openAttrs: string | undefined,
+      inner: string | undefined,
+    ) => {
+      const idx = pIndex;
+      pIndex += 1;
+      const edit = editMap.get(idx);
+      if (!edit || edit.unchanged) return full;
+      if (edit.action === "delete") return "";
+      const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
+      if (edit.text === currentText && !hasStyleEdit(edit)) return full;
+      const pPrMatch = inner ? /<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/.exec(inner) : null;
+      const pPr = applyParagraphAlign(pPrMatch ? pPrMatch[0] : "", edit.align);
+      const attrs = selfAttrs ?? openAttrs ?? "";
+      return `<w:p${attrs}>${pPr}${buildRunXml(edit)}</w:p>`;
+    },
+  );
+
+  for (const [idx, edit] of editMap) {
+    if (idx >= pIndex && edit.action !== "delete" && !edit.unchanged) added.push(edit);
+  }
+  if (added.length === 0) return replaced;
+  const addedXml = added
+    .map((e) => `<w:p>${applyParagraphAlign("", e.align)}${buildRunXml(e)}</w:p>`)
+    .join("");
+  const sectIdx = replaced.lastIndexOf("<w:sectPr");
+  if (sectIdx !== -1) {
+    return `${replaced.slice(0, sectIdx)}${addedXml}${replaced.slice(sectIdx)}`;
+  }
+  const bodyClose = replaced.lastIndexOf("</w:body>");
+  return bodyClose !== -1
+    ? `${replaced.slice(0, bodyClose)}${addedXml}${replaced.slice(bodyClose)}`
+    : `${replaced}${addedXml}`;
 }
 
 function concatUint8(parts: Uint8Array[]): Uint8Array {

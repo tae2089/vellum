@@ -1,4 +1,5 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
+import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import type { PptxParsedPresentation, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
 
 function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack: string): void {
@@ -80,6 +81,9 @@ export function buildPptxSlideSpans(
       }
     }
   }
+  for (const ch of slide.charts ?? []) {
+    if (ch.chart.title) pushSpan(ch.chart.title, ch.x, ch.y, ch.width, 18, 12);
+  }
   return { spans, fullText };
 }
 
@@ -149,6 +153,14 @@ export async function renderPptxSlideToCanvas(
     if (bitmap) ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
   }
   for (const tbl of slide.tables) drawTable(ctx, tbl, fontStack);
+  for (const ch of slide.charts ?? []) {
+    renderOoxmlChartToCanvas(ctx, ch.chart, {
+      x: ch.x,
+      y: ch.y,
+      width: ch.width,
+      height: ch.height,
+    });
+  }
   for (const box of slide.textBoxes) drawTextBox(ctx, box, fontStack);
   ctx.restore();
 }

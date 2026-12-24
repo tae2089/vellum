@@ -1,3 +1,9 @@
+import {
+  assertSafeScript,
+  getOwnValue,
+  parseAcroFormNumber,
+  toRequiredNumber,
+} from "./acroform-sandbox.js";
 import { VellumError } from "./errors.js";
 
 export type AfSimpleOp = "SUM" | "AVG" | "PRD" | "MIN" | "MAX";
@@ -27,68 +33,13 @@ export interface FormEvaluationResult {
   errors: Record<string, string>;
 }
 
-const FORBIDDEN_IDENTIFIERS = new Set([
-  "constructor",
-  "__proto__",
-  "prototype",
-  "function",
-  "eval",
-  "window",
-  "globalthis",
-  "document",
-  "process",
-  "import",
-  "require",
-  "fetch",
-  "this",
-  "self",
-]);
-
-const FORBIDDEN_SYNTAX = /[;`{}[\]\\]|=>|\.\./;
-
-function toFiniteNumber(raw: string | number | undefined): number {
-  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
-  if (typeof raw !== "string") return 0;
-  const cleaned = raw.replaceAll(",", "").replace(/[^0-9.+-eE]/g, "");
-  if (!cleaned) return 0;
-  const parsed = Number.parseFloat(cleaned);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function getOwnValue(
-  values: Readonly<Record<string, string | number>>,
-  name: string,
-): string | number | undefined {
-  if (FORBIDDEN_IDENTIFIERS.has(name.toLowerCase())) {
-    throw new VellumError("PAGE_OPERATION_FAILED", `Forbidden identifier in form script: ${name}`);
-  }
-  return Object.hasOwn(values, name) ? values[name] : undefined;
-}
-
-function assertSafeScript(script: string): string {
-  const trimmed = script.trim();
-  if (FORBIDDEN_SYNTAX.test(trimmed)) {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Unsafe syntax rejected by AcroForm sandbox.");
-  }
-  const tokens = trimmed.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? [];
-  for (const tok of tokens) {
-    if (FORBIDDEN_IDENTIFIERS.has(tok.toLowerCase())) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Forbidden identifier rejected by AcroForm sandbox: ${tok}`,
-      );
-    }
-  }
-  return trimmed;
-}
-
 /** Evaluates Acrobat's `AFSimple_Calculate` (`SUM`, `AVG`, `PRD`, `MIN`, `MAX`). */
 export function afSimpleCalculate(
   op: AfSimpleOp,
   fieldNames: readonly string[],
   values: Readonly<Record<string, string | number>>,
 ): number {
-  const nums = fieldNames.map((name) => toFiniteNumber(getOwnValue(values, name)));
+  const nums = fieldNames.map((name) => toRequiredNumber(getOwnValue(values, name), name));
   if (nums.length === 0) return 0;
   if (op === "SUM") return nums.reduce((a, b) => a + b, 0);
   if (op === "AVG") return nums.reduce((a, b) => a + b, 0) / nums.length;
@@ -119,7 +70,7 @@ export function afNumberFormat(
   strCurrency = "",
   bCurrencyPrepend = true,
 ): string {
-  const num = toFiniteNumber(value);
+  const num = toRequiredNumber(value);
   const body = formatWithSeparators(num, nDec, sepStyle);
   const withCurr = strCurrency
     ? bCurrencyPrepend
@@ -135,7 +86,7 @@ export function afNumberFormat(
 
 /** Formats a fractional ratio (e.g. `0.25` -> `"25.00%"`) per `AFPercent_Format`. */
 export function afPercentFormat(value: string | number, nDec = 2, sepStyle = 0): string {
-  const num = toFiniteNumber(value) * 100;
+  const num = toRequiredNumber(value) * 100;
   const formatted = formatWithSeparators(num, nDec, sepStyle);
   return `${num < 0 ? "-" : ""}${formatted}%`;
 }
@@ -148,7 +99,10 @@ export function afRangeValidate(
   bLessThan: boolean,
   nLessThan: number,
 ): AcroFormValidationResult {
-  const num = toFiniteNumber(value);
+  const num = parseAcroFormNumber(value);
+  if (Number.isNaN(num)) {
+    return { valid: false, message: "Value must be a valid number." };
+  }
   if (bGreaterThan && num < nGreaterThan) {
     return { valid: false, message: `Value must be >= ${nGreaterThan}.` };
   }
@@ -255,7 +209,7 @@ export function evaluateSafeArithmetic(
     const tok = consume();
     if (!tok) throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected end of expression.");
     if (tok.kind === "num") return tok.value;
-    if (tok.kind === "ident") return toFiniteNumber(getOwnValue(values, tok.value));
+    if (tok.kind === "ident") return toRequiredNumber(getOwnValue(values, tok.value), tok.value);
     if (tok.kind === "paren" && tok.value === "(") {
       const inner = parseExpr();
       const close = consume();
@@ -280,10 +234,13 @@ function parseBoolArg(raw: string | undefined): boolean {
 
 function parseQuotedString(raw: string | undefined): string {
   const t = (raw ?? "").trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  return t;
+  const inner =
+    (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))
+      ? t.slice(1, -1)
+      : t;
+  return inner.replace(/\\u([0-9a-fA-F]{4})/g, (_full, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
 }
 
 function parseSimpleCalcCall(
@@ -354,6 +311,28 @@ export function executeAcroFormScript(
   return { kind: "calculate", value: num, valid: true };
 }
 
+function evaluateSingleField(
+  field: AcroFormFieldRule,
+  values: Record<string, string | number>,
+  formatted: Record<string, string>,
+  errors: Record<string, string>,
+): void {
+  if (field.calculate) {
+    const res = executeAcroFormScript(field.calculate, values, values[field.name]);
+    if (typeof res.value === "number") values[field.name] = res.value;
+  }
+  if (field.validate) {
+    const res = executeAcroFormScript(field.validate, values, values[field.name]);
+    if (!res.valid && res.message) errors[field.name] = res.message;
+  }
+  if (field.format) {
+    const res = executeAcroFormScript(field.format, values, values[field.name]);
+    formatted[field.name] = String(res.value);
+  } else if (Object.hasOwn(values, field.name)) {
+    formatted[field.name] = String(values[field.name]);
+  }
+}
+
 /** Evaluates calculation, validation, and formatting rules across an ordered field list. */
 export function evaluateFormCalculations(
   fields: readonly AcroFormFieldRule[],
@@ -364,19 +343,10 @@ export function evaluateFormCalculations(
   const errors: Record<string, string> = {};
 
   for (const field of fields) {
-    if (field.calculate) {
-      const res = executeAcroFormScript(field.calculate, values, values[field.name]);
-      if (typeof res.value === "number") values[field.name] = res.value;
-    }
-    if (field.validate) {
-      const res = executeAcroFormScript(field.validate, values, values[field.name]);
-      if (!res.valid && res.message) errors[field.name] = res.message;
-    }
-    if (field.format) {
-      const res = executeAcroFormScript(field.format, values, values[field.name]);
-      formatted[field.name] = String(res.value);
-    } else if (Object.hasOwn(values, field.name)) {
-      formatted[field.name] = String(values[field.name]);
+    try {
+      evaluateSingleField(field, values, formatted, errors);
+    } catch (err) {
+      errors[field.name] = err instanceof Error ? err.message : String(err);
     }
   }
 

@@ -1,4 +1,6 @@
+import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import type {
+  DocxChartBlock,
   DocxFootnote,
   DocxImageBlock,
   DocxRelationship,
@@ -38,6 +40,36 @@ export function extractImageFromRun(
     alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
     ...(floating ? { floating: true } : {}),
   };
+}
+
+export function extractChartFromRun(
+  runXml: string,
+  rels: Map<string, DocxRelationship>,
+  charts: Map<string, OoxmlChart>,
+): DocxChartBlock | null {
+  const chartTag = /<c:chart\b[^>]*>/.exec(runXml);
+  if (!chartTag) return null;
+  const rId = getXmlAttr(chartTag[0], "r:id");
+  const extent = matchTagBlocks(runXml, "wp:extent")[0];
+  const cx = Number.parseInt(extent ? (getXmlAttr(extent.header, "cx") ?? "0") : "0", 10);
+  const cy = Number.parseInt(extent ? (getXmlAttr(extent.header, "cy") ?? "0") : "0", 10);
+  const widthPt = cx > 0 ? cx / EMU_PER_PT : 280;
+  const heightPt = cy > 0 ? cy / EMU_PER_PT : 160;
+  const rel = rId ? rels.get(rId) : undefined;
+  const chartPath = rel ? resolveWordPath(rel.target).toLowerCase() : "";
+  const chart = charts.get(chartPath);
+  if (chart) return { kind: "chart", chart, widthPt, heightPt };
+  return {
+    kind: "chart",
+    chart: { type: "bar", title: "[Unsupported chart]", series: [] },
+    widthPt,
+    heightPt,
+    fallbackText: "[Unsupported chart]",
+  };
+}
+
+export function parseChartXmlSafe(xml: string): OoxmlChart {
+  return parseOoxmlChartXml(xml);
 }
 
 export function parseColumnCount(bodyXml: string): number {
