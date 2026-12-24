@@ -164,6 +164,14 @@ export {
   type RangeChunkReaderStats,
 } from "./range-chunk-reader.js";
 export {
+  buildInvisibleOcrTextStream,
+  exportSearchablePdf,
+  LazyWasmOcrProvider,
+  type LazyWasmOcrProviderOptions,
+  type SearchablePdfOptions,
+  type WasmOcrRuntime,
+} from "./searchable-pdf.js";
+export {
   appendPadesLtvDssIncrement,
   enrichSignatureReportWithLtv,
   type LtvEnrichOptions,
