@@ -1,17 +1,24 @@
 import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
+import type { PdfComplianceReport } from "../compliance.js";
 import { VellumError } from "../errors.js";
+import type { PdfAConvertOptions } from "../pdfa-converter.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
   EngineOptions,
+  FormField,
   LoadedDocumentSource,
   PageLink,
   PageTextContent,
+  PdfOptimizeOptions,
+  PdfOptimizeResult,
+  PdfSignatureReport,
   RenderOptions,
   SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import type { WorkerPdfAConvertResult } from "../worker/worker-client-ops.js";
 
 export interface LazyDocumentAdapterConfig {
   readonly id: string;
@@ -29,11 +36,16 @@ export class LazyDocumentAdapter implements DocumentAdapter {
   private readonly loadAdapterFn: LazyDocumentAdapterConfig["loadAdapter"];
   private instance: DocumentAdapter | null = null;
   private pendingLoad: Promise<DocumentAdapter> | null = null;
+  private loadEpoch = 0;
 
   constructor(config: LazyDocumentAdapterConfig) {
     this.id = config.id;
     this.matchFn = config.match;
     this.loadAdapterFn = config.loadAdapter;
+  }
+
+  getLoadedAdapter(): DocumentAdapter | null {
+    return this.instance;
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -42,11 +54,24 @@ export class LazyDocumentAdapter implements DocumentAdapter {
 
   private async ensureAdapter(): Promise<DocumentAdapter> {
     if (this.instance) return this.instance;
+    const epoch = this.loadEpoch;
     if (!this.pendingLoad) {
-      this.pendingLoad = this.loadAdapterFn().then((adapter) => {
-        this.instance = adapter;
-        return adapter;
-      });
+      this.pendingLoad = this.loadAdapterFn()
+        .then((adapter) => {
+          if (epoch !== this.loadEpoch) {
+            adapter.dispose();
+            throw new VellumError(
+              "DOCUMENT_OPEN_FAILED",
+              `Lazy adapter "${this.id}" was disposed while loading.`,
+            );
+          }
+          this.instance = adapter;
+          return adapter;
+        })
+        .catch((err) => {
+          if (epoch === this.loadEpoch) this.pendingLoad = null;
+          throw err;
+        });
     }
     return this.pendingLoad;
   }
@@ -159,7 +184,49 @@ export class LazyDocumentAdapter implements DocumentAdapter {
     return this.instance.saveDocument(options);
   }
 
+  async getFormFields(pageIndex: number): Promise<FormField[]> {
+    return this.instance?.getFormFields ? this.instance.getFormFields(pageIndex) : [];
+  }
+
+  async setFormFieldValue(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+  ): Promise<boolean> {
+    return this.instance?.setFormFieldValue
+      ? this.instance.setFormFieldValue(pageIndex, annotIndex, value)
+      : false;
+  }
+
+  async verifySignatures(): Promise<PdfSignatureReport> {
+    return this.instance?.verifySignatures
+      ? this.instance.verifySignatures()
+      : { hasSignatures: false, allValidStructure: false, signatures: [] };
+  }
+
+  async validateCompliance(): Promise<PdfComplianceReport> {
+    if (this.instance?.validateCompliance) return this.instance.validateCompliance();
+    const { validatePdfCompliance } = await import("../compliance.js");
+    return validatePdfCompliance(await this.saveDocument());
+  }
+
+  async optimizeDocument(options?: PdfOptimizeOptions): Promise<PdfOptimizeResult> {
+    if (this.instance?.optimizeDocument) return this.instance.optimizeDocument(options);
+    const { optimizePdfBytes } = await import("../pdf-optimizer.js");
+    return optimizePdfBytes(await this.saveDocument(), options);
+  }
+
+  async convertToPdfA2b(options?: PdfAConvertOptions): Promise<WorkerPdfAConvertResult> {
+    if (this.instance?.convertToPdfA2b) return this.instance.convertToPdfA2b(options);
+    const { convertToPdfA2b } = await import("../pdfa-converter.js");
+    return convertToPdfA2b(await this.saveDocument(), options);
+  }
+
   dispose(): void {
-    this.instance?.dispose();
+    this.loadEpoch += 1;
+    this.pendingLoad = null;
+    const inst = this.instance;
+    this.instance = null;
+    inst?.dispose();
   }
 }

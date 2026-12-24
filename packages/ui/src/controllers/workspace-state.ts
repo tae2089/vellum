@@ -16,7 +16,12 @@ export class WorkspaceState {
       this.tabs = initialTabs.map((t) => ({ ...t }));
       this.activeTabId = this.tabs[0]?.id ?? "";
       this.secondaryTabId = this.tabs[1]?.id ?? this.activeTabId;
-      this.seq = this.tabs.length + 1;
+      let maxNum = 0;
+      for (const tab of this.tabs) {
+        const match = /^tab-(\d+)$/.exec(tab.id);
+        if (match?.[1]) maxNum = Math.max(maxNum, Number.parseInt(match[1], 10));
+      }
+      this.seq = Math.max(this.tabs.length, maxNum) + 1;
     } else {
       const first = this.createTab("Document 1", "");
       this.tabs = [first];
@@ -26,7 +31,10 @@ export class WorkspaceState {
   }
 
   private createTab(title?: string, src = ""): WorkspaceTab {
-    const n = this.seq++;
+    let n = this.seq++;
+    while (this.tabs.some((t) => t.id === `tab-${n}`)) {
+      n = this.seq++;
+    }
     return {
       id: `tab-${n}`,
       title: title?.trim() || `Document ${n}`,

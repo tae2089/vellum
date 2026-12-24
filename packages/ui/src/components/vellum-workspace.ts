@@ -139,41 +139,76 @@ export class VellumWorkspaceElement extends LitElement {
   @state() private readonly ws = new WorkspaceState();
   @state() private version = 0;
   private readonly tabSources = new Map<string, DocumentSource | Promise<DocumentSource | null>>();
+  private pendingCapture: Promise<unknown> | null = null;
+  private primaryBoundSrc = "";
+
+  private async snapshotViewerDocument(
+    viewer: VellumViewerElement,
+    fallback: DocumentSource | null,
+    tabTitle: string,
+  ): Promise<DocumentSource | null> {
+    const fallbackName =
+      typeof File !== "undefined" && fallback instanceof File
+        ? fallback.name
+        : `${tabTitle || "document"}.pdf`;
+    const fallbackType =
+      typeof File !== "undefined" && fallback instanceof File ? fallback.type : "application/pdf";
+    try {
+      if (viewer.getEngine?.().getState().loaded && viewer.saveDocument) {
+        const bytes = await viewer.saveDocument();
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        return new File([copy], fallbackName, { type: fallbackType || "application/pdf" });
+      }
+    } catch {
+      // Non-PDF adapters may not implement saveDocument(); fall back to the loaded source.
+    }
+    if (typeof File !== "undefined" && fallback instanceof File) {
+      try {
+        const buf = await fallback.arrayBuffer();
+        return new File([buf], fallback.name, { type: fallback.type });
+      } catch {
+        return null;
+      }
+    }
+    return fallback;
+  }
 
   private capturePrimarySource(tabId: string): void {
     const tab = this.ws.getTab(tabId);
     const viewer = this.getViewerElement("primary");
-    if (!tab || !viewer || tab.src) return;
+    if (!tab || !viewer) return;
+    const loaded = viewer.getEngine?.().getState().loaded ?? false;
     const last = viewer.getLastLoadedSource?.() ?? null;
-    if (!last) return;
-    if (typeof File !== "undefined" && last instanceof File) {
-      // Snapshot File bytes so WebKit cannot invalidate or detach the handle across tab switches (#311).
-      const name = last.name;
-      const type = last.type;
-      this.tabSources.set(
-        tabId,
-        last.arrayBuffer().then(
-          (buf) => new File([buf], name, { type }),
-          () => null,
-        ),
-      );
+    if (!loaded && !last) return;
+    const snap = this.snapshotViewerDocument(viewer, last, tab.title);
+    this.tabSources.set(tabId, snap);
+    const pending = snap.finally(() => {
+      if (this.pendingCapture === pending) this.pendingCapture = null;
+    });
+    this.pendingCapture = pending;
+  }
+
+  private async restorePrimaryTab(nextTabId: string): Promise<void> {
+    if (this.pendingCapture) await this.pendingCapture.catch(() => undefined);
+    if (this.ws.activeTabId !== nextTabId) return;
+    const tab = this.ws.getTab(nextTabId);
+    const viewer = this.getViewerElement("primary");
+    if (!tab || !viewer) return;
+    if (!this.tabSources.has(nextTabId)) {
+      if (tab.src) void viewer.loadDocument(tab.src);
+      else viewer.clearDocument?.();
       return;
     }
-    this.tabSources.set(tabId, last);
+    const raw = this.tabSources.get(nextTabId);
+    const saved = raw instanceof Promise ? await raw : raw;
+    if (this.ws.activeTabId !== nextTabId) return;
+    if (saved) void viewer.loadDocument(saved);
+    else viewer.clearDocument?.();
   }
 
   private syncPrimaryAfterTabSwitch(nextTabId: string): void {
-    void this.updateComplete.then(async () => {
-      if (this.ws.activeTabId !== nextTabId) return;
-      const tab = this.ws.getTab(nextTabId);
-      const viewer = this.getViewerElement("primary");
-      if (!tab || !viewer || tab.src) return;
-      const raw = this.tabSources.get(nextTabId);
-      const saved = raw instanceof Promise ? await raw : raw;
-      if (this.ws.activeTabId !== nextTabId) return;
-      if (saved) void viewer.loadDocument(saved);
-      else viewer.clearDocument?.();
-    });
+    void this.updateComplete.then(() => this.restorePrimaryTab(nextTabId));
   }
 
   private bump(): void {
@@ -187,7 +222,7 @@ export class VellumWorkspaceElement extends LitElement {
     this.capturePrimarySource(prevId);
     const tab = this.ws.addTab(title, src);
     this.bump();
-    if (!tab.src) this.syncPrimaryAfterTabSwitch(tab.id);
+    if (!tab.src || this.tabSources.has(tab.id)) this.syncPrimaryAfterTabSwitch(tab.id);
     return tab;
   }
 
@@ -247,6 +282,12 @@ export class VellumWorkspaceElement extends LitElement {
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
     const isSplit = this.splitMode || this.ws.splitMode;
+    const nextPrimarySrc = this.pendingCapture
+      ? this.primaryBoundSrc
+      : primaryTab && this.tabSources.has(primaryTab.id)
+        ? ""
+        : (primaryTab?.src ?? "");
+    this.primaryBoundSrc = nextPrimarySrc;
 
     return html`
       <div class="tab-bar" role="tablist" aria-label="Workspace Tabs">
@@ -308,7 +349,7 @@ export class VellumWorkspaceElement extends LitElement {
             theme=${this.theme}
             locale=${this.locale}
             assets-path=${this.assetsPath}
-            .src=${primaryTab?.src ?? ""}
+            .src=${nextPrimarySrc}
           ></vellum-viewer>
         </div>
 

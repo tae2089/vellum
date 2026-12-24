@@ -37,6 +37,14 @@ function isTiffHeader(bytes: Uint8Array): boolean {
 function isHwpMatch(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
   const lowerMime = mimeType.toLowerCase();
   const lowerName = fileName.toLowerCase();
+  if (
+    lowerMime === "application/vnd.ms-outlook" ||
+    lowerMime === "message/rfc822" ||
+    lowerName.endsWith(".msg") ||
+    lowerName.endsWith(".eml")
+  ) {
+    return false;
+  }
   if (lowerName.endsWith(".hwpx") || lowerMime.includes("hwpx")) {
     return typeof Worker !== "undefined";
   }
@@ -49,7 +57,7 @@ function isHwpMatch(mimeType: string, fileName: string, bytes: Uint8Array): bool
   ) {
     return true;
   }
-  return isOle2Magic(bytes) && !lowerName.endsWith(".msg");
+  return isOle2Magic(bytes);
 }
 
 function isOfficeZipMatch(
