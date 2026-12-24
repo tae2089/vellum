@@ -1,4 +1,5 @@
 import type { PageLink } from "../types.js";
+import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -47,6 +48,7 @@ function resolveLinkTarget(
 
 function normalizeLinkRect(
   pdfium: PdfiumModule,
+  page: number,
   rectPtr: number,
   pageWidth: number,
   pageHeight: number,
@@ -56,16 +58,15 @@ function normalizeLinkRect(
   const y1 = pdfium.HEAPF32[b + 1];
   const x2 = pdfium.HEAPF32[b + 2];
   const y2 = pdfium.HEAPF32[b + 3];
-  const left = Math.min(x1, x2);
-  const right = Math.max(x1, x2);
-  const bottom = Math.min(y1, y2);
-  const top = Math.max(y1, y2);
-  return {
-    left: pageWidth > 0 ? Math.max(0, left / pageWidth) : 0,
-    top: pageHeight > 0 ? Math.max(0, (pageHeight - top) / pageHeight) : 0,
-    width: pageWidth > 0 ? Math.max(0, (right - left) / pageWidth) : 0,
-    height: pageHeight > 0 ? Math.max(0, (top - bottom) / pageHeight) : 0,
-  };
+  return pdfRectToNormalized(
+    pdfium,
+    page,
+    Math.min(x1, x2),
+    Math.max(y1, y2),
+    Math.max(x1, x2),
+    Math.min(y1, y2),
+    { width: pageWidth, height: pageHeight },
+  );
 }
 
 export function extractPageLinks(
@@ -103,7 +104,7 @@ export function extractPageLinks(
       links.push({
         id: `${pageIndex}:link:${counter++}`,
         pageIndex,
-        rect: normalizeLinkRect(pdfium, rectPtr, pageWidth, pageHeight),
+        rect: normalizeLinkRect(pdfium, page, rectPtr, pageWidth, pageHeight),
         uri: target.uri,
         destPageIndex: target.destPageIndex,
       });

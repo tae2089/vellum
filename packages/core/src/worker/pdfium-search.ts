@@ -5,6 +5,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -76,6 +77,7 @@ export function mergeAdjacentLineRects(rects: NormalizedRect[]): NormalizedRect[
 
 function collectMatchRects(
   pdfium: PdfiumModule,
+  page: number,
   textPage: number,
   startIndex: number,
   count: number,
@@ -101,7 +103,7 @@ function collectMatchRects(
     const top = pdfium.HEAPF64[base + 1];
     const right = pdfium.HEAPF64[base + 2];
     const bottom = pdfium.HEAPF64[base + 3];
-    rects.push(normalizePdfRect(left, top, right, bottom, pageInfo.width, pageInfo.height));
+    rects.push(pdfRectToNormalized(pdfium, page, left, top, right, bottom, pageInfo));
   }
   return mergeAdjacentLineRects(rects);
 }
@@ -139,7 +141,7 @@ function searchSinglePage(
       if (count <= 0) {
         continue;
       }
-      const rects = collectMatchRects(pdfium, textPage, startIndex, count, rectPtr, pageInfo);
+      const rects = collectMatchRects(pdfium, page, textPage, startIndex, count, rectPtr, pageInfo);
       if (rects.length > 0) {
         matches.push({ pageIndex: pageInfo.pageIndex, rects });
       }
@@ -168,7 +170,7 @@ export function collectCharRangeRects(
   }
   const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
   try {
-    return collectMatchRects(pdfium, textPage, startIndex, count, rectPtr, pageInfo);
+    return collectMatchRects(pdfium, page, textPage, startIndex, count, rectPtr, pageInfo);
   } finally {
     pdfium._free(rectPtr);
     pdfium._FPDFText_ClosePage(textPage);

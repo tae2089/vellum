@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::history::AnnotationCommand;
+use crate::history::{AnnotationCommand, remap_vec_delete, remap_vec_move};
 use crate::image_url::sanitize_annotation_image;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -225,6 +225,27 @@ impl AnnotationStore {
         }
         self.replace_all(Vec::new());
         true
+    }
+
+    pub fn remap_for_delete_page(&mut self, deleted_page_index: u32) {
+        remap_vec_delete(&mut self.annotations, deleted_page_index);
+        self.undo_stack
+            .retain_mut(|cmd| cmd.remap_page_delete(deleted_page_index));
+        self.redo_stack
+            .retain_mut(|cmd| cmd.remap_page_delete(deleted_page_index));
+    }
+
+    pub fn remap_for_move_page(&mut self, from_index: u32, to_index: u32) {
+        if from_index == to_index {
+            return;
+        }
+        remap_vec_move(&mut self.annotations, from_index, to_index);
+        for cmd in &mut self.undo_stack {
+            cmd.remap_page_move(from_index, to_index);
+        }
+        for cmd in &mut self.redo_stack {
+            cmd.remap_page_move(from_index, to_index);
+        }
     }
 
     pub fn undo(&mut self) -> bool {

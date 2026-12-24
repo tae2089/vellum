@@ -88,6 +88,7 @@ export class PdfiumRuntime {
   private docHandle = 0;
   private docBytesPtr = 0;
   private docBytesLength = 0;
+  private docPassword: string | undefined;
   private storeHandle = 0;
   private searchIndexHandle = 0;
   private readonly indexedPages = new Set<number>();
@@ -150,13 +151,12 @@ export class PdfiumRuntime {
       this.docHandle = handle;
       this.docBytesPtr = dataPtr;
       this.docBytesLength = bytes.byteLength;
+      this.docPassword = password;
       this.storeHandle = core._vellum_rs_store_create();
       this.searchIndexHandle = createSearchIndex(core);
       this.indexedPages.clear();
     } finally {
-      if (passPtr) {
-        pdfium._free(passPtr);
-      }
+      if (passPtr) pdfium._free(passPtr);
     }
 
     this.title = fileName || "PDF Document";
@@ -182,9 +182,8 @@ export class PdfiumRuntime {
 
   requireDoc(): { pdfium: PdfiumModule; docHandle: number; pageCount: number; pages: PageInfo[] } {
     const { pdfium } = this.requireModules();
-    if (!this.docHandle) {
+    if (!this.docHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
     return { pdfium, docHandle: this.docHandle, pageCount: this.pages.length, pages: this.pages };
   }
 
@@ -313,9 +312,8 @@ export class PdfiumRuntime {
 
   search(query: string, options?: SearchOptions): SearchResult {
     const { pdfium, core } = this.requireModules();
-    if (!this.docHandle) {
+    if (!this.docHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
     if ((options?.regex || options?.wholeWord) && this.searchIndexHandle) {
       return searchWithRustIndex(
         pdfium,
@@ -367,24 +365,27 @@ export class PdfiumRuntime {
       destroySearchIndex(this.core, this.searchIndexHandle);
       this.searchIndexHandle = 0;
     }
+    this.docPassword = undefined;
     this.indexedPages.clear();
     this.pages = [];
   }
 
+  getPassword(): string | undefined {
+    return this.docPassword;
+  }
+
   verifySignatures(): PdfSignatureReport {
     const { pdfium, core } = this.requireModules();
-    if (!this.docHandle || !this.docBytesPtr || this.docBytesLength === 0) {
+    if (!this.docHandle || !this.docBytesPtr || this.docBytesLength === 0)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
     const bytes = pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
     return verifyPdfSignaturesViaRust(core, bytes);
   }
 
   requireStore(): { core: VellumCoreModule; storeHandle: number } {
     const { core } = this.requireModules();
-    if (!this.storeHandle) {
+    if (!this.storeHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
     return { core, storeHandle: this.storeHandle };
   }
 

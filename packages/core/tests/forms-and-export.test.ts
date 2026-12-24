@@ -318,7 +318,8 @@ describe("pdfium-forms & pdfium-annot-export", () => {
       }),
     ).toThrowError(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
 
-    const unsupported: Annotation = {
+    // Unapplied redactions are skipped during export instead of throwing (#293).
+    const unappliedRedact: Annotation = {
       id: "r1",
       pageIndex: 0,
       rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 },
@@ -327,14 +328,18 @@ describe("pdfium-forms & pdfium-annot-export", () => {
       createdAt: null,
       kind: { type: "redact", overlayText: null, applied: false },
     };
+    const { mod: okMod } = createMockPdfium({
+      loadedPages: [{ annots: [] }],
+      saveBytes: new Uint8Array([37, 80, 68, 70]),
+    });
     expect(() =>
       bakeAnnotationsAndSave(
-        mod,
+        okMod,
         1,
         [{ pageIndex: 0, width: 500, height: 800, rotation: 0 }],
-        [unsupported],
+        [unappliedRedact],
         { includeAnnotations: true, flatten: false },
       ),
-    ).toThrowError(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+    ).not.toThrow();
   });
 });

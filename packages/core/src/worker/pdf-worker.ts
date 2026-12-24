@@ -1,8 +1,5 @@
-import { toVellumError, VellumError } from "../errors.js";
-import { encryptPdfBytes } from "../pdf-encryption.js";
-import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
+import { toVellumError } from "../errors.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
-import type { SaveDocumentOptions } from "../types.js";
 import {
   addStoreAnnotation,
   clearStoreAnnotations,
@@ -19,6 +16,7 @@ import {
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
+import { exportWithOptionalEncryption } from "./pdf-worker-save.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
@@ -29,12 +27,11 @@ import {
   mergePdfDocument,
   movePdfPage,
   rotatePdfPage,
-  savePdfDocument,
 } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
+import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
-import type { PdfiumModule } from "./pdfium-types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
 interface WorkerScope {
@@ -44,42 +41,8 @@ interface WorkerScope {
 
 const workerSelf = self as unknown as WorkerScope;
 
-function exportWithOptionalEncryption(
-  pdfium: PdfiumModule,
-  docHandle: number,
-  rawPdfBytes: ArrayBuffer,
-  options?: SaveDocumentOptions,
-): ArrayBuffer {
-  if (!options?.encryption) {
-    return rawPdfBytes;
-  }
-  let plainBytes = new Uint8Array(rawPdfBytes);
-  const rawLatin1 = new TextDecoder("latin1").decode(plainBytes);
-  if (hasTrailerEncryptEntry(rawLatin1)) {
-    const cleanDoc = pdfium._FPDF_CreateNewDocument();
-    if (!cleanDoc) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Failed to create unencrypted copy for password change.",
-      );
-    }
-    try {
-      const ok = pdfium._FPDF_ImportPages(cleanDoc, docHandle, 0, 0);
-      if (!ok) {
-        throw new VellumError(
-          "PAGE_OPERATION_FAILED",
-          "Failed to import decrypted pages for re-encryption.",
-        );
-      }
-      plainBytes = new Uint8Array(savePdfDocument(pdfium, cleanDoc));
-    } finally {
-      pdfium._FPDF_CloseDocument(cleanDoc);
-    }
-  }
-  return encryptPdfBytes(plainBytes, options.encryption).bytes.buffer as ArrayBuffer;
-}
-
 const runtime = new PdfiumRuntime();
+const redactedFieldNames = new Set<string>();
 
 const ANNOTATION_TYPES = new Set<WorkerRequest["type"]>([
   "addAnnotation",
@@ -193,6 +156,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "open": {
+        redactedFieldNames.clear();
         const document = runtime.open(
           new Uint8Array(request.bytes),
           request.fileName,
@@ -291,18 +255,31 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
                 return listStoreAnnotations(core, storeHandle);
               })()
             : [];
+        const password = runtime.getPassword();
         const rawPdfBytes = bakeAnnotationsAndSave(
           pdfium,
           docHandle,
           pages,
           annotations,
           request.options,
+          password,
         );
+        const scrubbed =
+          redactedFieldNames.size > 0
+            ? (scrubRedactedFieldValues(new Uint8Array(rawPdfBytes), redactedFieldNames)
+                .buffer as ArrayBuffer)
+            : rawPdfBytes;
         const maybeOpt = request.options?.optimize
-          ? (optimizePdfBytes(new Uint8Array(rawPdfBytes), request.options.optimize).bytes
+          ? (optimizePdfBytes(new Uint8Array(scrubbed), request.options.optimize).bytes
               .buffer as ArrayBuffer)
-          : rawPdfBytes;
-        const pdfBytes = exportWithOptionalEncryption(pdfium, docHandle, maybeOpt, request.options);
+          : scrubbed;
+        const pdfBytes = exportWithOptionalEncryption(
+          pdfium,
+          docHandle,
+          maybeOpt,
+          request.options,
+          password,
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
         ]);
@@ -357,7 +334,13 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "applyRedactions": {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const result = applyPdfRedactions(pdfium, docHandle, pages, request.regions);
+        const result = applyPdfRedactions(
+          pdfium,
+          docHandle,
+          pages,
+          request.regions,
+          redactedFieldNames,
+        );
         if (result.pagesModified > 0) {
           runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
         }
@@ -373,6 +356,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "replaceTextObject":
         return;
       case "close": {
+        redactedFieldNames.clear();
         runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
         return;
