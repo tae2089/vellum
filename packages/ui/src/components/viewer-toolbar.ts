@@ -5,8 +5,10 @@ export interface ViewerToolbarProps {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
+  searchOpen: boolean;
   theme: "light" | "dark";
   onToggleSidebar: () => void;
+  onToggleSearch: () => void;
   onOpenFileClick: () => void;
   onFileInputChange: (event: Event) => void;
   onGoToPage: (pageNumber: number) => void;
@@ -71,6 +73,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
         <button ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
         <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
         <button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>
+        <button ?disabled=${!doc} @click=${props.onToggleSearch}>${messages.search}</button>
         <button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>
         <button @click=${props.onToggleTheme}>
           ${theme === "light" ? messages.dark : messages.light}

@@ -19,6 +19,10 @@ export interface VellumUiMessages {
   noOutline: string;
   loadingDocument: string;
   emptyHint: string;
+  search: string;
+  searchPlaceholder: string;
+  noResults: string;
+  close: string;
 }
 
 export interface VellumMessages {
@@ -59,6 +63,10 @@ export const koMessages: VellumMessages = {
     noOutline: "목차 없음",
     loadingDocument: "문서를 불러오는 중...",
     emptyHint: "PDF 또는 이미지(PNG / JPG / WebP)를 여기에 놓거나 파일 열기를 클릭하세요.",
+    search: "검색",
+    searchPlaceholder: "문서 내 검색...",
+    noResults: "결과 없음",
+    close: "닫기",
   },
 };
 
@@ -95,6 +103,10 @@ export const enMessages: VellumMessages = {
     noOutline: "No outline",
     loadingDocument: "Loading document...",
     emptyHint: "Drop a PDF or image (PNG / JPG / WebP) here, or click Open File.",
+    search: "Search",
+    searchPlaceholder: "Search in document...",
+    noResults: "No results",
+    close: "Close",
   },
 };
 
