@@ -5,6 +5,7 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import type { VellumErrorCode } from "../errors.js";
+import type { FormFieldDraft } from "../form-builder.js";
 import type {
   DocumentInfo,
   FormField,
@@ -16,7 +17,6 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
-
 import type { TileRenderRequest } from "./pdfium-tile.js";
 
 export type WorkerRequest =
@@ -58,6 +58,7 @@ export type WorkerRequest =
       annotIndex: number;
       value: string | boolean;
     }
+  | { id: number; type: "createFormField"; draft: FormFieldDraft }
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
   | { id: number; type: "verifySignatures" }
@@ -86,6 +87,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "applyRedactions"; result: RedactionResult }
   | { id: number; ok: true; type: "getFormFields"; fields: FormField[] }
   | { id: number; ok: true; type: "setFormFieldValue"; updated: boolean }
+  | { id: number; ok: true; type: "createFormField"; annotIndex: number }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
