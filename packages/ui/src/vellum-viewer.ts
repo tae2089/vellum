@@ -1,13 +1,12 @@
-import {
-  type DocumentSource,
-  getMessages,
-  type LoadDocumentOptions,
-  type PdfSignatureReport,
-  type RedactionResult,
-  type SaveDocumentOptions,
-  type VellumEngine,
-  type VellumLocale,
-  type ViewerState,
+import type {
+  DocumentSource,
+  LoadDocumentOptions,
+  PdfSignatureReport,
+  RedactionResult,
+  SaveDocumentOptions,
+  VellumEngine,
+  VellumLocale,
+  ViewerState,
 } from "@vellum/core";
 import { LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -18,7 +17,12 @@ import { AnnotationController } from "./controllers/annotation-controller.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
-import { createHostShellActions } from "./controllers/viewer-host-actions.js";
+import {
+  type CustomHeaderItem,
+  type CustomPanelDefinition,
+  UiCustomizationRegistry,
+} from "./controllers/ui-customization.js";
+import { buildHostShellProps, wireViewerElement } from "./controllers/viewer-host-actions.js";
 import {
   applyViewerRedactions,
   bindViewerHostListeners,
@@ -35,7 +39,6 @@ import {
   triggerViewerRerender,
   unbindViewerHostListeners,
 } from "./controllers/viewer-lifecycle.js";
-import { buildViewerPropsFromState } from "./controllers/viewer-shell-props.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
@@ -58,6 +61,7 @@ export class VellumViewerElement extends LitElement {
   disableBrowserFontSubstitution = false;
   @property({ type: String, attribute: "current-user" }) currentUser = "";
   @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
+  @property({ type: Array, attribute: false }) disabledElements: string[] = [];
   @property({ type: String }) src = "";
 
   @state() private viewerState!: ViewerState;
@@ -84,54 +88,27 @@ export class VellumViewerElement extends LitElement {
   private readonly touchGestures = new TouchGestureController();
   private readonly search = new SearchController();
   private readonly annotations = new AnnotationController();
+  private readonly uiCustomization = new UiCustomizationRegistry();
   private readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly onActivateHost = () => setActiveViewerHost(this);
   private readonly patch = (next: Record<string, unknown>) => Object.assign(this, next);
 
-  private readonly shellActions = (() => {
-    const self = this;
-    return createHostShellActions({
-      addEventListener: (...a: Parameters<HTMLElement["addEventListener"]>) =>
-        self.addEventListener(...a),
-      removeEventListener: (...a: Parameters<HTMLElement["removeEventListener"]>) =>
-        self.removeEventListener(...a),
-      dispatchEvent: (e: Event) => self.dispatchEvent(e),
-      get renderRoot() {
-        return self.renderRoot;
-      },
-      get locale() {
-        return self.locale;
-      },
-      getEngine: () => self.engine,
-      getViewerState: () => self.viewerState,
-      getUi: () => ({
-        sidebarOpen: self.sidebarOpen,
-        searchOpen: self.searchOpen,
-        theme: self.theme,
-      }),
-      getSignaturePanelOpen: () => self.signaturePanelOpen,
-      getPendingPasswordSource: () => self.pendingPasswordSource,
-      patch: self.patch,
-      renderer: self.renderer,
-      search: self.search,
-      annotations: self.annotations,
-      loadDocument: (s, o) => self.loadDocument(s, o),
-      mergeDocument: (s) => self.mergeDocument(s),
-      extractPages: (i) => self.extractPages(i),
-      saveDocument: (o) => self.saveDocument(o),
-      exportXfdf: () => self.exportXfdf(),
-      importXfdf: (x) => self.importXfdf(x),
-      applyRedactions: () => self.applyRedactions(),
-      goToPage: (p) => self.goToPage(p),
-      runPageMutation: (op) => self.runPageMutation(op),
-      refreshAfterChange: () => self.refreshAfterDocumentChange(),
-      triggerRerender: () => self.triggerRerender(),
-      emitError: (e) => self.emitError(e),
-      emitMutation: (p) => self.emitMutation(p),
-      requestUpdate: () => self.requestUpdate(),
-    });
-  })();
-
+  private readonly shellActions = wireViewerElement(this, {
+    renderer: this.renderer,
+    search: this.search,
+    annotations: this.annotations,
+    engine: () => this.engine,
+    viewerState: () => this.viewerState,
+    ui: () => ({ sidebarOpen: this.sidebarOpen, searchOpen: this.searchOpen, theme: this.theme }),
+    signaturePanelOpen: () => this.signaturePanelOpen,
+    pendingPasswordSource: () => this.pendingPasswordSource,
+    patch: this.patch,
+    runPageMutation: (op) => this.runPageMutation(op),
+    refreshAfterChange: () => this.refreshAfterDocumentChange(),
+    triggerRerender: () => this.triggerRerender(),
+    emitError: (e) => this.emitError(e),
+    emitMutation: (p) => this.emitMutation(p),
+  });
   connectedCallback(): void {
     super.connectedCallback();
     this.renderer.setLimit(this.maxCachedPages);
@@ -142,7 +119,6 @@ export class VellumViewerElement extends LitElement {
       void this.loadDocument(this.src);
     }
   }
-
   disconnectedCallback(): void {
     super.disconnectedCallback();
     unbindViewerHostListeners(this, this.onActivateHost, this.onWindowKeyDown);
@@ -154,7 +130,6 @@ export class VellumViewerElement extends LitElement {
     this.unsubscribe?.();
     this.engine?.dispose();
   }
-
   protected updated(changed: Map<string, unknown>): void {
     if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
     if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode !== "single");
@@ -176,7 +151,6 @@ export class VellumViewerElement extends LitElement {
       );
     if (changed.has("viewerState")) this.setupObserver(false);
   }
-
   private initEngine(): void {
     this.unsubscribe?.();
     this.engine?.dispose();
@@ -190,7 +164,6 @@ export class VellumViewerElement extends LitElement {
       this.viewerState = next;
     });
   }
-
   clearDocument(): void {
     this.loadEpoch += 1;
     this.lastLoadedSource = null;
@@ -200,6 +173,29 @@ export class VellumViewerElement extends LitElement {
   }
   getLastLoadedSource(): DocumentSource | null {
     return this.lastLoadedSource;
+  }
+  registerHeaderItem(item: CustomHeaderItem): void {
+    this.uiCustomization.registerHeaderItem(item);
+    this.requestUpdate();
+  }
+  unregisterHeaderItem(id: string): boolean {
+    const ok = this.uiCustomization.unregisterHeaderItem(id);
+    this.requestUpdate();
+    return ok;
+  }
+  registerCustomPanel(panel: CustomPanelDefinition): void {
+    this.uiCustomization.registerCustomPanel(panel);
+    this.requestUpdate();
+  }
+  unregisterCustomPanel(id: string): boolean {
+    const ok = this.uiCustomization.unregisterCustomPanel(id);
+    this.requestUpdate();
+    return ok;
+  }
+  toggleCustomPanel(id: string): boolean {
+    const ok = this.uiCustomization.toggleCustomPanel(id);
+    this.requestUpdate();
+    return ok;
   }
 
   getEngine(): VellumEngine {
@@ -365,30 +361,33 @@ export class VellumViewerElement extends LitElement {
   }
 
   render() {
-    const r = this.renderer;
-    const base = {
-      viewerState: this.viewerState,
-      messages: getMessages(this.locale).ui,
-      sidebarOpen: this.sidebarOpen,
-      sidebarTab: this.sidebarTab,
-      thumbWindowCenterPage: r.thumbCenterPage,
-      searchOpen: this.searchOpen,
-      signatureModalOpen: this.signatureModalOpen,
-      signatureReport: this.signatureReport,
-      signaturePanelOpen: this.signaturePanelOpen,
-      passwordModalOpen: this.passwordModalOpen,
-      passwordError: this.passwordError,
-      redacting: this.redacting,
-      viewMode: this.viewMode,
-      theme: this.theme,
-      pageTexts: r.pageTexts,
-      pageFormFields: r.pageFormFields,
-      pageLinks: r.pageLinks,
-      search: this.search,
-      annotations: this.annotations,
-      engine: this.engine,
-    };
-    return renderViewerShell(buildViewerPropsFromState(base, this.shellActions));
+    return renderViewerShell(
+      buildHostShellProps(
+        {
+          viewerState: this.viewerState,
+          locale: this.locale,
+          sidebarOpen: this.sidebarOpen,
+          sidebarTab: this.sidebarTab,
+          searchOpen: this.searchOpen,
+          signatureModalOpen: this.signatureModalOpen,
+          signatureReport: this.signatureReport,
+          signaturePanelOpen: this.signaturePanelOpen,
+          passwordModalOpen: this.passwordModalOpen,
+          passwordError: this.passwordError,
+          redacting: this.redacting,
+          viewMode: this.viewMode,
+          theme: this.theme,
+          disabledElements: this.disabledElements,
+          uiCustomization: this.uiCustomization,
+          renderer: this.renderer,
+          search: this.search,
+          annotations: this.annotations,
+          engine: this.engine,
+          requestUpdate: () => this.requestUpdate(),
+        },
+        this.shellActions,
+      ),
+    );
   }
 }
 
