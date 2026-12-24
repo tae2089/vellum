@@ -1,4 +1,13 @@
 export { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
+export {
+  applyDocxParagraphEdits,
+  buildStoredZip,
+  crc32,
+  type DocxParagraphEdit,
+  extractDocxParagraphTexts,
+  repackageDocxZip,
+  type StoredZipFile,
+} from "./adapters/docx/docx-serializer.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";

@@ -135,5 +135,9 @@ export const koMessages: VellumMessages = {
     fieldReadOnly: "읽기 전용",
     deleteField: "필드 삭제",
     xfaReadOnlyNotice: "동적 XFA 폼은 읽기 전용 호환 모드로 표시됩니다.",
+    docxEditorTitle: "DOCX 인라인 편집기",
+    docxEditorSave: "DOCX 저장",
+    docxEditorCancel: "취소",
+    docxEditorParagraph: "문단",
   },
 };
