@@ -89,6 +89,17 @@ export {
   measurePolygonArea,
 } from "./measurement.js";
 export {
+  type DocumentOcrPageTask,
+  type MergeOcrOptions,
+  mergeOcrWithPageText,
+  type OcrPageInput,
+  type OcrPageResult,
+  type OcrProvider,
+  type OcrWordBox,
+  runDocumentOcr,
+  searchMergedPages,
+} from "./ocr.js";
+export {
   extractPdfAttachments,
   formatAttachmentSize,
   type PdfAttachment,
