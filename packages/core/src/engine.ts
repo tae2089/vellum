@@ -37,6 +37,7 @@ export class VellumEngine {
   private readonly options: EngineOptions;
   private readonly adapters: DocumentAdapter[];
   private activeAdapter: DocumentAdapter | null = null;
+  private pendingPasswordAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
   private loadRequestId = 0;
@@ -75,6 +76,30 @@ export class VellumEngine {
     return reqId !== this.loadRequestId || this.disposed;
   }
 
+  private activateAdapter(adapter: DocumentAdapter): void {
+    if (this.pendingPasswordAdapter && this.pendingPasswordAdapter !== adapter) {
+      this.pendingPasswordAdapter.dispose();
+    }
+    this.pendingPasswordAdapter = null;
+    if (this.activeAdapter && this.activeAdapter !== adapter) {
+      this.activeAdapter.dispose();
+    }
+    this.activeAdapter = adapter;
+  }
+
+  private handleLoadFailure(err: VellumError): void {
+    if (this.activeAdapter) {
+      if (err.code === "INVALID_PASSWORD") {
+        this.pendingPasswordAdapter = this.activeAdapter;
+      } else {
+        this.activeAdapter.dispose();
+        this.pendingPasswordAdapter = null;
+      }
+      this.activeAdapter = null;
+    }
+    this.setState(createUnloadedStatePatch(err.message, err.code));
+  }
+
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
     if (this.disposed) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
@@ -94,11 +119,7 @@ export class VellumEngine {
         throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
       }
       const adapter = findMatchingAdapter(this.adapters, resolved);
-      if (this.activeAdapter && this.activeAdapter !== adapter) {
-        this.activeAdapter.dispose();
-      }
-      this.activeAdapter = adapter;
-
+      this.activateAdapter(adapter);
       const adapterOptions =
         loadOptions?.password !== undefined
           ? { ...this.options, password: loadOptions.password }
@@ -122,13 +143,7 @@ export class VellumEngine {
     } catch (err) {
       const vellumErr = toVellumError(err);
       if (this.isStaleRequest(reqId)) throw vellumErr;
-      if (this.activeAdapter) {
-        if (vellumErr.code !== "INVALID_PASSWORD") {
-          this.activeAdapter.dispose();
-        }
-        this.activeAdapter = null;
-      }
-      this.setState(createUnloadedStatePatch(vellumErr.message, vellumErr.code));
+      this.handleLoadFailure(vellumErr);
       throw vellumErr;
     }
   }
@@ -185,71 +200,51 @@ export class VellumEngine {
     return this.activeAdapter;
   }
 
+  private requireAnnotOp<K extends keyof DocumentAdapter>(key: K): NonNullable<DocumentAdapter[K]> {
+    const fn = this.requireAdapter()[key];
+    if (!fn)
+      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
+    return fn as NonNullable<DocumentAdapter[K]>;
+  }
+
   async addAnnotation(annotation: Annotation): Promise<string> {
-    const adapter = this.requireAdapter();
-    if (!adapter.addAnnotation) {
-      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    }
-    return adapter.addAnnotation(annotation);
+    return this.requireAnnotOp("addAnnotation").bind(this.activeAdapter)(annotation);
   }
-
   async removeAnnotation(id: string): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    if (!adapter.removeAnnotation) {
-      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    }
-    return adapter.removeAnnotation(id);
+    return this.requireAnnotOp("removeAnnotation").bind(this.activeAdapter)(id);
   }
-
   async updateAnnotation(annotation: Annotation): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    if (!adapter.updateAnnotation) {
-      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    }
-    return adapter.updateAnnotation(annotation);
+    return this.requireAnnotOp("updateAnnotation").bind(this.activeAdapter)(annotation);
   }
-
   async clearAnnotations(): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    if (!adapter.clearAnnotations) {
-      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    }
-    return adapter.clearAnnotations();
+    return this.requireAnnotOp("clearAnnotations").bind(this.activeAdapter)();
   }
-
   async listAnnotations(): Promise<Annotation[]> {
     const adapter = this.requireAdapter();
     return adapter.listAnnotations ? adapter.listAnnotations() : [];
   }
-
   async undo(): Promise<boolean> {
     const adapter = this.requireAdapter();
     return adapter.undo ? adapter.undo() : false;
   }
-
   async redo(): Promise<boolean> {
     const adapter = this.requireAdapter();
     return adapter.redo ? adapter.redo() : false;
   }
-
   async getHistoryState(): Promise<AnnotationHistoryState> {
     const adapter = this.requireAdapter();
     return adapter.getHistoryState ? adapter.getHistoryState() : { canUndo: false, canRedo: false };
   }
-
   async exportXfdf(): Promise<string> {
     const adapter = this.requireAdapter();
     return adapter.exportXfdf ? adapter.exportXfdf() : "";
   }
-
   async importXfdf(xfdf: string): Promise<number> {
     const adapter = this.requireAdapter();
-    if (!adapter.importXfdf) {
+    if (!adapter.importXfdf)
       throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
-    }
     return adapter.importXfdf(xfdf);
   }
-
   async exportAnnotationsJson(): Promise<string> {
     const adapter = this.requireAdapter();
     return adapter.exportAnnotationsJson ? adapter.exportAnnotationsJson() : "[]";
@@ -288,9 +283,19 @@ export class VellumEngine {
   }
 
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
-    const fn = this.requirePageOp("mergeDocument", "PDF merging").bind(this.activeAdapter);
+    const reqId = this.loadRequestId;
+    const adapter = this.requireAdapter();
+    const fn = this.requirePageOp("mergeDocument", "PDF merging").bind(adapter);
     const resolved = await resolveDocumentSource(source);
-    return this.applyDocumentUpdate(await fn(resolved.bytes, resolved.fileName));
+    const assertCurrent = (msg: string) => {
+      if (this.isStaleRequest(reqId) || this.activeAdapter !== adapter) {
+        throw new VellumError("PAGE_OPERATION_FAILED", msg);
+      }
+    };
+    assertCurrent("Merge cancelled because the active document changed.");
+    const merged = await fn(resolved.bytes, resolved.fileName);
+    assertCurrent("Merge result discarded because the active document changed.");
+    return this.applyDocumentUpdate(merged);
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -375,9 +380,16 @@ export class VellumEngine {
   dispose(): void {
     this.disposed = true;
     this.loadRequestId += 1;
+    const pending = this.pendingPasswordAdapter;
+    this.pendingPasswordAdapter = null;
     if (this.activeAdapter) {
+      if (pending && pending !== this.activeAdapter) {
+        pending.dispose();
+      }
       this.activeAdapter.dispose();
       this.activeAdapter = null;
+    } else if (pending) {
+      pending.dispose();
     }
     this.setState(createUnloadedStatePatch());
     this.listeners.clear();

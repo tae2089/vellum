@@ -48,6 +48,32 @@ const PRIORITY_RANK: Record<WorkerTaskPriority, number> = {
   low: 2,
 };
 
+function cleanupWorker(worker: PoolWorkerLike): Promise<void> | void {
+  try {
+    const closeResult = worker.close?.();
+    if (closeResult && typeof (closeResult as Promise<void>).then === "function") {
+      return (closeResult as Promise<void>)
+        .catch(() => {
+          // Ignore close errors during cleanup
+        })
+        .finally(() => {
+          try {
+            worker.terminate?.();
+          } catch {
+            // Ignore terminate errors during cleanup
+          }
+        });
+    }
+  } catch {
+    // Ignore close errors during cleanup
+  }
+  try {
+    worker.terminate?.();
+  } catch {
+    // Ignore terminate errors during cleanup
+  }
+}
+
 function createAbortError(message: string): Error {
   if (typeof DOMException !== "undefined") {
     return new DOMException(message, "AbortError");
@@ -166,23 +192,16 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
     this.cancelPending();
 
     for (const slot of this.slots) {
-      try {
-        await slot.worker.close?.();
-      } catch {
-        // Ignore close errors during disposal
-      }
-      slot.worker.terminate?.();
+      await cleanupWorker(slot.worker);
     }
     this.slots.length = 0;
   }
 
   private terminateSlots(startIndex: number): void {
     for (let i = startIndex; i < this.slots.length; i++) {
-      try {
-        this.slots[i]?.worker.terminate?.();
-      } catch {
-        // Ignore terminate errors during constructor rollback/fallback
-      }
+      const worker = this.slots[i]?.worker;
+      if (!worker) continue;
+      void cleanupWorker(worker);
     }
   }
 

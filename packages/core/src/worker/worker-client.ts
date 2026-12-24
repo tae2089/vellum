@@ -31,7 +31,10 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const DEFAULT_WORKER_TIMEOUT_MS = 30_000;
+export interface PdfWorkerClientOptions {
+  requestTimeoutMs?: number;
+  initTimeoutMs?: number;
+}
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type RequestPayload = DistributiveOmit<WorkerRequest, "id">;
@@ -41,42 +44,35 @@ export class PdfWorkerClient {
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private readonly requestTimeoutMs: number;
+  private readonly initTimeoutMs: number;
+  private requiresReopen = false;
 
-  constructor(options: { requestTimeoutMs?: number } = {}) {
-    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS;
+  constructor(options: PdfWorkerClientOptions = {}) {
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
+    this.initTimeoutMs = options.initTimeoutMs ?? options.requestTimeoutMs ?? 120_000;
   }
 
   private ensureWorker(): Worker {
-    if (this.worker) {
-      return this.worker;
-    }
+    if (this.worker) return this.worker;
     const worker = new Worker(new URL("./pdf-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const response = event.data;
       const entry = this.pending.get(response.id);
-      if (!entry) {
-        return;
-      }
-      if (entry.timer !== null) {
-        clearTimeout(entry.timer);
-      }
+      if (!entry) return;
+      if (entry.timer !== null) clearTimeout(entry.timer);
       this.pending.delete(response.id);
-      if (response.ok) {
-        entry.resolve(response);
-      } else {
-        entry.reject(new VellumError(response.code, response.message));
-      }
+      if (response.ok) entry.resolve(response);
+      else entry.reject(new VellumError(response.code, response.message));
     };
     worker.onerror = (event) => {
-      if (this.worker === worker) {
-        this.worker = null;
-      }
+      if (this.worker === worker) this.worker = null;
       worker.terminate?.();
-      const error = new VellumError(
-        "WASM_LOAD_FAILED",
-        event.message || "PDF worker encountered an unhandled error.",
+      this.rejectAll(
+        new VellumError(
+          "WASM_LOAD_FAILED",
+          event.message || "PDF worker encountered an unhandled error.",
+        ),
       );
-      this.rejectAll(error);
     };
     this.worker = worker;
     return worker;
@@ -86,24 +82,39 @@ export class PdfWorkerClient {
     payload: RequestPayload,
     transfer: Transferable[] = [],
   ): Promise<WorkerSuccessResponse> {
+    if (payload.type === "init" || payload.type === "open") {
+      this.requiresReopen = false;
+    } else if (this.requiresReopen) {
+      return Promise.reject(
+        new VellumError(
+          "DOCUMENT_NOT_LOADED",
+          "PDF worker timed out and was restarted. Please reopen the document to continue.",
+        ),
+      );
+    }
     const worker = this.ensureWorker();
     const id = this.nextId++;
     const message = { ...payload, id } as WorkerRequest;
+    const timeoutMs =
+      payload.type === "init" || payload.type === "open"
+        ? this.initTimeoutMs
+        : this.requestTimeoutMs;
     return new Promise<WorkerSuccessResponse>((resolve, reject) => {
       const timer =
-        this.requestTimeoutMs > 0
+        timeoutMs > 0
           ? setTimeout(() => {
               if (this.worker === worker) {
                 this.worker = null;
               }
+              this.requiresReopen = payload.type !== "init";
               worker.terminate?.();
               this.rejectAll(
                 new VellumError(
                   "RENDER_FAILED",
-                  `PDF worker request timed out after ${this.requestTimeoutMs}ms.`,
+                  `PDF worker request "${payload.type}" timed out after ${timeoutMs}ms. Please reopen the document to continue.`,
                 ),
               );
-            }, this.requestTimeoutMs)
+            }, timeoutMs)
           : null;
       this.pending.set(id, { resolve, reject, timer });
       worker.postMessage(message, transfer);

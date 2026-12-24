@@ -129,13 +129,14 @@ export class SignerWorkflowController {
       return true;
     }
     const required = signerFields.filter((f) => f.required);
-    if (required.length > 0) {
-      return required.every((f) => Boolean(f.signedAt));
+    if (!required.every((f) => Boolean(f.signedAt))) {
+      return false;
     }
-    if (this.skippedOptionalSigners.has(signerId)) {
+    const optional = signerFields.filter((f) => !f.required);
+    if (optional.length === 0 || this.skippedOptionalSigners.has(signerId)) {
       return true;
     }
-    return signerFields.every((f) => Boolean(f.signedAt));
+    return optional.every((f) => Boolean(f.signedAt));
   }
 
   getActiveSigner(): SignerRole | null {
@@ -174,10 +175,10 @@ export class SignerWorkflowController {
       );
     }
     if (!this.canSignerAct(target.signerId)) {
-      throw new VellumError(
-        "ANNOTATION_FAILED",
-        `Signer "${target.signerId}" cannot sign yet; waiting for earlier signer in sequence.`,
-      );
+      const reason = this.isSignerCompleted(target.signerId)
+        ? `Signer "${target.signerId}" has already completed their turn.`
+        : `Signer "${target.signerId}" cannot sign yet; waiting for earlier signer in sequence.`;
+      throw new VellumError("ANNOTATION_FAILED", reason);
     }
     const signer = this.signers.find((s) => s.id === target.signerId);
     if (!signer) {

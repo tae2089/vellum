@@ -143,8 +143,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       ),
     onToggleTheme: host.toggleTheme,
     onSearchQueryChange: (q) => {
-      host.search.query = q;
-      host.search.hasSearched = false;
+      host.search.setQuery(q);
       host.requestUpdate();
     },
     onToggleWholeWord: () => {
