@@ -1,0 +1,155 @@
+import type { PdfLayer } from "@vellum/core";
+import { css, html, LitElement, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
+
+export function renderLayerList(layers: PdfLayer[], onToggle: (id: string) => void) {
+  if (layers.length === 0) {
+    return html`<div class="empty">No layers found in this document.</div>`;
+  }
+
+  return html`
+    <div class="layer-list" role="list">
+      ${layers.map(
+        (layer) => html`
+          <label class="layer-item" role="listitem" data-layer-id=${layer.id}>
+            <input
+              type="checkbox"
+              .checked=${layer.visible}
+              @change=${() => onToggle(layer.id)}
+            />
+            <span class="layer-name" title=${layer.name}>${layer.name}</span>
+          </label>
+        `,
+      )}
+    </div>
+  `;
+}
+
+@customElement("vellum-layer-panel")
+export class VellumLayerPanelElement extends LitElement {
+  static styles = css`
+    :host {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .actions {
+      display: flex;
+      gap: 6px;
+    }
+    button {
+      padding: 3px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #f1f5f9;
+    }
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0;
+    }
+    .empty {
+      padding: 16px;
+      color: #64748b;
+      font-size: 12px;
+      text-align: center;
+    }
+    .layer-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .layer-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .layer-item:hover {
+      background: #f1f5f9;
+    }
+    .layer-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  `;
+
+  @property({ type: Array }) layers: PdfLayer[] = [];
+
+  private handleToggle(id: string): void {
+    this.layers = this.layers.map((layer) =>
+      layer.id === id ? { ...layer, visible: !layer.visible } : layer,
+    );
+    const updated = this.layers.find((layer) => layer.id === id);
+    this.dispatchEvent(
+      new CustomEvent("layer-toggle", {
+        detail: { id, visible: updated?.visible ?? true },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private handleShowAll(): void {
+    this.layers = this.layers.map((layer) => ({ ...layer, visible: true }));
+    this.dispatchEvent(new CustomEvent("layer-show-all", { bubbles: true, composed: true }));
+  }
+
+  private handleHideAll(): void {
+    this.layers = this.layers.map((layer) => ({ ...layer, visible: false }));
+    this.dispatchEvent(new CustomEvent("layer-hide-all", { bubbles: true, composed: true }));
+  }
+
+  render() {
+    return html`
+      <div class="header">
+        <span class="title">Layers (OCG)</span>
+        ${
+          this.layers.length > 0
+            ? html`
+                <div class="actions">
+                  <button type="button" data-action="show-all" @click=${this.handleShowAll}>
+                    Show All
+                  </button>
+                  <button type="button" data-action="hide-all" @click=${this.handleHideAll}>
+                    Hide All
+                  </button>
+                </div>
+              `
+            : nothing
+        }
+      </div>
+      <div class="content">
+        ${renderLayerList(this.layers, (id) => this.handleToggle(id))}
+      </div>
+    `;
+  }
+}

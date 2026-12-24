@@ -73,6 +73,13 @@ export {
   type VellumUiMessages,
 } from "./i18n.js";
 export {
+  applyPdfLayerVisibility,
+  extractPdfLayers,
+  type PdfLayer,
+  PdfLayerController,
+  type PdfLayerState,
+} from "./pdf-layers.js";
+export {
   isLinearizedPdfHeader,
   RangeChunkReader,
   type RangeChunkReaderInitResult,
