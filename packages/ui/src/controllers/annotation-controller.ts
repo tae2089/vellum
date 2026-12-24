@@ -1,12 +1,15 @@
-import type {
-  Annotation,
-  AnnotationColor,
-  AnnotationHistoryState,
-  AnnotationPoint,
-  AnnotationStatus,
-  RedactionResult,
-  Rotation,
-  VellumEngine,
+import {
+  type Annotation,
+  type AnnotationColor,
+  type AnnotationHistoryState,
+  type AnnotationPermissionConfig,
+  type AnnotationPoint,
+  type AnnotationStatus,
+  canCreateAnnotation,
+  canEditAnnotation,
+  type RedactionResult,
+  type Rotation,
+  type VellumEngine,
 } from "@vellum/core";
 import {
   boundingRectFromPoints,
@@ -79,6 +82,7 @@ export class AnnotationController {
   filterType = "all";
   filterStatus = "all";
   filterAuthor = "";
+  permissions: AnnotationPermissionConfig = {};
 
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
@@ -267,13 +271,20 @@ export class AnnotationController {
   }
 
   async addAnnotation(engine: VellumEngine, annotation: Annotation): Promise<string> {
-    const id = await engine.addAnnotation(annotation);
+    if (!canCreateAnnotation(this.permissions)) return "";
+    const withAuthor =
+      (annotation.author ?? this.permissions.currentUser)
+        ? { ...annotation, author: annotation.author ?? this.permissions.currentUser ?? null }
+        : annotation;
+    const id = await engine.addAnnotation(withAuthor);
     await this.syncFromEngine(engine);
     return id;
   }
 
   async removeSelected(engine: VellumEngine): Promise<boolean> {
     if (!this.selectedId) return false;
+    const target = this.annotations.find((a) => a.id === this.selectedId);
+    if (!target || !canEditAnnotation(target, this.permissions)) return false;
     const changed = await engine.removeAnnotation(this.selectedId);
     if (changed) {
       this.selectedId = null;
@@ -365,7 +376,7 @@ export class AnnotationController {
     status: AnnotationStatus,
   ): Promise<boolean> {
     const target = this.annotations.find((a) => a.id === id);
-    if (!target) return false;
+    if (!target || !canEditAnnotation(target, this.permissions)) return false;
     const updated: Annotation = { ...target, status };
     const changed = await engine.updateAnnotation(updated);
     if (changed) await this.syncFromEngine(engine);
