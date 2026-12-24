@@ -2,7 +2,10 @@ export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
   const viewport = root.querySelector<HTMLElement>(".viewport");
   const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageNumber - 1}"]`);
   if (viewport && slot) {
-    viewport.scrollTo({ top: Math.max(0, slot.offsetTop - 24), behavior: "smooth" });
+    const targetTop = Math.max(0, slot.offsetTop - 24);
+    const distance = Math.abs(targetTop - viewport.scrollTop);
+    const farThreshold = Math.max(1200, viewport.clientHeight * 2);
+    viewport.scrollTo({ top: targetTop, behavior: distance > farThreshold ? "auto" : "smooth" });
   }
 }
 

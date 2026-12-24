@@ -8,11 +8,17 @@ import type {
 } from "@vellum/core";
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
 
+const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
+
 export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
+  private thumbObserver: IntersectionObserver | null = null;
   private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
   private readonly inflightPages = new Set<number>();
   private readonly inflightTexts = new Set<number>();
+  private readonly visiblePages = new Set<number>();
+  private readonly renderedThumbs = new Set<number>();
+  private readonly inflightThumbs = new Set<number>();
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
@@ -24,11 +30,16 @@ export class ViewportRenderController {
   disconnect(): void {
     this.observer?.disconnect();
     this.observer = null;
+    this.thumbObserver?.disconnect();
+    this.thumbObserver = null;
   }
 
   clearPageCache(): void {
     this.pageCache.clear();
     this.inflightPages.clear();
+    this.visiblePages.clear();
+    this.renderedThumbs.clear();
+    this.inflightThumbs.clear();
   }
 
   clearTexts(): void {
@@ -59,7 +70,12 @@ export class ViewportRenderController {
         for (const entry of entries) {
           const el = entry.target as HTMLElement;
           const idx = Number(el.dataset.page);
-          if (!Number.isFinite(idx) || !entry.isIntersecting) continue;
+          if (!Number.isFinite(idx)) continue;
+          if (!entry.isIntersecting) {
+            this.visiblePages.delete(idx);
+            continue;
+          }
+          this.visiblePages.add(idx);
           if (this.pageCache.has(idx)) {
             this.pageCache.touch(idx);
           } else {
@@ -72,6 +88,23 @@ export class ViewportRenderController {
     root.querySelectorAll<HTMLElement>(".page-slot").forEach((slot) => {
       this.observer?.observe(slot);
     });
+  }
+
+  renderPageNow(
+    root: DocumentFragment | HTMLElement,
+    pageIndex: number,
+    engine: VellumEngine,
+    onTextLoaded: () => void,
+  ): void {
+    if (!Number.isFinite(pageIndex) || pageIndex < 0) return;
+    const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageIndex}"]`);
+    if (!slot) return;
+    this.visiblePages.add(pageIndex);
+    if (this.pageCache.has(pageIndex)) {
+      this.pageCache.touch(pageIndex);
+      return;
+    }
+    void this.renderVisiblePage(pageIndex, slot, engine, onTextLoaded);
   }
 
   private async renderVisiblePage(
@@ -134,26 +167,59 @@ export class ViewportRenderController {
     void engine.setFormFieldValue(pageIndex, annotIndex, value).catch(onError);
   }
 
+  private async renderSingleThumbnail(
+    canvas: HTMLCanvasElement,
+    doc: DocumentInfo,
+    engine: VellumEngine,
+    rotation: Rotation,
+  ): Promise<void> {
+    const idx = Number(canvas.dataset.page);
+    const page = doc.pages[idx];
+    if (!page || this.renderedThumbs.has(idx) || this.inflightThumbs.has(idx)) return;
+    this.inflightThumbs.add(idx);
+    try {
+      await engine.renderPage(idx, canvas, {
+        scale: Math.min(140 / page.width, 0.35),
+        rotation,
+        devicePixelRatio: 1,
+      });
+      this.renderedThumbs.add(idx);
+    } catch {
+      // Ignore individual thumbnail failures
+    } finally {
+      this.inflightThumbs.delete(idx);
+    }
+  }
+
   async renderThumbnails(
     root: DocumentFragment | HTMLElement,
     doc: DocumentInfo | null,
     engine: VellumEngine,
     rotation: Rotation,
   ): Promise<void> {
+    this.thumbObserver?.disconnect();
+    this.thumbObserver = null;
     if (!doc) return;
-    for (const canvas of root.querySelectorAll<HTMLCanvasElement>(".thumb-canvas")) {
-      const idx = Number(canvas.dataset.page);
-      const page = doc.pages[idx];
-      if (!page) continue;
-      try {
-        await engine.renderPage(idx, canvas, {
-          scale: Math.min(140 / page.width, 0.35),
-          rotation,
-          devicePixelRatio: 1,
-        });
-      } catch {
-        // Ignore individual thumbnail failures
+    const canvases = Array.from(root.querySelectorAll<HTMLCanvasElement>(".thumb-canvas"));
+    const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
+    if (!sidebarContent || typeof IntersectionObserver === "undefined") {
+      for (const canvas of canvases.slice(0, EAGER_THUMBNAIL_FALLBACK_COUNT)) {
+        await this.renderSingleThumbnail(canvas, doc, engine, rotation);
       }
+      return;
+    }
+    this.thumbObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const canvas = entry.target as HTMLCanvasElement;
+          void this.renderSingleThumbnail(canvas, doc, engine, rotation);
+        }
+      },
+      { root: sidebarContent, rootMargin: "200px 0px" },
+    );
+    for (const canvas of canvases) {
+      this.thumbObserver.observe(canvas);
     }
   }
 }
