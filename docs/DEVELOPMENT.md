@@ -63,6 +63,7 @@
    - 브랜치 예: `feat/issue-12-wasm-worker`
    - PR 본문에 `Closes #12` 연결
    - `pnpm verify` 및 관련 계층 테스트(CI) 통과 후 리뷰·머지
+   - UI·렌더링·E2E 변경 PR은 orphan 브랜치 `pr-assets` (`https://raw.githubusercontent.com/tae2089/vellum/pr-assets/pr-<num>/<file>`)에 화면 캡처나 시연 영상을 업로드해 PR 본문에 인라인 첨부
 
 ---
 
