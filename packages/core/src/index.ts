@@ -28,3 +28,10 @@ export type {
   Rotation,
   ViewerState,
 } from "./types.js";
+export type {
+  WorkerErrorResponse,
+  WorkerRequest,
+  WorkerResponse,
+  WorkerSuccessResponse,
+} from "./worker/protocol.js";
+export { PdfWorkerClient } from "./worker/worker-client.js";
