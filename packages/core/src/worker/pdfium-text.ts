@@ -1,4 +1,5 @@
 import type { PageTextContent, TextSpan } from "../types.js";
+import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -174,6 +175,18 @@ export function extractPageText(
     pageWidth,
     pageHeight,
     fullText,
-    spans: groupCharsIntoSpans(chars, pageWidth, pageHeight),
+    spans: groupCharsIntoSpans(chars, pageWidth, pageHeight).map((span) => {
+      const pdfLeft = span.rect.left * pageWidth;
+      const pdfTop = pageHeight - span.rect.top * pageHeight;
+      const pdfRight = (span.rect.left + span.rect.width) * pageWidth;
+      const pdfBottom = pageHeight - (span.rect.top + span.rect.height) * pageHeight;
+      return {
+        ...span,
+        rect: pdfRectToNormalized(pdfium, page, pdfLeft, pdfTop, pdfRight, pdfBottom, {
+          width: pageWidth,
+          height: pageHeight,
+        }),
+      };
+    }),
   };
 }

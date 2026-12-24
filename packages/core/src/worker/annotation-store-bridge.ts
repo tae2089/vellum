@@ -250,19 +250,34 @@ export function importStoreXfdf(core: VellumCoreModule, storeHandle: number, xfd
   }
 }
 
+function replaceStoreAnnotationsCleanly(
+  core: VellumCoreModule,
+  storeHandle: number,
+  nextAnnotations: Annotation[],
+): void {
+  // Use a fresh store handle when page deletion/reordering remaps indices so
+  // page operations do NOT push individual undo entries that move annotations
+  // back to wrong/deleted pages (#296).
+  core._vellum_rs_store_clear(storeHandle);
+  for (const next of nextAnnotations) {
+    addStoreAnnotation(core, storeHandle, next);
+  }
+}
+
 export function remapStoreAnnotationsForDeletePage(
   core: VellumCoreModule,
   storeHandle: number,
   deletedPageIndex: number,
 ): void {
-  const annotations = listStoreAnnotations(core, storeHandle);
-  for (const annot of annotations) {
-    if (annot.pageIndex === deletedPageIndex) {
-      removeStoreAnnotation(core, storeHandle, annot.id);
-    } else if (annot.pageIndex > deletedPageIndex) {
-      updateStoreAnnotation(core, storeHandle, { ...annot, pageIndex: annot.pageIndex - 1 });
-    }
+  if (typeof core._vellum_rs_store_remap_delete_page === "function") {
+    core._vellum_rs_store_remap_delete_page(storeHandle, deletedPageIndex);
+    return;
   }
+  const annotations = listStoreAnnotations(core, storeHandle);
+  const remapped = annotations
+    .filter((a) => a.pageIndex !== deletedPageIndex)
+    .map((a) => (a.pageIndex > deletedPageIndex ? { ...a, pageIndex: a.pageIndex - 1 } : a));
+  replaceStoreAnnotationsCleanly(core, storeHandle, remapped);
 }
 
 export function remapStoreAnnotationsForMovePage(
@@ -274,8 +289,12 @@ export function remapStoreAnnotationsForMovePage(
   if (fromIndex === toIndex) {
     return;
   }
+  if (typeof core._vellum_rs_store_remap_move_page === "function") {
+    core._vellum_rs_store_remap_move_page(storeHandle, fromIndex, toIndex);
+    return;
+  }
   const annotations = listStoreAnnotations(core, storeHandle);
-  for (const annot of annotations) {
+  const remapped = annotations.map((annot) => {
     let nextPageIndex = annot.pageIndex;
     if (annot.pageIndex === fromIndex) {
       nextPageIndex = toIndex;
@@ -284,8 +303,7 @@ export function remapStoreAnnotationsForMovePage(
     } else if (fromIndex > toIndex && annot.pageIndex >= toIndex && annot.pageIndex < fromIndex) {
       nextPageIndex = annot.pageIndex + 1;
     }
-    if (nextPageIndex !== annot.pageIndex) {
-      updateStoreAnnotation(core, storeHandle, { ...annot, pageIndex: nextPageIndex });
-    }
-  }
+    return nextPageIndex !== annot.pageIndex ? { ...annot, pageIndex: nextPageIndex } : annot;
+  });
+  replaceStoreAnnotationsCleanly(core, storeHandle, remapped);
 }

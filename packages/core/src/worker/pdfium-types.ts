@@ -190,6 +190,8 @@ export interface VellumCoreModule {
   _vellum_rs_store_remove(store: number, idPtr: number): number;
   _vellum_rs_store_update_json(store: number, jsonPtr: number): number;
   _vellum_rs_store_clear(store: number): number;
+  _vellum_rs_store_remap_delete_page?(store: number, deletedPageIndex: number): number;
+  _vellum_rs_store_remap_move_page?(store: number, fromIndex: number, toIndex: number): number;
   _vellum_rs_store_undo(store: number): number;
   _vellum_rs_store_redo(store: number): number;
   _vellum_rs_store_can_undo(store: number): number;

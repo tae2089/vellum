@@ -1,4 +1,5 @@
 import type { FormField, FormFieldType } from "../types.js";
+import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
@@ -118,6 +119,7 @@ function readFieldOptions(pdfium: PdfiumModule, formHandle: number, annot: numbe
 
 function normalizeAnnotRect(
   pdfium: PdfiumModule,
+  page: number,
   rectPtr: number,
   pageWidth: number,
   pageHeight: number,
@@ -127,20 +129,20 @@ function normalizeAnnotRect(
   const y1 = pdfium.HEAPF32[base + 1];
   const x2 = pdfium.HEAPF32[base + 2];
   const y2 = pdfium.HEAPF32[base + 3];
-  const left = Math.min(x1, x2);
-  const right = Math.max(x1, x2);
-  const bottom = Math.min(y1, y2);
-  const top = Math.max(y1, y2);
-  return {
-    left: pageWidth > 0 ? Math.max(0, left / pageWidth) : 0,
-    top: pageHeight > 0 ? Math.max(0, (pageHeight - top) / pageHeight) : 0,
-    width: pageWidth > 0 ? Math.max(0, (right - left) / pageWidth) : 0,
-    height: pageHeight > 0 ? Math.max(0, (top - bottom) / pageHeight) : 0,
-  };
+  return pdfRectToNormalized(
+    pdfium,
+    page,
+    Math.min(x1, x2),
+    Math.max(y1, y2),
+    Math.max(x1, x2),
+    Math.min(y1, y2),
+    { width: pageWidth, height: pageHeight },
+  );
 }
 
 function readWidgetField(
   pdfium: PdfiumModule,
+  page: number,
   formHandle: number,
   annot: number,
   rectPtr: number,
@@ -171,7 +173,7 @@ function readWidgetField(
     annotIndex,
     name,
     type,
-    rect: normalizeAnnotRect(pdfium, rectPtr, pageWidth, pageHeight),
+    rect: normalizeAnnotRect(pdfium, page, rectPtr, pageWidth, pageHeight),
     value,
     checked,
     options,
@@ -202,6 +204,7 @@ export function extractPageFormFields(
           try {
             const field = readWidgetField(
               pdfium,
+              page,
               formHandle,
               annot,
               rectPtr,

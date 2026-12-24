@@ -1,8 +1,9 @@
 import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
+import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_FILLMODE_WINDING = 2;
 const FPDF_PAGEOBJ_FORM = 5;
@@ -22,7 +23,6 @@ interface ExtendedPdfiumModule extends PdfiumModule {
     pageXPtr: number,
     pageYPtr: number,
   ) => number;
-  _FPDFPage_RemoveAnnot?: (page: number, index: number) => number;
 }
 // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
 
@@ -158,87 +158,6 @@ function readObjectBox(pdfium: PdfiumModule, obj: number, boundsPtr: number): Pd
   };
 }
 
-function readAnnotBox(pdfium: PdfiumModule, annot: number, rectPtr: number): PdfBox | null {
-  if (!pdfium._FPDFAnnot_GetRect(annot, rectPtr)) return null;
-  const base = rectPtr >> 2;
-  const x1 = pdfium.HEAPF32[base];
-  const y1 = pdfium.HEAPF32[base + 1];
-  const x2 = pdfium.HEAPF32[base + 2];
-  const y2 = pdfium.HEAPF32[base + 3];
-  return {
-    left: Math.min(x1, x2),
-    bottom: Math.min(y1, y2),
-    right: Math.max(x1, x2),
-    top: Math.max(y1, y2),
-  };
-}
-
-function clearAnnotTextFields(pdfium: PdfiumModule, annot: number): void {
-  if (typeof pdfium._FPDFAnnot_SetStringValue !== "function") return;
-  const emptyPtr = checkedMalloc(pdfium, 2, "empty utf16 string");
-  pdfium.HEAPU8[emptyPtr] = 0;
-  pdfium.HEAPU8[emptyPtr + 1] = 0;
-  try {
-    for (const key of ["Contents", "T", "V", "AS", "TU", "RV"]) {
-      const keyPtr = allocUtf8Checked(pdfium, key, "annot field key");
-      try {
-        pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, emptyPtr);
-      } finally {
-        pdfium._free(keyPtr);
-      }
-    }
-  } finally {
-    pdfium._free(emptyPtr);
-  }
-}
-
-function redactPageAnnotations(
-  pdfium: ExtendedPdfiumModule,
-  page: number,
-  boxes: PdfBox[],
-  boundsPtr: number,
-): number {
-  if (
-    typeof pdfium._FPDFPage_GetAnnotCount !== "function" ||
-    typeof pdfium._FPDFPage_GetAnnot !== "function" ||
-    typeof pdfium._FPDFAnnot_GetRect !== "function"
-  ) {
-    return 0;
-  }
-
-  const annotCount = pdfium._FPDFPage_GetAnnotCount(page);
-  let removed = 0;
-  for (let i = annotCount - 1; i >= 0; i--) {
-    const annot = pdfium._FPDFPage_GetAnnot(page, i);
-    if (!annot) continue;
-    let closed = false;
-    try {
-      const annotBox = readAnnotBox(pdfium, annot, boundsPtr);
-      if (!annotBox || !boxes.some((target) => pdfBoxesIntersect(annotBox, target))) {
-        continue;
-      }
-      clearAnnotTextFields(pdfium, annot);
-      pdfium._FPDFPage_CloseAnnot(annot);
-      closed = true;
-      if (
-        typeof pdfium._FPDFPage_RemoveAnnot !== "function" ||
-        !pdfium._FPDFPage_RemoveAnnot(page, i)
-      ) {
-        throw new VellumError(
-          "PAGE_OPERATION_FAILED",
-          "Failed to remove redacted annotation from page.",
-        );
-      }
-      removed++;
-    } finally {
-      if (!closed) {
-        pdfium._FPDFPage_CloseAnnot(annot);
-      }
-    }
-  }
-  return removed;
-}
-
 function redactFormChildren(
   pdfium: PdfiumModule,
   formObj: number,
@@ -304,6 +223,7 @@ function redactSinglePage(
   docHandle: number,
   pageInfo: PageInfo,
   rects: AnnotationRect[],
+  redactedFieldNames?: Set<string>,
 ): number {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
@@ -323,7 +243,14 @@ function redactSinglePage(
         denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
     );
     const removedPageObjects = redactPageObjects(pdfium, page, boxes, boundsPtr);
-    const removedAnnots = redactPageAnnotations(pdfium, page, boxes, boundsPtr);
+    const removedAnnots = redactPageAnnotations(
+      pdfium,
+      docHandle,
+      page,
+      boxes,
+      boundsPtr,
+      redactedFieldNames,
+    );
 
     for (const box of boxes) {
       const maskRect = pdfium._FPDFPageObj_CreateNewRect(
@@ -357,6 +284,7 @@ export function applyPdfRedactions(
   docHandle: number,
   pages: PageInfo[],
   regions: RedactionRegion[],
+  redactedFieldNames?: Set<string>,
 ): RedactionResult {
   if (regions.length === 0) {
     return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
@@ -374,7 +302,7 @@ export function applyPdfRedactions(
         details: { pageIndex },
       });
     }
-    removedObjects += redactSinglePage(pdfium, docHandle, pageInfo, rects);
+    removedObjects += redactSinglePage(pdfium, docHandle, pageInfo, rects, redactedFieldNames);
     pagesModified++;
     appliedRegions += rects.length;
   }

@@ -1,4 +1,43 @@
+use std::cmp::Ordering;
+
 use crate::annotation::Annotation;
+
+fn remap_index_delete(page_index: u32, deleted: u32) -> Option<u32> {
+    match page_index.cmp(&deleted) {
+        Ordering::Equal => None,
+        Ordering::Greater => Some(page_index - 1),
+        Ordering::Less => Some(page_index),
+    }
+}
+
+fn remap_index_move(page_index: u32, from: u32, to: u32) -> u32 {
+    if page_index == from {
+        to
+    } else if from < to && page_index > from && page_index <= to {
+        page_index - 1
+    } else if from > to && page_index >= to && page_index < from {
+        page_index + 1
+    } else {
+        page_index
+    }
+}
+
+pub(crate) fn remap_vec_delete(items: &mut Vec<Annotation>, deleted: u32) {
+    items.retain_mut(|annot| {
+        if let Some(next) = remap_index_delete(annot.page_index, deleted) {
+            annot.page_index = next;
+            true
+        } else {
+            false
+        }
+    });
+}
+
+pub(crate) fn remap_vec_move(items: &mut [Annotation], from: u32, to: u32) {
+    for annot in items {
+        annot.page_index = remap_index_move(annot.page_index, from, to);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnnotationCommand {
@@ -21,6 +60,51 @@ pub enum AnnotationCommand {
 }
 
 impl AnnotationCommand {
+    pub fn remap_page_delete(&mut self, deleted: u32) -> bool {
+        match self {
+            Self::Add { annotation } | Self::Remove { annotation, .. } => {
+                if let Some(next) = remap_index_delete(annotation.page_index, deleted) {
+                    annotation.page_index = next;
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Update { previous, next, .. } => {
+                let Some(prev_page) = remap_index_delete(previous.page_index, deleted) else {
+                    return false;
+                };
+                let Some(next_page) = remap_index_delete(next.page_index, deleted) else {
+                    return false;
+                };
+                previous.page_index = prev_page;
+                next.page_index = next_page;
+                true
+            }
+            Self::ReplaceAll { previous, next } => {
+                remap_vec_delete(previous, deleted);
+                remap_vec_delete(next, deleted);
+                true
+            }
+        }
+    }
+
+    pub fn remap_page_move(&mut self, from: u32, to: u32) {
+        match self {
+            Self::Add { annotation } | Self::Remove { annotation, .. } => {
+                annotation.page_index = remap_index_move(annotation.page_index, from, to);
+            }
+            Self::Update { previous, next, .. } => {
+                previous.page_index = remap_index_move(previous.page_index, from, to);
+                next.page_index = remap_index_move(next.page_index, from, to);
+            }
+            Self::ReplaceAll { previous, next } => {
+                remap_vec_move(previous, from, to);
+                remap_vec_move(next, from, to);
+            }
+        }
+    }
+
     pub fn apply(&self, annotations: &mut Vec<Annotation>) {
         match self {
             Self::Add { annotation } => {

@@ -138,6 +138,43 @@ pub unsafe extern "C" fn vellum_rs_store_clear(store: *mut AnnotationStore) -> i
     i32::from(store.clear())
 }
 
+/// Remaps annotation page indices and undo/redo history after deleting a page.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_remap_delete_page(
+    store: *mut AnnotationStore,
+    deleted_page_index: u32,
+) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    store.remap_for_delete_page(deleted_page_index);
+    1
+}
+
+/// Remaps annotation page indices and undo/redo history after moving a page.
+///
+/// # Safety
+/// If non-null, `store` must be a valid, uniquely accessible pointer from
+/// `vellum_rs_store_create`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_store_remap_move_page(
+    store: *mut AnnotationStore,
+    from_index: u32,
+    to_index: u32,
+) -> i32 {
+    if store.is_null() {
+        return 0;
+    }
+    let store = unsafe { &mut *store };
+    store.remap_for_move_page(from_index, to_index);
+    1
+}
+
 /// Undoes the last mutation in `store`, returning `1` if state changed or `0` otherwise.
 ///
 /// # Safety
