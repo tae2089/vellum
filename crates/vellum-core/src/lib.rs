@@ -10,6 +10,7 @@ pub mod search_index;
 pub mod sha256;
 pub mod signature_verify;
 pub mod x509;
+mod x509_chain;
 pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
@@ -28,7 +29,9 @@ pub use search_index::{IndexedSearchQuery, SearchIndex};
 pub use signature_verify::{PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures};
 pub use x509::{
     CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,
-    extract_x509_from_pkcs7, parse_x509_certificate,
+    evaluate_certificate_chain_at, extract_cms_signer_serial, extract_x509_from_pkcs7,
+    has_catalog_dss, has_doc_timestamp, order_certificate_chain, parse_asn1_time,
+    parse_x509_certificate,
 };
 pub use xfdf::{
     SkippedXfdfItem, XfdfError, XfdfImportReport, export_xfdf, import_xfdf,

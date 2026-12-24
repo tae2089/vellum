@@ -4,6 +4,7 @@ import {
   type OcrProvider,
   type PageTextContent,
   runDocumentOcr,
+  runDocumentOcrWithReport,
   searchMergedPages,
 } from "../src/index.js";
 
@@ -102,5 +103,100 @@ describe("OCR plugin interface & text layer merge", () => {
     expect(search.matches).toHaveLength(1);
     expect(search.matches[0]?.pageIndex).toBe(0);
     expect(search.matches[0]?.rects[0]?.left).toBeCloseTo(0.2);
+  });
+
+  it("supports regex, wholeWord, and multi-word phrases without cross-page joins (#236-#238)", () => {
+    const empty = (pageIndex: number): PageTextContent => ({
+      pageIndex,
+      pageWidth: 600,
+      pageHeight: 800,
+      fullText: "",
+      spans: [],
+    });
+    const p0 = mergeOcrWithPageText(empty(0), {
+      pageIndex: 0,
+      words: [
+        {
+          text: "서울시",
+          rect: { left: 0.1, top: 0.1, width: 0.1, height: 0.03 },
+          confidence: 0.9,
+        },
+        { text: "2026", rect: { left: 0.25, top: 0.1, width: 0.1, height: 0.03 }, confidence: 0.9 },
+      ],
+    });
+    const p1 = mergeOcrWithPageText(empty(1), {
+      pageIndex: 1,
+      words: [
+        {
+          text: "보고서",
+          rect: { left: 0.1, top: 0.1, width: 0.1, height: 0.03 },
+          confidence: 0.9,
+        },
+      ],
+    });
+
+    expect(searchMergedPages([p0, p1], "[0-9]+", { regex: true }).matches).toHaveLength(1);
+    expect(searchMergedPages([p0, p1], "[0-9]+").matches).toHaveLength(0);
+    expect(searchMergedPages([p0, p1], "서울", { wholeWord: true }).matches).toHaveLength(0);
+    expect(searchMergedPages([p0, p1], "서울시", { wholeWord: true }).matches).toHaveLength(1);
+    expect(searchMergedPages([p0, p1], "서울").matches).toHaveLength(1);
+
+    const phrase = searchMergedPages([p0, p1], "서울시 2026");
+    expect(phrase.matches).toHaveLength(1);
+    expect(phrase.matches[0]?.rects).toHaveLength(2);
+    expect(searchMergedPages([p0, p1], "2026 보고서").matches).toHaveLength(0);
+  });
+
+  it("preserves successful pages and existing text when middle or last page OCR fails (#251)", async () => {
+    const failures: Array<{ pageIndex: number; error: string }> = [];
+    const provider: OcrProvider = {
+      id: "flaky-ocr",
+      recognizePage: vi.fn(async (input) => {
+        if (input.pageIndex === 1) throw new Error("timeout on page 2");
+        if (input.pageIndex === 2) throw new Error("decode failed on page 3");
+        return {
+          pageIndex: input.pageIndex,
+          words: [
+            {
+              text: "Recognized",
+              rect: { left: 0.1, top: 0.1, width: 0.2, height: 0.03 },
+              confidence: 0.95,
+            },
+          ],
+        };
+      }),
+    };
+    const makeTask = (pageIndex: number, existingText = "") => ({
+      existing: {
+        pageIndex,
+        pageWidth: 600,
+        pageHeight: 800,
+        fullText: existingText,
+        spans: existingText
+          ? [
+              {
+                text: existingText,
+                rect: { left: 0.1, top: 0.1, width: 0.2, height: 0.03 },
+                fontSize: 12,
+                charStart: 0,
+                charEnd: existingText.length,
+              },
+            ]
+          : [],
+      },
+      input: { pageIndex, pageWidth: 600, pageHeight: 800, imageData: new Uint8Array([1]) },
+    });
+
+    const report = await runDocumentOcrWithReport(
+      [makeTask(0), makeTask(1, "KeepPage1"), makeTask(2, "KeepPage2")],
+      provider,
+      { onPageError: (f) => failures.push(f) },
+    );
+
+    expect(report.pages[0]?.fullText).toBe("Recognized");
+    expect(report.pages[1]?.fullText).toBe("KeepPage1");
+    expect(report.pages[2]?.fullText).toBe("KeepPage2");
+    expect(report.failures.map((f) => f.pageIndex)).toEqual([1, 2]);
+    expect(failures).toHaveLength(2);
   });
 });

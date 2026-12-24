@@ -55,4 +55,46 @@ describe("measurement", () => {
     expect(xfdf).toContain('unit="mm"');
     expect(xfdf).toContain("100.00 mm²");
   });
+
+  it("filters out invalid JSON items missing scale so formatMeasurement never throws (#240)", () => {
+    const json = JSON.stringify({
+      version: 1,
+      measurements: [
+        {
+          id: "bad-no-scale",
+          kind: "distance",
+          pageIndex: 0,
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 1 },
+          ],
+        },
+        {
+          id: "bad-zero-scale",
+          kind: "distance",
+          pageIndex: 0,
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 1 },
+          ],
+          scale: { pixelsPerUnit: 0, unit: "mm" },
+        },
+        {
+          id: "good",
+          kind: "distance",
+          pageIndex: 0,
+          points: [
+            { x: 0, y: 0 },
+            { x: 30, y: 40 },
+          ],
+          scale,
+        },
+      ],
+    });
+    const imported = importMeasurementsJson(json);
+    expect(imported).toHaveLength(1);
+    const [first] = imported;
+    expect(first?.id).toBe("good");
+    expect(first ? formatMeasurement(first) : "").toBe("5.00 mm");
+  });
 });

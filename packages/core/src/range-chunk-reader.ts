@@ -98,6 +98,16 @@ export class RangeChunkReader {
           linearized: this.linearized,
         };
       }
+      // Reuse fullBuffer already downloaded when the first Range GET returned HTTP 200 (#239).
+      if (this.fullBuffer) {
+        this.linearized = isLinearizedPdfHeader(this.fullBuffer);
+        this.initialized = true;
+        return {
+          totalSize: this.totalSize,
+          rangeSupported: false,
+          linearized: this.linearized,
+        };
+      }
     }
 
     await this.loadFullFallback();

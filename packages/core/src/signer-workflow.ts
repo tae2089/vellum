@@ -66,6 +66,8 @@ export class SignerWorkflowController {
   private readonly signers: SignerRole[];
   private readonly fields: SignerField[] = [];
   private readonly listeners = new Set<SignerWorkflowListener>();
+  private readonly skippedOptionalSigners = new Set<string>();
+  private readonly inFlightFieldIds = new Set<string>();
 
   constructor(signers: SignerRole[], options: { sequential?: boolean } = {}) {
     this.sequential = options.sequential !== false;
@@ -80,6 +82,7 @@ export class SignerWorkflowController {
         `Cannot assign field "${field.id}" to unknown signer "${field.signerId}".`,
       );
     }
+    this.skippedOptionalSigners.delete(field.signerId);
     const existingIdx = this.fields.findIndex((f) => f.id === field.id);
     if (existingIdx >= 0) {
       this.fields[existingIdx] = { ...field };
@@ -103,12 +106,36 @@ export class SignerWorkflowController {
     return this.fields.filter((f) => f.signerId === signerId).map((f) => ({ ...f }));
   }
 
+  skipOptionalFields(signerId: string): void {
+    if (!this.signers.some((s) => s.id === signerId)) {
+      throw new VellumError("ANNOTATION_FAILED", `Unknown signer "${signerId}".`);
+    }
+    const hasUnsignedRequired = this.fields.some(
+      (f) => f.signerId === signerId && f.required && !f.signedAt,
+    );
+    if (hasUnsignedRequired) {
+      throw new VellumError(
+        "ANNOTATION_FAILED",
+        `Signer "${signerId}" still has unsigned required fields.`,
+      );
+    }
+    this.skippedOptionalSigners.add(signerId);
+    this.emit();
+  }
+
   isSignerCompleted(signerId: string): boolean {
-    const required = this.fields.filter((f) => f.signerId === signerId && f.required);
-    if (required.length === 0) {
+    const signerFields = this.fields.filter((f) => f.signerId === signerId);
+    if (signerFields.length === 0) {
       return true;
     }
-    return required.every((f) => Boolean(f.signedAt));
+    const required = signerFields.filter((f) => f.required);
+    if (required.length > 0) {
+      return required.every((f) => Boolean(f.signedAt));
+    }
+    if (this.skippedOptionalSigners.has(signerId)) {
+      return true;
+    }
+    return signerFields.every((f) => Boolean(f.signedAt));
   }
 
   getActiveSigner(): SignerRole | null {
@@ -140,6 +167,12 @@ export class SignerWorkflowController {
     if (!target) {
       throw new VellumError("ANNOTATION_FAILED", `Signature field "${fieldId}" not found.`);
     }
+    if (this.inFlightFieldIds.has(fieldId)) {
+      throw new VellumError(
+        "ANNOTATION_FAILED",
+        `Signature field "${fieldId}" is already being signed.`,
+      );
+    }
     if (!this.canSignerAct(target.signerId)) {
       throw new VellumError(
         "ANNOTATION_FAILED",
@@ -154,15 +187,33 @@ export class SignerWorkflowController {
     const signedAt = options.signedAt ?? new Date().toISOString();
     let pkcs7Hex: string | undefined;
     if (options.pkcs7Hook) {
-      const payload =
-        options.documentBytes ?? new TextEncoder().encode(`${fieldId}:${value}:${signedAt}`);
-      const result = await options.pkcs7Hook({
-        signer: { ...signer },
-        field: { ...target },
-        payload,
-        signedAt,
-      });
-      pkcs7Hex = result.pkcs7Hex;
+      if (!options.documentBytes || options.documentBytes.byteLength === 0) {
+        throw new VellumError(
+          "ANNOTATION_FAILED",
+          "Document bytes are required for PKCS#7 signing.",
+        );
+      }
+      this.inFlightFieldIds.add(fieldId);
+      try {
+        const result = await options.pkcs7Hook({
+          signer: { ...signer },
+          field: { ...target },
+          payload: options.documentBytes,
+          signedAt,
+        });
+        pkcs7Hex = result.pkcs7Hex;
+      } finally {
+        this.inFlightFieldIds.delete(fieldId);
+      }
+    }
+
+    // Guard against concurrent removeField() or assignField() replacement during async signing (#235).
+    const currentIdx = this.fields.indexOf(target);
+    if (currentIdx === -1) {
+      throw new VellumError(
+        "ANNOTATION_FAILED",
+        `Signature field "${fieldId}" was removed or replaced during signing.`,
+      );
     }
 
     target.value = value;
@@ -174,7 +225,8 @@ export class SignerWorkflowController {
 
   getSnapshot(): SignerWorkflowSnapshot {
     const required = this.fields.filter((f) => f.required);
-    const completedCount = required.filter((f) => Boolean(f.signedAt)).length;
+    const tracked = required.length > 0 ? required : this.fields;
+    const completedCount = tracked.filter((f) => Boolean(f.signedAt)).length;
     const active = this.getActiveSigner();
     return {
       sequential: this.sequential,
@@ -182,8 +234,8 @@ export class SignerWorkflowController {
       signers: this.signers.map((s) => ({ ...s })),
       fields: this.fields.map((f) => ({ ...f })),
       completedCount,
-      requiredCount: required.length,
-      isComplete: required.length > 0 && completedCount === required.length,
+      requiredCount: tracked.length,
+      isComplete: this.fields.length > 0 && this.signers.every((s) => this.isSignerCompleted(s.id)),
     };
   }
 

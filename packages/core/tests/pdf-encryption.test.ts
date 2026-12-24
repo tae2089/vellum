@@ -5,6 +5,7 @@ import {
   computeOwnerEntry,
   computePdfPermissionFlags,
   computeUserEntry,
+  deriveObjectKey,
   encryptPdfBytes,
   md5Bytes,
   rc4Transform,
@@ -113,5 +114,93 @@ describe("pdf-crypto & pdf-encryption", () => {
     expect(() =>
       encryptPdfBytes(new TextEncoder().encode("not a pdf"), { userPassword: "pw" }),
     ).toThrow(/valid %PDF-/);
+  });
+
+  it("preserves << >> dictionary delimiters and nested dictionaries (#241)", () => {
+    const nestedPdf = new TextEncoder().encode(
+      [
+        "%PDF-1.4",
+        "1 0 obj",
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> >>",
+        "endobj",
+        "2 0 obj",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "endobj",
+        "3 0 obj",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> >>",
+        "endobj",
+        "4 0 obj",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "endobj",
+        "trailer",
+        "<< /Size 5 /Root 1 0 R >>",
+        "%%EOF",
+      ].join("\n"),
+    );
+    const result = encryptPdfBytes(nestedPdf, { userPassword: "pw" });
+    const text = new TextDecoder("latin1").decode(result.bytes);
+    expect(text).toContain("<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> >>");
+    expect(text).toContain("/Resources << /Font << /F1 4 0 R >> >>");
+  });
+
+  it("generates cryptographically random /ID independent of userPassword (#243)", () => {
+    const plain = buildMinimalPdf();
+    const first = encryptPdfBytes(plain, { userPassword: "1234" });
+    const second = encryptPdfBytes(plain, { userPassword: "1234" });
+    expect(first.documentIdHex).not.toBe(second.documentIdHex);
+    const guess = bytesToHex(
+      md5Bytes(
+        new Uint8Array([
+          ...plain.subarray(0, Math.min(plain.length, 256)),
+          ...new TextEncoder().encode("1234"),
+        ]),
+      ),
+    ).toUpperCase();
+    expect(first.documentIdHex).not.toBe(guess);
+  });
+
+  it("refuses to double-encrypt an already-encrypted PDF (#242)", () => {
+    const once = encryptPdfBytes(buildMinimalPdf(), { userPassword: "old" });
+    expect(() => encryptPdfBytes(once.bytes, { userPassword: "new" })).toThrow(
+      /already-encrypted/i,
+    );
+  });
+
+  it("preserves application/octet-stream subtype and embedded endobj in streams (#249)", () => {
+    const payload = "hello\nendobj\n99 0 obj\nworld";
+    const pdf = new TextEncoder().encode(
+      [
+        "%PDF-1.4",
+        "1 0 obj",
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "endobj",
+        "2 0 obj",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        "endobj",
+        "3 0 obj",
+        `<< /Type /EmbeddedFile /Subtype /application#2Foctet-stream /Length ${payload.length} >>`,
+        "stream",
+        payload,
+        "endstream",
+        "endobj",
+        "trailer",
+        "<< /Size 4 /Root 1 0 R >>",
+        "%%EOF",
+      ].join("\n"),
+    );
+    const docId = new Uint8Array(16).fill(0x22);
+    const result = encryptPdfBytes(pdf, { userPassword: "pw", documentId: docId });
+    const text = new TextDecoder("latin1").decode(result.bytes);
+    expect(text).toContain("/Subtype /application#2Foctet-stream");
+
+    const owner = computeOwnerEntry("pw");
+    const fileKey = computeFileEncryptionKey("pw", owner, result.permissionFlags, docId);
+    const objKey = deriveObjectKey(fileKey, 3, 0);
+    const marker = "stream\n";
+    const sIdx = text.indexOf(marker);
+    const eIdx = text.indexOf("\nendstream", sIdx + marker.length);
+    const encryptedBytes = result.bytes.subarray(sIdx + marker.length, eIdx);
+    const decrypted = new TextDecoder("latin1").decode(rc4Transform(objKey, encryptedBytes));
+    expect(decrypted).toBe(payload);
   });
 });

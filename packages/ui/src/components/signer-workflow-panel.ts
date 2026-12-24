@@ -6,11 +6,18 @@ import type {
   SignerWorkflowController,
   SignerWorkflowSnapshot,
 } from "@vellum/core";
-import { css, html, LitElement, type TemplateResult } from "lit";
+import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+
+function formatLocalDate(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 function defaultFieldValue(signer: SignerRole, type: SignatureFieldType): string {
   if (type === "date") {
-    return new Date().toISOString().slice(0, 10);
+    return formatLocalDate();
   }
   if (type === "initial") {
     return signer.name
@@ -27,7 +34,11 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   static properties = {
     controller: { attribute: false },
     pkcs7Hook: { attribute: false },
+    documentBytes: { attribute: false },
+    getDocumentBytes: { attribute: false },
     snapshot: { state: true },
+    pendingFieldIds: { state: true },
+    errorMessage: { state: true },
   };
 
   static styles = css`
@@ -55,6 +66,14 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
     .progress {
       font-size: 12px;
       color: #475569;
+    }
+    .error-banner {
+      font-size: 12px;
+      color: #b91c1c;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
+      padding: 8px 10px;
     }
     .signer-card {
       border: 1px solid #e2e8f0;
@@ -125,7 +144,11 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   private _controller: SignerWorkflowController | null = null;
   private unsubscribe: (() => void) | null = null;
   pkcs7Hook?: Pkcs7SignerHook;
+  documentBytes?: Uint8Array;
+  getDocumentBytes?: () => Promise<Uint8Array> | Uint8Array;
   snapshot: SignerWorkflowSnapshot | null = null;
+  pendingFieldIds: string[] = [];
+  errorMessage: string | null = null;
 
   get controller(): SignerWorkflowController | null {
     return this._controller;
@@ -135,13 +158,25 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this._controller = next;
-    if (next) {
-      this.snapshot = next.getSnapshot();
-      this.unsubscribe = next.subscribe((snap) => {
-        this.snapshot = snap;
-      });
-    } else {
+    this.subscribeToController();
+  }
+
+  private subscribeToController(): void {
+    if (!this._controller) {
       this.snapshot = null;
+      return;
+    }
+    this.snapshot = this._controller.getSnapshot();
+    this.unsubscribe = this._controller.subscribe((snap) => {
+      this.snapshot = snap;
+    });
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    // Re-subscribe when reparented in the DOM (#250).
+    if (this._controller && !this.unsubscribe) {
+      this.subscribeToController();
     }
   }
 
@@ -152,24 +187,43 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   }
 
   async completeField(signer: SignerRole, field: SignerField): Promise<void> {
-    if (!this._controller) {
+    if (!this._controller || this.pendingFieldIds.includes(field.id)) {
       return;
     }
-    const value = defaultFieldValue(signer, field.type);
-    const updated = await this._controller.completeField(field.id, value, {
-      pkcs7Hook: this.pkcs7Hook,
-    });
-    this.dispatchEvent(
-      new CustomEvent<SignerField>("vellum-signer-field-complete", {
-        detail: updated,
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    this.errorMessage = null;
+    this.pendingFieldIds = [...this.pendingFieldIds, field.id];
+    try {
+      const value = defaultFieldValue(signer, field.type);
+      const docBytes = this.getDocumentBytes ? await this.getDocumentBytes() : this.documentBytes;
+      const updated = await this._controller.completeField(field.id, value, {
+        pkcs7Hook: this.pkcs7Hook,
+        documentBytes: docBytes,
+      });
+      this.dispatchEvent(
+        new CustomEvent<SignerField>("vellum-signer-field-complete", {
+          detail: updated,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.errorMessage = message;
+      this.dispatchEvent(
+        new CustomEvent<{ fieldId: string; message: string }>("vellum-signer-field-error", {
+          detail: { fieldId: field.id, message },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } finally {
+      this.pendingFieldIds = this.pendingFieldIds.filter((id) => id !== field.id);
+    }
   }
 
   private renderField(signer: SignerRole, field: SignerField, canAct: boolean): TemplateResult {
     const done = Boolean(field.signedAt);
+    const pending = this.pendingFieldIds.includes(field.id);
     return html`
       <div class="field-row" data-field-id=${field.id} data-field-type=${field.type}>
         <span>
@@ -185,10 +239,10 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
                 type="button"
                 class="sign-btn"
                 data-action="complete-field"
-                ?disabled=${!canAct}
+                ?disabled=${!canAct || pending}
                 @click=${() => void this.completeField(signer, field)}
               >
-                Sign ${field.type}
+                ${pending ? "Signing..." : `Sign ${field.type}`}
               </button>
             `
         }
@@ -209,9 +263,18 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
             ${snap.completedCount}/${snap.requiredCount} completed
           </span>
         </div>
+        ${
+          this.errorMessage
+            ? html`<div class="error-banner" role="alert" data-testid="signer-error">${this.errorMessage}</div>`
+            : nothing
+        }
         ${snap.signers.map((signer) => {
           const fields = snap.fields.filter((f) => f.signerId === signer.id);
-          const allDone = fields.filter((f) => f.required).every((f) => Boolean(f.signedAt));
+          const allDone =
+            fields.length > 0 &&
+            (fields.some((f) => f.required)
+              ? fields.filter((f) => f.required).every((f) => Boolean(f.signedAt))
+              : fields.every((f) => Boolean(f.signedAt)));
           const isActive = snap.activeSignerId === signer.id;
           const canAct = !snap.sequential || isActive;
           const status = allDone ? "done" : isActive ? "active" : "waiting";
