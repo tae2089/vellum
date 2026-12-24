@@ -1,5 +1,13 @@
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
+import {
+  type AppearancePdfiumModule,
+  buildArrowObjects,
+  buildCloudRectObjects,
+  createImageObjFromRgba,
+  type DecodedRasterImage,
+  isNonAsciiText,
+} from "./pdfium-annot-appearance.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -8,14 +16,9 @@ import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 const FPDF_FILLMODE_WINDING = 2;
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
-export interface ExtendedAnnotPdfiumModule extends PdfiumModule {
+export interface ExtendedAnnotPdfiumModule extends AppearancePdfiumModule {
   _FPDFAnnot_AppendAttachmentPoints?: (annot: number, quadPointsPtr: number) => number;
   _FPDFAnnot_AppendObject?: (annot: number, pageObj: number) => number;
-  _FPDFPageObj_CreateNewPath?: (x: number, y: number) => number;
-  _FPDFPath_LineTo?: (path: number, x: number, y: number) => number;
-  _FPDFPath_Close?: (path: number) => number;
-  _FPDFPageObj_SetStrokeColor?: (obj: number, r: number, g: number, b: number, a: number) => number;
-  _FPDFPageObj_SetStrokeWidth?: (obj: number, width: number) => number;
   _FPDFPageObj_NewTextObj?: (doc: number, fontPtr: number, fontSize: number) => number;
   _FPDFText_SetText?: (textObj: number, textPtr: number) => number;
   _FPDFPageObj_Transform?: (
@@ -243,12 +246,13 @@ function createShapeAnnotationObjects(
   const { kind, color } = annotation;
   if (kind.type === "ink") return createInkPageObjects(pdfium, page, pageInfo, annotation);
   if (kind.type === "arrow") {
-    const pts = [
+    return buildArrowObjects(
+      pdfium,
       toPdfPoint(pdfium, page, kind.start, pageInfo),
       toPdfPoint(pdfium, page, kind.end, pageInfo),
-    ];
-    const path = createStrokedPathObj(pdfium, pts, color, kind.strokeWidth, false);
-    return path ? [path] : [];
+      color,
+      kind.strokeWidth,
+    );
   }
   if (kind.type === "polygon" && kind.vertices.length >= 2) {
     const pts = kind.vertices.map((pt) => toPdfPoint(pdfium, page, pt, pageInfo));
@@ -259,8 +263,7 @@ function createShapeAnnotationObjects(
     return createRectangleObjects(pdfium, box, color, kind.strokeWidth, kind.fill);
   }
   if (kind.type === "cloud") {
-    const border = createStrokedRectObj(pdfium, box, color, kind.strokeWidth);
-    return border ? [border] : [];
+    return buildCloudRectObjects(pdfium, box, color, kind.strokeWidth);
   }
   return kind.type === "redact" ? [] : null;
 }
@@ -270,9 +273,17 @@ function createTextAnnotationObjects(
   docHandle: number,
   box: PdfBox,
   annotation: Annotation,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): number[] {
   // Never paint an opaque filled box that hides underlying page content (#291).
   const { kind, color } = annotation;
+  const imageUrl =
+    kind.type === "signature" || kind.type === "stamp" ? (kind.imageDataUrl ?? null) : null;
+  const decoded = imageUrl ? decodedImages?.get(imageUrl) : undefined;
+  if (decoded) {
+    const imgObj = createImageObjFromRgba(pdfium, docHandle, box, decoded);
+    if (imgObj) return [imgObj];
+  }
   const objs: number[] = [];
   if (kind.type !== "watermark") {
     const border = createStrokedRectObj(pdfium, box, color, 1);
@@ -280,10 +291,13 @@ function createTextAnnotationObjects(
   }
   const label = getAnnotationContents(annotation);
   if (!label) return objs;
+  // Standard Helvetica drops non-ASCII/CJK glyphs; skip garbled text emission unless ASCII fallback exists.
+  const safeLabel = isNonAsciiText(label) ? label.replace(/[^\x20-\x7e]/g, "").trim() : label;
+  if (!safeLabel) return objs;
   const fontSize = kind.type === "freeText" ? kind.fontSize : kind.type === "watermark" ? 24 : 11;
   const alpha =
     kind.type === "watermark" ? Math.round(color.a * Math.max(0.1, kind.opacity)) : color.a;
-  const textObj = createTextPageObj(pdfium, docHandle, box, label, color, fontSize, alpha);
+  const textObj = createTextPageObj(pdfium, docHandle, box, safeLabel, color, fontSize, alpha);
   if (textObj) objs.push(textObj);
   return objs;
 }
@@ -294,12 +308,13 @@ export function createAnnotationPageObjects(
   page: number,
   pageInfo: PageInfo,
   annotation: Annotation,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): number[] {
   const markup = createMarkupPageObjects(pdfium, page, pageInfo, annotation);
   if (markup.length > 0) return markup;
   const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
   return (
     createShapeAnnotationObjects(pdfium, page, pageInfo, annotation, box) ??
-    createTextAnnotationObjects(pdfium, docHandle, box, annotation)
+    createTextAnnotationObjects(pdfium, docHandle, box, annotation, decodedImages)
   );
 }

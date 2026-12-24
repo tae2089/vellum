@@ -1,6 +1,7 @@
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo, SaveDocumentOptions } from "../types.js";
+import type { DecodedRasterImage } from "./pdfium-annot-appearance.js";
 import {
   allocUtf16,
   createAnnotationPageObjects,
@@ -107,6 +108,7 @@ function writeAnnotationOnPage(
   page: number,
   pageInfo: PageInfo,
   annotation: Annotation,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): void {
   const annot = pdfium._FPDFPage_CreateAnnot(page, mapSubtype(annotation.kind.type));
   if (!annot) {
@@ -163,6 +165,7 @@ function writeAnnotationOnPage(
         page,
         pageInfo,
         annotation,
+        decodedImages,
       )) {
         pdfium._FPDFAnnot_AppendObject(annot, obj);
       }
@@ -179,6 +182,7 @@ function applyPageExport(
   pageInfo: PageInfo,
   pageAnnots: Annotation[],
   flatten: boolean,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): void {
   // Skip unapplied redaction annotations so they neither crash export nor look applied (#293).
   const exportableAnnots = pageAnnots.filter((a) => a.kind.type !== "redact");
@@ -195,13 +199,20 @@ function applyPageExport(
       pdfium._FPDFPage_Flatten(page, FLAT_NORMALDISPLAY);
       for (const annot of exportableAnnots) {
         mapSubtype(annot.kind.type);
-        for (const obj of createAnnotationPageObjects(pdfium, tempDoc, page, pageInfo, annot)) {
+        for (const obj of createAnnotationPageObjects(
+          pdfium,
+          tempDoc,
+          page,
+          pageInfo,
+          annot,
+          decodedImages,
+        )) {
           pdfium._FPDFPage_InsertObject(page, obj);
         }
       }
     } else {
       for (const annot of exportableAnnots) {
-        writeAnnotationOnPage(pdfium, tempDoc, page, pageInfo, annot);
+        writeAnnotationOnPage(pdfium, tempDoc, page, pageInfo, annot, decodedImages);
       }
     }
     if (!pdfium._FPDFPage_GenerateContent(page)) {
@@ -222,6 +233,7 @@ export function bakeAnnotationsAndSave(
   annotations: Annotation[],
   options?: SaveDocumentOptions,
   password?: string,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): ArrayBuffer {
   if (!options?.includeAnnotations && !options?.flatten) {
     return savePdfDocument(pdfium, docHandle);
@@ -247,7 +259,14 @@ export function bakeAnnotationsAndSave(
       const pageAnnots = options.includeAnnotations
         ? annotations.filter((a) => a.pageIndex === pageInfo.pageIndex)
         : [];
-      applyPageExport(pdfium, tempDoc, pageInfo, pageAnnots, Boolean(options.flatten));
+      applyPageExport(
+        pdfium,
+        tempDoc,
+        pageInfo,
+        pageAnnots,
+        Boolean(options.flatten),
+        decodedImages,
+      );
     }
     return savePdfDocument(pdfium, tempDoc);
   } finally {
