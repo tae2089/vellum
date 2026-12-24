@@ -1,0 +1,364 @@
+import { VellumError } from "../errors.js";
+import type {
+  DocumentInfo,
+  NormalizedRect,
+  OutlineItem,
+  PageInfo,
+  PageTextContent,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
+  TextSpan,
+} from "../types.js";
+
+const DEFAULT_PAGE_WIDTH = 595;
+const DEFAULT_PAGE_HEIGHT = 842;
+const RENDER_CACHE_LIMIT = 12;
+
+export interface RhwpDocumentInstance {
+  pageCount(): number;
+  getPageInfo(pageNum: number): string;
+  renderPageSvg(pageNum: number): string;
+  getPageText(pageIndex: number): string;
+  getPageTextLayout(pageNum: number): string;
+  getOutlineNavigation?(): string;
+  setRenderCacheLimit?(maxPages: number): void;
+  clearRenderCaches?(): void;
+  free(): void;
+}
+
+export interface RhwpDocumentConstructor {
+  new (data: Uint8Array): RhwpDocumentInstance;
+  openWithPassword?(data: Uint8Array, password: string): RhwpDocumentInstance;
+}
+
+export interface RhwpModule {
+  // biome-ignore-start lint/style/useNamingConvention: External @rhwp/core wasm-bindgen API symbols
+  default: (options?: { module_or_path?: string | URL | Uint8Array }) => Promise<unknown>;
+  HwpDocument: RhwpDocumentConstructor;
+  // biome-ignore-end lint/style/useNamingConvention: External @rhwp/core wasm-bindgen API symbols
+}
+
+interface RawRhwpRun {
+  text?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  fontSize?: number;
+  charX?: number[];
+}
+
+interface RawRhwpOutlineItem {
+  title?: string;
+  text?: string;
+  page?: number;
+  pageIndex?: number;
+  children?: RawRhwpOutlineItem[];
+}
+
+function installMeasureTextWidth(): void {
+  const scope = globalThis as { measureTextWidth?: (font: string, text: string) => number };
+  if (typeof scope.measureTextWidth === "function") {
+    return;
+  }
+  let ctx: OffscreenCanvasRenderingContext2D | null = null;
+  let lastFont = "";
+  scope.measureTextWidth = (font: string, text: string): number => {
+    if (typeof OffscreenCanvas === "undefined") {
+      return text.length * 8;
+    }
+    if (!ctx) {
+      ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    }
+    if (!ctx) {
+      return text.length * 8;
+    }
+    if (font !== lastFont) {
+      ctx.font = font;
+      lastFont = font;
+    }
+    return ctx.measureText(text).width;
+  };
+}
+
+export function parseRhwpPageText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "";
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return typeof parsed === "string" ? parsed : trimmed;
+  } catch {
+    return raw;
+  }
+}
+
+function toPositive(value: unknown, fallback: number): number {
+  return typeof value === "number" && value > 0 ? value : fallback;
+}
+
+function toNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" ? value : fallback;
+}
+
+function resolveHwpMimeType(fileName: string): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".hwpx")) return "application/haansofthwpx";
+  if (lower.endsWith(".hml")) return "application/haansofthml";
+  return "application/x-hwp";
+}
+
+function readPageInfos(doc: RhwpDocumentInstance): PageInfo[] {
+  const count = Math.max(0, doc.pageCount());
+  const pages: PageInfo[] = [];
+  for (let i = 0; i < count; i++) {
+    let width = DEFAULT_PAGE_WIDTH;
+    let height = DEFAULT_PAGE_HEIGHT;
+    try {
+      const info = JSON.parse(doc.getPageInfo(i)) as { width?: number; height?: number };
+      width = toPositive(info.width, DEFAULT_PAGE_WIDTH);
+      height = toPositive(info.height, DEFAULT_PAGE_HEIGHT);
+    } catch {
+      // Fallback to A4 default dimensions
+    }
+    pages.push({ pageIndex: i, width, height, rotation: 0 });
+  }
+  return pages;
+}
+
+export function parseRhwpTextLayout(
+  rawJson: string,
+  pageWidth: number,
+  pageHeight: number,
+): TextSpan[] {
+  let runs: RawRhwpRun[] = [];
+  try {
+    const parsed = JSON.parse(rawJson) as { runs?: RawRhwpRun[] };
+    runs = Array.isArray(parsed.runs) ? parsed.runs : [];
+  } catch {
+    return [];
+  }
+
+  const safeW = toPositive(pageWidth, DEFAULT_PAGE_WIDTH);
+  const safeH = toPositive(pageHeight, DEFAULT_PAGE_HEIGHT);
+  const spans: TextSpan[] = [];
+  let cursor = 0;
+
+  for (const run of runs) {
+    const text = run.text ?? "";
+    if (!text) continue;
+    const h = Math.max(1, toNumber(run.h, 12));
+    spans.push({
+      text,
+      rect: {
+        left: toNumber(run.x, 0) / safeW,
+        top: toNumber(run.y, 0) / safeH,
+        width: Math.max(0, toNumber(run.w, 0)) / safeW,
+        height: h / safeH,
+      },
+      fontSize: toPositive(run.fontSize, h),
+      charStart: cursor,
+      charEnd: cursor + text.length,
+    });
+    cursor += text.length + 1;
+  }
+  return spans;
+}
+
+function parseOutlineItems(items: RawRhwpOutlineItem[]): OutlineItem[] {
+  return items.map((item) => ({
+    title: item.title ?? item.text ?? "",
+    pageIndex:
+      typeof item.pageIndex === "number"
+        ? item.pageIndex
+        : typeof item.page === "number"
+          ? item.page
+          : null,
+    children: Array.isArray(item.children) ? parseOutlineItems(item.children) : [],
+  }));
+}
+
+function parseRhwpOutline(rawJson?: string): OutlineItem[] {
+  if (!rawJson) return [];
+  try {
+    const parsed = JSON.parse(rawJson) as { outline?: RawRhwpOutlineItem[] };
+    return Array.isArray(parsed.outline) ? parseOutlineItems(parsed.outline) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isPasswordError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("비밀번호") || msg.toLowerCase().includes("password");
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
+  const source = options?.regex ? query : escapeRegExp(query);
+  const pattern = options?.wholeWord ? `\\b(?:${source})\\b` : source;
+  const flags = options?.caseSensitive ? "g" : "gi";
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+}
+
+async function defaultLoadRhwpModule(wasmBaseUrl: string): Promise<RhwpModule> {
+  const base = wasmBaseUrl.replace(/\/+$/, "");
+  const entryUrl = `${base}/rhwp.js`;
+  return (await import(/* @vite-ignore */ entryUrl)) as RhwpModule;
+}
+
+export class HwpRuntime {
+  private readonly moduleLoader: (wasmBaseUrl: string) => Promise<RhwpModule>;
+  private rhwp: RhwpModule | null = null;
+  private doc: RhwpDocumentInstance | null = null;
+  private pages: PageInfo[] = [];
+
+  constructor(moduleLoader: (wasmBaseUrl: string) => Promise<RhwpModule> = defaultLoadRhwpModule) {
+    this.moduleLoader = moduleLoader;
+  }
+
+  async init(wasmBaseUrl: string): Promise<string> {
+    if (this.rhwp) {
+      return "rhwp-wasm";
+    }
+    const base = wasmBaseUrl.replace(/\/+$/, "");
+    installMeasureTextWidth();
+    try {
+      const mod = await this.moduleLoader(base);
+      // biome-ignore lint/style/useNamingConvention: External @rhwp/core init option key
+      await mod.default({ module_or_path: `${base}/rhwp_bg.wasm` });
+      this.rhwp = mod;
+      return "rhwp-wasm";
+    } catch (err) {
+      throw new VellumError(
+        "WASM_LOAD_FAILED",
+        `Failed to load @rhwp/core WASM from "${base}": ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err, details: { wasmBaseUrl: base } },
+      );
+    }
+  }
+
+  open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
+    const rhwp = this.requireModule();
+    this.close();
+    let doc: RhwpDocumentInstance;
+    try {
+      doc =
+        password && rhwp.HwpDocument.openWithPassword
+          ? rhwp.HwpDocument.openWithPassword(bytes, password)
+          : new rhwp.HwpDocument(bytes);
+    } catch (err) {
+      if (isPasswordError(err)) {
+        throw new VellumError("INVALID_PASSWORD", "HWP document requires a valid password.", {
+          cause: err,
+        });
+      }
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `Failed to open HWP document: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
+
+    doc.setRenderCacheLimit?.(RENDER_CACHE_LIMIT);
+    this.doc = doc;
+    this.pages = readPageInfos(doc);
+
+    return {
+      title: fileName || "HWP Document",
+      mimeType: resolveHwpMimeType(fileName),
+      pageCount: this.pages.length,
+      pages: this.pages,
+      outline: parseRhwpOutline(doc.getOutlineNavigation?.()),
+    };
+  }
+
+  renderPageSvg(pageIndex: number): string {
+    const doc = this.requireDoc();
+    if (!this.pages[pageIndex]) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid HWP page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    return doc.renderPageSvg(pageIndex);
+  }
+
+  getPageText(pageIndex: number): PageTextContent {
+    const doc = this.requireDoc();
+    const pageInfo = this.pages[pageIndex];
+    if (!pageInfo) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid HWP page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    const spans = parseRhwpTextLayout(
+      doc.getPageTextLayout(pageIndex),
+      pageInfo.width,
+      pageInfo.height,
+    );
+    const rawText = parseRhwpPageText(doc.getPageText(pageIndex));
+    const fullText = rawText || spans.map((s) => s.text).join("\n");
+    return {
+      pageIndex,
+      pageWidth: pageInfo.width,
+      pageHeight: pageInfo.height,
+      fullText,
+      spans,
+    };
+  }
+
+  search(query: string, options?: SearchOptions): SearchResult {
+    this.requireDoc();
+    const regex = buildSearchRegex(query, options);
+    if (!regex) {
+      return { query, matches: [] };
+    }
+    const matches: SearchMatch[] = [];
+    for (const page of this.pages) {
+      const content = this.getPageText(page.pageIndex);
+      const rects: NormalizedRect[] = [];
+      for (const span of content.spans) {
+        regex.lastIndex = 0;
+        if (regex.test(span.text)) {
+          rects.push(span.rect);
+        }
+      }
+      if (rects.length > 0) {
+        matches.push({ pageIndex: page.pageIndex, rects });
+      }
+    }
+    return { query, matches };
+  }
+
+  close(): void {
+    if (this.doc) {
+      this.doc.clearRenderCaches?.();
+      this.doc.free();
+      this.doc = null;
+    }
+    this.pages = [];
+  }
+
+  private requireModule(): RhwpModule {
+    if (!this.rhwp) {
+      throw new VellumError("WASM_LOAD_FAILED", "HWP WASM runtime is not initialized.");
+    }
+    return this.rhwp;
+  }
+
+  private requireDoc(): RhwpDocumentInstance {
+    if (!this.doc) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "HWP document is not loaded.");
+    }
+    return this.doc;
+  }
+}
