@@ -8,8 +8,8 @@ OUT_DIR="${ROOT_DIR}/packages/core/assets/wasm"
 
 mkdir -p "${PDFIUM_DIR}" "${OUT_DIR}"
 
-if ! command -v em++ >/dev/null 2>&1; then
-  echo "[vellum] Error: em++ not found. Install emsdk or run: pnpm build:wasm:docker" >&2
+if ! command -v emcc >/dev/null 2>&1; then
+  echo "[vellum] Error: emcc not found. Install emsdk or run: pnpm build:wasm:docker" >&2
   exit 1
 fi
 
@@ -18,35 +18,32 @@ if ! rustup target list --installed | grep -q "wasm32-unknown-emscripten"; then
   rustup target add wasm32-unknown-emscripten
 fi
 
-if [ ! -f "${PDFIUM_DIR}/lib/libpdfium.a" ]; then
+if [ ! -f "${PDFIUM_DIR}/lib/pdfium.wasm" ]; then
   echo "[vellum] Downloading prebuilt PDFium WASM archive into ${PDFIUM_DIR}..."
   curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-wasm.tgz" \
     | tar -xz -C "${PDFIUM_DIR}"
 fi
 
+echo "[vellum] Copying prebuilt PDFium WASM (pdfium.js + pdfium.wasm) into ${OUT_DIR}..."
+cp "${PDFIUM_DIR}/lib/pdfium.js" "${OUT_DIR}/pdfium.js"
+cp "${PDFIUM_DIR}/lib/pdfium.wasm" "${OUT_DIR}/pdfium.wasm"
+
 echo "[vellum] Building Rust staticlib (vellum-wasm) for wasm32-unknown-emscripten..."
 cd "${ROOT_DIR}"
-RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals" \
-  cargo build --release --target wasm32-unknown-emscripten -p vellum-wasm
+cargo build --release --target wasm32-unknown-emscripten -p vellum-wasm
 
 RUST_LIB="${ROOT_DIR}/.cache/cargo-target/wasm32-unknown-emscripten/release/libvellum_wasm.a"
 
-echo "[vellum] Linking unified PDFium + Rust multi-threaded Emscripten WASM module..."
-em++ -O3 \
-  -pthread \
-  -sSHARED_MEMORY=1 \
-  -sPTHREAD_POOL_SIZE=4 \
+echo "[vellum] Linking Rust core WASM module (vellum_core.mjs + vellum_core.wasm)..."
+emcc -O3 \
   -sMODULARIZE=1 \
   -sEXPORT_ES6=1 \
   -sALLOW_MEMORY_GROWTH=1 \
-  -sINITIAL_MEMORY=67108864 \
-  -sMAXIMUM_MEMORY=1073741824 \
-  -sEXPORTED_FUNCTIONS='["_malloc","_free","_vellum_engine_version","_vellum_open_pdf","_vellum_close_pdf","_vellum_get_page_count","_vellum_get_page_size","_vellum_render_page","_vellum_get_outline_json","_vellum_export_xfdf","_vellum_free_buffer"]' \
-  -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","HEAPU8","HEAPF32"]' \
-  -I "${PDFIUM_DIR}/include" \
-  "${ROOT_DIR}/native/pdfium_bridge.cpp" \
-  "${RUST_LIB}" \
-  "${PDFIUM_DIR}/lib/libpdfium.a" \
-  -o "${OUT_DIR}/vellum_engine.mjs"
+  -sINITIAL_MEMORY=16777216 \
+  -sMAXIMUM_MEMORY=268435456 \
+  -sEXPORTED_FUNCTIONS='["_malloc","_free","_vellum_rs_version","_vellum_rs_free_string","_vellum_rs_store_create","_vellum_rs_store_destroy","_vellum_rs_store_add_json","_vellum_rs_store_export_json","_vellum_rs_store_export_xfdf"]' \
+  -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","stringToUTF8","HEAPU8"]' \
+  -Wl,--whole-archive "${RUST_LIB}" -Wl,--no-whole-archive \
+  -o "${OUT_DIR}/vellum_core.mjs"
 
-echo "[vellum] Built WASM engine artifacts in ${OUT_DIR}"
+echo "[vellum] Built Dual-WASM engine artifacts in ${OUT_DIR}"
