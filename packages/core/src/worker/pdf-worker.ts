@@ -12,13 +12,9 @@ import {
   undoStore,
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
-import {
-  deletePdfPage,
-  mergePdfDocument,
-  movePdfPage,
-  rotatePdfPage,
-  savePdfDocument,
-} from "./pdfium-page-ops.js";
+import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
+import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
+import { deletePdfPage, mergePdfDocument, movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -205,11 +201,45 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "saveDocument": {
-        const { pdfium, docHandle } = runtime.requireDoc();
-        const pdfBytes = savePdfDocument(pdfium, docHandle);
+        const { pdfium, docHandle, pages } = runtime.requireDoc();
+        const annotations =
+          request.options?.includeAnnotations === true
+            ? (() => {
+                const { core, storeHandle } = runtime.requireStore();
+                return listStoreAnnotations(core, storeHandle);
+              })()
+            : [];
+        const pdfBytes = bakeAnnotationsAndSave(
+          pdfium,
+          docHandle,
+          pages,
+          annotations,
+          request.options,
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
         ]);
+        return;
+      }
+      case "getFormFields": {
+        const { pdfium, docHandle, pages } = runtime.requireDoc();
+        const page = pages[request.pageIndex];
+        const fields = page
+          ? extractPageFormFields(pdfium, docHandle, request.pageIndex, page.width, page.height)
+          : [];
+        workerSelf.postMessage({ id: request.id, ok: true, type: "getFormFields", fields });
+        return;
+      }
+      case "setFormFieldValue": {
+        const { pdfium, docHandle } = runtime.requireDoc();
+        const updated = updatePageFormFieldValue(
+          pdfium,
+          docHandle,
+          request.pageIndex,
+          request.annotIndex,
+          request.value,
+        );
+        workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
         return;
       }
       case "applyRedactions": {

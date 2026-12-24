@@ -9,10 +9,12 @@ import type {
   DocumentAdapter,
   DocumentInfo,
   EngineOptions,
+  FormField,
   LoadedDocumentSource,
   PageInfo,
   PageTextContent,
   RenderOptions,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../types.js";
@@ -204,9 +206,23 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return docInfo;
   }
 
-  async saveDocument(): Promise<Uint8Array> {
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     this.ensureLoaded();
-    return this.workerClient.saveDocument();
+    return this.workerClient.saveDocument(options);
+  }
+
+  async getFormFields(pageIndex: number): Promise<FormField[]> {
+    this.ensureLoaded();
+    return this.workerClient.getFormFields(pageIndex);
+  }
+
+  async setFormFieldValue(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+  ): Promise<boolean> {
+    this.ensureLoaded();
+    return this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {

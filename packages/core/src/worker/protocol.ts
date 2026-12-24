@@ -7,8 +7,10 @@ import type {
 import type { VellumErrorCode } from "../errors.js";
 import type {
   DocumentInfo,
+  FormField,
   PageTextContent,
   Rotation,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../types.js";
@@ -41,8 +43,16 @@ export type WorkerRequest =
   | { id: number; type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }
   | { id: number; type: "movePage"; fromIndex: number; toIndex: number }
   | { id: number; type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
-  | { id: number; type: "saveDocument" }
+  | { id: number; type: "saveDocument"; options?: SaveDocumentOptions }
   | { id: number; type: "applyRedactions"; regions: RedactionRegion[] }
+  | { id: number; type: "getFormFields"; pageIndex: number }
+  | {
+      id: number;
+      type: "setFormFieldValue";
+      pageIndex: number;
+      annotIndex: number;
+      value: string | boolean;
+    }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -65,6 +75,8 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "pageOp"; document: DocumentInfo }
   | { id: number; ok: true; type: "saveDocument"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "applyRedactions"; result: RedactionResult }
+  | { id: number; ok: true; type: "getFormFields"; fields: FormField[] }
+  | { id: number; ok: true; type: "setFormFieldValue"; updated: boolean }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

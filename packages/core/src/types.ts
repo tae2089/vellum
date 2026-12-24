@@ -81,6 +81,26 @@ export interface SearchResult {
   matches: SearchMatch[];
 }
 
+export type FormFieldType = "text" | "checkbox" | "radio" | "select" | "unknown";
+
+export interface FormField {
+  id: string;
+  pageIndex: number;
+  annotIndex: number;
+  name: string;
+  type: FormFieldType;
+  rect: NormalizedRect;
+  value: string;
+  checked: boolean;
+  options: string[];
+  readOnly: boolean;
+}
+
+export interface SaveDocumentOptions {
+  includeAnnotations?: boolean;
+  flatten?: boolean;
+}
+
 export interface DocumentAdapter {
   readonly id: string;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
@@ -103,8 +123,14 @@ export interface DocumentAdapter {
   rotatePage?(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo>;
   movePage?(fromIndex: number, toIndex: number): Promise<DocumentInfo>;
   mergeDocument?(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo>;
-  saveDocument?(): Promise<Uint8Array>;
+  saveDocument?(options?: SaveDocumentOptions): Promise<Uint8Array>;
   applyRedactions?(regions: RedactionRegion[]): Promise<RedactionResult>;
+  getFormFields?(pageIndex: number): Promise<FormField[]>;
+  setFormFieldValue?(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+  ): Promise<boolean>;
   dispose(): void;
 }
 

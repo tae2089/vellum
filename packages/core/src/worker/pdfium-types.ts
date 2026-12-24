@@ -100,6 +100,57 @@ export interface PdfiumModule {
   _FPDFPath_SetDrawMode(obj: number, fillmode: number, stroke: number): number;
   _FPDFPage_InsertObject(page: number, obj: number): void;
   _FPDFPage_GenerateContent(page: number): number;
+  _FPDF_CreateNewDocument(): number;
+  _FPDFDOC_InitFormFillEnvironment(doc: number, formInfoPtr: number): number;
+  _FPDFDOC_ExitFormFillEnvironment(formHandle: number): void;
+  _FPDFPage_GetAnnotCount(page: number): number;
+  _FPDFPage_GetAnnot(page: number, index: number): number;
+  _FPDFPage_CloseAnnot(annot: number): void;
+  _FPDFPage_CreateAnnot(page: number, subtype: number): number;
+  _FPDFPage_Flatten(page: number, nFlag: number): number;
+  _FPDFAnnot_GetSubtype(annot: number): number;
+  _FPDFAnnot_GetRect(annot: number, rectPtr: number): number;
+  _FPDFAnnot_SetRect(annot: number, rectPtr: number): number;
+  _FPDFAnnot_SetColor(
+    annot: number,
+    type: number,
+    r: number,
+    g: number,
+    b: number,
+    a: number,
+  ): number;
+  _FPDFAnnot_SetStringValue(annot: number, keyPtr: number, valuePtr: number): number;
+  _FPDFAnnot_SetAP(annot: number, appearanceMode: number, valuePtr: number): number;
+  _FPDFAnnot_AddInkStroke(annot: number, pointsPtr: number, pointCount: number): number;
+  _FPDFAnnot_GetFormFieldType(formHandle: number, annot: number): number;
+  _FPDFAnnot_GetFormFieldName(
+    formHandle: number,
+    annot: number,
+    bufPtr: number,
+    bufLen: number,
+  ): number;
+  _FPDFAnnot_GetFormFieldValue(
+    formHandle: number,
+    annot: number,
+    bufPtr: number,
+    bufLen: number,
+  ): number;
+  _FPDFAnnot_GetFormFieldFlags(formHandle: number, annot: number): number;
+  _FPDFAnnot_IsChecked(formHandle: number, annot: number): number;
+  _FPDFAnnot_GetOptionCount(formHandle: number, annot: number): number;
+  _FPDFAnnot_GetOptionLabel(
+    formHandle: number,
+    annot: number,
+    index: number,
+    bufPtr: number,
+    bufLen: number,
+  ): number;
+  _FPDFAnnot_GetFormFieldExportValue(
+    formHandle: number,
+    annot: number,
+    bufPtr: number,
+    bufLen: number,
+  ): number;
   addFunction(fn: (...args: number[]) => number, sig: string): number;
   removeFunction(ptr: number): void;
   HEAPU8: Uint8Array;

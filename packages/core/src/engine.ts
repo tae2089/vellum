@@ -13,10 +13,12 @@ import type {
   DocumentInfo,
   DocumentSource,
   EngineOptions,
+  FormField,
   LoadDocumentOptions,
   PageTextContent,
   RenderOptions,
   Rotation,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
   ViewerState,
@@ -305,7 +307,7 @@ export class VellumEngine {
     return this.applyDocumentUpdate(await adapter.mergeDocument(resolved.bytes, resolved.fileName));
   }
 
-  async saveDocument(): Promise<Uint8Array> {
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     const adapter = this.requireAdapter();
     if (!adapter.saveDocument) {
       throw new VellumError(
@@ -313,7 +315,23 @@ export class VellumEngine {
         "Active adapter does not support saving documents.",
       );
     }
-    return adapter.saveDocument();
+    return adapter.saveDocument(options);
+  }
+
+  async getFormFields(pageIndex: number): Promise<FormField[]> {
+    const adapter = this.requireAdapter();
+    if (!adapter.getFormFields) return [];
+    return adapter.getFormFields(pageIndex);
+  }
+
+  async setFormFieldValue(
+    pageIndex: number,
+    annotIndex: number,
+    value: string | boolean,
+  ): Promise<boolean> {
+    const adapter = this.requireAdapter();
+    if (!adapter.setFormFieldValue) return false;
+    return adapter.setFormFieldValue(pageIndex, annotIndex, value);
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
