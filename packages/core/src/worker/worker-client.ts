@@ -10,6 +10,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfSignatureReport,
   Rotation,
   SaveDocumentOptions,
   SearchOptions,
@@ -55,6 +56,7 @@ type RequestPayload =
   | { type: "setFormFieldValue"; pageIndex: number; annotIndex: number; value: string | boolean }
   | { type: "getPageLinks"; pageIndex: number }
   | { type: "extractPages"; pageIndices: number[] }
+  | { type: "verifySignatures" }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -300,6 +302,14 @@ export class PdfWorkerClient {
       );
     }
     return res.result;
+  }
+
+  async verifySignatures(): Promise<PdfSignatureReport> {
+    const res = await this.send({ type: "verifySignatures" });
+    if (res.type !== "verifySignatures") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for verifySignatures.");
+    }
+    return res.report;
   }
 
   async close(): Promise<void> {

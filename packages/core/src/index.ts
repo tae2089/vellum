@@ -43,6 +43,8 @@ export type {
   PageInfo,
   PageLink,
   PageTextContent,
+  PdfSignatureInfo,
+  PdfSignatureReport,
   RenderOptions,
   Rotation,
   SaveDocumentOptions,

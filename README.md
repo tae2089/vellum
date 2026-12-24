@@ -8,15 +8,15 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
 - **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
 
-## Key Features (Phases 1–8)
+## Key Features (Phases 1–12)
 
-- **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines) and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
+- **Document Rendering & Layouts**: Client-side PDF (Korean/CJK fonts & outlines), **HWPX / DOCX** (`OfficeDocumentAdapter`), and Images (`PNG`, `JPG`, `WebP`, `GIF`), virtualized viewport with bounded LRU canvas cache (`12–16` pages), **Continuous / Single / Facing (2-up)** view modes, **Fit Width / Fit Page**, zoom, rotation, dark mode, and drag-and-drop.
 - **URL Loading, Streaming & Password PDF**: Custom `headers`, `credentials`, `AbortSignal`, download progress bar, `HEAD` + HTTP `206` Range chunked loading with automatic streaming `GET` fallback, and accessible `<vellum-password-modal>` for encrypted PDFs.
-- **Text Layer, Search & PDF Links**: Selectable transparent text overlay, multi-page keyword search with highlighting/navigation, and clickable internal page-jump & safe external `http(s)` PDF links.
+- **Text Layer, Rust Search Index & PDF Links**: Selectable transparent text overlay, Rust-backed inverted-index search with `wholeWord` and lightweight `regex` options, match highlighting/navigation, and clickable internal page-jump & safe external `http(s)` PDF links.
 - **Annotations & Native / Flatten Export**: Highlight, **underline**, **strikethrough**, rectangle, ink, **free text**, sticky note, and signature annotations with Rust-backed Undo/Redo command stack, bidirectional **XFDF** / **JSON** import & export, and non-destructive cloned-doc **Flatten PDF** export.
 - **AcroForm Editing**: Interactive HTML overlay for PDF text, checkbox, radio, and select widgets with persistent `saveDocument()` updates.
 - **Page Manipulation & Split/Extract**: Rotate, reorder, delete, merge PDFs, and **extract selected pages** (`extractPages([i])`) into standalone PDF binaries.
-- **Signatures & Redaction**: Draw or upload image signatures with XFDF `<stamp><imagedata>` round-trip; two-stage permanent PDF redaction, **bulk search-match redaction** (`redactSearchMatches`), and recursive **Form XObject** sub-object deletion.
+- **Signatures, Verification & Redaction**: Draw or upload image signatures with XFDF `<stamp><imagedata>` round-trip; Rust **SHA-256 + `/ByteRange` digital signature verification** (`verifySignatures()`), two-stage permanent PDF redaction, **bulk search-match redaction** (`redactSearchMatches`), recursive **Form XObject** sub-object deletion, and Rust **character-level content-stream redaction**.
 - **Print, Accessibility & i18n**: High-DPI print pipeline, keyboard shortcuts (`Ctrl/Cmd+F`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`/`Ctrl/Cmd+Y`, `Delete`/`Backspace`, `Escape`), ARIA roles/labels, and `ko`/`en` localization bundles.
 
 ## Usage
@@ -67,14 +67,14 @@ const savedBytes = await engine.saveDocument();
 
 ## Monorepo Packages
 
-| Package / Crate      | Description                                                                                    |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `crates/vellum-core` | Pure Rust domain IR (documents, pages, annotations), XFDF/JSON serialization, Undo/Redo stack  |
-| `crates/vellum-wasm` | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)              |
-| `@vellum/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors |
-| `@vellum/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts             |
-| `@vellum/react`      | Thin React wrapper around `<vellum-viewer>`                                                    |
-| `@vellum/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                    |
+| Package / Crate      | Description                                                                                                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/vellum-core` | Pure Rust domain IR (documents, pages, annotations, HWPX/DOCX), XFDF/JSON, Undo/Redo, inverted-index/regex search, SHA-256 signature verification, content-stream redaction |
+| `crates/vellum-wasm` | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)                                                                                           |
+| `@vellum/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
+| `@vellum/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
+| `@vellum/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
+| `@vellum/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
 
 ## Host Security Headers (`SharedArrayBuffer`)
 

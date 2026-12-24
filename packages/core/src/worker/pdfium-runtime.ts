@@ -3,6 +3,7 @@ import type {
   DocumentInfo,
   PageInfo,
   PageTextContent,
+  PdfSignatureReport,
   Rotation,
   SearchOptions,
   SearchResult,
@@ -18,6 +19,7 @@ import {
   searchWithRustIndex,
   setSearchIndexPage,
 } from "./search-index-bridge.js";
+import { verifyPdfSignaturesViaRust } from "./security-bridge.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -94,6 +96,7 @@ export class PdfiumRuntime {
   private core: VellumCoreModule | null = null;
   private docHandle = 0;
   private docBytesPtr = 0;
+  private docBytesLength = 0;
   private storeHandle = 0;
   private searchIndexHandle = 0;
   private readonly indexedPages = new Set<number>();
@@ -160,6 +163,7 @@ export class PdfiumRuntime {
       }
       this.docHandle = handle;
       this.docBytesPtr = dataPtr;
+      this.docBytesLength = bytes.byteLength;
       this.storeHandle = core._vellum_rs_store_create();
       this.searchIndexHandle = createSearchIndex(core);
       this.indexedPages.clear();
@@ -351,6 +355,7 @@ export class PdfiumRuntime {
     if (this.pdfium && this.docBytesPtr) {
       this.pdfium._free(this.docBytesPtr);
       this.docBytesPtr = 0;
+      this.docBytesLength = 0;
     }
     if (this.core && this.storeHandle) {
       this.core._vellum_rs_store_destroy(this.storeHandle);
@@ -363,6 +368,15 @@ export class PdfiumRuntime {
     }
     this.indexedPages.clear();
     this.pages = [];
+  }
+
+  verifySignatures(): PdfSignatureReport {
+    const { pdfium, core } = this.requireModules();
+    if (!this.docHandle || !this.docBytesPtr || this.docBytesLength === 0) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    const bytes = pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
+    return verifyPdfSignaturesViaRust(core, bytes);
   }
 
   requireStore(): { core: VellumCoreModule; storeHandle: number } {
