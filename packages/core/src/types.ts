@@ -193,6 +193,7 @@ export interface PdfSignatureInfo {
   revocationSource?: RevocationSource;
   revocationReason?: string;
   timestampToken?: SignatureTimestampInfo | null;
+  timestampError?: string;
   ltvEnabled?: boolean;
 }
 
