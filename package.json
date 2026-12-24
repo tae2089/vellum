@@ -12,16 +12,18 @@
     "dev:vue": "pnpm --filter @vellum/demo-vue dev",
     "typecheck": "pnpm -r typecheck",
     "test:rust": "cargo test --workspace",
+    "test:ts": "vitest run",
     "lint:ts": "biome check .",
     "format:ts": "biome check --write .",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "verify:boundaries": "node scripts/check-boundaries.mjs",
-    "verify": "pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm typecheck",
+    "verify": "pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm test:ts && pnpm typecheck",
     "clean": "rm -rf packages/*/dist apps/*/dist .cache/cargo-target"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "typescript": "^5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2"
   }
 }
