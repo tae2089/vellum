@@ -1,0 +1,126 @@
+import { VellumError } from "../errors.js";
+import type { DocumentInfo, Rotation } from "../types.js";
+import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
+
+interface PendingRequest {
+  resolve: (value: WorkerSuccessResponse) => void;
+  reject: (reason: unknown) => void;
+}
+
+type RequestPayload =
+  | { type: "init"; wasmBaseUrl: string }
+  | { type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
+  | {
+      type: "render";
+      pageIndex: number;
+      pixelWidth: number;
+      pixelHeight: number;
+      rotation: Rotation;
+    }
+  | { type: "exportXfdf" }
+  | { type: "close" };
+
+export class PdfWorkerClient {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private pending = new Map<number, PendingRequest>();
+
+  private ensureWorker(): Worker {
+    if (this.worker) {
+      return this.worker;
+    }
+    const worker = new Worker(new URL("./pdf-worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      const response = event.data;
+      const entry = this.pending.get(response.id);
+      if (!entry) {
+        return;
+      }
+      this.pending.delete(response.id);
+      if (response.ok) {
+        entry.resolve(response);
+      } else {
+        entry.reject(new VellumError(response.code, response.message));
+      }
+    };
+    worker.onerror = (event) => {
+      const error = new VellumError(
+        "WASM_LOAD_FAILED",
+        event.message || "PDF worker encountered an unhandled error.",
+      );
+      this.rejectAll(error);
+    };
+    this.worker = worker;
+    return worker;
+  }
+
+  private send(
+    payload: RequestPayload,
+    transfer: Transferable[] = [],
+  ): Promise<WorkerSuccessResponse> {
+    const worker = this.ensureWorker();
+    const id = this.nextId++;
+    const message = { ...payload, id } as WorkerRequest;
+    return new Promise<WorkerSuccessResponse>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      worker.postMessage(message, transfer);
+    });
+  }
+
+  async init(wasmBaseUrl: string): Promise<string> {
+    const res = await this.send({ type: "init", wasmBaseUrl });
+    return res.type === "init" ? res.engineVersion : "unknown";
+  }
+
+  async open(bytes: Uint8Array, fileName: string, password?: string): Promise<DocumentInfo> {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const res = await this.send({ type: "open", bytes: copy.buffer, fileName, password }, [
+      copy.buffer,
+    ]);
+    if (res.type !== "open") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for open.");
+    }
+    return res.document;
+  }
+
+  async render(
+    pageIndex: number,
+    pixelWidth: number,
+    pixelHeight: number,
+    rotation: Rotation,
+  ): Promise<Uint8ClampedArray<ArrayBuffer>> {
+    const res = await this.send({ type: "render", pageIndex, pixelWidth, pixelHeight, rotation });
+    if (res.type !== "render") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for render.");
+    }
+    return new Uint8ClampedArray(res.pixels);
+  }
+
+  async exportXfdf(): Promise<string> {
+    const res = await this.send({ type: "exportXfdf" });
+    return res.type === "exportXfdf" ? res.xfdf : "";
+  }
+
+  async close(): Promise<void> {
+    if (!this.worker) {
+      return;
+    }
+    await this.send({ type: "close" });
+  }
+
+  dispose(): void {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.rejectAll(new VellumError("DOCUMENT_NOT_LOADED", "PDF worker was terminated."));
+  }
+
+  private rejectAll(error: Error): void {
+    for (const entry of this.pending.values()) {
+      entry.reject(error);
+    }
+    this.pending.clear();
+  }
+}
