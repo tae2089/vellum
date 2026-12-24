@@ -17,6 +17,7 @@ import {
 } from "./annotation-store-bridge.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { exportWithOptionalEncryption } from "./pdf-worker-save.js";
+import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
@@ -263,6 +264,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           annotations,
           request.options,
           password,
+          await prepareAnnotationImages(annotations),
         );
         const scrubbed =
           redactedFieldNames.size > 0
