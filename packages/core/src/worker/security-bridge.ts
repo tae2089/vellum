@@ -80,6 +80,43 @@ export function validatePdfComplianceViaRust(
   }
 }
 
+export interface DuplicateStreamMapping {
+  duplicateObj: number;
+  canonicalObj: number;
+  sha256: string;
+}
+
+export interface PdfGcReport {
+  totalObjects: number;
+  reachableObjects: number;
+  unreachableObjectNumbers: number[];
+  duplicateStreams: DuplicateStreamMapping[];
+}
+
+/**
+ * Analyzes indirect PDF objects for reachability GC and SHA-256 duplicate streams via
+ * Rust WASM. Returns `null` when running against an older prebuilt `.wasm` lacking the symbol.
+ */
+export function analyzePdfGcViaRust(
+  core: VellumCoreModule,
+  pdfBytes: Uint8Array,
+): PdfGcReport | null {
+  if (pdfBytes.byteLength === 0 || typeof core._vellum_rs_analyze_pdf_gc !== "function") {
+    return null;
+  }
+  const ptr = checkedMalloc(core, pdfBytes.byteLength, "PDF GC analysis bytes");
+  let outPtr = 0;
+  try {
+    core.HEAPU8.set(pdfBytes, ptr);
+    outPtr = core._vellum_rs_analyze_pdf_gc(ptr, pdfBytes.byteLength);
+    if (!outPtr) return null;
+    return JSON.parse(core.UTF8ToString(outPtr)) as PdfGcReport;
+  } finally {
+    if (outPtr) core._vellum_rs_free_string(outPtr);
+    core._free(ptr);
+  }
+}
+
 export function redactContentStreamViaRust(
   core: VellumCoreModule,
   stream: string,
