@@ -1,8 +1,19 @@
-import { type DocumentSource, type PageInfo, VellumEngine, type ViewerState } from "@vellum/core";
+import {
+  type DocumentSource,
+  getMessages,
+  type PageInfo,
+  VellumEngine,
+  type VellumLocale,
+  type ViewerState,
+} from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { renderViewerSidebar, type SidebarTab } from "./components/viewer-sidebar.js";
 import { renderViewerToolbar } from "./components/viewer-toolbar.js";
+import {
+  DEFAULT_MAX_CACHED_PAGES,
+  PageCacheController,
+} from "./controllers/page-cache-controller.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
 export type ViewerTheme = "light" | "dark";
@@ -13,6 +24,12 @@ export class VellumViewerElement extends LitElement {
 
   @property({ type: String, reflect: true })
   theme: ViewerTheme = "light";
+
+  @property({ type: String })
+  locale: VellumLocale = "en";
+
+  @property({ type: Number, attribute: "max-cached-pages" })
+  maxCachedPages = DEFAULT_MAX_CACHED_PAGES;
 
   @property({ type: String, attribute: "assets-path" })
   assetsPath = "/vellum-assets";
@@ -32,11 +49,13 @@ export class VellumViewerElement extends LitElement {
   private engine!: VellumEngine;
   private unsubscribe: (() => void) | null = null;
   private observer: IntersectionObserver | null = null;
-  private renderedPages = new Set<number>();
+  private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
+  private readonly inflightPages = new Set<number>();
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.engine = new VellumEngine({ assetsPath: this.assetsPath });
+    this.pageCache.setLimit(this.maxCachedPages);
+    this.engine = new VellumEngine({ assetsPath: this.assetsPath, locale: this.locale });
     this.unsubscribe = this.engine.subscribe((next) => {
       this.viewerState = next;
     });
@@ -48,11 +67,16 @@ export class VellumViewerElement extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.observer?.disconnect();
+    this.pageCache.clear();
+    this.inflightPages.clear();
     this.unsubscribe?.();
     this.engine?.dispose();
   }
 
   protected updated(changed: Map<string, unknown>): void {
+    if (changed.has("maxCachedPages")) {
+      this.pageCache.setLimit(this.maxCachedPages);
+    }
     if (changed.has("src") && this.src) {
       void this.loadDocument(this.src);
     }
@@ -66,7 +90,7 @@ export class VellumViewerElement extends LitElement {
   }
 
   async loadDocument(source: DocumentSource): Promise<void> {
-    this.renderedPages.clear();
+    this.clearPageCache();
     try {
       const doc = await this.engine.load(source);
       this.dispatchEvent(
@@ -98,12 +122,17 @@ export class VellumViewerElement extends LitElement {
     );
   }
 
+  private clearPageCache(): void {
+    this.pageCache.clear();
+    this.inflightPages.clear();
+  }
+
   private setupVirtualObserver(forceRerender = false): void {
     const viewport = this.renderRoot.querySelector<HTMLElement>(".viewport");
     if (!viewport || !this.viewerState?.document) return;
 
     if (forceRerender) {
-      this.renderedPages.clear();
+      this.clearPageCache();
     }
 
     this.observer?.disconnect();
@@ -114,7 +143,11 @@ export class VellumViewerElement extends LitElement {
           const idx = Number(el.dataset.page);
           if (!Number.isFinite(idx)) continue;
           if (entry.isIntersecting) {
-            void this.renderVisiblePage(idx, el);
+            if (this.pageCache.has(idx)) {
+              this.pageCache.touch(idx);
+            } else {
+              void this.renderVisiblePage(idx, el);
+            }
           }
         }
       },
@@ -128,14 +161,17 @@ export class VellumViewerElement extends LitElement {
   }
 
   private async renderVisiblePage(pageIndex: number, slot: HTMLElement): Promise<void> {
-    if (this.renderedPages.has(pageIndex)) return;
+    if (this.pageCache.has(pageIndex) || this.inflightPages.has(pageIndex)) return;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas) return;
-    this.renderedPages.add(pageIndex);
+    this.inflightPages.add(pageIndex);
     try {
       await this.engine.renderPage(pageIndex, canvas);
+      this.pageCache.markRendered(pageIndex, canvas);
     } catch {
-      this.renderedPages.delete(pageIndex);
+      this.pageCache.remove(pageIndex);
+    } finally {
+      this.inflightPages.delete(pageIndex);
     }
   }
 
@@ -161,7 +197,7 @@ export class VellumViewerElement extends LitElement {
   }
 
   private triggerRerender(): void {
-    this.renderedPages.clear();
+    this.clearPageCache();
     void this.updateComplete.then(() => {
       this.setupVirtualObserver(true);
       void this.renderThumbnails();
@@ -216,9 +252,10 @@ export class VellumViewerElement extends LitElement {
   private renderViewportContent() {
     const st = this.viewerState;
     const doc = st?.document;
+    const messages = getMessages(this.locale).ui;
 
     if (st?.loading) {
-      return html`<div class="empty-state">Loading document...</div>`;
+      return html`<div class="empty-state">${messages.loadingDocument}</div>`;
     }
     if (st?.error) {
       return html`<div class="error-banner"><strong>Error:</strong> ${st.error}</div>`;
@@ -235,7 +272,7 @@ export class VellumViewerElement extends LitElement {
     return html`
       <div class="empty-state">
         <strong>Vellum WebViewer</strong><br />
-        Drop a PDF or image (PNG / JPG / WebP) here, or click <b>Open File</b>.
+        ${messages.emptyHint}
       </div>
     `;
   }
@@ -243,10 +280,12 @@ export class VellumViewerElement extends LitElement {
   render() {
     const st = this.viewerState;
     const doc = st?.document ?? null;
+    const messages = getMessages(this.locale).ui;
 
     return html`
       ${renderViewerToolbar({
         viewerState: st,
+        messages,
         sidebarOpen: this.sidebarOpen,
         theme: this.theme,
         onToggleSidebar: () => {
@@ -275,6 +314,7 @@ export class VellumViewerElement extends LitElement {
           this.sidebarOpen
             ? renderViewerSidebar({
                 document: doc,
+                messages,
                 currentPage: st?.currentPage ?? 1,
                 activeTab: this.sidebarTab,
                 onSelectTab: (tab) => {
