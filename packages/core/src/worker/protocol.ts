@@ -17,6 +17,8 @@ import type {
   SearchResult,
 } from "../types.js";
 
+import type { TileRenderRequest } from "./pdfium-tile.js";
+
 export type WorkerRequest =
   | { id: number; type: "init"; wasmBaseUrl: string }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
@@ -28,6 +30,7 @@ export type WorkerRequest =
       pixelHeight: number;
       rotation: Rotation;
     }
+  | ({ id: number; type: "renderTile" } & TileRenderRequest)
   | { id: number; type: "getPageText"; pageIndex: number }
   | { id: number; type: "search"; query: string; options?: SearchOptions }
   | { id: number; type: "addAnnotation"; annotation: Annotation }
@@ -64,6 +67,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "init"; engineVersion: string }
   | { id: number; ok: true; type: "open"; document: DocumentInfo }
   | { id: number; ok: true; type: "render"; width: number; height: number; pixels: ArrayBuffer }
+  | { id: number; ok: true; type: "renderTile"; width: number; height: number; pixels: ArrayBuffer }
   | { id: number; ok: true; type: "getPageText"; content: PageTextContent }
   | { id: number; ok: true; type: "search"; result: SearchResult }
   | { id: number; ok: true; type: "addAnnotation"; annotationId: string }

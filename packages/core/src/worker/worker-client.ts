@@ -16,6 +16,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import type { TileRenderRequest } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
 interface PendingRequest {
@@ -36,6 +37,7 @@ type RequestPayload =
       pixelHeight: number;
       rotation: Rotation;
     }
+  | ({ type: "renderTile" } & TileRenderRequest)
   | { type: "getPageText"; pageIndex: number }
   | { type: "search"; query: string; options?: SearchOptions }
   | { type: "addAnnotation"; annotation: Annotation }
@@ -164,6 +166,18 @@ export class PdfWorkerClient {
       throw new VellumError("UNKNOWN", "Unexpected worker response for render.");
     }
     return new Uint8ClampedArray(res.pixels);
+  }
+
+  async renderTile(req: TileRenderRequest): Promise<{
+    width: number;
+    height: number;
+    pixels: Uint8ClampedArray<ArrayBuffer>;
+  }> {
+    const res = await this.send({ type: "renderTile", ...req });
+    if (res.type !== "renderTile") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for renderTile.");
+    }
+    return { width: res.width, height: res.height, pixels: new Uint8ClampedArray(res.pixels) };
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
