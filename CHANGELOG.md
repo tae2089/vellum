@@ -2,7 +2,9 @@
 
 All notable changes to **Vellum** will be documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
+
+Major feature release adding Rust-backed inverted-index/regex search, HWPX/DOCX/HWP 5.0 support (`@rhwp/core`), digital signature verification, content-stream precision redaction, search/signature UI exposure, and large-PDF performance benchmarks.
 
 ### Added
 
@@ -10,6 +12,8 @@ All notable changes to **Vellum** will be documented in this file.
 - **Phase 11 — Rust HWPX/DOCX Parser & `OfficeDocumentAdapter`**: Added zero-dependency `office.rs` + `office_ffi.rs` (`_vellum_rs_parse_office_xml`), minimal ZIP reader (`office-zip.ts`, Stored/Deflate), and `OfficeDocumentAdapter` registered in `VellumEngine`.
 - **Phase 12 — Rust PDF Signature Verification & Content-Stream Redaction**: Added zero-dependency FIPS 180-4 `sha256.rs`, `/ByteRange` + `/Contents` PKCS#7 structural verifier (`signature_verify.rs`), character-level `BT ... ET` literal-string redactor (`content_stream.rs`), `security_ffi.rs`, `security-bridge.ts`, and `VellumEngine.verifySignatures()` Worker RPC.
 - **Phase 13 — Dedicated Worker HWP 5.0 / HWPX / HML Engine (`@rhwp/core`, MIT)**: Added `pnpm sync:rhwp` (`scripts/sync-rhwp-assets.mjs`), `rhwp.js`/`rhwp_bg.wasm` boundary isolation (Rules 3 & 5), lazy-loaded HWP Worker runtime/client (`hwp-protocol.ts`, `hwp-runtime.ts`, `hwp-worker.ts`, `hwp-worker-client.ts`), `HwpWasmDocumentAdapter` (SVG→`<canvas>`, text layer, search, password detection), toolbar `accept` support, HWP 5.0 fixture, and Playwright E2E (`hwp-viewer.spec.ts`).
+- **Phase 14 — Search Options & Signature Verification UI**: Added `Whole Word` / `Regex` accessible search bar toggles (`aria-pressed`, `ko`/`en` i18n), toolbar digital signature status badge (`Signature Valid` / `Modified After Signing`), expandable SHA-256 digest details panel (`signature-status.ts`), and Playwright E2E (`search-options-and-signature.spec.ts`).
+- **Performance Benchmarks (`#87`)**: Added `scripts/run-perf-benchmark.mjs` (`pnpm bench:pdf`) and `docs/BENCHMARKS.md` baseline (500p text PDF: `140–177 ms` TTFP, `4–8 ms` Rust search, `14` active LRU canvases; 20.6 MB image PDF: `99–129 ms` HTTP `206` Range TTFP).
 
 ## [0.1.0] - 2026-12-24
 
