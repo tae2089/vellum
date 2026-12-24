@@ -139,5 +139,7 @@ export const enMessages: VellumMessages = {
     docxEditorSave: "Save DOCX",
     docxEditorCancel: "Cancel",
     docxEditorParagraph: "Paragraph",
+    a11yStatusRegion: "Document status announcements",
+    a11yDialogEscapeHint: "Press Escape to close",
   },
 };

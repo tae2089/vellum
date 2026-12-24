@@ -7,6 +7,7 @@ import type {
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
+import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
 import {
   type AnnotationReviewPanelProps,
   renderAnnotationReviewPanel,
@@ -68,9 +69,20 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
   const isPdf = doc?.mimeType === "application/pdf";
 
+  const tabOrder: SidebarTab[] = ["thumbnails", "outline", "comments"];
+  const onTabKeyDown = (event: KeyboardEvent) => {
+    const bar = event.currentTarget as HTMLElement;
+    const buttons = Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const cur = tabOrder.indexOf(activeTab);
+    handleRovingTabKeyDown(buttons, Math.max(0, cur), event, (idx) => {
+      const next = tabOrder[idx];
+      if (next) onSelectTab(next);
+    });
+  };
+
   return html`
     <aside class="sidebar" part="sidebar" aria-label=${messages.pages}>
-      <div class="sidebar-tabs" role="tablist" aria-label=${messages.pages}>
+      <div class="sidebar-tabs" role="tablist" aria-label=${messages.pages} @keydown=${onTabKeyDown}>
         <button
           class="sidebar-tab ${activeTab === "thumbnails" ? "active" : ""}"
           role="tab"

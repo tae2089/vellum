@@ -1,6 +1,7 @@
 import type { VellumUiMessages } from "@vellum/core";
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { takeSelectedFile } from "../controllers/document-io.js";
 
 @customElement("vellum-signature-modal")
@@ -101,6 +102,18 @@ export class VellumSignatureModalElement extends LitElement {
   @state() private hasInk = false;
   private drawing = false;
   private uploadedDataUrl: string | null = null;
+  private previousFocus: HTMLElement | null = null;
+
+  protected firstUpdated(): void {
+    this.previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.renderRoot.querySelector<HTMLButtonElement>('[data-sig-action="close"]')?.focus();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.previousFocus?.focus?.();
+  }
 
   private getCanvas(): HTMLCanvasElement | null {
     return this.renderRoot.querySelector<HTMLCanvasElement>(".signature-canvas");
@@ -204,7 +217,14 @@ export class VellumSignatureModalElement extends LitElement {
       <div class="signature-backdrop" @click=${(e: Event) => {
         if (e.target === e.currentTarget) this.handleClose();
       }}>
-        <div class="signature-dialog" role="dialog" aria-modal="true" aria-label=${m.signature}>
+        <div
+          class="signature-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label=${m.signature}
+          aria-description=${m.a11yDialogEscapeHint}
+          @keydown=${(e: KeyboardEvent) => trapFocusInContainer(this.renderRoot, e, () => this.handleClose())}
+        >
           <div class="signature-header">
             <span>${m.signature}</span>
             <button data-sig-action="close" @click=${this.handleClose}>${m.close}</button>

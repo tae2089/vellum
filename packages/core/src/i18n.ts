@@ -127,6 +127,8 @@ export interface VellumUiMessages {
   docxEditorSave: string;
   docxEditorCancel: string;
   docxEditorParagraph: string;
+  a11yStatusRegion: string;
+  a11yDialogEscapeHint: string;
 }
 
 export interface VellumMessages {
