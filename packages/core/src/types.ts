@@ -119,9 +119,33 @@ export interface EngineOptions {
   locale?: VellumLocale;
 }
 
+export interface LoadProgress {
+  loaded: number;
+  total: number | null;
+  ratio: number | null;
+}
+
+export interface LoadDocumentOptions {
+  /** Additional HTTP headers for URL document requests (e.g., Authorization). */
+  headers?: Record<string, string>;
+  /** Fetch credentials mode for URL document requests. */
+  credentials?: RequestCredentials;
+  /** AbortSignal to cancel URL downloading. */
+  signal?: AbortSignal;
+  /** Optional password for encrypted PDFs. */
+  password?: string;
+  /** Enable HEAD + HTTP 206 Range chunk downloads when supported (default: true). */
+  enableRangeStreaming?: boolean;
+  /** Chunk size in bytes for HTTP Range requests (default: 512 KiB). */
+  rangeChunkSize?: number;
+  /** Incremental download progress callback. */
+  onProgress?: (progress: LoadProgress) => void;
+}
+
 export interface ViewerState {
   loaded: boolean;
   loading: boolean;
+  loadProgress: LoadProgress | null;
   error: string | null;
   errorCode: VellumErrorCode | null;
   document: DocumentInfo | null;

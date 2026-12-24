@@ -4,6 +4,7 @@ export interface PdfiumModule {
   _free(ptr: number): void;
   _FPDF_InitLibrary(): void;
   _FPDF_LoadMemDocument(dataPtr: number, length: number, passwordPtr: number): number;
+  _FPDF_GetLastError(): number;
   _FPDF_CloseDocument(doc: number): void;
   _FPDF_GetPageCount(doc: number): number;
   _FPDF_GetPageSizeByIndex(doc: number, pageIndex: number, outW: number, outH: number): number;

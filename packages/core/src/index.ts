@@ -10,6 +10,7 @@ export type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+export { resolveDocumentSource } from "./document-loader.js";
 export { VellumEngine } from "./engine.js";
 export {
   toVellumError,
@@ -31,7 +32,9 @@ export type {
   DocumentInfo,
   DocumentSource,
   EngineOptions,
+  LoadDocumentOptions,
   LoadedDocumentSource,
+  LoadProgress,
   NormalizedRect,
   OutlineItem,
   PageInfo,

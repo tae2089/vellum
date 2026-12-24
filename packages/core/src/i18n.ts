@@ -49,6 +49,13 @@ export interface VellumUiMessages {
   redact: string;
   applyRedactions: string;
   redacting: string;
+  passwordRequired: string;
+  passwordPrompt: string;
+  passwordPlaceholder: string;
+  incorrectPassword: string;
+  unlock: string;
+  cancel: string;
+  downloading: string;
 }
 
 export interface VellumMessages {
@@ -122,6 +129,13 @@ export const koMessages: VellumMessages = {
     redact: "영구 삭제",
     applyRedactions: "삭제 적용",
     redacting: "적용 중...",
+    passwordRequired: "비밀번호 필요",
+    passwordPrompt: "이 PDF는 암호로 보호되어 있습니다. 비밀번호를 입력하세요.",
+    passwordPlaceholder: "비밀번호 입력",
+    incorrectPassword: "비밀번호가 올바르지 않습니다.",
+    unlock: "열기",
+    cancel: "취소",
+    downloading: "다운로드 중...",
   },
 };
 
@@ -191,6 +205,13 @@ export const enMessages: VellumMessages = {
     redact: "Redact",
     applyRedactions: "Apply Redactions",
     redacting: "Redacting...",
+    passwordRequired: "Password Required",
+    passwordPrompt: "This PDF is password protected. Enter the password to open it.",
+    passwordPlaceholder: "Enter password",
+    incorrectPassword: "Incorrect password.",
+    unlock: "Unlock",
+    cancel: "Cancel",
+    downloading: "Downloading...",
   },
 };
 
