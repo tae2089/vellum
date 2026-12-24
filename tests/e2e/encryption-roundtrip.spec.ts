@@ -91,5 +91,44 @@ test("encrypts PDF via real PDFium WASM, rejects wrong password, and unlocks wit
     { timeout: 15_000 },
   );
 
+  // 3. Encrypt normal Korean PDF with AES-128 (V=4/R=4) and AES-256 (V=5/R=6) and verify real PDFium decrypts both (#255)
+  for (const [algorithm, pwd] of [
+    ["aes-128", "aes128-pw"],
+    ["aes-256", "aes256-pw"],
+  ] as const) {
+    await viewer.locator("#file-picker").setInputFiles(KOREAN_PDF);
+    await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
+    const aesBytes = await viewer.evaluate(
+      async (el, opts) => {
+        const v = el as HTMLElement & {
+          getEngine(): { saveDocument(o?: unknown): Promise<Uint8Array> };
+        };
+        const bytes = await v.getEngine().saveDocument({ encryption: opts });
+        return Array.from(bytes);
+      },
+      { userPassword: pwd, algorithm },
+    );
+
+    await viewer.locator("#file-picker").setInputFiles({
+      name: `${algorithm}.pdf`,
+      mimeType: "application/pdf",
+      buffer: Buffer.from(aesBytes),
+    });
+    await expect(modal).toBeVisible({ timeout: 15_000 });
+    await input.fill("wrong-aes-pw");
+    await submit.click();
+    await expect(modal.locator(".password-error")).toContainText("Incorrect password", {
+      timeout: 10_000,
+    });
+    await input.fill(pwd);
+    await submit.click();
+    await expect(modal).toBeHidden({ timeout: 15_000 });
+    await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
+    await expect(viewer.locator('.page-slot[data-page="0"] .text-layer')).toContainText(
+      "Vellum 한글",
+      { timeout: 15_000 },
+    );
+  }
+
   expect(pageErrors).toEqual([]);
 });

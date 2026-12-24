@@ -108,6 +108,16 @@ export {
   searchMergedPages,
 } from "./ocr.js";
 export {
+  type Aes256DeterministicEntropy,
+  type Aes256SecurityEntries,
+  aesCbcEncryptNoPad,
+  aesCbcEncryptPkcs7,
+  aesEcbEncryptBlock,
+  buildAes256SecurityEntries,
+  computeHash2B,
+  deriveAes128ObjectKey,
+} from "./pdf-aes-crypto.js";
+export {
   extractPdfAttachments,
   formatAttachmentSize,
   type PdfAttachment,
@@ -131,6 +141,7 @@ export {
   PdfLayerController,
   type PdfLayerState,
 } from "./pdf-layers.js";
+export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 export {
   isLinearizedPdfHeader,
   RangeChunkReader,
@@ -186,6 +197,7 @@ export type {
   PageInfo,
   PageLink,
   PageTextContent,
+  PdfEncryptionAlgorithm,
   PdfEncryptionOptions,
   PdfEncryptionPermissions,
   PdfSignatureInfo,

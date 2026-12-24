@@ -1,5 +1,11 @@
 import { VellumError } from "./errors.js";
 import {
+  aesCbcEncryptPkcs7,
+  buildAes256SecurityEntries,
+  deriveAes128ObjectKey,
+  randomBytes,
+} from "./pdf-aes-crypto.js";
+import {
   bytesToHex,
   computeFileEncryptionKey,
   computeOwnerEntry,
@@ -14,13 +20,14 @@ import {
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
-import type { PdfEncryptionOptions } from "./types.js";
+import type { PdfEncryptionAlgorithm, PdfEncryptionOptions } from "./types.js";
 
 export interface PdfEncryptionResult {
   bytes: Uint8Array;
   permissionFlags: number;
   documentIdHex: string;
   encryptObjectNumber: number;
+  algorithm: PdfEncryptionAlgorithm;
 }
 
 const ASCII_ENCODER = new TextEncoder();
@@ -113,14 +120,16 @@ function findLiteralEnd(text: string, startAfterOpen: number): number {
   return j;
 }
 
-function encryptDictStrings(dictText: string, objKey: Uint8Array): string {
+type CipherFn = (key: Uint8Array, data: Uint8Array) => Uint8Array;
+
+function encryptDictStrings(dictText: string, objKey: Uint8Array, cipher: CipherFn): string {
   let out = "";
   let i = 0;
   while (i < dictText.length) {
     const ch = dictText[i];
     if (ch === "(") {
       const end = findLiteralEnd(dictText, i + 1);
-      const encrypted = rc4Transform(objKey, unescapePdfLiteral(dictText.slice(i + 1, end - 1)));
+      const encrypted = cipher(objKey, unescapePdfLiteral(dictText.slice(i + 1, end - 1)));
       out += `<${bytesToHex(encrypted).toUpperCase()}>`;
       i = end;
       continue;
@@ -138,7 +147,7 @@ function encryptDictStrings(dictText: string, objKey: Uint8Array): string {
     if (ch === "<") {
       const closeIdx = dictText.indexOf(">", i + 1);
       if (closeIdx !== -1) {
-        const encrypted = rc4Transform(objKey, parseHexToBytes(dictText.slice(i + 1, closeIdx)));
+        const encrypted = cipher(objKey, parseHexToBytes(dictText.slice(i + 1, closeIdx)));
         out += `<${bytesToHex(encrypted).toUpperCase()}>`;
         i = closeIdx + 1;
         continue;
@@ -150,25 +159,28 @@ function encryptDictStrings(dictText: string, objKey: Uint8Array): string {
   return out;
 }
 
-function encryptObjectBody(bodyBytes: Uint8Array, objKey: Uint8Array): Uint8Array {
+function updateStreamLength(dictText: string, newLength: number): string {
+  return dictText.replace(/\/Length\s+\d+(?!\s+\d+\s+R)/, `/Length ${newLength}`);
+}
+
+function encryptObjectBody(
+  bodyBytes: Uint8Array,
+  objKey: Uint8Array,
+  cipher: CipherFn,
+  isAes: boolean,
+): Uint8Array {
   const split = splitObjectStream(bodyBytes);
   if (!split) {
-    return encodeLatin1(encryptDictStrings(decodeLatin1(bodyBytes), objKey));
+    return encodeLatin1(encryptDictStrings(decodeLatin1(bodyBytes), objKey, cipher));
   }
-  const headerPart = encodeLatin1(
-    encryptDictStrings(decodeLatin1(bodyBytes.subarray(0, split.streamTokenStart)), objKey),
-  );
-  const encryptedStream = rc4Transform(objKey, bodyBytes.subarray(split.dataStart, split.dataEnd));
+  const encryptedStream = cipher(objKey, bodyBytes.subarray(split.dataStart, split.dataEnd));
+  const rawDict = decodeLatin1(bodyBytes.subarray(0, split.streamTokenStart));
+  const sizedDict = isAes ? updateStreamLength(rawDict, encryptedStream.length) : rawDict;
+  const headerPart = encodeLatin1(encryptDictStrings(sizedDict, objKey, cipher));
   const streamPrefix = ASCII_ENCODER.encode("stream\n");
   const streamSuffix = ASCII_ENCODER.encode("\nendstream");
   const tailPart = bodyBytes.subarray(split.endstreamEnd);
   return concatBytes([headerPart, streamPrefix, encryptedStream, streamSuffix, tailPart]);
-}
-
-function generateRandomDocumentId(): Uint8Array {
-  const id = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(id);
-  return id;
 }
 
 function extractTrailerRefs(text: string): { rootRef: string; infoRef: string | null } {
@@ -185,10 +197,80 @@ function extractTrailerRefs(text: string): { rootRef: string; infoRef: string | 
   return { rootRef: lastRoot[1], infoRef: lastInfo?.[1] ?? null };
 }
 
+interface SecurityHandlerPlan {
+  pdfHeader: string;
+  encryptDictBody: string;
+  isAes: boolean;
+  cipher: CipherFn;
+  objectKey: (objNum: number, genNum: number) => Uint8Array;
+}
+
+function buildSecurityPlan(
+  algorithm: PdfEncryptionAlgorithm,
+  options: PdfEncryptionOptions,
+  permissionFlags: number,
+  documentId: Uint8Array,
+): SecurityHandlerPlan {
+  if (algorithm === "aes-256") {
+    const e = buildAes256SecurityEntries(
+      options.userPassword,
+      options.ownerPassword,
+      permissionFlags,
+    );
+    const hex = (b: Uint8Array): string => bytesToHex(b).toUpperCase();
+    return {
+      pdfHeader: "%PDF-2.0\n%\xE2\xE3\xCF\xD3\n",
+      isAes: true,
+      cipher: (k, d) => aesCbcEncryptPkcs7(k, d),
+      objectKey: () => e.fileKey,
+      encryptDictBody: [
+        `<< /Filter /Standard /V 5 /R 6 /Length 256`,
+        `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >>`,
+        `/StmF /StdCF /StrF /StdCF`,
+        `/O <${hex(e.ownerEntry)}> /U <${hex(e.userEntry)}>`,
+        `/OE <${hex(e.ownerEncryptedKey)}> /UE <${hex(e.userEncryptedKey)}>`,
+        `/Perms <${hex(e.permsEntry)}> /P ${permissionFlags} >>`,
+      ].join("\n"),
+    };
+  }
+  const ownerEntry = computeOwnerEntry(options.userPassword, options.ownerPassword);
+  const fileKey = computeFileEncryptionKey(
+    options.userPassword,
+    ownerEntry,
+    permissionFlags,
+    documentId,
+  );
+  const userEntry = computeUserEntry(fileKey, documentId);
+  const hex = (b: Uint8Array): string => bytesToHex(b).toUpperCase();
+  if (algorithm === "aes-128") {
+    return {
+      pdfHeader: "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n",
+      isAes: true,
+      cipher: (k, d) => aesCbcEncryptPkcs7(k, d),
+      objectKey: (n, g) => deriveAes128ObjectKey(fileKey, n, g),
+      encryptDictBody: [
+        `<< /Filter /Standard /V 4 /R 4 /Length 128`,
+        `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >>`,
+        `/StmF /StdCF /StrF /StdCF`,
+        `/O <${hex(ownerEntry)}> /U <${hex(userEntry)}> /P ${permissionFlags} >>`,
+      ].join("\n"),
+    };
+  }
+  return {
+    pdfHeader: "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n",
+    isAes: false,
+    cipher: rc4Transform,
+    objectKey: (n, g) => deriveObjectKey(fileKey, n, g),
+    encryptDictBody: [
+      `<< /Filter /Standard /V 2 /R 3 /Length 128`,
+      `/O <${hex(ownerEntry)}> /U <${hex(userEntry)}> /P ${permissionFlags} >>`,
+    ].join("\n"),
+  };
+}
+
 /**
- * Encrypts a standard PDF document using PDF 1.7 Standard Security Handler (V=2, R=3, RC4-128).
- * Produces a valid encrypted PDF with `/Encrypt`, `/ID`, `/P`, `/O`, `/U` entries that
- * PDFium WASM opens as password-protected (`INVALID_PASSWORD` until `userPassword` is supplied).
+ * Encrypts a standard PDF using RC4-128 (`V=2/R=3`), AES-128 (`V=4/R=4`), or
+ * PDF 2.0 AES-256 (`V=5/R=6`) Standard Security Handler.
  */
 export function encryptPdfBytes(
   pdfBytes: Uint8Array,
@@ -200,12 +282,10 @@ export function encryptPdfBytes(
       "Input bytes do not start with a valid %PDF- header.",
     );
   }
-
   const objects = parseIndirectObjects(pdfBytes);
   if (objects.length === 0) {
     throw new VellumError("UNSUPPORTED_FORMAT", "No indirect PDF objects found to encrypt.");
   }
-
   const fullText = decodeLatin1(pdfBytes);
   if (hasTrailerEncryptEntry(fullText)) {
     throw new VellumError(
@@ -214,84 +294,57 @@ export function encryptPdfBytes(
     );
   }
   const { rootRef, infoRef } = extractTrailerRefs(fullText);
-
+  const algorithm: PdfEncryptionAlgorithm = options.algorithm ?? "rc4-128";
   const documentId =
-    options.documentId && options.documentId.length === 16
-      ? options.documentId
-      : generateRandomDocumentId();
+    options.documentId && options.documentId.length === 16 ? options.documentId : randomBytes(16);
   const documentIdHex = bytesToHex(documentId).toUpperCase();
-
   const permissionFlags = computePdfPermissionFlags(options.permissions);
-  const ownerEntry = computeOwnerEntry(options.userPassword, options.ownerPassword);
-  const fileKey = computeFileEncryptionKey(
-    options.userPassword,
-    ownerEntry,
-    permissionFlags,
-    documentId,
-  );
-  const userEntry = computeUserEntry(fileKey, documentId);
+  const plan = buildSecurityPlan(algorithm, options, permissionFlags, documentId);
 
-  const maxObjNum = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), 0);
-  const encryptObjNum = maxObjNum + 1;
-
+  const encryptObjNum = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), 0) + 1;
   const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
   let cursor = 0;
-
   const pushBytes = (chunk: Uint8Array): void => {
     chunks.push(chunk);
     cursor += chunk.length;
   };
 
-  pushBytes(encodeLatin1("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"));
-
+  pushBytes(encodeLatin1(plan.pdfHeader));
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
-    const objKey = deriveObjectKey(fileKey, obj.objectNumber, obj.generationNumber);
-    const encryptedBody = encryptObjectBody(obj.bodyBytes, objKey);
+    const objKey = plan.objectKey(obj.objectNumber, obj.generationNumber);
+    const encryptedBody = encryptObjectBody(obj.bodyBytes, objKey, plan.cipher, plan.isAes);
     pushBytes(ASCII_ENCODER.encode(`${obj.objectNumber} ${obj.generationNumber} obj`));
     pushBytes(encryptedBody);
     pushBytes(ASCII_ENCODER.encode("endobj\n"));
   }
 
   offsets.set(encryptObjNum, cursor);
-  const encryptDict = [
-    `${encryptObjNum} 0 obj`,
-    `<< /Filter /Standard /V 2 /R 3 /Length 128`,
-    `/O <${bytesToHex(ownerEntry).toUpperCase()}>`,
-    `/U <${bytesToHex(userEntry).toUpperCase()}>`,
-    `/P ${permissionFlags} >>`,
-    "endobj\n",
-  ].join("\n");
-  pushBytes(ASCII_ENCODER.encode(encryptDict));
+  pushBytes(ASCII_ENCODER.encode(`${encryptObjNum} 0 obj\n${plan.encryptDictBody}\nendobj\n`));
 
   const xrefOffset = cursor;
   const totalSize = encryptObjNum + 1;
   const xrefLines = [`xref\n0 ${totalSize}\n0000000000 65535 f \n`];
   for (let n = 1; n < totalSize; n++) {
     const off = offsets.get(n);
-    if (off === undefined) {
-      xrefLines.push("0000000000 65535 f \n");
-    } else {
-      xrefLines.push(`${String(off).padStart(10, "0")} 00000 n \n`);
-    }
+    xrefLines.push(
+      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
+    );
   }
   pushBytes(ASCII_ENCODER.encode(xrefLines.join("")));
-
   const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  const trailer = [
-    "trailer",
-    `<< /Size ${totalSize} /Root ${rootRef} ${infoPart}/Encrypt ${encryptObjNum} 0 R /ID [<${documentIdHex}> <${documentIdHex}>] >>`,
-    "startxref",
-    String(xrefOffset),
-    "%%EOF\n",
-  ].join("\n");
-  pushBytes(ASCII_ENCODER.encode(trailer));
+  pushBytes(
+    ASCII_ENCODER.encode(
+      `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}/Encrypt ${encryptObjNum} 0 R /ID [<${documentIdHex}> <${documentIdHex}>] >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+    ),
+  );
 
   return {
     bytes: concatBytes(chunks),
     permissionFlags,
     documentIdHex,
     encryptObjectNumber: encryptObjNum,
+    algorithm,
   };
 }
