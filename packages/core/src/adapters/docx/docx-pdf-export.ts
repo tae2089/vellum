@@ -1,5 +1,10 @@
-import { VellumError } from "../../errors.js";
-import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx-layout.js";
+import {
+  type DocxLayoutPage,
+  estimateTextWidth,
+  type LayoutCell,
+  type LayoutLine,
+  type LayoutShape,
+} from "./docx-layout.js";
 import { embedImageXObject } from "./docx-pdf-images.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -19,10 +24,15 @@ function isSupportedPdfCodePoint(cp: number): boolean {
   return (
     (cp >= 0x20 && cp <= 0x7e) ||
     (cp >= 0xa0 && cp <= 0xff) ||
+    (cp >= 0x0370 && cp <= 0x03ff) ||
     (cp >= 0x1100 && cp <= 0x11ff) ||
     (cp >= 0x2000 && cp <= 0x206f) ||
+    (cp >= 0x2150 && cp <= 0x21ff) ||
+    (cp >= 0x2200 && cp <= 0x22ff) ||
+    (cp >= 0x2460 && cp <= 0x26ff) ||
     (cp >= 0x3000 && cp <= 0x303f) ||
     (cp >= 0x3130 && cp <= 0x318f) ||
+    (cp >= 0x3300 && cp <= 0x33ff) ||
     (cp >= 0x4e00 && cp <= 0x9fff) ||
     (cp >= 0xac00 && cp <= 0xd7af) ||
     (cp >= 0xff00 && cp <= 0xffef)
@@ -46,18 +56,24 @@ function pdfHexUtf16Be(input: string, withBom: boolean): string {
   return `<${hex}>`;
 }
 
-function encodePdfTextRun(raw: string): { font: "/F1" | "/F2"; literal: string } {
+function sanitizePdfText(raw: string): string {
   const clean = raw.replaceAll("\t", "    ").replace(/[\r\n]/g, "");
-  let asciiOnly = true;
+  let out = "";
   for (const ch of clean) {
     const cp = ch.codePointAt(0) ?? 0;
-    if (!isSupportedPdfCodePoint(cp)) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Unsupported character "${ch}" (U+${cp.toString(16).toUpperCase()}) in DOCX PDF export.`,
-      );
+    out += isSupportedPdfCodePoint(cp) ? ch : "?";
+  }
+  return out;
+}
+
+function encodePdfTextRun(raw: string): { font: "/F1" | "/F2"; literal: string } {
+  const clean = sanitizePdfText(raw);
+  let asciiOnly = true;
+  for (const ch of clean) {
+    if ((ch.codePointAt(0) ?? 0) > 0x7e) {
+      asciiOnly = false;
+      break;
     }
-    if (cp > 0x7e) asciiOnly = false;
   }
   if (asciiOnly) {
     return { font: "/F1", literal: `(${pdfEscapeAscii(clean)})` };
@@ -65,15 +81,42 @@ function encodePdfTextRun(raw: string): { font: "/F1" | "/F2"; literal: string }
   return { font: "/F2", literal: pdfHexUtf16Be(clean, false) };
 }
 
+function splitMixedRunChunks(raw: string): Array<{ text: string; ascii: boolean }> {
+  const clean = sanitizePdfText(raw);
+  const chunks: Array<{ text: string; ascii: boolean }> = [];
+  for (const ch of clean) {
+    const ascii = (ch.codePointAt(0) ?? 0) <= 0x7e;
+    const prev = chunks.at(-1);
+    if (prev && prev.ascii === ascii) prev.text += ch;
+    else chunks.push({ text: ch, ascii });
+  }
+  return chunks;
+}
+
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number): void {
+  if (line.listMarker) {
+    const marker = encodePdfTextRun(line.listMarker);
+    const fontSize = line.runs[0]?.style.fontSize ?? 11;
+    const mx = Math.max(12, line.x - 16);
+    const my = pageH - line.y - fontSize;
+    cmds.push(
+      `BT ${marker.font} ${fontSize.toFixed(1)} Tf 0.000 0.000 0.000 rg 1 0 0 1 ${mx.toFixed(2)} ${my.toFixed(2)} Tm ${marker.literal} Tj ET`,
+    );
+  }
   for (const run of line.runs) {
-    const encoded = encodePdfTextRun(run.text);
-    const x = line.x + run.x;
     const y = pageH - line.y - run.style.fontSize;
     const [r, g, b] = hexToRgb01(run.hyperlink ? "#2563eb" : run.style.color);
-    cmds.push(
-      `BT ${encoded.font} ${run.style.fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm ${encoded.literal} Tj ET`,
-    );
+    let cursorX = line.x + run.x;
+    for (const chunk of splitMixedRunChunks(run.text)) {
+      const font = chunk.ascii ? "/F1" : "/F2";
+      const literal = chunk.ascii
+        ? `(${pdfEscapeAscii(chunk.text)})`
+        : pdfHexUtf16Be(chunk.text, false);
+      cmds.push(
+        `BT ${font} ${run.style.fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${literal} Tj ET`,
+      );
+      cursorX += estimateTextWidth(chunk.text, run.style);
+    }
   }
 }
 

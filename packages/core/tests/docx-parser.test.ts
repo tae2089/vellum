@@ -267,11 +267,11 @@ describe("docx-parser", () => {
     expect(laid.pages[0]?.fullText).not.toContain("뒷페이지");
     expect(laid.pages[1]?.fullText).toContain("뒷페이지");
 
-    // Multi-level numbering: 1., 1., 2., 2. and numId=0 has no marker
+    // Multi-level numbering: 1., 1., 2., 1. (resets sub-level on parent increment) and numId=0 has no marker
     const markers = doc.blocks
       .slice(4, 9)
       .map((b) => (b.kind === "paragraph" ? b.listMarker : undefined));
-    expect(markers).toEqual(["1.", "1.", "2.", "2.", undefined]);
+    expect(markers).toEqual(["1.", "1.", "2.", "1.", undefined]);
 
     // Bold=0 in style and run override
     const unboldStylePara = doc.blocks[9];

@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import { VellumEngine } from "../src/engine.js";
-import { VellumError } from "../src/errors.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
 
 const encoder = new TextEncoder();
@@ -269,7 +268,8 @@ describe("DocxDocumentAdapter", () => {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       }),
     );
-    await expect(engine2.saveDocument()).rejects.toThrow(VellumError);
+    const substitutedPdf = await engine2.saveDocument();
+    expect(new TextDecoder("latin1").decode(substitutedPdf)).toContain("(Emoji ?) Tj");
     engine2.dispose();
   });
 });

@@ -70,8 +70,8 @@ describe("Office parser safety budgets & depth guards (#226)", () => {
     });
   });
 
-  it("rejects XLSX with oversized merge range span", async () => {
-    const zip = createStoredZip([
+  it("parses large Excel-range merge metadata without expanding cells (#298) and rejects out-of-bounds refs", async () => {
+    const validZip = createStoredZip([
       {
         name: "xl/workbook.xml",
         content: `<workbook><sheets><sheet name="S1" r:id="rId1"/></sheets></workbook>`,
@@ -81,7 +81,20 @@ describe("Office parser safety budgets & depth guards (#226)", () => {
         content: `<worksheet><mergeCells><mergeCell ref="A1:Z5000"/></mergeCells><sheetData/></worksheet>`,
       },
     ]);
-    await expect(parseXlsxArchive(zip, "merge-bomb.xlsx")).rejects.toMatchObject({
+    const parsed = await parseXlsxArchive(validZip, "large-merge.xlsx");
+    expect(parsed.sheets[0]?.merges).toHaveLength(1);
+
+    const oobZip = createStoredZip([
+      {
+        name: "xl/workbook.xml",
+        content: `<workbook><sheets><sheet name="S1" r:id="rId1"/></sheets></workbook>`,
+      },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        content: `<worksheet><mergeCells><mergeCell ref="A1:Z2000000"/></mergeCells><sheetData/></worksheet>`,
+      },
+    ]);
+    await expect(parseXlsxArchive(oobZip, "merge-bomb.xlsx")).rejects.toMatchObject({
       code: "DOCUMENT_OPEN_FAILED",
     });
   });

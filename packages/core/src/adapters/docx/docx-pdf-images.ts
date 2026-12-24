@@ -151,13 +151,39 @@ function unfilterPngRows(raw: Uint8Array, width: number, height: number, bpp: nu
   return out;
 }
 
+function unpackPaletteIndices(
+  filteredRows: Uint8Array,
+  width: number,
+  height: number,
+  bitDepth: number,
+): Uint8Array {
+  if (bitDepth === 8) return unfilterPngRows(filteredRows, width, height, 1);
+  const stride = Math.ceil((width * bitDepth) / 8);
+  const unpacked = new Uint8Array(width * height);
+  const mask = (1 << bitDepth) - 1;
+  let outIdx = 0;
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (stride + 1) + 1;
+    for (let x = 0; x < width; x++) {
+      const bitPos = x * bitDepth;
+      const byteVal = filteredRows[rowStart + (bitPos >> 3)] ?? 0;
+      const shift = 8 - bitDepth - (bitPos & 7);
+      unpacked[outIdx++] = (byteVal >> shift) & mask;
+    }
+  }
+  return unpacked;
+}
+
 function embedPalettePng(
   png: ParsedPng,
   raw: Uint8Array,
   addStreamObj: (dict: string, data: Uint8Array) => number,
 ): number | null {
   if (!png.palette) return null;
-  const indices = unfilterPngRows(raw, png.width, png.height, 1);
+  if (png.bitDepth !== 1 && png.bitDepth !== 2 && png.bitDepth !== 4 && png.bitDepth !== 8) {
+    return null;
+  }
+  const indices = unpackPaletteIndices(raw, png.width, png.height, png.bitDepth);
   const rgb = new Uint8Array(png.width * png.height * 3);
   for (let i = 0; i < indices.length; i++) {
     const idx = (indices[i] ?? 0) * 3;

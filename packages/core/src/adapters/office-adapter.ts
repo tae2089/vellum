@@ -179,6 +179,13 @@ function computeMatchSpanRect(
   };
 }
 
+function advanceRegexPastEmptyMatch(fullText: string, regex: RegExp, matchStart: number): boolean {
+  if (matchStart >= fullText.length) return false;
+  const cp = fullText.codePointAt(matchStart);
+  regex.lastIndex = matchStart + (cp !== undefined && cp > 0xffff ? 2 : 1);
+  return true;
+}
+
 export function findPageTextMatches(
   pageIndex: number,
   fullText: string,
@@ -192,17 +199,12 @@ export function findPageTextMatches(
     const matchStart = m.index;
     const matchEnd = matchStart + m[0].length;
     if (m[0].length === 0) {
-      regex.lastIndex += 1;
+      if (!advanceRegexPastEmptyMatch(fullText, regex, matchStart)) break;
     } else {
-      const rects: NormalizedRect[] = [];
-      for (const span of spans) {
-        if (span.charStart < matchEnd && span.charEnd > matchStart) {
-          rects.push(computeMatchSpanRect(span, matchStart, matchEnd));
-        }
-      }
-      if (rects.length > 0) {
-        matches.push({ pageIndex, rects });
-      }
+      const rects = spans
+        .filter((span) => span.charStart < matchEnd && span.charEnd > matchStart)
+        .map((span) => computeMatchSpanRect(span, matchStart, matchEnd));
+      if (rects.length > 0) matches.push({ pageIndex, rects });
     }
     m = regex.exec(fullText);
   }

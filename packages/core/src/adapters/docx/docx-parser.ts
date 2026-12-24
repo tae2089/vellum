@@ -89,13 +89,24 @@ function parseSingleRunBody(
   appendRunText(textParts, style, hyperlink, getCurrentRuns());
 }
 
+function stripAlternateContentFallbacks(xml: string): string {
+  return xml.replace(
+    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
+    (_full, inner: string) =>
+      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
+      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
+      "",
+  );
+}
+
 function parseRunItems(
   xml: string,
   ctx: ParseContext,
   styleDef: DocxStyleDef | undefined,
   hyperlink: string | undefined,
   segments: ParagraphSegment[],
-  extras: DocxBlock[],
+  preBreakExtras: DocxBlock[],
+  postBreakExtras: DocxBlock[],
 ): void {
   const getCurrentRuns = (): DocxRun[] => {
     const last = segments.at(-1);
@@ -104,60 +115,61 @@ function parseRunItems(
     segments.push({ kind: "runs", runs: next });
     return next;
   };
-  for (const r of matchTagBlocks(xml, "w:r")) {
-    const rPr = matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "";
-    const style = parseRunStyle(rPr, styleDef);
+  for (const r of matchTagBlocks(stripAlternateContentFallbacks(xml), "w:r")) {
+    const style = parseRunStyle(matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "", styleDef);
+    const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
     const img = extractImageFromRun(r.body, ctx.rels);
-    if (img) extras.push(img);
+    if (img) target.push(img);
     const shape = extractShapeFromRun(r.body);
-    if (shape) extras.push(shape);
+    if (shape) target.push(shape);
     parseSingleRunBody(r.body, style, hyperlink, getCurrentRuns, segments);
+  }
+}
+
+function resetDeeperCounters(counters: Map<string, number>, numId: string, ilvl: number): void {
+  const prefix = `${numId}:`;
+  for (const key of counters.keys()) {
+    if (key.startsWith(prefix) && Number.parseInt(key.slice(prefix.length), 10) > ilvl) {
+      counters.delete(key);
+    }
   }
 }
 
 function resolveListMarker(pPr: string, ctx: ParseContext): string | undefined {
   const numPr = matchTagBlocks(pPr, "w:numPr")[0]?.body;
-  const numIdBlock = numPr ? matchTagBlocks(numPr, "w:numId")[0] : undefined;
-  const numId = numIdBlock ? getXmlAttr(numIdBlock.header, "w:val") : null;
+  const numId = numPr
+    ? getXmlAttr(matchTagBlocks(numPr, "w:numId")[0]?.header ?? "", "w:val")
+    : null;
   if (!numId || numId === "0") return undefined;
-  const ilvlBlock = numPr ? matchTagBlocks(numPr, "w:ilvl")[0] : undefined;
-  const ilvlRaw = ilvlBlock ? Number.parseInt(getXmlAttr(ilvlBlock.header, "w:val") ?? "0", 10) : 0;
+  const ilvlRaw = Number.parseInt(
+    getXmlAttr(numPr ? (matchTagBlocks(numPr, "w:ilvl")[0]?.header ?? "") : "", "w:val") ?? "0",
+    10,
+  );
   const ilvl = Number.isFinite(ilvlRaw) && ilvlRaw >= 0 ? ilvlRaw : 0;
   const kind = ctx.numbering.get(`${numId}:${ilvl}`) ?? ctx.numbering.get(numId) ?? "bullet";
   if (kind === "bullet") return "•";
-  const counterKey = `${numId}:${ilvl}`;
-  const next = (ctx.listCounters.get(counterKey) ?? 0) + 1;
-  ctx.listCounters.set(counterKey, next);
+  resetDeeperCounters(ctx.listCounters, numId, ilvl);
+  const next = (ctx.listCounters.get(`${numId}:${ilvl}`) ?? 0) + 1;
+  ctx.listCounters.set(`${numId}:${ilvl}`, next);
   return `${next}.`;
 }
 
-function collectParagraphRuns(
-  pXml: string,
-  ctx: ParseContext,
-  styleDef: DocxStyleDef | undefined,
-): { segments: ParagraphSegment[]; extras: DocxBlock[] } {
+function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxStyleDef | undefined) {
   const segments: ParagraphSegment[] = [];
-  const extras: DocxBlock[] = [];
+  const preBreakExtras: DocxBlock[] = [];
+  const postBreakExtras: DocxBlock[] = [];
+  const cleanP = stripAlternateContentFallbacks(pXml);
+  const parseSlice = (slice: string, href?: string) =>
+    parseRunItems(slice, ctx, styleDef, href, segments, preBreakExtras, postBreakExtras);
   let cursor = 0;
-  for (const link of matchTagBlocks(pXml, "w:hyperlink")) {
-    if (link.start > cursor) {
-      parseRunItems(pXml.slice(cursor, link.start), ctx, styleDef, undefined, segments, extras);
-    }
+  for (const link of matchTagBlocks(cleanP, "w:hyperlink")) {
+    if (link.start > cursor) parseSlice(cleanP.slice(cursor, link.start));
     const rId = getXmlAttr(link.header, "r:id");
-    parseRunItems(
-      link.body,
-      ctx,
-      styleDef,
-      rId ? ctx.rels.get(rId)?.target : undefined,
-      segments,
-      extras,
-    );
+    parseSlice(link.body, rId ? ctx.rels.get(rId)?.target : undefined);
     cursor = link.end;
   }
-  if (cursor < pXml.length) {
-    parseRunItems(pXml.slice(cursor), ctx, styleDef, undefined, segments, extras);
-  }
-  return { segments, extras };
+  if (cursor < cleanP.length) parseSlice(cleanP.slice(cursor));
+  return { segments, preBreakExtras, postBreakExtras };
 }
 
 interface ParagraphMeta {
@@ -229,8 +241,16 @@ function parseParagraphBlocks(pXml: string, ctx: ParseContext): DocxBlock[] {
     pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
     listMarker: resolveListMarker(pPr, ctx),
   };
-  const { segments, extras } = collectParagraphRuns(pXml, ctx, styleDef);
-  return [...buildParagraphBlocksFromSegments(segments, meta), ...extras];
+  const { segments, preBreakExtras, postBreakExtras } = collectParagraphRuns(pXml, ctx, styleDef);
+  const blocks = buildParagraphBlocksFromSegments(segments, meta);
+  const breakIdx = blocks.findIndex((b) => b.kind === "pageBreak");
+  if (breakIdx === -1) return [...blocks, ...preBreakExtras, ...postBreakExtras];
+  return [
+    ...blocks.slice(0, breakIdx),
+    ...preBreakExtras,
+    ...blocks.slice(breakIdx),
+    ...postBreakExtras,
+  ];
 }
 
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
