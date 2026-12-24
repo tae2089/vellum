@@ -10,6 +10,7 @@ export type VellumErrorCode =
   | "RENDER_FAILED"
   | "ANNOTATION_FAILED"
   | "XFDF_IMPORT_FAILED"
+  | "PAGE_OPERATION_FAILED"
   | "UNKNOWN";
 
 export interface VellumErrorOptions {

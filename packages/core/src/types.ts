@@ -94,6 +94,11 @@ export interface DocumentAdapter {
   exportXfdf?(): Promise<string>;
   importXfdf?(xfdf: string): Promise<number>;
   exportAnnotationsJson?(): Promise<string>;
+  deletePage?(pageIndex: number): Promise<DocumentInfo>;
+  rotatePage?(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo>;
+  movePage?(fromIndex: number, toIndex: number): Promise<DocumentInfo>;
+  mergeDocument?(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo>;
+  saveDocument?(): Promise<Uint8Array>;
   dispose(): void;
 }
 

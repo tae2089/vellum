@@ -12,6 +12,13 @@ import {
   undoStore,
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
+import {
+  deletePdfPage,
+  mergePdfDocument,
+  movePdfPage,
+  rotatePdfPage,
+  savePdfDocument,
+} from "./pdfium-page-ops.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -166,6 +173,42 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "search": {
         const result = runtime.search(request.query, request.options);
         workerSelf.postMessage({ id: request.id, ok: true, type: "search", result });
+        return;
+      }
+      case "deletePage": {
+        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+        deletePdfPage(pdfium, docHandle, request.pageIndex, pageCount);
+        const document = runtime.refreshDocumentInfo();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
+        return;
+      }
+      case "rotatePage": {
+        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+        rotatePdfPage(pdfium, docHandle, request.pageIndex, request.deltaDegrees, pageCount);
+        const document = runtime.refreshDocumentInfo();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
+        return;
+      }
+      case "movePage": {
+        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+        movePdfPage(pdfium, docHandle, request.fromIndex, request.toIndex, pageCount);
+        const document = runtime.refreshDocumentInfo();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
+        return;
+      }
+      case "mergeDocument": {
+        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+        mergePdfDocument(pdfium, docHandle, new Uint8Array(request.bytes), pageCount);
+        const document = runtime.refreshDocumentInfo();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
+        return;
+      }
+      case "saveDocument": {
+        const { pdfium, docHandle } = runtime.requireDoc();
+        const pdfBytes = savePdfDocument(pdfium, docHandle);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
+          pdfBytes,
+        ]);
         return;
       }
       case "close": {

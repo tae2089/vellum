@@ -37,6 +37,11 @@ type RequestPayload =
   | { type: "exportXfdf" }
   | { type: "importXfdf"; xfdf: string }
   | { type: "exportAnnotationsJson" }
+  | { type: "deletePage"; pageIndex: number }
+  | { type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }
+  | { type: "movePage"; fromIndex: number; toIndex: number }
+  | { type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
+  | { type: "saveDocument" }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -191,6 +196,56 @@ export class PdfWorkerClient {
   async exportAnnotationsJson(): Promise<string> {
     const res = await this.send({ type: "exportAnnotationsJson" });
     return res.type === "exportAnnotationsJson" ? res.json : "[]";
+  }
+
+  async deletePage(pageIndex: number): Promise<DocumentInfo> {
+    const res = await this.send({ type: "deletePage", pageIndex });
+    if (res.type !== "pageOp") {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for deletePage.");
+    }
+    return res.document;
+  }
+
+  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo> {
+    const res = await this.send({ type: "rotatePage", pageIndex, deltaDegrees });
+    if (res.type !== "pageOp") {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for rotatePage.");
+    }
+    return res.document;
+  }
+
+  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
+    const res = await this.send({ type: "movePage", fromIndex, toIndex });
+    if (res.type !== "pageOp") {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for movePage.");
+    }
+    return res.document;
+  }
+
+  async mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const res = await this.send({ type: "mergeDocument", bytes: copy.buffer, fileName }, [
+      copy.buffer,
+    ]);
+    if (res.type !== "pageOp") {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Unexpected worker response for mergeDocument.",
+      );
+    }
+    return res.document;
+  }
+
+  async saveDocument(): Promise<Uint8Array> {
+    const res = await this.send({ type: "saveDocument" });
+    if (res.type !== "saveDocument") {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Unexpected worker response for saveDocument.",
+      );
+    }
+    return new Uint8Array(res.pdfBytes);
   }
 
   async close(): Promise<void> {

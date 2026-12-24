@@ -122,6 +122,7 @@ export class PdfiumRuntime {
   private docHandle = 0;
   private docBytesPtr = 0;
   private storeHandle = 0;
+  private title = "PDF Document";
   private pages: PageInfo[] = [];
 
   async init(wasmBaseUrl: string): Promise<string> {
@@ -187,19 +188,33 @@ export class PdfiumRuntime {
       }
     }
 
-    const pages = this.readPages(pdfium, this.docHandle);
+    this.title = fileName || "PDF Document";
+    return this.refreshDocumentInfo();
+  }
+
+  refreshDocumentInfo(): DocumentInfo {
+    const { pdfium, docHandle } = this.requireDoc();
+    const pages = this.readPages(pdfium, docHandle);
     this.pages = pages;
 
-    const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(this.docHandle, 0);
-    const outline = firstBookmark ? collectOutline(pdfium, this.docHandle, firstBookmark) : [];
+    const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
+    const outline = firstBookmark ? collectOutline(pdfium, docHandle, firstBookmark) : [];
 
     return {
-      title: fileName || "PDF Document",
+      title: this.title,
       mimeType: "application/pdf",
       pageCount: pages.length,
       pages,
       outline,
     };
+  }
+
+  requireDoc(): { pdfium: PdfiumModule; docHandle: number; pageCount: number } {
+    const { pdfium } = this.requireModules();
+    if (!this.docHandle) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    return { pdfium, docHandle: this.docHandle, pageCount: this.pages.length };
   }
 
   private readPages(pdfium: PdfiumModule, docHandle: number): PageInfo[] {
@@ -211,7 +226,13 @@ export class PdfiumRuntime {
         const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
         const width = ok ? pdfium.HEAPF64[sizePtr >> 3] : 612;
         const height = ok ? pdfium.HEAPF64[(sizePtr + 8) >> 3] : 792;
-        pages.push({ pageIndex: i, width, height, rotation: 0 });
+        const page = pdfium._FPDF_LoadPage(docHandle, i);
+        let rotation: Rotation = 0;
+        if (page) {
+          rotation = (((pdfium._FPDFPage_GetRotation(page) & 3) * 90) % 360) as Rotation;
+          pdfium._FPDF_ClosePage(page);
+        }
+        pages.push({ pageIndex: i, width, height, rotation });
       }
     } finally {
       pdfium._free(sizePtr);

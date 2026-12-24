@@ -1,0 +1,142 @@
+import { VellumError } from "../errors.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+
+const FPDF_NO_INCREMENTAL = 2;
+
+function assertValidPageIndex(pageIndex: number, pageCount: number): void {
+  if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= pageCount) {
+    throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
+      details: { pageIndex },
+    });
+  }
+}
+
+export function deletePdfPage(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+  pageCount: number,
+): void {
+  assertValidPageIndex(pageIndex, pageCount);
+  if (pageCount <= 1) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot delete the last remaining page.");
+  }
+  pdfium._FPDFPage_Delete(docHandle, pageIndex);
+}
+
+export function rotatePdfPage(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+  deltaDegrees: 90 | 180 | 270,
+  pageCount: number,
+): void {
+  assertValidPageIndex(pageIndex, pageCount);
+  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
+  if (!page) {
+    throw new VellumError("PAGE_OPERATION_FAILED", `Failed to load page ${pageIndex + 1}.`, {
+      details: { pageIndex },
+    });
+  }
+  try {
+    const current = pdfium._FPDFPage_GetRotation(page);
+    const next = (current + deltaDegrees / 90) & 3;
+    pdfium._FPDFPage_SetRotation(page, next);
+  } finally {
+    pdfium._FPDF_ClosePage(page);
+  }
+}
+
+export function movePdfPage(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  fromIndex: number,
+  toIndex: number,
+  pageCount: number,
+): void {
+  assertValidPageIndex(fromIndex, pageCount);
+  assertValidPageIndex(toIndex, pageCount);
+  if (fromIndex === toIndex) {
+    return;
+  }
+  const idxPtr = pdfium._malloc(4);
+  try {
+    pdfium.HEAP32[idxPtr >> 2] = fromIndex;
+    const dest = toIndex > fromIndex ? toIndex + 1 : toIndex;
+    const ok = pdfium._FPDF_MovePages(docHandle, idxPtr, 1, dest);
+    if (!ok) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Failed to move page ${fromIndex + 1} to ${toIndex + 1}.`,
+        { details: { fromIndex, toIndex } },
+      );
+    }
+  } finally {
+    pdfium._free(idxPtr);
+  }
+}
+
+export function mergePdfDocument(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  srcBytes: Uint8Array,
+  pageCount: number,
+): void {
+  if (srcBytes.byteLength === 0) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "Cannot merge an empty PDF file.");
+  }
+  const srcPtr = pdfium._malloc(srcBytes.byteLength);
+  let srcDoc = 0;
+  try {
+    pdfium.HEAPU8.set(srcBytes, srcPtr);
+    srcDoc = pdfium._FPDF_LoadMemDocument(srcPtr, srcBytes.byteLength, 0);
+    if (!srcDoc) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Failed to open source PDF for merge.");
+    }
+    const ok = pdfium._FPDF_ImportPages(docHandle, srcDoc, 0, pageCount);
+    if (!ok) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Failed to import pages into document.");
+    }
+  } finally {
+    if (srcDoc) {
+      pdfium._FPDF_CloseDocument(srcDoc);
+    }
+    pdfium._free(srcPtr);
+  }
+}
+
+export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayBuffer {
+  const chunks: Uint8Array[] = [];
+  const cbPtr = pdfium.addFunction((_pThis: number, pData: number, size: number) => {
+    if (size > 0) {
+      chunks.push(pdfium.HEAPU8.slice(pData, pData + size));
+    }
+    return 1;
+  }, "iiii");
+  const structPtr = pdfium._malloc(8);
+
+  try {
+    const base = structPtr >> 2;
+    pdfium.HEAP32[base] = 1;
+    pdfium.HEAP32[base + 1] = cbPtr;
+    const ok = pdfium._FPDF_SaveAsCopy(docHandle, structPtr, FPDF_NO_INCREMENTAL);
+    if (!ok) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "PDFium failed to save document copy.");
+    }
+  } finally {
+    pdfium._free(structPtr);
+    pdfium.removeFunction(cbPtr);
+  }
+
+  let totalLength = 0;
+  for (const chunk of chunks) {
+    totalLength += chunk.byteLength;
+  }
+  const output = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output.buffer;
+}

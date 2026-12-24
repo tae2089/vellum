@@ -32,6 +32,11 @@ export type WorkerRequest =
   | { id: number; type: "exportXfdf" }
   | { id: number; type: "importXfdf"; xfdf: string }
   | { id: number; type: "exportAnnotationsJson" }
+  | { id: number; type: "deletePage"; pageIndex: number }
+  | { id: number; type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }
+  | { id: number; type: "movePage"; fromIndex: number; toIndex: number }
+  | { id: number; type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
+  | { id: number; type: "saveDocument" }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -51,6 +56,8 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "exportXfdf"; xfdf: string }
   | { id: number; ok: true; type: "importXfdf"; count: number }
   | { id: number; ok: true; type: "exportAnnotationsJson"; json: string }
+  | { id: number; ok: true; type: "pageOp"; document: DocumentInfo }
+  | { id: number; ok: true; type: "saveDocument"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

@@ -171,6 +171,39 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.exportAnnotationsJson();
   }
 
+  async deletePage(pageIndex: number): Promise<DocumentInfo> {
+    this.ensureLoaded();
+    const docInfo = await this.workerClient.deletePage(pageIndex);
+    this.pages = docInfo.pages;
+    return docInfo;
+  }
+
+  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo> {
+    this.ensureLoaded();
+    const docInfo = await this.workerClient.rotatePage(pageIndex, deltaDegrees);
+    this.pages = docInfo.pages;
+    return docInfo;
+  }
+
+  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
+    this.ensureLoaded();
+    const docInfo = await this.workerClient.movePage(fromIndex, toIndex);
+    this.pages = docInfo.pages;
+    return docInfo;
+  }
+
+  async mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
+    this.ensureLoaded();
+    const docInfo = await this.workerClient.mergeDocument(bytes, fileName);
+    this.pages = docInfo.pages;
+    return docInfo;
+  }
+
+  async saveDocument(): Promise<Uint8Array> {
+    this.ensureLoaded();
+    return this.workerClient.saveDocument();
+  }
+
   dispose(): void {
     this.loaded = false;
     this.pages = [];
