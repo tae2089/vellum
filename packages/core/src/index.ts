@@ -106,3 +106,11 @@ export type {
   WorkerSuccessResponse,
 } from "./worker/protocol.js";
 export { PdfWorkerClient } from "./worker/worker-client.js";
+export {
+  type EnqueueTaskOptions,
+  PdfWorkerPool,
+  type PoolWorkerLike,
+  type WorkerPoolOptions,
+  type WorkerPoolStats,
+  type WorkerTaskPriority,
+} from "./worker/worker-pool.js";
