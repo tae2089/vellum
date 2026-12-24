@@ -1,7 +1,17 @@
 import type { PdfSignatureInfo, PdfSignatureReport, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
+function isRevoked(sig: PdfSignatureInfo): boolean {
+  return sig.revocationStatus === "revoked" || sig.status === "certificate_revoked";
+}
+
+function isCryptoInvalid(sig: PdfSignatureInfo): boolean {
+  return sig.status === "invalid_digest" || sig.status === "invalid_signature";
+}
+
 function statusLabel(sig: PdfSignatureInfo, messages: VellumUiMessages): string {
+  if (isRevoked(sig)) return messages.signatureRevoked;
+  if (isCryptoInvalid(sig)) return messages.signatureInvalid;
   if (sig.cryptographicallyVerified === true) return messages.signatureValid;
   if (sig.status === "unverified" || sig.status === "valid_structure") {
     return messages.signatureUnverified;
@@ -19,14 +29,20 @@ export function renderSignatureBadge(
   if (!report?.hasSignatures) {
     return nothing;
   }
-  const cryptoOk = report.allCryptographicallyVerified === true;
-  const structOk = report.allValidStructure;
+  const hasRevoked = report.signatures.some(isRevoked);
+  const hasInvalid = report.signatures.some(isCryptoInvalid);
+  const cryptoOk = report.allCryptographicallyVerified === true && !hasRevoked && !hasInvalid;
+  const structOk = report.allValidStructure && !hasRevoked && !hasInvalid;
   const tone = cryptoOk ? "ok" : structOk ? "neutral" : "warn";
-  const label = cryptoOk
-    ? messages.signatureValid
-    : structOk
-      ? messages.signatureUnverified
-      : messages.signatureModified;
+  const label = hasRevoked
+    ? messages.signatureRevoked
+    : hasInvalid
+      ? messages.signatureInvalid
+      : cryptoOk
+        ? messages.signatureValid
+        : structOk
+          ? messages.signatureUnverified
+          : messages.signatureModified;
   return html`
     <button
       class="badge sig-badge ${tone}"
@@ -37,6 +53,19 @@ export function renderSignatureBadge(
       ${label} (${report.signatures.length})
     </button>
   `;
+}
+
+function renderRevocationMeta(
+  sig: PdfSignatureInfo,
+  messages: VellumUiMessages,
+): TemplateResult | typeof nothing {
+  if (!sig.revocationStatus || sig.revocationStatus === "not_checked") {
+    return nothing;
+  }
+  const src =
+    sig.revocationSource && sig.revocationSource !== "none" ? ` (${sig.revocationSource})` : "";
+  const reason = sig.revocationReason ? ` · ${sig.revocationReason}` : "";
+  return html`<span data-revocation-status=${sig.revocationStatus}>${messages.signatureRevocation}: ${sig.revocationStatus}${src}${reason}</span>`;
 }
 
 export function renderSignaturePopover(
@@ -70,7 +99,13 @@ export function renderSignaturePopover(
                 <span>Bytes: ${sig.contentsByteLength}</span>
                 ${
                   sig.chainStatus
-                    ? html`<span data-chain-status=${sig.chainStatus}>Chain: ${sig.chainStatus}</span>`
+                    ? html`<span data-chain-status=${sig.chainStatus}>${messages.signatureChain}: ${sig.chainStatus}</span>`
+                    : nothing
+                }
+                ${renderRevocationMeta(sig, messages)}
+                ${
+                  sig.timestampToken?.genTime
+                    ? html`<span data-tsa-time=${sig.timestampToken.genTime}>${messages.signatureTimestamp}: ${sig.timestampToken.genTime}</span>`
                     : nothing
                 }
                 ${sig.ltvEnabled ? html`<span data-ltv="enabled">LTV</span>` : nothing}

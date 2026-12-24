@@ -73,9 +73,17 @@ export interface VellumUiMessages {
   signatureUnverified: string;
   signatureModified: string;
   signatureInvalid: string;
+  signatureRevoked: string;
   signatureDetails: string;
+  signatureChain: string;
+  signatureRevocation: string;
+  signatureTimestamp: string;
   signedDigest: string;
   coversWholeDoc: string;
+  encryptionAlgorithm: string;
+  algAes256: string;
+  algAes128: string;
+  algRc4128: string;
   comments: string;
   allTypes: string;
   allStatuses: string;
@@ -188,13 +196,21 @@ export const koMessages: VellumMessages = {
     redactAllMatches: "검색어 일괄 삭제",
     wholeWord: "단어 일치",
     regex: "정규식",
-    signatureValid: "서명 있음 (검증 안 됨)",
+    signatureValid: "서명됨 (검증 완료)",
     signatureUnverified: "서명 있음 (검증 안 됨)",
     signatureModified: "서명 후 변조됨",
     signatureInvalid: "서명 형식 오류",
+    signatureRevoked: "인증서 폐기됨",
     signatureDetails: "디지털 서명 정보",
+    signatureChain: "체인",
+    signatureRevocation: "폐기 상태",
+    signatureTimestamp: "타임스탬프",
     signedDigest: "SHA-256 다이제스트",
     coversWholeDoc: "전체 문서 포함",
+    encryptionAlgorithm: "암호화 알고리즘",
+    algAes256: "AES-256 (PDF 2.0 권장)",
+    algAes128: "AES-128 (PDF 1.7)",
+    algRc4128: "RC4-128 (레거시)",
     comments: "주석",
     allTypes: "모든 유형",
     allStatuses: "모든 상태",
@@ -303,13 +319,21 @@ export const enMessages: VellumMessages = {
     redactAllMatches: "Redact Matches",
     wholeWord: "Whole Word",
     regex: "Regex",
-    signatureValid: "Signed (Unverified)",
+    signatureValid: "Signed (Verified)",
     signatureUnverified: "Signed (Unverified)",
     signatureModified: "Modified After Signing",
     signatureInvalid: "Invalid Signature",
+    signatureRevoked: "Certificate Revoked",
     signatureDetails: "Digital Signature Details",
+    signatureChain: "Chain",
+    signatureRevocation: "Revocation",
+    signatureTimestamp: "Timestamp",
     signedDigest: "SHA-256 Digest",
     coversWholeDoc: "Covers Whole Document",
+    encryptionAlgorithm: "Encryption Algorithm",
+    algAes256: "AES-256 (PDF 2.0 Recommended)",
+    algAes128: "AES-128 (PDF 1.7)",
+    algRc4128: "RC4-128 (Legacy)",
     comments: "Comments",
     allTypes: "All Types",
     allStatuses: "All Statuses",

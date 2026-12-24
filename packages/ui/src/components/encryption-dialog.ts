@@ -1,9 +1,16 @@
-import type { PdfEncryptionOptions } from "@vellum/core";
+import {
+  getMessages,
+  type PdfEncryptionAlgorithm,
+  type PdfEncryptionOptions,
+  type VellumLocale,
+} from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 
 export class VellumEncryptionDialogElement extends LitElement {
   static properties = {
     open: { type: Boolean, reflect: true },
+    locale: { type: String },
+    algorithm: { state: true },
     userPassword: { state: true },
     ownerPassword: { state: true },
     allowPrint: { state: true },
@@ -37,11 +44,13 @@ export class VellumEncryptionDialogElement extends LitElement {
       margin-bottom: 10px;
       font-size: 13px;
     }
-    input[type="password"] {
+    input[type="password"],
+    select {
       padding: 6px 8px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
       font-size: 13px;
+      background: #ffffff;
     }
     .perms {
       display: grid;
@@ -76,6 +85,8 @@ export class VellumEncryptionDialogElement extends LitElement {
   `;
 
   open = true;
+  locale: VellumLocale = "en";
+  algorithm: PdfEncryptionAlgorithm = "aes-256";
   userPassword = "";
   ownerPassword = "";
   allowPrint = true;
@@ -87,6 +98,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     return {
       userPassword: this.userPassword,
       ownerPassword: this.ownerPassword || undefined,
+      algorithm: this.algorithm,
       permissions: {
         print: this.allowPrint,
         copy: this.allowCopy,
@@ -111,9 +123,24 @@ export class VellumEncryptionDialogElement extends LitElement {
     if (!this.open) {
       return html``;
     }
+    const ui = getMessages(this.locale).ui;
     return html`
       <form class="card" @submit=${this.handleSubmit} aria-label="PDF Encryption Options">
         <h3>Encrypt & Save PDF</h3>
+        <label class="field">
+          <span>${ui.encryptionAlgorithm}</span>
+          <select
+            name="algorithm"
+            .value=${this.algorithm}
+            @change=${(e: Event) => {
+              this.algorithm = (e.target as HTMLSelectElement).value as PdfEncryptionAlgorithm;
+            }}
+          >
+            <option value="aes-256">${ui.algAes256}</option>
+            <option value="aes-128">${ui.algAes128}</option>
+            <option value="rc4-128">${ui.algRc4128}</option>
+          </select>
+        </label>
         <label class="field">
           <span>User Password (Open)</span>
           <input

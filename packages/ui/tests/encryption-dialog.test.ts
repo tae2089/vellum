@@ -14,6 +14,7 @@ describe("VellumEncryptionDialogElement", () => {
     expect(el.getOptions()).toEqual({
       userPassword: "user-pw",
       ownerPassword: "owner-pw",
+      algorithm: "aes-256",
       permissions: {
         print: true,
         copy: false,
@@ -21,6 +22,9 @@ describe("VellumEncryptionDialogElement", () => {
         annotate: true,
       },
     });
+
+    el.algorithm = "aes-128";
+    expect(el.getOptions().algorithm).toBe("aes-128");
   });
 
   it("omits ownerPassword when left empty", () => {
