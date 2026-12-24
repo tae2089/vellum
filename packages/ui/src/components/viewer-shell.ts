@@ -111,7 +111,7 @@ export interface ViewerShellProps {
 
 function computeLiveStatus(st: ViewerState | undefined, messages: VellumUiMessages): string {
   if (st?.loading) return messages.loadingDocument;
-  if (st?.document) return `${messages.page} ${st.currentPage} / ${st.document.pageCount}`;
+  if (st?.document) return `${messages.page} ${st.currentPage} of ${st.document.pageCount}`;
   return "";
 }
 

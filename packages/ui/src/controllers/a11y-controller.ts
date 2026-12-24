@@ -7,6 +7,20 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
+function isVisibleFocusable(el: HTMLElement): boolean {
+  if (el.hidden) return false;
+  if ("type" in el && (el as HTMLInputElement).type === "hidden") return false;
+  if (
+    typeof getComputedStyle === "function" &&
+    typeof Element !== "undefined" &&
+    el instanceof Element
+  ) {
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
 /**
  * Traps keyboard Tab / Shift+Tab focus inside a modal container and handles
  * Escape dismissal cleanly for WCAG 2.1 AA dialog compliance (#351).
@@ -22,27 +36,22 @@ export function trapFocusInContainer(
     return true;
   }
   if (event.key !== "Tab") return false;
-  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isVisibleFocusable,
+  );
   if (focusable.length === 0) return false;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
   const active =
     (container instanceof ShadowRoot ? container.activeElement : document.activeElement) ?? null;
-
-  if (event.shiftKey) {
-    if (active === first || !focusable.includes(active as HTMLElement)) {
-      event.preventDefault();
-      last.focus();
-      return true;
-    }
-    return false;
-  }
-  if (active === last || !focusable.includes(active as HTMLElement)) {
-    event.preventDefault();
-    first.focus();
-    return true;
-  }
-  return false;
+  const idx = focusable.indexOf(active as HTMLElement);
+  const nextIdx =
+    idx === -1
+      ? event.shiftKey
+        ? focusable.length - 1
+        : 0
+      : (idx + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length;
+  event.preventDefault();
+  focusable[nextIdx]?.focus();
+  return true;
 }
 
 /** Handles ArrowLeft / ArrowRight / Home / End roving focus across a tablist. */
