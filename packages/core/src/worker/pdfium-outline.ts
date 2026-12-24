@@ -1,0 +1,41 @@
+import type { OutlineItem } from "../types.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+
+const utf16Decoder = new TextDecoder("utf-16le");
+
+export function decodeBookmarkTitle(pdfium: PdfiumModule, bookmark: number): string {
+  const byteLen = pdfium._FPDFBookmark_GetTitle(bookmark, 0, 0);
+  if (byteLen <= 2) {
+    return "";
+  }
+  const bufPtr = pdfium._malloc(byteLen);
+  try {
+    pdfium._FPDFBookmark_GetTitle(bookmark, bufPtr, byteLen);
+    const slice = pdfium.HEAPU8.subarray(bufPtr, bufPtr + byteLen - 2);
+    return utf16Decoder.decode(slice);
+  } finally {
+    pdfium._free(bufPtr);
+  }
+}
+
+export function collectOutline(
+  pdfium: PdfiumModule,
+  doc: number,
+  firstBookmark: number,
+): OutlineItem[] {
+  const items: OutlineItem[] = [];
+  let current = firstBookmark;
+  while (current) {
+    const title = decodeBookmarkTitle(pdfium, current);
+    const dest = pdfium._FPDFBookmark_GetDest(doc, current);
+    const rawPageIdx = dest ? pdfium._FPDFDest_GetDestPageIndex(doc, dest) : -1;
+    const child = pdfium._FPDFBookmark_GetFirstChild(doc, current);
+    items.push({
+      title,
+      pageIndex: rawPageIdx >= 0 ? rawPageIdx : null,
+      children: child ? collectOutline(pdfium, doc, child) : [],
+    });
+    current = pdfium._FPDFBookmark_GetNextSibling(doc, current);
+  }
+  return items;
+}

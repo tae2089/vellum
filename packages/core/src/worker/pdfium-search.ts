@@ -151,6 +151,30 @@ function searchSinglePage(
   return matches;
 }
 
+export function collectCharRangeRects(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageInfo: PageInfo,
+  startIndex: number,
+  count: number,
+): NormalizedRect[] {
+  const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
+  if (!page) return [];
+  const textPage = pdfium._FPDFText_LoadPage(page);
+  if (!textPage) {
+    pdfium._FPDF_ClosePage(page);
+    return [];
+  }
+  const rectPtr = pdfium._malloc(32);
+  try {
+    return collectMatchRects(pdfium, textPage, startIndex, count, rectPtr, pageInfo);
+  } finally {
+    pdfium._free(rectPtr);
+    pdfium._FPDFText_ClosePage(textPage);
+    pdfium._FPDF_ClosePage(page);
+  }
+}
+
 export function searchDocument(
   pdfium: PdfiumModule,
   docHandle: number,
