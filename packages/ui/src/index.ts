@@ -1,4 +1,9 @@
 export * from "@vellum/core";
+export {
+  renderAttachmentList,
+  triggerAttachmentDownload,
+  VellumAttachmentPanelElement,
+} from "./components/attachment-panel.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
 export {
   type DiffViewMode,

@@ -73,6 +73,11 @@ export {
   type VellumUiMessages,
 } from "./i18n.js";
 export {
+  extractPdfAttachments,
+  formatAttachmentSize,
+  type PdfAttachment,
+} from "./pdf-attachments.js";
+export {
   applyPdfLayerVisibility,
   extractPdfLayers,
   type PdfLayer,
