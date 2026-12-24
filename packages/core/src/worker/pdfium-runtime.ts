@@ -1,16 +1,23 @@
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
-  OutlineItem,
   PageInfo,
   PageTextContent,
   Rotation,
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { collectOutline } from "./pdfium-outline.js";
 import { searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
+import {
+  clearSearchIndex,
+  createSearchIndex,
+  destroySearchIndex,
+  searchWithRustIndex,
+  setSearchIndexPage,
+} from "./search-index-bridge.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -21,7 +28,6 @@ const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
 
 const textEncoder = new TextEncoder();
-const utf16Decoder = new TextDecoder("utf-16le");
 
 function allocUtf8String(mod: PdfiumModule, value: string): number {
   const encoded = textEncoder.encode(value);
@@ -29,39 +35,6 @@ function allocUtf8String(mod: PdfiumModule, value: string): number {
   mod.HEAPU8.set(encoded, ptr);
   mod.HEAPU8[ptr + encoded.byteLength] = 0;
   return ptr;
-}
-
-function decodeBookmarkTitle(pdfium: PdfiumModule, bookmark: number): string {
-  const byteLen = pdfium._FPDFBookmark_GetTitle(bookmark, 0, 0);
-  if (byteLen <= 2) {
-    return "";
-  }
-  const bufPtr = pdfium._malloc(byteLen);
-  try {
-    pdfium._FPDFBookmark_GetTitle(bookmark, bufPtr, byteLen);
-    const slice = pdfium.HEAPU8.subarray(bufPtr, bufPtr + byteLen - 2);
-    return utf16Decoder.decode(slice);
-  } finally {
-    pdfium._free(bufPtr);
-  }
-}
-
-function collectOutline(pdfium: PdfiumModule, doc: number, firstBookmark: number): OutlineItem[] {
-  const items: OutlineItem[] = [];
-  let current = firstBookmark;
-  while (current) {
-    const title = decodeBookmarkTitle(pdfium, current);
-    const dest = pdfium._FPDFBookmark_GetDest(doc, current);
-    const rawPageIdx = dest ? pdfium._FPDFDest_GetDestPageIndex(doc, dest) : -1;
-    const child = pdfium._FPDFBookmark_GetFirstChild(doc, current);
-    items.push({
-      title,
-      pageIndex: rawPageIdx >= 0 ? rawPageIdx : null,
-      children: child ? collectOutline(pdfium, doc, child) : [],
-    });
-    current = pdfium._FPDFBookmark_GetNextSibling(doc, current);
-  }
-  return items;
 }
 
 function swizzleBgraToRgba(src: Uint8Array, width: number, height: number): Uint8ClampedArray {
@@ -122,6 +95,8 @@ export class PdfiumRuntime {
   private docHandle = 0;
   private docBytesPtr = 0;
   private storeHandle = 0;
+  private searchIndexHandle = 0;
+  private readonly indexedPages = new Set<number>();
   private title = "PDF Document";
   private pages: PageInfo[] = [];
 
@@ -186,6 +161,8 @@ export class PdfiumRuntime {
       this.docHandle = handle;
       this.docBytesPtr = dataPtr;
       this.storeHandle = core._vellum_rs_store_create();
+      this.searchIndexHandle = createSearchIndex(core);
+      this.indexedPages.clear();
     } finally {
       if (passPtr) {
         pdfium._free(passPtr);
@@ -332,16 +309,36 @@ export class PdfiumRuntime {
       });
     }
     try {
-      return extractPageText(pdfium, page, pageIndex, pageInfo.width, pageInfo.height);
+      const content = extractPageText(pdfium, page, pageIndex, pageInfo.width, pageInfo.height);
+      if (this.core && this.searchIndexHandle && !this.indexedPages.has(pageIndex)) {
+        setSearchIndexPage(this.core, this.searchIndexHandle, pageIndex, content.fullText);
+        this.indexedPages.add(pageIndex);
+      }
+      return content;
     } finally {
       pdfium._FPDF_ClosePage(page);
     }
   }
 
   search(query: string, options?: SearchOptions): SearchResult {
-    const { pdfium } = this.requireModules();
+    const { pdfium, core } = this.requireModules();
     if (!this.docHandle) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    }
+    if ((options?.regex || options?.wholeWord) && this.searchIndexHandle) {
+      return searchWithRustIndex(
+        pdfium,
+        this.docHandle,
+        core,
+        this.searchIndexHandle,
+        this.pages,
+        this.indexedPages,
+        (idx) => {
+          this.getPageText(idx);
+        },
+        query,
+        options,
+      );
     }
     return searchDocument(pdfium, this.docHandle, this.pages, query, options);
   }
@@ -359,6 +356,12 @@ export class PdfiumRuntime {
       this.core._vellum_rs_store_destroy(this.storeHandle);
       this.storeHandle = 0;
     }
+    if (this.core && this.searchIndexHandle) {
+      clearSearchIndex(this.core, this.searchIndexHandle);
+      destroySearchIndex(this.core, this.searchIndexHandle);
+      this.searchIndexHandle = 0;
+    }
+    this.indexedPages.clear();
     this.pages = [];
   }
 

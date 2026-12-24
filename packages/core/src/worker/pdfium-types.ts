@@ -197,6 +197,11 @@ export interface VellumCoreModule {
   _vellum_rs_store_import_xfdf(store: number, xfdfPtr: number): number;
   _vellum_rs_store_export_json(store: number): number;
   _vellum_rs_store_export_xfdf(store: number): number;
+  _vellum_rs_index_create(): number;
+  _vellum_rs_index_destroy(index: number): void;
+  _vellum_rs_index_clear(index: number): void;
+  _vellum_rs_index_set_page(index: number, pageIndex: number, textPtr: number): number;
+  _vellum_rs_index_search_json(index: number, queryJsonPtr: number): number;
   HEAPU8: Uint8Array;
   UTF8ToString(ptr: number): string;
 }

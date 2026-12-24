@@ -69,6 +69,8 @@ export interface PageTextContent {
 
 export interface SearchOptions {
   caseSensitive?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
 }
 
 export interface SearchMatch {
