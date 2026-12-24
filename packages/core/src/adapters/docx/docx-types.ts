@@ -1,0 +1,115 @@
+export type DocxAlign = "left" | "center" | "right" | "justify";
+
+export interface DocxRunStyle {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  fontSize: number;
+  color: string;
+  highlight: string | null;
+  fontFamily: string;
+}
+
+export interface DocxRun {
+  text: string;
+  style: DocxRunStyle;
+  hyperlink?: string;
+}
+
+export interface DocxParagraph {
+  kind: "paragraph";
+  runs: DocxRun[];
+  headingLevel: number | null;
+  align: DocxAlign;
+  indentLeft: number;
+  spaceBefore: number;
+  spaceAfter: number;
+  listMarker?: string;
+  pageBreakBefore?: boolean;
+}
+
+export interface DocxTableCell {
+  paragraphs: DocxParagraph[];
+  colSpan: number;
+  shading?: string;
+  borderColor?: string;
+}
+
+export interface DocxTable {
+  kind: "table";
+  colWidths: number[];
+  rows: DocxTableCell[][];
+}
+
+export interface DocxImageBlock {
+  kind: "image";
+  mediaPath: string;
+  widthPt: number;
+  heightPt: number;
+  alt?: string;
+}
+
+export interface DocxPageBreak {
+  kind: "pageBreak";
+}
+
+export type DocxBlock = DocxParagraph | DocxTable | DocxImageBlock | DocxPageBreak;
+
+export interface DocxComment {
+  id: string;
+  author: string;
+  text: string;
+}
+
+export interface DocxPageSetup {
+  widthPt: number;
+  heightPt: number;
+  marginTop: number;
+  marginRight: number;
+  marginBottom: number;
+  marginLeft: number;
+}
+
+export interface DocxRelationship {
+  target: string;
+  type: string;
+}
+
+export interface DocxStyleDef {
+  headingLevel: number | null;
+  fontSize?: number;
+  bold?: boolean;
+  color?: string;
+  align?: DocxAlign;
+}
+
+export interface DocxParsedDocument {
+  title: string;
+  pageSetup: DocxPageSetup;
+  blocks: DocxBlock[];
+  headerText: string;
+  footerText: string;
+  media: Map<string, Uint8Array>;
+  comments: DocxComment[];
+}
+
+export const DEFAULT_RUN_STYLE: DocxRunStyle = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  fontSize: 11,
+  color: "#111827",
+  highlight: null,
+  fontFamily: "sans-serif",
+};
+
+export const DEFAULT_PAGE_SETUP: DocxPageSetup = {
+  widthPt: 595,
+  heightPt: 842,
+  marginTop: 54,
+  marginRight: 54,
+  marginBottom: 54,
+  marginLeft: 54,
+};
