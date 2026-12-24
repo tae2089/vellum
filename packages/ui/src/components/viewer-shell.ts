@@ -28,6 +28,8 @@ export interface ViewerShellProps {
   messages: VellumUiMessages;
   sidebarOpen: boolean;
   sidebarTab: SidebarTab;
+  thumbWindowCenterPage?: number | null;
+  onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
   searchOpen: boolean;
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
@@ -221,6 +223,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               messages,
               currentPage: st?.currentPage ?? 1,
               activeTab: sidebarTab,
+              thumbWindowCenterPage: props.thumbWindowCenterPage,
+              onThumbScroll: props.onThumbScroll,
               reviewPanel: {
                 annotations: props.annotations.getFilteredAnnotations(),
                 repliesByParent: props.annotations.getRepliesMap(),

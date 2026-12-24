@@ -10,6 +10,8 @@ import {
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
+import type { ViewMode } from "../components/viewer-toolbar.js";
+import { estimatePageAtScrollTop } from "../components/viewer-viewport.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import {
   clearActiveViewerHost,
@@ -146,25 +148,21 @@ export function createViewerAnnotHandlers(deps: {
   emitMutation: (p: Promise<unknown>) => void;
   requestUpdate: () => void;
 }) {
+  const { annotations, getEngine, getViewerState, getLocale, emitMutation, requestUpdate } = deps;
   return {
     handleAnnotStart: (pageIndex: number, point: AnnotationPoint) =>
       handleViewerAnnotStart(
-        deps.annotations,
-        deps.getEngine(),
+        annotations,
+        getEngine(),
         pageIndex,
         point,
-        deps.getViewerState(),
-        deps.getLocale(),
-        deps.emitMutation,
-        deps.requestUpdate,
+        getViewerState(),
+        getLocale(),
+        emitMutation,
+        requestUpdate,
       ),
     handleAnnotEnd: () =>
-      handleViewerAnnotEnd(
-        deps.annotations,
-        deps.getEngine(),
-        deps.emitMutation,
-        deps.requestUpdate,
-      ),
+      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate),
   };
 }
 
@@ -174,7 +172,7 @@ export function syncViewerObserver(
   engine: VellumEngine,
   renderer: ViewportRenderController,
   scrollSync: ViewportScrollSync,
-  continuous: boolean,
+  viewMode: ViewMode,
   forceRerender: boolean,
   onRequestUpdate: () => void,
   onPageChange: (page: number) => void,
@@ -188,12 +186,19 @@ export function syncViewerObserver(
   );
   const viewport = renderRoot.querySelector<HTMLElement>(".viewport");
   if (viewport && viewerState?.document) {
-    scrollSync.setEnabled(continuous);
-    scrollSync.attach(viewport, (page) => {
-      if (page === viewerState?.currentPage) return;
-      engine.setCurrentPage(page);
-      onPageChange(page);
-    });
+    scrollSync.setEnabled(viewMode !== "single");
+    const docPages = viewerState.document.pages;
+    const fallback = (scrollTop: number, clientHeight: number) =>
+      estimatePageAtScrollTop(scrollTop, clientHeight, docPages, viewerState, viewMode);
+    scrollSync.attach(
+      viewport,
+      (page) => {
+        if (page === viewerState?.currentPage) return;
+        engine.setCurrentPage(page);
+        onPageChange(page);
+      },
+      fallback,
+    );
   }
 }
 
@@ -268,6 +273,19 @@ export function triggerViewerRerender(
   });
 }
 
+function syncThumbAfterGoTo(
+  renderRoot: DocumentFragment | HTMLElement,
+  engine: VellumEngine,
+  renderer: ViewportRenderController,
+  current: number,
+): void {
+  renderRoot
+    .querySelector<HTMLElement>(`.thumb-item[data-thumb-page="${current - 1}"]`)
+    ?.scrollIntoView({ block: "nearest" });
+  const st = engine.getState();
+  if (st.document) void renderer.renderThumbnails(renderRoot, st.document, engine, st.rotation);
+}
+
 export function goToViewerPage(
   pageNumber: number,
   engine: VellumEngine,
@@ -280,21 +298,24 @@ export function goToViewerPage(
   afterRender?: () => Promise<boolean>,
   onWindowChanged?: () => void,
 ): void {
+  renderer.thumbCenterPage = null;
   engine.setCurrentPage(pageNumber);
   const current = getCurrentPage();
   scrollSync.lockTarget(current);
   emitPageChange(current);
   const targetSlot = renderRoot.querySelector(`.page-slot[data-page="${current - 1}"]`);
-  if (targetSlot || !afterRender) {
+  if (targetSlot && !afterRender) {
     scrollToPageSlot(renderRoot, current);
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+    syncThumbAfterGoTo(renderRoot, engine, renderer, current);
     return;
   }
   requestUpdate();
-  void afterRender().then(() => {
+  void (afterRender?.() ?? Promise.resolve(true)).then(() => {
     onWindowChanged?.();
     scrollToPageSlot(renderRoot, current);
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+    syncThumbAfterGoTo(renderRoot, engine, renderer, current);
   });
 }
 
@@ -360,6 +381,7 @@ export function resetViewerCaches(
 
 export function handleViewerSrcChange(
   src: string,
+  prevSrc: unknown,
   initialSrcLoadedInConnect: string | null,
   clearInitial: () => void,
   loadDoc: (src: string) => void,
@@ -367,6 +389,11 @@ export function handleViewerSrcChange(
 ): void {
   clearInitial();
   if (src && src === initialSrcLoadedInConnect) return;
-  if (src) loadDoc(src);
-  else clearDoc();
+  if (src) {
+    loadDoc(src);
+  } else if (typeof prevSrc === "string" && prevSrc.length > 0) {
+    // Only clear when transitioning from a non-empty src; initial empty mount
+    // must not cancel an imperative loadDocument() call made before updateComplete (#306).
+    clearDoc();
+  }
 }

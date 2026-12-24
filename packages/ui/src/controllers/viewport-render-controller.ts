@@ -9,6 +9,8 @@ import type {
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
 
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
+const THUMB_ESTIMATED_HEIGHT_PX = 160;
+const THUMB_SHIFT_THRESHOLD = 5;
 
 export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
@@ -21,6 +23,7 @@ export class ViewportRenderController {
   private readonly inflightThumbs = new Set<number>();
   private renderEpoch = 0;
   private textEpoch = 0;
+  thumbCenterPage: number | null = null;
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
@@ -53,7 +56,23 @@ export class ViewportRenderController {
     this.inflightTexts.clear();
   }
 
+  setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
+    if (totalPages <= 0) return false;
+    const center = Math.max(
+      1,
+      Math.min(
+        totalPages,
+        Math.floor((scrollTop + clientHeight / 2) / THUMB_ESTIMATED_HEIGHT_PX) + 1,
+      ),
+    );
+    const prev = this.thumbCenterPage;
+    if (prev !== null && Math.abs(center - prev) < THUMB_SHIFT_THRESHOLD) return false;
+    this.thumbCenterPage = center;
+    return true;
+  }
+
   reset(): void {
+    this.thumbCenterPage = null;
     this.clearPageCache();
     this.clearTexts();
   }
@@ -207,7 +226,15 @@ export class ViewportRenderController {
   ): Promise<void> {
     const idx = Number(canvas.dataset.page);
     const page = doc.pages[idx];
-    if (!page || this.renderedThumbs.has(idx) || this.inflightThumbs.has(idx)) return;
+    if (!page || this.inflightThumbs.has(idx)) return;
+    if (
+      this.renderedThumbs.has(idx) &&
+      canvas.dataset.renderedPage === String(idx) &&
+      canvas.width > 0 &&
+      canvas.height > 0
+    ) {
+      return;
+    }
     const epoch = this.renderEpoch;
     this.inflightThumbs.add(idx);
     try {
@@ -217,6 +244,7 @@ export class ViewportRenderController {
         devicePixelRatio: 1,
       });
       if (epoch === this.renderEpoch) {
+        canvas.dataset.renderedPage = String(idx);
         this.renderedThumbs.add(idx);
       }
     } catch {

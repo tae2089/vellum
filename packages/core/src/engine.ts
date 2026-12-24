@@ -359,22 +359,21 @@ export class VellumEngine {
 
   setZoom(zoom: number): void {
     const clamped = Math.min(4, Math.max(0.25, Math.round(zoom * 100) / 100));
-    if (clamped !== this.state.zoom) {
-      this.setState({ zoom: clamped });
-    }
+    if (clamped !== this.state.zoom) this.setState({ zoom: clamped });
   }
-
   rotateClockwise(): void {
-    const next = ((this.state.rotation + 90) % 360) as Rotation;
-    this.setState({ rotation: next });
+    this.setState({ rotation: ((this.state.rotation + 90) % 360) as Rotation });
   }
-
   setCurrentPage(pageNumber: number): void {
     const max = this.state.document?.pageCount ?? 1;
     const clamped = Math.min(max, Math.max(1, Math.floor(pageNumber)));
-    if (clamped !== this.state.currentPage) {
-      this.setState({ currentPage: clamped });
-    }
+    if (clamped !== this.state.currentPage) this.setState({ currentPage: clamped });
+  }
+  /** Resets viewer state to unloaded while keeping the active adapter/worker warm (#311). */
+  clear(): void {
+    this.loadRequestId += 1;
+    this.pendingPasswordAdapter = null;
+    this.setState(createUnloadedStatePatch());
   }
 
   dispose(): void {

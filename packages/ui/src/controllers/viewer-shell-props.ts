@@ -40,11 +40,13 @@ export interface ViewerShellHost {
   pageFormFields: Map<number, FormField[]>;
   pageLinks: Map<number, PageLink[]>;
   onFormFieldChange: FormFieldChangeHandler;
+  thumbWindowCenterPage?: number | null;
   search: SearchController;
   annotations: AnnotationController;
   engine: VellumEngine;
   toggleSidebar: () => void;
   selectSidebarTab: (tab: SidebarTab) => void;
+  onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
   toggleSearch: () => void;
   toggleTheme: () => void;
   pickFile: (selector: string) => void;
@@ -90,6 +92,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     messages: host.messages,
     sidebarOpen: host.sidebarOpen,
     sidebarTab: host.sidebarTab,
+    thumbWindowCenterPage: host.thumbWindowCenterPage,
+    onThumbScroll: host.onThumbScroll,
     searchOpen: host.searchOpen,
     signatureModalOpen: host.signatureModalOpen,
     signatureReport: host.signatureReport,
@@ -267,6 +271,7 @@ export function buildViewerPropsFromState(
     messages: VellumUiMessages;
     sidebarOpen: boolean;
     sidebarTab: SidebarTab;
+    thumbWindowCenterPage?: number | null;
     searchOpen: boolean;
     signatureModalOpen: boolean;
     signatureReport: PdfSignatureReport | null;
@@ -289,6 +294,7 @@ export function buildViewerPropsFromState(
     | "messages"
     | "sidebarOpen"
     | "sidebarTab"
+    | "thumbWindowCenterPage"
     | "searchOpen"
     | "signatureModalOpen"
     | "signatureReport"

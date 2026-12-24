@@ -40,11 +40,76 @@ export interface ViewerViewportProps {
 
 const VIEWPORT_VIRTUALIZE_THRESHOLD = 60;
 const VIEWPORT_WINDOW_RADIUS = 25;
-const VIEWPORT_PAGE_GAP_PX = 16;
+export const VIEWPORT_PAGE_GAP_PX = 20;
+const VIEWPORT_PADDING_PX = 24;
 
 function getPageHeightPx(page: PageInfo, viewerState: ViewerState): number {
   const swapped = viewerState.rotation === 90 || viewerState.rotation === 270;
   return Math.round((swapped ? page.width : page.height) * viewerState.zoom);
+}
+
+function sumSpanHeightPx(
+  pages: PageInfo[],
+  state: ViewerState,
+  fromIdx: number,
+  toIdx: number,
+  viewMode: ViewMode,
+): number {
+  let height = 0;
+  if (viewMode === "facing") {
+    for (let i = fromIdx; i < toIdx; i += 2) {
+      const p1 = pages[i];
+      const p2 = i + 1 < toIdx ? pages[i + 1] : undefined;
+      const h1 = p1 ? getPageHeightPx(p1, state) : 0;
+      const h2 = p2 ? getPageHeightPx(p2, state) : 0;
+      height += Math.max(h1, h2) + VIEWPORT_PAGE_GAP_PX;
+    }
+    return height;
+  }
+  for (let i = fromIdx; i < toIdx; i++) {
+    const p = pages[i];
+    if (p) height += getPageHeightPx(p, state) + VIEWPORT_PAGE_GAP_PX;
+  }
+  return height;
+}
+
+/**
+ * Estimates the 1-indexed page number located at `scrollTop` from cumulative
+ * page/row heights when a far jump lands inside a virtualized spacer (#288, #307).
+ */
+export function estimatePageAtScrollTop(
+  scrollTop: number,
+  viewportHeight: number,
+  pages: PageInfo[],
+  state: ViewerState,
+  viewMode: ViewMode,
+): number | null {
+  if (pages.length === 0) return null;
+  const targetY = Math.max(
+    0,
+    scrollTop - VIEWPORT_PADDING_PX + Math.min(viewportHeight * 0.25, 160),
+  );
+  let y = 0;
+  if (viewMode === "facing") {
+    for (let i = 0; i < pages.length; i += 2) {
+      const p1 = pages[i];
+      const p2 = pages[i + 1];
+      const rowH = Math.max(
+        p1 ? getPageHeightPx(p1, state) : 0,
+        p2 ? getPageHeightPx(p2, state) : 0,
+      );
+      if (targetY < y + rowH + VIEWPORT_PAGE_GAP_PX) return i + 1;
+      y += rowH + VIEWPORT_PAGE_GAP_PX;
+    }
+    return pages.length;
+  }
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
+    const h = p ? getPageHeightPx(p, state) : 0;
+    if (targetY < y + h + VIEWPORT_PAGE_GAP_PX) return i + 1;
+    y += h + VIEWPORT_PAGE_GAP_PX;
+  }
+  return pages.length;
 }
 
 function getPageBoxStyle(page: PageInfo, viewerState: ViewerState): string {
@@ -80,18 +145,14 @@ function computeViewportWindow(
     return { startIdx: 0, endIdx: totalPages, topSpacerPx: 0, bottomSpacerPx: 0 };
   }
   const center = Math.max(0, Math.min(totalPages - 1, state.currentPage - 1));
-  const startIdx = Math.max(0, center - VIEWPORT_WINDOW_RADIUS);
-  const endIdx = Math.min(totalPages, center + VIEWPORT_WINDOW_RADIUS + 1);
-  let topSpacerPx = 0;
-  let bottomSpacerPx = 0;
-  for (let i = 0; i < startIdx; i++) {
-    const p = pages[i];
-    if (p) topSpacerPx += getPageHeightPx(p, state) + VIEWPORT_PAGE_GAP_PX;
+  let startIdx = Math.max(0, center - VIEWPORT_WINDOW_RADIUS);
+  let endIdx = Math.min(totalPages, center + VIEWPORT_WINDOW_RADIUS + 1);
+  if (viewMode === "facing") {
+    startIdx = startIdx & ~1;
+    if (endIdx < totalPages && endIdx % 2 === 1) endIdx += 1;
   }
-  for (let i = endIdx; i < totalPages; i++) {
-    const p = pages[i];
-    if (p) bottomSpacerPx += getPageHeightPx(p, state) + VIEWPORT_PAGE_GAP_PX;
-  }
+  const topSpacerPx = sumSpanHeightPx(pages, state, 0, startIdx, viewMode);
+  const bottomSpacerPx = sumSpanHeightPx(pages, state, endIdx, totalPages, viewMode);
   return { startIdx, endIdx, topSpacerPx, bottomSpacerPx };
 }
 

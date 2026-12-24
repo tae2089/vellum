@@ -6,6 +6,7 @@ import type {
   VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { repeat } from "lit/directives/repeat.js";
 import {
   type AnnotationReviewPanelProps,
   renderAnnotationReviewPanel,
@@ -22,6 +23,8 @@ export interface ViewerSidebarProps {
   messages: VellumUiMessages;
   currentPage: number;
   activeTab: SidebarTab;
+  thumbWindowCenterPage?: number | null;
+  onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
   reviewPanel?: Omit<AnnotationReviewPanelProps, "messages">;
   onSelectTab: (tab: SidebarTab) => void;
   onGoToPage: (pageNumber: number) => void;
@@ -93,7 +96,15 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
           ${messages.comments}
         </button>
       </div>
-      <div class="sidebar-content" role="tabpanel">
+      <div
+        class="sidebar-content"
+        role="tabpanel"
+        @scroll=${(e: Event) => {
+          if (activeTab !== "thumbnails") return;
+          const el = e.currentTarget as HTMLElement;
+          props.onThumbScroll?.(el.scrollTop, el.clientHeight);
+        }}
+      >
         ${
           activeTab === "comments" && props.reviewPanel
             ? renderAnnotationReviewPanel({ ...props.reviewPanel, messages })
@@ -104,13 +115,18 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                   let startIdx = 0;
                   let endIdx = total;
                   if (total > THUMB_VIRTUALIZE_THRESHOLD) {
-                    const center = Math.max(0, Math.min(total - 1, currentPage - 1));
+                    const center = Math.max(
+                      0,
+                      Math.min(total - 1, (props.thumbWindowCenterPage ?? currentPage) - 1),
+                    );
                     startIdx = Math.max(0, center - THUMB_WINDOW_RADIUS);
                     endIdx = Math.min(total, center + THUMB_WINDOW_RADIUS + 1);
                   }
                   const topPx = startIdx * THUMB_ESTIMATED_HEIGHT_PX;
                   const bottomPx = (total - endIdx) * THUMB_ESTIMATED_HEIGHT_PX;
-                  const items = doc.pages.slice(startIdx, endIdx).map(
+                  const items = repeat(
+                    doc.pages.slice(startIdx, endIdx),
+                    (page) => page.pageIndex,
                     (page) => html`
                   <div
                     class="thumb-item ${currentPage === page.pageIndex + 1 ? "active" : ""}"
