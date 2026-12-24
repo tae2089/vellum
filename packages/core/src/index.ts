@@ -7,6 +7,8 @@ export type {
   AnnotationKind,
   AnnotationPoint,
   AnnotationRect,
+  RedactionRegion,
+  RedactionResult,
 } from "./annotation-types.js";
 export { VellumEngine } from "./engine.js";
 export {

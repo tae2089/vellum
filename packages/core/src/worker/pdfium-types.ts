@@ -83,10 +83,27 @@ export interface PdfiumModule {
   ): number;
   _FPDF_ImportPages(destDoc: number, srcDoc: number, pageRangePtr: number, index: number): number;
   _FPDF_SaveAsCopy(doc: number, fileWritePtr: number, flags: number): number;
+  _FPDFPage_CountObjects(page: number): number;
+  _FPDFPage_GetObject(page: number, index: number): number;
+  _FPDFPageObj_GetBounds(
+    obj: number,
+    left: number,
+    bottom: number,
+    right: number,
+    top: number,
+  ): number;
+  _FPDFPage_RemoveObject(page: number, obj: number): number;
+  _FPDFPageObj_Destroy(obj: number): void;
+  _FPDFPageObj_CreateNewRect(x: number, y: number, w: number, h: number): number;
+  _FPDFPageObj_SetFillColor(obj: number, r: number, g: number, b: number, a: number): number;
+  _FPDFPath_SetDrawMode(obj: number, fillmode: number, stroke: number): number;
+  _FPDFPage_InsertObject(page: number, obj: number): void;
+  _FPDFPage_GenerateContent(page: number): number;
   addFunction(fn: (...args: number[]) => number, sig: string): number;
   removeFunction(ptr: number): void;
   HEAPU8: Uint8Array;
   HEAP32: Int32Array;
+  HEAPF32: Float32Array;
   HEAPF64: Float64Array;
 }
 

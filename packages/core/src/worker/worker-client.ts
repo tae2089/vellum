@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  RedactionRegion,
+  RedactionResult,
+} from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
@@ -42,6 +47,7 @@ type RequestPayload =
   | { type: "movePage"; fromIndex: number; toIndex: number }
   | { type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
   | { type: "saveDocument" }
+  | { type: "applyRedactions"; regions: RedactionRegion[] }
   | { type: "close" };
 
 export class PdfWorkerClient {
@@ -246,6 +252,17 @@ export class PdfWorkerClient {
       );
     }
     return new Uint8Array(res.pdfBytes);
+  }
+
+  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+    const res = await this.send({ type: "applyRedactions", regions });
+    if (res.type !== "applyRedactions") {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Unexpected worker response for applyRedactions.",
+      );
+    }
+    return res.result;
   }
 
   async close(): Promise<void> {
