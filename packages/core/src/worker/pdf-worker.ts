@@ -30,6 +30,7 @@ import {
 } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
+import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -209,6 +210,22 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
             pixels,
           },
           [pixels],
+        );
+        return;
+      }
+      case "renderTile": {
+        const { pdfium, docHandle } = runtime.requireDoc();
+        const tile = renderPdfPageTile(pdfium, docHandle, request);
+        workerSelf.postMessage(
+          {
+            id: request.id,
+            ok: true,
+            type: "renderTile",
+            width: tile.width,
+            height: tile.height,
+            pixels: tile.pixels,
+          },
+          [tile.pixels],
         );
         return;
       }

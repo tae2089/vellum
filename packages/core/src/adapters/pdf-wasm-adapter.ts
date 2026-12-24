@@ -5,6 +5,13 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
+import {
+  computeVisibleTiles,
+  shouldUseTiledRendering,
+  TileLruCache,
+  type TileScheduleOptions,
+  type ViewportBounds,
+} from "../tile-scheduler.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -32,8 +39,93 @@ function resolveWasmBaseUrl(assetsPath: string): string {
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "pdf-wasm";
   private readonly workerClient = new PdfWorkerClient();
+  private readonly tileCache = new TileLruCache<Uint8ClampedArray<ArrayBuffer>>(64);
   private pages: PageInfo[] = [];
   private loaded = false;
+
+  get tileCacheSize(): number {
+    return this.tileCache.size;
+  }
+
+  clearTileCache(): void {
+    this.tileCache.clear();
+  }
+
+  /**
+   * Renders only visible viewport tiles via PDFium clip rendering when `scale >= minZoomForTiling`.
+   * Falls back to full `renderPage()` at lower zoom levels.
+   */
+  async renderPageTiles(
+    pageIndex: number,
+    canvas: HTMLCanvasElement,
+    viewport: ViewportBounds,
+    options: RenderOptions & TileScheduleOptions,
+  ): Promise<number> {
+    this.ensureLoaded();
+    if (!shouldUseTiledRendering(options.scale, options.minZoomForTiling)) {
+      await this.renderPage(pageIndex, canvas, options);
+      return 0;
+    }
+    const pageInfo = this.pages[pageIndex];
+    if (!pageInfo) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    const dpr =
+      options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
+    const rotation = options.rotation ?? 0;
+    const swapped = rotation === 90 || rotation === 270;
+    const cssWidth = Math.max(
+      1,
+      Math.round((swapped ? pageInfo.height : pageInfo.width) * options.scale),
+    );
+    const cssHeight = Math.max(
+      1,
+      Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
+    );
+    const fullWidth = Math.max(1, Math.round(cssWidth * dpr));
+    const fullHeight = Math.max(1, Math.round(cssHeight * dpr));
+
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    const scaledViewport: ViewportBounds = {
+      scrollLeft: viewport.scrollLeft * dpr,
+      scrollTop: viewport.scrollTop * dpr,
+      width: viewport.width * dpr,
+      height: viewport.height * dpr,
+    };
+    const tiles = computeVisibleTiles(
+      pageIndex,
+      fullWidth,
+      fullHeight,
+      scaledViewport,
+      options.scale,
+      options,
+    );
+    const ctx = canvas.getContext("2d");
+    for (const tile of tiles) {
+      let pixels = this.tileCache.get(tile.key);
+      if (!pixels) {
+        const rendered = await this.workerClient.renderTile({
+          pageIndex,
+          fullWidth,
+          fullHeight,
+          tileX: tile.x,
+          tileY: tile.y,
+          tileWidth: tile.width,
+          tileHeight: tile.height,
+          rotation,
+        });
+        pixels = rendered.pixels;
+        this.tileCache.set(tile.key, pixels);
+      }
+      if (ctx) {
+        ctx.putImageData(new ImageData(pixels, tile.width, tile.height), tile.x, tile.y);
+      }
+    }
+    return tiles.length;
+  }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     if (mimeType.toLowerCase().includes("pdf") || fileName.toLowerCase().endsWith(".pdf")) {
@@ -189,6 +281,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.deletePage(pageIndex);
     this.pages = docInfo.pages;
+    this.clearTileCache();
     return docInfo;
   }
 
@@ -196,6 +289,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.rotatePage(pageIndex, deltaDegrees);
     this.pages = docInfo.pages;
+    this.clearTileCache();
     return docInfo;
   }
 
@@ -203,6 +297,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.movePage(fromIndex, toIndex);
     this.pages = docInfo.pages;
+    this.clearTileCache();
     return docInfo;
   }
 
@@ -210,6 +305,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.mergeDocument(bytes, fileName);
     this.pages = docInfo.pages;
+    this.clearTileCache();
     return docInfo;
   }
 
@@ -244,7 +340,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     this.ensureLoaded();
-    return this.workerClient.applyRedactions(regions);
+    const result = await this.workerClient.applyRedactions(regions);
+    this.clearTileCache();
+    return result;
   }
 
   async verifySignatures(): Promise<PdfSignatureReport> {
@@ -255,6 +353,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   dispose(): void {
     this.loaded = false;
     this.pages = [];
+    this.clearTileCache();
     this.workerClient.dispose();
   }
 
