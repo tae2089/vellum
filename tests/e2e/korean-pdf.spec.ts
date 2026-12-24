@@ -62,7 +62,7 @@ test("renders Korean PDF via Dual-WASM Worker and supports zoom, rotate, and pag
     )
     .toBeGreaterThan(initialWidth);
 
-  await viewer.getByRole("button", { name: "Rotate" }).click();
+  await viewer.getByRole("button", { name: "Rotate", exact: true }).click();
   await expect
     .poll(async () =>
       viewer.locator('.page-slot[data-page="0"]').evaluate((el) => {
