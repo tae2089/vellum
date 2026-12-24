@@ -176,7 +176,12 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Zero-dependency `XlsxDocumentAdapter` (`packages/core/src/adapters/xlsx/`) and `PptxDocumentAdapter` (`packages/core/src/adapters/pptx/`), extracted `default-adapters.ts`
   - DOCX advanced layout (`docx-notes.ts`, `docx-table-layout.ts`, `docx-wrap.ts`): `vMerge`, multi-column sections, footnotes/endnotes, floating image wrap, basic shapes, and client-side PDF 1.4 export (`docx-pdf-export.ts`)
   - Playwright E2E (`tests/e2e/office-suite.spec.ts`) covering XLSX, PPTX, and DOCX→PDF reload
+- **Phase 19 — Large-Scale & High-Zoom Rendering** (Done)
+  - High-zoom viewport tile scheduler & bounded `TileLruCache` (`packages/core/src/tile-scheduler.ts`)
+  - Priority `PdfWorkerPool` with cancellation & single-worker fallback (`packages/core/src/worker/worker-pool.ts`)
+  - HTTP `206` Range sparse chunk reader with `/Linearized` detection & full-GET fallback (`packages/core/src/range-chunk-reader.ts`)
+  - Multi-tab & side-by-side Split View `<vellum-workspace>` (`packages/ui/src/components/vellum-workspace.ts`) and Playwright E2E (`workspace-split.spec.ts`)
 
 ### Future Roadmap
 
-- X.509 CA trust-chain verification, multi-worker tile pool, and streaming `FPDF_LoadCustomDocument`
+- PDF diff/OCG/attachments/measurements (Phase 20), X.509 CA trust-chain verification, encrypted PDF save, multi-signer workflow, and OCR plugin (Phase 21)
