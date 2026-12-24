@@ -7,6 +7,7 @@
       "!**/node_modules",
       "!**/.cache",
       "!**/packages/core/assets/wasm",
+      "!**/vellum-assets/wasm",
       "!pnpm-lock.yaml",
       "!Cargo.lock"
     ]

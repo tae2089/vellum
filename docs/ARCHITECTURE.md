@@ -1,20 +1,20 @@
 # Vellum Architecture & Design Specification
 
-Vellum is a multi-framework, high-performance web document viewer SDK inspired by Apryse WebViewer (PDFTron), built on a unified **Rust + PDFium multi-threaded Emscripten WASM** engine and a **Lit Shadow DOM Web Component** UI.
+Vellum is a multi-framework, high-performance web document viewer SDK inspired by Apryse WebViewer (PDFTron), built on a **Dual WASM engine (prebuilt PDFium WASM + Rust `vellum_core` WASM) inside a Dedicated Web Worker** and a **Lit Shadow DOM Web Component** UI.
 
 ---
 
 ## 1. Core Architectural Decisions
 
-| Area                        | Decision                                                                                                                                | Rationale                                                                                                                                 |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core Engine**             | Rust (`vellum-core` + `vellum-wasm`) + PDFium (C++) linked into a **single Emscripten WASM module**                                     | Zero-copy shared memory between Rust state/annotations and PDFium rendering; full CJK/Korean font and complex PDF spec compliance         |
-| **Threading Model**         | **Dedicated Web Worker + SharedArrayBuffer + Emscripten pthreads** (`-pthread`)                                                         | Non-blocking UI thread with maximum parallel throughput for page rendering, search, and redaction; host apps must serve COOP/COEP headers |
-| **Document Formats**        | **v1**: PDF + Images (`PNG`, `JPG`, `WebP`) client-side; pluggable `DocumentAdapter` for future Office/HWP                              | Keeps v1 fast and self-contained while preventing format lock-in                                                                          |
-| **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + thin `@vellum/react` & `@vellum/vue` wrappers                   | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                                        |
-| **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                                        |
-| **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                               | 100% offline and air-gapped / intranet compatible                                                                                         |
-| **WASM Build Pipeline**     | Reproducible **Docker** builder + local `emsdk`/`rustup` script                                                                         | Consistent CI/team builds with fast local iteration                                                                                       |
+| Area                        | Decision                                                                                                                                 | Rationale                                                                                                             |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Core Engine**             | **Dual WASM inside Dedicated Web Worker**: prebuilt PDFium (`pdfium.js` + `pdfium.wasm`) + Rust (`vellum_core.mjs` + `vellum_core.wasm`) | Fast reproducible builds tracking latest PDFium binaries while keeping Rust domain/XFDF/search logic isolated in WASM |
+| **Threading Model**         | **Dedicated Web Worker + Transferable / `SharedArrayBuffer`**                                                                            | Non-blocking UI thread; ready for multi-worker pool scaling; host apps serve COOP/COEP headers when SAB is enabled    |
+| **Document Formats**        | **v1**: PDF + Images (`PNG`, `JPG`, `WebP`) client-side; pluggable `DocumentAdapter` for future Office/HWP                               | Keeps v1 fast and self-contained while preventing format lock-in                                                      |
+| **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + thin `@vellum/react` & `@vellum/vue` wrappers                    | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
+| **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export  | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                    |
+| **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                                | 100% offline and air-gapped / intranet compatible                                                                     |
+| **WASM Build Pipeline**     | Reproducible **Docker** builder + local `emsdk`/`rustup` script                                                                          | Consistent CI/team builds with fast local iteration                                                                   |
 
 ---
 
@@ -74,12 +74,11 @@ Host App (React / Vue / Angular / Vanilla)
           │
           ▼  (postMessage / Transferable / SharedArrayBuffer)
        Dedicated Web Worker
-          │  (Single Emscripten WASM Module + SharedArrayBuffer pthreads)
-          ▼
-       native/pdfium_bridge.cpp
-          ├── PDFium (FPDF_*): Page rendering, CJK fonts, Outline, Text, AcroForm, Redaction
-          └── crates/vellum-wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, Search index
+          ├── pdfium.js + pdfium.wasm (prebuilt PDFium 162, _FPDF_*): Page rendering, CJK fonts, Outline, Text, AcroForm, Redaction
+          └── vellum_core.mjs + vellum_core.wasm (Rust staticlib): Annotation IR, XFDF/JSON, Undo/Redo, Search index
 ```
+
+> Note: `native/pdfium_bridge.cpp` is retained as a reference for optional custom single-WASM builds if a self-compiled `libpdfium.a` is ever introduced later.
 
 ---
 
@@ -90,9 +89,10 @@ Host apps copy `@vellum/core/assets` to a public static directory (e.g. `/vellum
 ```text
 assetsPath/
 ├── wasm/
-│   ├── vellum_engine.js
-│   ├── vellum_engine.wasm
-│   └── vellum_engine.worker.js
+│   ├── pdfium.js
+│   ├── pdfium.wasm
+│   ├── vellum_core.mjs
+│   └── vellum_core.wasm
 ├── fonts/
 │   └── NotoSansKR-Regular.otf   # Optional Korean/CJK fallback font
 └── cmaps/
@@ -106,7 +106,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 
 - **Phase 1 — Foundation & Rendering Pipeline**
   - Cargo + pnpm monorepo, SSD-local `.cache` config
-  - Docker + local Emscripten (`libpdfium.a` + `libvellum_wasm.a`) unified WASM build pipeline (verify `atomics`/`pthreads` support in prebuilt PDFium archive)
+  - Docker + local Emscripten Dual-WASM build pipeline (prebuilt `pdfium.wasm` + Rust `vellum_core.wasm`)
   - `@vellum/core` (`DocumentAdapter`, `ImageDocumentAdapter`, `PdfDocumentAdapter`, Dedicated Web Worker bridge, `ViewerEngine`)
   - `@vellum/ui` (`<vellum-viewer>`: virtualized page viewport, zoom/fit, rotation, thumbnails, outline, print, dark mode, drag-and-drop)
   - `@vellum/react`, `@vellum/vue`, and COOP/COEP Vite demos

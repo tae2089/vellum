@@ -95,6 +95,8 @@ const uiSourceFiles = uiPackageDirs.flatMap((pkg) =>
 );
 checkRegexInFiles("ui-no-direct-wasm", uiSourceFiles, [
   { regex: /vellum_engine/, label: "vellum_engine reference" },
+  { regex: /vellum_core\.mjs/, label: "vellum_core.mjs reference" },
+  { regex: /pdfium\.js/, label: "pdfium.js reference" },
   { regex: /_vellum_/, label: "_vellum_ WASM symbol" },
   { regex: /\bFPDF_/, label: "FPDF_ PDFium symbol" },
 ]);
@@ -119,6 +121,8 @@ if (existsSync(workerDir)) {
   );
   checkRegexInFiles("core-worker-wasm-isolation", nonWorkerCoreFiles, [
     { regex: /vellum_engine\.mjs/, label: "vellum_engine.mjs outside worker/" },
+    { regex: /vellum_core\.mjs/, label: "vellum_core.mjs outside worker/" },
+    { regex: /pdfium\.js/, label: "pdfium.js outside worker/" },
   ]);
 } else {
   warnings.push(

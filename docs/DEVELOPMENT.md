@@ -14,7 +14,7 @@
 
 ## 2. 엔진 실행 및 스레딩 원칙
 
-- **실행 모델**: **전용 Web Worker + `SharedArrayBuffer` + Emscripten pthreads (`-pthread`)**.
+- **실행 모델**: **전용 Web Worker 내 듀얼 WASM (`pdfium.wasm` + `vellum_core.wasm`) + Transferable / `SharedArrayBuffer`**.
 - **메인 스레드 보호**: PDFium 렌더링·파싱·검색 등 무거운 WASM 연산을 메인 스레드에서 동기적으로 호출하지 않습니다. UI 블로킹을 방지하기 위해 모든 WASM 호출은 전용 Web Worker 브릿지를 통해 비동기로 통신합니다.
 - **호스트 보안 헤더**: `SharedArrayBuffer` 사용을 위해 호스트 앱은 아래 헤더를 제공해야 합니다.
 
@@ -45,10 +45,9 @@
 - 진행 순서: `Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5`
 - **선행 Phase 완료 게이트**: 이전 Phase의 완료 기준(DoD)을 통과하기 전에는 다음 Phase 구현에 착수하지 않습니다.
 
-> **Phase 1 Spec 기술 확인 항목**
+> **Phase 1 HITL 기술 결정 기록 (Issue #3)**
 >
-> 현재 `native/build-wasm.sh`는 사전 빌드된 `bblanchon/pdfium-binaries`의 `pdfium-wasm.tgz`를 `-pthread -sSHARED_MEMORY=1` 플래그로 링크하도록 구성되어 있습니다. Phase 1 착수 시 해당 프리빌드 아카이브가 `atomics`/`pthreads`를 지원하는지 검증해야 합니다.
-> - 지원하지 않는 경우: Docker 빌드 파이프라인(`docker/Dockerfile.wasm`)에서 pthreads 지원 PDFium을 직접 빌드하거나, Phase 1 Spec에서 Worker+SAB 구성을 조정합니다.
+> `bblanchon/pdfium-binaries` 최신 `pdfium-wasm.tgz`(PDFium 162) 검증 결과, 정적 라이브러리 `libpdfium.a`가 아닌 사전 링크된 단일 스레드 Emscripten 모듈(`pdfium.js` + `pdfium.wasm`, `_FPDF_*` export)로 배포됨을 확인했습니다. 이에 따라 **전용 Web Worker 내 듀얼 WASM(`pdfium.wasm` + Rust `vellum_core.wasm`)** 아키텍처로 확정했습니다(추후 멀티 워커 풀 병렬 렌더링 확장에 유리).
 
 ---
 

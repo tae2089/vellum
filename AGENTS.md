@@ -5,7 +5,7 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 ## 1. 프로젝트 맥락 & 아키텍처
 
 - **목표**: 멀티 프레임워크 오픈소스(MIT) 웹 문서 뷰어 SDK **Vellum** (깔끔한 패키지 경계와 실용적인 검증 유지).
-- **기술 스택**: Rust(`crates/vellum-core`, `crates/vellum-wasm`) + PDFium C++(`native/pdfium_bridge.cpp`) 단일 Emscripten WASM + Headless TS SDK(`packages/core`) + Lit Shadow DOM Web Component(`packages/ui`) + 얇은 프레임워크 래퍼(`packages/react`, `packages/vue`).
+- **기술 스택**: Rust(`crates/vellum-core`, `crates/vellum-wasm`) + 프리빌드 PDFium WASM 듀얼 모듈(Dedicated Web Worker) + Headless TS SDK(`packages/core`) + Lit Shadow DOM Web Component(`packages/ui`) + 얇은 프레임워크 래퍼(`packages/react`, `packages/vue`).
 
 ## 2. 계층별 경계 규칙
 
@@ -17,7 +17,7 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 
 ## 3. 스레딩 & 실행 모델 (필수)
 
-- **전용 Web Worker + `SharedArrayBuffer` + Emscripten pthreads (`-pthread`)** 모델을 사용합니다.
+- **전용 Web Worker 내 듀얼 WASM (`pdfium.wasm` + `vellum_core.wasm`) + Transferable / `SharedArrayBuffer`** 모델을 사용합니다.
 - **메인 스레드에서 동기 PDFium/WASM 렌더링을 호출하지 마세요.** 모든 무거운 WASM 작업은 전용 Web Worker를 거쳐 비동기로 실행해야 합니다.
 - 호스트 앱은 `Cross-Origin-Opener-Policy: same-origin` 및 `Cross-Origin-Embedder-Policy: require-corp` 헤더를 제공해야 합니다.
 
@@ -27,7 +27,7 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 - **Spec-First (`[Spec]` Parent Issue)**: 새 Phase나 주요 기능 구현 전 `.github/ISSUE_TEMPLATE/spec.yml` 기준으로 상위 Intent를 연결하고 문제 정의·범위/비범위·아키텍처 경계·리스크·전체 완료 기준을 GitHub Issue에서 합의합니다.
 - **수직 슬라이스 분해 (`[Slice]` Sub-Issue)**: Spec을 단일 PR / 단일 세션 크기의 Vertical Slice 이슈(`.github/ISSUE_TEMPLATE/vertical-slice.yml`)로 분해합니다. 각 이슈는 `Parent Spec`, `AFK`/`HITL`, `Blocked by #N`, 할 일, 완료 조건(DoD)을 포함합니다.
 - **수직 슬라이스 순서**: `Phase 1 → 2 → 3 → 4 → 5` 순으로 진행합니다. 이전 Phase의 DoD(완료 기준)를 통과하기 전에는 다음 Phase를 시작하지 않습니다.
-- **Phase 1 주의**: `native/build-wasm.sh`가 링크하는 `bblanchon/pdfium-binaries` 프리빌드 `pdfium-wasm.tgz`가 `atomics`/`pthreads`를 지원하는지 반드시 확인하세요. 지원하지 않으면 Docker 빌드에서 pthreads 지원 PDFium을 빌드하거나 Spec에서 구성을 조정합니다.
+- **Phase 1 주의 (결정 완료 — #3)**: 프리빌드 `pdfium-wasm.tgz`(PDFium 162)에는 `libpdfium.a`가 없고 `pdfium.js` + `pdfium.wasm`이 제공되므로, 전용 Web Worker 내 듀얼 WASM(`pdfium.wasm` + `vellum_core.wasm`) 구성을 사용합니다. `native/pdfium_bridge.cpp`는 추후 커스텀 단일 WASM 빌드 참고용으로 보존합니다.
 - **Git 워크플로우**: 한 번에 1개 `[Slice]` 이슈만 잡아 기능 브랜치(예: `feat/issue-12-wasm-worker`)에서 구현하고, Conventional Commits(`<type>(<scope>): <subject>`) 및 `pnpm verify` 통과·리뷰 후 `Closes #<num>` PR로 마무리합니다.
 - **에러 & i18n**: SDK 에러는 `VellumError`(`VellumErrorCode`)로 던지고, 기본 UI/에러 문구는 `packages/core/src/i18n.ts`의 `ko`/`en` 번들에 함께 추가합니다.
 - **WASM · 브라우저 · 메모리**: `.wasm` 빌드 산출물은 Git에 커밋하지 마세요(`.gitignore`). 지원 브라우저는 **Chrome, Safari, Firefox**(`chromium`/`webkit`/`firefox`)이며, 대용량 문서(100페이지+)는 뷰포트 밖 캔버스 LRU 캐시 상한(최대 12~16페이지)을 유지합니다.
