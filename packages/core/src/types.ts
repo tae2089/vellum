@@ -129,12 +129,24 @@ export interface SaveDocumentOptions {
 
 export interface X509CertificateInfo {
   serialHex: string;
+  fingerprintSha256?: string;
   subjectCn: string | null;
   issuerCn: string | null;
   notBefore: string | null;
   notAfter: string | null;
   selfSigned: boolean;
   isCa: boolean;
+}
+
+export type RevocationStatus = "good" | "revoked" | "unknown" | "not_checked";
+export type RevocationSource = "ocsp" | "crl" | "none";
+
+export interface SignatureTimestampInfo {
+  genTime: string;
+  digestAlgorithm: string;
+  policyOid?: string;
+  serialHex?: string;
+  tokenDer?: Uint8Array;
 }
 
 export interface PdfSignatureInfo {
@@ -150,6 +162,9 @@ export interface PdfSignatureInfo {
   certificate?: X509CertificateInfo | null;
   chainStatus?: string;
   revocationStatus?: string;
+  revocationSource?: RevocationSource;
+  revocationReason?: string;
+  timestampToken?: SignatureTimestampInfo | null;
   ltvEnabled?: boolean;
 }
 
