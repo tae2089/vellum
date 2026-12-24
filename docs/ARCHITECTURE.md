@@ -192,6 +192,11 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Pure-TS PDF 1.7 RC4-128 Standard Security Handler (`pdf-crypto.ts`, `pdf-encryption.ts`), Worker `saveDocument({ encryption })` wiring, and `<vellum-encryption-dialog>`
   - Multi-signer sequential/parallel workflow (`signer-workflow.ts` + `Pkcs7SignerHook`) and `<vellum-signer-workflow-panel>`
   - Swappable `OcrProvider` plugin interface, overlap-deduped text-layer merge, and merged search (`ocr.ts`) + Playwright E2E (`phase21-security-ocr.spec.ts`)
+- **Phase 22–25 — Cryptographic CMS/AES-256, Tile/Streaming, Form Builder/OCR, Content Edit & Compliance** (Done)
+  - Phase 22: Pure-Rust CMS RSA/ECDSA verification (`cms_parse.rs`, `cms_verify.rs`), OCSP/CRL/TSA LTV hooks (`signature-ltv.ts`), AES-128 & PDF 2.0 AES-256 (`pdf-aes-crypto.ts`)
+  - Phase 23: Clip-based `renderTile` (`pdfium-tile.ts`), `ProgressivePdfLoader` + `FX_FILEAVAIL` (`pdfium-avail.ts`), `<vellum-tools-hub>`
+  - Phase 24: `FormBuilderController` (`form-builder.ts`), XFA read-only parser (`xfa-parser.ts`), `<vellum-form-builder>`, `LazyWasmOcrProvider` + `3 Tr` Searchable PDF (`searchable-pdf.ts`)
+  - Phase 25: PDFium text/image edit (`pdfium-content-edit.ts`, `pdfium-image-edit.ts`, `<vellum-content-edit-overlay>`), Rust PDF/A & PDF/UA validator (`compliance.rs`, `packages/core/src/compliance.ts`), `optimizePdfBytes` (`pdf-optimizer.ts`) + Playwright E2E (`phase25-content-edit-compliance.spec.ts`)
 
 ### Future Roadmap
 
