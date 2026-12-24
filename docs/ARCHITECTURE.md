@@ -140,7 +140,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 8 — Viewer Layout Modes, PDF Links, Page Split/Extract & Precision Redaction** (Done)
   - `ViewMode` (`continuous` / `single` / `facing`), `Fit Page`, clickable PDF links (`pdfium-links.ts` + `link-layer.ts`), page extraction (`extractPages`), bulk search redaction (`redactSearchMatches`), and recursive Form XObject child object redaction
 
-### Completed Post-v1 Expansion (`Phases 9–18`)
+### Completed Post-v1 Expansion (`Phases 9–21`)
 
 - **Phase 9 — `v0.1.0` Stabilization & Release** (Done)
   - 120-page LRU stress Playwright E2E, `<canvas width="0" height="0">` backing-store optimization (~21 MB saved), `CHANGELOG.md`, and `v0.1.0` GitHub Release
@@ -187,7 +187,13 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - PDF `/Filespec` + `/EmbeddedFile` extractor (`pdf-attachments.ts`) and `<vellum-attachment-panel>` Blob download UI
   - Distance / Perimeter / Polygon Area (shoelace) + scale calibration + JSON/XFDF export (`measurement.ts`) and `<vellum-measurement-layer>` SVG overlay
   - Content Edit architecture analysis (`docs/CONTENT_EDIT_FEASIBILITY.md`) and Playwright E2E (`phase20-tools.spec.ts`)
+- **Phase 21 — X.509 Trust Chain, PDF Encryption Save, Multi-Signer Workflow & OCR Plugin** (Done)
+  - Zero-dependency Rust ASN.1 DER X.509 parser & CA chain/LTV evaluator (`crates/vellum-core/src/x509.rs`), integrated into `signature_verify.rs` and `signature-status.ts`
+  - Pure-TS PDF 1.7 RC4-128 Standard Security Handler (`pdf-crypto.ts`, `pdf-encryption.ts`), Worker `saveDocument({ encryption })` wiring, and `<vellum-encryption-dialog>`
+  - Multi-signer sequential/parallel workflow (`signer-workflow.ts` + `Pkcs7SignerHook`) and `<vellum-signer-workflow-panel>`
+  - Swappable `OcrProvider` plugin interface, overlap-deduped text-layer merge, and merged search (`ocr.ts`) + Playwright E2E (`phase21-security-ocr.spec.ts`)
 
 ### Future Roadmap
 
-- X.509 CA trust-chain verification, encrypted PDF save, multi-signer workflow, and OCR plugin (Phase 21)
+- Remote OCSP/CRL network proxy integration and optional AES-256 PDF 2.0 encryption handler
+- HWP (`@rhwp/core`) font/layout metric refinements (#97)
