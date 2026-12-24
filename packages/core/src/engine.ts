@@ -1,4 +1,5 @@
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
+import { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 import type {
   Annotation,
@@ -39,6 +40,7 @@ export class VellumEngine {
     this.adapters = [
       ...(options.adapters ?? []),
       new PdfWasmDocumentAdapter(),
+      new OfficeDocumentAdapter(),
       new ImageDocumentAdapter(),
     ];
     this.state = {

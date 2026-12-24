@@ -1,0 +1,127 @@
+import { VellumError } from "../errors.js";
+
+const EOCD_SIGNATURE = 0x06054b50;
+const CD_SIGNATURE = 0x02014b50;
+const LFH_SIGNATURE = 0x04034b50;
+const METHOD_STORED = 0;
+const METHOD_DEFLATE = 8;
+
+const textDecoder = new TextDecoder("utf-8");
+
+export interface ZipEntryMeta {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+}
+
+function findEocdOffset(bytes: Uint8Array): number {
+  const minOffset = Math.max(0, bytes.length - 65557);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === EOCD_SIGNATURE) {
+      return i;
+    }
+  }
+  throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid ZIP archive: EOCD record not found.");
+}
+
+export function isZipBuffer(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    (bytes[2] === 0x03 || bytes[2] === 0x05) &&
+    (bytes[3] === 0x04 || bytes[3] === 0x06)
+  );
+}
+
+export function listZipEntries(bytes: Uint8Array): ZipEntryMeta[] {
+  const eocdOffset = findEocdOffset(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  let cursor = view.getUint32(eocdOffset + 16, true);
+  const entries: ZipEntryMeta[] = [];
+
+  for (let i = 0; i < entryCount; i++) {
+    if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== CD_SIGNATURE) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid ZIP central directory entry.");
+    }
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+    const nameStart = cursor + 46;
+    const name = textDecoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
+    entries.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset });
+    cursor = nameStart + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      "DecompressionStream is unavailable in this runtime for deflate ZIP entries.",
+    );
+  }
+  const stream = new DecompressionStream("deflate-raw");
+  const writer = stream.writable.getWriter();
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  await writer.write(copy);
+  await writer.close();
+
+  const reader = stream.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+export async function readZipEntryBytes(
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+): Promise<Uint8Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const offset = entry.localHeaderOffset;
+  if (offset + 30 > bytes.length || view.getUint32(offset, true) !== LFH_SIGNATURE) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", `Corrupt ZIP local header for "${entry.name}".`);
+  }
+  const nameLen = view.getUint16(offset + 26, true);
+  const extraLen = view.getUint16(offset + 28, true);
+  const dataStart = offset + 30 + nameLen + extraLen;
+  const raw = bytes.subarray(dataStart, dataStart + entry.compressedSize);
+
+  if (entry.method === METHOD_STORED) {
+    return raw;
+  }
+  if (entry.method === METHOD_DEFLATE) {
+    return inflateRaw(raw);
+  }
+  throw new VellumError(
+    "DOCUMENT_OPEN_FAILED",
+    `Unsupported ZIP compression method ${entry.method} for "${entry.name}".`,
+  );
+}
+
+export async function readZipEntryText(bytes: Uint8Array, entry: ZipEntryMeta): Promise<string> {
+  const data = await readZipEntryBytes(bytes, entry);
+  return textDecoder.decode(data);
+}

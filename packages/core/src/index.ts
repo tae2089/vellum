@@ -1,4 +1,5 @@
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
+export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export type {
   Annotation,
