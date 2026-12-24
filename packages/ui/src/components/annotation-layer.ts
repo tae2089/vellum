@@ -134,6 +134,29 @@ function renderAnnotationItem(
         </div>
       `;
     }
+    case "signature": {
+      if (!annot.kind.imageDataUrl) {
+        return nothing;
+      }
+      const display = toDisplayRect(annot.rect, rotation);
+      return html`
+        <div
+          class="annot-item annot-signature ${selectedClass}"
+          data-annot-id=${annot.id}
+          data-annot-type="signature"
+          style=${rectCss(display)}
+          @click=${selectClick}
+        >
+          <img
+            class="annot-signature-img"
+            src=${annot.kind.imageDataUrl}
+            alt="Signature"
+            draggable="false"
+            style="transform: rotate(${rotation}deg);"
+          />
+        </div>
+      `;
+    }
     default:
       return nothing;
   }

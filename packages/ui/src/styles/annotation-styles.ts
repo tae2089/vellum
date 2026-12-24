@@ -111,4 +111,17 @@ export const annotationStyles = css`
     border-color: rgba(202, 138, 4, 0.9);
     background: rgba(250, 204, 21, 0.42);
   }
+
+  .annot-signature {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .annot-signature-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+  }
 `;

@@ -137,4 +137,22 @@ describe("AnnotationController tools and engine sync", () => {
     expect(await ctrl.exportXfdf(engine)).toBe('<xfdf count="0"/>');
     expect(await ctrl.importXfdf(engine, "<xfdf/>")).toBe(1);
   });
+
+  it("stages signature data URL, places rotated signature annotations, and clears on reset", () => {
+    const ctrl = new AnnotationController();
+    const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    expect(ctrl.setTool("signature")).toBeUndefined();
+    expect(ctrl.startDraft(0, { x: 0.5, y: 0.5 }, 0, "Note")).toBeNull();
+
+    ctrl.setSignatureDataUrl(dataUrl);
+    expect(ctrl.tool).toBe("signature");
+    const sig = ctrl.startDraft(0, { x: 0.5, y: 0.8 }, 90, "Note");
+    expect(sig?.kind).toEqual({ type: "signature", imageDataUrl: dataUrl });
+    expect(sig?.rect.width).toBeCloseTo(0.22);
+    expect(sig?.rect.height).toBeCloseTo(0.08);
+
+    ctrl.reset();
+    expect(ctrl.pendingSignatureDataUrl).toBeNull();
+    expect(ctrl.tool).toBe("select");
+  });
 });
