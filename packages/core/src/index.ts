@@ -2,6 +2,21 @@ export { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
+export {
+  drawPptxPresetShape,
+  evaluateDataBarRatio,
+  formatOmmlToPlainText,
+  type OmmlNode,
+  type OoxmlChart,
+  type OoxmlChartSeries,
+  type OoxmlChartType,
+  type PptxPresetShapeType,
+  parseConditionalFormatting,
+  parseOmmlMath,
+  parseOoxmlChartXml,
+  renderOoxmlChartToCanvas,
+  type XlsxConditionalRule,
+} from "./adapters/office-charts-omml.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export { PptxDocumentAdapter } from "./adapters/pptx/pptx-adapter.js";
 export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
