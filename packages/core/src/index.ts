@@ -209,6 +209,12 @@ export {
 export { optimizePdfBytes } from "./pdf-optimizer.js";
 export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 export {
+  type ExternalPdfSigner,
+  type PdfSignOptions,
+  type PdfSignResult,
+  signPdfBytes,
+} from "./pdf-signing.js";
+export {
   type ByteRangeSegment,
   type ProgressiveAvailabilityState,
   ProgressivePdfLoader,
