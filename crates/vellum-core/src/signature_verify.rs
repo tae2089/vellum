@@ -7,7 +7,7 @@ use crate::x509::{X509CertificateInfo, evaluate_certificate_chain_at, extract_x5
 
 const MAX_SIGNATURES_PER_DOC: usize = 32;
 const MAX_TOTAL_HASH_BYTES: usize = 64 * 1024 * 1024;
-const SIG_DICT_SCAN_WINDOW: usize = 8 * 1024;
+const SIG_DICT_SCAN_WINDOW: usize = 128 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,13 +38,6 @@ pub struct PdfSignatureReport {
     pub signatures: Vec<PdfSignatureInfo>,
 }
 
-fn rfind_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack.windows(needle.len()).rposition(|w| w == needle)
-}
-
 fn has_type_sig(dict_slice: &[u8]) -> bool {
     let mut from = 0;
     while let Some(pos) = find_subslice(dict_slice, b"/Type", from) {
@@ -66,22 +59,52 @@ fn has_type_sig(dict_slice: &[u8]) -> bool {
     false
 }
 
-/// Checks whether a `/ByteRange` token sits inside a bounded PDF signature dictionary
-/// containing `/Contents` and either `/Type /Sig` or `/SubFilter`.
-fn is_in_signature_dict(pdf: &[u8], dict_start: usize, byte_range_pos: usize) -> bool {
-    if byte_range_pos < dict_start || byte_range_pos - dict_start > SIG_DICT_SCAN_WINDOW {
-        return false;
+/// Updates `dict_stack` with all `<<`/`>>` tokens in `gap` in O(|gap|) time,
+/// skipping single-angle `<hex>` strings cleanly so nested dicts are tracked accurately.
+fn advance_dict_stack(pdf: &[u8], from: usize, to: usize, stack: &mut Vec<usize>) {
+    let mut i = from;
+    while i + 1 < to {
+        if pdf[i] == b'<' && pdf[i + 1] == b'<' {
+            stack.push(i);
+            i += 2;
+        } else if pdf[i] == b'>' && pdf[i + 1] == b'>' {
+            stack.pop();
+            i += 2;
+        } else {
+            i += 1;
+        }
     }
-    let fwd_end = (byte_range_pos + SIG_DICT_SCAN_WINDOW).min(pdf.len());
-    let Some(close_rel) = find_subslice(&pdf[byte_range_pos..fwd_end], b">>", 0) else {
-        return false;
-    };
-    let dict_end = byte_range_pos + close_rel + 2;
-    let dict = &pdf[dict_start..dict_end];
-    if find_subslice(dict, b"/Contents", 0).is_none() {
-        return false;
+}
+
+fn find_enclosing_sig_dict(pdf: &[u8], dict_start: usize, byte_range_pos: usize) -> Option<&[u8]> {
+    let fwd_limit = (byte_range_pos + SIG_DICT_SCAN_WINDOW).min(pdf.len());
+    let mut fwd_depth = 1usize;
+    let mut j = dict_start + 2;
+    let mut dict_end = None;
+    while j + 1 < fwd_limit {
+        if pdf[j] == b'<' && pdf[j + 1] == b'<' {
+            fwd_depth += 1;
+            j += 2;
+        } else if pdf[j] == b'>' && pdf[j + 1] == b'>' {
+            fwd_depth -= 1;
+            j += 2;
+            if fwd_depth == 0 {
+                dict_end = Some(j);
+                break;
+            }
+        } else if pdf[j] == b'e' && pdf[j..].starts_with(b"endobj") {
+            return None;
+        } else {
+            j += 1;
+        }
     }
-    has_type_sig(dict) || find_subslice(dict, b"/SubFilter", 0).is_some()
+    let dict = &pdf[dict_start..dict_end?];
+    find_subslice(dict, b"/Contents", 0)?;
+    if has_type_sig(dict) || find_subslice(dict, b"/SubFilter", 0).is_some() {
+        Some(dict)
+    } else {
+        None
+    }
 }
 
 fn parse_byte_range(pdf: &[u8], after_key: usize) -> Option<[usize; 4]> {
@@ -198,18 +221,22 @@ fn build_signature_entry(
     trusted_root_fingerprints: &[&str],
     now_utc: Option<&str>,
     total_hashed_bytes: &mut usize,
-) -> Option<(PdfSignatureInfo, CmsVerifyOutcome)> {
+) -> (PdfSignatureInfo, CmsVerifyOutcome) {
     let (valid_byte_range, covers_whole_document) = validate_range(byte_range, pdf_bytes.len());
     if !valid_byte_range {
-        return Some((
+        return (
             invalid_byte_range_info(index, byte_range),
             CmsVerifyOutcome::Unverified,
-        ));
+        );
     }
     let [off1, len1, off2, len2] = byte_range;
     let range_bytes = len1.saturating_add(len2);
     if total_hashed_bytes.saturating_add(range_bytes) > MAX_TOTAL_HASH_BYTES {
-        return None;
+        let mut info = invalid_byte_range_info(index, byte_range);
+        info.valid_byte_range = true;
+        info.covers_whole_document = covers_whole_document;
+        info.status = "not_checked_limit_exceeded".to_string();
+        return (info, CmsVerifyOutcome::Unverified);
     }
     *total_hashed_bytes = total_hashed_bytes.saturating_add(range_bytes);
     let (part1, part2) = (&pdf_bytes[off1..off1 + len1], &pdf_bytes[off2..off2 + len2]);
@@ -237,7 +264,7 @@ fn build_signature_entry(
         &cms_der,
         now_utc,
     );
-    Some((
+    (
         PdfSignatureInfo {
             index,
             byte_range,
@@ -254,7 +281,7 @@ fn build_signature_entry(
             ltv_enabled: chain.ltv.ltv_enabled,
         },
         outcome,
-    ))
+    )
 }
 
 /// Same as [`verify_pdf_signatures`] but accepts trusted root CA SHA-256 fingerprints
@@ -268,48 +295,39 @@ pub fn verify_pdf_signatures_with_options(
     let mut signatures = Vec::new();
     let mut outcomes = Vec::new();
     let mut cursor = 0;
-    let mut last_open: Option<usize> = None;
+    let mut dict_stack: Vec<usize> = Vec::new();
     let mut total_hashed_bytes = 0usize;
 
     while let Some(pos) = find_subslice(pdf_bytes, b"/ByteRange", cursor) {
-        let gap = &pdf_bytes[cursor..pos];
-        let open_rel = rfind_subslice(gap, b"<<");
-        let close_rel = rfind_subslice(gap, b">>");
-        if let Some(o) = open_rel {
-            last_open = if close_rel.is_none_or(|c| o > c) {
-                Some(cursor + o)
-            } else {
-                None
-            };
-        } else if close_rel.is_some() {
-            last_open = None;
-        }
+        advance_dict_stack(pdf_bytes, cursor, pos, &mut dict_stack);
         let after_key = pos + b"/ByteRange".len();
         cursor = after_key;
         if signatures.len() >= MAX_SIGNATURES_PER_DOC {
             break;
         }
-        let Some(dict_start) = last_open else {
+        let Some(&dict_start) = dict_stack.first() else {
             continue;
         };
-        if !is_in_signature_dict(pdf_bytes, dict_start, pos) {
-            continue;
-        }
         let Some(byte_range) = parse_byte_range(pdf_bytes, after_key) else {
             continue;
         };
-        let Some((info, outcome)) = build_signature_entry(
+        if find_enclosing_sig_dict(pdf_bytes, dict_start, pos).is_none() {
+            continue;
+        }
+        let (info, outcome) = build_signature_entry(
             signatures.len(),
             pdf_bytes,
             byte_range,
             trusted_root_fingerprints,
             now_utc,
             &mut total_hashed_bytes,
-        ) else {
-            break;
-        };
+        );
+        let hit_limit = info.status == "not_checked_limit_exceeded";
         outcomes.push(outcome);
         signatures.push(info);
+        if hit_limit {
+            break;
+        }
     }
 
     reconcile_multi_signatures(pdf_bytes, &mut signatures, &outcomes);

@@ -1,7 +1,10 @@
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
-use vellum_core::{redact_content_stream_text, validate_pdf_compliance, verify_pdf_signatures};
+use vellum_core::{
+    redact_content_stream_text, validate_pdf_compliance, verify_pdf_signatures,
+    verify_pdf_signatures_with_options,
+};
 
 use crate::into_c_string;
 
@@ -19,6 +22,50 @@ pub unsafe extern "C" fn vellum_rs_verify_pdf_signatures(
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
     let report = verify_pdf_signatures(slice);
+    match serde_json::to_string(&report) {
+        Ok(json) => into_c_string(json),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Inspects raw PDF bytes with optional trusted root CA SHA-256 fingerprints (comma-separated)
+/// and UTC timestamp (`YYMMDDHHMMSSZ` / `YYYYMMDDHHMMSSZ`) for expiry validation.
+///
+/// # Safety
+/// If non-null, `bytes_ptr` must point to at least `len` readable bytes, and optional string
+/// pointers must be valid NUL-terminated UTF-8 C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_verify_pdf_signatures_with_options(
+    bytes_ptr: *const u8,
+    len: usize,
+    trusted_fps_csv_ptr: *const c_char,
+    now_utc_ptr: *const c_char,
+) -> *mut c_char {
+    if bytes_ptr.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
+    let trusted_raw = if trusted_fps_csv_ptr.is_null() {
+        ""
+    } else {
+        (unsafe { CStr::from_ptr(trusted_fps_csv_ptr) })
+            .to_str()
+            .unwrap_or("")
+    };
+    let fps: Vec<&str> = trusted_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let now_utc = if now_utc_ptr.is_null() {
+        None
+    } else {
+        (unsafe { CStr::from_ptr(now_utc_ptr) })
+            .to_str()
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+    };
+    let report = verify_pdf_signatures_with_options(slice, &fps, now_utc);
     match serde_json::to_string(&report) {
         Ok(json) => into_c_string(json),
         Err(_) => std::ptr::null_mut(),

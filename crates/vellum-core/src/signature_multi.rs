@@ -18,6 +18,20 @@ pub(crate) fn is_signature_only_increment(gap: &[u8]) -> bool {
     if !has_sig_or_dss {
         return false;
     }
+    // Fail-closed: reject increments that modify page structure or carry filtered streams
+    // (e.g. FlateDecode content streams hiding PAY 100 -> PAY 999 edits).
+    for forbidden in [
+        b"/FlateDecode".as_slice(),
+        b"/Filter".as_slice(),
+        b"/Type /Page".as_slice(),
+        b"/Type/Page".as_slice(),
+        b"/MediaBox".as_slice(),
+        b"/Resources".as_slice(),
+    ] {
+        if find_subslice(gap, forbidden, 0).is_some() {
+            return false;
+        }
+    }
     let mut cursor = 0;
     while let Some(stream_pos) = find_subslice(gap, b"stream", cursor) {
         let end_pos = find_subslice(gap, b"endstream", stream_pos + 6).unwrap_or(gap.len());

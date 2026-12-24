@@ -20,11 +20,11 @@ pub(crate) fn rect_from_points(points: &[Point]) -> Option<Rect> {
 }
 
 fn rect_exceeds_unit(rect: &Rect) -> bool {
-    rect.x > 1.01 || rect.y > 1.01 || (rect.x + rect.width) > 1.01 || (rect.y + rect.height) > 1.01
+    rect.x > 2.0 || rect.y > 2.0 || (rect.x + rect.width) > 2.0 || (rect.y + rect.height) > 2.0
 }
 
 fn point_exceeds_unit(pt: Point) -> bool {
-    pt.x > 1.01 || pt.y > 1.01
+    pt.x > 2.0 || pt.y > 2.0
 }
 
 fn needs_pdf_normalization(annot: &Annotation) -> bool {
