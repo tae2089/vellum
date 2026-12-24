@@ -202,5 +202,5 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 
 ### Future Roadmap
 
-- Remote OCSP/CRL network proxy integration and optional AES-256 PDF 2.0 encryption handler
-- HWP (`@rhwp/core`) font/layout metric refinements (#97)
+- Remote OCSP/CRL network proxy integration and server-backed HSM / qualified timestamp services
+- HWP (`@rhwp/core`) font/layout metric refinements ([`docs/HWP_LIMITATIONS.md`](./HWP_LIMITATIONS.md))
