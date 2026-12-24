@@ -1,0 +1,70 @@
+import type { SearchMatch, SearchResult } from "@vellum/core";
+
+export interface IndexedSearchMatch extends SearchMatch {
+  globalIndex: number;
+}
+
+export class SearchController {
+  query = "";
+  matches: SearchMatch[] = [];
+  activeIndex = -1;
+  searching = false;
+  hasSearched = false;
+
+  get total(): number {
+    return this.matches.length;
+  }
+
+  get activeMatch(): SearchMatch | null {
+    return this.activeIndex >= 0 ? (this.matches[this.activeIndex] ?? null) : null;
+  }
+
+  setSearching(query: string): void {
+    this.query = query;
+    this.searching = true;
+  }
+
+  setResult(result: SearchResult): SearchMatch | null {
+    this.query = result.query;
+    this.matches = result.matches;
+    this.activeIndex = result.matches.length > 0 ? 0 : -1;
+    this.searching = false;
+    this.hasSearched = result.query.trim().length > 0;
+    return this.activeMatch;
+  }
+
+  nextMatch(): SearchMatch | null {
+    if (this.matches.length === 0) {
+      return null;
+    }
+    this.activeIndex = (this.activeIndex + 1) % this.matches.length;
+    return this.activeMatch;
+  }
+
+  prevMatch(): SearchMatch | null {
+    if (this.matches.length === 0) {
+      return null;
+    }
+    this.activeIndex = (this.activeIndex - 1 + this.matches.length) % this.matches.length;
+    return this.activeMatch;
+  }
+
+  getMatchesForPage(pageIndex: number): IndexedSearchMatch[] {
+    const out: IndexedSearchMatch[] = [];
+    for (let i = 0; i < this.matches.length; i++) {
+      const match = this.matches[i];
+      if (match.pageIndex === pageIndex) {
+        out.push({ ...match, globalIndex: i });
+      }
+    }
+    return out;
+  }
+
+  clear(): void {
+    this.query = "";
+    this.matches = [];
+    this.activeIndex = -1;
+    this.searching = false;
+    this.hasSearched = false;
+  }
+}

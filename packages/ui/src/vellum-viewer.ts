@@ -1,21 +1,23 @@
 import {
   type DocumentSource,
   getMessages,
-  type PageInfo,
   type PageTextContent,
+  type SearchMatch,
   VellumEngine,
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { renderTextLayer } from "./components/text-layer.js";
+import { renderSearchBar } from "./components/search-bar.js";
 import { renderViewerSidebar, type SidebarTab } from "./components/viewer-sidebar.js";
 import { renderViewerToolbar } from "./components/viewer-toolbar.js";
+import { renderViewerViewport } from "./components/viewer-viewport.js";
 import {
   DEFAULT_MAX_CACHED_PAGES,
   PageCacheController,
 } from "./controllers/page-cache-controller.js";
+import { SearchController } from "./controllers/search-controller.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
 export type ViewerTheme = "light" | "dark";
@@ -48,6 +50,9 @@ export class VellumViewerElement extends LitElement {
   @state()
   private sidebarTab: SidebarTab = "thumbnails";
 
+  @state()
+  private searchOpen = false;
+
   private engine!: VellumEngine;
   private unsubscribe: (() => void) | null = null;
   private observer: IntersectionObserver | null = null;
@@ -55,6 +60,7 @@ export class VellumViewerElement extends LitElement {
   private readonly inflightPages = new Set<number>();
   private readonly pageTexts = new Map<number, PageTextContent>();
   private readonly inflightTexts = new Set<number>();
+  private readonly search = new SearchController();
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -71,10 +77,10 @@ export class VellumViewerElement extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.observer?.disconnect();
-    this.pageCache.clear();
-    this.inflightPages.clear();
+    this.clearPageCache();
     this.pageTexts.clear();
     this.inflightTexts.clear();
+    this.search.clear();
     this.unsubscribe?.();
     this.engine?.dispose();
   }
@@ -99,6 +105,7 @@ export class VellumViewerElement extends LitElement {
     this.clearPageCache();
     this.pageTexts.clear();
     this.inflightTexts.clear();
+    this.search.clear();
     try {
       const doc = await this.engine.load(source);
       this.dispatchEvent(
@@ -162,8 +169,7 @@ export class VellumViewerElement extends LitElement {
       { root: viewport, rootMargin: "400px 0px" },
     );
 
-    const slots = this.renderRoot.querySelectorAll<HTMLElement>(".page-slot");
-    slots.forEach((slot) => {
+    this.renderRoot.querySelectorAll<HTMLElement>(".page-slot").forEach((slot) => {
       this.observer?.observe(slot);
     });
   }
@@ -219,17 +225,38 @@ export class VellumViewerElement extends LitElement {
     }
   }
 
+  private async runSearch(): Promise<void> {
+    const query = this.search.query.trim();
+    if (!query) {
+      this.search.clear();
+      this.requestUpdate();
+      return;
+    }
+    this.search.setSearching(query);
+    this.requestUpdate();
+    try {
+      const result = await this.engine.search(query);
+      const active = this.search.setResult(result);
+      this.requestUpdate();
+      this.focusSearchMatch(active);
+    } catch {
+      this.search.setResult({ query, matches: [] });
+      this.requestUpdate();
+    }
+  }
+
+  private focusSearchMatch(match: SearchMatch | null): void {
+    if (match) {
+      this.goToPage(match.pageIndex + 1);
+    }
+  }
+
   private triggerRerender(): void {
     this.clearPageCache();
     void this.updateComplete.then(() => {
       this.setupVirtualObserver(true);
       void this.renderThumbnails();
     });
-  }
-
-  private handleZoom(delta: number): void {
-    this.engine.setZoom(this.viewerState.zoom + delta);
-    this.triggerRerender();
   }
 
   private handleFitWidth(): void {
@@ -240,11 +267,6 @@ export class VellumViewerElement extends LitElement {
     const baseWidth = swapped ? firstPage.height : firstPage.width;
     const available = Math.max(200, viewport.clientWidth - 64);
     this.engine.setZoom(available / baseWidth);
-    this.triggerRerender();
-  }
-
-  private handleRotate(): void {
-    this.engine.rotateClockwise();
     this.triggerRerender();
   }
 
@@ -265,42 +287,6 @@ export class VellumViewerElement extends LitElement {
     }
   }
 
-  private getPageBoxStyle(page: PageInfo): string {
-    const swapped = this.viewerState.rotation === 90 || this.viewerState.rotation === 270;
-    const w = Math.round((swapped ? page.height : page.width) * this.viewerState.zoom);
-    const h = Math.round((swapped ? page.width : page.height) * this.viewerState.zoom);
-    return `width:${w}px;height:${h}px;`;
-  }
-
-  private renderViewportContent() {
-    const st = this.viewerState;
-    const doc = st?.document;
-    const messages = getMessages(this.locale).ui;
-
-    if (st?.loading) {
-      return html`<div class="empty-state">${messages.loadingDocument}</div>`;
-    }
-    if (st?.error) {
-      return html`<div class="error-banner"><strong>Error:</strong> ${st.error}</div>`;
-    }
-    if (doc) {
-      return doc.pages.map(
-        (page) => html`
-          <div class="page-slot" data-page=${page.pageIndex} style=${this.getPageBoxStyle(page)}>
-            <canvas></canvas>
-            ${renderTextLayer(this.pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
-          </div>
-        `,
-      );
-    }
-    return html`
-      <div class="empty-state">
-        <strong>Vellum WebViewer</strong><br />
-        ${messages.emptyHint}
-      </div>
-    `;
-  }
-
   render() {
     const st = this.viewerState;
     const doc = st?.document ?? null;
@@ -311,16 +297,17 @@ export class VellumViewerElement extends LitElement {
         viewerState: st,
         messages,
         sidebarOpen: this.sidebarOpen,
+        searchOpen: this.searchOpen,
         theme: this.theme,
         onToggleSidebar: () => {
           this.sidebarOpen = !this.sidebarOpen;
         },
-        onOpenFileClick: () => {
-          this.renderRoot.querySelector<HTMLInputElement>("#file-picker")?.click();
-        },
+        onToggleSearch: () => this.toggleSearch(),
+        onOpenFileClick: () =>
+          this.renderRoot.querySelector<HTMLInputElement>("#file-picker")?.click(),
         onFileInputChange: (e) => this.handleFileInput(e),
-        onGoToPage: (pageNumber) => this.goToPage(pageNumber),
-        onZoomChange: (delta) => this.handleZoom(delta),
+        onGoToPage: (p) => this.goToPage(p),
+        onZoomChange: (d) => this.handleZoom(d),
         onFitWidth: () => this.handleFitWidth(),
         onRotate: () => this.handleRotate(),
         onPrint: () => window.print(),
@@ -328,12 +315,8 @@ export class VellumViewerElement extends LitElement {
           this.theme = this.theme === "light" ? "dark" : "light";
         },
       })}
-
-      <div
-        class="body"
-        @dragover=${(e: DragEvent) => e.preventDefault()}
-        @drop=${this.handleDrop}
-      >
+      ${this.searchOpen ? renderSearchBar(this.buildSearchBarProps(messages)) : nothing}
+      <div class="body" @dragover=${(e: DragEvent) => e.preventDefault()} @drop=${this.handleDrop}>
         ${
           this.sidebarOpen
             ? renderViewerSidebar({
@@ -344,14 +327,64 @@ export class VellumViewerElement extends LitElement {
                 onSelectTab: (tab) => {
                   this.sidebarTab = tab;
                 },
-                onGoToPage: (pageNumber) => this.goToPage(pageNumber),
+                onGoToPage: (p) => this.goToPage(p),
               })
             : nothing
         }
-
-        <main class="viewport" part="viewport">${this.renderViewportContent()}</main>
+        <main class="viewport" part="viewport">
+          ${renderViewerViewport({
+            viewerState: st,
+            loadingLabel: messages.loadingDocument,
+            emptyHint: messages.emptyHint,
+            pageTexts: this.pageTexts,
+            search: this.search,
+          })}
+        </main>
       </div>
     `;
+  }
+
+  private toggleSearch(): void {
+    this.searchOpen = !this.searchOpen;
+    if (!this.searchOpen) this.search.clear();
+  }
+
+  private handleZoom(delta: number): void {
+    this.engine.setZoom(this.viewerState.zoom + delta);
+    this.triggerRerender();
+  }
+
+  private handleRotate(): void {
+    this.engine.rotateClockwise();
+    this.triggerRerender();
+  }
+
+  private buildSearchBarProps(messages: ReturnType<typeof getMessages>["ui"]) {
+    return {
+      query: this.search.query,
+      activeIndex: this.search.activeIndex,
+      total: this.search.total,
+      hasSearched: this.search.hasSearched,
+      messages,
+      onQueryChange: (q: string) => {
+        this.search.query = q;
+        this.search.hasSearched = false;
+        this.requestUpdate();
+      },
+      onSubmitSearch: () => void this.runSearch(),
+      onNext: () => {
+        this.focusSearchMatch(this.search.nextMatch());
+        this.requestUpdate();
+      },
+      onPrev: () => {
+        this.focusSearchMatch(this.search.prevMatch());
+        this.requestUpdate();
+      },
+      onClose: () => {
+        this.searchOpen = false;
+        this.search.clear();
+      },
+    };
   }
 }
 

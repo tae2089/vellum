@@ -229,6 +229,51 @@ export const viewerStyles = css`
     background: rgba(37, 99, 235, 0.28);
   }
 
+  .search-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--vellum-surface-alt);
+    border-bottom: 1px solid var(--vellum-border);
+    flex-shrink: 0;
+  }
+
+  .search-input {
+    width: 220px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font-size: 12px;
+  }
+
+  .search-count {
+    min-width: 56px;
+    font-size: 12px;
+    color: var(--vellum-text-muted);
+    text-align: center;
+  }
+
+  .search-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .search-hit {
+    position: absolute;
+    background: rgba(250, 204, 21, 0.45);
+    border-radius: 2px;
+  }
+
+  .search-hit.active {
+    background: rgba(249, 115, 22, 0.55);
+    outline: 1px solid rgba(234, 88, 12, 0.9);
+  }
+
   .empty-state,
   .error-banner {
     margin: auto;
