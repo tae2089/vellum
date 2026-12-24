@@ -9,6 +9,8 @@ import {
   importStoreXfdf,
   listStoreAnnotations,
   redoStore,
+  remapStoreAnnotationsForDeletePage,
+  remapStoreAnnotationsForMovePage,
   removeStoreAnnotation,
   undoStore,
   updateStoreAnnotation,
@@ -183,6 +185,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "deletePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         deletePdfPage(pdfium, docHandle, request.pageIndex, pageCount);
+        const { core, storeHandle } = runtime.requireStore();
+        remapStoreAnnotationsForDeletePage(core, storeHandle, request.pageIndex);
+        runtime.invalidateSearchIndex();
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
@@ -197,6 +202,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "movePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         movePdfPage(pdfium, docHandle, request.fromIndex, request.toIndex, pageCount);
+        const { core, storeHandle } = runtime.requireStore();
+        remapStoreAnnotationsForMovePage(core, storeHandle, request.fromIndex, request.toIndex);
+        runtime.invalidateSearchIndex();
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
@@ -204,6 +212,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "mergeDocument": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         mergePdfDocument(pdfium, docHandle, new Uint8Array(request.bytes), pageCount);
+        runtime.invalidateSearchIndex();
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
@@ -274,6 +283,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "applyRedactions": {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
         const result = applyPdfRedactions(pdfium, docHandle, pages, request.regions);
+        if (result.pagesModified > 0) {
+          runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
+        }
         workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }

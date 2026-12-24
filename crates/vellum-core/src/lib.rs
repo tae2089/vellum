@@ -10,7 +10,9 @@ pub mod sha256;
 pub mod signature_verify;
 pub mod x509;
 pub mod xfdf;
+mod xfdf_coords;
 mod xfdf_import;
+mod xfdf_parse;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
 pub use content_stream::redact_content_stream_text;
@@ -26,6 +28,9 @@ pub use x509::{
     CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,
     extract_x509_from_pkcs7, parse_x509_certificate,
 };
-pub use xfdf::{XfdfError, export_xfdf, import_xfdf};
+pub use xfdf::{
+    SkippedXfdfItem, XfdfError, XfdfImportReport, export_xfdf, import_xfdf,
+    import_xfdf_with_page_size, import_xfdf_with_report,
+};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -86,9 +86,7 @@ async function loadPdfiumModule(wasmBaseUrl: string): Promise<PdfiumModule> {
 async function loadVellumCoreModule(wasmBaseUrl: string): Promise<VellumCoreModule> {
   const entryUrl = `${wasmBaseUrl}/vellum_core.mjs`;
   const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
-  return imported.default({
-    locateFile: (file: string) => `${wasmBaseUrl}/${file}`,
-  });
+  return imported.default({ locateFile: (file: string) => `${wasmBaseUrl}/${file}` });
 }
 
 export class PdfiumRuntime {
@@ -104,10 +102,7 @@ export class PdfiumRuntime {
   private pages: PageInfo[] = [];
 
   async init(wasmBaseUrl: string): Promise<string> {
-    if (this.pdfium && this.core) {
-      return this.readEngineVersion(this.core);
-    }
-
+    if (this.pdfium && this.core) return this.readEngineVersion(this.core);
     const base = wasmBaseUrl.replace(/\/+$/, "");
     try {
       const [pdfium, core] = await Promise.all([
@@ -128,9 +123,7 @@ export class PdfiumRuntime {
 
   private readEngineVersion(core: VellumCoreModule): string {
     const ptr = core._vellum_rs_version();
-    if (!ptr) {
-      return "unknown";
-    }
+    if (!ptr) return "unknown";
     try {
       return `${core.UTF8ToString(ptr)}+pdfium-wasm`;
     } finally {
@@ -225,28 +218,34 @@ export class PdfiumRuntime {
     return pages;
   }
 
+  private loadPageHandle(
+    pageIndex: number,
+    failMsg: string,
+  ): { pdfium: PdfiumModule; page: number; pageInfo: PageInfo } {
+    const { pdfium, docHandle, pages } = this.requireDoc();
+    const pageInfo = pages[pageIndex];
+    if (!pageInfo) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
+        details: { pageIndex },
+      });
+    }
+    const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
+    if (!page) {
+      throw new VellumError("RENDER_FAILED", failMsg, { details: { pageIndex } });
+    }
+    return { pdfium, page, pageInfo };
+  }
+
   renderPage(
     pageIndex: number,
     pixelWidth: number,
     pixelHeight: number,
     rotation: Rotation,
   ): ArrayBuffer {
-    const { pdfium } = this.requireModules();
-    if (!this.docHandle) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
-    if (!this.pages[pageIndex]) {
-      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
-        details: { pageIndex },
-      });
-    }
-
-    const page = pdfium._FPDF_LoadPage(this.docHandle, pageIndex);
-    if (!page) {
-      throw new VellumError("RENDER_FAILED", `Failed to load PDF page ${pageIndex + 1}`, {
-        details: { pageIndex },
-      });
-    }
+    const { pdfium, page } = this.loadPageHandle(
+      pageIndex,
+      `Failed to load PDF page ${pageIndex + 1}`,
+    );
 
     const byteSize = pixelWidth * pixelHeight * 4;
     const bufPtr = pdfium._malloc(byteSize);
@@ -296,22 +295,10 @@ export class PdfiumRuntime {
   }
 
   getPageText(pageIndex: number): PageTextContent {
-    const { pdfium } = this.requireModules();
-    if (!this.docHandle) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
-    const pageInfo = this.pages[pageIndex];
-    if (!pageInfo) {
-      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
-        details: { pageIndex },
-      });
-    }
-    const page = pdfium._FPDF_LoadPage(this.docHandle, pageIndex);
-    if (!page) {
-      throw new VellumError("RENDER_FAILED", `Failed to load PDF page ${pageIndex + 1}`, {
-        details: { pageIndex },
-      });
-    }
+    const { pdfium, page, pageInfo } = this.loadPageHandle(
+      pageIndex,
+      `Failed to load PDF page ${pageIndex + 1}`,
+    );
     try {
       const content = extractPageText(pdfium, page, pageIndex, pageInfo.width, pageInfo.height);
       if (this.core && this.searchIndexHandle && !this.indexedPages.has(pageIndex)) {
@@ -345,6 +332,20 @@ export class PdfiumRuntime {
       );
     }
     return searchDocument(pdfium, this.docHandle, this.pages, query, options);
+  }
+
+  invalidateSearchIndex(pageIndices?: number[]): void {
+    if (!pageIndices) {
+      this.indexedPages.clear();
+      if (this.core && this.searchIndexHandle) clearSearchIndex(this.core, this.searchIndexHandle);
+      return;
+    }
+    for (const pageIndex of pageIndices) {
+      this.indexedPages.delete(pageIndex);
+      if (this.core && this.searchIndexHandle) {
+        setSearchIndexPage(this.core, this.searchIndexHandle, pageIndex, "");
+      }
+    }
   }
 
   close(): void {

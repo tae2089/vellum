@@ -43,6 +43,10 @@ export class HwpWorkerClient {
       }
     };
     worker.onerror = (event) => {
+      if (this.worker === worker) {
+        this.worker = null;
+      }
+      worker.terminate?.();
       const error = new VellumError(
         "WASM_LOAD_FAILED",
         event.message || "HWP worker encountered an unhandled error.",

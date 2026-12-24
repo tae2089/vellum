@@ -83,6 +83,10 @@ export class PdfWorkerClient {
       }
     };
     worker.onerror = (event) => {
+      if (this.worker === worker) {
+        this.worker = null;
+      }
+      worker.terminate?.();
       const error = new VellumError(
         "WASM_LOAD_FAILED",
         event.message || "PDF worker encountered an unhandled error.",

@@ -3,7 +3,10 @@ use std::fmt::Write;
 use thiserror::Error;
 
 use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Point, Rect};
-pub use crate::xfdf_import::import_xfdf;
+pub use crate::xfdf_import::{
+    SkippedXfdfItem, XfdfImportReport, import_xfdf, import_xfdf_with_page_size,
+    import_xfdf_with_report,
+};
 
 #[derive(Debug, Error)]
 pub enum XfdfError {
@@ -18,6 +21,25 @@ fn escape_xml(input: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+fn decode_numeric_entity(tail: &str) -> Option<(char, &str)> {
+    let body = tail.strip_prefix("&#")?;
+    let semi = body.find(';')?;
+    if semi == 0 || semi > 10 {
+        return None;
+    }
+    let digits = &body[..semi];
+    let code = if let Some(hex) = digits
+        .strip_prefix('x')
+        .or_else(|| digits.strip_prefix('X'))
+    {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        digits.parse::<u32>().ok()?
+    };
+    let ch = char::from_u32(code)?;
+    Some((ch, &body[semi + 1..]))
 }
 
 pub(crate) fn unescape_xml(input: &str) -> String {
@@ -40,6 +62,9 @@ pub(crate) fn unescape_xml(input: &str) -> String {
             rest = after;
         } else if let Some(after) = tail.strip_prefix("&apos;") {
             out.push('\'');
+            rest = after;
+        } else if let Some((ch, after)) = decode_numeric_entity(tail) {
+            out.push(ch);
             rest = after;
         } else {
             out.push('&');

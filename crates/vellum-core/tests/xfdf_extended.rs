@@ -1,5 +1,7 @@
 use vellum_core::annotation::{Annotation, AnnotationKind, AnnotationStatus, Color, Point, Rect};
-use vellum_core::xfdf::{export_xfdf, import_xfdf};
+use vellum_core::xfdf::{
+    export_xfdf, import_xfdf, import_xfdf_with_page_size, import_xfdf_with_report,
+};
 
 fn rect() -> Rect {
     Rect {
@@ -111,4 +113,73 @@ fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
     assert_eq!(imported[4].kind, list[4].kind);
     assert_eq!(imported[5].kind, list[5].kind);
     assert_eq!(imported[6].kind, list[6].kind);
+}
+
+#[test]
+fn skips_unsupported_tags_and_handles_comments_entities_and_gt_in_attrs() {
+    let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/">
+  <annots>
+    <!-- Leading XML comment -->
+    <circle page="0" rect="0.1,0.1,0.2,0.2" color="#FF0000" />
+    <text page="0" rect="0.1,0.2,0.3,0.4" title="a > b" color="#FFEB3B"><contents>&#xAC00;&#45208; &amp; &#65;</contents></text>
+    <!-- Trailing comment -->
+  </annots>
+</xfdf>"##;
+
+    let report = import_xfdf_with_report(xml).expect("import with skipped circle");
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].tag, "circle");
+    assert_eq!(report.annotations.len(), 1);
+    assert_eq!(report.annotations[0].author.as_deref(), Some("a > b"));
+    assert_eq!(
+        report.annotations[0].kind,
+        AnnotationKind::Note {
+            contents: "가나 & A".to_string(),
+        }
+    );
+
+    let via_compat = import_xfdf(xml).expect("import_xfdf compat");
+    assert_eq!(via_compat.len(), 1);
+}
+
+#[test]
+fn imports_measurement_xfdf_without_rect_and_normalizes_pdf_coords() {
+    let meas_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">
+  <annots>
+    <line name="m1" page="0" subject="measurement:distance" title="10.00 mm">
+      <measure scale="10" unit="mm" value="10.0000"/>
+      <vertices>0.10,0.20;0.50,0.60</vertices>
+    </line>
+    <polyline name="m2" page="0" subject="measurement:perimeter" title="20.00 mm">
+      <measure scale="10" unit="mm" value="20.0000"/>
+      <vertices>0.10,0.20;0.50,0.60;0.70,0.20</vertices>
+    </polyline>
+    <polygon name="m3" page="0" subject="measurement:area" title="30.00 mm2">
+      <measure scale="10" unit="mm" value="30.0000"/>
+      <vertices>0.10,0.20;0.50,0.60;0.70,0.20</vertices>
+    </polygon>
+  </annots>
+</xfdf>"#;
+
+    let meas = import_xfdf(meas_xml).expect("import measurement xfdf");
+    assert_eq!(meas.len(), 3);
+    assert!(matches!(meas[0].kind, AnnotationKind::Arrow { .. }));
+    assert!(matches!(meas[1].kind, AnnotationKind::Polygon { .. }));
+    assert!(matches!(meas[2].kind, AnnotationKind::Polygon { .. }));
+    assert!((meas[0].rect.x - 0.1).abs() < 1e-4);
+    assert!((meas[0].rect.width - 0.4).abs() < 1e-4);
+
+    let pdf_coord_xml = r##"<xfdf><annots>
+      <text page="0" rect="100,700,200,720" color="#FFEB3B"><contents>PDF coords</contents></text>
+    </annots></xfdf>"##;
+    let norm = import_xfdf_with_page_size(pdf_coord_xml, 612.0, 792.0)
+        .expect("normalize pdf coords")
+        .annotations;
+    assert_eq!(norm.len(), 1);
+    assert!((norm[0].rect.x - (100.0 / 612.0)).abs() < 1e-4);
+    assert!((norm[0].rect.y - (72.0 / 792.0)).abs() < 1e-4);
+    assert!((norm[0].rect.width - (100.0 / 612.0)).abs() < 1e-4);
+    assert!((norm[0].rect.height - (20.0 / 792.0)).abs() < 1e-4);
 }

@@ -254,3 +254,43 @@ export function importStoreXfdf(core: VellumCoreModule, storeHandle: number, xfd
     core._free(xfdfPtr);
   }
 }
+
+export function remapStoreAnnotationsForDeletePage(
+  core: VellumCoreModule,
+  storeHandle: number,
+  deletedPageIndex: number,
+): void {
+  const annotations = listStoreAnnotations(core, storeHandle);
+  for (const annot of annotations) {
+    if (annot.pageIndex === deletedPageIndex) {
+      removeStoreAnnotation(core, storeHandle, annot.id);
+    } else if (annot.pageIndex > deletedPageIndex) {
+      updateStoreAnnotation(core, storeHandle, { ...annot, pageIndex: annot.pageIndex - 1 });
+    }
+  }
+}
+
+export function remapStoreAnnotationsForMovePage(
+  core: VellumCoreModule,
+  storeHandle: number,
+  fromIndex: number,
+  toIndex: number,
+): void {
+  if (fromIndex === toIndex) {
+    return;
+  }
+  const annotations = listStoreAnnotations(core, storeHandle);
+  for (const annot of annotations) {
+    let nextPageIndex = annot.pageIndex;
+    if (annot.pageIndex === fromIndex) {
+      nextPageIndex = toIndex;
+    } else if (fromIndex < toIndex && annot.pageIndex > fromIndex && annot.pageIndex <= toIndex) {
+      nextPageIndex = annot.pageIndex - 1;
+    } else if (fromIndex > toIndex && annot.pageIndex >= toIndex && annot.pageIndex < fromIndex) {
+      nextPageIndex = annot.pageIndex + 1;
+    }
+    if (nextPageIndex !== annot.pageIndex) {
+      updateStoreAnnotation(core, storeHandle, { ...annot, pageIndex: nextPageIndex });
+    }
+  }
+}

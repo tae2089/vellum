@@ -10,6 +10,8 @@ import {
   importStoreXfdf,
   listStoreAnnotations,
   redoStore,
+  remapStoreAnnotationsForDeletePage,
+  remapStoreAnnotationsForMovePage,
   removeStoreAnnotation,
   undoStore,
   updateStoreAnnotation,
@@ -186,6 +188,25 @@ describe("AnnotationStoreBridge", () => {
     expect(importStoreXfdf(core, 1, "<xfdf><annots/></xfdf>")).toBe(1);
     expect(removeStoreAnnotation(core, 1, "ink-1")).toBe(true);
     expect(clearStoreAnnotations(core, 1)).toBe(false);
+  });
+
+  it("remaps and removes annotation pageIndex on deletePage and movePage", () => {
+    const { core } = createMockCoreModule();
+    addStoreAnnotation(core, 1, { ...sampleInk, id: "on-a", pageIndex: 0 });
+    addStoreAnnotation(core, 1, { ...sampleInk, id: "on-b", pageIndex: 1 });
+    addStoreAnnotation(core, 1, { ...sampleInk, id: "on-c", pageIndex: 2 });
+
+    remapStoreAnnotationsForDeletePage(core, 1, 0);
+    expect(listStoreAnnotations(core, 1).map((a) => [a.id, a.pageIndex])).toEqual([
+      ["on-b", 0],
+      ["on-c", 1],
+    ]);
+
+    remapStoreAnnotationsForMovePage(core, 1, 1, 0);
+    expect(listStoreAnnotations(core, 1).map((a) => [a.id, a.pageIndex])).toEqual([
+      ["on-b", 1],
+      ["on-c", 0],
+    ]);
   });
 
   it("throws VellumError for rejected annotation JSON and invalid XFDF", () => {

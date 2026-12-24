@@ -83,8 +83,12 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
       } catch (err) {
         if (options.fallbackToSingle !== false && this.slots.length > 0) {
           fellBack = true;
+          this.terminateSlots(1);
+          this.slots.length = 1;
           break;
         }
+        this.terminateSlots(0);
+        this.slots.length = 0;
         throw err;
       }
     }
@@ -170,6 +174,16 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
       slot.worker.terminate?.();
     }
     this.slots.length = 0;
+  }
+
+  private terminateSlots(startIndex: number): void {
+    for (let i = startIndex; i < this.slots.length; i++) {
+      try {
+        this.slots[i]?.worker.terminate?.();
+      } catch {
+        // Ignore terminate errors during constructor rollback/fallback
+      }
+    }
   }
 
   private insertByPriority(entry: QueuedTask<TWorker>): void {
