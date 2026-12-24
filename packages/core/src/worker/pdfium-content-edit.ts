@@ -1,9 +1,31 @@
 import type { NormalizedRect } from "../types.js";
+import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_PAGEOBJ_TEXT = 1;
 const UTF16_DECODER = new TextDecoder("utf-16le");
+const ASCII_TYPE1_FONTS = new Set([
+  "helvetica",
+  "helvetica-bold",
+  "helvetica-oblique",
+  "helvetica-boldoblique",
+  "times-roman",
+  "times-bold",
+  "times-italic",
+  "times-bolditalic",
+  "courier",
+  "courier-bold",
+  "courier-oblique",
+  "courier-boldoblique",
+]);
+
+function hasNonAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 export interface PdfiumTextEditBindings extends PdfiumModule {
@@ -93,6 +115,7 @@ function readMatrix(
 
 function normalizeBounds(
   pdfium: PdfiumModule,
+  page: number,
   boundsPtr: number,
   pageWidth: number,
   pageHeight: number,
@@ -102,12 +125,10 @@ function normalizeBounds(
   const bottom = pdfium.HEAPF32[base + 1] ?? 0;
   const right = pdfium.HEAPF32[base + 2] ?? 0;
   const top = pdfium.HEAPF32[base + 3] ?? 0;
-  return {
-    left: pageWidth > 0 ? Math.max(0, left / pageWidth) : 0,
-    top: pageHeight > 0 ? Math.max(0, (pageHeight - top) / pageHeight) : 0,
-    width: pageWidth > 0 ? Math.max(0, (right - left) / pageWidth) : 0,
-    height: pageHeight > 0 ? Math.max(0, (top - bottom) / pageHeight) : 0,
-  };
+  return pdfRectToNormalized(pdfium, page, left, top, right, bottom, {
+    width: pageWidth,
+    height: pageHeight,
+  });
 }
 
 /**
@@ -146,7 +167,7 @@ export function extractPageTextObjects(
         objectIndex: i,
         pageIndex,
         text: readTextObjString(pdfium, obj, textPage),
-        rect: normalizeBounds(pdfium, boundsPtr, pageWidth, pageHeight),
+        rect: normalizeBounds(pdfium, page, boundsPtr, pageWidth, pageHeight),
         fontSize,
         matrix: readMatrix(pdfium, obj, matrixPtr),
       });
@@ -167,9 +188,14 @@ function replaceWithFallbackTextObj(
   page: number,
   oldObj: number,
   textPtr: number,
+  newText: string,
   fontName: string,
 ): ReplaceTextObjectResult {
   if (!pdfium._FPDFPageObj_NewTextObj || !pdfium._FPDFText_SetText) {
+    return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
+  }
+  // Standard Type1 fonts cannot encode CJK/non-ASCII glyphs; preserve original object (#400).
+  if (hasNonAscii(newText) && ASCII_TYPE1_FONTS.has(fontName.toLowerCase())) {
     return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
   }
   const sizePtr = checkedMalloc(pdfium, 4, "fallback font size");
@@ -189,7 +215,10 @@ function replaceWithFallbackTextObj(
       pdfium.HEAPF32[base + i] = matrix[i] ?? 0;
     }
     pdfium._FPDFPageObj_SetMatrix?.(replacement, matrixPtr);
-    pdfium._FPDFText_SetText(replacement, textPtr);
+    if (!pdfium._FPDFText_SetText(replacement, textPtr)) {
+      pdfium._FPDFPageObj_Destroy(replacement);
+      return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
+    }
     pdfium._FPDFPage_InsertObject(page, replacement);
     pdfium._FPDFPage_RemoveObject(page, oldObj);
     pdfium._FPDFPageObj_Destroy(oldObj);
@@ -236,6 +265,7 @@ export function replacePageTextObject(
       page,
       obj,
       textPtr,
+      newText,
       options.fallbackFontName ?? "Helvetica",
     );
   } finally {

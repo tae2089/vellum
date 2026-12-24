@@ -66,6 +66,24 @@ export class ContentEditHistory {
     };
   }
 
+  /** Remaps object indices on `pageIndex` after a fallback replacement shifts page object order (#419). */
+  remapObjectIndex(pageIndex: number, oldIndex: number, newIndex: number): void {
+    if (oldIndex === newIndex) return;
+    const shift = (idx: number): number => {
+      if (idx === oldIndex) return newIndex;
+      if (oldIndex < newIndex && idx > oldIndex && idx <= newIndex) return idx - 1;
+      if (newIndex < oldIndex && idx >= newIndex && idx < oldIndex) return idx + 1;
+      return idx;
+    };
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const cmd of stack) {
+        if (cmd.pageIndex === pageIndex) {
+          cmd.objectIndex = shift(cmd.objectIndex);
+        }
+      }
+    }
+  }
+
   clear(): void {
     this.undoStack.length = 0;
     this.redoStack.length = 0;

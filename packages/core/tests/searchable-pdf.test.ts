@@ -57,7 +57,7 @@ describe("searchable-pdf & LazyWasmOcrProvider", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("emits invisible 3 Tr PDF operators for ASCII and UTF-16BE hex for Korean words", () => {
+  it("emits invisible 3 Tr PDF operators with UTF-16BE hex operands for ASCII and Korean words", () => {
     const stream = buildInvisibleOcrTextStream(
       [
         {
@@ -80,12 +80,14 @@ describe("searchable-pdf & LazyWasmOcrProvider", () => {
       800,
     );
     expect(stream).toContain("3 Tr");
-    expect(stream).toContain("(Invoice \\(2026\\)) Tj");
-    expect(stream).toContain("<FEFF");
-    expect(stream).not.toContain("noise");
+    expect(stream).toContain("/F_OCR");
+    expect(stream).toContain("<0049006E0076006F006900630065");
+    expect(stream).toContain("<C601C218C99D>");
+    expect(stream).not.toContain("FEFF");
+    expect(stream).not.toContain("006E006F006900730065");
   });
 
-  it("appends searchable 3 Tr overlay stream and /Font resource while keeping existing /Contents", () => {
+  it("appends searchable 3 Tr overlay stream with Type0 /ToUnicode /F_OCR font while keeping /Contents", () => {
     const updated = exportSearchablePdf(
       SCAN_PDF,
       [
@@ -104,11 +106,13 @@ describe("searchable-pdf & LazyWasmOcrProvider", () => {
     );
 
     const text = new TextDecoder("latin1").decode(updated);
-    expect(text).toContain("/BaseFont /Helvetica");
+    expect(text).toContain("/Subtype /Type0");
+    expect(text).toContain("/Encoding /Identity-H");
+    expect(text).toContain("/ToUnicode");
     expect(text).toContain("3 Tr");
-    expect(text).toContain("(SearchableToken) Tj");
-    expect(text).toContain("/Contents [4 0 R 6 0 R]");
-    expect(text).toContain("/Font << /F1 5 0 R >>");
+    expect(text).toContain("<00530065006100720063006800610062006C00650054006F006B0065006E> Tj");
+    expect(text).toContain("/Contents [4 0 R 8 0 R]");
+    expect(text).toContain("/Resources << /Font << /F_OCR 7 0 R >> >>");
     expect(text).toContain("/Prev 120");
     expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
   });
