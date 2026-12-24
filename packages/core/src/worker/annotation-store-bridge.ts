@@ -9,8 +9,7 @@ import type {
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
-
-const textEncoder = new TextEncoder();
+import { allocUtf8Checked } from "./wasm-memory.js";
 
 // biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
 type RustAnnotationKind =
@@ -140,11 +139,7 @@ function fromRustAnnotation(annotation: RustAnnotation): Annotation {
 }
 
 function allocCoreUtf8(core: VellumCoreModule, value: string): number {
-  const encoded = textEncoder.encode(value);
-  const ptr = core._malloc(encoded.byteLength + 1);
-  core.HEAPU8.set(encoded, ptr);
-  core.HEAPU8[ptr + encoded.byteLength] = 0;
-  return ptr;
+  return allocUtf8Checked(core, value, "annotation store payload");
 }
 
 function readAndFreeString(core: VellumCoreModule, ptr: number): string {

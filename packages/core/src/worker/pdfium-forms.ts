@@ -1,5 +1,6 @@
 import type { FormField, FormFieldType } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_ANNOT_WIDGET = 20;
 const FPDF_FORMFIELD_RADIO = 3;
@@ -8,7 +9,6 @@ const FPDF_FORMFIELD_LISTBOX = 5;
 const FORM_FLAG_READONLY = 1;
 const FORM_INFO_BYTES = 160;
 
-const utf8Encoder = new TextEncoder();
 const utf16Decoder = new TextDecoder("utf-16le");
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -42,16 +42,12 @@ interface ExtendedPdfiumModule extends PdfiumModule {
 // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
 
 function allocUtf8(pdfium: PdfiumModule, value: string): number {
-  const bytes = utf8Encoder.encode(value);
-  const ptr = pdfium._malloc(bytes.byteLength + 1);
-  pdfium.HEAPU8.set(bytes, ptr);
-  pdfium.HEAPU8[ptr + bytes.byteLength] = 0;
-  return ptr;
+  return allocUtf8Checked(pdfium, value, "form field utf8");
 }
 
 function allocUtf16(pdfium: PdfiumModule, value: string): number {
   const byteLen = (value.length + 1) * 2;
-  const ptr = pdfium._malloc(byteLen);
+  const ptr = checkedMalloc(pdfium, byteLen, "form field utf16");
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
@@ -68,7 +64,7 @@ function readUtf16(
 ): string {
   const needed = reader(0, 0);
   if (needed <= 2) return "";
-  const ptr = pdfium._malloc(needed);
+  const ptr = checkedMalloc(pdfium, needed, "form field read utf16");
   try {
     reader(ptr, needed);
     return utf16Decoder.decode(pdfium.HEAPU8.subarray(ptr, ptr + needed - 2));
@@ -94,7 +90,7 @@ function mapFieldType(rawType: number): FormFieldType {
 }
 
 function withFormEnv<T>(pdfium: PdfiumModule, docHandle: number, fn: (formHandle: number) => T): T {
-  const infoPtr = pdfium._malloc(FORM_INFO_BYTES);
+  const infoPtr = checkedMalloc(pdfium, FORM_INFO_BYTES, "form fill info");
   pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
   pdfium.HEAP32[infoPtr >> 2] = 1;
   const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
@@ -192,7 +188,7 @@ export function extractPageFormFields(
 ): FormField[] {
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return [];
-  const rectPtr = pdfium._malloc(16);
+  const rectPtr = checkedMalloc(pdfium, 16, "form field rect");
   try {
     return withFormEnv(pdfium, docHandle, (formHandle) => {
       if (!formHandle) return [];
@@ -248,7 +244,7 @@ function updateToggleField(
       fieldType === FPDF_FORMFIELD_RADIO ? value && !isChecked : isChecked !== value;
     if (!shouldClick) return;
 
-    const rectPtr = pdfium._malloc(16);
+    const rectPtr = checkedMalloc(pdfium, 16, "form field rect");
     try {
       if (pdfium._FPDFAnnot_GetRect(annot, rectPtr)) {
         const base = rectPtr >> 2;

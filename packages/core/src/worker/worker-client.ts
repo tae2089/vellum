@@ -21,7 +21,10 @@ import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./pro
 interface PendingRequest {
   resolve: (value: WorkerSuccessResponse) => void;
   reject: (reason: unknown) => void;
+  timer: ReturnType<typeof setTimeout> | null;
 }
+
+const DEFAULT_WORKER_TIMEOUT_MS = 30_000;
 
 type RequestPayload =
   | { type: "init"; wasmBaseUrl: string }
@@ -63,6 +66,11 @@ export class PdfWorkerClient {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
+  private readonly requestTimeoutMs: number;
+
+  constructor(options: { requestTimeoutMs?: number } = {}) {
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS;
+  }
 
   private ensureWorker(): Worker {
     if (this.worker) {
@@ -74,6 +82,9 @@ export class PdfWorkerClient {
       const entry = this.pending.get(response.id);
       if (!entry) {
         return;
+      }
+      if (entry.timer !== null) {
+        clearTimeout(entry.timer);
       }
       this.pending.delete(response.id);
       if (response.ok) {
@@ -105,7 +116,22 @@ export class PdfWorkerClient {
     const id = this.nextId++;
     const message = { ...payload, id } as WorkerRequest;
     return new Promise<WorkerSuccessResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer =
+        this.requestTimeoutMs > 0
+          ? setTimeout(() => {
+              if (this.worker === worker) {
+                this.worker = null;
+              }
+              worker.terminate?.();
+              this.rejectAll(
+                new VellumError(
+                  "RENDER_FAILED",
+                  `PDF worker request timed out after ${this.requestTimeoutMs}ms.`,
+                ),
+              );
+            }, this.requestTimeoutMs)
+          : null;
+      this.pending.set(id, { resolve, reject, timer });
       worker.postMessage(message, transfer);
     });
   }
@@ -333,6 +359,9 @@ export class PdfWorkerClient {
 
   private rejectAll(error: Error): void {
     for (const entry of this.pending.values()) {
+      if (entry.timer !== null) {
+        clearTimeout(entry.timer);
+      }
       entry.reject(error);
     }
     this.pending.clear();

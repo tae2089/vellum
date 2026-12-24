@@ -72,9 +72,10 @@ test("exposes Whole Word / Regex search toggles and verifies valid & tampered PD
 
   await expect(viewer.locator("text=/ 1")).toBeVisible({ timeout: 15_000 });
   const badge = viewer.locator('button[data-action="toggle-signature-panel"]');
-  await expect(badge).toContainText("Signature Valid (1)", { timeout: 15_000 });
+  await expect(badge).toContainText("Signed (Unverified) (1)", { timeout: 15_000 });
+  await expect(badge).toHaveClass(/neutral/);
   await badge.click();
-  const sigItem = viewer.locator(".sig-item[data-sig-status='valid_structure']");
+  const sigItem = viewer.locator(".sig-item[data-sig-status='unverified']");
   await expect(sigItem).toBeVisible();
   await expect(sigItem.locator("code")).toHaveText(/^[0-9a-f]{64}$/);
 

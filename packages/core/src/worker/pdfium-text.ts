@@ -1,5 +1,6 @@
 import type { PageTextContent, TextSpan } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 export interface RawCharBox {
   index: number;
@@ -127,7 +128,7 @@ export function extractPageText(
     return { pageIndex, pageWidth, pageHeight, fullText: "", spans: [] };
   }
 
-  const boxPtr = pdfium._malloc(32);
+  const boxPtr = checkedMalloc(pdfium, 32, "char box buffer");
   const chars: RawCharBox[] = [];
   let fullText = "";
 

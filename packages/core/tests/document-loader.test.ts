@@ -262,4 +262,83 @@ describe("document-loader", () => {
     const engine = new VellumEngine();
     await expect(engine.load(plainZip)).rejects.toMatchObject({ code: "UNSUPPORTED_FORMAT" });
   });
+
+  it("rejects oversized HEAD Content-Length before allocating Range buffer (#232)", async () => {
+    const methods: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        methods.push(init?.method ?? "GET");
+        return new Response(null, {
+          status: 200,
+          headers: {
+            "Accept-Ranges": "bytes",
+            "Content-Length": String(500 * 1024 * 1024),
+            "Content-Type": "application/pdf",
+          },
+        });
+      }),
+    );
+
+    await expect(
+      resolveDocumentSource("https://example.com/huge.pdf", {
+        maxDocumentBytes: 1024,
+        rangeChunkSize: 128,
+      }),
+    ).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    expect(methods).toEqual(["HEAD"]);
+  });
+
+  it("rejects oversized streaming GET responses when actual bytes exceed limit (#232)", async () => {
+    const cancelled = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        let pulled = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += 1;
+            if (pulled <= 4) {
+              controller.enqueue(new Uint8Array(600));
+            } else {
+              controller.close();
+            }
+          },
+          cancel: cancelled,
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        });
+      }),
+    );
+
+    await expect(
+      resolveDocumentSource("https://example.com/stream-bomb.pdf", {
+        enableRangeStreaming: false,
+        maxDocumentBytes: 1024,
+      }),
+    ).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    expect(cancelled).toHaveBeenCalled();
+  });
+
+  it("rejects GET responses whose declared Content-Length exceeds limit (#232)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(new Uint8Array(10), {
+            status: 200,
+            headers: { "Content-Length": "4096", "Content-Type": "application/pdf" },
+          }),
+      ),
+    );
+
+    await expect(
+      resolveDocumentSource("https://example.com/declared-huge.pdf", {
+        enableRangeStreaming: false,
+        maxDocumentBytes: 1024,
+      }),
+    ).rejects.toMatchObject({ code: "FETCH_FAILED" });
+  });
 });

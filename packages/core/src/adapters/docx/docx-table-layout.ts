@@ -1,3 +1,5 @@
+import { VellumError } from "../../errors.js";
+import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import type { DocxParagraph, DocxTable } from "./docx-types.js";
 
@@ -7,6 +9,12 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
     ...table.rows.map((r) => r.reduce((s, c) => s + c.colSpan, 0)),
     1,
   );
+  if (totalCols > DOCX_MAX_TABLE_COLS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `DOCX table column count (${totalCols}) exceeds safety limit (${DOCX_MAX_TABLE_COLS}).`,
+    );
+  }
   if (table.colWidths.length === totalCols) {
     const sum = table.colWidths.reduce((s, w) => s + w, 0);
     const scale = sum > contentWidth ? contentWidth / sum : 1;

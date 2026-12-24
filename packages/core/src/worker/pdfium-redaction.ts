@@ -2,12 +2,11 @@ import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annota
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_FILLMODE_WINDING = 2;
 const FPDF_PAGEOBJ_FORM = 5;
 const DEVICE_COORD_SCALE = 10000;
-
-const utf8Encoder = new TextEncoder();
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface ExtendedPdfiumModule extends PdfiumModule {
@@ -176,15 +175,12 @@ function readAnnotBox(pdfium: PdfiumModule, annot: number, rectPtr: number): Pdf
 
 function clearAnnotTextFields(pdfium: PdfiumModule, annot: number): void {
   if (typeof pdfium._FPDFAnnot_SetStringValue !== "function") return;
-  const emptyPtr = pdfium._malloc(2);
+  const emptyPtr = checkedMalloc(pdfium, 2, "empty utf16 string");
   pdfium.HEAPU8[emptyPtr] = 0;
   pdfium.HEAPU8[emptyPtr + 1] = 0;
   try {
     for (const key of ["Contents", "T", "V", "AS", "TU", "RV"]) {
-      const bytes = utf8Encoder.encode(key);
-      const keyPtr = pdfium._malloc(bytes.byteLength + 1);
-      pdfium.HEAPU8.set(bytes, keyPtr);
-      pdfium.HEAPU8[keyPtr + bytes.byteLength] = 0;
+      const keyPtr = allocUtf8Checked(pdfium, key, "annot field key");
       try {
         pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, emptyPtr);
       } finally {
@@ -318,7 +314,7 @@ function redactSinglePage(
     );
   }
 
-  const boundsPtr = pdfium._malloc(16);
+  const boundsPtr = checkedMalloc(pdfium, 16, "redaction bounds");
 
   try {
     const boxes = rects.map(

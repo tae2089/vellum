@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use crate::annotation::{Annotation, AnnotationKind, Color, Point, Rect};
+use crate::image_url::is_safe_annotation_image_data_url;
 use crate::xfdf::XfdfError;
 use crate::xfdf_coords::{
     DEFAULT_PDF_PAGE_HEIGHT, DEFAULT_PDF_PAGE_WIDTH, normalize_annotation_coords, rect_from_points,
@@ -127,14 +128,16 @@ fn build_kind(
             rotation_deg: parse_optional_f32(attrs, "rotation", -35.0)?,
         }),
         "stamp" => {
+            let safe_image = extract_tag_text(body, "imagedata")
+                .filter(|u| is_safe_annotation_image_data_url(u));
             if let Some(label) = attr_value(attrs, "icon") {
                 Ok(AnnotationKind::Stamp {
                     label: label.to_string(),
-                    image_data_url: extract_tag_text(body, "imagedata"),
+                    image_data_url: safe_image,
                 })
             } else {
                 Ok(AnnotationKind::Signature {
-                    image_data_url: extract_tag_text(body, "imagedata"),
+                    image_data_url: safe_image,
                 })
             }
         }

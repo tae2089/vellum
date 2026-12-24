@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
 import {
   listZipEntries,
   readZipEntryBytes,
@@ -10,9 +11,9 @@ import {
   extractShapeFromRun,
   parseColumnCount,
   parseFootnotesXml,
-  parseVMerge,
   resolveWordPath,
 } from "./docx-notes.js";
+import { parseDocxTable } from "./docx-table-parser.js";
 import type {
   DocxBlock,
   DocxParagraph,
@@ -22,14 +23,12 @@ import type {
   DocxRunStyle,
   DocxStyleDef,
   DocxTable,
-  DocxTableCell,
 } from "./docx-types.js";
 import {
   decodeXmlEntities,
   extractPlainText,
   getXmlAttr,
   matchTagBlocks,
-  normalizeHexColor,
   parseAlign,
   parseComments,
   parseNumbering,
@@ -234,52 +233,26 @@ function parseParagraphBlocks(pXml: string, ctx: ParseContext): DocxBlock[] {
   return [...buildParagraphBlocksFromSegments(segments, meta), ...extras];
 }
 
-function parseTableCell(tcXml: string, ctx: ParseContext): DocxTableCell {
-  const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
-  const spanBlock = matchTagBlocks(tcPr, "w:gridSpan")[0];
-  const rawSpan = spanBlock ? (getXmlAttr(spanBlock.header, "w:val") ?? "1") : "1";
-  const colSpan = Math.max(1, Number.parseInt(rawSpan, 10));
-  const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
-  const shading =
-    normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
-  const vMerge = parseVMerge(tcPr);
-  const paragraphs: DocxParagraph[] = [];
-  for (const p of matchTagBlocks(tcXml, "w:p")) {
-    for (const blk of parseParagraphBlocks(p.full, ctx)) {
-      if (blk.kind === "paragraph") paragraphs.push(blk);
-    }
-  }
-  return {
-    paragraphs,
-    colSpan,
-    ...(vMerge ? { vMerge } : {}),
-    ...(shading ? { shading } : {}),
-  };
-}
-
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
-  const grid = matchTagBlocks(tblXml, "w:tblGrid")[0]?.body ?? "";
-  const colWidths = matchTagBlocks(grid, "w:gridCol").map((col) => {
-    const raw = Number.parseInt(getXmlAttr(col.header, "w:w") ?? "0", 10);
-    return raw > 0 ? raw / 20 : 120;
-  });
-
-  const rows: DocxTableCell[][] = [];
-  for (const tr of matchTagBlocks(tblXml, "w:tr")) {
-    const cells = matchTagBlocks(tr.body, "w:tc").map((tc) => parseTableCell(tc.body, ctx));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return { kind: "table", colWidths, rows };
+  return parseDocxTable(tblXml, (pXml) =>
+    parseParagraphBlocks(pXml, ctx).filter((blk): blk is DocxParagraph => blk.kind === "paragraph"),
+  );
 }
 
 function parseBodyBlocks(bodyXml: string, ctx: ParseContext): DocxBlock[] {
   const blocks: DocxBlock[] = [];
   const tbls = matchTagBlocks(bodyXml, "w:tbl");
+  if (tbls.length > DOCX_MAX_TABLES) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX tables exceed ${DOCX_MAX_TABLES}.`);
+  }
   let cursor = 0;
 
   const parseSegment = (segment: string) => {
     for (const p of matchTagBlocks(segment, "w:p")) {
       blocks.push(...parseParagraphBlocks(p.full, ctx));
+      if (blocks.length > DOCX_MAX_BLOCKS) {
+        throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX blocks exceed ${DOCX_MAX_BLOCKS}.`);
+      }
     }
   };
 

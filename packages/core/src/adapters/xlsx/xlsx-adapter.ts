@@ -12,9 +12,9 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
+import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
-import { parseXlsxArchive } from "./xlsx-parser.js";
 import {
   buildXlsxPageSpans,
   computeXlsxGridLayout,
@@ -51,7 +51,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
-    const wb = await parseXlsxArchive(source.bytes, source.fileName);
+    const wb = await parseXlsxOffThread(source.bytes, source.fileName);
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],

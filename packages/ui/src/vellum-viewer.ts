@@ -271,6 +271,8 @@ export class VellumViewerElement extends LitElement {
       () => this.viewerState.currentPage,
       () => this.requestUpdate(),
       (page) => this.emit("page-change", { page }),
+      () => this.updateComplete,
+      () => this.setupObserver(false),
     );
   }
 

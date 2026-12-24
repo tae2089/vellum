@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::history::AnnotationCommand;
+use crate::image_url::sanitize_annotation_image;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
@@ -171,6 +172,7 @@ impl AnnotationStore {
         if annotation.id.is_empty() {
             annotation.id = Uuid::new_v4().to_string();
         }
+        sanitize_annotation_image(&mut annotation);
         let id = annotation.id.clone();
         let command = AnnotationCommand::Add { annotation };
         command.apply(&mut self.annotations);
@@ -192,10 +194,11 @@ impl AnnotationStore {
         true
     }
 
-    pub fn update(&mut self, annotation: Annotation) -> bool {
+    pub fn update(&mut self, mut annotation: Annotation) -> bool {
         let Some(index) = self.annotations.iter().position(|a| a.id == annotation.id) else {
             return false;
         };
+        sanitize_annotation_image(&mut annotation);
         let previous = std::mem::replace(&mut self.annotations[index], annotation.clone());
         self.undo_stack.push(AnnotationCommand::Update {
             index,
@@ -206,7 +209,10 @@ impl AnnotationStore {
         true
     }
 
-    pub fn replace_all(&mut self, next: Vec<Annotation>) {
+    pub fn replace_all(&mut self, mut next: Vec<Annotation>) {
+        for annotation in &mut next {
+            sanitize_annotation_image(annotation);
+        }
         let previous = std::mem::replace(&mut self.annotations, next.clone());
         self.undo_stack
             .push(AnnotationCommand::ReplaceAll { previous, next });

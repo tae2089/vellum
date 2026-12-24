@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_NO_INCREMENTAL = 2;
 
@@ -59,7 +60,7 @@ export function movePdfPage(
   if (fromIndex === toIndex) {
     return;
   }
-  const idxPtr = pdfium._malloc(4);
+  const idxPtr = checkedMalloc(pdfium, 4, "move page index");
   try {
     pdfium.HEAP32[idxPtr >> 2] = fromIndex;
     const ok = pdfium._FPDF_MovePages(docHandle, idxPtr, 1, toIndex);
@@ -84,7 +85,7 @@ export function mergePdfDocument(
   if (srcBytes.byteLength === 0) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Cannot merge an empty PDF file.");
   }
-  const srcPtr = pdfium._malloc(srcBytes.byteLength);
+  const srcPtr = checkedMalloc(pdfium, srcBytes.byteLength, "merge PDF bytes");
   let srcDoc = 0;
   try {
     pdfium.HEAPU8.set(srcBytes, srcPtr);
@@ -120,7 +121,7 @@ export function extractPdfPages(
   if (!destDoc) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Failed to create target PDF for extraction.");
   }
-  const idxPtr = pdfium._malloc(pageIndices.length * 4);
+  const idxPtr = checkedMalloc(pdfium, pageIndices.length * 4, "extract page indices");
   try {
     const base = idxPtr >> 2;
     for (let i = 0; i < pageIndices.length; i++) {
@@ -145,7 +146,7 @@ export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayB
     }
     return 1;
   }, "iiii");
-  const structPtr = pdfium._malloc(8);
+  const structPtr = checkedMalloc(pdfium, 8, "PDF file write struct");
 
   try {
     const base = structPtr >> 2;

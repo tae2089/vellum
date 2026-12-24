@@ -5,6 +5,10 @@ export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export { PptxDocumentAdapter } from "./adapters/pptx/pptx-adapter.js";
 export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
+export {
+  isSafeAnnotationImageDataUrl,
+  MAX_ANNOTATION_IMAGE_DATA_URL_LEN,
+} from "./annotation-image.js";
 export type {
   Annotation,
   AnnotationColor,
@@ -35,7 +39,7 @@ export {
   type VisualDiffOptions,
   type VisualDiffResult,
 } from "./document-diff.js";
-export { resolveDocumentSource } from "./document-loader.js";
+export { DEFAULT_MAX_DOCUMENT_BYTES, resolveDocumentSource } from "./document-loader.js";
 export { VellumEngine } from "./engine.js";
 export {
   toVellumError,

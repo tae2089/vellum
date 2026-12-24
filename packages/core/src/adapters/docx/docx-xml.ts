@@ -1,3 +1,5 @@
+import { VellumError } from "../../errors.js";
+import { DOCX_MAX_XML_DEPTH } from "../office-limits.js";
 import {
   DEFAULT_PAGE_SETUP,
   DEFAULT_RUN_STYLE,
@@ -36,6 +38,30 @@ export interface XmlBlock {
   end: number;
 }
 
+function isSelfClosingOpenTag(xml: string, openPos: number, tokenLen: number): number | null {
+  const ch = xml[openPos + tokenLen];
+  if (ch && !/[\s>/]/.test(ch)) return null;
+  const openGt = xml.indexOf(">", openPos + tokenLen);
+  if (openGt < 0) return null;
+  return xml
+    .slice(openPos + tokenLen, openGt)
+    .trimEnd()
+    .endsWith("/")
+    ? openGt + 1
+    : -openGt - 1;
+}
+
+function advancePastOpenTag(
+  xml: string,
+  nextOpen: number,
+  tokenLen: number,
+): { scan: number; deltaDepth: number } {
+  const result = isSelfClosingOpenTag(xml, nextOpen, tokenLen);
+  if (result === null) return { scan: nextOpen + tokenLen, deltaDepth: 0 };
+  if (result > 0) return { scan: result, deltaDepth: 0 };
+  return { scan: -result, deltaDepth: 1 };
+}
+
 function findMatchingCloseStart(
   xml: string,
   openToken: string,
@@ -49,15 +75,15 @@ function findMatchingCloseStart(
     const nextClose = xml.indexOf(closeToken, scan);
     if (nextClose < 0) return -1;
     if (nextOpen >= 0 && nextOpen < nextClose) {
-      const ch = xml[nextOpen + openToken.length];
-      const openGt = xml.indexOf(">", nextOpen + openToken.length);
-      if ((!ch || /[\s>/]/.test(ch)) && openGt >= 0) {
-        const hdr = xml.slice(nextOpen + openToken.length, openGt);
-        if (!hdr.trimEnd().endsWith("/")) depth += 1;
-        scan = openGt + 1;
-      } else {
-        scan = nextOpen + openToken.length;
+      const step = advancePastOpenTag(xml, nextOpen, openToken.length);
+      depth += step.deltaDepth;
+      if (depth > DOCX_MAX_XML_DEPTH) {
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `XML nesting depth exceeds safety limit (${DOCX_MAX_XML_DEPTH}).`,
+        );
       }
+      scan = step.scan;
       continue;
     }
     depth -= 1;

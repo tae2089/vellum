@@ -1,25 +1,17 @@
 import type { PdfSignatureReport } from "../types.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
-
-const textEncoder = new TextEncoder();
+import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const EMPTY_REPORT: PdfSignatureReport = {
   hasSignatures: false,
   allValidStructure: false,
+  allCryptographicallyVerified: false,
   signatures: [],
 };
 
 export interface ContentStreamRedactionResult {
   stream: string;
   replacements: number;
-}
-
-function allocUtf8(core: VellumCoreModule, value: string): number {
-  const bytes = textEncoder.encode(value);
-  const ptr = core._malloc(bytes.byteLength + 1);
-  core.HEAPU8.set(bytes, ptr);
-  core.HEAPU8[ptr + bytes.byteLength] = 0;
-  return ptr;
 }
 
 export function verifyPdfSignaturesViaRust(
@@ -29,7 +21,7 @@ export function verifyPdfSignaturesViaRust(
   if (pdfBytes.byteLength === 0) {
     return EMPTY_REPORT;
   }
-  const ptr = core._malloc(pdfBytes.byteLength);
+  const ptr = checkedMalloc(core, pdfBytes.byteLength, "signature verification PDF bytes");
   let outPtr = 0;
   try {
     core.HEAPU8.set(pdfBytes, ptr);
@@ -55,8 +47,8 @@ export function redactContentStreamViaRust(
   if (!target) {
     return { stream, replacements: 0 };
   }
-  const streamPtr = allocUtf8(core, stream);
-  const targetPtr = allocUtf8(core, target);
+  const streamPtr = allocUtf8Checked(core, stream, "content stream");
+  const targetPtr = allocUtf8Checked(core, target, "redaction target");
   let outPtr = 0;
   try {
     outPtr = core._vellum_rs_redact_content_stream(streamPtr, targetPtr);

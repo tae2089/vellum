@@ -20,6 +20,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
 
 function resolveWasmBaseUrl(assetsPath: string): string {
@@ -96,8 +97,12 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       1,
       Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
     );
-    const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
-    const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+    const rawPixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+    const rawPixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+    const { width: pixelWidth, height: pixelHeight } = clampRenderDimensions(
+      rawPixelWidth,
+      rawPixelHeight,
+    );
 
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;

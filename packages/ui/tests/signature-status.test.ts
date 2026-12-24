@@ -58,7 +58,8 @@ describe("signature-status", () => {
     const badgeHtml = renderToString(
       renderSignatureBadge(validReport, true, enMessages.ui, () => undefined),
     );
-    expect(badgeHtml).toContain("Signature Valid (1)");
+    expect(badgeHtml).toContain("Signed (Unverified) (1)");
+    expect(badgeHtml).toContain("sig-badge neutral");
     expect(badgeHtml).toContain("aria-expanded=true");
 
     const panelHtml = renderToString(
@@ -116,5 +117,6 @@ describe("signature-status", () => {
     expect(panelHtml).toContain("Vellum Root CA");
     expect(panelHtml).toContain("trusted_ca");
     expect(panelHtml).toContain("LTV");
+    expect(panelHtml).toContain("Unverified Signer:");
   });
 });

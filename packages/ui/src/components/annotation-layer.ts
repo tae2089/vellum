@@ -1,4 +1,10 @@
-import type { Annotation, AnnotationColor, AnnotationPoint, Rotation } from "@vellum/core";
+import {
+  type Annotation,
+  type AnnotationColor,
+  type AnnotationPoint,
+  isSafeAnnotationImageDataUrl,
+  type Rotation,
+} from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import {
   type AnnotationTool,
@@ -168,7 +174,7 @@ function renderAnnotationItem(
       `;
     }
     case "signature": {
-      if (!annot.kind.imageDataUrl) {
+      if (!isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) {
         return nothing;
       }
       const display = toDisplayRect(annot.rect, rotation);

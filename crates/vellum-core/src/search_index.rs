@@ -166,22 +166,31 @@ impl SearchIndex {
                 continue;
             };
             let orig: Vec<char> = text.chars().collect();
-            let hay: Vec<char> = if query.case_sensitive {
-                orig.clone()
+            let (hay, hay_to_orig): (Vec<char>, Vec<usize>) = if query.case_sensitive {
+                (orig.clone(), (0..orig.len()).collect())
             } else {
-                orig.iter().flat_map(|c| c.to_lowercase()).collect()
+                let mut folded = Vec::with_capacity(orig.len());
+                let mut map = Vec::with_capacity(orig.len());
+                for (orig_idx, ch) in orig.iter().enumerate() {
+                    for lower in ch.to_lowercase() {
+                        folded.push(lower);
+                        map.push(orig_idx);
+                    }
+                }
+                (folded, map)
             };
             let mut cursor = 0;
             while cursor + needle.len() <= hay.len() {
                 if hay[cursor..cursor + needle.len()] == needle[..] {
-                    let safe_start = cursor.min(orig.len());
-                    if !query.whole_word || is_whole_word_boundary(&orig, safe_start, needle.len())
-                    {
+                    let orig_start = hay_to_orig[cursor];
+                    let orig_end = hay_to_orig[cursor + needle.len() - 1] + 1;
+                    let orig_len = orig_end - orig_start;
+                    if !query.whole_word || is_whole_word_boundary(&orig, orig_start, orig_len) {
                         results.push(TextMatchRange {
                             page_index,
-                            start_char: safe_start,
-                            char_len: needle.len(),
-                            snippet: extract_snippet(&orig, safe_start, needle.len()),
+                            start_char: orig_start,
+                            char_len: orig_len,
+                            snippet: extract_snippet(&orig, orig_start, orig_len),
                         });
                     }
                     cursor += needle.len();
@@ -260,5 +269,24 @@ mod tests {
         assert_eq!(alt_hits.len(), 2);
         assert_eq!(alt_hits[0].page_index, 0);
         assert_eq!(alt_hits[1].page_index, 1);
+    }
+
+    #[test]
+    fn maps_unicode_case_folding_offsets_in_whole_word_index_search() {
+        let mut index = SearchIndex::new();
+        let prefix = format!("{} secret ", "İ".repeat(12));
+        let text = format!("{prefix}target");
+        let expected_start = prefix.chars().count();
+        index.set_page(0, text);
+
+        let hits = index.search(&IndexedSearchQuery {
+            query: "target".to_string(),
+            case_sensitive: false,
+            whole_word: true,
+            regex: false,
+        });
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].start_char, expected_start);
+        assert_eq!(hits[0].char_len, 6);
     }
 }

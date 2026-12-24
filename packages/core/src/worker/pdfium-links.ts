@@ -1,5 +1,6 @@
 import type { PageLink } from "../types.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 const PDFACTION_GOTO = 1;
 const PDFACTION_URI = 3;
@@ -8,7 +9,7 @@ const utf8Decoder = new TextDecoder("utf-8");
 function readActionUri(pdfium: PdfiumModule, docHandle: number, action: number): string | null {
   const len = pdfium._FPDFAction_GetURIPath(docHandle, action, 0, 0);
   if (len <= 1) return null;
-  const ptr = pdfium._malloc(len);
+  const ptr = checkedMalloc(pdfium, len, "action URI");
   try {
     pdfium._FPDFAction_GetURIPath(docHandle, action, ptr, len);
     const bytes = pdfium.HEAPU8.subarray(ptr, ptr + len - 1);
@@ -76,9 +77,18 @@ export function extractPageLinks(
 ): PageLink[] {
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return [];
-  const startPosPtr = pdfium._malloc(4);
-  const linkPtr = pdfium._malloc(4);
-  const rectPtr = pdfium._malloc(16);
+  const startPosPtr = checkedMalloc(pdfium, 4, "link cursor");
+  let linkPtr = 0;
+  let rectPtr = 0;
+  try {
+    linkPtr = checkedMalloc(pdfium, 4, "link pointer");
+    rectPtr = checkedMalloc(pdfium, 16, "link rect");
+  } catch (err) {
+    pdfium._free(startPosPtr);
+    if (linkPtr) pdfium._free(linkPtr);
+    pdfium._FPDF_ClosePage(page);
+    throw err;
+  }
   pdfium.HEAP32[startPosPtr >> 2] = 0;
 
   try {
