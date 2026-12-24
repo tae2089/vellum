@@ -1,11 +1,18 @@
 import React, { useEffect, useImperativeHandle, useRef } from "react";
 import "@vellum/ui";
-import type { DocumentInfo, DocumentSource, VellumViewerElement, ViewerTheme } from "@vellum/ui";
+import type {
+  DocumentInfo,
+  DocumentSource,
+  VellumLocale,
+  VellumViewerElement,
+  ViewerTheme,
+} from "@vellum/ui";
 
 export interface VellumViewerProps {
   src?: DocumentSource;
   assetsPath?: string;
   theme?: ViewerTheme;
+  locale?: VellumLocale;
   className?: string;
   style?: React.CSSProperties;
   onDocumentLoad?: (doc: DocumentInfo) => void;
@@ -25,6 +32,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       src,
       assetsPath = "/vellum-assets",
       theme = "light",
+      locale = "en",
       className,
       style,
       onDocumentLoad,
@@ -83,6 +91,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       ref: elRef,
       "assets-path": assetsPath,
       theme,
+      locale,
       src: typeof src === "string" ? src : undefined,
       class: className,
       style: { display: "block", width: "100%", height: "100%", ...style },
@@ -90,4 +99,4 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
   },
 );
 
-export type { DocumentInfo, DocumentSource, ViewerTheme };
+export type { DocumentInfo, DocumentSource, VellumLocale, ViewerTheme };

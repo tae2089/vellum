@@ -1,10 +1,11 @@
-import type { DocumentInfo, OutlineItem } from "@vellum/core";
+import type { DocumentInfo, OutlineItem, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export type SidebarTab = "thumbnails" | "outline";
 
 export interface ViewerSidebarProps {
   document: DocumentInfo | null;
+  messages: VellumUiMessages;
   currentPage: number;
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
@@ -13,10 +14,11 @@ export interface ViewerSidebarProps {
 
 function renderOutlineTree(
   items: OutlineItem[],
+  noOutlineLabel: string,
   onGoToPage: (pageNumber: number) => void,
 ): TemplateResult {
   if (!items.length) {
-    return html`<p style="color: var(--vellum-text-muted); margin: 8px;">No outline</p>`;
+    return html`<p style="color: var(--vellum-text-muted); margin: 8px;">${noOutlineLabel}</p>`;
   }
 
   return html`
@@ -30,7 +32,7 @@ function renderOutlineTree(
             >
               ${item.title}
             </button>
-            ${item.children.length ? renderOutlineTree(item.children, onGoToPage) : nothing}
+            ${item.children.length ? renderOutlineTree(item.children, noOutlineLabel, onGoToPage) : nothing}
           </li>
         `,
       )}
@@ -39,7 +41,7 @@ function renderOutlineTree(
 }
 
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
-  const { document: doc, currentPage, activeTab, onSelectTab, onGoToPage } = props;
+  const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
 
   return html`
     <aside class="sidebar" part="sidebar">
@@ -48,13 +50,13 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
           class="sidebar-tab ${activeTab === "thumbnails" ? "active" : ""}"
           @click=${() => onSelectTab("thumbnails")}
         >
-          Pages
+          ${messages.pages}
         </button>
         <button
           class="sidebar-tab ${activeTab === "outline" ? "active" : ""}"
           @click=${() => onSelectTab("outline")}
         >
-          Outline
+          ${messages.outline}
         </button>
       </div>
       <div class="sidebar-content">
@@ -67,11 +69,11 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     @click=${() => onGoToPage(page.pageIndex + 1)}
                   >
                     <canvas class="thumb-canvas" data-page=${page.pageIndex}></canvas>
-                    <span>Page ${page.pageIndex + 1}</span>
+                    <span>${messages.pages} ${page.pageIndex + 1}</span>
                   </div>
                 `,
               )
-            : renderOutlineTree(doc?.outline ?? [], onGoToPage)
+            : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)
         }
       </div>
     </aside>

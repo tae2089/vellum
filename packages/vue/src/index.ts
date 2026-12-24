@@ -1,6 +1,12 @@
 import { defineComponent, h, type PropType, ref, watch } from "vue";
 import "@vellum/ui";
-import type { DocumentInfo, DocumentSource, VellumViewerElement, ViewerTheme } from "@vellum/ui";
+import type {
+  DocumentInfo,
+  DocumentSource,
+  VellumLocale,
+  VellumViewerElement,
+  ViewerTheme,
+} from "@vellum/ui";
 
 export const VellumViewer = defineComponent({
   name: "VellumViewer",
@@ -16,6 +22,10 @@ export const VellumViewer = defineComponent({
     theme: {
       type: String as PropType<ViewerTheme>,
       default: "light",
+    },
+    locale: {
+      type: String as PropType<VellumLocale>,
+      default: "en",
     },
   },
   emits: {
@@ -45,6 +55,7 @@ export const VellumViewer = defineComponent({
         ref: viewerRef,
         "assets-path": props.assetsPath,
         theme: props.theme,
+        locale: props.locale,
         src: typeof props.src === "string" ? props.src : undefined,
         style: { display: "block", width: "100%", height: "100%" },
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
@@ -54,4 +65,4 @@ export const VellumViewer = defineComponent({
   },
 });
 
-export type { DocumentInfo, DocumentSource, ViewerTheme };
+export type { DocumentInfo, DocumentSource, VellumLocale, ViewerTheme };
