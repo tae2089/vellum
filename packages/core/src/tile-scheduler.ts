@@ -58,9 +58,9 @@ export function computeVisibleTiles(
   if (visRight <= visLeft || visBottom <= visTop) return [];
 
   const startCol = Math.max(0, Math.floor(visLeft / tileSize) - overscan);
-  const endCol = Math.min(totalCols - 1, Math.floor((visRight - 1) / tileSize) + overscan);
+  const endCol = Math.min(totalCols - 1, Math.ceil(visRight / tileSize) - 1 + overscan);
   const startRow = Math.max(0, Math.floor(visTop / tileSize) - overscan);
-  const endRow = Math.min(totalRows - 1, Math.floor((visBottom - 1) / tileSize) + overscan);
+  const endRow = Math.min(totalRows - 1, Math.ceil(visBottom / tileSize) - 1 + overscan);
 
   const tiles: TileRect[] = [];
   for (let row = startRow; row <= endRow; row++) {

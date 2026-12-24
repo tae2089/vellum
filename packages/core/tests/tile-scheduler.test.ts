@@ -70,4 +70,26 @@ describe("tile-scheduler", () => {
     expect(cache.size).toBe(0);
     expect(evicted).toEqual(["b", "a", "c"]);
   });
+
+  it("includes fractional boundary tiles at overscan 0 without adding exact integer boundary tiles (#187)", () => {
+    const fractional = computeVisibleTiles(
+      0,
+      1024,
+      1024,
+      { scrollLeft: 0.5, scrollTop: 0, width: 512, height: 100 },
+      3,
+      { tileSize: 512, overscan: 0 },
+    );
+    expect(fractional.map((t) => t.col)).toEqual([0, 1]);
+
+    const exact = computeVisibleTiles(
+      0,
+      1024,
+      1024,
+      { scrollLeft: 0, scrollTop: 0, width: 512, height: 100 },
+      3,
+      { tileSize: 512, overscan: 0 },
+    );
+    expect(exact.map((t) => t.col)).toEqual([0]);
+  });
 });

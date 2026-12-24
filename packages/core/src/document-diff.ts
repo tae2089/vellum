@@ -30,27 +30,82 @@ export interface VisualDiffResult {
 
 const MAX_LCS_CELLS = 250_000;
 
-function splitDiffUnits(text: string): string[] {
-  const normalized = text.replace(/\r\n/g, "\n");
-  if (!normalized) return [];
-  const lines = normalized.split("\n");
-  return lines.length > 1 ? lines : normalized.split(/(\s+)/).filter((part) => part.length > 0);
+function splitDiffUnits(
+  beforeText: string,
+  afterText: string,
+): { before: string[]; after: string[] } {
+  const normBefore = beforeText.replace(/\r\n/g, "\n");
+  const normAfter = afterText.replace(/\r\n/g, "\n");
+  const useLineMode = normBefore.includes("\n") || normAfter.includes("\n");
+  if (useLineMode) {
+    return {
+      before: normBefore ? normBefore.split("\n") : [],
+      after: normAfter ? normAfter.split("\n") : [],
+    };
+  }
+  return {
+    before: normBefore ? normBefore.split(/(\s+)/).filter((part) => part.length > 0) : [],
+    after: normAfter ? normAfter.split(/(\s+)/).filter((part) => part.length > 0) : [],
+  };
 }
 
-function buildSimpleLineDiff(before: string[], after: string[]): TextDiffOp[] {
+function lcsRow(a: string[], b: string[], reverse: boolean): Uint32Array {
+  const m = a.length;
+  const n = b.length;
+  let prev = new Uint32Array(n + 1);
+  let curr = new Uint32Array(n + 1);
+  for (let i = 1; i <= m; i++) {
+    const aItem = a[reverse ? m - i : i - 1];
+    for (let j = 1; j <= n; j++) {
+      const bItem = b[reverse ? n - j : j - 1];
+      curr[j] = aItem === bItem ? (prev[j - 1] ?? 0) + 1 : Math.max(prev[j] ?? 0, curr[j - 1] ?? 0);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+    curr.fill(0);
+  }
+  return prev;
+}
+
+function hirschbergSingleRow(token: string, b: string[]): TextDiffOp[] {
+  const matchIdx = b.indexOf(token);
+  if (matchIdx === -1) {
+    return [
+      { kind: "delete", value: token },
+      ...b.map((v) => ({ kind: "insert" as const, value: v })),
+    ];
+  }
   const ops: TextDiffOp[] = [];
-  const maxLen = Math.max(before.length, after.length);
-  for (let i = 0; i < maxLen; i++) {
-    const a = before[i];
-    const b = after[i];
-    if (a === b && a !== undefined) {
-      ops.push({ kind: "equal", value: a });
-    } else {
-      if (a !== undefined) ops.push({ kind: "delete", value: a });
-      if (b !== undefined) ops.push({ kind: "insert", value: b });
+  for (let j = 0; j < matchIdx; j++) ops.push({ kind: "insert", value: b[j] ?? "" });
+  ops.push({ kind: "equal", value: token });
+  for (let j = matchIdx + 1; j < b.length; j++) ops.push({ kind: "insert", value: b[j] ?? "" });
+  return ops;
+}
+
+function hirschbergLcs(a: string[], b: string[]): TextDiffOp[] {
+  if (a.length === 0) return b.map((v) => ({ kind: "insert", value: v }));
+  if (b.length === 0) return a.map((v) => ({ kind: "delete", value: v }));
+  if (a.length === 1) return hirschbergSingleRow(a[0] ?? "", b);
+
+  const mid = Math.floor(a.length / 2);
+  const top = lcsRow(a.slice(0, mid), b, false);
+  const bot = lcsRow(a.slice(mid), b, true);
+
+  let splitJ = 0;
+  let bestScore = -1;
+  for (let j = 0; j <= b.length; j++) {
+    const score = (top[j] ?? 0) + (bot[b.length - j] ?? 0);
+    if (score > bestScore) {
+      bestScore = score;
+      splitJ = j;
     }
   }
-  return ops;
+
+  return [
+    ...hirschbergLcs(a.slice(0, mid), b.slice(0, splitJ)),
+    ...hirschbergLcs(a.slice(mid), b.slice(splitJ)),
+  ];
 }
 
 function buildLcsTable(before: string[], after: string[]): Uint32Array {
@@ -93,10 +148,39 @@ function backtrackLcs(before: string[], after: string[], dp: Uint32Array): TextD
 }
 
 function computeLcsOps(before: string[], after: string[]): TextDiffOp[] {
-  if (before.length * after.length > MAX_LCS_CELLS) {
-    return buildSimpleLineDiff(before, after);
+  let prefix = 0;
+  const minLen = Math.min(before.length, after.length);
+  while (prefix < minLen && before[prefix] === after[prefix]) {
+    prefix += 1;
   }
-  return backtrackLcs(before, after, buildLcsTable(before, after));
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  const midBefore = before.slice(prefix, before.length - suffix);
+  const midAfter = after.slice(prefix, after.length - suffix);
+  let midOps: TextDiffOp[];
+  if (midBefore.length === 0) {
+    midOps = midAfter.map((v) => ({ kind: "insert", value: v }));
+  } else if (midAfter.length === 0) {
+    midOps = midBefore.map((v) => ({ kind: "delete", value: v }));
+  } else if (midBefore.length * midAfter.length <= MAX_LCS_CELLS) {
+    midOps = backtrackLcs(midBefore, midAfter, buildLcsTable(midBefore, midAfter));
+  } else {
+    midOps = hirschbergLcs(midBefore, midAfter);
+  }
+
+  const ops: TextDiffOp[] = [];
+  for (let i = 0; i < prefix; i++) ops.push({ kind: "equal", value: before[i] ?? "" });
+  for (const op of midOps) ops.push(op);
+  for (let i = before.length - suffix; i < before.length; i++) {
+    ops.push({ kind: "equal", value: before[i] ?? "" });
+  }
+  return ops;
 }
 
 export function diffPageTexts(
@@ -104,8 +188,7 @@ export function diffPageTexts(
   afterText: string,
   pageIndex = 0,
 ): PageTextDiffResult {
-  const before = splitDiffUnits(beforeText);
-  const after = splitDiffUnits(afterText);
+  const { before, after } = splitDiffUnits(beforeText, afterText);
   const ops = computeLcsOps(before, after);
 
   let addedCount = 0;

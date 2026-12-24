@@ -1,7 +1,53 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveDocumentSource } from "../src/document-loader.js";
 import { VellumEngine } from "../src/engine.js";
 import type { DocumentAdapter, EngineOptions, LoadProgress } from "../src/types.js";
+
+function createStoredZip(entries: Array<{ name: string; content: Uint8Array }>): Uint8Array {
+  const localParts: Uint8Array[] = [];
+  const cdParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = new TextEncoder().encode(entry.name);
+    const lfh = new Uint8Array(30 + nameBytes.length + entry.content.length);
+    const lfhView = new DataView(lfh.buffer);
+    lfhView.setUint32(0, 0x04034b50, true);
+    lfhView.setUint16(4, 20, true);
+    lfhView.setUint16(26, nameBytes.length, true);
+    lfh.set(nameBytes, 30);
+    lfh.set(entry.content, 30 + nameBytes.length);
+    localParts.push(lfh);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cdView = new DataView(cd.buffer);
+    cdView.setUint32(0, 0x02014b50, true);
+    cdView.setUint16(28, nameBytes.length, true);
+    cdView.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+    cdParts.push(cd);
+    offset += lfh.length;
+  }
+
+  const cdSize = cdParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const eocdView = new DataView(eocd.buffer);
+  eocdView.setUint32(0, 0x06054b50, true);
+  eocdView.setUint16(8, entries.length, true);
+  eocdView.setUint16(10, entries.length, true);
+  eocdView.setUint32(12, cdSize, true);
+  eocdView.setUint32(16, offset, true);
+
+  const out = new Uint8Array(offset + cdSize + eocd.length);
+  let pos = 0;
+  for (const p of [...localParts, ...cdParts, eocd]) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  return out;
+}
 
 describe("document-loader", () => {
   afterEach(() => {
@@ -136,5 +182,84 @@ describe("document-loader", () => {
     await engine.load(new Uint8Array([1, 2, 3]), { password: "vellum123" });
     expect((seenOptions as EngineOptions | null)?.password).toBe("vellum123");
     expect(engine.getState().loadProgress).toBeNull();
+  });
+
+  it("falls back to full GET when 206 Content-Range does not match requested range (#177)", async () => {
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const methods: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        methods.push(method);
+        if (method === "HEAD") {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              "Accept-Ranges": "bytes",
+              "Content-Length": "8",
+              "Content-Type": "application/pdf",
+            },
+          });
+        }
+        const range = new Headers(init?.headers).get("Range");
+        if (range) {
+          return new Response(payload.subarray(0, 4), {
+            status: 206,
+            headers: { "Content-Range": "bytes 0-3/8" },
+          });
+        }
+        return new Response(payload, {
+          status: 200,
+          headers: { "Content-Length": "8", "Content-Type": "application/pdf" },
+        });
+      }),
+    );
+
+    const loaded = await resolveDocumentSource("https://example.com/mismatch.pdf", {
+      rangeChunkSize: 4,
+    });
+    expect(methods).toEqual(["HEAD", "GET", "GET", "GET"]);
+    expect(Array.from(loaded.bytes)).toEqual(Array.from(payload));
+  });
+
+  it("loads DOCX, XLSX, PPTX from Uint8Array, ArrayBuffer, and typeless Blob while rejecting plain ZIP (#214)", async () => {
+    const fixturesDir = resolve(process.cwd(), "tests/fixtures");
+    const cases: Array<{ file: string; expectedMime: string }> = [
+      {
+        file: "rich-korean-sample.docx",
+        expectedMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      },
+      {
+        file: "korean-sample.xlsx",
+        expectedMime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+      {
+        file: "korean-sample.pptx",
+        expectedMime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      },
+    ];
+
+    for (const { file, expectedMime } of cases) {
+      const bytes = new Uint8Array(readFileSync(resolve(fixturesDir, file)));
+      const engine = new VellumEngine();
+      const docFromBytes = await engine.load(bytes);
+      expect(docFromBytes.mimeType).toBe(expectedMime);
+
+      const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const docFromAb = await engine.load(ab);
+      expect(docFromAb.mimeType).toBe(expectedMime);
+
+      const blob = new Blob([bytes]);
+      const docFromBlob = await engine.load(blob);
+      expect(docFromBlob.mimeType).toBe(expectedMime);
+      engine.dispose();
+    }
+
+    const plainZip = createStoredZip([
+      { name: "hello.txt", content: new TextEncoder().encode("not an office doc") },
+    ]);
+    const engine = new VellumEngine();
+    await expect(engine.load(plainZip)).rejects.toMatchObject({ code: "UNSUPPORTED_FORMAT" });
   });
 });

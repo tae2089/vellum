@@ -51,6 +51,22 @@ export class PdfLayerController {
   }
 }
 
+function bytesToLatin1String(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  }
+  return parts.join("");
+}
+
+function latin1StringToBytes(str: string): Uint8Array {
+  const out = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) {
+    out[i] = str.charCodeAt(i) & 0xff;
+  }
+  return out;
+}
+
 function parseRefNumbers(text: string): number[] {
   const refs = text.match(/\b(\d+)\s+0\s+R\b/g) ?? [];
   return refs
@@ -58,11 +74,11 @@ function parseRefNumbers(text: string): number[] {
     .filter((n) => Number.isFinite(n) && n > 0);
 }
 
-function findDictRange(text: string, marker: string): { start: number; end: number } | null {
-  const markerIdx = text.indexOf(marker);
-  if (markerIdx === -1) return null;
-  const openIdx = text.indexOf("<<", markerIdx);
-  if (openIdx === -1) return null;
+function findBalancedDictRange(
+  text: string,
+  openIdx: number,
+): { start: number; end: number } | null {
+  if (text[openIdx] !== "<" || text[openIdx + 1] !== "<") return null;
   let depth = 0;
   for (let i = openIdx; i < text.length - 1; i++) {
     if (text[i] === "<" && text[i + 1] === "<") {
@@ -79,6 +95,31 @@ function findDictRange(text: string, marker: string): { start: number; end: numb
   return null;
 }
 
+function findOcPropertiesRange(text: string): { start: number; end: number } | null {
+  const markerIdx = text.indexOf("/OCProperties");
+  if (markerIdx === -1) return null;
+  const after = text.slice(markerIdx + "/OCProperties".length);
+  const wsLen = (/^\s*/.exec(after)?.[0] ?? "").length;
+  const valueStart = markerIdx + "/OCProperties".length + wsLen;
+
+  if (text.startsWith("<<", valueStart)) {
+    return findBalancedDictRange(text, valueStart);
+  }
+
+  const refMatch = /^(\d+)\s+0\s+R\b/.exec(text.slice(valueStart));
+  if (!refMatch?.[1]) return null;
+  const objNum = Number.parseInt(refMatch[1], 10);
+  const objRegex = new RegExp(`(?:^|\\r|\\n)${objNum}\\s+0\\s+obj\\b`);
+  const objMatch = objRegex.exec(text);
+  if (!objMatch) return null;
+
+  const objBodyStart = objMatch.index + objMatch[0].length;
+  const endObjIdx = text.indexOf("endobj", objBodyStart);
+  const openIdx = text.indexOf("<<", objBodyStart);
+  if (openIdx === -1 || (endObjIdx !== -1 && openIdx > endObjIdx)) return null;
+  return findBalancedDictRange(text, openIdx);
+}
+
 function decodeHexPdfString(hexRaw: string): string {
   const hex = hexRaw.replace(/\s+/g, "");
   const padded = hex.length % 2 === 1 ? `${hex}0` : hex;
@@ -89,14 +130,11 @@ function decodeHexPdfString(hexRaw: string): string {
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
-  return new TextDecoder("latin1").decode(bytes);
+  return bytesToLatin1String(bytes);
 }
 
 function decodePdfLiteralString(raw: string): string {
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    bytes[i] = raw.charCodeAt(i) & 0xff;
-  }
+  const bytes = latin1StringToBytes(raw);
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
@@ -116,8 +154,8 @@ function extractOcgName(objBody: string, objNum: number): string {
 }
 
 export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
-  const text = new TextDecoder("latin1").decode(bytes);
-  const ocRange = findDictRange(text, "/OCProperties");
+  const text = bytesToLatin1String(bytes);
+  const ocRange = findOcPropertiesRange(text);
   if (!ocRange) return [];
 
   const ocDict = text.slice(ocRange.start, ocRange.end);
@@ -125,8 +163,16 @@ export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
   const ocgNums = ocgsMatch?.[1] ? parseRefNumbers(ocgsMatch[1]) : [];
   if (ocgNums.length === 0) return [];
 
-  const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(ocDict);
+  const dIdx = ocDict.indexOf("/D");
+  const dOpen = dIdx === -1 ? -1 : ocDict.indexOf("<<", dIdx);
+  const dRange = dOpen === -1 ? null : findBalancedDictRange(ocDict, dOpen);
+  const dDict = dRange ? ocDict.slice(dRange.start, dRange.end) : ocDict;
+
+  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(dDict)?.[1] ?? "ON";
+  const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(dDict);
   const offSet = new Set(offMatch?.[1] ? parseRefNumbers(offMatch[1]) : []);
+  const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(dDict);
+  const onSet = new Set(onMatch?.[1] ? parseRefNumbers(onMatch[1]) : []);
 
   const layers: PdfLayer[] = [];
   for (const objNum of ocgNums) {
@@ -135,10 +181,12 @@ export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
     const body = objMatch?.[1] ?? "";
     if (!body.includes("/OCG")) continue;
 
+    const visible =
+      baseState === "OFF" ? onSet.has(objNum) && !offSet.has(objNum) : !offSet.has(objNum);
     layers.push({
       id: `ocg-${objNum}`,
       name: extractOcgName(body, objNum),
-      visible: !offSet.has(objNum),
+      visible,
       objNum,
     });
   }
@@ -147,23 +195,24 @@ export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
 }
 
 export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number[]): Uint8Array {
-  const text = new TextDecoder("latin1").decode(bytes);
-  const ocRange = findDictRange(text, "/OCProperties");
+  const text = bytesToLatin1String(bytes);
+  const ocRange = findOcPropertiesRange(text);
   if (!ocRange) return new Uint8Array(bytes);
 
   const ocDict = text.slice(ocRange.start, ocRange.end);
   const newOffStr = `/OFF [${hiddenObjNums.map((n) => `${n} 0 R`).join(" ")}]`;
 
   let nextDict = ocDict;
-  if (/\/OFF\s*\[[^\]]*\]/s.test(ocDict)) {
-    nextDict = ocDict.replace(/\/OFF\s*\[[^\]]*\]/s, newOffStr);
-  } else if (/\/D\s*<</.test(ocDict)) {
-    nextDict = ocDict.replace(/\/D\s*<</, `/D << ${newOffStr} `);
+  if (/\/OFF\s*\[[^\]]*\]/s.test(nextDict)) {
+    nextDict = nextDict.replace(/\/OFF\s*\[[^\]]*\]/s, newOffStr);
+  } else if (/\/D\s*<</.test(nextDict)) {
+    nextDict = nextDict.replace(/\/D\s*<</, `/D << ${newOffStr} `);
   } else {
-    nextDict = ocDict.replace(/>>$/, ` /D << ${newOffStr} >> >>`);
+    nextDict = nextDict.replace(/>>$/, ` /D << ${newOffStr} >> >>`);
   }
+  nextDict = nextDict.replace(/\/BaseState\s*\/OFF\b/, "/BaseState /ON");
 
-  const encoded = new TextEncoder().encode(nextDict);
+  const encoded = latin1StringToBytes(nextDict);
   const out = new Uint8Array(bytes.byteLength - (ocRange.end - ocRange.start) + encoded.byteLength);
   out.set(bytes.subarray(0, ocRange.start), 0);
   out.set(encoded, ocRange.start);

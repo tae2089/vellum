@@ -107,4 +107,107 @@ describe("VellumEngine", () => {
     expect(engine.getState().loaded).toBe(false);
     expect(engine.getState().errorCode).toBe("UNSUPPORTED_FORMAT");
   });
+
+  it("ignores stale load completion and failure when a newer load supersedes it (#168)", async () => {
+    let resolveA!: (doc: DocumentInfo) => void;
+    let aStarted!: () => void;
+    const aStartedPromise = new Promise<void>((r) => {
+      aStarted = r;
+    });
+    let currentTitle = "none";
+    const adapter: DocumentAdapter = {
+      id: "mock",
+      canHandle: () => true,
+      load: vi.fn(async (src) => {
+        if (src.bytes[0] === 1) {
+          return new Promise<DocumentInfo>((res) => {
+            resolveA = res;
+            aStarted();
+          });
+        }
+        currentTitle = "doc-B";
+        return { ...createMockDoc(2), title: "doc-B" };
+      }),
+      renderPage: vi.fn(async () => undefined),
+      saveDocument: vi.fn(async () => new TextEncoder().encode(currentTitle)),
+      dispose: vi.fn(),
+    };
+
+    const engine = new VellumEngine({ adapters: [adapter] });
+    const loadA = engine.load(new Uint8Array([1]));
+    await aStartedPromise;
+    const docB = await engine.load(new Uint8Array([2]));
+    expect(docB.title).toBe("doc-B");
+    expect(engine.getState().document?.title).toBe("doc-B");
+
+    resolveA({ ...createMockDoc(5), title: "doc-A" });
+    await loadA;
+
+    expect(engine.getState().loaded).toBe(true);
+    expect(engine.getState().document?.title).toBe("doc-B");
+    const saved = await engine.saveDocument();
+    expect(new TextDecoder().decode(saved)).toBe("doc-B");
+  });
+
+  it("clears previous document and rejects saveDocument after failed load (#169)", async () => {
+    const adapter: DocumentAdapter = {
+      id: "mock-save",
+      canHandle: (_mime, _name, bytes) => bytes[0] === 1,
+      load: vi.fn(async () => ({ ...createMockDoc(1), title: "doc-A" })),
+      renderPage: vi.fn(async () => undefined),
+      saveDocument: vi.fn(async () => new Uint8Array([1, 2, 3])),
+      dispose: vi.fn(),
+    };
+
+    const engine = new VellumEngine({ adapters: [adapter] });
+    await engine.load(new Uint8Array([1]));
+    expect(engine.getState().loaded).toBe(true);
+
+    await expect(engine.load(new Uint8Array([99]))).rejects.toMatchObject({
+      code: "UNSUPPORTED_FORMAT",
+    });
+    expect(engine.getState().loaded).toBe(false);
+    expect(engine.getState().document).toBeNull();
+    await expect(engine.saveDocument()).rejects.toMatchObject({
+      code: "DOCUMENT_NOT_LOADED",
+    });
+  });
+
+  it("resets loaded/document on dispose and ignores in-flight load completion (#176)", async () => {
+    let resolveLoad!: (doc: DocumentInfo) => void;
+    let loadStarted!: () => void;
+    const loadStartedPromise = new Promise<void>((r) => {
+      loadStarted = r;
+    });
+    const adapter: DocumentAdapter = {
+      id: "mock",
+      canHandle: () => true,
+      load: vi.fn(
+        () =>
+          new Promise<DocumentInfo>((res) => {
+            resolveLoad = res;
+            loadStarted();
+          }),
+      ),
+      renderPage: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+
+    const engine = new VellumEngine({ adapters: [adapter] });
+    const pending = engine.load(new Uint8Array([1]));
+    await loadStartedPromise;
+    engine.dispose();
+
+    expect(engine.getState().loaded).toBe(false);
+    expect(engine.getState().document).toBeNull();
+    await expect(engine.renderPage(0, {} as HTMLCanvasElement)).rejects.toMatchObject({
+      code: "DOCUMENT_NOT_LOADED",
+    });
+
+    resolveLoad(createMockDoc(3));
+    await pending;
+    expect(engine.getState().loaded).toBe(false);
+    expect(engine.getState().document).toBeNull();
+    expect(adapter.dispose).toHaveBeenCalled();
+  });
 });

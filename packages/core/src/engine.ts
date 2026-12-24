@@ -6,6 +6,12 @@ import type {
 } from "./annotation-types.js";
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
+import {
+  collectRedactionRegions,
+  createInitialViewerState,
+  createUnloadedStatePatch,
+  findMatchingAdapter,
+} from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
 import type {
   DocumentAdapter,
@@ -33,22 +39,13 @@ export class VellumEngine {
   private activeAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
+  private loadRequestId = 0;
+  private disposed = false;
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
     this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
-    this.state = {
-      loaded: false,
-      loading: false,
-      loadProgress: null,
-      error: null,
-      errorCode: null,
-      document: null,
-      currentPage: 1,
-      zoom: 1,
-      rotation: 0,
-      crossOriginIsolated: typeof self !== "undefined" ? Boolean(self.crossOriginIsolated) : false,
-    };
+    this.state = createInitialViewerState();
   }
 
   registerAdapter(adapter: DocumentAdapter): void {
@@ -74,27 +71,29 @@ export class VellumEngine {
     }
   }
 
+  private isStaleRequest(reqId: number): boolean {
+    return reqId !== this.loadRequestId || this.disposed;
+  }
+
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
+    if (this.disposed) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
+    }
+    const reqId = ++this.loadRequestId;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
       const resolved = await resolveDocumentSource(source, {
         ...loadOptions,
         onProgress: (progress) => {
+          if (this.isStaleRequest(reqId)) return;
           this.setState({ loadProgress: progress });
           loadOptions?.onProgress?.(progress);
         },
       });
-      const adapter = this.adapters.find((a) =>
-        a.canHandle(resolved.mimeType, resolved.fileName, resolved.bytes),
-      );
-      if (!adapter) {
-        throw new VellumError(
-          "UNSUPPORTED_FORMAT",
-          `Unsupported document format: "${resolved.fileName}" (${resolved.mimeType || "unknown"})`,
-          { details: { fileName: resolved.fileName, mimeType: resolved.mimeType || "unknown" } },
-        );
+      if (this.isStaleRequest(reqId)) {
+        throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
       }
-
+      const adapter = findMatchingAdapter(this.adapters, resolved);
       if (this.activeAdapter && this.activeAdapter !== adapter) {
         this.activeAdapter.dispose();
       }
@@ -105,6 +104,10 @@ export class VellumEngine {
           ? { ...this.options, password: loadOptions.password }
           : this.options;
       const docInfo = await adapter.load(resolved, adapterOptions);
+      if (this.isStaleRequest(reqId)) {
+        if (this.disposed && this.activeAdapter !== adapter) adapter.dispose();
+        return docInfo;
+      }
       this.setState({
         loaded: true,
         loading: false,
@@ -118,13 +121,12 @@ export class VellumEngine {
       return docInfo;
     } catch (err) {
       const vellumErr = toVellumError(err);
-      this.setState({
-        loading: false,
-        loaded: false,
-        loadProgress: null,
-        error: vellumErr.message,
-        errorCode: vellumErr.code,
-      });
+      if (this.isStaleRequest(reqId)) throw vellumErr;
+      if (this.activeAdapter) {
+        this.activeAdapter.dispose();
+        this.activeAdapter = null;
+      }
+      this.setState(createUnloadedStatePatch(vellumErr.message, vellumErr.code));
       throw vellumErr;
     }
   }
@@ -334,16 +336,7 @@ export class VellumEngine {
 
   async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     const result = await this.search(query, options);
-    const regions: RedactionRegion[] = [];
-    for (const match of result.matches) {
-      for (const rect of match.rects) {
-        regions.push({
-          pageIndex: match.pageIndex,
-          rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-        });
-      }
-    }
-    return this.applyRedactions(regions);
+    return this.applyRedactions(collectRedactionRegions(result));
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
@@ -378,10 +371,13 @@ export class VellumEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.loadRequestId += 1;
     if (this.activeAdapter) {
       this.activeAdapter.dispose();
       this.activeAdapter = null;
     }
+    this.setState(createUnloadedStatePatch());
     this.listeners.clear();
   }
 }

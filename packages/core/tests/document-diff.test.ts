@@ -38,4 +38,18 @@ describe("document-diff", () => {
     // Changed pixel is red
     expect(Array.from(res.heatmap.slice(4, 8))).toEqual([220, 38, 38, 220]);
   });
+
+  it("handles long single-line prepends with bounded memory and compares single vs multi-line consistently (#219)", () => {
+    const words = Array.from({ length: 300 }, (_, i) => `word${i}`).join(" ");
+    const longRes = diffPageTexts(words, `NEW ${words}`);
+    expect(longRes.addedCount).toBe(2);
+    expect(longRes.removedCount).toBe(0);
+    expect(longRes.unchangedCount).toBe(599);
+
+    const lineRes = diffPageTexts("alpha beta gamma", "alpha beta gamma\nsecond line");
+    expect(lineRes.unchangedCount).toBe(1);
+    expect(lineRes.addedCount).toBe(1);
+    expect(lineRes.removedCount).toBe(0);
+    expect(lineRes.changeRatio).toBe(0.5);
+  });
 });
