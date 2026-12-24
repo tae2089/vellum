@@ -111,6 +111,16 @@ export interface SaveDocumentOptions {
   flatten?: boolean;
 }
 
+export interface X509CertificateInfo {
+  serialHex: string;
+  subjectCn: string | null;
+  issuerCn: string | null;
+  notBefore: string | null;
+  notAfter: string | null;
+  selfSigned: boolean;
+  isCa: boolean;
+}
+
 export interface PdfSignatureInfo {
   index: number;
   byteRange: [number, number, number, number];
@@ -120,6 +130,10 @@ export interface PdfSignatureInfo {
   contentsByteLength: number;
   digestSha256: string | null;
   status: string;
+  certificate?: X509CertificateInfo | null;
+  chainStatus?: string;
+  revocationStatus?: string;
+  ltvEnabled?: boolean;
 }
 
 export interface PdfSignatureReport {

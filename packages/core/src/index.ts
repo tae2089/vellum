@@ -142,6 +142,7 @@ export type {
   SearchResult,
   TextSpan,
   ViewerState,
+  X509CertificateInfo,
 } from "./types.js";
 export type {
   WorkerErrorResponse,

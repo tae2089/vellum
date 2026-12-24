@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::sha256::{Sha256, digest_hex};
+use crate::x509::{X509CertificateInfo, evaluate_certificate_chain, extract_x509_from_pkcs7};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
 pub struct PdfSignatureInfo {
     pub index: usize,
     pub byte_range: [usize; 4],
@@ -13,6 +15,11 @@ pub struct PdfSignatureInfo {
     pub contents_byte_length: usize,
     pub digest_sha256: Option<String>,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<X509CertificateInfo>,
+    pub chain_status: String,
+    pub revocation_status: String,
+    pub ltv_enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,13 +70,13 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn inspect_contents_hex(pdf: &[u8], start: usize, end: usize) -> (bool, usize) {
+fn decode_contents_hex(pdf: &[u8], start: usize, end: usize) -> (bool, usize, Vec<u8>) {
     let slice = &pdf[start..end];
     let Some(lt) = slice.iter().position(|b| *b == b'<') else {
-        return (false, 0);
+        return (false, 0, Vec::new());
     };
     let Some(gt_rel) = slice[lt + 1..].iter().position(|b| *b == b'>') else {
-        return (false, 0);
+        return (false, 0, Vec::new());
     };
     let hex_slice = &slice[lt + 1..lt + 1 + gt_rel];
     let nibbles: Vec<u8> = hex_slice
@@ -78,15 +85,18 @@ fn inspect_contents_hex(pdf: &[u8], start: usize, end: usize) -> (bool, usize) {
         .filter(|b| !b.is_ascii_whitespace())
         .collect();
     if nibbles.len() < 2 {
-        return (false, 0);
+        return (false, 0, Vec::new());
     }
-    let first_byte = match (hex_nibble(nibbles[0]), hex_nibble(nibbles[1])) {
-        (Some(hi), Some(lo)) => (hi << 4) | lo,
-        _ => return (false, 0),
-    };
-    let byte_len = nibbles.len() / 2;
-    let is_der_sequence = first_byte == 0x30;
-    (is_der_sequence, byte_len)
+    let mut decoded = Vec::with_capacity(nibbles.len() / 2);
+    for &[hi_b, lo_b] in nibbles.as_chunks::<2>().0 {
+        match (hex_nibble(hi_b), hex_nibble(lo_b)) {
+            (Some(hi), Some(lo)) => decoded.push((hi << 4) | lo),
+            _ => return (false, 0, Vec::new()),
+        }
+    }
+    let is_der_sequence = decoded.first().copied() == Some(0x30);
+    let byte_len = decoded.len();
+    (is_der_sequence, byte_len, decoded)
 }
 
 fn validate_range(byte_range: [usize; 4], total_len: usize) -> (bool, bool) {
@@ -117,24 +127,32 @@ pub fn verify_pdf_signatures(pdf_bytes: &[u8]) -> PdfSignatureReport {
             continue;
         };
         let (valid_byte_range, covers_whole_document) = validate_range(byte_range, pdf_bytes.len());
-        let (has_pkcs7_payload, contents_byte_length, digest_sha256, status) = if valid_byte_range {
-            let [off1, len1, off2, len2] = byte_range;
-            let (pkcs7, len) = inspect_contents_hex(pdf_bytes, off1 + len1, off2);
-            let mut hasher = Sha256::new();
-            hasher.update(&pdf_bytes[off1..off1 + len1]);
-            hasher.update(&pdf_bytes[off2..off2 + len2]);
-            let digest = digest_hex(&hasher.finalize());
-            let status = if !pkcs7 {
-                "invalid_contents"
-            } else if !covers_whole_document {
-                "modified_after_signing"
+        let (has_pkcs7_payload, contents_byte_length, digest_sha256, status, cms_der) =
+            if valid_byte_range {
+                let [off1, len1, off2, len2] = byte_range;
+                let (pkcs7, len, der) = decode_contents_hex(pdf_bytes, off1 + len1, off2);
+                let mut hasher = Sha256::new();
+                hasher.update(&pdf_bytes[off1..off1 + len1]);
+                hasher.update(&pdf_bytes[off2..off2 + len2]);
+                let digest = digest_hex(&hasher.finalize());
+                let status = if !pkcs7 {
+                    "invalid_contents"
+                } else if !covers_whole_document {
+                    "modified_after_signing"
+                } else {
+                    "valid_structure"
+                };
+                (pkcs7, len, Some(digest), status.to_string(), der)
             } else {
-                "valid_structure"
+                (false, 0, None, "invalid_byte_range".to_string(), Vec::new())
             };
-            (pkcs7, len, Some(digest), status.to_string())
+
+        let certs = if has_pkcs7_payload {
+            extract_x509_from_pkcs7(&cms_der)
         } else {
-            (false, 0, None, "invalid_byte_range".to_string())
+            Vec::new()
         };
+        let chain = evaluate_certificate_chain(&certs, &[], pdf_bytes, &cms_der);
 
         signatures.push(PdfSignatureInfo {
             index: signatures.len(),
@@ -145,6 +163,10 @@ pub fn verify_pdf_signatures(pdf_bytes: &[u8]) -> PdfSignatureReport {
             contents_byte_length,
             digest_sha256,
             status,
+            certificate: chain.certificates.into_iter().next(),
+            chain_status: chain.chain_status,
+            revocation_status: chain.revocation_status,
+            ltv_enabled: chain.ltv.ltv_enabled,
         });
     }
 

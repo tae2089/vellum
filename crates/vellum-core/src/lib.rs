@@ -8,6 +8,7 @@ pub mod search;
 pub mod search_index;
 pub mod sha256;
 pub mod signature_verify;
+pub mod x509;
 pub mod xfdf;
 mod xfdf_import;
 
@@ -21,6 +22,10 @@ pub use office::{
 pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
 pub use signature_verify::{PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures};
+pub use x509::{
+    CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,
+    extract_x509_from_pkcs7, parse_x509_certificate,
+};
 pub use xfdf::{XfdfError, export_xfdf, import_xfdf};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
