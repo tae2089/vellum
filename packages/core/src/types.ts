@@ -113,11 +113,15 @@ export interface PdfEncryptionPermissions {
   annotate?: boolean;
 }
 
+export type PdfEncryptionAlgorithm = "rc4-128" | "aes-128" | "aes-256";
+
 export interface PdfEncryptionOptions {
   userPassword: string;
   ownerPassword?: string;
   permissions?: PdfEncryptionPermissions;
-  /** Optional deterministic 16-byte PDF `/ID` (defaults to MD5 derived from document bytes). */
+  /** Encryption algorithm: `"rc4-128"` (default), `"aes-128"` (V=4/R=4), or `"aes-256"` (V=5/R=6). */
+  algorithm?: PdfEncryptionAlgorithm;
+  /** Optional deterministic 16-byte PDF `/ID` (defaults to random 16-byte value). */
   documentId?: Uint8Array;
 }
 
