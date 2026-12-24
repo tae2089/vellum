@@ -207,6 +207,28 @@ export const viewerStyles = css`
     flex-shrink: 0;
   }
 
+  .text-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    line-height: 1;
+    user-select: text;
+    -webkit-user-select: text;
+    pointer-events: auto;
+  }
+
+  .text-layer span {
+    position: absolute;
+    white-space: pre;
+    color: transparent;
+    cursor: text;
+    transform-origin: 0 0;
+  }
+
+  .text-layer ::selection {
+    background: rgba(37, 99, 235, 0.28);
+  }
+
   .empty-state,
   .error-banner {
     margin: auto;

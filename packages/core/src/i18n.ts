@@ -13,6 +13,7 @@ export interface VellumUiMessages {
   print: string;
   dark: string;
   light: string;
+  page: string;
   pages: string;
   outline: string;
   noOutline: string;
@@ -52,6 +53,7 @@ export const koMessages: VellumMessages = {
     print: "인쇄",
     dark: "다크",
     light: "라이트",
+    page: "페이지",
     pages: "페이지",
     outline: "목차",
     noOutline: "목차 없음",
@@ -87,6 +89,7 @@ export const enMessages: VellumMessages = {
     print: "Print",
     dark: "Dark",
     light: "Light",
+    page: "Page",
     pages: "Pages",
     outline: "Outline",
     noOutline: "No outline",

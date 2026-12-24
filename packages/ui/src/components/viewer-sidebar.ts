@@ -69,7 +69,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     @click=${() => onGoToPage(page.pageIndex + 1)}
                   >
                     <canvas class="thumb-canvas" data-page=${page.pageIndex}></canvas>
-                    <span>${messages.pages} ${page.pageIndex + 1}</span>
+                    <span>${messages.page} ${page.pageIndex + 1}</span>
                   </div>
                 `,
               )
