@@ -1,3 +1,5 @@
+import type { OoxmlChart } from "../office-charts-omml.js";
+
 export type DocxAlign = "left" | "center" | "right" | "justify";
 
 export interface DocxRunStyle {
@@ -62,11 +64,20 @@ export interface DocxShapeBlock {
   text?: string;
 }
 
+export interface DocxChartBlock {
+  kind: "chart";
+  chart: OoxmlChart;
+  widthPt: number;
+  heightPt: number;
+  fallbackText?: string;
+}
+
 export interface DocxPageBreak {
   kind: "pageBreak";
 }
 
-export type DocxBlock = DocxParagraph | DocxTable | DocxImageBlock | DocxShapeBlock | DocxPageBreak;
+export type DocxBlock =
+  DocxParagraph | DocxTable | DocxImageBlock | DocxShapeBlock | DocxChartBlock | DocxPageBreak;
 
 export interface DocxFootnote {
   id: string;

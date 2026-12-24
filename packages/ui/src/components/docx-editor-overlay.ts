@@ -122,17 +122,42 @@ export class VellumDocxEditorOverlayElement extends LitElement {
     }
   `;
 
-  paragraphs: DocxEditorParagraphItem[] = [];
+  private _paragraphs: DocxEditorParagraphItem[] = [];
+  private initialParagraphs: DocxEditorParagraphItem[] = [];
+  private internalUpdate = false;
   locale: VellumLocale = "en";
   private undoStack: DocxEditorParagraphItem[][] = [];
   private redoStack: DocxEditorParagraphItem[][] = [];
 
+  get paragraphs(): DocxEditorParagraphItem[] {
+    return this._paragraphs;
+  }
+
+  set paragraphs(next: DocxEditorParagraphItem[]) {
+    if (!this.internalUpdate) {
+      this.undoStack = [];
+      this.redoStack = [];
+      this.initialParagraphs = cloneParagraphs(next);
+    }
+    this._paragraphs = cloneParagraphs(next);
+    this.requestUpdate?.();
+  }
+
+  private setInternalParagraphs(next: DocxEditorParagraphItem[]): void {
+    this.internalUpdate = true;
+    try {
+      this._paragraphs = next;
+      this.requestUpdate?.();
+    } finally {
+      this.internalUpdate = false;
+    }
+  }
+
   private commitSnapshot(next: DocxEditorParagraphItem[]): void {
-    this.undoStack.push(cloneParagraphs(this.paragraphs));
+    this.undoStack.push(cloneParagraphs(this._paragraphs));
     if (this.undoStack.length > 50) this.undoStack.shift();
     this.redoStack = [];
-    this.paragraphs = next;
-    this.requestUpdate?.();
+    this.setInternalParagraphs(next);
   }
 
   get canUndo(): boolean {
@@ -146,56 +171,80 @@ export class VellumDocxEditorOverlayElement extends LitElement {
   undo(): boolean {
     const prev = this.undoStack.pop();
     if (!prev) return false;
-    this.redoStack.push(cloneParagraphs(this.paragraphs));
-    this.paragraphs = prev;
-    this.requestUpdate?.();
+    this.redoStack.push(cloneParagraphs(this._paragraphs));
+    this.setInternalParagraphs(prev);
     return true;
   }
 
   redo(): boolean {
     const next = this.redoStack.pop();
     if (!next) return false;
-    this.undoStack.push(cloneParagraphs(this.paragraphs));
-    this.paragraphs = next;
-    this.requestUpdate?.();
+    this.undoStack.push(cloneParagraphs(this._paragraphs));
+    this.setInternalParagraphs(next);
     return true;
   }
 
   updateParagraphText(index: number, text: string): void {
-    this.commitSnapshot(this.paragraphs.map((p) => (p.index === index ? { ...p, text } : p)));
+    this.commitSnapshot(this._paragraphs.map((p) => (p.index === index ? { ...p, text } : p)));
   }
 
   toggleParagraphStyle(index: number, style: "bold" | "italic" | "underline"): void {
     this.commitSnapshot(
-      this.paragraphs.map((p) => (p.index === index ? { ...p, [style]: !p[style] } : p)),
+      this._paragraphs.map((p) => (p.index === index ? { ...p, [style]: !p[style] } : p)),
     );
   }
 
   setParagraphAlign(index: number, align: DocxParagraphAlign): void {
-    this.commitSnapshot(this.paragraphs.map((p) => (p.index === index ? { ...p, align } : p)));
+    this.commitSnapshot(this._paragraphs.map((p) => (p.index === index ? { ...p, align } : p)));
   }
 
   addParagraph(text = ""): void {
-    const nextIdx = this.paragraphs.reduce((max, p) => Math.max(max, p.index), -1) + 1;
-    this.commitSnapshot([...this.paragraphs, { index: nextIdx, text, align: "left" }]);
+    const maxCurrent = this._paragraphs.reduce((max, p) => Math.max(max, p.index), -1);
+    const maxInitial = this.initialParagraphs.reduce((max, p) => Math.max(max, p.index), -1);
+    const nextIdx = Math.max(maxCurrent, maxInitial) + 1;
+    this.commitSnapshot([...this._paragraphs, { index: nextIdx, text, align: "left" }]);
   }
 
   deleteParagraph(index: number): void {
-    if (this.paragraphs.length <= 0) return;
-    const filtered = this.paragraphs.filter((p) => p.index !== index);
-    if (filtered.length === this.paragraphs.length) return;
+    if (this._paragraphs.length <= 0) return;
+    const filtered = this._paragraphs.filter((p) => p.index !== index);
+    if (filtered.length === this._paragraphs.length) return;
     this.commitSnapshot(filtered);
   }
 
+  private isParagraphUnchanged(p: DocxEditorParagraphItem, orig: DocxEditorParagraphItem): boolean {
+    return (
+      p.text === orig.text &&
+      p.bold === orig.bold &&
+      p.italic === orig.italic &&
+      p.underline === orig.underline &&
+      p.align === orig.align
+    );
+  }
+
   collectEdits(): DocxParagraphEdit[] {
-    return this.paragraphs.map((p) => ({
-      index: p.index,
-      text: p.text,
-      ...(p.bold !== undefined ? { bold: p.bold } : {}),
-      ...(p.italic !== undefined ? { italic: p.italic } : {}),
-      ...(p.underline !== undefined ? { underline: p.underline } : {}),
-      ...(p.align !== undefined ? { align: p.align } : {}),
-    }));
+    const origMap = new Map(this.initialParagraphs.map((p) => [p.index, p]));
+    const currentIds = new Set(this._paragraphs.map((p) => p.index));
+    const edits: DocxParagraphEdit[] = this._paragraphs.map((p) => {
+      const orig = origMap.get(p.index);
+      const base: DocxParagraphEdit = {
+        index: p.index,
+        text: p.text,
+        ...(p.bold !== undefined ? { bold: p.bold } : {}),
+        ...(p.italic !== undefined ? { italic: p.italic } : {}),
+        ...(p.underline !== undefined ? { underline: p.underline } : {}),
+        ...(p.align !== undefined ? { align: p.align } : {}),
+      };
+      if (!orig) return { ...base, action: "add" };
+      if (this.isParagraphUnchanged(p, orig)) return { ...base, unchanged: true };
+      return base;
+    });
+    for (const orig of this.initialParagraphs) {
+      if (!currentIds.has(orig.index)) {
+        edits.push({ index: orig.index, text: "", action: "delete" });
+      }
+    }
+    return edits;
   }
 
   handleSave(): void {

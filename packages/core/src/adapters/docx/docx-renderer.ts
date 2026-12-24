@@ -1,4 +1,5 @@
 import type { RenderOptions } from "../../types.js";
+import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -155,6 +156,33 @@ function drawHeaderFooter(
   }
 }
 
+function drawPageLayers(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  fontOptions?: DocxFontRenderOptions,
+): void {
+  for (const cell of page.cells) {
+    if (cell.shading) {
+      ctx.fillStyle = cell.shading;
+      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
+    }
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 0.75;
+    ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
+    for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+  }
+  for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
+  for (const shape of page.shapes) drawShape(ctx, shape);
+  for (const ch of page.charts ?? []) {
+    renderOoxmlChartToCanvas(ctx, ch.chart, {
+      x: ch.x,
+      y: ch.y,
+      width: ch.width,
+      height: ch.height,
+    });
+  }
+}
+
 export async function renderDocxPageToCanvas(
   page: DocxLayoutPage,
   doc: DocxParsedDocument,
@@ -196,25 +224,7 @@ export async function renderDocxPageToCanvas(
   ctx.textBaseline = "top";
 
   drawHeaderFooter(ctx, page, doc, totalPages);
-
-  for (const cell of page.cells) {
-    if (cell.shading) {
-      ctx.fillStyle = cell.shading;
-      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
-    }
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 0.75;
-    ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
-    for (const line of cell.lines) {
-      drawStyledLine(ctx, line, fontOptions);
-    }
-  }
-
-  for (const line of page.lines) {
-    drawStyledLine(ctx, line, fontOptions);
-  }
-
-  for (const shape of page.shapes) drawShape(ctx, shape);
+  drawPageLayers(ctx, page, fontOptions);
 
   if (page.footnoteDividerY !== undefined) {
     ctx.strokeStyle = "#94a3b8";

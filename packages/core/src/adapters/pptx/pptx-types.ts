@@ -1,3 +1,5 @@
+import type { OoxmlChart } from "../office-charts-omml.js";
+
 export interface PptxParagraph {
   text: string;
   fontSize: number;
@@ -30,6 +32,14 @@ export interface PptxTable {
   rows: string[][];
 }
 
+export interface PptxChart {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  chart: OoxmlChart;
+}
+
 export interface PptxSlide {
   slideIndex: number;
   title: string;
@@ -37,6 +47,7 @@ export interface PptxSlide {
   textBoxes: PptxTextBox[];
   images: PptxImage[];
   tables: PptxTable[];
+  charts?: PptxChart[];
 }
 
 export interface PptxParsedPresentation {

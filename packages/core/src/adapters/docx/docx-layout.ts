@@ -1,7 +1,10 @@
 import type { NormalizedRect, OutlineItem, PageLink, TextSpan } from "../../types.js";
+import type { OoxmlChart } from "../office-charts-omml.js";
+import { appendDocxNotes, pushDocxChartBlock } from "./docx-layout-extras.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxAlign,
+  DocxChartBlock,
   DocxFootnote,
   DocxImageBlock,
   DocxParagraph,
@@ -50,6 +53,14 @@ export interface LayoutShape {
   text?: string;
 }
 
+export interface LayoutChart {
+  chart: OoxmlChart;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface DocxLayoutPage {
   pageIndex: number;
   width: number;
@@ -58,6 +69,7 @@ export interface DocxLayoutPage {
   cells: LayoutCell[];
   images: LayoutImage[];
   shapes: LayoutShape[];
+  charts?: LayoutChart[];
   footnoteDividerY?: number;
   spans: TextSpan[];
   links: PageLink[];
@@ -229,6 +241,22 @@ function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
   }
 }
 
+function layoutChartBlock(st: LayoutState, blk: DocxChartBlock): void {
+  const scale = blk.widthPt > st.columnWidth ? st.columnWidth / blk.widthPt : 1;
+  if (st.y + blk.heightPt * scale > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+  st.y += pushDocxChartBlock(
+    st.current,
+    st.curTexts,
+    blk,
+    columnLeft(st),
+    st.y,
+    st.widthPt,
+    st.heightPt,
+    st.columnWidth,
+    st.textCursor,
+  );
+}
+
 function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
   const scale = shape.widthPt > st.columnWidth ? st.columnWidth / shape.widthPt : 1;
   const drawW = shape.widthPt * scale;
@@ -283,41 +311,19 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
 }
 
 function appendNotes(st: LayoutState, notes: DocxFootnote[]): void {
-  if (notes.length === 0) return;
-  const lastPage = st.pages[st.pages.length - 1];
-  const lastTexts = st.textBuffers[st.pages.length - 1];
-  if (!lastPage || !lastTexts) return;
-  let ny = Math.min(st.bottomLimit - notes.length * 14 - 8, Math.max(st.y + 12, st.heightPt - 110));
-  lastPage.footnoteDividerY = ny - 6;
-  for (const note of notes) {
-    const line: LayoutLine = {
-      x: st.marginLeft,
-      y: ny,
-      width: st.contentWidth,
-      height: 12,
-      align: "left",
-      runs: [
-        {
-          text: `[${note.id}] ${note.text}`,
-          x: 0,
-          width: st.contentWidth * 0.8,
-          style: {
-            bold: false,
-            italic: false,
-            underline: false,
-            strike: false,
-            fontSize: 9,
-            color: "#475569",
-            highlight: null,
-            fontFamily: "sans-serif",
-          },
-        },
-      ],
-    };
-    lastPage.lines.push(line);
-    lastTexts.push(pushLineArtifacts(lastPage, line, st.textCursor, st.linkCounter));
-    ny += 13;
-  }
+  appendDocxNotes(
+    st.pages,
+    st.textBuffers,
+    st.y,
+    st.heightPt,
+    st.marginLeft,
+    st.contentWidth,
+    st.bottomLimit,
+    st.textCursor,
+    st.linkCounter,
+    pushLineArtifacts,
+    notes,
+  );
 }
 
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
@@ -355,6 +361,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     if (block.kind === "pageBreak") startNewPage(st);
     else if (block.kind === "image") layoutImageBlock(st, block);
     else if (block.kind === "shape") layoutShapeBlock(st, block);
+    else if (block.kind === "chart") layoutChartBlock(st, block);
     else if (block.kind === "paragraph") layoutParagraphBlock(st, block);
     else {
       layoutDocxTable(block, {

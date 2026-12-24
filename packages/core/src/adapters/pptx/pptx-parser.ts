@@ -1,11 +1,20 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import {
   listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
 } from "../office-zip.js";
+import {
+  collectSlidePaths,
+  emuToPt,
+  findEntry,
+  normalizeZipPath,
+  parseSlideSize,
+} from "./pptx-helpers.js";
 import type {
+  PptxChart,
   PptxImage,
   PptxParagraph,
   PptxParsedPresentation,
@@ -13,33 +22,6 @@ import type {
   PptxTable,
   PptxTextBox,
 } from "./pptx-types.js";
-
-const EMU_PER_PT = 12700;
-const DEFAULT_SLIDE_W_PT = 720;
-const DEFAULT_SLIDE_H_PT = 405;
-
-function emuToPt(raw: string | null, fallback = 0): number {
-  if (!raw) return fallback;
-  const val = Number.parseFloat(raw);
-  return Number.isFinite(val) ? val / EMU_PER_PT : fallback;
-}
-
-function normalizeZipPath(base: string, target: string): string {
-  if (target.startsWith("/")) return target.slice(1);
-  const parts = `${base}/${target}`.split("/");
-  const out: string[] = [];
-  for (const part of parts) {
-    if (!part || part === ".") continue;
-    if (part === "..") out.pop();
-    else out.push(part);
-  }
-  return out.join("/");
-}
-
-function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | undefined {
-  const lower = target.toLowerCase();
-  return entries.find((e) => e.name.toLowerCase() === lower);
-}
 
 function parseRels(xml: string, baseDir: string): Map<string, string> {
   const rels = new Map<string, string>();
@@ -226,10 +208,25 @@ function parseSlideBackground(xml: string): string {
   return hex && /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex.toLowerCase()}` : "#ffffff";
 }
 
+function parseGraphicChart(
+  frameXml: string,
+  rels: Map<string, string>,
+  chartMap: Map<string, OoxmlChart>,
+  layoutBoxes?: PlaceholderBoxMap,
+  masterBoxes?: PlaceholderBoxMap,
+): PptxChart | null {
+  const chartTag = /<c:chart\b[^>]*>/.exec(frameXml);
+  const rId = chartTag ? getXmlAttr(chartTag[0], "r:id") : null;
+  const target = rId ? rels.get(rId)?.toLowerCase() : undefined;
+  const chart = target ? chartMap.get(target) : undefined;
+  return chart ? { ...resolveTransform(frameXml, layoutBoxes, masterBoxes), chart } : null;
+}
+
 function parseSlide(
   slideIndex: number,
   xml: string,
   rels: Map<string, string>,
+  chartMap: Map<string, OoxmlChart>,
   layoutBoxes?: PlaceholderBoxMap,
   masterBoxes?: PlaceholderBoxMap,
 ): PptxSlide {
@@ -246,9 +243,31 @@ function parseSlide(
   }
 
   const tables: PptxTable[] = [];
+  const charts: PptxChart[] = [];
   for (const frame of matchTagBlocks(xml, "p:graphicFrame")) {
     const tbl = parseGraphicTable(frame.body, layoutBoxes, masterBoxes);
-    if (tbl) tables.push(tbl);
+    if (tbl) {
+      tables.push(tbl);
+      continue;
+    }
+    const ch = parseGraphicChart(frame.body, rels, chartMap, layoutBoxes, masterBoxes);
+    if (ch) {
+      charts.push(ch);
+      continue;
+    }
+    const box = resolveTransform(frame.body, layoutBoxes, masterBoxes);
+    textBoxes.push({
+      ...box,
+      paragraphs: [
+        {
+          text: "[Unsupported graphic element]",
+          fontSize: 11,
+          bold: false,
+          color: "#64748b",
+          align: "center",
+        },
+      ],
+    });
   }
 
   const title = textBoxes[0]?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
@@ -259,34 +278,8 @@ function parseSlide(
     textBoxes,
     images,
     tables,
+    ...(charts.length > 0 ? { charts } : {}),
   };
-}
-
-function parseSlideSize(presXml: string): { width: number; height: number } {
-  const sldSz = matchTagBlocks(presXml, "p:sldSz")[0];
-  if (!sldSz) return { width: DEFAULT_SLIDE_W_PT, height: DEFAULT_SLIDE_H_PT };
-  return {
-    width: Math.max(200, emuToPt(getXmlAttr(sldSz.header, "cx"), DEFAULT_SLIDE_W_PT)),
-    height: Math.max(150, emuToPt(getXmlAttr(sldSz.header, "cy"), DEFAULT_SLIDE_H_PT)),
-  };
-}
-
-function collectSlidePaths(
-  presXml: string,
-  presRels: Map<string, string>,
-  entries: ZipEntryMeta[],
-): string[] {
-  const paths: string[] = [];
-  for (const sldId of matchTagBlocks(presXml, "p:sldId")) {
-    const rId = getXmlAttr(sldId.header, "r:id");
-    const target = rId ? presRels.get(rId) : undefined;
-    if (target) paths.push(target);
-  }
-  if (paths.length > 0) return paths;
-  return entries
-    .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name))
-    .map((entry) => entry.name)
-    .sort();
 }
 
 async function loadSlidePlaceholders(
@@ -326,10 +319,14 @@ export async function parsePptxArchive(
   const entries = listZipEntries(bytes);
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
   const media = new Map<string, Uint8Array>();
+  const chartMap = new Map<string, OoxmlChart>();
 
   for (const entry of entries) {
-    if (entry.name.toLowerCase().startsWith("ppt/media/")) {
+    const lower = entry.name.toLowerCase();
+    if (lower.startsWith("ppt/media/")) {
       media.set(entry.name, await readZipEntryBytes(bytes, entry));
+    } else if (/^ppt\/charts\/.*\.xml$/.test(lower)) {
+      chartMap.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry)));
     }
   }
 
@@ -361,7 +358,14 @@ export async function parsePptxArchive(
       placeholderCache,
     );
     slides.push(
-      parseSlide(i, await readZipEntryText(bytes, slideEntry), rels, layoutBoxes, masterBoxes),
+      parseSlide(
+        i,
+        await readZipEntryText(bytes, slideEntry),
+        rels,
+        chartMap,
+        layoutBoxes,
+        masterBoxes,
+      ),
     );
   }
 

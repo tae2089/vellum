@@ -1,3 +1,9 @@
+import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
+import { matchBalancedTags } from "./office-xml-balance.js";
+
+export type { OmmlNode };
+export { formatOmmlToPlainText, parseOmmlMath };
+
 export type OoxmlChartType = "bar" | "line" | "pie";
 
 export interface OoxmlChartSeries {
@@ -11,13 +17,6 @@ export interface OoxmlChart {
   title?: string;
   series: OoxmlChartSeries[];
 }
-
-export type OmmlNode =
-  | { kind: "run"; text: string }
-  | { kind: "fraction"; numerator: OmmlNode[]; denominator: OmmlNode[] }
-  | { kind: "sup"; base: OmmlNode[]; exponent: OmmlNode[] }
-  | { kind: "sub"; base: OmmlNode[]; subscript: OmmlNode[] }
-  | { kind: "radical"; degree?: OmmlNode[]; body: OmmlNode[] };
 
 export interface XlsxConditionalRule {
   sqref: string;
@@ -61,16 +60,41 @@ function detectChartType(xml: string): OoxmlChartType {
   return "bar";
 }
 
-function extractNumericPoints(block: string | undefined): number[] {
+function extractIndexedPoints<T>(
+  block: string | undefined,
+  parseVal: (raw: string) => T,
+  emptyVal: T,
+): T[] {
   if (!block) return [];
-  return extractAllTagBodies(block, "c:v")
-    .map((raw) => Number.parseFloat(raw.trim()))
-    .filter((n) => Number.isFinite(n));
+  const ptTags = matchBalancedTags(block, ["c:pt"]);
+  if (ptTags.length === 0) {
+    return extractAllTagBodies(block, "c:v").map((raw) => parseVal(raw.trim()));
+  }
+  const entries = ptTags.map((pt, fallbackIdx) => {
+    const idxAttr = /\bidx="(\d+)"/.exec(pt.attrs)?.[1];
+    const idx = idxAttr ? Number.parseInt(idxAttr, 10) : fallbackIdx;
+    const raw = extractFirstTagBody(pt.body, "c:v")?.trim() ?? "";
+    return { idx, val: parseVal(raw) };
+  });
+  const maxIdx = entries.reduce((m, e) => Math.max(m, e.idx), -1);
+  const out = new Array<T>(maxIdx + 1).fill(emptyVal);
+  for (const e of entries) out[e.idx] = e.val;
+  return out;
+}
+
+function extractNumericPoints(block: string | undefined): number[] {
+  return extractIndexedPoints(
+    block,
+    (raw) => {
+      const n = Number.parseFloat(raw);
+      return Number.isFinite(n) ? n : Number.NaN;
+    },
+    Number.NaN,
+  );
 }
 
 function extractStringPoints(block: string | undefined): string[] {
-  if (!block) return [];
-  return extractAllTagBodies(block, "c:v").map((raw) => decodeXmlEntities(raw.trim()));
+  return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "");
 }
 
 /** Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) for bar, line, and pie charts. */
@@ -95,6 +119,11 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
   };
 }
 
+function chartMaxVal(chart: OoxmlChart): number {
+  const nums = chart.series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
+  return Math.max(1, ...nums);
+}
+
 function renderBarChart(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
@@ -103,7 +132,7 @@ function renderBarChart(
   w: number,
   h: number,
 ): void {
-  const maxVal = Math.max(1, ...chart.series.flatMap((s) => s.values));
+  const maxVal = chartMaxVal(chart);
   const count = Math.max(1, ...chart.series.map((s) => s.values.length));
   const seriesCount = Math.max(1, chart.series.length);
   const groupW = w / count;
@@ -111,7 +140,8 @@ function renderBarChart(
 
   for (let i = 0; i < count; i++) {
     for (let s = 0; s < chart.series.length; s++) {
-      const val = chart.series[s]?.values[i] ?? 0;
+      const val = chart.series[s]?.values[i];
+      if (val === undefined || !Number.isFinite(val)) continue;
       const barH = Math.max(0, (val / maxVal) * h);
       ctx.fillStyle = CHART_PALETTE[s % CHART_PALETTE.length] ?? "#2563eb";
       const bx = x + i * groupW + groupW * 0.14 + s * barW;
@@ -128,7 +158,7 @@ function renderLineChart(
   w: number,
   h: number,
 ): void {
-  const maxVal = Math.max(1, ...chart.series.flatMap((s) => s.values));
+  const maxVal = chartMaxVal(chart);
   for (let s = 0; s < chart.series.length; s++) {
     const values = chart.series[s]?.values ?? [];
     if (values.length === 0) continue;
@@ -136,11 +166,18 @@ function renderLineChart(
     ctx.strokeStyle = CHART_PALETTE[s % CHART_PALETTE.length] ?? "#2563eb";
     ctx.lineWidth = 2;
     ctx.beginPath();
+    let started = false;
     for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      if (v === undefined || !Number.isFinite(v)) {
+        started = false;
+        continue;
+      }
       const px = x + i * stepX;
-      const py = y + h - ((values[i] ?? 0) / maxVal) * h;
-      if (i === 0) ctx.moveTo(px, py);
+      const py = y + h - (v / maxVal) * h;
+      if (!started) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
+      started = true;
     }
     ctx.stroke();
   }
@@ -154,8 +191,10 @@ function renderPieChart(
   w: number,
   h: number,
 ): void {
-  const values = chart.series[0]?.values ?? [];
-  const total = values.reduce((acc, v) => acc + Math.max(0, v), 0);
+  const values = (chart.series[0]?.values ?? []).map((v) =>
+    Number.isFinite(v) ? Math.max(0, v) : 0,
+  );
+  const total = values.reduce((acc, v) => acc + v, 0);
   if (total <= 0) return;
   const cx = x + w / 2;
   const cy = y + h / 2;
@@ -205,85 +244,6 @@ export function renderOoxmlChartToCanvas(
   else if (chart.type === "line") renderLineChart(ctx, chart, plotX, plotY, plotW, plotH);
   else renderBarChart(ctx, chart, plotX, plotY, plotW, plotH);
   ctx.restore();
-}
-
-function parseOmmlToken(tag: string, body: string): OmmlNode | null {
-  if (tag === "r") {
-    const text = extractAllTagBodies(body, "m:t").join("");
-    return text ? { kind: "run", text: decodeXmlEntities(text) } : null;
-  }
-  if (tag === "f") {
-    return {
-      kind: "fraction",
-      numerator: parseOmmlSequence(extractFirstTagBody(body, "m:num") ?? ""),
-      denominator: parseOmmlSequence(extractFirstTagBody(body, "m:den") ?? ""),
-    };
-  }
-  if (tag === "sSup") {
-    return {
-      kind: "sup",
-      base: parseOmmlSequence(extractFirstTagBody(body, "m:e") ?? ""),
-      exponent: parseOmmlSequence(extractFirstTagBody(body, "m:sup") ?? ""),
-    };
-  }
-  if (tag === "sSub") {
-    return {
-      kind: "sub",
-      base: parseOmmlSequence(extractFirstTagBody(body, "m:e") ?? ""),
-      subscript: parseOmmlSequence(extractFirstTagBody(body, "m:sub") ?? ""),
-    };
-  }
-  if (tag === "rad") {
-    const degXml = extractFirstTagBody(body, "m:deg");
-    return {
-      kind: "radical",
-      ...(degXml?.trim() ? { degree: parseOmmlSequence(degXml) } : {}),
-      body: parseOmmlSequence(extractFirstTagBody(body, "m:e") ?? ""),
-    };
-  }
-  return null;
-}
-
-function parseOmmlSequence(xml: string): OmmlNode[] {
-  const nodes: OmmlNode[] = [];
-  const tokenRegex = /<m:(f|sSup|sSub|rad|r)(?:\s[^>]*)?>([\s\S]*?)<\/m:\1>/g;
-  let match = tokenRegex.exec(xml);
-  while (match !== null) {
-    const parsed = parseOmmlToken(match[1] ?? "", match[2] ?? "");
-    if (parsed) nodes.push(parsed);
-    match = tokenRegex.exec(xml);
-  }
-  return nodes;
-}
-
-/** Parses lightweight `m:oMath` OMML XML into an AST of runs, fractions, scripts, and radicals. */
-export function parseOmmlMath(xml: string): OmmlNode[] {
-  const inner = extractFirstTagBody(xml, "m:oMath") ?? xml;
-  return parseOmmlSequence(inner);
-}
-
-/** Converts parsed OMML nodes into a human-readable linear text representation. */
-export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
-  return nodes
-    .map((node) => {
-      switch (node.kind) {
-        case "run":
-          return node.text;
-        case "fraction":
-          return `(${formatOmmlToPlainText(node.numerator)}/${formatOmmlToPlainText(node.denominator)})`;
-        case "sup":
-          return `${formatOmmlToPlainText(node.base)}^${formatOmmlToPlainText(node.exponent)}`;
-        case "sub":
-          return `${formatOmmlToPlainText(node.base)}_${formatOmmlToPlainText(node.subscript)}`;
-        case "radical": {
-          const deg = node.degree ? `${formatOmmlToPlainText(node.degree)}` : "";
-          return `${deg}√(${formatOmmlToPlainText(node.body)})`;
-        }
-        default:
-          return "";
-      }
-    })
-    .join("");
 }
 
 /** Parses XLSX `<conditionalFormatting>` rules for `colorScale` and `dataBar`. */
