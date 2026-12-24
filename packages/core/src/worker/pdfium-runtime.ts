@@ -373,26 +373,27 @@ export class PdfiumRuntime {
   getPassword(): string | undefined {
     return this.docPassword;
   }
-
-  verifySignatures(): PdfSignatureReport {
-    const { pdfium, core } = this.requireModules();
+  getCore(): VellumCoreModule | null {
+    return this.core;
+  }
+  readDocBytes(): Uint8Array {
+    const { pdfium } = this.requireModules();
     if (!this.docHandle || !this.docBytesPtr || this.docBytesLength === 0)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    const bytes = pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
-    return verifyPdfSignaturesViaRust(core, bytes);
+    return pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
   }
-
+  verifySignatures(): PdfSignatureReport {
+    return verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes());
+  }
   requireStore(): { core: VellumCoreModule; storeHandle: number } {
     const { core } = this.requireModules();
     if (!this.storeHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     return { core, storeHandle: this.storeHandle };
   }
-
   private requireModules(): { pdfium: PdfiumModule; core: VellumCoreModule } {
-    if (!this.pdfium || !this.core) {
+    if (!this.pdfium || !this.core)
       throw new VellumError("WASM_LOAD_FAILED", "Dual-WASM runtime is not initialized.");
-    }
     return { pdfium: this.pdfium, core: this.core };
   }
 }

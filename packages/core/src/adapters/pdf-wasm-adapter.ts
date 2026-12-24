@@ -349,6 +349,18 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     return this.workerClient.verifySignatures();
   }
+  validateCompliance() {
+    this.ensureLoaded();
+    return this.workerClient.validateCompliance();
+  }
+  optimizeDocument(options?: Parameters<PdfWorkerClient["optimizeDocument"]>[0]) {
+    this.ensureLoaded();
+    return this.workerClient.optimizeDocument(options);
+  }
+  convertToPdfA2b(options?: Parameters<PdfWorkerClient["convertToPdfA2b"]>[0]) {
+    this.ensureLoaded();
+    return this.workerClient.convertToPdfA2b(options);
+  }
 
   dispose(): void {
     this.loaded = false;

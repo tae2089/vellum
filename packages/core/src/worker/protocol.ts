@@ -4,13 +4,16 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
+import type { PdfComplianceReport } from "../compliance.js";
 import type { VellumErrorCode } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
+import type { PdfAConvertOptions } from "../pdfa-converter.js";
 import type {
   DocumentInfo,
   FormField,
   PageLink,
   PageTextContent,
+  PdfOptimizeOptions,
   PdfSignatureReport,
   Rotation,
   SaveDocumentOptions,
@@ -76,6 +79,9 @@ export type WorkerRequest =
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
   | { id: number; type: "verifySignatures" }
+  | { id: number; type: "validateCompliance" }
+  | { id: number; type: "optimizeDocument"; options?: PdfOptimizeOptions }
+  | { id: number; type: "convertToPdfA2b"; options?: PdfAConvertOptions }
   | { id: number; type: "close" };
 
 export type WorkerSuccessResponse =
@@ -107,6 +113,30 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
+  | { id: number; ok: true; type: "validateCompliance"; report: PdfComplianceReport }
+  | {
+      id: number;
+      ok: true;
+      type: "optimizeDocument";
+      pdfBytes: ArrayBuffer;
+      originalSize: number;
+      optimizedSize: number;
+      removedObjectCount: number;
+      deduplicatedStreamCount: number;
+      linearized: boolean;
+    }
+  | {
+      id: number;
+      ok: true;
+      type: "convertToPdfA2b";
+      pdfBytes: ArrayBuffer;
+      part: "2";
+      conformance: "B";
+      language: string;
+      strippedEncrypt: boolean;
+      strippedActionsCount: number;
+      report: PdfComplianceReport;
+    }
   | { id: number; ok: true; type: "close" };
 
 export interface WorkerErrorResponse {

@@ -24,6 +24,14 @@ import type {
 } from "./pdfium-content-edit.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
+import {
+  sendApplyRedactions,
+  sendConvertToPdfA2b,
+  sendExtractPages,
+  sendOptimizeDocument,
+  sendValidateCompliance,
+  sendVerifySignatures,
+} from "./worker-client-ops.js";
 
 interface PendingRequest {
   resolve: (value: WorkerSuccessResponse) => void;
@@ -337,34 +345,23 @@ export class PdfWorkerClient {
     return res.type === "getPageLinks" ? res.links : [];
   }
 
-  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    const res = await this.send({ type: "extractPages", pageIndices });
-    if (res.type !== "extractPages") {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Unexpected worker response for extractPages.",
-      );
-    }
-    return new Uint8Array(res.pdfBytes);
+  extractPages(pageIndices: number[]): Promise<Uint8Array> {
+    return sendExtractPages((p) => this.send(p), pageIndices);
   }
-
-  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    const res = await this.send({ type: "applyRedactions", regions });
-    if (res.type !== "applyRedactions") {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Unexpected worker response for applyRedactions.",
-      );
-    }
-    return res.result;
+  applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+    return sendApplyRedactions((p) => this.send(p), regions);
   }
-
-  async verifySignatures(): Promise<PdfSignatureReport> {
-    const res = await this.send({ type: "verifySignatures" });
-    if (res.type !== "verifySignatures") {
-      throw new VellumError("UNKNOWN", "Unexpected worker response for verifySignatures.");
-    }
-    return res.report;
+  verifySignatures(): Promise<PdfSignatureReport> {
+    return sendVerifySignatures((p) => this.send(p));
+  }
+  validateCompliance() {
+    return sendValidateCompliance((p) => this.send(p));
+  }
+  optimizeDocument(options?: Parameters<typeof sendOptimizeDocument>[1]) {
+    return sendOptimizeDocument((p) => this.send(p), options);
+  }
+  convertToPdfA2b(options?: Parameters<typeof sendConvertToPdfA2b>[1]) {
+    return sendConvertToPdfA2b((p) => this.send(p), options);
   }
 
   async close(): Promise<void> {
