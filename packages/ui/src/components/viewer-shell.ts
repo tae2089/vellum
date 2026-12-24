@@ -13,6 +13,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
+import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import "./password-modal.js";
@@ -39,6 +40,10 @@ export interface ViewerShellProps {
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  disabledElements?: string[];
+  customHeaderItems?: CustomHeaderItem[];
+  activeCustomPanel?: CustomPanelDefinition | null;
+  onCloseCustomPanel?: () => void;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   pageLinks: Map<number, PageLink[]>;
@@ -107,6 +112,7 @@ export interface ViewerShellProps {
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
+  const disabledSet = new Set(props.disabledElements ?? []);
 
   return html`
     ${renderViewerToolbar({
@@ -116,6 +122,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       searchOpen,
       viewMode: props.viewMode,
       theme,
+      disabledElements: disabledSet,
+      customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,
       signaturePanelOpen: props.signaturePanelOpen,
       onToggleSignaturePanel: props.onToggleSignaturePanel,
@@ -162,7 +170,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         : nothing
     }
     ${
-      doc
+      doc && !disabledSet.has("annotations")
         ? renderAnnotationToolbar({
             tool: props.annotations.tool,
             noteText: props.annotations.noteText,
@@ -217,7 +225,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       }}
     >
       ${
-        sidebarOpen
+        sidebarOpen && !disabledSet.has("sidebar")
           ? renderViewerSidebar({
               document: doc,
               messages,
@@ -269,6 +277,25 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           },
         })}
       </main>
+      ${
+        props.activeCustomPanel
+          ? html`
+              <aside
+                class="custom-panel"
+                part="custom-panel"
+                data-custom-panel=${props.activeCustomPanel.id}
+                aria-label=${props.activeCustomPanel.title}
+                style="width:260px;flex-shrink:0;border-left:1px solid var(--vellum-border);background:var(--vellum-surface);padding:12px;overflow:auto;"
+              >
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                  <strong>${props.activeCustomPanel.title}</strong>
+                  <button type="button" @click=${() => props.onCloseCustomPanel?.()}>×</button>
+                </div>
+                ${props.activeCustomPanel.render()}
+              </aside>
+            `
+          : nothing
+      }
     </div>
     ${
       props.signatureModalOpen

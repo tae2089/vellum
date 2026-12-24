@@ -21,6 +21,7 @@ import type { StampPreset } from "./annotation-presets.js";
 import { readSelectedTextFile, takeSelectedFile } from "./document-io.js";
 import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
+import type { CustomHeaderItem, CustomPanelDefinition } from "./ui-customization.js";
 
 export interface ViewerShellHost {
   viewerState: ViewerState;
@@ -36,6 +37,10 @@ export interface ViewerShellHost {
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  disabledElements?: string[];
+  customHeaderItems?: CustomHeaderItem[];
+  activeCustomPanel?: CustomPanelDefinition | null;
+  onCloseCustomPanel?: () => void;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   pageLinks: Map<number, PageLink[]>;
@@ -103,6 +108,10 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     redacting: host.redacting,
     viewMode: host.viewMode,
     theme: host.theme,
+    disabledElements: host.disabledElements,
+    customHeaderItems: host.customHeaderItems,
+    activeCustomPanel: host.activeCustomPanel,
+    onCloseCustomPanel: host.onCloseCustomPanel,
     pageTexts: host.pageTexts,
     pageFormFields: host.pageFormFields,
     pageLinks: host.pageLinks,
@@ -281,6 +290,10 @@ export function buildViewerPropsFromState(
     redacting: boolean;
     viewMode: ViewMode;
     theme: "light" | "dark";
+    disabledElements?: string[];
+    customHeaderItems?: CustomHeaderItem[];
+    activeCustomPanel?: CustomPanelDefinition | null;
+    onCloseCustomPanel?: () => void;
     pageTexts: Map<number, PageTextContent>;
     pageFormFields: Map<number, FormField[]>;
     pageLinks: Map<number, PageLink[]>;
@@ -304,6 +317,10 @@ export function buildViewerPropsFromState(
     | "redacting"
     | "viewMode"
     | "theme"
+    | "disabledElements"
+    | "customHeaderItems"
+    | "activeCustomPanel"
+    | "onCloseCustomPanel"
     | "pageTexts"
     | "pageFormFields"
     | "pageLinks"

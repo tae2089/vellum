@@ -46,4 +46,9 @@ export {
   DEFAULT_MAX_CACHED_PAGES,
   PageCacheController,
 } from "./controllers/page-cache-controller.js";
+export {
+  type CustomHeaderItem,
+  type CustomPanelDefinition,
+  UiCustomizationRegistry,
+} from "./controllers/ui-customization.js";
 export { VellumViewerElement, type ViewerTheme } from "./vellum-viewer.js";

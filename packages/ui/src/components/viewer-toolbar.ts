@@ -1,5 +1,6 @@
 import type { PdfSignatureReport, VellumUiMessages, ViewerState } from "@vellum/core";
-import { html, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
+import type { CustomHeaderItem } from "../controllers/ui-customization.js";
 import { renderSignatureBadge } from "./signature-status.js";
 import "./tools-hub-panel.js";
 
@@ -12,6 +13,8 @@ export interface ViewerToolbarProps {
   searchOpen: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
+  customHeaderItems?: CustomHeaderItem[];
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   onToggleSignaturePanel: () => void;
@@ -33,51 +36,151 @@ export interface ViewerToolbarProps {
   onToggleTheme: () => void;
 }
 
-export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
-  const { viewerState, messages, sidebarOpen, theme } = props;
+function makeShowCheck(rule?: ReadonlySet<string> | ((id: string) => boolean)) {
+  return (id: string) => (!rule ? true : typeof rule === "function" ? !rule(id) : !rule.has(id));
+}
+
+function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolean) {
+  const { viewerState, messages, sidebarOpen } = props;
+  const isPdf = viewerState?.document?.mimeType === "application/pdf";
+  return html`
+    <div class="toolbar-group">
+      ${
+        show("sidebar")
+          ? html`<button aria-pressed=${sidebarOpen ? "true" : "false"} @click=${props.onToggleSidebar}>
+              ${sidebarOpen ? messages.hidePanel : messages.showPanel}
+            </button>`
+          : nothing
+      }
+      ${show("openFile") ? html`<button @click=${props.onOpenFileClick}>${messages.openFile}</button>` : nothing}
+      <input
+        id="file-picker"
+        type="file"
+        accept=".pdf,.hwp,.hwpx,.hml,.docx,.xlsx,.pptx,image/png,image/jpeg,image/webp,image/gif"
+        @change=${props.onFileInputChange}
+      />
+      ${
+        show("merge")
+          ? html`<button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
+              ${messages.mergePdf}
+            </button>`
+          : nothing
+      }
+      <input
+        id="merge-picker"
+        type="file"
+        accept=".pdf,application/pdf"
+        @change=${props.onMergePdfFile}
+      />
+      ${
+        show("save")
+          ? html`<button data-action="save-pdf" ?disabled=${!isPdf} @click=${props.onSavePdf}>
+              ${messages.savePdf}
+            </button>`
+          : nothing
+      }
+      ${
+        show("flatten")
+          ? html`<button data-action="flatten-pdf" ?disabled=${!isPdf} @click=${props.onFlattenPdf}>
+              ${messages.flattenPdf}
+            </button>`
+          : nothing
+      }
+      <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
+        SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
+      </span>
+      ${renderSignatureBadge(
+        props.signatureReport,
+        props.signaturePanelOpen,
+        messages,
+        props.onToggleSignaturePanel,
+      )}
+    </div>
+  `;
+}
+
+function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boolean) {
+  const { viewerState, messages, theme } = props;
   const doc = viewerState?.document;
-  const isPdf = doc?.mimeType === "application/pdf";
+  return html`
+    <div class="toolbar-group">
+      <button title="Zoom out" ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
+      <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
+      <button title="Zoom in" ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
+      <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
+      <button data-action="fit-page" ?disabled=${!doc} @click=${props.onFitPage}>
+        ${messages.fitPage}
+      </button>
+      ${
+        show("viewMode")
+          ? html`<select
+              class="view-mode-select"
+              data-action="view-mode"
+              aria-label="View mode"
+              .value=${props.viewMode}
+              ?disabled=${!doc}
+              @change=${(e: Event) =>
+                props.onViewModeChange((e.target as HTMLSelectElement).value as ViewMode)}
+            >
+              <option value="continuous" ?selected=${props.viewMode === "continuous"}>
+                ${messages.viewContinuous}
+              </option>
+              <option value="single" ?selected=${props.viewMode === "single"}>
+                ${messages.viewSingle}
+              </option>
+              <option value="facing" ?selected=${props.viewMode === "facing"}>
+                ${messages.viewFacing}
+              </option>
+            </select>`
+          : nothing
+      }
+      ${show("rotate") ? html`<button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>` : nothing}
+      ${
+        show("search")
+          ? html`<button
+              ?disabled=${!doc}
+              aria-pressed=${props.searchOpen ? "true" : "false"}
+              @click=${props.onToggleSearch}
+            >
+              ${messages.search}
+            </button>`
+          : nothing
+      }
+      ${show("print") ? html`<button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>` : nothing}
+      ${
+        show("theme")
+          ? html`<button @click=${props.onToggleTheme}>
+              ${theme === "light" ? messages.dark : messages.light}
+            </button>`
+          : nothing
+      }
+      ${show("tools") ? html`<vellum-tools-hub .messages=${messages}></vellum-tools-hub>` : nothing}
+      ${(props.customHeaderItems ?? []).map(
+        (item) => html`
+          <button
+            class="custom-header-btn"
+            data-custom-item=${item.id}
+            title=${item.title ?? item.label}
+            @click=${item.onClick}
+          >
+            ${item.label}
+          </button>
+        `,
+      )}
+      <slot name="toolbar-end"></slot>
+    </div>
+  `;
+}
+
+export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
+  const { viewerState, messages } = props;
+  const doc = viewerState?.document;
   const pageCount = doc?.pageCount ?? 0;
+  const show = makeShowCheck(props.disabledElements);
 
   return html`
     <div class="toolbar" part="toolbar" role="toolbar" aria-label="Document toolbar">
-      <div class="toolbar-group">
-        <button aria-pressed=${sidebarOpen ? "true" : "false"} @click=${props.onToggleSidebar}>
-          ${sidebarOpen ? messages.hidePanel : messages.showPanel}
-        </button>
-        <button @click=${props.onOpenFileClick}>${messages.openFile}</button>
-        <input
-          id="file-picker"
-          type="file"
-          accept=".pdf,.hwp,.hwpx,.hml,.docx,.xlsx,.pptx,image/png,image/jpeg,image/webp,image/gif"
-          @change=${props.onFileInputChange}
-        />
-        <button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
-          ${messages.mergePdf}
-        </button>
-        <input
-          id="merge-picker"
-          type="file"
-          accept=".pdf,application/pdf"
-          @change=${props.onMergePdfFile}
-        />
-        <button data-action="save-pdf" ?disabled=${!isPdf} @click=${props.onSavePdf}>
-          ${messages.savePdf}
-        </button>
-        <button data-action="flatten-pdf" ?disabled=${!isPdf} @click=${props.onFlattenPdf}>
-          ${messages.flattenPdf}
-        </button>
-        <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
-          SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
-        </span>
-        ${renderSignatureBadge(
-          props.signatureReport,
-          props.signaturePanelOpen,
-          messages,
-          props.onToggleSignaturePanel,
-        )}
-      </div>
-
+      ${renderLeftGroup(props, show)}
       <div class="toolbar-group">
         <button
           ?disabled=${!doc || viewerState.currentPage <= 1}
@@ -103,49 +206,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
           ${messages.next}
         </button>
       </div>
-
-      <div class="toolbar-group">
-        <button title="Zoom out" ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
-        <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
-        <button title="Zoom in" ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
-        <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
-        <button data-action="fit-page" ?disabled=${!doc} @click=${props.onFitPage}>
-          ${messages.fitPage}
-        </button>
-        <select
-          class="view-mode-select"
-          data-action="view-mode"
-          aria-label="View mode"
-          .value=${props.viewMode}
-          ?disabled=${!doc}
-          @change=${(e: Event) =>
-            props.onViewModeChange((e.target as HTMLSelectElement).value as ViewMode)}
-        >
-          <option value="continuous" ?selected=${props.viewMode === "continuous"}>
-            ${messages.viewContinuous}
-          </option>
-          <option value="single" ?selected=${props.viewMode === "single"}>
-            ${messages.viewSingle}
-          </option>
-          <option value="facing" ?selected=${props.viewMode === "facing"}>
-            ${messages.viewFacing}
-          </option>
-        </select>
-        <button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>
-        <button
-          ?disabled=${!doc}
-          aria-pressed=${props.searchOpen ? "true" : "false"}
-          @click=${props.onToggleSearch}
-        >
-          ${messages.search}
-        </button>
-        <button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>
-        <button @click=${props.onToggleTheme}>
-          ${theme === "light" ? messages.dark : messages.light}
-        </button>
-        <vellum-tools-hub .messages=${messages}></vellum-tools-hub>
-        <slot name="toolbar-end"></slot>
-      </div>
+      ${renderRightGroup(props, show)}
     </div>
   `;
 }
