@@ -38,11 +38,35 @@ export interface LoadedDocumentSource {
   mimeType: string;
 }
 
+export interface NormalizedRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface TextSpan {
+  text: string;
+  rect: NormalizedRect;
+  fontSize: number;
+  charStart: number;
+  charEnd: number;
+}
+
+export interface PageTextContent {
+  pageIndex: number;
+  pageWidth: number;
+  pageHeight: number;
+  fullText: string;
+  spans: TextSpan[];
+}
+
 export interface DocumentAdapter {
   readonly id: string;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
   load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo>;
   renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
+  getPageText?(pageIndex: number): Promise<PageTextContent>;
   dispose(): void;
 }
 

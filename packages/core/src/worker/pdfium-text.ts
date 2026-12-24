@@ -1,0 +1,178 @@
+import type { PageTextContent, TextSpan } from "../types.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+
+export interface RawCharBox {
+  index: number;
+  char: string;
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+  fontSize: number;
+}
+
+interface PendingSpan {
+  text: string;
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+  fontSize: number;
+  charStart: number;
+  charEnd: number;
+}
+
+function flushSpan(span: PendingSpan, pageWidth: number, pageHeight: number): TextSpan {
+  const safeW = pageWidth > 0 ? pageWidth : 1;
+  const safeH = pageHeight > 0 ? pageHeight : 1;
+  return {
+    text: span.text,
+    rect: {
+      left: span.left / safeW,
+      top: (safeH - span.top) / safeH,
+      width: Math.max(0, span.right - span.left) / safeW,
+      height: Math.max(0, span.top - span.bottom) / safeH,
+    },
+    fontSize: span.fontSize,
+    charStart: span.charStart,
+    charEnd: span.charEnd,
+  };
+}
+
+function shouldBreakSpan(prev: PendingSpan, next: RawCharBox): boolean {
+  const lineHeight = Math.max(prev.top - prev.bottom, prev.fontSize, next.fontSize, 8);
+  const verticalShift = Math.abs(next.bottom - prev.bottom);
+  if (verticalShift > lineHeight * 0.45) {
+    return true;
+  }
+  const horizontalGap = next.left - prev.right;
+  return (
+    horizontalGap > Math.max(prev.fontSize, next.fontSize, 8) * 1.6 || horizontalGap < -lineHeight
+  );
+}
+
+function isBreakControlChar(ch: string): boolean {
+  return ch === "\r" || ch === "\n" || ch === "\0";
+}
+
+function isZeroBox(ch: RawCharBox): boolean {
+  return ch.right <= ch.left && ch.top <= ch.bottom;
+}
+
+export function groupCharsIntoSpans(
+  chars: RawCharBox[],
+  pageWidth: number,
+  pageHeight: number,
+): TextSpan[] {
+  const spans: TextSpan[] = [];
+  let current: PendingSpan | null = null;
+
+  const commitCurrent = () => {
+    if (current && current.text.trim().length > 0) {
+      spans.push(flushSpan(current, pageWidth, pageHeight));
+    }
+    current = null;
+  };
+
+  for (const raw of chars) {
+    if (isBreakControlChar(raw.char)) {
+      commitCurrent();
+      continue;
+    }
+    if (isZeroBox(raw)) {
+      if (current && raw.char === " ") {
+        current.text += " ";
+        current.charEnd = raw.index;
+      }
+      continue;
+    }
+
+    if (!current || shouldBreakSpan(current, raw)) {
+      commitCurrent();
+      current = {
+        text: raw.char,
+        left: raw.left,
+        right: raw.right,
+        bottom: raw.bottom,
+        top: raw.top,
+        fontSize: raw.fontSize,
+        charStart: raw.index,
+        charEnd: raw.index,
+      };
+      continue;
+    }
+
+    current.text += raw.char;
+    current.right = Math.max(current.right, raw.right);
+    current.left = Math.min(current.left, raw.left);
+    current.bottom = Math.min(current.bottom, raw.bottom);
+    current.top = Math.max(current.top, raw.top);
+    current.fontSize = Math.max(current.fontSize, raw.fontSize);
+    current.charEnd = raw.index;
+  }
+
+  commitCurrent();
+  return spans;
+}
+
+export function extractPageText(
+  pdfium: PdfiumModule,
+  page: number,
+  pageIndex: number,
+  pageWidth: number,
+  pageHeight: number,
+): PageTextContent {
+  const textPage = pdfium._FPDFText_LoadPage(page);
+  if (!textPage) {
+    return { pageIndex, pageWidth, pageHeight, fullText: "", spans: [] };
+  }
+
+  const boxPtr = pdfium._malloc(32);
+  const chars: RawCharBox[] = [];
+  let fullText = "";
+
+  try {
+    const count = pdfium._FPDFText_CountChars(textPage);
+    for (let i = 0; i < count; i++) {
+      const code = pdfium._FPDFText_GetUnicode(textPage, i);
+      if (code === 0) {
+        continue;
+      }
+      const ch = String.fromCodePoint(code);
+      fullText += ch;
+
+      const ok = pdfium._FPDFText_GetCharBox(
+        textPage,
+        i,
+        boxPtr,
+        boxPtr + 8,
+        boxPtr + 16,
+        boxPtr + 24,
+      );
+      if (!ok) {
+        continue;
+      }
+      const base = boxPtr >> 3;
+      chars.push({
+        index: i,
+        char: ch,
+        left: pdfium.HEAPF64[base],
+        right: pdfium.HEAPF64[base + 1],
+        bottom: pdfium.HEAPF64[base + 2],
+        top: pdfium.HEAPF64[base + 3],
+        fontSize: pdfium._FPDFText_GetFontSize(textPage, i),
+      });
+    }
+  } finally {
+    pdfium._free(boxPtr);
+    pdfium._FPDFText_ClosePage(textPage);
+  }
+
+  return {
+    pageIndex,
+    pageWidth,
+    pageHeight,
+    fullText,
+    spans: groupCharsIntoSpans(chars, pageWidth, pageHeight),
+  };
+}

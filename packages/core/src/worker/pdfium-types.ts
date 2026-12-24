@@ -1,0 +1,76 @@
+// biome-ignore-start lint/style/useNamingConvention: External PDFium & Rust Emscripten C ABI symbols
+export interface PdfiumModule {
+  _malloc(size: number): number;
+  _free(ptr: number): void;
+  _FPDF_InitLibrary(): void;
+  _FPDF_LoadMemDocument(dataPtr: number, length: number, passwordPtr: number): number;
+  _FPDF_CloseDocument(doc: number): void;
+  _FPDF_GetPageCount(doc: number): number;
+  _FPDF_GetPageSizeByIndex(doc: number, pageIndex: number, outW: number, outH: number): number;
+  _FPDF_LoadPage(doc: number, pageIndex: number): number;
+  _FPDF_ClosePage(page: number): void;
+  _FPDFBitmap_CreateEx(
+    width: number,
+    height: number,
+    format: number,
+    firstScan: number,
+    stride: number,
+  ): number;
+  _FPDFBitmap_FillRect(
+    bitmap: number,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    color: number,
+  ): void;
+  _FPDFBitmap_Destroy(bitmap: number): void;
+  _FPDF_RenderPageBitmap(
+    bitmap: number,
+    page: number,
+    startX: number,
+    startY: number,
+    sizeX: number,
+    sizeY: number,
+    rotate: number,
+    flags: number,
+  ): void;
+  _FPDFBookmark_GetFirstChild(doc: number, bookmark: number): number;
+  _FPDFBookmark_GetNextSibling(doc: number, bookmark: number): number;
+  _FPDFBookmark_GetTitle(bookmark: number, buffer: number, bufLen: number): number;
+  _FPDFBookmark_GetDest(doc: number, bookmark: number): number;
+  _FPDFDest_GetDestPageIndex(doc: number, dest: number): number;
+  _FPDFText_LoadPage(page: number): number;
+  _FPDFText_ClosePage(textPage: number): void;
+  _FPDFText_CountChars(textPage: number): number;
+  _FPDFText_GetUnicode(textPage: number, index: number): number;
+  _FPDFText_GetFontSize(textPage: number, index: number): number;
+  _FPDFText_GetCharBox(
+    textPage: number,
+    index: number,
+    left: number,
+    right: number,
+    bottom: number,
+    top: number,
+  ): number;
+  HEAPU8: Uint8Array;
+  HEAPF64: Float64Array;
+}
+
+export interface VellumCoreModule {
+  _malloc(size: number): number;
+  _free(ptr: number): void;
+  _vellum_rs_version(): number;
+  _vellum_rs_free_string(ptr: number): void;
+  _vellum_rs_store_create(): number;
+  _vellum_rs_store_destroy(store: number): void;
+  _vellum_rs_store_export_xfdf(store: number): number;
+  UTF8ToString(ptr: number): string;
+}
+
+export interface PdfiumModuleConfig {
+  locateFile: (file: string) => string;
+  onRuntimeInitialized: () => void;
+  onAbort: (reason: unknown) => void;
+}
+// biome-ignore-end lint/style/useNamingConvention: External PDFium & Rust Emscripten C ABI symbols
