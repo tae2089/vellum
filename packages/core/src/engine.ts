@@ -1,3 +1,4 @@
+import { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
 import { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
@@ -43,6 +44,7 @@ export class VellumEngine {
       ...(options.adapters ?? []),
       new PdfWasmDocumentAdapter(),
       new HwpWasmDocumentAdapter(),
+      new DocxDocumentAdapter(),
       new OfficeDocumentAdapter(),
       new ImageDocumentAdapter(),
     ];

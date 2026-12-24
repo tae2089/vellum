@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OfficeDocumentAdapter } from "../src/adapters/office-adapter.js";
 import { VellumEngine } from "../src/engine.js";
 
 const encoder = new TextEncoder();
@@ -98,20 +99,24 @@ describe("OfficeDocumentAdapter", () => {
       },
     ]);
 
-    const engine = new VellumEngine();
-    const file = new File([docxBytes], "spec.docx", {
-      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
-    const info = await engine.load(file);
+    const adapter = new OfficeDocumentAdapter();
+    const info = await adapter.load(
+      {
+        bytes: docxBytes,
+        fileName: "spec.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      },
+      {},
+    );
 
     expect(info.pageCount).toBe(2);
-    const page1 = await engine.getPageText(0);
-    const page2 = await engine.getPageText(1);
+    const page1 = await adapter.getPageText(0);
+    const page2 = await adapter.getPageText(1);
     expect(page1.fullText).toContain("Architecture Spec");
     expect(page2.fullText).toContain("Line 29 token");
 
-    const regexSearch = await engine.search("Line 2\\d token", { regex: true });
+    const regexSearch = await adapter.search("Line 2\\d token", { regex: true });
     expect(regexSearch.matches.length).toBeGreaterThanOrEqual(1);
-    engine.dispose();
+    adapter.dispose();
   });
 });
