@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::cms_verify::{CmsVerifyOutcome, verify_cms_signature};
 use crate::sha256::{Sha256, digest_hex};
+use crate::signature_multi::{find_subslice, invalid_byte_range_info, reconcile_multi_signatures};
 use crate::x509::{X509CertificateInfo, evaluate_certificate_chain_at, extract_x509_from_pkcs7};
 
 const MAX_SIGNATURES_PER_DOC: usize = 32;
@@ -34,16 +36,6 @@ pub struct PdfSignatureReport {
     pub all_valid_structure: bool,
     pub all_cryptographically_verified: bool,
     pub signatures: Vec<PdfSignatureInfo>,
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from >= haystack.len() {
-        return None;
-    }
-    haystack[from..]
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|pos| from + pos)
 }
 
 fn rfind_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -164,63 +156,105 @@ fn validate_range(byte_range: [usize; 4], total_len: usize) -> (bool, bool) {
     (valid, covers_whole)
 }
 
-fn is_signature_only_increment(gap: &[u8]) -> bool {
-    let has_sig_or_dss = find_subslice(gap, b"/Sig", 0).is_some()
-        || find_subslice(gap, b"/DocTimeStamp", 0).is_some()
-        || find_subslice(gap, b"/DSS", 0).is_some();
-    if !has_sig_or_dss {
-        return false;
-    }
-    // Reject obvious page content-stream mutations (BT ... Tj/TJ) inside incremental updates.
-    let mut cursor = 0;
-    while let Some(stream_pos) = find_subslice(gap, b"stream", cursor) {
-        let end_pos = find_subslice(gap, b"endstream", stream_pos + 6).unwrap_or(gap.len());
-        let body = &gap[stream_pos + 6..end_pos];
-        if find_subslice(body, b"BT", 0).is_some()
-            && (find_subslice(body, b"Tj", 0).is_some() || find_subslice(body, b"TJ", 0).is_some())
-        {
-            return false;
-        }
-        cursor = end_pos + 9;
-    }
-    true
-}
-
-/// Inspects PDF `/ByteRange` and `/Contents` dictionaries and computes signed SHA-256 digests.
-///
-/// Note: This does NOT perform cryptographic CMS/PKCS#7 signature verification, so
-/// structurally intact signatures are reported as `"unverified"` with
-/// `cryptographically_verified = false`.
+/// Inspects PDF `/ByteRange` and `/Contents` dictionaries, computes signed SHA-256 digests,
+/// and performs CMS/PKCS#7 `messageDigest` + RSA/ECDSA cryptographic verification when available.
 #[must_use]
 pub fn verify_pdf_signatures(pdf_bytes: &[u8]) -> PdfSignatureReport {
     verify_pdf_signatures_with_options(pdf_bytes, &[], None)
 }
 
-fn reconcile_multi_signatures(pdf_bytes: &[u8], signatures: &mut [PdfSignatureInfo]) {
-    if signatures.len() <= 1 {
-        return;
+fn resolve_signature_outcome(
+    pkcs7: bool,
+    covers_whole_document: bool,
+    outcome: CmsVerifyOutcome,
+) -> (&'static str, bool) {
+    if !pkcs7 {
+        return ("invalid_contents", false);
     }
-    let mut order: Vec<usize> = (0..signatures.len()).collect();
-    order.sort_by_key(|&i| signatures[i].byte_range[2] + signatures[i].byte_range[3]);
-    let Some(&last_idx) = order.last() else {
-        return;
-    };
-    if !signatures[last_idx].covers_whole_document || !signatures[last_idx].has_pkcs7_payload {
-        return;
-    }
-    for pair in order.windows(2) {
-        let cur_i = pair[0];
-        let next_i = pair[1];
-        let cur_end = signatures[cur_i].byte_range[2] + signatures[cur_i].byte_range[3];
-        let next_end = signatures[next_i].byte_range[2] + signatures[next_i].byte_range[3];
-        if cur_end < next_end
-            && next_end <= pdf_bytes.len()
-            && signatures[cur_i].has_pkcs7_payload
-            && is_signature_only_increment(&pdf_bytes[cur_end..next_end])
-        {
-            signatures[cur_i].status = "unverified".to_string();
+    match outcome {
+        CmsVerifyOutcome::DigestMismatch => ("invalid_digest", false),
+        CmsVerifyOutcome::SignatureInvalid => ("invalid_signature", false),
+        CmsVerifyOutcome::Verified => {
+            if covers_whole_document {
+                ("valid", true)
+            } else {
+                ("modified_after_signing", false)
+            }
+        }
+        CmsVerifyOutcome::Unverified => {
+            if covers_whole_document {
+                ("unverified", false)
+            } else {
+                ("modified_after_signing", false)
+            }
         }
     }
+}
+
+fn build_signature_entry(
+    index: usize,
+    pdf_bytes: &[u8],
+    byte_range: [usize; 4],
+    trusted_root_fingerprints: &[&str],
+    now_utc: Option<&str>,
+    total_hashed_bytes: &mut usize,
+) -> Option<(PdfSignatureInfo, CmsVerifyOutcome)> {
+    let (valid_byte_range, covers_whole_document) = validate_range(byte_range, pdf_bytes.len());
+    if !valid_byte_range {
+        return Some((
+            invalid_byte_range_info(index, byte_range),
+            CmsVerifyOutcome::Unverified,
+        ));
+    }
+    let [off1, len1, off2, len2] = byte_range;
+    let range_bytes = len1.saturating_add(len2);
+    if total_hashed_bytes.saturating_add(range_bytes) > MAX_TOTAL_HASH_BYTES {
+        return None;
+    }
+    *total_hashed_bytes = total_hashed_bytes.saturating_add(range_bytes);
+    let (part1, part2) = (&pdf_bytes[off1..off1 + len1], &pdf_bytes[off2..off2 + len2]);
+    let (has_pkcs7, contents_byte_length, cms_der) =
+        decode_contents_hex(pdf_bytes, off1 + len1, off2);
+    let mut hasher = Sha256::new();
+    hasher.update(part1);
+    hasher.update(part2);
+    let digest_sha256 = Some(digest_hex(&hasher.finalize()));
+    let outcome = if has_pkcs7 {
+        verify_cms_signature(&cms_der, part1, part2)
+    } else {
+        CmsVerifyOutcome::Unverified
+    };
+    let (status, verified) = resolve_signature_outcome(has_pkcs7, covers_whole_document, outcome);
+    let certs = if has_pkcs7 {
+        extract_x509_from_pkcs7(&cms_der)
+    } else {
+        Vec::new()
+    };
+    let chain = evaluate_certificate_chain_at(
+        &certs,
+        trusted_root_fingerprints,
+        pdf_bytes,
+        &cms_der,
+        now_utc,
+    );
+    Some((
+        PdfSignatureInfo {
+            index,
+            byte_range,
+            valid_byte_range: true,
+            covers_whole_document,
+            has_pkcs7_payload: has_pkcs7,
+            contents_byte_length,
+            digest_sha256,
+            status: status.to_string(),
+            cryptographically_verified: verified,
+            certificate: chain.certificates.into_iter().next(),
+            chain_status: chain.chain_status,
+            revocation_status: chain.revocation_status,
+            ltv_enabled: chain.ltv.ltv_enabled,
+        },
+        outcome,
+    ))
 }
 
 /// Same as [`verify_pdf_signatures`] but accepts trusted root CA SHA-256 fingerprints
@@ -232,6 +266,7 @@ pub fn verify_pdf_signatures_with_options(
     now_utc: Option<&str>,
 ) -> PdfSignatureReport {
     let mut signatures = Vec::new();
+    let mut outcomes = Vec::new();
     let mut cursor = 0;
     let mut last_open: Option<usize> = None;
     let mut total_hashed_bytes = 0usize;
@@ -241,11 +276,11 @@ pub fn verify_pdf_signatures_with_options(
         let open_rel = rfind_subslice(gap, b"<<");
         let close_rel = rfind_subslice(gap, b">>");
         if let Some(o) = open_rel {
-            if close_rel.is_none_or(|c| o > c) {
-                last_open = Some(cursor + o);
+            last_open = if close_rel.is_none_or(|c| o > c) {
+                Some(cursor + o)
             } else {
-                last_open = None;
-            }
+                None
+            };
         } else if close_rel.is_some() {
             last_open = None;
         }
@@ -263,71 +298,34 @@ pub fn verify_pdf_signatures_with_options(
         let Some(byte_range) = parse_byte_range(pdf_bytes, after_key) else {
             continue;
         };
-        let (valid_byte_range, covers_whole_document) = validate_range(byte_range, pdf_bytes.len());
-        let (has_pkcs7_payload, contents_byte_length, digest_sha256, status, cms_der) =
-            if valid_byte_range {
-                let [off1, len1, off2, len2] = byte_range;
-                let range_bytes = len1.saturating_add(len2);
-                if total_hashed_bytes.saturating_add(range_bytes) > MAX_TOTAL_HASH_BYTES {
-                    break;
-                }
-                total_hashed_bytes = total_hashed_bytes.saturating_add(range_bytes);
-                let (pkcs7, len, der) = decode_contents_hex(pdf_bytes, off1 + len1, off2);
-                let mut hasher = Sha256::new();
-                hasher.update(&pdf_bytes[off1..off1 + len1]);
-                hasher.update(&pdf_bytes[off2..off2 + len2]);
-                let digest = digest_hex(&hasher.finalize());
-                let status = if !pkcs7 {
-                    "invalid_contents"
-                } else if !covers_whole_document {
-                    "modified_after_signing"
-                } else {
-                    "unverified"
-                };
-                (pkcs7, len, Some(digest), status.to_string(), der)
-            } else {
-                (false, 0, None, "invalid_byte_range".to_string(), Vec::new())
-            };
-
-        let certs = if has_pkcs7_payload {
-            extract_x509_from_pkcs7(&cms_der)
-        } else {
-            Vec::new()
-        };
-        let chain = evaluate_certificate_chain_at(
-            &certs,
-            trusted_root_fingerprints,
+        let Some((info, outcome)) = build_signature_entry(
+            signatures.len(),
             pdf_bytes,
-            &cms_der,
-            now_utc,
-        );
-
-        signatures.push(PdfSignatureInfo {
-            index: signatures.len(),
             byte_range,
-            valid_byte_range,
-            covers_whole_document,
-            has_pkcs7_payload,
-            contents_byte_length,
-            digest_sha256,
-            status,
-            cryptographically_verified: false,
-            certificate: chain.certificates.into_iter().next(),
-            chain_status: chain.chain_status,
-            revocation_status: chain.revocation_status,
-            ltv_enabled: chain.ltv.ltv_enabled,
-        });
+            trusted_root_fingerprints,
+            now_utc,
+            &mut total_hashed_bytes,
+        ) else {
+            break;
+        };
+        outcomes.push(outcome);
+        signatures.push(info);
     }
 
-    reconcile_multi_signatures(pdf_bytes, &mut signatures);
+    reconcile_multi_signatures(pdf_bytes, &mut signatures, &outcomes);
 
     let has_signatures = !signatures.is_empty();
-    let all_valid_structure = has_signatures && signatures.iter().all(|s| s.status == "unverified");
+    let all_valid_structure = has_signatures
+        && signatures
+            .iter()
+            .all(|s| s.status == "unverified" || s.status == "valid");
+    let all_cryptographically_verified =
+        has_signatures && signatures.iter().all(|s| s.cryptographically_verified);
 
     PdfSignatureReport {
         has_signatures,
         all_valid_structure,
-        all_cryptographically_verified: false,
+        all_cryptographically_verified,
         signatures,
     }
 }
