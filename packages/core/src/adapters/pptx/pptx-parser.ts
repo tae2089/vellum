@@ -1,0 +1,242 @@
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import {
+  listZipEntries,
+  readZipEntryBytes,
+  readZipEntryText,
+  type ZipEntryMeta,
+} from "../office-zip.js";
+import type {
+  PptxImage,
+  PptxParagraph,
+  PptxParsedPresentation,
+  PptxSlide,
+  PptxTable,
+  PptxTextBox,
+} from "./pptx-types.js";
+
+const EMU_PER_PT = 12700;
+const DEFAULT_SLIDE_W_PT = 720;
+const DEFAULT_SLIDE_H_PT = 405;
+
+function emuToPt(raw: string | null, fallback = 0): number {
+  if (!raw) return fallback;
+  const val = Number.parseFloat(raw);
+  return Number.isFinite(val) ? val / EMU_PER_PT : fallback;
+}
+
+function normalizeZipPath(base: string, target: string): string {
+  if (target.startsWith("/")) return target.slice(1);
+  const parts = `${base}/${target}`.split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out.join("/");
+}
+
+function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | undefined {
+  const lower = target.toLowerCase();
+  return entries.find((e) => e.name.toLowerCase() === lower);
+}
+
+function parseRels(xml: string, baseDir: string): Map<string, string> {
+  const rels = new Map<string, string>();
+  for (const rel of matchTagBlocks(xml, "Relationship")) {
+    const id = getXmlAttr(rel.header, "Id");
+    const target = getXmlAttr(rel.header, "Target");
+    if (id && target) rels.set(id, normalizeZipPath(baseDir, target));
+  }
+  return rels;
+}
+
+function parseTransform(xml: string): { x: number; y: number; width: number; height: number } {
+  const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
+  if (!xfrm) return { x: 40, y: 40, width: 640, height: 120 };
+  const off = matchTagBlocks(xfrm.body, "a:off")[0];
+  const ext = matchTagBlocks(xfrm.body, "a:ext")[0];
+  return {
+    x: emuToPt(off ? getXmlAttr(off.header, "x") : null, 40),
+    y: emuToPt(off ? getXmlAttr(off.header, "y") : null, 40),
+    width: Math.max(20, emuToPt(ext ? getXmlAttr(ext.header, "cx") : null, 640)),
+    height: Math.max(16, emuToPt(ext ? getXmlAttr(ext.header, "cy") : null, 80)),
+  };
+}
+
+function parseFirstRunStyle(runBody: string): {
+  fontSize: number;
+  bold: boolean;
+  color: string;
+} {
+  let fontSize = 16;
+  let bold = false;
+  let color = "#0f172a";
+  const rPr = matchTagBlocks(runBody, "a:rPr")[0];
+  if (!rPr) return { fontSize, bold, color };
+  const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
+  if (sz > 0) fontSize = sz / 100;
+  bold = getXmlAttr(rPr.header, "b") === "1";
+  const srgb = matchTagBlocks(rPr.body, "a:srgbClr")[0];
+  const hex = srgb ? getXmlAttr(srgb.header, "val") : null;
+  if (hex && /^[0-9a-fA-F]{6}$/.test(hex)) color = `#${hex.toLowerCase()}`;
+  return { fontSize, bold, color };
+}
+
+function parseParagraph(xml: string): PptxParagraph | null {
+  const pPr = matchTagBlocks(xml, "a:pPr")[0];
+  const algn = pPr ? getXmlAttr(pPr.header, "algn") : null;
+  const align = algn === "ctr" ? "center" : algn === "r" ? "right" : "left";
+
+  const runs = matchTagBlocks(xml, "a:r");
+  if (runs.length === 0) return null;
+  const text = runs
+    .map((r) => matchTagBlocks(r.body, "a:t")[0])
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    .map((t) => decodeXmlEntities(t.body))
+    .join("");
+  if (!text.trim()) return null;
+  const style = parseFirstRunStyle(runs[0]?.body ?? "");
+  return { text, ...style, align };
+}
+
+function parseShapeTextBox(spXml: string): PptxTextBox | null {
+  const box = parseTransform(spXml);
+  const txBody = matchTagBlocks(spXml, "p:txBody")[0];
+  if (!txBody) return null;
+  const paragraphs: PptxParagraph[] = [];
+  for (const p of matchTagBlocks(txBody.body, "a:p")) {
+    const parsed = parseParagraph(p.body);
+    if (parsed) paragraphs.push(parsed);
+  }
+  return paragraphs.length > 0 ? { ...box, paragraphs } : null;
+}
+
+function parsePicture(picXml: string, rels: Map<string, string>): PptxImage | null {
+  const blip = matchTagBlocks(picXml, "a:blip")[0];
+  const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
+  const mediaPath = rId ? rels.get(rId) : undefined;
+  if (!mediaPath) return null;
+  return { ...parseTransform(picXml), mediaPath };
+}
+
+function parseGraphicTable(frameXml: string): PptxTable | null {
+  const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
+  if (!tbl) return null;
+  const rows: string[][] = [];
+  for (const tr of matchTagBlocks(tbl.body, "a:tr")) {
+    const cells = matchTagBlocks(tr.body, "a:tc").map((tc) =>
+      matchTagBlocks(tc.body, "a:t")
+        .map((t) => decodeXmlEntities(t.body))
+        .join(""),
+    );
+    if (cells.length > 0) rows.push(cells);
+  }
+  return rows.length > 0 ? { ...parseTransform(frameXml), rows } : null;
+}
+
+function parseSlideBackground(xml: string): string {
+  const bg = matchTagBlocks(xml, "p:bg")[0];
+  if (!bg) return "#ffffff";
+  const srgb = matchTagBlocks(bg.body, "a:srgbClr")[0];
+  const hex = srgb ? getXmlAttr(srgb.header, "val") : null;
+  return hex && /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex.toLowerCase()}` : "#ffffff";
+}
+
+function parseSlide(slideIndex: number, xml: string, rels: Map<string, string>): PptxSlide {
+  const textBoxes: PptxTextBox[] = [];
+  for (const sp of matchTagBlocks(xml, "p:sp")) {
+    const tb = parseShapeTextBox(sp.body);
+    if (tb) textBoxes.push(tb);
+  }
+
+  const images: PptxImage[] = [];
+  for (const pic of matchTagBlocks(xml, "p:pic")) {
+    const img = parsePicture(pic.body, rels);
+    if (img) images.push(img);
+  }
+
+  const tables: PptxTable[] = [];
+  for (const frame of matchTagBlocks(xml, "p:graphicFrame")) {
+    const tbl = parseGraphicTable(frame.body);
+    if (tbl) tables.push(tbl);
+  }
+
+  const title = textBoxes[0]?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
+  return {
+    slideIndex,
+    title,
+    backgroundColor: parseSlideBackground(xml),
+    textBoxes,
+    images,
+    tables,
+  };
+}
+
+function parseSlideSize(presXml: string): { width: number; height: number } {
+  const sldSz = matchTagBlocks(presXml, "p:sldSz")[0];
+  if (!sldSz) return { width: DEFAULT_SLIDE_W_PT, height: DEFAULT_SLIDE_H_PT };
+  return {
+    width: Math.max(200, emuToPt(getXmlAttr(sldSz.header, "cx"), DEFAULT_SLIDE_W_PT)),
+    height: Math.max(150, emuToPt(getXmlAttr(sldSz.header, "cy"), DEFAULT_SLIDE_H_PT)),
+  };
+}
+
+function collectSlidePaths(
+  presXml: string,
+  presRels: Map<string, string>,
+  entries: ZipEntryMeta[],
+): string[] {
+  const paths: string[] = [];
+  for (const sldId of matchTagBlocks(presXml, "p:sldId")) {
+    const rId = getXmlAttr(sldId.header, "r:id");
+    const target = rId ? presRels.get(rId) : undefined;
+    if (target) paths.push(target);
+  }
+  if (paths.length > 0) return paths;
+  return entries
+    .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+export async function parsePptxArchive(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<PptxParsedPresentation> {
+  const entries = listZipEntries(bytes);
+  const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
+  const media = new Map<string, Uint8Array>();
+
+  for (const entry of entries) {
+    if (entry.name.toLowerCase().startsWith("ppt/media/")) {
+      media.set(entry.name, await readZipEntryBytes(bytes, entry));
+    }
+  }
+
+  const presEntry = findEntry(entries, "ppt/presentation.xml");
+  const presXml = presEntry ? await readZipEntryText(bytes, presEntry) : "";
+  const size = parseSlideSize(presXml);
+
+  const presRelsEntry = findEntry(entries, "ppt/_rels/presentation.xml.rels");
+  const presRels = presRelsEntry
+    ? parseRels(await readZipEntryText(bytes, presRelsEntry), "ppt")
+    : new Map<string, string>();
+  const slidePaths = collectSlidePaths(presXml, presRels, entries);
+
+  const slides: PptxSlide[] = [];
+  for (let i = 0; i < slidePaths.length; i++) {
+    const path = slidePaths[i];
+    if (!path) continue;
+    const slideEntry = findEntry(entries, path);
+    if (!slideEntry) continue;
+    const file = path.split("/").pop() ?? "";
+    const relsEntry = findEntry(entries, `ppt/slides/_rels/${file}.rels`);
+    const rels = relsEntry
+      ? parseRels(await readZipEntryText(bytes, relsEntry), "ppt/slides")
+      : new Map<string, string>();
+    slides.push(parseSlide(i, await readZipEntryText(bytes, slideEntry), rels));
+  }
+
+  return { title, slideWidthPt: size.width, slideHeightPt: size.height, slides, media };
+}
