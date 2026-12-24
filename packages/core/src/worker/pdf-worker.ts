@@ -1,6 +1,7 @@
 import { toVellumError, VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
+import { optimizePdfBytes } from "../pdf-optimizer.js";
 import type { SaveDocumentOptions } from "../types.js";
 import {
   addStoreAnnotation,
@@ -297,12 +298,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           annotations,
           request.options,
         );
-        const pdfBytes = exportWithOptionalEncryption(
-          pdfium,
-          docHandle,
-          rawPdfBytes,
-          request.options,
-        );
+        const maybeOpt = request.options?.optimize
+          ? (optimizePdfBytes(new Uint8Array(rawPdfBytes), request.options.optimize).bytes
+              .buffer as ArrayBuffer)
+          : rawPdfBytes;
+        const pdfBytes = exportWithOptionalEncryption(pdfium, docHandle, maybeOpt, request.options);
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
         ]);
