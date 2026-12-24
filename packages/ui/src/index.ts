@@ -1,5 +1,10 @@
 export * from "@vellum/core";
 export {
+  VellumWorkspaceElement,
+  WorkspaceState,
+  type WorkspaceTab,
+} from "./components/vellum-workspace.js";
+export {
   AnnotationController,
   type AnnotationTool,
 } from "./controllers/annotation-controller.js";
