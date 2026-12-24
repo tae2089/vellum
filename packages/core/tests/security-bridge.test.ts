@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { VellumCoreModule } from "../src/worker/pdfium-types.js";
 import {
   redactContentStreamViaRust,
+  validatePdfComplianceViaRust,
   verifyPdfSignaturesViaRust,
 } from "../src/worker/security-bridge.js";
 
@@ -76,6 +77,26 @@ function createMockCoreModule(): { mod: VellumCoreModule; allocations: number } 
         }),
       );
     },
+    _vellum_rs_validate_pdf_compliance(bytesPtr: number, len: number) {
+      const text = decoder.decode(heap.subarray(bytesPtr, bytesPtr + len));
+      const hasStruct = text.includes("/StructTreeRoot");
+      return allocCString(
+        JSON.stringify({
+          isPdfaCompliant: text.includes("pdfaid:part"),
+          isPdfuaCompliant: hasStruct,
+          hasXmpMetadata: text.includes("xmpmeta"),
+          hasOutputIntents: text.includes("/OutputIntents"),
+          fontDescriptorCount: 0,
+          embeddedFontCount: 0,
+          hasStructTreeRoot: hasStruct,
+          isMarked: text.includes("/Marked true"),
+          hasDocumentLang: text.includes("/Lang"),
+          figureCount: 0,
+          figureMissingAltCount: 0,
+          issues: [],
+        }),
+      );
+    },
     _vellum_rs_redact_content_stream(streamPtr: number, targetPtr: number) {
       const stream = readCString(streamPtr);
       const target = readCString(targetPtr);
@@ -118,6 +139,16 @@ describe("security-bridge", () => {
 
     expect(result.replacements).toBe(1);
     expect(result.stream).toBe("BT (Keep End) Tj ET");
+    expect(mock.allocations).toBe(0);
+  });
+
+  it("validates PDF/A & PDF/UA compliance through Rust WASM and frees all allocations", () => {
+    const mock = createMockCoreModule();
+    const pdf = encoder.encode("%PDF-1.7 pdfaid:part /StructTreeRoot /Marked true /Lang (ko)");
+    const report = validatePdfComplianceViaRust(mock.mod, pdf);
+
+    expect(report.isPdfaCompliant).toBe(true);
+    expect(report.isPdfuaCompliant).toBe(true);
     expect(mock.allocations).toBe(0);
   });
 });

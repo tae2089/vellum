@@ -31,6 +31,13 @@ export {
   canEditAnnotation,
 } from "./collaboration.js";
 export {
+  type ComplianceProfile,
+  type ComplianceSeverity,
+  type PdfComplianceIssue,
+  type PdfComplianceReport,
+  validatePdfCompliance,
+} from "./compliance.js";
+export {
   type ContentEditCommand,
   ContentEditHistory,
   type ContentEditHistoryState,

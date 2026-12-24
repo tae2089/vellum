@@ -1,6 +1,7 @@
 pub mod annotation;
 mod cms_parse;
 pub mod cms_verify;
+pub mod compliance;
 pub mod content_stream;
 pub mod document;
 pub mod history;
@@ -21,6 +22,10 @@ mod xfdf_parse;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
 pub use cms_verify::{CmsVerifyOutcome, verify_cms_signature};
+pub use compliance::{
+    ComplianceIssue, ComplianceProfile, ComplianceSeverity, PdfComplianceReport,
+    validate_pdf_compliance,
+};
 pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
 pub use history::AnnotationCommand;
