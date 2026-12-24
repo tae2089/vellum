@@ -1,4 +1,6 @@
 pub mod annotation;
+mod cms_parse;
+pub mod cms_verify;
 pub mod content_stream;
 pub mod document;
 pub mod history;
@@ -8,6 +10,7 @@ pub mod office;
 pub mod search;
 pub mod search_index;
 pub mod sha256;
+mod signature_multi;
 pub mod signature_verify;
 pub mod x509;
 mod x509_chain;
@@ -17,6 +20,7 @@ mod xfdf_import;
 mod xfdf_parse;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
+pub use cms_verify::{CmsVerifyOutcome, verify_cms_signature};
 pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
 pub use history::AnnotationCommand;
