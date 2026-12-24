@@ -64,6 +64,13 @@ export {
   type VellumUiMessages,
 } from "./i18n.js";
 export {
+  isLinearizedPdfHeader,
+  RangeChunkReader,
+  type RangeChunkReaderInitResult,
+  type RangeChunkReaderOptions,
+  type RangeChunkReaderStats,
+} from "./range-chunk-reader.js";
+export {
   computeVisibleTiles,
   makeTileKey,
   shouldUseTiledRendering,

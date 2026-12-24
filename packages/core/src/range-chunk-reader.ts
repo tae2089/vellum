@@ -1,0 +1,278 @@
+import { VellumError } from "./errors.js";
+
+const DEFAULT_CHUNK_SIZE = 256 * 1024;
+const DEFAULT_MAX_CACHED_CHUNKS = 32;
+const HEADER_INSPECT_BYTES = 2048;
+
+export interface RangeChunkReaderOptions {
+  url: string;
+  chunkSize?: number;
+  maxCachedChunks?: number;
+  headers?: Record<string, string>;
+  credentials?: RequestCredentials;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
+export interface RangeChunkReaderInitResult {
+  totalSize: number;
+  rangeSupported: boolean;
+  linearized: boolean;
+}
+
+export interface RangeChunkReaderStats {
+  totalSize: number;
+  chunkSize: number;
+  cachedChunks: number;
+  rangeSupported: boolean;
+  fallbackLoaded: boolean;
+  bytesFetched: number;
+  requestCount: number;
+}
+
+export function isLinearizedPdfHeader(bytes: Uint8Array): boolean {
+  const sample = bytes.subarray(0, Math.min(bytes.byteLength, HEADER_INSPECT_BYTES));
+  const text = new TextDecoder("latin1").decode(sample);
+  return text.startsWith("%PDF-") && text.includes("/Linearized");
+}
+
+function mergeHeaders(
+  base: Record<string, string> | undefined,
+  extra: Record<string, string>,
+): Record<string, string> {
+  return { ...(base ?? {}), ...extra };
+}
+
+export class RangeChunkReader {
+  private readonly url: string;
+  private readonly chunkSize: number;
+  private readonly maxCachedChunks: number;
+  private readonly headers?: Record<string, string>;
+  private readonly credentials?: RequestCredentials;
+  private readonly signal?: AbortSignal;
+  private readonly fetchFn: typeof fetch;
+
+  private readonly cache = new Map<number, Uint8Array>();
+  private readonly inFlight = new Map<number, Promise<Uint8Array>>();
+  private fullBuffer: Uint8Array | null = null;
+  private totalSize = 0;
+  private rangeSupported = false;
+  private linearized = false;
+  private initialized = false;
+  private bytesFetched = 0;
+  private requestCount = 0;
+
+  constructor(options: RangeChunkReaderOptions) {
+    this.url = options.url;
+    this.chunkSize = Math.max(1024, Math.floor(options.chunkSize ?? DEFAULT_CHUNK_SIZE));
+    this.maxCachedChunks = Math.max(
+      2,
+      Math.floor(options.maxCachedChunks ?? DEFAULT_MAX_CACHED_CHUNKS),
+    );
+    this.headers = options.headers;
+    this.credentials = options.credentials;
+    this.signal = options.signal;
+    this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  async init(): Promise<RangeChunkReaderInitResult> {
+    if (this.initialized) {
+      return {
+        totalSize: this.totalSize,
+        rangeSupported: this.rangeSupported,
+        linearized: this.linearized,
+      };
+    }
+
+    const probe = await this.tryHeadProbe();
+    if (probe?.acceptsRanges && probe.totalSize > 0) {
+      this.totalSize = probe.totalSize;
+      this.rangeSupported = true;
+      const firstChunk = await this.fetchChunk(0);
+      if (this.rangeSupported) {
+        this.linearized = isLinearizedPdfHeader(firstChunk);
+        this.initialized = true;
+        return {
+          totalSize: this.totalSize,
+          rangeSupported: true,
+          linearized: this.linearized,
+        };
+      }
+    }
+
+    await this.loadFullFallback();
+    this.initialized = true;
+    return {
+      totalSize: this.totalSize,
+      rangeSupported: false,
+      linearized: this.linearized,
+    };
+  }
+
+  /**
+   * Reads a byte range suitable for PDFium's FPDF_LoadCustomDocument GetBlock callback.
+   */
+  async readSlice(offset: number, length: number): Promise<Uint8Array> {
+    if (!this.initialized) {
+      await this.init();
+    }
+    const start = Math.max(0, Math.floor(offset));
+    const requested = Math.max(0, Math.floor(length));
+    if (start >= this.totalSize || requested === 0) {
+      return new Uint8Array(0);
+    }
+    const end = Math.min(this.totalSize, start + requested);
+    const actualLength = end - start;
+
+    if (this.fullBuffer) {
+      return this.fullBuffer.slice(start, end);
+    }
+
+    const out = new Uint8Array(actualLength);
+    let written = 0;
+
+    while (written < actualLength) {
+      const cursor = start + written;
+      const chunkIndex = Math.floor(cursor / this.chunkSize);
+      const chunk = await this.fetchChunk(chunkIndex);
+      const fallback = this.getFallbackSlice(start, end);
+      if (fallback) return fallback;
+      const chunkOffset = cursor - chunkIndex * this.chunkSize;
+      const available = chunk.byteLength - chunkOffset;
+      if (available <= 0) break;
+      const toCopy = Math.min(available, actualLength - written);
+      out.set(chunk.subarray(chunkOffset, chunkOffset + toCopy), written);
+      written += toCopy;
+    }
+
+    return written === actualLength ? out : out.subarray(0, written);
+  }
+
+  getStats(): RangeChunkReaderStats {
+    return {
+      totalSize: this.totalSize,
+      chunkSize: this.chunkSize,
+      cachedChunks: this.cache.size,
+      rangeSupported: this.rangeSupported,
+      fallbackLoaded: this.fullBuffer !== null,
+      bytesFetched: this.bytesFetched,
+      requestCount: this.requestCount,
+    };
+  }
+
+  clear(): void {
+    this.cache.clear();
+    this.inFlight.clear();
+    this.fullBuffer = null;
+  }
+
+  private buildInit(extraHeaders?: Record<string, string>): RequestInit {
+    const init: RequestInit = {};
+    if (extraHeaders) {
+      init.headers = mergeHeaders(this.headers, extraHeaders);
+    } else if (this.headers) {
+      init.headers = this.headers;
+    }
+    if (this.credentials) init.credentials = this.credentials;
+    if (this.signal) init.signal = this.signal;
+    return init;
+  }
+
+  private async tryHeadProbe(): Promise<{ acceptsRanges: boolean; totalSize: number } | null> {
+    try {
+      this.requestCount += 1;
+      const res = await this.fetchFn(this.url, { ...this.buildInit(), method: "HEAD" });
+      if (!res.ok) return null;
+      const acceptRanges = (res.headers.get("accept-ranges") ?? "").toLowerCase();
+      const rawLength = Number(res.headers.get("content-length") ?? "0");
+      if (!Number.isFinite(rawLength) || rawLength <= 0) return null;
+      return {
+        acceptsRanges: acceptRanges.includes("bytes"),
+        totalSize: Math.floor(rawLength),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchChunk(chunkIndex: number): Promise<Uint8Array> {
+    const cached = this.cache.get(chunkIndex);
+    if (cached) {
+      this.cache.delete(chunkIndex);
+      this.cache.set(chunkIndex, cached);
+      return cached;
+    }
+
+    const pending = this.inFlight.get(chunkIndex);
+    if (pending) return pending;
+
+    const promise = this.downloadChunk(chunkIndex).finally(() => {
+      this.inFlight.delete(chunkIndex);
+    });
+    this.inFlight.set(chunkIndex, promise);
+    return promise;
+  }
+
+  private async downloadChunk(chunkIndex: number): Promise<Uint8Array> {
+    const start = chunkIndex * this.chunkSize;
+    const end = Math.min(start + this.chunkSize - 1, this.totalSize - 1);
+    this.requestCount += 1;
+
+    const res = await this.fetchFn(this.url, this.buildInit({ range: `bytes=${start}-${end}` }));
+
+    if (res.status === 200) {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      this.applyFullFallback(bytes);
+      return bytes.subarray(start, Math.min(end + 1, bytes.byteLength));
+    }
+
+    if (res.status !== 206) {
+      throw new VellumError(
+        "FETCH_FAILED",
+        `Range request failed (${res.status}) for ${this.url}`,
+        { details: { status: res.status, start, end } },
+      );
+    }
+
+    const chunk = new Uint8Array(await res.arrayBuffer());
+    this.bytesFetched += chunk.byteLength;
+    this.putCache(chunkIndex, chunk);
+    return chunk;
+  }
+
+  private async loadFullFallback(): Promise<void> {
+    this.requestCount += 1;
+    const res = await this.fetchFn(this.url, this.buildInit());
+    if (!res.ok) {
+      throw new VellumError(
+        "FETCH_FAILED",
+        `Failed to fetch document (${res.status} ${res.statusText}): ${this.url}`,
+        { details: { status: res.status, url: this.url } },
+      );
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    this.applyFullFallback(bytes);
+  }
+
+  private applyFullFallback(bytes: Uint8Array): void {
+    this.fullBuffer = bytes;
+    this.totalSize = bytes.byteLength;
+    this.rangeSupported = false;
+    this.bytesFetched += bytes.byteLength;
+    this.linearized = isLinearizedPdfHeader(bytes);
+    this.cache.clear();
+  }
+
+  private getFallbackSlice(start: number, end: number): Uint8Array | null {
+    return this.fullBuffer ? this.fullBuffer.slice(start, end) : null;
+  }
+
+  private putCache(chunkIndex: number, chunk: Uint8Array): void {
+    this.cache.set(chunkIndex, chunk);
+    while (this.cache.size > this.maxCachedChunks) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
+    }
+  }
+}
