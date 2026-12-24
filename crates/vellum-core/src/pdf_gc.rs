@@ -1,0 +1,235 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+use crate::sha256::{Sha256, digest_hex};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateStreamMapping {
+    pub duplicate_obj: u32,
+    pub canonical_obj: u32,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfGcReport {
+    pub total_objects: usize,
+    pub reachable_objects: usize,
+    pub unreachable_object_numbers: Vec<u32>,
+    pub duplicate_streams: Vec<DuplicateStreamMapping>,
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from >= haystack.len() || haystack.len() - from < needle.len() {
+        return None;
+    }
+    haystack[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|rel| from + rel)
+}
+
+fn is_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0c | 0x00)
+}
+
+fn parse_indirect_objects(pdf: &[u8]) -> BTreeMap<u32, &[u8]> {
+    let mut map = BTreeMap::new();
+    let mut i = 0;
+    while i < pdf.len() {
+        if pdf[i].is_ascii_digit() {
+            let at_boundary = i == 0 || !pdf[i - 1].is_ascii_alphanumeric();
+            if at_boundary
+                && let Some((obj_num, header_end)) = parse_obj_header(pdf, i)
+                && let Some(end_pos) = find_bytes(pdf, b"endobj", header_end)
+            {
+                let body = &pdf[header_end..end_pos];
+                map.insert(obj_num, body);
+                i = end_pos + b"endobj".len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    map
+}
+
+fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let s = std::str::from_utf8(&bytes[start..i]).ok()?;
+    let val = s.parse::<u32>().ok()?;
+    Some((val, i))
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && is_ws(bytes[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn parse_obj_header(bytes: &[u8], start: usize) -> Option<(u32, usize)> {
+    let (obj_num, i1) = parse_uint(bytes, start)?;
+    let i2 = skip_ws(bytes, i1);
+    if i2 == i1 {
+        return None;
+    }
+    let (_gen, i3) = parse_uint(bytes, i2)?;
+    let i4 = skip_ws(bytes, i3);
+    if i4 == i3 || !bytes[i4..].starts_with(b"obj") {
+        return None;
+    }
+    let after = i4 + 3;
+    if bytes.get(after).is_some_and(|b| !is_ws(*b) && *b != b'<') {
+        return None;
+    }
+    Some((obj_num, after))
+}
+
+fn extract_refs(slice: &[u8]) -> Vec<u32> {
+    let mut refs = Vec::new();
+    let mut i = 0;
+    while i < slice.len() {
+        if slice[i].is_ascii_digit()
+            && (i == 0 || !slice[i - 1].is_ascii_alphanumeric())
+            && let Some((obj_num, i1)) = parse_uint(slice, i)
+        {
+            let i2 = skip_ws(slice, i1);
+            if i2 > i1
+                && let Some((_gen, i3)) = parse_uint(slice, i2)
+            {
+                let i4 = skip_ws(slice, i3);
+                if i4 > i3
+                    && slice.get(i4) == Some(&b'R')
+                    && slice.get(i4 + 1).is_none_or(|b| !b.is_ascii_alphanumeric())
+                {
+                    refs.push(obj_num);
+                    i = i4 + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    refs
+}
+
+fn extract_trailer_roots(pdf: &[u8]) -> Vec<u32> {
+    let mut roots = Vec::new();
+    let mut from = 0;
+    while let Some(pos) = find_bytes(pdf, b"trailer", from) {
+        let end = find_bytes(pdf, b">>", pos).map_or(pdf.len(), |p| (p + 2).min(pdf.len()));
+        let window = &pdf[pos..end];
+        for key in [
+            b"/Root".as_slice(),
+            b"/Info".as_slice(),
+            b"/Encrypt".as_slice(),
+        ] {
+            if let Some(kpos) = find_bytes(window, key, 0) {
+                let slice = &window[kpos + key.len()..];
+                if let Some(r) = extract_refs(slice).first().copied() {
+                    roots.push(r);
+                }
+            }
+        }
+        from = end;
+    }
+    roots
+}
+
+fn extract_stream_payload(body: &[u8]) -> Option<&[u8]> {
+    let sp = find_bytes(body, b"stream", 0)?;
+    if sp > 0 && body[sp - 1].is_ascii_alphabetic() {
+        return None;
+    }
+    let mut data_start = sp + b"stream".len();
+    if body.get(data_start) == Some(&b'\r') {
+        data_start += 1;
+    }
+    if body.get(data_start) == Some(&b'\n') {
+        data_start += 1;
+    }
+    let end_pos = find_bytes(body, b"endstream", data_start)?;
+    let mut slice = &body[data_start..end_pos];
+    while matches!(slice.last(), Some(b'\n' | b'\r')) {
+        slice = &slice[..slice.len() - 1];
+    }
+    Some(slice)
+}
+
+fn dict_portion(body: &[u8]) -> &[u8] {
+    find_bytes(body, b"stream", 0).map_or(body, |pos| &body[..pos])
+}
+
+/// Analyzes indirect PDF objects for BFS reachability from trailer roots and
+/// detects duplicate stream payloads using zero-dependency FIPS 180-4 SHA-256.
+#[must_use]
+pub fn analyze_pdf_gc(pdf_bytes: &[u8]) -> PdfGcReport {
+    let objects = parse_indirect_objects(pdf_bytes);
+    let mut roots = extract_trailer_roots(pdf_bytes);
+    if roots.is_empty()
+        && let Some((&first_obj, _)) = objects.iter().next()
+    {
+        roots.push(first_obj);
+    }
+
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    for r in roots {
+        if objects.contains_key(&r) && visited.insert(r) {
+            queue.push_back(r);
+        }
+    }
+    while let Some(obj_num) = queue.pop_front() {
+        if let Some(body) = objects.get(&obj_num) {
+            for target in extract_refs(dict_portion(body)) {
+                if objects.contains_key(&target) && visited.insert(target) {
+                    queue.push_back(target);
+                }
+            }
+        }
+    }
+
+    let unreachable_object_numbers: Vec<u32> = objects
+        .keys()
+        .copied()
+        .filter(|id| !visited.contains(id))
+        .collect();
+
+    let mut seen_hashes: HashMap<String, u32> = HashMap::new();
+    let mut duplicate_streams = Vec::new();
+    for (&obj_num, body) in &objects {
+        if !visited.contains(&obj_num) {
+            continue;
+        }
+        if let Some(payload) = extract_stream_payload(body) {
+            let mut hasher = Sha256::new();
+            hasher.update(payload);
+            let hash = digest_hex(&hasher.finalize());
+            if let Some(&canonical_obj) = seen_hashes.get(&hash) {
+                duplicate_streams.push(DuplicateStreamMapping {
+                    duplicate_obj: obj_num,
+                    canonical_obj,
+                    sha256: hash,
+                });
+            } else {
+                seen_hashes.insert(hash, obj_num);
+            }
+        }
+    }
+
+    PdfGcReport {
+        total_objects: objects.len(),
+        reachable_objects: visited.len(),
+        unreachable_object_numbers,
+        duplicate_streams,
+    }
+}

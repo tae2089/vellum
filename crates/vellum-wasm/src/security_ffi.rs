@@ -2,7 +2,7 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 
 use vellum_core::{
-    redact_content_stream_text, validate_pdf_compliance, verify_pdf_signatures,
+    analyze_pdf_gc, redact_content_stream_text, validate_pdf_compliance, verify_pdf_signatures,
     verify_pdf_signatures_with_options,
 };
 
@@ -86,6 +86,23 @@ pub unsafe extern "C" fn vellum_rs_validate_pdf_compliance(
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
     let report = validate_pdf_compliance(slice);
+    match serde_json::to_string(&report) {
+        Ok(json) => into_c_string(json),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Analyzes indirect PDF objects for reachability GC and SHA-256 duplicate streams.
+///
+/// # Safety
+/// If non-null, `bytes_ptr` must point to at least `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_analyze_pdf_gc(bytes_ptr: *const u8, len: usize) -> *mut c_char {
+    if bytes_ptr.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
+    let report = analyze_pdf_gc(slice);
     match serde_json::to_string(&report) {
         Ok(json) => into_c_string(json),
         Err(_) => std::ptr::null_mut(),

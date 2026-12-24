@@ -8,6 +8,7 @@ pub mod history;
 pub mod image_url;
 mod mini_regex;
 pub mod office;
+pub mod pdf_gc;
 pub mod search;
 pub mod search_index;
 pub mod sha256;
@@ -33,6 +34,7 @@ pub use image_url::is_safe_annotation_image_data_url;
 pub use office::{
     OfficeBlock, OfficeDocumentIr, OfficeFormat, OfficePage, parse_docx_xml, parse_hwpx_xml,
 };
+pub use pdf_gc::{DuplicateStreamMapping, PdfGcReport, analyze_pdf_gc};
 pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
 pub use signature_verify::{
