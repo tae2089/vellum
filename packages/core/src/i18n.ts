@@ -123,6 +123,10 @@ export interface VellumUiMessages {
   fieldReadOnly: string;
   deleteField: string;
   xfaReadOnlyNotice: string;
+  docxEditorTitle: string;
+  docxEditorSave: string;
+  docxEditorCancel: string;
+  docxEditorParagraph: string;
 }
 
 export interface VellumMessages {

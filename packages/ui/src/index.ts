@@ -8,6 +8,10 @@ export {
   type SelectedContentTarget,
   VellumContentEditOverlayElement,
 } from "./components/content-edit-overlay.js";
+export {
+  type DocxEditorParagraphItem,
+  VellumDocxEditorOverlayElement,
+} from "./components/docx-editor-overlay.js";
 export { VellumEncryptionDialogElement } from "./components/encryption-dialog.js";
 export { VellumFormBuilderElement } from "./components/form-builder.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";

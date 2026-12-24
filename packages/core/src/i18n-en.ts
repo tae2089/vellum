@@ -135,5 +135,9 @@ export const enMessages: VellumMessages = {
     fieldReadOnly: "Read Only",
     deleteField: "Delete Field",
     xfaReadOnlyNotice: "Dynamic XFA forms are displayed in read-only compatibility mode.",
+    docxEditorTitle: "DOCX Inline Editor",
+    docxEditorSave: "Save DOCX",
+    docxEditorCancel: "Cancel",
+    docxEditorParagraph: "Paragraph",
   },
 };
