@@ -244,3 +244,10 @@ export {
   type WorkerPoolStats,
   type WorkerTaskPriority,
 } from "./worker/worker-pool.js";
+export {
+  detectXfaInPdf,
+  parseXfaXml,
+  type XfaDocumentResult,
+  type XfaFieldItem,
+  type XfaFieldType,
+} from "./xfa-parser.js";
