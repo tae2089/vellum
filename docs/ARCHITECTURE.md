@@ -209,6 +209,11 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - `convertToPdfA2b` (`packages/core/src/pdfa-converter.ts`): injects XMP `pdfaid:part="2"`/`conformance="B"`, sRGB `/OutputIntents` (`/GTS_PDFA1`), `/MarkInfo << /Marked true >>`, `/Lang`, and strips `/Encrypt` & JavaScript actions
   - Zero-`eval` AcroForm JS sandbox (`packages/core/src/acroform-js.ts`): `AFSimple_Calculate`, `AFNumber_Format`, `AFPercent_Format`, `AFRange_Validate`, recursive-descent arithmetic, and injection blocking
   - Rich `<vellum-docx-editor-overlay>` (underline, alignment, add/delete paragraph, local undo/redo), split/extended `dxf-adapter.ts` (layers + `LWPOLYLINE`) and `dicom-adapter.ts` (12/16-bit Window/Level LUT + HU readout), and Playwright E2E (`phase29-advanced-extensions.spec.ts`)
+- **Phase 30 — Engine Performance: Bundle Slimming, Worker Offloading & Rust WASM GC** (Done)
+  - `"sideEffects": false` on `@vellum/core`/`@vellum/react`/`@vellum/vue`, subpath `exports` (`./pdfa`, `./acroform-js`, `./optimizer`, `./signing`, `./compliance`, `./diff`, `./adapters/cad`, `./adapters/dicom`), and `LazyDocumentAdapter` dynamic-import splitting for HWP, DOCX, XLSX, PPTX, Office XML, Email, and TIFF
+  - Measured `apps/demo-react` main JS bundle: **559 KB → 481 KB (-78 KB / -14.0%)**, gzip **161.6 KB → 136.1 KB (-25.5 KB / -15.8%)**
+  - Worker-offloaded `validateCompliance()`, `optimizeDocument()`, and `convertToPdfA2b()` RPCs with zero-copy `Transferable` `ArrayBuffer` (`pdf-worker-ops.ts`, `worker-client-ops.ts`, `engine-pdf-ops.ts`)
+  - Pure-Rust `pdf_gc.rs` (BFS reachability + SHA-256 duplicate stream detection reusing `sha256.rs`) exposed via `vellum_rs_analyze_pdf_gc` FFI and optional Worker bridge (`security-bridge.ts`), verified by `phase30-engine-performance.spec.ts`
 
 ### Future Roadmap
 
