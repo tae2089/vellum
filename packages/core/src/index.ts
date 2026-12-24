@@ -44,6 +44,10 @@ export {
 } from "./adapters/extension-plugins.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
+export {
+  LazyDocumentAdapter,
+  type LazyDocumentAdapterConfig,
+} from "./adapters/lazy-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
 export {
   drawPptxPresetShape,
