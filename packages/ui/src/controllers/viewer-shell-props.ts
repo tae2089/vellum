@@ -21,6 +21,8 @@ export interface ViewerShellHost {
   sidebarTab: SidebarTab;
   searchOpen: boolean;
   signatureModalOpen: boolean;
+  passwordModalOpen: boolean;
+  passwordError: string;
   redacting: boolean;
   theme: "light" | "dark";
   pageTexts: Map<number, PageTextContent>;
@@ -45,6 +47,8 @@ export interface ViewerShellHost {
   openSignatureModal: () => void;
   applySignature: (dataUrl: string) => void;
   closeSignatureModal: () => void;
+  submitPassword: (password: string) => void;
+  cancelPassword: () => void;
   emitMutation: (promise: Promise<unknown>) => void;
   applyRedactions: () => Promise<unknown>;
   exportXfdf: () => void;
@@ -63,6 +67,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     sidebarTab: host.sidebarTab,
     searchOpen: host.searchOpen,
     signatureModalOpen: host.signatureModalOpen,
+    passwordModalOpen: host.passwordModalOpen,
+    passwordError: host.passwordError,
     redacting: host.redacting,
     theme: host.theme,
     pageTexts: host.pageTexts,
@@ -126,6 +132,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     },
     onSignatureApply: host.applySignature,
     onSignatureClose: host.closeSignatureModal,
+    onPasswordSubmit: host.submitPassword,
+    onPasswordCancel: host.cancelPassword,
     onNoteTextChange: (text) => {
       host.annotations.noteText = text;
     },
