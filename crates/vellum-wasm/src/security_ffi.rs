@@ -1,0 +1,82 @@
+use std::ffi::CStr;
+use std::os::raw::c_char;
+
+use vellum_core::{redact_content_stream_text, verify_pdf_signatures};
+
+use crate::into_c_string;
+
+/// Inspects raw PDF bytes for `/ByteRange` + `/Contents` digital signatures and returns JSON.
+///
+/// # Safety
+/// If non-null, `bytes_ptr` must point to at least `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_verify_pdf_signatures(
+    bytes_ptr: *const u8,
+    len: usize,
+) -> *mut c_char {
+    if bytes_ptr.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, len) };
+    let report = verify_pdf_signatures(slice);
+    match serde_json::to_string(&report) {
+        Ok(json) => into_c_string(json),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Redacts matching target substrings inside PDF `BT ... ET` literal strings and returns JSON.
+///
+/// # Safety
+/// If non-null, `stream_ptr` and `target_ptr` must be valid NUL-terminated UTF-8 C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_redact_content_stream(
+    stream_ptr: *const c_char,
+    target_ptr: *const c_char,
+) -> *mut c_char {
+    if stream_ptr.is_null() || target_ptr.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(stream) = (unsafe { CStr::from_ptr(stream_ptr) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(target) = (unsafe { CStr::from_ptr(target_ptr) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let (rewritten, replacements) = redact_content_stream_text(stream, target);
+    let response = serde_json::json!({
+        "stream": rewritten,
+        "replacements": replacements,
+    });
+    into_c_string(response.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CString;
+
+    use super::*;
+    use crate::vellum_rs_free_string;
+
+    #[test]
+    fn security_ffi_verifies_and_redacts() {
+        let pdf = b"%PDF-1.7\n%%EOF";
+        let stream = CString::new("BT (Token 1234 Keep) Tj ET").expect("stream");
+        let target = CString::new("1234 ").expect("target");
+
+        unsafe {
+            let sig_ptr = vellum_rs_verify_pdf_signatures(pdf.as_ptr(), pdf.len());
+            assert!(!sig_ptr.is_null());
+            let sig_json = CStr::from_ptr(sig_ptr).to_str().expect("json");
+            assert!(sig_json.contains("\"hasSignatures\":false"));
+            vellum_rs_free_string(sig_ptr);
+
+            let red_ptr = vellum_rs_redact_content_stream(stream.as_ptr(), target.as_ptr());
+            assert!(!red_ptr.is_null());
+            let red_json = CStr::from_ptr(red_ptr).to_str().expect("json");
+            assert!(red_json.contains("\"replacements\":1"));
+            assert!(red_json.contains("(Token Keep)"));
+            vellum_rs_free_string(red_ptr);
+        }
+    }
+}
