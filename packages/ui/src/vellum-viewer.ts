@@ -2,12 +2,14 @@ import {
   type DocumentSource,
   getMessages,
   type PageInfo,
+  type PageTextContent,
   VellumEngine,
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { renderTextLayer } from "./components/text-layer.js";
 import { renderViewerSidebar, type SidebarTab } from "./components/viewer-sidebar.js";
 import { renderViewerToolbar } from "./components/viewer-toolbar.js";
 import {
@@ -51,6 +53,8 @@ export class VellumViewerElement extends LitElement {
   private observer: IntersectionObserver | null = null;
   private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
   private readonly inflightPages = new Set<number>();
+  private readonly pageTexts = new Map<number, PageTextContent>();
+  private readonly inflightTexts = new Set<number>();
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -69,6 +73,8 @@ export class VellumViewerElement extends LitElement {
     this.observer?.disconnect();
     this.pageCache.clear();
     this.inflightPages.clear();
+    this.pageTexts.clear();
+    this.inflightTexts.clear();
     this.unsubscribe?.();
     this.engine?.dispose();
   }
@@ -91,6 +97,8 @@ export class VellumViewerElement extends LitElement {
 
   async loadDocument(source: DocumentSource): Promise<void> {
     this.clearPageCache();
+    this.pageTexts.clear();
+    this.inflightTexts.clear();
     try {
       const doc = await this.engine.load(source);
       this.dispatchEvent(
@@ -168,10 +176,25 @@ export class VellumViewerElement extends LitElement {
     try {
       await this.engine.renderPage(pageIndex, canvas);
       this.pageCache.markRendered(pageIndex, canvas);
+      void this.loadPageText(pageIndex);
     } catch {
       this.pageCache.remove(pageIndex);
     } finally {
       this.inflightPages.delete(pageIndex);
+    }
+  }
+
+  private async loadPageText(pageIndex: number): Promise<void> {
+    if (this.pageTexts.has(pageIndex) || this.inflightTexts.has(pageIndex)) return;
+    this.inflightTexts.add(pageIndex);
+    try {
+      const content = await this.engine.getPageText(pageIndex);
+      this.pageTexts.set(pageIndex, content);
+      this.requestUpdate();
+    } catch {
+      // Ignore individual text extraction failures
+    } finally {
+      this.inflightTexts.delete(pageIndex);
     }
   }
 
@@ -265,6 +288,7 @@ export class VellumViewerElement extends LitElement {
         (page) => html`
           <div class="page-slot" data-page=${page.pageIndex} style=${this.getPageBoxStyle(page)}>
             <canvas></canvas>
+            ${renderTextLayer(this.pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
           </div>
         `,
       );
