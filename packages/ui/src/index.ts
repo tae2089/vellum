@@ -10,6 +10,7 @@ export {
   renderMeasurementShapes,
   VellumMeasurementLayerElement,
 } from "./components/measurement-layer.js";
+export { VellumSignerWorkflowPanelElement } from "./components/signer-workflow-panel.js";
 export {
   type DiffViewMode,
   formatDiffSummary,

@@ -120,6 +120,18 @@ export {
   type RangeChunkReaderStats,
 } from "./range-chunk-reader.js";
 export {
+  type CompleteFieldOptions,
+  type Pkcs7SignerHook,
+  type Pkcs7SignRequest,
+  type Pkcs7SignResult,
+  type SignatureFieldType,
+  type SignerField,
+  type SignerRole,
+  SignerWorkflowController,
+  type SignerWorkflowListener,
+  type SignerWorkflowSnapshot,
+} from "./signer-workflow.js";
+export {
   computeVisibleTiles,
   makeTileKey,
   shouldUseTiledRendering,
