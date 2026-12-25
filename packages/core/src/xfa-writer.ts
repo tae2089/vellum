@@ -1,8 +1,22 @@
 import { VellumError } from "./errors.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { assertUnencryptedPdf } from "./pdf-page-tree.js";
+import {
+  extractFirstTrailerIdHex,
+  generateFreshPdfIdHex,
+  mergeTrailerMeta,
+  type TrailerMeta,
+} from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { assertWellFormedXml, findExactTagSpans, validateTagName } from "./xfa-xml-scan.js";
+import {
+  assertValidXmlText,
+  assertWellFormedXml,
+  findExactTagSpans,
+  findFirstDataElementSpan,
+  hasChildXmlElement,
+  validateTagName,
+} from "./xfa-xml-scan.js";
 
 export { assertWellFormedXml };
 
@@ -25,11 +39,18 @@ function escapeXmlText(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
+function buildSelfClosingWithValue(openTag: string, key: string, escapedVal: string): string {
+  // Preserve attributes such as unit="USD" when expanding <amount unit="USD"/> (#1009).
+  const attrs = openTag.slice(1 + key.length, openTag.lastIndexOf("/")).trimEnd();
+  return `<${key}${attrs}>${escapedVal}</${key}>`;
+}
+
 function updateDataInner(dataInner: string, values: Record<string, string>): string {
   let out = dataInner;
   const additions: string[] = [];
   for (const [rawKey, rawVal] of Object.entries(values)) {
     const key = validateTagName(rawKey);
+    assertValidXmlText(rawVal, `field "${key}"`);
     const escapedVal = escapeXmlText(rawVal);
     const spans = findExactTagSpans(out, key);
     if (spans.length > 1) {
@@ -40,8 +61,21 @@ function updateDataInner(dataInner: string, values: Record<string, string>): str
     }
     if (spans.length === 1 && spans[0]) {
       const span = spans[0];
+      if (!span.selfClosing) {
+        const closeTagLen = `</${key}>`.length;
+        const innerSlice = out.slice(
+          span.openTagEnd,
+          Math.max(span.openTagEnd, span.end - closeTagLen),
+        );
+        if (hasChildXmlElement(innerSlice)) {
+          throw new VellumError(
+            "PAGE_OPERATION_FAILED",
+            `Cannot overwrite XFA group field "${key}" that contains child elements.`,
+          );
+        }
+      }
       const replacement = span.selfClosing
-        ? `<${key}>${escapedVal}</${key}>`
+        ? buildSelfClosingWithValue(out.slice(span.start, span.end), key, escapedVal)
         : `${out.slice(span.start, span.openTagEnd)}${escapedVal}</${key}>`;
       out = out.slice(0, span.start) + replacement + out.slice(span.end);
     } else {
@@ -52,28 +86,26 @@ function updateDataInner(dataInner: string, values: Record<string, string>): str
 }
 
 /**
- * Updates leaf field values inside `<xfa:data>` / `<data>` (paired or self-closing)
- * with exact tag matching, strict XML escaping, and `$`-safe slicing (#742, #800, #822, #838–#840).
+ * Updates leaf field values inside `<xfa:data>` / `<data>` (paired or self-closing) outside XML
+ * comments, preserving attributes, guarding group elements, and rejecting invalid XML chars
+ * (#742, #800, #822, #838–#840, #1007–#1010).
  */
 export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, string>): string {
-  const pairedRe = /<((?:xfa:)?data)(?=[\s>])([^>]*)>([\s\S]*?)<\/\1>/i;
-  const paired = pairedRe.exec(xfaXml);
-  if (paired?.[1] && paired.index !== undefined) {
-    const tag = paired[1];
-    const attrs = paired[2] ?? "";
-    const inner = updateDataInner(paired[3] ?? "", values);
-    const updated = `<${tag}${attrs}>${inner}</${tag}>`;
-    return xfaXml.slice(0, paired.index) + updated + xfaXml.slice(paired.index + paired[0].length);
-  }
-
-  const selfRe = /<((?:xfa:)?data)(?=[\s/])([^>]*)\/\s*>/i;
-  const self = selfRe.exec(xfaXml);
-  if (self?.[1] && self.index !== undefined) {
-    const tag = self[1];
-    const attrs = (self[2] ?? "").trimEnd();
-    const inner = updateDataInner("", values);
-    const updated = `<${tag}${attrs}>${inner}</${tag}>`;
-    return xfaXml.slice(0, self.index) + updated + xfaXml.slice(self.index + self[0].length);
+  const dataSpan = findFirstDataElementSpan(xfaXml);
+  if (dataSpan) {
+    if (dataSpan.selfClosing) {
+      const rawOpen = xfaXml.slice(dataSpan.start, dataSpan.end);
+      const attrs = rawOpen.slice(1 + dataSpan.tag.length, rawOpen.lastIndexOf("/")).trimEnd();
+      const inner = updateDataInner("", values);
+      const updated = `<${dataSpan.tag}${attrs}>${inner}</${dataSpan.tag}>`;
+      return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
+    }
+    const closeLen = `</${dataSpan.tag}>`.length;
+    const openTag = xfaXml.slice(dataSpan.start, dataSpan.openTagEnd);
+    const innerRaw = xfaXml.slice(dataSpan.openTagEnd, dataSpan.end - closeLen);
+    const inner = updateDataInner(innerRaw, values);
+    const updated = `${openTag}${inner}</${dataSpan.tag}>`;
+    return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
   }
 
   const inserted = updateDataInner("", values);
@@ -188,8 +220,11 @@ function appendUpdatedXfaStream(
   }
   const tIdx = tail.lastIndexOf("trailer");
   const slice = tIdx >= 0 ? tail.slice(tIdx) : tail;
-  const size = Math.max(objNum + 1, Number.parseInt(/\/Size\s+(\d+)/.exec(slice)?.[1] ?? "0", 10));
-  const rootRef = /\/Root\s+(\d+\s+\d+\s+R)/.exec(slice)?.[1] ?? "1 0 R";
+  const meta: TrailerMeta = {};
+  mergeTrailerMeta(meta, slice);
+  const idFirstHex = meta.idFirstHex ?? extractFirstTrailerIdHex(slice);
+  const size = Math.max(objNum + 1, meta.size ?? 0);
+  const rootRef = meta.rootRef ?? "1 0 R";
 
   const chunks: Uint8Array[] = [pdfBytes];
   let offset = pdfBytes.byteLength;
@@ -206,7 +241,9 @@ function appendUpdatedXfaStream(
 
   const xrefOff = offset;
   const prevPart = prevXref >= 0 ? ` /Prev ${prevXref}` : "";
-  const trailer = `xref\n${objNum} 1\n${String(objOffset).padStart(10, "0")} 00000 n \ntrailer\n<< /Size ${size} /Root ${rootRef}${prevPart} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
+  const infoPart = meta.infoRef ? ` /Info ${meta.infoRef}` : "";
+  const idPart = idFirstHex ? ` /ID [<${idFirstHex}> <${generateFreshPdfIdHex()}>]` : "";
+  const trailer = `xref\n${objNum} 1\n${String(objOffset).padStart(10, "0")} 00000 n \ntrailer\n<< /Size ${size} /Root ${rootRef}${prevPart}${infoPart}${idPart} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
   push(utf8Enc.encode(trailer));
 
   const out = new Uint8Array(offset);
@@ -220,12 +257,14 @@ function appendUpdatedXfaStream(
 
 /**
  * Updates XFA `<xfa:datasets>` field values inside a PDF using a non-destructive
- * incremental PDF update after decompressing and validating XML well-formedness (#742, #800).
+ * incremental PDF update, refusing encrypted PDFs, preserving `/Info`/`/ID`, and
+ * verifying XML well-formedness (#742, #800, #1010, #1016).
  */
 export function saveXfaValuesToPdf(
   pdfBytes: Uint8Array,
   values: Record<string, string>,
 ): SaveXfaValuesResult {
+  assertUnencryptedPdf(pdfBytes, "save XFA values");
   const { datasetsObj } = findXfaStreamObjNums(pdfBytes);
   if (datasetsObj === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No /XFA datasets stream found in PDF.");
