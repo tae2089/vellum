@@ -206,16 +206,35 @@ interface SecurityHandlerPlan {
   objectKey: (objNum: number, genNum: number) => Uint8Array;
 }
 
+function hasRestrictedPermissions(perms?: PdfEncryptionOptions["permissions"]): boolean {
+  if (!perms) return false;
+  return (
+    perms.print === false ||
+    perms.copy === false ||
+    perms.modify !== true ||
+    perms.annotate !== true
+  );
+}
+
 function buildSecurityPlan(
   algorithm: PdfEncryptionAlgorithm,
   options: PdfEncryptionOptions,
   permissionFlags: number,
   documentId: Uint8Array,
 ): SecurityHandlerPlan {
+  // When permissions are restricted and ownerPassword is empty or equals userPassword,
+  // generate a random owner password so opening as user cannot bypass restrictions (#606).
+  const needsDistinctOwner =
+    hasRestrictedPermissions(options.permissions) &&
+    (!options.ownerPassword || options.ownerPassword === options.userPassword);
+  const effectiveOwnerPassword = needsDistinctOwner
+    ? bytesToHex(randomBytes(16))
+    : options.ownerPassword;
+
   if (algorithm === "aes-256") {
     const e = buildAes256SecurityEntries(
       options.userPassword,
-      options.ownerPassword,
+      effectiveOwnerPassword,
       permissionFlags,
     );
     const hex = (b: Uint8Array): string => bytesToHex(b).toUpperCase();
@@ -234,7 +253,7 @@ function buildSecurityPlan(
       ].join("\n"),
     };
   }
-  const ownerEntry = computeOwnerEntry(options.userPassword, options.ownerPassword);
+  const ownerEntry = computeOwnerEntry(options.userPassword, effectiveOwnerPassword);
   const fileKey = computeFileEncryptionKey(
     options.userPassword,
     ownerEntry,

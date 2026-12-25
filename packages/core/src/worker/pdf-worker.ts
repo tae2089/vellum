@@ -17,7 +17,7 @@ import {
 } from "./annotation-store-bridge.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
-import { exportWithOptionalEncryption } from "./pdf-worker-save.js";
+import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
@@ -215,6 +215,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "deletePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         deletePdfPage(pdfium, docHandle, request.pageIndex, pageCount);
+        runtime.markDirty();
         const { core, storeHandle } = runtime.requireStore();
         remapStoreAnnotationsForDeletePage(core, storeHandle, request.pageIndex);
         runtime.invalidateSearchIndex();
@@ -225,6 +226,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "rotatePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         rotatePdfPage(pdfium, docHandle, request.pageIndex, request.deltaDegrees, pageCount);
+        runtime.markDirty();
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
@@ -232,6 +234,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "movePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         movePdfPage(pdfium, docHandle, request.fromIndex, request.toIndex, pageCount);
+        runtime.markDirty();
         const { core, storeHandle } = runtime.requireStore();
         remapStoreAnnotationsForMovePage(core, storeHandle, request.fromIndex, request.toIndex);
         runtime.invalidateSearchIndex();
@@ -242,6 +245,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "mergeDocument": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
         mergePdfDocument(pdfium, docHandle, new Uint8Array(request.bytes), pageCount);
+        runtime.markDirty();
         runtime.invalidateSearchIndex();
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
@@ -249,38 +253,39 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "saveDocument": {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
+        const passthrough = resolveSignedPdfSaveBytes(
+          runtime.readDocBytes(),
+          runtime.isDirty(),
+          request.options,
+        );
+        if (passthrough) {
+          workerSelf.postMessage(
+            { id: request.id, ok: true, type: "saveDocument", pdfBytes: passthrough },
+            [passthrough],
+          );
+          return;
+        }
         const annotations =
           request.options?.includeAnnotations === true
-            ? (() => {
-                const { core, storeHandle } = runtime.requireStore();
-                return listStoreAnnotations(core, storeHandle);
-              })()
+            ? listStoreAnnotations(runtime.requireStore().core, runtime.requireStore().storeHandle)
             : [];
-        const password = runtime.getPassword();
-        const rawPdfBytes = bakeAnnotationsAndSave(
-          pdfium,
-          docHandle,
-          pages,
-          annotations,
+        const imgs = await prepareAnnotationImages(annotations);
+        const pdfBytes = runWorkerSaveDocument(
+          runtime,
           request.options,
-          password,
-          await prepareAnnotationImages(annotations),
-        );
-        const scrubbed =
-          redactedFieldNames.size > 0
-            ? (scrubRedactedFieldValues(new Uint8Array(rawPdfBytes), redactedFieldNames)
-                .buffer as ArrayBuffer)
-            : rawPdfBytes;
-        const maybeOpt = request.options?.optimize
-          ? (optimizePdfBytes(new Uint8Array(scrubbed), request.options.optimize).bytes
-              .buffer as ArrayBuffer)
-          : scrubbed;
-        const pdfBytes = exportWithOptionalEncryption(
-          pdfium,
-          docHandle,
-          maybeOpt,
-          request.options,
-          password,
+          () =>
+            bakeAnnotationsAndSave(
+              pdfium,
+              docHandle,
+              pages,
+              annotations,
+              request.options,
+              runtime.getPassword(),
+              imgs,
+            ),
+          (b) =>
+            redactedFieldNames.size > 0 ? scrubRedactedFieldValues(b, redactedFieldNames) : b,
+          (b, opt) => optimizePdfBytes(b, opt).bytes,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,
@@ -313,6 +318,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.value,
           runtime.readDocBytes(),
         );
+        if (updated) runtime.markDirty();
         workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
         return;
       }
@@ -343,13 +349,14 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           redactedFieldNames,
         );
         if (result.pagesModified > 0) {
+          runtime.markDirty();
           runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
         }
         workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }
       case "verifySignatures": {
-        const report = runtime.verifySignatures();
+        const report = runtime.verifySignatures(request.options);
         workerSelf.postMessage({ id: request.id, ok: true, type: "verifySignatures", report });
         return;
       }

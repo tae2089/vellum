@@ -151,11 +151,20 @@ export interface PdfOptimizeResult {
   linearized: boolean;
 }
 
+export interface SignatureVerifyOptions {
+  /** SHA-256 hex fingerprints of trusted root CA certificates (#550). */
+  trustedRootFingerprints?: string[];
+  /** Optional UTC verification timestamp (`YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ`). */
+  nowUtc?: string;
+}
+
 export interface SaveDocumentOptions {
   includeAnnotations?: boolean;
   flatten?: boolean;
   encryption?: PdfEncryptionOptions;
   optimize?: PdfOptimizeOptions;
+  /** Allow saving edits that invalidate existing digital signatures (#593). */
+  allowBreakingSignatures?: boolean;
 }
 
 export interface X509CertificateInfo {
@@ -240,7 +249,7 @@ export interface DocumentAdapter {
   getPageLinks?(pageIndex: number): Promise<PageLink[]>;
   extractPages?(pageIndices: number[]): Promise<Uint8Array>;
   setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;
-  verifySignatures?(): Promise<PdfSignatureReport>;
+  verifySignatures?(options?: SignatureVerifyOptions): Promise<PdfSignatureReport>;
   validateCompliance?(): Promise<PdfComplianceReport>;
   optimizeDocument?(options?: PdfOptimizeOptions): Promise<PdfOptimizeResult>;
   convertToPdfA2b?(options?: PdfAConvertOptions): Promise<WorkerPdfAConvertResult>;
@@ -260,6 +269,8 @@ export interface EngineOptions {
   adapters?: DocumentAdapter[];
   /** Locale for default error and UI messages. */
   locale?: VellumLocale;
+  /** Default trusted root CA SHA-256 fingerprints for signature verification (#550). */
+  trustedRootFingerprints?: string[];
 }
 
 export interface LoadProgress {

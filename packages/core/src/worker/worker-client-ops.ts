@@ -2,7 +2,12 @@ import type { RedactionRegion, RedactionResult } from "../annotation-types.js";
 import type { PdfComplianceReport } from "../compliance.js";
 import { VellumError } from "../errors.js";
 import type { PdfAConvertOptions } from "../pdfa-converter.js";
-import type { PdfOptimizeOptions, PdfOptimizeResult, PdfSignatureReport } from "../types.js";
+import type {
+  PdfOptimizeOptions,
+  PdfOptimizeResult,
+  PdfSignatureReport,
+  SignatureVerifyOptions,
+} from "../types.js";
 import type { WorkerRequest, WorkerSuccessResponse } from "./protocol.js";
 
 export type WorkerSendFn = (
@@ -45,8 +50,11 @@ export async function sendApplyRedactions(
   return res.result;
 }
 
-export async function sendVerifySignatures(send: WorkerSendFn): Promise<PdfSignatureReport> {
-  const res = await send({ type: "verifySignatures" });
+export async function sendVerifySignatures(
+  send: WorkerSendFn,
+  options?: SignatureVerifyOptions,
+): Promise<PdfSignatureReport> {
+  const res = await send({ type: "verifySignatures", options });
   if (res.type !== "verifySignatures") {
     throw new VellumError("UNKNOWN", "Unexpected worker response for verifySignatures.");
   }

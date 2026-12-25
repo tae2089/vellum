@@ -351,9 +351,11 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return result;
   }
 
-  async verifySignatures(): Promise<PdfSignatureReport> {
+  async verifySignatures(
+    options?: Parameters<PdfWorkerClient["verifySignatures"]>[0],
+  ): Promise<PdfSignatureReport> {
     this.ensureLoaded();
-    return this.workerClient.verifySignatures();
+    return this.workerClient.verifySignatures(options);
   }
   validateCompliance() {
     this.ensureLoaded();
