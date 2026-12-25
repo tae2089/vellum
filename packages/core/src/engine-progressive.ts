@@ -17,6 +17,9 @@ import type {
   ViewerState,
 } from "./types.js";
 
+const KNOWN_NON_PDF_EXT_RE =
+  /\.(?:docx?|xlsx?|pptx?|hwpx?|png|jpe?g|gif|webp|tiff?|bmp|eml|msg|dxf|dwg|ifc|stl|obj|glb|gltf|dcm)(?:$|[?#])/i;
+
 export async function tryLoadProgressiveViaAdapter(
   adapters: readonly DocumentAdapter[],
   source: DocumentSource,
@@ -29,6 +32,15 @@ export async function tryLoadProgressiveViaAdapter(
   ) {
     return null;
   }
+  // Honor AbortSignal before starting progressive fetch (#877).
+  if (loadOpts.signal?.aborted) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was aborted.");
+  }
+  const urlStr = source.toString();
+  // Never hijack non-PDF URLs onto the PDF progressive adapter (#880).
+  if (KNOWN_NON_PDF_EXT_RE.test(urlStr)) {
+    return null;
+  }
   const adapter = adapters.find(
     (a) =>
       a.id === "pdf-wasm" &&
@@ -39,15 +51,25 @@ export async function tryLoadProgressiveViaAdapter(
       })
     | undefined;
   if (!adapter) return null;
-  const docInfo = await adapter.loadProgressive(source.toString(), {
-    ...engineOpts,
-    password: loadOpts.password,
-    chunkSize: loadOpts.rangeChunkSize,
-    maxDocumentBytes: loadOpts.maxDocumentBytes,
-    headers: loadOpts.headers,
-    credentials: loadOpts.credentials,
-  });
-  return { adapter, docInfo };
+  try {
+    const docInfo = await adapter.loadProgressive(urlStr, {
+      ...engineOpts,
+      password: loadOpts.password,
+      chunkSize: loadOpts.rangeChunkSize,
+      maxDocumentBytes: loadOpts.maxDocumentBytes,
+      headers: loadOpts.headers,
+      credentials: loadOpts.credentials,
+      signal: loadOpts.signal,
+      onProgress: loadOpts.onProgress,
+    });
+    return { adapter, docInfo };
+  } catch (err) {
+    if (loadOpts.signal?.aborted || isSizeLimitError(err)) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    // If PDFium rejected non-PDF bytes (e.g. error code 3), fall back to adapter auto-detection (#880).
+    if (/error code 3|not a pdf|format/i.test(msg)) return null;
+    throw err;
+  }
 }
 
 export async function renderEnginePageTiles(

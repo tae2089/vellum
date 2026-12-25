@@ -128,12 +128,13 @@ function executeWorkerRedactions(
 
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
+    // Materialize progressive full bytes BEFORE running sub-handlers like forms/text/layers (#879).
+    await progressive.maybeMaterialize(runtime, request.type);
     const subRes = await dispatchSubHandlers(request);
     if (subRes) {
       workerSelf.postMessage(subRes);
       return;
     }
-    await progressive.maybeMaterialize(runtime, request.type);
 
     switch (request.type) {
       case "init": {
@@ -142,13 +143,15 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "open": {
-        progressive.close();
-        redactedFieldNames.clear();
+        // Open new document BEFORE closing prior progressive session so failures preserve it (#876, #877).
+        progressive.bumpOpenEpoch();
         const document = runtime.open(
           new Uint8Array(request.bytes),
           request.fileName,
           request.password,
         );
+        progressive.close();
+        redactedFieldNames.clear();
         workerSelf.postMessage({ id: request.id, ok: true, type: "open", document });
         return;
       }

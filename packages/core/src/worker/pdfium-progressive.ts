@@ -129,13 +129,31 @@ export class ProgressivePdfSession {
     }
   }
 
+  private static recordOrDetectThrash(
+    seen: Set<string>,
+    merged: readonly ByteRangeSegment[],
+  ): boolean {
+    for (const seg of merged) {
+      const key = `${seg.start}:${seg.end}`;
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+    return false;
+  }
+
   private async fetchUntilReady(checkReady: () => boolean): Promise<boolean> {
+    const requestedChunks = new Set<string>();
     for (let round = 0; round < MAX_AVAIL_ROUNDS && !this.destroyed; round++) {
       if (checkReady()) return true;
       const raw = this.avail.drainRequestedSegments();
       if (raw.length === 0) return false;
       const merged = coalesceRequestedSegments(raw, this.totalBytes, this.chunkSize);
       if (merged.length === 0) return false;
+      // Detect cache thrashing on large linearized PDFs and fall back to a single full fetch (#875).
+      if (ProgressivePdfSession.recordOrDetectThrash(requestedChunks, merged)) {
+        await this.loader.materializeAll();
+        return checkReady();
+      }
       let fetchedAny = false;
       await Promise.all(
         merged.map(async (seg) => {
@@ -143,7 +161,7 @@ export class ProgressivePdfSession {
           if (slice.byteLength > 0) fetchedAny = true;
         }),
       );
-      if (this.loader.getState().fallbackToFullGet) return true;
+      if (this.loader.getState().fallbackToFullGet) return checkReady();
       if (!fetchedAny) return false;
     }
     return checkReady();

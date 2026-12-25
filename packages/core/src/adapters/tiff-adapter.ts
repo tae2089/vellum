@@ -301,8 +301,9 @@ export class TiffDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
     const descriptors = parseTiffIfdDescriptors(source.bytes);
+    // Commit only after IFD parsing succeeds so failed loads preserve the active TIFF (#923).
+    this.dispose();
     this.sourceBytes = source.bytes;
     this.descriptors = descriptors;
     this.info = {

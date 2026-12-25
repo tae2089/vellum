@@ -41,11 +41,12 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
     const copy = new Uint8Array(source.bytes.byteLength);
     copy.set(source.bytes);
     const blob = new Blob([copy], { type: source.mimeType || "image/png" });
     const bitmap = await createImageBitmap(blob);
+    // Commit only after decoding succeeds so failed loads preserve the active image (#923).
+    this.dispose();
     this.bitmap = bitmap;
 
     this.info = {
