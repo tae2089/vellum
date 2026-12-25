@@ -1,3 +1,4 @@
+import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import {
   type DocxLayoutPage,
   estimateTextWidth,
@@ -5,20 +6,17 @@ import {
   type LayoutLine,
   type LayoutShape,
 } from "./docx-layout.js";
+import {
+  drawChartCmdsPdf,
+  drawMissingImagePdfPlaceholder,
+  drawRunDecorationsPdf,
+  hexToRgb01,
+  selectAsciiPdfFont,
+} from "./docx-pdf-draw.js";
 import { embedImageXObject } from "./docx-pdf-images.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
 const encoder = new TextEncoder();
-
-function hexToRgb01(hex?: string): [number, number, number] {
-  const clean = (hex ?? "#000000").replace(/^#/, "");
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [0, 0, 0];
-  return [
-    Number.parseInt(clean.slice(0, 2), 16) / 255,
-    Number.parseInt(clean.slice(2, 4), 16) / 255,
-    Number.parseInt(clean.slice(4, 6), 16) / 255,
-  ];
-}
 
 function isSupportedPdfCodePoint(cp: number): boolean {
   return (
@@ -93,6 +91,30 @@ function splitMixedRunChunks(raw: string): Array<{ text: string; ascii: boolean 
   return chunks;
 }
 
+function emitStyledPdfRun(
+  cmds: string[],
+  run: LayoutLine["runs"][number],
+  rx: number,
+  y: number,
+): void {
+  const isLink = Boolean(run.hyperlink);
+  drawRunDecorationsPdf(cmds, rx, y, run.width, run.style, isLink, pdfEscapeAscii);
+  const [r, g, b] = hexToRgb01(isLink ? "#2563eb" : run.style.color);
+  const asciiFont = selectAsciiPdfFont(run.style);
+  let cursorX = rx;
+  for (const chunk of splitMixedRunChunks(run.text)) {
+    const font = chunk.ascii ? asciiFont : "/F2";
+    const literal = chunk.ascii
+      ? `(${pdfEscapeAscii(chunk.text)})`
+      : pdfHexUtf16Be(chunk.text, false);
+    const boldCjk = !chunk.ascii && run.style.bold;
+    cmds.push(
+      `BT ${font} ${run.style.fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${literal} Tj${boldCjk ? " 0 Tr" : ""} ET`,
+    );
+    cursorX += estimateTextWidth(chunk.text, run.style);
+  }
+}
+
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number): void {
   if (line.listMarker) {
     const marker = encodePdfTextRun(line.listMarker);
@@ -104,19 +126,7 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number): void {
     );
   }
   for (const run of line.runs) {
-    const y = pageH - line.y - run.style.fontSize;
-    const [r, g, b] = hexToRgb01(run.hyperlink ? "#2563eb" : run.style.color);
-    let cursorX = line.x + run.x;
-    for (const chunk of splitMixedRunChunks(run.text)) {
-      const font = chunk.ascii ? "/F1" : "/F2";
-      const literal = chunk.ascii
-        ? `(${pdfEscapeAscii(chunk.text)})`
-        : pdfHexUtf16Be(chunk.text, false);
-      cmds.push(
-        `BT ${font} ${run.style.fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${literal} Tj ET`,
-      );
-      cursorX += estimateTextWidth(chunk.text, run.style);
-    }
+    emitStyledPdfRun(cmds, run, line.x + run.x, pageH - line.y - run.style.fontSize);
   }
 }
 
@@ -156,21 +166,68 @@ function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number): void 
   }
 }
 
-function buildPageStream(page: DocxLayoutPage, imageNames: Map<string, string>): string {
+function drawHeaderFooterCmds(
+  cmds: string[],
+  page: DocxLayoutPage,
+  doc: DocxParsedDocument,
+  totalPages: number,
+): void {
+  const ps = page.pageSetup ?? doc.pageSetup;
+  const pageNo = page.pageIndex + 1;
+  const header = resolveHeaderFooterForPage(doc.headers, doc.headerText, pageNo, totalPages);
+  const footer = resolveHeaderFooterForPage(doc.footers, doc.footerText, pageNo, totalPages);
+  if (header) {
+    const encoded = encodePdfTextRun(header);
+    const hy = page.height - Math.max(16, ps.marginTop * 0.4) - 9;
+    cmds.push(
+      `BT ${encoded.font} 9 Tf 0.420 0.447 0.502 rg 1 0 0 1 ${ps.marginLeft.toFixed(2)} ${hy.toFixed(2)} Tm ${encoded.literal} Tj ET`,
+    );
+  }
+  if (footer) {
+    const encoded = encodePdfTextRun(footer);
+    const fy = Math.max(12, ps.marginBottom * 0.5) - 9;
+    cmds.push(
+      `BT ${encoded.font} 9 Tf 0.420 0.447 0.502 rg 1 0 0 1 ${ps.marginLeft.toFixed(2)} ${fy.toFixed(2)} Tm ${encoded.literal} Tj ET`,
+    );
+  }
+}
+
+function buildPageStream(
+  page: DocxLayoutPage,
+  doc: DocxParsedDocument,
+  totalPages: number,
+  imageNames: Map<string, string>,
+): string {
   const cmds: string[] = [];
+  drawHeaderFooterCmds(cmds, page, doc, totalPages);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height);
   for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height);
+  for (const ch of page.charts ?? []) drawChartCmdsPdf(cmds, ch, page.height, encodePdfTextRun);
   for (const img of page.images) {
-    const name = imageNames.get(img.mediaPath);
-    if (!name) continue;
     const y = page.height - img.y - img.height;
+    const name = imageNames.get(img.mediaPath);
+    if (!name) {
+      drawMissingImagePdfPlaceholder(
+        cmds,
+        img.x,
+        y,
+        img.width,
+        img.height,
+        img.mediaPath,
+        pdfEscapeAscii,
+      );
+      continue;
+    }
     cmds.push(
       `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
     );
   }
   if (page.footnoteDividerY !== undefined) {
+    const ps = page.pageSetup ?? doc.pageSetup;
     const dy = page.height - page.footnoteDividerY;
-    cmds.push(`0.58 0.64 0.72 RG 0.75 w 54 ${dy.toFixed(2)} m 194 ${dy.toFixed(2)} l S`);
+    cmds.push(
+      `0.58 0.64 0.72 RG 0.75 w ${ps.marginLeft.toFixed(2)} ${dy.toFixed(2)} m ${(ps.marginLeft + 140).toFixed(2)} ${dy.toFixed(2)} l S`,
+    );
   }
   for (const line of page.lines) drawLineCmds(cmds, line, page.height);
   return cmds.join("\n");
@@ -211,8 +268,9 @@ function serializePdfObjects(objects: Uint8Array[], infoObjId: number): Uint8Arr
 
 function buildPageObject(
   page: DocxLayoutPage,
-  f1Id: number,
-  f2Id: number,
+  doc: DocxParsedDocument,
+  totalPages: number,
+  fontRefs: string,
   imageObjMap: Map<string, { name: string; objId: number }>,
   addTextObj: (content: string) => number,
   addStreamObj: (dict: string, data: Uint8Array) => number,
@@ -226,7 +284,7 @@ function buildPageObject(
       xObjectRefs.push(`/${entry.name} ${entry.objId} 0 R`);
     }
   }
-  const streamBytes = encoder.encode(buildPageStream(page, pageImgNames));
+  const streamBytes = encoder.encode(buildPageStream(page, doc, totalPages, pageImgNames));
   const contentId = addStreamObj(`<< /Length ${streamBytes.byteLength} >>`, streamBytes);
   const annotIds: number[] = [];
   for (const link of page.links) {
@@ -245,8 +303,33 @@ function buildPageObject(
   const annotsEntry =
     annotIds.length > 0 ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(" ")}]` : "";
   return addTextObj(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width.toFixed(2)} ${page.height.toFixed(2)}] /Resources << /Font << /F1 ${f1Id} 0 R /F2 ${f2Id} 0 R >>${xObjEntry} >> /Contents ${contentId} 0 R${annotsEntry} >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width.toFixed(2)} ${page.height.toFixed(2)}] /Resources << /Font << ${fontRefs} >>${xObjEntry} >> /Contents ${contentId} 0 R${annotsEntry} >>`,
   );
+}
+
+function recordUnembeddableImageWarning(doc: DocxParsedDocument, mediaPath: string): void {
+  if (!doc.warnings) doc.warnings = [];
+  const msg = `PDF export skipped unembeddable image: ${mediaPath}`;
+  if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
+}
+
+async function collectEmbeddedImages(
+  pages: DocxLayoutPage[],
+  doc: DocxParsedDocument,
+  addStreamObj: (dict: string, data: Uint8Array) => number,
+): Promise<Map<string, { name: string; objId: number }>> {
+  const imageObjMap = new Map<string, { name: string; objId: number }>();
+  const seen = new Set<string>();
+  let imgCounter = 1;
+  for (const img of pages.flatMap((p) => p.images)) {
+    if (seen.has(img.mediaPath)) continue;
+    seen.add(img.mediaPath);
+    const raw = doc.media.get(img.mediaPath);
+    const objId = raw ? await embedImageXObject(raw, addStreamObj) : null;
+    if (objId !== null) imageObjMap.set(img.mediaPath, { name: `Im${imgCounter++}`, objId });
+    else recordUnembeddableImageWarning(doc, img.mediaPath);
+  }
+  return imageObjMap;
 }
 
 export async function exportDocxLayoutToPdf(
@@ -272,6 +355,9 @@ export async function exportDocxLayoutToPdf(
   addTextObj("");
   addTextObj("");
   const f1Id = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const f1BId = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+  const f1IId = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>");
+  const f1BIId = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique >>");
   const descId = addTextObj(
     "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
   );
@@ -281,21 +367,11 @@ export async function exportDocxLayoutToPdf(
   const f2Id = addTextObj(
     `<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [${cidId} 0 R] >>`,
   );
+  const fontRefs = `/F1 ${f1Id} 0 R /F1B ${f1BId} 0 R /F1I ${f1IId} 0 R /F1BI ${f1BIId} 0 R /F2 ${f2Id} 0 R`;
 
-  const imageObjMap = new Map<string, { name: string; objId: number }>();
-  let imgCounter = 1;
-  for (const page of pages) {
-    for (const img of page.images) {
-      if (imageObjMap.has(img.mediaPath)) continue;
-      const raw = doc.media.get(img.mediaPath);
-      if (!raw) continue;
-      const objId = await embedImageXObject(raw, addStreamObj);
-      if (objId !== null) imageObjMap.set(img.mediaPath, { name: `Im${imgCounter++}`, objId });
-    }
-  }
-
+  const imageObjMap = await collectEmbeddedImages(pages, doc, addStreamObj);
   const pageIds = pages.map((page) =>
-    buildPageObject(page, f1Id, f2Id, imageObjMap, addTextObj, addStreamObj),
+    buildPageObject(page, doc, pages.length, fontRefs, imageObjMap, addTextObj, addStreamObj),
   );
   const infoObjId = addTextObj(
     `<< /Title ${pdfHexUtf16Be(doc.title, true)} /Producer (Vellum DOCX) >>`,

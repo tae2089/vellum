@@ -15,15 +15,21 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
+import { readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import {
   extractChartFromRun,
   extractImageFromRun,
   extractShapeFromRun,
   parseColumnCount,
   parseFootnotesXml,
-  resolveWordPath,
 } from "./docx-notes.js";
 import { type DocxNumberingMap, parseNumbering, resolveDocxListMarker } from "./docx-numbering.js";
+import {
+  type ParagraphSegment,
+  parseSingleRunBody,
+  stripAlternateContentFallbacks,
+  stripHiddenRevisionBlocks,
+} from "./docx-run-parser.js";
 import { parseBodySections } from "./docx-sections.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { parseDocxTable } from "./docx-table-parser.js";
@@ -34,14 +40,11 @@ import type {
   DocxParsedDocument,
   DocxRelationship,
   DocxRun,
-  DocxRunStyle,
   DocxStyleDef,
   DocxTable,
 } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
-  decodeXmlEntities,
-  extractPlainText,
   getXmlAttr,
   matchTagBlocks,
   parseAlign,
@@ -62,66 +65,6 @@ interface ParseContext {
   numbering: DocxNumberingMap;
   listCounters: Map<string, number>;
   charts: Map<string, OoxmlChart>;
-}
-
-type ParagraphSegment = { kind: "runs"; runs: DocxRun[] } | { kind: "pageBreak" };
-
-function appendRunText(
-  textParts: string[],
-  style: DocxRunStyle,
-  hyperlink: string | undefined,
-  currentRuns: DocxRun[],
-): void {
-  const text = textParts.join("");
-  textParts.length = 0;
-  if (text.length > 0) {
-    currentRuns.push({ text, style, ...(hyperlink ? { hyperlink } : {}) });
-  }
-}
-
-function parseSingleRunBody(
-  runBody: string,
-  style: DocxRunStyle,
-  hyperlink: string | undefined,
-  getCurrentRuns: () => DocxRun[],
-  segments: ParagraphSegment[],
-): void {
-  const inlinePattern = /<w:(t|tab|br|cr|noBreakHyphen)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
-  const textParts: string[] = [];
-  let match = inlinePattern.exec(runBody);
-  while (match !== null) {
-    const tag = match[1];
-    if (tag === "t") textParts.push(decodeXmlEntities(match[3] ?? ""));
-    else if (tag === "tab") textParts.push("\t");
-    else if (tag === "noBreakHyphen") textParts.push("-");
-    else if (tag === "cr") textParts.push("\n");
-    else if (tag === "br") {
-      if (getXmlAttr(match[2] ?? "", "w:type") === "page") {
-        appendRunText(textParts, style, hyperlink, getCurrentRuns());
-        segments.push({ kind: "pageBreak" });
-      } else {
-        textParts.push("\n");
-      }
-    }
-    match = inlinePattern.exec(runBody);
-  }
-  appendRunText(textParts, style, hyperlink, getCurrentRuns());
-}
-
-function stripAlternateContentFallbacks(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
-  );
-}
-
-function stripHiddenRevisionBlocks(xml: string): string {
-  return xml
-    .replace(/<w:moveFrom\b[^>]*>[\s\S]*?<\/w:moveFrom>/g, "")
-    .replace(/<w:del\b[^>]*>[\s\S]*?<\/w:del>/g, "");
 }
 
 function parseRunItems(
@@ -303,20 +246,6 @@ async function readOptionalText(
   return entry ? readZipEntryText(bytes, entry, { budget }) : "";
 }
 
-async function readHeaderFooterText(
-  bytes: Uint8Array,
-  byName: Map<string, ZipEntryMeta>,
-  bodyXml: string,
-  rels: Map<string, DocxRelationship>,
-  refTag: "w:headerReference" | "w:footerReference",
-  budget: ZipReadBudget,
-): Promise<string> {
-  const ref = matchTagBlocks(bodyXml, refTag)[0];
-  const target = ref ? rels.get(getXmlAttr(ref.header, "r:id") ?? "")?.target : undefined;
-  if (!target) return "";
-  return extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(target), budget));
-}
-
 export async function parseDocxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -328,7 +257,7 @@ export async function parseDocxArchive(
   if (!docXml) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Missing word/document.xml inside DOCX archive.");
   }
-  const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml] =
+  const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml, settingsXml] =
     await Promise.all([
       readOptionalText(bytes, byName, "word/_rels/document.xml.rels", budget),
       readOptionalText(bytes, byName, "word/styles.xml", budget),
@@ -336,6 +265,7 @@ export async function parseDocxArchive(
       readOptionalText(bytes, byName, "word/comments.xml", budget),
       readOptionalText(bytes, byName, "word/footnotes.xml", budget),
       readOptionalText(bytes, byName, "word/endnotes.xml", budget),
+      readOptionalText(bytes, byName, "word/settings.xml", budget),
     ]);
   const media = new Map<string, Uint8Array>();
   const charts = new Map<string, OoxmlChart>();
@@ -375,16 +305,18 @@ export async function parseDocxArchive(
   );
   const imagePaths = blocks.filter((b) => b.kind === "image").map((b) => b.mediaPath);
   const warnings = collectUnrenderableMediaWarnings(imagePaths, media);
-  const [headerText, footerText] = await Promise.all([
-    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:headerReference", budget),
-    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:footerReference", budget),
+  const [headers, footers] = await Promise.all([
+    readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, "w:headerReference", budget),
+    readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, "w:footerReference", budget),
   ]);
   return {
     title: fileName || "DOCX Document",
     pageSetup: firstPageSetup,
     blocks,
-    headerText,
-    footerText,
+    headerText: headers.defaultText,
+    footerText: footers.defaultText,
+    headers,
+    footers,
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
     ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
