@@ -41,25 +41,28 @@ export interface TrustedTypesPolicyLike {
   createScriptURL?(input: string): string;
 }
 
+type PdfiumEsmFactory = (config: PdfiumModuleConfig) => PdfiumModuleConfig | void;
+
 export async function loadPdfiumModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
   trustedTypesPolicy?: TrustedTypesPolicyLike,
 ): Promise<PdfiumModule> {
-  const rawUrl = `${wasmBaseUrl}/pdfium.js`;
-  const scriptUrl = trustedTypesPolicy?.createScriptURL
+  const rawUrl = `${wasmBaseUrl}/pdfium.mjs`;
+  const expectedDigest = assetIntegrity?.["pdfium.mjs"] ?? assetIntegrity?.["pdfium.js"];
+  if (expectedDigest) {
+    const res = await fetch(rawUrl);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} while fetching ${rawUrl}`);
+    }
+    verifyAssetSha256(new Uint8Array(await res.arrayBuffer()), expectedDigest, "pdfium.mjs");
+  }
+  const moduleUrl = trustedTypesPolicy?.createScriptURL
     ? trustedTypesPolicy.createScriptURL(rawUrl)
     : rawUrl;
-  const res = await fetch(scriptUrl);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} while fetching ${rawUrl}`);
-  }
-  const scriptBytes = new Uint8Array(await res.arrayBuffer());
-  verifyAssetSha256(scriptBytes, assetIntegrity?.["pdfium.js"], "pdfium.js");
-  const decoded = new TextDecoder("utf-8").decode(scriptBytes);
-  const scriptText = trustedTypesPolicy?.createScript
-    ? trustedTypesPolicy.createScript(decoded)
-    : decoded;
+  const imported = (await import(/* @vite-ignore */ moduleUrl)) as {
+    default: PdfiumEsmFactory;
+  };
 
   return new Promise<PdfiumModule>((resolve, reject) => {
     let moduleRef: PdfiumModuleConfig | null = null;
@@ -76,8 +79,7 @@ export async function loadPdfiumModule(
     };
     moduleRef = config;
     try {
-      const runner = new Function("Module", scriptText) as (mod: PdfiumModuleConfig) => void;
-      runner(config);
+      imported.default(config);
     } catch (err) {
       reject(err);
     }

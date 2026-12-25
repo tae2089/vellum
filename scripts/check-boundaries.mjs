@@ -204,6 +204,18 @@ checkRegexInFiles("no-lossy-latin1-decoder", nonRawLatin1CoreFiles, [
   },
 ]);
 
+// Rule 9: Forbid dynamic code execution & raw HTML injection sinks (#1042)
+console.log("[check] Rule 9: No eval / new Function / unsafeHTML / innerHTML in package sources");
+const allRuntimeSrcFiles = ["core", "ui", "react", "vue"].flatMap((pkg) =>
+  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs)$/.test(f)),
+);
+checkRegexInFiles("no-xss-eval-sinks", allRuntimeSrcFiles, [
+  { regex: /\beval\s*\(/, label: "eval()" },
+  { regex: /\bnew\s+Function\s*\(/, label: "new Function()" },
+  { regex: /\bunsafeHTML\b/, label: "unsafeHTML" },
+  { regex: /\.innerHTML\s*=/, label: "innerHTML assignment" },
+]);
+
 for (const w of warnings) {
   console.warn(w);
 }

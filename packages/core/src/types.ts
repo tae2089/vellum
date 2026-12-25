@@ -191,6 +191,8 @@ export interface SaveDocumentOptions {
   allowBreakingSignatures?: boolean;
   /** Strip document encryption when saving from an unlocked password session (#534). */
   removeSecurity?: boolean;
+  /** Scrub `/Info` and XMP metadata fields on save for redaction integrity (#1043). */
+  scrubMetadata?: boolean;
 }
 
 export interface X509CertificateInfo {

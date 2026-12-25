@@ -224,7 +224,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 40 — Non-COOP/COEP Default, PDFium Korean Font Fallback & SaaS Options** (Done)
   - `Transferable` Non-COOP/COEP default mode (`requireCrossOriginIsolated?: boolean` opt-in in `EngineOptions`)
   - PDFium Korean font fallback bridge (`packages/core/src/worker/pdfium-fonts.ts`) mounting `fonts.json` entries into Emscripten virtual FS + `_FPDF_AddInstalledFont`
-  - `preloadVellum()` deduplicated asset prefetching (`packages/core/src/preload.ts`), SaaS viewer compatibility options (`viewer-saas-options.ts`, `@vellum/react`, `@vellum/vue`), and [`docs/MIGRATION.md`](./MIGRATION.md)
+  - `preloadVellum()` deduplicated asset prefetching (`packages/core/src/worker/preload.ts`), SaaS viewer compatibility options (`viewer-saas-options.ts`, `@vellum/react`, `@vellum/vue`), and [`docs/MIGRATION.md`](./MIGRATION.md)
+- **Phase 41 — Enterprise Security Isolation** (Done)
+  - Strict-CSP `pdfium.mjs` ES module wrapper removing `new Function` (`native/build-wasm.sh`, `pdfium-loader.ts`)
+  - Document internal resource/SSRF guards (`document-resource-policy.ts`), Rule 9 static XSS lint (`check-boundaries.mjs`), redaction metadata scrubbing & verification (`redaction-verify.ts`), optional `<vellum-sandboxed-viewer>` iframe wrapper (`sandbox-protocol.ts`), and [`docs/SECURITY.md`](./SECURITY.md)
 
 ### Future Roadmap
 

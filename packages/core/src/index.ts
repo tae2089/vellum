@@ -92,6 +92,7 @@ export {
   type VisualDiffResult,
 } from "./document-diff.js";
 export { DEFAULT_MAX_DOCUMENT_BYTES, resolveDocumentSource } from "./document-loader.js";
+export * from "./document-resource-policy.js";
 export { VellumEngine } from "./engine.js";
 export {
   formatDiagnosticSummary,
@@ -266,6 +267,8 @@ export {
   type RangeChunkReaderOptions,
   type RangeChunkReaderStats,
 } from "./range-chunk-reader.js";
+export * from "./redaction-verify.js";
+export * from "./sandbox-protocol.js";
 export {
   buildInvisibleOcrTextStream,
   exportSearchablePdf,
