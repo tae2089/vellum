@@ -16,7 +16,7 @@ export interface FormFieldDraft {
 
 export interface FormBuilderValidationIssue {
   fieldId: string;
-  code: "empty_name" | "duplicate_name" | "invalid_rect" | "missing_options";
+  code: "empty_name" | "duplicate_name" | "invalid_rect" | "invalid_page" | "missing_options";
   message: string;
 }
 
@@ -25,9 +25,10 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+/** Clamps a normalized rect so the entire box stays within `[0..1] x [0..1]` (#587). */
 function clampRect(rect: NormalizedRect): NormalizedRect {
-  const left = clamp01(rect.left);
-  const top = clamp01(rect.top);
+  const left = Math.max(0, Math.min(0.99, clamp01(rect.left)));
+  const top = Math.max(0, Math.min(0.99, clamp01(rect.top)));
   const width = Math.max(0.01, Math.min(1 - left, Number.isFinite(rect.width) ? rect.width : 0.1));
   const height = Math.max(
     0.01,
@@ -38,6 +39,7 @@ function clampRect(rect: NormalizedRect): NormalizedRect {
 
 export function validateFormFieldDrafts(
   drafts: readonly FormFieldDraft[],
+  pageCount?: number,
 ): FormBuilderValidationIssue[] {
   const issues: FormBuilderValidationIssue[] = [];
   const seenNames = new Set<string>();
@@ -58,7 +60,26 @@ export function validateFormFieldDrafts(
     } else {
       seenNames.add(trimmed);
     }
-    if (field.rect.width <= 0 || field.rect.height <= 0) {
+    if (
+      !Number.isInteger(field.pageIndex) ||
+      field.pageIndex < 0 ||
+      (pageCount !== undefined && field.pageIndex >= pageCount)
+    ) {
+      issues.push({
+        fieldId: field.id,
+        code: "invalid_page",
+        message: `Invalid page index ${field.pageIndex} for "${field.name}".`,
+      });
+    }
+    const { left, top, width, height } = field.rect;
+    if (
+      left < 0 ||
+      top < 0 ||
+      width <= 0 ||
+      height <= 0 ||
+      left + width > 1.0001 ||
+      top + height > 1.0001
+    ) {
       issues.push({
         fieldId: field.id,
         code: "invalid_rect",
@@ -147,8 +168,8 @@ export class FormBuilderController {
     }));
   }
 
-  validate(): FormBuilderValidationIssue[] {
-    return validateFormFieldDrafts(this.drafts);
+  validate(pageCount?: number): FormBuilderValidationIssue[] {
+    return validateFormFieldDrafts(this.drafts, pageCount);
   }
 
   toJson(): string {
