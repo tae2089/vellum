@@ -131,19 +131,21 @@ export function appendSanitizedObjectChunk(
   return head.byteLength + sHead.byteLength + streamData.byteLength + sTail.byteLength;
 }
 
-/** Builds a clean single-xref table and trailer block. */
+/** Builds a clean single-xref table and trailer block preserving actual object generation numbers (#955). */
 export function buildSanitizedXrefTrailer(
   size: number,
   rootObjNum: number,
   infoObjNum: number,
   offsets: ReadonlyMap<number, number>,
   xrefOff: number,
+  generations?: ReadonlyMap<number, number>,
 ): Uint8Array {
   const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
   for (let i = 1; i < size; i++) {
     const off = offsets.get(i);
+    const gen = String(generations?.get(i) ?? 0).padStart(5, "0");
     lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
+      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} ${gen} n \n`,
     );
   }
   const infoEntry = infoObjNum > 0 ? ` /Info ${infoObjNum} 0 R` : "";

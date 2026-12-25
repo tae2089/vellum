@@ -4,6 +4,7 @@ import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import {
   auditPdfTransparency,
   embedUnembeddedFonts,
@@ -178,30 +179,11 @@ function rewriteBodyWithSanitization(
   };
 }
 
-function buildXrefAndTrailer(
-  size: number,
-  rootObjNum: number,
-  offsets: Map<number, number>,
-  xrefOffset: number,
-  infoRef?: string,
-): Uint8Array {
-  const xrefLines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    xrefLines.push(
-      off !== undefined ? `${String(off).padStart(10, "0")} 00000 n \n` : "0000000000 65535 f \n",
-    );
-  }
-  const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return encodeRawLatin1(xrefLines.join("") + trailer);
-}
-
 function serializeSourceObjects(
   objects: ReturnType<typeof parseIndirectObjects>,
   rootObjNum: number,
   catalogEntries: string[],
-  pushObj: (objNum: number, raw: Uint8Array) => void,
+  pushObj: (objNum: number, raw: Uint8Array, genNum?: number) => void,
 ): { strippedEncrypt: boolean; strippedActionsCount: number } {
   let strippedEncrypt = false;
   let strippedActionsCount = 0;
@@ -218,7 +200,11 @@ function serializeSourceObjects(
     }
     const prefix = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
     const suffix = encodeRawLatin1("\nendobj\n");
-    pushObj(obj.objectNumber, concatBytes([prefix, rewritten.bodyBytes, suffix]));
+    pushObj(
+      obj.objectNumber,
+      concatBytes([prefix, rewritten.bodyBytes, suffix]),
+      obj.generationNumber,
+    );
   }
   return { strippedEncrypt, strippedActionsCount };
 }
@@ -289,9 +275,11 @@ export function convertToPdfA2b(
 
   const chunks: Uint8Array[] = [PDF_HEADER_17];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = PDF_HEADER_17.length;
-  const pushObj = (objNum: number, raw: Uint8Array) => {
+  const pushObj = (objNum: number, raw: Uint8Array, genNum = 0) => {
     offsets.set(objNum, cursor);
+    generations.set(objNum, genNum);
     chunks.push(raw);
     cursor += raw.length;
   };
@@ -325,7 +313,10 @@ export function convertToPdfA2b(
       encodeRawLatin1(`${structTreeObjectNumber} 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n`),
     );
   }
-  chunks.push(buildXrefAndTrailer(maxObj + 1, rootObjNum, offsets, cursor, srcMeta.infoRef));
+  const infoNum = srcMeta.infoRef ? Number.parseInt(srcMeta.infoRef, 10) : 0;
+  chunks.push(
+    buildSanitizedXrefTrailer(maxObj + 1, rootObjNum, infoNum, offsets, cursor, generations),
+  );
 
   let bytes = concatBytes(chunks);
   const transparencyFindings = auditPdfTransparency(bytes);

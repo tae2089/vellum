@@ -350,11 +350,13 @@ export function sanitizePdfDocument(
 
   const chunks: Uint8Array[] = [PDF_HEADER];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = PDF_HEADER.byteLength;
   let maxId = rootObjNum;
   for (const entry of reachable) {
     maxId = Math.max(maxId, entry.objectNumber);
     offsets.set(entry.objectNumber, cursor);
+    generations.set(entry.objectNumber, entry.generationNumber);
     cursor += appendSanitizedObjectChunk(
       chunks,
       entry.objectNumber,
@@ -363,7 +365,9 @@ export function sanitizePdfDocument(
       entry.streamData,
     );
   }
-  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, keptInfoNum, offsets, cursor));
+  chunks.push(
+    buildSanitizedXrefTrailer(maxId + 1, rootObjNum, keptInfoNum, offsets, cursor, generations),
+  );
   const outputBytes = concatBytes(chunks);
   verifySanitizedOutput(outputBytes, [...removedSet], rootObjNum);
   return {

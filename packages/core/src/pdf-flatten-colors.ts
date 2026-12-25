@@ -12,6 +12,7 @@ import {
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import { auditPdfTransparency } from "./pdf-ua-tagger.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "./pdfa-converter.js";
 
@@ -102,6 +103,7 @@ function rebuildPdfWithTransform(
   for (const obj of objects) objMap.set(obj.objectNumber, obj);
   const chunks: Uint8Array[] = [PDF_HEADER_17];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = PDF_HEADER_17.byteLength;
   let maxId = rootObjNum;
 
@@ -119,6 +121,7 @@ function rebuildPdfWithTransform(
           )
         : next.dict;
     offsets.set(obj.objectNumber, cursor);
+    generations.set(obj.objectNumber, obj.generationNumber);
     const head = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n${nextDict}`);
     chunks.push(head);
     cursor += head.byteLength;
@@ -134,19 +137,7 @@ function rebuildPdfWithTransform(
     }
   }
 
-  const size = maxId + 1;
-  const xrefOff = cursor;
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    lines.push(
-      off !== undefined ? `${String(off).padStart(10, "0")} 00000 n \n` : "0000000000 65535 f \n",
-    );
-  }
-  lines.push(
-    `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`,
-  );
-  chunks.push(encodeRawLatin1(lines.join("")));
+  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, 0, offsets, cursor, generations));
   return concatBytes(chunks);
 }
 

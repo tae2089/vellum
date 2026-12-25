@@ -5,6 +5,7 @@ import {
   resolveOrderedPageObjNums,
   resolvePageGeometry,
 } from "./form-pdf-geometry.js";
+import { appendRadioGroup } from "./form-pdf-radio.js";
 import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -228,6 +229,55 @@ function buildIncrementalXref(
   return encodeRawLatin1(lines.join("\n"));
 }
 
+function validateDraftsAndGroupRadios(
+  drafts: readonly FormFieldDraft[],
+  pageCount: number,
+): Map<string, FormFieldDraft[]> {
+  const radioGroups = new Map<string, FormFieldDraft[]>();
+  for (const draft of drafts) {
+    if (!Number.isInteger(draft.pageIndex) || draft.pageIndex < 0 || draft.pageIndex >= pageCount) {
+      throw new VellumError(
+        "INVALID_PAGE_INDEX",
+        `Invalid page index ${draft.pageIndex} for form field "${draft.name}".`,
+      );
+    }
+    if (draft.type === "radio") {
+      const grp = radioGroups.get(draft.name) ?? [];
+      grp.push(draft);
+      radioGroups.set(draft.name, grp);
+    }
+  }
+  return radioGroups;
+}
+
+function appendSingleFormField(
+  draft: FormFieldDraft,
+  pageObjNums: readonly number[],
+  pageSizes: readonly { width: number; height: number }[],
+  objMap: ReadonlyMap<number, string>,
+  allocObjNum: () => number,
+  pushObj: (objNum: number, body: string) => void,
+  annotsByPage: Map<number, string[]>,
+): string {
+  const pageObjNum = pageObjNums[draft.pageIndex];
+  if (pageObjNum === undefined || !objMap.has(pageObjNum)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Cannot locate page ${draft.pageIndex + 1} to add form field.`,
+    );
+  }
+  const size = pageSizes[draft.pageIndex] ?? { width: 612, height: 792 };
+  const geom = resolvePageGeometry(pageObjNum, objMap, size);
+  const pdfRect = normalizedRectToPdfRect(draft.rect, geom);
+  const widgetObjNum = allocObjNum();
+  pushObj(widgetObjNum, buildWidgetDict(draft, pageObjNum, pdfRect, allocObjNum, pushObj));
+  const ref = `${widgetObjNum} 0 R`;
+  const list = annotsByPage.get(pageObjNum) ?? [];
+  list.push(ref);
+  annotsByPage.set(pageObjNum, list);
+  return ref;
+}
+
 function appendFormWidgetsAndAnnots(
   drafts: readonly FormFieldDraft[],
   pageObjNums: readonly number[],
@@ -238,34 +288,40 @@ function appendFormWidgetsAndAnnots(
 ): string[] {
   const fieldRefs: string[] = [];
   const annotsByPage = new Map<number, string[]>();
+  const radioGroups = validateDraftsAndGroupRadios(drafts, pageObjNums.length);
+  const emittedRadioGroups = new Set<string>();
   for (const draft of drafts) {
-    if (
-      !Number.isInteger(draft.pageIndex) ||
-      draft.pageIndex < 0 ||
-      draft.pageIndex >= pageObjNums.length
-    ) {
-      throw new VellumError(
-        "INVALID_PAGE_INDEX",
-        `Invalid page index ${draft.pageIndex} for form field "${draft.name}".`,
-      );
+    const grp = draft.type === "radio" ? radioGroups.get(draft.name) : undefined;
+    if (grp && grp.length >= 2) {
+      if (!emittedRadioGroups.has(draft.name)) {
+        emittedRadioGroups.add(draft.name);
+        fieldRefs.push(
+          appendRadioGroup(
+            draft.name,
+            grp,
+            pageObjNums,
+            pageSizes,
+            objMap,
+            allocObjNum,
+            pushObj,
+            buildToggleAppearanceStreams,
+            annotsByPage,
+          ),
+        );
+      }
+      continue;
     }
-    const pageObjNum = pageObjNums[draft.pageIndex];
-    if (pageObjNum === undefined || !objMap.has(pageObjNum)) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Cannot locate page ${draft.pageIndex + 1} to add form field.`,
-      );
-    }
-    const size = pageSizes[draft.pageIndex] ?? { width: 612, height: 792 };
-    const geom = resolvePageGeometry(pageObjNum, objMap, size);
-    const pdfRect = normalizedRectToPdfRect(draft.rect, geom);
-    const widgetObjNum = allocObjNum();
-    pushObj(widgetObjNum, buildWidgetDict(draft, pageObjNum, pdfRect, allocObjNum, pushObj));
-    const ref = `${widgetObjNum} 0 R`;
-    fieldRefs.push(ref);
-    const list = annotsByPage.get(pageObjNum) ?? [];
-    list.push(ref);
-    annotsByPage.set(pageObjNum, list);
+    fieldRefs.push(
+      appendSingleFormField(
+        draft,
+        pageObjNums,
+        pageSizes,
+        objMap,
+        allocObjNum,
+        pushObj,
+        annotsByPage,
+      ),
+    );
   }
   for (const [pageObjNum, widgetRefs] of annotsByPage) {
     const existingPageBody = objMap.get(pageObjNum);

@@ -13,6 +13,7 @@ import {
   type PdfPageRotation,
   wrapPageContentsWithOverlay,
 } from "./pdf-page-tree.js";
+import { extractBalancedDictSpan } from "./pdf-page-tree-parse.js";
 import { encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
 export type BatesStampPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -118,6 +119,50 @@ function buildPageDrawItems(
   return items;
 }
 
+function pickUniqueFontName(fontDicts: readonly string[]): string {
+  const isUsed = (name: string) =>
+    fontDicts.some((d) => new RegExp(`\\/${name}(?![A-Za-z0-9_])`).test(d));
+  if (!isUsed("VBates")) return "VBates";
+  let idx = 1;
+  while (isUsed(`VBates${idx}`)) idx += 1;
+  return `VBates${idx}`;
+}
+
+function resolvePageFontDicts(
+  pageDict: string,
+  inheritedResources: InheritedResources,
+  objMap: ReadonlyMap<number, string>,
+): string[] {
+  const dicts: string[] = [];
+  const inspectRes = (resDict: string) => {
+    const indFont = /\/Font\s+(\d+)\s+\d+\s+R\b/.exec(resDict)?.[1];
+    if (indFont) {
+      const f = objMap.get(Number.parseInt(indFont, 10));
+      if (f) dicts.push(f);
+      return;
+    }
+    const fontKey = /\/Font\s*/.exec(resDict);
+    if (fontKey) {
+      const span = extractBalancedDictSpan(resDict, fontKey.index + fontKey[0].length);
+      if (span) dicts.push(span.text);
+    }
+  };
+  const indRes = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(pageDict)?.[1];
+  if (indRes) {
+    const r = objMap.get(Number.parseInt(indRes, 10));
+    if (r) inspectRes(r);
+  } else {
+    const resKey = /\/Resources\s*/.exec(pageDict);
+    const span = resKey ? extractBalancedDictSpan(pageDict, resKey.index + resKey[0].length) : null;
+    if (span) inspectRes(span.text);
+    else if (inheritedResources.indirectObjNum !== null) {
+      const r = objMap.get(inheritedResources.indirectObjNum);
+      if (r) inspectRes(r);
+    } else if (inheritedResources.inlineDict) inspectRes(inheritedResources.inlineDict);
+  }
+  return dicts;
+}
+
 function mergeFontIntoResourcesDict(
   resDict: string,
   entry: string,
@@ -143,10 +188,11 @@ function injectFontIntoResources(
   pageDict: string,
   inheritedResources: InheritedResources,
   fontObjNum: number,
+  fontName: string,
   objMap: ReadonlyMap<number, string>,
   updated: Map<number, string>,
 ): string {
-  const entry = `/VBates ${fontObjNum} 0 R`;
+  const entry = `/${fontName} ${fontObjNum} 0 R`;
   const indirectRes = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(pageDict);
   if (indirectRes?.[1]) {
     const resNum = Number.parseInt(indirectRes[1], 10);
@@ -154,8 +200,14 @@ function injectFontIntoResources(
     updated.set(resNum, mergeFontIntoResourcesDict(resDict, entry, objMap, updated));
     return pageDict;
   }
-  if (/\/Resources\s*<</.test(pageDict)) {
-    return mergeFontIntoResourcesDict(pageDict, entry, objMap, updated);
+  const resKey = /\/Resources\s*/.exec(pageDict);
+  if (resKey) {
+    const dictStart = resKey.index + resKey[0].length;
+    const span = extractBalancedDictSpan(pageDict, dictStart);
+    if (span) {
+      const merged = mergeFontIntoResourcesDict(span.text, entry, objMap, updated);
+      return pageDict.slice(0, dictStart) + merged + pageDict.slice(span.end);
+    }
   }
   if (inheritedResources.indirectObjNum !== null) {
     const resNum = inheritedResources.indirectObjNum;
@@ -191,6 +243,7 @@ function getVisualBoxAndMatrix(
 function buildOverlayStream(
   items: readonly DrawItem[],
   cm: readonly [number, number, number, number, number, number],
+  fontName: string,
   fontSize: number,
   colorRgb: readonly [number, number, number],
   ttfMetrics: EmbeddedTtfMetrics | null,
@@ -203,7 +256,7 @@ function buildOverlayStream(
     `${cm.map((v) => v.toFixed(3)).join(" ")} cm`,
     `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`,
     "BT",
-    `/VBates ${fontSize} Tf`,
+    `/${fontName} ${fontSize} Tf`,
   ];
   for (const item of items) {
     const encoded = ttfMetrics
@@ -259,6 +312,11 @@ export function applyHeadersFootersAndBates(
   const colorRgb = options.colorRgb ?? [0.15, 0.2, 0.3];
   const hasBates = Boolean(options.prefix || options.suffix || options.startNumber !== undefined);
 
+  const allFontDicts = ctx.pages.flatMap((p) =>
+    resolvePageFontDicts(ctx.objMap.get(p.objNum) ?? "", p.inheritedResources, ctx.objMap),
+  );
+  const fontName = pickUniqueFontName(allFontDicts);
+
   const pageStreams = ctx.pages.map((page, i) => {
     const { vw, vh, cm } = getVisualBoxAndMatrix(page.cropBox, page.rotate);
     const bates = hasBates ? formatBatesNumber(i, options) : "";
@@ -270,7 +328,16 @@ export function applyHeadersFootersAndBates(
       if (!warnings.includes(msg)) warnings.push(msg);
     }
     const data = encodeRawLatin1(
-      buildOverlayStream(items, cm, fontSize, colorRgb, ttfMetrics, gidToUnicode, missingChars),
+      buildOverlayStream(
+        items,
+        cm,
+        fontName,
+        fontSize,
+        colorRgb,
+        ttfMetrics,
+        gidToUnicode,
+        missingChars,
+      ),
     );
     const streamId = builder.addStreamObj("<< >>", data);
     return { page, streamId };
@@ -298,6 +365,7 @@ export function applyHeadersFootersAndBates(
       orig,
       page.inheritedResources,
       fontObjId,
+      fontName,
       ctx.objMap,
       updatedDicts,
     );

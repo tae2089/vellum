@@ -7,9 +7,22 @@ import {
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import {
+  extractBalancedDictSpan,
+  generateFreshPdfIdHex,
+  intersectBoxes,
+  mergeTrailerMeta,
+  type PdfBoxTuple,
+  parseBoxEntry,
+  parseRefList,
+  resolveArrayInner,
+  scanTrailerDictsIntoMeta,
+  stripPdfComments,
+  type TrailerMeta,
+} from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
-export type PdfBoxTuple = readonly [number, number, number, number];
+export type { PdfBoxTuple };
 export type PdfPageRotation = 0 | 90 | 180 | 270;
 
 export interface InheritedResources {
@@ -30,6 +43,8 @@ export interface EditablePdfContext {
   rootRef: string;
   rootNum: number;
   prevXref: number;
+  infoRef?: string;
+  idFirstHex?: string;
   objMap: Map<number, string>;
   pages: EditablePageEntry[];
   nextId: number;
@@ -44,55 +59,6 @@ function normalizeRotation(raw: number): PdfPageRotation {
   return 0;
 }
 
-function parseBoxEntry(dict: string, key: string): PdfBoxTuple | null {
-  const re = new RegExp(
-    `\\/${key}\\s*\\[\\s*([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s*\\]`,
-  );
-  const m = re.exec(dict);
-  if (!m) return null;
-  const vals = [
-    Number.parseFloat(m[1] ?? "0"),
-    Number.parseFloat(m[2] ?? "0"),
-    Number.parseFloat(m[3] ?? "0"),
-    Number.parseFloat(m[4] ?? "0"),
-  ];
-  if (vals.some((v) => !Number.isFinite(v))) return null;
-  return [
-    Math.min(vals[0] ?? 0, vals[2] ?? 0),
-    Math.min(vals[1] ?? 0, vals[3] ?? 0),
-    Math.max(vals[0] ?? 0, vals[2] ?? 0),
-    Math.max(vals[1] ?? 0, vals[3] ?? 0),
-  ];
-}
-
-function intersectBoxes(a: PdfBoxTuple, b: PdfBoxTuple): PdfBoxTuple {
-  const x0 = Math.max(a[0], b[0]);
-  const y0 = Math.max(a[1], b[1]);
-  const x1 = Math.min(a[2], b[2]);
-  const y1 = Math.min(a[3], b[3]);
-  return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : a;
-}
-
-function extractBalancedDictAt(text: string, openIdx: number): string | null {
-  if (text[openIdx] !== "<" || text[openIdx + 1] !== "<") return null;
-  let depth = 1;
-  let i = openIdx + 2;
-  while (i < text.length && depth > 0) {
-    if (text[i] === "<" && text[i + 1] === "<") {
-      depth += 1;
-      i += 2;
-      continue;
-    }
-    if (text[i] === ">" && text[i + 1] === ">") {
-      depth -= 1;
-      i += 2;
-      continue;
-    }
-    i += 1;
-  }
-  return depth === 0 ? text.slice(openIdx, i) : null;
-}
-
 function extractResourcesDescriptor(dict: string): InheritedResources | null {
   const ind = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(dict);
   if (ind?.[1]) {
@@ -100,69 +66,53 @@ function extractResourcesDescriptor(dict: string): InheritedResources | null {
   }
   const key = /\/Resources\s*/.exec(dict);
   if (!key) return null;
-  const inline = extractBalancedDictAt(dict, key.index + key[0].length);
-  return inline ? { indirectObjNum: null, inlineDict: inline } : null;
+  const span = extractBalancedDictSpan(dict, key.index + key[0].length);
+  return span ? { indirectObjNum: null, inlineDict: span.text } : null;
 }
 
-function parseRefList(text: string): string[] {
-  const refs: string[] = [];
-  for (const m of text.matchAll(/(\d+\s+\d+\s+R)\b/g)) {
-    if (m[1]) refs.push(m[1]);
-  }
-  return refs;
-}
-
-/** Resolves direct `/Key [a 0 R b 0 R]` or indirect `/Key N 0 R` array references. */
+/** Resolves direct `/Key [a 0 R b 0 R]` or indirect `/Key N 0 R` ignoring PDF `%` comments (#911, #912). */
 export function resolveIndirectArrayRefs(
   dict: string,
   key: string,
   objMap: ReadonlyMap<number, string>,
 ): string[] | null {
-  const direct = new RegExp(`\\/${key}\\s*\\[([^\\]]*)\\]`).exec(dict);
-  if (direct?.[1] !== undefined) return parseRefList(direct[1]);
-
-  const indirect = new RegExp(`\\/${key}\\s+(\\d+)\\s+\\d+\\s+R\\b`).exec(dict);
-  if (!indirect?.[1]) return null;
-  const targetNum = Number.parseInt(indirect[1], 10);
-  const targetBody = objMap.get(targetNum);
-  if (!targetBody) return null;
-  const trimmed = targetBody.trim();
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    return parseRefList(trimmed.slice(1, -1));
-  }
-  return [`${targetNum} 0 R`];
+  const inner = resolveArrayInner(dict, key, objMap);
+  return inner === null ? null : parseRefList(inner);
 }
 
 function parseTrailerHeader(pdfBytes: Uint8Array, operation: string) {
   const tail = decodeTrailerTail(pdfBytes);
   let prevXref = -1;
-  const re = /startxref\s+(\d+)/g;
-  let m = re.exec(tail);
-  while (m) {
+  for (const m of tail.matchAll(/startxref\s+(\d+)/g)) {
     prevXref = Number.parseInt(m[1] ?? "-1", 10);
-    m = re.exec(tail);
   }
-  const tIdx = tail.lastIndexOf("trailer");
-  if (tIdx < 0 || prevXref < 0) {
+  if (prevXref < 0) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Cannot ${operation}: PDF does not have a classic trailer/startxref.`,
     );
   }
-  const slice = tail.slice(tIdx);
-  const sizeStr = /\/Size\s+(\d+)/.exec(slice)?.[1];
-  const rootRef = /\/Root\s+(\d+\s+\d+\s+R)/.exec(slice)?.[1];
-  if (!sizeStr || !rootRef) {
+  const meta: TrailerMeta = {};
+  const tIdx = tail.lastIndexOf("trailer");
+  if (tIdx >= 0) mergeTrailerMeta(meta, tail.slice(tIdx));
+
+  // Follow classic trailer dicts across linearized PDFs where /Root lives in the head trailer (#932).
+  if (!meta.rootRef || !meta.size || !meta.infoRef || !meta.idFirstHex) {
+    scanTrailerDictsIntoMeta(pdfBytes, meta);
+  }
+  if (!meta.size || !meta.rootRef) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Cannot ${operation}: PDF trailer is missing /Size or /Root.`,
     );
   }
   return {
-    size: Number.parseInt(sizeStr, 10),
-    rootRef,
-    rootNum: Number.parseInt(rootRef, 10),
+    size: meta.size,
+    rootRef: meta.rootRef,
+    rootNum: Number.parseInt(meta.rootRef, 10),
     prevXref,
+    ...(meta.infoRef ? { infoRef: meta.infoRef } : {}),
+    ...(meta.idFirstHex ? { idFirstHex: meta.idFirstHex } : {}),
   };
 }
 
@@ -181,18 +131,15 @@ function buildObjMap(pdfBytes: Uint8Array, initialMaxId: number) {
 }
 
 function parseRotateEntry(dict: string): PdfPageRotation | null {
-  const m = /\/Rotate\s+(-?\d+)/.exec(dict);
-  if (!m?.[1]) return null;
-  return normalizeRotation(Number.parseInt(m[1], 10));
+  const m = /\/Rotate\s+(-?\d+)/.exec(stripPdfComments(dict));
+  return m?.[1] ? normalizeRotation(Number.parseInt(m[1], 10)) : null;
 }
 
-function inheritNodeState(dict: string, inherited: Omit<EditablePageEntry, "objNum">) {
-  const mediaBox = parseBoxEntry(dict, "MediaBox") ?? inherited.mediaBox;
-  const rawCrop = parseBoxEntry(dict, "CropBox");
-  const cropBox = rawCrop ? intersectBoxes(mediaBox, rawCrop) : mediaBox;
-  const rotate = parseRotateEntry(dict) ?? inherited.rotate;
-  const resources = extractResourcesDescriptor(dict) ?? inherited.inheritedResources;
-  return { mediaBox, cropBox, rotate, inheritedResources: resources };
+interface InheritedTreeState {
+  mediaBox: PdfBoxTuple;
+  rawCropBox: PdfBoxTuple | null;
+  rotate: PdfPageRotation;
+  inheritedResources: InheritedResources;
 }
 
 function walkPageTree(
@@ -202,39 +149,48 @@ function walkPageTree(
   const pages: EditablePageEntry[] = [];
   const seen = new Set<number>();
 
-  const walk = (objNum: number, inherited: Omit<EditablePageEntry, "objNum">) => {
+  const walk = (objNum: number, inherited: InheritedTreeState) => {
     if (seen.has(objNum)) return;
     seen.add(objNum);
     const dict = objMap.get(objNum);
     if (!dict) return;
-    const state = inheritNodeState(dict, inherited);
+    const mediaBox = parseBoxEntry(dict, "MediaBox", objMap) ?? inherited.mediaBox;
+    const rawCropBox = parseBoxEntry(dict, "CropBox", objMap) ?? inherited.rawCropBox;
+    const cropBox = rawCropBox ? intersectBoxes(mediaBox, rawCropBox) : mediaBox;
+    const rotate = parseRotateEntry(dict) ?? inherited.rotate;
+    const resources = extractResourcesDescriptor(dict) ?? inherited.inheritedResources;
     if (/\/Type\s*\/Page(?!s)\b/.test(dict)) {
       pages.push({
         objNum,
-        mediaBox: state.mediaBox,
-        cropBox: state.cropBox,
-        rotate: state.rotate,
+        mediaBox,
+        cropBox,
+        rotate,
         inheritedResources: inherited.inheritedResources,
       });
       return;
     }
-    const kids = resolveIndirectArrayRefs(dict, "Kids", objMap) ?? [];
-    for (const ref of kids) {
+    const nextInherited: InheritedTreeState = {
+      mediaBox,
+      rawCropBox,
+      rotate,
+      inheritedResources: resources,
+    };
+    for (const ref of resolveIndirectArrayRefs(dict, "Kids", objMap) ?? []) {
       const id = Number.parseInt(ref, 10);
-      if (Number.isFinite(id)) walk(id, state);
+      if (Number.isFinite(id)) walk(id, nextInherited);
     }
   };
 
   walk(pagesRootNum, {
     mediaBox: DEFAULT_MEDIA_BOX,
-    cropBox: DEFAULT_MEDIA_BOX,
+    rawCropBox: null,
     rotate: 0,
     inheritedResources: { indirectObjNum: null, inlineDict: null },
   });
   return pages;
 }
 
-/** Throws `PAGE_OPERATION_FAILED` if `pdfBytes` is encrypted so editors never strip `/Encrypt` or corrupt ciphertext (#815). */
+/** Throws `PAGE_OPERATION_FAILED` if `pdfBytes` is encrypted so editors never strip `/Encrypt` (#815). */
 export function assertUnencryptedPdf(pdfBytes: Uint8Array, operation: string): void {
   if (hasTrailerEncryptBytes(pdfBytes) || hasPdfByteToken(pdfBytes, "/Encrypt <<")) {
     throw new VellumError(
@@ -245,8 +201,8 @@ export function assertUnencryptedPdf(pdfBytes: Uint8Array, operation: string): v
 }
 
 /**
- * Loads a classic xref PDF for incremental editing, failing closed on encrypted PDFs or
- * compressed `/ObjStm` / `/XRef` streams and resolving indirect `/Kids` + inherited attributes (#797, #815).
+ * Loads a classic xref (including linearized) PDF for incremental editing, failing closed on
+ * encrypted PDFs or compressed `/ObjStm` / `/XRef` streams (#797, #815, #911–#914, #932).
  */
 export function loadEditablePdfContext(
   pdfBytes: Uint8Array,
@@ -270,7 +226,7 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: catalog object ${trailer.rootNum} is not directly accessible.`,
     );
   }
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R\b/.exec(rootDict)?.[1];
+  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R\b/.exec(stripPdfComments(rootDict))?.[1];
   const pages = pagesRef ? walkPageTree(objMap, Number.parseInt(pagesRef, 10)) : [];
   if (pages.length === 0) {
     throw new VellumError(
@@ -278,12 +234,7 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: unable to resolve page tree entries.`,
     );
   }
-  return {
-    ...trailer,
-    objMap,
-    pages,
-    nextId: maxId + 1,
-  };
+  return { ...trailer, objMap, pages, nextId: maxId + 1 };
 }
 
 /** Wraps existing page `/Contents` (direct array, indirect array, or single ref) in `q ... Q` before overlay. */
@@ -303,16 +254,18 @@ export function wrapPageContentsWithOverlay(
   return stripped.replace(/>>\s*$/, ` /Contents [${refs.join(" ")}] >>`);
 }
 
-/** Appends annotation object IDs to `/Annots`, preserving direct or indirect arrays without duplicate keys. */
+/** Appends annotation object IDs to `/Annots`, preserving inline dicts and indirect refs (#912, #926). */
 export function appendPageAnnots(
   pageDict: string,
   objMap: ReadonlyMap<number, string>,
   newAnnotIds: readonly number[],
 ): string {
-  const existing = resolveIndirectArrayRefs(pageDict, "Annots", objMap) ?? [];
-  const allRefs = [...existing, ...newAnnotIds.map((id) => `${id} 0 R`)];
+  const rawInner = resolveArrayInner(pageDict, "Annots", objMap);
+  const existingClean = rawInner !== null ? stripPdfComments(rawInner).trim() : "";
+  const addedRefs = newAnnotIds.map((id) => `${id} 0 R`).join(" ");
+  const merged = existingClean ? `${existingClean} ${addedRefs}` : addedRefs;
   const stripped = stripBalancedPdfDictEntry(pageDict, "/Annots").text;
-  return stripped.replace(/>>\s*$/, ` /Annots [${allRefs.join(" ")}] >>`);
+  return stripped.replace(/>>\s*$/, ` /Annots [${merged}] >>`);
 }
 
 /** Serializes a PDF stream indirect object with an accurate `/Length`. */
@@ -331,8 +284,8 @@ export function encodePdfStreamObject(id: number, dict: string, data: Uint8Array
 }
 
 /**
- * Appends a valid incremental PDF update and verifies the output page count matches
- * the input document before returning (#797).
+ * Appends a valid incremental PDF update preserving `/Info` and `/ID` (#797, #927)
+ * and verifies the output page count matches the input document.
  */
 export function appendIncrementalPdfUpdate(
   originalBytes: Uint8Array,
@@ -368,7 +321,9 @@ export function appendIncrementalPdfUpdate(
     }
     i = j;
   }
-  xref += `trailer\n<< /Size ${nextSize} /Root ${ctx.rootRef} /Prev ${ctx.prevXref} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const infoEntry = ctx.infoRef ? ` /Info ${ctx.infoRef}` : "";
+  const idEntry = ctx.idFirstHex ? ` /ID [<${ctx.idFirstHex}> <${generateFreshPdfIdHex()}>]` : "";
+  xref += `trailer\n<< /Size ${nextSize} /Root ${ctx.rootRef} /Prev ${ctx.prevXref}${infoEntry}${idEntry} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   push(ASCII_ENC.encode(xref));
 
   const out = new Uint8Array(offset);
