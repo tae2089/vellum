@@ -1,6 +1,25 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { XLSX_MAX_COLS } from "../office-limits.js";
-import type { XlsxColHiddenRange, XlsxColWidthRange, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxCell, XlsxColHiddenRange, XlsxColWidthRange, XlsxSheet } from "./xlsx-types.js";
+
+export function bucketXlsxCellsByPage(
+  sheet: XlsxSheet,
+  rowsPerPage: number,
+): Map<number, XlsxCell[]> {
+  const safeStep = Math.max(1, Math.floor(rowsPerPage));
+  const buckets = new Map<number, XlsxCell[]>();
+  for (const cell of sheet.cells.values()) {
+    const pageIdx = Math.floor(cell.row / safeStep);
+    let list = buckets.get(pageIdx);
+    if (!list) {
+      list = [];
+      buckets.set(pageIdx, list);
+    }
+    list.push(cell);
+  }
+  for (const list of buckets.values()) list.sort((a, b) => a.row - b.row || a.col - b.col);
+  return buckets;
+}
 
 export function colIndexToLetters(col: number): string {
   let num = col + 1;

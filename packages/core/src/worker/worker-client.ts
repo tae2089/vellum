@@ -25,14 +25,13 @@ import type {
 } from "./pdfium-content-edit.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
+import * as ops from "./worker-client-ops.js";
 import {
-  sendApplyRedactions,
-  sendConvertToPdfA2b,
-  sendExtractPages,
-  sendOptimizeDocument,
-  sendValidateCompliance,
-  sendVerifySignatures,
-} from "./worker-client-ops.js";
+  createWorkerAbortError,
+  prepareTransferableBytes,
+  type WorkerCallOptions,
+} from "./worker-client-queue.js";
+import { PdfWorkerPool, type PoolWorkerLike, type WorkerPoolStats } from "./worker-pool.js";
 
 interface PendingRequest {
   resolve: (value: WorkerSuccessResponse) => void;
@@ -43,6 +42,7 @@ interface PendingRequest {
 export interface PdfWorkerClientOptions {
   requestTimeoutMs?: number;
   initTimeoutMs?: number;
+  poolSize?: number;
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -50,15 +50,68 @@ type RequestPayload = DistributiveOmit<WorkerRequest, "id">;
 
 export class PdfWorkerClient {
   private worker: Worker | null = null;
+  private pool: PdfWorkerPool<PoolWorkerLike> | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
   private readonly requestTimeoutMs: number;
   private readonly initTimeoutMs: number;
+  private readonly poolSize: number;
   private requiresReopen = false;
 
   constructor(options: PdfWorkerClientOptions = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.initTimeoutMs = options.initTimeoutMs ?? options.requestTimeoutMs ?? 120_000;
+    this.poolSize = Math.max(1, Math.floor(options.poolSize ?? 1));
+  }
+
+  private getPool(): PdfWorkerPool<PoolWorkerLike> {
+    if (!this.pool) {
+      this.pool = new PdfWorkerPool<PoolWorkerLike>({
+        size: this.poolSize,
+        createWorker: () => ({}),
+      });
+    }
+    return this.pool;
+  }
+
+  cancelPending(tag?: string): number {
+    return this.pool?.cancelPending(tag) ?? 0;
+  }
+
+  getPoolStats(): WorkerPoolStats {
+    return (
+      this.pool?.getStats() ?? {
+        workerCount: 0,
+        busyWorkers: 0,
+        pendingCount: 0,
+        completedCount: 0,
+        cancelledCount: 0,
+        fallbackToSingle: true,
+      }
+    );
+  }
+
+  private enqueueRequest(
+    payload: RequestPayload,
+    options?: WorkerCallOptions,
+    transfer: Transferable[] = [],
+  ): Promise<WorkerSuccessResponse> {
+    if (options?.signal?.aborted) {
+      return Promise.reject(createWorkerAbortError());
+    }
+    return this.getPool().enqueue(
+      () => {
+        if (options?.signal?.aborted) {
+          return Promise.reject(createWorkerAbortError());
+        }
+        return this.send(payload, transfer);
+      },
+      {
+        priority: options?.priority ?? "normal",
+        signal: options?.signal,
+        tag: options?.tag ?? payload.type,
+      },
+    );
   }
 
   private ensureWorker(): Worker {
@@ -135,12 +188,14 @@ export class PdfWorkerClient {
     return res.type === "init" ? res.engineVersion : "unknown";
   }
 
-  async open(bytes: Uint8Array, fileName: string, password?: string): Promise<DocumentInfo> {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const res = await this.send({ type: "open", bytes: copy.buffer, fileName, password }, [
-      copy.buffer,
-    ]);
+  async open(
+    bytes: Uint8Array,
+    fileName: string,
+    password?: string,
+    transferable = false,
+  ): Promise<DocumentInfo> {
+    const buffer = prepareTransferableBytes(bytes, transferable);
+    const res = await this.send({ type: "open", bytes: buffer, fileName, password }, [buffer]);
     if (res.type !== "open") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for open.");
     }
@@ -152,28 +207,38 @@ export class PdfWorkerClient {
     pixelWidth: number,
     pixelHeight: number,
     rotation: Rotation,
+    options?: WorkerCallOptions,
   ): Promise<Uint8ClampedArray<ArrayBuffer>> {
-    const res = await this.send({ type: "render", pageIndex, pixelWidth, pixelHeight, rotation });
+    const res = await this.enqueueRequest(
+      { type: "render", pageIndex, pixelWidth, pixelHeight, rotation },
+      { priority: options?.priority ?? "high", signal: options?.signal, tag: options?.tag },
+    );
     if (res.type !== "render") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for render.");
     }
     return new Uint8ClampedArray(res.pixels);
   }
 
-  async renderTile(req: TileRenderRequest): Promise<{
+  async renderTile(
+    req: TileRenderRequest,
+    options?: WorkerCallOptions,
+  ): Promise<{
     width: number;
     height: number;
     pixels: Uint8ClampedArray<ArrayBuffer>;
   }> {
-    const res = await this.send({ type: "renderTile", ...req });
+    const res = await this.enqueueRequest(
+      { type: "renderTile", ...req },
+      { priority: options?.priority ?? "high", signal: options?.signal, tag: options?.tag },
+    );
     if (res.type !== "renderTile") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for renderTile.");
     }
     return { width: res.width, height: res.height, pixels: new Uint8ClampedArray(res.pixels) };
   }
 
-  async getPageText(pageIndex: number): Promise<PageTextContent> {
-    const res = await this.send({ type: "getPageText", pageIndex });
+  async getPageText(pageIndex: number, options?: WorkerCallOptions): Promise<PageTextContent> {
+    const res = await this.enqueueRequest({ type: "getPageText", pageIndex }, options);
     if (res.type !== "getPageText") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for getPageText.");
     }
@@ -188,186 +253,104 @@ export class PdfWorkerClient {
     return res.result;
   }
 
-  async addAnnotation(annotation: Annotation): Promise<string> {
-    const res = await this.send({ type: "addAnnotation", annotation });
-    if (res.type !== "addAnnotation") {
-      throw new VellumError("ANNOTATION_FAILED", "Unexpected worker response for addAnnotation.");
-    }
-    return res.annotationId;
+  addAnnotation(annotation: Annotation): Promise<string> {
+    return ops.sendAddAnnotation((p) => this.send(p), annotation);
+  }
+  removeAnnotation(annotationId: string): Promise<boolean> {
+    return ops.sendRemoveAnnotation((p) => this.send(p), annotationId);
+  }
+  updateAnnotation(annotation: Annotation): Promise<boolean> {
+    return ops.sendUpdateAnnotation((p) => this.send(p), annotation);
+  }
+  clearAnnotations(): Promise<boolean> {
+    return ops.sendClearAnnotations((p) => this.send(p));
+  }
+  listAnnotations(): Promise<Annotation[]> {
+    return ops.sendListAnnotations((p) => this.send(p));
+  }
+  undo(): Promise<boolean> {
+    return ops.sendUndo((p) => this.send(p));
+  }
+  redo(): Promise<boolean> {
+    return ops.sendRedo((p) => this.send(p));
+  }
+  getHistoryState(): Promise<AnnotationHistoryState> {
+    return ops.sendGetHistoryState((p) => this.send(p));
+  }
+  exportXfdf(): Promise<string> {
+    return ops.sendExportXfdf((p) => this.send(p));
+  }
+  importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
+    return ops.sendImportXfdf((p) => this.send(p), xfdf, options);
+  }
+  exportAnnotationsJson(): Promise<string> {
+    return ops.sendExportAnnotationsJson((p) => this.send(p));
   }
 
-  async removeAnnotation(annotationId: string): Promise<boolean> {
-    const res = await this.send({ type: "removeAnnotation", annotationId });
-    return res.type === "removeAnnotation" ? res.changed : false;
+  deletePage(pageIndex: number): Promise<DocumentInfo> {
+    return ops.sendDeletePage((p) => this.send(p), pageIndex);
   }
-
-  async updateAnnotation(annotation: Annotation): Promise<boolean> {
-    const res = await this.send({ type: "updateAnnotation", annotation });
-    return res.type === "updateAnnotation" ? res.changed : false;
+  rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo> {
+    return ops.sendRotatePage((p) => this.send(p), pageIndex, deltaDegrees);
   }
-
-  async clearAnnotations(): Promise<boolean> {
-    const res = await this.send({ type: "clearAnnotations" });
-    return res.type === "clearAnnotations" ? res.changed : false;
+  movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
+    return ops.sendMovePage((p) => this.send(p), fromIndex, toIndex);
   }
-
-  async listAnnotations(): Promise<Annotation[]> {
-    const res = await this.send({ type: "listAnnotations" });
-    return res.type === "listAnnotations" ? res.annotations : [];
+  mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
+    return ops.sendMergeDocument((p, t) => this.send(p, t), bytes, fileName);
   }
-
-  async undo(): Promise<boolean> {
-    const res = await this.send({ type: "undo" });
-    return res.type === "undo" ? res.changed : false;
+  saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    return ops.sendSaveDocument((p) => this.send(p), options);
   }
-
-  async redo(): Promise<boolean> {
-    const res = await this.send({ type: "redo" });
-    return res.type === "redo" ? res.changed : false;
-  }
-
-  async getHistoryState(): Promise<AnnotationHistoryState> {
-    const res = await this.send({ type: "getHistoryState" });
-    return res.type === "getHistoryState" ? res.history : { canUndo: false, canRedo: false };
-  }
-
-  async exportXfdf(): Promise<string> {
-    const res = await this.send({ type: "exportXfdf" });
-    return res.type === "exportXfdf" ? res.xfdf : "";
-  }
-
-  async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
-    const res = await this.send({ type: "importXfdf", xfdf, mode: options?.mode });
-    if (res.type !== "importXfdf") {
-      throw new VellumError("XFDF_IMPORT_FAILED", "Unexpected worker response for importXfdf.");
-    }
-    return res.count;
-  }
-
-  async exportAnnotationsJson(): Promise<string> {
-    const res = await this.send({ type: "exportAnnotationsJson" });
-    return res.type === "exportAnnotationsJson" ? res.json : "[]";
-  }
-
-  async deletePage(pageIndex: number): Promise<DocumentInfo> {
-    const res = await this.send({ type: "deletePage", pageIndex });
-    if (res.type !== "pageOp") {
-      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for deletePage.");
-    }
-    return res.document;
-  }
-
-  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo> {
-    const res = await this.send({ type: "rotatePage", pageIndex, deltaDegrees });
-    if (res.type !== "pageOp") {
-      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for rotatePage.");
-    }
-    return res.document;
-  }
-
-  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    const res = await this.send({ type: "movePage", fromIndex, toIndex });
-    if (res.type !== "pageOp") {
-      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for movePage.");
-    }
-    return res.document;
-  }
-
-  async mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const res = await this.send({ type: "mergeDocument", bytes: copy.buffer, fileName }, [
-      copy.buffer,
-    ]);
-    if (res.type !== "pageOp") {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Unexpected worker response for mergeDocument.",
-      );
-    }
-    return res.document;
-  }
-
-  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    const res = await this.send({ type: "saveDocument", options });
-    if (res.type !== "saveDocument") {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Unexpected worker response for saveDocument.",
-      );
-    }
-    return new Uint8Array(res.pdfBytes);
-  }
-
-  async getFormFields(pageIndex: number): Promise<FormField[]> {
-    const res = await this.send({ type: "getFormFields", pageIndex });
+  async getFormFields(pageIndex: number, options?: WorkerCallOptions): Promise<FormField[]> {
+    const res = await this.enqueueRequest({ type: "getFormFields", pageIndex }, options);
     return res.type === "getFormFields" ? res.fields : [];
   }
-
-  async setFormFieldValue(
-    pageIndex: number,
-    annotIndex: number,
-    value: string | boolean,
-  ): Promise<boolean> {
-    const res = await this.send({ type: "setFormFieldValue", pageIndex, annotIndex, value });
-    return res.type === "setFormFieldValue" ? res.updated : false;
+  setFormFieldValue(pageIndex: number, annotIndex: number, value: string | boolean) {
+    return ops.sendSetFormFieldValue((p) => this.send(p), pageIndex, annotIndex, value);
   }
-
-  async createFormField(draft: FormFieldDraft): Promise<number> {
-    const res = await this.send({ type: "createFormField", draft });
-    return res.type === "createFormField" ? res.annotIndex : -1;
+  createFormField(draft: FormFieldDraft): Promise<number> {
+    return ops.sendCreateFormField((p) => this.send(p), draft);
   }
-
-  async getTextObjects(pageIndex: number): Promise<PdfTextObjectInfo[]> {
-    const res = await this.send({ type: "getTextObjects", pageIndex });
-    return res.type === "getTextObjects" ? res.objects : [];
+  getTextObjects(pageIndex: number): Promise<PdfTextObjectInfo[]> {
+    return ops.sendGetTextObjects((p) => this.send(p), pageIndex);
   }
-
-  async replaceTextObject(
+  replaceTextObject(
     pageIndex: number,
     objectIndex: number,
     newText: string,
     options?: ReplaceTextObjectOptions,
   ): Promise<ReplaceTextObjectResult> {
-    const res = await this.send({
-      type: "replaceTextObject",
-      pageIndex,
-      objectIndex,
-      newText,
-      options,
-    });
-    return res.type === "replaceTextObject"
-      ? res.result
-      : { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
+    return ops.sendReplaceTextObject((p) => this.send(p), pageIndex, objectIndex, newText, options);
   }
 
-  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
-    const res = await this.send({ type: "getPageLinks", pageIndex });
+  async getPageLinks(pageIndex: number, options?: WorkerCallOptions): Promise<PageLink[]> {
+    const res = await this.enqueueRequest({ type: "getPageLinks", pageIndex }, options);
     return res.type === "getPageLinks" ? res.links : [];
   }
 
   extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    return sendExtractPages((p) => this.send(p), pageIndices);
+    return ops.sendExtractPages((p) => this.send(p), pageIndices);
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.send({ type: "setLayerVisibility", hiddenObjNums });
   }
   applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    return sendApplyRedactions((p) => this.send(p), regions);
+    return ops.sendApplyRedactions((p) => this.send(p), regions);
   }
   verifySignatures(
-    options?: Parameters<typeof sendVerifySignatures>[1],
+    options?: Parameters<typeof ops.sendVerifySignatures>[1],
   ): Promise<PdfSignatureReport> {
-    return sendVerifySignatures((p) => this.send(p), options);
+    return ops.sendVerifySignatures((p) => this.send(p), options);
   }
   validateCompliance() {
-    return sendValidateCompliance((p) => this.send(p));
+    return ops.sendValidateCompliance((p) => this.send(p));
   }
-  optimizeDocument(options?: Parameters<typeof sendOptimizeDocument>[1]) {
-    return sendOptimizeDocument((p) => this.send(p), options);
+  optimizeDocument(options?: Parameters<typeof ops.sendOptimizeDocument>[1]) {
+    return ops.sendOptimizeDocument((p) => this.send(p), options);
   }
-  convertToPdfA2b(options?: Parameters<typeof sendConvertToPdfA2b>[1]) {
-    return sendConvertToPdfA2b((p) => this.send(p), options);
+  convertToPdfA2b(options?: Parameters<typeof ops.sendConvertToPdfA2b>[1]) {
+    return ops.sendConvertToPdfA2b((p) => this.send(p), options);
   }
 
   async close(): Promise<void> {
@@ -378,6 +361,7 @@ export class PdfWorkerClient {
   }
 
   dispose(): void {
+    this.pool?.cancelPending();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;

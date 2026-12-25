@@ -7,6 +7,17 @@ import type {
   VellumEngine,
 } from "@vellum/core";
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
+import {
+  abortAllTracked,
+  abortTracked,
+  MAX_CACHED_METADATA_PAGES,
+  MAX_CACHED_THUMBS,
+  pruneThumbMap,
+  renderSlotWithEngine,
+  setBoundedMetadata,
+  syncSiblingFormFieldsInMap,
+  touchMapKey,
+} from "./viewport-cache-helpers.js";
 
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
 const THUMB_ESTIMATED_HEIGHT_PX = 160;
@@ -17,9 +28,11 @@ export class ViewportRenderController {
   private thumbObserver: IntersectionObserver | null = null;
   private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
   private readonly inflightPages = new Map<number, HTMLCanvasElement>();
+  private readonly pageAbortControllers = new Map<number, AbortController>();
+  private readonly thumbAbortControllers = new Map<number, AbortController>();
   private readonly inflightTexts = new Set<number>();
   private readonly visiblePages = new Set<number>();
-  private readonly renderedThumbs = new Set<number>();
+  private readonly renderedThumbs = new Map<number, HTMLCanvasElement>();
   private readonly inflightThumbs = new Set<number>();
   private renderEpoch = 0;
   private textEpoch = 0;
@@ -38,10 +51,14 @@ export class ViewportRenderController {
     this.observer = null;
     this.thumbObserver?.disconnect();
     this.thumbObserver = null;
+    abortAllTracked(this.pageAbortControllers);
+    abortAllTracked(this.thumbAbortControllers);
   }
 
   clearPageCache(): void {
     this.renderEpoch += 1;
+    abortAllTracked(this.pageAbortControllers);
+    abortAllTracked(this.thumbAbortControllers);
     this.pageCache.clear();
     this.inflightPages.clear();
     this.visiblePages.clear();
@@ -125,6 +142,7 @@ export class ViewportRenderController {
           if (!Number.isFinite(idx)) continue;
           if (!entry.isIntersecting) {
             this.visiblePages.delete(idx);
+            abortTracked(this.pageAbortControllers, idx);
             this.pageCache.prune(this.visiblePages);
             continue;
           }
@@ -208,18 +226,28 @@ export class ViewportRenderController {
     if (!canvas) return;
     if (this.inflightPages.get(pageIndex) === canvas) return;
     const epoch = this.renderEpoch;
+    abortTracked(this.pageAbortControllers, pageIndex);
+    const controller = new AbortController();
+    this.pageAbortControllers.set(pageIndex, controller);
     this.inflightPages.set(pageIndex, canvas);
     try {
-      await engine.renderPage(pageIndex, canvas);
-      if (epoch !== this.renderEpoch) return;
+      await renderSlotWithEngine(engine, pageIndex, slot, canvas, controller.signal);
+      if (controller.signal.aborted || epoch !== this.renderEpoch) return;
       if (this.inflightPages.get(pageIndex) !== canvas) return;
       this.pageCache.markRendered(pageIndex, canvas, this.visiblePages);
       void this.loadPageText(pageIndex, engine, onTextLoaded);
     } catch {
-      if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
+      if (
+        !controller.signal.aborted &&
+        epoch === this.renderEpoch &&
+        this.inflightPages.get(pageIndex) === canvas
+      ) {
         this.pageCache.remove(pageIndex);
       }
     } finally {
+      if (this.pageAbortControllers.get(pageIndex) === controller) {
+        this.pageAbortControllers.delete(pageIndex);
+      }
       if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
         this.inflightPages.delete(pageIndex);
       }
@@ -242,40 +270,22 @@ export class ViewportRenderController {
       ]);
       if (epoch !== this.textEpoch) return;
       let loadedAny = false;
+      const cap = MAX_CACHED_METADATA_PAGES;
       if (textRes.status === "fulfilled") {
-        this.pageTexts.set(pageIndex, textRes.value);
+        setBoundedMetadata(this.pageTexts, pageIndex, textRes.value, cap, this.visiblePages);
         loadedAny = true;
       }
       if (fieldsRes.status === "fulfilled") {
-        this.pageFormFields.set(pageIndex, fieldsRes.value);
+        setBoundedMetadata(this.pageFormFields, pageIndex, fieldsRes.value, cap, this.visiblePages);
         loadedAny = true;
       }
       if (linksRes.status === "fulfilled") {
-        this.pageLinks.set(pageIndex, linksRes.value);
+        setBoundedMetadata(this.pageLinks, pageIndex, linksRes.value, cap, this.visiblePages);
         loadedAny = true;
       }
       if (loadedAny) onTextLoaded();
     } finally {
-      if (epoch === this.textEpoch) {
-        this.inflightTexts.delete(pageIndex);
-      }
-    }
-  }
-
-  private syncSiblingFormFields(source: FormField, value: string | boolean): void {
-    if (!source.name) return;
-    // Keep radio groups mutually exclusive and mirror same-name fields across all pages (#553).
-    const siblings = Array.from(this.pageFormFields.values())
-      .flat()
-      .filter((other) => other !== source && other.name === source.name);
-    for (const other of siblings) {
-      if (source.type === "radio") {
-        if (value === true) other.checked = false;
-      } else if (typeof value === "boolean") {
-        other.checked = value;
-      } else {
-        other.value = value;
-      }
+      if (epoch === this.textEpoch) this.inflightTexts.delete(pageIndex);
     }
   }
 
@@ -291,7 +301,7 @@ export class ViewportRenderController {
     if (field) {
       if (typeof value === "boolean") field.checked = value;
       else field.value = value;
-      this.syncSiblingFormFields(field, value);
+      syncSiblingFormFieldsInMap(this.pageFormFields, field, value);
       onUpdated?.();
     }
     void engine.setFormFieldValue(pageIndex, annotIndex, value).catch(onError);
@@ -307,28 +317,38 @@ export class ViewportRenderController {
     const page = doc.pages[idx];
     if (!page || this.inflightThumbs.has(idx)) return;
     if (
-      this.renderedThumbs.has(idx) &&
+      this.renderedThumbs.get(idx) === canvas &&
       canvas.dataset.renderedPage === String(idx) &&
       canvas.width > 0 &&
       canvas.height > 0
     ) {
+      touchMapKey(this.renderedThumbs, idx);
       return;
     }
     const epoch = this.renderEpoch;
+    abortTracked(this.thumbAbortControllers, idx);
+    const controller = new AbortController();
+    this.thumbAbortControllers.set(idx, controller);
     this.inflightThumbs.add(idx);
     try {
       await engine.renderPage(idx, canvas, {
         scale: Math.min(140 / page.width, 0.35),
         rotation,
         devicePixelRatio: 1,
+        priority: "low",
+        signal: controller.signal,
       });
-      if (epoch === this.renderEpoch) {
+      if (!controller.signal.aborted && epoch === this.renderEpoch) {
         canvas.dataset.renderedPage = String(idx);
-        this.renderedThumbs.add(idx);
+        this.renderedThumbs.set(idx, canvas);
+        pruneThumbMap(this.renderedThumbs, MAX_CACHED_THUMBS);
       }
     } catch {
       // Ignore individual thumbnail failures
     } finally {
+      if (this.thumbAbortControllers.get(idx) === controller) {
+        this.thumbAbortControllers.delete(idx);
+      }
       if (epoch === this.renderEpoch) {
         this.inflightThumbs.delete(idx);
       }
@@ -355,8 +375,12 @@ export class ViewportRenderController {
     this.thumbObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const canvas = entry.target as HTMLCanvasElement;
+          const idx = Number(canvas.dataset.page);
+          if (!entry.isIntersecting) {
+            if (Number.isFinite(idx)) abortTracked(this.thumbAbortControllers, idx);
+            continue;
+          }
           void this.renderSingleThumbnail(canvas, doc, engine, rotation);
         }
       },

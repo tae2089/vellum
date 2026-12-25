@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { Rotation } from "../types.js";
+import { swizzleBgraToRgba } from "./bgra-swizzle.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions } from "./render-limits.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -23,19 +24,6 @@ export interface TileRenderResult {
   width: number;
   height: number;
   pixels: ArrayBuffer;
-}
-
-function swizzleBgraToRgba(src: Uint8Array, width: number, height: number): Uint8ClampedArray {
-  const pixelCount = width * height;
-  const dst = new Uint8ClampedArray(pixelCount * 4);
-  for (let i = 0; i < pixelCount; i++) {
-    const offset = i * 4;
-    dst[offset] = src[offset + 2] ?? 0;
-    dst[offset + 1] = src[offset + 1] ?? 0;
-    dst[offset + 2] = src[offset] ?? 0;
-    dst[offset + 3] = src[offset + 3] ?? 255;
-  }
-  return dst;
 }
 
 /**

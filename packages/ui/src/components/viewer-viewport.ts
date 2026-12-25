@@ -50,10 +50,6 @@ function getPageHeightPxForZoom(page: PageInfo, zoom: number, rotation: Rotation
   return Math.round((swapped ? page.width : page.height) * zoom);
 }
 
-function getPageHeightPx(page: PageInfo, viewerState: ViewerState): number {
-  return getPageHeightPxForZoom(page, viewerState.zoom, viewerState.rotation);
-}
-
 function rowHeightAt(
   pages: PageInfo[],
   rowStart: number,
@@ -69,6 +65,34 @@ function rowHeightAt(
   return Math.max(h1, h2);
 }
 
+const prefixSumCache = new WeakMap<PageInfo[], Map<string, Float64Array>>();
+
+function getRowHeightPrefixSums(
+  pages: PageInfo[],
+  zoom: number,
+  rotation: Rotation,
+  viewMode: ViewMode,
+): Float64Array {
+  let byKey = prefixSumCache.get(pages);
+  if (!byKey) {
+    byKey = new Map();
+    prefixSumCache.set(pages, byKey);
+  }
+  const key = `${zoom}:${rotation}:${viewMode}:${pages.length}`;
+  const cached = byKey.get(key);
+  if (cached) return cached;
+  const step = viewMode === "facing" ? 2 : 1;
+  const rowCount = Math.ceil(pages.length / step);
+  const prefix = new Float64Array(rowCount + 1);
+  for (let r = 0; r < rowCount; r++) {
+    prefix[r + 1] =
+      prefix[r] + rowHeightAt(pages, r * step, zoom, rotation, viewMode) + VIEWPORT_PAGE_GAP_PX;
+  }
+  if (byKey.size >= 16) byKey.clear();
+  byKey.set(key, prefix);
+  return prefix;
+}
+
 /** Computes exact scrollTop for a 1-indexed page without scaling fixed padding or gaps (#503, #535). */
 export function computePageScrollTop(
   pageNumber: number,
@@ -80,11 +104,9 @@ export function computePageScrollTop(
   if (pages.length === 0 || pageNumber <= 1 || viewMode === "single") return 0;
   const step = viewMode === "facing" ? 2 : 1;
   const targetIdx = Math.min(pages.length - 1, Math.max(0, pageNumber - 1));
-  let top = VIEWPORT_PADDING_PX;
-  for (let i = 0; i + step <= targetIdx; i += step) {
-    top += rowHeightAt(pages, i, zoom, rotation, viewMode) + VIEWPORT_PAGE_GAP_PX;
-  }
-  return top;
+  const targetRow = Math.floor(targetIdx / step);
+  const prefix = getRowHeightPrefixSums(pages, zoom, rotation, viewMode);
+  return VIEWPORT_PADDING_PX + (prefix[targetRow] ?? 0);
 }
 
 /** Scales only the offset inside the focal page row while keeping fixed gaps unscaled (#503). */
@@ -132,27 +154,17 @@ function sumSpanHeightPx(
   toIdx: number,
   viewMode: ViewMode,
 ): number {
-  let height = 0;
-  if (viewMode === "facing") {
-    for (let i = fromIdx; i < toIdx; i += 2) {
-      const p1 = pages[i];
-      const p2 = i + 1 < toIdx ? pages[i + 1] : undefined;
-      const h1 = p1 ? getPageHeightPx(p1, state) : 0;
-      const h2 = p2 ? getPageHeightPx(p2, state) : 0;
-      height += Math.max(h1, h2) + VIEWPORT_PAGE_GAP_PX;
-    }
-    return height;
-  }
-  for (let i = fromIdx; i < toIdx; i++) {
-    const p = pages[i];
-    if (p) height += getPageHeightPx(p, state) + VIEWPORT_PAGE_GAP_PX;
-  }
-  return height;
+  if (fromIdx >= toIdx) return 0;
+  const step = viewMode === "facing" ? 2 : 1;
+  const prefix = getRowHeightPrefixSums(pages, state.zoom, state.rotation, viewMode);
+  const startRow = Math.floor(fromIdx / step);
+  const endRow = Math.min(prefix.length - 1, Math.ceil(toIdx / step));
+  return Math.max(0, (prefix[endRow] ?? 0) - (prefix[startRow] ?? 0));
 }
 
 /**
  * Estimates the 1-indexed page number located at `scrollTop` from cumulative
- * page/row heights when a far jump lands inside a virtualized spacer (#288, #307).
+ * page/row heights via O(log N) binary search (#288, #307, #392).
  */
 export function estimatePageAtScrollTop(
   scrollTop: number,
@@ -166,27 +178,17 @@ export function estimatePageAtScrollTop(
     0,
     scrollTop - VIEWPORT_PADDING_PX + Math.min(viewportHeight * 0.25, 160),
   );
-  let y = 0;
-  if (viewMode === "facing") {
-    for (let i = 0; i < pages.length; i += 2) {
-      const p1 = pages[i];
-      const p2 = pages[i + 1];
-      const rowH = Math.max(
-        p1 ? getPageHeightPx(p1, state) : 0,
-        p2 ? getPageHeightPx(p2, state) : 0,
-      );
-      if (targetY < y + rowH + VIEWPORT_PAGE_GAP_PX) return i + 1;
-      y += rowH + VIEWPORT_PAGE_GAP_PX;
-    }
-    return pages.length;
+  const step = viewMode === "facing" ? 2 : 1;
+  const prefix = getRowHeightPrefixSums(pages, state.zoom, state.rotation, viewMode);
+  const rowCount = prefix.length - 1;
+  let lo = 0;
+  let hi = rowCount - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (targetY < (prefix[mid + 1] ?? 0)) hi = mid;
+    else lo = mid + 1;
   }
-  for (let i = 0; i < pages.length; i++) {
-    const p = pages[i];
-    const h = p ? getPageHeightPx(p, state) : 0;
-    if (targetY < y + h + VIEWPORT_PAGE_GAP_PX) return i + 1;
-    y += h + VIEWPORT_PAGE_GAP_PX;
-  }
-  return pages.length;
+  return Math.min(pages.length, lo * step + 1);
 }
 
 function getPageBoxStyle(page: PageInfo, viewerState: ViewerState): string {

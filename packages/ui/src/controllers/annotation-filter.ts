@@ -1,4 +1,35 @@
-import type { Annotation } from "@vellum/core";
+import type { Annotation, AnnotationColor } from "@vellum/core";
+
+export const DEFAULT_ANNOTATION_COLORS: Record<string, AnnotationColor> = {
+  highlight: { r: 250, g: 204, b: 21, a: 110 },
+  underline: { r: 37, g: 99, b: 235, a: 255 },
+  strikeOut: { r: 220, g: 38, b: 38, a: 255 },
+  rectangle: { r: 37, g: 99, b: 235, a: 255 },
+  ink: { r: 220, g: 38, b: 38, a: 255 },
+  freeText: { r: 17, g: 24, b: 39, a: 255 },
+  note: { r: 245, g: 158, b: 11, a: 255 },
+  stamp: { r: 22, g: 163, b: 74, a: 255 },
+  signature: { r: 17, g: 24, b: 39, a: 255 },
+  redact: { r: 220, g: 38, b: 38, a: 255 },
+};
+
+export function createAnnotationId(prefix: string): string {
+  const random =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${random}`;
+}
+
+export function indexAnnotationsByPage(annotations: Annotation[]): Map<number, Annotation[]> {
+  const map = new Map<number, Annotation[]>();
+  for (const a of annotations) {
+    const list = map.get(a.pageIndex);
+    if (list) list.push(a);
+    else map.set(a.pageIndex, [a]);
+  }
+  return map;
+}
 
 export function filterAnnotationsList(
   annotations: readonly Annotation[],

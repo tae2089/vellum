@@ -5,13 +5,7 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
-import {
-  computeVisibleTiles,
-  shouldUseTiledRendering,
-  TileLruCache,
-  type TileScheduleOptions,
-  type ViewportBounds,
-} from "../tile-scheduler.js";
+import { TileLruCache, type TileScheduleOptions, type ViewportBounds } from "../tile-scheduler.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -30,6 +24,7 @@ import type {
 } from "../types.js";
 import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
+import { renderPdfWasmPageTiles } from "./pdf-wasm-tiles.js";
 
 function resolveWasmBaseUrl(assetsPath: string): string {
   const base = assetsPath.replace(/\/+$/, "");
@@ -63,80 +58,16 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     options: RenderOptions & TileScheduleOptions,
   ): Promise<number> {
     this.ensureLoaded();
-    if (!shouldUseTiledRendering(options.scale, options.minZoomForTiling)) {
-      await this.renderPage(pageIndex, canvas, options);
-      return 0;
-    }
-    const pageInfo = this.pages[pageIndex];
-    if (!pageInfo) {
-      throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
-        details: { pageIndex },
-      });
-    }
-    const rawDpr =
-      options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-    const rotation = options.rotation ?? 0;
-    const swapped = rotation === 90 || rotation === 270;
-    const cssWidth = Math.max(
-      1,
-      Math.round((swapped ? pageInfo.height : pageInfo.width) * options.scale),
-    );
-    const cssHeight = Math.max(
-      1,
-      Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
-    );
-    // Cap backing-store dimensions and total pixels (16MP / 8192px) to prevent OOM at extreme zoom (#601).
-    const maxScale = Math.min(
-      8192 / cssWidth,
-      8192 / cssHeight,
-      Math.sqrt(16_777_216 / (cssWidth * cssHeight)),
-    );
-    const dpr = Math.max(0.25, Math.min(rawDpr, maxScale));
-    const fullWidth = Math.max(1, Math.round(cssWidth * dpr));
-    const fullHeight = Math.max(1, Math.round(cssHeight * dpr));
-
-    if (canvas.width !== fullWidth || canvas.height !== fullHeight) {
-      canvas.width = fullWidth;
-      canvas.height = fullHeight;
-    }
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${cssHeight}px`;
-    const scaledViewport: ViewportBounds = {
-      scrollLeft: viewport.scrollLeft * dpr,
-      scrollTop: viewport.scrollTop * dpr,
-      width: viewport.width * dpr,
-      height: viewport.height * dpr,
-    };
-    const tiles = computeVisibleTiles(
+    return renderPdfWasmPageTiles(
+      this.pages,
+      this.workerClient,
+      this.tileCache,
+      (idx, c, opts) => this.renderPage(idx, c, opts),
       pageIndex,
-      fullWidth,
-      fullHeight,
-      scaledViewport,
-      options.scale,
-      { ...options, rotation },
+      canvas,
+      viewport,
+      options,
     );
-    const ctx = canvas.getContext("2d");
-    for (const tile of tiles) {
-      let pixels = this.tileCache.get(tile.key);
-      if (!pixels) {
-        const rendered = await this.workerClient.renderTile({
-          pageIndex,
-          fullWidth,
-          fullHeight,
-          tileX: tile.x,
-          tileY: tile.y,
-          tileWidth: tile.width,
-          tileHeight: tile.height,
-          rotation,
-        });
-        pixels = rendered.pixels;
-        this.tileCache.set(tile.key, pixels);
-      }
-      if (ctx) {
-        ctx.putImageData(new ImageData(pixels, tile.width, tile.height), tile.x, tile.y);
-      }
-    }
-    return tiles.length;
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -167,7 +98,12 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
 
     await this.workerClient.init(wasmBaseUrl);
-    const docInfo = await this.workerClient.open(source.bytes, source.fileName, options.password);
+    const docInfo = await this.workerClient.open(
+      source.bytes,
+      source.fileName,
+      options.password,
+      source.transferable === true,
+    );
     this.pages = docInfo.pages;
     this.loaded = true;
     return docInfo;
@@ -213,18 +149,30 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
 
-    const pixels = await this.workerClient.render(pageIndex, pixelWidth, pixelHeight, rotation);
+    const pixels = await this.workerClient.render(pageIndex, pixelWidth, pixelHeight, rotation, {
+      priority: options.priority,
+      signal: options.signal,
+      tag: `render:${pageIndex}`,
+    });
+    if (options.signal?.aborted) return;
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.putImageData(new ImageData(pixels, pixelWidth, pixelHeight), 0, 0);
     }
   }
 
-  async getPageText(pageIndex: number): Promise<PageTextContent> {
+  async getPageText(
+    pageIndex: number,
+    options?: { signal?: AbortSignal },
+  ): Promise<PageTextContent> {
     if (!this.loaded) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     }
-    return this.workerClient.getPageText(pageIndex);
+    return this.workerClient.getPageText(pageIndex, {
+      priority: "normal",
+      signal: options?.signal,
+      tag: `text:${pageIndex}`,
+    });
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
@@ -326,9 +274,13 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.saveDocument(options);
   }
 
-  async getFormFields(pageIndex: number): Promise<FormField[]> {
+  async getFormFields(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]> {
     this.ensureLoaded();
-    return this.workerClient.getFormFields(pageIndex);
+    return this.workerClient.getFormFields(pageIndex, {
+      priority: "normal",
+      signal: options?.signal,
+      tag: `form:${pageIndex}`,
+    });
   }
 
   async setFormFieldValue(
@@ -342,9 +294,13 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return ok;
   }
 
-  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+  async getPageLinks(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]> {
     this.ensureLoaded();
-    return this.workerClient.getPageLinks(pageIndex);
+    return this.workerClient.getPageLinks(pageIndex, {
+      priority: "normal",
+      signal: options?.signal,
+      tag: `link:${pageIndex}`,
+    });
   }
 
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
