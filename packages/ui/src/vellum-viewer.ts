@@ -93,7 +93,7 @@ export class VellumViewerElement extends LitElement {
     null;
   private unsubscribe: (() => void) | null = null;
   private initialSrcLoadedInConnect: string | null = null;
-  private lastLoadedSource: DocumentSource | null = null;
+  private lastLoaded: { source: DocumentSource; options?: LoadDocumentOptions } | null = null;
   private loadEpoch = 0;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
@@ -104,7 +104,6 @@ export class VellumViewerElement extends LitElement {
   private readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly onActivateHost = () => setActiveViewerHost(this);
   private readonly patch = (next: Record<string, unknown>) => Object.assign(this, next);
-
   private readonly shellActions = wireViewerElement(this, {
     renderer: this.renderer,
     search: this.search,
@@ -161,6 +160,7 @@ export class VellumViewerElement extends LitElement {
         },
         (s) => void this.loadDocument(s),
         () => this.clearDocument(),
+        this.lastLoaded !== null && typeof this.lastLoaded.source !== "string",
       );
     if (changed.has("viewerState")) this.setupObserver(false);
   }
@@ -179,13 +179,16 @@ export class VellumViewerElement extends LitElement {
   }
   clearDocument(): void {
     this.loadEpoch += 1;
-    this.lastLoadedSource = null;
+    this.lastLoaded = null;
     this.resetCaches();
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
   getLastLoadedSource(): DocumentSource | null {
-    return this.lastLoadedSource;
+    return this.lastLoaded?.source ?? null;
+  }
+  getLastLoadedOptions(): LoadDocumentOptions | undefined {
+    return this.lastLoaded?.options;
   }
   registerHeaderItem(item: CustomHeaderItem): void {
     this.uiCustomization.registerHeaderItem(item);
@@ -230,7 +233,6 @@ export class VellumViewerElement extends LitElement {
   async mergeDocument(source: DocumentSource): Promise<void> {
     await this.runPageMutation(() => this.engine.mergeDocument(source));
   }
-
   async applyRedactions(): Promise<RedactionResult> {
     return applyViewerRedactions(
       this.annotations,
@@ -242,30 +244,31 @@ export class VellumViewerElement extends LitElement {
       (err) => this.emitError(err),
     );
   }
-
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
-    this.lastLoadedSource = source;
     const epoch = ++this.loadEpoch;
-    const ctx = buildLoadDocContext(
-      this.engine,
-      this.renderRoot,
-      this.renderer,
-      this.annotations,
-      this.locale,
-      epoch,
-      () => this.loadEpoch,
-      () => this.viewerState,
-      this.updateComplete,
-      () => this.resetCaches(),
-      (f) => this.setupObserver(f),
-      this.patch,
-      (doc) => this.emit("document-load", doc),
-      (err) => this.emitError(err),
-      () => this.requestUpdate(),
+    const ok = await loadViewerDocument(
+      buildLoadDocContext(
+        this.engine,
+        this.renderRoot,
+        this.renderer,
+        this.annotations,
+        this.locale,
+        epoch,
+        () => this.loadEpoch,
+        () => this.viewerState,
+        this.updateComplete,
+        () => this.resetCaches(),
+        (f) => this.setupObserver(f),
+        this.patch,
+        (doc) => this.emit("document-load", doc),
+        (err) => this.emitError(err),
+        () => this.requestUpdate(),
+      ),
+      source,
+      options,
     );
-    await loadViewerDocument(ctx, source, options);
+    if (ok && epoch === this.loadEpoch) this.lastLoaded = { source, options };
   }
-
   goToPage(pageNumber: number): void {
     goToViewerPage(
       pageNumber,
@@ -346,7 +349,6 @@ export class VellumViewerElement extends LitElement {
       (f) => this.setupObserver(f),
     );
   }
-
   private handleKeyDown(event: KeyboardEvent): void {
     handleViewerHostKeyDown(
       buildKeyDownContext(
@@ -374,7 +376,6 @@ export class VellumViewerElement extends LitElement {
         this.requestUpdate();
       });
   }
-
   render() {
     return renderViewerShell(
       buildHostShellProps(
@@ -391,7 +392,6 @@ export class VellumViewerElement extends LitElement {
     );
   }
 }
-
 declare global {
   interface HTMLElementTagNameMap {
     "vellum-viewer": VellumViewerElement;

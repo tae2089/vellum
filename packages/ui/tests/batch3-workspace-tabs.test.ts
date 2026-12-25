@@ -57,16 +57,16 @@ describe("Batch 3: Workspace tab IDs & unsaved edits preservation", () => {
     expect(restoredFile).toBeInstanceOf(File);
     expect(new Uint8Array(await restoredFile.arrayBuffer())).toEqual(editedBytes);
 
-    // 2) src-opened tab (addTab switches from firstId -> srcTab: call #3; leaving srcTab -> second: call #4)
+    // 2) src-opened tab (leaving firstId -> srcTab: call #2; leaving srcTab -> second: call #3; unloaded `second` is skipped per #523)
     const srcTab = el.addTab("URL Doc", "/samples/doc.pdf");
     el.selectTab(srcTab.id);
     await flush();
     el.selectTab(second.id);
     await flush();
-    expect(mockViewer.saveDocument).toHaveBeenCalledTimes(4);
+    expect(mockViewer.saveDocument).toHaveBeenCalledTimes(3);
     el.selectTab(srcTab.id);
     await flush();
-    expect(loadDocument).toHaveBeenCalledTimes(4);
+    expect(loadDocument).toHaveBeenCalledTimes(3);
     const lastCall = (loadDocument.mock.calls.at(-1) as unknown as [File])[0];
     expect(lastCall).toBeInstanceOf(File);
     expect(new Uint8Array(await lastCall.arrayBuffer())).toEqual(editedBytes);

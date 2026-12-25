@@ -40,6 +40,7 @@ export async function printDocumentHighDpi(
   if (!doc || doc.pageCount === 0) {
     return 0;
   }
+  const isSameDoc = () => engine.getState().loaded && engine.getState().document === doc;
 
   const scale = options?.scale ?? DEFAULT_PRINT_SCALE;
   const rotation = options?.rotation ?? engine.getState().rotation;
@@ -48,13 +49,17 @@ export async function printDocumentHighDpi(
 
   try {
     for (let i = 0; i < doc.pageCount; i++) {
+      if (!isSameDoc()) return 0;
       await engine.renderPage(i, canvas, { scale, rotation, devicePixelRatio: 1 });
+      if (!isSameDoc()) return 0;
       images.push(canvas.toDataURL("image/png"));
     }
   } finally {
     canvas.width = 0;
     canvas.height = 0;
   }
+
+  if (!isSameDoc()) return 0;
 
   const iframe = document.createElement("iframe");
   iframe.style.position = "fixed";
@@ -66,7 +71,7 @@ export async function printDocumentHighDpi(
 
   const frameDoc = iframe.contentDocument;
   const frameWin = iframe.contentWindow;
-  if (!frameDoc || !frameWin) {
+  if (!frameDoc || !frameWin || !isSameDoc()) {
     iframe.remove();
     return 0;
   }
@@ -78,6 +83,7 @@ export async function printDocumentHighDpi(
   await new Promise<void>((resolve) => {
     setTimeout(() => {
       try {
+        if (!isSameDoc()) return;
         frameWin.focus();
         frameWin.print();
       } finally {
@@ -86,5 +92,5 @@ export async function printDocumentHighDpi(
       }
     }, 50);
   });
-  return images.length;
+  return isSameDoc() ? images.length : 0;
 }

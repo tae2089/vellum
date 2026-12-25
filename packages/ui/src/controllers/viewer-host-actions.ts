@@ -332,8 +332,10 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
       if (!pending) return;
       void d.loadDocument(pending.source, { ...pending.options, password: p });
     },
-    cancelPassword: () =>
-      d.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null }),
+    cancelPassword: () => {
+      d.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
+      if (!d.getEngine().getState().loaded) d.getEngine().clear();
+    },
     requestUpdate: d.requestUpdate,
   });
 }

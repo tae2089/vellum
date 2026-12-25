@@ -5,6 +5,7 @@ import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-stat
 import {
   captureTabSnapshot,
   restoreTabAnnotations,
+  restoreTabViewport,
   type WorkspaceTabSnapshot,
 } from "../controllers/workspace-tab-snapshot.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
@@ -149,6 +150,7 @@ export class VellumWorkspaceElement extends LitElement {
   >();
   private pendingCapture: Promise<unknown> | null = null;
   private primaryBoundSrc = "";
+  private loadedTabId: string | null = null;
 
   private capturePrimarySource(tabId: string): void {
     const tab = this.ws.getTab(tabId);
@@ -157,6 +159,8 @@ export class VellumWorkspaceElement extends LitElement {
     const loaded = viewer.getEngine?.().getState().loaded ?? false;
     const last = viewer.getLastLoadedSource?.() ?? null;
     if (!loaded && !last) return;
+    // Only associate a snapshot with the tab whose document is actually loaded (#523).
+    if (this.pendingCapture || (this.loadedTabId !== null && this.loadedTabId !== tabId)) return;
     const snap = captureTabSnapshot(viewer, last, tab.title);
     this.tabSources.set(tabId, snap);
     const pending = snap.finally(() => {
@@ -165,32 +169,43 @@ export class VellumWorkspaceElement extends LitElement {
     this.pendingCapture = pending;
   }
 
+  private async restoreSnapshotIntoViewer(
+    viewer: VellumViewerElement,
+    nextTabId: string,
+    raw: WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot> | undefined,
+  ): Promise<void> {
+    const saved = raw instanceof Promise ? await raw : raw;
+    if (this.ws.activeTabId !== nextTabId) return;
+    if (!saved?.source) {
+      viewer.clearDocument?.();
+      return;
+    }
+    const loadOpts = saved.password !== undefined ? { password: saved.password } : undefined;
+    await viewer.loadDocument(saved.source, loadOpts);
+    if (this.ws.activeTabId !== nextTabId) return;
+    restoreTabViewport(viewer, saved);
+    await restoreTabAnnotations(viewer, saved.annotations, () => this.ws.activeTabId === nextTabId);
+    if (this.ws.activeTabId === nextTabId) this.loadedTabId = nextTabId;
+  }
+
   private async restorePrimaryTab(nextTabId: string): Promise<void> {
     if (this.pendingCapture) await this.pendingCapture.catch(() => undefined);
     if (this.ws.activeTabId !== nextTabId) return;
     const tab = this.ws.getTab(nextTabId);
     const viewer = this.getViewerElement("primary");
     if (!tab || !viewer) return;
-    if (!this.tabSources.has(nextTabId)) {
-      if (tab.src) {
-        this.primaryBoundSrc = tab.src;
-        void viewer.loadDocument(tab.src);
-      } else {
-        viewer.clearDocument?.();
-      }
+    this.loadedTabId = "";
+    if (this.tabSources.has(nextTabId)) {
+      await this.restoreSnapshotIntoViewer(viewer, nextTabId, this.tabSources.get(nextTabId));
       return;
     }
-    const raw = this.tabSources.get(nextTabId);
-    const saved = raw instanceof Promise ? await raw : raw;
-    if (this.ws.activeTabId !== nextTabId) return;
-    if (saved?.source) {
-      await viewer.loadDocument(saved.source);
-      await restoreTabAnnotations(
-        viewer,
-        saved.annotations,
-        () => this.ws.activeTabId === nextTabId,
-      );
-    } else viewer.clearDocument?.();
+    if (!tab.src) {
+      viewer.clearDocument?.();
+      return;
+    }
+    this.primaryBoundSrc = tab.src;
+    await viewer.loadDocument(tab.src);
+    if (this.ws.activeTabId === nextTabId) this.loadedTabId = nextTabId;
   }
 
   private syncPrimaryAfterTabSwitch(nextTabId: string): void {
@@ -206,6 +221,7 @@ export class VellumWorkspaceElement extends LitElement {
   addTab(title?: string, src = ""): WorkspaceTab {
     const prevId = this.ws.activeTabId;
     this.capturePrimarySource(prevId);
+    this.loadedTabId = "";
     const tab = this.ws.addTab(title, src);
     this.bump();
     if (!tab.src || this.tabSources.has(tab.id) || this.pendingCapture) {
@@ -216,7 +232,10 @@ export class VellumWorkspaceElement extends LitElement {
 
   selectTab(id: string): boolean {
     const prevId = this.ws.activeTabId;
-    if (prevId !== id) this.capturePrimarySource(prevId);
+    if (prevId !== id) {
+      this.capturePrimarySource(prevId);
+      this.loadedTabId = "";
+    }
     const changed = this.ws.selectTab(id);
     if (changed) {
       this.bump();

@@ -42,6 +42,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     ref,
   ) {
     const elRef = useRef<VellumViewerElement | null>(null);
+    const prevSrcRef = useRef<DocumentSource | undefined>(undefined);
 
     useImperativeHandle(ref, () => ({
       loadDocument: async (source: DocumentSource) => {
@@ -81,9 +82,13 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
 
     useEffect(() => {
       const el = elRef.current;
-      if (!el || !src) return;
-      if (typeof src !== "string") {
+      const prevSrc = prevSrcRef.current;
+      prevSrcRef.current = src;
+      if (!el) return;
+      if (src && typeof src !== "string") {
         void el.loadDocument(src);
+      } else if (!src && prevSrc && typeof prevSrc !== "string") {
+        el.clearDocument?.();
       }
     }, [src]);
 

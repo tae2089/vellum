@@ -149,7 +149,7 @@ describe("VellumEngine", () => {
     expect(new TextDecoder().decode(saved)).toBe("doc-B");
   });
 
-  it("clears previous document and rejects saveDocument after failed load (#169)", async () => {
+  it("preserves previous document on failed load (#608, supersedes #169)", async () => {
     const adapter: DocumentAdapter = {
       id: "mock-save",
       canHandle: (_mime, _name, bytes) => bytes[0] === 1,
@@ -163,6 +163,14 @@ describe("VellumEngine", () => {
     await engine.load(new Uint8Array([1]));
     expect(engine.getState().loaded).toBe(true);
 
+    await expect(engine.load(new Uint8Array([99]))).rejects.toMatchObject({
+      code: "UNSUPPORTED_FORMAT",
+    });
+    expect(engine.getState().loaded).toBe(true);
+    expect(engine.getState().document?.title).toBe("doc-A");
+    expect(await engine.saveDocument()).toEqual(new Uint8Array([1, 2, 3]));
+
+    engine.clear();
     await expect(engine.load(new Uint8Array([99]))).rejects.toMatchObject({
       code: "UNSUPPORTED_FORMAT",
     });
