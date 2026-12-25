@@ -147,3 +147,180 @@ export function computeSlotViewportBounds(
   const height = Math.max(1, bottom - scrollTop);
   return { scrollLeft, scrollTop, width, height };
 }
+
+/** Computes a rounded viewport-bounds key for high-zoom tiled render caching (#634). */
+export function computeTileBoundsKey(slot: HTMLElement): string | null {
+  const b = computeSlotViewportBounds(slot);
+  if (!b) return null;
+  return `${Math.round(b.scrollLeft)}:${Math.round(b.scrollTop)}:${Math.round(b.width)}:${Math.round(b.height)}`;
+}
+
+/** Attaches a passive rAF-throttled scroll listener and returns a cleanup function (#634). */
+export function attachTiledScrollListener(
+  viewport: HTMLElement,
+  onScrollTick: () => void,
+): () => void {
+  let rafId: number | null = null;
+  const onScroll = () => {
+    if (typeof requestAnimationFrame !== "function") {
+      onScrollTick();
+      return;
+    }
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      onScrollTick();
+    });
+  };
+  viewport.addEventListener("scroll", onScroll, { passive: true });
+  return () => {
+    if (rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = null;
+    viewport.removeEventListener("scroll", onScroll);
+  };
+}
+
+/** Fetches text, form fields, and links for a page and stores them in bounded caches. */
+export async function fetchAndStorePageMetadata(
+  pageIndex: number,
+  engine: import("@vellum/core").VellumEngine,
+  stores: {
+    pageTexts: Map<number, import("@vellum/core").PageTextContent>;
+    pageFormFields: Map<number, import("@vellum/core").FormField[]>;
+    pageLinks: Map<number, import("@vellum/core").PageLink[]>;
+  },
+  visiblePages: Set<number>,
+  isCurrentEpoch: () => boolean,
+): Promise<boolean> {
+  const [textRes, fieldsRes, linksRes] = await Promise.allSettled([
+    engine.getPageText(pageIndex),
+    engine.getFormFields(pageIndex),
+    engine.getPageLinks(pageIndex),
+  ]);
+  if (!isCurrentEpoch()) return false;
+  let loadedAny = false;
+  if (textRes.status === "fulfilled") {
+    setBoundedMetadata(
+      stores.pageTexts,
+      pageIndex,
+      textRes.value,
+      MAX_CACHED_METADATA_PAGES,
+      visiblePages,
+    );
+    loadedAny = true;
+  }
+  if (fieldsRes.status === "fulfilled") {
+    setBoundedMetadata(
+      stores.pageFormFields,
+      pageIndex,
+      fieldsRes.value,
+      MAX_CACHED_METADATA_PAGES,
+      visiblePages,
+    );
+    loadedAny = true;
+  }
+  if (linksRes.status === "fulfilled") {
+    setBoundedMetadata(
+      stores.pageLinks,
+      pageIndex,
+      linksRes.value,
+      MAX_CACHED_METADATA_PAGES,
+      visiblePages,
+    );
+    loadedAny = true;
+  }
+  return loadedAny;
+}
+
+/** Scrolls the virtualized thumbnail sidebar container to keep `pageNumber` in view. */
+export function scrollThumbListToPage(
+  root: DocumentFragment | HTMLElement,
+  pageNumber: number,
+  estimatedHeightPx: number,
+): void {
+  const thumb = root.querySelector<HTMLElement>(`.thumb-item[data-thumb-page="${pageNumber - 1}"]`);
+  if (thumb) {
+    thumb.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
+  if (!sidebarContent) return;
+  sidebarContent.scrollTop = Math.max(
+    0,
+    (pageNumber - 1) * estimatedHeightPx - sidebarContent.clientHeight / 2,
+  );
+}
+
+/** Creates an IntersectionObserver for lazy thumbnail canvas rendering. */
+export function createThumbObserver(
+  sidebarContent: HTMLElement,
+  canvases: HTMLCanvasElement[],
+  onEnter: (canvas: HTMLCanvasElement) => void,
+  onLeave: (pageIndex: number) => void,
+): IntersectionObserver {
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const canvas = entry.target as HTMLCanvasElement;
+        if (!entry.isIntersecting) {
+          const idx = Number(canvas.dataset.page);
+          if (Number.isFinite(idx)) onLeave(idx);
+          continue;
+        }
+        onEnter(canvas);
+      }
+    },
+    { root: sidebarContent, rootMargin: "200px 0px" },
+  );
+  for (const canvas of canvases) observer.observe(canvas);
+  return observer;
+}
+
+/** Computes the centered thumbnail page index for virtualized sidebar scrolling. */
+export function computeThumbCenterPage(
+  scrollTop: number,
+  clientHeight: number,
+  totalPages: number,
+  estimatedHeightPx: number,
+): number {
+  return Math.max(
+    1,
+    Math.min(totalPages, Math.floor((scrollTop + clientHeight / 2) / estimatedHeightPx) + 1),
+  );
+}
+
+/** Collects `.page-slot` elements intersecting the viewport expanded by `margin` px. */
+export function getVisibleSlots(
+  root: DocumentFragment | HTMLElement,
+  margin = 400,
+): Array<{ index: number; slot: HTMLElement }> {
+  const viewport = root.querySelector<HTMLElement>(".viewport");
+  if (!viewport) return [];
+  const vpRect = viewport.getBoundingClientRect();
+  if (vpRect.height <= 0) return [];
+  const result: Array<{ index: number; slot: HTMLElement }> = [];
+  for (const slot of root.querySelectorAll<HTMLElement>(".page-slot")) {
+    const index = Number(slot.dataset.page);
+    if (!Number.isFinite(index)) continue;
+    const rect = slot.getBoundingClientRect();
+    if (rect.bottom < vpRect.top - margin || rect.top > vpRect.bottom + margin) continue;
+    result.push({ index, slot });
+  }
+  return result;
+}
+
+/** Checks if a thumbnail canvas already holds a valid rendered bitmap for `pageIndex`. */
+export function isThumbCanvasCached(
+  renderedThumbs: Map<number, HTMLCanvasElement>,
+  pageIndex: number,
+  canvas: HTMLCanvasElement,
+): boolean {
+  return (
+    renderedThumbs.get(pageIndex) === canvas &&
+    canvas.dataset.renderedPage === String(pageIndex) &&
+    canvas.width > 0 &&
+    canvas.height > 0
+  );
+}

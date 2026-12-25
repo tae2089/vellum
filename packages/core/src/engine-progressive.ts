@@ -1,4 +1,9 @@
-import { resolveDocumentSource } from "./document-loader.js";
+import {
+  extractFileName,
+  resolveDocumentSource,
+  resolveMaxDocumentBytes,
+  resolveMimeType,
+} from "./document-loader.js";
 import { VellumError } from "./errors.js";
 import { ProgressivePdfLoader } from "./progressive-pdf-loader.js";
 import type {
@@ -33,13 +38,28 @@ export async function renderEnginePageTiles(
   return 0;
 }
 
-function extractUrlFileName(urlStr: string): string {
-  const raw = urlStr.split("#")[0]?.split("?")[0]?.split("/").pop() || "document.pdf";
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
+function isSizeLimitError(err: unknown): boolean {
+  return (
+    err instanceof VellumError &&
+    err.code === "FETCH_FAILED" &&
+    typeof err.details === "object" &&
+    err.details !== null &&
+    "maxDocumentBytes" in err.details
+  );
+}
+
+function buildLoadedSource(
+  bytes: Uint8Array,
+  urlStr: string,
+  loader: ProgressivePdfLoader,
+): LoadedDocumentSource {
+  const meta = loader.getResponseMeta();
+  return {
+    bytes,
+    fileName: extractFileName(urlStr, meta.contentDisposition),
+    mimeType: resolveMimeType(meta.contentType, bytes),
+    transferable: true,
+  };
 }
 
 /**
@@ -59,9 +79,11 @@ export async function resolveDocumentSourceWithProgressive(
 
   const urlStr = source.toString();
   const chunkSize = options.rangeChunkSize ?? 256 * 1024;
+  const maxDocumentBytes = resolveMaxDocumentBytes(options);
   const loader = new ProgressivePdfLoader({
     url: urlStr,
     chunkSize,
+    maxDocumentBytes,
     headers: options.headers,
     credentials: options.credentials,
     signal: options.signal,
@@ -78,12 +100,15 @@ export async function resolveDocumentSourceWithProgressive(
 
   try {
     const state = await loader.init();
-    if (!state.rangeSupported || state.totalBytes <= 0) {
+    if (!state.rangeSupported) {
+      const fallbackBytes = loader.getFullFallbackBytes();
+      if (fallbackBytes && fallbackBytes.byteLength > 0) {
+        return buildLoadedSource(fallbackBytes, urlStr, loader);
+      }
       loader.clear();
       return resolveDocumentSource(source, options);
     }
-    const maxBytes = options.maxDocumentBytes ?? 100 * 1024 * 1024;
-    if (state.totalBytes > maxBytes) {
+    if (state.totalBytes <= 0) {
       loader.clear();
       return resolveDocumentSource(source, options);
     }
@@ -94,24 +119,31 @@ export async function resolveDocumentSourceWithProgressive(
       offsets.push(offset);
     }
     let cursor = 0;
+    let switchedToFullGet = false;
     const worker = async () => {
-      while (cursor < offsets.length) {
+      while (cursor < offsets.length && !switchedToFullGet) {
         const offset = offsets[cursor++];
         if (offset === undefined) break;
         const len = Math.min(chunkSize, state.totalBytes - offset);
         const slice = await loader.fetchRange(offset, len);
-        fullBytes.set(slice, offset);
+        if (loader.getState().fallbackToFullGet) {
+          switchedToFullGet = true;
+          return;
+        }
+        if (!switchedToFullGet) fullBytes.set(slice, offset);
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, offsets.length) }, worker));
-    return {
-      bytes: fullBytes,
-      fileName: extractUrlFileName(urlStr),
-      mimeType: "application/pdf",
-      transferable: true,
-    };
-  } catch {
+    const finalBytes =
+      switchedToFullGet || loader.getState().fallbackToFullGet
+        ? (loader.getFullFallbackBytes() ?? fullBytes)
+        : fullBytes;
+    return buildLoadedSource(finalBytes, urlStr, loader);
+  } catch (err) {
     loader.clear();
+    if (isSizeLimitError(err) || options.signal?.aborted) {
+      throw err;
+    }
     return resolveDocumentSource(source, options);
   }
 }

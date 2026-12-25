@@ -38,8 +38,9 @@ export function makeTileKey(
   rotation = 0,
   fullWidth = 0,
   fullHeight = 0,
+  tileSize = DEFAULT_TILE_SIZE,
 ): TileKey {
-  return `${pageIndex}:${scale.toFixed(2)}:r${rotation}:${fullWidth}x${fullHeight}:${col}:${row}`;
+  return `${pageIndex}:${scale.toFixed(2)}:r${rotation}:${fullWidth}x${fullHeight}:t${tileSize}:${col}:${row}`;
 }
 
 export function shouldUseTiledRendering(scale: number, minZoom = DEFAULT_MIN_ZOOM): boolean {
@@ -80,7 +81,7 @@ export function computeVisibleTiles(
       const width = Math.min(tileSize, pageWidthPx - x);
       const height = Math.min(tileSize, pageHeightPx - y);
       tiles.push({
-        key: makeTileKey(pageIndex, col, row, scale, rotation, pageWidthPx, pageHeightPx),
+        key: makeTileKey(pageIndex, col, row, scale, rotation, pageWidthPx, pageHeightPx, tileSize),
         pageIndex,
         col,
         row,

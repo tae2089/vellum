@@ -10,12 +10,19 @@ import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-cont
 import {
   abortAllTracked,
   abortTracked,
-  MAX_CACHED_METADATA_PAGES,
+  attachTiledScrollListener,
+  computeThumbCenterPage,
+  computeTileBoundsKey,
+  createThumbObserver,
+  fetchAndStorePageMetadata,
+  getVisibleSlots,
+  isThumbCanvasCached,
   MAX_CACHED_THUMBS,
   pruneThumbMap,
   renderSlotWithEngine,
-  setBoundedMetadata,
+  scrollThumbListToPage,
   syncSiblingFormFieldsInMap,
+  TILED_RENDER_ZOOM_THRESHOLD,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
 
@@ -27,6 +34,9 @@ export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
   private thumbObserver: IntersectionObserver | null = null;
   private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
+  private readonly renderedTileBounds = new Map<number, string>();
+  private readonly inflightTileBounds = new Map<number, string | null>();
+  private detachTileScroll: (() => void) | null = null;
   private readonly inflightPages = new Map<number, HTMLCanvasElement>();
   private readonly pageAbortControllers = new Map<number, AbortController>();
   private readonly thumbAbortControllers = new Map<number, AbortController>();
@@ -47,6 +57,8 @@ export class ViewportRenderController {
   }
 
   disconnect(): void {
+    this.detachTileScroll?.();
+    this.detachTileScroll = null;
     this.observer?.disconnect();
     this.observer = null;
     this.thumbObserver?.disconnect();
@@ -60,6 +72,8 @@ export class ViewportRenderController {
     abortAllTracked(this.pageAbortControllers);
     abortAllTracked(this.thumbAbortControllers);
     this.pageCache.clear();
+    this.renderedTileBounds.clear();
+    this.inflightTileBounds.clear();
     this.inflightPages.clear();
     this.visiblePages.clear();
     this.renderedThumbs.clear();
@@ -76,15 +90,17 @@ export class ViewportRenderController {
 
   setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
     if (totalPages <= 0 || Date.now() < this.ignoreThumbScrollUntil) return false;
-    const center = Math.max(
-      1,
-      Math.min(
-        totalPages,
-        Math.floor((scrollTop + clientHeight / 2) / THUMB_ESTIMATED_HEIGHT_PX) + 1,
-      ),
+    const center = computeThumbCenterPage(
+      scrollTop,
+      clientHeight,
+      totalPages,
+      THUMB_ESTIMATED_HEIGHT_PX,
     );
-    const prev = this.thumbCenterPage;
-    if (prev !== null && Math.abs(center - prev) < THUMB_SHIFT_THRESHOLD) return false;
+    if (
+      this.thumbCenterPage !== null &&
+      Math.abs(center - this.thumbCenterPage) < THUMB_SHIFT_THRESHOLD
+    )
+      return false;
     this.thumbCenterPage = center;
     return true;
   }
@@ -99,21 +115,7 @@ export class ViewportRenderController {
   ): void {
     this.thumbCenterPage = null;
     this.ignoreThumbScrollUntil = Date.now() + 180;
-    const thumb = root.querySelector<HTMLElement>(
-      `.thumb-item[data-thumb-page="${pageNumber - 1}"]`,
-    );
-    if (thumb) {
-      thumb.scrollIntoView({ block: "nearest" });
-    } else {
-      const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
-      if (sidebarContent) {
-        const targetTop = Math.max(
-          0,
-          (pageNumber - 1) * THUMB_ESTIMATED_HEIGHT_PX - sidebarContent.clientHeight / 2,
-        );
-        sidebarContent.scrollTop = targetTop;
-      }
-    }
+    scrollThumbListToPage(root, pageNumber, THUMB_ESTIMATED_HEIGHT_PX);
     if (doc) void this.renderThumbnails(root, doc, engine, rotation);
   }
 
@@ -146,17 +148,17 @@ export class ViewportRenderController {
             this.pageCache.prune(this.visiblePages);
             continue;
           }
-          this.visiblePages.add(idx);
-          if (this.isSlotCached(idx, el)) {
-            this.pageCache.touch(idx);
-          } else {
-            this.pageCache.remove(idx);
-            void this.renderVisiblePage(idx, el, engine, onTextLoaded);
-          }
+          this.renderOrTouchSlot(idx, el, engine.getState?.().zoom ?? 1, engine, onTextLoaded);
         }
       },
       { root: viewport, rootMargin: "400px 0px" },
     );
+    this.detachTileScroll?.();
+    this.detachTileScroll = attachTiledScrollListener(viewport, () => {
+      if ((engine.getState?.().zoom ?? 1) >= TILED_RENDER_ZOOM_THRESHOLD) {
+        this.renderVisibleSlots(root, engine, onTextLoaded);
+      }
+    });
     root.querySelectorAll<HTMLElement>(".page-slot").forEach((slot) => {
       this.observer?.observe(slot);
     });
@@ -169,24 +171,9 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): void {
-    const viewport = root.querySelector<HTMLElement>(".viewport");
-    if (!viewport) return;
-    const vpRect = viewport.getBoundingClientRect();
-    if (vpRect.height <= 0) return;
-    const margin = 400;
-    const slots = root.querySelectorAll<HTMLElement>(".page-slot");
-    for (const slot of slots) {
-      const idx = Number(slot.dataset.page);
-      if (!Number.isFinite(idx)) continue;
-      const rect = slot.getBoundingClientRect();
-      if (rect.bottom < vpRect.top - margin || rect.top > vpRect.bottom + margin) continue;
-      this.visiblePages.add(idx);
-      if (this.isSlotCached(idx, slot)) {
-        this.pageCache.touch(idx);
-      } else {
-        this.pageCache.remove(idx);
-        void this.renderVisiblePage(idx, slot, engine, onTextLoaded);
-      }
+    const zoom = engine.getState?.().zoom ?? 1;
+    for (const { index, slot } of getVisibleSlots(root)) {
+      this.renderOrTouchSlot(index, slot, zoom, engine, onTextLoaded);
     }
   }
 
@@ -198,21 +185,50 @@ export class ViewportRenderController {
   ): void {
     if (!Number.isFinite(pageIndex) || pageIndex < 0) return;
     const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageIndex}"]`);
-    if (!slot) return;
-    this.visiblePages.add(pageIndex);
-    if (this.isSlotCached(pageIndex, slot)) {
-      this.pageCache.touch(pageIndex);
-      return;
-    }
-    this.pageCache.remove(pageIndex);
-    void this.renderVisiblePage(pageIndex, slot, engine, onTextLoaded);
+    if (slot)
+      this.renderOrTouchSlot(pageIndex, slot, engine.getState?.().zoom ?? 1, engine, onTextLoaded);
   }
 
-  private isSlotCached(pageIndex: number, slot: HTMLElement): boolean {
+  private renderOrTouchSlot(
+    pageIndex: number,
+    slot: HTMLElement,
+    zoom: number,
+    engine: VellumEngine,
+    onTextLoaded: () => void,
+  ): void {
+    this.visiblePages.add(pageIndex);
+    if (this.isSlotCached(pageIndex, slot, zoom)) {
+      this.pageCache.touch(pageIndex);
+    } else {
+      this.pageCache.remove(pageIndex);
+      void this.renderVisiblePage(pageIndex, slot, engine, onTextLoaded);
+    }
+  }
+
+  private isSlotCached(pageIndex: number, slot: HTMLElement, zoom = 1): boolean {
     if (!this.pageCache.has(pageIndex)) return false;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas) return false;
-    return this.pageCache.get(pageIndex) === canvas && canvas.width > 0 && canvas.height > 0;
+    if (this.pageCache.get(pageIndex) !== canvas || canvas.width <= 0 || canvas.height <= 0) {
+      return false;
+    }
+    if (zoom >= TILED_RENDER_ZOOM_THRESHOLD) {
+      const boundsKey = computeTileBoundsKey(slot);
+      return boundsKey !== null && this.renderedTileBounds.get(pageIndex) === boundsKey;
+    }
+    return true;
+  }
+
+  private shouldSkipInflight(
+    pageIndex: number,
+    canvas: HTMLCanvasElement,
+    zoom: number,
+    boundsKey: string | null,
+  ): boolean {
+    if (this.inflightPages.get(pageIndex) !== canvas) return false;
+    return (
+      zoom < TILED_RENDER_ZOOM_THRESHOLD || this.inflightTileBounds.get(pageIndex) === boundsKey
+    );
   }
 
   private async renderVisiblePage(
@@ -221,19 +237,23 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): Promise<void> {
-    if (this.isSlotCached(pageIndex, slot)) return;
+    const zoom = engine.getState?.().zoom ?? 1;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
-    if (!canvas) return;
-    if (this.inflightPages.get(pageIndex) === canvas) return;
+    if (!canvas || this.isSlotCached(pageIndex, slot, zoom)) return;
+    const boundsKey = zoom >= TILED_RENDER_ZOOM_THRESHOLD ? computeTileBoundsKey(slot) : null;
+    if (this.shouldSkipInflight(pageIndex, canvas, zoom, boundsKey)) return;
     const epoch = this.renderEpoch;
     abortTracked(this.pageAbortControllers, pageIndex);
     const controller = new AbortController();
     this.pageAbortControllers.set(pageIndex, controller);
     this.inflightPages.set(pageIndex, canvas);
+    this.inflightTileBounds.set(pageIndex, boundsKey);
     try {
       await renderSlotWithEngine(engine, pageIndex, slot, canvas, controller.signal);
       if (controller.signal.aborted || epoch !== this.renderEpoch) return;
       if (this.inflightPages.get(pageIndex) !== canvas) return;
+      if (boundsKey !== null) this.renderedTileBounds.set(pageIndex, boundsKey);
+      else this.renderedTileBounds.delete(pageIndex);
       this.pageCache.markRendered(pageIndex, canvas, this.visiblePages);
       void this.loadPageText(pageIndex, engine, onTextLoaded);
     } catch {
@@ -243,14 +263,25 @@ export class ViewportRenderController {
         this.inflightPages.get(pageIndex) === canvas
       ) {
         this.pageCache.remove(pageIndex);
+        this.renderedTileBounds.delete(pageIndex);
       }
     } finally {
-      if (this.pageAbortControllers.get(pageIndex) === controller) {
-        this.pageAbortControllers.delete(pageIndex);
-      }
-      if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
-        this.inflightPages.delete(pageIndex);
-      }
+      this.cleanupInflightPage(pageIndex, controller, canvas, epoch);
+    }
+  }
+
+  private cleanupInflightPage(
+    pageIndex: number,
+    controller: AbortController,
+    canvas: HTMLCanvasElement,
+    epoch: number,
+  ): void {
+    if (this.pageAbortControllers.get(pageIndex) === controller) {
+      this.pageAbortControllers.delete(pageIndex);
+    }
+    if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
+      this.inflightPages.delete(pageIndex);
+      this.inflightTileBounds.delete(pageIndex);
     }
   }
 
@@ -263,27 +294,14 @@ export class ViewportRenderController {
     const epoch = this.textEpoch;
     this.inflightTexts.add(pageIndex);
     try {
-      const [textRes, fieldsRes, linksRes] = await Promise.allSettled([
-        engine.getPageText(pageIndex),
-        engine.getFormFields(pageIndex),
-        engine.getPageLinks(pageIndex),
-      ]);
-      if (epoch !== this.textEpoch) return;
-      let loadedAny = false;
-      const cap = MAX_CACHED_METADATA_PAGES;
-      if (textRes.status === "fulfilled") {
-        setBoundedMetadata(this.pageTexts, pageIndex, textRes.value, cap, this.visiblePages);
-        loadedAny = true;
-      }
-      if (fieldsRes.status === "fulfilled") {
-        setBoundedMetadata(this.pageFormFields, pageIndex, fieldsRes.value, cap, this.visiblePages);
-        loadedAny = true;
-      }
-      if (linksRes.status === "fulfilled") {
-        setBoundedMetadata(this.pageLinks, pageIndex, linksRes.value, cap, this.visiblePages);
-        loadedAny = true;
-      }
-      if (loadedAny) onTextLoaded();
+      const loaded = await fetchAndStorePageMetadata(
+        pageIndex,
+        engine,
+        this,
+        this.visiblePages,
+        () => epoch === this.textEpoch,
+      );
+      if (loaded) onTextLoaded();
     } finally {
       if (epoch === this.textEpoch) this.inflightTexts.delete(pageIndex);
     }
@@ -316,12 +334,7 @@ export class ViewportRenderController {
     const idx = Number(canvas.dataset.page);
     const page = doc.pages[idx];
     if (!page || this.inflightThumbs.has(idx)) return;
-    if (
-      this.renderedThumbs.get(idx) === canvas &&
-      canvas.dataset.renderedPage === String(idx) &&
-      canvas.width > 0 &&
-      canvas.height > 0
-    ) {
+    if (isThumbCanvasCached(this.renderedThumbs, idx, canvas)) {
       touchMapKey(this.renderedThumbs, idx);
       return;
     }
@@ -372,22 +385,11 @@ export class ViewportRenderController {
       }
       return;
     }
-    this.thumbObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const canvas = entry.target as HTMLCanvasElement;
-          const idx = Number(canvas.dataset.page);
-          if (!entry.isIntersecting) {
-            if (Number.isFinite(idx)) abortTracked(this.thumbAbortControllers, idx);
-            continue;
-          }
-          void this.renderSingleThumbnail(canvas, doc, engine, rotation);
-        }
-      },
-      { root: sidebarContent, rootMargin: "200px 0px" },
+    this.thumbObserver = createThumbObserver(
+      sidebarContent,
+      canvases,
+      (canvas) => void this.renderSingleThumbnail(canvas, doc, engine, rotation),
+      (idx) => abortTracked(this.thumbAbortControllers, idx),
     );
-    for (const canvas of canvases) {
-      this.thumbObserver.observe(canvas);
-    }
   }
 }
