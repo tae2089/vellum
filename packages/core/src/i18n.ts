@@ -9,6 +9,14 @@ export type VellumLocale = "ko" | "en";
 
 export interface VellumUiMessages {
   hwpEditorTitle?: string;
+  hwpBold?: string;
+  hwpItalic?: string;
+  hwpUnderline?: string;
+  hwpAlignCenter?: string;
+  hwpInsertTable?: string;
+  hwpInsertMemo?: string;
+  hwpInsertParagraph?: string;
+  hwpParagraphEditorLabel?: string;
   hwpExportHwp?: string;
   hwpExportHwpx?: string;
   hwpExportHml?: string;
