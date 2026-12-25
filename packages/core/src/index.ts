@@ -79,6 +79,10 @@ export {
   type ContentEditHistoryState,
 } from "./content-edit-history.js";
 export {
+  sanitizeDisplayName,
+  splitFileNameExtension,
+} from "./display-name-policy.js";
+export {
   diffPageTexts,
   diffRgbaBuffers,
   type PageTextDiffResult,
@@ -339,7 +343,13 @@ export type {
   ViewerState,
   X509CertificateInfo,
 } from "./types.js";
-export { ALLOWED_LINK_SCHEMES, isSafeExternalUrl, redactUrlForError } from "./url-policy.js";
+export {
+  ALLOWED_LINK_SCHEMES,
+  assertAllowedAssetsOrigin,
+  isAllowedExternalDomain,
+  isSafeExternalUrl,
+  redactUrlForError,
+} from "./url-policy.js";
 export type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,

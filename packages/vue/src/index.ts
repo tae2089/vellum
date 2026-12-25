@@ -19,6 +19,10 @@ export const VellumViewer = defineComponent({
       type: String,
       default: "/vellum-assets",
     },
+    allowedAssetOrigins: {
+      type: Array as PropType<readonly string[] | undefined>,
+      default: undefined,
+    },
     theme: {
       type: String as PropType<ViewerTheme>,
       default: "light",
@@ -62,6 +66,7 @@ export const VellumViewer = defineComponent({
       h("vellum-viewer", {
         ref: viewerRef,
         "assets-path": props.assetsPath,
+        "allowed-asset-origins": props.allowedAssetOrigins?.join(","),
         theme: props.theme,
         locale: props.locale,
         src: typeof props.src === "string" ? props.src : undefined,

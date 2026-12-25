@@ -205,5 +205,12 @@ export const enMessages: VellumMessages = {
     signatureRevocationUnknown: "Revocation status unknown",
     unsavedRedactionsWarning:
       "There are unapplied redaction marks. Saving or exporting now will omit them and keep original content.",
+    confirmPasswordLabel: "Confirm User Password",
+    passwordMismatchError: "Passwords do not match.",
+    passwordTooShortError: "Password is too short or empty.",
+    deletePageConfirmTitle: "Confirm Page Deletion",
+    bulkReviewConfirmTitle: "Confirm Bulk Track Changes",
+    bulkRedactionConfirmTitle: "Confirm Bulk Redaction",
+    confirmAction: "Confirm",
   },
 };

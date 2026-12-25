@@ -22,6 +22,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
 import {
@@ -29,12 +30,6 @@ import {
   renderPdfWasmPageTiles,
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
-
-function resolveWasmBaseUrl(assetsPath: string): string {
-  const base = assetsPath.replace(/\/+$/, "");
-  const origin = typeof location !== "undefined" ? location.href : "http://localhost/";
-  return new URL(`${base}/wasm`, origin).href;
-}
 
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "pdf-wasm";
@@ -108,8 +103,10 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       );
     }
 
-    const assetsPath = options.assetsPath ?? "/vellum-assets";
-    const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
+    const wasmBaseUrl = resolveSafeWasmBaseUrl(
+      options.assetsPath ?? "/vellum-assets",
+      options.allowedAssetOrigins,
+    );
 
     this.loaded = false;
     this.invalidateTiles();
@@ -140,11 +137,8 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   ): Promise<DocumentInfo> {
     this.loaded = false;
     this.invalidateTiles();
-    const task = runPdfWasmProgressiveLoad(
-      this.workerClient,
-      url,
-      options,
-      resolveWasmBaseUrl,
+    const task = runPdfWasmProgressiveLoad(this.workerClient, url, options, (p) =>
+      resolveSafeWasmBaseUrl(p, options.allowedAssetOrigins),
     ).then((docInfo) => {
       this.invalidateTiles();
       this.pages = docInfo.pages;

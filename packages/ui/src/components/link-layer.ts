@@ -1,10 +1,26 @@
-import { isSafeExternalUrl, type PageLink, type Rotation } from "@vellum/core";
+import {
+  isAllowedExternalDomain,
+  isSafeExternalUrl,
+  type PageLink,
+  type Rotation,
+} from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { rotateNormalizedRect } from "./form-layer.js";
 
 /** Allows `http:`, `https:`, `mailto:`, and `tel:` while blocking unsafe schemes (#554, #903). */
 export function isSafeExternalUri(uri: string): boolean {
   return isSafeExternalUrl(uri);
+}
+
+export interface ExternalLinkClickDetail {
+  uri: string;
+  pageIndex: number;
+}
+
+export interface LinkLayerOptions {
+  allowedDomains?: readonly string[];
+  /** Optional host handler; returning `false` or preventing default cancels navigation (#973). */
+  onExternalLinkClick?: (detail: ExternalLinkClickDetail, event: Event) => boolean | undefined;
 }
 
 function linkStyle(link: PageLink, rotation: Rotation): string {
@@ -17,10 +33,37 @@ function linkStyle(link: PageLink, rotation: Rotation): string {
   ].join(";");
 }
 
+function handleExternalClick(link: PageLink, event: Event, options?: LinkLayerOptions): void {
+  const uri = link.uri;
+  if (!uri) return;
+  if (!isAllowedExternalDomain(uri, options?.allowedDomains)) {
+    event.preventDefault();
+    return;
+  }
+  const detail: ExternalLinkClickDetail = { uri, pageIndex: link.pageIndex };
+  const target = event.currentTarget;
+  if (target && typeof target.dispatchEvent === "function") {
+    const custom = new CustomEvent<ExternalLinkClickDetail>("vellum-external-link", {
+      detail,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+    if (!target.dispatchEvent(custom)) {
+      event.preventDefault();
+      return;
+    }
+  }
+  if (options?.onExternalLinkClick?.(detail, event) === false) {
+    event.preventDefault();
+  }
+}
+
 export function renderLinkLayer(
   links: PageLink[] | undefined,
   rotation: Rotation,
   onGoToPage: (pageNumber: number) => void,
+  options?: LinkLayerOptions,
 ): TemplateResult | typeof nothing {
   if (!links || links.length === 0) {
     return nothing;
@@ -42,16 +85,18 @@ export function renderLinkLayer(
             ></button>
           `;
         }
-        if (link.uri && isSafeExternalUri(link.uri)) {
+        if (link.uri && isAllowedExternalDomain(link.uri, options?.allowedDomains)) {
           const isHttp = /^https?:\/\//i.test(link.uri.trim());
           return html`
             <a
               class="pdf-link"
               href=${link.uri}
+              title=${link.uri}
               target=${isHttp ? "_blank" : nothing}
               rel=${isHttp ? "noopener noreferrer" : nothing}
               aria-label=${link.uri}
               style=${linkStyle(link, rotation)}
+              @click=${(e: Event) => handleExternalClick(link, e, options)}
             ></a>
           `;
         }

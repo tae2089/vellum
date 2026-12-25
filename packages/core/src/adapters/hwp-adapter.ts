@@ -16,6 +16,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -27,12 +28,6 @@ export interface HwpWorkerClientLike {
   getPageText(pageIndex: number): Promise<PageTextContent>;
   search(query: string, options?: SearchOptions): Promise<SearchResult>;
   dispose(): void;
-}
-
-function resolveWasmBaseUrl(assetsPath: string): string {
-  const base = assetsPath.replace(/\/+$/, "");
-  const origin = typeof location !== "undefined" ? location.href : "http://localhost/";
-  return new URL(`${base}/wasm`, origin).href;
 }
 
 function hasOle2Magic(bytes: Uint8Array): boolean {
@@ -135,8 +130,10 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const assetsPath = options.assetsPath ?? "/vellum-assets";
-    const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
+    const wasmBaseUrl = resolveSafeWasmBaseUrl(
+      options.assetsPath ?? "/vellum-assets",
+      options.allowedAssetOrigins,
+    );
     await this.workerClient.init(wasmBaseUrl);
     const docInfo = await this.workerClient.open(source.bytes, source.fileName, options.password);
     this.pages = docInfo.pages;
