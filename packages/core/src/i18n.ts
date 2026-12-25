@@ -163,6 +163,8 @@ export interface VellumUiMessages {
   snapEndpoint: string;
   snapMidpoint: string;
   snapIntersection: string;
+  batesNumbering: string;
+  reflowPreviewLines: string;
 }
 
 export interface VellumMessages {

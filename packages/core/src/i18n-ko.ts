@@ -176,5 +176,7 @@ export const koMessages: VellumMessages = {
     snapEndpoint: "끝점",
     snapMidpoint: "중점",
     snapIntersection: "교점",
+    batesNumbering: "Bates 번호",
+    reflowPreviewLines: "리플로우 줄 수",
   },
 };

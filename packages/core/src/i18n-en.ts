@@ -177,5 +177,7 @@ export const enMessages: VellumMessages = {
     snapEndpoint: "Endpoint",
     snapMidpoint: "Midpoint",
     snapIntersection: "Intersection",
+    batesNumbering: "Bates Numbering",
+    reflowPreviewLines: "Reflow lines",
   },
 };

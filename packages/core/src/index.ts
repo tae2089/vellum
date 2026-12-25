@@ -28,23 +28,7 @@ export {
   type ParsedEmailAttachment,
   parseEmailBytes,
 } from "./adapters/email-adapter.js";
-export {
-  applyDicomWindowLevel,
-  DicomDocumentAdapter,
-  type DicomImageData,
-  DxfCadDocumentAdapter,
-  type DxfEntity,
-  type DxfPoint,
-  extractDxfLayers,
-  extractDxfSnapSegments,
-  filterDxfByLayers,
-  isDicomPart10Magic,
-  type ParsedDxfDocument,
-  parseDicomPart10,
-  parseDxfDocument,
-  parseDxfEntities,
-  readDicomHounsfieldUnit,
-} from "./adapters/extension-plugins.js";
+export * from "./adapters/extension-plugins.js";
 export { HwpWasmDocumentAdapter } from "./adapters/hwp-adapter.js";
 export { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 export {
@@ -224,6 +208,7 @@ export {
   formatAttachmentSize,
   type PdfAttachment,
 } from "./pdf-attachments.js";
+export * from "./pdf-bates-stamp.js";
 export {
   bytesToHex,
   computeFileEncryptionKey,
