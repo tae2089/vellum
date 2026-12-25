@@ -4,6 +4,7 @@ import { inspectPdfEncryption, isOpenedWithOwnerPassword } from "../pdf-encrypti
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
+import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { FPDF_REMOVE_SECURITY, savePdfDocument } from "./pdfium-page-ops.js";
@@ -252,4 +253,26 @@ export function finalizeEncryptedMergeBytes(
     algorithm: origEnc?.algorithm ?? "rc4-128",
     permissions: origEnc?.permissions,
   }).bytes;
+}
+
+/**
+ * Prunes orphaned AcroForm fields after deleting a page, decrypting and re-encrypting
+ * with original algorithm and permissions when the PDF is password-protected (#659, #721).
+ */
+export function pruneDeletedPageForms(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  saved: Uint8Array,
+  pwd: string | undefined,
+): Uint8Array | null {
+  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(saved));
+  if (!isEncrypted) {
+    const pruned = pruneOrphanAcroFormFields(saved);
+    return pruned !== saved ? pruned : null;
+  }
+  const plain = decryptToPlainBytes(pdfium, docHandle, saved, pwd);
+  const prunedPlain = pruneOrphanAcroFormFields(plain);
+  if (prunedPlain === plain) return null;
+  const reEncryptOpts = resolveScrubReEncryptOptions(saved, pwd, undefined);
+  return encryptPdfBytes(prunedPlain, reEncryptOpts).bytes;
 }

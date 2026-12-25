@@ -1,38 +1,21 @@
 import { toVellumError } from "../errors.js";
-import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
-import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import {
   listStoreAnnotations,
-  remapStoreAnnotationsForDeletePage,
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
-import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
-import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
-import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
+import { executeWorkerDeletePage, executeWorkerMergeDocument } from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
-import {
-  finalizeEncryptedMergeBytes,
-  resolveSignedPdfSaveBytes,
-  runWorkerSaveDocument,
-} from "./pdf-worker-save.js";
+import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
-import { collectOutline } from "./pdfium-outline.js";
-import {
-  deletePdfPage,
-  extractPdfPages,
-  mergePdfDocument,
-  movePdfPage,
-  rotatePdfPage,
-  savePdfDocument,
-} from "./pdfium-page-ops.js";
+import { extractPdfPages, movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
@@ -49,59 +32,6 @@ const workerSelf = self as unknown as WorkerScope;
 const runtime = new PdfiumRuntime();
 const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
-
-function runDeletePage(pageIndex: number) {
-  const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  deletePdfPage(pdfium, docHandle, pageIndex, pageCount);
-  const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const pruned = pruneOrphanAcroFormFields(saved);
-  if (pruned !== saved) runtime.reloadPdfBytesPreservingState(pruned);
-  runtime.markDirty();
-  const { core, storeHandle } = runtime.requireStore();
-  remapStoreAnnotationsForDeletePage(core, storeHandle, pageIndex);
-  runtime.invalidateSearchIndex();
-  return runtime.refreshDocumentInfo();
-}
-
-function runMergeDocument(bytes: ArrayBuffer) {
-  const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  // Snapshot LIVE document bytes (including applied redactions/page deletions/edits) before merge (#681).
-  const preMergeBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(preMergeBytes));
-  let mutated = false;
-  try {
-    const firstBm = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
-    const destOutlines = firstBm ? collectOutline(pdfium, docHandle, firstBm) : [];
-    const srcOutlines = mergePdfDocument(pdfium, docHandle, new Uint8Array(bytes), pageCount);
-    mutated = true;
-    const combinedOutlines = [...destOutlines, ...srcOutlines];
-    const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-    if (isEncrypted) {
-      if (combinedOutlines.length > 0) {
-        const reEnc = finalizeEncryptedMergeBytes(
-          pdfium,
-          docHandle,
-          saved,
-          preMergeBytes,
-          runtime.getPassword(),
-          combinedOutlines,
-          ensureAcroFormInPdf,
-        );
-        runtime.reloadPdfBytesPreservingState(reEnc);
-      }
-    } else {
-      let merged = ensureAcroFormInPdf(saved);
-      if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
-      if (merged !== saved) runtime.reloadPdfBytesPreservingState(merged);
-    }
-    runtime.markDirty();
-    runtime.invalidateSearchIndex();
-    return runtime.refreshDocumentInfo();
-  } catch (err) {
-    if (mutated) runtime.reloadPdfBytesPreservingState(preMergeBytes);
-    throw err;
-  }
-}
 
 function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
   if (request.type === "getFormFields") {
@@ -224,7 +154,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "deletePage": {
-        const document = runDeletePage(request.pageIndex);
+        const document = executeWorkerDeletePage(runtime, request.pageIndex);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
@@ -255,7 +185,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "mergeDocument": {
-        const document = runMergeDocument(request.bytes);
+        const document = executeWorkerMergeDocument(runtime, request.bytes);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
