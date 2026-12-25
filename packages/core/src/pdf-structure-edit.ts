@@ -175,7 +175,18 @@ function toAlpha(num: number): string {
   return ch.repeat(Math.floor(idx / 26) + 1);
 }
 
-/** Formats a 0-based page index using PDF `/PageLabels` rules (#758). */
+function assertValidLabelStart(start: number | undefined): number {
+  if (start === undefined) return 1;
+  if (!Number.isInteger(start) || start < 1) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Invalid page label start value: ${String(start)} (must be an integer >= 1).`,
+    );
+  }
+  return start;
+}
+
+/** Formats a 0-based page index using PDF `/PageLabels` rules (#758, #916). */
 export function formatPageLabel(pageIndex: number, rules: readonly PageLabelRule[]): string {
   const sorted = [...rules].sort((a, b) => a.startPage - b.startPage);
   let active: PageLabelRule | undefined;
@@ -183,9 +194,10 @@ export function formatPageLabel(pageIndex: number, rules: readonly PageLabelRule
     if (r.startPage <= pageIndex) active = r;
   }
   if (!active) return String(pageIndex + 1);
+  const start = assertValidLabelStart(active.start);
   const prefix = active.prefix ?? "";
-  if (!active.style) return prefix || String(pageIndex + 1);
-  const num = (active.start ?? 1) + (pageIndex - active.startPage);
+  if (!active.style) return prefix;
+  const num = start + (pageIndex - active.startPage);
   if (active.style === "D") return `${prefix}${num}`;
   if (active.style === "R") return `${prefix}${toRoman(num)}`;
   if (active.style === "r") return `${prefix}${toRoman(num).toLowerCase()}`;
@@ -210,6 +222,30 @@ function patchCatalog(
   return { id: ctx.rootNum, bytes: encodeRawLatin1(`${ctx.rootNum} 0 obj\n${body}\nendobj\n`) };
 }
 
+function buildOutlineNodeDict(
+  node: EditableOutlineNode,
+  pages: EditablePdfContext["pages"],
+  parentId: number,
+  idx: number,
+  ids: readonly number[],
+  sub: { first?: number; last?: number; count: number },
+): string {
+  const pageEntry = Number.isInteger(node.pageIndex) ? pages[node.pageIndex] : undefined;
+  if (!pageEntry) {
+    throw new VellumError(
+      "INVALID_PAGE_INDEX",
+      `Outline destination page index ${node.pageIndex} is out of range.`,
+    );
+  }
+  const links: string[] = [];
+  if (idx > 0) links.push(`/Prev ${ids[idx - 1]} 0 R`);
+  if (idx + 1 < ids.length) links.push(`/Next ${ids[idx + 1]} 0 R`);
+  if (sub.first !== undefined && sub.last !== undefined) {
+    links.push(`/First ${sub.first} 0 R /Last ${sub.last} 0 R /Count ${sub.count}`);
+  }
+  return `<< /Title ${encodePdfUtf16Hex(node.title)} /Parent ${parentId} 0 R /Dest [${pageEntry.objNum} 0 R /Fit] ${links.join(" ")} >>`;
+}
+
 /** Saves an editable bookmark tree into `/Outlines` via incremental PDF update (UTF-16BE Korean safe) (#758, #792, #797). */
 export function saveOutlinesToPdf(
   pdfBytes: Uint8Array,
@@ -231,21 +267,7 @@ export function saveOutlinesToPdf(
       const id = ids[idx] ?? 0;
       const sub = emitList(node.children ?? [], id);
       total += 1 + sub.count;
-      const safePage = Math.max(0, Math.min(ctx.pages.length - 1, node.pageIndex));
-      const pageEntry = ctx.pages[safePage];
-      if (!pageEntry) {
-        throw new VellumError(
-          "INVALID_PAGE_INDEX",
-          `Outline destination page index ${node.pageIndex} is out of range.`,
-        );
-      }
-      const links: string[] = [];
-      if (idx > 0) links.push(`/Prev ${ids[idx - 1]} 0 R`);
-      if (idx + 1 < ids.length) links.push(`/Next ${ids[idx + 1]} 0 R`);
-      if (sub.first !== undefined && sub.last !== undefined) {
-        links.push(`/First ${sub.first} 0 R /Last ${sub.last} 0 R /Count ${sub.count}`);
-      }
-      const body = `<< /Title ${encodePdfUtf16Hex(node.title)} /Parent ${parentId} 0 R /Dest [${pageEntry.objNum} 0 R /Fit] ${links.join(" ")} >>`;
+      const body = buildOutlineNodeDict(node, ctx.pages, parentId, idx, ids, sub);
       objects.push({ id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) });
     });
     return { first: ids[0], last: ids[ids.length - 1], count: total };
@@ -275,7 +297,7 @@ export function savePageLabelsToPdf(
     const entries: string[] = [];
     if (r.style) entries.push(`/S /${r.style}`);
     if (r.prefix) entries.push(`/P ${encodePdfUtf16Hex(r.prefix)}`);
-    if (r.start !== undefined) entries.push(`/St ${Math.max(1, Math.trunc(r.start))}`);
+    if (r.start !== undefined) entries.push(`/St ${assertValidLabelStart(r.start)}`);
     return `${Math.max(0, Math.trunc(r.startPage))} << ${entries.join(" ")} >>`;
   });
   const cat = patchCatalog(ctx, "/PageLabels", `/PageLabels << /Nums [${nums.join(" ")}] >>`);
@@ -304,8 +326,14 @@ export function saveLinksToPdf(
     const pageNum = pageEntry.objNum;
     const annotId = nextId++;
     const [x1, y1, x2, y2] = link.rect;
-    const destEntry =
-      ctx.pages[Math.max(0, Math.min(ctx.pages.length - 1, link.destPageIndex ?? 0))] ?? pageEntry;
+    const destIdx = link.destPageIndex ?? 0;
+    if (!link.uri && (!Number.isInteger(destIdx) || destIdx < 0 || destIdx >= ctx.pages.length)) {
+      throw new VellumError(
+        "INVALID_PAGE_INDEX",
+        `Link destination page index ${destIdx} is out of range.`,
+      );
+    }
+    const destEntry = ctx.pages[destIdx] ?? pageEntry;
     const action = link.uri
       ? `/A << /S /URI /URI (${escapePdfUri(link.uri)}) >>`
       : `/Dest [${destEntry.objNum} 0 R /Fit]`;

@@ -9,6 +9,7 @@ export interface FormFieldDraft {
   name: string;
   rect: NormalizedRect;
   defaultValue?: string;
+  exportValue?: string;
   options?: string[];
   required?: boolean;
   readOnly?: boolean;
@@ -42,7 +43,7 @@ export function validateFormFieldDrafts(
   pageCount?: number,
 ): FormBuilderValidationIssue[] {
   const issues: FormBuilderValidationIssue[] = [];
-  const seenNames = new Set<string>();
+  const seenTypesByName = new Map<string, FormBuilderFieldType>();
   for (const field of drafts) {
     const trimmed = field.name.trim();
     if (trimmed.length === 0) {
@@ -51,14 +52,18 @@ export function validateFormFieldDrafts(
         code: "empty_name",
         message: "Field name cannot be empty.",
       });
-    } else if (seenNames.has(trimmed)) {
-      issues.push({
-        fieldId: field.id,
-        code: "duplicate_name",
-        message: `Duplicate field name: "${trimmed}".`,
-      });
     } else {
-      seenNames.add(trimmed);
+      const prevType = seenTypesByName.get(trimmed);
+      // Multiple radio buttons sharing the same name form one radio group (#931).
+      if (prevType !== undefined && !(prevType === "radio" && field.type === "radio")) {
+        issues.push({
+          fieldId: field.id,
+          code: "duplicate_name",
+          message: `Duplicate field name: "${trimmed}".`,
+        });
+      } else {
+        seenTypesByName.set(trimmed, field.type);
+      }
     }
     if (
       !Number.isInteger(field.pageIndex) ||
