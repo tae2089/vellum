@@ -2,6 +2,8 @@ import {
   type DocumentSource,
   extractPdfAttachments,
   extractPdfLayers,
+  hasPdfByteToken,
+  hasTrailerEncryptBytes,
   type PdfAttachment,
   type PdfLayer,
   type VellumEngine,
@@ -29,8 +31,7 @@ export async function extractPdfToolsMetadata(
     } else {
       bytes = await engine.saveDocument();
     }
-    const header = new TextDecoder("latin1").decode(bytes);
-    if (/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(header)) {
+    if (hasTrailerEncryptBytes(bytes) || hasPdfByteToken(bytes, "/Encrypt <<")) {
       bytes = await engine.saveDocument({
         removeSecurity: true,
         allowBreakingSignatures: true,

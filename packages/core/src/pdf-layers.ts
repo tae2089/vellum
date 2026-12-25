@@ -5,7 +5,8 @@ import {
   rewriteOcPropertiesDict,
 } from "./pdf-layer-writer.js";
 import {
-  hasTrailerEncryptEntry,
+  hasPdfByteToken,
+  hasTrailerEncryptBytes,
   type ParsedIndirectObject,
   parseIndirectObjects,
 } from "./pdf-object-parser.js";
@@ -283,7 +284,8 @@ function extractOcgName(objBody: string, objNum: number): string {
  */
 export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
   // Never emit garbled ciphertext layer names from encrypted raw bytes (#534).
-  if (hasTrailerEncryptEntry(decodeRawLatin1(bytes))) return [];
+  if (hasTrailerEncryptBytes(bytes)) return [];
+  if (!hasPdfByteToken(bytes, "/OCGs")) return [];
   const objMap = buildObjMap(bytes);
   const ctx = resolveOcContext(bytes, objMap);
   if (!ctx) return [];

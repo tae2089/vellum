@@ -232,6 +232,7 @@ export {
   PdfLayerController,
   type PdfLayerState,
 } from "./pdf-layers.js";
+export { hasPdfByteToken, hasTrailerEncryptBytes } from "./pdf-object-parser.js";
 export { optimizePdfBytes, optimizePdfBytesAsync } from "./pdf-optimizer.js";
 export * from "./pdf-pii-sanitize.js";
 export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";

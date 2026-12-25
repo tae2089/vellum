@@ -1,8 +1,7 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { inspectPdfEncryption, isOpenedWithOwnerPassword } from "../pdf-encryption-inspect.js";
-import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
-import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
 import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
@@ -14,8 +13,7 @@ import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 const LOSSY_METADATA_KEYS = ["/OCProperties", "/EmbeddedFiles", "/AcroForm", "/PageLabels"];
 
 function hasLossyCatalogMetadata(pdfBytes: Uint8Array): string[] {
-  const text = decodeRawLatin1(pdfBytes);
-  return LOSSY_METADATA_KEYS.filter((key) => text.includes(key));
+  return LOSSY_METADATA_KEYS.filter((key) => hasPdfByteToken(pdfBytes, key));
 }
 
 export function decryptToPlainBytes(
@@ -40,7 +38,7 @@ export function decryptToPlainBytes(
     // Prefer FPDF_REMOVE_SECURITY directly so /OCProperties, /EmbeddedFiles, /AcroForm,
     // /PageLabels, and /Outlines stay intact across password changes (#605).
     const directSaved = new Uint8Array(savePdfDocument(pdfium, srcDoc, FPDF_REMOVE_SECURITY));
-    if (!hasTrailerEncryptEntry(decodeRawLatin1(directSaved))) {
+    if (!hasTrailerEncryptBytes(directSaved)) {
       return directSaved;
     }
 
@@ -149,7 +147,7 @@ export function runWorkerSaveDocument(
   if (passthrough) return passthrough;
   const rawBytes = new Uint8Array(bakeFn());
   const pwd = runtime.getPassword();
-  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(rawBytes));
+  const isEncrypted = hasTrailerEncryptBytes(rawBytes);
   if (options?.removeSecurity && isEncrypted) {
     const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
     return decrypted.buffer.slice(
@@ -187,7 +185,7 @@ export function resolveSignedPdfSaveBytes(
   dirty: boolean,
   options?: SaveDocumentOptions,
 ): ArrayBuffer | null {
-  const hasSignatures = decodeRawLatin1(originalBytes).includes("/ByteRange");
+  const hasSignatures = hasPdfByteToken(originalBytes, "/ByteRange");
   if (!hasSignatures) return null;
   const wantsTransform = Boolean(
     options?.includeAnnotations || options?.flatten || options?.optimize || options?.encryption,
@@ -219,8 +217,7 @@ export function exportWithOptionalEncryption(
 ): ArrayBuffer {
   if (!options?.encryption) return rawPdfBytes;
   const rawBytes = new Uint8Array(rawPdfBytes);
-  const rawLatin1 = decodeRawLatin1(rawBytes);
-  const plainBytes = hasTrailerEncryptEntry(rawLatin1)
+  const plainBytes = hasTrailerEncryptBytes(rawBytes)
     ? decryptToPlainBytes(pdfium, docHandle, rawBytes, existingPassword)
     : rawBytes;
   return encryptPdfBytes(plainBytes, options.encryption).bytes.buffer as ArrayBuffer;
@@ -265,7 +262,7 @@ export function pruneDeletedPageForms(
   saved: Uint8Array,
   pwd: string | undefined,
 ): Uint8Array | null {
-  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(saved));
+  const isEncrypted = hasTrailerEncryptBytes(saved);
   if (!isEncrypted) {
     const pruned = pruneOrphanAcroFormFields(saved);
     return pruned !== saved ? pruned : null;
