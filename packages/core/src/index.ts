@@ -218,6 +218,7 @@ export {
 } from "./pdf-crypto.js";
 export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
 export { zlibDeflateSync } from "./pdf-flate.js";
+export * from "./pdf-flatten-colors.js";
 export { bilinearDownsample } from "./pdf-image-optimize.js";
 export {
   applyPdfLayerVisibility,
