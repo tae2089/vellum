@@ -99,3 +99,17 @@ export function stripHiddenRevisionBlocks(xml: string): string {
     .replace(/<w:moveFrom\b[^>]*>[\s\S]*?<\/w:moveFrom>/g, "")
     .replace(/<w:del\b[^>]*>[\s\S]*?<\/w:del>/g, "");
 }
+
+export function stripBalancedXmlTags(
+  xml: string,
+  matches: ReadonlyArray<{ start: number; end: number }>,
+): string {
+  if (matches.length === 0) return xml;
+  let out = "";
+  let cursor = 0;
+  for (const m of matches) {
+    out += xml.slice(cursor, m.start);
+    cursor = m.end;
+  }
+  return out + xml.slice(cursor);
+}

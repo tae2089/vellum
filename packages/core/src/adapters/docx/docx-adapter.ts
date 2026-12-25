@@ -54,6 +54,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   private pages: DocxLayoutPage[] = [];
   private commentAnnotations: Annotation[] = [];
   private fontFamilyMap = new Map<string, string>();
+  private embeddedPdfFontBytes: Uint8Array | undefined;
   private disableBrowserFontSubstitution = false;
   private readonly bitmapCache = new Map<string, ImageBitmap | null>();
 
@@ -78,6 +79,9 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       const families = collectDocxFontFamilies(parsed);
       const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
       this.fontFamilyMap = loaded.familyMap;
+      this.embeddedPdfFontBytes = loaded.loadedAssets.find(
+        (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
+      )?.bytes;
     }
     this.parsed = parsed;
     this.pages = pages;
@@ -159,7 +163,11 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     if (!this.parsed) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "DOCX document is not loaded.");
     }
-    return exportDocxLayoutToPdf(this.pages, this.parsed);
+    return exportDocxLayoutToPdf(
+      this.pages,
+      this.parsed,
+      this.embeddedPdfFontBytes ? { fontBytes: this.embeddedPdfFontBytes } : undefined,
+    );
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
@@ -181,6 +189,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.pages = [];
     this.commentAnnotations = [];
     this.fontFamilyMap = new Map();
+    this.embeddedPdfFontBytes = undefined;
     this.disableBrowserFontSubstitution = false;
   }
 }

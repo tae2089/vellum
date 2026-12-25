@@ -1,26 +1,19 @@
 import { VellumError } from "../../errors.js";
-import {
-  formatOmmlToPlainText,
-  type OoxmlChart,
-  parseOmmlMath,
-  parseOoxmlChartXml,
-} from "../office-charts-omml.js";
+import { formatOmmlToPlainText, type OoxmlChart, parseOmmlMath } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   createZipReadBudget,
   listZipEntries,
-  readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
-import { readDocxHeaderFooterSet } from "./docx-header-footer.js";
+import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import {
   extractChartFromRun,
   extractImageFromRun,
   extractShapeFromRun,
-  parseColumnCount,
   parseFootnotesXml,
 } from "./docx-notes.js";
 import { type DocxNumberingMap, parseNumbering, resolveDocxListMarker } from "./docx-numbering.js";
@@ -28,14 +21,14 @@ import {
   type ParagraphSegment,
   parseSingleRunBody,
   stripAlternateContentFallbacks,
+  stripBalancedXmlTags,
   stripHiddenRevisionBlocks,
 } from "./docx-run-parser.js";
-import { parseBodySections } from "./docx-sections.js";
+import { parseBodySections, readDocxMediaAndCharts } from "./docx-sections.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
   DocxBlock,
-  DocxPageSetup,
   DocxParagraph,
   DocxParsedDocument,
   DocxRelationship,
@@ -51,8 +44,8 @@ import {
   parseComments,
   parseRelationships,
   parseRunStyle,
-  parseSectPr,
   parseSectPrElement,
+  parseTabStops,
   readTwipsAttr,
   resolveToggle,
 } from "./docx-xml.js";
@@ -65,6 +58,17 @@ interface ParseContext {
   numbering: DocxNumberingMap;
   listCounters: Map<string, number>;
   charts: Map<string, OoxmlChart>;
+  warnings: string[];
+}
+
+function pushRunMediaAndShape(body: string, ctx: ParseContext, target: DocxBlock[]): boolean {
+  const img = extractImageFromRun(body, ctx.rels);
+  if (img) target.push(img);
+  const chart = extractChartFromRun(body, ctx.rels, ctx.charts);
+  if (chart) target.push(chart);
+  const shape = extractShapeFromRun(body);
+  if (shape) target.push(shape);
+  return Boolean(shape);
 }
 
 function parseRunItems(
@@ -93,13 +97,11 @@ function parseRunItems(
     if (resolveToggle(rPrXml, "w:vanish")) continue;
     const style = parseRunStyle(rPrXml, styleDef);
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
-    const img = extractImageFromRun(node.body, ctx.rels);
-    if (img) target.push(img);
-    const chart = extractChartFromRun(node.body, ctx.rels, ctx.charts);
-    if (chart) target.push(chart);
-    const shape = extractShapeFromRun(node.body);
-    if (shape) target.push(shape);
-    parseSingleRunBody(node.body, style, hyperlink, getCurrentRuns, segments);
+    const hasShape = pushRunMediaAndShape(node.body, ctx, target);
+    const runBodyForText = hasShape
+      ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
+      : node.body;
+    parseSingleRunBody(runBodyForText, style, hyperlink, getCurrentRuns, segments);
   }
 }
 
@@ -125,6 +127,8 @@ interface ParagraphMeta {
   headingLevel: number | null;
   align: DocxParagraph["align"];
   indentLeft: number;
+  firstLineIndent: number;
+  tabs?: DocxParagraph["tabs"];
   spaceBefore: number;
   spaceAfter: number;
   pageBreakBefore: boolean;
@@ -143,6 +147,8 @@ function createParagraphFromMeta(
     headingLevel: isFirst ? meta.headingLevel : null,
     align: meta.align,
     indentLeft: meta.indentLeft,
+    ...(isFirst && meta.firstLineIndent !== 0 ? { firstLineIndent: meta.firstLineIndent } : {}),
+    ...(meta.tabs ? { tabs: meta.tabs } : {}),
     spaceBefore: isFirst ? meta.spaceBefore : 0,
     spaceAfter: meta.spaceAfter,
     defaultFontSize: meta.defaultFontSize,
@@ -185,47 +191,67 @@ function resolveParagraphStyle(pPr: string, ctx: ParseContext) {
   return { styleId, styleDef };
 }
 
-function parseParagraphBlocks(
-  pXml: string,
+function resolveFirstLineIndent(pPr: string, styleDef: DocxStyleDef): number {
+  const firstLinePt = readTwipsAttr(pPr, "w:ind", "w:firstLine", Number.NaN);
+  if (Number.isFinite(firstLinePt)) return firstLinePt;
+  const hangingPt = readTwipsAttr(pPr, "w:ind", "w:hanging", Number.NaN);
+  return Number.isFinite(hangingPt) ? -hangingPt : (styleDef.firstLineIndent ?? 0);
+}
+
+function buildParagraphMeta(
+  pPr: string,
   ctx: ParseContext,
-): {
-  blocks: DocxBlock[];
-  sectPr?: DocxPageSetup & { sectionType?: string };
-} {
+): { meta: ParagraphMeta; styleDef: DocxStyleDef } {
+  const { styleId, styleDef } = resolveParagraphStyle(pPr, ctx);
+  const hMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
+  const headingLevel =
+    styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
+  const jc = matchTagBlocks(pPr, "w:jc")[0];
+  const tabs = parseTabStops(pPr);
+  return {
+    styleDef,
+    meta: {
+      headingLevel,
+      align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
+      spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
+      spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
+      indentLeft: readTwipsAttr(pPr, "w:ind", "w:left", styleDef.indentLeft ?? 0),
+      firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
+      ...(tabs ? { tabs } : {}),
+      pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
+      defaultFontSize: styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
+      listMarker: resolveDocxListMarker(
+        pPr,
+        styleDef,
+        ctx.numbering,
+        ctx.listCounters,
+        ctx.warnings,
+      ),
+    },
+  };
+}
+
+function parseParagraphBlocks(pXml: string, ctx: ParseContext) {
   const pPr = matchTagBlocks(pXml, "w:pPr")[0]?.body ?? "";
   const sectBlock = matchTagBlocks(pPr, "w:sectPr")[0];
   const sectPr = sectBlock ? parseSectPrElement(sectBlock.body) : undefined;
-  const { styleId, styleDef } = resolveParagraphStyle(pPr, ctx);
-  const headingMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
-  const headingLevel =
-    styleDef.headingLevel ?? (headingMatch ? Number.parseInt(headingMatch[1] ?? "1", 10) : null);
-
-  const jcBlock = matchTagBlocks(pPr, "w:jc")[0];
-  const meta: ParagraphMeta = {
-    headingLevel,
-    align:
-      parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null) ?? styleDef.align ?? "left",
-    spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
-    spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
-    indentLeft: readTwipsAttr(pPr, "w:ind", "w:left", 0),
-    pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
-    defaultFontSize: styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
-    listMarker: resolveDocxListMarker(pPr, styleDef, ctx.numbering, ctx.listCounters),
-  };
+  const { meta, styleDef } = buildParagraphMeta(pPr, ctx);
   const { segments, preBreakExtras, postBreakExtras } = collectParagraphRuns(pXml, ctx, styleDef);
-  const hasExtras = preBreakExtras.length > 0 || postBreakExtras.length > 0;
-  const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
-  const breakIdx = blocks.findIndex((b) => b.kind === "pageBreak");
+  const blocks = buildParagraphBlocksFromSegments(
+    segments,
+    meta,
+    preBreakExtras.length > 0 || postBreakExtras.length > 0,
+  );
+  const i = blocks.findIndex((b) => b.kind === "pageBreak");
   const ordered =
-    breakIdx === -1
+    i === -1
       ? [...blocks, ...preBreakExtras, ...postBreakExtras]
-      : [
-          ...blocks.slice(0, breakIdx),
-          ...preBreakExtras,
-          ...blocks.slice(breakIdx),
-          ...postBreakExtras,
-        ];
-  return { blocks: ordered, ...(sectPr ? { sectPr } : {}) };
+      : [...blocks.slice(0, i), ...preBreakExtras, ...blocks.slice(i), ...postBreakExtras];
+  return {
+    blocks: ordered,
+    ...(sectPr ? { sectPr } : {}),
+    ...(sectBlock ? { sectPrXml: sectBlock.body } : {}),
+  };
 }
 
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
@@ -254,69 +280,77 @@ export async function parseDocxArchive(
   const budget = createZipReadBudget();
   const byName = new Map(entries.map((e) => [e.name.toLowerCase(), e]));
   const docXml = await readOptionalText(bytes, byName, "word/document.xml", budget);
-  if (!docXml) {
+  if (!docXml)
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Missing word/document.xml inside DOCX archive.");
-  }
   const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml, settingsXml] =
-    await Promise.all([
-      readOptionalText(bytes, byName, "word/_rels/document.xml.rels", budget),
-      readOptionalText(bytes, byName, "word/styles.xml", budget),
-      readOptionalText(bytes, byName, "word/numbering.xml", budget),
-      readOptionalText(bytes, byName, "word/comments.xml", budget),
-      readOptionalText(bytes, byName, "word/footnotes.xml", budget),
-      readOptionalText(bytes, byName, "word/endnotes.xml", budget),
-      readOptionalText(bytes, byName, "word/settings.xml", budget),
-    ]);
-  const media = new Map<string, Uint8Array>();
-  const charts = new Map<string, OoxmlChart>();
-  for (const entry of entries) {
-    const lower = entry.name.toLowerCase();
-    if (lower.startsWith("word/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
-    } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
-      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
-    }
-  }
+    await Promise.all(
+      [
+        "word/_rels/document.xml.rels",
+        "word/styles.xml",
+        "word/numbering.xml",
+        "word/comments.xml",
+        "word/footnotes.xml",
+        "word/endnotes.xml",
+        "word/settings.xml",
+      ].map((p) => readOptionalText(bytes, byName, p, budget)),
+    );
+  const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget);
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
-  const parsedStyles = stylesXml
+  const ps = stylesXml
     ? parseStylesWithDefaults(stylesXml)
     : { styles: new Map<string, DocxStyleDef>(), docDefaults: { headingLevel: null } };
   const ctx: ParseContext = {
     rels,
-    styles: parsedStyles.styles,
-    docDefaults: parsedStyles.docDefaults,
-    defaultParagraphStyleId: parsedStyles.defaultParagraphStyleId,
+    styles: ps.styles,
+    docDefaults: ps.docDefaults,
+    defaultParagraphStyleId: ps.defaultParagraphStyleId,
     numbering: numberingXml ? parseNumbering(numberingXml) : new Map(),
     listCounters: new Map(),
     charts,
+    warnings: [],
   };
   const bodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
-  const colFallback = parseColumnCount(bodyXml);
-  const lastSetup = parseSectPr(bodyXml);
-  const finalSetup = {
-    ...lastSetup,
-    ...(lastSetup.columnCount ? {} : colFallback > 1 ? { columnCount: colFallback } : {}),
-  };
-  const { blocks, firstPageSetup } = parseBodySections(
+  const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
+  const { blocks, firstPageSetup, sections } = parseBodySections(
     bodyXml,
-    finalSetup,
+    parseSectPrElement(lastSect?.body ?? ""),
     (pXml) => parseParagraphBlocks(pXml, ctx),
     (tblXml) => parseTable(tblXml, ctx),
+    lastSect?.body,
   );
+  await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
   const imagePaths = blocks.filter((b) => b.kind === "image").map((b) => b.mediaPath);
-  const warnings = collectUnrenderableMediaWarnings(imagePaths, media);
-  const [headers, footers] = await Promise.all([
-    readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, "w:headerReference", budget),
-    readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, "w:footerReference", budget),
+  const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];
+  const [fallbackH, fallbackF] = await Promise.all([
+    sections[0]?.pageSetup.headers ??
+      readDocxHeaderFooterSet(
+        bytes,
+        byName,
+        bodyXml,
+        settingsXml,
+        rels,
+        "w:headerReference",
+        budget,
+      ),
+    sections[0]?.pageSetup.footers ??
+      readDocxHeaderFooterSet(
+        bytes,
+        byName,
+        bodyXml,
+        settingsXml,
+        rels,
+        "w:footerReference",
+        budget,
+      ),
   ]);
   return {
     title: fileName || "DOCX Document",
     pageSetup: firstPageSetup,
     blocks,
-    headerText: headers.defaultText,
-    footerText: footers.defaultText,
-    headers,
-    footers,
+    headerText: fallbackH.defaultText,
+    footerText: fallbackF.defaultText,
+    headers: fallbackH,
+    footers: fallbackF,
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
     ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
