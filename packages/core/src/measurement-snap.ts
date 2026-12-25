@@ -57,12 +57,13 @@ function addUniqueTarget(
   kind: SnapTargetKind,
   x: number,
   y: number,
-): void {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const key = pointKey(kind, x, y);
-  if (seen.has(key)) return;
+  if (seen.has(key)) return false;
   seen.add(key);
   out.push({ kind, x, y });
+  return true;
 }
 
 function isSharedEndpoint(
@@ -93,8 +94,10 @@ function collectIntersections(
       if (!s2) continue;
       const pt = computeSegmentIntersection(s1, s2);
       if (!pt || isSharedEndpoint(pt, s1, s2)) continue;
-      addUniqueTarget(out, seen, "intersection", pt.x, pt.y);
-      found += 1;
+      // Only count newly inserted unique intersections toward the cap (#872).
+      if (addUniqueTarget(out, seen, "intersection", pt.x, pt.y)) {
+        found += 1;
+      }
     }
   }
 }
@@ -141,8 +144,12 @@ export function snapPointToSegments(
       continue;
     }
     const diff = distance - best.distance;
+    // Compare same-kind candidates strictly by distance; apply 1.5px priority bias across kinds (#871).
     const better =
-      diff < -1.5 || (Math.abs(diff) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
+      t.kind === best.kind
+        ? distance < best.distance - 1e-9
+        : diff < -1.5 ||
+          (Math.abs(diff) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
     if (better) best = { ...t, distance };
   }
   return best;

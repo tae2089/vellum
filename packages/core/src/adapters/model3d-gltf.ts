@@ -1,4 +1,12 @@
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import {
+  type GltfNode,
+  IDENTITY_MAT4,
+  type Mat4,
+  multiplyMat4,
+  nodeLocalMatrix,
+  transformVec3,
+} from "./model3d-transform.js";
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
@@ -50,6 +58,9 @@ interface GltfDocument {
   bufferViews?: GltfBufferView[];
   accessors?: GltfAccessor[];
   meshes?: Array<{ primitives?: GltfPrimitive[] }>;
+  nodes?: GltfNode[];
+  scene?: number;
+  scenes?: Array<{ nodes?: number[] }>;
 }
 
 function buildMeshBounds(vertices: Vec3[], faces: TriFace[]): Mesh3d {
@@ -163,16 +174,20 @@ function appendPrimitive(
   buffers: readonly Uint8Array[],
   vertices: Vec3[],
   faces: TriFace[],
+  worldMatrix: Mat4,
 ): void {
   const views = doc.bufferViews ?? [];
   const accessors = doc.accessors ?? [];
-  const posIdx = prim.attributes?.["POSITION"];
+  const posIdx = prim.attributes?.POSITION;
   if (posIdx === undefined) return;
   const posAcc = accessors[posIdx];
   if (!posAcc) return;
   const baseVertex = vertices.length;
   const pts = readPositions(posAcc, views, buffers);
-  vertices.push(...pts);
+  // Push iteratively to avoid call-stack overflow on large meshes (300k+ verts, #805).
+  for (const pt of pts) {
+    vertices.push(worldMatrix === IDENTITY_MAT4 ? pt : transformVec3(pt, worldMatrix));
+  }
 
   if (prim.indices !== undefined) {
     const idxAcc = accessors[prim.indices];
@@ -191,6 +206,41 @@ function appendPrimitive(
   }
 }
 
+function visitGltfNode(
+  nodeIndex: number,
+  parentMatrix: Mat4,
+  doc: GltfDocument,
+  buffers: readonly Uint8Array[],
+  vertices: Vec3[],
+  faces: TriFace[],
+  visiting: Set<number>,
+): void {
+  const node = doc.nodes?.[nodeIndex];
+  if (!node || visiting.has(nodeIndex)) return;
+  visiting.add(nodeIndex);
+  const world = multiplyMat4(parentMatrix, nodeLocalMatrix(node));
+  if (node.mesh !== undefined) {
+    const mesh = doc.meshes?.[node.mesh];
+    for (const prim of mesh?.primitives ?? []) {
+      appendPrimitive(prim, doc, buffers, vertices, faces, world);
+    }
+  }
+  for (const childIdx of node.children ?? []) {
+    visitGltfNode(childIdx, world, doc, buffers, vertices, faces, visiting);
+  }
+  visiting.delete(nodeIndex);
+}
+
+function resolveRootNodes(doc: GltfDocument): number[] {
+  const sceneRoots = doc.scenes?.[doc.scene ?? 0]?.nodes;
+  if (sceneRoots && sceneRoots.length > 0) return sceneRoots;
+  const childSet = new Set<number>();
+  for (const n of doc.nodes ?? []) {
+    for (const c of n.children ?? []) childSet.add(c);
+  }
+  return (doc.nodes ?? []).map((_n, i) => i).filter((i) => !childSet.has(i));
+}
+
 function buildMeshFromGltf(
   doc: GltfDocument,
   binChunk: Uint8Array | null,
@@ -199,9 +249,16 @@ function buildMeshFromGltf(
   const buffers = resolveGltfBuffers(doc, binChunk, externalBuffers);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
+  if (doc.nodes && doc.nodes.length > 0) {
+    const visiting = new Set<number>();
+    for (const rootIdx of resolveRootNodes(doc)) {
+      visitGltfNode(rootIdx, IDENTITY_MAT4, doc, buffers, vertices, faces, visiting);
+    }
+    return buildMeshBounds(vertices, faces);
+  }
   for (const mesh of doc.meshes ?? []) {
     for (const prim of mesh.primitives ?? []) {
-      appendPrimitive(prim, doc, buffers, vertices, faces);
+      appendPrimitive(prim, doc, buffers, vertices, faces, IDENTITY_MAT4);
     }
   }
   return buildMeshBounds(vertices, faces);
@@ -257,6 +314,22 @@ function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
+function pushUniqueVec3(out: Vec3[], p: Vec3): void {
+  const prev = out.at(-1);
+  if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) < 1e-9) return;
+  out.push(p);
+}
+
+function triangleAreaTwice(a: Vec3, b: Vec3, c: Vec3): number {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+}
+
 function clipTrianglePolygon(poly: readonly Vec3[], plane: ClipPlane3d): Vec3[] {
   const out: Vec3[] = [];
   for (let i = 0; i < poly.length; i++) {
@@ -266,10 +339,21 @@ function clipTrianglePolygon(poly: readonly Vec3[], plane: ClipPlane3d): Vec3[] 
     const dc = signedDistance(cur, plane);
     const dp = signedDistance(prev, plane);
     if (dc >= 0) {
-      if (dp < 0) out.push(lerpVec3(prev, cur, dp / (dp - dc)));
-      out.push(cur);
+      if (dp < 0) pushUniqueVec3(out, lerpVec3(prev, cur, dp / (dp - dc)));
+      pushUniqueVec3(out, cur);
     } else if (dp >= 0) {
-      out.push(lerpVec3(prev, cur, dp / (dp - dc)));
+      pushUniqueVec3(out, lerpVec3(prev, cur, dp / (dp - dc)));
+    }
+  }
+  if (out.length >= 2) {
+    const first = out[0];
+    const last = out.at(-1);
+    if (
+      first &&
+      last &&
+      Math.hypot(first[0] - last[0], first[1] - last[1], first[2] - last[2]) < 1e-9
+    ) {
+      out.pop();
     }
   }
   return out;
@@ -277,7 +361,7 @@ function clipTrianglePolygon(poly: readonly Vec3[], plane: ClipPlane3d): Vec3[] 
 
 /**
  * Slices a `Mesh3d` cleanly against an axis-aligned section clipping plane using
- * Sutherland-Hodgman polygon clipping (splits straddling triangles cleanly).
+ * Sutherland-Hodgman polygon clipping (deduplicates boundary hits & drops zero-area faces, #870).
  */
 export function clipMeshByPlane(mesh: Mesh3d, plane: ClipPlane3d): Mesh3d {
   const vertices: Vec3[] = [];
@@ -289,11 +373,19 @@ export function clipMeshByPlane(mesh: Mesh3d, plane: ClipPlane3d): Mesh3d {
     if (!p0 || !p1 || !p2) continue;
     const clipped = clipTrianglePolygon([p0, p1, p2], plane);
     if (clipped.length < 3) continue;
-    const base = vertices.length;
-    vertices.push(...clipped);
+    const tris: TriFace[] = [];
     for (let i = 1; i + 1 < clipped.length; i++) {
-      faces.push([base, base + i, base + i + 1]);
+      const v0 = clipped[0];
+      const v1 = clipped[i];
+      const v2 = clipped[i + 1];
+      if (v0 && v1 && v2 && triangleAreaTwice(v0, v1, v2) > 1e-9) {
+        tris.push([0, i, i + 1]);
+      }
     }
+    if (tris.length === 0) continue;
+    const base = vertices.length;
+    for (const v of clipped) vertices.push(v);
+    for (const [i0, i1, i2] of tris) faces.push([base + i0, base + i1, base + i2]);
   }
   return { vertices, faces, center: mesh.center, radius: mesh.radius };
 }

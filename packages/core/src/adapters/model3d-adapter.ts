@@ -12,6 +12,7 @@ import {
   parseGlbMesh,
   parseGltfJsonMesh,
 } from "./model3d-gltf.js";
+import { triangulatePolygon3d } from "./model3d-transform.js";
 
 export type Vec3 = readonly [number, number, number];
 export type TriFace = readonly [number, number, number];
@@ -47,16 +48,27 @@ function finalizeMesh(vertices: Vec3[], faces: TriFace[]): Mesh3d {
   return { vertices, faces, center, radius };
 }
 
-function appendObjFace(parts: readonly string[], vertexCount: number, faces: TriFace[]): void {
-  const idx = parts.slice(1).map((tok) => {
-    const raw = Number.parseInt(tok.split("/")[0] ?? "0", 10);
-    return raw < 0 ? vertexCount + raw : raw - 1;
-  });
-  for (let i = 1; i + 1 < idx.length; i++) {
-    const a = idx[0] ?? 0;
-    const b = idx[i] ?? 0;
-    const c = idx[i + 1] ?? 0;
-    if (a >= 0 && b >= 0 && c >= 0) faces.push([a, b, c]);
+function appendObjFace(
+  parts: readonly string[],
+  vertices: readonly Vec3[],
+  faces: TriFace[],
+): void {
+  const vertexCount = vertices.length;
+  const idx = parts
+    .slice(1)
+    .map((tok) => {
+      const raw = Number.parseInt(tok.split("/")[0] ?? "0", 10);
+      return raw < 0 ? vertexCount + raw : raw - 1;
+    })
+    .filter((i) => i >= 0 && i < vertexCount);
+  if (idx.length < 3) return;
+  const polyPts = idx.map((i) => vertices[i] ?? ([0, 0, 0] as Vec3));
+  // Use ear-clipping triangulation so concave OBJ polygons preserve holes (#867).
+  for (const [ti, tj, tk] of triangulatePolygon3d(polyPts)) {
+    const a = idx[ti];
+    const b = idx[tj];
+    const c = idx[tk];
+    if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
   }
 }
 
@@ -75,7 +87,7 @@ export function parseObjMesh(text: string): Mesh3d {
         Number.parseFloat(parts[3] ?? "0"),
       ]);
     } else if (parts[0] === "f" && parts.length >= 4) {
-      appendObjFace(parts, vertices.length, faces);
+      appendObjFace(parts, vertices, faces);
     }
   }
   return finalizeMesh(vertices, faces);
@@ -281,8 +293,10 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     const activeMesh = this.clipPlane ? clipMeshByPlane(this.mesh, this.clipPlane) : this.mesh;
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-    const cssW = Math.max(1, Math.round(VIEW_W * options.scale));
-    const cssH = Math.max(1, Math.round(VIEW_H * options.scale));
+    const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const cssW = Math.max(1, Math.round((swap ? VIEW_H : VIEW_W) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? VIEW_W : VIEW_H) * options.scale));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -290,12 +304,16 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
+    ctx.translate(-VIEW_W / 2, -VIEW_H / 2);
     renderMeshCanvas(ctx, activeMesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
     ctx.restore();
   }
 
   dispose(): void {
     this.mesh = null;
+    this.clipPlane = null;
   }
 }
