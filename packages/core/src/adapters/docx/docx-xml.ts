@@ -9,6 +9,7 @@ import {
   type DocxRelationship,
   type DocxRunStyle,
   type DocxStyleDef,
+  type DocxTabStop,
 } from "./docx-types.js";
 
 export function decodeXmlEntities(raw: string): string {
@@ -265,6 +266,43 @@ export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: 
   return Number.isFinite(num) ? num / 20 : fallback;
 }
 
+function parseSingleTabStop(header: string): DocxTabStop | null {
+  const val = getXmlAttr(header, "w:val")?.toLowerCase() ?? "left";
+  if (val === "clear" || val === "num") return null;
+  const rawPos = Number.parseInt(getXmlAttr(header, "w:pos") ?? "", 10);
+  if (!Number.isFinite(rawPos) || rawPos <= 0) return null;
+  const align: DocxTabStop["align"] =
+    val === "center" || val === "right" || val === "decimal" ? val : "left";
+  const rawLeader = getXmlAttr(header, "w:leader")?.toLowerCase();
+  const leader: DocxTabStop["leader"] =
+    rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
+      ? rawLeader
+      : "none";
+  return { posPt: rawPos / 20, align, ...(leader !== "none" ? { leader } : {}) };
+}
+
+export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {
+  const tabsBlock = matchTagBlocks(pPrXml, "w:tabs")[0]?.body;
+  if (!tabsBlock) return undefined;
+  const tabs: DocxTabStop[] = [];
+  for (const tab of matchTagBlocks(tabsBlock, "w:tab")) {
+    const parsed = parseSingleTabStop(tab.header);
+    if (parsed) tabs.push(parsed);
+  }
+  return tabs.length > 0 ? tabs.sort((a, b) => a.posPt - b.posPt) : undefined;
+}
+
+function resolveVertAlign(
+  rPrXml: string,
+  inherited: DocxRunStyle["vertAlign"],
+): DocxRunStyle["vertAlign"] {
+  const vaBlock = matchTagBlocks(rPrXml, "w:vertAlign")[0];
+  const vaRaw = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
+  if (vaRaw === "superscript" || vaRaw === "subscript") return vaRaw;
+  if (vaRaw === "baseline") return undefined;
+  return inherited;
+}
+
 export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
   const szBlock = matchTagBlocks(rPrXml, "w:sz")[0];
   const szRaw = szBlock ? getXmlAttr(szBlock.header, "w:val") : null;
@@ -280,6 +318,9 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
         getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
     styleDef?.fontFamily ||
     DEFAULT_RUN_STYLE.fontFamily;
+  const vertAlign = resolveVertAlign(rPrXml, styleDef?.vertAlign);
+  const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
+  const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
 
   return {
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
@@ -294,5 +335,8 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
       DEFAULT_RUN_STYLE.color,
     highlight: hlRaw ? (HIGHLIGHT_MAP[hlRaw] ?? null) : null,
     fontFamily,
+    ...(vertAlign ? { vertAlign } : {}),
+    ...(caps ? { caps: true } : {}),
+    ...(smallCaps ? { smallCaps: true } : {}),
   };
 }

@@ -1,6 +1,6 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
-import type { DocxRelationship } from "./docx-types.js";
+import type { DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
 
 export const DOCX_FIELD_PAGE_TOKEN = "\uE000PAGE\uE001";
@@ -114,15 +114,50 @@ export function resolveHeaderFooterForPage(
   fallbackText: string,
   pageNumber: number,
   totalPages: number,
+  sectionPageNumber = pageNumber,
 ): string {
   if (!set) return expandHeaderFooterTemplate(fallbackText, pageNumber, totalPages);
   let chosen = set.defaultText;
-  if (pageNumber === 1 && set.differentFirstPage) {
+  if (sectionPageNumber === 1 && set.differentFirstPage) {
     chosen = set.firstText ?? "";
   } else if (pageNumber % 2 === 0 && set.differentOddEven && set.evenText !== undefined) {
     chosen = set.evenText;
   }
   return expandHeaderFooterTemplate(chosen, pageNumber, totalPages);
+}
+
+/** Parses `w:headerReference` / `w:footerReference` for a single `w:sectPr`, inheriting from `previous`. */
+export async function readSectionHeaderFooterSet(
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  sectXml: string,
+  settingsXml: string,
+  rels: Map<string, DocxRelationship>,
+  refTag: "w:headerReference" | "w:footerReference",
+  budget: ZipReadBudget,
+  previous?: DocxHeaderFooterSet,
+): Promise<DocxHeaderFooterSet> {
+  const byType: Record<string, string> = {};
+  for (const ref of matchTagBlocks(sectXml, refTag)) {
+    const relId = getXmlAttr(ref.header, "r:id") ?? "";
+    const target = rels.get(relId)?.target;
+    if (!target) continue;
+    const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
+    const entry = byName.get(resolveWordPath(target).toLowerCase());
+    const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
+    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterTemplate(xml);
+  }
+  const hasTitlePg = resolveToggle(sectXml, "w:titlePg", false);
+  const hasEvenOdd = resolveToggle(settingsXml, "w:evenAndOddHeaders", false);
+  const firstText = byType.first !== undefined ? byType.first : previous?.firstText;
+  const evenText = byType.even !== undefined ? byType.even : previous?.evenText;
+  return {
+    defaultText: byType.default !== undefined ? byType.default : (previous?.defaultText ?? ""),
+    ...(firstText !== undefined ? { firstText } : {}),
+    ...(evenText !== undefined ? { evenText } : {}),
+    ...(hasTitlePg ? { differentFirstPage: true } : {}),
+    ...(hasEvenOdd ? { differentOddEven: true } : {}),
+  };
 }
 
 /** Parses all `w:headerReference` / `w:footerReference` entries keyed by `first`/`even`/`default`. */
@@ -135,23 +170,47 @@ export async function readDocxHeaderFooterSet(
   refTag: "w:headerReference" | "w:footerReference",
   budget: ZipReadBudget,
 ): Promise<DocxHeaderFooterSet> {
-  const byType: Record<string, string> = {};
-  for (const ref of matchTagBlocks(bodyXml, refTag)) {
-    const relId = getXmlAttr(ref.header, "r:id") ?? "";
-    const target = rels.get(relId)?.target;
-    if (!target) continue;
-    const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
-    const entry = byName.get(resolveWordPath(target).toLowerCase());
-    const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
-    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterTemplate(xml);
+  return readSectionHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, refTag, budget);
+}
+
+/** Resolves per-section headers and footers with link-to-previous inheritance (#687). */
+export async function applySectionHeadersFooters(
+  sections: Array<{ pageSetup: DocxPageSetup; sectPrXml?: string }>,
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  settingsXml: string,
+  rels: Map<string, DocxRelationship>,
+  budget: ZipReadBudget,
+): Promise<void> {
+  let prevH: DocxHeaderFooterSet | undefined;
+  let prevF: DocxHeaderFooterSet | undefined;
+  for (const sec of sections) {
+    const sXml = sec.sectPrXml ?? "";
+    const [h, f] = await Promise.all([
+      readSectionHeaderFooterSet(
+        bytes,
+        byName,
+        sXml,
+        settingsXml,
+        rels,
+        "w:headerReference",
+        budget,
+        prevH,
+      ),
+      readSectionHeaderFooterSet(
+        bytes,
+        byName,
+        sXml,
+        settingsXml,
+        rels,
+        "w:footerReference",
+        budget,
+        prevF,
+      ),
+    ]);
+    sec.pageSetup.headers = h;
+    sec.pageSetup.footers = f;
+    prevH = h;
+    prevF = f;
   }
-  const hasTitlePg = resolveToggle(bodyXml, "w:titlePg", false);
-  const hasEvenOdd = resolveToggle(settingsXml, "w:evenAndOddHeaders", false);
-  return {
-    defaultText: byType.default ?? "",
-    ...(byType.first !== undefined ? { firstText: byType.first } : {}),
-    ...(byType.even !== undefined ? { evenText: byType.even } : {}),
-    ...(hasTitlePg ? { differentFirstPage: true } : {}),
-    ...(hasEvenOdd ? { differentOddEven: true } : {}),
-  };
 }

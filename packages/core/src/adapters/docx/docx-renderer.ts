@@ -3,6 +3,11 @@ import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import {
+  getEffectiveFontSize,
+  getRunDisplayText,
+  getVertAlignCanvasOffset,
+} from "./docx-metrics.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
 function drawRunDecoration(
@@ -42,13 +47,14 @@ function formatCanvasFont(
 ): string {
   const fontWeight = style.bold ? "700" : "400";
   const fontStyle = style.italic ? "italic" : "normal";
+  const effSize = getEffectiveFontSize(style);
   const mapped = fontOptions?.familyMap?.get(style.fontFamily) ?? style.fontFamily;
   const quoted =
     mapped.toLowerCase() === "sans-serif" || mapped.toLowerCase() === "serif"
       ? mapped
       : `"${mapped}"`;
   const stack = fontOptions?.disableBrowserFallback ? quoted : `${quoted}, sans-serif`;
-  return `${fontStyle} ${fontWeight} ${style.fontSize}px ${stack}`;
+  return `${fontStyle} ${fontWeight} ${effSize}px ${stack}`;
 }
 
 function drawStyledLine(
@@ -65,13 +71,14 @@ function drawStyledLine(
   for (const run of line.runs) {
     const rx = line.x + run.x;
     const { style } = run;
+    const ry = line.y + getVertAlignCanvasOffset(style);
     if (style.highlight) {
       ctx.fillStyle = style.highlight;
       ctx.fillRect(rx, line.y, run.width, style.fontSize * 1.2);
     }
     ctx.font = formatCanvasFont(style, fontOptions);
     ctx.fillStyle = run.hyperlink ? "#2563eb" : style.color;
-    ctx.fillText(run.text, rx, line.y);
+    ctx.fillText(getRunDisplayText(run.text, style), rx, ry);
     drawRunDecoration(ctx, rx, line.y, run.width, style, Boolean(run.hyperlink));
   }
 }
@@ -83,17 +90,21 @@ function drawHeaderFooter(
   totalPages: number,
 ): void {
   const ps = page.pageSetup ?? doc.pageSetup;
+  const pageNo = page.pageIndex + 1;
+  const secPageNo = page.sectionPageNumber ?? pageNo;
   const header = resolveHeaderFooterForPage(
-    doc.headers,
+    ps.headers ?? doc.headers,
     doc.headerText,
-    page.pageIndex + 1,
+    pageNo,
     totalPages,
+    secPageNo,
   );
   const footer = resolveHeaderFooterForPage(
-    doc.footers,
+    ps.footers ?? doc.footers,
     doc.footerText,
-    page.pageIndex + 1,
+    pageNo,
     totalPages,
+    secPageNo,
   );
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";

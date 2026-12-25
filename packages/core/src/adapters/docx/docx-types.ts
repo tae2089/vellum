@@ -11,6 +11,15 @@ export interface DocxRunStyle {
   color: string;
   highlight: string | null;
   fontFamily: string;
+  vertAlign?: "superscript" | "subscript";
+  caps?: boolean;
+  smallCaps?: boolean;
+}
+
+export interface DocxTabStop {
+  posPt: number;
+  align: "left" | "center" | "right" | "decimal";
+  leader?: "none" | "dot" | "hyphen" | "underscore";
 }
 
 import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
@@ -29,6 +38,8 @@ export interface DocxParagraph {
   headingLevel: number | null;
   align: DocxAlign;
   indentLeft: number;
+  firstLineIndent?: number;
+  tabs?: DocxTabStop[];
   spaceBefore: number;
   spaceAfter: number;
   listMarker?: string;
@@ -115,6 +126,8 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  headers?: DocxHeaderFooterSet;
+  footers?: DocxHeaderFooterSet;
 }
 
 export interface DocxRelationship {
@@ -129,7 +142,12 @@ export interface DocxStyleDef {
   italic?: boolean;
   color?: string;
   fontFamily?: string;
+  vertAlign?: "superscript" | "subscript";
+  caps?: boolean;
+  smallCaps?: boolean;
   align?: DocxAlign;
+  indentLeft?: number;
+  firstLineIndent?: number;
   spaceBefore?: number;
   spaceAfter?: number;
   numId?: string;

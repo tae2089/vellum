@@ -1,22 +1,54 @@
 import { VellumError } from "../../errors.js";
+import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
+import {
+  readZipEntryBytes,
+  readZipEntryText,
+  type ZipEntryMeta,
+  type ZipReadBudget,
+} from "../office-zip.js";
 import type { DocxBlock, DocxPageSetup, DocxTable } from "./docx-types.js";
 import { matchTagBlocks } from "./docx-xml.js";
 
 export type ParsedParagraphResult = {
   blocks: DocxBlock[];
   sectPr?: DocxPageSetup & { sectionType?: string };
+  sectPrXml?: string;
 };
+
+export interface ParsedDocxSection {
+  blocks: DocxBlock[];
+  pageSetup: DocxPageSetup;
+  sectPrXml?: string;
+  continuous?: boolean;
+}
+
+function flattenSectionBlocks(sections: ParsedDocxSection[]): DocxBlock[] {
+  const blocks: DocxBlock[] = [];
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    if (!sec) continue;
+    if (i > 0) {
+      blocks.push({
+        kind: "sectionBreak",
+        pageSetup: sec.pageSetup,
+        ...(sec.continuous ? { continuous: true } : {}),
+      });
+    }
+    blocks.push(...sec.blocks);
+  }
+  return blocks;
+}
 
 /** Splits DOCX body XML into sections preserving per-section page size, margins, and orientation. */
 export function parseBodySections(
   bodyXml: string,
-  finalSetup: DocxPageSetup,
+  finalSetup: DocxPageSetup & { sectionType?: string },
   parseParagraph: (pXml: string) => ParsedParagraphResult,
   parseTable: (tblXml: string) => DocxTable,
-): { blocks: DocxBlock[]; firstPageSetup: DocxPageSetup } {
-  const sections: Array<{ blocks: DocxBlock[]; pageSetup: DocxPageSetup; continuous?: boolean }> =
-    [];
+  finalSectPrXml?: string,
+): { blocks: DocxBlock[]; firstPageSetup: DocxPageSetup; sections: ParsedDocxSection[] } {
+  const sections: ParsedDocxSection[] = [];
   let currentBlocks: DocxBlock[] = [];
   let totalBlocks = 0;
   const tbls = matchTagBlocks(bodyXml, "w:tbl");
@@ -25,7 +57,7 @@ export function parseBodySections(
   }
   const parseSegment = (segment: string) => {
     for (const p of matchTagBlocks(segment, "w:p")) {
-      const { blocks, sectPr } = parseParagraph(p.full);
+      const { blocks, sectPr, sectPrXml } = parseParagraph(p.full);
       currentBlocks.push(...blocks);
       totalBlocks += blocks.length;
       if (totalBlocks > DOCX_MAX_BLOCKS) {
@@ -36,6 +68,7 @@ export function parseBodySections(
         sections.push({
           blocks: currentBlocks,
           pageSetup,
+          ...(sectPrXml !== undefined ? { sectPrXml } : {}),
           ...(sectionType === "continuous" ? { continuous: true } : {}),
         });
         currentBlocks = [];
@@ -50,21 +83,37 @@ export function parseBodySections(
     cursor = tbl.end;
   }
   if (cursor < bodyXml.length) parseSegment(bodyXml.slice(cursor));
+  const { sectionType, ...lastPageSetup } = finalSetup;
   if (currentBlocks.length > 0 || sections.length === 0) {
-    sections.push({ blocks: currentBlocks, pageSetup: finalSetup });
+    sections.push({
+      blocks: currentBlocks,
+      pageSetup: lastPageSetup,
+      ...(finalSectPrXml !== undefined ? { sectPrXml: finalSectPrXml } : {}),
+      ...(sectionType === "continuous" ? { continuous: true } : {}),
+    });
   }
-  const blocks: DocxBlock[] = [];
-  for (let i = 0; i < sections.length; i++) {
-    const sec = sections[i];
-    if (!sec) continue;
-    if (i > 0) {
-      blocks.push({
-        kind: "sectionBreak",
-        pageSetup: sec.pageSetup,
-        ...(sec.continuous ? { continuous: true } : {}),
-      });
+  return {
+    blocks: flattenSectionBlocks(sections),
+    firstPageSetup: sections[0]?.pageSetup ?? lastPageSetup,
+    sections,
+  };
+}
+
+/** Reads `word/media/*` binaries and `word/charts/*.xml` definitions from the DOCX archive. */
+export async function readDocxMediaAndCharts(
+  entries: ZipEntryMeta[],
+  bytes: Uint8Array,
+  budget: ZipReadBudget,
+): Promise<{ media: Map<string, Uint8Array>; charts: Map<string, OoxmlChart> }> {
+  const media = new Map<string, Uint8Array>();
+  const charts = new Map<string, OoxmlChart>();
+  for (const entry of entries) {
+    const lower = entry.name.toLowerCase();
+    if (lower.startsWith("word/media/")) {
+      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
+    } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
+      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
     }
-    blocks.push(...sec.blocks);
   }
-  return { blocks, firstPageSetup: sections[0]?.pageSetup ?? finalSetup };
+  return { media, charts };
 }

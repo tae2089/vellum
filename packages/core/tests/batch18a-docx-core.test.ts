@@ -221,7 +221,8 @@ describe("Batch 18a: DOCX/PPTX resilient images, numbering, wrap, styles, sectio
     });
     const parsed = await parseDocxArchive(docx, "law.docx");
     const markers = parsed.blocks.filter((b) => b.kind === "paragraph").map((p) => p.listMarker);
-    expect(markers).toEqual(["제5조", "제6조", "6.1", "가.", "(I)", "[exoticFmt:1]"]);
+    expect(markers).toEqual(["제5조", "제6조", "6.1", "가.", "(I)", "1"]);
+    expect(parsed.warnings?.some((w) => w.includes("exoticFmt"))).toBe(true);
   });
 
   it("#512: wraps English words at boundaries and preserves empty paragraph heights", async () => {
@@ -233,7 +234,7 @@ describe("Batch 18a: DOCX/PPTX resilient images, numbering, wrap, styles, sectio
           <w:p/>
           <w:p/>
           <w:p><w:r><w:t>after gap</w:t></w:r></w:p>
-          <w:sectPr><w:pgSz w:w="4000" w:h="12000"/><w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+          <w:sectPr><w:pgSz w:w="3600" w:h="12000"/><w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
         </w:body></w:document>`,
     });
     const parsed = await parseDocxArchive(docx, "wrap.docx");

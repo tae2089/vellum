@@ -1,7 +1,12 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import {
+  estimateTextWidth,
+  justifyPositionedRuns,
+  layoutTabbedParagraphLine,
+} from "./docx-metrics.js";
 import type { DocxChartBlock, DocxFootnote, DocxPageSetup, DocxParagraph } from "./docx-types.js";
-import { estimateTextWidth, toAlignedOffset, wrapRuns } from "./docx-wrap.js";
+import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
 
 function isSafeExternalUrl(url: string): boolean {
   try {
@@ -95,25 +100,37 @@ export function layoutParagraphIntoLines(
     highlight: null,
     fontFamily: "sans-serif",
   };
+  const firstDelta = para.firstLineIndent ?? 0;
   const markerOffset = para.listMarker
     ? Math.max(16, estimateTextWidth(`${para.listMarker} `, markerStyle))
     : 0;
-  const wrapped = wrapRuns(para.runs, maxWidth - para.indentLeft - markerOffset);
+  const baseIndent = para.indentLeft + markerOffset;
+  const firstIndent = baseIndent + firstDelta;
+  const restWidth = maxWidth - baseIndent;
+  const firstWidth = maxWidth - firstIndent;
+  const tabbed =
+    para.tabs && para.tabs.length > 0
+      ? layoutTabbedParagraphLine(para.runs, para.tabs, firstIndent)
+      : null;
+  const wrapped = tabbed ? [tabbed] : wrapRuns(para.runs, restWidth, firstWidth);
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
-    const offset = toAlignedOffset(
-      para.align,
-      maxWidth - para.indentLeft - markerOffset,
-      entry.width,
-    );
+    const lineIndent = idx === 0 ? firstIndent : baseIndent;
+    const availW = idx === 0 ? firstWidth : restWidth;
+    const offset = tabbed ? 0 : toAlignedOffset(para.align, availW, entry.width);
+    const isLast =
+      idx === wrapped.length - 1 || Boolean("explicitBreak" in entry && entry.explicitBreak);
+    const runs = tabbed
+      ? entry.runs
+      : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
     lines.push({
-      x: x + para.indentLeft + markerOffset + offset,
+      x: x + lineIndent + offset,
       y: curY,
-      width: entry.width,
+      width: para.align === "justify" && !isLast ? Math.max(entry.width, availW) : entry.width,
       height: entry.height,
       align: para.align,
-      runs: entry.runs,
+      runs,
       ...(idx === 0 && para.listMarker
         ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
         : {}),

@@ -72,6 +72,7 @@ export interface LayoutChart {
 
 export interface DocxLayoutPage {
   pageIndex: number;
+  sectionPageNumber?: number;
   width: number;
   height: number;
   pageSetup?: DocxPageSetup;
@@ -111,6 +112,9 @@ interface LayoutState {
   columnGap: number;
   columnWidth: number;
   bottomLimit: number;
+  sectionTopY: number;
+  sectionMaxY: number;
+  sectionPageNumber: number;
   floatBottomY: number;
   floatReserveWidth: number;
 }
@@ -119,10 +123,15 @@ function columnLeft(st: LayoutState): number {
   return st.marginLeft + st.columnIndex * (st.columnWidth + st.columnGap);
 }
 
+function recordMaxY(st: LayoutState): void {
+  if (st.y > st.sectionMaxY) st.sectionMaxY = st.y;
+}
+
 function advanceFlow(st: LayoutState): void {
+  recordMaxY(st);
   if (st.columnIndex + 1 < st.columnCount) {
     st.columnIndex += 1;
-    st.y = st.marginTop;
+    st.y = st.sectionTopY;
     st.floatBottomY = 0;
     st.floatReserveWidth = 0;
     return;
@@ -130,14 +139,18 @@ function advanceFlow(st: LayoutState): void {
   startNewPage(st);
 }
 
-function startNewPage(st: LayoutState): void {
+function startNewPage(st: LayoutState, resetSectionPage = false): void {
+  st.sectionPageNumber = resetSectionPage ? 1 : st.sectionPageNumber + 1;
   st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, st.pageSetup);
+  st.current.sectionPageNumber = st.sectionPageNumber;
   st.curTexts = [];
   st.textCursor.value = 0;
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
   st.columnIndex = 0;
   st.y = st.marginTop;
+  st.sectionTopY = st.marginTop;
+  st.sectionMaxY = st.marginTop;
   st.floatBottomY = 0;
   st.floatReserveWidth = 0;
 }
@@ -241,6 +254,7 @@ function appendNotes(st: LayoutState, footnotes: DocxFootnote[], endnotes: DocxF
 }
 
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
+  recordMaxY(st);
   const next = brk.pageSetup;
   const sameSize = next.widthPt === st.widthPt && next.heightPt === st.heightPt;
   const colCount = Math.max(1, next.columnCount ?? 1);
@@ -256,8 +270,16 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.columnGap = colGap;
   st.columnWidth = (contentWidth - colGap * (colCount - 1)) / colCount;
   st.bottomLimit = next.heightPt - next.marginBottom;
+  st.columnIndex = 0;
+  st.floatBottomY = 0;
+  st.floatReserveWidth = 0;
   if (!brk.continuous || !sameSize) {
-    startNewPage(st);
+    startNewPage(st, true);
+  } else {
+    if (st.y <= st.marginTop) st.current.pageSetup = next;
+    st.y = Math.max(st.y, st.sectionMaxY);
+    st.sectionTopY = st.y;
+    st.sectionMaxY = st.y;
   }
 }
 
@@ -289,6 +311,7 @@ function dispatchDocxBlock(st: LayoutState, block: DocxParsedDocument["blocks"][
       layoutParagraph: layoutParagraphIntoLines,
     });
   }
+  recordMaxY(st);
 }
 
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
@@ -298,6 +321,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const columnGap = columnCount > 1 ? 18 : 0;
   const columnWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
   const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
+  firstPage.sectionPageNumber = 1;
   const firstTexts: string[] = [];
   const st: LayoutState = {
     pages: [firstPage],
@@ -319,6 +343,9 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     columnGap,
     columnWidth,
     bottomLimit: heightPt - marginBottom,
+    sectionTopY: marginTop,
+    sectionMaxY: marginTop,
+    sectionPageNumber: 1,
     floatBottomY: 0,
     floatReserveWidth: 0,
   };

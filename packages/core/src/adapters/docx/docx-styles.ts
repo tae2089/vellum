@@ -32,12 +32,20 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
       getXmlAttr(fontBlock.header, "w:ascii") ??
       getXmlAttr(fontBlock.header, "w:hAnsi"))
     : null;
+  const vaBlock = matchTagBlocks(rPr, "w:vertAlign")[0];
+  const vaVal = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
+  const vertAlign = vaVal === "superscript" || vaVal === "subscript" ? vaVal : undefined;
+  const caps = parseToggleFlag(rPr, "w:caps");
+  const smallCaps = parseToggleFlag(rPr, "w:smallCaps");
   return {
     ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: Math.max(6, szNum / 2) } : {}),
     ...(bold !== undefined ? { bold } : {}),
     ...(italic !== undefined ? { italic } : {}),
     ...(color ? { color } : {}),
     ...(fontFamily ? { fontFamily } : {}),
+    ...(vertAlign ? { vertAlign } : {}),
+    ...(caps !== undefined ? { caps } : {}),
+    ...(smallCaps !== undefined ? { smallCaps } : {}),
   };
 }
 
@@ -46,6 +54,14 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
   const align = parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null);
   const beforeNum = parseIntAttr(pPr, "w:spacing", "w:before");
   const afterNum = parseIntAttr(pPr, "w:spacing", "w:after");
+  const leftNum = parseIntAttr(pPr, "w:ind", "w:left");
+  const firstNum = parseIntAttr(pPr, "w:ind", "w:firstLine");
+  const hangNum = parseIntAttr(pPr, "w:ind", "w:hanging");
+  const firstLineIndent = Number.isFinite(firstNum)
+    ? firstNum / 20
+    : Number.isFinite(hangNum)
+      ? -hangNum / 20
+      : undefined;
   const numPr = matchTagBlocks(pPr, "w:numPr")[0]?.body;
   const numId = numPr
     ? getXmlAttr(matchTagBlocks(numPr, "w:numId")[0]?.header ?? "", "w:val")
@@ -55,6 +71,8 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     ...(align ? { align } : {}),
     ...(Number.isFinite(beforeNum) ? { spaceBefore: beforeNum / 20 } : {}),
     ...(Number.isFinite(afterNum) ? { spaceAfter: afterNum / 20 } : {}),
+    ...(Number.isFinite(leftNum) ? { indentLeft: leftNum / 20 } : {}),
+    ...(firstLineIndent !== undefined ? { firstLineIndent } : {}),
     ...(numId ? { numId } : {}),
     ...(Number.isFinite(ilvlNum) && ilvlNum >= 0 ? { ilvl: ilvlNum } : {}),
   };
