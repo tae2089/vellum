@@ -1,0 +1,303 @@
+import { evaluateDataBarRatio } from "../office-charts-omml.js";
+import { parseCellRef } from "./xlsx-parser.js";
+import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
+
+export interface XlsxConditionalStyle {
+  bgColor?: string;
+  textColor?: string;
+  bold?: boolean;
+  dataBar?: { ratio: number; color: string };
+}
+
+interface SqrefRect {
+  r0: number;
+  r1: number;
+  c0: number;
+  c1: number;
+  anchorRow: number;
+  anchorCol: number;
+}
+
+const SPARSE_RANGE_AREA_LIMIT = 10_000;
+const EXPR_RE =
+  /^\s*=?\s*(\$?)([A-Z]+)(\$?)(\d+)\s*(>=|<=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?|"[^"]*")\s*$/i;
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace(/^#/, "");
+  return [
+    Number.parseInt(clean.slice(0, 2), 16) || 0,
+    Number.parseInt(clean.slice(2, 4), 16) || 0,
+    Number.parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
+function lerpColor(colors: string[], t: number): string {
+  if (colors.length === 0) return "#dbeafe";
+  if (colors.length === 1) return colors[0] ?? "#dbeafe";
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (colors.length - 1);
+  const idx = Math.min(colors.length - 2, Math.floor(scaled));
+  const localT = scaled - idx;
+  const [r1, g1, b1] = parseHexRgb(colors[idx] ?? "#ffffff");
+  const [r2, g2, b2] = parseHexRgb(colors[idx + 1] ?? "#2563eb");
+  const ch = (a: number, b: number) =>
+    Math.round(a + (b - a) * localT)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${ch(r1, r2)}${ch(g1, g2)}${ch(b1, b2)}`;
+}
+
+function parseSqrefRects(sqref: string): SqrefRect[] {
+  const rects: SqrefRect[] = [];
+  for (const part of sqref.trim().split(/\s+/)) {
+    if (!part) continue;
+    const [a, b] = part.split(":");
+    const start = parseCellRef(a ?? "");
+    const end = b ? parseCellRef(b) : start;
+    const r0 = Math.min(start.row, end.row);
+    const r1 = Math.max(start.row, end.row);
+    const c0 = Math.min(start.col, end.col);
+    const c1 = Math.max(start.col, end.col);
+    rects.push({ r0, r1, c0, c1, anchorRow: r0, anchorCol: c0 });
+  }
+  return rects;
+}
+
+function getNumericCellValue(cell: XlsxCell | undefined): number | null {
+  if (cell?.rawType !== "n") return null;
+  if (cell.rawNumericValue !== undefined && Number.isFinite(cell.rawNumericValue)) {
+    return cell.rawNumericValue;
+  }
+  const val = Number.parseFloat(cell.value.replace(/[,$₩€£¥%]/g, ""));
+  return Number.isFinite(val) ? val : null;
+}
+
+function unquoteLiteral(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function compareOp(op: string, a: number, b: number): boolean {
+  if (op === ">") return a > b;
+  if (op === ">=") return a >= b;
+  if (op === "<") return a < b;
+  if (op === "<=") return a <= b;
+  if (op === "=") return a === b;
+  return a !== b;
+}
+
+function evaluateCellIs(operator: string, cell: XlsxCell | undefined, formulas: string[]): boolean {
+  if (!cell) return false;
+  const raw0 = (formulas[0] ?? "").trim();
+  const numVal = getNumericCellValue(cell);
+  const f0 = Number.parseFloat(raw0);
+  if (numVal !== null && Number.isFinite(f0) && !raw0.startsWith('"')) {
+    const f1 = Number.parseFloat((formulas[1] ?? "").trim());
+    if (operator === "between") {
+      return Number.isFinite(f1) && numVal >= Math.min(f0, f1) && numVal <= Math.max(f0, f1);
+    }
+    if (operator === "notBetween") {
+      return Number.isFinite(f1) && (numVal < Math.min(f0, f1) || numVal > Math.max(f0, f1));
+    }
+    const opMap = new Map<string, string>([
+      ["greaterThan", ">"],
+      ["greaterThanOrEqual", ">="],
+      ["lessThan", "<"],
+      ["lessThanOrEqual", "<="],
+      ["equal", "="],
+      ["notEqual", "<>"],
+    ]);
+    const op = opMap.get(operator);
+    return op ? compareOp(op, numVal, f0) : false;
+  }
+  if (operator === "equal" || operator === "notEqual") {
+    const eq = cell.value.trim().toLowerCase() === unquoteLiteral(raw0).toLowerCase();
+    return operator === "equal" ? eq : !eq;
+  }
+  return false;
+}
+
+interface ParsedRefExpr {
+  absCol: boolean;
+  refCol: number;
+  absRow: boolean;
+  refRow: number;
+  op: string;
+  rhsRaw: string;
+}
+
+function parseRefExpression(expr: string): ParsedRefExpr | null {
+  const m = EXPR_RE.exec(expr);
+  if (!m?.[2] || !m[4] || !m[5] || m[6] === undefined) return null;
+  const { row, col } = parseCellRef(`${m[2]}${m[4]}`);
+  return {
+    absCol: m[1] === "$",
+    refCol: col,
+    absRow: m[3] === "$",
+    refRow: row,
+    op: m[5],
+    rhsRaw: m[6],
+  };
+}
+
+function evaluateRefExpression(
+  parsed: ParsedRefExpr,
+  sheet: XlsxSheet,
+  targetRow: number,
+  targetCol: number,
+  anchorRow: number,
+  anchorCol: number,
+): boolean {
+  const lookupRow = parsed.absRow ? parsed.refRow : parsed.refRow + (targetRow - anchorRow);
+  const lookupCol = parsed.absCol ? parsed.refCol : parsed.refCol + (targetCol - anchorCol);
+  const refCell = sheet.cells.get(`${lookupRow}:${lookupCol}`);
+  if (parsed.rhsRaw.startsWith('"')) {
+    const rhsStr = unquoteLiteral(parsed.rhsRaw).toLowerCase();
+    const cellStr = (refCell?.value ?? "").trim().toLowerCase();
+    if (parsed.op === "=") return cellStr === rhsStr;
+    if (parsed.op === "<>") return cellStr !== rhsStr;
+    return false;
+  }
+  const numVal = getNumericCellValue(refCell);
+  const rhsNum = Number.parseFloat(parsed.rhsRaw);
+  if (numVal === null || !Number.isFinite(rhsNum)) return false;
+  return compareOp(parsed.op, numVal, rhsNum);
+}
+
+function applyDxfFirstWins(
+  map: Map<string, XlsxConditionalStyle>,
+  key: string,
+  dxf: XlsxDxfStyle,
+): void {
+  const prev = map.get(key) ?? {};
+  if (!prev.bgColor && dxf.fill) prev.bgColor = dxf.fill;
+  if (!prev.textColor && dxf.color) prev.textColor = dxf.color;
+  if (!prev.bold && dxf.bold) prev.bold = true;
+  map.set(key, prev);
+}
+
+function collectTargetCoords(
+  sheet: XlsxSheet,
+  rect: SqrefRect,
+  includeEmpty: boolean,
+): Array<{ row: number; col: number }> {
+  const area = (rect.r1 - rect.r0 + 1) * (rect.c1 - rect.c0 + 1);
+  if (includeEmpty && area <= SPARSE_RANGE_AREA_LIMIT) {
+    const out: Array<{ row: number; col: number }> = [];
+    for (let r = rect.r0; r <= rect.r1; r++) {
+      for (let c = rect.c0; c <= rect.c1; c++) out.push({ row: r, col: c });
+    }
+    return out;
+  }
+  const out: Array<{ row: number; col: number }> = [];
+  for (const cell of sheet.cells.values()) {
+    if (cell.row >= rect.r0 && cell.row <= rect.r1 && cell.col >= rect.c0 && cell.col <= rect.c1) {
+      out.push({ row: cell.row, col: cell.col });
+    }
+  }
+  return out;
+}
+
+function evaluateRuleRect(
+  sheet: XlsxSheet,
+  rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
+  rect: SqrefRect,
+  parsedExpr: ParsedRefExpr | null,
+  dxf: XlsxDxfStyle,
+  map: Map<string, XlsxConditionalStyle>,
+  stopped: Set<string>,
+): void {
+  const formulas = rule.formulas ?? [];
+  for (const { row, col } of collectTargetCoords(sheet, rect, rule.type === "expression")) {
+    const key = `${row}:${col}`;
+    if (stopped.has(key)) continue;
+    const hit = parsedExpr
+      ? evaluateRefExpression(parsedExpr, sheet, row, col, rect.anchorRow, rect.anchorCol)
+      : evaluateCellIs(rule.operator ?? "", sheet.cells.get(key), formulas);
+    if (!hit) continue;
+    applyDxfFirstWins(map, key, dxf);
+    if (rule.stopIfTrue) stopped.add(key);
+  }
+}
+
+function applyCellIsOrExprRule(
+  sheet: XlsxSheet,
+  rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
+  map: Map<string, XlsxConditionalStyle>,
+  stopped: Set<string>,
+): void {
+  const dxf = rule.dxfId !== undefined ? sheet.dxfs?.[rule.dxfId] : undefined;
+  if (!dxf) return;
+  const parsedExpr =
+    rule.type === "expression" ? parseRefExpression(rule.formulas?.[0] ?? "") : null;
+  if (rule.type === "expression" && !parsedExpr) return;
+  for (const rect of parseSqrefRects(rule.sqref)) {
+    evaluateRuleRect(sheet, rule, rect, parsedExpr, dxf, map, stopped);
+  }
+}
+
+function collectNumericRuleTargets(
+  sheet: XlsxSheet,
+  sqref: string,
+  stopped: Set<string>,
+): Array<{ key: string; val: number }> {
+  const nums: Array<{ key: string; val: number }> = [];
+  for (const rect of parseSqrefRects(sqref)) {
+    for (const { row, col } of collectTargetCoords(sheet, rect, false)) {
+      const key = `${row}:${col}`;
+      if (stopped.has(key)) continue;
+      const val = getNumericCellValue(sheet.cells.get(key));
+      if (val !== null) nums.push({ key, val });
+    }
+  }
+  return nums;
+}
+
+function applyScaleOrBarRule(
+  sheet: XlsxSheet,
+  rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
+  map: Map<string, XlsxConditionalStyle>,
+  stopped: Set<string>,
+): void {
+  const nums = collectNumericRuleTargets(sheet, rule.sqref, stopped);
+  if (nums.length === 0) return;
+  const min = Math.min(...nums.map((n) => n.val));
+  const max = Math.max(...nums.map((n) => n.val));
+  const palette = rule.colors.length ? rule.colors : ["#fecaca", "#fef08a", "#bbf7d0"];
+  for (const { key, val } of nums) {
+    const prev = map.get(key) ?? {};
+    if (rule.type === "colorScale" && !prev.bgColor) {
+      prev.bgColor = lerpColor(palette, max > min ? (val - min) / (max - min) : 0.5);
+    } else if (rule.type === "dataBar" && !prev.dataBar) {
+      prev.dataBar = {
+        ratio: evaluateDataBarRatio(val, Math.min(0, min), max),
+        color: (rule.colors[0] ?? "#60a5fa").toLowerCase(),
+      };
+    }
+    map.set(key, prev);
+  }
+}
+
+/**
+ * Evaluates XLSX conditional formatting rules in ascending `priority` order with
+ * per-cell `stopIfTrue`, sparse large-range evaluation, relative/absolute formula
+ * references, and string `equal`/`notEqual` support (#522, #672, #711, #712, #713, #725).
+ */
+export function buildConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
+  const map = new Map<string, XlsxConditionalStyle>();
+  const rules = [...(sheet.conditionalRules ?? [])].sort(
+    (a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+  );
+  const stopped = new Set<string>();
+  for (const rule of rules) {
+    if (rule.type === "cellIs" || rule.type === "expression") {
+      applyCellIsOrExprRule(sheet, rule, map, stopped);
+    } else if (rule.type !== "unsupported") {
+      applyScaleOrBarRule(sheet, rule, map, stopped);
+    }
+  }
+  return map;
+}
