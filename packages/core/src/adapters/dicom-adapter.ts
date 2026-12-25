@@ -7,25 +7,44 @@ import type {
   RenderOptions,
 } from "../types.js";
 
+import {
+  createEmptyPaletteLut,
+  type DicomPaletteLut,
+  type DicomPixelArray,
+  extractDicomFrames,
+  renderDicomFrameRgba,
+  validateDicomPixelFormat,
+} from "./dicom-pixel.js";
+
 export interface DicomImageData {
   rows: number;
   columns: number;
   bitsAllocated: number;
+  bitsStored: number;
+  highBit: number;
   pixelRepresentation: number;
   samplesPerPixel: number;
+  planarConfiguration: number;
   photometricInterpretation: string;
+  numberOfFrames: number;
   windowCenter: number;
   windowWidth: number;
   rescaleSlope: number;
   rescaleIntercept: number;
-  rawPixels: Uint8Array | Uint16Array | Int16Array;
+  rawPixels: DicomPixelArray;
+  frames: DicomPixelArray[];
   rgba: Uint8ClampedArray;
+  palette?: DicomPaletteLut;
+  warnings: string[];
 }
 
-const asciiDecoder = new TextDecoder("ascii");
-const LONG_VR_SET = new Set(["OB", "OD", "OF", "OL", "OW", "SQ", "UC", "UN", "UR", "UT"]);
-const SUPPORTED_TRANSFER_SYNTAXES = new Set(["", "1.2.840.10008.1.2", "1.2.840.10008.1.2.1"]);
-const IMPLICIT_VR_LE = "1.2.840.10008.1.2";
+import {
+  applyDicomTag,
+  type DicomState,
+  IMPLICIT_VR_LE,
+  parseDicomTagLength,
+  skipUndefinedSequence,
+} from "./dicom-tags.js";
 
 export function isDicomPart10Magic(bytes: Uint8Array): boolean {
   return (
@@ -35,140 +54,6 @@ export function isDicomPart10Magic(bytes: Uint8Array): boolean {
     bytes[130] === 0x43 &&
     bytes[131] === 0x4d
   );
-}
-
-function parseDicomTagLength(
-  view: DataView,
-  bytes: Uint8Array,
-  cursor: number,
-  implicitVr: boolean,
-): { vr: string; length: number; dataStart: number } {
-  if (implicitVr) {
-    return { vr: "UN", length: view.getUint32(cursor + 4, true), dataStart: cursor + 8 };
-  }
-  const vr = asciiDecoder.decode(bytes.subarray(cursor + 4, cursor + 6));
-  if (LONG_VR_SET.has(vr)) {
-    return { vr, length: view.getUint32(cursor + 8, true), dataStart: cursor + 12 };
-  }
-  return { vr, length: view.getUint16(cursor + 6, true), dataStart: cursor + 8 };
-}
-
-function skipUndefinedSequence(
-  view: DataView,
-  bytes: Uint8Array,
-  start: number,
-  implicitVr: boolean,
-): number {
-  let depth = 1;
-  let cursor = start;
-  while (cursor + 8 <= bytes.length && depth > 0) {
-    const group = view.getUint16(cursor, true);
-    const elem = view.getUint16(cursor + 2, true);
-    if (group === 0xfffe && elem === 0xe0dd) {
-      depth -= 1;
-      cursor += 8;
-      continue;
-    }
-    if (group === 0xfffe && (elem === 0xe000 || elem === 0xe00d)) {
-      const len = view.getUint32(cursor + 4, true);
-      cursor += len === 0xffffffff ? 8 : 8 + len;
-      continue;
-    }
-    const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicitVr);
-    cursor = length === 0xffffffff ? dataStart : dataStart + length;
-    if (length === 0xffffffff) depth += 1;
-  }
-  return cursor;
-}
-
-function parseDicomDecimal(raw: Uint8Array, fallback: number, allowZero = false): number {
-  const first = asciiDecoder.decode(raw).trim().split("\\")[0] ?? "";
-  const parsed = Number.parseFloat(first);
-  if (!Number.isFinite(parsed)) return fallback;
-  if (!allowZero && parsed === 0) return fallback;
-  return parsed;
-}
-
-interface DicomState {
-  rows: number;
-  columns: number;
-  bitsAllocated: number;
-  pixelRepresentation: number;
-  samplesPerPixel: number;
-  photometric: string;
-  transferSyntax: string;
-  windowCenter: number | null;
-  windowWidth: number | null;
-  rescaleSlope: number;
-  rescaleIntercept: number;
-  pixelDataFound: boolean;
-  pixelData: Uint8Array;
-}
-
-function applyDicomDecimalTag(s: DicomState, tag: number, sl: Uint8Array): void {
-  if (tag === 0x00281050) s.windowCenter = parseDicomDecimal(sl, s.windowCenter ?? 0, true);
-  else if (tag === 0x00281051)
-    s.windowWidth = Math.max(1, parseDicomDecimal(sl, s.windowWidth ?? 1));
-  else if (tag === 0x00281052) s.rescaleIntercept = parseDicomDecimal(sl, s.rescaleIntercept, true);
-  else if (tag === 0x00281053) s.rescaleSlope = parseDicomDecimal(sl, s.rescaleSlope);
-}
-
-function applyDicomTag(
-  s: DicomState,
-  v: DataView,
-  tag: number,
-  ds: number,
-  len: number,
-  sl: Uint8Array,
-): boolean {
-  if (tag === 0x00020010) {
-    s.transferSyntax = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
-    if (!SUPPORTED_TRANSFER_SYNTAXES.has(s.transferSyntax)) {
-      throw new VellumError(
-        "UNSUPPORTED_FORMAT",
-        `Unsupported DICOM transfer syntax: ${s.transferSyntax}.`,
-      );
-    }
-  } else if (tag === 0x00280004) s.photometric = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
-  else if (tag === 0x7fe00010) {
-    s.pixelDataFound = true;
-    s.pixelData = sl;
-    return true;
-  } else if (tag >= 0x00281050 && tag <= 0x00281053) applyDicomDecimalTag(s, tag, sl);
-  else if (len >= 2) {
-    if (tag === 0x00280002) s.samplesPerPixel = v.getUint16(ds, true);
-    else if (tag === 0x00280010) s.rows = v.getUint16(ds, true);
-    else if (tag === 0x00280011) s.columns = v.getUint16(ds, true);
-    else if (tag === 0x00280100) s.bitsAllocated = v.getUint16(ds, true);
-    else if (tag === 0x00280103) s.pixelRepresentation = v.getUint16(ds, true);
-  }
-  return false;
-}
-
-function extractRawPixels(s: DicomState): Uint8Array | Uint16Array | Int16Array {
-  const count = s.rows * s.columns * s.samplesPerPixel;
-  const bytesPerSample = Math.max(1, Math.ceil(s.bitsAllocated / 8));
-  const requiredBytes = count * bytesPerSample;
-  if (!s.pixelDataFound || s.pixelData.byteLength < requiredBytes) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `DICOM pixel data is missing or truncated (${s.pixelData.byteLength} < ${requiredBytes} bytes).`,
-    );
-  }
-  const pv = new DataView(s.pixelData.buffer, s.pixelData.byteOffset, s.pixelData.byteLength);
-  if (s.bitsAllocated === 16) {
-    if (s.pixelRepresentation === 1) {
-      const out = new Int16Array(count);
-      for (let i = 0; i < count; i++) out[i] = pv.getInt16(i * 2, true);
-      return out;
-    }
-    const out = new Uint16Array(count);
-    for (let i = 0; i < count; i++) out[i] = pv.getUint16(i * 2, true);
-    return out;
-  }
-  const out = new Uint8Array(count);
-  out.set(s.pixelData.subarray(0, count));
-  return out;
 }
 
 function computeAutoWindow(
@@ -201,43 +86,47 @@ export function applyDicomWindowLevel(
     | "rescaleIntercept"
     | "samplesPerPixel"
     | "photometricInterpretation"
-  >,
+  > &
+    Partial<Pick<DicomImageData, "bitsAllocated" | "planarConfiguration" | "palette">>,
   windowCenter: number,
   windowWidth: number,
 ): Uint8ClampedArray {
-  const count = image.rows * image.columns;
-  const rgba = new Uint8ClampedArray(count * 4);
-  if (image.samplesPerPixel === 3 || image.photometricInterpretation === "RGB") {
-    for (let i = 0; i < count; i++) {
-      rgba[i * 4] = image.rawPixels[i * 3] ?? 0;
-      rgba[i * 4 + 1] = image.rawPixels[i * 3 + 1] ?? 0;
-      rgba[i * 4 + 2] = image.rawPixels[i * 3 + 2] ?? 0;
-      rgba[i * 4 + 3] = 255;
-    }
-    return rgba;
-  }
-  const safeWidth = Math.max(1, windowWidth);
-  const low = windowCenter - safeWidth / 2;
-  const invert = image.photometricInterpretation === "MONOCHROME1";
-  for (let i = 0; i < count; i++) {
-    const hu = (image.rawPixels[i] ?? 0) * image.rescaleSlope + image.rescaleIntercept;
-    const norm = Math.max(0, Math.min(255, Math.round(((hu - low) / safeWidth) * 255)));
-    const px = invert ? 255 - norm : norm;
-    rgba.fill(px, i * 4, i * 4 + 3);
-    rgba[i * 4 + 3] = 255;
-  }
-  return rgba;
+  return renderDicomFrameRgba(
+    image.rawPixels,
+    {
+      rows: image.rows,
+      columns: image.columns,
+      bitsAllocated: image.bitsAllocated ?? 8,
+      samplesPerPixel: image.samplesPerPixel,
+      planarConfiguration: image.planarConfiguration ?? 0,
+      photometricInterpretation: image.photometricInterpretation,
+      rescaleSlope: image.rescaleSlope,
+      rescaleIntercept: image.rescaleIntercept,
+      ...(image.palette ? { palette: image.palette } : {}),
+    },
+    windowCenter,
+    windowWidth,
+  );
 }
 
-/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)`. */
+/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)`. Returns `null` for color/multi-channel images (#489). */
 export function readDicomHounsfieldUnit(
   image: Pick<
     DicomImageData,
     "rows" | "columns" | "rawPixels" | "rescaleSlope" | "rescaleIntercept"
-  >,
+  > &
+    Partial<Pick<DicomImageData, "samplesPerPixel" | "photometricInterpretation">>,
   x: number,
   y: number,
 ): number | null {
+  if (image.samplesPerPixel !== undefined && image.samplesPerPixel !== 1) return null;
+  if (
+    image.photometricInterpretation !== undefined &&
+    image.photometricInterpretation !== "MONOCHROME1" &&
+    image.photometricInterpretation !== "MONOCHROME2"
+  ) {
+    return null;
+  }
   const px = Math.floor(x);
   const py = Math.floor(y);
   if (px < 0 || py < 0 || px >= image.columns || py >= image.rows) return null;
@@ -246,27 +135,7 @@ export function readDicomHounsfieldUnit(
   return raw * image.rescaleSlope + image.rescaleIntercept;
 }
 
-/** Parses DICOM Part 10 (Explicit & Implicit VR LE) tags with validation, MONOCHROME1 & RGB. */
-export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
-  if (!isDicomPart10Magic(bytes)) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid DICOM Part 10 magic header (DICM).");
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const s: DicomState = {
-    rows: 1,
-    columns: 1,
-    bitsAllocated: 8,
-    pixelRepresentation: 0,
-    samplesPerPixel: 1,
-    photometric: "MONOCHROME2",
-    transferSyntax: "",
-    windowCenter: null,
-    windowWidth: null,
-    rescaleSlope: 1,
-    rescaleIntercept: 0,
-    pixelDataFound: false,
-    pixelData: new Uint8Array(0),
-  };
+function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
   let cursor = 132;
   while (cursor + 8 <= bytes.length) {
     const group = view.getUint16(cursor, true);
@@ -288,27 +157,74 @@ export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
     if (applyDicomTag(s, view, tag, dataStart, length, sl)) break;
     cursor = dataStart + length;
   }
-  const rawPixels = extractRawPixels(s);
+}
+
+/** Parses DICOM Part 10 (Explicit & Implicit VR LE) tags with validation, color spaces, multi-frame & signed BitsStored. */
+export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
+  if (!isDicomPart10Magic(bytes)) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid DICOM Part 10 magic header (DICM).");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const s: DicomState = {
+    rows: 1,
+    columns: 1,
+    bitsAllocated: 8,
+    bitsStored: null,
+    highBit: null,
+    pixelRepresentation: 0,
+    samplesPerPixel: 1,
+    planarConfiguration: 0,
+    numberOfFrames: 1,
+    photometric: "MONOCHROME2",
+    transferSyntax: "",
+    windowCenter: null,
+    windowWidth: null,
+    rescaleSlope: 1,
+    rescaleIntercept: 0,
+    pixelDataFound: false,
+    pixelData: new Uint8Array(0),
+    palette: createEmptyPaletteLut(),
+  };
+  scanDicomTags(bytes, view, s);
+  validateDicomPixelFormat(s.photometric, s.planarConfiguration, s.palette);
+  const bitsStored = s.bitsStored ?? s.bitsAllocated;
+  const highBit = s.highBit ?? bitsStored - 1;
+  const pixelMeta = {
+    rows: s.rows,
+    columns: s.columns,
+    bitsAllocated: s.bitsAllocated,
+    bitsStored,
+    highBit,
+    pixelRepresentation: s.pixelRepresentation,
+    samplesPerPixel: s.samplesPerPixel,
+    planarConfiguration: s.planarConfiguration,
+    photometricInterpretation: s.photometric,
+    rescaleSlope: s.rescaleSlope,
+    rescaleIntercept: s.rescaleIntercept,
+    palette: s.palette,
+  };
+  const frames = extractDicomFrames(s.pixelData, s.pixelDataFound, pixelMeta, s.numberOfFrames);
+  const rawPixels = frames[0] ?? new Uint8Array(0);
   const autoWin =
     s.windowCenter === null || s.windowWidth === null
       ? computeAutoWindow(rawPixels, s.rescaleSlope, s.rescaleIntercept)
       : { center: s.windowCenter, width: s.windowWidth };
   const windowCenter = s.windowCenter ?? autoWin.center;
   const windowWidth = s.windowWidth ?? autoWin.width;
-  const meta = {
-    rows: s.rows,
-    columns: s.columns,
-    bitsAllocated: s.bitsAllocated,
-    pixelRepresentation: s.pixelRepresentation,
-    samplesPerPixel: s.samplesPerPixel,
-    photometricInterpretation: s.photometric,
+  const warnings =
+    s.numberOfFrames > 1
+      ? [`DICOM contains ${s.numberOfFrames} frames (all exposed as pages).`]
+      : [];
+  return {
+    ...pixelMeta,
+    numberOfFrames: s.numberOfFrames,
     windowCenter,
     windowWidth,
-    rescaleSlope: s.rescaleSlope,
-    rescaleIntercept: s.rescaleIntercept,
     rawPixels,
+    frames,
+    rgba: renderDicomFrameRgba(rawPixels, pixelMeta, windowCenter, windowWidth),
+    warnings,
   };
-  return { ...meta, rgba: applyDicomWindowLevel(meta, windowCenter, windowWidth) };
 }
 
 export class DicomDocumentAdapter implements DocumentAdapter {
@@ -347,22 +263,39 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
     this.image = parseDicomPart10(source.bytes);
+    const pageCount = Math.max(1, this.image.numberOfFrames);
+    const w = this.image.columns;
+    const h = this.image.rows;
     return {
       title: source.fileName || "DICOM Study",
       mimeType: source.mimeType || "application/dicom",
-      pageCount: 1,
-      pages: [{ pageIndex: 0, width: this.image.columns, height: this.image.rows, rotation: 0 }],
+      pageCount,
+      pages: Array.from({ length: pageCount }, (_, i) => ({
+        pageIndex: i,
+        width: w,
+        height: h,
+        rotation: 0 as const,
+      })),
       outline: [],
     };
   }
 
   async renderPage(
-    _pageIndex: number,
+    pageIndex: number,
     canvas: HTMLCanvasElement,
     options: RenderOptions,
   ): Promise<void> {
     if (!this.image) return;
-    const { columns: w, rows: h, rgba } = this.image;
+    const frameRaw = this.image.frames[pageIndex] ?? this.image.rawPixels;
+    const rgba =
+      pageIndex === 0
+        ? this.image.rgba
+        : applyDicomWindowLevel(
+            { ...this.image, rawPixels: frameRaw },
+            this.image.windowCenter,
+            this.image.windowWidth,
+          );
+    const { columns: w, rows: h } = this.image;
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;

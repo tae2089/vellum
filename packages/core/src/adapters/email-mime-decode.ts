@@ -1,0 +1,199 @@
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+
+const CHARSET_ALIASES: Record<string, string> = {
+  "ks_c_5601-1987": "euc-kr",
+  "ks_c_5601-1989": "euc-kr",
+  ksc5601: "euc-kr",
+  cp949: "euc-kr",
+  uhc: "euc-kr",
+  "x-mac-korean": "euc-kr",
+  latin1: "iso-8859-1",
+  "us-ascii": "utf-8",
+  ascii: "utf-8",
+};
+
+export function decodeBytesWithCharset(bytes: Uint8Array, charset?: string): string {
+  const raw = (charset ?? "utf-8").trim().toLowerCase();
+  const mapped = CHARSET_ALIASES[raw] ?? raw;
+  try {
+    return new TextDecoder(mapped, { fatal: false }).decode(bytes);
+  } catch {
+    return utf8Decoder.decode(bytes);
+  }
+}
+
+export function decodeBase64Bytes(raw: string): Uint8Array {
+  const cleaned = raw.replace(/\s+/g, "");
+  const bin = atob(cleaned);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function decodeQuotedPrintableBytes(raw: string): Uint8Array {
+  const unfolded = raw.replace(/=\r?\n/g, "");
+  const out: number[] = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    const ch = unfolded[i];
+    if (ch === "=" && i + 2 < unfolded.length) {
+      const hex = unfolded.slice(i + 1, i + 3);
+      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
+        out.push(Number.parseInt(hex, 16));
+        i += 2;
+        continue;
+      }
+    }
+    out.push(unfolded.charCodeAt(i) & 0xff);
+  }
+  return new Uint8Array(out);
+}
+
+function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.byteLength;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Decodes RFC 2047 encoded-words, merging raw bytes of adjacent words that share the
+ * same charset so split multi-byte UTF-8/EUC-KR sequences decode cleanly. (#480)
+ */
+export function decodeRfc2047Word(value: string): string {
+  const re = /=\?([^?]+)\?([BbQq])\?([^?]+)\?=/g;
+  let result = "";
+  let lastIndex = 0;
+  let pendingCharset: string | null = null;
+  let pendingChunks: Uint8Array[] = [];
+
+  const flush = () => {
+    if (pendingCharset !== null && pendingChunks.length > 0) {
+      result += decodeBytesWithCharset(concatBytes(pendingChunks), pendingCharset);
+    }
+    pendingCharset = null;
+    pendingChunks = [];
+  };
+
+  for (const match of value.matchAll(re)) {
+    const matchIndex = match.index ?? 0;
+    const gap = value.slice(lastIndex, matchIndex);
+    const charset = String(match[1] ?? "utf-8")
+      .trim()
+      .toLowerCase();
+    const encoding = String(match[2] ?? "B").toUpperCase();
+    const payload = String(match[3] ?? "");
+    const isWhitespaceOnlyGap = pendingCharset !== null && /^\s*$/.test(gap);
+
+    if (!isWhitespaceOnlyGap || charset !== pendingCharset) {
+      flush();
+      if (!isWhitespaceOnlyGap) result += gap;
+    }
+
+    try {
+      const bytes =
+        encoding === "B"
+          ? decodeBase64Bytes(payload)
+          : decodeQuotedPrintableBytes(payload.replaceAll("_", " "));
+      pendingCharset = charset;
+      pendingChunks.push(bytes);
+    } catch {
+      flush();
+      result += payload;
+    }
+    lastIndex = matchIndex + match[0].length;
+  }
+
+  flush();
+  result += value.slice(lastIndex);
+  return result;
+}
+
+function percentDecodeToBytes(input: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === "%" && i + 2 < input.length) {
+      const hex = input.slice(i + 1, i + 3);
+      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
+        out.push(Number.parseInt(hex, 16));
+        i += 2;
+        continue;
+      }
+    }
+    out.push(input.charCodeAt(i) & 0xff);
+  }
+  return new Uint8Array(out);
+}
+
+function stripOuterQuotes(val: string): string {
+  const trimmed = val.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function splitRfc2231CharsetAndValue(raw: string): { charset: string; value: string } | null {
+  const q1 = raw.indexOf("'");
+  const q2 = q1 >= 0 ? raw.indexOf("'", q1 + 1) : -1;
+  if (q1 < 0 || q2 <= q1) return null;
+  return { charset: raw.slice(0, q1) || "utf-8", value: raw.slice(q2 + 1) };
+}
+
+function decodeRfc2231Parts(
+  parts: Array<{ idx: number; encoded: boolean; value: string }>,
+): string {
+  parts.sort((a, b) => a.idx - b.idx);
+  let charset = "utf-8";
+  const byteChunks: Uint8Array[] = [];
+  for (const part of parts) {
+    let val = part.value;
+    if (part.idx === 0 && part.encoded) {
+      const split = splitRfc2231CharsetAndValue(val);
+      if (split) {
+        charset = split.charset;
+        val = split.value;
+      }
+    }
+    if (part.encoded) {
+      byteChunks.push(percentDecodeToBytes(val));
+      continue;
+    }
+    const ascii = new Uint8Array(val.length);
+    for (let i = 0; i < val.length; i++) ascii[i] = val.charCodeAt(i) & 0xff;
+    byteChunks.push(ascii);
+  }
+  return decodeBytesWithCharset(concatBytes(byteChunks), charset);
+}
+
+/**
+ * Extracts an RFC 2231 extended parameter (`filename*` or `filename*0*`/`filename*1*` continuations). (#480)
+ */
+export function extractRfc2231Param(headerValue: string, paramName: string): string | undefined {
+  const escaped = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const singleRe = new RegExp(`(?:^|;)\\s*${escaped}\\*\\s*=\\s*("[^"]*"|[^;]+)`, "i");
+  const single = singleRe.exec(headerValue);
+  if (single?.[1]) {
+    const raw = stripOuterQuotes(single[1]);
+    const split = splitRfc2231CharsetAndValue(raw);
+    return decodeBytesWithCharset(
+      percentDecodeToBytes(split ? split.value : raw),
+      split ? split.charset : "utf-8",
+    );
+  }
+
+  const parts: Array<{ idx: number; encoded: boolean; value: string }> = [];
+  const contRe = new RegExp(`(?:^|;)\\s*${escaped}\\*(\\d+)(\\*?)\\s*=\\s*("[^"]*"|[^;]+)`, "gi");
+  for (const m of headerValue.matchAll(contRe)) {
+    parts.push({
+      idx: Number.parseInt(m[1] ?? "0", 10),
+      encoded: m[2] === "*",
+      value: stripOuterQuotes(m[3] ?? ""),
+    });
+  }
+  return parts.length > 0 ? decodeRfc2231Parts(parts) : undefined;
+}

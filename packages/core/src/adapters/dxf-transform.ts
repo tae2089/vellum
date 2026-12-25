@@ -1,110 +1,201 @@
+import {
+  type Affine2D,
+  applyAffine,
+  buildInsertAffine,
+  IDENTITY_AFFINE,
+  mulAffine,
+  normalizeDeg,
+} from "./dxf-bulge.js";
 import type { DxfBlockDef, DxfEntity, DxfInsertRef, DxfPoint, RawDxfItem } from "./dxf-parser.js";
 
 const MAX_INSERT_DEPTH = 8;
+const MAX_ARRAY_INSTANCES = 4096;
 
-function transformPoint(
-  px: number,
-  py: number,
-  baseX: number,
-  baseY: number,
-  ins: DxfInsertRef,
-): DxfPoint {
-  const sx = (px - baseX) * ins.scaleX;
-  const sy = (py - baseY) * ins.scaleY;
-  const rad = (ins.rotationDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  return { x: ins.x + sx * cos - sy * sin, y: ins.y + sx * sin + sy * cos };
+function tessellateArcAffine(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+  m: Affine2D,
+  closed: boolean,
+): DxfPoint[] {
+  const sweep = closed ? 360 : normalizeDeg(endDeg - startDeg) || 360;
+  const steps = Math.max(12, Math.min(64, Math.ceil((sweep / 360) * 32)));
+  const pts: DxfPoint[] = [];
+  const limit = closed ? steps : steps + 1;
+  for (let i = 0; i < limit; i++) {
+    const rad = ((startDeg + (sweep * i) / steps) * Math.PI) / 180;
+    pts.push(applyAffine(m, cx + r * Math.cos(rad), cy + r * Math.sin(rad)));
+  }
+  return pts;
 }
 
-function transformEntity(e: DxfEntity, baseX: number, baseY: number, ins: DxfInsertRef): DxfEntity {
-  const tp = (x: number, y: number) => transformPoint(x, y, baseX, baseY, ins);
-  const layer = e.layer && e.layer !== "0" ? e.layer : ins.layer;
+function transformAngle(deg: number, m: Affine2D): number {
+  const rad = (deg * Math.PI) / 180;
+  const vx = m.a * Math.cos(rad) + m.c * Math.sin(rad);
+  const vy = m.b * Math.cos(rad) + m.d * Math.sin(rad);
+  return normalizeDeg((Math.atan2(vy, vx) * 180) / Math.PI);
+}
+
+function transformEntity(e: DxfEntity, m: Affine2D, fallbackLayer?: string): DxfEntity {
+  const layer = e.layer && e.layer !== "0" ? e.layer : fallbackLayer;
   const withLayer = <T extends object>(base: T) => (layer ? { ...base, layer } : base);
-  const avgScale = (Math.abs(ins.scaleX) + Math.abs(ins.scaleY)) / 2;
+  const sxMag = Math.hypot(m.a, m.b);
+  const syMag = Math.hypot(m.c, m.d);
+  const uniform = Math.abs(sxMag - syMag) <= 1e-3;
+  const det = m.a * m.d - m.b * m.c;
+
   if (e.kind === "line") {
-    const p1 = tp(e.x1, e.y1);
-    const p2 = tp(e.x2, e.y2);
+    const p1 = applyAffine(m, e.x1, e.y1);
+    const p2 = applyAffine(m, e.x2, e.y2);
     return withLayer({ kind: "line" as const, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
   }
   if (e.kind === "circle") {
-    const c = tp(e.cx, e.cy);
-    return withLayer({
-      kind: "circle" as const,
-      cx: c.x,
-      cy: c.y,
-      r: Math.max(0.1, e.r * avgScale),
-    });
+    if (!uniform) {
+      return withLayer({
+        kind: "lwpolyline" as const,
+        points: tessellateArcAffine(e.cx, e.cy, e.r, 0, 360, m, true),
+        closed: true,
+      });
+    }
+    const c = applyAffine(m, e.cx, e.cy);
+    return withLayer({ kind: "circle" as const, cx: c.x, cy: c.y, r: Math.max(0.1, e.r * sxMag) });
   }
   if (e.kind === "arc") {
-    const c = tp(e.cx, e.cy);
+    if (!uniform) {
+      return withLayer({
+        kind: "lwpolyline" as const,
+        points: tessellateArcAffine(e.cx, e.cy, e.r, e.startDeg, e.endDeg, m, false),
+        closed: false,
+      });
+    }
+    const c = applyAffine(m, e.cx, e.cy);
+    const sDeg = transformAngle(e.startDeg, m);
+    const eDeg = transformAngle(e.endDeg, m);
+    // Mirrored transform (det < 0) reverses CCW sweep direction, so swap start/end (#481).
     return withLayer({
       kind: "arc" as const,
       cx: c.x,
       cy: c.y,
-      r: Math.max(0.1, e.r * avgScale),
-      startDeg: e.startDeg + ins.rotationDeg,
-      endDeg: e.endDeg + ins.rotationDeg,
+      r: Math.max(0.1, e.r * sxMag),
+      startDeg: det < 0 ? eDeg : sDeg,
+      endDeg: det < 0 ? sDeg : eDeg,
     });
   }
   if (e.kind === "lwpolyline") {
     return withLayer({
       kind: "lwpolyline" as const,
-      points: e.points.map((p) => tp(p.x, p.y)),
+      points: e.points.map((p) => applyAffine(m, p.x, p.y)),
       closed: e.closed,
     });
   }
-  const pt = tp(e.x, e.y);
+  const pt = applyAffine(m, e.x, e.y);
   return withLayer({
     kind: "text" as const,
     x: pt.x,
     y: pt.y,
-    height: Math.max(1, e.height * Math.abs(ins.scaleY)),
+    height: Math.max(1, e.height * syMag),
     text: e.text,
   });
 }
 
-function composeInsert(
+function expandArrayInsert(
   item: DxfInsertRef,
-  baseX: number,
-  baseY: number,
-  parent: DxfInsertRef | null,
-): DxfInsertRef {
-  if (!parent) return item;
-  const pt = transformPoint(item.x, item.y, baseX, baseY, parent);
-  return {
-    ...item,
-    x: pt.x,
-    y: pt.y,
-    scaleX: item.scaleX * parent.scaleX,
-    scaleY: item.scaleY * parent.scaleY,
-    rotationDeg: item.rotationDeg + parent.rotationDeg,
-    layer: item.layer && item.layer !== "0" ? item.layer : parent.layer,
-  };
-}
-
-/** Recursively expands DXF `INSERT` references into transformed concrete entities. */
-export function expandInsertItems(
-  items: readonly RawDxfItem[],
+  def: DxfBlockDef,
+  parentMatrix: Affine2D,
+  parentLayer: string | undefined,
   blocks: ReadonlyMap<string, DxfBlockDef>,
-  baseX: number,
-  baseY: number,
-  ins: DxfInsertRef | null,
   out: DxfEntity[],
   stack: Set<string>,
   depth: number,
+  warnings: string[],
+): void {
+  const cols = Math.max(1, item.colCount ?? 1);
+  const rows = Math.max(1, item.rowCount ?? 1);
+  const colSpacing = item.colSpacing ?? 0;
+  const rowSpacing = item.rowSpacing ?? 0;
+  const total = cols * rows;
+  if (total > MAX_ARRAY_INSTANCES) {
+    warnings.push(
+      `DXF array INSERT "${item.blockName}" (${cols}x${rows}) capped at ${MAX_ARRAY_INSTANCES} instances.`,
+    );
+  }
+  const rad = (item.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const layer = item.layer && item.layer !== "0" ? item.layer : parentLayer;
+  let emitted = 0;
+  for (let r = 0; r < rows && emitted < MAX_ARRAY_INSTANCES; r++) {
+    for (let c = 0; c < cols && emitted < MAX_ARRAY_INSTANCES; c++) {
+      emitted += 1;
+      const lx = c * colSpacing;
+      const ly = r * rowSpacing;
+      const ix = item.x + lx * cos - ly * sin;
+      const iy = item.y + lx * sin + ly * cos;
+      const childMatrix = buildInsertAffine(
+        ix,
+        iy,
+        item.scaleX,
+        item.scaleY,
+        item.rotationDeg,
+        def.baseX,
+        def.baseY,
+      );
+      const effectiveMatrix = mulAffine(parentMatrix, childMatrix);
+      stack.add(item.blockName);
+      expandInsertItemsWithMatrix(
+        def.items,
+        blocks,
+        effectiveMatrix,
+        layer,
+        out,
+        stack,
+        depth + 1,
+        warnings,
+      );
+      stack.delete(item.blockName);
+    }
+  }
+}
+
+function expandInsertItemsWithMatrix(
+  items: readonly RawDxfItem[],
+  blocks: ReadonlyMap<string, DxfBlockDef>,
+  matrix: Affine2D,
+  fallbackLayer: string | undefined,
+  out: DxfEntity[],
+  stack: Set<string>,
+  depth: number,
+  warnings: string[],
 ): void {
   if (depth > MAX_INSERT_DEPTH) return;
   for (const item of items) {
     if (item.kind !== "insert") {
-      out.push(ins ? transformEntity(item, baseX, baseY, ins) : item);
+      out.push(transformEntity(item, matrix, fallbackLayer));
       continue;
     }
     const def = blocks.get(item.blockName);
     if (!def || stack.has(item.blockName)) continue;
-    const effective = composeInsert(item, baseX, baseY, ins);
-    stack.add(item.blockName);
-    expandInsertItems(def.items, blocks, def.baseX, def.baseY, effective, out, stack, depth + 1);
-    stack.delete(item.blockName);
+    expandArrayInsert(item, def, matrix, fallbackLayer, blocks, out, stack, depth, warnings);
   }
+}
+
+/** Recursively expands DXF `INSERT` (including array inserts) using 2D affine composition (#481, #491). */
+export function expandInsertItems(
+  items: readonly RawDxfItem[],
+  blocks: ReadonlyMap<string, DxfBlockDef>,
+  out: DxfEntity[],
+  warnings: string[] = [],
+): void {
+  expandInsertItemsWithMatrix(
+    items,
+    blocks,
+    IDENTITY_AFFINE,
+    undefined,
+    out,
+    new Set(),
+    0,
+    warnings,
+  );
 }

@@ -9,13 +9,14 @@ import type {
 import {
   type DxfEntity,
   type DxfPoint,
+  decodeDxfBytes,
   type ParsedDxfDocument,
   parseDxfDocument,
   parseDxfEntities,
 } from "./dxf-parser.js";
 
 export type { DxfEntity, DxfPoint, ParsedDxfDocument };
-export { parseDxfDocument, parseDxfEntities };
+export { decodeDxfBytes, parseDxfDocument, parseDxfEntities };
 
 /** Returns sorted unique layer names present in a parsed DXF entity list. */
 export function extractDxfLayers(entities: readonly DxfEntity[]): string[] {
@@ -139,10 +140,11 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    const parsed = parseDxfDocument(new TextDecoder("utf-8").decode(source.bytes));
+    const decoded = decodeDxfBytes(source.bytes);
+    const parsed = parseDxfDocument(decoded.text);
     this.entities = parsed.entities;
     this.unsupportedEntities = parsed.unsupportedEntities;
-    this.warnings = parsed.warnings;
+    this.warnings = [...decoded.warnings, ...parsed.warnings];
     this.visibleLayers = null;
     return {
       title: source.fileName || "CAD Drawing",

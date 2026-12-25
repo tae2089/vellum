@@ -7,6 +7,8 @@ import type {
   RenderOptions,
 } from "../types.js";
 
+import { decodeTiffSamplesToRgba, mergeStripChunks, validateTiffFormat } from "./tiff-decoder.js";
+
 const TAG_IMAGE_WIDTH = 256;
 const TAG_IMAGE_LENGTH = 257;
 const TAG_BITS_PER_SAMPLE = 258;
@@ -15,6 +17,8 @@ const TAG_PHOTOMETRIC = 262;
 const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
 const TAG_STRIP_BYTE_COUNTS = 279;
+const TAG_PLANAR_CONFIGURATION = 284;
+const TAG_COLOR_MAP = 320;
 const TAG_TILE_WIDTH = 322;
 const TAG_TILE_OFFSETS = 324;
 
@@ -65,123 +69,6 @@ function readIntValues(
   return out;
 }
 
-function decodePackBits(src: Uint8Array, expectedLen: number): Uint8Array {
-  const out = new Uint8Array(expectedLen);
-  let si = 0;
-  let di = 0;
-  while (si < src.length && di < expectedLen) {
-    const rawByte = src[si] ?? 0;
-    const header = rawByte > 127 ? rawByte - 256 : rawByte;
-    si += 1;
-    if (header >= 0) {
-      const count = Math.min(header + 1, expectedLen - di, src.length - si);
-      out.set(src.subarray(si, si + count), di);
-      si += count;
-      di += count;
-    } else if (header !== -128) {
-      const repeat = Math.min(1 - header, expectedLen - di);
-      const val = src[si] ?? 0;
-      si += 1;
-      out.fill(val, di, di + repeat);
-      di += repeat;
-    }
-  }
-  return out;
-}
-
-function unpackBilevelToRgba(
-  raw: Uint8Array,
-  width: number,
-  height: number,
-  photometric: number,
-): Uint8ClampedArray {
-  const rowBytes = Math.ceil(width / 8);
-  const rgba = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    const rowOff = y * rowBytes;
-    for (let x = 0; x < width; x++) {
-      const byte = raw[rowOff + (x >> 3)] ?? 0;
-      const bit = (byte >> (7 - (x & 7))) & 1;
-      const gray = photometric === 0 ? (bit ? 0 : 255) : bit ? 255 : 0;
-      const dst = (y * width + x) * 4;
-      rgba[dst] = gray;
-      rgba[dst + 1] = gray;
-      rgba[dst + 2] = gray;
-      rgba[dst + 3] = 255;
-    }
-  }
-  return rgba;
-}
-
-function samplesToRgba(
-  raw: Uint8Array,
-  pixelCount: number,
-  samplesPerPixel: number,
-  photometric: number,
-): Uint8ClampedArray {
-  const rgba = new Uint8ClampedArray(pixelCount * 4);
-  for (let i = 0; i < pixelCount; i++) {
-    const base = i * samplesPerPixel;
-    const dst = i * 4;
-    if (samplesPerPixel >= 4) {
-      rgba[dst] = raw[base] ?? 0;
-      rgba[dst + 1] = raw[base + 1] ?? 0;
-      rgba[dst + 2] = raw[base + 2] ?? 0;
-      rgba[dst + 3] = raw[base + 3] ?? 255;
-    } else if (samplesPerPixel === 3) {
-      rgba[dst] = raw[base] ?? 0;
-      rgba[dst + 1] = raw[base + 1] ?? 0;
-      rgba[dst + 2] = raw[base + 2] ?? 0;
-      rgba[dst + 3] = 255;
-    } else {
-      const v = raw[base] ?? 0;
-      const gray = photometric === 0 ? 255 - v : v;
-      rgba[dst] = gray;
-      rgba[dst + 1] = gray;
-      rgba[dst + 2] = gray;
-      rgba[dst + 3] = 255;
-    }
-  }
-  return rgba;
-}
-
-function mergeStripChunks(
-  stripChunks: Uint8Array[],
-  compression: number,
-  expectedBytes: number,
-): Uint8Array {
-  if (stripChunks.length === 1 && stripChunks[0]) {
-    const out =
-      compression === 32773
-        ? decodePackBits(stripChunks[0], expectedBytes)
-        : stripChunks[0].subarray(0, expectedBytes);
-    if (out.byteLength < expectedBytes) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `TIFF pixel data is truncated (${out.byteLength} < ${expectedBytes} bytes).`,
-      );
-    }
-    return out;
-  }
-  const merged = new Uint8Array(expectedBytes);
-  let cursor = 0;
-  for (const chunk of stripChunks) {
-    const remaining = expectedBytes - cursor;
-    if (remaining <= 0) break;
-    const decoded = compression === 32773 ? decodePackBits(chunk, remaining) : chunk;
-    const copyLen = Math.min(decoded.byteLength, remaining);
-    merged.set(decoded.subarray(0, copyLen), cursor);
-    cursor += copyLen;
-  }
-  if (cursor < expectedBytes) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `TIFF pixel data is truncated (${cursor} < ${expectedBytes} bytes).`,
-    );
-  }
-  return merged;
-}
-
 function decodeIfdPage(
   view: DataView,
   bytes: Uint8Array,
@@ -226,9 +113,20 @@ function decodeIfdPage(
   }
 
   const photometric = getOne(TAG_PHOTOMETRIC, 2);
+  const planarConfiguration = getOne(TAG_PLANAR_CONFIGURATION, 1);
   const bpsEntry = entries.get(TAG_BITS_PER_SAMPLE);
-  const bitsPerSample = bpsEntry ? (readIntValues(view, bytes, bpsEntry, littleEndian)[0] ?? 8) : 8;
+  const bpsValues = bpsEntry ? readIntValues(view, bytes, bpsEntry, littleEndian) : [8];
   const samplesPerPixel = getOne(TAG_SAMPLES_PER_PIXEL, photometric === 2 ? 3 : 1);
+  const bitsPerSample = validateTiffFormat(
+    bpsValues,
+    photometric,
+    planarConfiguration,
+    samplesPerPixel,
+  );
+  const colorMapEntry = entries.get(TAG_COLOR_MAP);
+  const colorMap = colorMapEntry
+    ? readIntValues(view, bytes, colorMapEntry, littleEndian)
+    : undefined;
   const expectedBytes =
     bitsPerSample === 1
       ? Math.ceil(width / 8) * height
@@ -250,10 +148,16 @@ function decodeIfdPage(
     return bytes.subarray(off, off + len);
   });
   const rawBytes = mergeStripChunks(stripChunks, compression, expectedBytes);
-  const rgba =
-    bitsPerSample === 1
-      ? unpackBilevelToRgba(rawBytes, width, height, photometric)
-      : samplesToRgba(rawBytes, pixelCount, samplesPerPixel, photometric);
+  const rgba = decodeTiffSamplesToRgba(rawBytes, {
+    width,
+    height,
+    bitsPerSample,
+    samplesPerPixel,
+    photometric,
+    planarConfiguration,
+    littleEndian,
+    ...(colorMap ? { colorMap } : {}),
+  });
 
   return { width, height, rgba };
 }

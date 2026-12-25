@@ -1,4 +1,13 @@
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import {
+  decodeBase64Bytes,
+  decodeBytesWithCharset,
+  decodeQuotedPrintableBytes,
+  decodeRfc2047Word,
+  extractRfc2231Param,
+} from "./email-mime-decode.js";
+
+export { decodeBytesWithCharset };
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -18,86 +27,7 @@ export interface ParsedEmail {
   attachments: ParsedEmailAttachment[];
 }
 
-const CHARSET_ALIASES: Record<string, string> = {
-  "ks_c_5601-1987": "euc-kr",
-  "ks_c_5601-1989": "euc-kr",
-  ksc5601: "euc-kr",
-  cp949: "euc-kr",
-  uhc: "euc-kr",
-  "x-mac-korean": "euc-kr",
-  latin1: "iso-8859-1",
-  "us-ascii": "utf-8",
-  ascii: "utf-8",
-};
-
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  copy: "©",
-  mdash: "—",
-  ndash: "–",
-  hellip: "…",
-};
-
 const MAX_MIME_DEPTH = 10;
-
-export function decodeBytesWithCharset(bytes: Uint8Array, charset?: string): string {
-  const raw = (charset ?? "utf-8").trim().toLowerCase();
-  const mapped = CHARSET_ALIASES[raw] ?? raw;
-  try {
-    return new TextDecoder(mapped, { fatal: false }).decode(bytes);
-  } catch {
-    return utf8Decoder.decode(bytes);
-  }
-}
-
-function decodeBase64Bytes(raw: string): Uint8Array {
-  const cleaned = raw.replace(/\s+/g, "");
-  const bin = atob(cleaned);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function decodeQuotedPrintableBytes(raw: string): Uint8Array {
-  const unfolded = raw.replace(/=\r?\n/g, "");
-  const out: number[] = [];
-  for (let i = 0; i < unfolded.length; i++) {
-    const ch = unfolded[i];
-    if (ch === "=" && i + 2 < unfolded.length) {
-      const hex = unfolded.slice(i + 1, i + 3);
-      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
-        out.push(Number.parseInt(hex, 16));
-        i += 2;
-        continue;
-      }
-    }
-    out.push(unfolded.charCodeAt(i) & 0xff);
-  }
-  return new Uint8Array(out);
-}
-
-function decodeRfc2047Word(value: string): string {
-  const collapsed = value.replace(/\?=\s+=\?/g, "?==?");
-  return collapsed.replace(
-    /=\?([^?]+)\?([BbQq])\?([^?]+)\?=/g,
-    (_full, charset, encoding, payload) => {
-      try {
-        const bytes =
-          String(encoding).toUpperCase() === "B"
-            ? decodeBase64Bytes(String(payload))
-            : decodeQuotedPrintableBytes(String(payload).replaceAll("_", " "));
-        return decodeBytesWithCharset(bytes, String(charset));
-      } catch {
-        return String(payload);
-      }
-    },
-  );
-}
 
 function parseHeaders(headerBlock: string): Map<string, string> {
   const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, " ");
@@ -160,9 +90,24 @@ function extractBoundary(contentType: string): string | undefined {
   return match?.[1]?.trim();
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  copy: "©",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+};
+
 function extractFilename(headers: Map<string, string>): string | undefined {
   const disp = headers.get("content-disposition") ?? "";
   const ct = headers.get("content-type") ?? "";
+  const ext = extractRfc2231Param(disp, "filename") ?? extractRfc2231Param(ct, "name");
+  if (ext) return ext;
   const match =
     /filename="([^"]+)"/i.exec(disp) ??
     /filename=([^\s;]+)/i.exec(disp) ??
@@ -174,11 +119,15 @@ function decodeHtmlEntities(input: string): string {
   return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
     if (entity.startsWith("#x") || entity.startsWith("#X")) {
       const code = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
     }
     if (entity.startsWith("#")) {
       const code = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
     }
     return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
   });
@@ -203,12 +152,69 @@ export function stripHtmlToText(html: string): string {
     .trim();
 }
 
+function extractNestedSubjectFilename(rawBody: string): string {
+  const [nestedHdr] = splitHeaderAndBody(rawBody);
+  const subject = parseHeaders(nestedHdr).get("subject")?.trim();
+  if (!subject) return "attached-message.eml";
+  const safe = subject.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
+  return safe.toLowerCase().endsWith(".eml") ? safe : `${safe}.eml`;
+}
+
+function collectAlternativeBody(
+  chunks: readonly string[],
+  attachments: ParsedEmailAttachment[],
+  depth: number,
+): string | null {
+  const altPlain: string[] = [];
+  const altHtml: string[] = [];
+  for (const chunk of chunks) {
+    if (chunk.startsWith("--")) break;
+    const trimmed = chunk.replace(/^\r?\n/, "");
+    const [subRawHeaders, subRawBody] = splitHeaderAndBody(trimmed);
+    const subHeaders = parseHeaders(subRawHeaders);
+    const subCt = (subHeaders.get("content-type") ?? "text/plain").toLowerCase();
+    const bucket: string[] = [];
+    parseMimeNode(subHeaders, subRawBody.trimEnd(), attachments, bucket, depth + 1);
+    if (bucket.length === 0) continue;
+    if (subCt.startsWith("text/html")) altHtml.push(...bucket);
+    else altPlain.push(...bucket);
+  }
+  const chosen = altPlain.length > 0 ? altPlain : altHtml;
+  return chosen.length > 0 ? chosen.join("\n\n") : null;
+}
+
+function handleMultipartNode(
+  lowerCt: string,
+  boundary: string,
+  rawBody: string,
+  attachments: ParsedEmailAttachment[],
+  bodyParts: string[],
+  depth: number,
+): void {
+  const chunks = rawBody.split(`--${boundary}`).slice(1);
+  if (lowerCt.startsWith("multipart/alternative")) {
+    const chosen = collectAlternativeBody(chunks, attachments, depth);
+    if (chosen) bodyParts.push(chosen);
+    return;
+  }
+  for (const chunk of chunks) {
+    if (chunk.startsWith("--")) break;
+    const [subRawHeaders, subRawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
+    parseMimeNode(
+      parseHeaders(subRawHeaders),
+      subRawBody.trimEnd(),
+      attachments,
+      bodyParts,
+      depth + 1,
+    );
+  }
+}
+
 function parseMimeNode(
   headers: Map<string, string>,
   rawBody: string,
   attachments: ParsedEmailAttachment[],
-  textParts: string[],
-  htmlParts: string[],
+  bodyParts: string[],
   depth: number,
 ): void {
   if (depth > MAX_MIME_DEPTH) return;
@@ -216,20 +222,7 @@ function parseMimeNode(
   const lowerCt = ct.toLowerCase();
   const boundary = extractBoundary(ct);
   if (lowerCt.startsWith("multipart/") && boundary) {
-    const chunks = rawBody.split(`--${boundary}`).slice(1);
-    for (const chunk of chunks) {
-      if (chunk.startsWith("--")) break;
-      const trimmed = chunk.replace(/^\r?\n/, "");
-      const [subRawHeaders, subRawBody] = splitHeaderAndBody(trimmed);
-      parseMimeNode(
-        parseHeaders(subRawHeaders),
-        subRawBody.trimEnd(),
-        attachments,
-        textParts,
-        htmlParts,
-        depth + 1,
-      );
-    }
+    handleMultipartNode(lowerCt, boundary, rawBody, attachments, bodyParts, depth);
     return;
   }
 
@@ -237,6 +230,14 @@ function parseMimeNode(
   const disp = (headers.get("content-disposition") ?? "").toLowerCase();
   const decodedBytes = decodePartBody(rawBody, te);
   const filename = extractFilename(headers);
+  if (lowerCt.startsWith("message/rfc822")) {
+    attachments.push({
+      filename: filename ?? extractNestedSubjectFilename(decodeRawLatin1(decodedBytes)),
+      contentType: "message/rfc822",
+      size: decodedBytes.byteLength,
+    });
+    return;
+  }
   if (disp.includes("attachment") || (filename && !lowerCt.startsWith("text/"))) {
     attachments.push({
       filename: filename ?? "attachment.bin",
@@ -248,9 +249,9 @@ function parseMimeNode(
 
   const charset = extractCharset(ct);
   if (lowerCt.startsWith("text/plain")) {
-    textParts.push(decodeBytesWithCharset(decodedBytes, charset));
+    bodyParts.push(decodeBytesWithCharset(decodedBytes, charset));
   } else if (lowerCt.startsWith("text/html")) {
-    htmlParts.push(stripHtmlToText(decodeBytesWithCharset(decodedBytes, charset)));
+    bodyParts.push(stripHtmlToText(decodeBytesWithCharset(decodedBytes, charset)));
   }
 }
 
@@ -286,10 +287,9 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
   const [headerBlock, bodyBlock] = splitHeaderAndBody(rawLatin1);
   const headers = parseHeaders(headerBlock);
   const attachments: ParsedEmailAttachment[] = [];
-  const textParts: string[] = [];
-  const htmlParts: string[] = [];
-  parseMimeNode(headers, bodyBlock, attachments, textParts, htmlParts, 0);
-  const bodyText = (textParts.length > 0 ? textParts : htmlParts).join("\n\n").trim();
+  const bodyParts: string[] = [];
+  parseMimeNode(headers, bodyBlock, attachments, bodyParts, 0);
+  const bodyText = bodyParts.join("\n\n").trim();
 
   return {
     format: "eml",
