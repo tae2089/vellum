@@ -186,6 +186,10 @@ export interface VellumUiMessages {
   addTimecodeNote: string;
   mediaPlay: string;
   regexLimitExceeded: string;
+  signatureWeakKey: string;
+  signatureRevocationNotChecked: string;
+  signatureRevocationUnknown: string;
+  unsavedRedactionsWarning: string;
 }
 
 export interface VellumMessages {

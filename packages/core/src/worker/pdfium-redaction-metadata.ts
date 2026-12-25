@@ -1,5 +1,7 @@
 import { concatBytes } from "../pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
+import { zlibDeflateSync } from "../pdf-flate.js";
+import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
@@ -13,6 +15,7 @@ import {
   decodeTrailerTail,
   encodeRawLatin1,
 } from "../pdf-raw-latin1.js";
+import { filterReachableSanitizedObjects } from "../pdf-sanitize-verify.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -222,10 +225,109 @@ function rebuildPdfFromEntries(
   return concatBytes(chunks);
 }
 
+const MAX_REDACTION_INFLATE_BYTES = 16 * 1024 * 1024;
+
+function scrubMarkedContentStream(
+  dict: string,
+  streamData: Uint8Array,
+  redactedTokens: readonly string[],
+  warnings: string[],
+): { dict: string; streamData: Uint8Array; scrubbed: number } {
+  const isFlate = /\/Filter\s*\/FlateDecode\b/.test(dict);
+  const raw = isFlate ? zlibInflateSync(streamData, MAX_REDACTION_INFLATE_BYTES) : streamData;
+  if (!raw) {
+    if (isFlate) {
+      warnings.push("Compressed content stream exceeded safety limit; manual review recommended.");
+    }
+    return { dict, streamData, scrubbed: 0 };
+  }
+  const text = decodeRawLatin1(raw);
+  if (!/\/(?:Alt|ActualText)\s*\(/.test(text)) return { dict, streamData, scrubbed: 0 };
+  let scrubbed = 0;
+  const nextText = text.replace(
+    /(\/(?:Alt|ActualText)\s*\()((?:\\.|[^\\)])*)(\))/g,
+    (full, pre: string, inner: string, post: string) => {
+      if (!matchesAnyToken(inner, redactedTokens)) return full;
+      scrubbed += 1;
+      return `${pre}${post}`;
+    },
+  );
+  if (scrubbed === 0) return { dict, streamData, scrubbed: 0 };
+  warnings.push(
+    `Scrubbed ${scrubbed} marked-content Alt/ActualText entr${scrubbed === 1 ? "y" : "ies"} inside ${isFlate ? "compressed stream" : "content-stream marked content"}.`,
+  );
+  const encoded = encodeRawLatin1(nextText);
+  return {
+    dict,
+    streamData: isFlate ? zlibDeflateSync(encoded) : encoded,
+    scrubbed,
+  };
+}
+
+interface ScrubCounters {
+  scrubbedThumbCount: number;
+  scrubbedPieceInfoCount: number;
+  scrubbedAltCount: number;
+  changed: boolean;
+}
+
+function scrubSingleIndirectObject(
+  obj: ReturnType<typeof parseIndirectObjects>[number],
+  infoObjNum: number,
+  redactedTokens: readonly string[],
+  warnings: string[],
+  counters: ScrubCounters,
+) {
+  const sp = splitObjectStream(obj.bodyBytes);
+  let dict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+  let outStream = sp ? obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd) : null;
+  if (obj.objectNumber === infoObjNum) {
+    warnMatchingDict("document /Info", dict, redactedTokens, warnings);
+  }
+  if (/\/Title\s*[<(]/.test(dict)) {
+    warnMatchingDict("bookmarks (/Outlines)", dict, redactedTokens, warnings);
+  }
+  const thumb = stripBalancedPdfDictEntry(dict, "/Thumb");
+  if (thumb.removed > 0) {
+    dict = thumb.text;
+    counters.scrubbedThumbCount += thumb.removed;
+    counters.changed = true;
+  }
+  const piece = stripBalancedPdfDictEntry(dict, "/PieceInfo");
+  if (piece.removed > 0) {
+    dict = piece.text;
+    counters.scrubbedPieceInfoCount += piece.removed;
+    counters.changed = true;
+  }
+  if (redactedTokens.length > 0 && /\/(?:Alt|ActualText|E)\s*[<(]/.test(dict)) {
+    const alt = stripAltKeysIfMatching(dict, redactedTokens);
+    if (alt.removed > 0) {
+      dict = alt.dict;
+      counters.scrubbedAltCount += alt.removed;
+      counters.changed = true;
+    }
+  }
+  if (redactedTokens.length > 0 && outStream && !/\/Subtype\s*\/Image\b/.test(dict)) {
+    const mc = scrubMarkedContentStream(dict, outStream, redactedTokens, warnings);
+    if (mc.scrubbed > 0) {
+      dict = mc.dict;
+      outStream = mc.streamData;
+      counters.scrubbedAltCount += mc.scrubbed;
+      counters.changed = true;
+    }
+  }
+  return {
+    objectNumber: obj.objectNumber,
+    generationNumber: obj.generationNumber,
+    dict,
+    streamData: outStream,
+  };
+}
+
 /**
  * Scrubs non-body PDF side copies (`/Thumb`, `/PieceInfo`, matching `/Alt`/`/ActualText`/`/E`),
- * flags matching bookmarks (`/Outlines` / `/Title`) and document `/Info`, and checks the rebuilt
- * output for residual redacted tokens (#860).
+ * marked-content properties inside plain or `/FlateDecode` content streams, drops unreachable
+ * orphans, flags matching bookmarks/Info, and reports location-specific warnings (#860, #966).
  */
 export function scrubRedactedSideCopies(
   pdfBytes: Uint8Array,
@@ -256,51 +358,26 @@ export function scrubRedactedSideCopies(
   const infoObjNum = infoMatch?.[1] ? Number.parseInt(infoMatch[1], 10) : 0;
 
   const warnings: string[] = [];
-  let scrubbedThumbCount = 0;
-  let scrubbedPieceInfoCount = 0;
-  let scrubbedAltCount = 0;
-  let changed = false;
+  const counters: ScrubCounters = {
+    scrubbedThumbCount: 0,
+    scrubbedPieceInfoCount: 0,
+    scrubbedAltCount: 0,
+    changed: false,
+  };
+  const processed = parseIndirectObjects(pdfBytes).map((obj) =>
+    scrubSingleIndirectObject(obj, infoObjNum, redactedTokens, warnings, counters),
+  );
 
-  const processed = parseIndirectObjects(pdfBytes).map((obj) => {
-    const sp = splitObjectStream(obj.bodyBytes);
-    let dict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
-    const streamData = sp ? obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd) : null;
-    if (obj.objectNumber === infoObjNum)
-      warnMatchingDict("document /Info", dict, redactedTokens, warnings);
-    if (/\/Title\s*[<(]/.test(dict))
-      warnMatchingDict("bookmarks (/Outlines)", dict, redactedTokens, warnings);
-    const thumb = stripBalancedPdfDictEntry(dict, "/Thumb");
-    if (thumb.removed > 0) {
-      dict = thumb.text;
-      scrubbedThumbCount += thumb.removed;
-      changed = true;
-    }
-    const piece = stripBalancedPdfDictEntry(dict, "/PieceInfo");
-    if (piece.removed > 0) {
-      dict = piece.text;
-      scrubbedPieceInfoCount += piece.removed;
-      changed = true;
-    }
-    if (redactedTokens.length > 0 && /\/(?:Alt|ActualText|E)\s*[<(]/.test(dict)) {
-      const alt = stripAltKeysIfMatching(dict, redactedTokens);
-      if (alt.removed > 0) {
-        dict = alt.dict;
-        scrubbedAltCount += alt.removed;
-        changed = true;
-      }
-    }
-    return {
-      objectNumber: obj.objectNumber,
-      generationNumber: obj.generationNumber,
-      dict,
-      streamData,
-    };
-  });
-
-  const finalBytes = changed ? rebuildPdfFromEntries(processed, rootObjNum, infoObjNum) : pdfBytes;
-  if (scrubbedAltCount > 0) {
+  const roots = infoObjNum > 0 ? [rootObjNum, infoObjNum] : [rootObjNum];
+  const reachable = counters.changed
+    ? filterReachableSanitizedObjects(processed, roots)
+    : processed;
+  const finalBytes = counters.changed
+    ? rebuildPdfFromEntries(reachable, rootObjNum, infoObjNum)
+    : pdfBytes;
+  if (counters.scrubbedAltCount > 0) {
     warnings.push(
-      `Scrubbed ${scrubbedAltCount} accessibility Alt/ActualText metadata entr${scrubbedAltCount === 1 ? "y" : "ies"} matching redacted text.`,
+      `Scrubbed ${counters.scrubbedAltCount} accessibility Alt/ActualText metadata entr${counters.scrubbedAltCount === 1 ? "y" : "ies"} matching redacted text.`,
     );
   }
   for (const token of redactedTokens) {
@@ -311,8 +388,8 @@ export function scrubRedactedSideCopies(
   return {
     bytes: finalBytes,
     warnings: [...new Set(warnings)],
-    scrubbedThumbCount,
-    scrubbedPieceInfoCount,
-    scrubbedAltCount,
+    scrubbedThumbCount: counters.scrubbedThumbCount,
+    scrubbedPieceInfoCount: counters.scrubbedPieceInfoCount,
+    scrubbedAltCount: counters.scrubbedAltCount,
   };
 }

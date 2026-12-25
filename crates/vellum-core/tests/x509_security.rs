@@ -249,3 +249,66 @@ fn allows_sequential_multi_signatures_while_flagging_content_tampering() {
     assert_eq!(bad_report.signatures[0].status, "modified_after_signing");
     assert!(!bad_report.all_valid_structure);
 }
+
+#[test]
+fn parses_rsa_key_bits_and_marks_weak_keys() {
+    fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        let len = body.len();
+        if len < 128 {
+            out.push(u8::try_from(len).expect("len"));
+        } else if len < 256 {
+            out.push(0x81);
+            out.push(u8::try_from(len).expect("len"));
+        } else {
+            out.push(0x82);
+            out.push(u8::try_from((len >> 8) & 0xff).expect("hi"));
+            out.push(u8::try_from(len & 0xff).expect("lo"));
+        }
+        out.extend_from_slice(body);
+        out
+    }
+    let build_cert = |modulus_bytes: usize| {
+        let mut n = vec![0x00, 0x80];
+        n.resize(modulus_bytes + 1, 0x11);
+        let rsa_seq = tlv(
+            0x30,
+            &[tlv(0x02, &n), tlv(0x02, &[0x01, 0x00, 0x01])].concat(),
+        );
+        let mut bit_str = vec![0x00];
+        bit_str.extend_from_slice(&rsa_seq);
+        let rsa_oid = tlv(
+            0x06,
+            &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01],
+        );
+        let spki = tlv(0x30, &[tlv(0x30, &rsa_oid), tlv(0x03, &bit_str)].concat());
+        let name = tlv(0x30, &[]);
+        let validity = tlv(
+            0x30,
+            &[tlv(0x17, b"240101000000Z"), tlv(0x17, b"300101000000Z")].concat(),
+        );
+        let tbs = tlv(
+            0x30,
+            &[
+                tlv(0x02, &[0x01]),
+                tlv(0x30, &[]),
+                name.clone(),
+                validity,
+                name,
+                spki,
+            ]
+            .concat(),
+        );
+        tlv(0x30, &[tbs, tlv(0x30, &[]), tlv(0x03, &[0x00])].concat())
+    };
+
+    let weak = parse_x509_certificate(&build_cert(128)).expect("weak cert");
+    assert_eq!(weak.key_algorithm.as_deref(), Some("RSA"));
+    assert_eq!(weak.key_bits, Some(1024));
+    assert!(weak.weak_key);
+
+    let strong = parse_x509_certificate(&build_cert(256)).expect("strong cert");
+    assert_eq!(strong.key_algorithm.as_deref(), Some("RSA"));
+    assert_eq!(strong.key_bits, Some(2048));
+    assert!(!strong.weak_key);
+}

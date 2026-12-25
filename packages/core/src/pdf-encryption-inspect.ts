@@ -208,3 +208,54 @@ export function isOpenedWithOwnerPassword(
   }
   return false;
 }
+
+export interface DocumentPermissionSummary {
+  permissions: PdfPermissions;
+  permissionFlags: number;
+  hasRestrictions: boolean;
+  openedWithOwnerPassword: boolean;
+}
+
+/**
+ * Returns effective PDF encryption permission metadata and whether the session used
+ * the owner password (#988). Note: PDF permissions are advisory UI hints, not DRM.
+ */
+export function getDocumentPermissionSummary(
+  pdfBytes: Uint8Array,
+  password?: string,
+): DocumentPermissionSummary | null {
+  const info = inspectPdfEncryption(pdfBytes);
+  if (!info) return null;
+  return {
+    permissions: info.permissions,
+    permissionFlags: info.permissionFlags,
+    hasRestrictions: info.hasRestrictions,
+    openedWithOwnerPassword: isOpenedWithOwnerPassword(pdfBytes, password),
+  };
+}
+
+export interface EffectiveUiPermissions {
+  canPrint: boolean;
+  canCopy: boolean;
+  canModify: boolean;
+  canAnnotate: boolean;
+}
+
+/**
+ * Resolves UI action flags from `DocumentInfo` permissions when `respectPermissions` is enabled (#988).
+ * Defaults to allowing all actions when `respectPermissions` is `false` or the document is unencrypted.
+ */
+export function resolveEffectiveUiPermissions(
+  info: { permissions?: PdfPermissions; openedWithOwnerPassword?: boolean } | null | undefined,
+  respectPermissions = false,
+): EffectiveUiPermissions {
+  if (!respectPermissions || !info?.permissions || info.openedWithOwnerPassword) {
+    return { canPrint: true, canCopy: true, canModify: true, canAnnotate: true };
+  }
+  return {
+    canPrint: info.permissions.print !== false,
+    canCopy: info.permissions.copy !== false,
+    canModify: info.permissions.modify !== false,
+    canAnnotate: info.permissions.annotate !== false,
+  };
+}

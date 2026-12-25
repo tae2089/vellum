@@ -200,5 +200,10 @@ export const koMessages: VellumMessages = {
     mediaPlay: "재생",
     regexLimitExceeded:
       "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.",
+    signatureWeakKey: "약한 서명 키",
+    signatureRevocationNotChecked: "폐기 여부 미확인",
+    signatureRevocationUnknown: "폐기 여부 확인 실패",
+    unsavedRedactionsWarning:
+      "적용되지 않은 영구 삭제 표시가 있습니다. 지금 저장/내보내기하면 표시가 빠지고 원문이 그대로 남습니다.",
   },
 };

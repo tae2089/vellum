@@ -34,6 +34,10 @@ export interface DocumentInfo {
   pages: PageInfo[];
   outline: OutlineItem[];
   warnings?: string[];
+  /** Extracted PDF encryption permission flags when the document is encrypted (#988). */
+  permissions?: PdfEncryptionPermissions;
+  /** True when the encrypted document was unlocked with the owner password (#988). */
+  openedWithOwnerPassword?: boolean;
 }
 
 export interface RenderOptions {
@@ -170,6 +174,12 @@ export interface SignatureVerifyOptions {
   trustedRootFingerprints?: string[];
   /** Optional UTC verification timestamp (`YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ`). */
   nowUtc?: string;
+  /** Minimum accepted RSA key size in bits (default: `2048`, #902). */
+  minRsaKeyBits?: number;
+  /** Minimum accepted EC key size in bits (default: `256`, #902). */
+  minEcKeyBits?: number;
+  /** When true, signatures without confirmed revocation status are not marked verified (#987). */
+  requireRevocationCheck?: boolean;
 }
 
 export interface SaveDocumentOptions {
@@ -192,6 +202,9 @@ export interface X509CertificateInfo {
   notAfter: string | null;
   selfSigned: boolean;
   isCa: boolean;
+  keyAlgorithm?: string | null;
+  keyBits?: number | null;
+  weakKey?: boolean;
 }
 
 export type RevocationStatus = "good" | "revoked" | "unknown" | "not_checked";
@@ -301,6 +314,8 @@ export interface EngineOptions {
   assetIntegrity?: Record<string, string>;
   /** Optional allowlist of adapter IDs permitted on this engine instance (#909). */
   allowedAdapters?: readonly string[];
+  /** Respect PDF permission flags (print/copy/modify/annotate) in viewer UI (default: `false`, advisory only, #988). */
+  respectPermissions?: boolean;
 }
 
 export interface LoadProgress {

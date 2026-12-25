@@ -29,6 +29,12 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 - **Office Charts/OMML, DOCX Inline Editor, TIFF/Email & CAD/DICOM Plugins (Phase 26)**: OOXML chart parser/renderer (`bar`/`line`/`pie`), `m:oMath` OMML math AST, XLSX `cfRule` & PPTX preset shapes (`office-charts-omml.ts`), `<vellum-docx-editor-overlay>` & round-trip OOXML serializer (`docx-serializer.ts`), built-in `TiffDocumentAdapter` (multi-page uncompressed/PackBits) & `EmailDocumentAdapter` (RFC 5322 `.eml` MIME + `.msg` fallback), and lazy-loadable `DxfCadDocumentAdapter` / `DicomDocumentAdapter` reference plugins ([`docs/PLUGIN_ADAPTERS.md`](./docs/PLUGIN_ADAPTERS.md)).
 - **Print, Accessibility & i18n**: High-DPI print pipeline, keyboard shortcuts (`Ctrl/Cmd+F`, `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`/`Ctrl/Cmd+Y`, `Delete`/`Backspace`, `Escape`), ARIA roles/labels, and `ko`/`en` localization bundles.
 
+### Security Defaults & Recommended Options
+
+- **Signature revocation checks (`#987`)**: By default, when no `revocationProvider` is injected, revocation status is displayed as `not_checked` ("폐기 여부 미확인"). For strict compliance workflows, pass `requireRevocationCheck: true` (and optional `revocationTimeoutMs`) so signatures without confirmed `"good"` revocation status are not summarized as verified.
+- **PDF permissions (`#988`)**: Encrypted PDF permission flags (`print`, `copy`, `modify`, `annotate`) and `openedWithOwnerPassword` are exposed via `getDocumentPermissionSummary()`. `EngineOptions.respectPermissions` defaults to `false`; enabling it disables restricted UI actions as an advisory hint (not DRM enforcement).
+- **Fuzzing & property tests (`#1017`)**: See [`docs/FUZZING.md`](./docs/FUZZING.md).
+
 ## Usage
 
 ### Web Component (`@vellum/ui`)
