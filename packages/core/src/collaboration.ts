@@ -28,6 +28,7 @@ export interface AnnotationSyncEvent {
   annotationId?: string;
   xfdf: string;
   author: string | null;
+  peerId?: string;
   timestamp: string;
 }
 
@@ -89,54 +90,127 @@ function filterOutIds(xfdf: string, idsToRemove: ReadonlySet<string>): string | 
   return `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`;
 }
 
+interface VersionStamp {
+  timestamp: string;
+  author: string;
+  peerId: string;
+  deleted: boolean;
+}
+
+let nextAutoPeerSeq = 1;
+
+function toVersionStamp(event: AnnotationSyncEvent, fallbackPeerId: string): VersionStamp {
+  return {
+    timestamp: event.timestamp,
+    author: event.author ?? "",
+    peerId: event.peerId ?? fallbackPeerId,
+    deleted: event.type === "delete",
+  };
+}
+
+function compareTimestamp(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function compareVersion(a: VersionStamp, b: VersionStamp): number {
+  const tsCmp = compareTimestamp(a.timestamp, b.timestamp);
+  if (tsCmp !== 0) return tsCmp;
+  if (a.author !== b.author) return a.author < b.author ? -1 : 1;
+  if (a.peerId !== b.peerId) return a.peerId < b.peerId ? -1 : 1;
+  return 0;
+}
+
 function scopeXfdfForMutation(
   xfdf: string,
   annotationId: string | undefined,
-  tombstones: ReadonlySet<string>,
-): string {
+  tombstones: ReadonlyMap<string, VersionStamp>,
+  versions: ReadonlyMap<string, VersionStamp>,
+  incoming: VersionStamp,
+  eventType: AnnotationSyncEventType,
+): { xfdf: string; emptyAfterFilter: boolean } {
   const parsed = parseAnnotElements(xfdf);
-  if (!parsed) return xfdf;
+  if (!parsed) return { xfdf, emptyAfterFilter: false };
   if (annotationId) {
     const match = parsed.elements.filter((el) => el.id === annotationId);
     if (match.length > 0) {
-      return `${parsed.prefix}${match.map((el) => el.raw).join("")}${parsed.suffix}`;
+      return {
+        xfdf: `${parsed.prefix}${match.map((el) => el.raw).join("")}${parsed.suffix}`,
+        emptyAfterFilter: false,
+      };
     }
   }
-  if (tombstones.size === 0) return xfdf;
-  const kept = parsed.elements.filter((el) => !el.id || !tombstones.has(el.id));
-  return `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`;
+  if (parsed.elements.length === 0) return { xfdf, emptyAfterFilter: false };
+  const kept = parsed.elements.filter((el) => {
+    if (!el.id) return true;
+    const tomb = tombstones.get(el.id);
+    if (tomb) {
+      if (eventType === "update") return false;
+      if (compareVersion(incoming, tomb) <= 0) return false;
+    }
+    const ver = versions.get(el.id);
+    return !ver || compareVersion(incoming, ver) >= 0;
+  });
+  if (kept.length === 0) return { xfdf: "", emptyAfterFilter: true };
+  return {
+    xfdf: `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`,
+    emptyAfterFilter: false,
+  };
 }
 
 export class AnnotationCollabBridge {
   private readonly target: AnnotationSyncTarget;
   private readonly transport: AnnotationSyncTransport;
   private readonly author: string | null;
+  private readonly peerId: string;
   private readonly onRemoteApplied?: () => void;
   private readonly unsubscribe: () => void;
   private activeRemoteCount = 0;
   private disposed = false;
-  private readonly tombstones = new Set<string>();
+  private readonly tombstones = new Map<string, VersionStamp>();
+  private readonly versions = new Map<string, VersionStamp>();
   private readonly pendingQueue: Array<{ type: AnnotationSyncEventType; annotationId?: string }> =
     [];
 
   constructor(
     target: AnnotationSyncTarget,
     transport: AnnotationSyncTransport,
-    options?: { author?: string | null; onRemoteApplied?: () => void },
+    options?: { author?: string | null; peerId?: string; onRemoteApplied?: () => void },
   ) {
     this.target = target;
     this.transport = transport;
     this.author = options?.author ?? null;
+    this.peerId = options?.peerId ?? `peer-${nextAutoPeerSeq++}`;
     this.onRemoteApplied = options?.onRemoteApplied;
     this.unsubscribe = this.transport.onReceive((event) => {
       void this.applyRemote(event);
     });
   }
 
+  private recordLocalVersion(
+    type: AnnotationSyncEventType,
+    annotationId: string | undefined,
+    timestamp: string,
+  ): void {
+    if (!annotationId) return;
+    const stamp: VersionStamp = {
+      timestamp,
+      author: this.author ?? "",
+      peerId: this.peerId,
+      deleted: type === "delete",
+    };
+    this.versions.set(annotationId, stamp);
+    if (type === "delete") this.tombstones.set(annotationId, stamp);
+    else if (type === "add") this.tombstones.delete(annotationId);
+  }
+
   async broadcast(type: AnnotationSyncEventType, annotationId?: string): Promise<void> {
     if (this.disposed) return;
-    if (type === "delete" && annotationId) this.tombstones.add(annotationId);
-    else if (type === "add" && annotationId) this.tombstones.delete(annotationId);
+    const timestamp = new Date().toISOString();
+    this.recordLocalVersion(type, annotationId, timestamp);
     if (this.activeRemoteCount > 0) {
       this.pendingQueue.push({ type, annotationId });
       return;
@@ -148,14 +222,17 @@ export class AnnotationCollabBridge {
       annotationId,
       xfdf,
       author: this.author,
-      timestamp: new Date().toISOString(),
+      peerId: this.peerId,
+      timestamp,
     });
   }
 
   private async applyRemoteDelete(event: AnnotationSyncEvent): Promise<number> {
     const id = event.annotationId;
+    const stamp = toVersionStamp(event, "");
     if (id) {
-      this.tombstones.add(id);
+      this.tombstones.set(id, stamp);
+      this.versions.set(id, stamp);
       if (this.target.removeAnnotation) {
         return (await this.target.removeAnnotation(id)) ? 1 : 0;
       }
@@ -166,6 +243,19 @@ export class AnnotationCollabBridge {
       }
     }
     return this.target.importXfdf(event.xfdf, { mode: "replace" });
+  }
+
+  private shouldRejectSingleEvent(event: AnnotationSyncEvent, incoming: VersionStamp): boolean {
+    const id = event.annotationId;
+    if (!id) return false;
+    const tomb = this.tombstones.get(id);
+    if (tomb) {
+      if (event.type === "update") return true;
+      if (compareVersion(incoming, tomb) <= 0) return true;
+      if (event.type === "add") this.tombstones.delete(id);
+    }
+    const localVer = this.versions.get(id);
+    return Boolean(localVer && compareVersion(incoming, localVer) < 0);
   }
 
   private async flushPendingQueue(): Promise<void> {
@@ -184,11 +274,19 @@ export class AnnotationCollabBridge {
       if (event.type === "delete") {
         count = await this.applyRemoteDelete(event);
       } else {
-        if (event.type === "add" && event.annotationId) {
-          this.tombstones.delete(event.annotationId);
-        }
-        const scoped = scopeXfdfForMutation(event.xfdf, event.annotationId, this.tombstones);
-        count = await this.target.importXfdf(scoped, { mode: "merge" });
+        const incoming = toVersionStamp(event, "");
+        if (this.shouldRejectSingleEvent(event, incoming)) return 0;
+        const scoped = scopeXfdfForMutation(
+          event.xfdf,
+          event.annotationId,
+          this.tombstones,
+          this.versions,
+          incoming,
+          event.type,
+        );
+        if (scoped.emptyAfterFilter) return 0;
+        if (event.annotationId) this.versions.set(event.annotationId, incoming);
+        count = await this.target.importXfdf(scoped.xfdf, { mode: "merge" });
       }
       if (!this.disposed) this.onRemoteApplied?.();
       return count;
@@ -204,6 +302,7 @@ export class AnnotationCollabBridge {
     this.disposed = true;
     this.pendingQueue.length = 0;
     this.tombstones.clear();
+    this.versions.clear();
     this.unsubscribe();
   }
 }
