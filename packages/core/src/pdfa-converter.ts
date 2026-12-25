@@ -4,6 +4,11 @@ import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  auditPdfTransparency,
+  embedUnembeddedFonts,
+  type PdfTransparencyFinding,
+} from "./pdf-ua-tagger.js";
 import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
 import { catalogHasStructTreeRoot, extractPdfASourceMetadata } from "./pdfa-metadata.js";
 
@@ -21,6 +26,8 @@ export interface PdfAConvertOptions {
   creatorTool?: string;
   /** Adds a minimal `/StructTreeRoot` if missing (default `false`; keeps scope PDF/A-2b focused). */
   ensureStructTree?: boolean;
+  /** Optional TrueType font bytes attached to unembedded `/Type /Font` objects (#739). */
+  embedFontBytes?: Uint8Array;
 }
 
 export interface PdfAConvertResult {
@@ -33,6 +40,8 @@ export interface PdfAConvertResult {
   metadataObjectNumber: number;
   iccProfileObjectNumber: number;
   outputIntentObjectNumber: number;
+  transparencyFindings?: PdfTransparencyFinding[];
+  embeddedFallbackFontCount?: number;
   report: PdfComplianceReport;
 }
 
@@ -318,7 +327,14 @@ export function convertToPdfA2b(
   }
   chunks.push(buildXrefAndTrailer(maxObj + 1, rootObjNum, offsets, cursor, srcMeta.infoRef));
 
-  const bytes = concatBytes(chunks);
+  let bytes = concatBytes(chunks);
+  const transparencyFindings = auditPdfTransparency(bytes);
+  let embeddedFallbackFontCount = 0;
+  if (options.embedFontBytes) {
+    const emb = embedUnembeddedFonts(bytes, options.embedFontBytes);
+    bytes = emb.bytes;
+    embeddedFallbackFontCount = emb.embeddedCount;
+  }
   return {
     bytes,
     part: "2",
@@ -329,6 +345,8 @@ export function convertToPdfA2b(
     metadataObjectNumber,
     iccProfileObjectNumber,
     outputIntentObjectNumber,
+    transparencyFindings,
+    embeddedFallbackFontCount,
     report: validatePdfCompliance(bytes),
   };
 }
