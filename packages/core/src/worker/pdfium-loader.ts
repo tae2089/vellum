@@ -36,18 +36,30 @@ export function verifyAssetSha256(
   }
 }
 
+export interface TrustedTypesPolicyLike {
+  createScript?(input: string): string;
+  createScriptURL?(input: string): string;
+}
+
 export async function loadPdfiumModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
+  trustedTypesPolicy?: TrustedTypesPolicyLike,
 ): Promise<PdfiumModule> {
-  const scriptUrl = `${wasmBaseUrl}/pdfium.js`;
+  const rawUrl = `${wasmBaseUrl}/pdfium.js`;
+  const scriptUrl = trustedTypesPolicy?.createScriptURL
+    ? trustedTypesPolicy.createScriptURL(rawUrl)
+    : rawUrl;
   const res = await fetch(scriptUrl);
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} while fetching ${scriptUrl}`);
+    throw new Error(`HTTP ${res.status} while fetching ${rawUrl}`);
   }
   const scriptBytes = new Uint8Array(await res.arrayBuffer());
   verifyAssetSha256(scriptBytes, assetIntegrity?.["pdfium.js"], "pdfium.js");
-  const scriptText = new TextDecoder("utf-8").decode(scriptBytes);
+  const decoded = new TextDecoder("utf-8").decode(scriptBytes);
+  const scriptText = trustedTypesPolicy?.createScript
+    ? trustedTypesPolicy.createScript(decoded)
+    : decoded;
 
   return new Promise<PdfiumModule>((resolve, reject) => {
     let moduleRef: PdfiumModuleConfig | null = null;

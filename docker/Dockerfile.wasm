@@ -1,15 +1,20 @@
 # Reproducible multi-arch (arm64/amd64) Emscripten + Rust + PDFium Dual-WASM builder
-FROM emscripten/emsdk:latest
+# Pinned toolchain versions (#977). Update versions via PR review and rebuild twice to verify.
+ARG EMSDK_TAG=4.0.6
+FROM emscripten/emsdk:${EMSDK_TAG}
 
+ARG RUST_VERSION=1.86.0
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/cargo/bin:$PATH
+    PATH=/usr/local/cargo/bin:$PATH \
+    VELLUM_EXPECTED_EMSDK=${EMSDK_TAG} \
+    VELLUM_EXPECTED_RUST=${RUST_VERSION}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --default-toolchain stable --profile minimal \
+      | sh -s -- -y --default-toolchain "${RUST_VERSION}" --profile minimal \
     && rustup target add wasm32-unknown-emscripten
 
 WORKDIR /workspace

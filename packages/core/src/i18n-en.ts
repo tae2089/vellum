@@ -212,5 +212,6 @@ export const enMessages: VellumMessages = {
     bulkReviewConfirmTitle: "Confirm Bulk Track Changes",
     bulkRedactionConfirmTitle: "Confirm Bulk Redaction",
     confirmAction: "Confirm",
+    annotationLimitExceeded: "Annotation or XFDF size limit exceeded.",
   },
 };

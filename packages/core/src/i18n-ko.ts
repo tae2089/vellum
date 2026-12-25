@@ -212,5 +212,6 @@ export const koMessages: VellumMessages = {
     bulkReviewConfirmTitle: "변경 사항 일괄 처리 확인",
     bulkRedactionConfirmTitle: "검색 결과 일괄 영구 삭제 확인",
     confirmAction: "확인",
+    annotationLimitExceeded: "주석 수, 이미지 합계 또는 XFDF 크기 상한을 초과했습니다.",
   },
 };

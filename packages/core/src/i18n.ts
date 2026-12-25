@@ -197,6 +197,7 @@ export interface VellumUiMessages {
   bulkReviewConfirmTitle: string;
   bulkRedactionConfirmTitle: string;
   confirmAction: string;
+  annotationLimitExceeded: string;
 }
 
 export interface VellumMessages {
