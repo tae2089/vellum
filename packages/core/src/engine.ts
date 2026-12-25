@@ -22,6 +22,7 @@ import type {
   DocumentSource,
   EngineOptions,
   FormField,
+  ImportXfdfOptions,
   LoadDocumentOptions,
   PageLink,
   PageTextContent,
@@ -229,11 +230,11 @@ export class VellumEngine {
   async exportXfdf(): Promise<string> {
     return this.requireAdapter().exportXfdf?.() ?? "";
   }
-  async importXfdf(xfdf: string): Promise<number> {
+  async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
     const adapter = this.requireAdapter();
     if (!adapter.importXfdf)
       throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
-    return adapter.importXfdf(xfdf);
+    return adapter.importXfdf(xfdf, options);
   }
   async exportAnnotationsJson(): Promise<string> {
     return this.requireAdapter().exportAnnotationsJson?.() ?? "[]";

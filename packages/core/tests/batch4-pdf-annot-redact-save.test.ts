@@ -222,10 +222,11 @@ describe("Batch 4 regression tests (#291, #292, #293, #296, #302, #305, #308, #3
       }),
     ).not.toThrow();
 
-    // Every shape/note/stamp border must be stroked-only (fill === 0, stroke === 1).
+    // Every shape/note icon/stamp border must be stroked-only (fill === 0, stroke === 1).
     expect(drawModes.length).toBeGreaterThanOrEqual(3);
     expect(drawModes.every((m) => m.fill === 0 && m.stroke === 1)).toBe(true);
-    expect(textObjects).toEqual(["Keep underlying text visible", "APPROVED"]);
+    // Note renders as a compact icon without printing full note body text (#558).
+    expect(textObjects).toEqual(["APPROVED"]);
   });
 
   it("#292: passes password when reloading temporary PDF for annotation export", () => {

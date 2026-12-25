@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::annotation::Annotation;
+use crate::annotation::{Annotation, AnnotationKind, Point, Rect};
 
 fn remap_index_delete(page_index: u32, deleted: u32) -> Option<u32> {
     match page_index.cmp(&deleted) {
@@ -64,6 +64,109 @@ pub(crate) fn remap_vec_move(items: &mut [Annotation], from: u32, to: u32) {
     for annot in items {
         annot.page_index = remap_index_move(annot.page_index, from, to);
     }
+}
+
+fn rotate_point_cw(pt: Point, delta_degrees: u16) -> Point {
+    match delta_degrees % 360 {
+        90 => Point {
+            x: (1.0 - pt.y).clamp(0.0, 1.0),
+            y: pt.x.clamp(0.0, 1.0),
+        },
+        180 => Point {
+            x: (1.0 - pt.x).clamp(0.0, 1.0),
+            y: (1.0 - pt.y).clamp(0.0, 1.0),
+        },
+        270 => Point {
+            x: pt.y.clamp(0.0, 1.0),
+            y: (1.0 - pt.x).clamp(0.0, 1.0),
+        },
+        _ => pt,
+    }
+}
+
+fn rotate_rect_cw(r: Rect, delta_degrees: u16) -> Rect {
+    match delta_degrees % 360 {
+        90 => Rect {
+            x: (1.0 - (r.y + r.height)).clamp(0.0, 1.0),
+            y: r.x.clamp(0.0, 1.0),
+            width: r.height,
+            height: r.width,
+        },
+        180 => Rect {
+            x: (1.0 - (r.x + r.width)).clamp(0.0, 1.0),
+            y: (1.0 - (r.y + r.height)).clamp(0.0, 1.0),
+            width: r.width,
+            height: r.height,
+        },
+        270 => Rect {
+            x: r.y.clamp(0.0, 1.0),
+            y: (1.0 - (r.x + r.width)).clamp(0.0, 1.0),
+            width: r.height,
+            height: r.width,
+        },
+        _ => r,
+    }
+}
+
+fn rotate_annotation_cw(annot: &mut Annotation, delta_degrees: u16) {
+    let deg = delta_degrees % 360;
+    if deg == 0 {
+        return;
+    }
+    annot.rect = rotate_rect_cw(annot.rect, deg);
+    match &mut annot.kind {
+        AnnotationKind::Highlight { quads }
+        | AnnotationKind::Underline { quads }
+        | AnnotationKind::StrikeOut { quads } => {
+            for q in quads {
+                *q = rotate_rect_cw(*q, deg);
+            }
+        }
+        AnnotationKind::Ink { strokes, .. } => {
+            for stroke in strokes {
+                for pt in stroke {
+                    *pt = rotate_point_cw(*pt, deg);
+                }
+            }
+        }
+        AnnotationKind::Arrow { start, end, .. } => {
+            *start = rotate_point_cw(*start, deg);
+            *end = rotate_point_cw(*end, deg);
+        }
+        AnnotationKind::Polygon { vertices, .. } => {
+            for pt in vertices {
+                *pt = rotate_point_cw(*pt, deg);
+            }
+        }
+        AnnotationKind::Callout { anchor, knee, .. } => {
+            *anchor = rotate_point_cw(*anchor, deg);
+            *knee = rotate_point_cw(*knee, deg);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn remap_vec_rotate(items: &mut [Annotation], page_index: u32, delta_degrees: u16) {
+    for annot in items {
+        if annot.page_index == page_index {
+            rotate_annotation_cw(annot, delta_degrees);
+        }
+    }
+}
+
+pub(crate) fn merge_annotations(
+    existing: &[Annotation],
+    incoming: Vec<Annotation>,
+) -> Vec<Annotation> {
+    let mut next = existing.to_vec();
+    for annot in incoming {
+        if let Some(slot) = next.iter_mut().find(|a| a.id == annot.id) {
+            *slot = annot;
+        } else {
+            next.push(annot);
+        }
+    }
+    next
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +250,35 @@ impl AnnotationCommand {
             Self::ReplaceAll { previous, next } => {
                 remap_vec_move(previous, from, to);
                 remap_vec_move(next, from, to);
+            }
+        }
+    }
+
+    pub fn remap_page_rotate(&mut self, page_index: u32, delta_degrees: u16) {
+        match self {
+            Self::Add { annotation } | Self::Remove { annotation, .. } => {
+                if annotation.page_index == page_index {
+                    rotate_annotation_cw(annotation, delta_degrees);
+                }
+            }
+            Self::RemoveBatch { items } => {
+                for (_, annotation) in items {
+                    if annotation.page_index == page_index {
+                        rotate_annotation_cw(annotation, delta_degrees);
+                    }
+                }
+            }
+            Self::Update { previous, next, .. } => {
+                if previous.page_index == page_index {
+                    rotate_annotation_cw(previous, delta_degrees);
+                }
+                if next.page_index == page_index {
+                    rotate_annotation_cw(next, delta_degrees);
+                }
+            }
+            Self::ReplaceAll { previous, next } => {
+                remap_vec_rotate(previous, page_index, delta_degrees);
+                remap_vec_rotate(next, page_index, delta_degrees);
             }
         }
     }

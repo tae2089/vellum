@@ -1,5 +1,26 @@
+use std::fmt::Write;
+
 use crate::annotation::{AnnotationStatus, Point, Rect};
 use crate::xfdf::{XfdfError, unescape_xml};
+
+pub(crate) fn is_supported_xfdf_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "highlight"
+            | "underline"
+            | "strikeout"
+            | "square"
+            | "line"
+            | "polyline"
+            | "polygon"
+            | "ink"
+            | "freetext"
+            | "text"
+            | "redact"
+            | "watermark"
+            | "stamp"
+    )
+}
 
 pub(crate) fn find_tag_end(raw: &str) -> Option<usize> {
     let mut quote: Option<char> = None;
@@ -206,4 +227,136 @@ pub(crate) fn parse_vertices(body: &str) -> Result<Vec<Point>, XfdfError> {
         });
     }
     Ok(points)
+}
+
+fn strip_markup_to_plain_text(raw: &str) -> String {
+    let normalized = raw
+        .replace("</p>", "\n")
+        .replace("</P>", "\n")
+        .replace("</div>", "\n")
+        .replace("</DIV>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<br>", "\n")
+        .replace("<BR/>", "\n")
+        .replace("<BR />", "\n")
+        .replace("<BR>", "\n");
+    let mut out = String::with_capacity(normalized.len());
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = unescape_xml(&out);
+    decoded
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Extracts plain text from `<contents>`, falling back to stripped `<contents-richtext>`.
+/// Returns `(text, used_richtext_fallback)`.
+pub(crate) fn extract_contents_text(body: &str) -> Option<(String, bool)> {
+    if let Some(plain) = extract_tag_text(body, "contents")
+        && !plain.is_empty()
+    {
+        return Some((plain, false));
+    }
+    if let Some(rich) = extract_tag_text(body, "contents-richtext") {
+        let stripped = strip_markup_to_plain_text(&rich);
+        return Some((stripped, true));
+    }
+    extract_tag_text(body, "contents").map(|plain| (plain, false))
+}
+
+fn parse_pdf_date_to_iso(raw: &str) -> Option<String> {
+    let body = raw.strip_prefix("D:")?;
+    let bytes = body.as_bytes();
+    if bytes.len() < 8 || !bytes[..8].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let y = &body[0..4];
+    let mo = &body[4..6];
+    let d = &body[6..8];
+    let hh = if bytes.len() >= 10 && bytes[8..10].iter().all(u8::is_ascii_digit) {
+        &body[8..10]
+    } else {
+        "00"
+    };
+    let mm = if bytes.len() >= 12 && bytes[10..12].iter().all(u8::is_ascii_digit) {
+        &body[10..12]
+    } else {
+        "00"
+    };
+    let ss = if bytes.len() >= 14 && bytes[12..14].iter().all(u8::is_ascii_digit) {
+        &body[12..14]
+    } else {
+        "00"
+    };
+    let tz_raw = if bytes.len() > 14 { &body[14..] } else { "Z" };
+    let tz = if tz_raw.is_empty() || tz_raw == "Z" || tz_raw == "z" {
+        "Z".to_string()
+    } else if (tz_raw.starts_with('+') || tz_raw.starts_with('-')) && tz_raw.len() >= 3 {
+        let cleaned: String = tz_raw[1..].chars().filter(char::is_ascii_digit).collect();
+        if cleaned.len() >= 4 {
+            format!("{}{}:{}", &tz_raw[..1], &cleaned[..2], &cleaned[2..4])
+        } else {
+            format!("{}{}:00", &tz_raw[..1], &cleaned[..2])
+        }
+    } else {
+        "Z".to_string()
+    };
+    Some(format!("{y}-{mo}-{d}T{hh}:{mm}:{ss}{tz}"))
+}
+
+pub(crate) fn parse_pdf_or_iso_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(iso) = parse_pdf_date_to_iso(trimmed) {
+        return Some(iso);
+    }
+    if trimmed.len() >= 10
+        && trimmed.as_bytes().get(4) == Some(&b'-')
+        && trimmed.as_bytes().get(7) == Some(&b'-')
+    {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+pub(crate) fn format_pdf_date(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("D:") {
+        return trimmed.to_string();
+    }
+    let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() >= 14 {
+        let mut out = format!("D:{}", &digits[..14]);
+        if let Some(tz_pos) = trimmed.find(['Z', 'z', '+', '-']).filter(|&i| i >= 19) {
+            let tz = &trimmed[tz_pos..];
+            if tz.starts_with('Z') || tz.starts_with('z') {
+                out.push('Z');
+            } else {
+                let sign = &tz[..1];
+                let tz_digits: String = tz[1..].chars().filter(char::is_ascii_digit).collect();
+                if tz_digits.len() >= 4 {
+                    let _ = write!(out, "{sign}{}'{}'", &tz_digits[..2], &tz_digits[2..4]);
+                } else if tz_digits.len() >= 2 {
+                    let _ = write!(out, "{sign}{}'00'", &tz_digits[..2]);
+                }
+            }
+        } else {
+            out.push('Z');
+        }
+        return out;
+    }
+    trimmed.to_string()
 }

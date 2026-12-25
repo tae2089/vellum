@@ -68,7 +68,7 @@ describe("AnnotationCollabBridge", () => {
     receiveHandler?.(remote);
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(target.importXfdf).toHaveBeenCalledWith(remote.xfdf);
+    expect(target.importXfdf).toHaveBeenCalledWith(remote.xfdf, { mode: "merge" });
     expect(onRemoteApplied).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(1); // no echo back
 

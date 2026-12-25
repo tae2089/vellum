@@ -51,7 +51,7 @@ export type WorkerRequest =
   | { id: number; type: "redo" }
   | { id: number; type: "getHistoryState" }
   | { id: number; type: "exportXfdf" }
-  | { id: number; type: "importXfdf"; xfdf: string }
+  | { id: number; type: "importXfdf"; xfdf: string; mode?: "merge" | "replace" }
   | { id: number; type: "exportAnnotationsJson" }
   | { id: number; type: "deletePage"; pageIndex: number }
   | { id: number; type: "rotatePage"; pageIndex: number; deltaDegrees: 90 | 180 | 270 }

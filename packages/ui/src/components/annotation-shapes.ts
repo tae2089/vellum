@@ -107,17 +107,16 @@ export function renderExtendedShape(
         .map((p) => toDisplayPoint(p, rotation))
         .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
         .join(" ");
+      const stroke = toRgba(annot.color);
+      const sw = Math.max(0.4, annot.kind.strokeWidth * 100).toFixed(2);
+      const isOpen = annot.kind.closed === false;
       return html`
-        <svg class="annot-svg ${selectedClass}" viewBox="0 0 100 100" preserveAspectRatio="none" data-annot-id=${annot.id} data-annot-type="polygon">
-          ${svg`
-            <polygon
-              points=${pts}
-              fill="none"
-              stroke=${toRgba(annot.color)}
-              stroke-width=${Math.max(0.4, annot.kind.strokeWidth * 100).toFixed(2)}
-              @click=${selectClick}
-            />
-          `}
+        <svg class="annot-svg ${selectedClass}" viewBox="0 0 100 100" preserveAspectRatio="none" data-annot-id=${annot.id} data-annot-type=${isOpen ? "polyline" : "polygon"}>
+          ${
+            isOpen
+              ? svg`<polyline points=${pts} fill="none" stroke=${stroke} stroke-width=${sw} @click=${selectClick} />`
+              : svg`<polygon points=${pts} fill="none" stroke=${stroke} stroke-width=${sw} @click=${selectClick} />`
+          }
         </svg>
       `;
     }

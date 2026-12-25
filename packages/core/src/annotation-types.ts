@@ -35,7 +35,7 @@ export type AnnotationKind =
   | { type: "watermark"; text: string; opacity: number; rotationDeg: number }
   | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; strokeWidth: number }
   | { type: "cloud"; strokeWidth: number }
-  | { type: "polygon"; vertices: AnnotationPoint[]; strokeWidth: number }
+  | { type: "polygon"; vertices: AnnotationPoint[]; strokeWidth: number; closed?: boolean }
   | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };
 
 export interface Annotation {

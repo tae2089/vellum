@@ -8,6 +8,12 @@ import type {
   AnnotationStatus,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
+import type { ImportXfdfOptions, PageInfo } from "../types.js";
+import {
+  normalizeXfdfBodyForPageSizes,
+  rotateAnnotationCoords,
+  serializeAnnotationsToPdfXfdf,
+} from "./annotation-store-xfdf.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked } from "./wasm-memory.js";
 
@@ -26,7 +32,7 @@ type RustAnnotationKind =
   | { type: "watermark"; text: string; opacity: number; rotation_deg: number }
   | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; stroke_width: number }
   | { type: "cloud"; stroke_width: number }
-  | { type: "polygon"; vertices: AnnotationPoint[]; stroke_width: number }
+  | { type: "polygon"; vertices: AnnotationPoint[]; stroke_width: number; closed?: boolean }
   | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };
 
 interface RustAnnotation {
@@ -78,7 +84,12 @@ function toRustKind(kind: AnnotationKind): RustAnnotationKind {
     case "cloud":
       return { type: "cloud", stroke_width: kind.strokeWidth };
     case "polygon":
-      return { type: "polygon", vertices: kind.vertices, stroke_width: kind.strokeWidth };
+      return {
+        type: "polygon",
+        vertices: kind.vertices,
+        stroke_width: kind.strokeWidth,
+        ...(kind.closed !== undefined ? { closed: kind.closed } : {}),
+      };
     case "callout":
       return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
     default:
@@ -122,7 +133,12 @@ function fromRustKind(kind: RustAnnotationKind): AnnotationKind {
     case "cloud":
       return { type: "cloud", strokeWidth: kind.stroke_width };
     case "polygon":
-      return { type: "polygon", vertices: kind.vertices, strokeWidth: kind.stroke_width };
+      return {
+        type: "polygon",
+        vertices: kind.vertices,
+        strokeWidth: kind.stroke_width,
+        ...(kind.closed !== undefined ? { closed: kind.closed } : {}),
+      };
     case "callout":
       return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
     default:
@@ -232,22 +248,90 @@ export function listStoreAnnotations(core: VellumCoreModule, storeHandle: number
   return parsed.map(fromRustAnnotation);
 }
 
-export function exportStoreXfdf(core: VellumCoreModule, storeHandle: number): string {
-  const ptr = core._vellum_rs_store_export_xfdf(storeHandle);
-  return readAndFreeString(core, ptr);
+export function exportStoreXfdf(
+  core: VellumCoreModule,
+  storeHandle: number,
+  pages: PageInfo[] = [],
+): string {
+  if (typeof core._vellum_rs_store_export_xfdf_with_page_sizes === "function") {
+    const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
+    try {
+      const ptr = core._vellum_rs_store_export_xfdf_with_page_sizes(storeHandle, sizesPtr);
+      return readAndFreeString(core, ptr);
+    } finally {
+      core._free(sizesPtr);
+    }
+  }
+  return serializeAnnotationsToPdfXfdf(listStoreAnnotations(core, storeHandle), pages);
 }
 
-export function importStoreXfdf(core: VellumCoreModule, storeHandle: number, xfdf: string): number {
-  const xfdfPtr = allocCoreUtf8(core, xfdf);
+export function importStoreXfdf(
+  core: VellumCoreModule,
+  storeHandle: number,
+  xfdf: string,
+  pages: PageInfo[] = [],
+  options?: ImportXfdfOptions,
+): number {
+  const replace = options?.mode === "replace" ? 1 : 0;
+  if (typeof core._vellum_rs_store_import_xfdf_with_page_sizes === "function") {
+    const xfdfPtr = allocCoreUtf8(core, xfdf);
+    const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
+    try {
+      const count = core._vellum_rs_store_import_xfdf_with_page_sizes(
+        storeHandle,
+        xfdfPtr,
+        sizesPtr,
+        replace,
+      );
+      if (count < 0) {
+        throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
+      }
+      return count;
+    } finally {
+      core._free(xfdfPtr);
+      core._free(sizesPtr);
+    }
+  }
+  // Prebuilt WASM fallback (#516, #517): normalize PDF coords per page and merge by default.
+  const existing = replace ? [] : listStoreAnnotations(core, storeHandle);
+  const normalizedXfdf = normalizeXfdfBodyForPageSizes(xfdf, pages);
+  const xfdfPtr = allocCoreUtf8(core, normalizedXfdf);
   try {
     const count = core._vellum_rs_store_import_xfdf(storeHandle, xfdfPtr);
     if (count < 0) {
       throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
     }
+    if (existing.length > 0) {
+      const incoming = listStoreAnnotations(core, storeHandle);
+      const merged = [...existing];
+      for (const item of incoming) {
+        const idx = merged.findIndex((a) => a.id === item.id);
+        if (idx >= 0) merged[idx] = item;
+        else merged.push(item);
+      }
+      replaceStoreAnnotationsCleanly(core, storeHandle, merged);
+    }
     return count;
   } finally {
     core._free(xfdfPtr);
   }
+}
+
+export function remapStoreAnnotationsForRotatePage(
+  core: VellumCoreModule,
+  storeHandle: number,
+  pageIndex: number,
+  deltaDegrees: 90 | 180 | 270,
+): void {
+  if (typeof core._vellum_rs_store_remap_rotate_page === "function") {
+    core._vellum_rs_store_remap_rotate_page(storeHandle, pageIndex, deltaDegrees);
+    return;
+  }
+  const annotations = listStoreAnnotations(core, storeHandle);
+  const remapped = annotations.map((a) =>
+    a.pageIndex === pageIndex ? rotateAnnotationCoords(a, deltaDegrees) : a,
+  );
+  replaceStoreAnnotationsCleanly(core, storeHandle, remapped);
 }
 
 function replaceStoreAnnotationsCleanly(

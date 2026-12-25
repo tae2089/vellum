@@ -75,6 +75,21 @@ fn norm_point(pt: Point, pw: f32, ph: f32) -> Point {
     }
 }
 
+pub(crate) fn denorm_rect(rect: Rect, pw: f32, ph: f32) -> (f32, f32, f32, f32) {
+    let x1 = rect.x * pw;
+    let x2 = (rect.x + rect.width) * pw;
+    let y_bottom = ph - (rect.y + rect.height) * ph;
+    let y_top = ph - rect.y * ph;
+    (x1, y_bottom, x2, y_top)
+}
+
+pub(crate) fn denorm_point(pt: Point, pw: f32, ph: f32) -> Point {
+    Point {
+        x: pt.x * pw,
+        y: ph - pt.y * ph,
+    }
+}
+
 pub(crate) fn normalize_annotation_coords(
     annot: &mut Annotation,
     page_width: f32,

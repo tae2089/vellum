@@ -184,7 +184,10 @@ describe("AnnotationStoreBridge", () => {
     expect(redoStore(core, 1)).toBe(true);
     expect(listStoreAnnotations(core, 1)).toEqual([updated]);
 
-    expect(exportStoreXfdf(core, 1)).toContain("<count>1</count>");
+    const exportedXfdf = exportStoreXfdf(core, 1);
+    expect(exportedXfdf).toContain('<square page="0" name="ink-1"');
+    expect(exportedXfdf).toContain('rect="61.2000,554.4000,244.8000,633.6000"');
+    expect(exportedXfdf).toContain('title="김철수"');
     expect(importStoreXfdf(core, 1, "<xfdf><annots/></xfdf>")).toBe(1);
     expect(removeStoreAnnotation(core, 1, "ink-1")).toBe(true);
     expect(clearStoreAnnotations(core, 1)).toBe(false);

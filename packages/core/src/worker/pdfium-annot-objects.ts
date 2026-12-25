@@ -10,6 +10,11 @@ import {
   isNonAsciiText,
   resolveStrokeWidthPt,
 } from "./pdfium-annot-appearance.js";
+import {
+  buildCalloutLeaderObjects,
+  buildNoteIconObjects,
+  buildWatermarkObjects,
+} from "./pdfium-annot-visuals.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -263,7 +268,7 @@ function createShapeAnnotationObjects(
       pts,
       color,
       resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
-      true,
+      kind.closed !== false,
     );
     return path ? [path] : [];
   }
@@ -318,12 +323,20 @@ function appendTextLabelObject(
 function createTextAnnotationObjects(
   pdfium: ExtendedAnnotPdfiumModule,
   docHandle: number,
+  page: number,
+  pageInfo: PageInfo,
   box: PdfBox,
   annotation: Annotation,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): number[] {
   // Never paint an opaque filled box that hides underlying page content (#291).
   const { kind, color } = annotation;
+  if (kind.type === "watermark") {
+    return buildWatermarkObjects(pdfium, docHandle, pageInfo, annotation);
+  }
+  if (kind.type === "note") {
+    return buildNoteIconObjects(pdfium, box, color);
+  }
   const imageUrl =
     kind.type === "signature" || kind.type === "stamp" ? (kind.imageDataUrl ?? null) : null;
   const decoded = imageUrl ? decodedImages?.get(imageUrl) : undefined;
@@ -332,10 +345,19 @@ function createTextAnnotationObjects(
     if (imgObj) return [imgObj];
   }
   const objs: number[] = [];
-  if (kind.type !== "watermark") {
-    const border = createStrokedRectObj(pdfium, box, color, 1);
-    if (border) objs.push(border);
+  if (kind.type === "callout") {
+    objs.push(
+      ...buildCalloutLeaderObjects(
+        pdfium,
+        box,
+        toPdfPoint(pdfium, page, kind.anchor, pageInfo),
+        toPdfPoint(pdfium, page, kind.knee, pageInfo),
+        color,
+      ),
+    );
   }
+  const border = createStrokedRectObj(pdfium, box, color, 1);
+  if (border) objs.push(border);
   const label = getAnnotationContents(annotation);
   if (label) appendTextLabelObject(pdfium, docHandle, box, annotation, label, objs);
   return objs;
@@ -353,11 +375,13 @@ export function createAnnotationPageObjects(
   annotation: Annotation,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): number[] {
+  // Replies never render directly on page content when flattened (#558).
+  if (annotation.inReplyTo) return [];
   const markup = createMarkupPageObjects(pdfium, page, pageInfo, annotation);
   if (markup.length > 0) return markup;
   const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
   return (
     createShapeAnnotationObjects(pdfium, page, pageInfo, annotation, box) ??
-    createTextAnnotationObjects(pdfium, docHandle, box, annotation, decodedImages)
+    createTextAnnotationObjects(pdfium, docHandle, page, pageInfo, box, annotation, decodedImages)
   );
 }

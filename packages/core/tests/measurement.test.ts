@@ -97,4 +97,67 @@ describe("measurement", () => {
     expect(first?.id).toBe("good");
     expect(first ? formatMeasurement(first) : "").toBe("5.00 mm");
   });
+
+  it("rejects non-string labels and invalid point counts per measurement kind (#545)", () => {
+    const json = JSON.stringify({
+      version: 1,
+      measurements: [
+        {
+          id: "num-label",
+          pageIndex: 0,
+          kind: "distance",
+          points: [
+            { x: 0, y: 0 },
+            { x: 3, y: 4 },
+          ],
+          scale: { pixelsPerUnit: 1, unit: "mm" },
+          label: 23,
+        },
+        {
+          id: "dist-0",
+          pageIndex: 0,
+          kind: "distance",
+          points: [],
+          scale: { pixelsPerUnit: 1, unit: "mm" },
+        },
+        {
+          id: "dist-3",
+          pageIndex: 0,
+          kind: "distance",
+          points: [
+            { x: 0, y: 0 },
+            { x: 3, y: 4 },
+            { x: 3, y: 10 },
+          ],
+          scale: { pixelsPerUnit: 1, unit: "mm" },
+        },
+        {
+          id: "area-2",
+          pageIndex: 0,
+          kind: "area",
+          points: [
+            { x: 0, y: 0 },
+            { x: 3, y: 4 },
+          ],
+          scale: { pixelsPerUnit: 1, unit: "mm" },
+        },
+        {
+          id: "valid-dist",
+          pageIndex: 0,
+          kind: "distance",
+          points: [
+            { x: 0, y: 0 },
+            { x: 3, y: 4 },
+          ],
+          scale: { pixelsPerUnit: 1, unit: "mm" },
+          label: "Line A",
+        },
+      ],
+    });
+    const imported = importMeasurementsJson(json);
+    expect(imported).toHaveLength(1);
+    expect(imported[0]?.id).toBe("valid-dist");
+    expect(formatMeasurement(imported[0])).toBe("5.00 mm");
+    expect(exportMeasurementsXfdf(imported)).toContain('title="Line A"');
+  });
 });

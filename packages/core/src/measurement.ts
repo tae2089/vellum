@@ -134,6 +134,12 @@ function isValidScale(value: unknown): value is MeasurementScale {
   );
 }
 
+function hasValidPointCount(kind: MeasurementKind, length: number): boolean {
+  if (kind === "distance") return length === 2;
+  if (kind === "perimeter") return length >= 2;
+  return length >= 3;
+}
+
 function isValidMeasurementItem(item: unknown): item is MeasurementItem {
   if (typeof item !== "object" || item === null) return false;
   const m = item as MeasurementItem;
@@ -145,8 +151,11 @@ function isValidMeasurementItem(item: unknown): item is MeasurementItem {
     m.pageIndex >= 0 &&
     VALID_MEASUREMENT_KINDS.has(m.kind) &&
     Array.isArray(m.points) &&
+    hasValidPointCount(m.kind, m.points.length) &&
     m.points.every(isValidPoint) &&
-    isValidScale(m.scale)
+    isValidScale(m.scale) &&
+    (m.label === undefined || typeof m.label === "string") &&
+    (m.color === undefined || typeof m.color === "string")
   );
 }
 
@@ -157,7 +166,7 @@ export function importMeasurementsJson(json: string): MeasurementItem[] {
 }
 
 function escapeXmlAttr(value: string): string {
-  return value
+  return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
