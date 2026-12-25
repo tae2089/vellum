@@ -1,7 +1,13 @@
+export interface TextRun {
+  text: string;
+  bold?: boolean;
+}
+
 export interface FormattedTextLine {
   text: string;
   size: number;
   bold?: boolean;
+  runs?: TextRun[];
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -34,26 +40,105 @@ export function decodeHtmlEntities(input: string): string {
   });
 }
 
-/** Strips inline Markdown markers (`**bold**`, `__bold__`, `*italic*`, `` `code` ``) and detects bold lines (#802). */
-export function stripInlineMarkdown(line: string): { text: string; bold: boolean } {
-  const hasBold = /\*\*[^*]+\*\*|__[^_]+__/.test(line);
-  const text = line
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/`([^`]+)`/g, "$1");
-  return { text, bold: hasBold };
+function readInlineCodeEnd(line: string, start: number): number {
+  return line.indexOf("`", start + 1);
 }
 
-function estimateCharWidth(ch: string, fontSize: number): number {
+function readEmphasisEnd(line: string, start: number, marker: string): number {
+  const after = line[start + marker.length];
+  if (!after || /\s/.test(after)) return -1;
+  let from = start + marker.length + 1;
+  while (from <= line.length - marker.length) {
+    const end = line.indexOf(marker, from);
+    if (end < 0) return -1;
+    const prev = line[end - 1];
+    if (prev && !/\s/.test(prev)) return end;
+    from = end + 1;
+  }
+  return -1;
+}
+
+function pushRun(runs: TextRun[], text: string, bold: boolean): void {
+  if (!text) return;
+  const last = runs.at(-1);
+  if (last && Boolean(last.bold) === bold) {
+    last.text += text;
+  } else {
+    runs.push(bold ? { text, bold: true } : { text });
+  }
+}
+
+/**
+ * Parses inline Markdown into bold/plain runs while preserving code spans verbatim
+ * (e.g. `` `a*b*c` ``) and space-surrounded multiplication operators (`2 * 3 * 4`) (#994, #1000).
+ */
+export function parseInlineMarkdownRuns(line: string): TextRun[] {
+  const runs: TextRun[] = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i] ?? "";
+    if (ch === "`") {
+      const end = readInlineCodeEnd(line, i);
+      if (end > i + 1) {
+        pushRun(runs, line.slice(i + 1, end), false);
+        i = end + 1;
+        continue;
+      }
+    }
+    if (line.startsWith("**", i) || line.startsWith("__", i)) {
+      const marker = line.slice(i, i + 2);
+      const end = readEmphasisEnd(line, i, marker);
+      if (end > i + 2) {
+        pushRun(runs, line.slice(i + 2, end), true);
+        i = end + 2;
+        continue;
+      }
+    }
+    if (ch === "*") {
+      const end = readEmphasisEnd(line, i, "*");
+      if (end > i + 1) {
+        pushRun(runs, line.slice(i + 1, end), false);
+        i = end + 1;
+        continue;
+      }
+    }
+    pushRun(runs, ch, false);
+    i += 1;
+  }
+  return runs;
+}
+
+/** Strips inline Markdown markers (`**bold**`, `__bold__`, `*italic*`, `` `code` ``) preserving runs (#802, #994, #1000). */
+export function stripInlineMarkdown(line: string): {
+  text: string;
+  bold: boolean;
+  runs: TextRun[];
+} {
+  const runs = parseInlineMarkdownRuns(line);
+  const text = runs.map((r) => r.text).join("");
+  const allBold = runs.length > 0 && runs.every((r) => r.bold);
+  return { text, bold: allBold, runs };
+}
+
+/**
+ * Helvetica glyph advance approximations (in 1000-unit em fractions) so uppercase ASCII
+ * lines (`A`, `X`, `W`, `M`, ...) wrap accurately inside PDF page margins (#999).
+ */
+export function estimateCharWidth(ch: string, fontSize: number): number {
   const code = ch.charCodeAt(0);
-  if (code > 0xff) return fontSize * 0.98;
-  if ("il.,:;!'|".includes(ch)) return fontSize * 0.28;
-  if ("mwMW@".includes(ch)) return fontSize * 0.82;
-  return fontSize * 0.54;
+  if (code > 0xff) return fontSize * 1.0;
+  if ("WM".includes(ch)) return fontSize * (ch === "W" ? 0.96 : 0.86);
+  if ("@m%".includes(ch)) return fontSize * 0.88;
+  if ("QGOCDHNRU".includes(ch)) return fontSize * 0.78;
+  if ("ABEKPVXYZ".includes(ch)) return fontSize * 0.72;
+  if ("FLSTJ".includes(ch)) return fontSize * 0.62;
+  if ("w".includes(ch)) return fontSize * 0.76;
+  if ("il.,:;!'|Ijtfr".includes(ch)) return fontSize * 0.34;
+  if (code >= 0x41 && code <= 0x5a) return fontSize * 0.72;
+  return fontSize * 0.58;
 }
 
-function widthOfString(s: string, fontSize: number): number {
+export function widthOfString(s: string, fontSize: number): number {
   let w = 0;
   for (const c of s) w += estimateCharWidth(c, fontSize);
   return w;
@@ -67,7 +152,7 @@ function breakLineAtLimit(cur: string, ch: string): { head: string; tail: string
   return { head: cur.trimEnd(), tail: ch === " " ? "" : ch };
 }
 
-/** Wraps text (including CJK & long unbroken tokens) to fit `maxWidthPt` (#802). */
+/** Wraps text (including CJK & long uppercase tokens) to fit `maxWidthPt` (#802, #999). */
 export function wrapTextToWidth(text: string, fontSize: number, maxWidthPt: number): string[] {
   if (!text) return [""];
   const limit = Math.max(fontSize * 2, maxWidthPt);
@@ -91,18 +176,55 @@ export function wrapTextToWidth(text: string, fontSize: number, maxWidthPt: numb
   return lines;
 }
 
+/** Splits inline `TextRun[]` along the line breaks produced by `wrapTextToWidth` (#1000). */
+export function wrapRunsToWidth(
+  runs: readonly TextRun[],
+  fontSize: number,
+  maxWidthPt: number,
+): TextRun[][] {
+  const full = runs.map((r) => r.text).join("");
+  const wrapped = wrapTextToWidth(full, fontSize, maxWidthPt);
+  if (wrapped.length === 1 && runs.length > 0) return [runs.map((r) => ({ ...r }))];
+  const perCharBold: boolean[] = [];
+  for (const r of runs) {
+    for (let k = 0; k < r.text.length; k++) perCharBold.push(Boolean(r.bold));
+  }
+  let pos = 0;
+  return wrapped.map((line) => {
+    while (pos < full.length && full[pos] === " " && !line.startsWith(" ")) pos += 1;
+    const out: TextRun[] = [];
+    for (let k = 0; k < line.length; k++) {
+      pushRun(out, line[k] ?? "", perCharBold[pos + k] ?? false);
+    }
+    pos += line.length;
+    return out;
+  });
+}
+
 interface CsvState {
   rows: string[][];
   row: string[];
   cell: string;
   inQuotes: boolean;
+  wasQuoted: boolean;
+  rowHasExplicitDelimiter: boolean;
+}
+
+function finalizeCsvCell(st: CsvState): void {
+  st.row.push(st.wasQuoted ? st.cell : st.cell.trim());
+  st.cell = "";
+  st.wasQuoted = false;
 }
 
 function flushCsvRow(st: CsvState): void {
-  st.row.push(st.cell.trim());
-  st.cell = "";
-  if (st.row.some((c) => c.length > 0)) st.rows.push(st.row);
+  finalizeCsvCell(st);
+  // Keep explicit delimiter-only blank rows (e.g. ",") and quoted-whitespace rows,
+  // while skipping trailing empty EOF newlines (#997).
+  if (st.rowHasExplicitDelimiter || st.row.some((c) => c.length > 0)) {
+    st.rows.push(st.row);
+  }
   st.row = [];
+  st.rowHasExplicitDelimiter = false;
 }
 
 function stepCsvChar(csv: string, i: number, st: CsvState): number {
@@ -116,10 +238,12 @@ function stepCsvChar(csv: string, i: number, st: CsvState): number {
     else st.cell += ch;
     return i;
   }
-  if (ch === '"') st.inQuotes = true;
-  else if (ch === ",") {
-    st.row.push(st.cell.trim());
-    st.cell = "";
+  if (ch === '"') {
+    st.inQuotes = true;
+    st.wasQuoted = true;
+  } else if (ch === ",") {
+    st.rowHasExplicitDelimiter = true;
+    finalizeCsvCell(st);
   } else if (ch === "\n" || ch === "\r") {
     flushCsvRow(st);
     return ch === "\r" && csv[i + 1] === "\n" ? i + 1 : i;
@@ -129,9 +253,16 @@ function stepCsvChar(csv: string, i: number, st: CsvState): number {
   return i;
 }
 
-/** Parses RFC 4180 CSV text handling quoted fields, escaped quotes, and embedded newlines (#802). */
+/** Parses RFC 4180 CSV preserving quoted whitespace and explicit blank delimiter rows (#802, #997). */
 export function parseCsvRows(csv: string): string[][] {
-  const st: CsvState = { rows: [], row: [], cell: "", inQuotes: false };
+  const st: CsvState = {
+    rows: [],
+    row: [],
+    cell: "",
+    inQuotes: false,
+    wasQuoted: false,
+    rowHasExplicitDelimiter: false,
+  };
   for (let i = 0; i < csv.length; i++) {
     i = stepCsvChar(csv, i, st);
   }

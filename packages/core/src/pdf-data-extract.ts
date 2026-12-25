@@ -107,29 +107,85 @@ function tryExtractKeyValue(row: GroupedRow): ExtractedKeyValue | null {
   return null;
 }
 
-function alignRowToHeaders(
-  headers: readonly { x: number }[],
-  rowCells: readonly { x: number; text: string }[],
+function cellDistanceToHeader(
+  h: { x: number; endX: number },
+  c: { x: number; endX: number },
+): number {
+  const leftDist = Math.abs(h.x - c.x);
+  const rightDist = Math.abs(h.endX - c.endX);
+  const hMid = (h.x + h.endX) / 2;
+  const cMid = (c.x + c.endX) / 2;
+  const midDist = Math.abs(hMid - cMid);
+  const overlap = Math.min(h.endX, c.endX) - Math.max(h.x, c.x);
+  const gapDist = overlap >= 0 ? 0 : -overlap;
+  return Math.min(leftDist, rightDist, midDist, gapDist);
+}
+
+function relaxDpCell(
+  dp: number[][],
+  choice: number[][],
+  i: number,
+  j: number,
+  dist: number,
   tol: number,
+): void {
+  const inf = Number.POSITIVE_INFINITY;
+  let best = dp[i]?.[j - 1] ?? inf;
+  let picked = choice[i]?.[j - 1] ?? -1;
+  const prev = dp[i - 1]?.[j - 1] ?? inf;
+  if (dist <= tol && prev + dist < best) {
+    best = prev + dist;
+    picked = j - 1;
+  }
+  const rowDp = dp[i];
+  const rowChoice = choice[i];
+  if (rowDp) rowDp[j] = best;
+  if (rowChoice) rowChoice[j] = picked;
+}
+
+function backtrackAlignedRow(
+  choice: number[][],
+  rowCells: readonly { text: string }[],
+  m: number,
 ): string[] | null {
-  if (headers.length < 2 || rowCells.length === 0 || rowCells.length > headers.length) return null;
-  const filled = new Array<string>(headers.length).fill("");
-  let minCol = 0;
-  for (const cell of rowCells) {
-    let bestCol = -1;
-    let bestDist = tol + 1;
-    for (let c = minCol; c < headers.length; c++) {
-      const dist = Math.abs(cell.x - (headers[c]?.x ?? 0));
-      if (dist <= tol && dist < bestDist) {
-        bestDist = dist;
-        bestCol = c;
-      }
-    }
-    if (bestCol < 0) return null;
-    filled[bestCol] = cell.text;
-    minCol = bestCol + 1;
+  const filled = new Array<string>(m).fill("");
+  let col = m;
+  for (let i = rowCells.length; i >= 1; i--) {
+    const assigned = choice[i]?.[col] ?? -1;
+    if (assigned < 0) return null;
+    filled[assigned] = rowCells[i - 1]?.text ?? "";
+    col = assigned;
   }
   return filled;
+}
+
+/**
+ * Order-preserving DP column alignment supporting uniform shifts within `tol` (#998)
+ * and right-aligned / center-aligned / overlapping columns (#1031).
+ */
+function alignRowToHeaders(
+  headers: readonly { x: number; endX: number }[],
+  rowCells: readonly { x: number; endX: number; text: string }[],
+  tol: number,
+): string[] | null {
+  const k = rowCells.length;
+  const m = headers.length;
+  if (m < 2 || k === 0 || k > m) return null;
+  const inf = Number.POSITIVE_INFINITY;
+  const dp: number[][] = Array.from({ length: k + 1 }, () => new Array<number>(m + 1).fill(inf));
+  const choice: number[][] = Array.from({ length: k + 1 }, () => new Array<number>(m + 1).fill(-1));
+  if (dp[0]) dp[0].fill(0);
+
+  for (let i = 1; i <= k; i++) {
+    const cell = rowCells[i - 1];
+    if (!cell) return null;
+    for (let j = i; j <= m; j++) {
+      const header = headers[j - 1];
+      if (!header) continue;
+      relaxDpCell(dp, choice, i, j, cellDistanceToHeader(header, cell), tol);
+    }
+  }
+  return Number.isFinite(dp[k]?.[m] ?? inf) ? backtrackAlignedRow(choice, rowCells, m) : null;
 }
 
 function measureTableRun(
