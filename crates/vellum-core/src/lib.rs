@@ -1,15 +1,18 @@
 pub mod annotation;
+pub mod binary_diff;
 mod cms_parse;
 pub mod cms_verify;
 pub mod compliance;
 pub mod content_stream;
 pub mod document;
+pub mod dxf_stream;
 pub mod history;
 pub mod image_url;
 mod mini_regex;
 mod mini_regex_parse;
 pub mod office;
 pub mod ooxml_stream;
+pub mod pdf_crypto;
 pub mod pdf_gc;
 pub mod pptx_stream;
 pub mod search;
@@ -19,6 +22,7 @@ pub mod sha256;
 mod signature_multi;
 mod signature_scan;
 pub mod signature_verify;
+pub mod tiff_dicom;
 pub mod x509;
 mod x509_chain;
 mod x509_verify;
@@ -31,6 +35,10 @@ pub mod xml_stream;
 pub(crate) mod zlib_inflate;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
+pub use binary_diff::{
+    BinaryDiffError, BinaryVisualDiff, DiffOpKind, TextDiffOp, TextDiffReport, VisualDiffSummary,
+    diff_rgba_buffers, diff_text_lines_linear,
+};
 pub use cms_verify::{CmsVerifyOutcome, verify_cms_signature};
 pub use compliance::{
     ComplianceIssue, ComplianceProfile, ComplianceSeverity, PdfComplianceReport,
@@ -38,6 +46,9 @@ pub use compliance::{
 };
 pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
+pub use dxf_stream::{
+    DxfPoint, DxfStreamDocument, DxfStreamEntity, DxfStreamError, parse_dxf_stream,
+};
 pub use history::AnnotationCommand;
 pub use image_url::is_safe_annotation_image_data_url;
 pub use office::{
@@ -46,6 +57,7 @@ pub use office::{
 pub use ooxml_stream::{
     DocxStreamBlock, DocxStreamDocument, StreamRun, StreamRunStyle, parse_docx_stream_xml,
 };
+pub use pdf_crypto::{PdfCryptoError, decrypt_aes_cbc, encrypt_aes_cbc, encrypt_rc4};
 pub use pdf_gc::{DuplicateStreamMapping, PdfGcReport, analyze_pdf_gc};
 pub use pptx_stream::{
     PptxStreamImage, PptxStreamSlide, PptxStreamTable, PptxStreamTextBox, parse_pptx_stream_xml,
@@ -54,6 +66,9 @@ pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
 pub use signature_verify::{
     PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures, verify_pdf_signatures_with_options,
+};
+pub use tiff_dicom::{
+    DecodedTiffPage, MediaDecoderError, apply_dicom_lut16_rgba, decode_tiff_page,
 };
 pub use x509::{
     CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,

@@ -52,6 +52,15 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 39 — Rust WASM Binary Crypto, Diff & TIFF/DICOM/DXF Decoders (`#851`–`#855`)
+
+| Component                   | Module                                   | Key Behavior / Budget                                                                                                              |
+| --------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **PDF RC4/AES-CBC Crypto**  | `crates/vellum-core/src/pdf_crypto.rs`   | Pure-Rust RC4-128 & FIPS-197 AES-128/256-CBC (PKCS#7, IV prepended), `MAX_CRYPTO_INPUT_BYTES = 128 MiB`.                           |
+| **RGBA & Linear Text Diff** | `crates/vellum-core/src/binary_diff.rs`  | Overflow-checked RGBA heatmap (`MAX_DIFF_PIXELS = 32M`) + Hirschberg linear-space LCS text diff (`MAX_DIFF_TOKENS = 20,000`).      |
+| **TIFF & DICOM LUT16**      | `crates/vellum-core/src/tiff_dicom.rs`   | Lazy single-page TIFF IFD decoder (Uncompressed/PackBits, cycle guard `1024`) + 65,536-entry DICOM 16-bit Window/Level LUT → RGBA. |
+| **Streaming DXF & Bridge**  | `dxf_stream.rs`, `binary-wasm-bridge.ts` | Single-pass DXF parser (`MAX_DXF_ENTITIES = 200k`) + Worker bridge (`32 KiB` threshold, `checkedMalloc`, automatic TS fallback).   |
+
 ## Phase 38 — Rust WASM Streaming OOXML (`XLSX`/`DOCX`/`PPTX`) Parser (`#846`–`#850`)
 
 | Component                    | Module                                           | Key Behavior / Budget                                                                                                                    |

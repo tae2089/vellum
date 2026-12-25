@@ -10,10 +10,12 @@ use std::os::raw::c_char;
 
 use vellum_core::{Annotation, AnnotationStore, ENGINE_VERSION, export_xfdf, import_xfdf};
 
+mod binary_ffi;
 mod office_ffi;
 mod search_ffi;
 mod security_ffi;
 mod xfdf_ffi;
+pub use binary_ffi::*;
 pub use office_ffi::{
     vellum_rs_parse_docx_stream_xml, vellum_rs_parse_office_xml, vellum_rs_parse_pptx_slide_xml,
     vellum_rs_parse_xlsx_shared_strings_xml, vellum_rs_parse_xlsx_sheet_xml,

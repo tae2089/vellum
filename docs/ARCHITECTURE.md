@@ -218,6 +218,9 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Zero-DOM byte-slice streaming XML tokenizer (`xml_stream.rs` with depth/entity/size bounds), streaming XLSX (`xlsx_stream.rs`), DOCX (`ooxml_stream.rs`), and PPTX (`pptx_stream.rs`) parsers
   - C ABI FFI exports (`vellum_rs_parse_xlsx_shared_strings_xml`, `vellum_rs_parse_xlsx_sheet_xml`, `vellum_rs_parse_docx_stream_xml`, `vellum_rs_parse_pptx_slide_xml`) in `crates/vellum-wasm/src/office_ffi.rs`
   - Office Worker ↔ `vellum_core.wasm` bridge (`office-wasm-bridge.ts`, `initOfficeWasmOffThread`) with `64 KiB` threshold routing and automatic TS parser fallback
+- **Phase 39 — Rust WASM Binary Crypto, Diff & TIFF/DICOM/DXF Decoders** (Done)
+  - Pure-Rust RC4-128 & AES-128/256-CBC (`pdf_crypto.rs`), RGBA diff heatmap & Hirschberg linear LCS text diff (`binary_diff.rs`), lazy TIFF IFD & DICOM 16-bit LUT (`tiff_dicom.rs`), and single-pass DXF parser (`dxf_stream.rs`)
+  - C ABI FFI exports in `crates/vellum-wasm/src/binary_ffi.rs` and Worker bridge `packages/core/src/worker/binary-wasm-bridge.ts` with `32 KiB` threshold routing and automatic TS fallback
 
 ### Future Roadmap
 
