@@ -17,6 +17,12 @@ import type {
   SearchResult,
 } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
+import type { HwpEditOperation, HwpEditResult } from "../worker/hwp-edit-ops.js";
+import {
+  convertHwpPagesToPdfBytes,
+  type HwpExportOptions,
+  type HwpExportResult,
+} from "../worker/hwp-export-ops.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -27,6 +33,8 @@ export interface HwpWorkerClientLike {
   renderPageSvg(pageIndex: number): Promise<string>;
   getPageText(pageIndex: number): Promise<PageTextContent>;
   search(query: string, options?: SearchOptions): Promise<SearchResult>;
+  applyEdit?(command: HwpEditOperation): Promise<HwpEditResult>;
+  exportDocument?(options: HwpExportOptions): Promise<HwpExportResult>;
   dispose(): void;
 }
 
@@ -179,6 +187,37 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     this.ensureLoaded();
     return this.workerClient.search(query, options);
+  }
+
+  async applyEdit(command: HwpEditOperation): Promise<HwpEditResult> {
+    this.ensureLoaded();
+    if (!this.workerClient.applyEdit) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "HWP worker does not support editing.");
+    }
+    return this.workerClient.applyEdit(command);
+  }
+
+  async exportDocument(options: HwpExportOptions): Promise<HwpExportResult> {
+    this.ensureLoaded();
+    if (!this.workerClient.exportDocument) {
+      throw new VellumError("PAGE_OPERATION_FAILED", "HWP worker does not support export.");
+    }
+    return this.workerClient.exportDocument(options);
+  }
+
+  async exportToPdfBytes(): Promise<Uint8Array> {
+    this.ensureLoaded();
+    const pdfPages: { width: number; height: number; text: string }[] = [];
+    for (const p of this.pages) {
+      const content = await this.workerClient.getPageText(p.pageIndex);
+      pdfPages.push({ width: p.width, height: p.height, text: content.fullText });
+    }
+    return convertHwpPagesToPdfBytes(pdfPages);
+  }
+
+  async saveDocument(): Promise<Uint8Array> {
+    const res = await this.exportDocument({ format: "hwpx" });
+    return res.bytes;
   }
 
   dispose(): void {

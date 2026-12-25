@@ -348,6 +348,8 @@ export type {
 } from "./types.js";
 export * from "./url-policy.js";
 export * from "./worker/binary-wasm-bridge.js";
+export * from "./worker/hwp-edit-ops.js";
+export * from "./worker/hwp-export-ops.js";
 export * from "./worker/office-wasm-bridge.js";
 export type {
   PdfTextObjectInfo,

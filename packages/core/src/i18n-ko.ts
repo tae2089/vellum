@@ -20,6 +20,13 @@ export const koMessages: VellumMessages = {
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   ui: {
+    hwpEditorTitle: "HWP / HWPX 에디터",
+    hwpExportHwp: "HWP 저장",
+    hwpExportHwpx: "HWPX 저장",
+    hwpExportHml: "HML 저장",
+    hwpExportPdf: "PDF 변환",
+    hwpPasswordPlaceholder: "내보내기 비밀번호 (선택)",
+    hwpContentLossWarning: "일부 서식 또는 개체가 변환 중 손실될 수 있습니다:",
     openFile: "파일 열기",
     hidePanel: "패널 숨기기",
     showPanel: "패널 보기",
