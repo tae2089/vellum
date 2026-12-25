@@ -269,10 +269,10 @@ export function parseConditionalFormatting(sheetXml: string): XlsxConditionalRul
   while (block !== null) {
     const attrs = block[1] ?? "";
     const inner = block[2] ?? "";
-    const sqref = /sqref="([^"]+)"/.exec(attrs)?.[1] ?? "";
+    const sqref = /sqref\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1] ?? "";
     const cfRules = extractAllTagBodies(inner, "cfRule");
     for (const ruleBody of cfRules) {
-      const colors = [...ruleBody.matchAll(/rgb="([0-9A-Fa-f]{6,8})"/g)].map(
+      const colors = [...ruleBody.matchAll(/rgb\s*=\s*["']([0-9A-Fa-f]{6,8})["']/g)].map(
         (m) => `#${(m[1] ?? "").slice(-6)}`,
       );
       if (/<colorScale[\s>]/.test(ruleBody)) {

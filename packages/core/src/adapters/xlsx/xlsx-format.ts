@@ -3,6 +3,8 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 export interface XlsxStyleInfo {
   bold?: boolean;
   fill?: string;
+  color?: string;
+  fontSize?: number;
   align?: "left" | "center" | "right";
   numFmtId?: number;
 }
@@ -43,6 +45,36 @@ const BUILTIN_FORMATS = new Map<number, string>([
 
 const DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 
+// Excel OOXML theme slot order: lt1, dk1, lt2, dk2, accent1..accent6, hlink, folHlink
+const DEFAULT_THEME_SLOTS = [
+  "#ffffff",
+  "#000000",
+  "#e7e6e6",
+  "#44546a",
+  "#4472c4",
+  "#ed7d31",
+  "#a5a5a5",
+  "#ffc000",
+  "#5b9bd5",
+  "#70ad47",
+  "#0563c1",
+  "#954f72",
+];
+
+const INDEXED_COLORS: Readonly<Record<number, string>> = {
+  0: "#000000",
+  1: "#ffffff",
+  2: "#ff0000",
+  3: "#00ff00",
+  4: "#0000ff",
+  5: "#ffff00",
+  6: "#ff00ff",
+  7: "#00ffff",
+  8: "#000000",
+  9: "#ffffff",
+  64: "#000000",
+};
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -60,7 +92,6 @@ function stripFormatLiterals(code: string): string {
 }
 
 function formatExcelDate(serial: number, code: string): string {
-  // Excel 1900 epoch with Lotus 1-2-3 leap-year bug adjustment (serial > 59).
   const adjusted = serial > 59 ? serial - 1 : serial;
   const epochMs = Date.UTC(1900, 0, 1) + Math.round((adjusted - 1) * 86_400_000);
   const dt = new Date(epochMs);
@@ -87,9 +118,8 @@ function extractCurrencySymbol(code: string): string {
 function countFractionDigits(section: string): number {
   const dot = section.indexOf(".");
   if (dot < 0) return 0;
-  const frac = section.slice(dot + 1);
   let count = 0;
-  for (const ch of frac) {
+  for (const ch of section.slice(dot + 1)) {
     if (ch === "0" || ch === "#") count += 1;
     else break;
   }
@@ -98,8 +128,7 @@ function countFractionDigits(section: string): number {
 
 function formatNumericWithCommas(value: number, decimals: number, useCommas: boolean): string {
   const sign = value < 0 ? "-" : "";
-  const abs = Math.abs(value);
-  const fixed = abs.toFixed(decimals);
+  const fixed = Math.abs(value).toFixed(decimals);
   if (!useCommas) return `${sign}${fixed}`;
   const [intPart = "0", fracPart] = fixed.split(".");
   const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -116,18 +145,15 @@ export function formatXlsxNumber(
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return rawValue;
   if (numFmtId === undefined || numFmtId === 0) return cleanFloatText(num);
-
   const code = customFormats.get(numFmtId) ?? BUILTIN_FORMATS.get(numFmtId);
   if (!code) return cleanFloatText(num);
-
   const primary = code.split(";")[0] ?? code;
   const stripped = stripFormatLiterals(primary);
   if (DATE_FMT_IDS.has(numFmtId) || (/[ymdh]/i.test(stripped) && !/[#0%]/.test(stripped))) {
     return formatExcelDate(num, primary);
   }
   if (stripped.includes("%")) {
-    const decimals = countFractionDigits(stripped);
-    return `${(num * 100).toFixed(decimals)}%`;
+    return `${(num * 100).toFixed(countFractionDigits(stripped))}%`;
   }
   const currency = extractCurrencySymbol(primary);
   const useCommas = stripped.includes(",");
@@ -139,7 +165,7 @@ export function formatXlsxNumber(
   return cleanFloatText(num);
 }
 
-/** Strips Japanese phonetic guide `<rPh>...</rPh>` blocks before extracting text. (#485) */
+/** Strips Japanese phonetic guide `<rPh>...</rPh>` blocks before extracting text. (#485, #580) */
 export function stripPhoneticRuns(xml: string): string {
   return xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, "");
 }
@@ -147,13 +173,122 @@ export function stripPhoneticRuns(xml: string): string {
 function normalizeArgb(raw: string | null): string | undefined {
   if (!raw) return undefined;
   const clean = raw.replace(/^#/, "").trim();
-  const rgb = clean.length === 8 ? clean.slice(2) : clean;
-  if (!/^[0-9a-fA-F]{6}$/.test(rgb) || rgb.toUpperCase() === "000000") return undefined;
-  return `#${rgb.toLowerCase()}`;
+  if (clean.length === 8) {
+    if (clean.slice(0, 2).toUpperCase() === "00") return undefined;
+    const rgb = clean.slice(2);
+    return /^[0-9a-fA-F]{6}$/.test(rgb) ? `#${rgb.toLowerCase()}` : undefined;
+  }
+  return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toLowerCase()}` : undefined;
 }
 
-/** Parses XLSX `xl/styles.xml` fonts, fills, alignments, and custom `numFmts`. (#485) */
-export function parseXlsxStyles(xml: string): XlsxParsedStyles {
+function applyTint(hex: string, tint: number): string {
+  if (!Number.isFinite(tint) || tint === 0) return hex;
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  const adj = (c: number) =>
+    Math.max(0, Math.min(255, Math.round(tint < 0 ? c * (1 + tint) : c + (255 - c) * tint)));
+  return `#${adj(r).toString(16).padStart(2, "0")}${adj(g).toString(16).padStart(2, "0")}${adj(b).toString(16).padStart(2, "0")}`;
+}
+
+function parseXlsxThemeSlots(themeXml?: string): string[] {
+  const slots = [...DEFAULT_THEME_SLOTS];
+  if (!themeXml) return slots;
+  const scheme = matchTagBlocks(themeXml, "a:clrScheme")[0];
+  if (!scheme) return slots;
+  const order = [
+    "lt1",
+    "dk1",
+    "lt2",
+    "dk2",
+    "accent1",
+    "accent2",
+    "accent3",
+    "accent4",
+    "accent5",
+    "accent6",
+    "hlink",
+    "folHlink",
+  ];
+  order.forEach((name, idx) => {
+    const tag = matchTagBlocks(scheme.body, `a:${name}`)[0];
+    if (!tag) return;
+    const srgb = matchTagBlocks(tag.body, "a:srgbClr")[0];
+    const sys = matchTagBlocks(tag.body, "a:sysClr")[0];
+    const hex =
+      normalizeArgb(srgb ? getXmlAttr(srgb.header, "val") : null) ??
+      normalizeArgb(sys ? getXmlAttr(sys.header, "lastClr") : null);
+    if (hex) slots[idx] = hex;
+  });
+  return slots;
+}
+
+function resolveColorTag(header: string | undefined, themeSlots: string[]): string | undefined {
+  if (!header) return undefined;
+  const rgb = normalizeArgb(getXmlAttr(header, "rgb"));
+  if (rgb) return rgb;
+  const themeRaw = getXmlAttr(header, "theme");
+  if (themeRaw !== null) {
+    const idx = Number.parseInt(themeRaw, 10);
+    const base = themeSlots[idx];
+    if (base) {
+      const tintRaw = getXmlAttr(header, "tint");
+      return tintRaw ? applyTint(base, Number.parseFloat(tintRaw)) : base;
+    }
+  }
+  const indexedRaw = getXmlAttr(header, "indexed");
+  if (indexedRaw !== null) {
+    const idx = Number.parseInt(indexedRaw, 10);
+    return INDEXED_COLORS[idx];
+  }
+  return undefined;
+}
+
+function parseFontEntry(body: string, themeSlots: string[]) {
+  const bold = /<b(?:\s+val=["'](?!0|false)[^"']*["'])?\s*\/?>/.test(body);
+  const szTag = matchTagBlocks(body, "sz")[0];
+  const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
+  const colorTag = matchTagBlocks(body, "color")[0];
+  return {
+    bold,
+    ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
+    ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots) } : {}),
+  };
+}
+
+function parseFillEntry(body: string, themeSlots: string[]): string | undefined {
+  const pat = matchTagBlocks(body, "patternFill")[0];
+  if (!pat) return undefined;
+  const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
+  if (patType && patType !== "solid") return undefined;
+  const fg = matchTagBlocks(pat.body, "fgColor")[0];
+  return resolveColorTag(fg?.header, themeSlots);
+}
+
+function buildXfStyle(
+  xf: { header: string; body: string },
+  fonts: Array<{ bold: boolean; fontSize?: number; color?: string }>,
+  fills: Array<string | undefined>,
+): XlsxStyleInfo {
+  const font = fonts[Number.parseInt(getXmlAttr(xf.header, "fontId") ?? "0", 10)];
+  const fill = fills[Number.parseInt(getXmlAttr(xf.header, "fillId") ?? "0", 10)];
+  const numFmtId = Number.parseInt(getXmlAttr(xf.header, "numFmtId") ?? "0", 10);
+  const alignBlock = matchTagBlocks(xf.body, "alignment")[0];
+  const h = alignBlock ? getXmlAttr(alignBlock.header, "horizontal") : null;
+  const align = h === "center" || h === "right" || h === "left" ? h : undefined;
+  return {
+    ...(font?.bold ? { bold: true } : {}),
+    ...(font?.fontSize ? { fontSize: font.fontSize } : {}),
+    ...(font?.color ? { color: font.color } : {}),
+    ...(fill ? { fill } : {}),
+    ...(align ? { align } : {}),
+    ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
+  };
+}
+
+/** Parses XLSX `xl/styles.xml` (with optional `xl/theme/theme1.xml`) retaining solid black, font color/size, and `numFmts`. */
+export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyles {
+  const themeSlots = parseXlsxThemeSlots(themeXml);
   const customFormats = new Map<number, string>();
   const numFmtsBlock = matchTagBlocks(xml, "numFmts")[0];
   if (numFmtsBlock) {
@@ -164,34 +299,15 @@ export function parseXlsxStyles(xml: string): XlsxParsedStyles {
     }
   }
   const fontsBlock = matchTagBlocks(xml, "fonts")[0];
-  const boldFonts = fontsBlock
-    ? matchTagBlocks(fontsBlock.body, "font").map((f) =>
-        /<b(?:\s+val="(?!0|false)[^"]*")?\s*\/?>/.test(f.body),
-      )
+  const fonts = fontsBlock
+    ? matchTagBlocks(fontsBlock.body, "font").map((f) => parseFontEntry(f.body, themeSlots))
     : [];
   const fillsBlock = matchTagBlocks(xml, "fills")[0];
-  const fillColors = fillsBlock
-    ? matchTagBlocks(fillsBlock.body, "fill").map((f) => {
-        const fg = matchTagBlocks(f.body, "fgColor")[0];
-        return fg ? normalizeArgb(getXmlAttr(fg.header, "rgb")) : undefined;
-      })
+  const fills = fillsBlock
+    ? matchTagBlocks(fillsBlock.body, "fill").map((f) => parseFillEntry(f.body, themeSlots))
     : [];
   const xfsBlock = matchTagBlocks(xml, "cellXfs")[0];
   if (!xfsBlock) return { xfs: [], customFormats };
-  const xfs = matchTagBlocks(xfsBlock.body, "xf").map((xf) => {
-    const fontId = Number.parseInt(getXmlAttr(xf.header, "fontId") ?? "0", 10);
-    const fillId = Number.parseInt(getXmlAttr(xf.header, "fillId") ?? "0", 10);
-    const numFmtId = Number.parseInt(getXmlAttr(xf.header, "numFmtId") ?? "0", 10);
-    const alignBlock = matchTagBlocks(xf.body, "alignment")[0];
-    const h = alignBlock ? getXmlAttr(alignBlock.header, "horizontal") : null;
-    const align: "left" | "center" | "right" | undefined =
-      h === "center" || h === "right" || h === "left" ? h : undefined;
-    return {
-      bold: boldFonts[fontId] || undefined,
-      fill: fillColors[fillId],
-      align,
-      ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
-    };
-  });
+  const xfs = matchTagBlocks(xfsBlock.body, "xf").map((xf) => buildXfStyle(xf, fonts, fills));
   return { xfs, customFormats };
 }
