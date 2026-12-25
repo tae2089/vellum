@@ -32,6 +32,27 @@ export function encodeRawLatin1(text: string): Uint8Array {
   return out;
 }
 
+/** Returns true if `text` contains any character outside printable ASCII (`0x20..0x7E`, plus whitespace). */
+export function hasNonAsciiText(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 0x7e) return true;
+  }
+  return false;
+}
+
+/** Encodes text as PDF UTF-16BE hex `<FEFF...>` when non-ASCII, or escaped literal `(...)` for ASCII (#801, #824). */
+export function encodePdfTextString(text: string): string {
+  if (!hasNonAsciiText(text)) {
+    return `(${text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)")})`;
+  }
+  let hex = "FEFF";
+  for (let i = 0; i < text.length; i++) {
+    hex += text.charCodeAt(i).toString(16).toUpperCase().padStart(4, "0");
+  }
+  return `<${hex}>`;
+}
+
 function isPdfWhitespace(ch: string): boolean {
   return ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\f" || ch === "\0";
 }
