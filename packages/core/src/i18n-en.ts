@@ -21,6 +21,14 @@ export const enMessages: VellumMessages = {
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   ui: {
     hwpEditorTitle: "HWP / HWPX Editor",
+    hwpBold: "Bold",
+    hwpItalic: "Italic",
+    hwpUnderline: "Underline",
+    hwpAlignCenter: "Center",
+    hwpInsertTable: "+Table",
+    hwpInsertMemo: "+Memo",
+    hwpInsertParagraph: "+Para",
+    hwpParagraphEditorLabel: "HWP paragraph editor",
     hwpExportHwp: "Export HWP",
     hwpExportHwpx: "Export HWPX",
     hwpExportHml: "Export HML",

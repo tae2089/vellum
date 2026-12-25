@@ -52,18 +52,47 @@ export class VellumHwpEditorElement extends LitElement {
     this.dispatchEvent(new CustomEvent("hwp-export-pdf", { bubbles: true, composed: true }));
   }
 
-  override render() {
-    const ui = getMessages(this.locale).ui;
+  private renderToolbar(ui: ReturnType<typeof getMessages>["ui"]) {
+    const boldLabel = ui.hwpBold ?? "Bold";
+    const italicLabel = ui.hwpItalic ?? "Italic";
+    const underlineLabel = ui.hwpUnderline ?? "Underline";
     return html`
       <div class="toolbar" role="toolbar" aria-label=${ui.hwpEditorTitle ?? "HWP Editor"}>
         <strong>${ui.hwpEditorTitle ?? "HWP Editor"}</strong>
-        <button @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { bold: true } })}><b>B</b></button>
-        <button @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { italic: true } })}><i>I</i></button>
-        <button @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { underline: true } })}><u>U</u></button>
-        <button @click=${() => this.emitEdit({ op: "applyParaFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, format: { align: "center" } })}>Center</button>
-        <button @click=${() => this.emitEdit({ op: "createTable", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, rows: 2, cols: 2 })}>+Table</button>
-        <button @click=${() => this.emitEdit({ op: "insertMemo", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, author: "user", text: "Memo" })}>+Memo</button>
-        <button @click=${() => this.emitEdit({ op: "insertParagraph", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, text: this.paragraphText })}>+Para</button>
+        <button
+          type="button"
+          aria-label=${boldLabel}
+          title=${boldLabel}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { bold: true } })}
+        ><b>B</b></button>
+        <button
+          type="button"
+          aria-label=${italicLabel}
+          title=${italicLabel}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { italic: true } })}
+        ><i>I</i></button>
+        <button
+          type="button"
+          aria-label=${underlineLabel}
+          title=${underlineLabel}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { underline: true } })}
+        ><u>U</u></button>
+        <button
+          type="button"
+          @click=${() => this.emitEdit({ op: "applyParaFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, format: { align: "center" } })}
+        >${ui.hwpAlignCenter ?? "Center"}</button>
+        <button
+          type="button"
+          @click=${() => this.emitEdit({ op: "createTable", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, rows: 2, cols: 2 })}
+        >${ui.hwpInsertTable ?? "+Table"}</button>
+        <button
+          type="button"
+          @click=${() => this.emitEdit({ op: "insertMemo", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, author: "user", text: "Memo" })}
+        >${ui.hwpInsertMemo ?? "+Memo"}</button>
+        <button
+          type="button"
+          @click=${() => this.emitEdit({ op: "insertParagraph", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, text: this.paragraphText })}
+        >${ui.hwpInsertParagraph ?? "+Para"}</button>
         <input
           type="password"
           autocomplete="new-password"
@@ -73,11 +102,18 @@ export class VellumHwpEditorElement extends LitElement {
             this.password = (e.target as HTMLInputElement).value;
           }}
         />
-        <button @click=${() => this.emitExport("hwp")}>${ui.hwpExportHwp ?? "HWP"}</button>
-        <button @click=${() => this.emitExport("hwpx")}>${ui.hwpExportHwpx ?? "HWPX"}</button>
-        <button @click=${() => this.emitExport("hml")}>${ui.hwpExportHml ?? "HML"}</button>
-        <button @click=${() => this.emitPdfExport()}>${ui.hwpExportPdf ?? "PDF"}</button>
+        <button type="button" @click=${() => this.emitExport("hwp")}>${ui.hwpExportHwp ?? "HWP"}</button>
+        <button type="button" @click=${() => this.emitExport("hwpx")}>${ui.hwpExportHwpx ?? "HWPX"}</button>
+        <button type="button" @click=${() => this.emitExport("hml")}>${ui.hwpExportHml ?? "HML"}</button>
+        <button type="button" @click=${() => this.emitPdfExport()}>${ui.hwpExportPdf ?? "PDF"}</button>
       </div>
+    `;
+  }
+
+  override render() {
+    const ui = getMessages(this.locale).ui;
+    return html`
+      ${this.renderToolbar(ui)}
       ${
         this.contentLossWarnings.length > 0
           ? html`<div class="banner" role="alert">
@@ -88,7 +124,7 @@ export class VellumHwpEditorElement extends LitElement {
       }
       <div class="canvas-area">
         <textarea
-          aria-label="HWP paragraph editor"
+          aria-label=${ui.hwpParagraphEditorLabel ?? "HWP paragraph editor"}
           .value=${this.paragraphText}
           @input=${(e: Event) => {
             this.paragraphText = (e.target as HTMLTextAreaElement).value;

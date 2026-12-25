@@ -21,6 +21,14 @@ export const koMessages: VellumMessages = {
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   ui: {
     hwpEditorTitle: "HWP / HWPX 에디터",
+    hwpBold: "굵게",
+    hwpItalic: "기울임",
+    hwpUnderline: "밑줄",
+    hwpAlignCenter: "가운데 정렬",
+    hwpInsertTable: "표 삽입",
+    hwpInsertMemo: "메모 삽입",
+    hwpInsertParagraph: "문단 추가",
+    hwpParagraphEditorLabel: "HWP 문단 편집기",
     hwpExportHwp: "HWP 저장",
     hwpExportHwpx: "HWPX 저장",
     hwpExportHml: "HML 저장",
