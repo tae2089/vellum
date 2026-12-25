@@ -79,7 +79,9 @@ describe("Batch 5b regressions (#399, #400, #416, #419, #423, #440)", () => {
     expect(tail).toMatch(
       /5 0 obj\n<< \/Type \/Page .*\/Resources << \/Font << \/F_OCR 10 0 R >>\s+\/ProcSet \[\s*\/PDF\s*\] >>\s+\/Contents 11 0 R >>/,
     );
-    expect(tail).toMatch(/3 0 obj\n<< \/Type \/Page .*\/Contents \[4 0 R 12 0 R\].*\/Resources 6 0 R >>/);
+    expect(tail).toMatch(
+      /3 0 obj\n<< \/Type \/Page .*\/Contents \[4 0 R 12 0 R\].*\/Resources 6 0 R >>/,
+    );
     expect(tail).toMatch(/6 0 obj\n\s*<< \/Font << \/F_OCR 10 0 R\s+\/F0 7 0 R >> >>/);
     // Korean "계약서" UTF-16BE hex (no BOM)
     expect(tail).toContain("<ACC4C57DC11C> Tj");
