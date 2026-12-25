@@ -1,6 +1,12 @@
+import { VellumError } from "./errors.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  appendIncrementalPdfUpdate,
+  appendPageAnnots,
+  type EditablePdfContext,
+  loadEditablePdfContext,
+} from "./pdf-page-tree.js";
+import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface EditableOutlineNode {
   id: string;
@@ -25,7 +31,7 @@ export interface EditablePdfLink {
   destPageIndex?: number;
 }
 
-const ASCII_ENC = new TextEncoder();
+const UTF8_ENC = new TextEncoder();
 
 /** Encodes a JS string as a PDF UTF-16BE hex string with BOM (`<FEFF...>`) for Korean/Unicode titles. */
 function encodePdfUtf16Hex(text: string): string {
@@ -36,8 +42,28 @@ function encodePdfUtf16Hex(text: string): string {
   return `<${hex}>`;
 }
 
+/** Percent-encodes non-ASCII/control/space chars via UTF-8 while keeping existing `%XX` intact (#793). */
 function escapePdfUri(text: string): string {
-  return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
+  let encoded = "";
+  for (let i = 0; i < text.length; ) {
+    const ch = text[i] ?? "";
+    if (ch === "%" && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
+      encoded += text.slice(i, i + 3);
+      i += 3;
+      continue;
+    }
+    const cp = text.codePointAt(i) ?? 0;
+    const charStr = String.fromCodePoint(cp);
+    i += charStr.length;
+    if (cp <= 0x20 || cp >= 0x7f) {
+      for (const b of UTF8_ENC.encode(charStr)) {
+        encoded += `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+      }
+    } else {
+      encoded += charStr;
+    }
+  }
+  return encoded.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
 }
 
 function cloneTree(nodes: readonly EditableOutlineNode[]): EditableOutlineNode[] {
@@ -167,145 +193,60 @@ export function formatPageLabel(pageIndex: number, rules: readonly PageLabelRule
   return `${prefix}${toAlpha(num).toLowerCase()}`;
 }
 
-interface PdfContext {
-  size: number;
-  rootRef: string;
-  rootNum: number;
-  prevXref: number;
-  objMap: Map<number, string>;
-  pageNums: number[];
-  nextId: number;
-}
-
-function loadPdfContext(pdfBytes: Uint8Array): PdfContext {
-  const tail = decodeTrailerTail(pdfBytes);
-  let prevXref = -1;
-  const re = /startxref\s+(\d+)/g;
-  let m = re.exec(tail);
-  while (m) {
-    prevXref = Number.parseInt(m[1] ?? "-1", 10);
-    m = re.exec(tail);
-  }
-  const tIdx = tail.lastIndexOf("trailer");
-  const slice = tIdx >= 0 ? tail.slice(tIdx) : tail;
-  const size = Number.parseInt(/\/Size\s+(\d+)/.exec(slice)?.[1] ?? "0", 10);
-  const rootRef = /\/Root\s+(\d+\s+\d+\s+R)/.exec(slice)?.[1] ?? "1 0 R";
-  const rootNum = Number.parseInt(rootRef, 10);
-  const objMap = new Map<number, string>();
-  let maxId = size - 1;
-  for (const o of parseIndirectObjects(pdfBytes)) {
-    maxId = Math.max(maxId, o.objectNumber);
-    const sp = splitObjectStream(o.bodyBytes);
-    objMap.set(
-      o.objectNumber,
-      decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes).trim(),
+function patchCatalog(
+  ctx: EditablePdfContext,
+  key: string,
+  entry: string,
+): { id: number; bytes: Uint8Array } {
+  const raw = ctx.objMap.get(ctx.rootNum);
+  if (!raw) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Catalog object ${ctx.rootNum} is not directly accessible.`,
     );
   }
-  const pageNums = collectPages(objMap, rootNum);
-  return { size, rootRef, rootNum, prevXref, objMap, pageNums, nextId: maxId + 1 };
-}
-
-function collectPages(objMap: ReadonlyMap<number, string>, rootNum: number): number[] {
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R/.exec(objMap.get(rootNum) ?? "")?.[1];
-  const out: number[] = [];
-  const seen = new Set<number>();
-  const walk = (num: number) => {
-    if (seen.has(num)) return;
-    seen.add(num);
-    const d = objMap.get(num) ?? "";
-    if (/\/Type\s*\/Page(?!s)\b/.test(d)) {
-      out.push(num);
-      return;
-    }
-    const kids = /\/Kids\s*\[([^\]]*)\]/.exec(d)?.[1] ?? "";
-    for (const ref of kids.matchAll(/(\d+)\s+\d+\s+R/g)) {
-      const id = Number.parseInt(ref[1] ?? "", 10);
-      if (Number.isFinite(id)) walk(id);
-    }
-  };
-  if (pagesRef) walk(Number.parseInt(pagesRef, 10));
-  return out;
-}
-
-function appendIncremental(
-  original: Uint8Array,
-  objects: { id: number; body: string }[],
-  ctx: PdfContext,
-): Uint8Array {
-  const chunks: Uint8Array[] = [original];
-  let offset = original.byteLength;
-  const push = (b: Uint8Array) => {
-    chunks.push(b);
-    offset += b.byteLength;
-  };
-  if (original[original.length - 1] !== 0x0a) push(ASCII_ENC.encode("\n"));
-  const entries = objects.map((o) => {
-    const off = offset;
-    push(encodeRawLatin1(`${o.id} 0 obj\n${o.body}\nendobj\n`));
-    return { id: o.id, off };
-  });
-  entries.sort((a, b) => a.id - b.id);
-  const xrefOff = offset;
-  let xref = "xref\n";
-  for (let i = 0; i < entries.length; ) {
-    const startId = entries[i]?.id ?? 0;
-    let j = i + 1;
-    while (j < entries.length && entries[j]?.id === (entries[j - 1]?.id ?? 0) + 1) j += 1;
-    xref += `${startId} ${j - i}\n`;
-    for (let k = i; k < j; k++)
-      xref += `${String(entries[k]?.off ?? 0).padStart(10, "0")} 00000 n \n`;
-    i = j;
-  }
-  const prev = ctx.prevXref >= 0 ? ` /Prev ${ctx.prevXref}` : "";
-  xref += `trailer\n<< /Size ${ctx.nextId} /Root ${ctx.rootRef}${prev} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
-  push(ASCII_ENC.encode(xref));
-  const out = new Uint8Array(offset);
-  let p = 0;
-  for (const c of chunks) {
-    out.set(c, p);
-    p += c.byteLength;
-  }
-  return out;
-}
-
-function patchCatalog(ctx: PdfContext, key: string, entry: string): { id: number; body: string } {
-  const raw = ctx.objMap.get(ctx.rootNum) ?? "<< /Type /Catalog >>";
   const stripped = stripBalancedPdfDictEntry(raw, key).text;
-  return { id: ctx.rootNum, body: stripped.replace(/>>\s*$/, ` ${entry} >>`) };
+  const body = stripped.replace(/>>\s*$/, ` ${entry} >>`);
+  return { id: ctx.rootNum, bytes: encodeRawLatin1(`${ctx.rootNum} 0 obj\n${body}\nendobj\n`) };
 }
 
-/** Saves an editable bookmark tree into `/Outlines` via incremental PDF update (UTF-16BE Korean safe) (#758). */
+/** Saves an editable bookmark tree into `/Outlines` via incremental PDF update (UTF-16BE Korean safe) (#758, #792, #797). */
 export function saveOutlinesToPdf(
   pdfBytes: Uint8Array,
   nodes: readonly EditableOutlineNode[],
 ): Uint8Array {
-  const ctx = loadPdfContext(pdfBytes);
-  const rootOutlineId = ctx.nextId++;
-  const objects: { id: number; body: string }[] = [];
+  const ctx = loadEditablePdfContext(pdfBytes, "save outlines");
+  let nextId = ctx.nextId;
+  const rootOutlineId = nextId++;
+  const objects: { id: number; bytes: Uint8Array }[] = [];
 
   const emitList = (
     list: readonly EditableOutlineNode[],
     parentId: number,
   ): { first?: number; last?: number; count: number } => {
     if (list.length === 0) return { count: 0 };
-    const ids = list.map(() => ctx.nextId++);
+    const ids = list.map(() => nextId++);
     let total = 0;
     list.forEach((node, idx) => {
       const id = ids[idx] ?? 0;
       const sub = emitList(node.children ?? [], id);
       total += 1 + sub.count;
-      const safePage = Math.max(0, Math.min(ctx.pageNums.length - 1, node.pageIndex));
-      const pageNum = ctx.pageNums[safePage] ?? 3;
+      const safePage = Math.max(0, Math.min(ctx.pages.length - 1, node.pageIndex));
+      const pageEntry = ctx.pages[safePage];
+      if (!pageEntry) {
+        throw new VellumError(
+          "INVALID_PAGE_INDEX",
+          `Outline destination page index ${node.pageIndex} is out of range.`,
+        );
+      }
       const links: string[] = [];
       if (idx > 0) links.push(`/Prev ${ids[idx - 1]} 0 R`);
       if (idx + 1 < ids.length) links.push(`/Next ${ids[idx + 1]} 0 R`);
       if (sub.first !== undefined && sub.last !== undefined) {
         links.push(`/First ${sub.first} 0 R /Last ${sub.last} 0 R /Count ${sub.count}`);
       }
-      objects.push({
-        id,
-        body: `<< /Title ${encodePdfUtf16Hex(node.title)} /Parent ${parentId} 0 R /Dest [${pageNum} 0 R /Fit] ${links.join(" ")} >>`,
-      });
+      const body = `<< /Title ${encodePdfUtf16Hex(node.title)} /Parent ${parentId} 0 R /Dest [${pageEntry.objNum} 0 R /Fit] ${links.join(" ")} >>`;
+      objects.push({ id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) });
     });
     return { first: ids[0], last: ids[ids.length - 1], count: total };
   };
@@ -315,17 +256,20 @@ export function saveOutlinesToPdf(
     built.first !== undefined
       ? `<< /Type /Outlines /First ${built.first} 0 R /Last ${built.last} 0 R /Count ${built.count} >>`
       : "<< /Type /Outlines /Count 0 >>";
-  objects.push({ id: rootOutlineId, body: outlineDict });
+  objects.push({
+    id: rootOutlineId,
+    bytes: encodeRawLatin1(`${rootOutlineId} 0 obj\n${outlineDict}\nendobj\n`),
+  });
   objects.push(patchCatalog(ctx, "/Outlines", `/Outlines ${rootOutlineId} 0 R`));
-  return appendIncremental(pdfBytes, objects, ctx);
+  return appendIncrementalPdfUpdate(pdfBytes, objects, nextId, ctx, "save outlines");
 }
 
-/** Saves custom `/PageLabels` numbering rules into the PDF Catalog (#758). */
+/** Saves custom `/PageLabels` numbering rules into the PDF Catalog (#758, #797). */
 export function savePageLabelsToPdf(
   pdfBytes: Uint8Array,
   rules: readonly PageLabelRule[],
 ): Uint8Array {
-  const ctx = loadPdfContext(pdfBytes);
+  const ctx = loadEditablePdfContext(pdfBytes, "save page labels");
   const sorted = [...rules].sort((a, b) => a.startPage - b.startPage);
   const nums = sorted.map((r) => {
     const entries: string[] = [];
@@ -335,30 +279,38 @@ export function savePageLabelsToPdf(
     return `${Math.max(0, Math.trunc(r.startPage))} << ${entries.join(" ")} >>`;
   });
   const cat = patchCatalog(ctx, "/PageLabels", `/PageLabels << /Nums [${nums.join(" ")}] >>`);
-  return appendIncremental(pdfBytes, [cat], ctx);
+  return appendIncrementalPdfUpdate(pdfBytes, [cat], ctx.nextId, ctx, "save page labels");
 }
 
-/** Appends external URI or internal page-destination `/Link` annotations to pages (#758). */
+/** Appends external URI or internal page-destination `/Link` annotations preserving indirect `/Annots` (#758, #791, #792, #793, #797). */
 export function saveLinksToPdf(
   pdfBytes: Uint8Array,
   links: readonly EditablePdfLink[],
 ): Uint8Array {
-  const ctx = loadPdfContext(pdfBytes);
-  const objects: { id: number; body: string }[] = [];
+  const ctx = loadEditablePdfContext(pdfBytes, "save links");
+  let nextId = ctx.nextId;
+  const objects: { id: number; bytes: Uint8Array }[] = [];
   const pageRefs = new Map<number, number[]>();
 
   for (const link of links) {
-    const pageNum = ctx.pageNums[link.pageIndex];
-    if (pageNum === undefined) continue;
-    const annotId = ctx.nextId++;
+    const pageEntry = ctx.pages[link.pageIndex];
+    if (!pageEntry) {
+      throw new VellumError(
+        "INVALID_PAGE_INDEX",
+        `Link source page index ${link.pageIndex} is out of range.`,
+        { details: { pageIndex: link.pageIndex } },
+      );
+    }
+    const pageNum = pageEntry.objNum;
+    const annotId = nextId++;
     const [x1, y1, x2, y2] = link.rect;
+    const destEntry =
+      ctx.pages[Math.max(0, Math.min(ctx.pages.length - 1, link.destPageIndex ?? 0))] ?? pageEntry;
     const action = link.uri
       ? `/A << /S /URI /URI (${escapePdfUri(link.uri)}) >>`
-      : `/Dest [${ctx.pageNums[Math.max(0, Math.min(ctx.pageNums.length - 1, link.destPageIndex ?? 0))] ?? pageNum} 0 R /Fit]`;
-    objects.push({
-      id: annotId,
-      body: `<< /Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 1] /C [0.15 0.4 0.9] ${action} >>`,
-    });
+      : `/Dest [${destEntry.objNum} 0 R /Fit]`;
+    const body = `<< /Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 1] /C [0.15 0.4 0.9] ${action} >>`;
+    objects.push({ id: annotId, bytes: encodeRawLatin1(`${annotId} 0 obj\n${body}\nendobj\n`) });
     const list = pageRefs.get(pageNum) ?? [];
     list.push(annotId);
     pageRefs.set(pageNum, list);
@@ -366,12 +318,8 @@ export function saveLinksToPdf(
 
   for (const [pageNum, newIds] of pageRefs.entries()) {
     const dict = ctx.objMap.get(pageNum) ?? "<< /Type /Page >>";
-    const refsStr = newIds.map((id) => `${id} 0 R`).join(" ");
-    const arrMatch = /\/Annots\s*\[([^\]]*)\]/.exec(dict);
-    const updated = arrMatch
-      ? dict.replace(/\/Annots\s*\[([^\]]*)\]/, `/Annots [${arrMatch[1]?.trim() ?? ""} ${refsStr}]`)
-      : dict.replace(/>>\s*$/, ` /Annots [${refsStr}] >>`);
-    objects.push({ id: pageNum, body: updated });
+    const updated = appendPageAnnots(dict, ctx.objMap, newIds);
+    objects.push({ id: pageNum, bytes: encodeRawLatin1(`${pageNum} 0 obj\n${updated}\nendobj\n`) });
   }
-  return appendIncremental(pdfBytes, objects, ctx);
+  return appendIncrementalPdfUpdate(pdfBytes, objects, nextId, ctx, "save links");
 }
