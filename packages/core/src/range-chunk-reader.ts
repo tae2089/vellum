@@ -7,6 +7,7 @@ import {
   readCachedSliceFromChunks,
   validateContentRangeHeader,
 } from "./range-chunk-helpers.js";
+import { redactUrlForError } from "./url-policy.js";
 
 export { isLinearizedPdfHeader };
 
@@ -333,11 +334,10 @@ export class RangeChunkReader {
     }
 
     if (res.status !== 206) {
-      throw new VellumError(
-        "FETCH_FAILED",
-        `Range request failed (${res.status}) for ${this.url}`,
-        { details: { status: res.status, start, end } },
-      );
+      const safeUrl = redactUrlForError(this.url);
+      throw new VellumError("FETCH_FAILED", `Range request failed (${res.status}) for ${safeUrl}`, {
+        details: { status: res.status, start, end, url: safeUrl },
+      });
     }
     this.checkEtag(res.headers.get("etag"));
     const chunk = new Uint8Array(await res.arrayBuffer());
@@ -362,10 +362,11 @@ export class RangeChunkReader {
     const res = await this.fetchFn(this.url, this.buildInit());
     this.assertGeneration(gen);
     if (!res.ok) {
+      const safeUrl = redactUrlForError(this.url);
       throw new VellumError(
         "FETCH_FAILED",
-        `Failed to fetch document (${res.status} ${res.statusText}): ${this.url}`,
-        { details: { status: res.status, url: this.url } },
+        `Failed to fetch document (${res.status} ${res.statusText}): ${safeUrl}`,
+        { details: { status: res.status, url: safeUrl } },
       );
     }
     this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));

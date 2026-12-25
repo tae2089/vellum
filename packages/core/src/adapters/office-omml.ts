@@ -1,3 +1,4 @@
+import { decodeXmlEntities } from "../xml-entities.js";
 import { extractFirstBalancedBody, matchBalancedTags } from "./office-xml-balance.js";
 
 export type OmmlNode =
@@ -48,15 +49,6 @@ const SEQUENCE_TAGS = [
   ...UNSUPPORTED_OMML_TAGS,
   "m:r",
 ] as const;
-
-function decodeXmlEntities(text: string): string {
-  return text
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
 
 function getOmmlValAttr(xml: string, tag: string, fallback: string): string {
   const m = new RegExp(`<${tag}\\b[^>]*\\bm:val="([^"]*)"`).exec(xml);

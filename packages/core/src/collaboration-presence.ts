@@ -39,13 +39,37 @@ export function extractMentions(text: string): string[] {
   return out;
 }
 
-/** Tracks active document collaborators, live page/cursor state, and stale pruning (#743, #865, #885). */
+export const MAX_PRESENCE_USERS = 200;
+export const MAX_PRESENCE_NAME_LENGTH = 80;
+export const MAX_PRESENCE_PAGE_INDEX = 100_000;
+
+/** Tracks active document collaborators, live page/cursor state, and stale pruning (#743, #865, #885, #948). */
 export class PresenceTracker {
   private readonly users = new Map<string, PresenceUser>();
+  private readonly maxUsers: number;
 
-  joinOrUpdate(user: PresenceUser): void {
+  constructor(maxUsers = MAX_PRESENCE_USERS) {
+    this.maxUsers = Math.max(1, Math.floor(maxUsers));
+  }
+
+  joinOrUpdate(user: PresenceUser, nowMs = Date.now()): void {
+    if (!user || typeof user.userId !== "string" || user.userId.length === 0) return;
+    if (!this.users.has(user.userId) && this.users.size >= this.maxUsers) return;
+    const rawName = typeof user.name === "string" ? user.name.trim() : "";
+    const name = rawName.slice(0, MAX_PRESENCE_NAME_LENGTH);
+    const pageIndex =
+      typeof user.pageIndex === "number" && Number.isFinite(user.pageIndex)
+        ? Math.max(0, Math.min(MAX_PRESENCE_PAGE_INDEX, Math.trunc(user.pageIndex)))
+        : 0;
+    const lastSeenMs =
+      typeof user.lastSeenMs === "number" && Number.isFinite(user.lastSeenMs)
+        ? Math.min(user.lastSeenMs, nowMs)
+        : nowMs;
     this.users.set(user.userId, {
       ...user,
+      name,
+      pageIndex,
+      lastSeenMs,
       color: sanitizePresenceColor(user.color),
       ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
     });

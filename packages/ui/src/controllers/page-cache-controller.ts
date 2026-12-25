@@ -5,16 +5,48 @@ export interface CanvasLike {
   height: number;
 }
 
+function estimateCanvasBytes(canvas: CanvasLike): number {
+  const w = Math.max(0, canvas.width || 0);
+  const h = Math.max(0, canvas.height || 0);
+  return w * h * 4;
+}
+
 export class PageCacheController {
   private readonly entries = new Map<number, CanvasLike>();
   private maxPages: number;
+  private maxMemoryBytes?: number;
 
-  constructor(maxPages = DEFAULT_MAX_CACHED_PAGES) {
+  constructor(maxPages = DEFAULT_MAX_CACHED_PAGES, maxMemoryBytes?: number) {
     this.maxPages = Math.max(1, Math.floor(maxPages));
+    if (maxMemoryBytes !== undefined && Number.isFinite(maxMemoryBytes) && maxMemoryBytes > 0) {
+      this.maxMemoryBytes = Math.floor(maxMemoryBytes);
+    }
   }
 
   get limit(): number {
     return this.maxPages;
+  }
+
+  get memoryBudgetBytes(): number | undefined {
+    return this.maxMemoryBytes;
+  }
+
+  /** Returns estimated RGBA backing-store bytes across all currently cached canvases (#962). */
+  getEstimatedMemoryBytes(): number {
+    let total = 0;
+    for (const canvas of this.entries.values()) {
+      total += estimateCanvasBytes(canvas);
+    }
+    return total;
+  }
+
+  setMemoryBudget(bytes: number | undefined, protectedPages?: ReadonlySet<number>): number[] {
+    if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) {
+      delete this.maxMemoryBytes;
+    } else {
+      this.maxMemoryBytes = Math.floor(bytes);
+    }
+    return this.evictOverflow(protectedPages);
   }
 
   setLimit(maxPages: number, protectedPages?: ReadonlySet<number>): number[] {
@@ -82,7 +114,10 @@ export class PageCacheController {
   private evictOverflow(protectedPages?: ReadonlySet<number>): number[] {
     const evicted: number[] = [];
     for (const [pageIndex, canvas] of this.entries.entries()) {
-      if (this.entries.size <= this.maxPages) {
+      const overPages = this.entries.size > this.maxPages;
+      const overMemory =
+        this.maxMemoryBytes !== undefined && this.getEstimatedMemoryBytes() > this.maxMemoryBytes;
+      if (!overPages && !overMemory) {
         break;
       }
       if (protectedPages?.has(pageIndex)) {

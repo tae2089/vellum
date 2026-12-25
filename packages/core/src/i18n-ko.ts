@@ -198,5 +198,7 @@ export const koMessages: VellumMessages = {
     keyboardShortcuts: "키보드 단축키",
     addTimecodeNote: "타임코드 메모 추가",
     mediaPlay: "재생",
+    regexLimitExceeded:
+      "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.",
   },
 };

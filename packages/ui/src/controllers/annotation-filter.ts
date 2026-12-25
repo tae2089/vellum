@@ -13,12 +13,18 @@ export const DEFAULT_ANNOTATION_COLORS: Record<string, AnnotationColor> = {
   redact: { r: 220, g: 38, b: 38, a: 255 },
 };
 
-export function createAnnotationId(prefix: string): string {
-  const random =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return `${prefix}-${random}`;
+export function createAnnotationId(prefix: string, customGenerator?: () => string): string {
+  if (customGenerator) return `${prefix}-${customGenerator()}`;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return `${prefix}-${hex}`;
+  }
+  throw new Error("Cryptographically secure random generator is unavailable for annotation IDs.");
 }
 
 export function indexAnnotationsByPage(annotations: Annotation[]): Map<number, Annotation[]> {

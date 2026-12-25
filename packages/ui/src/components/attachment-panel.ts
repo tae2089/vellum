@@ -44,11 +44,13 @@ export function renderAttachmentList(
                 ${formatAttachmentSize(att.size)} · ${att.mimeType}
               </div>
               ${att.description ? html`<div class="att-desc">${att.description}</div>` : nothing}
+              ${att.skippedReason ? html`<div class="att-desc">${att.skippedReason}</div>` : nothing}
             </div>
             <button
               type="button"
               class="dl-btn"
               data-action="download"
+              ?disabled=${Boolean(att.skippedReason)}
               aria-label="${messages.download} ${att.fileName}"
               @click=${() => onDownload(att)}
             >

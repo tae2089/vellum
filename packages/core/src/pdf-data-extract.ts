@@ -265,6 +265,18 @@ function escapeCsvCell(value: string): string {
 export interface TableCsvOptions {
   /** Zero-based column indices to export, in the requested output order (#886). */
   columns?: readonly number[];
+  /** Prefix formula-triggering cells (`=`, `+`, `-`, `@`, `\t`, `\r`) with `'` (default: `true`, #947). */
+  neutralizeFormulas?: boolean;
+}
+
+const PLAIN_NUMBER_RE = /^[+-]?\d+(?:\.\d+)?$/;
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+function neutralizeCsvFormula(value: string): string {
+  if (!FORMULA_PREFIX_RE.test(value)) return value;
+  // Preserve plain signed numbers such as -12.5 or +42 while guarding formula expressions (#947).
+  if ((value[0] === "-" || value[0] === "+") && PLAIN_NUMBER_RE.test(value.trim())) return value;
+  return `'${value}`;
 }
 
 function resolveCsvColumnIndices(
@@ -284,12 +296,15 @@ function resolveCsvColumnIndices(
   return options.columns;
 }
 
-/** Serializes an extracted table to RFC 4180 CSV text, optionally projecting selected columns (#886). */
+/** Serializes an extracted table to RFC 4180 CSV text, optionally projecting columns and guarding formulas (#886, #947). */
 export function tableToCsv(table: ExtractedTable, options?: TableCsvOptions): string {
   const cols = resolveCsvColumnIndices(table, options);
+  const guardFormulas = options?.neutralizeFormulas ?? true;
+  const formatCell = (cell: string) =>
+    escapeCsvCell(guardFormulas ? neutralizeCsvFormula(cell) : cell);
   const pick = (row: readonly string[]): string => {
     const selected = cols ? cols.map((i) => row[i] ?? "") : row;
-    return selected.map(escapeCsvCell).join(",");
+    return selected.map(formatCell).join(",");
   };
   return [pick(table.headers), ...table.rows.map(pick)].join("\n");
 }

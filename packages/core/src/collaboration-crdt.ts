@@ -27,15 +27,65 @@ function cloneRecord<T>(rec: CrdtAnnotationRecord<T>): CrdtAnnotationRecord<T> {
   return { ...rec, clock: { ...rec.clock }, payload: clonePayload(rec.payload) };
 }
 
+export const MAX_CRDT_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+export const MAX_CRDT_PAYLOAD_BYTES = 256 * 1024;
+export const MAX_CRDT_ID_LENGTH = 256;
+
+export interface CrdtMergeReport {
+  applied: number;
+  rejected: number;
+}
+
+function isValidRemoteRecord<T>(remote: CrdtAnnotationRecord<T>, nowMs: number): boolean {
+  if (!remote || typeof remote !== "object") return false;
+  if (
+    typeof remote.id !== "string" ||
+    remote.id.length === 0 ||
+    remote.id.length > MAX_CRDT_ID_LENGTH
+  ) {
+    return false;
+  }
+  if (typeof remote.deleted !== "boolean") return false;
+  const clock = remote.clock;
+  if (!clock || typeof clock !== "object") return false;
+  if (
+    typeof clock.replicaId !== "string" ||
+    clock.replicaId.length === 0 ||
+    clock.replicaId.length > MAX_CRDT_ID_LENGTH
+  ) {
+    return false;
+  }
+  if (
+    typeof clock.timestamp !== "number" ||
+    !Number.isFinite(clock.timestamp) ||
+    !Number.isInteger(clock.timestamp) ||
+    clock.timestamp < 0 ||
+    clock.timestamp > nowMs + MAX_CRDT_FUTURE_SKEW_MS
+  ) {
+    return false;
+  }
+  try {
+    const size = JSON.stringify(remote.payload ?? null).length;
+    if (size > MAX_CRDT_PAYLOAD_BYTES) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Deterministic Last-Write-Wins (LWW) Element-Set CRDT map for collaborative
- * annotations with tombstones (#743, #843). Guarantees commutative, associative,
- * and idempotent convergence across replicas without leaking mutable payload refs.
+ * annotations with tombstones (#743, #843, #948).
  */
 export class LwwAnnotationMap<T = Record<string, unknown>> {
   private readonly records = new Map<string, CrdtAnnotationRecord<T>>();
+  private lastRejectedCount = 0;
 
   constructor(private readonly replicaId: string) {}
+
+  getLastRejectedCount(): number {
+    return this.lastRejectedCount;
+  }
 
   upsert(id: string, payload: T, timestamp = Date.now()): CrdtAnnotationRecord<T> {
     const prev = this.records.get(id);
@@ -64,8 +114,9 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
     return cloneRecord(tombstone);
   }
 
-  /** Applies a remote record; returns `true` when it supersedes the local state. */
-  applyRemote(remote: CrdtAnnotationRecord<T>): boolean {
+  /** Applies a validated remote record; returns `true` when it supersedes the local state (#948). */
+  applyRemote(remote: CrdtAnnotationRecord<T>, nowMs = Date.now()): boolean {
+    if (!isValidRemoteRecord(remote, nowMs)) return false;
     const existing = this.records.get(remote.id);
     if (!existing || compareLwwClocks(remote.clock, existing.clock) > 0) {
       this.records.set(remote.id, cloneRecord(remote));
@@ -74,12 +125,18 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
     return false;
   }
 
-  /** Merges a full snapshot from another replica into this map. */
-  merge(remotes: readonly CrdtAnnotationRecord<T>[]): number {
+  /** Merges a full snapshot from another replica into this map, tracking rejected records (#948). */
+  merge(remotes: readonly CrdtAnnotationRecord<T>[], nowMs = Date.now()): number {
     let applied = 0;
+    let rejected = 0;
     for (const r of remotes) {
-      if (this.applyRemote(r)) applied += 1;
+      if (!isValidRemoteRecord(r, nowMs)) {
+        rejected += 1;
+        continue;
+      }
+      if (this.applyRemote(r, nowMs)) applied += 1;
     }
+    this.lastRejectedCount = rejected;
     return applied;
   }
 

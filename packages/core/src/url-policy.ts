@@ -14,3 +14,20 @@ export function isSafeExternalUrl(uri: string): boolean {
   }
   return true;
 }
+
+/**
+ * Strips query strings, fragments, and embedded credentials from a URL before
+ * placing it in error messages, events, or logs (#949).
+ */
+export function redactUrlForError(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    const withoutHash = trimmed.split("#")[0] ?? "";
+    const withoutQuery = withoutHash.split("?")[0] ?? "";
+    return withoutQuery.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1");
+  }
+}

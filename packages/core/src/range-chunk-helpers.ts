@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { redactUrlForError } from "./url-policy.js";
 
 const HEADER_INSPECT_BYTES = 2048;
 
@@ -80,9 +81,14 @@ export function validateContentRangeHeader(
 ): void {
   const crMatch = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange.trim());
   if (!crMatch) {
-    throw new VellumError("FETCH_FAILED", `Invalid or missing Content-Range header for ${url}`, {
-      details: { contentRange, start, end },
-    });
+    const safeUrl = redactUrlForError(url);
+    throw new VellumError(
+      "FETCH_FAILED",
+      `Invalid or missing Content-Range header for ${safeUrl}`,
+      {
+        details: { contentRange, start, end, url: safeUrl },
+      },
+    );
   }
   const crStart = Number.parseInt(crMatch[1] ?? "-1", 10);
   const crEnd = Number.parseInt(crMatch[2] ?? "-1", 10);

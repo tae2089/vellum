@@ -150,7 +150,7 @@ impl SearchIndex {
                 };
                 let chars: Vec<char> = text.chars().collect();
                 let utf16 = build_utf16_offsets(&chars);
-                for (start, len) in re.find_all(&chars) {
+                for (start, len) in re.try_find_all(&chars)? {
                     if query.whole_word && !is_whole_word_boundary(&chars, start, len) {
                         continue;
                     }
@@ -158,7 +158,7 @@ impl SearchIndex {
                 }
                 let (col, map) = build_collapsed_view(&chars);
                 if col.len() != chars.len() {
-                    for (cs, clen) in re.find_all(&col) {
+                    for (cs, clen) in re.try_find_all(&col)? {
                         let os = map[cs];
                         let oe = map[cs + clen - 1] + 1;
                         if contains_line_break(&chars, os, oe)
