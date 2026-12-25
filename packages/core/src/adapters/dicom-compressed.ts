@@ -1,0 +1,272 @@
+import { VellumError } from "../errors.js";
+
+export type DicomCompressedCodec =
+  "jpeg-baseline" | "jpeg-extended" | "jpeg-lossless" | "jpeg2000-lossless" | "jpeg2000";
+
+const COMPRESSED_CODECS = new Map<string, DicomCompressedCodec>([
+  ["1.2.840.10008.1.2.4.50", "jpeg-baseline"],
+  ["1.2.840.10008.1.2.4.51", "jpeg-extended"],
+  ["1.2.840.10008.1.2.4.70", "jpeg-lossless"],
+  ["1.2.840.10008.1.2.4.90", "jpeg2000-lossless"],
+  ["1.2.840.10008.1.2.4.91", "jpeg2000"],
+]);
+
+/** Returns true if the Transfer Syntax UID identifies a JPEG or JPEG 2000 compressed stream. */
+export function isCompressedDicomTransferSyntax(uid: string): boolean {
+  return COMPRESSED_CODECS.has(uid.trim());
+}
+
+/** Maps a compressed DICOM Transfer Syntax UID to its codec identifier, or `null`. */
+export function getDicomTransferSyntaxCodec(uid: string): DicomCompressedCodec | null {
+  return COMPRESSED_CODECS.get(uid.trim()) ?? null;
+}
+
+function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+function readBotOffsets(botBytes: Uint8Array): number[] {
+  const dv = new DataView(botBytes.buffer, botBytes.byteOffset, botBytes.byteLength);
+  const offsets: number[] = [];
+  for (let i = 0; i + 4 <= botBytes.byteLength; i += 4) {
+    offsets.push(dv.getUint32(i, true));
+  }
+  return offsets;
+}
+
+function groupFragmentsByBot(
+  fragments: ReadonlyArray<{ offset: number; data: Uint8Array }>,
+  botOffsets: readonly number[],
+): Uint8Array[] {
+  if (botOffsets.length === 0) {
+    return fragments.map((f) => f.data);
+  }
+  const frames: Uint8Array[] = [];
+  for (let i = 0; i < botOffsets.length; i++) {
+    const start = botOffsets[i] ?? 0;
+    const end = botOffsets[i + 1] ?? Number.POSITIVE_INFINITY;
+    const parts = fragments.filter((f) => f.offset >= start && f.offset < end).map((f) => f.data);
+    if (parts.length > 0) frames.push(concatChunks(parts));
+  }
+  return frames;
+}
+
+/**
+ * Extracts individual compressed frame byte payloads from DICOM encapsulated pixel data,
+ * reading the Basic Offset Table (`FFFE,E000`) and stopping at Sequence Delimitation (`FFFE,E0DD`).
+ */
+export function extractEncapsulatedDicomFrames(pixelData: Uint8Array): Uint8Array[] {
+  const dv = new DataView(pixelData.buffer, pixelData.byteOffset, pixelData.byteLength);
+  let cursor = 0;
+  let botOffsets: number[] = [];
+  let seenBot = false;
+  let dataOrigin = 0;
+  const fragments: Array<{ offset: number; data: Uint8Array }> = [];
+
+  while (cursor + 8 <= pixelData.byteLength) {
+    const group = dv.getUint16(cursor, true);
+    const elem = dv.getUint16(cursor + 2, true);
+    const length = dv.getUint32(cursor + 4, true);
+    cursor += 8;
+    if (group === 0xfffe && elem === 0xe0dd) break;
+    if (group !== 0xfffe || elem !== 0xe000) break;
+    const end = Math.min(pixelData.byteLength, cursor + length);
+    const payload = pixelData.subarray(cursor, end);
+    if (!seenBot) {
+      seenBot = true;
+      botOffsets = readBotOffsets(payload);
+      dataOrigin = end;
+    } else {
+      fragments.push({ offset: cursor - 8 - dataOrigin, data: payload });
+    }
+    cursor = end;
+  }
+  return groupFragmentsByBot(fragments, botOffsets);
+}
+
+export interface DecodedDicomFrame {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+export type DicomFrameDecoderFn = (
+  frameBytes: Uint8Array,
+  codec: DicomCompressedCodec,
+) => Promise<DecodedDicomFrame>;
+
+/**
+ * Decodes a compressed DICOM frame using a supplied custom decoder or browser
+ * `createImageBitmap` + `OffscreenCanvas` (for JPEG Baseline/Extended).
+ */
+export async function decodeCompressedDicomFrame(
+  frameBytes: Uint8Array,
+  codec: DicomCompressedCodec,
+  customDecoder?: DicomFrameDecoderFn,
+): Promise<DecodedDicomFrame> {
+  if (customDecoder) {
+    return customDecoder(frameBytes, codec);
+  }
+  const isBrowserJpeg =
+    (codec === "jpeg-baseline" || codec === "jpeg-extended") &&
+    typeof createImageBitmap === "function" &&
+    typeof OffscreenCanvas === "function";
+  if (!isBrowserJpeg) {
+    throw new VellumError(
+      "UNSUPPORTED_FORMAT",
+      `Codec "${codec}" requires a custom DICOM decoder plugin in this runtime.`,
+    );
+  }
+  const copy = new Uint8Array(frameBytes.byteLength);
+  copy.set(frameBytes);
+  const bitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new VellumError("RENDER_FAILED", "Failed to acquire 2D context for DICOM frame decode.");
+  }
+  ctx.drawImage(bitmap, 0, 0);
+  const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  return { width: bitmap.width, height: bitmap.height, rgba: img.data };
+}
+
+export interface DicomWebClientOptions {
+  baseUrl: string;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+export interface DicomWebStudySummary {
+  studyUid: string;
+  patientName: string;
+  studyDate: string;
+  modality: string;
+}
+
+export interface DicomWebSeriesSummary {
+  seriesUid: string;
+  modality: string;
+  description: string;
+}
+
+function readTagString(obj: Record<string, unknown>, tag: string): string {
+  const entry = obj[tag];
+  if (!entry || typeof entry !== "object") return "";
+  const valArr = (entry as Record<string, unknown>)["Value"];
+  const first = Array.isArray(valArr) ? valArr[0] : undefined;
+  if (typeof first === "string") return first;
+  if (first && typeof first === "object") {
+    const alpha = (first as Record<string, unknown>)["Alphabetic"];
+    if (alpha !== undefined) return String(alpha);
+  }
+  return "";
+}
+
+function findBytes(haystack: Uint8Array, needle: Uint8Array, start = 0): number {
+  const limit = haystack.byteLength - needle.byteLength;
+  for (let i = start; i <= limit; i++) {
+    let ok = true;
+    for (let j = 0; j < needle.byteLength; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i;
+  }
+  return -1;
+}
+
+function unwrapMultipartBody(raw: Uint8Array, contentType: string): Uint8Array {
+  const match = /boundary\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
+  if (!match?.[1]) return raw;
+  const enc = new TextEncoder();
+  const boundary = enc.encode(`--${match[1]}`);
+  const first = findBytes(raw, boundary, 0);
+  if (first < 0) return raw;
+  const hdrEnd = findBytes(raw, enc.encode("\r\n\r\n"), first);
+  if (hdrEnd < 0) return raw;
+  const payloadStart = hdrEnd + 4;
+  const next = findBytes(raw, boundary, payloadStart);
+  if (next < 0) return raw.subarray(payloadStart);
+  const trimmedEnd = next >= 2 && raw[next - 2] === 13 && raw[next - 1] === 10 ? next - 2 : next;
+  return raw.subarray(payloadStart, trimmedEnd);
+}
+
+/** Lightweight QIDO-RS / WADO-RS DICOMweb client with injectable `fetchImpl` (#769). */
+export class DicomWebClient {
+  private readonly baseUrl: string;
+  private readonly headers: Record<string, string>;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: DicomWebClientOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.headers = { ...(options.headers ?? {}) };
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  async searchStudies(params: Record<string, string> = {}): Promise<DicomWebStudySummary[]> {
+    const query = new URLSearchParams(params).toString();
+    const url = `${this.baseUrl}/studies${query ? `?${query}` : ""}`;
+    const res = await this.fetchImpl(url, {
+      headers: { accept: "application/dicom+json", ...this.headers },
+    });
+    if (!res.ok) throw new Error(`QIDO-RS searchStudies failed: HTTP ${res.status}`);
+    const list = (await res.json()) as Array<Record<string, unknown>>;
+    return list.map((item) => ({
+      studyUid: readTagString(item, "0020000D"),
+      patientName: readTagString(item, "00100010"),
+      studyDate: readTagString(item, "00080020"),
+      modality: readTagString(item, "00080061") || readTagString(item, "00080060"),
+    }));
+  }
+
+  async searchSeries(studyUid: string): Promise<DicomWebSeriesSummary[]> {
+    const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series`;
+    const res = await this.fetchImpl(url, {
+      headers: { accept: "application/dicom+json", ...this.headers },
+    });
+    if (!res.ok) throw new Error(`QIDO-RS searchSeries failed: HTTP ${res.status}`);
+    const list = (await res.json()) as Array<Record<string, unknown>>;
+    return list.map((item) => ({
+      seriesUid: readTagString(item, "0020000E"),
+      modality: readTagString(item, "00080060"),
+      description: readTagString(item, "0008103E"),
+    }));
+  }
+
+  async retrieveInstance(studyUid: string, seriesUid: string, sopUid: string): Promise<Uint8Array> {
+    const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series/${encodeURIComponent(seriesUid)}/instances/${encodeURIComponent(sopUid)}`;
+    const res = await this.fetchImpl(url, {
+      headers: {
+        accept: 'multipart/related; type="application/dicom", application/dicom',
+        ...this.headers,
+      },
+    });
+    if (!res.ok) throw new Error(`WADO-RS retrieveInstance failed: HTTP ${res.status}`);
+    const raw = new Uint8Array(await res.arrayBuffer());
+    const ct = res.headers.get("content-type") ?? "";
+    return ct.toLowerCase().includes("multipart/related") ? unwrapMultipartBody(raw, ct) : raw;
+  }
+
+  async retrieveRenderedFrame(
+    studyUid: string,
+    seriesUid: string,
+    sopUid: string,
+    frameNumber = 1,
+  ): Promise<Uint8Array> {
+    const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series/${encodeURIComponent(seriesUid)}/instances/${encodeURIComponent(sopUid)}/frames/${frameNumber}/rendered`;
+    const res = await this.fetchImpl(url, {
+      headers: { accept: "image/jpeg, image/png", ...this.headers },
+    });
+    if (!res.ok) throw new Error(`WADO-RS retrieveRenderedFrame failed: HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+}

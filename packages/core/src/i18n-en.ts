@@ -192,5 +192,8 @@ export const enMessages: VellumMessages = {
     acceptChange: "Accept",
     rejectChange: "Reject",
     wordComments: "Word Comments",
+    cinePlay: "Play Cine",
+    cinePause: "Pause",
+    cineFps: "FPS",
   },
 };

@@ -8,6 +8,7 @@ export {
   type SelectedContentTarget,
   VellumContentEditOverlayElement,
 } from "./components/content-edit-overlay.js";
+export { VellumDicomCineControlsElement } from "./components/dicom-cine-controls.js";
 export {
   type DocxEditorParagraphItem,
   VellumDocxEditorOverlayElement,

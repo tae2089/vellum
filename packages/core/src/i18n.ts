@@ -178,6 +178,9 @@ export interface VellumUiMessages {
   acceptChange: string;
   rejectChange: string;
   wordComments: string;
+  cinePlay: string;
+  cinePause: string;
+  cineFps: string;
 }
 
 export interface VellumMessages {
