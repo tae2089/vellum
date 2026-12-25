@@ -234,6 +234,7 @@ export {
   type PdfSignResult,
   signPdfBytes,
 } from "./pdf-signing.js";
+export * from "./pdf-structure-edit.js";
 export * from "./pdf-ua-tagger.js";
 export {
   convertToPdfA2b,
