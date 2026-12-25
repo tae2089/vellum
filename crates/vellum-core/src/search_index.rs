@@ -61,6 +61,17 @@ fn extract_snippet(chars: &[char], start: usize, len: usize) -> String {
     chars[from..to].iter().collect()
 }
 
+fn build_utf16_offsets(chars: &[char]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(chars.len() + 1);
+    let mut acc = 0usize;
+    offsets.push(0);
+    for ch in chars {
+        acc += ch.len_utf16();
+        offsets.push(acc);
+    }
+    offsets
+}
+
 impl SearchIndex {
     pub fn new() -> Self {
         Self::default()
@@ -140,14 +151,17 @@ impl SearchIndex {
                     continue;
                 };
                 let chars: Vec<char> = text.chars().collect();
+                let utf16 = build_utf16_offsets(&chars);
                 for (start, len) in re.find_all(&chars) {
                     if query.whole_word && !is_whole_word_boundary(&chars, start, len) {
                         continue;
                     }
+                    let u_start = utf16[start];
+                    let u_end = utf16[start + len];
                     results.push(TextMatchRange {
                         page_index,
-                        start_char: start,
-                        char_len: len,
+                        start_char: u_start,
+                        char_len: u_end - u_start,
                         snippet: extract_snippet(&chars, start, len),
                     });
                 }
@@ -166,6 +180,7 @@ impl SearchIndex {
                 continue;
             };
             let orig: Vec<char> = text.chars().collect();
+            let utf16 = build_utf16_offsets(&orig);
             let (hay, hay_to_orig): (Vec<char>, Vec<usize>) = if query.case_sensitive {
                 (orig.clone(), (0..orig.len()).collect())
             } else {
@@ -186,10 +201,12 @@ impl SearchIndex {
                     let orig_end = hay_to_orig[cursor + needle.len() - 1] + 1;
                     let orig_len = orig_end - orig_start;
                     if !query.whole_word || is_whole_word_boundary(&orig, orig_start, orig_len) {
+                        let u_start = utf16[orig_start];
+                        let u_end = utf16[orig_end];
                         results.push(TextMatchRange {
                             page_index,
-                            start_char: orig_start,
-                            char_len: orig_len,
+                            start_char: u_start,
+                            char_len: u_end - u_start,
                             snippet: extract_snippet(&orig, orig_start, orig_len),
                         });
                     }
@@ -206,6 +223,35 @@ impl SearchIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returns_utf16_offsets_after_emoji_and_ext_b_kanji() {
+        let mut index = SearchIndex::new();
+        let line = format!("{}𠮷 hello SECRET", "😀".repeat(8));
+        index.set_page(0, line.clone());
+        let expected_utf16 = line.find("SECRET").expect("SECRET present");
+        let expected_start = line[..expected_utf16].encode_utf16().count();
+
+        let whole = index.search(&IndexedSearchQuery {
+            query: "SECRET".to_string(),
+            case_sensitive: true,
+            whole_word: true,
+            regex: false,
+        });
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].start_char, expected_start);
+        assert_eq!(whole[0].char_len, 6);
+
+        let re_hits = index.search(&IndexedSearchQuery {
+            query: "SEC[A-Z]+".to_string(),
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        });
+        assert_eq!(re_hits.len(), 1);
+        assert_eq!(re_hits[0].start_char, expected_start);
+        assert_eq!(re_hits[0].char_len, 6);
+    }
 
     #[test]
     fn indexes_and_filters_candidates_across_120_pages() {

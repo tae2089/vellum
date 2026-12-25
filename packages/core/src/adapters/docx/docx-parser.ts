@@ -8,10 +8,12 @@ import {
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import {
+  createZipReadBudget,
   listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
+  type ZipReadBudget,
 } from "../office-zip.js";
 import {
   extractChartFromRun,
@@ -310,9 +312,10 @@ async function readOptionalText(
   bytes: Uint8Array,
   byName: Map<string, ZipEntryMeta>,
   name: string,
+  budget: ZipReadBudget,
 ): Promise<string> {
   const entry = byName.get(name.toLowerCase());
-  return entry ? readZipEntryText(bytes, entry) : "";
+  return entry ? readZipEntryText(bytes, entry, { budget }) : "";
 }
 
 async function readHeaderFooterText(
@@ -321,11 +324,12 @@ async function readHeaderFooterText(
   bodyXml: string,
   rels: Map<string, DocxRelationship>,
   refTag: "w:headerReference" | "w:footerReference",
+  budget: ZipReadBudget,
 ): Promise<string> {
   const ref = matchTagBlocks(bodyXml, refTag)[0];
   const target = ref ? rels.get(getXmlAttr(ref.header, "r:id") ?? "")?.target : undefined;
   if (!target) return "";
-  return extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(target)));
+  return extractPlainText(await readOptionalText(bytes, byName, resolveWordPath(target), budget));
 }
 
 export async function parseDocxArchive(
@@ -333,20 +337,21 @@ export async function parseDocxArchive(
   fileName: string,
 ): Promise<DocxParsedDocument> {
   const entries = listZipEntries(bytes);
+  const budget = createZipReadBudget();
   const byName = new Map(entries.map((e) => [e.name.toLowerCase(), e]));
-  const docXml = await readOptionalText(bytes, byName, "word/document.xml");
+  const docXml = await readOptionalText(bytes, byName, "word/document.xml", budget);
   if (!docXml) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Missing word/document.xml inside DOCX archive.");
   }
 
   const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml] =
     await Promise.all([
-      readOptionalText(bytes, byName, "word/_rels/document.xml.rels"),
-      readOptionalText(bytes, byName, "word/styles.xml"),
-      readOptionalText(bytes, byName, "word/numbering.xml"),
-      readOptionalText(bytes, byName, "word/comments.xml"),
-      readOptionalText(bytes, byName, "word/footnotes.xml"),
-      readOptionalText(bytes, byName, "word/endnotes.xml"),
+      readOptionalText(bytes, byName, "word/_rels/document.xml.rels", budget),
+      readOptionalText(bytes, byName, "word/styles.xml", budget),
+      readOptionalText(bytes, byName, "word/numbering.xml", budget),
+      readOptionalText(bytes, byName, "word/comments.xml", budget),
+      readOptionalText(bytes, byName, "word/footnotes.xml", budget),
+      readOptionalText(bytes, byName, "word/endnotes.xml", budget),
     ]);
 
   const media = new Map<string, Uint8Array>();
@@ -354,9 +359,9 @@ export async function parseDocxArchive(
   for (const entry of entries) {
     const lower = entry.name.toLowerCase();
     if (lower.startsWith("word/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry));
+      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
     } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
-      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry)));
+      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
     }
   }
 
@@ -376,8 +381,8 @@ export async function parseDocxArchive(
   const columnCount = parseColumnCount(bodyXml);
   const pageSetup = { ...parseSectPr(bodyXml), ...(columnCount > 1 ? { columnCount } : {}) };
   const [headerText, footerText] = await Promise.all([
-    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:headerReference"),
-    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:footerReference"),
+    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:headerReference", budget),
+    readHeaderFooterText(bytes, byName, bodyXml, rels, "w:footerReference", budget),
   ]);
 
   return {

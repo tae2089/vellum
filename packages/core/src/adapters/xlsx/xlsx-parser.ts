@@ -7,7 +7,13 @@ import {
   XLSX_MAX_SHEETS,
   XLSX_MAX_TOTAL_CELLS,
 } from "../office-limits.js";
-import { listZipEntries, readZipEntryText, type ZipEntryMeta } from "../office-zip.js";
+import {
+  createZipReadBudget,
+  listZipEntries,
+  readZipEntryText,
+  type ZipEntryMeta,
+  type ZipReadBudget,
+} from "../office-zip.js";
 import {
   formatXlsxNumber,
   parseXlsxStyles,
@@ -281,6 +287,7 @@ async function loadWorkbookSheets(
   sharedStrings: string[],
   styles: XlsxParsedStyles,
   hiddenSummary: XlsxHiddenSummary,
+  budget: ZipReadBudget,
 ): Promise<XlsxSheet[]> {
   const sheetTags = matchTagBlocks(wbXml, "sheet");
   if (sheetTags.length > XLSX_MAX_SHEETS) {
@@ -290,7 +297,7 @@ async function loadWorkbookSheets(
     );
   }
   const sheets: XlsxSheet[] = [];
-  const budget = { remainingCells: XLSX_MAX_TOTAL_CELLS };
+  const cellBudget = { remainingCells: XLSX_MAX_TOTAL_CELLS };
   for (let i = 0; i < sheetTags.length; i++) {
     const tag = sheetTags[i];
     if (!tag) continue;
@@ -303,8 +310,8 @@ async function loadWorkbookSheets(
     const rId = getXmlAttr(tag.header, "r:id") ?? "";
     const sheetEntry = findEntry(entries, rels.get(rId) ?? `xl/worksheets/sheet${i + 1}.xml`);
     if (!sheetEntry) continue;
-    const xml = await readZipEntryText(bytes, sheetEntry);
-    sheets.push(parseWorksheet(name, xml, sharedStrings, styles, budget, hiddenSummary));
+    const xml = await readZipEntryText(bytes, sheetEntry, { budget });
+    sheets.push(parseWorksheet(name, xml, sharedStrings, styles, cellBudget, hiddenSummary));
   }
   return sheets;
 }
@@ -314,18 +321,21 @@ export async function parseXlsxArchive(
   fileName: string,
 ): Promise<XlsxParsedWorkbook> {
   const entries = listZipEntries(bytes);
+  const budget = createZipReadBudget();
   const title = fileName.replace(/\.xlsx$/i, "") || "Workbook";
   const sharedEntry = findEntry(entries, "xl/sharedStrings.xml");
   const stylesEntry = findEntry(entries, "xl/styles.xml");
   const relsEntry = findEntry(entries, "xl/_rels/workbook.xml.rels");
   const wbEntry = findEntry(entries, "xl/workbook.xml");
   const sharedStrings = sharedEntry
-    ? parseSharedStrings(await readZipEntryText(bytes, sharedEntry))
+    ? parseSharedStrings(await readZipEntryText(bytes, sharedEntry, { budget }))
     : [];
   const styles: XlsxParsedStyles = stylesEntry
-    ? parseXlsxStyles(await readZipEntryText(bytes, stylesEntry))
+    ? parseXlsxStyles(await readZipEntryText(bytes, stylesEntry, { budget }))
     : { xfs: [], customFormats: new Map() };
-  const rels = relsEntry ? parseWorkbookRels(await readZipEntryText(bytes, relsEntry)) : new Map();
+  const rels = relsEntry
+    ? parseWorkbookRels(await readZipEntryText(bytes, relsEntry, { budget }))
+    : new Map();
   const hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
     hiddenRowCount: 0,
@@ -335,11 +345,12 @@ export async function parseXlsxArchive(
     ? await loadWorkbookSheets(
         bytes,
         entries,
-        await readZipEntryText(bytes, wbEntry),
+        await readZipEntryText(bytes, wbEntry, { budget }),
         rels,
         sharedStrings,
         styles,
         hiddenSummary,
+        budget,
       )
     : [];
   return { title, sheets, hiddenSummary };

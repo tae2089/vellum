@@ -259,6 +259,8 @@ export class AnnotationController {
   }
 
   async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
+    // Always sync from the engine first so page moves/deletions cannot target stale pages (#604).
+    await this.syncFromEngine(engine);
     const pending = this.getPendingRedactions();
     if (pending.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const result = await engine.applyRedactions(

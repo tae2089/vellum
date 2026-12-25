@@ -3,6 +3,7 @@ import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
+import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -81,40 +82,59 @@ export function runWorkerConvertToPdfA2b(
   };
 }
 
-/** Reads live PDFium document bytes (including unsaved page deletions/edits) when available (#431). */
-export function readCurrentDocBytes(runtime: PdfiumRuntime): Uint8Array {
+/** Reads live PDFium document bytes (including unsaved edits & redaction scrub) (#431, #531). */
+export function readCurrentDocBytes(
+  runtime: PdfiumRuntime,
+  redactedFieldNames?: ReadonlySet<string>,
+): Uint8Array {
+  let bytes: Uint8Array;
   if (typeof runtime.requireDoc === "function") {
     const { pdfium, docHandle } = runtime.requireDoc();
-    if (typeof pdfium._FPDF_SaveAsCopy === "function") {
-      return new Uint8Array(savePdfDocument(pdfium, docHandle));
-    }
+    bytes =
+      typeof pdfium._FPDF_SaveAsCopy === "function"
+        ? new Uint8Array(savePdfDocument(pdfium, docHandle))
+        : runtime.readDocBytes();
+  } else {
+    bytes = runtime.readDocBytes();
   }
-  return runtime.readDocBytes();
+  return redactedFieldNames && redactedFieldNames.size > 0
+    ? scrubRedactedFieldValues(bytes, redactedFieldNames)
+    : bytes;
 }
 
 /**
  * Handles Worker-offloaded heavy PDF operations (`validateCompliance`, `optimizeDocument`,
- * `convertToPdfA2b`) using zero-copy `Transferable` buffers and live document bytes (#431).
+ * `convertToPdfA2b`) using zero-copy `Transferable` buffers and scrubbed live bytes (#431, #531).
  */
 export function handlePdfWorkerOffloadOp(
   runtime: PdfiumRuntime,
   request: WorkerRequest,
   postMessage: (msg: WorkerResponse, transfer?: Transferable[]) => void,
+  redactedFieldNames?: ReadonlySet<string>,
 ): boolean {
   if (request.type === "validateCompliance") {
-    const report = runWorkerValidateCompliance(runtime.getCore(), readCurrentDocBytes(runtime));
+    const report = runWorkerValidateCompliance(
+      runtime.getCore(),
+      readCurrentDocBytes(runtime, redactedFieldNames),
+    );
     postMessage({ id: request.id, ok: true, type: "validateCompliance", report });
     return true;
   }
   if (request.type === "optimizeDocument") {
-    const result = runWorkerOptimizeDocument(readCurrentDocBytes(runtime), request.options);
+    const result = runWorkerOptimizeDocument(
+      readCurrentDocBytes(runtime, redactedFieldNames),
+      request.options,
+    );
     postMessage({ id: request.id, ok: true, type: "optimizeDocument", ...result }, [
       result.pdfBytes,
     ]);
     return true;
   }
   if (request.type === "convertToPdfA2b") {
-    const result = runWorkerConvertToPdfA2b(readCurrentDocBytes(runtime), request.options);
+    const result = runWorkerConvertToPdfA2b(
+      readCurrentDocBytes(runtime, redactedFieldNames),
+      request.options,
+    );
     postMessage({ id: request.id, ok: true, type: "convertToPdfA2b", ...result }, [
       result.pdfBytes,
     ]);

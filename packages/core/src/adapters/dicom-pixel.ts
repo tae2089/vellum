@@ -89,13 +89,40 @@ function normalizeSampleBits(
   return masked;
 }
 
+const MAX_DICOM_FRAMES = 4096;
+const MAX_DICOM_FRAME_PIXELS = 64_000_000;
+const MAX_DICOM_TOTAL_PIXELS = 256_000_000;
+
 export function extractDicomFrames(
   pixelData: Uint8Array,
   pixelDataFound: boolean,
   meta: DicomPixelMeta,
   numberOfFrames: number,
 ): DicomPixelArray[] {
-  const countPerFrame = meta.rows * meta.columns * meta.samplesPerPixel;
+  if (meta.rows <= 0 || meta.columns <= 0 || meta.samplesPerPixel <= 0) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      "DICOM dimensions and samplesPerPixel must be positive.",
+    );
+  }
+  if (numberOfFrames <= 0 || numberOfFrames > MAX_DICOM_FRAMES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `DICOM NumberOfFrames (${numberOfFrames}) exceeds allowed limit (${MAX_DICOM_FRAMES}).`,
+    );
+  }
+  const framePixels = meta.rows * meta.columns;
+  if (
+    !Number.isFinite(framePixels) ||
+    framePixels > MAX_DICOM_FRAME_PIXELS ||
+    framePixels * numberOfFrames > MAX_DICOM_TOTAL_PIXELS
+  ) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      "DICOM total pixel count exceeds allowed memory limit.",
+    );
+  }
+  const countPerFrame = framePixels * meta.samplesPerPixel;
   const bytesPerSample = Math.max(1, Math.ceil(meta.bitsAllocated / 8));
   const frameBytes = countPerFrame * bytesPerSample;
   const totalBytes = frameBytes * numberOfFrames;

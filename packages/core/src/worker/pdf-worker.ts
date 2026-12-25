@@ -351,7 +351,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "validateCompliance":
       case "optimizeDocument":
       case "convertToPdfA2b": {
-        handlePdfWorkerOffloadOp(runtime, request, (m, t) => workerSelf.postMessage(m, t));
+        handlePdfWorkerOffloadOp(
+          runtime,
+          request,
+          (m, t) => workerSelf.postMessage(m, t),
+          redactedFieldNames,
+        );
         return;
       }
       case "close": {

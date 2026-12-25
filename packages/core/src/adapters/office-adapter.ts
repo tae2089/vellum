@@ -12,7 +12,12 @@ import type {
   SearchResult,
   TextSpan,
 } from "../types.js";
-import { isZipBuffer, listZipEntries, readZipEntryText } from "./office-zip.js";
+import {
+  createZipReadBudget,
+  isZipBuffer,
+  listZipEntries,
+  readZipEntryText,
+} from "./office-zip.js";
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
@@ -249,8 +254,9 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
     }
 
     const blocks: OfficeBlock[] = [];
+    const budget = createZipReadBudget();
     for (const entry of targetEntries) {
-      const xml = await readZipEntryText(source.bytes, entry);
+      const xml = await readZipEntryText(source.bytes, entry, { budget });
       blocks.push(...parseXmlBlocks(xml, isHwpx ? "hwpx" : "docx"));
     }
 
