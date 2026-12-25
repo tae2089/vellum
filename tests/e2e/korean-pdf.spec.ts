@@ -52,7 +52,7 @@ test("renders Korean PDF via Dual-WASM Worker and supports zoom, rotate, and pag
     .locator('.page-slot[data-page="0"] canvas')
     .evaluate((el) => (el as HTMLCanvasElement).width);
 
-  await viewer.getByRole("button", { name: "+" }).click();
+  await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect(viewer.locator("text=125%")).toBeVisible();
   await expect
     .poll(async () =>
@@ -79,4 +79,29 @@ test("renders Korean PDF via Dual-WASM Worker and supports zoom, rotate, and pag
     .toBeGreaterThan(20);
 
   expect(pageErrors).toEqual([]);
+});
+
+test("page input reflects the current page after committing out-of-range values", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  await viewer.locator("#file-picker").setInputFiles(FIXTURE_PDF);
+  await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
+
+  const input = viewer.locator(".page-input");
+  async function commit(value: string, expected: string) {
+    await input.fill(value);
+    await input.press("Tab");
+    await expect(input).toHaveValue(expected);
+  }
+
+  await commit("0", "1");
+  await commit("", "1");
+  await commit("1.5", "1");
+  await commit("2", "2");
+  await expect(viewer.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  await commit("99", "2");
+  await commit("1", "1");
+  await expect(viewer.getByRole("button", { name: "Prev", exact: true })).toBeDisabled();
 });
