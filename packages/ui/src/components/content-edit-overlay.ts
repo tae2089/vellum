@@ -3,8 +3,10 @@ import {
   type NormalizedRect,
   type PdfImageObjectInfo,
   type PdfTextObjectInfo,
+  type VellumLocale,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import { renderReflowPreview } from "./content-edit-reflow.js";
 
 export type SelectedContentTarget =
   { kind: "text"; objectIndex: number } | { kind: "image"; objectIndex: number } | null;
@@ -13,6 +15,8 @@ export class VellumContentEditOverlayElement extends LitElement {
   static properties = {
     textObjects: { attribute: false },
     imageObjects: { attribute: false },
+    locale: { type: String },
+    reflowMaxWidthPts: { type: Number },
     selected: { state: true },
     draftText: { state: true },
     draftRect: { state: true },
@@ -100,6 +104,8 @@ export class VellumContentEditOverlayElement extends LitElement {
   readonly history = new ContentEditHistory();
   textObjects: PdfTextObjectInfo[] = [];
   imageObjects: PdfImageObjectInfo[] = [];
+  locale: VellumLocale = "en";
+  reflowMaxWidthPts = 240;
   selected: SelectedContentTarget = null;
   draftText = "";
   draftRect: NormalizedRect = { left: 0, top: 0, width: 0.2, height: 0.1 };
@@ -285,6 +291,7 @@ export class VellumContentEditOverlayElement extends LitElement {
                   />
                   <button type="button" class="primary" data-action="apply-text" @click=${this.applyTextEdit}>Apply Text</button>
                 </div>
+                ${renderReflowPreview(this.draftText, this.reflowMaxWidthPts, this.locale)}
               `
             : nothing
         }
