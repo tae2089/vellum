@@ -237,7 +237,20 @@ fn is_zero_width(atom: &Atom) -> bool {
     )
 }
 
-fn parse_group(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Result<Atom, String> {
+pub(crate) const MAX_REGEX_PATTERN_LEN: usize = 256;
+pub(crate) const MAX_REGEX_GROUP_DEPTH: usize = 12;
+
+fn parse_group(
+    chars: &[char],
+    idx: &mut usize,
+    case_sensitive: bool,
+    depth: usize,
+) -> Result<Atom, String> {
+    if depth >= MAX_REGEX_GROUP_DEPTH {
+        return Err(format!(
+            "regex group nesting exceeds limit ({MAX_REGEX_GROUP_DEPTH})"
+        ));
+    }
     if chars.get(*idx) == Some(&'?') {
         if chars.get(*idx + 1) == Some(&':') {
             *idx += 2;
@@ -245,7 +258,7 @@ fn parse_group(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Result<
             return Err("unsupported group modifier '(?...)' in regex".to_string());
         }
     }
-    let branches = parse_alternation(chars, idx, case_sensitive, true)?;
+    let branches = parse_alternation(chars, idx, case_sensitive, true, depth + 1)?;
     if chars.get(*idx) != Some(&')') {
         return Err("unterminated group '(' in regex".to_string());
     }
@@ -258,6 +271,7 @@ fn parse_branch_at(
     idx: &mut usize,
     case_sensitive: bool,
     in_group: bool,
+    depth: usize,
 ) -> Result<Branch, String> {
     let mut pieces = Vec::new();
     while *idx < chars.len() {
@@ -294,7 +308,7 @@ fn parse_branch_at(
             }
             '(' => {
                 *idx += 1;
-                parse_group(chars, idx, case_sensitive)?
+                parse_group(chars, idx, case_sensitive, depth)?
             }
             other => {
                 *idx += 1;
@@ -319,10 +333,17 @@ pub(crate) fn parse_alternation(
     idx: &mut usize,
     case_sensitive: bool,
     in_group: bool,
+    depth: usize,
 ) -> Result<Vec<Branch>, String> {
     let mut branches = Vec::new();
     loop {
-        branches.push(parse_branch_at(chars, idx, case_sensitive, in_group)?);
+        branches.push(parse_branch_at(
+            chars,
+            idx,
+            case_sensitive,
+            in_group,
+            depth,
+        )?);
         if chars.get(*idx) == Some(&'|') {
             *idx += 1;
         } else {

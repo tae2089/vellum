@@ -1,6 +1,7 @@
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { extractXfaChoiceOptions, parseXfaFieldGeometry } from "./xfa-template-meta.js";
 import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
+import { decodeXmlEntities } from "./xml-entities.js";
 
 export type XfaFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
 
@@ -24,22 +25,8 @@ export interface XfaDocumentResult {
   warning?: string;
 }
 
-const ENTITY_MAP: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-
 function unescapeXml(raw: string): string {
-  return raw
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&([a-zA-Z]+);/g, (full, name: string) => ENTITY_MAP[name] ?? full)
-    .trim();
+  return decodeXmlEntities(raw).trim();
 }
 
 function readAttrName(attrs: string): string {

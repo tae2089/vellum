@@ -4,8 +4,18 @@
 //! alternation (`|`), and multiline anchors (`^`, `$`).
 
 use crate::mini_regex_parse::{
-    Atom, Branch, ClassItem, Piece, Quant, fold_char, parse_alternation,
+    Atom, Branch, ClassItem, MAX_REGEX_PATTERN_LEN, Piece, Quant, fold_char, parse_alternation,
 };
+
+pub const MAX_REGEX_STEPS: usize = 200_000;
+
+fn tick_step(steps: &mut usize) -> Result<(), String> {
+    *steps = steps.saturating_add(1);
+    if *steps > MAX_REGEX_STEPS {
+        return Err(format!("regex step limit exceeded ({MAX_REGEX_STEPS})"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct MiniRegex {
@@ -68,6 +78,7 @@ fn match_zero_width(atom: &Atom, haystack: &[char], pos: usize) -> Option<bool> 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn match_group_repeat(
     branches: &[Branch],
     quant: Quant,
@@ -76,11 +87,13 @@ fn match_group_repeat(
     haystack: &[char],
     pos: usize,
     case_sensitive: bool,
-) -> Option<usize> {
+    steps: &mut usize,
+) -> Result<Option<usize>, String> {
+    tick_step(steps)?;
     let limit = quant.max.unwrap_or(haystack.len().saturating_add(1));
     if done < limit {
         for branch in branches {
-            if let Some(mid) = match_pieces(&branch.pieces, haystack, pos, case_sensitive) {
+            if let Some(mid) = match_pieces(&branch.pieces, haystack, pos, case_sensitive, steps)? {
                 // Guard against zero-length infinite loops.
                 if mid > pos {
                     if let Some(end) = match_group_repeat(
@@ -91,21 +104,22 @@ fn match_group_repeat(
                         haystack,
                         mid,
                         case_sensitive,
-                    ) {
-                        return Some(end);
+                        steps,
+                    )? {
+                        return Ok(Some(end));
                     }
                 } else if done + 1 >= quant.min
-                    && let Some(end) = match_pieces(rest, haystack, pos, case_sensitive)
+                    && let Some(end) = match_pieces(rest, haystack, pos, case_sensitive, steps)?
                 {
-                    return Some(end);
+                    return Ok(Some(end));
                 }
             }
         }
     }
     if done >= quant.min {
-        return match_pieces(rest, haystack, pos, case_sensitive);
+        return match_pieces(rest, haystack, pos, case_sensitive, steps);
     }
-    None
+    Ok(None)
 }
 
 fn match_pieces(
@@ -113,15 +127,17 @@ fn match_pieces(
     haystack: &[char],
     pos: usize,
     case_sensitive: bool,
-) -> Option<usize> {
+    steps: &mut usize,
+) -> Result<Option<usize>, String> {
+    tick_step(steps)?;
     let Some((first, rest)) = pieces.split_first() else {
-        return Some(pos);
+        return Ok(Some(pos));
     };
     if let Some(ok) = match_zero_width(&first.atom, haystack, pos) {
         return if ok {
-            match_pieces(rest, haystack, pos, case_sensitive)
+            match_pieces(rest, haystack, pos, case_sensitive, steps)
         } else {
-            None
+            Ok(None)
         };
     }
     if let Atom::Group(branches) = &first.atom {
@@ -133,6 +149,7 @@ fn match_pieces(
             haystack,
             pos,
             case_sensitive,
+            steps,
         );
     }
     let min = first.quant.min;
@@ -152,14 +169,14 @@ fn match_pieces(
         }
     }
     if max < min {
-        return None;
+        return Ok(None);
     }
     for count in (min..=max).rev() {
-        if let Some(end) = match_pieces(rest, haystack, pos + count, case_sensitive) {
-            return Some(end);
+        if let Some(end) = match_pieces(rest, haystack, pos + count, case_sensitive, steps)? {
+            return Ok(Some(end));
         }
     }
-    None
+    Ok(None)
 }
 
 impl MiniRegex {
@@ -168,8 +185,13 @@ impl MiniRegex {
             return Err("empty regex pattern".to_string());
         }
         let chars: Vec<char> = pattern.chars().collect();
+        if chars.len() > MAX_REGEX_PATTERN_LEN {
+            return Err(format!(
+                "regex pattern exceeds length limit ({MAX_REGEX_PATTERN_LEN})"
+            ));
+        }
         let mut idx = 0;
-        let branches = parse_alternation(&chars, &mut idx, case_sensitive, false)?;
+        let branches = parse_alternation(&chars, &mut idx, case_sensitive, false, 0)?;
         if idx != chars.len() {
             return Err(format!("unexpected trailing syntax at index {idx}"));
         }
@@ -184,13 +206,15 @@ impl MiniRegex {
         Self::try_compile(pattern, case_sensitive).ok()
     }
 
-    pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
+    pub fn try_find_all(&self, chars: &[char]) -> Result<Vec<(usize, usize)>, String> {
         let mut results = Vec::new();
+        let mut steps = 0usize;
         let mut pos = 0;
         while pos <= chars.len() {
             let mut best_end: Option<usize> = None;
             for branch in &self.branches {
-                if let Some(end) = match_pieces(&branch.pieces, chars, pos, self.case_sensitive)
+                if let Some(end) =
+                    match_pieces(&branch.pieces, chars, pos, self.case_sensitive, &mut steps)?
                     && end > pos
                     && best_end.is_none_or(|prev| end > prev)
                 {
@@ -204,6 +228,33 @@ impl MiniRegex {
                 pos += 1;
             }
         }
-        results
+        Ok(results)
+    }
+
+    #[allow(dead_code)]
+    pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
+        self.try_find_all(chars).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_overlong_and_deeply_nested_patterns() {
+        let long = "a".repeat(MAX_REGEX_PATTERN_LEN + 1);
+        assert!(MiniRegex::try_compile(&long, true).is_err());
+
+        let deep = format!("{}a{}", "(".repeat(15), ")".repeat(15));
+        assert!(MiniRegex::try_compile(&deep, true).is_err());
+    }
+
+    #[test]
+    fn aborts_catastrophic_backtracking_within_step_limit() {
+        let re = MiniRegex::try_compile("(a|aa)+b", true).expect("valid pattern");
+        let input: Vec<char> = format!("{}c", "a".repeat(35)).chars().collect();
+        let err = re.try_find_all(&input).expect_err("must hit step limit");
+        assert!(err.contains("step limit"));
     }
 }

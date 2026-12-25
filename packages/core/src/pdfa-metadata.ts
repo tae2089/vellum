@@ -1,19 +1,7 @@
 import { decodePdfStringBytes } from "./pdf-dict-strip.js";
 import { type parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
-
-function unescapeXml(value: string): string {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&amp;/g, "&");
-}
+import { decodeXmlEntities } from "./xml-entities.js";
 
 function readBalancedLiteralEnd(text: string, openIdx: number): number {
   let depth = 1;
@@ -74,7 +62,7 @@ function readXmpTagValue(xmpText: string, tag: "dc:title" | "dc:creator"): strin
   if (!block) return undefined;
   const liMatch = /<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/i.exec(block);
   const raw = liMatch?.[1] ?? block.replace(/<[^>]+>/g, "");
-  const decoded = unescapeXml(raw).trim();
+  const decoded = decodeXmlEntities(raw).trim();
   return decoded || undefined;
 }
 

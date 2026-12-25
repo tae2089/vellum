@@ -1,6 +1,7 @@
 import { isZipBuffer, listZipEntries } from "./adapters/office-zip.js";
 import { VellumError } from "./errors.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
+import { redactUrlForError } from "./url-policy.js";
 
 const DEFAULT_RANGE_CHUNK_SIZE = 512 * 1024;
 const DEFAULT_RANGE_CONCURRENCY = 4;
@@ -368,10 +369,11 @@ export async function resolveDocumentSource(
 
     const res = await fetch(urlStr, buildRequestInit(options));
     if (!res.ok) {
+      const safeUrl = redactUrlForError(urlStr);
       throw new VellumError(
         "FETCH_FAILED",
-        `Failed to fetch document (${res.status} ${res.statusText}): ${urlStr}`,
-        { details: { status: res.status, url: urlStr } },
+        `Failed to fetch document (${res.status} ${res.statusText}): ${safeUrl}`,
+        { details: { status: res.status, url: safeUrl } },
       );
     }
     const bytes = await readStreamWithProgress(res, options);

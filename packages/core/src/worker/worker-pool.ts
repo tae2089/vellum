@@ -9,6 +9,8 @@ export interface WorkerPoolOptions<TWorker extends PoolWorkerLike> {
   size?: number;
   createWorker: (index: number) => TWorker;
   fallbackToSingle?: boolean;
+  /** Optional upper bound on queued (non-running) tasks (#961). */
+  maxQueueSize?: number;
 }
 
 export interface EnqueueTaskOptions {
@@ -94,12 +96,16 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
   private readonly slots: WorkerSlot<TWorker>[] = [];
   private readonly queue: QueuedTask<TWorker>[] = [];
   private readonly fallbackToSingle: boolean;
+  private readonly maxQueueSize?: number;
   private nextTaskId = 1;
   private completedCount = 0;
   private cancelledCount = 0;
   private disposed = false;
 
   constructor(options: WorkerPoolOptions<TWorker>) {
+    if (options.maxQueueSize !== undefined) {
+      this.maxQueueSize = Math.max(0, Math.floor(options.maxQueueSize));
+    }
     const requested = Math.max(1, Math.floor(options.size ?? defaultPoolSize()));
     let fellBack = false;
 
@@ -129,6 +135,16 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
     if (options?.signal?.aborted) {
       this.cancelledCount += 1;
       return Promise.reject(createAbortError("Worker task aborted before enqueue"));
+    }
+    const hasIdleWorker = this.slots.some((s) => !s.busy);
+    if (
+      !hasIdleWorker &&
+      this.maxQueueSize !== undefined &&
+      this.queue.length >= this.maxQueueSize
+    ) {
+      return Promise.reject(
+        new Error(`Worker pool queue limit reached (${this.maxQueueSize} pending tasks).`),
+      );
     }
 
     const priority = PRIORITY_RANK[options?.priority ?? "normal"];

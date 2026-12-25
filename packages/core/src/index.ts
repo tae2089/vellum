@@ -208,7 +208,9 @@ export {
 export {
   extractPdfAttachments,
   formatAttachmentSize,
+  listPdfAttachments,
   type PdfAttachment,
+  type PdfAttachmentMeta,
 } from "./pdf-attachments.js";
 export * from "./pdf-bates-stamp.js";
 export * from "./pdf-convert-extract.js";
@@ -342,7 +344,7 @@ export type {
   ViewerState,
   X509CertificateInfo,
 } from "./types.js";
-export { ALLOWED_LINK_SCHEMES, isSafeExternalUrl } from "./url-policy.js";
+export { ALLOWED_LINK_SCHEMES, isSafeExternalUrl, redactUrlForError } from "./url-policy.js";
 export type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,
@@ -383,3 +385,7 @@ export {
   type XfaFieldType,
 } from "./xfa-parser.js";
 export * from "./xfa-writer.js";
+export {
+  decodeXmlEntities,
+  decodeXmlNumericEntity,
+} from "./xml-entities.js";

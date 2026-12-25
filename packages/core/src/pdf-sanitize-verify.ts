@@ -10,7 +10,7 @@ import {
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export type SanitizeCategoryLike =
-  "metadata" | "javascript" | "attachments" | "annotations" | "actions";
+  "metadata" | "javascript" | "attachments" | "annotations" | "actions" | "forms";
 
 export interface SanitizedObjectEntry {
   objectNumber: number;
@@ -95,6 +95,7 @@ const FORBIDDEN_PATTERNS: Record<SanitizeCategoryLike, readonly RegExp[]> = {
   attachments: [/\/EmbeddedFiles\b/, /\/AF\b/, /\/EF\b/],
   annotations: [/\/Annots\b/],
   actions: [/\/OpenAction\b/, /\/AA\b/],
+  forms: [/\/AcroForm\b/, /\/XFA\b/],
 };
 
 function skipPdfParenLiteral(text: string, openIdx: number): number {
@@ -132,7 +133,12 @@ function stripPdfStringsAndComments(dict: string): string {
       out += " () ";
       continue;
     }
-    if (ch === "<" && dict[i + 1] !== "<") {
+    if (ch === "<" && dict[i + 1] === "<") {
+      out += "<<";
+      i += 2;
+      continue;
+    }
+    if (ch === "<") {
       const end = dict.indexOf(">", i + 1);
       i = end >= 0 ? end + 1 : dict.length;
       out += " <> ";
@@ -207,7 +213,15 @@ export function buildSanitizedXrefTrailer(
   return encodeRawLatin1(lines.join(""));
 }
 
-/** Verifies the rebuilt sanitized PDF contains no residual keys for removed categories (#861). */
+/** Returns true when any indirect object dict contains `/AcroForm` or `/XFA` (#964). */
+export function hasResidualFormEntries(pdfBytes: Uint8Array): boolean {
+  for (const obj of parseIndirectObjects(pdfBytes)) {
+    if (findForbiddenKey(obj, FORBIDDEN_PATTERNS.forms)) return true;
+  }
+  return false;
+}
+
+/** Verifies the rebuilt sanitized PDF contains no residual keys for removed categories (#861, #964). */
 export function verifySanitizedOutput(
   outputBytes: Uint8Array,
   removedCategories: readonly SanitizeCategoryLike[],

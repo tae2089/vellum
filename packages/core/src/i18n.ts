@@ -185,6 +185,7 @@ export interface VellumUiMessages {
   keyboardShortcuts: string;
   addTimecodeNote: string;
   mediaPlay: string;
+  regexLimitExceeded: string;
 }
 
 export interface VellumMessages {

@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { decodeXmlEntities } from "../../xml-entities.js";
 import { DOCX_MAX_XML_DEPTH } from "../office-limits.js";
 import {
   DEFAULT_PAGE_SETUP,
@@ -12,18 +13,7 @@ import {
   type DocxTabStop,
 } from "./docx-types.js";
 
-export function decodeXmlEntities(raw: string): string {
-  return raw
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replaceAll("&amp;", "&");
-}
+export { decodeXmlEntities };
 
 export function getXmlAttr(header: string, name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

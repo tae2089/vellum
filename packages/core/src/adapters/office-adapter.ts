@@ -12,6 +12,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../types.js";
+import { decodeXmlEntities } from "../xml-entities.js";
 import {
   createZipReadBudget,
   isZipBuffer,
@@ -38,24 +39,11 @@ export interface OfficePageModel {
 const HWPX_MIME = "application/haansofthwpx";
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-function decodeEntities(raw: string): string {
-  return raw
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replaceAll("&amp;", "&");
-}
-
 function extractTextTags(xml: string, tag: string): string {
   const pattern = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
   let result = "";
   for (const match of xml.matchAll(pattern)) {
-    result += decodeEntities(match[1] ?? "");
+    result += decodeXmlEntities(match[1] ?? "");
   }
   return result.trim();
 }

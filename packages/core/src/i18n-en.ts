@@ -199,5 +199,6 @@ export const enMessages: VellumMessages = {
     keyboardShortcuts: "Keyboard Shortcuts",
     addTimecodeNote: "Add Note at Timecode",
     mediaPlay: "Play",
+    regexLimitExceeded: "Regex search exceeded safety limits. Simplify the pattern and try again.",
   },
 };

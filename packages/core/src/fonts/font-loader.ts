@@ -1,3 +1,4 @@
+import { redactUrlForError } from "../url-policy.js";
 import {
   type FontFormat,
   type FontManifest,
@@ -251,16 +252,16 @@ export class WebFontLoader {
       }
       const declaredLen = Number(res.headers.get("content-length") ?? "0");
       if (Number.isFinite(declaredLen) && declaredLen > this.maxFontFileBytes) {
-        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${url}`);
+        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${redactUrlForError(url)}`);
         return null;
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.byteLength > this.maxFontFileBytes) {
-        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${url}`);
+        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${redactUrlForError(url)}`);
         return null;
       }
       if (this.cachedBytesTotal + bytes.byteLength > this.maxTotalCacheBytes) {
-        warnings.push(`Font skipped (exceeds maxTotalCacheBytes): ${url}`);
+        warnings.push(`Font skipped (exceeds maxTotalCacheBytes): ${redactUrlForError(url)}`);
         return null;
       }
       this.cachedBytesTotal += bytes.byteLength;

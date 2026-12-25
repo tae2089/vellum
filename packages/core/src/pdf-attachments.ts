@@ -1,3 +1,4 @@
+import { zlibInflateAsync } from "./pdf-flate.js";
 import {
   hasPdfByteToken,
   hasTrailerEncryptBytes,
@@ -7,6 +8,9 @@ import {
 import { hasObjStmToken, parseAllPdfObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENTS_BYTES = 150 * 1024 * 1024;
+
 export interface PdfAttachment {
   id: string;
   fileName: string;
@@ -15,6 +19,7 @@ export interface PdfAttachment {
   description: string;
   data: Uint8Array;
   compressed: boolean;
+  skippedReason?: string;
 }
 
 function decodeHexString(hexRaw: string): string {
@@ -109,30 +114,32 @@ function parseStreamFilters(header: string): string[] {
   return singleMatch?.[1] ? [decodePdfName(singleMatch[1])] : [];
 }
 
-async function tryInflateFlate(raw: Uint8Array): Promise<{ data: Uint8Array; inflated: boolean }> {
-  if (typeof DecompressionStream === "undefined") {
-    return { data: raw, inflated: false };
-  }
-  try {
-    const stream = new Blob([raw.slice()]).stream().pipeThrough(new DecompressionStream("deflate"));
-    const buf = await new Response(stream).arrayBuffer();
-    return { data: new Uint8Array(buf), inflated: true };
-  } catch {
-    return { data: raw, inflated: false };
-  }
-}
-
 async function decodeAttachmentStream(
   header: string,
   rawBytes: Uint8Array,
-): Promise<{ data: Uint8Array; compressed: boolean }> {
+  maxBytes: number,
+): Promise<{ data: Uint8Array; compressed: boolean; skippedReason?: string }> {
   const filters = parseStreamFilters(header);
   if (filters.length === 0) {
+    if (rawBytes.byteLength > maxBytes) {
+      return {
+        data: new Uint8Array(0),
+        compressed: false,
+        skippedReason: `Attachment exceeds size limit (${maxBytes} bytes).`,
+      };
+    }
     return { data: rawBytes, compressed: false };
   }
   if (filters.length === 1 && filters[0] === "FlateDecode") {
-    const result = await tryInflateFlate(rawBytes);
-    return { data: result.data, compressed: !result.inflated };
+    const inflated = await zlibInflateAsync(rawBytes, maxBytes);
+    if (!inflated) {
+      return {
+        data: new Uint8Array(0),
+        compressed: true,
+        skippedReason: `FlateDecode attachment failed or exceeded size limit (${maxBytes} bytes).`,
+      };
+    }
+    return { data: inflated, compressed: false };
   }
   // Never mark streams with unsupported or multi-stage filters as decompressed (#499).
   return { data: rawBytes, compressed: true };
@@ -141,6 +148,7 @@ async function decodeAttachmentStream(
 async function parseSingleAttachment(
   obj: ParsedIndirectObject,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
+  maxBytes: number,
 ): Promise<PdfAttachment | null> {
   if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
   const body = decodeRawLatin1(obj.bodyBytes);
@@ -160,7 +168,11 @@ async function parseSingleAttachment(
   const description = readPdfStringField(body, "Desc");
   const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
   const mimeType = subtypeMatch?.[1] ? decodePdfName(subtypeMatch[1]) : "application/octet-stream";
-  const { data, compressed } = await decodeAttachmentStream(header, rawBytes);
+  const { data, compressed, skippedReason } = await decodeAttachmentStream(
+    header,
+    rawBytes,
+    maxBytes,
+  );
   return {
     id: `att-${streamObjNum}`,
     fileName,
@@ -169,28 +181,93 @@ async function parseSingleAttachment(
     description,
     data,
     compressed,
+    ...(skippedReason ? { skippedReason } : {}),
   };
 }
 
 /**
  * Extracts embedded PDF attachments using the latest indirect object definitions
- * across incremental updates (#498) and decodes `/Filter` arrays properly (#499).
+ * across incremental updates (#498), decodes `/Filter` arrays (#499), and enforces
+ * per-file and total decompression size limits (#989).
  */
-export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
+export async function extractPdfAttachments(
+  bytes: Uint8Array,
+  options?: { maxAttachmentBytes?: number; maxTotalBytes?: number },
+): Promise<PdfAttachment[]> {
   // Never emit garbled ciphertext attachment names/data from encrypted raw bytes (#534).
   if (hasTrailerEncryptBytes(bytes)) return [];
   // Do not bail out early when /ObjStm is present: /EF may live inside a compressed object stream (#887).
   if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return [];
+  const maxFile = options?.maxAttachmentBytes ?? MAX_ATTACHMENT_BYTES;
+  const maxTotal = options?.maxTotalBytes ?? MAX_TOTAL_ATTACHMENTS_BYTES;
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const obj of parseAllPdfObjects(bytes)) {
     objMap.set(obj.objectNumber, obj);
   }
   const attachments: PdfAttachment[] = [];
+  let totalDecoded = 0;
   for (const obj of objMap.values()) {
-    const att = await parseSingleAttachment(obj, objMap);
-    if (att) attachments.push(att);
+    const remaining = Math.max(0, maxTotal - totalDecoded);
+    const att = await parseSingleAttachment(obj, objMap, Math.min(maxFile, remaining));
+    if (!att) continue;
+    totalDecoded += att.data.byteLength;
+    attachments.push(att);
   }
   return attachments;
+}
+
+export interface PdfAttachmentMeta {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  compressedSize: number;
+  description: string;
+  compressed: boolean;
+}
+
+function parseAttachmentMetaEntry(
+  obj: ParsedIndirectObject,
+  objMap: ReadonlyMap<number, ParsedIndirectObject>,
+): PdfAttachmentMeta | null {
+  if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
+  const body = decodeRawLatin1(obj.bodyBytes);
+  if (!body.includes("/Filespec") && !body.includes("/EF")) return null;
+  const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
+  if (!efMatch?.[1]) return null;
+  const streamObjNum = Number.parseInt(efMatch[1], 10);
+  const streamObj = objMap.get(streamObjNum);
+  const split = streamObj ? splitObjectStream(streamObj.bodyBytes) : null;
+  if (!streamObj || !split) return null;
+  const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
+  const filters = parseStreamFilters(header);
+  const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
+  return {
+    id: `att-${streamObjNum}`,
+    fileName:
+      readPdfStringField(body, "UF") ||
+      readPdfStringField(body, "F") ||
+      `attachment-${streamObjNum}.bin`,
+    mimeType: subtypeMatch?.[1] ? decodePdfName(subtypeMatch[1]) : "application/octet-stream",
+    compressedSize: split.dataEnd - split.dataStart,
+    description: readPdfStringField(body, "Desc"),
+    compressed: filters.length > 0,
+  };
+}
+
+/**
+ * Lists embedded PDF attachment metadata without decompressing stream payloads (#989).
+ */
+export function listPdfAttachments(bytes: Uint8Array): PdfAttachmentMeta[] {
+  if (hasTrailerEncryptBytes(bytes)) return [];
+  if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return [];
+  const objMap = new Map<number, ParsedIndirectObject>();
+  for (const obj of parseAllPdfObjects(bytes)) objMap.set(obj.objectNumber, obj);
+  const items: PdfAttachmentMeta[] = [];
+  for (const obj of objMap.values()) {
+    const meta = parseAttachmentMetaEntry(obj, objMap);
+    if (meta) items.push(meta);
+  }
+  return items;
 }
 
 export function formatAttachmentSize(sizeBytes: number): string {
