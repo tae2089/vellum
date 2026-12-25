@@ -1,11 +1,6 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
-
-const coopCoepHeaders = {
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
+import { coopCoepHeaders, workerIsolation } from "../demo-isolation";
 
 export default defineConfig({
   plugins: [
@@ -16,10 +11,8 @@ export default defineConfig({
         },
       },
     }),
+    workerIsolation,
   ],
-  server: {
-    headers: coopCoepHeaders,
-  },
   preview: {
     headers: coopCoepHeaders,
   },
