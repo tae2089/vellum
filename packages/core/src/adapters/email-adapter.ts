@@ -13,9 +13,10 @@ import {
   isCfbfMsgMagic,
   type ParsedEmail,
   type ParsedEmailAttachment,
-  paginateEmailLines,
+  paginateEmailWrappedLines,
   parseEmailBytes,
   stripHtmlToText,
+  type WrappedEmailLine,
   wrapEmailLine,
 } from "./email-parser.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "./office-adapter.js";
@@ -47,7 +48,7 @@ function estimateLineWidthPx(text: string, isTitle: boolean): number {
 
 export class EmailDocumentAdapter implements DocumentAdapter {
   readonly id = "email";
-  private pageLines: string[][] = [];
+  private pageLines: WrappedEmailLine[][] = [];
   private info: DocumentInfo | null = null;
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -67,7 +68,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
     const email = parseEmailBytes(source.bytes, source.fileName);
-    this.pageLines = paginateEmailLines(email, LINES_PER_PAGE);
+    this.pageLines = paginateEmailWrappedLines(email, LINES_PER_PAGE);
     this.info = {
       title: email.subject || source.fileName || "Email",
       mimeType:
@@ -88,11 +89,17 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   async getPageText(pageIndex: number): Promise<PageTextContent> {
     const lines = this.pageLines[pageIndex] ?? [];
     let cursor = 0;
-    const spans = lines.map((text, idx) => {
+    const parts: string[] = [];
+    const spans = lines.map((line, idx) => {
+      const sep = idx === 0 ? "" : line.joinBefore;
+      if (sep) {
+        parts.push(sep);
+        cursor += sep.length;
+      }
       const isTitle = idx === 0 && pageIndex === 0;
-      const lineW = estimateLineWidthPx(text, isTitle);
+      const lineW = estimateLineWidthPx(line.text, isTitle);
       const span = {
-        text,
+        text: line.text,
         rect: {
           left: 44 / PAGE_W,
           top: (48 + idx * 17) / PAGE_H,
@@ -101,16 +108,17 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         },
         fontSize: isTitle ? 13 : 11,
         charStart: cursor,
-        charEnd: cursor + text.length,
+        charEnd: cursor + line.text.length,
       };
-      cursor += text.length + 1;
+      parts.push(line.text);
+      cursor += line.text.length;
       return span;
     });
     return {
       pageIndex,
       pageWidth: PAGE_W,
       pageHeight: PAGE_H,
-      fullText: lines.join("\n"),
+      fullText: parts.join(""),
       spans,
     };
   }
@@ -159,7 +167,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         idx === 0 && pageIndex === 0
           ? "700 13px system-ui, sans-serif"
           : "400 11px system-ui, sans-serif";
-      ctx.fillText(line, 44, 48 + idx * 17);
+      ctx.fillText(line.text, 44, 48 + idx * 17);
     });
     ctx.restore();
   }

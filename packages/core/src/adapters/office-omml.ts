@@ -21,7 +21,8 @@ export type OmmlNode =
       superscript?: OmmlNode[];
       body: OmmlNode[];
     }
-  | { kind: "unsupported"; tag: string };
+  | { kind: "func"; name: OmmlNode[]; body: OmmlNode[] }
+  | { kind: "unsupported"; tag: string; fallbackText?: string };
 
 const UNSUPPORTED_OMML_TAGS = [
   "m:m",
@@ -32,7 +33,6 @@ const UNSUPPORTED_OMML_TAGS = [
   "m:borderBox",
   "m:acc",
   "m:bar",
-  "m:func",
   "m:sPre",
 ] as const;
 
@@ -44,6 +44,7 @@ const SEQUENCE_TAGS = [
   "m:rad",
   "m:d",
   "m:nary",
+  "m:func",
   ...UNSUPPORTED_OMML_TAGS,
   "m:r",
 ] as const;
@@ -153,8 +154,16 @@ function parseOmmlToken(tag: string, body: string): OmmlNode | null {
   }
   if (tag === "m:d") return parseDelimiterNode(body);
   if (tag === "m:nary") return parseNaryNode(body);
+  if (tag === "m:func") {
+    return {
+      kind: "func",
+      name: parseOmmlSequence(directChildBody(body, "m:fName", ["m:funcPr", "m:fName", "m:e"])),
+      body: parseOmmlSequence(directChildBody(body, "m:e", ["m:funcPr", "m:fName", "m:e"])),
+    };
+  }
   if ((UNSUPPORTED_OMML_TAGS as readonly string[]).includes(tag)) {
-    return { kind: "unsupported", tag };
+    const fallbackText = extractAllTagBodies(body, "m:t").map(decodeXmlEntities).join("").trim();
+    return fallbackText ? { kind: "unsupported", tag, fallbackText } : { kind: "unsupported", tag };
   }
   return null;
 }
@@ -184,6 +193,11 @@ function formatNaryNode(node: Extract<OmmlNode, { kind: "nary" }>): string {
   return `${node.operator} ${body}`;
 }
 
+function formatScriptArg(nodes: OmmlNode[]): string {
+  const s = formatOmmlToPlainText(nodes);
+  return s.length > 1 ? `(${s})` : s;
+}
+
 /** Converts parsed OMML nodes into a human-readable linear text representation preserving structure. */
 export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
   return nodes
@@ -194,11 +208,11 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
         case "fraction":
           return `(${formatOmmlToPlainText(node.numerator)}/${formatOmmlToPlainText(node.denominator)})`;
         case "sup":
-          return `${formatOmmlToPlainText(node.base)}^${formatOmmlToPlainText(node.exponent)}`;
+          return `${formatOmmlToPlainText(node.base)}^${formatScriptArg(node.exponent)}`;
         case "sub":
-          return `${formatOmmlToPlainText(node.base)}_${formatOmmlToPlainText(node.subscript)}`;
+          return `${formatOmmlToPlainText(node.base)}_${formatScriptArg(node.subscript)}`;
         case "subSup":
-          return `${formatOmmlToPlainText(node.base)}_${formatOmmlToPlainText(node.subscript)}^${formatOmmlToPlainText(node.exponent)}`;
+          return `${formatOmmlToPlainText(node.base)}_${formatScriptArg(node.subscript)}^${formatScriptArg(node.exponent)}`;
         case "radical": {
           const deg = node.degree ? `${formatOmmlToPlainText(node.degree)}` : "";
           return `${deg}√(${formatOmmlToPlainText(node.body)})`;
@@ -207,8 +221,12 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
           return `${node.begChr}${node.elements.map(formatOmmlToPlainText).join(node.sepChr)}${node.endChr}`;
         case "nary":
           return formatNaryNode(node);
+        case "func":
+          return `${formatOmmlToPlainText(node.name)}(${formatOmmlToPlainText(node.body)})`;
         case "unsupported":
-          return `[unsupported math: ${node.tag}]`;
+          return node.fallbackText
+            ? `[unsupported math: ${node.tag}: ${node.fallbackText}]`
+            : `[unsupported math: ${node.tag}]`;
         default:
           return "";
       }

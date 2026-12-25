@@ -147,7 +147,7 @@ export async function syncSecondaryPaneViewer(
   else secViewer.clearDocument?.();
 }
 
-/** Restores captured annotations into the viewer after loading the tab's document. (#483) */
+/** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
 export async function restoreTabAnnotations(
   viewer: VellumViewerElement,
   annotations: readonly Annotation[],
@@ -165,6 +165,7 @@ export async function restoreTabAnnotations(
       if (existingIds.has(annot.id)) continue;
       await engine.addAnnotation(cloneAnnotation(annot));
     }
+    if (isStillActive()) await viewer.syncAnnotations?.();
   } catch {
     // Ignore restore errors on non-annotatable adapters.
   }

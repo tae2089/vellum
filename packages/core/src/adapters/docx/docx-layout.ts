@@ -32,6 +32,8 @@ export interface LayoutLine {
   runs: PositionedRun[];
   listMarker?: string;
   listMarkerOffset?: number;
+  /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
+  joinBefore?: "\n" | " " | "";
 }
 
 export interface LayoutCell {
@@ -360,7 +362,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
 
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
-    st.pages[i].fullText = st.textBuffers[i].join("\n");
+    st.pages[i].fullText = st.textBuffers[i].join("");
   }
   return { pages: st.pages, outline: st.outline };
 }

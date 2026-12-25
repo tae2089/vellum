@@ -22,6 +22,8 @@ export function pushLineArtifacts(
   textCursor: { value: number },
   linkCounter: { value: number },
 ): string {
+  const sep = textCursor.value === 0 ? "" : (line.joinBefore ?? "\n");
+  textCursor.value += sep.length;
   const parts: string[] = [];
   for (const run of line.runs) {
     const rect: NormalizedRect = {
@@ -49,8 +51,7 @@ export function pushLineArtifacts(
       });
     }
   }
-  textCursor.value += 1;
-  return parts.join("");
+  return `${sep}${parts.join("")}`;
 }
 
 export function createEmptyDocxPage(
@@ -71,6 +72,57 @@ export function createEmptyDocxPage(
     spans: [],
     links: [],
     fullText: "",
+  };
+}
+
+function resolveEntryJoinBefore(entry: object): "\n" | " " | "" {
+  return "joinBefore" in entry &&
+    (entry.joinBefore === "\n" || entry.joinBefore === " " || entry.joinBefore === "")
+    ? entry.joinBefore
+    : "\n";
+}
+
+function buildDocxLayoutLine(
+  entry: {
+    runs: LayoutLine["runs"];
+    width: number;
+    height: number;
+    explicitBreak?: boolean;
+    joinBefore?: "\n" | " " | "";
+  },
+  idx: number,
+  total: number,
+  x: number,
+  curY: number,
+  firstIndent: number,
+  baseIndent: number,
+  firstWidth: number,
+  restWidth: number,
+  tabbed: boolean,
+  para: DocxParagraph,
+  markerOffset: number,
+): LayoutLine {
+  const lineIndent = idx === 0 ? firstIndent : baseIndent;
+  const availW = idx === 0 ? firstWidth : restWidth;
+  const offset = tabbed ? 0 : toAlignedOffset(para.align, availW, entry.width);
+  const isLast = idx === total - 1 || Boolean(entry.explicitBreak);
+  const runs = tabbed
+    ? entry.runs
+    : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
+  const width = para.align === "justify" && !isLast ? Math.max(entry.width, availW) : entry.width;
+  const marker =
+    idx === 0 && para.listMarker
+      ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
+      : undefined;
+  return {
+    x: x + lineIndent + offset,
+    y: curY,
+    width,
+    height: entry.height,
+    align: para.align,
+    runs,
+    joinBefore: resolveEntryJoinBefore(entry),
+    ...marker,
   };
 }
 
@@ -120,25 +172,22 @@ export function layoutParagraphIntoLines(
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
-    const lineIndent = idx === 0 ? firstIndent : baseIndent;
-    const availW = idx === 0 ? firstWidth : restWidth;
-    const offset = tabbed ? 0 : toAlignedOffset(para.align, availW, entry.width);
-    const isLast =
-      idx === wrapped.length - 1 || Boolean("explicitBreak" in entry && entry.explicitBreak);
-    const runs = tabbed
-      ? entry.runs
-      : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
-    lines.push({
-      x: x + lineIndent + offset,
-      y: curY,
-      width: para.align === "justify" && !isLast ? Math.max(entry.width, availW) : entry.width,
-      height: entry.height,
-      align: para.align,
-      runs,
-      ...(idx === 0 && para.listMarker
-        ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
-        : {}),
-    });
+    lines.push(
+      buildDocxLayoutLine(
+        entry,
+        idx,
+        wrapped.length,
+        x,
+        curY,
+        firstIndent,
+        baseIndent,
+        firstWidth,
+        restWidth,
+        Boolean(tabbed),
+        para,
+        markerOffset,
+      ),
+    );
     curY += entry.height;
   });
   return { lines, totalHeight: curY - y };
@@ -217,9 +266,11 @@ export function pushDocxChartBlock(
   current.charts.push({ chart: blk.chart, x, y, width: drawW, height: drawH });
   const label = blk.fallbackText ?? blk.chart.title;
   if (label) {
-    curTexts.push(label);
+    const sep = textCursor.value === 0 ? "" : "\n";
+    curTexts.push(`${sep}${label}`);
+    textCursor.value += sep.length;
     const charStart = textCursor.value;
-    textCursor.value += label.length + 1;
+    textCursor.value += label.length;
     current.spans.push({
       text: label,
       rect: {

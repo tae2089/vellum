@@ -57,7 +57,7 @@ describe("office-charts-omml", () => {
 
     const ctx = createMockCtx();
     renderOoxmlChartToCanvas(ctx, chart, { x: 0, y: 0, width: 320, height: 180 });
-    expect(ctx.fillRect).toHaveBeenCalledTimes(4); // background + 3 bars
+    expect(ctx.fillRect).toHaveBeenCalledTimes(5); // background + 3 bars + legend swatch (#1027)
 
     const lineChart = parseOoxmlChartXml(
       `<c:lineChart><c:ser><c:val><c:v>1</c:v><c:v>3</c:v></c:val></c:ser></c:lineChart>`,

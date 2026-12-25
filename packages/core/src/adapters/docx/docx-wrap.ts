@@ -48,12 +48,19 @@ function tokenizeWrapText(text: string): string[] {
 }
 
 interface WrapLineState {
-  lines: { runs: PositionedRun[]; width: number; height: number; explicitBreak?: boolean }[];
+  lines: {
+    runs: PositionedRun[];
+    width: number;
+    height: number;
+    explicitBreak?: boolean;
+    joinBefore?: "\n" | " " | "";
+  }[];
   curRuns: PositionedRun[];
   curX: number;
   curMaxFont: number;
   firstMax: number;
   restMax: number;
+  curJoinBefore: "\n" | " " | "";
 }
 
 function currentSafeMax(st: WrapLineState): number {
@@ -66,11 +73,13 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
     runs: st.curRuns,
     width: st.curX,
     height: st.curMaxFont * 1.45,
+    joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
   });
   st.curRuns = [];
   st.curX = 0;
   st.curMaxFont = 11;
+  st.curJoinBefore = explicitBreak ? "\n" : "";
 }
 
 function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
@@ -120,15 +129,26 @@ function breakOversizedToken(st: WrapLineState, token: string, run: DocxRun): vo
 function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void {
   if (token === "\n") {
     if (st.curRuns.length > 0) flushWrapLine(st, true);
-    else
-      st.lines.push({ runs: [], width: 0, height: run.style.fontSize * 1.45, explicitBreak: true });
+    else {
+      st.lines.push({
+        runs: [],
+        width: 0,
+        height: run.style.fontSize * 1.45,
+        explicitBreak: true,
+        joinBefore: st.curJoinBefore,
+      });
+      st.curJoinBefore = "\n";
+    }
     return;
   }
   const tokenW = estimateTextWidth(token, run.style);
   const safeMax = currentSafeMax(st);
   if (st.curX + tokenW > safeMax && st.curRuns.length > 0) {
     flushWrapLine(st);
-    if (token === " ") return;
+    if (token === " ") {
+      st.curJoinBefore = " ";
+      return;
+    }
   }
   if (tokenW > currentSafeMax(st) && token.length > 1) {
     breakOversizedToken(st, token, run);
@@ -141,7 +161,13 @@ export function wrapRuns(
   runs: DocxRun[],
   maxWidth: number,
   firstLineMaxWidth = maxWidth,
-): { runs: PositionedRun[]; width: number; height: number; explicitBreak?: boolean }[] {
+): {
+  runs: PositionedRun[];
+  width: number;
+  height: number;
+  explicitBreak?: boolean;
+  joinBefore?: "\n" | " " | "";
+}[] {
   const st: WrapLineState = {
     lines: [],
     curRuns: [],
@@ -149,6 +175,7 @@ export function wrapRuns(
     curMaxFont: 11,
     firstMax: Math.max(40, firstLineMaxWidth),
     restMax: Math.max(40, maxWidth),
+    curJoinBefore: "\n",
   };
 
   for (const run of runs) {

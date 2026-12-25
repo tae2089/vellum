@@ -1,33 +1,102 @@
 import { type CfbfDirEntry, type CfbfDocument, parseCfbf } from "./cfbf-reader.js";
+import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
 
 const utf16Decoder = new TextDecoder("utf-16le", { fatal: false });
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+const asciiDecoder = new TextDecoder("iso-8859-1", { fatal: false });
 
 const SUBSTG_RE = /^__substg1\.0_([0-9A-Fa-f]{4})([0-9A-Fa-f]{4})$/;
 const ATTACH_DIR_RE = /^__attach_version1\.0_#[0-9A-Fa-f]+$/i;
 const EPOCH_DIFF_MS = 11_644_473_600_000;
 
-function decodeMapiString(raw: Uint8Array, typeCode: string): string {
+const CODEPAGE_MAP: Record<number, string> = {
+  949: "euc-kr",
+  51949: "euc-kr",
+  932: "shift_jis",
+  936: "gbk",
+  950: "big5",
+  1250: "windows-1250",
+  1251: "windows-1251",
+  1252: "windows-1252",
+  1253: "windows-1253",
+  1254: "windows-1254",
+  28591: "iso-8859-1",
+  28592: "iso-8859-2",
+  20127: "utf-8",
+  65001: "utf-8",
+};
+
+function readCodepage(doc: CfbfDocument): string {
+  const propEntry = doc.entries.find(
+    (e) =>
+      e.type === 2 && !e.path.includes("/") && e.name.toLowerCase() === "__properties_version1.0",
+  );
+  if (!propEntry) return "utf-8";
+  const raw = doc.readStream(propEntry);
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  let fallbackCp: number | null = null;
+  for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
+    const tag = view.getUint32(off, true);
+    const id = tag >>> 16;
+    const type = tag & 0xffff;
+    if (type !== 0x0003) continue;
+    const val = view.getUint32(off + 8, true);
+    if (id === 0x3fde) return CODEPAGE_MAP[val] ?? "utf-8";
+    if (id === 0x3ffd) fallbackCp = val;
+  }
+  return fallbackCp !== null ? (CODEPAGE_MAP[fallbackCp] ?? "utf-8") : "utf-8";
+}
+
+function decodeMapiString(raw: Uint8Array, typeCode: string, ansiCharset: string): string {
   const upper = typeCode.toUpperCase();
-  const text = upper === "001F" ? utf16Decoder.decode(raw) : utf8Decoder.decode(raw);
+  const text =
+    upper === "001F" ? utf16Decoder.decode(raw) : decodeBytesWithCharset(raw, ansiCharset);
   return text.replace(/\0+$/, "").trim();
 }
 
-function readTopLevelProps(doc: CfbfDocument): Map<string, string> {
-  const props = new Map<string, string>();
-  for (const entry of doc.entries) {
-    if (entry.type !== 2 || entry.path.includes("/")) continue;
-    const m = SUBSTG_RE.exec(entry.name);
-    if (!m?.[1] || !m[2]) continue;
-    const propId = m[1].toUpperCase();
-    const typeCode = m[2].toUpperCase();
-    if (typeCode !== "001F" && typeCode !== "001E") continue;
-    if (props.has(propId) && typeCode === "001E") continue;
-    const val = decodeMapiString(doc.readStream(entry), typeCode);
-    if (val) props.set(propId, val);
+function detectHtmlCharset(raw: Uint8Array, fallback: string): string {
+  const head = asciiDecoder.decode(raw.subarray(0, Math.min(raw.byteLength, 2048)));
+  const m =
+    /<meta[^>]+charset=["']?\s*([a-zA-Z0-9._-]+)/i.exec(head) ??
+    /<meta[^>]+content=["'][^"']*charset=\s*([a-zA-Z0-9._-]+)/i.exec(head);
+  return m?.[1]?.trim() || fallback;
+}
+
+interface TopLevelProps {
+  props: Map<string, string>;
+  htmlBinary: Uint8Array | null;
+  hasRtfCompressed: boolean;
+}
+
+function recordTopLevelEntry(
+  doc: CfbfDocument,
+  entry: CfbfDirEntry,
+  ansiCharset: string,
+  out: TopLevelProps,
+): void {
+  if (entry.type !== 2 || entry.path.includes("/")) return;
+  const m = SUBSTG_RE.exec(entry.name);
+  if (!m?.[1] || !m[2]) return;
+  const propId = m[1].toUpperCase();
+  const typeCode = m[2].toUpperCase();
+  if (propId === "1013" && typeCode === "0102") {
+    out.htmlBinary = doc.readStream(entry);
+    return;
   }
-  return props;
+  if (propId === "1009" && typeCode === "0102") {
+    out.hasRtfCompressed = entry.size > 0;
+    return;
+  }
+  if (typeCode !== "001F" && typeCode !== "001E") return;
+  if (out.props.has(propId) && typeCode === "001E") return;
+  const val = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
+  if (val) out.props.set(propId, val);
+}
+
+function readTopLevelProps(doc: CfbfDocument, ansiCharset: string): TopLevelProps {
+  const out: TopLevelProps = { props: new Map(), htmlBinary: null, hasRtfCompressed: false };
+  for (const entry of doc.entries) recordTopLevelEntry(doc, entry, ansiCharset, out);
+  return out;
 }
 
 function readFiletimeDate(doc: CfbfDocument): string {
@@ -60,7 +129,12 @@ interface AttachmentState {
   size: number;
 }
 
-function applyAttachmentProp(state: AttachmentState, doc: CfbfDocument, entry: CfbfDirEntry): void {
+function applyAttachmentProp(
+  state: AttachmentState,
+  doc: CfbfDocument,
+  entry: CfbfDirEntry,
+  ansiCharset: string,
+): void {
   const m = SUBSTG_RE.exec(entry.name);
   if (!m?.[1] || !m[2]) return;
   const propId = m[1].toUpperCase();
@@ -70,7 +144,7 @@ function applyAttachmentProp(state: AttachmentState, doc: CfbfDocument, entry: C
     return;
   }
   if (typeCode !== "001F" && typeCode !== "001E") return;
-  const value = decodeMapiString(doc.readStream(entry), typeCode);
+  const value = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
   if (propId === "3707") state.filename = value;
   else if (propId === "3704" && !state.filename) state.filename = value;
   else if (propId === "370E" && value) state.contentType = value;
@@ -79,13 +153,14 @@ function applyAttachmentProp(state: AttachmentState, doc: CfbfDocument, entry: C
 function parseAttachmentGroup(
   doc: CfbfDocument,
   entries: readonly CfbfDirEntry[],
+  ansiCharset: string,
 ): ParsedEmailAttachment | null {
   const state: AttachmentState = {
     filename: "",
     contentType: "application/octet-stream",
     size: 0,
   };
-  for (const entry of entries) applyAttachmentProp(state, doc, entry);
+  for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset);
   return state.filename || state.size > 0
     ? {
         filename: state.filename || "attachment.bin",
@@ -95,7 +170,7 @@ function parseAttachmentGroup(
     : null;
 }
 
-function readAttachments(doc: CfbfDocument): ParsedEmailAttachment[] {
+function readAttachments(doc: CfbfDocument, ansiCharset: string): ParsedEmailAttachment[] {
   const groups = new Map<string, CfbfDirEntry[]>();
   for (const entry of doc.entries) {
     if (entry.type !== 2) continue;
@@ -109,13 +184,32 @@ function readAttachments(doc: CfbfDocument): ParsedEmailAttachment[] {
   }
   const out: ParsedEmailAttachment[] = [];
   for (const entries of groups.values()) {
-    const parsed = parseAttachmentGroup(doc, entries);
+    const parsed = parseAttachmentGroup(doc, entries, ansiCharset);
     if (parsed) out.push(parsed);
   }
   return out;
 }
 
-/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734). */
+function resolveMsgBodyText(
+  top: TopLevelProps,
+  ansiCharset: string,
+  stripHtmlToText: (html: string) => string,
+): string {
+  const plainBody = top.props.get("1000") ?? "";
+  if (plainBody) return plainBody;
+  const htmlStr =
+    top.props.get("1013") ||
+    (top.htmlBinary
+      ? decodeBytesWithCharset(top.htmlBinary, detectHtmlCharset(top.htmlBinary, ansiCharset))
+      : "");
+  if (htmlStr) return stripHtmlToText(htmlStr);
+  if (top.hasRtfCompressed) {
+    return "[Compressed RTF body is not supported; please view in Outlook.]";
+  }
+  return "";
+}
+
+/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804). */
 export function parseMsgBytes(
   bytes: Uint8Array,
   fileName: string,
@@ -123,16 +217,15 @@ export function parseMsgBytes(
 ): ParsedEmail {
   try {
     const doc = parseCfbf(bytes);
-    const props = readTopLevelProps(doc);
+    const ansiCharset = readCodepage(doc);
+    const top = readTopLevelProps(doc, ansiCharset);
+    const { props } = top;
     const senderName = props.get("0C1A") ?? "";
     const senderEmail = props.get("0C1F") ?? props.get("0065") ?? props.get("5D01") ?? "";
     const from =
       senderName && senderEmail && !senderName.includes(senderEmail)
         ? `${senderName} <${senderEmail}>`
         : senderName || senderEmail;
-    const plainBody = props.get("1000") ?? "";
-    const htmlBody = props.get("1013") ?? "";
-    const bodyText = plainBody || (htmlBody ? stripHtmlToText(htmlBody) : "");
     const cc = props.get("0E03") ?? "";
     const bcc = props.get("0E02") ?? "";
     return {
@@ -143,8 +236,8 @@ export function parseMsgBytes(
       ...(cc ? { cc } : {}),
       ...(bcc ? { bcc } : {}),
       date: readFiletimeDate(doc),
-      bodyText,
-      attachments: readAttachments(doc),
+      bodyText: resolveMsgBodyText(top, ansiCharset, stripHtmlToText),
+      attachments: readAttachments(doc, ansiCharset),
     };
   } catch {
     return {

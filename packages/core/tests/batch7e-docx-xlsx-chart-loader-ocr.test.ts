@@ -110,8 +110,8 @@ describe("Batch 7e core regressions (#482, #485, #486, #487, #492, #493, #494, #
       width: 200,
       height: 120,
     });
-    // Background fillRect + 3 bar fillRects (positive, negative, positive)
-    const bars = rects.slice(1);
+    // Background fillRect + 3 bar fillRects (positive, negative, positive) + legend swatch
+    const bars = rects.slice(1, 4);
     expect(bars).toHaveLength(3);
     expect(bars[0]?.h ?? 0).toBeGreaterThan(0);
     expect(bars[1]?.h ?? 0).toBeGreaterThan(0);
