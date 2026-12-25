@@ -469,7 +469,7 @@ describe("Batch 2: Format adapters regression suite", () => {
       "1",
       "{\\fArial;Hello\\PWorld%%d}",
       "0",
-      "HATCH",
+      "WIPEOUT",
       "0",
       "ENDSEC",
     ].join("\n");
@@ -489,10 +489,10 @@ describe("Batch 2: Format adapters regression suite", () => {
     // POLYLINE + MTEXT parsed
     expect(parsed.entities[2]).toMatchObject({ kind: "lwpolyline", closed: true, layer: "Frame" });
     expect(parsed.entities[3]).toMatchObject({ kind: "text", text: "Hello World°" });
-    // Unsupported HATCH tracked
-    expect(parsed.unsupportedEntities.HATCH).toBe(1);
-    expect(Object.keys(parsed.unsupportedEntities)).toEqual(["HATCH"]);
-    expect(parsed.warnings[0]).toMatch(/HATCH/);
+    // Unsupported WIPEOUT tracked (HATCH is now supported as of Phase 32.5 #735)
+    expect(parsed.unsupportedEntities.WIPEOUT).toBe(1);
+    expect(Object.keys(parsed.unsupportedEntities)).toEqual(["WIPEOUT"]);
+    expect(parsed.warnings[0]).toMatch(/WIPEOUT/);
     expect(parseDxfEntities(dxf)).toHaveLength(4);
   });
 

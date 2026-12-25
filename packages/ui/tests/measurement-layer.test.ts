@@ -1,6 +1,9 @@
 import type { MeasurementItem } from "@vellum/core";
 import { describe, expect, it } from "vitest";
-import { renderMeasurementShapes } from "../src/components/measurement-layer.js";
+import {
+  renderMeasurementShapes,
+  renderSnapIndicator,
+} from "../src/components/measurement-layer.js";
 
 function renderToString(tpl: unknown): string {
   if (Array.isArray(tpl)) return tpl.map(renderToString).join("");
@@ -49,5 +52,18 @@ describe("measurement-layer", () => {
     expect(markup).toContain("10.00 cm");
     expect(markup).toContain("<polygon");
     expect(markup).toContain("50.00 m²");
+  });
+
+  it("renders localized CAD snap crosshair indicator for endpoint, midpoint, and intersection", () => {
+    const endKo = renderToString(
+      renderSnapIndicator({ kind: "endpoint", x: 100, y: 120, distance: 1 }, "ko"),
+    );
+    expect(endKo).toContain("data-snap-kind=endpoint");
+    expect(endKo).toContain("끝점");
+    const intEn = renderToString(
+      renderSnapIndicator({ kind: "intersection", x: 50, y: 50, distance: 0 }, "en"),
+    );
+    expect(intEn).toContain("data-snap-kind=intersection");
+    expect(intEn).toContain("Intersection");
   });
 });

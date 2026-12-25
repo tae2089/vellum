@@ -174,5 +174,8 @@ export const enMessages: VellumMessages = {
     documentWarningsTitle: "Document warnings",
     documentWarningsShow: "Show details",
     documentWarningsHide: "Hide details",
+    snapEndpoint: "Endpoint",
+    snapMidpoint: "Midpoint",
+    snapIntersection: "Intersection",
   },
 };

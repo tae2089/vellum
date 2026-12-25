@@ -11,6 +11,9 @@ export {
   type DxfEntity,
   type DxfPoint,
   extractDxfLayers,
+  extractDxfSnapSegments,
   filterDxfByLayers,
+  type ParsedDxfDocument,
+  parseDxfDocument,
   parseDxfEntities,
 } from "./dxf-adapter.js";

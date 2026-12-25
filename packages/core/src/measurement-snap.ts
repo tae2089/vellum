@@ -1,0 +1,149 @@
+import type { MeasurementPoint } from "./measurement.js";
+
+export type SnapTargetKind = "endpoint" | "midpoint" | "intersection";
+
+export interface MeasurementSegment {
+  a: MeasurementPoint;
+  b: MeasurementPoint;
+}
+
+export interface SnapTarget {
+  kind: SnapTargetKind;
+  x: number;
+  y: number;
+  distance: number;
+}
+
+export interface SnapOptions {
+  tolerancePx?: number;
+  kinds?: readonly SnapTargetKind[];
+}
+
+const DEFAULT_KINDS: readonly SnapTargetKind[] = ["endpoint", "midpoint", "intersection"];
+const KIND_PRIORITY: Record<SnapTargetKind, number> = {
+  endpoint: 0,
+  intersection: 1,
+  midpoint: 2,
+};
+const MAX_INTERSECTIONS = 500;
+const EPS = 1e-9;
+
+/** Returns the strict closed segment-segment intersection point, or `null` if disjoint/parallel. */
+export function computeSegmentIntersection(
+  s1: MeasurementSegment,
+  s2: MeasurementSegment,
+): MeasurementPoint | null {
+  const dx1 = s1.b.x - s1.a.x;
+  const dy1 = s1.b.y - s1.a.y;
+  const dx2 = s2.b.x - s2.a.x;
+  const dy2 = s2.b.y - s2.a.y;
+  const denom = dx1 * dy2 - dy1 * dx2;
+  if (Math.abs(denom) < EPS) return null;
+  const rx = s2.a.x - s1.a.x;
+  const ry = s2.a.y - s1.a.y;
+  const t = (rx * dy2 - ry * dx2) / denom;
+  const u = (rx * dy1 - ry * dx1) / denom;
+  if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return null;
+  return { x: s1.a.x + t * dx1, y: s1.a.y + t * dy1 };
+}
+
+function pointKey(kind: SnapTargetKind, x: number, y: number): string {
+  return `${kind}:${Math.round(x * 1000)}:${Math.round(y * 1000)}`;
+}
+
+function addUniqueTarget(
+  out: Omit<SnapTarget, "distance">[],
+  seen: Set<string>,
+  kind: SnapTargetKind,
+  x: number,
+  y: number,
+): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const key = pointKey(kind, x, y);
+  if (seen.has(key)) return;
+  seen.add(key);
+  out.push({ kind, x, y });
+}
+
+function isSharedEndpoint(
+  pt: MeasurementPoint,
+  s1: MeasurementSegment,
+  s2: MeasurementSegment,
+): boolean {
+  const on1 =
+    Math.hypot(pt.x - s1.a.x, pt.y - s1.a.y) < 1e-4 ||
+    Math.hypot(pt.x - s1.b.x, pt.y - s1.b.y) < 1e-4;
+  const on2 =
+    Math.hypot(pt.x - s2.a.x, pt.y - s2.a.y) < 1e-4 ||
+    Math.hypot(pt.x - s2.b.x, pt.y - s2.b.y) < 1e-4;
+  return on1 && on2;
+}
+
+function collectIntersections(
+  segments: readonly MeasurementSegment[],
+  out: Omit<SnapTarget, "distance">[],
+  seen: Set<string>,
+): void {
+  let found = 0;
+  for (let i = 0; i < segments.length && found < MAX_INTERSECTIONS; i++) {
+    const s1 = segments[i];
+    if (!s1) continue;
+    for (let j = i + 1; j < segments.length && found < MAX_INTERSECTIONS; j++) {
+      const s2 = segments[j];
+      if (!s2) continue;
+      const pt = computeSegmentIntersection(s1, s2);
+      if (!pt || isSharedEndpoint(pt, s1, s2)) continue;
+      addUniqueTarget(out, seen, "intersection", pt.x, pt.y);
+      found += 1;
+    }
+  }
+}
+
+/** Extracts candidate geometric snap targets (endpoints, midpoints, intersections) from segments. */
+export function collectSnapTargets(
+  segments: readonly MeasurementSegment[],
+  kinds: readonly SnapTargetKind[] = DEFAULT_KINDS,
+): Omit<SnapTarget, "distance">[] {
+  const allowed = new Set(kinds);
+  const out: Omit<SnapTarget, "distance">[] = [];
+  const seen = new Set<string>();
+  for (const s of segments) {
+    if (allowed.has("endpoint")) {
+      addUniqueTarget(out, seen, "endpoint", s.a.x, s.a.y);
+      addUniqueTarget(out, seen, "endpoint", s.b.x, s.b.y);
+    }
+    if (allowed.has("midpoint")) {
+      addUniqueTarget(out, seen, "midpoint", (s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2);
+    }
+  }
+  if (allowed.has("intersection")) collectIntersections(segments, out, seen);
+  return out;
+}
+
+/**
+ * Snaps a cursor coordinate to the closest CAD geometric target within `tolerancePx`.
+ * Ties within 1.5 px prefer `endpoint` > `intersection` > `midpoint`.
+ */
+export function snapPointToSegments(
+  cursor: MeasurementPoint,
+  segments: readonly MeasurementSegment[],
+  options: SnapOptions = {},
+): SnapTarget | null {
+  const tolerance = options.tolerancePx ?? 12;
+  if (!(tolerance > 0) || segments.length === 0) return null;
+  const targets = collectSnapTargets(segments, options.kinds ?? DEFAULT_KINDS);
+  let best: SnapTarget | null = null;
+  for (const t of targets) {
+    const distance = Math.hypot(t.x - cursor.x, t.y - cursor.y);
+    if (distance > tolerance) continue;
+    if (!best) {
+      best = { ...t, distance };
+      continue;
+    }
+    const diff = distance - best.distance;
+    const better =
+      diff < -1.5 || (Math.abs(diff) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
+    if (better) best = { ...t, distance };
+  }
+  return best;
+}

@@ -5,6 +5,7 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import { extractDxfSnapSegments } from "./dxf-advanced.js";
 import {
   type DxfEntity,
   type DxfLayerInfo,
@@ -17,7 +18,7 @@ import {
 import { aciToHex } from "./dxf-tables.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, ParsedDxfDocument };
-export { decodeDxfBytes, parseDxfDocument, parseDxfEntities };
+export { decodeDxfBytes, extractDxfSnapSegments, parseDxfDocument, parseDxfEntities };
 
 /** Returns sorted unique layer names present in a parsed DXF entity list. */
 export function extractDxfLayers(entities: readonly DxfEntity[]): string[] {

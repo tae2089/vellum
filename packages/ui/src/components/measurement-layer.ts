@@ -1,11 +1,16 @@
 import {
   formatMeasurement,
+  getMessages,
   type MeasurementItem,
   type MeasurementPoint,
   type MeasurementScale,
+  type MeasurementSegment,
+  type SnapTarget,
+  snapPointToSegments,
+  type VellumLocale,
 } from "@vellum/core";
 import { css, html, LitElement, svg } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 
 function computeAnchor(points: MeasurementPoint[]): MeasurementPoint {
   if (points.length === 0) return { x: 0, y: 0 };
@@ -16,6 +21,34 @@ function computeAnchor(points: MeasurementPoint[]): MeasurementPoint {
     sy += p.y;
   }
   return { x: sx / points.length, y: sy / points.length };
+}
+
+function getSnapLabel(kind: SnapTarget["kind"], locale: VellumLocale): string {
+  const ui = getMessages(locale).ui;
+  if (kind === "endpoint") return ui.snapEndpoint;
+  if (kind === "midpoint") return ui.snapMidpoint;
+  return ui.snapIntersection;
+}
+
+export function renderSnapIndicator(snap: SnapTarget | null, locale: VellumLocale = "en") {
+  if (!snap) return null;
+  const label = getSnapLabel(snap.kind, locale);
+  const color =
+    snap.kind === "endpoint" ? "#16a34a" : snap.kind === "midpoint" ? "#d97706" : "#dc2626";
+  const marker =
+    snap.kind === "endpoint"
+      ? svg`<rect x=${snap.x - 5} y=${snap.y - 5} width="10" height="10" fill="none" stroke=${color} stroke-width="2" />`
+      : snap.kind === "midpoint"
+        ? svg`<polygon points="${snap.x},${snap.y - 6} ${snap.x - 6},${snap.y + 5} ${snap.x + 6},${snap.y + 5}" fill="none" stroke=${color} stroke-width="2" />`
+        : svg`<path d="M ${snap.x - 5} ${snap.y - 5} L ${snap.x + 5} ${snap.y + 5} M ${snap.x + 5} ${snap.y - 5} L ${snap.x - 5} ${snap.y + 5}" stroke=${color} stroke-width="2" />`;
+  return svg`
+    <g class="snap-indicator" data-snap-kind=${snap.kind}>
+      <line x1=${snap.x - 12} y1=${snap.y} x2=${snap.x + 12} y2=${snap.y} stroke=${color} stroke-width="1" stroke-dasharray="2 2" />
+      <line x1=${snap.x} y1=${snap.y - 12} x2=${snap.x} y2=${snap.y + 12} stroke=${color} stroke-width="1" stroke-dasharray="2 2" />
+      ${marker}
+      <text x=${snap.x + 9} y=${Math.max(12, snap.y - 8)} fill=${color} font-size="11" font-weight="700" class="measurement-label">${label}</text>
+    </g>
+  `;
 }
 
 export function renderMeasurementShapes(items: MeasurementItem[]) {
@@ -80,6 +113,17 @@ export class VellumMeasurementLayerElement extends LitElement {
       font-size: 11px;
       font-weight: 600;
     }
+    .snap-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(22, 163, 74, 0.92);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 600;
+    }
     .measurement-label {
       paint-order: stroke;
       stroke: #ffffff;
@@ -91,15 +135,55 @@ export class VellumMeasurementLayerElement extends LitElement {
   @property({ type: Number }) width = 600;
   @property({ type: Number }) height = 400;
   @property({ type: Array }) measurements: MeasurementItem[] = [];
+  @property({ type: Array }) snapSegments: MeasurementSegment[] = [];
+  @property({ type: Number }) snapTolerancePx = 12;
+  @property({ type: String }) locale: VellumLocale = "en";
   @property({ attribute: false }) scale: MeasurementScale = { pixelsPerUnit: 10, unit: "mm" };
+  @property({ attribute: false }) snapPreview: SnapTarget | null = null;
+  @state() private activeSnap: SnapTarget | null = null;
+
+  private handlePointerMove(e: PointerEvent): void {
+    const svgEl = e.currentTarget as SVGSVGElement;
+    const rect = svgEl.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    const x = ((e.clientX - rect.left) / rect.width) * this.width;
+    const y = ((e.clientY - rect.top) / rect.height) * this.height;
+    this.activeSnap = snapPointToSegments({ x, y }, this.snapSegments, {
+      tolerancePx: this.snapTolerancePx,
+    });
+    this.dispatchEvent(
+      new CustomEvent("snap-change", {
+        detail: { snap: this.activeSnap },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private handlePointerLeave(): void {
+    this.activeSnap = null;
+  }
 
   render() {
+    const snap = this.snapPreview ?? this.activeSnap;
     return html`
+      ${
+        snap
+          ? html`<div class="snap-badge" data-snap-badge>${getSnapLabel(snap.kind, this.locale)} (${Math.round(snap.x)}, ${Math.round(snap.y)})</div>`
+          : null
+      }
       <div class="scale-badge" data-scale-badge>
         Scale: ${this.scale.pixelsPerUnit} px / ${this.scale.unit}
       </div>
-      <svg viewBox="0 0 ${this.width} ${this.height}" role="img" aria-label="Measurement Overlay">
+      <svg
+        viewBox="0 0 ${this.width} ${this.height}"
+        role="img"
+        aria-label="Measurement Overlay"
+        @pointermove=${this.handlePointerMove}
+        @pointerleave=${this.handlePointerLeave}
+      >
         ${renderMeasurementShapes(this.measurements)}
+        ${renderSnapIndicator(snap, this.locale)}
       </svg>
     `;
   }
