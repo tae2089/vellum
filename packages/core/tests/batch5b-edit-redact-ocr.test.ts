@@ -170,7 +170,7 @@ describe("Batch 5b regressions (#399, #400, #416, #419, #423, #440)", () => {
     );
 
     const scrubbed = decodeLatin1(scrubRedactedFieldValues(pdf, new Set(["person.ssn"])));
-    expect(scrubbed).toContain("5 0 obj << /T (ssn) /V () /DV () /RV () >>");
+    expect(scrubbed).toMatch(/5 0 obj << \/T \(ssn\)\s+>> endobj/);
     expect(scrubbed).toContain(
       "7 0 obj << /T (ssn) /Parent 6 0 R /V (987-65-4321) /DV (999-99-9999) >>",
     );

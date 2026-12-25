@@ -101,47 +101,10 @@ fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
     Some((val, i))
 }
 
-fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() && is_ws(bytes[i]) {
-        i += 1;
-    }
-    i
-}
+#[path = "signature_increment_parse.rs"]
+mod increment_parse;
 
-fn parse_increment_objects(gap: &[u8]) -> Option<Vec<(u32, &[u8])>> {
-    let mut objs = Vec::new();
-    let mut i = 0;
-    while i < gap.len() {
-        if is_ws(gap[i]) {
-            i += 1;
-            continue;
-        }
-        if gap[i] == b'%' {
-            while i < gap.len() && gap[i] != b'\n' && gap[i] != b'\r' {
-                i += 1;
-            }
-            continue;
-        }
-        if gap[i..].starts_with(b"xref")
-            || gap[i..].starts_with(b"trailer")
-            || gap[i..].starts_with(b"startxref")
-        {
-            break;
-        }
-        let (obj_num, i1) = parse_uint(gap, i)?;
-        let i2 = skip_ws(gap, i1);
-        let (_gen, i3) = parse_uint(gap, i2)?;
-        let i4 = skip_ws(gap, i3);
-        if !gap[i4..].starts_with(b"obj") {
-            return None;
-        }
-        let body_start = i4 + 3;
-        let end_pos = find_subslice(gap, b"endobj", body_start)?;
-        objs.push((obj_num, gap[body_start..end_pos].trim_ascii()));
-        i = end_pos + 6;
-    }
-    Some(objs)
-}
+use increment_parse::{collect_indirect_refs_in_body, parse_increment_objects};
 
 fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
     let header = format!("{obj_num} 0 obj");
@@ -171,8 +134,10 @@ fn is_sig_dict(body: &[u8]) -> bool {
 }
 
 fn is_sig_widget(body: &[u8]) -> bool {
+    // Reject signature widgets carrying custom /AP appearance streams that could mask content (#467).
     find_subslice(body, b"stream", 0).is_none()
         && has_pdf_token(body, b"/Widget")
+        && !has_pdf_token(body, b"/AP")
         && find_subslice(body, b"/FT", 0).is_some()
         && extract_key_value_slice(body, b"/FT") == Some(b"/Sig")
 }
@@ -232,7 +197,26 @@ fn is_allowed_acroform_update(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> boo
     find_latest_object_body(prev_pdf, obj_num).is_some() || has_pdf_token(body, b"/SigFlags")
 }
 
-fn is_allowed_dss_stream(body: &[u8]) -> bool {
+fn collect_dss_stream_refs(objs: &[(u32, &[u8])]) -> HashSet<u32> {
+    let mut refs = HashSet::new();
+    for &(_, body) in objs {
+        if is_dss_or_vri(body) {
+            collect_indirect_refs_in_body(body, &mut refs);
+        }
+    }
+    refs
+}
+
+fn is_allowed_dss_stream(
+    prev_pdf: &[u8],
+    obj_num: u32,
+    body: &[u8],
+    dss_refs: &HashSet<u32>,
+) -> bool {
+    // Never allow overwriting an existing object or unreferenced streams as LTV material (#467).
+    if find_latest_object_body(prev_pdf, obj_num).is_some() || !dss_refs.contains(&obj_num) {
+        return false;
+    }
     if has_pdf_token(body, b"/Filter") {
         return false;
     }
@@ -250,7 +234,7 @@ fn is_allowed_dss_stream(body: &[u8]) -> bool {
     body.get(ds) == Some(&0x30)
 }
 
-fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> bool {
+fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8], dss_refs: &HashSet<u32>) -> bool {
     if is_sig_dict(body) || is_sig_widget(body) || is_dss_or_vri(body) {
         return true;
     }
@@ -266,7 +250,7 @@ fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> bool {
     if is_allowed_acroform_update(prev_pdf, obj_num, body) {
         return true;
     }
-    is_allowed_dss_stream(body)
+    is_allowed_dss_stream(prev_pdf, obj_num, body, dss_refs)
 }
 
 /// Object-level fail-closed allowlist for sequential PDF signature / DSS increments.
@@ -285,12 +269,13 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
     if !has_sig_or_dss {
         return false;
     }
+    let dss_refs = collect_dss_stream_refs(&objs);
     let mut seen_new = HashSet::new();
     for &(obj_num, body) in &objs {
         if !seen_new.insert(obj_num) && !is_sig_dict(body) {
             return false;
         }
-        if !is_allowed_object(prev_pdf, obj_num, body) {
+        if !is_allowed_object(prev_pdf, obj_num, body, &dss_refs) {
             return false;
         }
     }
@@ -302,7 +287,7 @@ pub(crate) fn reconcile_multi_signatures(
     signatures: &mut [PdfSignatureInfo],
     outcomes: &[CmsVerifyOutcome],
 ) {
-    if signatures.len() <= 1 {
+    if signatures.is_empty() {
         return;
     }
     let mut order: Vec<usize> = (0..signatures.len()).collect();
@@ -310,7 +295,27 @@ pub(crate) fn reconcile_multi_signatures(
     let Some(&last_idx) = order.last() else {
         return;
     };
-    if !signatures[last_idx].covers_whole_document || !signatures[last_idx].has_pkcs7_payload {
+    // Allow trailing LTV /DSS-only increment after the final signature (#469).
+    let last_end = signatures[last_idx].byte_range[2] + signatures[last_idx].byte_range[3];
+    if signatures[last_idx].status == "modified_after_signing"
+        && signatures[last_idx].has_pkcs7_payload
+        && last_end < pdf_bytes.len()
+        && is_signature_only_increment_against(&pdf_bytes[..last_end], &pdf_bytes[last_end..])
+    {
+        if outcomes.get(last_idx) == Some(&CmsVerifyOutcome::Verified) {
+            signatures[last_idx].status = "valid".to_string();
+            signatures[last_idx].cryptographically_verified = true;
+        } else {
+            signatures[last_idx].status = "unverified".to_string();
+        }
+    }
+    if signatures.len() <= 1 {
+        return;
+    }
+    if (!signatures[last_idx].covers_whole_document
+        && signatures[last_idx].status == "modified_after_signing")
+        || !signatures[last_idx].has_pkcs7_payload
+    {
         return;
     }
     for pair in order.windows(2) {
