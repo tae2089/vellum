@@ -1,5 +1,6 @@
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { downsampleImageXObjects, downsampleImageXObjectsAsync } from "./pdf-image-optimize.js";
 import {
   type ParsedIndirectObject,
   parseIndirectObjects,
@@ -118,10 +119,30 @@ function buildTrailerDict(size: number, trailerRefs: TrailerRefs): string {
   return `trailer\n<< ${entries.join(" ")} >>\n`;
 }
 
-function buildLinearizedHeader(objNum: number, fileLengthPlaceholder: number): Uint8Array {
-  const lenField = String(fileLengthPlaceholder).padStart(10, "0");
-  const dict = `${objNum} 0 obj\n<< /Linearized 1 /L ${lenField} /N 1 /T 0000000000 >>\nendobj\n`;
+function buildLinearizedHeader(
+  objNum: number,
+  fileLength: number,
+  pageCount: number,
+  mainXrefOffset: number,
+): Uint8Array {
+  const lenField = String(fileLength).padStart(10, "0");
+  const xrefField = String(Math.max(0, mainXrefOffset)).padStart(10, "0");
+  const nField = String(Math.max(1, pageCount)).padStart(4, "0");
+  const dict = `${objNum} 0 obj\n<< /Linearized 1 /L ${lenField} /H [0000000000 0000000000] /N ${nField} /T ${xrefField} >>\nendobj\n`;
   return encodeRawLatin1(dict);
+}
+
+function detectPageCount(kept: readonly ParsedIndirectObject[]): number {
+  for (const obj of kept) {
+    const text = decodeRawLatin1(
+      obj.bodyBytes.subarray(0, Math.min(256, obj.bodyBytes.byteLength)),
+    );
+    if (/\/Type\s*\/Pages\b/.test(text)) {
+      const m = /\/Count\s+(\d+)/.exec(text);
+      if (m?.[1]) return Math.max(1, Number.parseInt(m[1], 10));
+    }
+  }
+  return 1;
 }
 
 function assembleOptimizedPdf(
@@ -140,11 +161,12 @@ function assembleOptimizedPdf(
   let linObjNum: number | null = null;
   let linOffset = -1;
   let linChunkIndex = -1;
+  const pageCount = linearize ? detectPageCount(kept) : 1;
   if (linearize) {
     linObjNum = maxObjNum + 1;
     linOffset = offset;
     linChunkIndex = chunks.length;
-    const linChunk = buildLinearizedHeader(linObjNum, 0);
+    const linChunk = buildLinearizedHeader(linObjNum, 0, pageCount, 0);
     chunks.push(linChunk);
     offsets.set(linObjNum, { offset, gen: 0 });
     offset += linChunk.byteLength;
@@ -175,7 +197,7 @@ function assembleOptimizedPdf(
   const totalBytes = offset + eofChunk.byteLength;
 
   if (linObjNum !== null && linChunkIndex >= 0 && linOffset >= 0) {
-    chunks[linChunkIndex] = buildLinearizedHeader(linObjNum, totalBytes);
+    chunks[linChunkIndex] = buildLinearizedHeader(linObjNum, totalBytes, pageCount, xrefOffset);
   }
 
   return concatBytes(chunks);
@@ -239,6 +261,12 @@ export function optimizePdfBytes(
   }
   const removedObjectCount = parsed.length - kept.length;
   let deduplicatedStreamCount = 0;
+  let downsampledImageCount = 0;
+  if (!isEncrypted && options?.downsampleDpi && options.downsampleDpi > 0) {
+    const imgOpt = downsampleImageXObjects(kept, options.downsampleDpi);
+    kept = imgOpt.objects;
+    downsampledImageCount = imgOpt.downsampledImageCount;
+  }
   // Encrypted PDFs bind per-object keys to object numbers; skip stream dedup and keep bodies raw (#397).
   if (!isEncrypted && options?.deduplicateStreams !== false) {
     const dedup = deduplicatePdfStreams(kept);
@@ -261,6 +289,61 @@ export function optimizePdfBytes(
     optimizedSize: optimizedBytes.byteLength,
     removedObjectCount,
     deduplicatedStreamCount,
+    downsampledImageCount,
+    linearized: linearize,
+  };
+}
+
+/** Async optimizer that also decodes and downsamples `/FlateDecode` images via `DecompressionStream`. */
+export async function optimizePdfBytesAsync(
+  pdfBytes: Uint8Array,
+  options?: PdfOptimizeOptions,
+): Promise<PdfOptimizeResult> {
+  const originalSize = pdfBytes.byteLength;
+  if (originalSize === 0) return optimizePdfBytes(pdfBytes, options);
+  const trailerRefs = parseTrailerRefs(decodeTrailerTail(pdfBytes));
+  const isEncrypted = trailerRefs.encryptRef !== null;
+  if (isEncrypted || !options?.downsampleDpi || options.downsampleDpi <= 0) {
+    return optimizePdfBytes(pdfBytes, options);
+  }
+  const parsed = parseIndirectObjects(pdfBytes);
+  if (parsed.length === 0 || trailerRefs.rootRef === null) {
+    return optimizePdfBytes(pdfBytes, options);
+  }
+  const objectMap = new Map<number, ParsedIndirectObject>();
+  for (const obj of parsed) objectMap.set(obj.objectNumber, obj);
+  let kept = parsed;
+  if (options.removeUnusedObjects !== false) {
+    const roots = [trailerRefs.rootRef];
+    if (trailerRefs.infoRef !== null) roots.push(trailerRefs.infoRef);
+    const reachable = findReachableObjects(objectMap, roots);
+    if (reachable.size > 0) kept = parsed.filter((obj) => reachable.has(obj.objectNumber));
+  }
+  const removedObjectCount = parsed.length - kept.length;
+  const imgOpt = await downsampleImageXObjectsAsync(kept, options.downsampleDpi);
+  kept = imgOpt.objects;
+  let deduplicatedStreamCount = 0;
+  if (options.deduplicateStreams !== false) {
+    const dedup = deduplicatePdfStreams(kept);
+    kept = dedup.objects;
+    deduplicatedStreamCount = dedup.deduplicatedStreamCount;
+  }
+  const linearize = options.linearize === true;
+  const headerText = decodeLatin1Fast(pdfBytes.subarray(0, 64));
+  const bytes = assembleOptimizedPdf(
+    extractHeader(headerText),
+    kept,
+    trailerRefs,
+    linearize,
+    false,
+  );
+  return {
+    bytes,
+    originalSize,
+    optimizedSize: bytes.byteLength,
+    removedObjectCount,
+    deduplicatedStreamCount,
+    downsampledImageCount: imgOpt.downsampledImageCount,
     linearized: linearize,
   };
 }
