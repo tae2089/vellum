@@ -1,7 +1,16 @@
+import { VellumError } from "./errors.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { type EmbedUnembeddedFontsResult, embedUnembeddedFontsImpl } from "./pdf-font-embed.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  decodeLatin1Fast,
+  decodeTrailerTail,
+  encodePdfTextString,
+  encodeRawLatin1,
+} from "./pdf-raw-latin1.js";
+
+export type { EmbedUnembeddedFontsResult };
 
 export type PdfTransparencyKind =
   "smask" | "alpha-stroke" | "alpha-fill" | "blend-mode" | "transparency-group";
@@ -17,11 +26,8 @@ export interface PdfUaTagOptions {
   title?: string;
   paragraphs?: string[];
   figures?: { alt: string }[];
-}
-
-export interface EmbedUnembeddedFontsResult {
-  bytes: Uint8Array;
-  embeddedCount: number;
+  /** Allow replacing an existing `/StructTreeRoot` structure tree (#824). */
+  overwriteExisting?: boolean;
 }
 
 const ASCII_ENC = new TextEncoder();
@@ -160,74 +166,16 @@ function makeStreamBytes(id: number, dict: string, data: Uint8Array): Uint8Array
   return buf;
 }
 
-function isFontUnembedded(dict: string, objMap: ReadonlyMap<number, string>): boolean {
-  if (!/\/Type\s*\/Font\b/.test(dict) || /\/Subtype\s*\/Type3\b/.test(dict)) return false;
-  if (/\/Subtype\s*\/Type0\b/.test(dict)) {
-    const desc = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(dict)?.[1];
-    if (desc && objMap.has(Number.parseInt(desc, 10))) return false;
-  }
-  const descRef = /\/FontDescriptor\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
-  if (descRef) {
-    const descDict = objMap.get(Number.parseInt(descRef, 10)) ?? "";
-    return !/\/FontFile[23]?\b/.test(descDict);
-  }
-  return !/\/FontFile[23]?\b/.test(dict);
-}
-
-/**
- * Attaches an embedded `/FontFile2` stream and `/FontDescriptor` to every unembedded
- * `/Type /Font` object using a non-destructive incremental PDF update (#739).
- */
 export function embedUnembeddedFonts(
   pdfBytes: Uint8Array,
   fontBytes: Uint8Array,
 ): EmbedUnembeddedFontsResult {
-  const trailer = readClassicTrailer(pdfBytes);
-  const objects = parseIndirectObjects(pdfBytes);
-  const objMap = new Map<number, string>();
-  let maxId = trailer.size - 1;
-  for (const o of objects) {
-    maxId = Math.max(maxId, o.objectNumber);
-    const sp = splitObjectStream(o.bodyBytes);
-    objMap.set(
-      o.objectNumber,
-      decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
-    );
-  }
-
-  const targets = [...objMap.entries()].filter(([, d]) => isFontUnembedded(d, objMap));
-  if (targets.length === 0) return { bytes: pdfBytes, embeddedCount: 0 };
-
-  let nextId = maxId + 1;
-  const fontFileId = nextId++;
-  const newObjects: { id: number; bytes: Uint8Array }[] = [
-    {
-      id: fontFileId,
-      bytes: makeStreamBytes(
-        fontFileId,
-        `<< /Length ${fontBytes.byteLength} /Length1 ${fontBytes.byteLength} >>`,
-        fontBytes,
-      ),
-    },
-  ];
-  for (const [objNum, origDict] of targets) {
-    const baseName = /\/BaseFont\s*\/([^\s/<>[\]()]+)/.exec(origDict)?.[1] ?? "VellumFallback";
-    const descId = nextId++;
-    newObjects.push({
-      id: descId,
-      bytes: makeObjBytes(
-        descId,
-        `<< /Type /FontDescriptor /FontName /${baseName} /Flags 32 /FontBBox [-100 -250 1000 900] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 ${fontFileId} 0 R >>`,
-      ),
-    });
-    const stripped = stripBalancedPdfDictEntry(origDict.trim(), "/FontDescriptor").text;
-    const patched = stripped.replace(/>>\s*$/, ` /FontDescriptor ${descId} 0 R >>`);
-    newObjects.push({ id: objNum, bytes: makeObjBytes(objNum, patched) });
-  }
-  return {
-    bytes: appendIncrementalObjects(pdfBytes, newObjects, nextId, trailer),
-    embeddedCount: targets.length,
-  };
+  return embedUnembeddedFontsImpl(
+    pdfBytes,
+    fontBytes,
+    readClassicTrailer(pdfBytes),
+    appendIncrementalObjects,
+  );
 }
 
 function buildPdfUaXmp(
@@ -255,74 +203,107 @@ function buildPdfUaXmp(
   return ASCII_ENC.encode(xml);
 }
 
-/**
- * Adds PDF/UA-1 logical structure tags (`/StructTreeRoot` -> `/Document` -> `/P` & `/Figure`),
- * `/MarkInfo << /Marked true >>`, `/Lang`, `/ViewerPreferences`, and XMP `pdfuaid:part=1`
- * via an incremental PDF update while preserving existing PDF/A metadata (#739).
- */
-export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = {}): Uint8Array {
-  const trailer = readClassicTrailer(pdfBytes);
-  const objects = parseIndirectObjects(pdfBytes);
-  let maxId = trailer.size - 1;
+function scanUaContext(pdfBytes: Uint8Array, rootNum: number, initialMaxId: number) {
+  const objMap = new Map<number, string>();
+  let maxId = initialMaxId;
   let catalogDict = "<< /Type /Catalog >>";
   let existingXmp = "";
-  for (const o of objects) {
+  let firstPageNum = 0;
+  for (const o of parseIndirectObjects(pdfBytes)) {
     maxId = Math.max(maxId, o.objectNumber);
     const sp = splitObjectStream(o.bodyBytes);
-    const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
-    if (o.objectNumber === trailer.rootNum) catalogDict = dict.trim();
+    const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes).trim();
+    objMap.set(o.objectNumber, dict);
+    if (o.objectNumber === rootNum) catalogDict = dict;
+    if (!firstPageNum && /\/Type\s*\/Page(?!s)\b/.test(dict)) firstPageNum = o.objectNumber;
     if (sp && /\/Type\s*\/Metadata\b|\/Subtype\s*\/XML\b/.test(dict)) {
       existingXmp = decodeLatin1Fast(o.bodyBytes.subarray(sp.dataStart, sp.dataEnd));
     }
   }
+  return { objMap, maxId, catalogDict, existingXmp, firstPageNum };
+}
 
-  const part = /<pdfaid:part>([^<]+)<\/pdfaid:part>/.exec(existingXmp)?.[1];
-  const conf = /<pdfaid:conformance>([^<]+)<\/pdfaid:conformance>/.exec(existingXmp)?.[1];
+function stripCatalogUaKeys(catalogDict: string): string {
+  let out = catalogDict;
+  for (const key of ["/StructTreeRoot", "/MarkInfo", "/Lang", "/Metadata", "/ViewerPreferences"]) {
+    out = stripBalancedPdfDictEntry(out, key).text;
+  }
+  return out;
+}
+
+/**
+ * Adds PDF/UA-1 logical structure tags (`/StructTreeRoot` -> `/Document` -> `/P` & `/Figure`),
+ * `/MarkInfo << /Marked true >>`, `/Lang`, `/ViewerPreferences`, and XMP `pdfuaid:part=1`
+ * via an incremental PDF update while preserving existing PDF/A metadata (#739, #824).
+ */
+export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = {}): Uint8Array {
+  const trailer = readClassicTrailer(pdfBytes);
+  const ctx = scanUaContext(pdfBytes, trailer.rootNum, trailer.size - 1);
+  if (/\/StructTreeRoot\b/.test(ctx.catalogDict) && options.overwriteExisting !== true) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Document already has /StructTreeRoot; pass overwriteExisting: true to replace it.",
+    );
+  }
+  const part = /<pdfaid:part>([^<]+)<\/pdfaid:part>/.exec(ctx.existingXmp)?.[1];
+  const conf = /<pdfaid:conformance>([^<]+)<\/pdfaid:conformance>/.exec(ctx.existingXmp)?.[1];
   const preservePdfA = part && conf ? { part, conf } : null;
   const lang = (options.lang ?? "ko-KR").trim() || "ko-KR";
   const title = options.title ?? "Tagged PDF/UA Document";
 
-  let nextId = maxId + 1;
+  let nextId = ctx.maxId + 1;
   const structRootId = nextId++;
   const docElemId = nextId++;
   const newObjects: { id: number; bytes: Uint8Array }[] = [];
   const childIds: number[] = [];
+  const pgEntry = ctx.firstPageNum > 0 ? ` /Pg ${ctx.firstPageNum} 0 R` : "";
 
   for (const text of options.paragraphs ?? [title]) {
     const pId = nextId++;
-    childIds.push(pId);
     newObjects.push({
       id: pId,
       bytes: makeObjBytes(
         pId,
-        `<< /Type /StructElem /S /P /P ${docElemId} 0 R /T (${escapePdfStr(text)}) >>`,
+        `<< /Type /StructElem /S /P /P ${docElemId} 0 R${pgEntry} /K ${childIds.length} /T ${encodePdfTextString(text)} >>`,
       ),
     });
+    childIds.push(pId);
   }
   for (const fig of options.figures ?? []) {
     const fId = nextId++;
-    childIds.push(fId);
     newObjects.push({
       id: fId,
       bytes: makeObjBytes(
         fId,
-        `<< /Type /StructElem /S /Figure /P ${docElemId} 0 R /Alt (${escapePdfStr(fig.alt)}) >>`,
+        `<< /Type /StructElem /S /Figure /P ${docElemId} 0 R${pgEntry} /K ${childIds.length} /Alt ${encodePdfTextString(fig.alt)} >>`,
       ),
     });
+    childIds.push(fId);
   }
-
+  const kidsRefs = childIds.map((id) => `${id} 0 R`).join(" ");
   newObjects.push({
     id: docElemId,
     bytes: makeObjBytes(
       docElemId,
-      `<< /Type /StructElem /S /Document /P ${structRootId} 0 R /K [${childIds.map((id) => `${id} 0 R`).join(" ")}] >>`,
+      `<< /Type /StructElem /S /Document /P ${structRootId} 0 R /K [${kidsRefs}] >>`,
     ),
   });
+  const parentTreeEntry = ctx.firstPageNum > 0 ? ` /ParentTree << /Nums [0 [${kidsRefs}]] >>` : "";
   newObjects.push({
     id: structRootId,
-    bytes: makeObjBytes(structRootId, `<< /Type /StructTreeRoot /K [${docElemId} 0 R] >>`),
+    bytes: makeObjBytes(
+      structRootId,
+      `<< /Type /StructTreeRoot /K [${docElemId} 0 R]${parentTreeEntry} >>`,
+    ),
   });
-
+  if (ctx.firstPageNum > 0) {
+    const pageDict = ctx.objMap.get(ctx.firstPageNum) ?? "<< /Type /Page >>";
+    const patchedPage = stripBalancedPdfDictEntry(pageDict, "/StructParents").text.replace(
+      />>\s*$/,
+      " /StructParents 0 >>",
+    );
+    newObjects.push({ id: ctx.firstPageNum, bytes: makeObjBytes(ctx.firstPageNum, patchedPage) });
+  }
   const metaId = nextId++;
   const xmpBytes = buildPdfUaXmp(title, preservePdfA);
   newObjects.push({
@@ -333,16 +314,10 @@ export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = 
       xmpBytes,
     ),
   });
-
-  let nextCat = catalogDict;
-  for (const key of ["/StructTreeRoot", "/MarkInfo", "/Lang", "/Metadata", "/ViewerPreferences"]) {
-    nextCat = stripBalancedPdfDictEntry(nextCat, key).text;
-  }
-  nextCat = nextCat.replace(
+  const nextCat = stripCatalogUaKeys(ctx.catalogDict).replace(
     />>\s*$/,
     ` /StructTreeRoot ${structRootId} 0 R /MarkInfo << /Marked true >> /Lang (${escapePdfStr(lang)}) /ViewerPreferences << /DisplayDocTitle true >> /Metadata ${metaId} 0 R >>`,
   );
   newObjects.push({ id: trailer.rootNum, bytes: makeObjBytes(trailer.rootNum, nextCat) });
-
   return appendIncrementalObjects(pdfBytes, newObjects, nextId, trailer);
 }

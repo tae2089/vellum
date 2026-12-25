@@ -1,6 +1,8 @@
 import { concatBytes } from "./pdf-crypto.js";
+import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync, zlibInflateAsync } from "./pdf-flate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 /** Bilinearly resamples interleaved 8-bit RGB or Grayscale image pixels. */
@@ -45,6 +47,7 @@ interface ImageCandidateMeta {
   height: number;
   channels: number;
   isFlate: boolean;
+  predictor: number;
   dictText: string;
   payload: Uint8Array;
 }
@@ -77,11 +80,14 @@ function inspectImageObject(bodyBytes: Uint8Array): ImageCandidateMeta | null {
   const width = parseIntKey(dictText, "Width");
   const height = parseIntKey(dictText, "Height");
   if (!width || !height) return null;
+  const predictor = isFlate ? parseImagePredictor(dictText) : 1;
+  if (predictor === null) return null;
   return {
     width,
     height,
     channels,
     isFlate,
+    predictor,
     dictText,
     payload: bodyBytes.subarray(stream.dataStart, stream.dataEnd),
   };
@@ -144,7 +150,8 @@ function rewriteImageObject(
   dstH: number,
   compressed: Uint8Array,
 ): Uint8Array {
-  let dict = meta.dictText
+  let dict = stripBalancedPdfDictEntry(meta.dictText, "/DecodeParms").text;
+  dict = dict
     .replace(/\/Width\s+\d+/, `/Width ${dstW}`)
     .replace(/\/Height\s+\d+/, `/Height ${dstH}`)
     .replace(/\/Length\s+\d+/, `/Length ${compressed.byteLength}`);
@@ -249,6 +256,58 @@ async function decodeImagePayloadCapped(
   return raw;
 }
 
+async function tryDownsampleOneImage(
+  obj: ParsedIndirectObject,
+  excludedMasks: ReadonlySet<number>,
+  placed: ReadonlyMap<string, number>,
+  objNames: ReadonlyMap<number, string>,
+  downsampleDpi: number,
+  remainingBudget: number,
+  maxTotalBytes: number,
+  warnings: string[],
+): Promise<{
+  obj: ParsedIndirectObject;
+  inflated: number;
+  downsampled: boolean;
+  skipped: boolean;
+}> {
+  const meta = excludedMasks.has(obj.objectNumber) ? null : inspectImageObject(obj.bodyBytes);
+  if (!meta) return { obj, inflated: 0, downsampled: false, skipped: false };
+  const expected = meta.width * meta.height * meta.channels;
+  const raw = await decodeImagePayloadCapped(
+    obj.objectNumber,
+    meta,
+    expected + meta.height,
+    remainingBudget,
+    maxTotalBytes,
+    warnings,
+  );
+  if (!raw) return { obj, inflated: 0, downsampled: false, skipped: true };
+  const inflated = meta.isFlate ? raw.byteLength : 0;
+  const pixels =
+    meta.predictor >= 10 && meta.predictor <= 15
+      ? unfilterPngRows(raw, meta.width, meta.height, meta.channels)
+      : raw;
+  const dims =
+    pixels && pixels.byteLength >= expected
+      ? computeTargetDims(meta, placed.get(objNames.get(obj.objectNumber) ?? ""), downsampleDpi)
+      : null;
+  if (!pixels || !dims) return { obj, inflated, downsampled: false, skipped: false };
+  const resized = bilinearDownsample(
+    pixels.subarray(0, expected),
+    meta.width,
+    meta.height,
+    dims.dstW,
+    dims.dstH,
+    meta.channels,
+  );
+  const bodyBytes = rewriteImageObject(meta, dims.dstW, dims.dstH, zlibDeflateSync(resized));
+  if (bodyBytes.byteLength < obj.bodyBytes.byteLength) {
+    return { obj: { ...obj, bodyBytes }, inflated, downsampled: true, skipped: false };
+  }
+  return { obj, inflated, downsampled: false, skipped: false };
+}
+
 /** Async variant that also decodes and downsamples `/FlateDecode` images with strict size caps (#863). */
 export async function downsampleImageXObjectsAsync(
   objects: readonly ParsedIndirectObject[],
@@ -272,49 +331,20 @@ export async function downsampleImageXObjectsAsync(
   const warnings: string[] = [];
   const out: ParsedIndirectObject[] = [];
   for (const obj of objects) {
-    const meta = excludedMasks.has(obj.objectNumber) ? null : inspectImageObject(obj.bodyBytes);
-    if (!meta) {
-      out.push(obj);
-      continue;
-    }
-    const expected = meta.width * meta.height * meta.channels;
-    const raw = await decodeImagePayloadCapped(
-      obj.objectNumber,
-      meta,
-      expected + meta.height,
+    const res = await tryDownsampleOneImage(
+      obj,
+      excludedMasks,
+      placed,
+      objNames,
+      downsampleDpi,
       Math.max(0, maxTotalBytes - totalInflated),
       maxTotalBytes,
       warnings,
     );
-    if (!raw) {
-      skippedOversizedImageCount += 1;
-      out.push(obj);
-      continue;
-    }
-    if (meta.isFlate) totalInflated += raw.byteLength;
-    const dims =
-      raw.byteLength >= expected
-        ? computeTargetDims(meta, placed.get(objNames.get(obj.objectNumber) ?? ""), downsampleDpi)
-        : null;
-    if (!dims) {
-      out.push(obj);
-      continue;
-    }
-    const resized = bilinearDownsample(
-      raw.subarray(0, expected),
-      meta.width,
-      meta.height,
-      dims.dstW,
-      dims.dstH,
-      meta.channels,
-    );
-    const bodyBytes = rewriteImageObject(meta, dims.dstW, dims.dstH, zlibDeflateSync(resized));
-    if (bodyBytes.byteLength < obj.bodyBytes.byteLength) {
-      count += 1;
-      out.push({ ...obj, bodyBytes });
-    } else {
-      out.push(obj);
-    }
+    totalInflated += res.inflated;
+    if (res.downsampled) count += 1;
+    if (res.skipped) skippedOversizedImageCount += 1;
+    out.push(res.obj);
   }
   return { objects: out, downsampledImageCount: count, skippedOversizedImageCount, warnings };
 }

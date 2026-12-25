@@ -45,13 +45,13 @@ function buildColorTransparencyPdf(): Uint8Array {
 }
 
 describe("Phase 35.2 — Transparency flattening, colorspace conversion & PDF/A-3b", () => {
-  it("flattens all transparency dictionary entries to zero audit findings", () => {
+  it("preserves non-compositable transparency entries and reports warnings (#798)", () => {
     const src = buildColorTransparencyPdf();
     expect(auditPdfTransparency(src).length).toBeGreaterThanOrEqual(2);
     const flat = flattenPdfTransparency(src);
-    expect(flat.flattenedCount).toBe(1);
-    expect(flat.remainingFindings).toBe(0);
-    expect(auditPdfTransparency(flat.bytes)).toHaveLength(0);
+    expect(flat.flattenedCount).toBe(0);
+    expect(flat.remainingFindings).toBeGreaterThanOrEqual(2);
+    expect(flat.warnings.length).toBeGreaterThan(0);
   });
 
   it("converts RGB operators to Grayscale and CMYK", () => {

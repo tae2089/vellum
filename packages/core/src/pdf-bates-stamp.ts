@@ -13,7 +13,7 @@ import {
   type PdfPageRotation,
   wrapPageContentsWithOverlay,
 } from "./pdf-page-tree.js";
-import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
 export type BatesStampPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
@@ -264,6 +264,11 @@ export function applyHeadersFootersAndBates(
     const bates = hasBates ? formatBatesNumber(i, options) : "";
     if (bates) batesLabels.push(bates);
     const items = buildPageDrawItems([0, 0, vw, vh], i, ctx.pages.length, bates, options);
+    if (!ttfMetrics && items.some((it) => hasNonAsciiText(it.text))) {
+      const msg =
+        "Non-ASCII Bates/header/footer text requires ttfFontBytes; Helvetica cannot render these characters accurately.";
+      if (!warnings.includes(msg)) warnings.push(msg);
+    }
     const data = encodeRawLatin1(
       buildOverlayStream(items, cm, fontSize, colorRgb, ttfMetrics, gidToUnicode, missingChars),
     );

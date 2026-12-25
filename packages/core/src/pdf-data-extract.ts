@@ -22,6 +22,8 @@ export interface ExtractedKeyValue {
 export interface StructuredDataResult {
   tables: ExtractedTable[];
   keyValues: ExtractedKeyValue[];
+  /** Rows that could not be grouped into a table or key-value pair (#833). */
+  ungroupedRows?: Array<{ pageIndex: number; text: string }>;
 }
 
 export interface ExtractStructuredOptions {
@@ -88,56 +90,72 @@ function groupSpansIntoRows(
 function tryExtractKeyValue(row: GroupedRow): ExtractedKeyValue | null {
   if (row.cells.length === 1) {
     const txt = row.cells[0]?.text ?? "";
-    const colonIdx = txt.indexOf(":");
-    if (colonIdx > 0 && colonIdx < txt.length - 1) {
-      const key = txt.slice(0, colonIdx).trim();
-      const value = txt.slice(colonIdx + 1).trim();
+    const match = /[:\uFF1A]/.exec(txt);
+    if (match && match.index > 0 && match.index < txt.length - 1) {
+      const key = txt.slice(0, match.index).trim();
+      const value = txt.slice(match.index + 1).trim();
       if (key && value) return { pageIndex: row.pageIndex, key, value };
     }
   }
   if (row.cells.length === 2) {
     const left = row.cells[0]?.text ?? "";
     const right = row.cells[1]?.text ?? "";
-    if (left.endsWith(":") && right) {
+    if ((left.endsWith(":") || left.endsWith("\uFF1A")) && right) {
       return { pageIndex: row.pageIndex, key: left.slice(0, -1).trim(), value: right.trim() };
     }
   }
   return null;
 }
 
-function columnsAligned(
-  a: readonly { x: number }[],
-  b: readonly { x: number }[],
+function alignRowToHeaders(
+  headers: readonly { x: number }[],
+  rowCells: readonly { x: number; text: string }[],
   tol: number,
-): boolean {
-  if (a.length < 2 || a.length !== b.length) return false;
-  return a.every((cell, i) => Math.abs(cell.x - (b[i]?.x ?? 0)) <= tol);
+): string[] | null {
+  if (headers.length < 2 || rowCells.length === 0 || rowCells.length > headers.length) return null;
+  const filled = new Array<string>(headers.length).fill("");
+  let minCol = 0;
+  for (const cell of rowCells) {
+    let bestCol = -1;
+    let bestDist = tol + 1;
+    for (let c = minCol; c < headers.length; c++) {
+      const dist = Math.abs(cell.x - (headers[c]?.x ?? 0));
+      if (dist <= tol && dist < bestDist) {
+        bestDist = dist;
+        bestCol = c;
+      }
+    }
+    if (bestCol < 0) return null;
+    filled[bestCol] = cell.text;
+    minCol = bestCol + 1;
+  }
+  return filled;
 }
 
-function measureTableRunEnd(
+function measureTableRun(
   rows: readonly GroupedRow[],
   startIdx: number,
   alignTol: number,
-): number {
+): { endIdx: number; dataRows: string[][] } {
   const cur = rows[startIdx];
-  if (!cur || cur.cells.length < 2) return startIdx + 1;
+  if (!cur || cur.cells.length < 2) return { endIdx: startIdx + 1, dataRows: [] };
+  const dataRows: string[][] = [];
   let j = startIdx + 1;
   while (j < rows.length) {
     const next = rows[j];
-    if (
-      !next ||
-      next.pageIndex !== cur.pageIndex ||
-      !columnsAligned(cur.cells, next.cells, alignTol)
-    ) {
-      break;
-    }
+    if (!next || next.pageIndex !== cur.pageIndex || next.cells.length < 2) break;
+    if (tryExtractKeyValue(next)) break;
+    const aligned = alignRowToHeaders(cur.cells, next.cells, alignTol);
+    if (!aligned) break;
+    dataRows.push(aligned);
     j += 1;
   }
-  return j;
+  return { endIdx: j, dataRows };
 }
 
 /**
- * Extracts aligned multi-column tables and `Key: Value` pairs from positioned text spans.
+ * Extracts aligned multi-column tables (including sparse rows with blank cells) and
+ * `Key: Value` / `키：값` pairs from positioned text spans (#833).
  */
 export function extractStructuredData(
   spans: readonly TextSpanBox[],
@@ -148,6 +166,7 @@ export function extractStructuredData(
   const rows = groupSpansIntoRows(spans, rowTolerance, colGapThreshold);
   const tables: ExtractedTable[] = [];
   const keyValues: ExtractedKeyValue[] = [];
+  const ungroupedRows: Array<{ pageIndex: number; text: string }> = [];
   const alignTol = Math.max(18, colGapThreshold * 1.5);
 
   let i = 0;
@@ -160,19 +179,24 @@ export function extractStructuredData(
       i += 1;
       continue;
     }
-    const endIdx = measureTableRunEnd(rows, i, alignTol);
-    if (endIdx - i >= 2) {
+    const run = measureTableRun(rows, i, alignTol);
+    if (run.dataRows.length >= 1) {
       tables.push({
         pageIndex: cur.pageIndex,
         headers: cur.cells.map((c) => c.text),
-        rows: rows.slice(i + 1, endIdx).map((r) => r.cells.map((c) => c.text)),
+        rows: run.dataRows,
       });
-      i = endIdx;
+      i = run.endIdx;
       continue;
     }
+    ungroupedRows.push({ pageIndex: cur.pageIndex, text: cur.cells.map((c) => c.text).join(" ") });
     i += 1;
   }
-  return { tables, keyValues };
+  return {
+    tables,
+    keyValues,
+    ...(ungroupedRows.length > 0 ? { ungroupedRows } : {}),
+  };
 }
 
 function escapeCsvCell(value: string): string {
