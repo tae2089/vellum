@@ -1,0 +1,195 @@
+import { IMPLICIT_VR_LE, parseDicomTagLength, skipUndefinedSequence } from "./dicom-tags.js";
+
+export const DICOM_RLE_TS = "1.2.840.10008.1.2.5";
+
+export interface DicomTagEntry {
+  tag: string;
+  group: number;
+  element: number;
+  vr: string;
+  name: string;
+  value: string;
+}
+
+const TAG_NAMES: Readonly<Record<number, string>> = {
+  131088: "TransferSyntaxUID",
+  524320: "StudyDate",
+  524384: "Modality",
+  1048592: "PatientName",
+  1048608: "PatientID",
+  1572944: "SliceThickness",
+  2621442: "SamplesPerPixel",
+  2621444: "PhotometricInterpretation",
+  2621448: "NumberOfFrames",
+  2621456: "Rows",
+  2621457: "Columns",
+  2621696: "BitsAllocated",
+  2621697: "BitsStored",
+  2625616: "WindowCenter",
+  2625617: "WindowWidth",
+  2625618: "RescaleIntercept",
+  2625619: "RescaleSlope",
+};
+
+const utf8Dec = new TextDecoder("utf-8", { fatal: false });
+
+/** Decodes a single DICOM PackBits RLE segment (PS3.5 Annex G) into `expectedLen` bytes. */
+export function decodeDicomRleSegment(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  expectedLen: number,
+): Uint8Array {
+  const out = new Uint8Array(expectedLen);
+  let src = start;
+  let dst = 0;
+  while (src < end && dst < expectedLen) {
+    const raw = bytes[src++] ?? 0;
+    const n = raw > 127 ? raw - 256 : raw;
+    if (n >= 0) {
+      const count = Math.min(n + 1, end - src, expectedLen - dst);
+      out.set(bytes.subarray(src, src + count), dst);
+      src += count;
+      dst += count;
+    } else if (n > -128) {
+      const count = Math.min(1 - n, expectedLen - dst);
+      out.fill(bytes[src++] ?? 0, dst, dst + count);
+      dst += count;
+    }
+  }
+  return out;
+}
+
+/**
+ * Decodes an encapsulated DICOM RLE Lossless (`1.2.840.10008.1.2.5`) frame buffer
+ * into tightly packed little-endian raw pixel bytes (#741).
+ */
+export function decodeDicomRleFrame(
+  rleBytes: Uint8Array,
+  width: number,
+  height: number,
+  bitsAllocated: number,
+  samplesPerPixel: number,
+): Uint8Array {
+  if (rleBytes.byteLength < 64) {
+    throw new Error("Invalid DICOM RLE frame: header shorter than 64 bytes.");
+  }
+  const view = new DataView(rleBytes.buffer, rleBytes.byteOffset, rleBytes.byteLength);
+  const numSegments = Math.min(15, view.getUint32(0, true));
+  const bytesPerSample = Math.max(1, bitsAllocated >> 3);
+  const pixelCount = width * height;
+  const expectedTotal = pixelCount * bytesPerSample * samplesPerPixel;
+  if (numSegments === 0) return new Uint8Array(expectedTotal);
+
+  const offsets: number[] = [];
+  for (let i = 0; i < numSegments; i++) offsets.push(view.getUint32(4 + i * 4, true));
+  const segments: Uint8Array[] = [];
+  for (let i = 0; i < numSegments; i++) {
+    const start = offsets[i] ?? rleBytes.byteLength;
+    const end = i + 1 < numSegments ? (offsets[i + 1] ?? rleBytes.byteLength) : rleBytes.byteLength;
+    segments.push(
+      decodeDicomRleSegment(rleBytes, start, Math.min(end, rleBytes.byteLength), pixelCount),
+    );
+  }
+
+  const out = new Uint8Array(expectedTotal);
+  if (samplesPerPixel === 1 && bytesPerSample === 2) {
+    // DICOM RLE stores MSB in segment 0 and LSB in segment 1 for 16-bit samples.
+    const msb = segments[0];
+    const lsb = segments[1];
+    for (let i = 0; i < pixelCount; i++) {
+      out[i * 2] = lsb?.[i] ?? 0;
+      out[i * 2 + 1] = msb?.[i] ?? 0;
+    }
+    return out;
+  }
+  for (let p = 0; p < pixelCount; p++) {
+    for (let s = 0; s < samplesPerPixel; s++) {
+      out[p * samplesPerPixel + s] = segments[s]?.[p] ?? 0;
+    }
+  }
+  return out;
+}
+
+/** Reads encapsulated RLE item fragments following `7FE0,0010` and decodes all frames (#741). */
+export function extractEncapsulatedRlePixels(
+  bytes: Uint8Array,
+  view: DataView,
+  dataStart: number,
+  width: number,
+  height: number,
+  bitsAllocated: number,
+  samplesPerPixel: number,
+  numberOfFrames: number,
+): Uint8Array {
+  let cursor = dataStart;
+  let itemIdx = 0;
+  const fragments: Uint8Array[] = [];
+  while (cursor + 8 <= bytes.length) {
+    const g = view.getUint16(cursor, true);
+    const e = view.getUint16(cursor + 2, true);
+    const len = view.getUint32(cursor + 4, true);
+    cursor += 8;
+    if (g === 0xfffe && e === 0xe0dd) break;
+    if (g !== 0xfffe || e !== 0xe000 || cursor + len > bytes.length) break;
+    if (itemIdx > 0 && len > 0) fragments.push(bytes.subarray(cursor, cursor + len));
+    itemIdx += 1;
+    cursor += len;
+  }
+  const decodedFrames = fragments
+    .slice(0, Math.max(1, numberOfFrames))
+    .map((frag) => decodeDicomRleFrame(frag, width, height, bitsAllocated, samplesPerPixel));
+  const total = decodedFrames.reduce((acc, f) => acc + f.byteLength, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const f of decodedFrames) {
+    out.set(f, pos);
+    pos += f.byteLength;
+  }
+  return out;
+}
+
+function formatTagValue(vr: string, view: DataView, slice: Uint8Array): string {
+  if ((vr === "US" || vr === "SS") && slice.byteLength >= 2) {
+    return String(
+      vr === "US" ? view.getUint16(slice.byteOffset, true) : view.getInt16(slice.byteOffset, true),
+    );
+  }
+  if (vr === "UL" && slice.byteLength >= 4) return String(view.getUint32(slice.byteOffset, true));
+  return utf8Dec.decode(slice).replace(/\0+$/, "").trim();
+}
+
+/** Extracts human-readable DICOM Part 10 metadata tags for tag inspection panels (#741). */
+export function extractDicomMetadataTags(bytes: Uint8Array): DicomTagEntry[] {
+  if (bytes.length < 132) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let transferSyntax = "";
+  let cursor = 132;
+  const out: DicomTagEntry[] = [];
+  while (cursor + 8 <= bytes.length) {
+    const group = view.getUint16(cursor, true);
+    const element = view.getUint16(cursor + 2, true);
+    const tag = (group << 16) | element;
+    if (tag === 0x7fe00010) break;
+    const implicit = group > 0x0002 && transferSyntax === IMPLICIT_VR_LE;
+    const vr = implicit
+      ? "UN"
+      : String.fromCharCode(bytes[cursor + 4] ?? 0, bytes[cursor + 5] ?? 0);
+    const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicit);
+    if (length === 0xffffffff) {
+      cursor = skipUndefinedSequence(view, bytes, dataStart, implicit);
+      continue;
+    }
+    if (dataStart + length > bytes.length) break;
+    const slice = bytes.subarray(dataStart, dataStart + length);
+    const value = formatTagValue(vr, view, slice);
+    if (tag === 0x00020010) transferSyntax = value;
+    const name = TAG_NAMES[tag];
+    if (name) {
+      const hex = `(${group.toString(16).toUpperCase().padStart(4, "0")},${element.toString(16).toUpperCase().padStart(4, "0")})`;
+      out.push({ tag: hex, group, element, vr, name, value });
+    }
+    cursor = dataStart + length;
+  }
+  return out;
+}

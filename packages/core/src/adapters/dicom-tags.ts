@@ -3,7 +3,12 @@ import type { DicomPaletteLut } from "./dicom-pixel.js";
 
 const asciiDecoder = new TextDecoder("ascii");
 const LONG_VR_SET = new Set(["OB", "OD", "OF", "OL", "OW", "SQ", "UC", "UN", "UR", "UT"]);
-const SUPPORTED_TRANSFER_SYNTAXES = new Set(["", "1.2.840.10008.1.2", "1.2.840.10008.1.2.1"]);
+const SUPPORTED_TRANSFER_SYNTAXES = new Set([
+  "",
+  "1.2.840.10008.1.2",
+  "1.2.840.10008.1.2.1",
+  "1.2.840.10008.1.2.5",
+]);
 
 export const IMPLICIT_VR_LE = "1.2.840.10008.1.2";
 
