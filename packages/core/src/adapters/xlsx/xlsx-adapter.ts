@@ -89,8 +89,6 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const epoch = ++this.loadEpoch;
-    this.pages = [];
-    this.mappedFont = undefined;
     const wb = await parseXlsxOffThread(source.bytes, source.fileName);
     if (epoch !== this.loadEpoch) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");

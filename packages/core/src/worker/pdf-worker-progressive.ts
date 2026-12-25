@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import { createPdfiumAvailSession } from "./pdfium-avail.js";
 import {
   type ProgressiveOpenParams,
@@ -8,6 +9,12 @@ import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
 const MATERIALIZE_OPS = new Set<WorkerRequest["type"]>([
+  "search",
+  "extractPages",
+  "getPageLinks",
+  "getTextObjects",
+  "replaceTextObject",
+  "setLayerVisibility",
   "deletePage",
   "rotatePage",
   "movePage",
@@ -24,6 +31,7 @@ const MATERIALIZE_OPS = new Set<WorkerRequest["type"]>([
 
 export class WorkerProgressiveController {
   private session: ProgressivePdfSession | null = null;
+  private openEpoch = 0;
 
   getStats(): ProgressivePdfStats | null {
     return this.session ? this.session.getStats() : null;
@@ -31,6 +39,11 @@ export class WorkerProgressiveController {
 
   hasActiveSession(): boolean {
     return this.session !== null;
+  }
+
+  bumpOpenEpoch(): number {
+    this.openEpoch += 1;
+    return this.openEpoch;
   }
 
   async maybeMaterialize(runtime: PdfiumRuntime, type: WorkerRequest["type"]): Promise<void> {
@@ -41,32 +54,33 @@ export class WorkerProgressiveController {
 
   async ensurePageAvail(pageIndex: number): Promise<void> {
     if (!this.session) return;
-    await this.session.ensurePageAvail(pageIndex);
+    const ready = await this.session.ensurePageAvail(pageIndex);
+    if (!ready) {
+      throw new VellumError(
+        "RENDER_FAILED",
+        `Progressive PDF failed to fetch data for page ${pageIndex + 1}.`,
+        { details: { pageIndex } },
+      );
+    }
   }
 
   async materializeIntoRuntime(runtime: PdfiumRuntime): Promise<void> {
     if (!this.session || runtime.hasFullDocBytes()) return;
-    const fullBytes = await this.session.materializeFullBytes();
     const prev = this.session;
+    const fullBytes = await prev.materializeFullBytes();
+    if (this.session !== prev) return;
+    // Reload full bytes (which closes the old PDFium docHandle) BEFORE destroying avail callbacks (#876).
+    runtime.reloadPdfBytesPreservingState(fullBytes);
     this.session = null;
-    try {
-      runtime.reloadPdfBytesPreservingState(fullBytes);
-    } finally {
-      prev.destroy();
-    }
+    prev.destroy();
   }
 
-  async handleRequest(
+  private async openProgressiveCommitted(
     runtime: PdfiumRuntime,
-    request: WorkerRequest,
+    request: Extract<WorkerRequest, { type: "openProgressive" }>,
     onOpened: () => void,
-  ): Promise<WorkerResponse | null> {
-    if (request.type === "getProgressiveStats") {
-      return { id: request.id, ok: true, type: "getProgressiveStats", stats: this.getStats() };
-    }
-    if (request.type !== "openProgressive") return null;
-
-    this.close();
+    epoch: number,
+  ): Promise<WorkerResponse> {
     const pdfium = runtime.requirePdfiumModule();
     const params: ProgressiveOpenParams = {
       url: request.url,
@@ -78,14 +92,24 @@ export class WorkerProgressiveController {
       credentials: request.credentials,
     };
     const result = await ProgressivePdfSession.open(pdfium, params);
-    onOpened();
+    // Reject late opens superseded by a newer open/openProgressive request (#877).
+    if (epoch !== this.openEpoch) {
+      if (result.ok) {
+        pdfium._FPDF_CloseDocument(result.docHandle);
+        result.session.destroy();
+      }
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Progressive document load was superseded.");
+    }
+    const prevSession = this.session;
     if (result.ok) {
-      this.session = result.session;
       const document = runtime.openExternalDocHandle(
         result.docHandle,
         request.fileName,
         request.password,
       );
+      this.session = result.session;
+      prevSession?.destroy();
+      onOpened();
       return {
         id: request.id,
         ok: true,
@@ -101,7 +125,14 @@ export class WorkerProgressiveController {
           await fetch(request.url, { headers: request.headers, credentials: request.credentials })
         ).arrayBuffer(),
       );
+    if (epoch !== this.openEpoch) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Progressive document load was superseded.");
+    }
+    // Open fallback bytes (closing old PDFium doc) BEFORE destroying prior avail callbacks (#876).
     const document = runtime.open(bytes, request.fileName, request.password);
+    this.session = null;
+    prevSession?.destroy();
+    onOpened();
     return {
       id: request.id,
       ok: true,
@@ -120,7 +151,21 @@ export class WorkerProgressiveController {
     };
   }
 
+  async handleRequest(
+    runtime: PdfiumRuntime,
+    request: WorkerRequest,
+    onOpened: () => void,
+  ): Promise<WorkerResponse | null> {
+    if (request.type === "getProgressiveStats") {
+      return { id: request.id, ok: true, type: "getProgressiveStats", stats: this.getStats() };
+    }
+    if (request.type !== "openProgressive") return null;
+    const epoch = this.bumpOpenEpoch();
+    return this.openProgressiveCommitted(runtime, request, onOpened, epoch);
+  }
+
   close(): void {
+    this.bumpOpenEpoch();
     if (this.session) {
       this.session.destroy();
       this.session = null;

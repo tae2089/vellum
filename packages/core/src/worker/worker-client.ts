@@ -159,8 +159,8 @@ export class PdfWorkerClient {
     const id = this.nextId++;
     const message = { ...payload, id } as WorkerRequest;
     const timeoutMs =
-      payload.type === "init" || payload.type === "open"
-        ? this.initTimeoutMs
+      payload.type === "init" || payload.type === "open" || payload.type === "openProgressive"
+        ? Math.max(this.initTimeoutMs, this.requestTimeoutMs)
         : this.requestTimeoutMs;
     return new Promise<WorkerSuccessResponse>((resolve, reject) => {
       const timer =

@@ -234,7 +234,6 @@ export class HwpRuntime {
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
     const rhwp = this.requireModule();
-    this.close();
     let doc: RhwpDocumentInstance;
     try {
       doc =
@@ -253,17 +252,31 @@ export class HwpRuntime {
         { cause: err },
       );
     }
-
-    doc.setRenderCacheLimit?.(RENDER_CACHE_LIMIT);
+    let nextPages: PageInfo[];
+    let outline: DocumentInfo["outline"];
+    try {
+      doc.setRenderCacheLimit?.(RENDER_CACHE_LIMIT);
+      nextPages = readPageInfos(doc);
+      outline = parseRhwpOutline(doc.getOutlineNavigation?.());
+    } catch (err) {
+      try {
+        doc.free?.();
+      } catch {
+        // Ignore cleanup failure for rejected candidate handle.
+      }
+      throw err;
+    }
+    // Close the prior document only after the new HWP opens and validates cleanly (#923).
+    this.close();
     this.doc = doc;
-    this.pages = readPageInfos(doc);
+    this.pages = nextPages;
 
     return {
       title: fileName || "HWP Document",
       mimeType: resolveHwpMimeType(fileName),
       pageCount: this.pages.length,
       pages: this.pages,
-      outline: parseRhwpOutline(doc.getOutlineNavigation?.()),
+      outline,
     };
   }
 

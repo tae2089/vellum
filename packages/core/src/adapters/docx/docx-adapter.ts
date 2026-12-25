@@ -69,20 +69,25 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
     const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
       source.bytes,
       source.fileName,
     );
-    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+    let nextFontMap = new Map<string, string>();
+    let nextEmbeddedFont: Uint8Array | undefined;
     if (options.customFontUrl) {
       const families = collectDocxFontFamilies(parsed);
       const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
-      this.fontFamilyMap = loaded.familyMap;
-      this.embeddedPdfFontBytes = loaded.loadedAssets.find(
+      nextFontMap = loaded.familyMap;
+      nextEmbeddedFont = loaded.loadedAssets.find(
         (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
       )?.bytes;
     }
+    // Commit only after parsing and font loading succeed so failed loads preserve the active doc (#923).
+    this.dispose();
+    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+    this.fontFamilyMap = nextFontMap;
+    this.embeddedPdfFontBytes = nextEmbeddedFont;
     this.parsed = parsed;
     this.pages = pages;
     this.commentAnnotations = parsed.comments.map((comment, idx) => ({
