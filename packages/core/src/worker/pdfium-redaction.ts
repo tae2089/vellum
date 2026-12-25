@@ -3,6 +3,12 @@ import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
 import { assertNoTextRemainsInBoxes, redactFormObject } from "./pdfium-redaction-form.js";
+import {
+  hasType3FontInPdf,
+  type PartialRedactPdfiumModule,
+  redactType3PageViaRaster,
+  tryPartialObjectRedaction,
+} from "./pdfium-redaction-partial.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -159,32 +165,62 @@ function readObjectBox(pdfium: PdfiumModule, obj: number, boundsPtr: number): Pd
   };
 }
 
+function redactSingleObject(
+  pdfium: PartialRedactPdfiumModule,
+  docHandle: number,
+  page: number,
+  textPage: number,
+  obj: number,
+  canInspectType: boolean,
+  boxes: PdfBox[],
+  boundsPtr: number,
+): number {
+  const objType = canInspectType ? pdfium._FPDFPageObj_GetType(obj) : 0;
+  if (objType === FPDF_PAGEOBJ_FORM) {
+    const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr);
+    if (formRes.handled) return formRes.removed;
+  }
+  const objBox = readObjectBox(pdfium, obj, boundsPtr);
+  if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) return 0;
+  if (tryPartialObjectRedaction(pdfium, objType, textPage, obj, objBox, boxes, docHandle, page)) {
+    return 1;
+  }
+  if (pdfium._FPDFPage_RemoveObject(page, obj)) {
+    pdfium._FPDFPageObj_Destroy(obj);
+    return 1;
+  }
+  return 0;
+}
+
 function redactPageObjects(
-  pdfium: PdfiumModule,
+  pdfium: PartialRedactPdfiumModule,
+  docHandle: number,
   page: number,
   boxes: PdfBox[],
   boundsPtr: number,
 ): number {
   const canInspectType = typeof pdfium._FPDFPageObj_GetType === "function";
+  const textPage =
+    typeof pdfium._FPDFText_LoadPage === "function" ? pdfium._FPDFText_LoadPage(page) : 0;
   const objCount = pdfium._FPDFPage_CountObjects(page);
   let removedObjects = 0;
-  for (let i = objCount - 1; i >= 0; i--) {
-    const obj = pdfium._FPDFPage_GetObject(page, i);
-    if (!obj) continue;
-    if (canInspectType && pdfium._FPDFPageObj_GetType(obj) === FPDF_PAGEOBJ_FORM) {
-      const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr);
-      if (formRes.handled) {
-        removedObjects += formRes.removed;
-        continue;
-      }
+  try {
+    for (let i = objCount - 1; i >= 0; i--) {
+      const obj = pdfium._FPDFPage_GetObject(page, i);
+      if (!obj) continue;
+      removedObjects += redactSingleObject(
+        pdfium,
+        docHandle,
+        page,
+        textPage,
+        obj,
+        canInspectType,
+        boxes,
+        boundsPtr,
+      );
     }
-    const objBox = readObjectBox(pdfium, obj, boundsPtr);
-    if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) continue;
-
-    if (pdfium._FPDFPage_RemoveObject(page, obj)) {
-      pdfium._FPDFPageObj_Destroy(obj);
-      removedObjects++;
-    }
+  } finally {
+    if (textPage) pdfium._FPDFText_ClosePage(textPage);
   }
   return removedObjects;
 }
@@ -195,6 +231,7 @@ function redactSinglePage(
   pageInfo: PageInfo,
   rects: AnnotationRect[],
   redactedFieldNames?: Set<string>,
+  useType3Raster = false,
 ): number {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
@@ -213,7 +250,9 @@ function redactSinglePage(
         rectToPdfBoxViaDevice(pdfium, page, r, boundsPtr) ??
         denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
     );
-    const removedPageObjects = redactPageObjects(pdfium, page, boxes, boundsPtr);
+    const removedPageObjects = useType3Raster
+      ? redactType3PageViaRaster(pdfium, docHandle, page, pageInfo, boxes)
+      : redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr);
     const removedAnnots = redactPageAnnotations(
       pdfium,
       docHandle,
@@ -257,10 +296,12 @@ export function applyPdfRedactions(
   pages: PageInfo[],
   regions: RedactionRegion[],
   redactedFieldNames?: Set<string>,
+  docBytes?: Uint8Array,
 ): RedactionResult {
   if (regions.length === 0) {
     return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
   }
+  const useType3Raster = hasType3FontInPdf(docBytes);
 
   const grouped = groupByPage(regions);
   let pagesModified = 0;
@@ -274,7 +315,14 @@ export function applyPdfRedactions(
         details: { pageIndex },
       });
     }
-    removedObjects += redactSinglePage(pdfium, docHandle, pageInfo, rects, redactedFieldNames);
+    removedObjects += redactSinglePage(
+      pdfium,
+      docHandle,
+      pageInfo,
+      rects,
+      redactedFieldNames,
+      useType3Raster,
+    );
     pagesModified++;
     appliedRegions += rects.length;
   }

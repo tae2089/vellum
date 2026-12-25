@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::mini_regex::MiniRegex;
 use crate::search::TextMatchRange;
-
-const SNIPPET_PADDING_CHARS: usize = 20;
+use crate::search_collapse::{
+    build_collapsed_view, contains_line_break, is_whole_word_boundary, make_range,
+    search_literal_in_view,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,23 +46,6 @@ fn extract_bigrams(text: &str) -> BTreeSet<String> {
     out
 }
 
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
-
-fn is_whole_word_boundary(chars: &[char], start: usize, len: usize) -> bool {
-    let left_ok = start == 0 || !is_word_char(chars[start - 1]);
-    let end = start + len;
-    let right_ok = end >= chars.len() || !is_word_char(chars[end]);
-    left_ok && right_ok
-}
-
-fn extract_snippet(chars: &[char], start: usize, len: usize) -> String {
-    let from = start.saturating_sub(SNIPPET_PADDING_CHARS);
-    let to = (start + len + SNIPPET_PADDING_CHARS).min(chars.len());
-    chars[from..to].iter().collect()
-}
-
 fn build_utf16_offsets(chars: &[char]) -> Vec<usize> {
     let mut offsets = Vec::with_capacity(chars.len() + 1);
     let mut acc = 0usize;
@@ -88,7 +73,13 @@ impl SearchIndex {
 
     pub fn set_page(&mut self, page_index: u32, text: String) {
         if let Some(old) = self.pages.remove(&page_index) {
-            for gram in extract_bigrams(&old) {
+            let old_chars: Vec<char> = old.chars().collect();
+            let (old_col, _) = build_collapsed_view(&old_chars);
+            let old_col_s: String = old_col.into_iter().collect();
+            for gram in extract_bigrams(&old)
+                .into_iter()
+                .chain(extract_bigrams(&old_col_s))
+            {
                 if let Some(set) = self.bigrams.get_mut(&gram) {
                     set.remove(&page_index);
                     if set.is_empty() {
@@ -97,7 +88,13 @@ impl SearchIndex {
                 }
             }
         }
-        for gram in extract_bigrams(&text) {
+        let chars: Vec<char> = text.chars().collect();
+        let (col, _) = build_collapsed_view(&chars);
+        let col_s: String = col.into_iter().collect();
+        for gram in extract_bigrams(&text)
+            .into_iter()
+            .chain(extract_bigrams(&col_s))
+        {
             self.bigrams.entry(gram).or_default().insert(page_index);
         }
         self.pages.insert(page_index, text);
@@ -132,19 +129,21 @@ impl SearchIndex {
     }
 
     pub fn search(&self, query: &IndexedSearchQuery) -> Vec<TextMatchRange> {
+        self.try_search(query).unwrap_or_default()
+    }
+
+    pub fn try_search(&self, query: &IndexedSearchQuery) -> Result<Vec<TextMatchRange>, String> {
         let trimmed = query.query.trim();
         if trimmed.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let candidates = self.candidate_pages(query);
         if candidates.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
 
         if query.regex {
-            let Some(re) = MiniRegex::compile(trimmed, query.case_sensitive) else {
-                return Vec::new();
-            };
+            let re = MiniRegex::try_compile(trimmed, query.case_sensitive)?;
             let mut results = Vec::new();
             for page_index in candidates {
                 let Some(text) = self.pages.get(&page_index) else {
@@ -156,17 +155,22 @@ impl SearchIndex {
                     if query.whole_word && !is_whole_word_boundary(&chars, start, len) {
                         continue;
                     }
-                    let u_start = utf16[start];
-                    let u_end = utf16[start + len];
-                    results.push(TextMatchRange {
-                        page_index,
-                        start_char: u_start,
-                        char_len: u_end - u_start,
-                        snippet: extract_snippet(&chars, start, len),
-                    });
+                    results.push(make_range(page_index, &chars, &utf16, start, start + len));
+                }
+                let (col, map) = build_collapsed_view(&chars);
+                if col.len() != chars.len() {
+                    for (cs, clen) in re.find_all(&col) {
+                        let os = map[cs];
+                        let oe = map[cs + clen - 1] + 1;
+                        if contains_line_break(&chars, os, oe)
+                            && (!query.whole_word || is_whole_word_boundary(&chars, os, oe - os))
+                        {
+                            results.push(make_range(page_index, &chars, &utf16, os, oe));
+                        }
+                    }
                 }
             }
-            return results;
+            return Ok(results);
         }
 
         let needle: Vec<char> = if query.case_sensitive {
@@ -181,42 +185,33 @@ impl SearchIndex {
             };
             let orig: Vec<char> = text.chars().collect();
             let utf16 = build_utf16_offsets(&orig);
-            let (hay, hay_to_orig): (Vec<char>, Vec<usize>) = if query.case_sensitive {
-                (orig.clone(), (0..orig.len()).collect())
-            } else {
-                let mut folded = Vec::with_capacity(orig.len());
-                let mut map = Vec::with_capacity(orig.len());
-                for (orig_idx, ch) in orig.iter().enumerate() {
-                    for lower in ch.to_lowercase() {
-                        folded.push(lower);
-                        map.push(orig_idx);
-                    }
-                }
-                (folded, map)
-            };
-            let mut cursor = 0;
-            while cursor + needle.len() <= hay.len() {
-                if hay[cursor..cursor + needle.len()] == needle[..] {
-                    let orig_start = hay_to_orig[cursor];
-                    let orig_end = hay_to_orig[cursor + needle.len() - 1] + 1;
-                    let orig_len = orig_end - orig_start;
-                    if !query.whole_word || is_whole_word_boundary(&orig, orig_start, orig_len) {
-                        let u_start = utf16[orig_start];
-                        let u_end = utf16[orig_end];
-                        results.push(TextMatchRange {
-                            page_index,
-                            start_char: u_start,
-                            char_len: u_end - u_start,
-                            snippet: extract_snippet(&orig, orig_start, orig_len),
-                        });
-                    }
-                    cursor += needle.len();
-                } else {
-                    cursor += 1;
-                }
+            search_literal_in_view(
+                page_index,
+                &orig,
+                &orig,
+                &(0..orig.len()).collect::<Vec<_>>(),
+                &utf16,
+                &needle,
+                query,
+                false,
+                &mut results,
+            );
+            let (col, map) = build_collapsed_view(&orig);
+            if col.len() != orig.len() {
+                search_literal_in_view(
+                    page_index,
+                    &orig,
+                    &col,
+                    &map,
+                    &utf16,
+                    &needle,
+                    query,
+                    true,
+                    &mut results,
+                );
             }
         }
-        results
+        Ok(results)
     }
 }
 

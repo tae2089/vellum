@@ -1,7 +1,7 @@
+import { buildOfficeSearchRegex, findPageTextMatches } from "../adapters/office-adapter.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
-  NormalizedRect,
   OutlineItem,
   PageInfo,
   PageTextContent,
@@ -195,21 +195,6 @@ function isPasswordError(err: unknown): boolean {
   return msg.includes("비밀번호") || msg.toLowerCase().includes("password");
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function buildSearchRegex(query: string, options?: SearchOptions): RegExp | null {
-  const source = options?.regex ? query : escapeRegExp(query);
-  const pattern = options?.wholeWord ? `\\b(?:${source})\\b` : source;
-  const flags = options?.caseSensitive ? "g" : "gi";
-  try {
-    return new RegExp(pattern, flags);
-  } catch {
-    return null;
-  }
-}
-
 async function defaultLoadRhwpModule(wasmBaseUrl: string): Promise<RhwpModule> {
   const base = wasmBaseUrl.replace(/\/+$/, "");
   const entryUrl = `${base}/rhwp.js`;
@@ -318,23 +303,34 @@ export class HwpRuntime {
 
   search(query: string, options?: SearchOptions): SearchResult {
     this.requireDoc();
-    const regex = buildSearchRegex(query, options);
+    const regex = buildOfficeSearchRegex(query, options);
     if (!regex) {
       return { query, matches: [] };
     }
     const matches: SearchMatch[] = [];
     for (const page of this.pages) {
       const content = this.getPageText(page.pageIndex);
-      const rects: NormalizedRect[] = [];
-      for (const span of content.spans) {
-        regex.lastIndex = 0;
-        if (regex.test(span.text)) {
-          rects.push(span.rect);
+      if (content.spans.length === 0) continue;
+      // Align span offsets into a single joined string without inserting fake newlines
+      // between same-line runs so cross-span terms like "홍길" + "동" match accurately (#555).
+      let joined = "";
+      const aligned: TextSpan[] = [];
+      for (let i = 0; i < content.spans.length; i++) {
+        const span = content.spans[i];
+        if (!span) continue;
+        if (i > 0) {
+          const prev = content.spans[i - 1];
+          const sameLine =
+            prev &&
+            Math.abs(span.rect.top - prev.rect.top) <=
+              Math.max(span.rect.height, prev.rect.height) * 0.5;
+          if (!sameLine) joined += "\n";
         }
+        const charStart = joined.length;
+        joined += span.text;
+        aligned.push({ ...span, charStart, charEnd: joined.length });
       }
-      if (rects.length > 0) {
-        matches.push({ pageIndex: page.pageIndex, rects });
-      }
+      matches.push(...findPageTextMatches(page.pageIndex, joined, aligned, regex));
     }
     return { query, matches };
   }

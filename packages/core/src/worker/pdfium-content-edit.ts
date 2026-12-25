@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import type { NormalizedRect } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -235,9 +236,16 @@ function replaceWithFallbackTextObj(
   }
 }
 
+export function pdfBytesUseType3Font(pdfBytes?: Uint8Array): boolean {
+  if (!pdfBytes || pdfBytes.byteLength === 0) return false;
+  const latin1 = new TextDecoder("latin1").decode(pdfBytes);
+  return /\/Subtype\s*\/Type3\b/.test(latin1);
+}
+
 /**
  * Replaces text in an existing `FPDF_PAGEOBJ_TEXT` object. Falls back to creating a new
  * standard-font text object when a subsetted embedded font rejects the replacement text.
+ * Refuses mutation on Type 3 font pages where PDFium's GenerateContent drops glyphs (#532).
  */
 export function replacePageTextObject(
   pdfium: PdfiumTextEditBindings,
@@ -246,7 +254,14 @@ export function replacePageTextObject(
   objectIndex: number,
   newText: string,
   options: ReplaceTextObjectOptions = {},
+  pdfBytes?: Uint8Array,
 ): ReplaceTextObjectResult {
+  if (pdfBytesUseType3Font(pdfBytes)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot edit text objects directly on a PDF using Type 3 fonts.",
+    );
+  }
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
   const textPtr = allocUtf16(pdfium, newText);

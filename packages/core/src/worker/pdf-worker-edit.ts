@@ -31,6 +31,7 @@ export function handleContentEditWorkerRequest(
         request.objectIndex,
         request.newText,
         request.options,
+        runtime.readDocBytes(),
       );
       if (result.replaced) {
         runtime.markDirty();

@@ -75,12 +75,13 @@ describe("Batch 5b regressions (#399, #400, #416, #419, #423, #440)", () => {
     );
 
     const tail = decodeLatin1(updated.subarray(pdf.length));
-    // Page 0 in /Kids is object 5; page 1 is object 3 with indirect /Resources 6 0 R
+    // Page 0 in /Kids is object 5; page 1 is object 3 with indirect /Resources 6 0 R.
+    // Objects 11/12 wrap existing content streams in q/Q (#536).
     expect(tail).toMatch(
-      /5 0 obj\n<< \/Type \/Page .*\/Resources << \/Font << \/F_OCR 10 0 R >>\s+\/ProcSet \[\s*\/PDF\s*\] >>\s+\/Contents 11 0 R >>/,
+      /5 0 obj\n<< \/Type \/Page .*\/Resources << \/Font << \/F_OCR 10 0 R >>\s+\/ProcSet \[\s*\/PDF\s*\] >>\s+\/Contents 13 0 R >>/,
     );
     expect(tail).toMatch(
-      /3 0 obj\n<< \/Type \/Page .*\/Contents \[4 0 R 12 0 R\].*\/Resources 6 0 R >>/,
+      /3 0 obj\n<< \/Type \/Page .*\/Contents \[11 0 R 4 0 R 12 0 R 14 0 R\].*\/Resources 6 0 R >>/,
     );
     expect(tail).toMatch(/6 0 obj\n\s*<< \/Font << \/F_OCR 10 0 R\s+\/F0 7 0 R >> >>/);
     // Korean "계약서" UTF-16BE hex (no BOM)

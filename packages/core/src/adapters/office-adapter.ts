@@ -150,13 +150,16 @@ export function buildOfficeSearchRegex(query: string, options?: SearchOptions): 
   const pattern = options?.wholeWord
     ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`
     : source;
-  const flags = `${options?.caseSensitive ? "" : "i"}gu`;
+  const flags = `${options?.caseSensitive ? "" : "i"}gum`;
   try {
     return new RegExp(pattern, flags);
-  } catch {
+  } catch (err) {
+    if (options?.regex) {
+      throw new VellumError("UNKNOWN", `Invalid regex "${query}": ${String(err)}`, { cause: err });
+    }
     if (!options?.wholeWord) {
       try {
-        return new RegExp(pattern, options?.caseSensitive ? "g" : "gi");
+        return new RegExp(pattern, options?.caseSensitive ? "gm" : "gim");
       } catch {
         return null;
       }

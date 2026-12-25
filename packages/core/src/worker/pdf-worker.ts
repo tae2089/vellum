@@ -254,6 +254,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           pages,
           request.regions,
           redactedFieldNames,
+          runtime.readDocBytes(),
         );
         if (result.pagesModified > 0) {
           runtime.markDirty();
