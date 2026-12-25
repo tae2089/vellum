@@ -1,10 +1,7 @@
-import { toVellumError, VellumError } from "../errors.js";
-import { encryptPdfBytes } from "../pdf-encryption.js";
-import { inspectPdfEncryption } from "../pdf-encryption-inspect.js";
+import { toVellumError } from "../errors.js";
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
-import type { OutlineItem } from "../types.js";
 import {
   listStoreAnnotations,
   remapStoreAnnotationsForDeletePage,
@@ -17,7 +14,7 @@ import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
 import {
-  decryptToPlainBytes,
+  finalizeEncryptedMergeBytes,
   resolveSignedPdfSaveBytes,
   runWorkerSaveDocument,
 } from "./pdf-worker-save.js";
@@ -50,33 +47,6 @@ const workerSelf = self as unknown as WorkerScope;
 const runtime = new PdfiumRuntime();
 const redactedFieldNames = new Set<string>();
 
-function finalizeEncryptedMerge(
-  pdfium: import("./pdfium-types.js").PdfiumModule,
-  docHandle: number,
-  saved: Uint8Array,
-  originalBytes: Uint8Array,
-  combinedOutlines: OutlineItem[],
-): Uint8Array {
-  const origEnc = inspectPdfEncryption(originalBytes);
-  const pwd = runtime.getPassword();
-  if (!pwd) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot merge outline/metadata into an owner-password-only encrypted PDF without losing security restrictions.",
-    );
-  }
-  const plainSaved = decryptToPlainBytes(pdfium, docHandle, saved, pwd);
-  let plainMerged = ensureAcroFormInPdf(plainSaved);
-  if (combinedOutlines.length > 0) {
-    plainMerged = injectOutlinesIntoPdf(plainMerged, combinedOutlines);
-  }
-  return encryptPdfBytes(plainMerged, {
-    userPassword: pwd,
-    algorithm: origEnc?.algorithm ?? "rc4-128",
-    permissions: origEnc?.permissions,
-  }).bytes;
-}
-
 function runMergeDocument(bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
   const originalBytes = runtime.readDocBytes();
@@ -89,14 +59,16 @@ function runMergeDocument(bytes: ArrayBuffer) {
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     if (isEncrypted) {
       if (combinedOutlines.length > 0) {
-        const reEncrypted = finalizeEncryptedMerge(
+        const reEnc = finalizeEncryptedMergeBytes(
           pdfium,
           docHandle,
           saved,
           originalBytes,
+          runtime.getPassword(),
           combinedOutlines,
+          ensureAcroFormInPdf,
         );
-        runtime.reloadPdfBytesPreservingState(reEncrypted);
+        runtime.reloadPdfBytesPreservingState(reEnc);
       }
     } else {
       let merged = ensureAcroFormInPdf(saved);
@@ -333,19 +305,28 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "applyRedactions": {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const result = applyPdfRedactions(
-          pdfium,
-          docHandle,
-          pages,
-          request.regions,
-          redactedFieldNames,
-          runtime.readDocBytes(),
-        );
-        if (result.pagesModified > 0) {
-          runtime.markDirty();
-          runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
+        const beforeBytes = runtime.readDocBytes();
+        const beforeFields = new Set(redactedFieldNames);
+        try {
+          const result = applyPdfRedactions(
+            pdfium,
+            docHandle,
+            pages,
+            request.regions,
+            redactedFieldNames,
+            beforeBytes,
+          );
+          if (result.pagesModified > 0) {
+            runtime.markDirty();
+            runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
+          }
+          workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
+        } catch (err) {
+          redactedFieldNames.clear();
+          for (const f of beforeFields) redactedFieldNames.add(f);
+          runtime.reloadPdfBytesPreservingState(beforeBytes);
+          throw err;
         }
-        workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }
       case "verifySignatures": {

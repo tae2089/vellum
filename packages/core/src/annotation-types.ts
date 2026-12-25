@@ -64,4 +64,6 @@ export interface RedactionResult {
   pagesModified: number;
   removedObjects: number;
   appliedRegions: number;
+  rasterizedPages?: number[];
+  warnings?: string[];
 }

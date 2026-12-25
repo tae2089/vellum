@@ -224,3 +224,32 @@ export function exportWithOptionalEncryption(
     : rawBytes;
   return encryptPdfBytes(plainBytes, options.encryption).bytes.buffer as ArrayBuffer;
 }
+
+/** Decrypts, injects AcroForm/outlines, and re-encrypts an encrypted merge preserving original permissions (#651). */
+export function finalizeEncryptedMergeBytes(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  saved: Uint8Array,
+  originalBytes: Uint8Array,
+  pwd: string | undefined,
+  combinedOutlines: import("../types.js").OutlineItem[],
+  ensureAcroForm: (b: Uint8Array) => Uint8Array,
+): Uint8Array {
+  const origEnc = inspectPdfEncryption(originalBytes);
+  if (!pwd) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot merge outline/metadata into an owner-password-only encrypted PDF without losing security restrictions.",
+    );
+  }
+  const plainSaved = decryptToPlainBytes(pdfium, docHandle, saved, pwd);
+  let plainMerged = ensureAcroForm(plainSaved);
+  if (combinedOutlines.length > 0) {
+    plainMerged = injectOutlinesIntoPdf(plainMerged, combinedOutlines);
+  }
+  return encryptPdfBytes(plainMerged, {
+    userPassword: pwd,
+    algorithm: origEnc?.algorithm ?? "rc4-128",
+    permissions: origEnc?.permissions,
+  }).bytes;
+}
