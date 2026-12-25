@@ -205,6 +205,7 @@ export {
   type PdfAttachment,
 } from "./pdf-attachments.js";
 export * from "./pdf-bates-stamp.js";
+export * from "./pdf-convert-extract.js";
 export {
   bytesToHex,
   computeFileEncryptionKey,
