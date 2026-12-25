@@ -255,11 +255,7 @@ function parseParagraphBlocks(pXml: string, ctx: ParseContext) {
 }
 
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
-  return parseDocxTable(tblXml, (pXml) =>
-    parseParagraphBlocks(pXml, ctx).blocks.filter(
-      (blk): blk is DocxParagraph => blk.kind === "paragraph",
-    ),
-  );
+  return parseDocxTable(tblXml, (pXml) => parseParagraphBlocks(pXml, ctx).blocks);
 }
 
 async function readOptionalText(
@@ -270,6 +266,18 @@ async function readOptionalText(
 ): Promise<string> {
   const entry = byName.get(name.toLowerCase());
   return entry ? readZipEntryText(bytes, entry, { budget }) : "";
+}
+
+function collectDocxImagePaths(blocks: DocxBlock[]): string[] {
+  return blocks.flatMap((blk) => {
+    if (blk.kind === "image") return [blk.mediaPath];
+    if (blk.kind !== "table") return [];
+    return blk.rows.flatMap((row) =>
+      row.flatMap((cell) =>
+        (cell.media ?? []).filter((m) => m.kind === "image").map((m) => m.mediaPath),
+      ),
+    );
+  });
 }
 
 export async function parseDocxArchive(
@@ -319,7 +327,7 @@ export async function parseDocxArchive(
     lastSect?.body,
   );
   await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
-  const imagePaths = blocks.filter((b) => b.kind === "image").map((b) => b.mediaPath);
+  const imagePaths = collectDocxImagePaths(blocks);
   const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];
   const [fallbackH, fallbackF] = await Promise.all([
     sections[0]?.pageSetup.headers ??

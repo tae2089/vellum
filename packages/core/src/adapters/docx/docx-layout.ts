@@ -303,6 +303,12 @@ function dispatchDocxBlock(st: LayoutState, block: DocxParsedDocument["blocks"][
       },
       newPage: () => advanceFlow(st),
       pushCell: (cell) => st.current.cells.push(cell),
+      pushImage: (img) => st.current.images.push(img),
+      pushShape: (shape) => st.current.shapes.push(shape),
+      pushChart: (chart) => {
+        if (!st.current.charts) st.current.charts = [];
+        st.current.charts.push(chart);
+      },
       recordLines: (lines) => {
         for (const line of lines) {
           st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));

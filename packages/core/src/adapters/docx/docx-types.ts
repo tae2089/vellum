@@ -47,8 +47,11 @@ export interface DocxParagraph {
   defaultFontSize?: number;
 }
 
+export type DocxCellMediaBlock = DocxImageBlock | DocxShapeBlock | DocxChartBlock;
+
 export interface DocxTableCell {
   paragraphs: DocxParagraph[];
+  media?: DocxCellMediaBlock[];
   colSpan: number;
   vMerge?: "restart" | "continue";
   shading?: string;
