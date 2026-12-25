@@ -195,5 +195,9 @@ export const enMessages: VellumMessages = {
     cinePlay: "Play Cine",
     cinePause: "Pause",
     cineFps: "FPS",
+    captureFrame: "Capture Frame",
+    keyboardShortcuts: "Keyboard Shortcuts",
+    addTimecodeNote: "Add Note at Timecode",
+    mediaPlay: "Play",
   },
 };

@@ -181,6 +181,10 @@ export interface VellumUiMessages {
   cinePlay: string;
   cinePause: string;
   cineFps: string;
+  captureFrame: string;
+  keyboardShortcuts: string;
+  addTimecodeNote: string;
+  mediaPlay: string;
 }
 
 export interface VellumMessages {

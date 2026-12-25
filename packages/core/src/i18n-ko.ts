@@ -194,5 +194,9 @@ export const koMessages: VellumMessages = {
     cinePlay: "시네 재생",
     cinePause: "일시정지",
     cineFps: "FPS",
+    captureFrame: "프레임 캡처",
+    keyboardShortcuts: "키보드 단축키",
+    addTimecodeNote: "타임코드 메모 추가",
+    mediaPlay: "재생",
   },
 };

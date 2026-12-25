@@ -21,6 +21,7 @@ export {
   renderMeasurementShapes,
   VellumMeasurementLayerElement,
 } from "./components/measurement-layer.js";
+export { VellumMediaViewerElement } from "./components/media-viewer.js";
 export {
   renderPresencePills,
   VellumPresenceBarElement,
@@ -47,6 +48,14 @@ export {
   AnnotationController,
   type AnnotationTool,
 } from "./controllers/annotation-controller.js";
+export {
+  DEFAULT_VIEWER_HOTKEYS,
+  eventToKeyCombo,
+  type HotkeyBinding,
+  type HotkeyRebindResult,
+  HotkeyRegistry,
+  normalizeKeyCombo,
+} from "./controllers/hotkey-manager.js";
 export * from "./controllers/modular-ui.js";
 export {
   type CanvasLike,
