@@ -27,6 +27,7 @@ export {
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 export interface PartialRedactPdfiumModule extends PdfiumModule {
   _FPDFImageObj_GetBitmap?: (imageObj: number) => number;
+  _FPDFImageObj_GetRenderedBitmap?: (doc: number, page: number, imageObj: number) => number;
   _FPDFImageObj_SetBitmap?: (
     pages: number,
     count: number,
@@ -263,7 +264,7 @@ export function tryPartialObjectRedaction(
   page = 0,
 ): PartialRedactionOutcome {
   if (objType === FPDF_PAGEOBJ_IMAGE) {
-    return redactImageObjectWithMatrix(pdfium, obj, objBox, boxes, page);
+    return redactImageObjectWithMatrix(pdfium, obj, objBox, boxes, page, docHandle);
   }
   if (objType === FPDF_PAGEOBJ_TEXT) {
     return redactTextObjectPartially(pdfium, textPage, obj, objBox, boxes, docHandle, page);

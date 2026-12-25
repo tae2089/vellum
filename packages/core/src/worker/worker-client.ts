@@ -57,6 +57,7 @@ export class PdfWorkerClient {
   private readonly initTimeoutMs: number;
   private readonly poolSize: number;
   private requiresReopen = false;
+  private docEpoch = 0;
 
   constructor(options: PdfWorkerClientOptions = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
@@ -194,6 +195,8 @@ export class PdfWorkerClient {
     password?: string,
     transferable = false,
   ): Promise<DocumentInfo> {
+    this.docEpoch += 1;
+    this.pool?.cancelPending();
     const buffer = prepareTransferableBytes(bytes, transferable);
     const res = await this.send({ type: "open", bytes: buffer, fileName, password }, [buffer]);
     if (res.type !== "open") {
@@ -209,10 +212,12 @@ export class PdfWorkerClient {
     rotation: Rotation,
     options?: WorkerCallOptions,
   ): Promise<Uint8ClampedArray<ArrayBuffer>> {
+    const epoch = this.docEpoch;
     const res = await this.enqueueRequest(
       { type: "render", pageIndex, pixelWidth, pixelHeight, rotation },
       { priority: options?.priority ?? "high", signal: options?.signal, tag: options?.tag },
     );
+    if (this.docEpoch !== epoch) throw createWorkerAbortError("Document changed during render");
     if (res.type !== "render") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for render.");
     }
@@ -227,10 +232,12 @@ export class PdfWorkerClient {
     height: number;
     pixels: Uint8ClampedArray<ArrayBuffer>;
   }> {
+    const epoch = this.docEpoch;
     const res = await this.enqueueRequest(
       { type: "renderTile", ...req },
       { priority: options?.priority ?? "high", signal: options?.signal, tag: options?.tag },
     );
+    if (this.docEpoch !== epoch) throw createWorkerAbortError("Document changed during renderTile");
     if (res.type !== "renderTile") {
       throw new VellumError("UNKNOWN", "Unexpected worker response for renderTile.");
     }

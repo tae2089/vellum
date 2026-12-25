@@ -13,8 +13,23 @@ import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_FILLMODE_WINDING = 2;
+const FPDF_PAGEOBJ_PATH = 2;
 const FPDF_PAGEOBJ_FORM = 5;
 const DEVICE_COORD_SCALE = 10000;
+
+function isStructuralBackgroundPath(objBox: PdfBox, boxes: PdfBox[]): boolean {
+  const pathArea =
+    Math.max(0, objBox.right - objBox.left) * Math.max(0, objBox.top - objBox.bottom);
+  if (pathArea <= 0) return false;
+  let covered = 0;
+  for (const b of boxes) {
+    const ix = Math.max(0, Math.min(objBox.right, b.right) - Math.max(objBox.left, b.left));
+    const iy = Math.max(0, Math.min(objBox.top, b.top) - Math.max(objBox.bottom, b.bottom));
+    covered += ix * iy;
+  }
+  // Keep large page backgrounds and multi-cell table border grids when mostly outside mask (#692).
+  return covered < pathArea * 0.5;
+}
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface ExtendedPdfiumModule extends PdfiumModule {
@@ -182,6 +197,9 @@ function redactSingleObject(
   }
   const objBox = readObjectBox(pdfium, obj, boundsPtr);
   if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) {
+    return { removed: 0, widened: false };
+  }
+  if (objType === FPDF_PAGEOBJ_PATH && isStructuralBackgroundPath(objBox, boxes)) {
     return { removed: 0, widened: false };
   }
   const outcome = tryPartialObjectRedaction(

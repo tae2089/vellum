@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
-import { inspectPdfEncryption } from "../pdf-encryption-inspect.js";
+import { inspectPdfEncryption, isOpenedWithOwnerPassword } from "../pdf-encryption-inspect.js";
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
@@ -79,17 +79,17 @@ export function decryptToPlainBytes(
   }
 }
 
-function resolveScrubReEncryptOptions(
+export function resolveScrubReEncryptOptions(
   rawBytes: Uint8Array,
   pwd: string | undefined,
   options: SaveDocumentOptions | undefined,
 ): NonNullable<SaveDocumentOptions["encryption"]> {
   if (options?.encryption) return options.encryption;
   const origEnc = inspectPdfEncryption(rawBytes);
-  if (!pwd) {
+  if (!pwd || isOpenedWithOwnerPassword(rawBytes, pwd)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      "Cannot preserve owner-only security restrictions without the owner password. Pass options.encryption to re-encrypt with a new owner password, or options.removeSecurity: true to save unencrypted.",
+      "Cannot preserve existing user/owner passwords automatically when opened with the owner password. Pass options.encryption with explicit passwords, or options.removeSecurity: true to save unencrypted.",
       {
         details: {
           requiresOwnerPasswordDecision: "true",
@@ -236,10 +236,10 @@ export function finalizeEncryptedMergeBytes(
   ensureAcroForm: (b: Uint8Array) => Uint8Array,
 ): Uint8Array {
   const origEnc = inspectPdfEncryption(originalBytes);
-  if (!pwd) {
+  if (!pwd || isOpenedWithOwnerPassword(originalBytes, pwd)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      "Cannot merge outline/metadata into an owner-password-only encrypted PDF without losing security restrictions.",
+      "Cannot merge outline/metadata into an owner-password-opened encrypted PDF without losing the existing user password.",
     );
   }
   const plainSaved = decryptToPlainBytes(pdfium, docHandle, saved, pwd);

@@ -319,3 +319,14 @@ export function buildAes256SecurityEntries(
 
   return { fileKey, userEntry, userEncryptedKey, ownerEntry, ownerEncryptedKey, permsEntry };
 }
+
+/** Checks whether `password` matches the AES-256 (V=5/R=6) `/U` user password entry (#682). */
+export function verifyAes256UserPassword(password: string, uEntry: Uint8Array): boolean {
+  if (uEntry.length < 40) return false;
+  const pwdBytes = encodePasswordMax127(password);
+  const expectedHash = computeHash2B(pwdBytes, uEntry.subarray(32, 40));
+  for (let i = 0; i < 32; i++) {
+    if ((expectedHash[i] ?? 0) !== (uEntry[i] ?? 0)) return false;
+  }
+  return true;
+}

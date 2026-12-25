@@ -17,12 +17,12 @@ import {
   fetchAndStorePageMetadata,
   getVisibleSlots,
   isThumbCanvasCached,
+  isTiledRenderActive,
   MAX_CACHED_THUMBS,
   pruneThumbMap,
   renderSlotWithEngine,
   scrollThumbListToPage,
   syncSiblingFormFieldsInMap,
-  TILED_RENDER_ZOOM_THRESHOLD,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
 
@@ -148,14 +148,14 @@ export class ViewportRenderController {
             this.pageCache.prune(this.visiblePages);
             continue;
           }
-          this.renderOrTouchSlot(idx, el, engine.getState?.().zoom ?? 1, engine, onTextLoaded);
+          this.renderOrTouchSlot(idx, el, isTiledRenderActive(engine), engine, onTextLoaded);
         }
       },
       { root: viewport, rootMargin: "400px 0px" },
     );
     this.detachTileScroll?.();
     this.detachTileScroll = attachTiledScrollListener(viewport, () => {
-      if ((engine.getState?.().zoom ?? 1) >= TILED_RENDER_ZOOM_THRESHOLD) {
+      if (isTiledRenderActive(engine)) {
         this.renderVisibleSlots(root, engine, onTextLoaded);
       }
     });
@@ -171,9 +171,9 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): void {
-    const zoom = engine.getState?.().zoom ?? 1;
+    const useTiles = isTiledRenderActive(engine);
     for (const { index, slot } of getVisibleSlots(root)) {
-      this.renderOrTouchSlot(index, slot, zoom, engine, onTextLoaded);
+      this.renderOrTouchSlot(index, slot, useTiles, engine, onTextLoaded);
     }
   }
 
@@ -186,18 +186,18 @@ export class ViewportRenderController {
     if (!Number.isFinite(pageIndex) || pageIndex < 0) return;
     const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageIndex}"]`);
     if (slot)
-      this.renderOrTouchSlot(pageIndex, slot, engine.getState?.().zoom ?? 1, engine, onTextLoaded);
+      this.renderOrTouchSlot(pageIndex, slot, isTiledRenderActive(engine), engine, onTextLoaded);
   }
 
   private renderOrTouchSlot(
     pageIndex: number,
     slot: HTMLElement,
-    zoom: number,
+    useTiles: boolean,
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): void {
     this.visiblePages.add(pageIndex);
-    if (this.isSlotCached(pageIndex, slot, zoom)) {
+    if (this.isSlotCached(pageIndex, slot, useTiles)) {
       this.pageCache.touch(pageIndex);
     } else {
       this.pageCache.remove(pageIndex);
@@ -205,14 +205,14 @@ export class ViewportRenderController {
     }
   }
 
-  private isSlotCached(pageIndex: number, slot: HTMLElement, zoom = 1): boolean {
+  private isSlotCached(pageIndex: number, slot: HTMLElement, useTiles = false): boolean {
     if (!this.pageCache.has(pageIndex)) return false;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas) return false;
     if (this.pageCache.get(pageIndex) !== canvas || canvas.width <= 0 || canvas.height <= 0) {
       return false;
     }
-    if (zoom >= TILED_RENDER_ZOOM_THRESHOLD) {
+    if (useTiles) {
       const boundsKey = computeTileBoundsKey(slot);
       return boundsKey !== null && this.renderedTileBounds.get(pageIndex) === boundsKey;
     }
@@ -222,13 +222,11 @@ export class ViewportRenderController {
   private shouldSkipInflight(
     pageIndex: number,
     canvas: HTMLCanvasElement,
-    zoom: number,
+    useTiles: boolean,
     boundsKey: string | null,
   ): boolean {
     if (this.inflightPages.get(pageIndex) !== canvas) return false;
-    return (
-      zoom < TILED_RENDER_ZOOM_THRESHOLD || this.inflightTileBounds.get(pageIndex) === boundsKey
-    );
+    return !useTiles || this.inflightTileBounds.get(pageIndex) === boundsKey;
   }
 
   private async renderVisiblePage(
@@ -237,11 +235,11 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): Promise<void> {
-    const zoom = engine.getState?.().zoom ?? 1;
+    const useTiles = isTiledRenderActive(engine);
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
-    if (!canvas || this.isSlotCached(pageIndex, slot, zoom)) return;
-    const boundsKey = zoom >= TILED_RENDER_ZOOM_THRESHOLD ? computeTileBoundsKey(slot) : null;
-    if (this.shouldSkipInflight(pageIndex, canvas, zoom, boundsKey)) return;
+    if (!canvas || this.isSlotCached(pageIndex, slot, useTiles)) return;
+    const boundsKey = useTiles ? computeTileBoundsKey(slot) : null;
+    if (this.shouldSkipInflight(pageIndex, canvas, useTiles, boundsKey)) return;
     const epoch = this.renderEpoch;
     abortTracked(this.pageAbortControllers, pageIndex);
     const controller = new AbortController();
