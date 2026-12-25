@@ -1,5 +1,12 @@
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
+import {
+  ensureDocxCommentsRegistered,
+  findAllChangeSpans,
+  findTopLevelChangeSpans,
+  type RawChangeSpan,
+} from "./docx-review-xml.js";
 import { buildStoredZip, type StoredZipFile } from "./docx-serializer.js";
+import { decodeXml, escapeXml } from "./docx-xml-utils.js";
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8");
@@ -31,24 +38,6 @@ export interface DocxReviewUpdates {
   commentsXml?: string;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
-
 function readAttr(attrs: string, name: string): string {
   const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
   const match = re.exec(attrs);
@@ -70,30 +59,29 @@ function convertDelTextToText(innerXml: string): string {
   return innerXml.replace(/<w:delText(\s[^>]*)?>/g, "<w:t$1>").replace(/<\/w:delText>/g, "</w:t>");
 }
 
-const CHANGE_RE = /<w:(ins|del)(\s[^>]*)>([\s\S]*?)<\/w:\1>/g;
-
-/** Parses `<w:ins>` and `<w:del>` tracked change elements from `word/document.xml`. */
+/**
+ * Parses `<w:ins>` and `<w:del>` tracked changes from `word/document.xml`,
+ * handling self-closing paragraph-mark marks (#794) and nested changes (#828).
+ */
 export function parseDocxTrackedChanges(documentXml: string): DocxTrackedChange[] {
-  const changes: DocxTrackedChange[] = [];
-  CHANGE_RE.lastIndex = 0;
-  let match = CHANGE_RE.exec(documentXml);
-  while (match !== null) {
-    const tag = match[1] === "del" ? "delete" : "insert";
-    const attrs = match[2] ?? "";
-    const inner = match[3] ?? "";
-    const text =
-      tag === "delete" ? extractTagText(inner, "w:delText") : extractTagText(inner, "w:t");
-    changes.push({
-      id: readAttr(attrs, "w:id"),
-      type: tag,
-      author: readAttr(attrs, "w:author"),
-      date: readAttr(attrs, "w:date"),
-      text: text || extractTagText(inner, "w:t"),
+  const spans = findAllChangeSpans(documentXml);
+  return spans.map((span) => {
+    const type: DocxChangeType = span.tag === "del" ? "delete" : "insert";
+    const inner = span.selfClosing ? "" : documentXml.slice(span.openEnd, span.closeStart);
+    const text = span.selfClosing
+      ? ""
+      : type === "delete"
+        ? extractTagText(inner, "w:delText") || extractTagText(inner, "w:t")
+        : extractTagText(inner, "w:t");
+    return {
+      id: readAttr(span.attrs, "w:id"),
+      type,
+      author: readAttr(span.attrs, "w:author"),
+      date: readAttr(span.attrs, "w:date"),
+      text,
       status: "pending",
-    });
-    match = CHANGE_RE.exec(documentXml);
-  }
-  return changes;
+    };
+  });
 }
 
 function resolveChangeReplacement(
@@ -107,34 +95,56 @@ function resolveChangeReplacement(
   return decision === "accept" ? "" : convertDelTextToText(inner);
 }
 
-/** Accepts or rejects a single tracked change identified by `w:id` in `word/document.xml`. */
+function transformTrackedChanges(
+  xml: string,
+  decide: (span: RawChangeSpan) => DocxChangeDecision | null,
+): string {
+  const spans = findTopLevelChangeSpans(xml);
+  if (spans.length === 0) return xml;
+  const out: string[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    out.push(xml.slice(cursor, span.start));
+    const inner = span.selfClosing ? "" : xml.slice(span.openEnd, span.closeStart);
+    const transformedInner = span.selfClosing ? "" : transformTrackedChanges(inner, decide);
+    const decision = decide(span);
+    if (decision !== null) {
+      if (span.selfClosing) {
+        out.push("");
+      } else {
+        const type: DocxChangeType = span.tag === "del" ? "delete" : "insert";
+        out.push(resolveChangeReplacement(type, transformedInner, decision));
+      }
+    } else if (span.selfClosing) {
+      out.push(xml.slice(span.start, span.end));
+    } else {
+      out.push(xml.slice(span.start, span.openEnd), transformedInner, `</w:${span.tag}>`);
+    }
+    cursor = span.end;
+  }
+  out.push(xml.slice(cursor));
+  return out.join("");
+}
+
+/** Accepts or rejects a single tracked change identified by `w:id` in `word/document.xml` (#794, #828). */
 export function applyTrackedChangeDecision(
   documentXml: string,
   changeId: string,
   decision: DocxChangeDecision,
 ): string {
-  CHANGE_RE.lastIndex = 0;
-  return documentXml.replace(CHANGE_RE, (full, tag: string, attrs: string, inner: string) => {
-    if (readAttr(attrs, "w:id") !== changeId) return full;
-    const type: DocxChangeType = tag === "del" ? "delete" : "insert";
-    return resolveChangeReplacement(type, inner, decision);
-  });
+  return transformTrackedChanges(documentXml, (span) =>
+    readAttr(span.attrs, "w:id") === changeId ? decision : null,
+  );
 }
 
-/** Accepts all `<w:ins>` and `<w:del>` tracked changes in `word/document.xml`. */
+/** Accepts all `<w:ins>` and `<w:del>` tracked changes including nested ones (#794, #828). */
 export function acceptAllTrackedChanges(documentXml: string): string {
-  CHANGE_RE.lastIndex = 0;
-  return documentXml.replace(CHANGE_RE, (_full, tag: string, _attrs: string, inner: string) =>
-    resolveChangeReplacement(tag === "del" ? "delete" : "insert", inner, "accept"),
-  );
+  return transformTrackedChanges(documentXml, () => "accept");
 }
 
-/** Rejects all `<w:ins>` and `<w:del>` tracked changes in `word/document.xml`. */
+/** Rejects all `<w:ins>` and `<w:del>` tracked changes including nested ones (#794, #828). */
 export function rejectAllTrackedChanges(documentXml: string): string {
-  CHANGE_RE.lastIndex = 0;
-  return documentXml.replace(CHANGE_RE, (_full, tag: string, _attrs: string, inner: string) =>
-    resolveChangeReplacement(tag === "del" ? "delete" : "insert", inner, "reject"),
-  );
+  return transformTrackedChanges(documentXml, () => "reject");
 }
 
 const COMMENT_RE = /<w:comment(\s[^>]*)>([\s\S]*?)<\/w:comment>/g;
@@ -175,7 +185,7 @@ function nextCommentId(existing: readonly DocxComment[]): string {
   return String(maxId + 1);
 }
 
-/** Appends a new `<w:comment>` entry into `word/comments.xml` (initializing it if absent). */
+/** Appends a new `<w:comment>` entry safely handling self-closing `<w:comments/>` and `$` text (#929, #940). */
 export function addDocxComment(
   commentsXml: string | null,
   input: Omit<DocxComment, "id"> & { id?: string },
@@ -199,16 +209,30 @@ export function addDocxComment(
     `<w:p><w:r><w:t xml:space="preserve">${escapeXml(comment.text)}</w:t></w:r></w:p>` +
     "</w:comment>";
   const closeIdx = baseXml.lastIndexOf("</w:comments>");
-  const xml =
-    closeIdx >= 0
-      ? `${baseXml.slice(0, closeIdx)}${node}${baseXml.slice(closeIdx)}`
-      : baseXml.replace(/<w:comments([^>]*)\/>/, `<w:comments$1>${node}</w:comments>`);
-  return { xml, comment };
+  if (closeIdx >= 0) {
+    return {
+      xml: `${baseXml.slice(0, closeIdx)}${node}${baseXml.slice(closeIdx)}`,
+      comment,
+    };
+  }
+  const selfMatch = /<w:comments([^>]*)\/>/.exec(baseXml);
+  if (selfMatch && selfMatch.index !== undefined) {
+    const attrs = selfMatch[1] ?? "";
+    const replaced = `<w:comments${attrs}>${node}</w:comments>`;
+    return {
+      xml:
+        baseXml.slice(0, selfMatch.index) +
+        replaced +
+        baseXml.slice(selfMatch.index + selfMatch[0].length),
+      comment,
+    };
+  }
+  return { xml: baseXml, comment };
 }
 
 /**
  * Repackages an existing `.docx` ZIP archive replacing `word/document.xml` and/or
- * `word/comments.xml` (adding `word/comments.xml` if it was not present before).
+ * `word/comments.xml`, registering OOXML content types, relationships, and body anchors (#828).
  */
 export async function repackageDocxReview(
   docxBytes: Uint8Array,
@@ -233,8 +257,12 @@ export async function repackageDocxReview(
     rebuilt.push({ name: entry.name, data: raw });
   }
 
-  if (updates.commentsXml !== undefined && !wroteComments) {
-    rebuilt.push({ name: "word/comments.xml", data: utf8Encoder.encode(updates.commentsXml) });
+  if (updates.commentsXml !== undefined) {
+    if (!wroteComments) {
+      rebuilt.push({ name: "word/comments.xml", data: utf8Encoder.encode(updates.commentsXml) });
+    }
+    const commentIds = parseDocxComments(updates.commentsXml).map((c) => c.id);
+    ensureDocxCommentsRegistered(rebuilt, commentIds);
   }
   return buildStoredZip(rebuilt);
 }
