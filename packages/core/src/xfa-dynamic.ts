@@ -95,6 +95,15 @@ function tokenizeExpression(src: string): Token[] {
   return tokens;
 }
 
+function assertFiniteCalc(val: number, label: string): number {
+  if (!Number.isFinite(val))
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Non-finite numeric result (${val}) during XFA calculation (${label}).`,
+    );
+  return val;
+}
+
 function toNumeric(val: string | number | undefined): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
   if (typeof val === "string") {
@@ -120,10 +129,19 @@ function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
     }
     return table.rows.map((row) => toNumeric(row[colName]));
   }
-  for (const table of Object.values(state.tables ?? {})) {
-    if (table.columns.includes(ref)) {
-      return table.rows.map((row) => toNumeric(row[ref]));
-    }
+  // Reject ambiguous unqualified column refs shared by multiple tables regardless of insertion order (#1013).
+  const matchingTables: Array<{ name: string; table: XfaRepeatingTable }> = [];
+  for (const [name, table] of Object.entries(state.tables ?? {})) {
+    if (table.columns.includes(ref)) matchingTables.push({ name, table });
+  }
+  if (matchingTables.length > 1) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Ambiguous XFA column reference "${ref}" found in multiple tables (${matchingTables.map((t) => t.name).join(", ")}). Use table.${ref}.`,
+    );
+  }
+  if (matchingTables.length === 1 && matchingTables[0]) {
+    return matchingTables[0].table.rows.map((row) => toNumeric(row[ref]));
   }
   if (Object.hasOwn(state.values, ref)) return [toNumeric(state.values[ref])];
   throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA field reference "${ref}".`);
@@ -133,10 +151,14 @@ function applyAggregate(fn: string, nums: readonly number[]): number {
   const key = fn.toLowerCase();
   if (key === "count") return nums.length;
   if (nums.length === 0) return 0;
-  if (key === "sum") return nums.reduce((a, b) => a + b, 0);
-  if (key === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
-  if (key === "min") return Math.min(...nums);
-  if (key === "max") return Math.max(...nums);
+  if (key === "sum")
+    return assertFiniteCalc(
+      nums.reduce((a, b) => a + b, 0),
+      "Sum",
+    );
+  if (key === "avg") return assertFiniteCalc(nums.reduce((a, b) => a + b, 0) / nums.length, "Avg");
+  if (key === "min") return assertFiniteCalc(Math.min(...nums), "Min");
+  if (key === "max") return assertFiniteCalc(Math.max(...nums), "Max");
   throw new VellumError("PAGE_OPERATION_FAILED", `Unsupported XFA function "${fn}".`);
 }
 
@@ -211,7 +233,10 @@ class SafeExprParser {
     while (this.peek().kind === "op" && (this.peek().value === "+" || this.peek().value === "-")) {
       const op = this.next().value;
       const right = this.parseMul();
-      left = op === "+" ? toNumeric(left) + toNumeric(right) : toNumeric(left) - toNumeric(right);
+      left = assertFiniteCalc(
+        op === "+" ? toNumeric(left) + toNumeric(right) : toNumeric(left) - toNumeric(right),
+        op,
+      );
     }
     return left;
   }
@@ -225,7 +250,7 @@ class SafeExprParser {
       if (op === "/" && rNum === 0) {
         throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in XFA expression.");
       }
-      left = op === "*" ? toNumeric(left) * rNum : toNumeric(left) / rNum;
+      left = assertFiniteCalc(op === "*" ? toNumeric(left) * rNum : toNumeric(left) / rNum, op);
     }
     return left;
   }
@@ -309,6 +334,21 @@ class SafeExprParser {
   }
 }
 
+function applyOneXfaRule(
+  rule: XfaRule,
+  working: XfaRuntimeState,
+  values: Record<string, string | number>,
+  visibility: Record<string, "visible" | "hidden">,
+): void {
+  const result = new SafeExprParser(tokenizeExpression(rule.expression), working).parse();
+  if (rule.kind === "calculate") {
+    if (typeof result === "number") assertFiniteCalc(result, rule.targetField);
+    values[rule.targetField] = typeof result === "boolean" ? (result ? 1 : 0) : result;
+  } else {
+    visibility[rule.targetField] = result ? "visible" : "hidden";
+  }
+}
+
 /**
  * Evaluates XFA calculation and conditional visibility rules safely without `eval` or `new Function`.
  * Reports per-rule errors without overwriting existing values or halting other rules (#822, #841, #842, #904).
@@ -324,12 +364,7 @@ export function evaluateXfaRules(
 
   for (const rule of rules) {
     try {
-      const result = new SafeExprParser(tokenizeExpression(rule.expression), working).parse();
-      if (rule.kind === "calculate") {
-        values[rule.targetField] = typeof result === "boolean" ? (result ? 1 : 0) : result;
-      } else {
-        visibility[rule.targetField] = result ? "visible" : "hidden";
-      }
+      applyOneXfaRule(rule, working, values, visibility);
     } catch (err) {
       errors[rule.targetField] = err instanceof Error ? err.message : String(err);
     }

@@ -1,5 +1,6 @@
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { extractXfaChoiceOptions, parseXfaFieldGeometry } from "./xfa-template-meta.js";
+import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
 
 export type XfaFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
 
@@ -132,26 +133,17 @@ function parseDatasetIndex(xml: string): DatasetIndex {
     byUnindexedPath: new Map(),
     byLeafName: new Map(),
   };
-  const dataBlock = xml.match(/<(?:xfa:)?data\b[^>]*>([\s\S]*?)<\/(?:xfa:)?data>/i)?.[1];
-  if (!dataBlock) return index;
-
   const stack: DatasetFrame[] = [];
   const rootCounts = new Map<string, number>();
-  const tokenRe = /<(\/)?([\p{L}_:][\p{L}\p{N}_.:-]*)(?=[\s/>])([^>]*)>|([^<]+)/gu;
-
-  for (const m of dataBlock.matchAll(tokenRe)) {
-    if (m[4] !== undefined) {
+  for (const tok of tokenizeXfaDataBlock(xml)) {
+    if (tok.kind === "text") {
       const top = stack.at(-1);
-      if (top) top.text += m[4];
-      continue;
-    }
-    const tag = m[2];
-    if (!tag) continue;
-    if (m[1] === "/") {
+      if (top) top.text += tok.value;
+    } else if (tok.kind === "close") {
       const closed = stack.pop();
-      if (closed && closed.name === tag) recordClosedDataLeaf(closed, stack, index);
+      if (closed && closed.name === tok.tag) recordClosedDataLeaf(closed, stack, index);
     } else {
-      pushDatasetFrame(tag, m[3] ?? "", stack, rootCounts);
+      pushDatasetFrame(tok.tag, tok.attrs, stack, rootCounts);
     }
   }
   return index;
