@@ -1,10 +1,13 @@
 import { evaluateDataBarRatio, renderOoxmlChartToCanvas } from "../office-charts-omml.js";
+import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
-import type { XlsxSheet } from "./xlsx-types.js";
+import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
 
 export interface XlsxConditionalStyle {
   bgColor?: string;
+  textColor?: string;
+  bold?: boolean;
   dataBar?: { ratio: number; color: string };
 }
 
@@ -52,17 +55,101 @@ function expandSqrefCells(sqref: string): string[] {
   return keys;
 }
 
+function getNumericCellValue(cell: XlsxCell | undefined): number | null {
+  if (cell?.rawType !== "n") return null;
+  if (cell.rawNumericValue !== undefined && Number.isFinite(cell.rawNumericValue)) {
+    return cell.rawNumericValue;
+  }
+  const val = Number.parseFloat(cell.value.replace(/[,$₩€£¥%]/g, ""));
+  return Number.isFinite(val) ? val : null;
+}
+
+function evaluateCellIs(operator: string, val: number, formulas: string[]): boolean {
+  const f0 = Number.parseFloat((formulas[0] ?? "").trim());
+  const f1 = Number.parseFloat((formulas[1] ?? "").trim());
+  if (!Number.isFinite(f0)) return false;
+  switch (operator) {
+    case "greaterThan":
+      return val > f0;
+    case "greaterThanOrEqual":
+      return val >= f0;
+    case "lessThan":
+      return val < f0;
+    case "lessThanOrEqual":
+      return val <= f0;
+    case "equal":
+      return val === f0;
+    case "notEqual":
+      return val !== f0;
+    case "between":
+      return Number.isFinite(f1) && val >= Math.min(f0, f1) && val <= Math.max(f0, f1);
+    case "notBetween":
+      return Number.isFinite(f1) && (val < Math.min(f0, f1) || val > Math.max(f0, f1));
+    default:
+      return false;
+  }
+}
+
+function applyDxfStyle(
+  map: Map<string, XlsxConditionalStyle>,
+  key: string,
+  dxf: XlsxDxfStyle | undefined,
+): void {
+  if (!dxf) return;
+  const prev = map.get(key) ?? {};
+  if (dxf.fill) prev.bgColor = dxf.fill;
+  if (dxf.color) prev.textColor = dxf.color;
+  if (dxf.bold) prev.bold = true;
+  map.set(key, prev);
+}
+
+function evaluateSimpleExpression(expr: string, val: number): boolean | null {
+  const m = /^\s*\$?[A-Z]+\$?\d+\s*(>=|<=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?)\s*$/i.exec(expr);
+  if (!m) return null;
+  const op = m[1];
+  const rhs = Number.parseFloat(m[2] ?? "");
+  if (!Number.isFinite(rhs)) return null;
+  if (op === ">") return val > rhs;
+  if (op === ">=") return val >= rhs;
+  if (op === "<") return val < rhs;
+  if (op === "<=") return val <= rhs;
+  if (op === "=") return val === rhs;
+  return val !== rhs;
+}
+
+function applyCellIsOrExprRule(
+  sheet: XlsxSheet,
+  rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
+  map: Map<string, XlsxConditionalStyle>,
+): void {
+  const dxf = rule.dxfId !== undefined ? sheet.dxfs?.[rule.dxfId] : undefined;
+  if (!dxf) return;
+  const formulas = rule.formulas ?? [];
+  for (const key of expandSqrefCells(rule.sqref)) {
+    const val = getNumericCellValue(sheet.cells.get(key));
+    if (val === null) continue;
+    const hit =
+      rule.type === "cellIs"
+        ? evaluateCellIs(rule.operator ?? "", val, formulas)
+        : Boolean(evaluateSimpleExpression(formulas[0] ?? "", val));
+    if (hit) applyDxfStyle(map, key, dxf);
+  }
+}
+
 function applyRuleToMap(
   sheet: XlsxSheet,
   rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
   map: Map<string, XlsxConditionalStyle>,
 ): void {
+  if (rule.type === "cellIs" || rule.type === "expression") {
+    applyCellIsOrExprRule(sheet, rule, map);
+    return;
+  }
+  if (rule.type === "unsupported") return;
   const nums: Array<{ key: string; val: number }> = [];
   for (const key of expandSqrefCells(rule.sqref)) {
-    const cell = sheet.cells.get(key);
-    if (cell?.rawType !== "n") continue;
-    const val = Number.parseFloat(cell.value.replace(/[,$₩€£¥%]/g, ""));
-    if (Number.isFinite(val)) nums.push({ key, val });
+    const val = getNumericCellValue(sheet.cells.get(key));
+    if (val !== null) nums.push({ key, val });
   }
   if (nums.length === 0) return;
   const min = Math.min(...nums.map((n) => n.val));
@@ -82,7 +169,7 @@ function applyRuleToMap(
   }
 }
 
-/** Evaluates XLSX `colorScale` and `dataBar` conditional formatting rules into per-cell styles. (#522) */
+/** Evaluates XLSX `colorScale`, `dataBar`, `cellIs`, and simple `expression` rules using raw values (#522, #672). */
 export function buildConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
   const map = new Map<string, XlsxConditionalStyle>();
   for (const rule of sheet.conditionalRules ?? []) applyRuleToMap(sheet, rule, map);
@@ -101,25 +188,22 @@ export function resolveContrastingTextColor(
   return lum < 0.35 ? "#ffffff" : "#0f172a";
 }
 
-function resolveChartBounds(
-  chart: NonNullable<XlsxSheet["charts"]>[number],
+function resolveAnchorBounds(
+  anchor: { fromCol: number; fromRow: number; toCol: number; toRow: number },
   layout: XlsxGridLayout,
+  minW: number,
+  minH: number,
 ): { x: number; y: number; width: number; height: number } | null {
-  if (chart.toRow < layout.rowStart || chart.fromRow >= layout.rowEnd) return null;
-  const fromC = Math.min(chart.fromCol, Math.max(0, layout.colXs.length - 1));
-  const toC = Math.min(chart.toCol, Math.max(0, layout.colXs.length - 1));
-  const fromR = Math.max(0, chart.fromRow - layout.rowStart);
-  const toR = Math.min(layout.rowYs.length - 1, chart.toRow - layout.rowStart);
+  if (anchor.toRow < layout.rowStart || anchor.fromRow >= layout.rowEnd) return null;
+  const fromC = Math.min(anchor.fromCol, Math.max(0, layout.colXs.length - 1));
+  const toC = Math.min(anchor.toCol, Math.max(0, layout.colXs.length - 1));
+  const fromR = Math.max(0, anchor.fromRow - layout.rowStart);
+  const toR = Math.min(layout.rowYs.length - 1, anchor.toRow - layout.rowStart);
   const x = layout.colXs[fromC] ?? 42;
   const y = layout.rowYs[fromR] ?? 60;
-  const endX = (layout.colXs[toC] ?? x + 104) + (layout.colWidths[toC] ?? 104);
-  const endY = (layout.rowYs[toR] ?? y + 26) + (layout.rowHeights[toR] ?? 26);
-  return {
-    x,
-    y,
-    width: Math.max(120, endX - x),
-    height: Math.max(80, endY - y),
-  };
+  const endX = (layout.colXs[toC] ?? x + 104) + (layout.colWidths[toC] ?? 0);
+  const endY = (layout.rowYs[toR] ?? y + 26) + (layout.rowHeights[toR] ?? 0);
+  return { x, y, width: Math.max(minW, endX - x), height: Math.max(minH, endY - y) };
 }
 
 export function computeXlsxOverflowWidth(
@@ -147,7 +231,7 @@ export function drawSheetCharts(
   layout: XlsxGridLayout,
 ): void {
   for (const item of sheet.charts ?? []) {
-    const bounds = resolveChartBounds(item, layout);
+    const bounds = resolveAnchorBounds(item, layout, 120, 80);
     if (!bounds) continue;
     if (item.chart) {
       renderOoxmlChartToCanvas(ctx, item.chart, bounds);
@@ -171,5 +255,35 @@ export function drawSheetCharts(
       bounds.y + bounds.height / 2,
     );
     ctx.restore();
+  }
+}
+
+/** Draws embedded worksheet images onto the sheet canvas (#670). */
+export async function drawSheetImages(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  media: Map<string, Uint8Array> | undefined,
+  cache: Map<string, ImageBitmap | null>,
+): Promise<void> {
+  if (!sheet.images?.length) return;
+  for (const img of sheet.images) {
+    const bounds = resolveAnchorBounds(img, layout, 24, 24);
+    if (!bounds) continue;
+    const { bitmap } = await decodeOfficeImageBitmap(
+      img.mediaPath,
+      media?.get(img.mediaPath),
+      cache,
+    );
+    if (bitmap) ctx.drawImage(bitmap, bounds.x, bounds.y, bounds.width, bounds.height);
+    else
+      drawMissingImagePlaceholder(
+        ctx,
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        img.mediaPath,
+      );
   }
 }

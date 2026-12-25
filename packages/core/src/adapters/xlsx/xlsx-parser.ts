@@ -11,6 +11,7 @@ import {
 import {
   createZipReadBudget,
   listZipEntries,
+  readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
   type ZipReadBudget,
@@ -18,20 +19,23 @@ import {
 import { parseXlsxSheetCharts } from "./xlsx-charts.js";
 import {
   colIndexToLetters,
+  collectCfWarnings,
+  expandSheetBoundsForAnchors,
   isColHidden,
+  isTruthyXmlAttr,
   parseCellRef,
   parseColMeta,
+  parseMergeRange,
+  parseSharedStrings,
+  parseWorkbookRels,
+  pickCellStyleProps,
+  resolveCellValue,
   resolveXlsxColWidth,
 } from "./xlsx-cols.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
-import {
-  formatXlsxNumber,
-  parseXlsxStyles,
-  stripPhoneticRuns,
-  type XlsxParsedStyles,
-} from "./xlsx-format.js";
+import { formatXlsxNumber, parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
 import type {
   XlsxCell,
   XlsxCellRawType,
@@ -42,70 +46,6 @@ import type {
   XlsxSheet,
 } from "./xlsx-types.js";
 
-function normalizeZipPath(base: string, target: string): string {
-  if (target.startsWith("/")) return target.slice(1);
-  const out: string[] = [];
-  for (const part of `${base}/${target}`.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") out.pop();
-    else out.push(part);
-  }
-  return out.join("/");
-}
-
-function extractTagText(xml: string, tag: string): string {
-  return matchTagBlocks(stripPhoneticRuns(xml), tag)
-    .map((b) => decodeXmlEntities(b.body.replace(/<[^>]+>/g, "")))
-    .join("");
-}
-
-function parseSharedStrings(xml: string): string[] {
-  return matchTagBlocks(xml, "si").map((si) => extractTagText(stripPhoneticRuns(si.body), "t"));
-}
-
-function parseWorkbookRels(xml: string): Map<string, string> {
-  const rels = new Map<string, string>();
-  for (const rel of matchTagBlocks(xml, "Relationship")) {
-    const id = getXmlAttr(rel.header, "Id");
-    const target = getXmlAttr(rel.header, "Target");
-    if (id && target) rels.set(id, normalizeZipPath("xl", target));
-  }
-  return rels;
-}
-
-function resolveCellValue(rawType: XlsxCellRawType, body: string, sharedStrings: string[]): string {
-  if (rawType === "inlineStr") return extractTagText(body, "t");
-  const v = extractTagText(body, "v");
-  if (rawType === "s") {
-    const idx = Number.parseInt(v, 10);
-    return Number.isFinite(idx) ? (sharedStrings[idx] ?? "") : "";
-  }
-  return rawType === "b" ? (v === "1" ? "TRUE" : "FALSE") : v;
-}
-
-function parseMergeRange(ref: string): XlsxMergeRange | null {
-  const [a, b] = ref.split(":");
-  if (!a || !b) return null;
-  const s = parseCellRef(a);
-  const e = parseCellRef(b);
-  const startRow = Math.min(s.row, e.row);
-  const startCol = Math.min(s.col, e.col);
-  const endRow = Math.max(s.row, e.row);
-  const endCol = Math.max(s.col, e.col);
-  if (endRow >= XLSX_MAX_ROWS || endCol >= XLSX_MAX_COLS) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `XLSX merge range "${ref}" exceeds Excel row/column limits.`,
-    );
-  }
-  return { startRow, startCol, endRow, endCol };
-}
-
-function isTruthyXmlAttr(value: string | null): boolean {
-  const lower = value?.trim().toLowerCase();
-  return lower === "1" || lower === "true";
-}
-
 function parseCellBlock(
   header: string,
   body: string,
@@ -113,6 +53,7 @@ function parseCellBlock(
   fallbackCol: number,
   sharedStrings: string[],
   styles: XlsxParsedStyles,
+  date1904: boolean,
 ): XlsxCell {
   const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(fallbackCol)}${fallbackRow + 1}`;
   const { row, col } = parseCellRef(refAttr);
@@ -123,20 +64,20 @@ function parseCellBlock(
   const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
   const formulaBlock = matchTagBlocks(body, "f")[0];
   const rawValue = resolveCellValue(rawType, body, sharedStrings);
+  const rawNumeric = rawType === "n" && rawValue ? Number(rawValue) : Number.NaN;
   const value =
-    rawType === "n" ? formatXlsxNumber(rawValue, style?.numFmtId, styles.customFormats) : rawValue;
+    rawType === "n"
+      ? formatXlsxNumber(rawValue, style?.numFmtId, styles.customFormats, date1904)
+      : rawValue;
   return {
     row,
     col,
     ref: refAttr,
     value,
     rawType,
+    ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
     ...(formulaBlock ? { formula: decodeXmlEntities(formulaBlock.body.trim()) } : {}),
-    ...(style?.bold ? { bold: true } : {}),
-    ...(style?.fill ? { fill: style.fill } : {}),
-    ...(style?.color ? { color: style.color } : {}),
-    ...(style?.fontSize ? { fontSize: style.fontSize } : {}),
-    ...(style?.align ? { align: style.align } : {}),
+    ...pickCellStyleProps(style),
   };
 }
 
@@ -145,6 +86,7 @@ function parseWorksheetCells(
   nextRow: number,
   sharedStrings: string[],
   styles: XlsxParsedStyles,
+  date1904: boolean,
   hiddenCols: ReadonlySet<number>,
   hiddenRanges: readonly XlsxColHiddenRange[],
   budget: { remainingCells: number; usedCells: number; omittedCells: number },
@@ -167,7 +109,7 @@ function parseWorksheetCells(
       budget.omittedCells += 1;
       continue;
     }
-    const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles);
+    const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles, date1904);
     if (cell.row >= XLSX_MAX_ROWS || cell.col >= XLSX_MAX_COLS) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",
@@ -185,21 +127,10 @@ function parseWorksheetCells(
   return { rowIdx, maxRow, maxCol };
 }
 
-function parseWorksheet(
-  name: string,
+function parseSheetMerges(
   xml: string,
-  sharedStrings: string[],
-  styles: XlsxParsedStyles,
-  sheetCap: number,
-  hiddenSummary: XlsxHiddenSummary,
-): { sheet: XlsxSheet; usedCells: number; omittedCells: number } {
-  const cells = new Map<string, XlsxCell>();
-  const merges: XlsxMergeRange[] = [];
-  let maxRow = 0;
-  let maxCol = 0;
-  const colMeta = parseColMeta(xml);
-  hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
-
+  name: string,
+): { merges: XlsxMergeRange[]; maxRow: number; maxCol: number } {
   const mergeBlocks = matchTagBlocks(xml, "mergeCell");
   if (mergeBlocks.length > XLSX_MAX_MERGES_PER_SHEET) {
     throw new VellumError(
@@ -207,6 +138,9 @@ function parseWorksheet(
       `XLSX sheet "${name}" merge count exceeds limit (${XLSX_MAX_MERGES_PER_SHEET}).`,
     );
   }
+  const merges: XlsxMergeRange[] = [];
+  let maxRow = 0;
+  let maxCol = 0;
   for (const mc of mergeBlocks) {
     const ref = getXmlAttr(mc.header, "ref");
     const parsed = ref ? parseMergeRange(ref) : null;
@@ -215,20 +149,49 @@ function parseWorksheet(
     maxRow = Math.max(maxRow, parsed.endRow);
     maxCol = Math.max(maxCol, parsed.endCol);
   }
+  return { merges, maxRow, maxCol };
+}
 
+function resolveRowIndex(header: string, fallback: number): number {
+  const rAttr = getXmlAttr(header, "r");
+  const parsedR = rAttr ? Number.parseInt(rAttr, 10) : Number.NaN;
+  return Number.isFinite(parsedR) && parsedR > 0 ? parsedR - 1 : fallback;
+}
+
+function parseWorksheet(
+  name: string,
+  xml: string,
+  sharedStrings: string[],
+  styles: XlsxParsedStyles,
+  date1904: boolean,
+  sheetCap: number,
+  hiddenSummary: XlsxHiddenSummary,
+): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
+  const cells = new Map<string, XlsxCell>();
+  const rowHeights = new Map<number, number>();
+  const hiddenRows = new Set<number>();
+  const colMeta = parseColMeta(xml);
+  hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
+  let { merges, maxRow, maxCol } = parseSheetMerges(xml, name);
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
   let nextRow = 0;
   for (const rowBlock of matchTagBlocks(xml, "row")) {
+    const rowIdx = resolveRowIndex(rowBlock.header, nextRow);
     if (isTruthyXmlAttr(getXmlAttr(rowBlock.header, "hidden"))) {
       hiddenSummary.hiddenRowCount += 1;
-      nextRow += 1;
+      hiddenRows.add(rowIdx);
+      nextRow = rowIdx + 1;
       continue;
     }
+    const htAttr = Number.parseFloat(getXmlAttr(rowBlock.header, "ht") ?? "");
+    if (Number.isFinite(htAttr) && htAttr > 0)
+      rowHeights.set(rowIdx, Math.max(16, Math.round(htAttr * 1.333)));
     const res = parseWorksheetCells(
       rowBlock,
       nextRow,
       sharedStrings,
       styles,
+      date1904,
       colMeta.hiddenCols,
       colMeta.hiddenRanges,
       budget,
@@ -238,11 +201,11 @@ function parseWorksheet(
     maxRow = Math.max(maxRow, res.maxRow);
     maxCol = Math.max(maxCol, res.maxCol);
   }
-
   const conditionalRules = parseConditionalFormatting(xml);
   return {
     usedCells: budget.usedCells,
     omittedCells: budget.omittedCells,
+    warnings: collectCfWarnings(name, conditionalRules),
     sheet: {
       name,
       rows: Math.max(1, maxRow + 1),
@@ -250,9 +213,13 @@ function parseWorksheet(
       cells,
       merges,
       colWidths: colMeta.widths,
+      ...(rowHeights.size > 0 ? { rowHeights } : {}),
+      ...(hiddenRows.size > 0 ? { hiddenRows } : {}),
+      ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
       ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
       ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
       ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
+      ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
       ...(budget.omittedCells > 0
         ? { truncatedCells: true, omittedCellCount: budget.omittedCells }
         : {}),
@@ -295,6 +262,8 @@ async function loadWorkbookSheets(
   let remainingTotal = XLSX_MAX_TOTAL_CELLS;
   const sheets: XlsxSheet[] = [];
 
+  const wbPr = matchTagBlocks(wbXml, "workbookPr")[0];
+  const date1904 = wbPr ? isTruthyXmlAttr(getXmlAttr(wbPr.header, "date1904")) : false;
   for (let i = 0; i < visibleTags.length; i++) {
     const tag = visibleTags[i];
     if (!tag) continue;
@@ -306,26 +275,34 @@ async function loadWorkbookSheets(
     const xml = await readZipEntryText(bytes, sheetEntry, { budget });
     const reserve = minPerSheet * (visibleTags.length - 1 - i);
     const sheetCap = Math.max(1, remainingTotal - reserve);
-    const parsed = parseWorksheet(name, xml, sharedStrings, styles, sheetCap, hiddenSummary);
+    const parsed = parseWorksheet(
+      name,
+      xml,
+      sharedStrings,
+      styles,
+      date1904,
+      sheetCap,
+      hiddenSummary,
+    );
     remainingTotal = Math.max(0, remainingTotal - parsed.usedCells);
+    warnings.push(...parsed.warnings);
     if (parsed.omittedCells > 0) {
       warnings.push(
         `Sheet "${name}" truncated: omitted ${parsed.omittedCells} cell(s) beyond display limit.`,
       );
     }
-    const { charts, warnings: chartWarnings } = await parseXlsxSheetCharts(
-      bytes,
-      entries,
-      sheetEntry.name,
-      xml,
-      budget,
-    );
+    const {
+      charts,
+      images,
+      warnings: chartWarnings,
+    } = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget);
     if (charts.length > 0) {
       parsed.sheet.charts = charts;
-      for (const ch of charts) {
-        parsed.sheet.rows = Math.max(parsed.sheet.rows, ch.toRow + 1);
-        parsed.sheet.cols = Math.max(parsed.sheet.cols, ch.toCol + 1);
-      }
+      expandSheetBoundsForAnchors(parsed.sheet, charts);
+    }
+    if (images.length > 0) {
+      parsed.sheet.images = images;
+      expandSheetBoundsForAnchors(parsed.sheet, images);
     }
     warnings.push(...chartWarnings);
     sheets.push(parsed.sheet);
@@ -340,6 +317,12 @@ export async function parseXlsxArchive(
   const entries = listZipEntries(bytes);
   const budget = createZipReadBudget();
   const title = fileName.replace(/\.xlsx$/i, "") || "Workbook";
+  const media = new Map<string, Uint8Array>();
+  for (const entry of entries) {
+    if (entry.name.toLowerCase().startsWith("xl/media/")) {
+      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
+    }
+  }
   const sharedEntry = findEntry(entries, "xl/sharedStrings.xml");
   const stylesEntry = findEntry(entries, "xl/styles.xml");
   const themeEntry = findEntry(entries, "xl/theme/theme1.xml");
@@ -374,5 +357,11 @@ export async function parseXlsxArchive(
         budget,
       )
     : [];
-  return { title, sheets, hiddenSummary, ...(warnings.length > 0 ? { warnings } : {}) };
+  return {
+    title,
+    sheets,
+    hiddenSummary,
+    ...(media.size > 0 ? { media } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }

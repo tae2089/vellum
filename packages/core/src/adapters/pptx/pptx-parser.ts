@@ -11,6 +11,7 @@ import {
 } from "../office-zip.js";
 import { collectSlidePaths, findEntry, normalizeZipPath, parseSlideSize } from "./pptx-helpers.js";
 import { collectPlaceholderBoxes, type PlaceholderBoxMap, walkShapeTree } from "./pptx-shapes.js";
+import { buildPptxTextStyleCascade } from "./pptx-text-styles.js";
 import { type PptxThemeColors, parseSlideBackground, parseThemeColors } from "./pptx-theme.js";
 import type { PptxParsedPresentation, PptxSlide } from "./pptx-types.js";
 
@@ -112,6 +113,7 @@ async function resolveThemeColors(
 function buildSlideObject(
   slideIndex: number,
   slideXml: string,
+  presXml: string,
   rels: Map<string, string>,
   chartMap: Map<string, OoxmlChart>,
   ancestors: SlideAncestors,
@@ -123,19 +125,34 @@ function buildSlideObject(
     parseSlideBackground(ancestors.layoutXml, theme) ??
     parseSlideBackground(ancestors.masterXml, theme) ??
     "#ffffff";
-  const baseEls = { textBoxes: [], images: [], tables: [], charts: [] } as ReturnType<
-    typeof walkShapeTree
-  >;
+  const styleCascade = buildPptxTextStyleCascade(
+    presXml,
+    ancestors.masterXml,
+    ancestors.layoutXml,
+    theme,
+  );
+  const emptyEls = (): ReturnType<typeof walkShapeTree> => ({
+    textBoxes: [],
+    images: [],
+    tables: [],
+    charts: [],
+    connectors: [],
+    elements: [],
+  });
+  const baseEls = emptyEls();
   if (showMaster && ancestors.masterXml) {
     const m = walkShapeTree(ancestors.masterXml, {
       rels: ancestors.masterRels,
       chartMap,
       theme,
       slideNumber: slideIndex + 1,
+      styleCascade,
       skipPlaceholders: true,
     });
     baseEls.textBoxes.push(...m.textBoxes);
     baseEls.images.push(...m.images);
+    baseEls.connectors.push(...m.connectors);
+    baseEls.elements.push(...m.elements);
   }
   if (showMaster && ancestors.layoutXml) {
     const l = walkShapeTree(ancestors.layoutXml, {
@@ -143,10 +160,13 @@ function buildSlideObject(
       chartMap,
       theme,
       slideNumber: slideIndex + 1,
+      styleCascade,
       skipPlaceholders: true,
     });
     baseEls.textBoxes.push(...l.textBoxes);
     baseEls.images.push(...l.images);
+    baseEls.connectors.push(...l.connectors);
+    baseEls.elements.push(...l.elements);
   }
   const own = walkShapeTree(slideXml, {
     rels,
@@ -155,11 +175,14 @@ function buildSlideObject(
     slideNumber: slideIndex + 1,
     layoutBoxes: ancestors.layoutBoxes,
     masterBoxes: ancestors.masterBoxes,
+    styleCascade,
   });
   const textBoxes = [...baseEls.textBoxes, ...own.textBoxes];
   const images = [...baseEls.images, ...own.images];
   const tables = [...baseEls.tables, ...own.tables];
   const charts = [...baseEls.charts, ...own.charts];
+  const connectors = [...baseEls.connectors, ...own.connectors];
+  const elements = [...baseEls.elements, ...own.elements];
   const firstTextBox = own.textBoxes.find((tb) => tb.paragraphs.length > 0) ?? textBoxes[0];
   const title = firstTextBox?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
   return {
@@ -170,6 +193,8 @@ function buildSlideObject(
     images,
     tables,
     ...(charts.length > 0 ? { charts } : {}),
+    ...(connectors.length > 0 ? { connectors } : {}),
+    ...(elements.length > 0 ? { elements } : {}),
   };
 }
 
@@ -219,7 +244,9 @@ export async function parsePptxArchive(
     const rels = relsXml ? parseRels(relsXml, "ppt/slides") : new Map<string, string>();
     const ancestors = await loadSlideAncestors(bytes, entries, rels, xmlCache, budget);
     const theme = await resolveThemeColors(bytes, entries, ancestors.masterXml, budget);
-    slides.push(buildSlideObject(slides.length, slideXml, rels, chartMap, ancestors, theme));
+    slides.push(
+      buildSlideObject(slides.length, slideXml, presXml, rels, chartMap, ancestors, theme),
+    );
   }
 
   const warnings = collectUnrenderableMediaWarnings(

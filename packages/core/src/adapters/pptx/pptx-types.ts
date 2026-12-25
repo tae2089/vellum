@@ -16,6 +16,15 @@ export interface PptxParagraph {
   align: "left" | "center" | "right";
   runs?: PptxRun[];
   listMarker?: string;
+  marginLeft?: number;
+  indent?: number;
+}
+
+export interface PptxBoxInsets {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 export interface PptxTextBox {
@@ -28,6 +37,25 @@ export interface PptxTextBox {
   strokeColor?: string;
   strokeWidth?: number;
   shapeType?: string;
+  rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  anchor?: "t" | "ctr" | "b";
+  insets?: PptxBoxInsets;
+}
+
+export interface PptxConnector {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strokeColor: string;
+  strokeWidth: number;
+  rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  headEnd?: string;
+  tailEnd?: string;
 }
 
 export interface PptxImage {
@@ -36,6 +64,9 @@ export interface PptxImage {
   width: number;
   height: number;
   mediaPath: string;
+  rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
 }
 
 export interface PptxTable {
@@ -56,6 +87,13 @@ export interface PptxChart {
   chart: OoxmlChart;
 }
 
+export type PptxLayerElement =
+  | { kind: "textBox"; item: PptxTextBox }
+  | { kind: "image"; item: PptxImage }
+  | { kind: "table"; item: PptxTable }
+  | { kind: "chart"; item: PptxChart }
+  | { kind: "connector"; item: PptxConnector };
+
 export interface PptxSlide {
   slideIndex: number;
   title: string;
@@ -64,6 +102,8 @@ export interface PptxSlide {
   images: PptxImage[];
   tables: PptxTable[];
   charts?: PptxChart[];
+  connectors?: PptxConnector[];
+  elements?: PptxLayerElement[];
   hidden?: boolean;
 }
 

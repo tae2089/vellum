@@ -20,10 +20,14 @@ export interface OoxmlChart {
 
 export interface XlsxConditionalRule {
   sqref: string;
-  type: "colorScale" | "dataBar";
+  type: "colorScale" | "dataBar" | "cellIs" | "expression" | "unsupported";
   colors: string[];
   minValue?: number;
   maxValue?: number;
+  operator?: string;
+  formulas?: string[];
+  dxfId?: number;
+  rawType?: string;
 }
 
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
@@ -261,7 +265,42 @@ export function renderOoxmlChartToCanvas(
   ctx.restore();
 }
 
-/** Parses XLSX `<conditionalFormatting>` rules for `colorScale` and `dataBar`. */
+function parseSingleCfRule(sqref: string, ruleTag: string, ruleBody: string): XlsxConditionalRule {
+  const rawType = /\btype\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1] ?? "";
+  const operator = /\boperator\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1];
+  const dxfRaw = /\bdxfId\s*=\s*["'](\d+)["']/.exec(ruleTag)?.[1];
+  const dxfId = dxfRaw !== undefined ? Number.parseInt(dxfRaw, 10) : undefined;
+  const colors = [...ruleBody.matchAll(/rgb\s*=\s*["']([0-9A-Fa-f]{6,8})["']/g)].map(
+    (m) => `#${(m[1] ?? "").slice(-6)}`,
+  );
+  const formulas = extractAllTagBodies(ruleBody, "formula").map((f) => decodeXmlEntities(f.trim()));
+  if (rawType === "colorScale" || /<colorScale[\s>]/.test(ruleBody)) {
+    return { sqref, type: "colorScale", colors };
+  }
+  if (rawType === "dataBar" || /<dataBar[\s>]/.test(ruleBody)) {
+    return { sqref, type: "dataBar", colors };
+  }
+  if (rawType === "cellIs" || rawType === "expression") {
+    return {
+      sqref,
+      type: rawType,
+      colors,
+      ...(operator ? { operator } : {}),
+      ...(formulas.length > 0 ? { formulas } : {}),
+      ...(dxfId !== undefined && Number.isFinite(dxfId) ? { dxfId } : {}),
+      rawType,
+    };
+  }
+  return {
+    sqref,
+    type: "unsupported",
+    colors,
+    ...(dxfId !== undefined && Number.isFinite(dxfId) ? { dxfId } : {}),
+    rawType: rawType || "unknown",
+  };
+}
+
+/** Parses XLSX `<conditionalFormatting>` rules (`colorScale`, `dataBar`, `cellIs`, `expression`). (#522, #672) */
 export function parseConditionalFormatting(sheetXml: string): XlsxConditionalRule[] {
   const rules: XlsxConditionalRule[] = [];
   const blockRegex = /<conditionalFormatting\b([^>]*)>([\s\S]*?)<\/conditionalFormatting>/g;
@@ -270,16 +309,11 @@ export function parseConditionalFormatting(sheetXml: string): XlsxConditionalRul
     const attrs = block[1] ?? "";
     const inner = block[2] ?? "";
     const sqref = /sqref\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1] ?? "";
-    const cfRules = extractAllTagBodies(inner, "cfRule");
-    for (const ruleBody of cfRules) {
-      const colors = [...ruleBody.matchAll(/rgb\s*=\s*["']([0-9A-Fa-f]{6,8})["']/g)].map(
-        (m) => `#${(m[1] ?? "").slice(-6)}`,
-      );
-      if (/<colorScale[\s>]/.test(ruleBody)) {
-        rules.push({ sqref, type: "colorScale", colors });
-      } else if (/<dataBar[\s>]/.test(ruleBody)) {
-        rules.push({ sqref, type: "dataBar", colors });
-      }
+    const cfRegex = /<cfRule\b([^>]*?)(?:\/>|>([\s\S]*?)<\/cfRule>)/g;
+    let cf = cfRegex.exec(inner);
+    while (cf !== null) {
+      rules.push(parseSingleCfRule(sqref, cf[1] ?? "", cf[2] ?? ""));
+      cf = cfRegex.exec(inner);
     }
     block = blockRegex.exec(sheetXml);
   }

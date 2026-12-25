@@ -1,5 +1,7 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
+import type { PptxTable } from "./pptx-types.js";
 
 const EMU_PER_PT = 12700;
 const DEFAULT_SLIDE_W_PT = 720;
@@ -51,4 +53,46 @@ export function collectSlidePaths(
     .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name))
     .map((entry) => entry.name)
     .sort();
+}
+
+function parseCellText(tcBody: string): string {
+  return matchTagBlocks(tcBody, "a:p")
+    .map((p) =>
+      matchBalancedTags(p.body, ["a:r", "a:br"])
+        .map((n) =>
+          n.tag === "a:br"
+            ? "\n"
+            : matchTagBlocks(n.body, "a:t")
+                .map((t) => decodeXmlEntities(t.body))
+                .join(""),
+        )
+        .join(""),
+    )
+    .join("\n");
+}
+
+export function parseGraphicTable(
+  frameXml: string,
+  box: { x: number; y: number; width: number; height: number },
+): PptxTable | null {
+  const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
+  if (!tbl) return null;
+  const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
+  const colWidths = grid
+    ? matchTagBlocks(grid.body, "a:gridCol").map((c) => emuToPt(getXmlAttr(c.header, "w"), 0))
+    : [];
+  const rows: string[][] = [];
+  const rowHeights: number[] = [];
+  for (const tr of matchTagBlocks(tbl.body, "a:tr")) {
+    rowHeights.push(emuToPt(getXmlAttr(tr.header, "h"), 0));
+    const cells = matchTagBlocks(tr.body, "a:tc").map((tc) => parseCellText(tc.body));
+    if (cells.length > 0) rows.push(cells);
+  }
+  if (rows.length === 0) return null;
+  return {
+    ...box,
+    rows,
+    ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
+    ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
+  };
 }

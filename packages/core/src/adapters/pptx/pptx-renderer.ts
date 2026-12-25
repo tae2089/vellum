@@ -1,7 +1,14 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
-import type { PptxParsedPresentation, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
+import type {
+  PptxConnector,
+  PptxLayerElement,
+  PptxParsedPresentation,
+  PptxSlide,
+  PptxTable,
+  PptxTextBox,
+} from "./pptx-types.js";
 import { layoutPptxTextBoxLines, resolvePptxTableGeometry, wrapPptxCellText } from "./pptx-wrap.js";
 
 function drawShapePath(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
@@ -177,6 +184,134 @@ async function getBitmap(
   return bitmap;
 }
 
+function withBoxTransform(
+  ctx: CanvasRenderingContext2D,
+  box: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rot?: number;
+    flipH?: boolean;
+    flipV?: boolean;
+  },
+  draw: () => void,
+): void {
+  if (!box.rot && !box.flipH && !box.flipV) {
+    draw();
+    return;
+  }
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (box.rot) ctx.rotate((box.rot * Math.PI) / 180);
+  if (box.flipH || box.flipV) ctx.scale(box.flipH ? -1 : 1, box.flipV ? -1 : 1);
+  ctx.translate(-cx, -cy);
+  draw();
+  ctx.restore();
+}
+
+function drawArrowHead(
+  ctx: CanvasRenderingContext2D,
+  tipX: number,
+  tipY: number,
+  angle: number,
+  size: number,
+  color: string,
+): void {
+  ctx.save();
+  ctx.translate(tipX, tipY);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-size, -size * 0.5);
+  ctx.lineTo(-size, size * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawConnector(ctx: CanvasRenderingContext2D, conn: PptxConnector): void {
+  withBoxTransform(ctx, conn, () => {
+    const x1 = conn.x;
+    const y1 = conn.y;
+    const x2 = conn.x + conn.width;
+    const y2 = conn.y + conn.height;
+    ctx.save();
+    ctx.strokeStyle = conn.strokeColor;
+    ctx.lineWidth = conn.strokeWidth;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const arrowSz = Math.max(6, conn.strokeWidth * 3.2);
+    if (conn.tailEnd) drawArrowHead(ctx, x2, y2, ang, arrowSz, conn.strokeColor);
+    if (conn.headEnd) drawArrowHead(ctx, x1, y1, ang + Math.PI, arrowSz, conn.strokeColor);
+  });
+}
+
+function drawElement(
+  ctx: CanvasRenderingContext2D,
+  el: PptxLayerElement,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+  fontStack: string,
+): void {
+  if (el.kind === "textBox") {
+    withBoxTransform(ctx, el.item, () => drawTextBox(ctx, el.item, fontStack));
+  } else if (el.kind === "connector") {
+    drawConnector(ctx, el.item);
+  } else if (el.kind === "image") {
+    const bmp = bitmapByPath.get(el.item.mediaPath);
+    withBoxTransform(ctx, el.item, () => {
+      if (bmp) ctx.drawImage(bmp, el.item.x, el.item.y, el.item.width, el.item.height);
+      else
+        drawMissingImagePlaceholder(
+          ctx,
+          el.item.x,
+          el.item.y,
+          el.item.width,
+          el.item.height,
+          el.item.mediaPath,
+        );
+    });
+  } else if (el.kind === "table") {
+    drawTable(ctx, el.item, fontStack);
+  } else if (el.kind === "chart") {
+    renderOoxmlChartToCanvas(ctx, el.item.chart, {
+      x: el.item.x,
+      y: el.item.y,
+      width: el.item.width,
+      height: el.item.height,
+    });
+  }
+}
+
+function drawLegacySlideOrder(
+  ctx: CanvasRenderingContext2D,
+  slide: PptxSlide,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+  fontStack: string,
+): void {
+  for (const img of slide.images)
+    drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack);
+  for (const tbl of slide.tables) drawTable(ctx, tbl, fontStack);
+  for (const ch of slide.charts ?? []) {
+    renderOoxmlChartToCanvas(ctx, ch.chart, {
+      x: ch.x,
+      y: ch.y,
+      width: ch.width,
+      height: ch.height,
+    });
+  }
+  for (const conn of slide.connectors ?? []) drawConnector(ctx, conn);
+  for (const box of slide.textBoxes)
+    withBoxTransform(ctx, box, () => drawTextBox(ctx, box, fontStack));
+}
+
 export async function renderPptxSlideToCanvas(
   slide: PptxSlide,
   pres: PptxParsedPresentation,
@@ -205,11 +340,13 @@ export async function renderPptxSlideToCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const images = await Promise.all(
-    slide.images.map(async (img) => ({
-      img,
-      bitmap: await getBitmap(img.mediaPath, pres, bitmapCache),
-    })),
+  const bitmapByPath = new Map<string, ImageBitmap | null>();
+  await Promise.all(
+    slide.images.map(async (img) => {
+      if (!bitmapByPath.has(img.mediaPath)) {
+        bitmapByPath.set(img.mediaPath, await getBitmap(img.mediaPath, pres, bitmapCache));
+      }
+    }),
   );
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
 
@@ -221,19 +358,10 @@ export async function renderPptxSlideToCanvas(
   ctx.scale(options.scale * dpr, options.scale * dpr);
   ctx.translate(-pres.slideWidthPt / 2, -pres.slideHeightPt / 2);
 
-  for (const { img, bitmap } of images) {
-    if (bitmap) ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
-    else drawMissingImagePlaceholder(ctx, img.x, img.y, img.width, img.height, img.mediaPath);
+  if (slide.elements?.length) {
+    for (const el of slide.elements) drawElement(ctx, el, bitmapByPath, fontStack);
+  } else {
+    drawLegacySlideOrder(ctx, slide, bitmapByPath, fontStack);
   }
-  for (const tbl of slide.tables) drawTable(ctx, tbl, fontStack);
-  for (const ch of slide.charts ?? []) {
-    renderOoxmlChartToCanvas(ctx, ch.chart, {
-      x: ch.x,
-      y: ch.y,
-      width: ch.width,
-      height: ch.height,
-    });
-  }
-  for (const box of slide.textBoxes) drawTextBox(ctx, box, fontStack);
   ctx.restore();
 }
