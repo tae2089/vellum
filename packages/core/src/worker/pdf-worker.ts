@@ -1,4 +1,4 @@
-import { toVellumError } from "../errors.js";
+import { toVellumError, VellumError } from "../errors.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import {
   listStoreAnnotations,
@@ -82,8 +82,10 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
 function executeWorkerRedactions(
   regions: Extract<WorkerRequest, { type: "applyRedactions" }>["regions"],
 ) {
+  runtime.assertNotCorrupted("apply redactions");
   const { pdfium, docHandle, pages } = runtime.requireDoc();
-  const beforeBytes = runtime.readDocBytes();
+  // Copy out of WASM linear memory so heap growth during redaction cannot detach the rollback snapshot (#954).
+  const beforeBytes = new Uint8Array(runtime.readDocBytes());
   const beforeFields = new Set(redactedFieldNames);
   try {
     const redactedTokens = new Set<string>();
@@ -110,7 +112,16 @@ function executeWorkerRedactions(
   } catch (err) {
     redactedFieldNames.clear();
     for (const f of beforeFields) redactedFieldNames.add(f);
-    runtime.reloadPdfBytesPreservingState(beforeBytes);
+    try {
+      runtime.reloadPdfBytesPreservingState(beforeBytes);
+    } catch (rollbackErr) {
+      runtime.markCorrupted();
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Redaction failed and the previous document state could not be restored. Reopen the document before saving. (${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)})`,
+        { cause: err },
+      );
+    }
     throw err;
   }
 }

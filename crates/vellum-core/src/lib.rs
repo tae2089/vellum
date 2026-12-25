@@ -24,6 +24,7 @@ pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
 mod xfdf_parse;
+pub(crate) mod zlib_inflate;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
 pub use cms_verify::{CmsVerifyOutcome, verify_cms_signature};

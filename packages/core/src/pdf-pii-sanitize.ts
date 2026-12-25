@@ -76,8 +76,25 @@ const KR_RRN_RE =
 const CARD_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const KR_PHONE_RE =
-  /(?<!\d)(?<!\d[ .-])(?:\+82[- .]?0?1[016789][- .]?\d{3,4}[- .]?\d{4}|\+82[- .]?0?\d{1,2}[- .]\d{3,4}[- .]\d{4}|01[016789][- .]?\d{3,4}[- .]?\d{4}|(?:\+\d{1,3}[- .]?)?\(\d{2,4}\)[- .]\d{3,4}[- .]\d{4}|(?:\+\d{1,3}[- .]|0\d{1,2}[- .])\d{3,4}[- .]\d{4})(?!\d)(?![ .-]\d)/g;
+  /(?<!\d)(?<!\d[ .-])(?:\+82[- .]?0?1[016789]\s*[- .]?\s*\d{3,4}\s*[- .]?\s*\d{4}|\+82[- .]?0?\d{1,2}\s*[- .]\s*\d{3,4}\s*[- .]\s*\d{4}|01[016789]\s*[- .]?\s*\d{3,4}\s*[- .]?\s*\d{4}|050\d\s*[- .]?\s*\d{3,4}\s*[- .]?\s*\d{4}|1[568]\d{2}\s*[- .]\s*\d{4}|(?:\+\d{1,3}[- .]?)?\(?\d{2,4}\)\s*[- .]?\s*\d{3,4}\s*[- .]?\s*\d{4}|(?:\+\d{1,3}[- .]|0\d{1,2}\s*[- .]\s*)\d{3,4}\s*[- .]\s*\d{4})(?!\d)(?![ .-]\d)/g;
 const SSN_RE = /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g;
+
+/** 1:1 char-length normalization of hyphen variants and fullwidth digits (#957). */
+const normalizePiiScanText = (t: string): string =>
+  t
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-")
+    .replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+
+function maskKrRrn(value: string): string {
+  let seen = 0;
+  let out = "";
+  for (const ch of value) {
+    if ((ch >= "0" && ch <= "9") || (ch >= "\uFF10" && ch <= "\uFF19")) {
+      out += ++seen <= 7 ? ch : "*";
+    } else if (seen <= 7) out += ch;
+  }
+  return out;
+}
 
 function isValidKrRrnDate(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
@@ -129,7 +146,7 @@ function maskCard(value: string): string {
 }
 
 function maskValue(category: PiiCategory, value: string): string {
-  if (category === "kr-rrn") return `${value.slice(0, 8)}******`;
+  if (category === "kr-rrn") return maskKrRrn(value);
   if (category === "credit-card") return maskCard(value);
   if (category === "email") return maskEmail(value);
   if (category === "phone") return maskPhone(value);
@@ -144,18 +161,20 @@ function collectRegexMatches(
   pattern: RegExp,
   options?: { label?: string; validate?: (v: string) => boolean },
 ): PiiDetectionMatch[] {
+  const scanText = normalizePiiScanText(text);
   const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
   const re = new RegExp(pattern.source, flags);
   const out: PiiDetectionMatch[] = [];
-  let match = re.exec(text);
+  let match = re.exec(scanText);
   while (match !== null) {
-    const value = match[0];
-    if (value.length === 0) {
+    const normalizedVal = match[0];
+    if (normalizedVal.length === 0) {
       re.lastIndex += 1;
-      match = re.exec(text);
+      match = re.exec(scanText);
       continue;
     }
-    if (!options?.validate || options.validate(value)) {
+    if (!options?.validate || options.validate(normalizedVal)) {
+      const value = text.slice(match.index, match.index + normalizedVal.length);
       out.push({
         pageIndex,
         category,
@@ -166,7 +185,7 @@ function collectRegexMatches(
         endOffset: match.index + value.length,
       });
     }
-    match = re.exec(text);
+    match = re.exec(scanText);
   }
   return out;
 }

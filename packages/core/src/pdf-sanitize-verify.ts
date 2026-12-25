@@ -97,10 +97,62 @@ const FORBIDDEN_PATTERNS: Record<SanitizeCategoryLike, readonly RegExp[]> = {
   actions: [/\/OpenAction\b/, /\/AA\b/],
 };
 
-function objectHasForbidden(obj: ParsedIndirectObject, rules: readonly RegExp[]): boolean {
+function skipPdfParenLiteral(text: string, openIdx: number): number {
+  let depth = 1;
+  let i = openIdx + 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * Strips PDF literal `(...)` strings, single-angle `<...>` hex strings, and `%` comments so
+ * residual dictionary-key verification never triggers on bookmark titles or URLs (#959).
+ */
+function stripPdfStringsAndComments(dict: string): string {
+  let out = "";
+  let i = 0;
+  while (i < dict.length) {
+    const ch = dict[i] ?? "";
+    if (ch === "%") {
+      while (i < dict.length && dict[i] !== "\n" && dict[i] !== "\r") i += 1;
+      out += " ";
+      continue;
+    }
+    if (ch === "(") {
+      i = skipPdfParenLiteral(dict, i);
+      out += " () ";
+      continue;
+    }
+    if (ch === "<" && dict[i + 1] !== "<") {
+      const end = dict.indexOf(">", i + 1);
+      i = end >= 0 ? end + 1 : dict.length;
+      out += " <> ";
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function findForbiddenKey(obj: ParsedIndirectObject, rules: readonly RegExp[]): string | null {
   const sp = splitObjectStream(obj.bodyBytes);
-  const dict = decodeLatin1Fast(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
-  return rules.some((re) => re.test(dict));
+  const rawDict = decodeLatin1Fast(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+  const cleanDict = stripPdfStringsAndComments(rawDict);
+  for (const re of rules) {
+    const m = re.exec(cleanDict);
+    if (m?.[0]) return m[0];
+  }
+  return null;
 }
 
 /** Appends a single indirect object dict (and optional stream with exact `/Length`) to `chunks`. */
@@ -177,11 +229,14 @@ export function verifySanitizedOutput(
   }
   for (const cat of removedCategories) {
     const rules = FORBIDDEN_PATTERNS[cat];
-    if (objects.some((o) => objectHasForbidden(o, rules))) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Sanitize verification failed: residual ${cat} entry found in output PDF.`,
-      );
+    for (const obj of objects) {
+      const hitKey = findForbiddenKey(obj, rules);
+      if (hitKey) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          `Sanitize verification failed: residual ${cat} entry (${hitKey}) found in object ${obj.objectNumber}.`,
+        );
+      }
     }
   }
 }

@@ -8,8 +8,8 @@ import {
   hasPdfByteToken,
   hasTrailerEncryptBytes,
   type ParsedIndirectObject,
-  parseIndirectObjects,
 } from "./pdf-object-parser.js";
+import { findCatalogObjNumAcrossXref, hasObjStmToken, parseAllPdfObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface PdfLayer {
@@ -151,7 +151,7 @@ interface ResolvedOcContext {
 
 function buildObjMap(bytes: Uint8Array): Map<number, ParsedIndirectObject> {
   const map = new Map<number, ParsedIndirectObject>();
-  for (const obj of parseIndirectObjects(bytes)) {
+  for (const obj of parseAllPdfObjects(bytes)) {
     map.set(obj.objectNumber, obj);
   }
   return map;
@@ -161,11 +161,9 @@ function resolveRootObj(
   bytes: Uint8Array,
   objMap: Map<number, ParsedIndirectObject>,
 ): ParsedIndirectObject | null {
-  const tailText = decodeRawLatin1(bytes.subarray(Math.max(0, bytes.byteLength - 4096)));
-  const rootMatches = [...tailText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)];
-  const lastRoot = rootMatches.at(-1)?.[1];
-  if (lastRoot) {
-    const obj = objMap.get(Number.parseInt(lastRoot, 10));
+  const rootNum = findCatalogObjNumAcrossXref(bytes, [...objMap.values()]);
+  if (rootNum !== null) {
+    const obj = objMap.get(rootNum);
     if (obj) return obj;
   }
   for (const obj of objMap.values()) {
@@ -285,7 +283,8 @@ function extractOcgName(objBody: string, objNum: number): string {
 export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
   // Never emit garbled ciphertext layer names from encrypted raw bytes (#534).
   if (hasTrailerEncryptBytes(bytes)) return [];
-  if (!hasPdfByteToken(bytes, "/OCGs")) return [];
+  // Do not bail out early when /ObjStm is present: /OCGs may live inside a compressed object stream (#887).
+  if (!hasPdfByteToken(bytes, "/OCGs") && !hasObjStmToken(bytes)) return [];
   const objMap = buildObjMap(bytes);
   const ctx = resolveOcContext(bytes, objMap);
   if (!ctx) return [];

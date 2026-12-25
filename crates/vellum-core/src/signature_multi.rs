@@ -45,7 +45,7 @@ use increment_parse::{
     DictEntries, collect_indirect_refs_in_body, entries_equal_except, get_entry, has_entry,
     parse_increment_objects, parse_top_level_dict_entries,
 };
-use xref_verify::verify_increment_xref_integrity;
+use xref_verify::{XrefVerifyStatus, verify_increment_xref_integrity};
 
 fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
     let header = format!("{obj_num} 0 obj");
@@ -253,14 +253,17 @@ fn is_allowed_object(
         .is_some_and(|ds| is_allowed_dss_stream(prev_pdf, obj_num, body, ds, &entries, dss_refs))
 }
 
-/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592, #642).
-/// Classifies every object strictly by its parsed top-level dictionary entries.
-pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -> bool {
+/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592, #642, #956).
+/// Distinguishes valid, tampered, and unverifiable compressed xref streams.
+pub(crate) fn verify_signature_only_increment_against(
+    prev_pdf: &[u8],
+    gap: &[u8],
+) -> XrefVerifyStatus {
     let Some(parsed) = parse_increment_objects(gap) else {
-        return false;
+        return XrefVerifyStatus::Tampered;
     };
     if parsed.objects.is_empty() {
-        return false;
+        return XrefVerifyStatus::Tampered;
     }
     let has_sig_or_dss = parsed.objects.iter().any(|(_, _, body)| {
         parse_top_level_dict_entries(body).is_some_and(|(entries, stream_start)| {
@@ -271,7 +274,7 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
         })
     });
     if !has_sig_or_dss {
-        return false;
+        return XrefVerifyStatus::Tampered;
     }
     let dss_refs = collect_dss_stream_refs(&parsed.objects);
     let mut seen_new = HashSet::new();
@@ -279,7 +282,7 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
         let is_sig = parse_top_level_dict_entries(body)
             .is_some_and(|(entries, stream_start)| is_sig_dict(&entries, stream_start.is_some()));
         if !seen_new.insert(obj_num) && !is_sig {
-            return false;
+            return XrefVerifyStatus::Tampered;
         }
         if !is_allowed_object(
             prev_pdf,
@@ -289,7 +292,7 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
             &dss_refs,
             &parsed.startxref_offsets,
         ) {
-            return false;
+            return XrefVerifyStatus::Tampered;
         }
     }
     verify_increment_xref_integrity(prev_pdf, gap, &parsed)
@@ -313,13 +316,23 @@ pub(crate) fn reconcile_multi_signatures(
     if signatures[last_idx].status == "modified_after_signing"
         && signatures[last_idx].has_pkcs7_payload
         && last_end < pdf_bytes.len()
-        && is_signature_only_increment_against(&pdf_bytes[..last_end], &pdf_bytes[last_end..])
     {
-        if outcomes.get(last_idx) == Some(&CmsVerifyOutcome::Verified) {
-            signatures[last_idx].status = "valid".to_string();
-            signatures[last_idx].cryptographically_verified = true;
-        } else {
-            signatures[last_idx].status = "unverified".to_string();
+        match verify_signature_only_increment_against(
+            &pdf_bytes[..last_end],
+            &pdf_bytes[last_end..],
+        ) {
+            XrefVerifyStatus::Valid => {
+                if outcomes.get(last_idx) == Some(&CmsVerifyOutcome::Verified) {
+                    signatures[last_idx].status = "valid".to_string();
+                    signatures[last_idx].cryptographically_verified = true;
+                } else {
+                    signatures[last_idx].status = "unverified".to_string();
+                }
+            }
+            XrefVerifyStatus::Unverifiable => {
+                signatures[last_idx].status = "unverifiable".to_string();
+            }
+            XrefVerifyStatus::Tampered => {}
         }
     }
     if signatures.len() <= 1 {
@@ -339,19 +352,24 @@ pub(crate) fn reconcile_multi_signatures(
         }
         let cur_end = signatures[cur_i].byte_range[2] + signatures[cur_i].byte_range[3];
         let next_end = signatures[next_i].byte_range[2] + signatures[next_i].byte_range[3];
-        if cur_end < next_end
-            && next_end <= pdf_bytes.len()
-            && signatures[cur_i].has_pkcs7_payload
-            && is_signature_only_increment_against(
+        if cur_end < next_end && next_end <= pdf_bytes.len() && signatures[cur_i].has_pkcs7_payload
+        {
+            match verify_signature_only_increment_against(
                 &pdf_bytes[..cur_end],
                 &pdf_bytes[cur_end..next_end],
-            )
-        {
-            if outcomes.get(cur_i) == Some(&CmsVerifyOutcome::Verified) {
-                signatures[cur_i].status = "valid".to_string();
-                signatures[cur_i].cryptographically_verified = true;
-            } else {
-                signatures[cur_i].status = "unverified".to_string();
+            ) {
+                XrefVerifyStatus::Valid => {
+                    if outcomes.get(cur_i) == Some(&CmsVerifyOutcome::Verified) {
+                        signatures[cur_i].status = "valid".to_string();
+                        signatures[cur_i].cryptographically_verified = true;
+                    } else {
+                        signatures[cur_i].status = "unverified".to_string();
+                    }
+                }
+                XrefVerifyStatus::Unverifiable => {
+                    signatures[cur_i].status = "unverifiable".to_string();
+                }
+                XrefVerifyStatus::Tampered => {}
             }
         }
     }

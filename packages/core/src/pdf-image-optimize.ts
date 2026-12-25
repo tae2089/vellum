@@ -234,23 +234,29 @@ export interface AsyncImageDownsampleResult {
 async function decodeImagePayloadCapped(
   objNum: number,
   meta: ImageCandidateMeta,
-  perImageLimit: number,
+  expectedPerImage: number,
+  maxImageInflateBytes: number,
   remainingBudget: number,
   maxTotalBytes: number,
   warnings: string[],
 ): Promise<Uint8Array | null> {
   if (!meta.isFlate) return meta.payload;
-  const cap = Math.min(perImageLimit, remainingBudget);
-  if (cap <= 0) {
+  if (expectedPerImage > maxImageInflateBytes) {
     warnings.push(
-      `Skipped image object ${objNum}: cumulative decompression limit (${maxTotalBytes} bytes) reached.`,
+      `Skipped image object ${objNum}: image decoded size (${expectedPerImage} bytes) exceeded per-image limit (${maxImageInflateBytes} bytes).`,
     );
     return null;
   }
-  const raw = await zlibInflateAsync(meta.payload, cap);
+  if (expectedPerImage > remainingBudget) {
+    warnings.push(
+      `Skipped image object ${objNum}: cumulative decompression budget (${maxTotalBytes} bytes) exhausted (${remainingBudget} bytes remaining).`,
+    );
+    return null;
+  }
+  const raw = await zlibInflateAsync(meta.payload, expectedPerImage);
   if (!raw) {
     warnings.push(
-      `Skipped image object ${objNum}: decompressed stream exceeded safe limit (${cap} bytes).`,
+      `Skipped image object ${objNum}: decompressed stream exceeded safe per-image limit (${expectedPerImage} bytes) or was corrupted.`,
     );
   }
   return raw;
@@ -262,6 +268,7 @@ async function tryDownsampleOneImage(
   placed: ReadonlyMap<string, number>,
   objNames: ReadonlyMap<number, string>,
   downsampleDpi: number,
+  maxImageInflateBytes: number,
   remainingBudget: number,
   maxTotalBytes: number,
   warnings: string[],
@@ -278,6 +285,7 @@ async function tryDownsampleOneImage(
     obj.objectNumber,
     meta,
     expected + meta.height,
+    maxImageInflateBytes,
     remainingBudget,
     maxTotalBytes,
     warnings,
@@ -308,11 +316,18 @@ async function tryDownsampleOneImage(
   return { obj, inflated, downsampled: false, skipped: false };
 }
 
-/** Async variant that also decodes and downsamples `/FlateDecode` images with strict size caps (#863). */
+/** Default per-image decompression cap during optimization (#958). */
+export const DEFAULT_MAX_IMAGE_INFLATE_BYTES = 128 * 1024 * 1024;
+
+/** Default ceiling for automatic proportional cumulative decompression budget (#958). */
+export const DEFAULT_MAX_PROPORTIONAL_INFLATE_BYTES = 512 * 1024 * 1024;
+
+/** Async variant that decodes and downsamples `/FlateDecode` images with per-image and cumulative caps (#863, #958). */
 export async function downsampleImageXObjectsAsync(
   objects: readonly ParsedIndirectObject[],
   downsampleDpi: number,
   maxTotalBytes = DEFAULT_MAX_TOTAL_INFLATE_BYTES,
+  maxImageBytes = DEFAULT_MAX_IMAGE_INFLATE_BYTES,
 ): Promise<AsyncImageDownsampleResult> {
   if (!(downsampleDpi > 0)) {
     return {
@@ -337,6 +352,7 @@ export async function downsampleImageXObjectsAsync(
       placed,
       objNames,
       downsampleDpi,
+      maxImageBytes,
       Math.max(0, maxTotalBytes - totalInflated),
       maxTotalBytes,
       warnings,

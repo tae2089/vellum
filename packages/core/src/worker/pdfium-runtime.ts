@@ -8,15 +8,13 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
-import { swizzleBgraToRgba } from "./bgra-swizzle.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
-import { readPdfPagesInfo } from "./pdfium-runtime-pages.js";
+import { readPdfPagesInfo, renderPageBitmapToRgba } from "./pdfium-runtime-pages.js";
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
-import { assertSafeRenderDimensions } from "./render-limits.js";
 import {
   clearSearchIndex,
   createSearchIndex,
@@ -31,9 +29,6 @@ import {
 } from "./security-bridge.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
-const FPDF_BITMAP_BGRA = 4;
-const FPDF_ANNOT = 0x01;
-const FPDF_LCD_TEXT = 0x02;
 const FORM_INFO_BYTES = 160;
 const PDFIUM_BUILD_TAG = "chromium/8230";
 
@@ -53,6 +48,7 @@ export class PdfiumRuntime {
   private title = "PDF Document";
   private pages: PageInfo[] = [];
   private dirty = false;
+  private corrupted = false;
 
   async init(wasmBaseUrl: string): Promise<string> {
     if (this.pdfium && this.core) return this.readEngineVersion(this.core);
@@ -156,55 +152,13 @@ export class PdfiumRuntime {
     pixelHeight: number,
     rotation: Rotation,
   ): ArrayBuffer {
-    assertSafeRenderDimensions(pixelWidth, pixelHeight);
     const { pdfium, page } = this.loadPageHandle(
       pageIndex,
       `Failed to load PDF page ${pageIndex + 1}`,
     );
-
-    const byteSize = pixelWidth * pixelHeight * 4;
-    const bufPtr = checkedMalloc(pdfium, byteSize, "render bitmap");
-    const bitmap = pdfium._FPDFBitmap_CreateEx(
-      pixelWidth,
-      pixelHeight,
-      FPDF_BITMAP_BGRA,
-      bufPtr,
-      pixelWidth * 4,
-    );
-
-    if (!bitmap) {
-      pdfium._free(bufPtr);
-      pdfium._FPDF_ClosePage(page);
-      throw new VellumError(
-        "RENDER_FAILED",
-        `Failed to allocate bitmap for page ${pageIndex + 1}`,
-        {
-          details: { pageIndex },
-        },
-      );
-    }
-
     try {
-      pdfium._FPDFBitmap_FillRect(bitmap, 0, 0, pixelWidth, pixelHeight, 0xffffffff);
-      pdfium._FPDF_RenderPageBitmap(
-        bitmap,
-        page,
-        0,
-        0,
-        pixelWidth,
-        pixelHeight,
-        (rotation / 90) & 3,
-        FPDF_ANNOT | FPDF_LCD_TEXT,
-      );
-      const rgba = swizzleBgraToRgba(
-        pdfium.HEAPU8.subarray(bufPtr, bufPtr + byteSize),
-        pixelWidth,
-        pixelHeight,
-      );
-      return rgba.buffer as ArrayBuffer;
+      return renderPageBitmapToRgba(pdfium, page, pageIndex, pixelWidth, pixelHeight, rotation);
     } finally {
-      pdfium._FPDFBitmap_Destroy(bitmap);
-      pdfium._free(bufPtr);
       pdfium._FPDF_ClosePage(page);
     }
   }
@@ -314,6 +268,7 @@ export class PdfiumRuntime {
     }
     this.docPassword = undefined;
     this.dirty = false;
+    this.corrupted = false;
     this.indexedPages.clear();
     this.rotationLoaded.clear();
     this.pages = [];
@@ -331,9 +286,24 @@ export class PdfiumRuntime {
     this.docHandle = docHandle;
     this.docBytesPtr = dataPtr;
     this.docBytesLength = bytes.byteLength;
+    this.corrupted = false;
     this.indexedPages.clear();
     this.rotationLoaded.clear();
     return this.refreshDocumentInfo();
+  }
+  markCorrupted(): void {
+    this.corrupted = true;
+  }
+  isCorrupted(): boolean {
+    return this.corrupted;
+  }
+  assertNotCorrupted(operation: string): void {
+    if (this.corrupted) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Cannot ${operation}: document state could not be restored after an error. Please reopen the document.`,
+      );
+    }
   }
   openExternalDocHandle(docHandle: number, fileName: string, password?: string): DocumentInfo {
     const { core } = this.requireModules();

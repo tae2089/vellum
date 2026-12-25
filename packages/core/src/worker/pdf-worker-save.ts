@@ -136,12 +136,14 @@ export function runWorkerSaveDocument(
     readDocBytes: () => Uint8Array;
     isDirty: () => boolean;
     getPassword: () => string | undefined;
+    assertNotCorrupted?: (operation: string) => void;
   },
   options: SaveDocumentOptions | undefined,
   bakeFn: () => ArrayBuffer,
   scrubFn: (bytes: Uint8Array) => Uint8Array,
   optimizeFn: (bytes: Uint8Array, opt: NonNullable<SaveDocumentOptions["optimize"]>) => Uint8Array,
 ): ArrayBuffer {
+  runtime.assertNotCorrupted?.("save document");
   const { pdfium, docHandle } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) return passthrough;

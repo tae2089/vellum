@@ -145,6 +145,10 @@ export interface PdfOptimizeOptions {
   deduplicateStreams?: boolean;
   /** Prepend a Fast Web View `/Linearized 1` hint dictionary header. */
   linearize?: boolean;
+  /** Optional cumulative decompression cap (bytes) across all images during optimization (#958). */
+  maxTotalInflateBytes?: number;
+  /** Optional per-image decompression cap (bytes) during optimization (#958). */
+  maxImageInflateBytes?: number;
 }
 
 export interface PdfOptimizeResult {
