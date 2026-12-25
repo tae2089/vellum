@@ -1,6 +1,6 @@
 import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import type {
   PdfSignatureInfo,
@@ -244,6 +244,7 @@ function buildIncrementalXref(
   prevXref: number,
   rootObjNum: number,
   xrefOffset: number,
+  idEntry?: string | null,
 ): Uint8Array {
   const lines: string[] = ["xref"];
   for (const entry of entries) {
@@ -251,9 +252,10 @@ function buildIncrementalXref(
     lines.push(`${entry.objNum} 1`, `${off} 00000 n `);
   }
   const size = maxObjNum + 1;
+  const idPart = idEntry ? ` /ID ${idEntry}` : "";
   lines.push(
     "trailer",
-    `<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref} >>`,
+    `<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref}${idPart} >>`,
     "startxref",
     String(xrefOffset),
     "%%EOF\n",
@@ -270,6 +272,13 @@ export function appendPadesLtvDssIncrement(
   payload: PadesLtvDssPayload,
 ): Uint8Array {
   const latin1 = decodeRawLatin1(pdfBytes);
+  if (hasTrailerEncryptEntry(latin1)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "appendPadesLtvDssIncrement cannot incrementally update an encrypted PDF; decrypt the document first.",
+    );
+  }
+  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
   const rootObjNum = findRootObjectNumber(latin1);
   const prevXref = findPrevStartXref(latin1);
   const existingObjects = parseIndirectObjects(pdfBytes);
@@ -341,7 +350,14 @@ export function appendPadesLtvDssIncrement(
   pushObject(rootObjNum, encodeRawLatin1(nextCatalogText));
 
   const xrefOffset = cursor;
-  const xrefBytes = buildIncrementalXref(entries, nextObjNum - 1, prevXref, rootObjNum, xrefOffset);
+  const xrefBytes = buildIncrementalXref(
+    entries,
+    nextObjNum - 1,
+    prevXref,
+    rootObjNum,
+    xrefOffset,
+    idEntry,
+  );
   chunks.push(xrefBytes);
 
   const out = concatBytes(chunks);

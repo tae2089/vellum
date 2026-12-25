@@ -279,7 +279,12 @@ fn skip_xref_table_body(gap: &[u8], mut i: usize) -> Option<usize> {
     None
 }
 
-fn skip_xref_trailer_section(gap: &[u8], mut i: usize) -> Option<usize> {
+pub(super) struct ParsedIncrement<'a> {
+    pub(super) objects: Vec<(u32, usize, &'a [u8])>,
+    pub(super) startxref_offsets: HashSet<usize>,
+}
+
+fn skip_xref_trailer_section(gap: &[u8], mut i: usize) -> Option<(usize, usize)> {
     if gap[i..].starts_with(b"xref") {
         i = skip_xref_table_body(gap, i + 4)?;
     }
@@ -290,20 +295,21 @@ fn skip_xref_trailer_section(gap: &[u8], mut i: usize) -> Option<usize> {
     }
     if gap[i..].starts_with(b"startxref") {
         i = skip_ws(gap, i + 9);
-        let (_, after_num) = parse_uint(gap, i)?;
+        let (startxref_offset, after_num) = parse_uint(gap, i)?;
         i = skip_ws(gap, after_num);
         if !gap[i..].starts_with(b"%%EOF") {
             return None;
         }
-        return Some(i + 5);
+        return Some((i + 5, startxref_offset as usize));
     }
     None
 }
 
-/// Strictly parses ALL incremental object updates across `xref/trailer/startxref/%%EOF` (#467, #592).
-/// Rejects hidden objects between `startxref` and `%%EOF` and malformed xref/trailer tables.
-pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<Vec<(u32, &[u8])>> {
-    let mut objs = Vec::new();
+/// Strictly parses ALL incremental object updates across `xref/trailer/startxref/%%EOF` (#467, #592, #642).
+/// Rejects hidden objects between `startxref` and `%%EOF` and records `startxref` targets.
+pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<ParsedIncrement<'_>> {
+    let mut objects = Vec::new();
+    let mut startxref_offsets = HashSet::new();
     let mut i = 0;
     while i < gap.len() {
         if is_ws(gap[i]) {
@@ -324,9 +330,12 @@ pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<Vec<(u32, &[u8])>> {
             || gap[i..].starts_with(b"trailer")
             || gap[i..].starts_with(b"startxref")
         {
-            i = skip_xref_trailer_section(gap, i)?;
+            let (next_i, xref_offset) = skip_xref_trailer_section(gap, i)?;
+            startxref_offsets.insert(xref_offset);
+            i = next_i;
             continue;
         }
+        let obj_offset = i;
         let (obj_num, i1) = parse_uint(gap, i)?;
         let i2 = skip_ws(gap, i1);
         let (_gen, i3) = parse_uint(gap, i2)?;
@@ -336,10 +345,13 @@ pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<Vec<(u32, &[u8])>> {
         }
         let body_start = i4 + 3;
         let end_pos = find_obj_end(gap, body_start)?;
-        objs.push((obj_num, gap[body_start..end_pos].trim_ascii()));
+        objects.push((obj_num, obj_offset, gap[body_start..end_pos].trim_ascii()));
         i = end_pos + 6;
     }
-    Some(objs)
+    Some(ParsedIncrement {
+        objects,
+        startxref_offsets,
+    })
 }
 
 pub(super) fn collect_indirect_refs_in_body(body: &[u8], out: &mut HashSet<u32>) {

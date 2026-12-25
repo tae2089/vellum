@@ -126,12 +126,37 @@ fn is_allowed_acroform_update(
     if has_entry(entries, b"/V") || has_entry(entries, b"/DV") || has_entry(entries, b"/RV") {
         return false;
     }
-    find_latest_object_body(prev_pdf, obj_num).is_some() || has_entry(entries, b"/SigFlags")
+    if let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) {
+        return parse_top_level_dict_entries(prev_body).is_some_and(
+            |(prev_entries, prev_stream)| {
+                prev_stream.is_none() && has_entry(&prev_entries, b"/Fields")
+            },
+        );
+    }
+    has_entry(entries, b"/SigFlags")
 }
 
-fn collect_dss_stream_refs(objs: &[(u32, &[u8])]) -> HashSet<u32> {
+fn is_allowed_xref_stream(
+    prev_pdf: &[u8],
+    obj_num: u32,
+    obj_abs_offset: usize,
+    entries: &DictEntries<'_>,
+    has_stream: bool,
+    startxref_offsets: &HashSet<usize>,
+) -> bool {
+    // Reject spoofed /Type /XRef objects that overwrite existing objects or aren't at startxref (#642).
+    has_stream
+        && find_latest_object_body(prev_pdf, obj_num).is_none()
+        && startxref_offsets.contains(&obj_abs_offset)
+        && has_entry(entries, b"/Size")
+        && has_entry(entries, b"/W")
+        && has_entry(entries, b"/Root")
+        && has_entry(entries, b"/Length")
+}
+
+fn collect_dss_stream_refs(objs: &[(u32, usize, &[u8])]) -> HashSet<u32> {
     let mut refs = HashSet::new();
-    for &(_, body) in objs {
+    for &(_, _, body) in objs {
         if let Some((entries, stream_start)) = parse_top_level_dict_entries(body)
             && is_dss_or_vri(&entries, stream_start.is_some())
         {
@@ -160,7 +185,25 @@ fn is_allowed_dss_stream(
     body.get(stream_start) == Some(&0x30)
 }
 
-fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8], dss_refs: &HashSet<u32>) -> bool {
+fn is_allowed_sig_widget_update(prev_pdf: &[u8], obj_num: u32) -> bool {
+    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
+        return true;
+    };
+    parse_top_level_dict_entries(prev_body).is_some_and(|(prev_entries, prev_stream)| {
+        prev_stream.is_none()
+            && is_sig_widget(&prev_entries, false)
+            && !has_entry(&prev_entries, b"/V")
+    })
+}
+
+fn is_allowed_object(
+    prev_pdf: &[u8],
+    obj_num: u32,
+    obj_abs_offset: usize,
+    body: &[u8],
+    dss_refs: &HashSet<u32>,
+    startxref_offsets: &HashSet<usize>,
+) -> bool {
     let Some((entries, stream_start)) = parse_top_level_dict_entries(body) else {
         return false;
     };
@@ -176,10 +219,20 @@ fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8], dss_refs: &Hash
         return !has_stream && is_allowed_page_update(prev_pdf, obj_num, &entries);
     }
     if obj_type == Some(b"/XRef") {
-        return has_stream;
+        return is_allowed_xref_stream(
+            prev_pdf,
+            obj_num,
+            obj_abs_offset,
+            &entries,
+            has_stream,
+            startxref_offsets,
+        );
     }
-    if is_sig_dict(&entries, has_stream) || is_sig_widget(&entries, has_stream) {
-        return true;
+    if is_sig_dict(&entries, has_stream) {
+        return find_latest_object_body(prev_pdf, obj_num).is_none();
+    }
+    if is_sig_widget(&entries, has_stream) {
+        return is_allowed_sig_widget_update(prev_pdf, obj_num);
     }
     if is_dss_or_vri(&entries, has_stream) {
         if let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) {
@@ -197,16 +250,16 @@ fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8], dss_refs: &Hash
         .is_some_and(|ds| is_allowed_dss_stream(prev_pdf, obj_num, body, ds, &entries, dss_refs))
 }
 
-/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592).
+/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592, #642).
 /// Classifies every object strictly by its parsed top-level dictionary entries.
 pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -> bool {
-    let Some(objs) = parse_increment_objects(gap) else {
+    let Some(parsed) = parse_increment_objects(gap) else {
         return false;
     };
-    if objs.is_empty() {
+    if parsed.objects.is_empty() {
         return false;
     }
-    let has_sig_or_dss = objs.iter().any(|(_, body)| {
+    let has_sig_or_dss = parsed.objects.iter().any(|(_, _, body)| {
         parse_top_level_dict_entries(body).is_some_and(|(entries, stream_start)| {
             let has_stream = stream_start.is_some();
             is_sig_dict(&entries, has_stream)
@@ -217,15 +270,22 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
     if !has_sig_or_dss {
         return false;
     }
-    let dss_refs = collect_dss_stream_refs(&objs);
+    let dss_refs = collect_dss_stream_refs(&parsed.objects);
     let mut seen_new = HashSet::new();
-    for &(obj_num, body) in &objs {
+    for &(obj_num, rel_offset, body) in &parsed.objects {
         let is_sig = parse_top_level_dict_entries(body)
             .is_some_and(|(entries, stream_start)| is_sig_dict(&entries, stream_start.is_some()));
         if !seen_new.insert(obj_num) && !is_sig {
             return false;
         }
-        if !is_allowed_object(prev_pdf, obj_num, body, &dss_refs) {
+        if !is_allowed_object(
+            prev_pdf,
+            obj_num,
+            prev_pdf.len() + rel_offset,
+            body,
+            &dss_refs,
+            &parsed.startxref_offsets,
+        ) {
             return false;
         }
     }

@@ -1,4 +1,5 @@
 import type { Annotation, AnnotationStatus } from "../annotation-types.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { allocUtf16, type ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -71,7 +72,7 @@ function decodeHexPdfString(hexRaw: string): string {
     }
     return out;
   }
-  return new TextDecoder("latin1").decode(new Uint8Array(bytes));
+  return decodeRawLatin1(new Uint8Array(bytes));
 }
 
 function decodeLiteralPdfString(raw: string): string {
@@ -210,7 +211,7 @@ export function linkReplyAnnotationsInPdf(
 ): Uint8Array {
   const replies = annotations.filter((a) => a.inReplyTo && a.kind.type !== "redact");
   if (replies.length === 0) return pdfBytes;
-  const pdfText = new TextDecoder("latin1").decode(pdfBytes);
+  const pdfText = decodeRawLatin1(pdfBytes);
   const trailer = parseTrailerFields(pdfText);
   if (!trailer.rootRef || trailer.prevStartXref === null || trailer.size <= 0) return pdfBytes;
   const updates = collectReplyUpdates(pdfText, replies);

@@ -21,6 +21,7 @@ import {
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import type { PdfEncryptionAlgorithm, PdfEncryptionOptions } from "./types.js";
 
 export interface PdfEncryptionResult {
@@ -32,18 +33,13 @@ export interface PdfEncryptionResult {
 }
 
 const ASCII_ENCODER = new TextEncoder();
-const LATIN1_DECODER = new TextDecoder("latin1");
 
 function encodeLatin1(text: string): Uint8Array {
-  const out = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) {
-    out[i] = text.charCodeAt(i) & 0xff;
-  }
-  return out;
+  return encodeRawLatin1(text);
 }
 
 function decodeLatin1(bytes: Uint8Array): string {
-  return LATIN1_DECODER.decode(bytes);
+  return decodeRawLatin1(bytes);
 }
 
 function parseHexToBytes(hex: string): Uint8Array {

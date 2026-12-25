@@ -1,5 +1,6 @@
 import { throwSizeLimitExceeded } from "./document-loader.js";
 import { VellumError } from "./errors.js";
+import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 const DEFAULT_CHUNK_SIZE = 256 * 1024;
 const DEFAULT_MAX_CACHED_CHUNKS = 32;
@@ -39,7 +40,7 @@ export interface RangeChunkReaderStats {
 
 export function isLinearizedPdfHeader(bytes: Uint8Array): boolean {
   const sample = bytes.subarray(0, Math.min(bytes.byteLength, HEADER_INSPECT_BYTES));
-  const text = new TextDecoder("latin1").decode(sample);
+  const text = decodeRawLatin1(sample);
   return text.startsWith("%PDF-") && text.includes("/Linearized");
 }
 

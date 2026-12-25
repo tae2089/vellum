@@ -192,6 +192,18 @@ for (const file of allCheckedSourceFiles) {
   }
 }
 
+// Rule 8: Forbid TextDecoder("latin1") in packages/core/src outside pdf-raw-latin1.ts (#653)
+console.log('[check] Rule 8: No TextDecoder("latin1") outside pdf-raw-latin1.ts');
+const nonRawLatin1CoreFiles = coreSourceFiles.filter(
+  (f) => rel(f) !== "packages/core/src/pdf-raw-latin1.ts",
+);
+checkRegexInFiles("no-lossy-latin1-decoder", nonRawLatin1CoreFiles, [
+  {
+    regex: /new\s+TextDecoder\s*\(\s*["']latin1["']\s*\)/i,
+    label: 'TextDecoder("latin1") (use decodeRawLatin1 from pdf-raw-latin1.ts)',
+  },
+]);
+
 for (const w of warnings) {
   console.warn(w);
 }

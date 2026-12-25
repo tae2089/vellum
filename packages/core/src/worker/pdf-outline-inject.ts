@@ -1,15 +1,13 @@
+import { VellumError } from "../errors.js";
 import { concatBytes } from "../pdf-crypto.js";
-import { parseIndirectObjects } from "../pdf-object-parser.js";
+import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { OutlineItem } from "../types.js";
 
 const ASCII_ENCODER = new TextEncoder();
 
 function decodeLatin1(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return out;
+  return decodeRawLatin1(bytes);
 }
 
 function encodeUtf16BeHex(text: string): string {
@@ -99,9 +97,15 @@ function buildOutlineNodes(
  */
 export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem[]): Uint8Array {
   if (outline.length === 0) return pdfBytes;
+  const fullText = decodeLatin1(pdfBytes);
+  if (hasTrailerEncryptEntry(fullText)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot inject outlines into an encrypted PDF directly; decrypt the document first.",
+    );
+  }
   const objects = parseIndirectObjects(pdfBytes);
   if (objects.length === 0) return pdfBytes;
-  const fullText = decodeLatin1(pdfBytes);
   const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
   if (!rootMatch?.[1]) return pdfBytes;
   const rootObjNum = Number.parseInt(rootMatch[1], 10);
@@ -132,8 +136,7 @@ export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem
   const allEntries: Array<{ num: number; gen: number; body: Uint8Array }> = objects.map((o) => ({
     num: o.objectNumber,
     gen: o.generationNumber,
-    body:
-      o.objectNumber === rootObjNum ? ASCII_ENCODER.encode(`\n${updatedCatalog}\n`) : o.bodyBytes,
+    body: o.objectNumber === rootObjNum ? encodeRawLatin1(`\n${updatedCatalog}\n`) : o.bodyBytes,
   }));
   allEntries.push({
     num: outlinesRootNum,
