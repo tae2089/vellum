@@ -81,6 +81,27 @@ export class LazyWasmOcrProvider implements OcrProvider {
   }
 }
 
+export function buildIdentityToUnicodeCmap(): string {
+  return [
+    "/CIDInit /ProcSet findresource begin",
+    "12 dict begin",
+    "begincmap",
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+    "/CMapName /Adobe-Identity-UCS def",
+    "/CMapType 2 def",
+    "1 begincodespacerange",
+    "<0000> <FFFF>",
+    "endcodespacerange",
+    "1 beginbfrange",
+    "<0000> <FFFF> <0000>",
+    "endbfrange",
+    "endcmap",
+    "CMapName currentdict /CMap defineresource pop",
+    "end",
+    "end",
+  ].join("\n");
+}
+
 export interface SearchablePdfOptions {
   /** Minimum word confidence in [0, 1] to burn into the text layer (default: 0.2). */
   minConfidence?: number;
@@ -98,27 +119,62 @@ function formatPdfTextOperand(text: string): string {
   return `<${encodeUtf16BeHex(text)}>`;
 }
 
+export interface OcrPageGeometry {
+  cropBox: [number, number, number, number];
+  rotation: 0 | 90 | 180 | 270;
+}
+
 /**
  * Generates a PDF content stream that renders OCR words using Text Rendering Mode `3`
  * (`3 Tr` — invisible, selectable, and searchable via Type0 Identity-H `/F_OCR`).
+ * Accounts for `/CropBox` and `/Rotate` when `geometry` is provided (#536).
  */
 export function buildInvisibleOcrTextStream(
   words: readonly OcrWordBox[],
   pageWidth: number,
   pageHeight: number,
   options: SearchablePdfOptions = {},
+  geometry?: OcrPageGeometry,
 ): string {
   const minConfidence = options.minConfidence ?? 0.2;
+  const [cx0, cy0, cx1, cy1] = geometry?.cropBox ?? [0, 0, pageWidth, pageHeight];
+  const cw = Math.max(1, cx1 - cx0);
+  const ch = Math.max(1, cy1 - cy0);
+  const rotation = geometry?.rotation ?? 0;
   const lines: string[] = [];
   for (const word of words) {
     const trimmed = word.text.trim();
     if (!trimmed) continue;
     if (word.confidence !== undefined && word.confidence < minConfidence) continue;
-    const x = (word.rect.left * pageWidth).toFixed(2);
-    const baselineY = ((1 - word.rect.top - word.rect.height) * pageHeight).toFixed(2);
-    const fontSize = Math.max(4, Math.min(72, word.rect.height * pageHeight * 0.85)).toFixed(2);
+    const { left: l, top: t, height: h } = word.rect;
+    let matrix: string;
+    let x: number;
+    let y: number;
+    let rawFontSize: number;
+    if (rotation === 90) {
+      matrix = "0 1 -1 0";
+      x = cx0 + (t + h) * cw;
+      y = cy0 + l * ch;
+      rawFontSize = h * cw * 0.85;
+    } else if (rotation === 180) {
+      matrix = "-1 0 0 -1";
+      x = cx0 + (1 - l) * cw;
+      y = cy0 + (t + h) * ch;
+      rawFontSize = h * ch * 0.85;
+    } else if (rotation === 270) {
+      matrix = "0 -1 1 0";
+      x = cx0 + (1 - t - h) * cw;
+      y = cy0 + (1 - l) * ch;
+      rawFontSize = h * cw * 0.85;
+    } else {
+      matrix = "1 0 0 1";
+      x = cx0 + l * cw;
+      y = cy0 + (1 - t - h) * ch;
+      rawFontSize = h * ch * 0.85;
+    }
+    const fontSize = Math.max(4, Math.min(72, rawFontSize)).toFixed(2);
     lines.push(
-      `BT /F_OCR ${fontSize} Tf 3 Tr 1 0 0 1 ${x} ${baselineY} Tm ${formatPdfTextOperand(trimmed)} Tj ET`,
+      `BT /F_OCR ${fontSize} Tf 3 Tr ${matrix} ${x.toFixed(2)} ${y.toFixed(2)} Tm ${formatPdfTextOperand(trimmed)} Tj ET`,
     );
   }
   return lines.join("\n");

@@ -3,7 +3,14 @@ import type { OcrPageResult } from "./ocr.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { buildInvisibleOcrTextStream, type SearchablePdfOptions } from "./searchable-pdf.js";
+import {
+  buildIdentityToUnicodeCmap,
+  buildInvisibleOcrTextStream,
+  type OcrPageGeometry,
+  type SearchablePdfOptions,
+} from "./searchable-pdf.js";
+
+export { buildIdentityToUnicodeCmap };
 
 export function decodeLatin1Bytes(bytes: Uint8Array): string {
   return decodeRawLatin1(bytes);
@@ -23,63 +30,92 @@ function parseRefList(raw: string): number[] {
     .filter((n) => n > 0);
 }
 
+function parsePdfBox(
+  body: string,
+  key: "MediaBox" | "CropBox",
+): [number, number, number, number] | undefined {
+  const m = new RegExp(`\\/${key}\\s*\\[\\s*([^\\]]+)\\]`).exec(body);
+  const nums = m?.[1]?.trim().split(/\s+/).map(Number) ?? [];
+  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return undefined;
+  return [
+    Math.min(nums[0], nums[2]),
+    Math.min(nums[1], nums[3]),
+    Math.max(nums[0], nums[2]),
+    Math.max(nums[1], nums[3]),
+  ];
+}
+
+function parsePdfRotate(body: string): (0 | 90 | 180 | 270) | undefined {
+  const m = /\/Rotate\s+(-?\d+)/.exec(body);
+  if (!m?.[1]) return undefined;
+  const norm = ((Number.parseInt(m[1], 10) % 360) + 360) % 360;
+  return norm === 90 || norm === 180 || norm === 270 ? norm : 0;
+}
+
+interface InheritedPageGeom {
+  mediaBox?: [number, number, number, number];
+  cropBox?: [number, number, number, number];
+  rotation?: 0 | 90 | 180 | 270;
+}
+
+interface OrderedPageMeta {
+  objNum: number;
+  dictBody: string;
+  geometry?: OcrPageGeometry;
+}
+
 function walkPageTree(
   objNum: number,
   objMap: ReadonlyMap<number, string>,
-  out: number[],
+  out: OrderedPageMeta[],
   visited: Set<number>,
+  inherited: InheritedPageGeom,
 ): void {
   if (visited.has(objNum)) return;
   visited.add(objNum);
   const body = objMap.get(objNum);
   if (!body) return;
+  const next: InheritedPageGeom = {
+    mediaBox: parsePdfBox(body, "MediaBox") ?? inherited.mediaBox,
+    cropBox: parsePdfBox(body, "CropBox") ?? inherited.cropBox,
+    rotation: parsePdfRotate(body) ?? inherited.rotation,
+  };
   if (/\/Type\s*\/Pages\b/.test(body)) {
     const kids = /\/Kids\s*\[([\s\S]*?)\]/.exec(body)?.[1];
     if (!kids) return;
-    for (const child of parseRefList(kids)) walkPageTree(child, objMap, out, visited);
+    for (const child of parseRefList(kids)) walkPageTree(child, objMap, out, visited, next);
     return;
   }
-  if (/\/Type\s*\/Page\b(?!s)/.test(body)) out.push(objNum);
+  if (/\/Type\s*\/Page\b(?!s)/.test(body)) {
+    const crop = next.cropBox ?? next.mediaBox;
+    const geometry: OcrPageGeometry | undefined = crop
+      ? { cropBox: crop, rotation: next.rotation ?? 0 }
+      : undefined;
+    out.push({ objNum, dictBody: body.trim(), geometry });
+  }
 }
 
 export function resolveOrderedPages(
   rootObjNum: number,
   objMap: ReadonlyMap<number, string>,
-): Array<{ objNum: number; dictBody: string }> {
-  const nums: number[] = [];
+): OrderedPageMeta[] {
+  const pages: OrderedPageMeta[] = [];
   const rootBody = objMap.get(rootObjNum) ?? "";
   const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R/.exec(rootBody)?.[1];
-  if (pagesRef) walkPageTree(Number.parseInt(pagesRef, 10), objMap, nums, new Set());
-  if (nums.length === 0) {
+  if (pagesRef) walkPageTree(Number.parseInt(pagesRef, 10), objMap, pages, new Set(), {});
+  if (pages.length === 0) {
     for (const [objNum, body] of objMap) {
-      if (/\/Type\s*\/Page\b(?!s)/.test(body)) nums.push(objNum);
+      if (/\/Type\s*\/Page\b(?!s)/.test(body)) {
+        const crop = parsePdfBox(body, "CropBox") ?? parsePdfBox(body, "MediaBox");
+        pages.push({
+          objNum,
+          dictBody: body.trim(),
+          geometry: crop ? { cropBox: crop, rotation: parsePdfRotate(body) ?? 0 } : undefined,
+        });
+      }
     }
   }
-  return nums
-    .map((objNum) => ({ objNum, dictBody: (objMap.get(objNum) ?? "").trim() }))
-    .filter((p) => p.dictBody.length > 0);
-}
-
-/** Builds a valid PDF `/ToUnicode` Identity-H CMap mapping 2-byte UTF-16BE codes to Unicode. */
-export function buildIdentityToUnicodeCmap(): string {
-  return [
-    "/CIDInit /ProcSet findresource begin",
-    "12 dict begin",
-    "begincmap",
-    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
-    "/CMapName /Adobe-Identity-UCS def",
-    "/CMapType 2 def",
-    "1 begincodespacerange",
-    "<0000> <FFFF>",
-    "endcodespacerange",
-    "1 beginbfrange",
-    "<0000> <FFFF> <0000>",
-    "endbfrange",
-    "endcmap",
-    "CMapName currentdict /CMap defineresource pop",
-    "end",
-    "end",
-  ].join("\n");
+  return pages.filter((p) => p.dictBody.length > 0);
 }
 
 function attachFontInsideResources(
@@ -161,16 +197,22 @@ function attachOcrOverlay(
   dictBody: string,
   ocrStreamObjNum: number,
   fontObjNum: number,
+  qObjNum: number,
+  endQObjNum: number,
   objMap: ReadonlyMap<number, string>,
   pushObj: (objNum: number, body: string) => void,
 ): void {
   let updated = dictBody;
+  // Wrap existing content streams in `q` / `Q` so prior CTM changes never skew OCR text (#536).
   if (/\/Contents\s*\[/.test(updated)) {
-    updated = updated.replace(/\/Contents\s*\[([^\]]*)\]/, `/Contents [$1 ${ocrStreamObjNum} 0 R]`);
+    updated = updated.replace(
+      /\/Contents\s*\[([^\]]*)\]/,
+      `/Contents [${qObjNum} 0 R $1 ${endQObjNum} 0 R ${ocrStreamObjNum} 0 R]`,
+    );
   } else if (/\/Contents\s+\d+\s+\d+\s+R/.test(updated)) {
     updated = updated.replace(
       /\/Contents\s+(\d+\s+\d+\s+R)/,
-      `/Contents [$1 ${ocrStreamObjNum} 0 R]`,
+      `/Contents [${qObjNum} 0 R $1 ${endQObjNum} 0 R ${ocrStreamObjNum} 0 R]`,
     );
   } else {
     const closeIdx = updated.lastIndexOf(">>");
@@ -204,7 +246,7 @@ function writeOcrType0Font(
 
 function appendOcrPages(
   nonEmptyPages: readonly OcrPageResult[],
-  pageMetas: readonly { objNum: number; dictBody: string }[],
+  pageMetas: readonly OrderedPageMeta[],
   pageSizes: readonly { width: number; height: number }[],
   options: SearchablePdfOptions,
   fontObjNum: number,
@@ -212,6 +254,10 @@ function appendOcrPages(
   allocObjNum: () => number,
   pushObj: (objNum: number, body: string) => void,
 ): number {
+  const qObjNum = allocObjNum();
+  pushObj(qObjNum, "<< /Length 2 >>\nstream\nq\n\nendstream");
+  const endQObjNum = allocObjNum();
+  pushObj(endQObjNum, "<< /Length 3 >>\nstream\n\nQ\n\nendstream");
   let attached = 0;
   for (const ocrPage of nonEmptyPages) {
     const meta = pageMetas[ocrPage.pageIndex];
@@ -222,11 +268,26 @@ function appendOcrPages(
       );
     }
     const size = pageSizes[ocrPage.pageIndex] ?? { width: 612, height: 792 };
-    const streamText = buildInvisibleOcrTextStream(ocrPage.words, size.width, size.height, options);
+    const streamText = buildInvisibleOcrTextStream(
+      ocrPage.words,
+      size.width,
+      size.height,
+      options,
+      meta.geometry,
+    );
     if (!streamText) continue;
     const streamObjNum = allocObjNum();
     pushObj(streamObjNum, `<< /Length ${streamText.length} >>\nstream\n${streamText}\nendstream`);
-    attachOcrOverlay(meta.objNum, meta.dictBody, streamObjNum, fontObjNum, objMap, pushObj);
+    attachOcrOverlay(
+      meta.objNum,
+      meta.dictBody,
+      streamObjNum,
+      fontObjNum,
+      qObjNum,
+      endQObjNum,
+      objMap,
+      pushObj,
+    );
     attached += 1;
   }
   return attached;

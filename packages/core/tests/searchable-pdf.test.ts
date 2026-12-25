@@ -111,7 +111,7 @@ describe("searchable-pdf & LazyWasmOcrProvider", () => {
     expect(text).toContain("/ToUnicode");
     expect(text).toContain("3 Tr");
     expect(text).toContain("<00530065006100720063006800610062006C00650054006F006B0065006E> Tj");
-    expect(text).toContain("/Contents [4 0 R 8 0 R]");
+    expect(text).toContain("/Contents [8 0 R 4 0 R 9 0 R 10 0 R]");
     expect(text).toContain("/Resources << /Font << /F_OCR 7 0 R >> >>");
     expect(text).toContain("/Prev 120");
     expect(text.trimEnd().endsWith("%%EOF")).toBe(true);

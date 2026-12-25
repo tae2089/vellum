@@ -38,7 +38,22 @@ describe("vellum-diff-viewer", () => {
 
     const overlayHtml = renderToString(renderDiffContent("overlay", textDiff, "V1", "V2"));
     expect(overlayHtml).toContain('data-mode="overlay"');
+    expect(overlayHtml).toContain("data-diff-unit=line");
     expect(overlayHtml).toContain("op-delete");
     expect(overlayHtml).toContain("op-insert");
+  });
+
+  it("preserves single-line word flow in side-by-side and line breaks in overlay (#544)", () => {
+    const singleLine = diffPageTexts("서울 부산 대구", "서울 인천 대구");
+    const sideSingle = renderToString(renderDiffContent("side-by-side", singleLine, "V1", "V2"));
+    expect(sideSingle).toContain("data-diff-unit=word");
+    expect(sideSingle).toContain('class="word-flow"');
+    expect(sideSingle).not.toContain('class="line ');
+
+    const multiLine = diffPageTexts("서울\n\n부산\n대구", "서울\n\n인천\n대구");
+    const overlayMulti = renderToString(renderDiffContent("overlay", multiLine, "V1", "V2"));
+    expect(overlayMulti).toContain("data-diff-unit=line");
+    expect(overlayMulti).toContain('class="line op-equal"');
+    expect(overlayMulti).toContain("\u00A0"); // preserves blank line
   });
 });

@@ -1,40 +1,11 @@
 //! Lightweight, zero-dependency Unicode regex matcher supporting literals, `.`,
-//! `\d`, `\w`, `\s`, escapes, character classes `[abc]` / `[a-z]` / `[^...]`,
-//! quantifiers (`*`, `+`, `?`), alternation (`|`), and anchors (`^`, `$`).
+//! `\d`/`\D`, `\w`/`\W`, `\s`/`\S`, `\b`/`\B`, escapes, character classes with escapes,
+//! quantifiers (`*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`), groups `(...)`/`(?:...)`,
+//! alternation (`|`), and multiline anchors (`^`, `$`).
 
-#[derive(Debug, Clone)]
-enum Atom {
-    Any,
-    Literal(char),
-    Digit,
-    Word,
-    Space,
-    Class {
-        negated: bool,
-        ranges: Vec<(char, char)>,
-    },
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Quant {
-    Once,
-    Optional,
-    ZeroOrMore,
-    OneOrMore,
-}
-
-#[derive(Debug, Clone)]
-struct Piece {
-    atom: Atom,
-    quant: Quant,
-}
-
-#[derive(Debug, Clone)]
-struct Branch {
-    anchor_start: bool,
-    anchor_end: bool,
-    pieces: Vec<Piece>,
-}
+use crate::mini_regex_parse::{
+    Atom, Branch, ClassItem, Piece, Quant, fold_char, parse_alternation,
+};
 
 #[derive(Debug, Clone)]
 pub struct MiniRegex {
@@ -42,235 +13,175 @@ pub struct MiniRegex {
     case_sensitive: bool,
 }
 
-fn fold_char(ch: char, case_sensitive: bool) -> char {
-    if case_sensitive {
-        ch
-    } else {
-        ch.to_lowercase().next().unwrap_or(ch)
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn is_word_boundary(haystack: &[char], pos: usize) -> bool {
+    let left = pos > 0 && is_word_char(haystack[pos - 1]);
+    let right = pos < haystack.len() && is_word_char(haystack[pos]);
+    left != right
+}
+
+fn matches_class_item(item: &ClassItem, raw: char, folded: char) -> bool {
+    match item {
+        ClassItem::Range(lo, hi) => folded >= *lo && folded <= *hi,
+        ClassItem::Digit => raw.is_ascii_digit(),
+        ClassItem::NonDigit => !raw.is_ascii_digit(),
+        ClassItem::Word => is_word_char(raw),
+        ClassItem::NonWord => !is_word_char(raw),
+        ClassItem::Space => raw.is_whitespace(),
+        ClassItem::NonSpace => !raw.is_whitespace(),
     }
 }
 
-impl Atom {
-    fn matches(&self, ch: char, case_sensitive: bool) -> bool {
-        let c = fold_char(ch, case_sensitive);
-        match self {
-            Self::Any => ch != '\n',
-            Self::Literal(expected) => c == *expected,
-            Self::Digit => ch.is_ascii_digit(),
-            Self::Word => ch.is_alphanumeric() || ch == '_',
-            Self::Space => ch.is_whitespace(),
-            Self::Class { negated, ranges } => {
-                let hit = ranges.iter().any(|(lo, hi)| c >= *lo && c <= *hi);
-                if *negated { !hit } else { hit }
-            }
+fn matches_char_atom(atom: &Atom, ch: char, case_sensitive: bool) -> bool {
+    let c = fold_char(ch, case_sensitive);
+    match atom {
+        Atom::Any => ch != '\n',
+        Atom::Literal(expected) => c == *expected,
+        Atom::Digit => ch.is_ascii_digit(),
+        Atom::NonDigit => !ch.is_ascii_digit(),
+        Atom::Word => is_word_char(ch),
+        Atom::NonWord => !is_word_char(ch),
+        Atom::Space => ch.is_whitespace(),
+        Atom::NonSpace => !ch.is_whitespace(),
+        Atom::Class { negated, items } => {
+            let hit = items.iter().any(|it| matches_class_item(it, ch, c));
+            if *negated { !hit } else { hit }
         }
+        Atom::WordBoundary
+        | Atom::NonWordBoundary
+        | Atom::StartAnchor
+        | Atom::EndAnchor
+        | Atom::Group(_) => false,
     }
 }
 
-fn parse_escape(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Option<Atom> {
-    let ch = *chars.get(*idx)?;
-    *idx += 1;
-    Some(match ch {
-        'd' => Atom::Digit,
-        'w' => Atom::Word,
-        's' => Atom::Space,
-        other => Atom::Literal(fold_char(other, case_sensitive)),
-    })
+fn match_zero_width(atom: &Atom, haystack: &[char], pos: usize) -> Option<bool> {
+    match atom {
+        Atom::WordBoundary => Some(is_word_boundary(haystack, pos)),
+        Atom::NonWordBoundary => Some(!is_word_boundary(haystack, pos)),
+        Atom::StartAnchor => Some(pos == 0 || haystack[pos - 1] == '\n'),
+        Atom::EndAnchor => Some(pos == haystack.len() || haystack[pos] == '\n'),
+        _ => None,
+    }
 }
 
-fn parse_class(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Option<Atom> {
-    let negated = chars.get(*idx) == Some(&'^');
-    if negated {
-        *idx += 1;
-    }
-    let mut ranges = Vec::new();
-    while *idx < chars.len() && chars[*idx] != ']' {
-        let start = if chars[*idx] == '\\' {
-            *idx += 1;
-            let escaped = *chars.get(*idx)?;
-            *idx += 1;
-            fold_char(escaped, case_sensitive)
-        } else {
-            let c = fold_char(chars[*idx], case_sensitive);
-            *idx += 1;
-            c
-        };
-        if chars.get(*idx) == Some(&'-') && chars.get(*idx + 1).is_some_and(|c| *c != ']') {
-            *idx += 1;
-            let end = fold_char(chars[*idx], case_sensitive);
-            *idx += 1;
-            ranges.push((start.min(end), start.max(end)));
-        } else {
-            ranges.push((start, start));
+fn match_group_repeat(
+    branches: &[Branch],
+    quant: Quant,
+    done: usize,
+    rest: &[Piece],
+    haystack: &[char],
+    pos: usize,
+    case_sensitive: bool,
+) -> Option<usize> {
+    let limit = quant.max.unwrap_or(haystack.len().saturating_add(1));
+    if done < limit {
+        for branch in branches {
+            if let Some(mid) = match_pieces(&branch.pieces, haystack, pos, case_sensitive) {
+                // Guard against zero-length infinite loops.
+                if mid > pos {
+                    if let Some(end) = match_group_repeat(
+                        branches,
+                        quant,
+                        done + 1,
+                        rest,
+                        haystack,
+                        mid,
+                        case_sensitive,
+                    ) {
+                        return Some(end);
+                    }
+                } else if done + 1 >= quant.min
+                    && let Some(end) = match_pieces(rest, haystack, pos, case_sensitive)
+                {
+                    return Some(end);
+                }
+            }
         }
     }
-    if chars.get(*idx) != Some(&']') {
-        return None;
+    if done >= quant.min {
+        return match_pieces(rest, haystack, pos, case_sensitive);
     }
-    *idx += 1;
-    Some(Atom::Class { negated, ranges })
-}
-
-fn parse_branch(chars: &[char], case_sensitive: bool) -> Option<Branch> {
-    let mut idx = 0;
-    let anchor_start = chars.first() == Some(&'^');
-    if anchor_start {
-        idx += 1;
-    }
-    let mut anchor_end = false;
-    let mut pieces = Vec::new();
-
-    while idx < chars.len() {
-        let ch = chars[idx];
-        if ch == '$' && idx + 1 == chars.len() {
-            anchor_end = true;
-            break;
-        }
-        let atom = match ch {
-            '.' => {
-                idx += 1;
-                Atom::Any
-            }
-            '\\' => {
-                idx += 1;
-                parse_escape(chars, &mut idx, case_sensitive)?
-            }
-            '[' => {
-                idx += 1;
-                parse_class(chars, &mut idx, case_sensitive)?
-            }
-            other => {
-                idx += 1;
-                Atom::Literal(fold_char(other, case_sensitive))
-            }
-        };
-        let quant = match chars.get(idx) {
-            Some('?') => {
-                idx += 1;
-                Quant::Optional
-            }
-            Some('*') => {
-                idx += 1;
-                Quant::ZeroOrMore
-            }
-            Some('+') => {
-                idx += 1;
-                Quant::OneOrMore
-            }
-            _ => Quant::Once,
-        };
-        pieces.push(Piece { atom, quant });
-    }
-
-    Some(Branch {
-        anchor_start,
-        anchor_end,
-        pieces,
-    })
-}
-
-fn split_alternation(pattern: &str) -> Vec<Vec<char>> {
-    let mut branches = Vec::new();
-    let mut current = Vec::new();
-    let mut escaped = false;
-    let mut in_class = false;
-
-    for ch in pattern.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' => {
-                escaped = true;
-                current.push(ch);
-            }
-            '[' => {
-                in_class = true;
-                current.push(ch);
-            }
-            ']' => {
-                in_class = false;
-                current.push(ch);
-            }
-            '|' if !in_class => {
-                branches.push(std::mem::take(&mut current));
-            }
-            _ => current.push(ch),
-        }
-    }
-    branches.push(current);
-    branches
+    None
 }
 
 fn match_pieces(
     pieces: &[Piece],
     haystack: &[char],
     pos: usize,
-    anchor_end: bool,
     case_sensitive: bool,
 ) -> Option<usize> {
     let Some((first, rest)) = pieces.split_first() else {
-        if anchor_end && pos != haystack.len() {
-            return None;
-        }
         return Some(pos);
     };
-
-    match first.quant {
-        Quant::Once => {
-            let ch = *haystack.get(pos)?;
-            if first.atom.matches(ch, case_sensitive) {
-                match_pieces(rest, haystack, pos + 1, anchor_end, case_sensitive)
-            } else {
-                None
-            }
-        }
-        Quant::Optional => {
-            if let Some(&ch) = haystack.get(pos)
-                && first.atom.matches(ch, case_sensitive)
-                && let Some(end) = match_pieces(rest, haystack, pos + 1, anchor_end, case_sensitive)
-            {
-                return Some(end);
-            }
-            match_pieces(rest, haystack, pos, anchor_end, case_sensitive)
-        }
-        Quant::ZeroOrMore | Quant::OneOrMore => {
-            let min = usize::from(matches!(first.quant, Quant::OneOrMore));
-            let mut max = 0;
-            while let Some(&ch) = haystack.get(pos + max) {
-                if first.atom.matches(ch, case_sensitive) {
-                    max += 1;
-                } else {
-                    break;
-                }
-            }
-            for count in (min..=max).rev() {
-                if let Some(end) =
-                    match_pieces(rest, haystack, pos + count, anchor_end, case_sensitive)
-                {
-                    return Some(end);
-                }
-            }
+    if let Some(ok) = match_zero_width(&first.atom, haystack, pos) {
+        return if ok {
+            match_pieces(rest, haystack, pos, case_sensitive)
+        } else {
             None
+        };
+    }
+    if let Atom::Group(branches) = &first.atom {
+        return match_group_repeat(
+            branches,
+            first.quant,
+            0,
+            rest,
+            haystack,
+            pos,
+            case_sensitive,
+        );
+    }
+    let min = first.quant.min;
+    let max_limit = first
+        .quant
+        .max
+        .unwrap_or(haystack.len().saturating_sub(pos));
+    let mut max = 0usize;
+    while max < max_limit {
+        let Some(&ch) = haystack.get(pos + max) else {
+            break;
+        };
+        if matches_char_atom(&first.atom, ch, case_sensitive) {
+            max += 1;
+        } else {
+            break;
         }
     }
+    if max < min {
+        return None;
+    }
+    for count in (min..=max).rev() {
+        if let Some(end) = match_pieces(rest, haystack, pos + count, case_sensitive) {
+            return Some(end);
+        }
+    }
+    None
 }
 
 impl MiniRegex {
-    pub fn compile(pattern: &str, case_sensitive: bool) -> Option<Self> {
+    pub fn try_compile(pattern: &str, case_sensitive: bool) -> Result<Self, String> {
         if pattern.is_empty() {
-            return None;
+            return Err("empty regex pattern".to_string());
         }
-        let mut branches = Vec::new();
-        for part in split_alternation(pattern) {
-            branches.push(parse_branch(&part, case_sensitive)?);
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut idx = 0;
+        let branches = parse_alternation(&chars, &mut idx, case_sensitive, false)?;
+        if idx != chars.len() {
+            return Err(format!("unexpected trailing syntax at index {idx}"));
         }
-        Some(Self {
+        Ok(Self {
             branches,
             case_sensitive,
         })
+    }
+
+    #[allow(dead_code)]
+    pub fn compile(pattern: &str, case_sensitive: bool) -> Option<Self> {
+        Self::try_compile(pattern, case_sensitive).ok()
     }
 
     pub fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
@@ -279,16 +190,8 @@ impl MiniRegex {
         while pos <= chars.len() {
             let mut best_end: Option<usize> = None;
             for branch in &self.branches {
-                if branch.anchor_start && pos != 0 {
-                    continue;
-                }
-                if let Some(end) = match_pieces(
-                    &branch.pieces,
-                    chars,
-                    pos,
-                    branch.anchor_end,
-                    self.case_sensitive,
-                ) && end > pos
+                if let Some(end) = match_pieces(&branch.pieces, chars, pos, self.case_sensitive)
+                    && end > pos
                     && best_end.is_none_or(|prev| end > prev)
                 {
                     best_end = Some(end);

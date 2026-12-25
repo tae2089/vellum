@@ -99,11 +99,44 @@ export function runWorkerSaveDocument(
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) return passthrough;
   const rawPdfBytes = bakeFn();
-  const scrubbed = scrubFn(new Uint8Array(rawPdfBytes)).buffer as ArrayBuffer;
-  const maybeOpt = options?.optimize
-    ? (optimizeFn(new Uint8Array(scrubbed), options.optimize).buffer as ArrayBuffer)
-    : scrubbed;
-  return exportWithOptionalEncryption(pdfium, docHandle, maybeOpt, options, runtime.getPassword());
+  const rawBytes = new Uint8Array(rawPdfBytes);
+  const pwd = runtime.getPassword();
+  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(rawBytes));
+  let plainBytes: Uint8Array = rawBytes;
+  if (isEncrypted) {
+    // Decrypt before scrubbing redacted AcroForm fields so encrypted saves never fail (#540).
+    try {
+      plainBytes = scrubFn(rawBytes);
+    } catch {
+      const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
+      plainBytes = scrubFn(decrypted);
+      const reEncryptOpts = options?.encryption ?? (pwd ? { userPassword: pwd } : undefined);
+      const maybeOpt = options?.optimize ? optimizeFn(plainBytes, options.optimize) : plainBytes;
+      return exportWithOptionalEncryption(
+        pdfium,
+        docHandle,
+        maybeOpt.buffer.slice(
+          maybeOpt.byteOffset,
+          maybeOpt.byteOffset + maybeOpt.byteLength,
+        ) as ArrayBuffer,
+        reEncryptOpts ? { ...options, encryption: reEncryptOpts } : options,
+        pwd,
+      );
+    }
+  } else {
+    plainBytes = scrubFn(rawBytes);
+  }
+  const maybeOpt = options?.optimize ? optimizeFn(plainBytes, options.optimize) : plainBytes;
+  return exportWithOptionalEncryption(
+    pdfium,
+    docHandle,
+    maybeOpt.buffer.slice(
+      maybeOpt.byteOffset,
+      maybeOpt.byteOffset + maybeOpt.byteLength,
+    ) as ArrayBuffer,
+    options,
+    pwd,
+  );
 }
 
 /**

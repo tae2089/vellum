@@ -7,6 +7,7 @@ export interface TextDiffOp {
 
 export interface PageTextDiffResult {
   pageIndex: number;
+  unit?: "line" | "word";
   ops: TextDiffOp[];
   addedCount: number;
   removedCount: number;
@@ -33,17 +34,19 @@ const MAX_LCS_CELLS = 250_000;
 function splitDiffUnits(
   beforeText: string,
   afterText: string,
-): { before: string[]; after: string[] } {
+): { unit: "line" | "word"; before: string[]; after: string[] } {
   const normBefore = beforeText.replace(/\r\n/g, "\n");
   const normAfter = afterText.replace(/\r\n/g, "\n");
   const useLineMode = normBefore.includes("\n") || normAfter.includes("\n");
   if (useLineMode) {
     return {
+      unit: "line",
       before: normBefore ? normBefore.split("\n") : [],
       after: normAfter ? normAfter.split("\n") : [],
     };
   }
   return {
+    unit: "word",
     before: normBefore ? normBefore.split(/(\s+)/).filter((part) => part.length > 0) : [],
     after: normAfter ? normAfter.split(/(\s+)/).filter((part) => part.length > 0) : [],
   };
@@ -188,7 +191,7 @@ export function diffPageTexts(
   afterText: string,
   pageIndex = 0,
 ): PageTextDiffResult {
-  const { before, after } = splitDiffUnits(beforeText, afterText);
+  const { unit, before, after } = splitDiffUnits(beforeText, afterText);
   const ops = computeLcsOps(before, after);
 
   let addedCount = 0;
@@ -202,6 +205,7 @@ export function diffPageTexts(
   const total = addedCount + removedCount + unchangedCount;
   return {
     pageIndex,
+    unit,
     ops,
     addedCount,
     removedCount,

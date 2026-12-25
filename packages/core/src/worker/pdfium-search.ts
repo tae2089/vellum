@@ -108,6 +108,125 @@ function collectMatchRects(
   return mergeAdjacentLineRects(rects);
 }
 
+function isWs(ch: string): boolean {
+  return /\s/.test(ch);
+}
+
+function newlineLenAt(raw: string, pos: number): number {
+  if (raw[pos] === "\r" && raw[pos + 1] === "\n") return 2;
+  return raw[pos] === "\n" ? 1 : 0;
+}
+
+function skipLengthAt(raw: string, i: number): number {
+  if (i === 0 || isWs(raw[i - 1])) return 0;
+  if (raw[i] === "-") {
+    const nl = newlineLenAt(raw, i + 1);
+    const nextIdx = i + 1 + nl;
+    return nl > 0 && nextIdx < raw.length && !isWs(raw[nextIdx]) ? 1 + nl : 0;
+  }
+  const nl = newlineLenAt(raw, i);
+  return nl > 0 && i + nl < raw.length && !isWs(raw[i + nl]) ? nl : 0;
+}
+
+/**
+ * Collapses hyphenated (`-\r?\n`) and bare (`\r?\n`) line breaks between non-whitespace
+ * characters so cross-line words like `HONGGIL\r\nDONG`, `계약\r\n서`, and `inter-\nnational`
+ * match and return UTF-16 ranges spanning both lines (#505).
+ */
+export function buildLineBreakCollapsed(raw: string): { text: string; map: number[] } {
+  let text = "";
+  const map: number[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    const skip = skipLengthAt(raw, i);
+    if (skip > 0) {
+      i += skip;
+      continue;
+    }
+    text += raw[i];
+    map.push(i);
+    i += 1;
+  }
+  return { text, map };
+}
+
+export function findCrossLineRanges(
+  raw: string,
+  regex: RegExp,
+  requireLineBreak = true,
+): Array<{ start: number; length: number }> {
+  const { text, map } = buildLineBreakCollapsed(raw);
+  if (requireLineBreak && text.length === raw.length) return [];
+  const out: Array<{ start: number; length: number }> = [];
+  const flags = regex.flags.includes("g") ? regex.flags : `${regex.flags}g`;
+  const re = new RegExp(regex.source, flags);
+  let m = re.exec(text);
+  while (m !== null) {
+    if (m[0].length === 0) {
+      if (m.index >= text.length) break;
+      re.lastIndex = m.index + 1;
+    } else {
+      const start = map[m.index] ?? 0;
+      const end = (map[m.index + m[0].length - 1] ?? start) + 1;
+      const spansBreak = /[\r\n]/.test(raw.slice(start, end));
+      if (!requireLineBreak || spansBreak) {
+        out.push({ start, length: end - start });
+      }
+    }
+    m = re.exec(text);
+  }
+  return out;
+}
+
+export function readPageTextString(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+): string {
+  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
+  if (!page) return "";
+  const textPage = pdfium._FPDFText_LoadPage(page);
+  if (!textPage) {
+    pdfium._FPDF_ClosePage(page);
+    return "";
+  }
+  try {
+    const count = pdfium._FPDFText_CountChars(textPage);
+    let out = "";
+    for (let i = 0; i < count; i++) {
+      out += String.fromCharCode(pdfium._FPDFText_GetUnicode(textPage, i));
+    }
+    return out;
+  } finally {
+    pdfium._FPDFText_ClosePage(textPage);
+    pdfium._FPDF_ClosePage(page);
+  }
+}
+
+function appendCrossLineMatches(
+  pdfium: PdfiumModule,
+  page: number,
+  textPage: number,
+  pageInfo: PageInfo,
+  rectPtr: number,
+  crossLineRegex: RegExp,
+  seen: Set<string>,
+  matches: SearchMatch[],
+): void {
+  const count = pdfium._FPDFText_CountChars(textPage);
+  if (count <= 0) return;
+  let raw = "";
+  for (let i = 0; i < count; i++)
+    raw += String.fromCharCode(pdfium._FPDFText_GetUnicode(textPage, i));
+  for (const r of findCrossLineRanges(raw, crossLineRegex, true)) {
+    const key = `${r.start}:${r.length}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rects = collectMatchRects(pdfium, page, textPage, r.start, r.length, rectPtr, pageInfo);
+    if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
+  }
+}
+
 function searchSinglePage(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -115,39 +234,39 @@ function searchSinglePage(
   queryPtr: number,
   flags: number,
   rectPtr: number,
+  crossLineRegex: RegExp,
 ): SearchMatch[] {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
-  if (!page) {
-    return [];
-  }
+  if (!page) return [];
   const textPage = pdfium._FPDFText_LoadPage(page);
   if (!textPage) {
     pdfium._FPDF_ClosePage(page);
     return [];
   }
-
   const findHandle = pdfium._FPDFText_FindStart(textPage, queryPtr, flags, 0);
-  if (!findHandle) {
-    pdfium._FPDFText_ClosePage(textPage);
-    pdfium._FPDF_ClosePage(page);
-    return [];
-  }
-
   const matches: SearchMatch[] = [];
+  const seen = new Set<string>();
   try {
-    while (pdfium._FPDFText_FindNext(findHandle)) {
+    while (findHandle && pdfium._FPDFText_FindNext(findHandle)) {
       const startIndex = pdfium._FPDFText_GetSchResultIndex(findHandle);
       const count = pdfium._FPDFText_GetSchCount(findHandle);
-      if (count <= 0) {
-        continue;
-      }
+      if (count <= 0) continue;
+      seen.add(`${startIndex}:${count}`);
       const rects = collectMatchRects(pdfium, page, textPage, startIndex, count, rectPtr, pageInfo);
-      if (rects.length > 0) {
-        matches.push({ pageIndex: pageInfo.pageIndex, rects });
-      }
+      if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
     }
+    appendCrossLineMatches(
+      pdfium,
+      page,
+      textPage,
+      pageInfo,
+      rectPtr,
+      crossLineRegex,
+      seen,
+      matches,
+    );
   } finally {
-    pdfium._FPDFText_FindClose(findHandle);
+    if (findHandle) pdfium._FPDFText_FindClose(findHandle);
     pdfium._FPDFText_ClosePage(textPage);
     pdfium._FPDF_ClosePage(page);
   }
@@ -191,13 +310,17 @@ export function searchDocument(
   }
 
   const flags = options?.caseSensitive ? FPDF_MATCHCASE : 0;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const crossLineRegex = new RegExp(escaped, options?.caseSensitive ? "g" : "gi");
   const queryPtr = allocUtf16LeString(pdfium, trimmed);
   const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
   const matches: SearchMatch[] = [];
 
   try {
     for (const pageInfo of pages) {
-      matches.push(...searchSinglePage(pdfium, docHandle, pageInfo, queryPtr, flags, rectPtr));
+      matches.push(
+        ...searchSinglePage(pdfium, docHandle, pageInfo, queryPtr, flags, rectPtr, crossLineRegex),
+      );
     }
   } finally {
     pdfium._free(rectPtr);

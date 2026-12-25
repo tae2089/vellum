@@ -102,10 +102,11 @@ mod tests {
         unsafe {
             assert_eq!(vellum_rs_index_set_page(index, 2, text.as_ptr()), 1);
 
-            let empty_ptr = vellum_rs_index_search_json(index, query.as_ptr());
-            let empty_json = CStr::from_ptr(empty_ptr).to_str().expect("json");
-            assert_eq!(empty_json, "[]");
-            vellum_rs_free_string(empty_ptr);
+            let quant_ptr = vellum_rs_index_search_json(index, query.as_ptr());
+            let quant_json = CStr::from_ptr(quant_ptr).to_str().expect("json");
+            assert!(quant_json.contains("\"pageIndex\":2"));
+            assert!(quant_json.contains("2026-12-24"));
+            vellum_rs_free_string(quant_ptr);
 
             let hit_ptr = vellum_rs_index_search_json(index, simple.as_ptr());
             let hit_json = CStr::from_ptr(hit_ptr).to_str().expect("json");

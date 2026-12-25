@@ -32,11 +32,19 @@ export function renderDiffContent(
   if (!textDiff || textDiff.ops.length === 0) {
     return html`<div class="empty">No text differences to display.</div>`;
   }
+  const isLineMode = textDiff.unit
+    ? textDiff.unit === "line"
+    : !textDiff.ops.some((op) => /^\s+$/.test(op.value));
+
+  const renderOps = (ops: PageTextDiffResult["ops"]) =>
+    isLineMode
+      ? ops.map((op) => html`<div class="line op-${op.kind}">${op.value || "\u00A0"}</div>`)
+      : html`<div class="word-flow">${ops.map((op) => html`<span class="op op-${op.kind}">${op.value}</span>`)}</div>`;
 
   if (mode === "overlay") {
     return html`
-      <div class="overlay-diff" data-mode="overlay">
-        ${textDiff.ops.map((op) => html`<span class="op op-${op.kind}">${op.value}</span>`)}
+      <div class="overlay-diff" data-mode="overlay" data-diff-unit=${isLineMode ? "line" : "word"}>
+        ${renderOps(textDiff.ops)}
       </div>
     `;
   }
@@ -44,18 +52,14 @@ export function renderDiffContent(
   const leftOps = textDiff.ops.filter((op) => op.kind !== "insert");
   const rightOps = textDiff.ops.filter((op) => op.kind !== "delete");
   return html`
-    <div class="side-by-side" data-mode="side-by-side">
+    <div class="side-by-side" data-mode="side-by-side" data-diff-unit=${isLineMode ? "line" : "word"}>
       <section class="diff-col" data-side="before">
         <header>${beforeLabel}</header>
-        <div class="col-body">
-          ${leftOps.map((op) => html`<div class="line op-${op.kind}">${op.value}</div>`)}
-        </div>
+        <div class="col-body">${renderOps(leftOps)}</div>
       </section>
       <section class="diff-col" data-side="after">
         <header>${afterLabel}</header>
-        <div class="col-body">
-          ${rightOps.map((op) => html`<div class="line op-${op.kind}">${op.value}</div>`)}
-        </div>
+        <div class="col-body">${renderOps(rightOps)}</div>
       </section>
     </div>
   `;
@@ -167,10 +171,19 @@ export class VellumDiffViewerElement extends LitElement {
       color: #7f1d1d;
       text-decoration: line-through;
     }
-    .overlay-diff .op {
+    .overlay-diff .op,
+    .word-flow .op {
       display: inline;
+      white-space: pre-wrap;
       padding: 1px 2px;
       border-radius: 2px;
+    }
+    .word-flow {
+      white-space: pre-wrap;
+    }
+    .line {
+      white-space: pre-wrap;
+      min-height: 1.5em;
     }
     .empty {
       padding: 16px;

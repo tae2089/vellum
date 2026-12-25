@@ -1,5 +1,6 @@
+import { buildOfficeSearchRegex } from "../adapters/office-adapter.js";
 import type { PageInfo, SearchOptions, SearchResult } from "../types.js";
-import { collectCharRangeRects } from "./pdfium-search.js";
+import { collectCharRangeRects, findCrossLineRanges, readPageTextString } from "./pdfium-search.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked } from "./wasm-memory.js";
 
@@ -69,6 +70,45 @@ export function querySearchIndex(
   }
 }
 
+function searchRegexWithJs(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: PageInfo[],
+  query: string,
+  options?: SearchOptions,
+): SearchResult {
+  const regex = buildOfficeSearchRegex(query, options);
+  if (!regex) return { query: query.trim(), matches: [] };
+  const matches: SearchResult["matches"] = [];
+  for (const pageInfo of pages) {
+    const raw = readPageTextString(pdfium, docHandle, pageInfo.pageIndex);
+    if (!raw) continue;
+    const seen = new Set<string>();
+    const addRange = (start: number, len: number) => {
+      const key = `${start}:${len}`;
+      if (len <= 0 || seen.has(key)) return;
+      seen.add(key);
+      const rects = collectCharRangeRects(pdfium, docHandle, pageInfo, start, len);
+      if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
+    };
+    regex.lastIndex = 0;
+    let m = regex.exec(raw);
+    while (m !== null) {
+      if (m[0].length === 0) {
+        regex.lastIndex = m.index + 1;
+      } else {
+        addRange(m.index, m[0].length);
+      }
+      if (m.index >= raw.length) break;
+      m = regex.exec(raw);
+    }
+    for (const r of findCrossLineRanges(raw, regex, true)) {
+      addRange(r.start, r.length);
+    }
+  }
+  return { query: query.trim(), matches };
+}
+
 export function searchWithRustIndex(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -80,6 +120,11 @@ export function searchWithRustIndex(
   query: string,
   options?: SearchOptions,
 ): SearchResult {
+  // Always run JS regex engine for PDF regex queries so PDF and Office share identical
+  // syntax ({n,m}, groups, \b, \D/\W/\S, [\d-], ^/$ multiline) and error reporting (#504, #505).
+  if (options?.regex) {
+    return searchRegexWithJs(pdfium, docHandle, pages, query, options);
+  }
   for (const pageInfo of pages) {
     if (!indexedPages.has(pageInfo.pageIndex)) {
       ensurePageText(pageInfo.pageIndex);
