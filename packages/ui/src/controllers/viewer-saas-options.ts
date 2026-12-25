@@ -1,0 +1,91 @@
+export interface SaasViewerOptions {
+  disableForms: boolean;
+  disableTextSelection: boolean;
+  keepSelectedTool: boolean;
+  disableContextMenu: boolean;
+  redactionFillColor: string;
+  redactionOutlineColor: string;
+}
+
+export const DEFAULT_SAAS_VIEWER_OPTIONS: SaasViewerOptions = {
+  disableForms: false,
+  disableTextSelection: false,
+  keepSelectedTool: false,
+  disableContextMenu: false,
+  redactionFillColor: "#000000",
+  redactionOutlineColor: "#ef4444",
+};
+
+/**
+ * Applies SaaS viewer compatibility CSS custom properties to `<vellum-viewer>` host (#1038).
+ */
+export function applySaasViewerHostStyles(
+  host: { style: { setProperty(name: string, value: string): void } },
+  options: Partial<SaasViewerOptions>,
+): void {
+  const fill = options.redactionFillColor || DEFAULT_SAAS_VIEWER_OPTIONS.redactionFillColor;
+  const outline =
+    options.redactionOutlineColor || DEFAULT_SAAS_VIEWER_OPTIONS.redactionOutlineColor;
+  host.style.setProperty("--vellum-redaction-fill", fill);
+  host.style.setProperty("--vellum-redaction-outline", outline);
+  host.style.setProperty("--vellum-text-select", options.disableTextSelection ? "none" : "text");
+  host.style.setProperty("--vellum-forms-display", options.disableForms ? "none" : "block");
+}
+
+export function shouldBlockContextMenu(options: Partial<SaasViewerOptions>): boolean {
+  return options.disableContextMenu === true;
+}
+
+export function shouldKeepToolAfterAction(options: Partial<SaasViewerOptions>): boolean {
+  return options.keepSelectedTool === true;
+}
+
+/** Handles `contextmenu` blocking and SaaS CSS variables cleanly outside `vellum-viewer.ts`. */
+export function bindViewerSaasContextMenu(
+  host: EventTarget &
+    Partial<SaasViewerOptions> & { style: { setProperty(name: string, value: string): void } },
+): void {
+  applySaasViewerHostStyles(host, host);
+  host.addEventListener("contextmenu", (event) => {
+    if (shouldBlockContextMenu(host)) event.preventDefault();
+  });
+}
+
+import { handleViewerSrcChange } from "./viewer-lifecycle.js";
+
+export function runViewerUpdatedHooks(
+  host: {
+    src: string;
+    maxCachedPages: number;
+    viewMode: string;
+    loadDocument(source: string): Promise<void>;
+    clearDocument(): void;
+  },
+  changed: Map<string, unknown>,
+  deps: {
+    mountRt: {
+      initialSrcLoadedInConnect: string | null;
+      lastLoaded: { source: unknown } | null;
+    };
+    setLimit: (n: number) => void;
+    setScrollSync: (enabled: boolean) => void;
+    setupObserver: (force: boolean) => void;
+  },
+): void {
+  if (changed.has("maxCachedPages")) deps.setLimit(host.maxCachedPages);
+  if (changed.has("viewMode")) deps.setScrollSync(host.viewMode !== "single");
+  if (changed.has("src")) {
+    handleViewerSrcChange(
+      host.src,
+      changed.get("src"),
+      deps.mountRt.initialSrcLoadedInConnect,
+      () => {
+        deps.mountRt.initialSrcLoadedInConnect = null;
+      },
+      (s) => void host.loadDocument(s),
+      () => host.clearDocument(),
+      deps.mountRt.lastLoaded !== null && typeof deps.mountRt.lastLoaded.source !== "string",
+    );
+  }
+  if (changed.has("viewerState")) deps.setupObserver(false);
+}

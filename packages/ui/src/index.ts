@@ -67,4 +67,5 @@ export {
   type CustomPanelDefinition,
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
+export * from "./controllers/viewer-saas-options.js";
 export { VellumViewerElement, type ViewerTheme } from "./vellum-viewer.js";

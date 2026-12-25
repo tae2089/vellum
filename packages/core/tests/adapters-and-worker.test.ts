@@ -99,7 +99,7 @@ describe("Adapters and PdfWorkerClient", () => {
     expect(pdf.canHandle("image/png", "a.png", new Uint8Array())).toBe(false);
   });
 
-  it("throws COOP_COEP_MISSING when crossOriginIsolated is false", async () => {
+  it("throws COOP_COEP_MISSING only when requireCrossOriginIsolated is true", async () => {
     globalThis.self = { crossOriginIsolated: false } as unknown as typeof globalThis.self;
     const pdf = new PdfWasmDocumentAdapter();
 
@@ -110,7 +110,7 @@ describe("Adapters and PdfWorkerClient", () => {
           fileName: "a.pdf",
           mimeType: "application/pdf",
         },
-        {},
+        { requireCrossOriginIsolated: true },
       ),
     ).rejects.toMatchObject({ code: "COOP_COEP_MISSING" });
   });

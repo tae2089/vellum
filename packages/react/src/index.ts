@@ -14,6 +14,12 @@ export interface VellumViewerProps {
   allowedAssetOrigins?: readonly string[];
   theme?: ViewerTheme;
   locale?: VellumLocale;
+  disableForms?: boolean;
+  disableTextSelection?: boolean;
+  keepSelectedTool?: boolean;
+  disableContextMenu?: boolean;
+  redactionFillColor?: string;
+  redactionOutlineColor?: string;
   className?: string;
   style?: React.CSSProperties;
   onDocumentLoad?: (doc: DocumentInfo) => void;
@@ -35,6 +41,12 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       allowedAssetOrigins,
       theme = "light",
       locale = "en",
+      disableForms,
+      disableTextSelection,
+      keepSelectedTool,
+      disableContextMenu,
+      redactionFillColor,
+      redactionOutlineColor,
       className,
       style,
       onDocumentLoad,
@@ -98,6 +110,12 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       ref: elRef,
       "assets-path": assetsPath,
       "allowed-asset-origins": allowedAssetOrigins?.join(","),
+      "disable-forms": disableForms ? "" : undefined,
+      "disable-text-selection": disableTextSelection ? "" : undefined,
+      "keep-selected-tool": keepSelectedTool ? "" : undefined,
+      "disable-context-menu": disableContextMenu ? "" : undefined,
+      "redaction-fill-color": redactionFillColor,
+      "redaction-outline-color": redactionOutlineColor,
       theme,
       locale,
       src: typeof src === "string" ? src : undefined,

@@ -95,9 +95,9 @@ const savedBytes = await engine.saveDocument();
 | `@vellum/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
 | `@vellum/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
 
-## Host Security Headers (`SharedArrayBuffer`)
+## Host Security Headers (`SharedArrayBuffer` — Optional)
 
-When enabling `SharedArrayBuffer` in host applications, serve the page with:
+Vellum runs in **`Transferable` mode by default** and works on standard **Non-COOP/COEP** hosts. Only if you opt into `SharedArrayBuffer` acceleration (`requireCrossOriginIsolated: true`), serve the page with:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
