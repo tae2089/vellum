@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { LwwAnnotationMap } from "../src/collaboration-crdt.js";
+import { extractMentions, PresenceTracker } from "../src/collaboration-presence.js";
+import {
+  createMediaAnnotation,
+  exportMediaAnnotationsJson,
+  findActiveMediaAnnotations,
+  formatTimecode,
+  importMediaAnnotationsJson,
+} from "../src/media-annotations.js";
+
+describe("Phase 34.3 — Collaboration CRDT, presence/@mentions & media timecode review", () => {
+  it("converges deterministically across replicas with LWW clocks and tombstones", () => {
+    const a = new LwwAnnotationMap<{ text: string }>("replica-a");
+    const b = new LwwAnnotationMap<{ text: string }>("replica-b");
+
+    a.upsert("n1", { text: "초안 메모" }, 100);
+    b.upsert("n1", { text: "수정 메모" }, 100); // same ts, replica-b > replica-a wins
+    a.upsert("n2", { text: "유지 메모" }, 120);
+    b.merge(a.snapshot());
+    a.merge(b.snapshot());
+
+    expect(a.get("n1")?.payload.text).toBe("수정 메모");
+    expect(b.get("n1")?.payload.text).toBe("수정 메모");
+    expect(a.snapshot()).toEqual(b.snapshot());
+
+    // Delete wins with higher timestamp and propagates via tombstone
+    a.remove("n2", 200);
+    b.merge(a.snapshot());
+    expect(b.get("n2")).toBeUndefined();
+    expect(b.values().map((r) => r.id)).toEqual(["n1"]);
+  });
+
+  it("tracks active presence users, prunes stale sessions, and extracts Korean/ASCII @mentions", () => {
+    const tracker = new PresenceTracker();
+    tracker.joinOrUpdate({
+      userId: "u1",
+      name: "홍길동",
+      color: "#2563eb",
+      pageIndex: 0,
+      lastSeenMs: 1000,
+    });
+    tracker.joinOrUpdate({
+      userId: "u2",
+      name: "Alex",
+      color: "#16a34a",
+      pageIndex: 2,
+      lastSeenMs: 50_000,
+    });
+    expect(tracker.getUsers()).toHaveLength(2);
+    expect(tracker.pruneStale(55_000, 30_000)).toEqual(["u1"]);
+    expect(tracker.getUsersOnPage(2).map((u) => u.name)).toEqual(["Alex"]);
+
+    expect(extractMentions("@홍길동 @alex_kim 확인 부탁드립니다. @홍길동")).toEqual([
+      "홍길동",
+      "alex_kim",
+    ]);
+  });
+
+  it("formats timecodes, filters active media annotations, and roundtrips JSON", () => {
+    expect(formatTimecode(65.4)).toBe("01:05.4");
+    const items = [
+      createMediaAnnotation({
+        id: "m1",
+        startSec: 10,
+        endSec: 18,
+        author: "홍길동",
+        content: "@김팀장 오디오 컷 검토",
+      }),
+      createMediaAnnotation({
+        id: "m2",
+        startSec: 25,
+        author: "Alex",
+        content: "@홍길동 자막 오타 수정",
+      }),
+    ];
+    expect(items[0]?.mentions).toEqual(["김팀장"]);
+    expect(findActiveMediaAnnotations(items, 14).map((i) => i.id)).toEqual(["m1"]);
+    const roundtripped = importMediaAnnotationsJson(exportMediaAnnotationsJson(items));
+    expect(roundtripped).toHaveLength(2);
+    expect(roundtripped[1]?.mentions).toEqual(["홍길동"]);
+  });
+});

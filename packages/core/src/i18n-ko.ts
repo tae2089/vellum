@@ -180,5 +180,7 @@ export const koMessages: VellumMessages = {
     reflowPreviewLines: "리플로우 줄 수",
     xfaSaveDatasets: "XFA 데이터 저장",
     xfaEditableNotice: "XFA datasets XML 양방향 편집 모드가 활성화되었습니다.",
+    activeCollaborators: "접속 중인 협업자",
+    mediaTimecodeReview: "미디어 타임코드 리뷰",
   },
 };

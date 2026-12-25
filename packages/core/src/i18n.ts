@@ -167,6 +167,8 @@ export interface VellumUiMessages {
   reflowPreviewLines: string;
   xfaSaveDatasets: string;
   xfaEditableNotice: string;
+  activeCollaborators: string;
+  mediaTimecodeReview: string;
 }
 
 export interface VellumMessages {
