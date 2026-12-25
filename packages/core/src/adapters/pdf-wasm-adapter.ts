@@ -38,12 +38,18 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   private readonly tileCache = new TileLruCache<Uint8ClampedArray<ArrayBuffer>>(64);
   private pages: PageInfo[] = [];
   private loaded = false;
+  private docGeneration = 0;
 
   get tileCacheSize(): number {
     return this.tileCache.size;
   }
 
   clearTileCache(): void {
+    this.tileCache.clear();
+  }
+
+  private invalidateTiles(): void {
+    this.docGeneration += 1;
     this.tileCache.clear();
   }
 
@@ -58,6 +64,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     options: RenderOptions & TileScheduleOptions,
   ): Promise<number> {
     this.ensureLoaded();
+    const gen = this.docGeneration;
     return renderPdfWasmPageTiles(
       this.pages,
       this.workerClient,
@@ -67,6 +74,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       canvas,
       viewport,
       options,
+      () => this.docGeneration === gen,
     );
   }
 
@@ -97,6 +105,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     const assetsPath = options.assetsPath ?? "/vellum-assets";
     const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
 
+    this.invalidateTiles();
     await this.workerClient.init(wasmBaseUrl);
     const docInfo = await this.workerClient.open(
       source.bytes,
@@ -241,7 +250,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.deletePage(pageIndex);
     this.pages = docInfo.pages;
-    this.clearTileCache();
+    this.invalidateTiles();
     return docInfo;
   }
 
@@ -249,7 +258,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.rotatePage(pageIndex, deltaDegrees);
     this.pages = docInfo.pages;
-    this.clearTileCache();
+    this.invalidateTiles();
     return docInfo;
   }
 
@@ -257,7 +266,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.movePage(fromIndex, toIndex);
     this.pages = docInfo.pages;
-    this.clearTileCache();
+    this.invalidateTiles();
     return docInfo;
   }
 
@@ -265,7 +274,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     const docInfo = await this.workerClient.mergeDocument(bytes, fileName);
     this.pages = docInfo.pages;
-    this.clearTileCache();
+    this.invalidateTiles();
     return docInfo;
   }
 
@@ -290,7 +299,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   ): Promise<boolean> {
     this.ensureLoaded();
     const ok = await this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
-    if (ok) this.clearTileCache();
+    if (ok) this.invalidateTiles();
     return ok;
   }
 
@@ -311,13 +320,13 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     this.ensureLoaded();
     await this.workerClient.setLayerVisibility(hiddenObjNums);
-    this.clearTileCache();
+    this.invalidateTiles();
   }
 
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     this.ensureLoaded();
     const result = await this.workerClient.applyRedactions(regions);
-    this.clearTileCache();
+    this.invalidateTiles();
     return result;
   }
 
@@ -343,7 +352,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   dispose(): void {
     this.loaded = false;
     this.pages = [];
-    this.clearTileCache();
+    this.invalidateTiles();
     this.workerClient.dispose();
   }
 

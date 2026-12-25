@@ -2,6 +2,7 @@ import {
   RangeChunkReader,
   type RangeChunkReaderOptions,
   type RangeChunkReaderStats,
+  type RangeResponseMeta,
 } from "./range-chunk-reader.js";
 
 export interface ByteRangeSegment {
@@ -125,14 +126,15 @@ export class ProgressivePdfLoader {
     }
     const clampedLen = Math.min(reqLen, this.totalBytes - start);
     const slice = await this.reader.readSlice(start, clampedLen);
-    if (slice.byteLength > 0) {
+    const stats = this.reader.getStats();
+    if (stats.fallbackLoaded) {
+      this.rangeSupported = false;
+      this.fallbackToFullGet = true;
+      this.totalBytes = stats.totalSize;
+      this.availableRanges = this.totalBytes > 0 ? [{ start: 0, end: this.totalBytes }] : [];
+      this.onStateChange?.(this.getState());
+    } else if (slice.byteLength > 0) {
       this.markAvailable(start, start + slice.byteLength);
-      const stats = this.reader.getStats();
-      if (stats.fallbackLoaded) {
-        this.rangeSupported = false;
-        this.fallbackToFullGet = true;
-        this.markAvailable(0, this.totalBytes);
-      }
       this.onStateChange?.(this.getState());
     }
     return slice;
@@ -148,6 +150,14 @@ export class ProgressivePdfLoader {
       firstPageReady: this.firstPageReady,
       availableRanges: this.availableRanges.map((seg) => ({ ...seg })),
     };
+  }
+
+  getFullFallbackBytes(): Uint8Array | null {
+    return this.reader.getFullFallbackBytes();
+  }
+
+  getResponseMeta(): RangeResponseMeta {
+    return this.reader.getResponseMeta();
   }
 
   getStats(): RangeChunkReaderStats {

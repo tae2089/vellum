@@ -60,6 +60,7 @@ export async function renderPdfWasmPageTiles(
   canvas: HTMLCanvasElement,
   viewport: ViewportBounds,
   options: RenderOptions & TileScheduleOptions,
+  isCurrentDoc?: () => boolean,
 ): Promise<number> {
   if (!shouldUseTiledRendering(options.scale, options.minZoomForTiling)) {
     await renderFullPage(pageIndex, canvas, options);
@@ -104,41 +105,45 @@ export async function renderPdfWasmPageTiles(
 
   for (const tile of tiles) {
     const cached = tileCache.get(tile.key);
-    if (cached) {
+    const expectedBytes = tile.width * tile.height * 4;
+    if (cached && cached.byteLength === expectedBytes) {
       ctx?.putImageData(new ImageData(cached, tile.width, tile.height), tile.x, tile.y);
     } else {
       missing.push(tile);
     }
   }
 
+  const isCancelled = () => Boolean(options.signal?.aborted) || isCurrentDoc?.() === false;
   let cursor = 0;
+  const fetchAndPaint = async (tile: (typeof tiles)[number]): Promise<void> => {
+    const rendered = await workerClient.renderTile(
+      {
+        pageIndex,
+        fullWidth,
+        fullHeight,
+        tileX: tile.x,
+        tileY: tile.y,
+        tileWidth: tile.width,
+        tileHeight: tile.height,
+        rotation,
+      },
+      {
+        priority: options.priority ?? "high",
+        signal: options.signal,
+        tag: `tile:${pageIndex}`,
+      },
+    );
+    if (isCancelled() || rendered.pixels.byteLength !== tile.width * tile.height * 4) return;
+    tileCache.set(tile.key, rendered.pixels);
+    ctx?.putImageData(new ImageData(rendered.pixels, tile.width, tile.height), tile.x, tile.y);
+  };
   const workers = Array.from(
     { length: Math.min(TILE_FETCH_CONCURRENCY, missing.length) },
     async () => {
       while (cursor < missing.length) {
-        if (options.signal?.aborted) return;
+        if (isCancelled()) return;
         const tile = missing[cursor++];
-        if (!tile) continue;
-        const rendered = await workerClient.renderTile(
-          {
-            pageIndex,
-            fullWidth,
-            fullHeight,
-            tileX: tile.x,
-            tileY: tile.y,
-            tileWidth: tile.width,
-            tileHeight: tile.height,
-            rotation,
-          },
-          {
-            priority: options.priority ?? "high",
-            signal: options.signal,
-            tag: `tile:${pageIndex}`,
-          },
-        );
-        tileCache.set(tile.key, rendered.pixels);
-        if (options.signal?.aborted) return;
-        ctx?.putImageData(new ImageData(rendered.pixels, tile.width, tile.height), tile.x, tile.y);
+        if (tile) await fetchAndPaint(tile);
       }
     },
   );

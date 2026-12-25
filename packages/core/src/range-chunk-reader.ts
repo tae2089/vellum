@@ -1,13 +1,20 @@
+import { throwSizeLimitExceeded } from "./document-loader.js";
 import { VellumError } from "./errors.js";
 
 const DEFAULT_CHUNK_SIZE = 256 * 1024;
 const DEFAULT_MAX_CACHED_CHUNKS = 32;
 const HEADER_INSPECT_BYTES = 2048;
 
+export interface RangeResponseMeta {
+  contentType: string;
+  contentDisposition: string | null;
+}
+
 export interface RangeChunkReaderOptions {
   url: string;
   chunkSize?: number;
   maxCachedChunks?: number;
+  maxDocumentBytes?: number;
   headers?: Record<string, string>;
   credentials?: RequestCredentials;
   signal?: AbortSignal;
@@ -47,6 +54,7 @@ export class RangeChunkReader {
   private readonly url: string;
   private readonly chunkSize: number;
   private readonly maxCachedChunks: number;
+  private readonly maxDocumentBytes: number | null;
   private readonly headers?: Record<string, string>;
   private readonly credentials?: RequestCredentials;
   private readonly signal?: AbortSignal;
@@ -55,6 +63,8 @@ export class RangeChunkReader {
   private readonly cache = new Map<number, Uint8Array>();
   private readonly inFlight = new Map<number, Promise<Uint8Array>>();
   private fullBuffer: Uint8Array | null = null;
+  private contentType = "";
+  private contentDisposition: string | null = null;
   private totalSize = 0;
   private rangeSupported = false;
   private linearized = false;
@@ -69,10 +79,24 @@ export class RangeChunkReader {
       2,
       Math.floor(options.maxCachedChunks ?? DEFAULT_MAX_CACHED_CHUNKS),
     );
+    this.maxDocumentBytes =
+      typeof options.maxDocumentBytes === "number" &&
+      Number.isFinite(options.maxDocumentBytes) &&
+      options.maxDocumentBytes > 0
+        ? Math.floor(options.maxDocumentBytes)
+        : null;
     this.headers = options.headers;
     this.credentials = options.credentials;
     this.signal = options.signal;
     this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  getFullFallbackBytes(): Uint8Array | null {
+    return this.fullBuffer;
+  }
+
+  getResponseMeta(): RangeResponseMeta {
+    return { contentType: this.contentType, contentDisposition: this.contentDisposition };
   }
 
   async init(): Promise<RangeChunkReaderInitResult> {
@@ -85,6 +109,10 @@ export class RangeChunkReader {
     }
 
     const probe = await this.tryHeadProbe();
+    if (probe) {
+      this.captureMeta(probe.contentType, probe.contentDisposition);
+      this.assertWithinSizeLimit(probe.totalSize);
+    }
     if (probe?.acceptsRanges && probe.totalSize > 0) {
       this.totalSize = probe.totalSize;
       this.rangeSupported = true;
@@ -174,10 +202,23 @@ export class RangeChunkReader {
     this.cache.clear();
     this.inFlight.clear();
     this.fullBuffer = null;
+    this.contentType = "";
+    this.contentDisposition = null;
     this.initialized = false;
     this.totalSize = 0;
     this.rangeSupported = false;
     this.linearized = false;
+  }
+
+  private captureMeta(contentType: string | null, contentDisposition: string | null): void {
+    if (contentType) this.contentType = contentType;
+    if (contentDisposition) this.contentDisposition = contentDisposition;
+  }
+
+  private assertWithinSizeLimit(sizeBytes: number): void {
+    if (this.maxDocumentBytes !== null && sizeBytes > this.maxDocumentBytes) {
+      throwSizeLimitExceeded(sizeBytes, this.maxDocumentBytes);
+    }
   }
 
   private buildInit(extraHeaders?: Record<string, string>): RequestInit {
@@ -192,17 +233,24 @@ export class RangeChunkReader {
     return init;
   }
 
-  private async tryHeadProbe(): Promise<{ acceptsRanges: boolean; totalSize: number } | null> {
+  private async tryHeadProbe(): Promise<{
+    acceptsRanges: boolean;
+    totalSize: number;
+    contentType: string | null;
+    contentDisposition: string | null;
+  } | null> {
     try {
       this.requestCount += 1;
       const res = await this.fetchFn(this.url, { ...this.buildInit(), method: "HEAD" });
       if (!res.ok) return null;
       const acceptRanges = (res.headers.get("accept-ranges") ?? "").toLowerCase();
       const rawLength = Number(res.headers.get("content-length") ?? "0");
-      if (!Number.isFinite(rawLength) || rawLength <= 0) return null;
+      const totalSize = Number.isFinite(rawLength) && rawLength > 0 ? Math.floor(rawLength) : 0;
       return {
         acceptsRanges: acceptRanges.includes("bytes"),
-        totalSize: Math.floor(rawLength),
+        totalSize,
+        contentType: res.headers.get("content-type"),
+        contentDisposition: res.headers.get("content-disposition"),
       };
     } catch {
       return null;
@@ -235,7 +283,11 @@ export class RangeChunkReader {
     const res = await this.fetchFn(this.url, this.buildInit({ range: `bytes=${start}-${end}` }));
 
     if (res.status === 200) {
+      this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
+      const rawLen = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
       const bytes = new Uint8Array(await res.arrayBuffer());
+      this.assertWithinSizeLimit(bytes.byteLength);
       this.applyFullFallback(bytes);
       return bytes.subarray(start, Math.min(end + 1, bytes.byteLength));
     }
@@ -274,6 +326,7 @@ export class RangeChunkReader {
         { details: { contentRange, start, end, actualLength: chunk.byteLength } },
       );
     }
+    this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
     this.bytesFetched += chunk.byteLength;
     this.putCache(chunkIndex, chunk);
     return chunk;
@@ -289,7 +342,11 @@ export class RangeChunkReader {
         { details: { status: res.status, url: this.url } },
       );
     }
+    this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
+    const rawLen = Number(res.headers.get("content-length") ?? "0");
+    if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
     const bytes = new Uint8Array(await res.arrayBuffer());
+    this.assertWithinSizeLimit(bytes.byteLength);
     this.applyFullFallback(bytes);
   }
 

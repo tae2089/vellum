@@ -7,7 +7,7 @@ const DEFAULT_RANGE_CONCURRENCY = 4;
 export const DEFAULT_MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-function resolveMaxDocumentBytes(options?: LoadDocumentOptions): number {
+export function resolveMaxDocumentBytes(options?: LoadDocumentOptions): number {
   const raw = options?.maxDocumentBytes;
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
     return Math.floor(raw);
@@ -15,7 +15,7 @@ function resolveMaxDocumentBytes(options?: LoadDocumentOptions): number {
   return DEFAULT_MAX_DOCUMENT_BYTES;
 }
 
-function throwSizeLimitExceeded(actualOrDeclared: number, maxBytes: number): never {
+export function throwSizeLimitExceeded(actualOrDeclared: number, maxBytes: number): never {
   throw new VellumError(
     "FETCH_FAILED",
     `Document size (${actualOrDeclared} bytes) exceeds maximum allowed (${maxBytes} bytes).`,
@@ -76,14 +76,14 @@ function extractContentDispositionFilename(header?: string | null): string | nul
   return bare?.[1] ? safeDecodeSegment(bare[1]) : null;
 }
 
-function extractFileName(urlStr: string, contentDisposition?: string | null): string {
+export function extractFileName(urlStr: string, contentDisposition?: string | null): string {
   const fromHeader = extractContentDispositionFilename(contentDisposition);
   if (fromHeader) return fromHeader;
   const raw = urlStr.split("#")[0]?.split("?")[0]?.split("/").pop() || "document";
   return safeDecodeSegment(raw);
 }
 
-function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
+export function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
   const base = (rawMime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   if (base && base !== "application/octet-stream" && base !== "binary/octet-stream") {
     return rawMime?.trim() || base;
