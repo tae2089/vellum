@@ -40,7 +40,7 @@ export function renderMonochromeLutRgba(
   invert: boolean,
 ): Uint8ClampedArray {
   const rgba = new Uint8ClampedArray(count * 4);
-  const safeWidth = Math.max(1, windowWidth);
+  const safeWidth = Math.max(1e-6, windowWidth);
   const low = windowCenter - safeWidth / 2;
   const dst32 = new Uint32Array(rgba.buffer);
 

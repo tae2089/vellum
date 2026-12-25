@@ -45,6 +45,10 @@ export interface ViewerShellHost {
   onEncryptSave: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
+  warningsExpanded?: boolean;
+  warningsDismissed?: boolean;
+  onToggleWarnings?: () => void;
+  onDismissWarnings?: () => void;
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
@@ -126,6 +130,10 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onEncryptSave: host.onEncryptSave,
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
+    warningsExpanded: host.warningsExpanded,
+    warningsDismissed: host.warningsDismissed,
+    onToggleWarnings: host.onToggleWarnings,
+    onDismissWarnings: host.onDismissWarnings,
     redacting: host.redacting,
     viewMode: host.viewMode,
     theme: host.theme,
@@ -317,6 +325,8 @@ export function buildViewerPropsFromState(
     encryptError?: string;
     passwordModalOpen: boolean;
     passwordError: string;
+    warningsExpanded?: boolean;
+    warningsDismissed?: boolean;
     redacting: boolean;
     viewMode: ViewMode;
     theme: "light" | "dark";
@@ -349,6 +359,8 @@ export function buildViewerPropsFromState(
     | "encryptError"
     | "passwordModalOpen"
     | "passwordError"
+    | "warningsExpanded"
+    | "warningsDismissed"
     | "redacting"
     | "viewMode"
     | "theme"

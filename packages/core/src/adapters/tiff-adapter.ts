@@ -8,12 +8,16 @@ import type {
 } from "../types.js";
 
 import { decodeTiffSamplesToRgba, mergeStripChunks, validateTiffFormat } from "./tiff-decoder.js";
+import { applyTiffOrientationRgba } from "./tiff-orientation.js";
+
+export { applyTiffOrientationRgba };
 
 const TAG_IMAGE_WIDTH = 256;
 const TAG_IMAGE_LENGTH = 257;
 const TAG_BITS_PER_SAMPLE = 258;
 const TAG_COMPRESSION = 259;
 const TAG_PHOTOMETRIC = 262;
+const TAG_ORIENTATION = 274;
 const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
 const TAG_STRIP_BYTE_COUNTS = 279;
@@ -45,6 +49,7 @@ export interface TiffPageData {
 export interface TiffPageDescriptor {
   width: number;
   height: number;
+  orientation: number;
   compression: number;
   photometric: number;
   planarConfiguration: number;
@@ -126,9 +131,12 @@ function buildIfdDescriptor(
     );
   }
   const photometric = getOne(TAG_PHOTOMETRIC, 2);
+  const rawOrientation = getOne(TAG_ORIENTATION, 1);
+  const orientation = rawOrientation >= 1 && rawOrientation <= 8 ? rawOrientation : 1;
   const planarConfiguration = getOne(TAG_PLANAR_CONFIGURATION, 1);
   const bpsEntry = entries.get(TAG_BITS_PER_SAMPLE);
-  const bpsValues = bpsEntry ? readIntValues(view, bytes, bpsEntry, littleEndian) : [8];
+  // Per TIFF 6.0 spec, missing BitsPerSample (tag 258) defaults to 1 bit per sample (#678).
+  const bpsValues = bpsEntry ? readIntValues(view, bytes, bpsEntry, littleEndian) : [1];
   const samplesPerPixel = getOne(TAG_SAMPLES_PER_PIXEL, photometric === 2 ? 3 : 1);
   const bitsPerSample = validateTiffFormat(
     bpsValues,
@@ -154,6 +162,7 @@ function buildIfdDescriptor(
   return {
     width,
     height,
+    orientation,
     compression,
     photometric,
     planarConfiguration,
@@ -167,7 +176,7 @@ function buildIfdDescriptor(
   };
 }
 
-/** Decodes a single TIFF page lazily from its IFD descriptor (#411). */
+/** Decodes a single TIFF page lazily from its IFD descriptor (#411, #678). */
 export function decodeTiffPageDescriptor(
   bytes: Uint8Array,
   desc: TiffPageDescriptor,
@@ -190,7 +199,7 @@ export function decodeTiffPageDescriptor(
     littleEndian: desc.littleEndian,
     ...(desc.colorMap ? { colorMap: desc.colorMap } : {}),
   });
-  return { width: desc.width, height: desc.height, rgba };
+  return applyTiffOrientationRgba(rgba, desc.width, desc.height, desc.orientation);
 }
 
 export function isTiffMagic(bytes: Uint8Array): boolean {
@@ -270,12 +279,15 @@ export class TiffDocumentAdapter implements DocumentAdapter {
       title: source.fileName || "TIFF Document",
       mimeType: source.mimeType || "image/tiff",
       pageCount: descriptors.length,
-      pages: descriptors.map((p, idx) => ({
-        pageIndex: idx,
-        width: p.width,
-        height: p.height,
-        rotation: 0,
-      })),
+      pages: descriptors.map((p, idx) => {
+        const swap = p.orientation >= 5 && p.orientation <= 8;
+        return {
+          pageIndex: idx,
+          width: swap ? p.height : p.width,
+          height: swap ? p.width : p.height,
+          rotation: 0,
+        };
+      }),
       outline: [],
     };
     return this.info;
@@ -290,11 +302,14 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     if (!desc || !this.sourceBytes) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", `Invalid TIFF page index: ${pageIndex}`);
     }
+    const swap = desc.orientation >= 5 && desc.orientation <= 8;
+    const orientedW = swap ? desc.height : desc.width;
+    const orientedH = swap ? desc.width : desc.height;
     const cached = this.pageCache.get(pageIndex);
     if (cached) {
       this.pageCache.delete(pageIndex);
       this.pageCache.set(pageIndex, cached);
-      return { width: desc.width, height: desc.height, rgba: cached };
+      return { width: orientedW, height: orientedH, rgba: cached };
     }
     const decoded = decodeTiffPageDescriptor(this.sourceBytes, desc);
     this.pageCache.set(pageIndex, decoded.rgba);

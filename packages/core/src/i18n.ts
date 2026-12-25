@@ -157,6 +157,9 @@ export interface VellumUiMessages {
   documentToolbar: string;
   signerNotConfigured: string;
   noSignerWorkflow: string;
+  documentWarningsTitle: string;
+  documentWarningsShow: string;
+  documentWarningsHide: string;
 }
 
 export interface VellumMessages {

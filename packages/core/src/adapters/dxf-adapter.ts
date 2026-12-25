@@ -5,17 +5,18 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
-
 import {
   type DxfEntity,
+  type DxfLayerInfo,
   type DxfPoint,
   decodeDxfBytes,
   type ParsedDxfDocument,
   parseDxfDocument,
   parseDxfEntities,
 } from "./dxf-parser.js";
+import { aciToHex } from "./dxf-tables.js";
 
-export type { DxfEntity, DxfPoint, ParsedDxfDocument };
+export type { DxfEntity, DxfLayerInfo, DxfPoint, ParsedDxfDocument };
 export { decodeDxfBytes, parseDxfDocument, parseDxfEntities };
 
 /** Returns sorted unique layer names present in a parsed DXF entity list. */
@@ -68,10 +69,14 @@ export function computeEntityBounds(e: DxfEntity): {
   if (e.kind === "circle" || e.kind === "arc") {
     return { minX: e.cx - e.r, minY: e.cy - e.r, maxX: e.cx + e.r, maxY: e.cy + e.r };
   }
+  if (e.kind === "ellipse") {
+    const r = Math.hypot(e.majorX, e.majorY);
+    return { minX: e.cx - r, minY: e.cy - r, maxX: e.cx + r, maxY: e.cy + r };
+  }
   if (e.kind === "lwpolyline" && e.points.length > 0) return computePolyBounds(e.points);
   if (e.kind === "text") {
     const estW = Math.max(e.height, e.text.length * e.height * 0.65);
-    return { minX: e.x, minY: e.y - e.height, maxX: e.x + estW, maxY: e.y + e.height };
+    return { minX: e.x - estW, minY: e.y - estW, maxX: e.x + estW, maxY: e.y + estW };
   }
   return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 }
@@ -111,6 +116,10 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
     } else if (e.kind === "circle" || e.kind === "arc") {
       expand(e.cx - e.r, e.cy - e.r);
       expand(e.cx + e.r, e.cy + e.r);
+    } else if (e.kind === "ellipse") {
+      const r = Math.hypot(e.majorX, e.majorY);
+      expand(e.cx - r, e.cy - r);
+      expand(e.cx + r, e.cy + r);
     } else if (e.kind === "lwpolyline") {
       for (const p of e.points) expand(p.x, p.y);
     } else {
@@ -121,30 +130,81 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
   return { minX, minY, maxX, maxY };
 }
 
-function drawDxfEntity(
+function resolveEntityColor(e: DxfEntity, layers: Readonly<Record<string, DxfLayerInfo>>): string {
+  const layerColor = layers[e.layer ?? "0"]?.colorHex ?? "#1d4ed8";
+  if (e.colorIndex !== undefined && e.colorIndex !== 256 && e.colorIndex !== 0) {
+    return aciToHex(e.colorIndex, layerColor);
+  }
+  return layerColor;
+}
+
+function resolveTextAlign(hAlign: number | undefined): CanvasTextAlign {
+  if (hAlign === 1 || hAlign === 4) return "center";
+  if (hAlign === 2) return "right";
+  return "left";
+}
+
+function resolveTextBaseline(vAlign: number | undefined): CanvasTextBaseline {
+  if (vAlign === 3) return "top";
+  if (vAlign === 2) return "middle";
+  return "alphabetic";
+}
+
+function drawDxfText(
   ctx: CanvasRenderingContext2D,
-  e: DxfEntity,
+  e: Extract<DxfEntity, { kind: "text" }>,
+  color: string,
   mapX: (x: number) => number,
   mapY: (y: number) => number,
   fitScale: number,
 ): void {
+  ctx.save();
+  ctx.translate(mapX(e.x), mapY(e.y));
+  if (e.rotationDeg) ctx.rotate((-e.rotationDeg * Math.PI) / 180);
+  ctx.font = `${Math.max(9, Math.round(e.height * fitScale))}px system-ui, sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = resolveTextAlign(e.hAlign);
+  ctx.textBaseline = resolveTextBaseline(e.vAlign);
+  ctx.fillText(e.text, 0, 0);
+  ctx.restore();
+}
+
+function drawDxfEntity(
+  ctx: CanvasRenderingContext2D,
+  e: DxfEntity,
+  color: string,
+  mapX: (x: number) => number,
+  mapY: (y: number) => number,
+  fitScale: number,
+): void {
+  if (e.kind === "text") {
+    drawDxfText(ctx, e, color, mapX, mapY, fitScale);
+    return;
+  }
+  ctx.strokeStyle = color;
   ctx.beginPath();
   if (e.kind === "line") {
     ctx.moveTo(mapX(e.x1), mapY(e.y1));
     ctx.lineTo(mapX(e.x2), mapY(e.y2));
     ctx.stroke();
   } else if (e.kind === "circle") {
-    ctx.arc(mapX(e.cx), mapY(e.cy), e.r * fitScale, 0, Math.PI * 2);
+    ctx.arc(mapX(e.cx), mapY(e.cy), Math.max(1, e.r * fitScale), 0, Math.PI * 2);
     ctx.stroke();
   } else if (e.kind === "arc") {
     ctx.arc(
       mapX(e.cx),
       mapY(e.cy),
-      e.r * fitScale,
+      Math.max(1, e.r * fitScale),
       (-e.startDeg * Math.PI) / 180,
       (-e.endDeg * Math.PI) / 180,
       true,
     );
+    ctx.stroke();
+  } else if (e.kind === "ellipse") {
+    const rx = Math.max(1, Math.hypot(e.majorX, e.majorY) * fitScale);
+    const ry = Math.max(1, rx * e.ratio);
+    const rot = -Math.atan2(e.majorY, e.majorX);
+    ctx.ellipse(mapX(e.cx), mapY(e.cy), rx, ry, rot, -e.endParam, -e.startParam, false);
     ctx.stroke();
   } else if (e.kind === "lwpolyline" && e.points.length > 0) {
     const first = e.points[0];
@@ -155,16 +215,13 @@ function drawDxfEntity(
     }
     if (e.closed) ctx.closePath();
     ctx.stroke();
-  } else if (e.kind === "text") {
-    ctx.font = `${Math.max(9, Math.round(e.height * fitScale))}px system-ui, sans-serif`;
-    ctx.fillStyle = "#0f172a";
-    ctx.fillText(e.text, mapX(e.x), mapY(e.y));
   }
 }
 
 export class DxfCadDocumentAdapter implements DocumentAdapter {
   readonly id = "dxf-cad";
   private entities: DxfEntity[] = [];
+  private layers: Record<string, DxfLayerInfo> = {};
   private unsupportedEntities: Record<string, number> = {};
   private warnings: string[] = [];
   private visibleLayers: Set<string> | null = null;
@@ -176,7 +233,13 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
   }
 
   getLayers(): string[] {
-    return extractDxfLayers(this.entities);
+    const names = new Set(extractDxfLayers(this.entities));
+    for (const k of Object.keys(this.layers)) names.add(k);
+    return [...names].sort();
+  }
+
+  getLayerInfo(): Record<string, DxfLayerInfo> {
+    return { ...this.layers };
   }
 
   getVisibleLayers(): string[] | null {
@@ -199,15 +262,20 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     const decoded = decodeDxfBytes(source.bytes);
     const parsed = parseDxfDocument(decoded.text);
     this.entities = parsed.entities;
+    this.layers = parsed.layers;
     this.unsupportedEntities = parsed.unsupportedEntities;
     this.warnings = [...decoded.warnings, ...parsed.warnings];
-    this.visibleLayers = null;
+    const hasHiddenLayer = Object.values(parsed.layers).some((l) => !l.visible);
+    this.visibleLayers = hasHiddenLayer
+      ? new Set(this.getLayers().filter((name) => parsed.layers[name]?.visible !== false))
+      : null;
     return {
       title: source.fileName || "CAD Drawing",
       mimeType: source.mimeType || "image/vnd.dxf",
       pageCount: 1,
       pages: [{ pageIndex: 0, width: DXF_W, height: DXF_H, rotation: 0 }],
       outline: [],
+      ...(this.warnings.length > 0 ? { warnings: [...this.warnings] } : {}),
     };
   }
 
@@ -232,8 +300,8 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     const visible = filterDxfByLayers(this.entities, this.visibleLayers);
     const bounds = computeDxfBounds(visible.length > 0 ? visible : this.entities);
     const pad = 40;
-    const spanX = Math.max(1, bounds.maxX - bounds.minX);
-    const spanY = Math.max(1, bounds.maxY - bounds.minY);
+    const spanX = Math.max(1e-6, bounds.maxX - bounds.minX);
+    const spanY = Math.max(1e-6, bounds.maxY - bounds.minY);
     const fitScale = Math.min((DXF_W - pad * 2) / spanX, (DXF_H - pad * 2) / spanY);
     const mapX = (x: number) => pad + (x - bounds.minX) * fitScale;
     const mapY = (y: number) => DXF_H - pad - (y - bounds.minY) * fitScale;
@@ -253,16 +321,16 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     ctx.translate(-DXF_W / 2, -DXF_H / 2);
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(0, 0, DXF_W, DXF_H);
-    ctx.strokeStyle = "#1d4ed8";
     ctx.lineWidth = 1.5;
     for (const entity of toDraw) {
-      drawDxfEntity(ctx, entity, mapX, mapY, fitScale);
+      drawDxfEntity(ctx, entity, resolveEntityColor(entity, this.layers), mapX, mapY, fitScale);
     }
     ctx.restore();
   }
 
   dispose(): void {
     this.entities = [];
+    this.layers = {};
     this.unsupportedEntities = {};
     this.warnings = [];
     this.visibleLayers = null;

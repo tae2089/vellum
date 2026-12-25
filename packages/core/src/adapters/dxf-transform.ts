@@ -33,6 +33,26 @@ function tessellateArcAffine(
   return pts;
 }
 
+function tessellateEllipseAffine(
+  e: Extract<DxfEntity, { kind: "ellipse" }>,
+  m: Affine2D,
+): DxfPoint[] {
+  const minorX = -e.majorY * e.ratio;
+  const minorY = e.majorX * e.ratio;
+  const span = e.endParam > e.startParam ? e.endParam - e.startParam : Math.PI * 2;
+  const closed = Math.abs(span - Math.PI * 2) < 1e-3;
+  const steps = Math.max(16, Math.min(64, Math.ceil((span / (Math.PI * 2)) * 36)));
+  const limit = closed ? steps : steps + 1;
+  const pts: DxfPoint[] = [];
+  for (let i = 0; i < limit; i++) {
+    const t = e.startParam + (span * i) / steps;
+    const wx = e.cx + e.majorX * Math.cos(t) + minorX * Math.sin(t);
+    const wy = e.cy + e.majorY * Math.cos(t) + minorY * Math.sin(t);
+    pts.push(applyAffine(m, wx, wy));
+  }
+  return pts;
+}
+
 function transformAngle(deg: number, m: Affine2D): number {
   const rad = (deg * Math.PI) / 180;
   const vx = m.a * Math.cos(rad) + m.c * Math.sin(rad);
@@ -40,66 +60,113 @@ function transformAngle(deg: number, m: Affine2D): number {
   return normalizeDeg((Math.atan2(vy, vx) * 180) / Math.PI);
 }
 
+function transformTextEntity(
+  e: Extract<DxfEntity, { kind: "text" }>,
+  m: Affine2D,
+  syMag: number,
+  withMeta: <T extends object>(base: T) => T,
+): DxfEntity {
+  const pt = applyAffine(m, e.x, e.y);
+  const nextRot = e.rotationDeg !== undefined ? transformAngle(e.rotationDeg, m) : undefined;
+  return withMeta({
+    kind: "text" as const,
+    x: pt.x,
+    y: pt.y,
+    height: e.height * syMag,
+    text: e.text,
+    ...(nextRot !== undefined ? { rotationDeg: nextRot } : {}),
+    ...(e.hAlign !== undefined ? { hAlign: e.hAlign } : {}),
+    ...(e.vAlign !== undefined ? { vAlign: e.vAlign } : {}),
+  });
+}
+
+function transformCurveEntity(
+  e: Extract<DxfEntity, { kind: "circle" | "arc" | "ellipse" }>,
+  m: Affine2D,
+  sxMag: number,
+  uniform: boolean,
+  det: number,
+  withMeta: <T extends object>(base: T) => T,
+): DxfEntity {
+  if (e.kind === "ellipse") {
+    const isIdentity =
+      Math.abs(m.a - 1) < 1e-9 &&
+      Math.abs(m.b) < 1e-9 &&
+      Math.abs(m.c) < 1e-9 &&
+      Math.abs(m.d - 1) < 1e-9 &&
+      Math.abs(m.tx) < 1e-9 &&
+      Math.abs(m.ty) < 1e-9;
+    if (isIdentity) return withMeta({ ...e });
+    const span = e.endParam > e.startParam ? e.endParam - e.startParam : Math.PI * 2;
+    return withMeta({
+      kind: "lwpolyline" as const,
+      points: tessellateEllipseAffine(e, m),
+      closed: Math.abs(span - Math.PI * 2) < 1e-3,
+    });
+  }
+  if (!uniform) {
+    const isCircle = e.kind === "circle";
+    return withMeta({
+      kind: "lwpolyline" as const,
+      points: tessellateArcAffine(
+        e.cx,
+        e.cy,
+        e.r,
+        isCircle ? 0 : e.startDeg,
+        isCircle ? 360 : e.endDeg,
+        m,
+        isCircle,
+      ),
+      closed: isCircle,
+    });
+  }
+  const c = applyAffine(m, e.cx, e.cy);
+  if (e.kind === "circle") {
+    return withMeta({ kind: "circle" as const, cx: c.x, cy: c.y, r: e.r * sxMag });
+  }
+  const sDeg = transformAngle(e.startDeg, m);
+  const eDeg = transformAngle(e.endDeg, m);
+  return withMeta({
+    kind: "arc" as const,
+    cx: c.x,
+    cy: c.y,
+    r: e.r * sxMag,
+    startDeg: det < 0 ? eDeg : sDeg,
+    endDeg: det < 0 ? sDeg : eDeg,
+  });
+}
+
 function transformEntity(e: DxfEntity, m: Affine2D, fallbackLayer?: string): DxfEntity {
   const layer = e.layer && e.layer !== "0" ? e.layer : fallbackLayer;
-  const withLayer = <T extends object>(base: T) => (layer ? { ...base, layer } : base);
+  const colorIndex = e.colorIndex;
+  const withMeta = <T extends object>(base: T) => ({
+    ...base,
+    ...(layer ? { layer } : {}),
+    ...(colorIndex !== undefined ? { colorIndex } : {}),
+  });
   const sxMag = Math.hypot(m.a, m.b);
   const syMag = Math.hypot(m.c, m.d);
-  const uniform = Math.abs(sxMag - syMag) <= 1e-3;
-  const det = m.a * m.d - m.b * m.c;
-
   if (e.kind === "line") {
     const p1 = applyAffine(m, e.x1, e.y1);
     const p2 = applyAffine(m, e.x2, e.y2);
-    return withLayer({ kind: "line" as const, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
-  }
-  if (e.kind === "circle") {
-    if (!uniform) {
-      return withLayer({
-        kind: "lwpolyline" as const,
-        points: tessellateArcAffine(e.cx, e.cy, e.r, 0, 360, m, true),
-        closed: true,
-      });
-    }
-    const c = applyAffine(m, e.cx, e.cy);
-    return withLayer({ kind: "circle" as const, cx: c.x, cy: c.y, r: Math.max(0.1, e.r * sxMag) });
-  }
-  if (e.kind === "arc") {
-    if (!uniform) {
-      return withLayer({
-        kind: "lwpolyline" as const,
-        points: tessellateArcAffine(e.cx, e.cy, e.r, e.startDeg, e.endDeg, m, false),
-        closed: false,
-      });
-    }
-    const c = applyAffine(m, e.cx, e.cy);
-    const sDeg = transformAngle(e.startDeg, m);
-    const eDeg = transformAngle(e.endDeg, m);
-    // Mirrored transform (det < 0) reverses CCW sweep direction, so swap start/end (#481).
-    return withLayer({
-      kind: "arc" as const,
-      cx: c.x,
-      cy: c.y,
-      r: Math.max(0.1, e.r * sxMag),
-      startDeg: det < 0 ? eDeg : sDeg,
-      endDeg: det < 0 ? sDeg : eDeg,
-    });
+    return withMeta({ kind: "line" as const, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
   }
   if (e.kind === "lwpolyline") {
-    return withLayer({
+    return withMeta({
       kind: "lwpolyline" as const,
       points: e.points.map((p) => applyAffine(m, p.x, p.y)),
       closed: e.closed,
     });
   }
-  const pt = applyAffine(m, e.x, e.y);
-  return withLayer({
-    kind: "text" as const,
-    x: pt.x,
-    y: pt.y,
-    height: Math.max(1, e.height * syMag),
-    text: e.text,
-  });
+  if (e.kind === "text") return transformTextEntity(e, m, syMag, withMeta);
+  return transformCurveEntity(
+    e,
+    m,
+    sxMag,
+    Math.abs(sxMag - syMag) <= 1e-3,
+    m.a * m.d - m.b * m.c,
+    withMeta,
+  );
 }
 
 function expandArrayInsert(

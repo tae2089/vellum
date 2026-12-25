@@ -345,6 +345,7 @@ describe("Batch 2: Format adapters regression suite", () => {
       [
         { tag: 256, type: 4, count: 1, value: 4 },
         { tag: 257, type: 4, count: 1, value: 4 },
+        { tag: 258, type: 3, count: 1, value: 8 },
         { tag: 259, type: 3, count: 1, value: 1 },
         { tag: 262, type: 3, count: 1, value: 2 },
         { tag: 273, type: 4, count: 1, value: 0 },

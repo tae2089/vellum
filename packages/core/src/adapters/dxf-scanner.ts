@@ -49,6 +49,13 @@ export interface EntityFields {
   y1: number;
   x2: number;
   y2: number;
+  hasPt2: boolean;
+  x3: number;
+  y3: number;
+  hasPt3: boolean;
+  x4: number;
+  y4: number;
+  hasPt4: boolean;
   r: number;
   hasR: boolean;
   startDeg: number;
@@ -62,6 +69,10 @@ export interface EntityFields {
   rowSpacing: number;
   flags: number;
   rows: number;
+  hAlign: number;
+  vAlign: number;
+  colorIndex: number;
+  hasColor: boolean;
   ex: number;
   ey: number;
   ez: number;
@@ -82,6 +93,13 @@ export function createEntityFields(): EntityFields {
     y1: 0,
     x2: 0,
     y2: 0,
+    hasPt2: false,
+    x3: 0,
+    y3: 0,
+    hasPt3: false,
+    x4: 0,
+    y4: 0,
+    hasPt4: false,
     r: 1,
     hasR: false,
     startDeg: 0,
@@ -95,6 +113,10 @@ export function createEntityFields(): EntityFields {
     rowSpacing: 0,
     flags: 0,
     rows: 1,
+    hAlign: 0,
+    vAlign: 0,
+    colorIndex: 256,
+    hasColor: false,
     ex: 0,
     ey: 0,
     ez: 1,
@@ -115,6 +137,13 @@ export function resetEntityFields(f: EntityFields, kind: string): void {
   f.y1 = 0;
   f.x2 = 0;
   f.y2 = 0;
+  f.hasPt2 = false;
+  f.x3 = 0;
+  f.y3 = 0;
+  f.hasPt3 = false;
+  f.x4 = 0;
+  f.y4 = 0;
+  f.hasPt4 = false;
   f.r = 1;
   f.hasR = false;
   f.startDeg = 0;
@@ -128,6 +157,10 @@ export function resetEntityFields(f: EntityFields, kind: string): void {
   f.rowSpacing = 0;
   f.flags = 0;
   f.rows = 1;
+  f.hAlign = 0;
+  f.vAlign = 0;
+  f.colorIndex = 256;
+  f.hasColor = false;
   f.ex = 0;
   f.ey = 0;
   f.ez = 1;

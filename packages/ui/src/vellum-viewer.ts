@@ -25,6 +25,11 @@ import {
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
 import {
+  bindViewerElementMount,
+  handleViewerConnected,
+  handleViewerDisconnected,
+} from "./controllers/viewer-connect.js";
+import {
   buildHostShellProps,
   buildKeyDownContext,
   buildLoadDocContext,
@@ -34,7 +39,6 @@ import {
 import {
   applyViewerRedactions,
   applyZoomWithAnchor,
-  bindViewerHostListeners,
   createViewerEngine,
   goToViewerPage,
   handleViewerHostKeyDown,
@@ -45,7 +49,6 @@ import {
   setActiveViewerHost,
   syncViewerObserver,
   triggerViewerRerender,
-  unbindViewerHostListeners,
 } from "./controllers/viewer-lifecycle.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
@@ -83,15 +86,14 @@ export class VellumViewerElement extends LitElement {
   /** @internal */ @state() encryptError = "";
   /** @internal */ @state() passwordModalOpen = false;
   /** @internal */ @state() passwordError = "";
+  /** @internal */ @state() warningsExpanded = false;
+  /** @internal */ @state() warningsDismissed = false;
   /** @internal */ @state() redacting = false;
   /** @internal */ @state() viewMode: ViewMode = "continuous";
-
   private engine!: VellumEngine;
   private pendingPasswordSource: { source: DocumentSource; options?: LoadDocumentOptions } | null =
     null;
   private unsubscribe: (() => void) | null = null;
-  private initialSrcLoadedInConnect: string | null = null;
-  private lastLoaded: { source: DocumentSource; options?: LoadDocumentOptions } | null = null;
   private loadEpoch = 0;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
@@ -99,9 +101,12 @@ export class VellumViewerElement extends LitElement {
   private readonly search = new SearchController();
   private readonly annotations = new AnnotationController();
   private readonly uiCustomization = new UiCustomizationRegistry();
-  private readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
-  private readonly onActivateHost = () => setActiveViewerHost(this);
+  /** @internal */ readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
+  /** @internal */ readonly onActivateHost = () => setActiveViewerHost(this);
   private readonly patch = (next: Record<string, unknown>) => Object.assign(this, next);
+  private readonly mountRt = bindViewerElementMount(
+    this as unknown as Parameters<typeof bindViewerElementMount>[0],
+  );
   private readonly shellActions = wireViewerElement(this, {
     renderer: this.renderer,
     search: this.search,
@@ -121,24 +126,11 @@ export class VellumViewerElement extends LitElement {
   });
   connectedCallback(): void {
     super.connectedCallback();
-    this.renderer.setLimit(this.maxCachedPages);
-    this.initEngine();
-    bindViewerHostListeners(this, this.onActivateHost, this.onWindowKeyDown);
-    if (this.src) {
-      this.initialSrcLoadedInConnect = this.src;
-      void this.loadDocument(this.src);
-    }
+    handleViewerConnected(this, this.mountRt);
   }
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    unbindViewerHostListeners(this, this.onActivateHost, this.onWindowKeyDown);
-    this.scrollSync.detach();
-    this.touchGestures.detach();
-    this.renderer.disconnect();
-    this.resetCaches();
-    this.initialSrcLoadedInConnect = null;
-    this.unsubscribe?.();
-    this.engine?.dispose();
+    handleViewerDisconnected(this, this.mountRt);
   }
   protected willUpdate(changed: Map<string, unknown>): void {
     if (changed.has("currentUser") || changed.has("readOnly"))
@@ -154,17 +146,17 @@ export class VellumViewerElement extends LitElement {
       handleViewerSrcChange(
         this.src,
         changed.get("src"),
-        this.initialSrcLoadedInConnect,
+        this.mountRt.initialSrcLoadedInConnect,
         () => {
-          this.initialSrcLoadedInConnect = null;
+          this.mountRt.initialSrcLoadedInConnect = null;
         },
         (s) => void this.loadDocument(s),
         () => this.clearDocument(),
-        this.lastLoaded !== null && typeof this.lastLoaded.source !== "string",
+        this.mountRt.lastLoaded !== null && typeof this.mountRt.lastLoaded.source !== "string",
       );
     if (changed.has("viewerState")) this.setupObserver(false);
   }
-  private initEngine(): void {
+  /** @internal */ initEngine(): void {
     this.unsubscribe?.();
     this.engine?.dispose();
     this.engine = createViewerEngine({
@@ -179,16 +171,16 @@ export class VellumViewerElement extends LitElement {
   }
   clearDocument(): void {
     this.loadEpoch += 1;
-    this.lastLoaded = null;
+    this.mountRt.lastLoaded = null;
     this.resetCaches();
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
   getLastLoadedSource(): DocumentSource | null {
-    return this.lastLoaded?.source ?? null;
+    return this.mountRt.lastLoaded?.source ?? null;
   }
   getLastLoadedOptions(): LoadDocumentOptions | undefined {
-    return this.lastLoaded?.options;
+    return this.mountRt.lastLoaded?.options;
   }
   private updateUi<T>(fn: () => T): T {
     const out = fn();
@@ -264,7 +256,7 @@ export class VellumViewerElement extends LitElement {
       source,
       options,
     );
-    if (ok && epoch === this.loadEpoch) this.lastLoaded = { source, options };
+    if (ok && epoch === this.loadEpoch) this.mountRt.lastLoaded = { source, options };
   }
   goToPage(pageNumber: number): void {
     goToViewerPage(
@@ -300,14 +292,14 @@ export class VellumViewerElement extends LitElement {
       this.viewMode,
       forceRerender,
       () => this.requestUpdate(),
-      (page) => this.emit("page-change", { page }),
+      (p) => this.emit("page-change", { page: p }),
     );
     const vp = this.renderRoot.querySelector<HTMLElement>(".viewport");
     if (vp)
       this.touchGestures.attach(
         vp,
         () => this.viewerState?.zoom ?? 1,
-        (z, anchor) => this.setZoomAnchored(z, anchor),
+        (z, a) => this.setZoomAnchored(z, a),
       );
   }
   setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {

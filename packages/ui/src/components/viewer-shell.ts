@@ -26,6 +26,7 @@ import { renderSignaturePopover } from "./signature-status.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
+import { renderDocumentWarningsBanner } from "./warning-banner.js";
 
 export interface ViewerShellProps {
   viewerState: ViewerState;
@@ -48,6 +49,10 @@ export interface ViewerShellProps {
   onEncryptSave?: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
+  warningsExpanded?: boolean;
+  warningsDismissed?: boolean;
+  onToggleWarnings?: () => void;
+  onDismissWarnings?: () => void;
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
@@ -205,6 +210,14 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           `
         : nothing
     }
+      ${renderDocumentWarningsBanner({
+        warnings: doc?.warnings,
+        expanded: Boolean(props.warningsExpanded),
+        dismissed: Boolean(props.warningsDismissed),
+        messages,
+        onToggleExpand: () => props.onToggleWarnings?.(),
+        onDismiss: () => props.onDismissWarnings?.(),
+      })}
     ${
       doc && !disabledSet.has("annotations")
         ? renderAnnotationToolbar({
