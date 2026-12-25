@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { replaceDocument } from "./replace-document";
 
 const KOREAN_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 const ENCRYPTED_PDF = path.resolve(process.cwd(), "tests/fixtures/encrypted-sample.pdf");
@@ -96,7 +97,7 @@ test("encrypts PDF via real PDFium WASM, rejects wrong password, and unlocks wit
     ["aes-128", "aes128-pw"],
     ["aes-256", "aes256-pw"],
   ] as const) {
-    await viewer.locator("#file-picker").setInputFiles(KOREAN_PDF);
+    await replaceDocument(viewer, KOREAN_PDF);
     await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
     const aesBytes = await viewer.evaluate(
       async (el, opts) => {
