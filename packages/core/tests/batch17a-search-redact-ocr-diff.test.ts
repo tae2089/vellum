@@ -140,26 +140,39 @@ describe("Batch 17a: search, redaction, OCR, HWP & diff (#504, #505, #532, #536,
   });
 
   it("#574: partial image redaction zeroes only overlapping pixels; partial text masks only covered chars", () => {
-    const mem = new Uint8Array(4096);
+    const buf = new ArrayBuffer(4096);
+    const mem = new Uint8Array(buf);
+    const f32 = new Float32Array(buf);
     const pxBase = 256;
     // 4x2 BGRA image filled with white (255)
     mem.fill(255, pxBase, pxBase + 4 * 2 * 4);
-    let savedBufPtr = 0;
+    let savedBufPtr = pxBase;
     let nextPtr = 512;
     // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
     const imgPdfium = {
       HEAPU8: mem,
+      HEAPF32: f32,
       _malloc: (s: number) => {
         const p = (nextPtr + 7) & ~7;
         nextPtr = p + Math.max(8, s);
         return p;
       },
       _free: () => {},
+      _FPDFPageObj_GetMatrix: (_obj: number, ptr: number) => {
+        const b = ptr >> 2;
+        f32[b] = 100;
+        f32[b + 1] = 0;
+        f32[b + 2] = 0;
+        f32[b + 3] = 100;
+        f32[b + 4] = 0;
+        f32[b + 5] = 0;
+        return 1;
+      },
       _FPDFImageObj_GetBitmap: () => 1,
       _FPDFBitmap_GetWidth: () => 4,
       _FPDFBitmap_GetHeight: () => 2,
       _FPDFBitmap_GetStride: () => 16,
-      _FPDFBitmap_GetBuffer: () => pxBase,
+      _FPDFBitmap_GetBuffer: () => savedBufPtr,
       _FPDFBitmap_GetFormat: () => 4,
       _FPDFBitmap_CreateEx: (_w: number, _h: number, _f: number, ptr: number) => {
         savedBufPtr = ptr;
@@ -242,7 +255,7 @@ describe("Batch 17a: search, redaction, OCR, HWP & diff (#504, #505, #532, #536,
       { left: 0, bottom: 100, right: 80, top: 112 },
       [{ left: 0, bottom: 100, right: 40, top: 112 }],
     );
-    expect(txtOk).toBe(true);
+    expect(txtOk).toBe("redacted");
     expect(writtenMasked).toBe("     TEL");
   });
 });

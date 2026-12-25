@@ -71,7 +71,8 @@ describe("pdfium-redaction", () => {
     ];
 
     const result = applyPdfRedactions(pdfium, 1, pages, regions);
-    expect(result).toEqual({ pagesModified: 1, removedObjects: 1, appliedRegions: 1 });
+    expect(result).toMatchObject({ pagesModified: 1, removedObjects: 1, appliedRegions: 1 });
+    expect(result.warnings?.length).toBeGreaterThan(0);
     expect(pdfium._FPDFPage_RemoveObject).toHaveBeenCalledTimes(1);
     expect(pdfium._FPDFPage_RemoveObject).toHaveBeenCalledWith(55, 101);
     expect(pdfium._FPDFPageObj_Destroy).toHaveBeenCalledWith(101);

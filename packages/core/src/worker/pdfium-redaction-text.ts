@@ -6,6 +6,8 @@ export interface SurvivingTextRun {
   text: string;
   startLeft: number;
   startBottom: number;
+  originX?: number;
+  originY?: number;
 }
 
 function allocUtf16Le(pdfium: PartialRedactPdfiumModule, value: string): number {
@@ -27,12 +29,24 @@ function hasNonAsciiText(text: string): boolean {
   return false;
 }
 
+function readCharOrigin(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  index: number,
+  originPtr: number,
+): { ox: number; oy: number } | null {
+  if (typeof pdfium._FPDFText_GetCharOrigin !== "function") return null;
+  if (!pdfium._FPDFText_GetCharOrigin(textPage, index, originPtr, originPtr + 8)) return null;
+  const b = originPtr >> 3;
+  return { ox: pdfium.HEAPF64[b] ?? 0, oy: pdfium.HEAPF64[b + 1] ?? 0 };
+}
+
 function readCharCenter(
   pdfium: PartialRedactPdfiumModule,
   textPage: number,
   index: number,
   charBoxPtr: number,
-): { cx: number; cy: number; left: number; bottom: number } | null {
+): { cx: number; cy: number; left: number; bottom: number; ox?: number; oy?: number } | null {
   const ok = pdfium._FPDFText_GetCharBox(
     textPage,
     index,
@@ -47,7 +61,15 @@ function readCharCenter(
   const right = pdfium.HEAPF64[b + 1] ?? 0;
   const bottom = pdfium.HEAPF64[b + 2] ?? 0;
   const top = pdfium.HEAPF64[b + 3] ?? 0;
-  return { cx: (left + right) / 2, cy: (bottom + top) / 2, left, bottom };
+  const origin = readCharOrigin(pdfium, textPage, index, charBoxPtr + 32);
+  return {
+    cx: (left + right) / 2,
+    cy: (bottom + top) / 2,
+    left,
+    bottom,
+    ox: origin?.ox,
+    oy: origin?.oy,
+  };
 }
 
 function pointInAnyBox(pt: { cx: number; cy: number }, boxes: PdfBox[]): boolean {
@@ -70,10 +92,18 @@ export function collectSurvivingRuns(
   let curText = "";
   let curLeft = 0;
   let curBottom = 0;
+  let curOriginX: number | undefined;
+  let curOriginY: number | undefined;
   let maskedCount = 0;
   const flush = () => {
     if (curText.trim()) {
-      runs.push({ text: curText.trimEnd(), startLeft: curLeft, startBottom: curBottom });
+      runs.push({
+        text: curText.trimEnd(),
+        startLeft: curLeft,
+        startBottom: curBottom,
+        originX: curOriginX,
+        originY: curOriginY,
+      });
     }
     curText = "";
   };
@@ -91,6 +121,8 @@ export function collectSurvivingRuns(
     if (!curText && pt) {
       curLeft = pt.left;
       curBottom = pt.bottom;
+      curOriginX = pt.ox;
+      curOriginY = pt.oy;
     }
     curText += ch;
   }
@@ -102,30 +134,70 @@ export function collectSurvivingRuns(
   };
 }
 
-function resolveBaselineY(
+interface TextStyleSnapshot {
+  fontHandle: number;
+  fontSize: number;
+  matrix: [number, number, number, number, number, number];
+  hasMatrix: boolean;
+  fillColor: [number, number, number, number] | null;
+}
+
+function readTextStyleSnapshot(
   pdfium: PartialRedactPdfiumModule,
   oldObj: number,
+  sizePtr: number,
   matPtr: number,
-): number | null {
+): TextStyleSnapshot {
+  const fontHandle = pdfium._FPDFTextObj_GetFont?.(oldObj) ?? 0;
+  const fontSize = pdfium._FPDFTextObj_GetFontSize?.(oldObj, sizePtr)
+    ? Math.max(0.1, pdfium.HEAPF32[sizePtr >> 2] ?? 12)
+    : 12;
+  let hasMatrix = false;
+  let matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0];
   if (
-    typeof pdfium._FPDFPageObj_GetMatrix !== "function" ||
-    !pdfium._FPDFPageObj_GetMatrix(oldObj, matPtr)
+    typeof pdfium._FPDFPageObj_GetMatrix === "function" &&
+    pdfium._FPDFPageObj_GetMatrix(oldObj, matPtr)
   ) {
-    return null;
+    const base = matPtr >> 2;
+    hasMatrix = true;
+    matrix = [
+      pdfium.HEAPF32[base] ?? 1,
+      pdfium.HEAPF32[base + 1] ?? 0,
+      pdfium.HEAPF32[base + 2] ?? 0,
+      pdfium.HEAPF32[base + 3] ?? 1,
+      pdfium.HEAPF32[base + 4] ?? 0,
+      pdfium.HEAPF32[base + 5] ?? 0,
+    ];
   }
-  const base = matPtr >> 2;
-  return Math.abs(pdfium.HEAPF32[base + 1] ?? 0) < 1e-3 ? (pdfium.HEAPF32[base + 5] ?? null) : null;
+  let fillColor: [number, number, number, number] | null = null;
+  if (typeof pdfium._FPDFPageObj_GetFillColor === "function") {
+    const cPtr = matPtr; // reuse scratch when done reading matrix
+    const copyMat = [...matrix] as [number, number, number, number, number, number];
+    if (pdfium._FPDFPageObj_GetFillColor(oldObj, cPtr, cPtr + 4, cPtr + 8, cPtr + 12)) {
+      const cb = cPtr >> 2;
+      fillColor = [
+        (pdfium.HEAP32[cb] ?? 0) >>> 0,
+        (pdfium.HEAP32[cb + 1] ?? 0) >>> 0,
+        (pdfium.HEAP32[cb + 2] ?? 0) >>> 0,
+        (pdfium.HEAP32[cb + 3] ?? 255) >>> 0,
+      ];
+    }
+    matrix = copyMat;
+  }
+  return { fontHandle, fontSize, matrix, hasMatrix, fillColor };
 }
 
 function buildRunTextObj(
   pdfium: PartialRedactPdfiumModule,
   docHandle: number,
   fontPtr: number,
-  fontSize: number,
+  style: TextStyleSnapshot,
   run: SurvivingTextRun,
-  baselineY: number | null,
+  useOrigFont: boolean,
 ): number {
-  const textObj = pdfium._FPDFPageObj_NewTextObj?.(docHandle, fontPtr, fontSize) ?? 0;
+  const textObj = useOrigFont
+    ? (pdfium._FPDFPageObj_CreateTextObj?.(docHandle, style.fontHandle, style.fontSize) ?? 0)
+    : (pdfium._FPDFPageObj_NewTextObj?.(docHandle, fontPtr, style.fontSize) ?? 0);
   if (!textObj) return 0;
   const txtPtr = allocUtf16Le(pdfium, run.text);
   const ok = pdfium._FPDFText_SetText?.(textObj, txtPtr) === 1;
@@ -134,7 +206,36 @@ function buildRunTextObj(
     pdfium._FPDFPageObj_Destroy(textObj);
     return 0;
   }
-  pdfium._FPDFPageObj_Transform?.(textObj, 1, 0, 0, 1, run.startLeft, baselineY ?? run.startBottom);
+  if (style.fillColor) {
+    pdfium._FPDFPageObj_SetFillColor(
+      textObj,
+      style.fillColor[0],
+      style.fillColor[1],
+      style.fillColor[2],
+      style.fillColor[3],
+    );
+  }
+  const [a, b, c, d] = style.matrix;
+  const tx = run.originX ?? run.startLeft;
+  const ty =
+    run.originY ?? (style.hasMatrix && Math.abs(b) < 1e-3 ? style.matrix[5] : run.startBottom);
+  if (style.hasMatrix && typeof pdfium._FPDFPageObj_SetMatrix === "function") {
+    const matPtr = checkedMalloc(pdfium, 24, "split run matrix");
+    try {
+      const mb = matPtr >> 2;
+      pdfium.HEAPF32[mb] = a;
+      pdfium.HEAPF32[mb + 1] = b;
+      pdfium.HEAPF32[mb + 2] = c;
+      pdfium.HEAPF32[mb + 3] = d;
+      pdfium.HEAPF32[mb + 4] = tx;
+      pdfium.HEAPF32[mb + 5] = ty;
+      pdfium._FPDFPageObj_SetMatrix(textObj, matPtr);
+    } finally {
+      pdfium._free(matPtr);
+    }
+  } else {
+    pdfium._FPDFPageObj_Transform?.(textObj, a, b, c, d, tx, ty);
+  }
   return textObj;
 }
 
@@ -145,15 +246,7 @@ export function emitSplitTextRuns(
   oldObj: number,
   runs: SurvivingTextRun[],
 ): boolean {
-  if (
-    !docHandle ||
-    typeof pdfium._FPDFPageObj_NewTextObj !== "function" ||
-    typeof pdfium._FPDFPageObj_Transform !== "function" ||
-    typeof pdfium._FPDFText_SetText !== "function" ||
-    runs.some((r) => hasNonAsciiText(r.text))
-  ) {
-    return false;
-  }
+  if (!docHandle || typeof pdfium._FPDFText_SetText !== "function") return false;
   const sizePtr = checkedMalloc(pdfium, 4, "split redact font size");
   const matPtr = checkedMalloc(pdfium, 24, "split redact matrix");
   const fontBytes = new TextEncoder().encode("Helvetica");
@@ -162,12 +255,16 @@ export function emitSplitTextRuns(
   pdfium.HEAPU8[fontPtr + fontBytes.byteLength] = 0;
   const created: number[] = [];
   try {
-    const fontSize = pdfium._FPDFTextObj_GetFontSize?.(oldObj, sizePtr)
-      ? Math.max(1, pdfium.HEAPF32[sizePtr >> 2] ?? 12)
-      : 12;
-    const baselineY = resolveBaselineY(pdfium, oldObj, matPtr);
+    const style = readTextStyleSnapshot(pdfium, oldObj, sizePtr, matPtr);
+    const canCreateOrig =
+      style.fontHandle > 0 && typeof pdfium._FPDFPageObj_CreateTextObj === "function";
+    const canCreateFallback =
+      typeof pdfium._FPDFPageObj_NewTextObj === "function" &&
+      runs.every((r) => !hasNonAsciiText(r.text));
+    if (!canCreateOrig && !canCreateFallback) return false;
+    const useOrigFont = canCreateOrig;
     for (const run of runs) {
-      const obj = buildRunTextObj(pdfium, docHandle, fontPtr, fontSize, run, baselineY);
+      const obj = buildRunTextObj(pdfium, docHandle, fontPtr, style, run, useOrigFont);
       if (!obj) {
         for (const c of created) pdfium._FPDFPageObj_Destroy(c);
         return false;
