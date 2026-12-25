@@ -1,0 +1,57 @@
+import { readFileSync } from "node:fs";
+
+/**
+ * Formats benchmark results into a privacy-safe shareable object containing only
+ * scenario IDs, metric names, units, numeric values, and pass/fail status (#992).
+ * Strips file paths, filenames, document contents, and raw error strings.
+ */
+export function formatShareableBenchReport(rawReport) {
+  const entries = [];
+  for (const r of rawReport.results ?? []) {
+    const scenario = String(r.browser ?? "unknown");
+    if (r.unavailable) {
+      entries.push({ scenario, metric: "status", unit: "flag", value: 0, status: "unavailable" });
+      continue;
+    }
+    if (r.pdf500) {
+      entries.push(
+        {
+          scenario,
+          metric: "pdf500_ttfp",
+          unit: "ms",
+          value: Number(r.pdf500.ttfpMs),
+          status: "ok",
+        },
+        {
+          scenario,
+          metric: "pdf500_jump_p95",
+          unit: "ms",
+          value: Number(r.pdf500.jumpP95Ms),
+          status: "ok",
+        },
+        {
+          scenario,
+          metric: "pdf500_plain_search",
+          unit: "ms",
+          value: Number(r.pdf500.plainMs),
+          status: "ok",
+        },
+      );
+    }
+    if (r.highRes) {
+      entries.push({
+        scenario,
+        metric: "highres_local_ttfp",
+        unit: "ms",
+        value: Number(r.highRes.localTtfpMs),
+        status: "ok",
+      });
+    }
+  }
+  return { schemaVersion: 1, entries };
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv[2]) {
+  const raw = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  console.log(JSON.stringify(formatShareableBenchReport(raw), null, 2));
+}

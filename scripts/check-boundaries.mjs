@@ -33,7 +33,7 @@ function checkRegexInFiles(ruleName, files, patterns) {
       const line = lines[i];
       for (const { regex, label } of patterns) {
         if (regex.test(line)) {
-          errors.push(`[${ruleName}] ${rel(file)}:${i + 1} — forbidden ${label}: ${line.trim()}`);
+          errors.push(`[${ruleName}] ${rel(file)}:${i + 1} — forbidden ${label}`);
         }
       }
     }

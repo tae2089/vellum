@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {
+      "file": "acroform-sample.pdf",
+      "purpose": "AcroForm widget editing & roundtrip E2E",
+      "source": "Synthetic PDF generated for Vellum tests",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "encrypted-sample.pdf",
+      "purpose": "Password modal & encrypted PDF E2E",
+      "source": "Synthetic PDF generated for Vellum tests",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "korean-sample.hwp",
+      "purpose": "HWP 5.0 Korean rendering E2E",
+      "source": "Synthetic minimal HWP sample",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "korean-sample.pdf",
+      "purpose": "Korean PDF rendering & search E2E",
+      "source": "Synthetic Korean PDF generated for Vellum tests",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "korean-sample.pptx",
+      "purpose": "PPTX slide rendering E2E",
+      "source": "Synthetic Korean PPTX sample",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "korean-sample.xlsx",
+      "purpose": "XLSX grid & formula E2E",
+      "source": "Synthetic Korean XLSX sample",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "links-sample.pdf",
+      "purpose": "Internal & external PDF link layer E2E",
+      "source": "Synthetic PDF with safe links",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "rich-korean-sample.docx",
+      "purpose": "DOCX rich layout, tables & Korean text E2E",
+      "source": "Synthetic Korean DOCX sample",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    }
+  ]
+}

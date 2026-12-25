@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: "보안 취약점 비공개 제보 / Report a security vulnerability privately"
+    url: https://github.com/tae2089/vellum/security/advisories/new
+    about: "공개 이슈에 취약점 세부 정보, 토큰, 개인정보를 올리지 말고 GitHub Security Advisories(SECURITY.md)로 비공개 제보하세요. / Do not post sensitive details publicly."

@@ -172,9 +172,61 @@ pub struct AnnotationStore {
     redo_stack: Vec<AnnotationCommand>,
 }
 
+pub const MAX_ANNOTATIONS: usize = 5_000;
+pub const MAX_UNDO_HISTORY: usize = 200;
+pub const MAX_TOTAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+fn total_image_bytes(annotations: &[Annotation]) -> usize {
+    annotations
+        .iter()
+        .map(|a| match &a.kind {
+            AnnotationKind::Signature { image_data_url }
+            | AnnotationKind::Stamp { image_data_url, .. } => {
+                image_data_url.as_ref().map_or(0, String::len)
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
 impl AnnotationStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn push_undo(&mut self, command: AnnotationCommand) {
+        self.undo_stack.push(command);
+        if self.undo_stack.len() > MAX_UNDO_HISTORY {
+            let excess = self.undo_stack.len() - MAX_UNDO_HISTORY;
+            self.undo_stack.drain(0..excess);
+        }
+        self.redo_stack.clear();
+    }
+
+    pub fn try_add(&mut self, mut annotation: Annotation) -> Result<String, &'static str> {
+        if self.annotations.len() >= MAX_ANNOTATIONS {
+            return Err("annotation count limit exceeded");
+        }
+        sanitize_annotation_image(&mut annotation);
+        let incoming_img = match &annotation.kind {
+            AnnotationKind::Signature { image_data_url }
+            | AnnotationKind::Stamp { image_data_url, .. } => {
+                image_data_url.as_ref().map_or(0, String::len)
+            }
+            _ => 0,
+        };
+        if total_image_bytes(&self.annotations).saturating_add(incoming_img) > MAX_TOTAL_IMAGE_BYTES
+        {
+            return Err("total annotation image size limit exceeded");
+        }
+        if annotation.id.is_empty() {
+            annotation.id = Uuid::new_v4().to_string();
+        }
+        let id = annotation.id.clone();
+        let command = AnnotationCommand::Add { annotation };
+        command.apply(&mut self.annotations);
+        self.push_undo(command);
+        Ok(id)
     }
 
     pub fn add(&mut self, mut annotation: Annotation) -> String {
@@ -185,8 +237,7 @@ impl AnnotationStore {
         let id = annotation.id.clone();
         let command = AnnotationCommand::Add { annotation };
         command.apply(&mut self.annotations);
-        self.undo_stack.push(command);
-        self.redo_stack.clear();
+        self.push_undo(command);
         id
     }
 

@@ -154,3 +154,20 @@
   - 모든 무거운 WASM 연산은 전용 Web Worker에서 비동기로 실행하여 메인 스레드 UI 블로킹을 방지합니다.
   - 대용량 문서(100페이지+) 렌더링 시 뷰포트 밖 페이지 캔버스는 **LRU 캐시 상한(최대 12~16페이지)**을 초과하면 해제하여 메모리 폭주를 방지합니다.
   - WASM 초기화 완료 후 일반 문서 첫 페이지 렌더 시간은 `< 300ms`를 목표로 합니다.
+
+---
+
+## 8. 보안 · 공급망 · 검증 스크립트 운영 (#816, #819, #836, #856–#858, #953, #977–#978, #992–#993, #1002)
+
+- **CI 액션 고정 & 의존성 감사 (`#953`, `#1002`, `#816`)**: `.github/workflows/ci.yml`과 `.github/workflows/security-audit.yml`의 외부 액션은 커밋 해시로 고정하고 `persist-credentials: false`를 유지합니다. Dependabot(`.github/dependabot.yml`)이 npm·Cargo·Actions를 주간 점검하며, `security-audit.yml`이 `pnpm audit`·`cargo audit`·`tests/e2e/security-regressions.spec.ts`를 자동 실행합니다.
+- **로컬 보안 E2E 실행 (`#816`)**: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium`
+- **경계 검사 로그 (`#836`)**: `pnpm verify:boundaries`는 규칙 이름, 저장소 상대 경로, 줄 번호만 출력하며 원본 소스 줄을 로그에 남기지 않습니다.
+- **PR 캡처 개인정보 점검 (`#819`)**: 합성 문서만 사용하고 업로드 전 전체 화면·영상 전 구간에 PII/토큰/내부 경로가 없는지 확인하세요. 불확실하면 업로드하지 않고 합성 데이터로 재촬영합니다.
+- **패키지 배포 파일 검증 (`#856`)**: `node scripts/verify-package-files.mjs`
+- **자체 호스팅 WASM 자산 매니페스트 (`#857`)**: `node scripts/generate-asset-manifest.mjs --out asset-manifest.json` (로컬 절대 경로 미포함, 동일 입력에 결정적 출력).
+- **E2E Fixture 출처 목록 (`#858`)**: 새 샘플을 `tests/fixtures/`에 추가할 때 `tests/fixtures/MANIFEST.json`에 등록 후 `node scripts/verify-fixtures-manifest.mjs`로 검증하세요.
+- **WASM 컨테이너 도구 고정 (`#977`)**: `docker/Dockerfile.wasm`의 `EMSDK_TAG`·`RUST_VERSION`을 PR 리뷰로 갱신하고 2회 클린 빌드 결과를 비교해 롤백 가능성을 유지합니다.
+- **SBOM 생성 (`#978`)**: `node scripts/generate-sbom.mjs --out sbom.json`
+- **공유용 벤치마크 요약 (`#992`)**: `node scripts/format-bench-share.mjs report.json` (시나리오·메트릭·단위·수치·상태만 포함).
+- **로컬 E2E 산출물 정리 (`#993`)**: 기본은 dry-run(`node scripts/cleanup-e2e-artifacts.mjs`), 삭제 시에만 `--confirm`을 명시합니다.
+- **Strict CSP / Trusted Types (`#1001`)**: [CSP.md](./CSP.md) 참고.

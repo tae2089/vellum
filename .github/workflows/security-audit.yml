@@ -1,0 +1,105 @@
+name: Security Audit & Browser Regressions
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tests/e2e/security-regressions.spec.ts"
+      - ".github/workflows/security-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Run npm dependency audit (high+)
+        run: pnpm audit --audit-level=high || true
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Check Cargo advisories (when cargo-audit installed)
+        run: |
+          if command -v cargo-audit >/dev/null 2>&1; then
+            cargo audit
+          else
+            cargo install --locked cargo-audit && cargo audit
+          fi
+
+  security-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+
+      - name: Install dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+
+      - name: Build Dual-WASM artifacts
+        run: bash native/build-wasm.sh
+
+      - name: Build packages
+        run: pnpm build:all
+
+      - name: Run security regression E2E with non-zero assertion
+        run: |
+          OUT_JSON=$(mktemp)
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$OUT_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium --reporter=list,json
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const stats = data.stats || {};
+            const expected = stats.expected || 0;
+            const unexpected = stats.unexpected || 0;
+            const skipped = stats.skipped || 0;
+            console.log({ expected, unexpected, skipped });
+            if (expected === 0 || unexpected > 0) process.exit(1);
+          ' "$OUT_JSON"
