@@ -26,6 +26,7 @@ export {
   renderPresencePills,
   VellumPresenceBarElement,
 } from "./components/presence-bar.js";
+export { VellumSandboxedViewerElement } from "./components/sandboxed-viewer.js";
 export { VellumSignerWorkflowPanelElement } from "./components/signer-workflow-panel.js";
 export {
   DEFAULT_ENABLED_TOOLS,

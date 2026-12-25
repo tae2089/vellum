@@ -57,6 +57,12 @@ fi
 echo "[vellum] Copying pinned PDFium WASM ${PDFIUM_TAG} (pdfium.js + pdfium.wasm) into ${OUT_DIR}..."
 cp "${PDFIUM_DIR}/lib/pdfium.js" "${OUT_DIR}/pdfium.js"
 cp "${PDFIUM_DIR}/lib/pdfium.wasm" "${OUT_DIR}/pdfium.wasm"
+echo "[vellum] Generating Strict-CSP ES module wrapper (pdfium.mjs)..."
+{
+  printf 'export default function createPdfiumModule(config) {\n  var Module = config || {};\n'
+  cat "${PDFIUM_DIR}/lib/pdfium.js"
+  printf '\n  return Module;\n}\n'
+} > "${OUT_DIR}/pdfium.mjs"
 
 echo "[vellum] Building Rust staticlib (vellum-wasm) for wasm32-unknown-emscripten..."
 cd "${ROOT_DIR}"

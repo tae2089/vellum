@@ -13,5 +13,5 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval
 ## Notes
 
 - **Trusted Types**: Provide an optional `trustedTypesPolicy` (`createScriptURL` / `createScript`) when calling `loadPdfiumModule` in environments enforcing `require-trusted-types-for 'script'`.
-- **`'unsafe-eval'` removal**: Full ES-module PDFium wrapper (`pdfium.mjs`) removing dynamic script evaluation is tracked in Phase 41 (`#1041`).
+- **`'unsafe-eval'` removal**: Implemented in Phase 41 (`#1041`) via `pdfium.mjs` ES module wrapper and native `import()` in `packages/core/src/worker/pdfium-loader.ts`. See [`docs/SECURITY.md`](./SECURITY.md) for full enterprise isolation guidance.
 - **Inline styles**: Avoid untrusted inline style injection; host apps should keep `style-src 'self'`.
