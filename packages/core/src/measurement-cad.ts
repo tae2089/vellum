@@ -41,20 +41,25 @@ export function measureArcRadius(
   p2: MeasurementPoint,
   p3: MeasurementPoint,
 ): ArcRadiusResult | null {
-  const d = 2 * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y));
+  // Shift to p1-relative coordinates to eliminate catastrophic cancellation far from origin (#866).
+  const ux = p2.x - p1.x;
+  const uy = p2.y - p1.y;
+  const vx = p3.x - p1.x;
+  const vy = p3.y - p1.y;
+  const d = 2 * (ux * vy - uy * vx);
   if (Math.abs(d) < 1e-9) return null;
 
-  const p1Sq = p1.x * p1.x + p1.y * p1.y;
-  const p2Sq = p2.x * p2.x + p2.y * p2.y;
-  const p3Sq = p3.x * p3.x + p3.y * p3.y;
+  const uSq = ux * ux + uy * uy;
+  const vSq = vx * vx + vy * vy;
+  const ocx = (vy * uSq - uy * vSq) / d;
+  const ocy = (ux * vSq - vx * uSq) / d;
+  const cx = p1.x + ocx;
+  const cy = p1.y + ocy;
+  const radius = Math.hypot(ocx, ocy);
 
-  const cx = (p1Sq * (p2.y - p3.y) + p2Sq * (p3.y - p1.y) + p3Sq * (p1.y - p2.y)) / d;
-  const cy = (p1Sq * (p3.x - p2.x) + p2Sq * (p1.x - p3.x) + p3Sq * (p2.x - p1.x)) / d;
-  const radius = Math.hypot(p1.x - cx, p1.y - cy);
-
-  const a1 = Math.atan2(p1.y - cy, p1.x - cx);
-  const a2 = Math.atan2(p2.y - cy, p2.x - cx);
-  const a3 = Math.atan2(p3.y - cy, p3.x - cx);
+  const a1 = Math.atan2(-ocy, -ocx);
+  const a2 = Math.atan2(uy - ocy, ux - ocx);
+  const a3 = Math.atan2(vy - ocy, vx - ocx);
   const norm = (a: number): number => (a + Math.PI * 2) % (Math.PI * 2);
   const ccw12 = norm(a2 - a1);
   const ccw13 = norm(a3 - a1);
