@@ -326,6 +326,6 @@ describe("Batch 18a: DOCX/PPTX resilient images, numbering, wrap, styles, sectio
     expect(formatOmmlToPlainText(parseOmmlMath(sum))).toBe("Σ(i=1…n) i");
 
     const matrix = "<m:oMath><m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e></m:mr></m:m></m:oMath>";
-    expect(formatOmmlToPlainText(parseOmmlMath(matrix))).toBe("[unsupported math: m:m]");
+    expect(formatOmmlToPlainText(parseOmmlMath(matrix))).toBe("[unsupported math: m:m: 1]");
   });
 });

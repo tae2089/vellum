@@ -207,8 +207,19 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       if (ctx.annotations.permissions?.readOnly) return Promise.resolve();
       return ctx.mergeDocument(s);
     },
-    savePdf: () =>
-      save(ctx.annotations.annotations?.length > 0 ? { includeAnnotations: true } : undefined),
+    savePdf: () => {
+      void (async () => {
+        let hasEngineAnnots = (ctx.annotations.annotations?.length ?? 0) > 0;
+        if (!hasEngineAnnots) {
+          try {
+            hasEngineAnnots = (await ctx.getEngine().listAnnotations()).length > 0;
+          } catch {
+            // Non-annotatable adapter; fall back to controller state.
+          }
+        }
+        save(hasEngineAnnots ? { includeAnnotations: true } : undefined);
+      })();
+    },
     flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
     goToPage: (p) => ctx.goToPage(p),
     runPageMutation: (op) => {

@@ -32,6 +32,23 @@ export class VellumWorkspaceElement extends LitElement {
   private pendingCapture: Promise<unknown> | null = null;
   private primaryManagedByController = false;
   private loadedTabId: string | null = null;
+  private loadedSecondaryTabId: string | null = null;
+
+  private captureSecondarySource(tabId: string | null): void {
+    if (!tabId || !this.ws.splitMode) return;
+    const tab = this.ws.getTab(tabId);
+    const viewer = this.getViewerElement("secondary");
+    if (!tab || !viewer) return;
+    const loaded = viewer.getEngine?.().getState().loaded ?? false;
+    const last = viewer.getLastLoadedSource?.() ?? null;
+    if (!loaded && !last) return;
+    const snap = captureTabSnapshot(viewer, last, tab.title);
+    this.tabSources.set(tabId, snap);
+    const pending = snap.finally(() => {
+      if (this.pendingCapture === pending) this.pendingCapture = null;
+    });
+    this.pendingCapture = pending;
+  }
 
   private capturePrimarySource(tabId: string): void {
     const tab = this.ws.getTab(tabId);
@@ -143,38 +160,65 @@ export class VellumWorkspaceElement extends LitElement {
 
   private syncSecondaryPane(): void {
     if (!this.ws.splitMode) return;
-    void this.updateComplete.then(() =>
-      syncSecondaryPaneViewer(
-        this.getViewerElement("secondary"),
+    const targetId = this.ws.secondaryTabId;
+    void this.updateComplete.then(async () => {
+      if (this.pendingCapture) await this.pendingCapture.catch(() => undefined);
+      if (!this.ws.splitMode || this.ws.secondaryTabId !== targetId) return;
+      const secViewer = this.getViewerElement("secondary");
+      const secTab = this.ws.getTab(targetId);
+      await syncSecondaryPaneViewer(
+        secViewer,
         this.getViewerElement("primary"),
-        this.ws.getTab(this.ws.secondaryTabId),
+        secTab,
         this.ws.activeTabId,
         this.tabSources,
-      ),
-    );
+      );
+      if (this.ws.splitMode && this.ws.secondaryTabId === targetId) {
+        this.loadedSecondaryTabId = secTab ? targetId : null;
+      }
+    });
   }
 
   selectSecondaryTab(id: string): boolean {
+    const prevSecId = this.ws.secondaryTabId;
+    if (prevSecId !== id) {
+      this.captureSecondarySource(prevSecId);
+    }
     const changed = this.ws.selectSecondaryTab(id);
     if (changed) {
       this.bump();
       this.syncSecondaryPane();
+      if (prevSecId === this.ws.activeTabId && prevSecId !== id) {
+        this.syncPrimaryAfterTabSwitch(this.ws.activeTabId);
+      }
     }
     return changed;
   }
 
   closeTab(id: string): boolean {
     const wasActive = this.ws.activeTabId === id;
+    const wasSecondary = this.ws.secondaryTabId === id;
     const changed = this.ws.closeTab(id);
     if (changed) {
       this.tabSources.delete(id);
+      if (wasSecondary) this.loadedSecondaryTabId = null;
       this.bump();
       if (wasActive) this.syncPrimaryAfterTabSwitch(this.ws.activeTabId);
+      if (wasSecondary && this.ws.splitMode) this.syncSecondaryPane();
     }
     return changed;
   }
 
   toggleSplitView(): boolean {
+    if (this.ws.splitMode && this.loadedSecondaryTabId) {
+      const secId = this.loadedSecondaryTabId;
+      this.captureSecondarySource(secId);
+      this.loadedSecondaryTabId = null;
+      const next = this.ws.toggleSplitView();
+      this.bump();
+      if (secId === this.ws.activeTabId) this.syncPrimaryAfterTabSwitch(this.ws.activeTabId);
+      return next;
+    }
     const next = this.ws.toggleSplitView();
     this.bump();
     if (next) this.syncSecondaryPane();

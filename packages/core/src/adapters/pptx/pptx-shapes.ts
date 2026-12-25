@@ -1,6 +1,13 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import {
+  applyGroupMeta,
+  composeGroupTransform,
+  type GroupTransform,
+  mapBoxThroughGroup,
+  type PptxBox,
+} from "./pptx-group.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
 import {
   isPptxNodeHidden,
@@ -10,7 +17,13 @@ import {
   stripPptxAlternateContent,
 } from "./pptx-style-refs.js";
 
-export { stripPptxAlternateContent };
+export {
+  composeGroupTransform,
+  type GroupTransform,
+  mapBoxThroughGroup,
+  type PptxBox,
+  stripPptxAlternateContent,
+};
 
 import { parsePptxParagraph } from "./pptx-text-parse.js";
 import {
@@ -29,22 +42,6 @@ import type {
   PptxTextBox,
 } from "./pptx-types.js";
 
-export interface PptxBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface GroupTransform {
-  offX: number;
-  offY: number;
-  chOffX: number;
-  chOffY: number;
-  scaleX: number;
-  scaleY: number;
-}
-
 export interface PlaceholderBoxMap {
   byIdx: Map<string, PptxBox>;
   byType: Map<string, PptxBox>;
@@ -52,73 +49,18 @@ export interface PlaceholderBoxMap {
 
 const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
 
-export function mapBoxThroughGroup(box: PptxBox, g: GroupTransform | null): PptxBox {
-  if (!g) return box;
-  return {
-    x: g.offX + (box.x - g.chOffX) * g.scaleX,
-    y: g.offY + (box.y - g.chOffY) * g.scaleY,
-    width: Math.max(1, box.width * g.scaleX),
-    height: Math.max(1, box.height * g.scaleY),
-  };
-}
-
-function parseGroupTransform(grpSpPrXml: string): GroupTransform | null {
-  const xfrm = matchTagBlocks(grpSpPrXml, "a:xfrm")[0];
-  if (!xfrm) return null;
-  const off = matchTagBlocks(xfrm.body, "a:off")[0];
-  const ext = matchTagBlocks(xfrm.body, "a:ext")[0];
-  const chOff = matchTagBlocks(xfrm.body, "a:chOff")[0];
-  const chExt = matchTagBlocks(xfrm.body, "a:chExt")[0];
-  const offX = emuToPt(off ? getXmlAttr(off.header, "x") : null, 0);
-  const offY = emuToPt(off ? getXmlAttr(off.header, "y") : null, 0);
-  const extW = emuToPt(ext ? getXmlAttr(ext.header, "cx") : null, 0);
-  const extH = emuToPt(ext ? getXmlAttr(ext.header, "cy") : null, 0);
-  const chOffX = emuToPt(chOff ? getXmlAttr(chOff.header, "x") : null, offX);
-  const chOffY = emuToPt(chOff ? getXmlAttr(chOff.header, "y") : null, offY);
-  const chExtW = emuToPt(chExt ? getXmlAttr(chExt.header, "cx") : null, extW);
-  const chExtH = emuToPt(chExt ? getXmlAttr(chExt.header, "cy") : null, extH);
-  return {
-    offX,
-    offY,
-    chOffX,
-    chOffY,
-    scaleX: chExtW > 0 && extW > 0 ? extW / chExtW : 1,
-    scaleY: chExtH > 0 && extH > 0 ? extH / chExtH : 1,
-  };
-}
-
-export function composeGroupTransform(
-  parent: GroupTransform | null,
-  grpSpPrXml: string,
-): GroupTransform | null {
-  const local = parseGroupTransform(grpSpPrXml);
-  if (!local) return parent;
-  if (!parent) return local;
-  const mappedOrigin = mapBoxThroughGroup(
-    { x: local.offX, y: local.offY, width: 1, height: 1 },
-    parent,
-  );
-  return {
-    offX: mappedOrigin.x,
-    offY: mappedOrigin.y,
-    chOffX: local.chOffX,
-    chOffY: local.chOffY,
-    scaleX: parent.scaleX * local.scaleX,
-    scaleY: parent.scaleY * local.scaleY,
-  };
-}
-
 export function parseOptionalTransform(xml: string): PptxBox | null {
   const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
   if (!xfrm) return null;
   const off = matchTagBlocks(xfrm.body, "a:off")[0];
   const ext = matchTagBlocks(xfrm.body, "a:ext")[0];
   if (!off && !ext) return null;
+  // Preserve exact shape/connector dimensions including 0-height/width lines and thin dividers (#1025).
   return {
     x: emuToPt(off ? getXmlAttr(off.header, "x") : null, 0),
     y: emuToPt(off ? getXmlAttr(off.header, "y") : null, 0),
-    width: Math.max(20, emuToPt(ext ? getXmlAttr(ext.header, "cx") : null, 640)),
-    height: Math.max(16, emuToPt(ext ? getXmlAttr(ext.header, "cy") : null, 80)),
+    width: Math.max(0, emuToPt(ext ? getXmlAttr(ext.header, "cx") : null, 640)),
+    height: Math.max(0, emuToPt(ext ? getXmlAttr(ext.header, "cy") : null, 80)),
   };
 }
 
@@ -198,7 +140,10 @@ function parseShapeBox(
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
   const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme);
-  const meta = parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml);
+  const meta = applyGroupMeta(
+    parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml),
+    group,
+  );
   const phRef = extractPlaceholderRef(spXml);
   const txBody = matchTagBlocks(spXml, "p:txBody")[0];
   const shapeLstStyleXml = txBody ? (matchTagBlocks(txBody.body, "a:lstStyle")[0]?.body ?? "") : "";
@@ -294,6 +239,21 @@ function walkGraphicFrame(
   }
 }
 
+function parseSrcRect(body: string): PptxImage["srcRect"] | undefined {
+  const m = /<a:srcRect\b([^>]*?)\/?>/.exec(body);
+  if (!m?.[1]) return undefined;
+  const read = (attr: string) => {
+    const raw = getXmlAttr(m[1] ?? "", attr);
+    const n = raw !== null ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(n) ? Math.max(0, Math.min(0.49, n / 100000)) : 0;
+  };
+  const l = read("l");
+  const t = read("t");
+  const r = read("r");
+  const b = read("b");
+  return l > 0 || t > 0 || r > 0 || b > 0 ? { l, t, r, b } : undefined;
+}
+
 function walkPicture(
   body: string,
   ctx: WalkShapeContext,
@@ -304,11 +264,16 @@ function walkPicture(
   const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
   const mediaPath = rId ? ctx.rels.get(rId) : undefined;
   if (mediaPath) {
-    const meta = parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body);
+    const meta = applyGroupMeta(
+      parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body),
+      group,
+    );
+    const srcRect = parseSrcRect(body);
     const img: PptxImage = {
       ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
       mediaPath,
       ...meta,
+      ...(srcRect ? { srcRect } : {}),
     };
     out.images.push(img);
     out.elements.push({ kind: "image", item: img });
@@ -341,11 +306,12 @@ function walkNode(
       out.elements.push({ kind: "textBox", item: tb });
     }
   } else if (tag === "p:cxnSp") {
-    const conn = parsePptxConnector(
+    const rawConn = parsePptxConnector(
       body,
       resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
       ctx.theme,
     );
+    const conn: PptxConnector = { ...rawConn, ...applyGroupMeta(rawConn, group) };
     out.connectors.push(conn);
     out.elements.push({ kind: "connector", item: conn });
   } else if (tag === "p:pic") walkPicture(body, ctx, group, out);

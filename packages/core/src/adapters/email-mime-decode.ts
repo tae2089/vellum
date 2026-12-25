@@ -12,8 +12,36 @@ const CHARSET_ALIASES: Record<string, string> = {
   ascii: "utf-8",
 };
 
+function decodeIso2022Kr(bytes: Uint8Array): string {
+  const out: number[] = [];
+  let inHangul = false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] ?? 0;
+    if (b === 0x1b && bytes[i + 1] === 0x24 && bytes[i + 2] === 0x29 && bytes[i + 3] === 0x43) {
+      i += 3;
+      continue;
+    }
+    if (b === 0x0e) {
+      inHangul = true;
+      continue;
+    }
+    if (b === 0x0f) {
+      inHangul = false;
+      continue;
+    }
+    if (inHangul && b >= 0x21 && b <= 0x7e && i + 1 < bytes.length) {
+      out.push(b | 0x80, (bytes[i + 1] ?? 0) | 0x80);
+      i += 1;
+      continue;
+    }
+    out.push(b);
+  }
+  return new TextDecoder("euc-kr", { fatal: false }).decode(new Uint8Array(out));
+}
+
 export function decodeBytesWithCharset(bytes: Uint8Array, charset?: string): string {
   const raw = (charset ?? "utf-8").trim().toLowerCase();
+  if (raw === "iso-2022-kr" || raw === "csiso2022kr") return decodeIso2022Kr(bytes);
   const mapped = CHARSET_ALIASES[raw] ?? raw;
   try {
     return new TextDecoder(mapped, { fatal: false }).decode(bytes);
@@ -22,12 +50,41 @@ export function decodeBytesWithCharset(bytes: Uint8Array, charset?: string): str
   }
 }
 
+function isBase64Line(line: string): boolean {
+  const t = line.trim();
+  return t.length > 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(t);
+}
+
 export function decodeBase64Bytes(raw: string): Uint8Array {
   const cleaned = raw.replace(/\s+/g, "");
-  const bin = atob(cleaned);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  try {
+    const bin = atob(cleaned);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    // Decode leading valid base64 block and preserve plain-text mailing-list footer (#928).
+    const lines = raw.split(/\r?\n/);
+    let splitIdx = 0;
+    while (splitIdx < lines.length) {
+      const line = lines[splitIdx]?.trim() ?? "";
+      if (!line) {
+        splitIdx += 1;
+        continue;
+      }
+      if (!isBase64Line(line)) break;
+      splitIdx += 1;
+    }
+    const b64Part = lines.slice(0, splitIdx).join("").replace(/\s+/g, "");
+    if (!b64Part) throw new Error("No valid base64 prefix");
+    const bin = atob(b64Part);
+    const tailText = lines.slice(splitIdx).join("\n");
+    const tailBytes = tailText ? new TextEncoder().encode(`\n${tailText}`) : new Uint8Array(0);
+    const out = new Uint8Array(bin.length + tailBytes.byteLength);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    out.set(tailBytes, bin.length);
+    return out;
+  }
 }
 
 export function decodeQuotedPrintableBytes(raw: string): Uint8Array {

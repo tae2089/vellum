@@ -248,9 +248,17 @@ function drawElement(
     drawConnector(ctx, el.item);
   } else if (el.kind === "image") {
     const bmp = bitmapByPath.get(el.item.mediaPath);
+    const crop = el.item.srcRect;
     withBoxTransform(ctx, el.item, () => {
-      if (bmp) ctx.drawImage(bmp, el.item.x, el.item.y, el.item.width, el.item.height);
-      else
+      if (bmp && crop) {
+        const sx = bmp.width * crop.l;
+        const sy = bmp.height * crop.t;
+        const sw = Math.max(1, bmp.width * (1 - crop.l - crop.r));
+        const sh = Math.max(1, bmp.height * (1 - crop.t - crop.b));
+        ctx.drawImage(bmp, sx, sy, sw, sh, el.item.x, el.item.y, el.item.width, el.item.height);
+      } else if (bmp) {
+        ctx.drawImage(bmp, el.item.x, el.item.y, el.item.width, el.item.height);
+      } else
         drawMissingImagePlaceholder(
           ctx,
           el.item.x,

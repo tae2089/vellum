@@ -206,6 +206,10 @@ export class VellumViewerElement extends LitElement {
   getEngine(): VellumEngine {
     return this.engine;
   }
+  async syncAnnotations(): Promise<void> {
+    await this.annotations.syncFromEngine(this.engine);
+    this.requestUpdate();
+  }
   async exportXfdf(): Promise<string> {
     return this.annotations.exportXfdf(this.engine);
   }

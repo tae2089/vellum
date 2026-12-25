@@ -1,21 +1,31 @@
 import { decodeXmlEntities } from "./docx/docx-xml.js";
+import { renderOoxmlChartToCanvas } from "./office-chart-render.js";
 import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
 import { matchBalancedTags } from "./office-xml-balance.js";
 
 export type { OmmlNode };
-export { formatOmmlToPlainText, parseOmmlMath };
+export { formatOmmlToPlainText, parseOmmlMath, renderOoxmlChartToCanvas };
 
-export type OoxmlChartType = "bar" | "line" | "pie";
+export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
 
 export interface OoxmlChartSeries {
   name: string;
   categories: string[];
   values: number[];
+  /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
+  seriesType?: OoxmlChartType;
+  /** X values for scatter charts when present. */
+  xValues?: number[];
 }
 
 export interface OoxmlChart {
   type: OoxmlChartType;
   title?: string;
+  /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
+  barDir?: string;
+  grouping?: string;
+  /** Direct plot type name when `type === "unsupported"` (e.g. `doughnutChart`, `areaChart`, `scatterChart`). */
+  unsupportedType?: string;
   series: OoxmlChartSeries[];
 }
 
@@ -35,8 +45,6 @@ export interface XlsxConditionalRule {
 
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
 
-const CHART_PALETTE = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
-
 function extractAllTagBodies(xml: string, tag: string): string[] {
   const regex = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
   const results: string[] = [];
@@ -52,10 +60,32 @@ function extractFirstTagBody(xml: string, tag: string): string | undefined {
   return extractAllTagBodies(xml, tag)[0];
 }
 
-function detectChartType(xml: string): OoxmlChartType {
-  if (/<c:lineChart[\s>]/.test(xml)) return "line";
-  if (/<c:pieChart[\s>]/.test(xml)) return "pie";
-  return "bar";
+const CHART_PLOT_TAGS = [
+  "c:barChart",
+  "c:lineChart",
+  "c:pieChart",
+  "c:pie3DChart",
+  "c:doughnutChart",
+  "c:areaChart",
+  "c:scatterChart",
+  "c:bubbleChart",
+  "c:radarChart",
+] as const;
+
+function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
+  if (tag === "c:barChart") return { type: "bar" };
+  if (tag === "c:lineChart") return { type: "line" };
+  if (tag === "c:pieChart") return { type: "pie" };
+  return { type: "unsupported", unsupported: tag.slice(2) };
+}
+
+function extractDirectChartTitle(xml: string): string {
+  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
+  const scope = chartNode ? chartNode.body : xml;
+  const direct = matchBalancedTags(scope, ["c:title", "c:plotArea"]).find(
+    (n) => n.tag === "c:title",
+  );
+  return direct ? extractAllTagBodies(direct.body, "a:t").join("").trim() : "";
 }
 
 function extractIndexedPoints<T>(
@@ -95,168 +125,68 @@ function extractStringPoints(block: string | undefined): string[] {
   return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "");
 }
 
-/** Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) for bar, line, and pie charts. */
-export function parseOoxmlChartXml(xml: string): OoxmlChart {
-  const type = detectChartType(xml);
-  const titleBlock = extractFirstTagBody(xml, "c:title");
-  const titleText = titleBlock ? extractAllTagBodies(titleBlock, "a:t").join("").trim() : "";
-
-  const series: OoxmlChartSeries[] = [];
-  for (const serXml of extractAllTagBodies(xml, "c:ser")) {
+function parseSeriesInBlock(blockXml: string, seriesType: OoxmlChartType): OoxmlChartSeries[] {
+  const out: OoxmlChartSeries[] = [];
+  for (const serXml of extractAllTagBodies(blockXml, "c:ser")) {
     const txBlock = extractFirstTagBody(serXml, "c:tx");
     const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
     const categories = extractStringPoints(extractFirstTagBody(serXml, "c:cat"));
-    const values = extractNumericPoints(extractFirstTagBody(serXml, "c:val"));
-    series.push({ name: decodeXmlEntities(name), categories, values });
+    const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
+    const values = extractNumericPoints(yBlock);
+    const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"));
+    out.push({
+      name: decodeXmlEntities(name),
+      categories,
+      values,
+      seriesType,
+      ...(xValues.length > 0 ? { xValues } : {}),
+    });
   }
+  return out;
+}
 
+/**
+ * Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) preserving per-plot types
+ * for combo charts, direct chart title only (ignoring axis titles), bar direction/grouping, and
+ * flagging unsupported chart kinds explicitly instead of drawing them as bars (#1027).
+ */
+export function parseOoxmlChartXml(xml: string): OoxmlChart {
+  const titleText = extractDirectChartTitle(xml);
+  const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
+  const plots = matchBalancedTags(plotArea, CHART_PLOT_TAGS);
+  if (plots.length === 0) {
+    return {
+      type: "unsupported",
+      unsupportedType: "unknown",
+      ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
+      series: [],
+    };
+  }
+  const first = mapPlotTagToType(plots[0]?.tag ?? "");
+  let barDir: string | undefined;
+  let grouping: string | undefined;
+  const series: OoxmlChartSeries[] = [];
+  const isCombo = plots.length > 1;
+  for (const plot of plots) {
+    const mapped = mapPlotTagToType(plot.tag);
+    if (plot.tag === "c:barChart") {
+      barDir = /<c:barDir\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+      grouping = /<c:grouping\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+    }
+    const parsed = parseSeriesInBlock(plot.body, mapped.type);
+    if (!isCombo) {
+      for (const s of parsed) delete s.seriesType;
+    }
+    series.push(...parsed);
+  }
   return {
-    type,
+    type: first.type,
+    ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
+    ...(barDir ? { barDir } : {}),
+    ...(grouping ? { grouping } : {}),
     ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
     series,
   };
-}
-
-function chartValueRange(chart: OoxmlChart): { minVal: number; maxVal: number } {
-  const nums = chart.series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
-  const minVal = Math.min(0, ...nums);
-  const maxVal = Math.max(0, ...nums);
-  if (maxVal === minVal) return { minVal: 0, maxVal: 1 };
-  return { minVal, maxVal };
-}
-
-function renderBarChart(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  const { minVal, maxVal } = chartValueRange(chart);
-  const span = maxVal - minVal;
-  const zeroY = y + (maxVal / span) * h;
-  if (minVal < 0) {
-    ctx.strokeStyle = "#94a3b8";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, zeroY);
-    ctx.lineTo(x + w, zeroY);
-    ctx.stroke();
-  }
-  const count = Math.max(1, ...chart.series.map((s) => s.values.length));
-  const seriesCount = Math.max(1, chart.series.length);
-  const groupW = w / count;
-  const barW = Math.max(2, (groupW * 0.72) / seriesCount);
-
-  for (let i = 0; i < count; i++) {
-    for (let s = 0; s < chart.series.length; s++) {
-      const val = chart.series[s]?.values[i];
-      if (val === undefined || !Number.isFinite(val)) continue;
-      const barH = (Math.abs(val) / span) * h;
-      ctx.fillStyle = CHART_PALETTE[s % CHART_PALETTE.length] ?? "#2563eb";
-      const bx = x + i * groupW + groupW * 0.14 + s * barW;
-      const by = val >= 0 ? zeroY - barH : zeroY;
-      ctx.fillRect(bx, by, barW, barH);
-    }
-  }
-}
-
-function renderLineChart(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  const { minVal, maxVal } = chartValueRange(chart);
-  const span = maxVal - minVal;
-  for (let s = 0; s < chart.series.length; s++) {
-    const values = chart.series[s]?.values ?? [];
-    if (values.length === 0) continue;
-    const stepX = values.length > 1 ? w / (values.length - 1) : 0;
-    ctx.strokeStyle = CHART_PALETTE[s % CHART_PALETTE.length] ?? "#2563eb";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    let started = false;
-    for (let i = 0; i < values.length; i++) {
-      const v = values[i];
-      if (v === undefined || !Number.isFinite(v)) {
-        started = false;
-        continue;
-      }
-      const px = x + i * stepX;
-      const py = y + ((maxVal - v) / span) * h;
-      if (!started) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-      started = true;
-    }
-    ctx.stroke();
-  }
-}
-
-function renderPieChart(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  const values = (chart.series[0]?.values ?? []).map((v) =>
-    Number.isFinite(v) ? Math.max(0, v) : 0,
-  );
-  const total = values.reduce((acc, v) => acc + v, 0);
-  if (total <= 0) return;
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  const radius = Math.max(8, Math.min(w, h) / 2 - 4);
-  let angle = -Math.PI / 2;
-
-  for (let i = 0; i < values.length; i++) {
-    const slice = (Math.max(0, values[i] ?? 0) / total) * Math.PI * 2;
-    ctx.fillStyle = CHART_PALETTE[i % CHART_PALETTE.length] ?? "#2563eb";
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, radius, angle, angle + slice);
-    ctx.closePath();
-    ctx.fill();
-    angle += slice;
-  }
-}
-
-/** Renders a parsed OOXML chart onto a 2D Canvas rectangle. */
-export function renderOoxmlChartToCanvas(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  bounds: { x: number; y: number; width: number; height: number },
-): void {
-  const padTop = chart.title ? 24 : 12;
-  const plotX = bounds.x + 16;
-  const plotY = bounds.y + padTop;
-  const plotW = Math.max(20, bounds.width - 32);
-  const plotH = Math.max(20, bounds.height - padTop - 16);
-
-  ctx.save();
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
-  ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
-
-  if (chart.title) {
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "600 12px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(chart.title, bounds.x + bounds.width / 2, bounds.y + 15);
-    ctx.textAlign = "left";
-  }
-
-  if (chart.type === "pie") renderPieChart(ctx, chart, plotX, plotY, plotW, plotH);
-  else if (chart.type === "line") renderLineChart(ctx, chart, plotX, plotY, plotW, plotH);
-  else renderBarChart(ctx, chart, plotX, plotY, plotW, plotH);
-  ctx.restore();
 }
 
 function parseCfRuleMeta(
