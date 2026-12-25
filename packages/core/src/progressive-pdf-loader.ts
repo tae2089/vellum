@@ -110,6 +110,33 @@ export class ProgressivePdfLoader {
   isRangeAvailable(offset: number, size: number): boolean {
     return this.reader.hasCachedRange(offset, size);
   }
+  readCachedSlice(offset: number, size: number): Uint8Array | null {
+    return this.reader.readCachedSlice(offset, size);
+  }
+  async materializeAll(concurrency = 4): Promise<Uint8Array> {
+    if (!this.initialized) await this.init();
+    const full = this.reader.getFullFallbackBytes();
+    if (full) return full;
+    if (this.totalBytes <= 0) return new Uint8Array(0);
+    const out = new Uint8Array(this.totalBytes);
+    const offsets: number[] = [];
+    for (let o = 0; o < this.totalBytes; o += this.chunkSize) offsets.push(o);
+    let idx = 0;
+    const worker = async () => {
+      while (idx < offsets.length) {
+        const start = offsets[idx++];
+        if (start === undefined) break;
+        const slice = await this.fetchRange(
+          start,
+          Math.min(this.chunkSize, this.totalBytes - start),
+        );
+        if (this.fallbackToFullGet) return;
+        out.set(slice, start);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, offsets.length) }, worker));
+    return this.reader.getFullFallbackBytes() ?? out;
+  }
 
   async fetchRange(offset: number, length: number): Promise<Uint8Array> {
     if (!this.initialized) {

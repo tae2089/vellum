@@ -4,6 +4,7 @@ import {
   computeCachedByteRanges,
   isLinearizedPdfHeader,
   mergeRangeHeaders,
+  readCachedSliceFromChunks,
   validateContentRangeHeader,
 } from "./range-chunk-helpers.js";
 
@@ -104,6 +105,16 @@ export class RangeChunkReader {
     );
   }
 
+  readCachedSlice(offset: number, size: number): Uint8Array | null {
+    return readCachedSliceFromChunks(
+      this.cache,
+      this.fullBuffer,
+      this.chunkSize,
+      this.totalSize,
+      offset,
+      size,
+    );
+  }
   hasCachedRange(offset: number, size: number): boolean {
     if (size <= 0) return true;
     if (this.totalSize <= 0 || offset < 0) return false;

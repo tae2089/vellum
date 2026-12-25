@@ -8,12 +8,47 @@ import { VellumError } from "./errors.js";
 import { ProgressivePdfLoader } from "./progressive-pdf-loader.js";
 import type {
   DocumentAdapter,
+  DocumentInfo,
   DocumentSource,
+  EngineOptions,
   LoadDocumentOptions,
   LoadedDocumentSource,
   RenderOptions,
   ViewerState,
 } from "./types.js";
+
+export async function tryLoadProgressiveViaAdapter(
+  adapters: readonly DocumentAdapter[],
+  source: DocumentSource,
+  engineOpts: EngineOptions,
+  loadOpts?: LoadDocumentOptions,
+): Promise<{ adapter: DocumentAdapter; docInfo: DocumentInfo } | null> {
+  if (
+    !loadOpts?.enableProgressiveStreaming ||
+    !(typeof source === "string" || source instanceof URL)
+  ) {
+    return null;
+  }
+  const adapter = adapters.find(
+    (a) =>
+      a.id === "pdf-wasm" &&
+      typeof (a as { loadProgressive?: unknown }).loadProgressive === "function",
+  ) as
+    | (DocumentAdapter & {
+        loadProgressive: (u: string, o: Record<string, unknown>) => Promise<DocumentInfo>;
+      })
+    | undefined;
+  if (!adapter) return null;
+  const docInfo = await adapter.loadProgressive(source.toString(), {
+    ...engineOpts,
+    password: loadOpts.password,
+    chunkSize: loadOpts.rangeChunkSize,
+    maxDocumentBytes: loadOpts.maxDocumentBytes,
+    headers: loadOpts.headers,
+    credentials: loadOpts.credentials,
+  });
+  return { adapter, docInfo };
+}
 
 export async function renderEnginePageTiles(
   adapter: DocumentAdapter | null,

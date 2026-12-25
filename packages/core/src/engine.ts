@@ -11,6 +11,7 @@ import * as pdfOps from "./engine-pdf-ops.js";
 import {
   renderEnginePageTiles,
   resolveDocumentSourceWithProgressive,
+  tryLoadProgressiveViaAdapter,
 } from "./engine-progressive.js";
 import {
   collectRedactionRegions,
@@ -109,22 +110,34 @@ export class VellumEngine {
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
-      const resolved = await resolveDocumentSourceWithProgressive(source, {
-        ...loadOptions,
-        onProgress: (p) => {
-          if (this.isStaleRequest(reqId)) return;
-          this.setState({ loadProgress: p });
-          loadOptions?.onProgress?.(p);
-        },
-      });
-      if (this.isStaleRequest(reqId))
-        throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
-      candidate = findMatchingAdapter(this.adapters, resolved);
-      const opts =
-        loadOptions?.password !== undefined
-          ? { ...this.options, password: loadOptions.password }
-          : this.options;
-      const docInfo = await candidate.load(resolved, opts);
+      const prog = await tryLoadProgressiveViaAdapter(
+        this.adapters,
+        source,
+        this.options,
+        loadOptions,
+      );
+      let docInfo: DocumentInfo;
+      if (prog) {
+        candidate = prog.adapter;
+        docInfo = prog.docInfo;
+      } else {
+        const resolved = await resolveDocumentSourceWithProgressive(source, {
+          ...loadOptions,
+          onProgress: (p) => {
+            if (this.isStaleRequest(reqId)) return;
+            this.setState({ loadProgress: p });
+            loadOptions?.onProgress?.(p);
+          },
+        });
+        if (this.isStaleRequest(reqId))
+          throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
+        candidate = findMatchingAdapter(this.adapters, resolved);
+        const opts =
+          loadOptions?.password !== undefined
+            ? { ...this.options, password: loadOptions.password }
+            : this.options;
+        docInfo = await candidate.load(resolved, opts);
+      }
       if (this.isStaleRequest(reqId)) {
         if (this.disposed && this.activeAdapter !== candidate) candidate.dispose();
         return docInfo;
@@ -212,22 +225,14 @@ export class VellumEngine {
     return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
   }
 
-  addAnnotation = async (a: Annotation): Promise<string> => {
-    const { adapter, fn } = this.requireAnnotOp("addAnnotation");
-    return fn.call(adapter, a);
-  };
-  removeAnnotation = async (id: string): Promise<boolean> => {
-    const { adapter, fn } = this.requireAnnotOp("removeAnnotation");
-    return fn.call(adapter, id);
-  };
-  updateAnnotation = async (a: Annotation): Promise<boolean> => {
-    const { adapter, fn } = this.requireAnnotOp("updateAnnotation");
-    return fn.call(adapter, a);
-  };
-  clearAnnotations = async (): Promise<boolean> => {
-    const { adapter, fn } = this.requireAnnotOp("clearAnnotations");
-    return fn.call(adapter);
-  };
+  addAnnotation = async (a: Annotation): Promise<string> =>
+    (await this.requireAnnotOp("addAnnotation")).fn.call(this.requireAdapter(), a);
+  removeAnnotation = async (id: string): Promise<boolean> =>
+    (await this.requireAnnotOp("removeAnnotation")).fn.call(this.requireAdapter(), id);
+  updateAnnotation = async (a: Annotation): Promise<boolean> =>
+    (await this.requireAnnotOp("updateAnnotation")).fn.call(this.requireAdapter(), a);
+  clearAnnotations = async (): Promise<boolean> =>
+    (await this.requireAnnotOp("clearAnnotations")).fn.call(this.requireAdapter());
   listAnnotations = async (): Promise<Annotation[]> =>
     (await this.requireAdapter().listAnnotations?.()) ?? [];
   undo = async (): Promise<boolean> => (await this.requireAdapter().undo?.()) ?? false;
@@ -311,9 +316,8 @@ export class VellumEngine {
     return this.applyDocumentUpdate(merged);
   }
 
-  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
-    return fn.call(adapter, options);
+  async saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array> {
+    return this.requirePageOp("saveDocument", "document saving").fn.call(this.requireAdapter(), o);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     return signPdfBytes(await this.saveDocument(), options);
@@ -338,9 +342,8 @@ export class VellumEngine {
   }
   getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
-  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
-    return fn.call(adapter, pageIndices);
+  async extractPages(i: number[]): Promise<Uint8Array> {
+    return this.requirePageOp("extractPages", "page extraction").fn.call(this.requireAdapter(), i);
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.requireAdapter().setLayerVisibility?.(hiddenObjNums);

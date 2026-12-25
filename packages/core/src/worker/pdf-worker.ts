@@ -14,6 +14,7 @@ import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
+import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import {
   finalizeEncryptedMergeBytes,
   resolveSignedPdfSaveBytes,
@@ -46,6 +47,7 @@ interface WorkerScope {
 const workerSelf = self as unknown as WorkerScope;
 
 const runtime = new PdfiumRuntime();
+const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
 
 function runDeletePage(pageIndex: number) {
@@ -137,23 +139,23 @@ function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
   return null;
 }
 
+async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerResponse | null> {
+  return (
+    handleAnnotationWorkerRequest(runtime, request) ??
+    handleContentEditWorkerRequest(runtime, request) ??
+    runFormFieldOp(request) ??
+    (await progressive.handleRequest(runtime, request, () => redactedFieldNames.clear()))
+  );
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
-    const annotRes = handleAnnotationWorkerRequest(runtime, request);
-    if (annotRes) {
-      workerSelf.postMessage(annotRes);
+    const subRes = await dispatchSubHandlers(request);
+    if (subRes) {
+      workerSelf.postMessage(subRes);
       return;
     }
-    const editRes = handleContentEditWorkerRequest(runtime, request);
-    if (editRes) {
-      workerSelf.postMessage(editRes);
-      return;
-    }
-    const formRes = runFormFieldOp(request);
-    if (formRes) {
-      workerSelf.postMessage(formRes);
-      return;
-    }
+    await progressive.maybeMaterialize(runtime, request.type);
 
     switch (request.type) {
       case "init": {
@@ -162,6 +164,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "open": {
+        progressive.close();
         redactedFieldNames.clear();
         const document = runtime.open(
           new Uint8Array(request.bytes),
@@ -172,6 +175,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "render": {
+        await progressive.ensurePageAvail(request.pageIndex);
         const pixels = runtime.renderPage(
           request.pageIndex,
           request.pixelWidth,
@@ -192,6 +196,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "renderTile": {
+        await progressive.ensurePageAvail(request.pageIndex);
         const { pdfium, docHandle } = runtime.requireDoc();
         const tile = renderPdfPageTile(pdfium, docHandle, request);
         workerSelf.postMessage(
@@ -208,6 +213,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "getPageText": {
+        await progressive.ensurePageAvail(request.pageIndex);
         const content = runtime.getPageText(request.pageIndex);
         workerSelf.postMessage({ id: request.id, ok: true, type: "getPageText", content });
         return;
@@ -361,6 +367,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "close": {
+        progressive.close();
         redactedFieldNames.clear();
         runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });

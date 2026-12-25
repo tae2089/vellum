@@ -1,4 +1,40 @@
 import { VellumError } from "../errors.js";
+import type { DocumentInfo, EngineOptions, PageInfo, RenderOptions } from "../types.js";
+import type { PdfWorkerClient } from "../worker/worker-client.js";
+
+export type ProgressiveAdapterLoadOptions = EngineOptions & {
+  fileName?: string;
+  chunkSize?: number;
+  maxDocumentBytes?: number;
+  headers?: Record<string, string>;
+  credentials?: RequestCredentials;
+};
+
+export async function runPdfWasmProgressiveLoad(
+  workerClient: PdfWorkerClient,
+  url: string,
+  options: ProgressiveAdapterLoadOptions,
+  resolveWasmBaseUrl: (assetsPath: string) => string,
+): Promise<DocumentInfo> {
+  if (typeof self !== "undefined" && !self.crossOriginIsolated) {
+    throw new VellumError(
+      "COOP_COEP_MISSING",
+      "Vellum PDF WASM engine requires SharedArrayBuffer.",
+    );
+  }
+  await workerClient.init(resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets"));
+  const { document: docInfo } = await workerClient.openProgressive({
+    url,
+    fileName: options.fileName ?? (url.split("/").pop() || "document.pdf"),
+    password: options.password,
+    chunkSize: options.chunkSize,
+    maxDocumentBytes: options.maxDocumentBytes,
+    headers: options.headers,
+    credentials: options.credentials,
+  });
+  return docInfo;
+}
+
 import {
   computeVisibleTiles,
   shouldUseTiledRendering,
@@ -6,8 +42,6 @@ import {
   type TileScheduleOptions,
   type ViewportBounds,
 } from "../tile-scheduler.js";
-import type { PageInfo, RenderOptions } from "../types.js";
-import type { PdfWorkerClient } from "../worker/worker-client.js";
 
 const TILE_FETCH_CONCURRENCY = 4;
 

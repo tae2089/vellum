@@ -12,10 +12,11 @@ import { swizzleBgraToRgba } from "./bgra-swizzle.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
+import { readPdfPagesInfo } from "./pdfium-runtime-pages.js";
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
-import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
+import { assertSafeRenderDimensions } from "./render-limits.js";
 import {
   clearSearchIndex,
   createSearchIndex,
@@ -105,7 +106,7 @@ export class PdfiumRuntime {
   refreshDocumentInfo(): DocumentInfo {
     const { pdfium, docHandle } = this.requireDoc();
     this.rotationLoaded.clear();
-    const pages = this.readPages(pdfium, docHandle);
+    const pages = readPdfPagesInfo(pdfium, docHandle);
     this.pages = pages;
 
     const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
@@ -125,29 +126,6 @@ export class PdfiumRuntime {
     if (!this.docHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     return { pdfium, docHandle: this.docHandle, pageCount: this.pages.length, pages: this.pages };
-  }
-
-  private readPages(pdfium: PdfiumModule, docHandle: number): PageInfo[] {
-    const count = pdfium._FPDF_GetPageCount(docHandle);
-    if (count <= 0 || count > MAX_PDF_PAGE_COUNT) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `PDF page count (${count}) exceeds maximum allowed (${MAX_PDF_PAGE_COUNT}).`,
-      );
-    }
-    const pages: PageInfo[] = [];
-    const sizePtr = checkedMalloc(pdfium, 16, "page size");
-    try {
-      for (let i = 0; i < count; i++) {
-        const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
-        const width = ok ? pdfium.HEAPF64[sizePtr >> 3] : 612;
-        const height = ok ? pdfium.HEAPF64[(sizePtr + 8) >> 3] : 792;
-        pages.push({ pageIndex: i, width, height, rotation: 0 });
-      }
-    } finally {
-      pdfium._free(sizePtr);
-    }
-    return pages;
   }
 
   private loadPageHandle(
@@ -356,6 +334,28 @@ export class PdfiumRuntime {
     this.indexedPages.clear();
     this.rotationLoaded.clear();
     return this.refreshDocumentInfo();
+  }
+  openExternalDocHandle(docHandle: number, fileName: string, password?: string): DocumentInfo {
+    const { core } = this.requireModules();
+    this.close();
+    this.docHandle = docHandle;
+    this.docBytesPtr = 0;
+    this.docBytesLength = 0;
+    this.docPassword = password;
+    this.storeHandle = core._vellum_rs_store_create();
+    enableSecurityBytesCache(core);
+    this.searchIndexHandle = createSearchIndex(core);
+    this.indexedPages.clear();
+    this.rotationLoaded.clear();
+    this.title = fileName || "PDF Document";
+    this.dirty = false;
+    return this.refreshDocumentInfo();
+  }
+  requirePdfiumModule(): PdfiumModule {
+    return this.requireModules().pdfium;
+  }
+  hasFullDocBytes(): boolean {
+    return this.docBytesPtr !== 0 && this.docBytesLength > 0;
   }
   getPassword(): string | undefined {
     return this.docPassword;

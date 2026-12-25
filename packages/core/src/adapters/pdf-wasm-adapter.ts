@@ -24,7 +24,11 @@ import type {
 } from "../types.js";
 import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
-import { renderPdfWasmPageTiles } from "./pdf-wasm-tiles.js";
+import {
+  type ProgressiveAdapterLoadOptions,
+  renderPdfWasmPageTiles,
+  runPdfWasmProgressiveLoad,
+} from "./pdf-wasm-tiles.js";
 
 function resolveWasmBaseUrl(assetsPath: string): string {
   const base = assetsPath.replace(/\/+$/, "");
@@ -130,6 +134,33 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     }
   }
 
+  async loadProgressive(
+    url: string,
+    options: ProgressiveAdapterLoadOptions,
+  ): Promise<DocumentInfo> {
+    this.loaded = false;
+    this.invalidateTiles();
+    const task = runPdfWasmProgressiveLoad(
+      this.workerClient,
+      url,
+      options,
+      resolveWasmBaseUrl,
+    ).then((docInfo) => {
+      this.invalidateTiles();
+      this.pages = docInfo.pages;
+      this.loaded = true;
+      return docInfo;
+    });
+    this.activeLoad = task;
+    try {
+      return await task;
+    } finally {
+      if (this.activeLoad === task) this.activeLoad = null;
+    }
+  }
+  getProgressiveStats() {
+    return this.workerClient.getProgressiveStats();
+  }
   async renderPage(
     pageIndex: number,
     canvas: HTMLCanvasElement,
@@ -209,52 +240,42 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     return this.workerClient.addAnnotation(annotation);
   }
-
   async removeAnnotation(id: string): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.removeAnnotation(id);
   }
-
   async updateAnnotation(annotation: Annotation): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.updateAnnotation(annotation);
   }
-
   async clearAnnotations(): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.clearAnnotations();
   }
-
   async listAnnotations(): Promise<Annotation[]> {
     this.ensureLoaded();
     return this.workerClient.listAnnotations();
   }
-
   async undo(): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.undo();
   }
-
   async redo(): Promise<boolean> {
     this.ensureLoaded();
     return this.workerClient.redo();
   }
-
   async getHistoryState(): Promise<AnnotationHistoryState> {
     this.ensureLoaded();
     return this.workerClient.getHistoryState();
   }
-
   async exportXfdf(): Promise<string> {
     this.ensureLoaded();
     return this.workerClient.exportXfdf();
   }
-
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
     this.ensureLoaded();
     return this.workerClient.importXfdf(xfdf, options);
   }
-
   async exportAnnotationsJson(): Promise<string> {
     this.ensureLoaded();
     return this.workerClient.exportAnnotationsJson();

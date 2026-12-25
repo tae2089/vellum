@@ -205,6 +205,14 @@ export class PdfWorkerClient {
     return res.document;
   }
 
+  openProgressive(params: Parameters<typeof ops.sendOpenProgressive>[1]) {
+    this.docEpoch += 1;
+    this.pool?.cancelPending();
+    return ops.sendOpenProgressive((p) => this.send(p), params);
+  }
+  getProgressiveStats() {
+    return ops.sendGetProgressiveStats((p) => this.send(p));
+  }
   async render(
     pageIndex: number,
     pixelWidth: number,
