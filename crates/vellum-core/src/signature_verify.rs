@@ -148,20 +148,22 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 }
 
 fn decode_contents_hex(pdf: &[u8], start: usize, end: usize) -> (bool, usize, Vec<u8>) {
-    let slice = &pdf[start..end];
-    let Some(lt) = slice.iter().position(|b| *b == b'<') else {
+    let slice = pdf[start..end].trim_ascii();
+    if slice.len() < 4 || !slice.starts_with(b"<") || !slice.ends_with(b">") {
         return (false, 0, Vec::new());
-    };
-    let Some(gt_rel) = slice[lt + 1..].iter().position(|b| *b == b'>') else {
-        return (false, 0, Vec::new());
-    };
-    let hex_slice = &slice[lt + 1..lt + 1 + gt_rel];
-    let nibbles: Vec<u8> = hex_slice
-        .iter()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if nibbles.len() < 2 {
+    }
+    let hex_slice = &slice[1..slice.len() - 1];
+    let mut nibbles = Vec::with_capacity(hex_slice.len());
+    for &b in hex_slice {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if !b.is_ascii_hexdigit() {
+            return (false, 0, Vec::new());
+        }
+        nibbles.push(b);
+    }
+    if nibbles.len() < 2 || nibbles.len() % 2 != 0 {
         return (false, 0, Vec::new());
     }
     let mut decoded = Vec::with_capacity(nibbles.len() / 2);

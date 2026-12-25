@@ -3,6 +3,7 @@ import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_NO_INCREMENTAL = 2;
+export const FPDF_REMOVE_SECURITY = 3;
 
 function assertValidPageIndex(pageIndex: number, pageCount: number): void {
   if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= pageCount) {
@@ -138,7 +139,11 @@ export function extractPdfPages(
   }
 }
 
-export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayBuffer {
+export function savePdfDocument(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  flags = FPDF_NO_INCREMENTAL,
+): ArrayBuffer {
   const chunks: Uint8Array[] = [];
   const cbPtr = pdfium.addFunction((_pThis: number, pData: number, size: number) => {
     if (size > 0) {
@@ -152,7 +157,7 @@ export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayB
     const base = structPtr >> 2;
     pdfium.HEAP32[base] = 1;
     pdfium.HEAP32[base + 1] = cbPtr;
-    const ok = pdfium._FPDF_SaveAsCopy(docHandle, structPtr, FPDF_NO_INCREMENTAL);
+    const ok = pdfium._FPDF_SaveAsCopy(docHandle, structPtr, flags);
     if (!ok) {
       throw new VellumError("PAGE_OPERATION_FAILED", "PDFium failed to save document copy.");
     }

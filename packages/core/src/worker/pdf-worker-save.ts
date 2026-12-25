@@ -1,12 +1,20 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { collectOutline } from "./pdfium-outline.js";
-import { savePdfDocument } from "./pdfium-page-ops.js";
+import { FPDF_REMOVE_SECURITY, savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+
+const LOSSY_METADATA_KEYS = ["/OCProperties", "/EmbeddedFiles", "/AcroForm", "/PageLabels"];
+
+function hasLossyCatalogMetadata(pdfBytes: Uint8Array): string[] {
+  const text = decodeRawLatin1(pdfBytes);
+  return LOSSY_METADATA_KEYS.filter((key) => text.includes(key));
+}
 
 function decryptToPlainBytes(
   pdfium: PdfiumModule,
@@ -14,16 +22,10 @@ function decryptToPlainBytes(
   encryptedBytes: Uint8Array,
   existingPassword?: string,
 ): Uint8Array {
-  const cleanDoc = pdfium._FPDF_CreateNewDocument();
-  if (!cleanDoc) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Failed to create unencrypted copy for password change.",
-    );
-  }
   let srcDoc = docHandle;
   let tempSrcBuf = 0;
   let passPtr = 0;
+  let cleanDoc = 0;
   try {
     tempSrcBuf = checkedMalloc(pdfium, encryptedBytes.byteLength, "enc src pdf");
     pdfium.HEAPU8.set(encryptedBytes, tempSrcBuf);
@@ -32,6 +34,30 @@ function decryptToPlainBytes(
     }
     const reopened = pdfium._FPDF_LoadMemDocument(tempSrcBuf, encryptedBytes.byteLength, passPtr);
     if (reopened) srcDoc = reopened;
+
+    // Prefer FPDF_REMOVE_SECURITY directly so /OCProperties, /EmbeddedFiles, /AcroForm,
+    // /PageLabels, and /Outlines stay intact across password changes (#605).
+    const directSaved = new Uint8Array(savePdfDocument(pdfium, srcDoc, FPDF_REMOVE_SECURITY));
+    if (!hasTrailerEncryptEntry(decodeRawLatin1(directSaved))) {
+      return directSaved;
+    }
+
+    const wouldDrop = hasLossyCatalogMetadata(directSaved);
+    if (wouldDrop.length > 0) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Cannot re-encrypt document without losing catalog metadata: ${wouldDrop.join(", ")}.`,
+        { details: { missingMetadata: wouldDrop.join(",") } },
+      );
+    }
+
+    cleanDoc = pdfium._FPDF_CreateNewDocument();
+    if (!cleanDoc) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Failed to create unencrypted copy for password change.",
+      );
+    }
     const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(srcDoc, 0);
     const outlines: OutlineItem[] = firstBookmark
       ? collectOutline(pdfium, srcDoc, firstBookmark)
@@ -48,14 +74,13 @@ function decryptToPlainBytes(
     if (srcDoc !== docHandle) pdfium._FPDF_CloseDocument(srcDoc);
     if (passPtr) pdfium._free(passPtr);
     if (tempSrcBuf) pdfium._free(tempSrcBuf);
-    pdfium._FPDF_CloseDocument(cleanDoc);
+    if (cleanDoc) pdfium._FPDF_CloseDocument(cleanDoc);
   }
 }
 
 /**
- * Re-encrypts PDF bytes with a new password while preserving annotations and
- * outlines from `rawPdfBytes`. When `rawPdfBytes` is still encrypted, reloads it
- * with `existingPassword` before importing into a clean document (#312).
+ * Re-encrypts PDF bytes with a new password while preserving layers, attachments,
+ * forms, page labels, annotations, and outlines (#312, #605).
  */
 export function exportWithOptionalEncryption(
   pdfium: PdfiumModule,
@@ -66,7 +91,7 @@ export function exportWithOptionalEncryption(
 ): ArrayBuffer {
   if (!options?.encryption) return rawPdfBytes;
   const rawBytes = new Uint8Array(rawPdfBytes);
-  const rawLatin1 = new TextDecoder("latin1").decode(rawBytes);
+  const rawLatin1 = decodeRawLatin1(rawBytes);
   const plainBytes = hasTrailerEncryptEntry(rawLatin1)
     ? decryptToPlainBytes(pdfium, docHandle, rawBytes, existingPassword)
     : rawBytes;

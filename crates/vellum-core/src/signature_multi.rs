@@ -21,71 +21,6 @@ fn is_boundary(b: Option<u8>) -> bool {
     b.is_none_or(|c| is_ws(c) || matches!(c, b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')'))
 }
 
-fn has_pdf_token(slice: &[u8], token: &[u8]) -> bool {
-    let mut from = 0;
-    while let Some(pos) = find_subslice(slice, token, from) {
-        if is_boundary(slice.get(pos + token.len()).copied()) {
-            return true;
-        }
-        from = pos + token.len();
-    }
-    false
-}
-
-fn has_type_value(slice: &[u8], expected: &[u8]) -> bool {
-    let mut from = 0;
-    while let Some(pos) = find_subslice(slice, b"/Type", from) {
-        let mut cur = pos + b"/Type".len();
-        while cur < slice.len() && is_ws(slice[cur]) {
-            cur += 1;
-        }
-        if slice[cur..].starts_with(expected)
-            && is_boundary(slice.get(cur + expected.len()).copied())
-        {
-            return true;
-        }
-        from = pos + b"/Type".len();
-    }
-    false
-}
-
-fn extract_key_value_slice<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    let mut from = 0;
-    while let Some(pos) = find_subslice(dict, key, from) {
-        if !is_boundary(dict.get(pos + key.len()).copied()) {
-            from = pos + key.len();
-            continue;
-        }
-        let mut start = pos + key.len();
-        while start < dict.len() && is_ws(dict[start]) {
-            start += 1;
-        }
-        let mut end = start;
-        if dict.get(start) == Some(&b'[') {
-            let mut depth = 1usize;
-            end += 1;
-            while end < dict.len() && depth > 0 {
-                if dict[end] == b'[' {
-                    depth += 1;
-                } else if dict[end] == b']' {
-                    depth -= 1;
-                }
-                end += 1;
-            }
-        } else {
-            if dict.get(end) == Some(&b'/') {
-                end += 1;
-            }
-            while end < dict.len() && dict[end] != b'/' && !dict[end..].starts_with(b">>") {
-                end += 1;
-            }
-        }
-        let trimmed = dict[start..end].trim_ascii();
-        return Some(trimmed);
-    }
-    None
-}
-
 fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
     let start = i;
     while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -104,7 +39,10 @@ fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
 #[path = "signature_increment_parse.rs"]
 mod increment_parse;
 
-use increment_parse::{collect_indirect_refs_in_body, parse_increment_objects};
+use increment_parse::{
+    DictEntries, collect_indirect_refs_in_body, entries_equal_except, get_entry, has_entry,
+    parse_increment_objects, parse_top_level_dict_entries,
+};
 
 fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
     let header = format!("{obj_num} 0 obj");
@@ -125,82 +63,78 @@ fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
     last
 }
 
-fn is_sig_dict(body: &[u8]) -> bool {
-    let has_stream = find_subslice(body, b"stream", 0).is_some();
+fn is_sig_dict(entries: &DictEntries<'_>, has_stream: bool) -> bool {
+    let obj_type = get_entry(entries, b"/Type");
     !has_stream
-        && (has_type_value(body, b"/Sig") || has_type_value(body, b"/DocTimeStamp"))
-        && has_pdf_token(body, b"/ByteRange")
-        && has_pdf_token(body, b"/Contents")
+        && matches!(obj_type, Some(b"/Sig" | b"/DocTimeStamp"))
+        && has_entry(entries, b"/ByteRange")
+        && has_entry(entries, b"/Contents")
 }
 
-fn is_sig_widget(body: &[u8]) -> bool {
+fn is_sig_widget(entries: &DictEntries<'_>, has_stream: bool) -> bool {
     // Reject signature widgets carrying custom /AP appearance streams that could mask content (#467).
-    find_subslice(body, b"stream", 0).is_none()
-        && has_pdf_token(body, b"/Widget")
-        && !has_pdf_token(body, b"/AP")
-        && find_subslice(body, b"/FT", 0).is_some()
-        && extract_key_value_slice(body, b"/FT") == Some(b"/Sig")
+    !has_stream
+        && get_entry(entries, b"/Subtype") == Some(b"/Widget")
+        && !has_entry(entries, b"/AP")
+        && get_entry(entries, b"/FT") == Some(b"/Sig")
 }
 
-fn is_dss_or_vri(body: &[u8]) -> bool {
-    find_subslice(body, b"stream", 0).is_none()
-        && (has_pdf_token(body, b"/Certs")
-            || has_pdf_token(body, b"/OCSPs")
-            || has_pdf_token(body, b"/CRLs")
-            || has_pdf_token(body, b"/VRI"))
+fn is_dss_or_vri(entries: &DictEntries<'_>, has_stream: bool) -> bool {
+    let obj_type = get_entry(entries, b"/Type");
+    !has_stream
+        && matches!(obj_type, None | Some(b"/DSS"))
+        && (has_entry(entries, b"/Certs")
+            || has_entry(entries, b"/OCSPs")
+            || has_entry(entries, b"/CRLs")
+            || has_entry(entries, b"/VRI"))
 }
 
-fn is_allowed_catalog_update(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> bool {
-    if find_subslice(body, b"stream", 0).is_some() {
-        return false;
-    }
+fn is_allowed_catalog_update(prev_pdf: &[u8], obj_num: u32, entries: &DictEntries<'_>) -> bool {
     for forbidden in [b"/OpenAction".as_slice(), b"/JS", b"/JavaScript", b"/AA"] {
-        if has_pdf_token(body, forbidden) {
+        if has_entry(entries, forbidden) {
             return false;
         }
     }
-    if let Some(prev) = find_latest_object_body(prev_pdf, obj_num) {
-        return extract_key_value_slice(prev, b"/Pages")
-            == extract_key_value_slice(body, b"/Pages");
-    }
-    false
-}
-
-fn is_allowed_page_update(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> bool {
-    if find_subslice(body, b"stream", 0).is_some() {
-        return false;
-    }
-    let Some(prev) = find_latest_object_body(prev_pdf, obj_num) else {
+    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
         return false;
     };
-    for key in [
-        b"/Contents".as_slice(),
-        b"/Resources",
-        b"/MediaBox",
-        b"/CropBox",
-        b"/Rotate",
-    ] {
-        if extract_key_value_slice(prev, key) != extract_key_value_slice(body, key) {
-            return false;
-        }
-    }
-    true
+    let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
+        return false;
+    };
+    entries_equal_except(&prev_entries, entries, &[b"/DSS", b"/AcroForm", b"/Perms"])
 }
 
-fn is_allowed_acroform_update(prev_pdf: &[u8], obj_num: u32, body: &[u8]) -> bool {
-    if find_subslice(body, b"stream", 0).is_some() || !has_pdf_token(body, b"/Fields") {
+fn is_allowed_page_update(prev_pdf: &[u8], obj_num: u32, entries: &DictEntries<'_>) -> bool {
+    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
+        return false;
+    };
+    let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
+        return false;
+    };
+    entries_equal_except(&prev_entries, entries, &[b"/Annots"])
+}
+
+fn is_allowed_acroform_update(
+    prev_pdf: &[u8],
+    obj_num: u32,
+    entries: &DictEntries<'_>,
+    has_stream: bool,
+) -> bool {
+    if has_stream || !has_entry(entries, b"/Fields") {
         return false;
     }
-    if has_pdf_token(body, b"/V") || has_pdf_token(body, b"/DV") || has_pdf_token(body, b"/RV") {
+    if has_entry(entries, b"/V") || has_entry(entries, b"/DV") || has_entry(entries, b"/RV") {
         return false;
     }
-    find_latest_object_body(prev_pdf, obj_num).is_some() || has_pdf_token(body, b"/SigFlags")
+    find_latest_object_body(prev_pdf, obj_num).is_some() || has_entry(entries, b"/SigFlags")
 }
 
 fn collect_dss_stream_refs(objs: &[(u32, &[u8])]) -> HashSet<u32> {
     let mut refs = HashSet::new();
     for &(_, body) in objs {
-        if is_dss_or_vri(body) {
+        if let Some((entries, stream_start)) = parse_top_level_dict_entries(body)
+            && is_dss_or_vri(&entries, stream_start.is_some())
+        {
             collect_indirect_refs_in_body(body, &mut refs);
         }
     }
@@ -211,51 +145,60 @@ fn is_allowed_dss_stream(
     prev_pdf: &[u8],
     obj_num: u32,
     body: &[u8],
+    stream_start: usize,
+    entries: &DictEntries<'_>,
     dss_refs: &HashSet<u32>,
 ) -> bool {
     // Never allow overwriting an existing object or unreferenced streams as LTV material (#467).
     if find_latest_object_body(prev_pdf, obj_num).is_some() || !dss_refs.contains(&obj_num) {
         return false;
     }
-    if has_pdf_token(body, b"/Filter") {
+    if has_entry(entries, b"/Filter") {
         return false;
-    }
-    let Some(sp) = find_subslice(body, b"stream", 0) else {
-        return false;
-    };
-    let mut ds = sp + 6;
-    if body.get(ds) == Some(&b'\r') {
-        ds += 1;
-    }
-    if body.get(ds) == Some(&b'\n') {
-        ds += 1;
     }
     // Raw X.509 / OCSP / CRL DER objects begin with ASN.1 SEQUENCE tag (0x30).
-    body.get(ds) == Some(&0x30)
+    body.get(stream_start) == Some(&0x30)
 }
 
 fn is_allowed_object(prev_pdf: &[u8], obj_num: u32, body: &[u8], dss_refs: &HashSet<u32>) -> bool {
-    if is_sig_dict(body) || is_sig_widget(body) || is_dss_or_vri(body) {
+    let Some((entries, stream_start)) = parse_top_level_dict_entries(body) else {
+        return false;
+    };
+    let has_stream = stream_start.is_some();
+    let obj_type = get_entry(&entries, b"/Type");
+    if obj_type == Some(b"/Pages") {
+        return false;
+    }
+    if obj_type == Some(b"/Catalog") {
+        return !has_stream && is_allowed_catalog_update(prev_pdf, obj_num, &entries);
+    }
+    if obj_type == Some(b"/Page") {
+        return !has_stream && is_allowed_page_update(prev_pdf, obj_num, &entries);
+    }
+    if obj_type == Some(b"/XRef") {
+        return has_stream;
+    }
+    if is_sig_dict(&entries, has_stream) || is_sig_widget(&entries, has_stream) {
         return true;
     }
-    if has_type_value(body, b"/XRef") {
+    if is_dss_or_vri(&entries, has_stream) {
+        if let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) {
+            let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
+                return false;
+            };
+            return is_dss_or_vri(&prev_entries, false);
+        }
         return true;
     }
-    if has_type_value(body, b"/Catalog") {
-        return is_allowed_catalog_update(prev_pdf, obj_num, body);
-    }
-    if has_type_value(body, b"/Page") {
-        return is_allowed_page_update(prev_pdf, obj_num, body);
-    }
-    if is_allowed_acroform_update(prev_pdf, obj_num, body) {
+    if is_allowed_acroform_update(prev_pdf, obj_num, &entries, has_stream) {
         return true;
     }
-    is_allowed_dss_stream(prev_pdf, obj_num, body, dss_refs)
+    stream_start
+        .is_some_and(|ds| is_allowed_dss_stream(prev_pdf, obj_num, body, ds, &entries, dss_refs))
 }
 
-/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments.
-/// Permits standard `/Filter /Adobe.PPKLite` inside `/Type /Sig` dictionaries while
-/// rejecting content stream edits, form `/V` modifications, and resource/page changes.
+/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592).
+/// Classifies every object strictly by its parsed top-level dictionary entries.
 pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -> bool {
     let Some(objs) = parse_increment_objects(gap) else {
         return false;
@@ -263,16 +206,23 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
     if objs.is_empty() {
         return false;
     }
-    let has_sig_or_dss = objs
-        .iter()
-        .any(|(_, body)| is_sig_dict(body) || has_pdf_token(body, b"/DSS") || is_dss_or_vri(body));
+    let has_sig_or_dss = objs.iter().any(|(_, body)| {
+        parse_top_level_dict_entries(body).is_some_and(|(entries, stream_start)| {
+            let has_stream = stream_start.is_some();
+            is_sig_dict(&entries, has_stream)
+                || has_entry(&entries, b"/DSS")
+                || is_dss_or_vri(&entries, has_stream)
+        })
+    });
     if !has_sig_or_dss {
         return false;
     }
     let dss_refs = collect_dss_stream_refs(&objs);
     let mut seen_new = HashSet::new();
     for &(obj_num, body) in &objs {
-        if !seen_new.insert(obj_num) && !is_sig_dict(body) {
+        let is_sig = parse_top_level_dict_entries(body)
+            .is_some_and(|(entries, stream_start)| is_sig_dict(&entries, stream_start.is_some()));
+        if !seen_new.insert(obj_num) && !is_sig {
             return false;
         }
         if !is_allowed_object(prev_pdf, obj_num, body, &dss_refs) {

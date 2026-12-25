@@ -98,6 +98,17 @@ export interface PdfiumModule {
   _FPDFAction_GetDest(doc: number, action: number): number;
   _FPDFAction_GetURIPath(doc: number, action: number, bufferPtr: number, bufLen: number): number;
   _FPDFPageObj_GetType(obj: number): number;
+  _FPDFPageObj_GetMatrix?(obj: number, matrixPtr: number): number;
+  _FPDFPageObj_SetMatrix?(obj: number, matrixPtr: number): number;
+  _FPDFPageObj_Transform?(
+    obj: number,
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+    e: number,
+    f: number,
+  ): void;
   _FPDFFormObj_CountObjects(formObj: number): number;
   _FPDFFormObj_GetObject(formObj: number, index: number): number;
   _FPDFFormObj_RemoveObject(formObj: number, pageObj: number): number;

@@ -64,7 +64,7 @@ fn parse_digest_alg(alg_id_der: &[u8]) -> Option<DigestAlg> {
     }
 }
 
-fn parse_spki(spki_der: &[u8]) -> Option<PublicKeyMaterial<'_>> {
+pub(crate) fn parse_spki(spki_der: &[u8]) -> Option<PublicKeyMaterial<'_>> {
     let alg = read_tlv(spki_der)?;
     if alg.tag != 0x30 {
         return None;

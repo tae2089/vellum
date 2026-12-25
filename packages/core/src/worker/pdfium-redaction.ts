@@ -2,6 +2,7 @@ import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annota
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
+import { assertNoTextRemainsInBoxes, redactFormObject } from "./pdfium-redaction-form.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -158,34 +159,6 @@ function readObjectBox(pdfium: PdfiumModule, obj: number, boundsPtr: number): Pd
   };
 }
 
-function redactFormChildren(
-  pdfium: PdfiumModule,
-  formObj: number,
-  boxes: PdfBox[],
-  boundsPtr: number,
-): { removed: number; remaining: number } {
-  const childCount = pdfium._FPDFFormObj_CountObjects(formObj);
-  let removed = 0;
-  let remaining = childCount;
-  for (let i = childCount - 1; i >= 0; i--) {
-    const child = pdfium._FPDFFormObj_GetObject(formObj, i);
-    if (!child) continue;
-    const childBox = readObjectBox(pdfium, child, boundsPtr);
-    if (!childBox || !boxes.some((target) => pdfBoxesIntersect(childBox, target))) continue;
-    if (pdfium._FPDFPageObj_GetType(child) === FPDF_PAGEOBJ_FORM) {
-      const nested = redactFormChildren(pdfium, child, boxes, boundsPtr);
-      removed += nested.removed;
-      if (nested.remaining > 0) continue;
-    }
-    if (pdfium._FPDFFormObj_RemoveObject(formObj, child)) {
-      pdfium._FPDFPageObj_Destroy(child);
-      removed++;
-      remaining--;
-    }
-  }
-  return { removed, remaining };
-}
-
 function redactPageObjects(
   pdfium: PdfiumModule,
   page: number,
@@ -198,17 +171,15 @@ function redactPageObjects(
   for (let i = objCount - 1; i >= 0; i--) {
     const obj = pdfium._FPDFPage_GetObject(page, i);
     if (!obj) continue;
-    const objBox = readObjectBox(pdfium, obj, boundsPtr);
-    if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) continue;
-
     if (canInspectType && pdfium._FPDFPageObj_GetType(obj) === FPDF_PAGEOBJ_FORM) {
-      const childCount = pdfium._FPDFFormObj_CountObjects(obj);
-      if (childCount > 0) {
-        const res = redactFormChildren(pdfium, obj, boxes, boundsPtr);
-        removedObjects += res.removed;
-        if (res.remaining > 0) continue;
+      const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr);
+      if (formRes.handled) {
+        removedObjects += formRes.removed;
+        continue;
       }
     }
+    const objBox = readObjectBox(pdfium, obj, boundsPtr);
+    if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) continue;
 
     if (pdfium._FPDFPage_RemoveObject(page, obj)) {
       pdfium._FPDFPageObj_Destroy(obj);
@@ -272,6 +243,7 @@ function redactSinglePage(
         { details: { pageIndex: pageInfo.pageIndex } },
       );
     }
+    assertNoTextRemainsInBoxes(pdfium, page, boxes, pageInfo.pageIndex);
     return removedPageObjects + removedAnnots;
   } finally {
     pdfium._free(boundsPtr);

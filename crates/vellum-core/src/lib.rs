@@ -17,6 +17,7 @@ mod signature_scan;
 pub mod signature_verify;
 pub mod x509;
 mod x509_chain;
+mod x509_verify;
 pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
