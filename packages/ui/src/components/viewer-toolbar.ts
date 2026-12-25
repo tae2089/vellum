@@ -1,4 +1,11 @@
-import type { PdfSignatureReport, VellumUiMessages, ViewerState } from "@vellum/core";
+import type {
+  PdfAttachment,
+  PdfEncryptionOptions,
+  PdfLayer,
+  PdfSignatureReport,
+  VellumUiMessages,
+  ViewerState,
+} from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { CustomHeaderItem } from "../controllers/ui-customization.js";
 import { renderSignatureBadge } from "./signature-status.js";
@@ -17,6 +24,14 @@ export interface ViewerToolbarProps {
   customHeaderItems?: CustomHeaderItem[];
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
+  pdfLayers?: PdfLayer[];
+  pdfAttachments?: PdfAttachment[];
+  encryptStatus?: string;
+  encryptError?: string;
+  onLayerToggle?: (id: string, visible: boolean) => void;
+  onLayerShowAll?: () => void;
+  onLayerHideAll?: () => void;
+  onEncryptSave?: (options: PdfEncryptionOptions) => void;
   onToggleSignaturePanel: () => void;
   onToggleSidebar: () => void;
   onToggleSearch: () => void;
@@ -154,7 +169,23 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
             </button>`
           : nothing
       }
-      ${show("tools") ? html`<vellum-tools-hub .messages=${messages}></vellum-tools-hub>` : nothing}
+      ${
+        show("tools")
+          ? html`<vellum-tools-hub
+              .messages=${messages}
+              .layers=${props.pdfLayers ?? []}
+              .attachments=${props.pdfAttachments ?? []}
+              .encryptStatus=${props.encryptStatus ?? ""}
+              .encryptError=${props.encryptError ?? ""}
+              @layer-toggle=${(e: CustomEvent<{ id: string; visible: boolean }>) =>
+                props.onLayerToggle?.(e.detail.id, e.detail.visible)}
+              @layer-show-all=${() => props.onLayerShowAll?.()}
+              @layer-hide-all=${() => props.onLayerHideAll?.()}
+              @vellum-encrypt-save=${(e: CustomEvent<PdfEncryptionOptions>) =>
+                props.onEncryptSave?.(e.detail)}
+            ></vellum-tools-hub>`
+          : nothing
+      }
       ${(props.customHeaderItems ?? []).map(
         (item) => html`
           <button

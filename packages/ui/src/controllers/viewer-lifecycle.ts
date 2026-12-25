@@ -27,9 +27,12 @@ import {
   unbindViewerHostListeners,
 } from "./viewer-annot-lifecycle.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
+import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
 import { scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
+
+export { applyZoomWithAnchor };
 
 export function createViewerEngine(opts: {
   assetsPath: string;
@@ -88,6 +91,9 @@ export async function loadViewerDocument(
     if (doc.mimeType === "application/pdf") {
       void ctx.engine.verifySignatures().then((report: PdfSignatureReport) => {
         if (ctx.isCurrentEpoch(epoch)) ctx.patch({ signatureReport: report });
+      });
+      void extractPdfToolsMetadata(source, ctx.engine).then((meta) => {
+        if (ctx.isCurrentEpoch(epoch)) ctx.patch(meta);
       });
     }
   } catch (err) {
@@ -185,7 +191,13 @@ export function syncViewerObserver(
       (page) => {
         if (page === viewerState?.currentPage) return;
         engine.setCurrentPage(page);
+        renderer.thumbCenterPage = null;
         onPageChange(page);
+        onRequestUpdate();
+        const st = engine.getState();
+        setTimeout(() => {
+          renderer.syncThumbListToPage(renderRoot, st.document, engine, st.rotation, page);
+        }, 0);
       },
       fallback,
     );
@@ -266,6 +278,7 @@ export function goToViewerPage(
   if (targetSlot && !afterRender) {
     scrollToPageSlot(renderRoot, current);
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+    renderer.renderVisibleSlots(renderRoot, engine, requestUpdate);
     syncThumbAfterGoTo(renderRoot, engine, renderer, current);
     return;
   }
@@ -274,6 +287,7 @@ export function goToViewerPage(
     onWindowChanged?.();
     scrollToPageSlot(renderRoot, current);
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
+    renderer.renderVisibleSlots(renderRoot, engine, requestUpdate);
     syncThumbAfterGoTo(renderRoot, engine, renderer, current);
   });
 }
@@ -300,7 +314,14 @@ export function resetViewerCaches(
   renderer.reset();
   search.clear();
   annotations.reset();
-  patch({ signatureReport: null, signaturePanelOpen: false });
+  patch({
+    signatureReport: null,
+    signaturePanelOpen: false,
+    pdfLayers: [],
+    pdfAttachments: [],
+    encryptStatus: "",
+    encryptError: "",
+  });
 }
 
 export function handleViewerSrcChange(

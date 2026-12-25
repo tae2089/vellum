@@ -3,7 +3,7 @@ import {
   type MeasurementItem,
   type PageTextDiffResult,
   type PdfAttachment,
-  type PdfLayerState,
+  type PdfLayer,
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
@@ -49,6 +49,11 @@ export class VellumToolsHubElement extends LitElement {
     attachments: { attribute: false },
     measurements: { attribute: false },
     diffResult: { attribute: false },
+    measurementsConnected: { type: Boolean },
+    diffConnected: { type: Boolean },
+    signerConfigured: { type: Boolean },
+    encryptStatus: { type: String },
+    encryptError: { type: String },
   };
 
   static styles = css`
@@ -131,16 +136,45 @@ export class VellumToolsHubElement extends LitElement {
       font-size: 12px;
       cursor: pointer;
     }
+    .hub-unavailable {
+      margin-bottom: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #fde68a;
+      background: #fffbeb;
+      color: #92400e;
+      font-size: 12px;
+    }
+    .hub-status {
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .hub-status.ok {
+      border: 1px solid #bbf7d0;
+      background: #f0fdf4;
+      color: #166534;
+    }
+    .hub-status.err {
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #991b1b;
+    }
   `;
 
   open = false;
   activeTab: ToolsHubTab = "layers";
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
   messages: VellumUiMessages = enMessages.ui;
-  layers: PdfLayerState[] = [];
+  layers: PdfLayer[] = [];
   attachments: PdfAttachment[] = [];
   measurements: MeasurementItem[] = [];
   diffResult: PageTextDiffResult | null = null;
+  measurementsConnected = false;
+  diffConnected = false;
+  signerConfigured = false;
+  encryptStatus = "";
+  encryptError = "";
 
   getVisibleTabs(): ToolsHubTab[] {
     const allowed = this.enabledTools.length > 0 ? this.enabledTools : DEFAULT_ENABLED_TOOLS;
@@ -178,13 +212,42 @@ export class VellumToolsHubElement extends LitElement {
       case "attachments":
         return html`<vellum-attachment-panel .attachments=${this.attachments}></vellum-attachment-panel>`;
       case "measurements":
-        return html`<vellum-measurement-layer .measurements=${this.measurements}></vellum-measurement-layer>`;
+        return html`
+          ${
+            !this.measurementsConnected && this.measurements.length === 0
+              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="measurements">Measurement tool is not configured in this viewer.</div>`
+              : nothing
+          }
+          <vellum-measurement-layer .measurements=${this.measurements}></vellum-measurement-layer>
+        `;
       case "diff":
-        return html`<vellum-diff-viewer .textDiff=${this.diffResult}></vellum-diff-viewer>`;
+        return html`
+          ${
+            !this.diffConnected && !this.diffResult
+              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="diff">Document comparison requires a second document (not configured in this viewer).</div>`
+              : nothing
+          }
+          <vellum-diff-viewer .textDiff=${this.diffResult}></vellum-diff-viewer>
+        `;
       case "security":
         return html`
           <div class="hub-security">
+            ${
+              this.encryptStatus
+                ? html`<div class="hub-status ok" role="status">${this.encryptStatus}</div>`
+                : nothing
+            }
+            ${
+              this.encryptError
+                ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>`
+                : nothing
+            }
             <vellum-encryption-dialog></vellum-encryption-dialog>
+            ${
+              !this.signerConfigured
+                ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="signer">Signing workflow is not configured in this viewer.</div>`
+                : nothing
+            }
             <vellum-signer-workflow-panel></vellum-signer-workflow-panel>
           </div>
         `;

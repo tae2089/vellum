@@ -5,6 +5,9 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfAttachment,
+  PdfEncryptionOptions,
+  PdfLayer,
   PdfSignatureReport,
   VellumUiMessages,
   ViewerState,
@@ -35,6 +38,14 @@ export interface ViewerShellProps {
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
+  pdfLayers?: PdfLayer[];
+  pdfAttachments?: PdfAttachment[];
+  encryptStatus?: string;
+  encryptError?: string;
+  onLayerToggle?: (id: string, visible: boolean) => void;
+  onLayerShowAll?: () => void;
+  onLayerHideAll?: () => void;
+  onEncryptSave?: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -139,6 +150,14 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,
       signaturePanelOpen: props.signaturePanelOpen,
+      pdfLayers: props.pdfLayers,
+      pdfAttachments: props.pdfAttachments,
+      encryptStatus: props.encryptStatus,
+      encryptError: props.encryptError,
+      onLayerToggle: props.onLayerToggle,
+      onLayerShowAll: props.onLayerShowAll,
+      onLayerHideAll: props.onLayerHideAll,
+      onEncryptSave: props.onEncryptSave,
       onToggleSignaturePanel: props.onToggleSignaturePanel,
       onToggleSidebar: props.onToggleSidebar,
       onToggleSearch: props.onToggleSearch,

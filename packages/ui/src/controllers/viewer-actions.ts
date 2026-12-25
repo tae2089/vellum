@@ -1,6 +1,7 @@
 import type {
   AnnotationPoint,
   DocumentSource,
+  PdfLayer,
   SaveDocumentOptions,
   SearchMatch,
   VellumEngine,
@@ -23,6 +24,9 @@ export type ViewerUiPatch = Partial<{
   signaturePanelOpen: boolean;
   passwordModalOpen: boolean;
   passwordError: string;
+  encryptStatus: string;
+  encryptError: string;
+  pdfLayers: PdfLayer[];
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
@@ -33,6 +37,7 @@ export interface ViewerActionContext {
   renderRoot: () => DocumentFragment | HTMLElement;
   getEngine: () => VellumEngine;
   getViewerState: () => ViewerState;
+  getPdfLayers?: () => PdfLayer[];
   getUi: () => {
     sidebarOpen: boolean;
     searchOpen: boolean;
@@ -53,6 +58,7 @@ export interface ViewerActionContext {
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   refreshAfterChange: () => void;
   triggerRerender: () => void;
+  setZoomAnchored?: (zoom: number) => void;
   emitError: (err: unknown) => void;
   emitMutation: (promise: Promise<unknown>) => void;
   handleAnnotStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
@@ -76,6 +82,10 @@ export type ViewerShellActions = Omit<
   | "signatureModalOpen"
   | "signatureReport"
   | "signaturePanelOpen"
+  | "pdfLayers"
+  | "pdfAttachments"
+  | "encryptStatus"
+  | "encryptError"
   | "passwordModalOpen"
   | "passwordError"
   | "redacting"
@@ -97,14 +107,20 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   const focusMatch = (m: SearchMatch | null) => {
     if (m) ctx.goToPage(m.pageIndex + 1);
   };
+  const applyZoom = (zoom: number) => {
+    if (ctx.setZoomAnchored) ctx.setZoomAnchored(zoom);
+    else {
+      ctx.getEngine().setZoom(zoom);
+      ctx.triggerRerender();
+    }
+  };
   const fit = (mode: "width" | "page") => {
     const st = ctx.getViewerState();
     const first = st?.document?.pages[0];
     if (!first) return;
     const zoom = computeFitZoom(ctx.renderRoot(), first, st.rotation, mode);
     if (zoom === null) return;
-    ctx.getEngine().setZoom(zoom);
-    ctx.triggerRerender();
+    applyZoom(zoom);
   };
   const save = (opts?: SaveDocumentOptions) =>
     void runPdfSave(
@@ -147,6 +163,45 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     goToPage: (p) => ctx.goToPage(p),
     runPageMutation: (op) => ctx.runPageMutation(op),
     triggerRerender: () => ctx.triggerRerender(),
+    onZoomChange: (d) => applyZoom(ctx.getViewerState().zoom + d),
+    onLayerToggle: (id, visible) => {
+      const next = (ctx.getPdfLayers?.() ?? []).map((l) => (l.id === id ? { ...l, visible } : l));
+      ctx.patch({ pdfLayers: next });
+      ctx.requestUpdate();
+    },
+    onLayerShowAll: () => {
+      ctx.patch({ pdfLayers: (ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: true })) });
+      ctx.requestUpdate();
+    },
+    onLayerHideAll: () => {
+      ctx.patch({ pdfLayers: (ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })) });
+      ctx.requestUpdate();
+    },
+    onEncryptSave: (opts) => {
+      if (!opts.userPassword && !opts.ownerPassword) {
+        const msg = "Enter a user or owner password to encrypt.";
+        ctx.patch({ encryptStatus: "", encryptError: msg });
+        ctx.emitError(new Error(msg));
+        return;
+      }
+      ctx.patch({ encryptStatus: "", encryptError: "" });
+      void runPdfSave(
+        ctx.host,
+        async () => {
+          const bytes = await ctx.saveDocument({ encryption: opts });
+          ctx.patch({ encryptStatus: "Encrypted PDF saved.", encryptError: "" });
+          return bytes;
+        },
+        ctx.getViewerState()?.document?.title,
+        (err) => {
+          ctx.patch({
+            encryptStatus: "",
+            encryptError: err instanceof Error ? err.message : String(err),
+          });
+          ctx.emitError(err);
+        },
+      );
+    },
     handleFitWidth: () => fit("width"),
     handleFitPage: () => fit("page"),
     setViewMode: (m) => {

@@ -52,3 +52,23 @@ export function focusSearchInput(root: ParentNode): void {
   input.focus();
   input.select();
 }
+
+/**
+ * Scales scroll offsets around a focal viewport anchor `(x, y)` so zoom buttons,
+ * fit-width/fit-page, and pinch-to-zoom keep the viewed page in place (#422).
+ */
+export function scaleScrollForZoomAnchor(
+  viewport: HTMLElement,
+  oldZoom: number,
+  newZoom: number,
+  prevScrollTop: number,
+  prevScrollLeft: number,
+  anchor?: { x: number; y: number },
+): void {
+  if (!(oldZoom > 0) || !(newZoom > 0) || Math.abs(newZoom - oldZoom) < 1e-6) return;
+  const ratio = newZoom / oldZoom;
+  const ax = anchor?.x ?? viewport.clientWidth / 2;
+  const ay = anchor?.y ?? viewport.clientHeight / 2;
+  viewport.scrollTop = Math.max(0, Math.round((prevScrollTop + ay) * ratio - ay));
+  viewport.scrollLeft = Math.max(0, Math.round((prevScrollLeft + ax) * ratio - ax));
+}

@@ -16,13 +16,14 @@ export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
   private thumbObserver: IntersectionObserver | null = null;
   private readonly pageCache = new PageCacheController(DEFAULT_MAX_CACHED_PAGES);
-  private readonly inflightPages = new Set<number>();
+  private readonly inflightPages = new Map<number, HTMLCanvasElement>();
   private readonly inflightTexts = new Set<number>();
   private readonly visiblePages = new Set<number>();
   private readonly renderedThumbs = new Set<number>();
   private readonly inflightThumbs = new Set<number>();
   private renderEpoch = 0;
   private textEpoch = 0;
+  private ignoreThumbScrollUntil = 0;
   thumbCenterPage: number | null = null;
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
@@ -57,7 +58,7 @@ export class ViewportRenderController {
   }
 
   setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
-    if (totalPages <= 0) return false;
+    if (totalPages <= 0 || Date.now() < this.ignoreThumbScrollUntil) return false;
     const center = Math.max(
       1,
       Math.min(
@@ -69,6 +70,34 @@ export class ViewportRenderController {
     if (prev !== null && Math.abs(center - prev) < THUMB_SHIFT_THRESHOLD) return false;
     this.thumbCenterPage = center;
     return true;
+  }
+
+  /** Syncs the virtualized thumbnail sidebar to `pageNumber` without triggering a scroll feedback loop (#406). */
+  syncThumbListToPage(
+    root: DocumentFragment | HTMLElement,
+    doc: DocumentInfo | null,
+    engine: VellumEngine,
+    rotation: Rotation,
+    pageNumber: number,
+  ): void {
+    this.thumbCenterPage = null;
+    this.ignoreThumbScrollUntil = Date.now() + 180;
+    const thumb = root.querySelector<HTMLElement>(
+      `.thumb-item[data-thumb-page="${pageNumber - 1}"]`,
+    );
+    if (thumb) {
+      thumb.scrollIntoView({ block: "nearest" });
+    } else {
+      const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
+      if (sidebarContent) {
+        const targetTop = Math.max(
+          0,
+          (pageNumber - 1) * THUMB_ESTIMATED_HEIGHT_PX - sidebarContent.clientHeight / 2,
+        );
+        sidebarContent.scrollTop = targetTop;
+      }
+    }
+    if (doc) void this.renderThumbnails(root, doc, engine, rotation);
   }
 
   reset(): void {
@@ -113,6 +142,34 @@ export class ViewportRenderController {
     root.querySelectorAll<HTMLElement>(".page-slot").forEach((slot) => {
       this.observer?.observe(slot);
     });
+    this.renderVisibleSlots(root, engine, onTextLoaded);
+  }
+
+  /** Immediately renders any `.page-slot` intersecting the viewport (±400px) that lacks a cached canvas (#405). */
+  renderVisibleSlots(
+    root: DocumentFragment | HTMLElement,
+    engine: VellumEngine,
+    onTextLoaded: () => void,
+  ): void {
+    const viewport = root.querySelector<HTMLElement>(".viewport");
+    if (!viewport) return;
+    const vpRect = viewport.getBoundingClientRect();
+    if (vpRect.height <= 0) return;
+    const margin = 400;
+    const slots = root.querySelectorAll<HTMLElement>(".page-slot");
+    for (const slot of slots) {
+      const idx = Number(slot.dataset.page);
+      if (!Number.isFinite(idx)) continue;
+      const rect = slot.getBoundingClientRect();
+      if (rect.bottom < vpRect.top - margin || rect.top > vpRect.bottom + margin) continue;
+      this.visiblePages.add(idx);
+      if (this.isSlotCached(idx, slot)) {
+        this.pageCache.touch(idx);
+      } else {
+        this.pageCache.remove(idx);
+        void this.renderVisiblePage(idx, slot, engine, onTextLoaded);
+      }
+    }
   }
 
   renderPageNow(
@@ -146,22 +203,24 @@ export class ViewportRenderController {
     engine: VellumEngine,
     onTextLoaded: () => void,
   ): Promise<void> {
-    if (this.isSlotCached(pageIndex, slot) || this.inflightPages.has(pageIndex)) return;
+    if (this.isSlotCached(pageIndex, slot)) return;
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas) return;
+    if (this.inflightPages.get(pageIndex) === canvas) return;
     const epoch = this.renderEpoch;
-    this.inflightPages.add(pageIndex);
+    this.inflightPages.set(pageIndex, canvas);
     try {
       await engine.renderPage(pageIndex, canvas);
       if (epoch !== this.renderEpoch) return;
+      if (this.inflightPages.get(pageIndex) !== canvas) return;
       this.pageCache.markRendered(pageIndex, canvas, this.visiblePages);
       void this.loadPageText(pageIndex, engine, onTextLoaded);
     } catch {
-      if (epoch === this.renderEpoch) {
+      if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
         this.pageCache.remove(pageIndex);
       }
     } finally {
-      if (epoch === this.renderEpoch) {
+      if (epoch === this.renderEpoch && this.inflightPages.get(pageIndex) === canvas) {
         this.inflightPages.delete(pageIndex);
       }
     }

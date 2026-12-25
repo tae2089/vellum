@@ -7,6 +7,7 @@ import type {
   ViewerState,
 } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
+import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
@@ -186,10 +187,9 @@ export function renderViewerViewport(
       st,
       viewMode,
     );
-    const slots = doc.pages.slice(startIdx, endIdx).map(
-      (page) => html`
+    const renderSlot = (page: PageInfo) => html`
         <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}>
-          <canvas width="0" height="0"></canvas>
+          <canvas></canvas>
           ${renderSearchHighlightLayer(
             search.getMatchesForPage(page.pageIndex),
             search.activeIndex,
@@ -208,11 +208,11 @@ export function renderViewerViewport(
             ...props.annotationHandlers,
           })}
         </div>
-      `,
-    );
+      `;
     if (topSpacerPx === 0 && bottomSpacerPx === 0) {
-      return slots;
+      return doc.pages.slice(startIdx, endIdx).map(renderSlot);
     }
+    const slots = repeat(doc.pages.slice(startIdx, endIdx), (page) => page.pageIndex, renderSlot);
     return html`
       ${topSpacerPx > 0 ? html`<div class="page-spacer" style="height:${topSpacerPx}px;"></div>` : ""}
       ${slots}

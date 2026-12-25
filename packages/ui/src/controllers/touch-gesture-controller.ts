@@ -14,16 +14,21 @@ function touchDistance(t1: Touch, t2: Touch): number {
   return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 }
 
+export interface ZoomAnchorPoint {
+  x: number;
+  y: number;
+}
+
 /**
  * Tracks two-finger pinch-to-zoom gestures on a viewport scroll container and
- * invokes `onZoomChange` with clamped zoom values `[0.25, 4]`.
+ * invokes `onZoomChange` with clamped zoom values `[0.25, 4]` and focal anchor (#422).
  */
 export class TouchGestureController {
   private viewport: HTMLElement | null = null;
   private startDistance = 0;
   private startZoom = 1;
   private getZoom: () => number = () => 1;
-  private onZoomChange: ((zoom: number) => void) | null = null;
+  private onZoomChange: ((zoom: number, anchor?: ZoomAnchorPoint) => void) | null = null;
 
   private readonly onTouchStart = (e: TouchEvent) => {
     if (e.touches.length === 2 && e.touches[0] && e.touches[1]) {
@@ -35,11 +40,24 @@ export class TouchGestureController {
   private readonly onTouchMove = (e: TouchEvent) => {
     if (e.touches.length !== 2 || !e.touches[0] || !e.touches[1] || this.startDistance <= 0) return;
     e.preventDefault();
-    const dist = touchDistance(e.touches[0], e.touches[1]);
+    const t1 = e.touches[0];
+    const t2 = e.touches[1];
+    const dist = touchDistance(t1, t2);
     const rawZoom = this.startZoom * (dist / this.startDistance);
     const clamped = Math.min(4, Math.max(0.25, Math.round(rawZoom * 100) / 100));
     if (Math.abs(clamped - this.getZoom()) >= 0.02) {
-      this.onZoomChange?.(clamped);
+      const rect =
+        typeof this.viewport?.getBoundingClientRect === "function"
+          ? this.viewport.getBoundingClientRect()
+          : null;
+      const anchor = rect
+        ? {
+            x: (t1.clientX + t2.clientX) / 2 - rect.left,
+            y: (t1.clientY + t2.clientY) / 2 - rect.top,
+          }
+        : undefined;
+      if (anchor) this.onZoomChange?.(clamped, anchor);
+      else this.onZoomChange?.(clamped);
     }
   };
 
@@ -47,7 +65,11 @@ export class TouchGestureController {
     if (e.touches.length < 2) this.startDistance = 0;
   };
 
-  attach(viewport: HTMLElement, getZoom: () => number, onZoomChange: (zoom: number) => void): void {
+  attach(
+    viewport: HTMLElement,
+    getZoom: () => number,
+    onZoomChange: (zoom: number, anchor?: ZoomAnchorPoint) => void,
+  ): void {
     this.getZoom = getZoom;
     this.onZoomChange = onZoomChange;
     if (this.viewport === viewport) return;
