@@ -1,7 +1,22 @@
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
-import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { assertUnencryptedPdf } from "./pdf-page-tree.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  appendSanitizedObjectChunk,
+  assertClassicXrefPdf,
+  buildSanitizedXrefTrailer,
+  filterReachableSanitizedObjects,
+  type SanitizedObjectEntry,
+  verifySanitizedOutput,
+} from "./pdf-sanitize-verify.js";
+
+/** User-facing notice that automated PII detection cannot guarantee complete recall (#820). */
+export const PII_DETECTION_DISCLAIMER = {
+  ko: "자동 개인정보 탐지는 모든 개인정보를 찾지 못할 수 있으므로 최종 공유 전 반드시 직접 검토하세요.",
+  en: "Automated PII detection cannot guarantee finding all sensitive data; review the document manually before sharing.",
+} as const;
 
 const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
@@ -56,12 +71,27 @@ const DEFAULT_SANITIZE_CATEGORIES: readonly SanitizeCategory[] = [
   "actions",
 ];
 
-const KR_RRN_RE = /\b(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])-([1-4]\d{6})\b/g;
+const KR_RRN_RE =
+  /(?<!\d)(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\s*-\s*|\s)?([1-8]\d{6})(?!\d)/g;
 const CARD_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const KR_PHONE_RE =
-  /(?<!\d)(?<!\d[ -])(?:01[016789]-?\d{3,4}-?\d{4}|(?:\+\d{1,3}[- ]?)?\(\d{2,4}\)[- ]\d{3,4}[- ]\d{4}|(?:\+\d{1,3}[- ]|0\d{1,2}[- ])\d{3,4}[- ]\d{4})(?!\d)(?![ -]\d)/g;
+  /(?<!\d)(?<!\d[ .-])(?:\+82[- .]?0?1[016789][- .]?\d{3,4}[- .]?\d{4}|\+82[- .]?0?\d{1,2}[- .]\d{3,4}[- .]\d{4}|01[016789][- .]?\d{3,4}[- .]?\d{4}|(?:\+\d{1,3}[- .]?)?\(\d{2,4}\)[- .]\d{3,4}[- .]\d{4}|(?:\+\d{1,3}[- .]|0\d{1,2}[- .])\d{3,4}[- .]\d{4})(?!\d)(?![ .-]\d)/g;
 const SSN_RE = /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g;
+
+function isValidKrRrnDate(raw: string): boolean {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length !== 13) return false;
+  const yy = Number.parseInt(digits.slice(0, 2), 10);
+  const mm = Number.parseInt(digits.slice(2, 4), 10);
+  const dd = Number.parseInt(digits.slice(4, 6), 10);
+  const g = digits.charCodeAt(6) - 48;
+  if (g < 1 || g > 8 || mm < 1 || mm > 12 || dd < 1) return false;
+  const century = g === 1 || g === 2 || g === 5 || g === 6 ? 1900 : 2000;
+  const year = century + yy;
+  const maxDay = new Date(Date.UTC(year, mm, 0)).getUTCDate();
+  return dd <= maxDay;
+}
 
 function passesLuhn(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
@@ -166,8 +196,13 @@ export function detectPiiInPages(
         if (!overlapsRange(item, found)) found.push(item);
       }
     };
-    if (active.has("kr-rrn"))
-      pushUnique(collectRegexMatches(page.pageIndex, page.text, "kr-rrn", KR_RRN_RE));
+    if (active.has("kr-rrn")) {
+      pushUnique(
+        collectRegexMatches(page.pageIndex, page.text, "kr-rrn", KR_RRN_RE, {
+          validate: isValidKrRrnDate,
+        }),
+      );
+    }
     if (active.has("credit-card")) {
       pushUnique(
         collectRegexMatches(page.pageIndex, page.text, "credit-card", CARD_RE, {
@@ -258,52 +293,6 @@ function sanitizeObjectDict(
   return { dict: out, count, clearStream };
 }
 
-function appendPdfObjectChunk(
-  chunks: Uint8Array[],
-  objNum: number,
-  genNum: number,
-  dict: string,
-  streamData: Uint8Array | null,
-): number {
-  let finalDict = dict;
-  if (streamData !== null) {
-    finalDict = stripBalancedPdfDictEntry(finalDict, "/Length").text.replace(
-      />>\s*$/,
-      ` /Length ${streamData.byteLength} >>`,
-    );
-  }
-  const head = encodeRawLatin1(`${objNum} ${genNum} obj\n${finalDict}`);
-  chunks.push(head);
-  if (streamData === null) {
-    const tail = encodeRawLatin1("\nendobj\n");
-    chunks.push(tail);
-    return head.byteLength + tail.byteLength;
-  }
-  const sHead = encodeRawLatin1("\nstream\n");
-  const sTail = encodeRawLatin1("\nendstream\nendobj\n");
-  chunks.push(sHead, streamData, sTail);
-  return head.byteLength + sHead.byteLength + streamData.byteLength + sTail.byteLength;
-}
-
-function buildXrefTrailer(
-  size: number,
-  rootObjNum: number,
-  offsets: ReadonlyMap<number, number>,
-  xrefOff: number,
-): Uint8Array {
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
-  lines.push(
-    `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`,
-  );
-  return encodeRawLatin1(lines.join(""));
-}
-
 function processPdfObject(
   bodyBytes: Uint8Array,
   categories: ReadonlySet<SanitizeCategory>,
@@ -322,53 +311,63 @@ function processPdfObject(
 
 /**
  * Strips hidden metadata, JavaScript, launch/open actions, embedded attachments, and/or
- * annotations from a PDF and rebuilds a clean single-xref document readable by PDFium.
+ * annotations from a PDF, garbage-collects unreachable orphan payloads, and verifies
+ * the rebuilt single-xref output (#815, #861).
  */
 export function sanitizePdfDocument(
   pdfBytes: Uint8Array,
   options: SanitizePdfOptions = {},
 ): SanitizePdfResult {
+  assertUnencryptedPdf(pdfBytes, "sanitize PDF");
+  const { rootObjNum, infoObjNum } = assertClassicXrefPdf(pdfBytes, "sanitize PDF");
   const categories = new Set<SanitizeCategory>(options.categories ?? DEFAULT_SANITIZE_CATEGORIES);
   const removedSet = new Set<SanitizeCategory>();
   let removedCount = 0;
 
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const infoObjNum = categories.has("metadata")
-    ? Number.parseInt(/\/Info\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "0", 10)
-    : 0;
-  if (infoObjNum > 0) {
+  const stripInfo = categories.has("metadata") && infoObjNum > 0;
+  if (stripInfo) {
     removedSet.add("metadata");
     removedCount += 1;
   }
 
-  const objects = parseIndirectObjects(pdfBytes);
+  const sanitizedEntries: SanitizedObjectEntry[] = [];
+  for (const obj of parseIndirectObjects(pdfBytes)) {
+    if (stripInfo && obj.objectNumber === infoObjNum) continue;
+    const next = processPdfObject(obj.bodyBytes, categories, removedSet);
+    removedCount += next.count;
+    sanitizedEntries.push({
+      objectNumber: obj.objectNumber,
+      generationNumber: obj.generationNumber,
+      dict: next.dict,
+      streamData: next.streamData,
+    });
+  }
+
+  const keptInfoNum = !stripInfo && infoObjNum > 0 ? infoObjNum : 0;
+  const roots = keptInfoNum > 0 ? [rootObjNum, keptInfoNum] : [rootObjNum];
+  const reachable = filterReachableSanitizedObjects(sanitizedEntries, roots);
+  removedCount += sanitizedEntries.length - reachable.length;
+
   const chunks: Uint8Array[] = [PDF_HEADER];
   const offsets = new Map<number, number>();
   let cursor = PDF_HEADER.byteLength;
   let maxId = rootObjNum;
-
-  for (const obj of objects) {
-    maxId = Math.max(maxId, obj.objectNumber);
-    offsets.set(obj.objectNumber, cursor);
-    if (infoObjNum > 0 && obj.objectNumber === infoObjNum) {
-      cursor += appendPdfObjectChunk(chunks, obj.objectNumber, obj.generationNumber, "<< >>", null);
-      continue;
-    }
-    const next = processPdfObject(obj.bodyBytes, categories, removedSet);
-    removedCount += next.count;
-    cursor += appendPdfObjectChunk(
+  for (const entry of reachable) {
+    maxId = Math.max(maxId, entry.objectNumber);
+    offsets.set(entry.objectNumber, cursor);
+    cursor += appendSanitizedObjectChunk(
       chunks,
-      obj.objectNumber,
-      obj.generationNumber,
-      next.dict,
-      next.streamData,
+      entry.objectNumber,
+      entry.generationNumber,
+      entry.dict,
+      entry.streamData,
     );
   }
-
-  chunks.push(buildXrefTrailer(maxId + 1, rootObjNum, offsets, cursor));
+  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, keptInfoNum, offsets, cursor));
+  const outputBytes = concatBytes(chunks);
+  verifySanitizedOutput(outputBytes, [...removedSet], rootObjNum);
   return {
-    bytes: concatBytes(chunks),
+    bytes: outputBytes,
     removedCategories: [...removedSet],
     removedCount,
   };

@@ -154,6 +154,8 @@ export interface PdfOptimizeResult {
   removedObjectCount: number;
   deduplicatedStreamCount?: number;
   downsampledImageCount?: number;
+  skippedOversizedImageCount?: number;
+  warnings?: string[];
   linearized: boolean;
 }
 

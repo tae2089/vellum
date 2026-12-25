@@ -3,6 +3,7 @@ import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
 import { assertNoTextRemainsInBoxes, redactFormObject } from "./pdfium-redaction-form.js";
+import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
 import {
   type PartialRedactPdfiumModule,
   pageUsesType3Font,
@@ -246,6 +247,7 @@ function redactSinglePage(
   rects: AnnotationRect[],
   redactedFieldNames?: Set<string>,
   useType3Raster = false,
+  redactedTokens?: Set<string>,
 ): { removed: number; widenedCount: number } {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
@@ -265,6 +267,11 @@ function redactSinglePage(
           denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
       ),
     );
+    if (redactedTokens) {
+      for (const token of extractTextInBoxes(pdfium, page, boxes)) {
+        redactedTokens.add(token);
+      }
+    }
     const effectiveType3 = useType3Raster || pageObjectsUseType3Font(pdfium, page);
     const preUnredacted = effectiveType3 ? 0 : countUnredactedChars(pdfium, page, boxes);
     const objRes = effectiveType3
@@ -327,6 +334,7 @@ export function applyPdfRedactions(
   regions: RedactionRegion[],
   redactedFieldNames?: Set<string>,
   docBytes?: Uint8Array,
+  redactedTokens?: Set<string>,
 ): RedactionResult {
   if (regions.length === 0) {
     return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
@@ -354,6 +362,7 @@ export function applyPdfRedactions(
       rects,
       redactedFieldNames,
       useType3Raster,
+      redactedTokens,
     );
     removedObjects += res.removed;
     if (useType3Raster) {

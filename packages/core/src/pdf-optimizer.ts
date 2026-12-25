@@ -344,6 +344,10 @@ export async function optimizePdfBytesAsync(
     removedObjectCount,
     deduplicatedStreamCount,
     downsampledImageCount: imgOpt.downsampledImageCount,
+    ...(imgOpt.skippedOversizedImageCount > 0
+      ? { skippedOversizedImageCount: imgOpt.skippedOversizedImageCount }
+      : {}),
+    ...(imgOpt.warnings.length > 0 ? { warnings: imgOpt.warnings } : {}),
     linearized: linearize,
   };
 }

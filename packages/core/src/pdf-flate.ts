@@ -120,7 +120,10 @@ export function zlibDeflateSync(data: Uint8Array): Uint8Array {
   return out;
 }
 
-export async function zlibInflateAsync(data: Uint8Array): Promise<Uint8Array | null> {
+export async function zlibInflateAsync(
+  data: Uint8Array,
+  maxBytes?: number,
+): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === "undefined") return null;
   try {
     const copy = new Uint8Array(data.byteLength);
@@ -138,6 +141,10 @@ export async function zlibInflateAsync(data: Uint8Array): Promise<Uint8Array | n
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
       chunks.push(value);
     }
     const out = new Uint8Array(total);

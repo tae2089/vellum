@@ -15,8 +15,9 @@ import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
-import { extractPdfPages, movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
+import { extractPdfPages, movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
+import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
@@ -76,6 +77,42 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
     runFormFieldOp(request) ??
     (await progressive.handleRequest(runtime, request, () => redactedFieldNames.clear()))
   );
+}
+
+function executeWorkerRedactions(
+  regions: Extract<WorkerRequest, { type: "applyRedactions" }>["regions"],
+) {
+  const { pdfium, docHandle, pages } = runtime.requireDoc();
+  const beforeBytes = runtime.readDocBytes();
+  const beforeFields = new Set(redactedFieldNames);
+  try {
+    const redactedTokens = new Set<string>();
+    const result = applyPdfRedactions(
+      pdfium,
+      docHandle,
+      pages,
+      regions,
+      redactedFieldNames,
+      beforeBytes,
+      redactedTokens,
+    );
+    if (result.pagesModified > 0) {
+      const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+      const side = scrubRedactedSideCopies(saved, [...redactedTokens]);
+      if (side.bytes !== saved) runtime.reloadPdfBytesPreservingState(side.bytes);
+      if (side.warnings.length > 0) {
+        result.warnings = [...(result.warnings ?? []), ...side.warnings];
+      }
+      runtime.markDirty();
+      runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
+    }
+    return result;
+  } catch (err) {
+    redactedFieldNames.clear();
+    for (const f of beforeFields) redactedFieldNames.add(f);
+    runtime.reloadPdfBytesPreservingState(beforeBytes);
+    throw err;
+  }
 }
 
 async function handleRequest(request: WorkerRequest): Promise<void> {
@@ -251,29 +288,8 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "applyRedactions": {
-        const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const beforeBytes = runtime.readDocBytes();
-        const beforeFields = new Set(redactedFieldNames);
-        try {
-          const result = applyPdfRedactions(
-            pdfium,
-            docHandle,
-            pages,
-            request.regions,
-            redactedFieldNames,
-            beforeBytes,
-          );
-          if (result.pagesModified > 0) {
-            runtime.markDirty();
-            runtime.invalidateSearchIndex(request.regions.map((region) => region.pageIndex));
-          }
-          workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
-        } catch (err) {
-          redactedFieldNames.clear();
-          for (const f of beforeFields) redactedFieldNames.add(f);
-          runtime.reloadPdfBytesPreservingState(beforeBytes);
-          throw err;
-        }
+        const result = executeWorkerRedactions(request.regions);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }
       case "verifySignatures": {

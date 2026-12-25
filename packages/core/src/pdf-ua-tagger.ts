@@ -1,5 +1,6 @@
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export type PdfTransparencyKind =
@@ -80,6 +81,7 @@ interface ClassicTrailer {
 }
 
 function readClassicTrailer(pdfBytes: Uint8Array): ClassicTrailer {
+  assertUnencryptedPdf(pdfBytes, "PDF/UA tag/embed font");
   const tail = decodeTrailerTail(pdfBytes);
   let prevXref = -1;
   const re = /startxref\s+(\d+)/g;

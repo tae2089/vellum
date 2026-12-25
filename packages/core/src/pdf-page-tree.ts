@@ -3,6 +3,7 @@ import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
+  hasTrailerEncryptBytes,
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
@@ -233,14 +234,25 @@ function walkPageTree(
   return pages;
 }
 
+/** Throws `PAGE_OPERATION_FAILED` if `pdfBytes` is encrypted so editors never strip `/Encrypt` or corrupt ciphertext (#815). */
+export function assertUnencryptedPdf(pdfBytes: Uint8Array, operation: string): void {
+  if (hasTrailerEncryptBytes(pdfBytes) || hasPdfByteToken(pdfBytes, "/Encrypt <<")) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Cannot ${operation}: PDF is password-protected/encrypted. Decrypt it before editing.`,
+    );
+  }
+}
+
 /**
- * Loads a classic xref PDF for incremental editing, failing closed on compressed
- * `/ObjStm` or `/XRef` streams and resolving indirect `/Kids` + inherited attributes (#797).
+ * Loads a classic xref PDF for incremental editing, failing closed on encrypted PDFs or
+ * compressed `/ObjStm` / `/XRef` streams and resolving indirect `/Kids` + inherited attributes (#797, #815).
  */
 export function loadEditablePdfContext(
   pdfBytes: Uint8Array,
   operation: string,
 ): EditablePdfContext {
+  assertUnencryptedPdf(pdfBytes, operation);
   const mayHaveCompressed =
     hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef");
   if (mayHaveCompressed && hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))) {

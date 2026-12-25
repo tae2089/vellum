@@ -2,6 +2,7 @@ import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { auditPdfTransparency } from "./pdf-ua-tagger.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "./pdfa-converter.js";
@@ -75,6 +76,7 @@ function rebuildPdfWithTransform(
     streamData: Uint8Array | null,
   ) => { dict: string; streamData: Uint8Array | null },
 ): Uint8Array {
+  assertUnencryptedPdf(pdfBytes, "flatten/color-convert PDF");
   const tail = decodeTrailerTail(pdfBytes);
   const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
   const objects = parseIndirectObjects(pdfBytes);
