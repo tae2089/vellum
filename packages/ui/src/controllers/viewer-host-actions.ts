@@ -36,6 +36,8 @@ export interface ViewerRenderSnapshot {
   encryptError: string;
   passwordModalOpen: boolean;
   passwordError: string;
+  warningsExpanded: boolean;
+  warningsDismissed: boolean;
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
@@ -77,6 +79,8 @@ export function buildViewerSnapshotFromElement(
     encryptError: v.encryptError as string,
     passwordModalOpen: v.passwordModalOpen as boolean,
     passwordError: v.passwordError as string,
+    warningsExpanded: v.warningsExpanded as boolean,
+    warningsDismissed: v.warningsDismissed as boolean,
     redacting: v.redacting as boolean,
     viewMode: v.viewMode as ViewMode,
     theme: v.theme as "light" | "dark",
@@ -178,6 +182,8 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       encryptError: s.encryptError,
       passwordModalOpen: s.passwordModalOpen,
       passwordError: s.passwordError,
+      warningsExpanded: s.warningsExpanded,
+      warningsDismissed: s.warningsDismissed,
       redacting: s.redacting,
       viewMode: s.viewMode,
       theme: s.theme,
@@ -239,6 +245,8 @@ export function wireViewerElement(
     getViewerState: get.viewerState,
     getUi: get.ui,
     getSignaturePanelOpen: get.signaturePanelOpen,
+    getWarningsExpanded: () =>
+      Boolean((el as unknown as { warningsExpanded?: boolean }).warningsExpanded),
     getPdfLayers: get.pdfLayers,
     getPendingPasswordSource: get.pendingPasswordSource,
     patch: get.patch,
@@ -270,6 +278,7 @@ export interface ViewerHostDelegates {
   getViewerState(): ViewerState;
   getUi(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" };
   getSignaturePanelOpen(): boolean;
+  getWarningsExpanded(): boolean;
   getPdfLayers(): PdfLayer[];
   getPendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
   patch(next: Record<string, unknown>): void;
@@ -330,6 +339,8 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     closeSignatureModal: () => closeViewerSignatureModal(d.annotations, d.patch, d.requestUpdate),
     toggleSignaturePanel: () => d.patch({ signaturePanelOpen: !d.getSignaturePanelOpen() }),
     closeSignaturePanel: () => d.patch({ signaturePanelOpen: false }),
+    onToggleWarnings: () => d.patch({ warningsExpanded: !d.getWarningsExpanded() }),
+    onDismissWarnings: () => d.patch({ warningsDismissed: true }),
     submitPassword: (p) => {
       const pending = d.getPendingPasswordSource();
       if (!pending) return;
@@ -341,4 +352,27 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     },
     requestUpdate: d.requestUpdate,
   });
+}
+
+export function createViewerDisconnectCallbacks(
+  el: HTMLElement & {
+    pendingDisconnectDispose: boolean;
+    disposedWithDoc: boolean;
+    viewerState: ViewerState;
+  },
+  disposeRuntime: () => void,
+  emitClosed: () => void,
+) {
+  return {
+    isConnected: () => el.isConnected,
+    hasDocument: () => Boolean(el.viewerState?.document),
+    onDispose: disposeRuntime,
+    onDocumentClosed: emitClosed,
+    markPending: (v: boolean) => {
+      el.pendingDisconnectDispose = v;
+    },
+    markDisposedWithDoc: (v: boolean) => {
+      el.disposedWithDoc = v;
+    },
+  };
 }

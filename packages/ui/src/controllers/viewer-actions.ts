@@ -68,6 +68,8 @@ export interface ViewerActionContext {
   closeSignatureModal: () => void;
   toggleSignaturePanel: () => void;
   closeSignaturePanel: () => void;
+  onToggleWarnings: () => void;
+  onDismissWarnings: () => void;
   submitPassword: (password: string) => void;
   cancelPassword: () => void;
   requestUpdate: () => void;
@@ -307,6 +309,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     closeSignatureModal: ctx.closeSignatureModal,
     toggleSignaturePanel: ctx.toggleSignaturePanel,
     closeSignaturePanel: ctx.closeSignaturePanel,
+    onToggleWarnings: ctx.onToggleWarnings,
+    onDismissWarnings: ctx.onDismissWarnings,
     submitPassword: ctx.submitPassword,
     cancelPassword: ctx.cancelPassword,
     emitMutation: ctx.emitMutation,

@@ -171,5 +171,8 @@ export const enMessages: VellumMessages = {
     documentToolbar: "Document toolbar",
     signerNotConfigured: "Signing workflow is not configured in this viewer.",
     noSignerWorkflow: "No signing workflow configured.",
+    documentWarningsTitle: "Document warnings",
+    documentWarningsShow: "Show details",
+    documentWarningsHide: "Hide details",
   },
 };

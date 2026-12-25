@@ -22,6 +22,9 @@ export interface ParsedEmail {
   subject: string;
   from: string;
   to: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
   date: string;
   bodyText: string;
   attachments: ParsedEmailAttachment[];
@@ -296,11 +299,17 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
   parseMimeNode(headers, bodyBlock, attachments, bodyParts, 0);
   const bodyText = bodyParts.join("\n\n").trim();
 
+  const cc = headers.get("cc") ?? "";
+  const bcc = headers.get("bcc") ?? "";
+  const replyTo = headers.get("reply-to") ?? "";
   return {
     format: "eml",
     subject: headers.get("subject") || fileName,
     from: headers.get("from") ?? "",
     to: headers.get("to") ?? "",
+    ...(cc ? { cc } : {}),
+    ...(bcc ? { bcc } : {}),
+    ...(replyTo ? { replyTo } : {}),
     date: headers.get("date") ?? "",
     bodyText,
     attachments,
@@ -360,6 +369,9 @@ export function paginateEmailLines(email: ParsedEmail, linesPerPage: number): st
     `Subject: ${email.subject}`,
     ...(email.from ? [`From: ${email.from}`] : []),
     ...(email.to ? [`To: ${email.to}`] : []),
+    ...(email.cc ? [`Cc: ${email.cc}`] : []),
+    ...(email.bcc ? [`Bcc: ${email.bcc}`] : []),
+    ...(email.replyTo ? [`Reply-To: ${email.replyTo}`] : []),
     ...(email.date ? [`Date: ${email.date}`] : []),
     ...(email.attachments.length > 0
       ? [`Attachments: ${email.attachments.map((a) => `${a.filename} (${a.size} B)`).join(", ")}`]

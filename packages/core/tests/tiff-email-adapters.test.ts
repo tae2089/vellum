@@ -24,33 +24,35 @@ function buildTwoPageTiff(): Uint8Array {
     else view.setUint32(off + 8, val, true);
   };
 
-  // IFD 1 at offset 8 (7 entries = 2 + 84 + 4 = 90 bytes -> ends at 98)
-  view.setUint16(8, 7, true);
+  // IFD 1 at offset 8 (8 entries = 2 + 96 + 4 = 102 bytes -> ends at 110)
+  view.setUint16(8, 8, true);
   writeEntry(10, 256, 3, 1, 2); // width = 2
   writeEntry(22, 257, 3, 1, 1); // height = 1
-  writeEntry(34, 259, 3, 1, 1); // uncompressed
-  writeEntry(46, 262, 3, 1, 2); // RGB
-  writeEntry(58, 273, 4, 1, 200); // strip offset
-  writeEntry(70, 277, 3, 1, 3); // samplesPerPixel
-  writeEntry(82, 279, 4, 1, 6); // byte count
-  view.setUint32(94, 100, true); // next IFD at 100
+  writeEntry(34, 258, 3, 1, 8); // bitsPerSample = 8 (required per TIFF 6.0 for non-bilevel)
+  writeEntry(46, 259, 3, 1, 1); // uncompressed
+  writeEntry(58, 262, 3, 1, 2); // RGB
+  writeEntry(70, 273, 4, 1, 230); // strip offset
+  writeEntry(82, 277, 3, 1, 3); // samplesPerPixel
+  writeEntry(94, 279, 4, 1, 6); // byte count
+  view.setUint32(106, 112, true); // next IFD at 112
 
-  // Page 1 pixels at 200
-  bytes.set([255, 0, 0, 0, 255, 0], 200);
+  // Page 1 pixels at 230
+  bytes.set([255, 0, 0, 0, 255, 0], 230);
 
-  // IFD 2 at offset 100 (7 entries)
-  view.setUint16(100, 7, true);
-  writeEntry(102, 256, 3, 1, 2);
-  writeEntry(114, 257, 3, 1, 1);
-  writeEntry(126, 259, 3, 1, 32773); // PackBits
-  writeEntry(138, 262, 3, 1, 1); // BlackIsZero
-  writeEntry(150, 273, 4, 1, 220);
-  writeEntry(162, 277, 3, 1, 1);
-  writeEntry(174, 279, 4, 1, 3);
-  view.setUint32(186, 0, true); // end of IFD chain
+  // IFD 2 at offset 112 (8 entries = 2 + 96 + 4 = 102 bytes -> ends at 214)
+  view.setUint16(112, 8, true);
+  writeEntry(114, 256, 3, 1, 2);
+  writeEntry(126, 257, 3, 1, 1);
+  writeEntry(138, 258, 3, 1, 8); // bitsPerSample = 8
+  writeEntry(150, 259, 3, 1, 32773); // PackBits
+  writeEntry(162, 262, 3, 1, 1); // BlackIsZero
+  writeEntry(174, 273, 4, 1, 240);
+  writeEntry(186, 277, 3, 1, 1);
+  writeEntry(198, 279, 4, 1, 3);
+  view.setUint32(210, 0, true); // end of IFD chain
 
-  // Page 2 PackBits data at 220: literal 2 bytes [0x20, 0xE0]
-  bytes.set([0x01, 0x20, 0xe0], 220);
+  // Page 2 PackBits data at 240: literal 2 bytes [0x20, 0xE0]
+  bytes.set([0x01, 0x20, 0xe0], 240);
   return bytes;
 }
 

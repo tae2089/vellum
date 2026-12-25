@@ -1,15 +1,14 @@
-import {
-  type Annotation,
-  type AnnotationColor,
-  isSafeAnnotationImageDataUrl,
-  type Rotation,
-} from "@vellum/core";
+import { type Annotation, isSafeAnnotationImageDataUrl, type Rotation } from "@vellum/core";
 import { toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
-
-function rgba(color: AnnotationColor, alphaOverride?: number): string {
-  const alpha = alphaOverride ?? color.a / 255;
-  return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`;
-}
+import {
+  drawArrowAnnotation,
+  drawCalloutAnnotation,
+  drawCloudAnnotation,
+  drawMultilineText,
+  drawNoteAnnotation,
+  drawPolygonAnnotation,
+  rgba,
+} from "./print-annotation-shapes.js";
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   if (typeof Image === "undefined") return Promise.resolve(null);
@@ -57,36 +56,57 @@ function drawMarkup(
   }
 }
 
-function drawTextOrBadge(
+async function drawStampAnnotation(
   ctx: CanvasRenderingContext2D,
   annot: Annotation,
   w: number,
   h: number,
   rotation: Rotation,
-): void {
+): Promise<void> {
+  if (annot.kind.type !== "stamp") return;
   const r = toDisplayRect(annot.rect, rotation);
   const x = r.x * w;
   const y = r.y * h;
   const rw = r.width * w;
   const rh = r.height * h;
-  if (annot.kind.type === "freeText" || annot.kind.type === "callout") {
-    const fontSize = annot.kind.type === "freeText" ? annot.kind.fontSize : 13;
-    const px = Math.max(8, (fontSize / 792) * h);
+  if (isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) {
+    const img = await loadImage(annot.kind.imageDataUrl);
+    if (img) {
+      ctx.drawImage(img, x, y, rw, rh);
+      return;
+    }
+  }
+  ctx.strokeStyle = rgba(annot.color);
+  ctx.lineWidth = Math.max(2, h * 0.003);
+  ctx.strokeRect(x, y, rw, rh);
+  ctx.fillStyle = rgba(annot.color);
+  ctx.font = `bold ${Math.max(10, rh * 0.45).toFixed(1)}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(annot.kind.label, x + rw / 2, y + rh / 2);
+  ctx.textAlign = "start";
+}
+
+function drawFreeTextOrWatermark(
+  ctx: CanvasRenderingContext2D,
+  annot: Annotation,
+  w: number,
+  h: number,
+  rotation: Rotation,
+): boolean {
+  const r = toDisplayRect(annot.rect, rotation);
+  const x = r.x * w;
+  const y = r.y * h;
+  const rw = r.width * w;
+  const rh = r.height * h;
+  if (annot.kind.type === "freeText") {
+    const px = Math.max(8, (annot.kind.fontSize / 792) * h);
     ctx.fillStyle = rgba(annot.color);
     ctx.font = `${px.toFixed(1)}px system-ui, -apple-system, sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.fillText(annot.kind.text, x + 2, y + 2, Math.max(10, rw - 4));
-  } else if (annot.kind.type === "stamp") {
-    ctx.strokeStyle = rgba(annot.color);
-    ctx.lineWidth = Math.max(2, h * 0.003);
-    ctx.strokeRect(x, y, rw, rh);
-    ctx.fillStyle = rgba(annot.color);
-    ctx.font = `bold ${Math.max(10, rh * 0.45).toFixed(1)}px system-ui, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(annot.kind.label, x + rw / 2, y + rh / 2);
-    ctx.textAlign = "start";
-  } else if (annot.kind.type === "watermark") {
+    drawMultilineText(ctx, annot.kind.text, x + 2, y + 2, rw - 4, px);
+    return true;
+  }
+  if (annot.kind.type === "watermark") {
     ctx.save();
     ctx.translate(x + rw / 2, y + rh / 2);
     ctx.rotate((annot.kind.rotationDeg * Math.PI) / 180);
@@ -96,7 +116,9 @@ function drawTextOrBadge(
     ctx.textBaseline = "middle";
     ctx.fillText(annot.kind.text, 0, 0);
     ctx.restore();
+    return true;
   }
+  return false;
 }
 
 function drawInkAnnotation(
@@ -160,36 +182,59 @@ async function drawSingleAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
-): Promise<void> {
+): Promise<boolean> {
   switch (annot.kind.type) {
     case "highlight":
     case "underline":
     case "strikeOut":
       drawMarkup(ctx, annot, w, h, rotation);
-      return;
+      return true;
     case "rectangle":
     case "redact":
       drawRectOrRedact(ctx, annot, w, h, rotation);
-      return;
+      return true;
     case "ink":
       drawInkAnnotation(ctx, annot, w, h, rotation);
-      return;
+      return true;
+    case "arrow":
+      drawArrowAnnotation(ctx, annot, w, h, rotation);
+      return true;
+    case "polygon":
+      drawPolygonAnnotation(ctx, annot, w, h, rotation);
+      return true;
+    case "cloud":
+      drawCloudAnnotation(ctx, annot, w, h, rotation);
+      return true;
+    case "note":
+      drawNoteAnnotation(ctx, annot, w, h, rotation);
+      return true;
+    case "callout":
+      drawCalloutAnnotation(ctx, annot, w, h, rotation);
+      return true;
+    case "stamp":
+      await drawStampAnnotation(ctx, annot, w, h, rotation);
+      return true;
     case "signature": {
-      if (!isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) return;
+      if (!isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) return false;
       const img = await loadImage(annot.kind.imageDataUrl);
-      if (!img) return;
+      if (!img) return false;
       const r = toDisplayRect(annot.rect, rotation);
       ctx.drawImage(img, r.x * w, r.y * h, r.width * w, r.height * h);
-      return;
+      return true;
     }
     default:
-      drawTextOrBadge(ctx, annot, w, h, rotation);
+      return drawFreeTextOrWatermark(ctx, annot, w, h, rotation);
   }
+}
+
+export interface PrintAnnotationsResult {
+  drawnCount: number;
+  skippedTypes: string[];
 }
 
 /**
  * Composites visible non-reply annotations onto a rendered print canvas so printed
- * pages match the viewer screen (#557).
+ * pages match the viewer screen (#557, #647).
  */
 export async function drawAnnotationsOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -197,11 +242,23 @@ export async function drawAnnotationsOnCanvas(
   w: number,
   h: number,
   rotation: Rotation,
-): Promise<void> {
+): Promise<PrintAnnotationsResult> {
+  let drawnCount = 0;
+  const skippedTypes: string[] = [];
   for (const annot of annotations) {
     if (annot.inReplyTo) continue;
     ctx.save();
-    await drawSingleAnnotation(ctx, annot, w, h, rotation);
+    const drawn = await drawSingleAnnotation(ctx, annot, w, h, rotation);
     ctx.restore();
+    if (drawn) {
+      drawnCount += 1;
+    } else {
+      const kindType = String((annot.kind as { type?: string }).type ?? "unknown");
+      if (!skippedTypes.includes(kindType)) skippedTypes.push(kindType);
+    }
   }
+  if (skippedTypes.length > 0 && typeof console !== "undefined") {
+    console.warn(`[vellum] Some annotations could not be printed: ${skippedTypes.join(", ")}`);
+  }
+  return { drawnCount, skippedTypes };
 }

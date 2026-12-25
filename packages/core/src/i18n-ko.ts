@@ -170,5 +170,8 @@ export const koMessages: VellumMessages = {
     documentToolbar: "문서 도구 모음",
     signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
     noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
+    documentWarningsTitle: "문서 변환 경고",
+    documentWarningsShow: "자세히 보기",
+    documentWarningsHide: "접기",
   },
 };

@@ -53,4 +53,50 @@ export const responsiveStyles = css`
     white-space: nowrap;
     border: 0;
   }
+
+  .doc-warnings-banner {
+    background: #fef3c7;
+    color: #92400e;
+    border-bottom: 1px solid #f59e0b;
+    padding: 6px 12px;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  :host([theme="dark"]) .doc-warnings-banner {
+    background: #451a03;
+    color: #fde68a;
+    border-bottom-color: #b45309;
+  }
+
+  .doc-warnings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .doc-warnings-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .doc-warnings-toggle,
+  .doc-warnings-dismiss {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 11px;
+    border-color: rgba(180, 83, 9, 0.4);
+    background: transparent;
+    color: inherit;
+  }
+
+  .doc-warnings-list {
+    margin: 6px 0 2px;
+    padding-left: 18px;
+    max-height: 120px;
+    overflow-y: auto;
+    line-height: 1.4;
+  }
 `;

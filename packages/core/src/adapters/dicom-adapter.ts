@@ -57,19 +57,22 @@ export function isDicomPart10Magic(bytes: Uint8Array): boolean {
 }
 
 function computeAutoWindow(
-  rawPixels: DicomPixelArray,
+  frames: readonly DicomPixelArray[],
   slope: number,
   intercept: number,
 ): { center: number; width: number } {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < rawPixels.length; i++) {
-    const val = (rawPixels[i] ?? 0) * slope + intercept;
-    if (val < min) min = val;
-    if (val > max) max = val;
+  for (const frame of frames) {
+    for (let i = 0; i < frame.length; i++) {
+      const val = (frame[i] ?? 0) * slope + intercept;
+      if (val < min) min = val;
+      if (val > max) max = val;
+    }
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) return { center: 128, width: 256 };
-  return { center: (min + max) / 2, width: Math.max(1, max - min) };
+  const range = max - min;
+  return { center: (min + max) / 2, width: range > 0 ? range : 1 };
 }
 
 /**
@@ -109,15 +112,16 @@ export function applyDicomWindowLevel(
   );
 }
 
-/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)`. Returns `null` for color/multi-channel images (#489). */
+/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)` on `frameIndex`. Returns `null` for color/multi-channel images (#489, #679). */
 export function readDicomHounsfieldUnit(
   image: Pick<
     DicomImageData,
     "rows" | "columns" | "rawPixels" | "rescaleSlope" | "rescaleIntercept"
   > &
-    Partial<Pick<DicomImageData, "samplesPerPixel" | "photometricInterpretation">>,
+    Partial<Pick<DicomImageData, "samplesPerPixel" | "photometricInterpretation" | "frames">>,
   x: number,
   y: number,
+  frameIndex = 0,
 ): number | null {
   if (image.samplesPerPixel !== undefined && image.samplesPerPixel !== 1) return null;
   if (
@@ -130,7 +134,12 @@ export function readDicomHounsfieldUnit(
   const px = Math.floor(x);
   const py = Math.floor(y);
   if (px < 0 || py < 0 || px >= image.columns || py >= image.rows) return null;
-  const raw = image.rawPixels[py * image.columns + px];
+  const frame =
+    frameIndex > 0 && image.frames
+      ? image.frames[frameIndex]
+      : (image.frames?.[0] ?? image.rawPixels);
+  if (!frame) return null;
+  const raw = frame[py * image.columns + px];
   if (raw === undefined) return null;
   return raw * image.rescaleSlope + image.rescaleIntercept;
 }
@@ -207,7 +216,7 @@ export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
   const rawPixels = frames[0] ?? new Uint8Array(0);
   const autoWin =
     s.windowCenter === null || s.windowWidth === null
-      ? computeAutoWindow(rawPixels, s.rescaleSlope, s.rescaleIntercept)
+      ? computeAutoWindow(frames, s.rescaleSlope, s.rescaleIntercept)
       : { center: s.windowCenter, width: s.windowWidth };
   const windowCenter = s.windowCenter ?? autoWin.center;
   const windowWidth = s.windowWidth ?? autoWin.width;
@@ -248,7 +257,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   setWindowLevel(windowCenter: number, windowWidth: number): void {
     if (!this.image) return;
-    const safeWidth = Math.max(1, windowWidth);
+    const safeWidth = Math.max(1e-6, windowWidth);
     this.image = {
       ...this.image,
       windowCenter,
@@ -257,8 +266,8 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     };
   }
 
-  readHounsfieldUnit(x: number, y: number): number | null {
-    return this.image ? readDicomHounsfieldUnit(this.image, x, y) : null;
+  readHounsfieldUnit(x: number, y: number, frameIndex = 0): number | null {
+    return this.image ? readDicomHounsfieldUnit(this.image, x, y, frameIndex) : null;
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
@@ -277,6 +286,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
         rotation: 0 as const,
       })),
       outline: [],
+      ...(this.image.warnings.length > 0 ? { warnings: [...this.image.warnings] } : {}),
     };
   }
 

@@ -336,10 +336,33 @@ export function resetViewerCaches(
   patch({
     signatureReport: null,
     signaturePanelOpen: false,
+    warningsExpanded: false,
+    warningsDismissed: false,
     pdfLayers: [],
     pdfAttachments: [],
     encryptStatus: "",
     encryptError: "",
+  });
+}
+
+export function scheduleViewerDisconnectDispose(opts: {
+  isConnected: () => boolean;
+  hasDocument: () => boolean;
+  onDispose: () => void;
+  onDocumentClosed: () => void;
+  markPending: (v: boolean) => void;
+  markDisposedWithDoc: (v: boolean) => void;
+}): void {
+  opts.markPending(true);
+  queueMicrotask(() => {
+    if (opts.isConnected()) return;
+    opts.markPending(false);
+    const hadDoc = opts.hasDocument();
+    opts.onDispose();
+    if (hadDoc) {
+      opts.markDisposedWithDoc(true);
+      opts.onDocumentClosed();
+    }
   });
 }
 
