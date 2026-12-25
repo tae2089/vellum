@@ -1,4 +1,11 @@
 import { decodeDxfBytes, expandPolylineBulges } from "./dxf-bulge.js";
+import {
+  createEntityFields,
+  type DxfCursor,
+  type EntityFields,
+  nextDxfPair,
+  resetEntityFields,
+} from "./dxf-scanner.js";
 import { expandInsertItems } from "./dxf-transform.js";
 
 export { decodeDxfBytes };
@@ -52,6 +59,7 @@ export interface ParsedDxfDocument {
   unsupportedEntities: Record<string, number>;
   warnings: string[];
 }
+
 const STRUCTURAL_TAGS = new Set([
   "SECTION",
   "ENDSEC",
@@ -62,49 +70,101 @@ const STRUCTURAL_TAGS = new Set([
   "VERTEX",
 ]);
 
-function readLwPolylinePoints(
-  pairs: Array<[number, string]>,
-  start: number,
-  end: number,
-  closed: boolean,
-): DxfPoint[] {
-  const vertices: DxfPoint[] = [];
-  const bulges: number[] = [];
-  let pendingX: number | null = null;
-  for (let i = start; i < end; i++) {
-    const code = pairs[i]?.[0];
-    const val = Number.parseFloat(pairs[i]?.[1] ?? "");
-    if (!Number.isFinite(val)) continue;
-    if (code === 10) pendingX = val;
-    else if (code === 20 && pendingX !== null) {
-      vertices.push({ x: pendingX, y: val });
-      bulges.push(0);
-      pendingX = null;
-    } else if (code === 42 && bulges.length > 0) {
-      bulges[bulges.length - 1] = val;
-    }
+function applyCoordPair(f: EntityFields, code: number, v: number): void {
+  if (code === 10) {
+    if (f.kind === "LWPOLYLINE") f.pendingX = v;
+    else f.x1 = v;
+    return;
   }
-  return expandPolylineBulges(vertices, bulges, closed);
+  if (f.kind === "LWPOLYLINE" && f.pendingX !== null) {
+    f.verts.push({ x: f.pendingX, y: v });
+    f.bulges.push(0);
+    f.pendingX = null;
+  } else f.y1 = v;
 }
 
-function readEntityMap(
-  pairs: Array<[number, string]>,
-  startIdx: number,
-): { kind: string; values: Map<number, string>; textChunks: string[]; endIdx: number } {
-  const kind = (pairs[startIdx]?.[1] ?? "").trim().toUpperCase();
-  const values = new Map<number, string>();
-  const textChunks: string[] = [];
-  let idx = startIdx + 1;
-  while (idx < pairs.length && pairs[idx]?.[0] !== 0) {
-    const code = pairs[idx]?.[0];
-    const val = pairs[idx]?.[1];
-    if (code !== undefined && val !== undefined) {
-      if (code === 3 || code === 1) textChunks.push(val);
-      if (!values.has(code)) values.set(code, val.trim());
+function applyFieldCode(f: EntityFields, code: number, raw: string): void {
+  switch (code) {
+    case 1:
+      f.textChunks.push(raw);
+      if (!f.text) f.text = raw.trim();
+      return;
+    case 3:
+      f.textChunks.push(raw);
+      return;
+    case 2:
+      if (!f.name) f.name = raw.trim();
+      return;
+    case 8:
+      if (!f.layer) f.layer = raw.trim();
+      return;
+    case 10:
+    case 20: {
+      const v = Number.parseFloat(raw);
+      if (Number.isFinite(v)) applyCoordPair(f, code, v);
+      return;
     }
-    idx += 1;
+    default:
+      applyNumericCode(f, code, Number.parseFloat(raw), Number.parseInt(raw.trim(), 10));
   }
-  return { kind, values, textChunks, endIdx: idx };
+}
+
+function applyNumericCode(f: EntityFields, code: number, num: number, intVal: number): void {
+  if (code === 70 && Number.isFinite(intVal)) {
+    f.flags = intVal;
+    return;
+  }
+  if (code === 71 && Number.isFinite(intVal)) {
+    f.rows = intVal;
+    return;
+  }
+  if (!Number.isFinite(num)) return;
+  switch (code) {
+    case 11:
+      f.x2 = num;
+      break;
+    case 21:
+      f.y2 = num;
+      break;
+    case 40:
+      f.r = num;
+      f.hasR = true;
+      break;
+    case 41:
+      f.sx = num;
+      f.hasSx = true;
+      break;
+    case 42:
+      if (f.kind === "LWPOLYLINE" && f.bulges.length > 0) f.bulges[f.bulges.length - 1] = num;
+      else {
+        f.bulge = num;
+        f.sy = num;
+        f.hasSy = true;
+      }
+      break;
+    case 44:
+      f.colSpacing = num;
+      break;
+    case 45:
+      f.rowSpacing = num;
+      break;
+    case 50:
+      f.startDeg = num;
+      break;
+    case 51:
+      f.endDeg = num;
+      f.hasEndDeg = true;
+      break;
+    case 210:
+      f.ex = num;
+      break;
+    case 220:
+      f.ey = num;
+      break;
+    case 230:
+      f.ez = num;
+      break;
+  }
 }
 
 function cleanMtext(raw: string): string {
@@ -119,115 +179,103 @@ function cleanMtext(raw: string): string {
     .trim();
 }
 
-function mapNum(values: Map<number, string>, code: number, fallback = 0): number {
-  const parsed = Number.parseFloat(values.get(code) ?? "");
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function buildInsertItem(
-  values: Map<number, string>,
+function buildInsertFromFields(
+  f: EntityFields,
   withLayer: <T extends object>(base: T) => T,
 ): RawDxfItem | null {
-  const blockName = values.get(2) ?? "";
-  if (!blockName) return null;
-  const colCount = Math.max(1, Number.parseInt(values.get(70) ?? "1", 10) || 1);
-  const rowCount = Math.max(1, Number.parseInt(values.get(71) ?? "1", 10) || 1);
+  if (!f.name) return null;
+  const colCount = Math.max(1, f.flags || 1);
+  const rowCount = Math.max(1, f.rows || 1);
   return withLayer({
     kind: "insert" as const,
-    blockName,
-    x: mapNum(values, 10),
-    y: mapNum(values, 20),
-    scaleX: mapNum(values, 41, 1),
-    scaleY: mapNum(values, 42, 1),
-    rotationDeg: mapNum(values, 50),
-    ...(colCount > 1 ? { colCount, colSpacing: mapNum(values, 44, 0) } : {}),
-    ...(rowCount > 1 ? { rowCount, rowSpacing: mapNum(values, 45, 0) } : {}),
+    blockName: f.name,
+    x: f.x1,
+    y: f.y1,
+    scaleX: f.hasSx ? f.sx : 1,
+    scaleY: f.hasSy ? f.sy : 1,
+    rotationDeg: f.startDeg,
+    ...(colCount > 1 ? { colCount, colSpacing: f.colSpacing } : {}),
+    ...(rowCount > 1 ? { rowCount, rowSpacing: f.rowSpacing } : {}),
   });
 }
 
-function buildDxfItem(
-  kind: string,
-  values: Map<number, string>,
-  textChunks: string[],
-  pairs: Array<[number, string]>,
-  startIdx: number,
-  endIdx: number,
-): RawDxfItem | null {
-  const layer = values.get(8)?.trim() || undefined;
+function buildItemFromFields(f: EntityFields): RawDxfItem | null {
+  const layer = f.layer || undefined;
   const withLayer = <T extends object>(base: T) => (layer ? { ...base, layer } : base);
-  if (kind === "LINE")
-    return withLayer({
-      kind: "line" as const,
-      x1: mapNum(values, 10),
-      y1: mapNum(values, 20),
-      x2: mapNum(values, 11),
-      y2: mapNum(values, 21),
-    });
-  if (kind === "CIRCLE")
-    return withLayer({
-      kind: "circle" as const,
-      cx: mapNum(values, 10),
-      cy: mapNum(values, 20),
-      r: Math.max(0.1, mapNum(values, 40, 1)),
-    });
-  if (kind === "ARC")
-    return withLayer({
-      kind: "arc" as const,
-      cx: mapNum(values, 10),
-      cy: mapNum(values, 20),
-      r: Math.max(0.1, mapNum(values, 40, 1)),
-      startDeg: mapNum(values, 50),
-      endDeg: mapNum(values, 51, 360),
-    });
-  if (kind === "LWPOLYLINE") {
-    const closed = (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1;
-    return withLayer({
-      kind: "lwpolyline" as const,
-      points: readLwPolylinePoints(pairs, startIdx + 1, endIdx, closed),
-      closed,
-    });
+  switch (f.kind) {
+    case "LINE":
+      return withLayer({ kind: "line" as const, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2 });
+    case "CIRCLE":
+      return withLayer({
+        kind: "circle" as const,
+        cx: f.x1,
+        cy: f.y1,
+        r: Math.max(0.1, f.hasR ? f.r : 1),
+      });
+    case "ARC":
+      return withLayer({
+        kind: "arc" as const,
+        cx: f.x1,
+        cy: f.y1,
+        r: Math.max(0.1, f.hasR ? f.r : 1),
+        startDeg: f.startDeg,
+        endDeg: f.hasEndDeg ? f.endDeg : 360,
+      });
+    case "LWPOLYLINE": {
+      const closed = (f.flags & 1) === 1;
+      return withLayer({
+        kind: "lwpolyline" as const,
+        points: expandPolylineBulges(f.verts, f.bulges, closed),
+        closed,
+      });
+    }
+    case "TEXT":
+      return withLayer({
+        kind: "text" as const,
+        x: f.x1,
+        y: f.y1,
+        height: f.hasR ? f.r : 12,
+        text: f.text,
+      });
+    case "MTEXT":
+      return withLayer({
+        kind: "text" as const,
+        x: f.x1,
+        y: f.y1,
+        height: f.hasR ? f.r : 12,
+        text: cleanMtext(f.textChunks.join("")),
+      });
+    case "INSERT":
+      return buildInsertFromFields(f, withLayer);
+    default:
+      return null;
   }
-  if (kind === "TEXT")
-    return withLayer({
-      kind: "text" as const,
-      x: mapNum(values, 10),
-      y: mapNum(values, 20),
-      height: mapNum(values, 40, 12),
-      text: values.get(1) ?? "",
-    });
-  if (kind === "MTEXT")
-    return withLayer({
-      kind: "text" as const,
-      x: mapNum(values, 10),
-      y: mapNum(values, 20),
-      height: mapNum(values, 40, 12),
-      text: cleanMtext(textChunks.join("")),
-    });
-  if (kind === "INSERT") return buildInsertItem(values, withLayer);
-  return null;
 }
 
-function readPolylineSequence(
-  pairs: Array<[number, string]>,
-  startIdx: number,
-  values: Map<number, string>,
-): { entity: DxfEntity; nextIdx: number } {
-  const layer = values.get(8)?.trim() || undefined;
-  const closed = (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1;
+function readEntityFields(cursor: DxfCursor, f: EntityFields): void {
+  resetEntityFields(f, cursor.value.trim().toUpperCase());
+  while (nextDxfPair(cursor)) {
+    if (cursor.code === 0) {
+      cursor.hasPeek = true;
+      break;
+    }
+    applyFieldCode(f, cursor.code, cursor.value);
+  }
+}
+
+function readPolylineSequence(cursor: DxfCursor, header: EntityFields): DxfEntity {
+  const layer = header.layer || undefined;
+  const closed = (header.flags & 1) === 1;
   const vertices: DxfPoint[] = [];
   const bulges: number[] = [];
-  let cursor = startIdx;
-  while (cursor < pairs.length) {
-    if (pairs[cursor]?.[0] !== 0) {
-      cursor += 1;
-      continue;
-    }
-    const { kind, values: vMap, endIdx } = readEntityMap(pairs, cursor);
-    cursor = endIdx;
-    if (kind === "SEQEND") break;
-    if (kind === "VERTEX") {
-      vertices.push({ x: mapNum(vMap, 10), y: mapNum(vMap, 20) });
-      bulges.push(mapNum(vMap, 42, 0));
+  const vf = createEntityFields();
+  while (nextDxfPair(cursor)) {
+    if (cursor.code !== 0) continue;
+    readEntityFields(cursor, vf);
+    if (vf.kind === "SEQEND") break;
+    if (vf.kind === "VERTEX") {
+      vertices.push({ x: vf.x1, y: vf.y1 });
+      bulges.push(vf.bulge);
     }
   }
   const base = {
@@ -235,24 +283,7 @@ function readPolylineSequence(
     points: expandPolylineBulges(vertices, bulges, closed),
     closed,
   };
-  return { entity: layer ? { ...base, layer } : base, nextIdx: cursor };
-}
-
-function parseDxfPairs(dxfText: string): Array<[number, string]> {
-  const lines = dxfText.split(/\r?\n/);
-  const pairs: Array<[number, string]> = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = Number.parseInt((lines[i] ?? "").trim(), 10);
-    if (Number.isFinite(code)) {
-      pairs.push([code, lines[i + 1] ?? ""]);
-    }
-  }
-  return pairs;
-}
-
-function recordUnsupported(counts: Record<string, number>, kind: string): void {
-  if (!kind || STRUCTURAL_TAGS.has(kind)) return;
-  counts[kind] = (counts[kind] ?? 0) + 1;
+  return layer ? { ...base, layer } : base;
 }
 
 interface DxfScanState {
@@ -263,28 +294,23 @@ interface DxfScanState {
   currentBlock: DxfBlockDef | null;
 }
 
-function handleDxfControlTag(state: DxfScanState, kind: string, values: Map<number, string>) {
-  if (kind === "SECTION") {
-    const name = (values.get(2) ?? "").toUpperCase();
+function handleControlTag(state: DxfScanState, f: EntityFields): boolean {
+  if (f.kind === "SECTION") {
+    const name = f.name.toUpperCase();
     state.section =
       name === "BLOCKS" ? "BLOCKS" : name === "ENTITIES" || name === "" ? "ENTITIES" : "OTHER";
     return true;
   }
-  if (kind === "ENDSEC" || kind === "EOF") {
+  if (f.kind === "ENDSEC" || f.kind === "EOF") {
     state.section = "NONE";
     state.currentBlock = null;
     return true;
   }
-  if (state.section === "BLOCKS" && kind === "BLOCK") {
-    state.currentBlock = {
-      name: values.get(2) ?? "",
-      baseX: mapNum(values, 10),
-      baseY: mapNum(values, 20),
-      items: [],
-    };
+  if (state.section === "BLOCKS" && f.kind === "BLOCK") {
+    state.currentBlock = { name: f.name, baseX: f.x1, baseY: f.y1, items: [] };
     return true;
   }
-  if (state.section === "BLOCKS" && kind === "ENDBLK") {
+  if (state.section === "BLOCKS" && f.kind === "ENDBLK") {
     if (state.currentBlock?.name) state.blocks.set(state.currentBlock.name, state.currentBlock);
     state.currentBlock = null;
     return true;
@@ -292,32 +318,41 @@ function handleDxfControlTag(state: DxfScanState, kind: string, values: Map<numb
   return false;
 }
 
-function hasNonDefaultExtrusion(values: Map<number, string>): boolean {
-  const ex = mapNum(values, 210, 0);
-  const ey = mapNum(values, 220, 0);
-  const ez = mapNum(values, 230, 1);
-  return Math.abs(ex) > 1e-4 || Math.abs(ey) > 1e-4 || Math.abs(ez - 1) > 1e-4;
-}
-
-function buildDxfWarnings(
-  unsupported: Record<string, number>,
-  extrusionWarnings: number,
-): string[] {
+function buildDxfWarnings(unsupported: Record<string, number>, extWarnings: number): string[] {
   const warnings = Object.entries(unsupported).map(
     ([type, count]) => `Unsupported DXF entity omitted: ${type} (${count}).`,
   );
-  if (extrusionWarnings > 0) {
-    const suffix = extrusionWarnings === 1 ? "y" : "ies";
+  if (extWarnings > 0) {
     warnings.push(
-      `Non-default 3D DXF extrusion direction ignored on ${extrusionWarnings} entit${suffix}.`,
+      `Non-default 3D DXF extrusion direction ignored on ${extWarnings} entit${extWarnings === 1 ? "y" : "ies"}.`,
     );
   }
   return warnings;
 }
 
-/** Parses ASCII DXF with `BLOCKS`/`ENTITIES` separation, `INSERT` transforms, `POLYLINE`, `MTEXT`. */
+function recordParsedEntity(state: DxfScanState, target: RawDxfItem[], f: EntityFields): void {
+  const item = buildItemFromFields(f);
+  if (item) target.push(item);
+  else if (f.kind && !STRUCTURAL_TAGS.has(f.kind)) {
+    state.unsupported[f.kind] = (state.unsupported[f.kind] ?? 0) + 1;
+  }
+}
+
+function isNonDefaultExtrusion(f: EntityFields): boolean {
+  return Math.abs(f.ex) > 1e-4 || Math.abs(f.ey) > 1e-4 || Math.abs(f.ez - 1) > 1e-4;
+}
+
+/** Single-pass streaming ASCII DXF parser with zero intermediate pair/Map allocations (#411). */
 export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
-  const pairs = parseDxfPairs(dxfText);
+  const cursor: DxfCursor = {
+    text: dxfText,
+    pos: 0,
+    len: dxfText.length,
+    code: 0,
+    value: "",
+    hasPeek: false,
+  };
+  const f = createEntityFields();
   const state: DxfScanState = {
     blocks: new Map(),
     modelItems: [],
@@ -325,30 +360,19 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     section: "NONE",
     currentBlock: null,
   };
-  let cursor = 0;
   let extrusionWarnings = 0;
-  while (cursor < pairs.length) {
-    if (pairs[cursor]?.[0] !== 0) {
-      cursor += 1;
-      continue;
-    }
-    const startIdx = cursor;
-    const { kind, values, textChunks, endIdx } = readEntityMap(pairs, startIdx);
-    cursor = endIdx;
-    if (handleDxfControlTag(state, kind, values) || state.section === "OTHER") continue;
+
+  while (nextDxfPair(cursor)) {
+    if (cursor.code !== 0) continue;
+    readEntityFields(cursor, f);
+    if (handleControlTag(state, f) || state.section === "OTHER") continue;
     const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
     if (!target) continue;
-    if (hasNonDefaultExtrusion(values)) extrusionWarnings += 1;
-    if (kind === "POLYLINE") {
-      const poly = readPolylineSequence(pairs, cursor, values);
-      cursor = poly.nextIdx;
-      target.push(poly.entity);
-      continue;
-    }
-    const item = buildDxfItem(kind, values, textChunks, pairs, startIdx, endIdx);
-    if (item) target.push(item);
-    else recordUnsupported(state.unsupported, kind);
+    if (isNonDefaultExtrusion(f)) extrusionWarnings += 1;
+    if (f.kind === "POLYLINE") target.push(readPolylineSequence(cursor, f));
+    else recordParsedEntity(state, target, f);
   }
+
   const entities: DxfEntity[] = [];
   const warnings = buildDxfWarnings(state.unsupported, extrusionWarnings);
   expandInsertItems(state.modelItems, state.blocks, entities, warnings);

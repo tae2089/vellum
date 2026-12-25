@@ -1,0 +1,138 @@
+import type { DxfPoint } from "./dxf-parser.js";
+
+export interface DxfCursor {
+  text: string;
+  pos: number;
+  len: number;
+  code: number;
+  value: string;
+  hasPeek: boolean;
+}
+
+function readLine(cursor: DxfCursor): string | null {
+  if (cursor.pos >= cursor.len) return null;
+  const nl = cursor.text.indexOf("\n", cursor.pos);
+  const end = nl === -1 ? cursor.len : nl;
+  const lineEnd = end > cursor.pos && cursor.text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+  const line = cursor.text.slice(cursor.pos, lineEnd);
+  cursor.pos = nl === -1 ? cursor.len : nl + 1;
+  return line;
+}
+
+export function nextDxfPair(cursor: DxfCursor): boolean {
+  if (cursor.hasPeek) {
+    cursor.hasPeek = false;
+    return true;
+  }
+  while (cursor.pos < cursor.len) {
+    const codeLine = readLine(cursor);
+    if (codeLine === null) return false;
+    const valLine = readLine(cursor);
+    if (valLine === null) return false;
+    const code = Number.parseInt(codeLine.trim(), 10);
+    if (Number.isFinite(code)) {
+      cursor.code = code;
+      cursor.value = valLine;
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface EntityFields {
+  kind: string;
+  layer: string;
+  name: string;
+  text: string;
+  textChunks: string[];
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  r: number;
+  hasR: boolean;
+  startDeg: number;
+  endDeg: number;
+  hasEndDeg: boolean;
+  sx: number;
+  hasSx: boolean;
+  sy: number;
+  hasSy: boolean;
+  colSpacing: number;
+  rowSpacing: number;
+  flags: number;
+  rows: number;
+  ex: number;
+  ey: number;
+  ez: number;
+  bulge: number;
+  verts: DxfPoint[];
+  bulges: number[];
+  pendingX: number | null;
+}
+
+export function createEntityFields(): EntityFields {
+  return {
+    kind: "",
+    layer: "",
+    name: "",
+    text: "",
+    textChunks: [],
+    x1: 0,
+    y1: 0,
+    x2: 0,
+    y2: 0,
+    r: 1,
+    hasR: false,
+    startDeg: 0,
+    endDeg: 360,
+    hasEndDeg: false,
+    sx: 1,
+    hasSx: false,
+    sy: 1,
+    hasSy: false,
+    colSpacing: 0,
+    rowSpacing: 0,
+    flags: 0,
+    rows: 1,
+    ex: 0,
+    ey: 0,
+    ez: 1,
+    bulge: 0,
+    verts: [],
+    bulges: [],
+    pendingX: null,
+  };
+}
+
+export function resetEntityFields(f: EntityFields, kind: string): void {
+  f.kind = kind;
+  f.layer = "";
+  f.name = "";
+  f.text = "";
+  f.textChunks.length = 0;
+  f.x1 = 0;
+  f.y1 = 0;
+  f.x2 = 0;
+  f.y2 = 0;
+  f.r = 1;
+  f.hasR = false;
+  f.startDeg = 0;
+  f.endDeg = 360;
+  f.hasEndDeg = false;
+  f.sx = 1;
+  f.hasSx = false;
+  f.sy = 1;
+  f.hasSy = false;
+  f.colSpacing = 0;
+  f.rowSpacing = 0;
+  f.flags = 0;
+  f.rows = 1;
+  f.ex = 0;
+  f.ey = 0;
+  f.ez = 1;
+  f.bulge = 0;
+  f.verts.length = 0;
+  f.bulges.length = 0;
+  f.pendingX = null;
+}

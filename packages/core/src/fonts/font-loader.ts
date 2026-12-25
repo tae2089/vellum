@@ -85,15 +85,35 @@ export function extractSvgFontFamilies(svg: string): Set<string> {
   return families;
 }
 
-function buildSvgFontFaceCss(assets: LoadedFontAsset[]): string {
+const fontFaceCssCache = new WeakMap<Uint8Array, Map<string, string>>();
+let fontFaceCssCacheHits = 0;
+
+/** Returns the count of cached `@font-face` CSS hits (for perf/regression testing). */
+export function getSvgFontCssCacheHits(): number {
+  return fontFaceCssCacheHits;
+}
+
+export function buildSvgFontFaceCss(assets: LoadedFontAsset[]): string {
   const rules: string[] = [];
   for (const asset of assets) {
-    const b64 = encodeBase64(asset.bytes);
     const weight = asset.entry.weight ?? "400";
     const style = asset.entry.style ?? "normal";
-    rules.push(
-      `@font-face{font-family:"${asset.entry.family}";src:url("data:${asset.mimeType};base64,${b64}") format("${asset.format}");font-weight:${weight};font-style:${style};}`,
-    );
+    const key = `${asset.entry.family}|${weight}|${style}|${asset.mimeType}|${asset.format}`;
+    let byKey = fontFaceCssCache.get(asset.bytes);
+    const cached = byKey?.get(key);
+    if (cached !== undefined) {
+      fontFaceCssCacheHits += 1;
+      rules.push(cached);
+      continue;
+    }
+    const b64 = encodeBase64(asset.bytes);
+    const rule = `@font-face{font-family:"${asset.entry.family}";src:url("data:${asset.mimeType};base64,${b64}") format("${asset.format}");font-weight:${weight};font-style:${style};}`;
+    if (!byKey) {
+      byKey = new Map();
+      fontFaceCssCache.set(asset.bytes, byKey);
+    }
+    byKey.set(key, rule);
+    rules.push(rule);
   }
   return rules.join("");
 }

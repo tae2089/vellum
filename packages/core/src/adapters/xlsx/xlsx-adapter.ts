@@ -15,23 +15,61 @@ import type {
 import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
+import { resolveXlsxColWidth } from "./xlsx-cols.js";
 import {
   bucketXlsxCellsByPage,
   buildXlsxPageSpans,
   computeXlsxGridLayout,
+  MAX_XLSX_CANVAS_DIM,
   renderXlsxSheetToCanvas,
   XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
-import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxCell, XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const LAZY_ROW_HEADER_W = 42;
+const LAZY_COL_HEADER_H = 26;
+const LAZY_BANNER_H = 34;
+const LAZY_ROW_H = 26;
+const LAZY_DEFAULT_COL_W = 104;
 
 interface SheetPageState {
   sheet: XlsxSheet;
-  layout: XlsxGridLayout;
-  spans: TextSpan[];
-  fullText: string;
+  rowStart: number;
+  rowEnd: number;
+  bucketCells: XlsxCell[];
+  width: number;
+  height: number;
+  layout: XlsxGridLayout | null;
+  spans: TextSpan[] | null;
+  fullText: string | null;
+}
+
+function estimateSheetWidth(sheet: XlsxSheet): number {
+  const colCount = Math.max(1, sheet.cols);
+  let cursorX = LAZY_ROW_HEADER_W;
+  for (let c = 0; c < colCount; c++) {
+    const w = resolveXlsxColWidth(sheet, c, LAZY_DEFAULT_COL_W);
+    if (c > 0 && cursorX + w + 16 > MAX_XLSX_CANVAS_DIM) break;
+    cursorX += w;
+  }
+  return Math.max(842, cursorX + 16);
+}
+
+function estimatePageHeight(cells: XlsxCell[], rowStart: number, rowEnd: number): number {
+  const safeEnd = Math.max(rowStart + 1, rowEnd);
+  const maxFontByRow = new Map<number, number>();
+  for (const cell of cells) {
+    if (!cell.fontSize) continue;
+    const prev = maxFontByRow.get(cell.row) ?? 12;
+    if (cell.fontSize > prev) maxFontByRow.set(cell.row, cell.fontSize);
+  }
+  let cursorY = LAZY_BANNER_H + LAZY_COL_HEADER_H;
+  for (let r = rowStart; r < safeEnd; r++) {
+    cursorY += Math.max(LAZY_ROW_H, Math.ceil((maxFontByRow.get(r) ?? 12) * 1.45) + 6);
+  }
+  return Math.max(595, cursorY + 24);
 }
 
 export class XlsxDocumentAdapter implements DocumentAdapter {
@@ -64,6 +102,22 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     return (lowerName.endsWith(".xlsx") || lowerMime.startsWith(XLSX_MIME)) && isZipBuffer(bytes);
   }
 
+  private ensurePageBuilt(page: SheetPageState): {
+    layout: XlsxGridLayout;
+    spans: TextSpan[];
+    fullText: string;
+  } {
+    if (!page.layout) {
+      page.layout = computeXlsxGridLayout(page.sheet, page.rowStart, page.rowEnd);
+    }
+    if (!page.spans || page.fullText === null) {
+      const built = buildXlsxPageSpans(page.sheet, page.layout, page.bucketCells);
+      page.spans = built.spans;
+      page.fullText = built.fullText;
+    }
+    return { layout: page.layout, spans: page.spans, fullText: page.fullText };
+  }
+
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const epoch = ++this.loadEpoch;
     this.pages = [];
@@ -87,20 +141,25 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     const outline: DocumentInfo["outline"] = [];
     const nextPages: SheetPageState[] = [];
     for (const sheet of wb.sheets) {
-      const startPageIndex = nextPages.length;
-      outline.push({ title: sheet.name, pageIndex: startPageIndex, children: [] });
+      outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
       const totalRows = Math.max(1, sheet.rows);
+      const sheetWidth = estimateSheetWidth(sheet);
       const cellBuckets = bucketXlsxCellsByPage(sheet, XLSX_MAX_ROWS_PER_PAGE);
       let sheetPageIdx = 0;
       for (let rowStart = 0; rowStart < totalRows; rowStart += XLSX_MAX_ROWS_PER_PAGE) {
         const rowEnd = Math.min(totalRows, rowStart + XLSX_MAX_ROWS_PER_PAGE);
-        const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
-        const { spans, fullText } = buildXlsxPageSpans(
+        const bucketCells = cellBuckets.get(sheetPageIdx) ?? [];
+        nextPages.push({
           sheet,
-          layout,
-          cellBuckets.get(sheetPageIdx) ?? [],
-        );
-        nextPages.push({ sheet, layout, spans, fullText });
+          rowStart,
+          rowEnd,
+          bucketCells,
+          width: sheetWidth,
+          height: estimatePageHeight(bucketCells, rowStart, rowEnd),
+          layout: null,
+          spans: null,
+          fullText: null,
+        });
         sheetPageIdx += 1;
       }
     }
@@ -114,8 +173,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       pageCount: nextPages.length,
       pages: nextPages.map((p, pageIndex) => ({
         pageIndex,
-        width: p.layout.width,
-        height: p.layout.height,
+        width: p.width,
+        height: p.height,
         rotation: 0,
       })),
       outline,
@@ -134,7 +193,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    renderXlsxSheetToCanvas(page.sheet, page.layout, canvas, options, this.mappedFont);
+    const { layout } = this.ensurePageBuilt(page);
+    renderXlsxSheetToCanvas(page.sheet, layout, canvas, options, this.mappedFont);
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -144,12 +204,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
+    const { layout, spans, fullText } = this.ensurePageBuilt(page);
     return {
       pageIndex,
-      pageWidth: page.layout.width,
-      pageHeight: page.layout.height,
-      fullText: page.fullText,
-      spans: page.spans,
+      pageWidth: layout.width,
+      pageHeight: layout.height,
+      fullText,
+      spans,
     };
   }
 
@@ -160,7 +221,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     for (let i = 0; i < this.pages.length; i++) {
       const page = this.pages[i];
       if (!page) continue;
-      matches.push(...findPageTextMatches(i, page.fullText, page.spans, regex));
+      const { fullText, spans } = this.ensurePageBuilt(page);
+      matches.push(...findPageTextMatches(i, fullText, spans, regex));
     }
     return { query, matches };
   }

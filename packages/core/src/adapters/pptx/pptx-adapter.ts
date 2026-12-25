@@ -12,9 +12,9 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
+import { parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
-import { parsePptxArchive } from "./pptx-parser.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
 import type { PptxParsedPresentation } from "./pptx-types.js";
 
@@ -46,7 +46,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const epoch = ++this.loadEpoch;
-    const pres = await parsePptxArchive(source.bytes, source.fileName);
+    const pres = await parsePptxOffThread(source.bytes, source.fileName);
     let mappedFont: string | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(

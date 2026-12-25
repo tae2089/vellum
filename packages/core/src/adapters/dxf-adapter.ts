@@ -37,6 +37,62 @@ export function filterDxfByLayers(
 const DXF_W = 800;
 const DXF_H = 600;
 
+function computePolyBounds(points: readonly DxfPoint[]) {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+export function computeEntityBounds(e: DxfEntity): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  if (e.kind === "line") {
+    return {
+      minX: Math.min(e.x1, e.x2),
+      minY: Math.min(e.y1, e.y2),
+      maxX: Math.max(e.x1, e.x2),
+      maxY: Math.max(e.y1, e.y2),
+    };
+  }
+  if (e.kind === "circle" || e.kind === "arc") {
+    return { minX: e.cx - e.r, minY: e.cy - e.r, maxX: e.cx + e.r, maxY: e.cy + e.r };
+  }
+  if (e.kind === "lwpolyline" && e.points.length > 0) return computePolyBounds(e.points);
+  if (e.kind === "text") {
+    const estW = Math.max(e.height, e.text.length * e.height * 0.65);
+    return { minX: e.x, minY: e.y - e.height, maxX: e.x + estW, maxY: e.y + e.height };
+  }
+  return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+}
+
+/** Filters entities to those intersecting the provided world-space viewport box (#411). */
+export function cullDxfEntities(
+  entities: readonly DxfEntity[],
+  viewMinX: number,
+  viewMinY: number,
+  viewMaxX: number,
+  viewMaxY: number,
+): DxfEntity[] {
+  const out: DxfEntity[] = [];
+  for (const e of entities) {
+    const b = computeEntityBounds(e);
+    if (b.maxX < viewMinX || b.minX > viewMaxX || b.maxY < viewMinY || b.minY > viewMaxY) continue;
+    out.push(e);
+  }
+  return out;
+}
+
 function computeDxfBounds(entities: readonly DxfEntity[]) {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -181,6 +237,14 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     const fitScale = Math.min((DXF_W - pad * 2) / spanX, (DXF_H - pad * 2) / spanY);
     const mapX = (x: number) => pad + (x - bounds.minX) * fitScale;
     const mapY = (y: number) => DXF_H - pad - (y - bounds.minY) * fitScale;
+    const worldPad = 4 / Math.max(fitScale, 1e-6);
+    const toDraw = cullDxfEntities(
+      visible,
+      bounds.minX - worldPad,
+      bounds.minY - worldPad,
+      bounds.maxX + worldPad,
+      bounds.maxY + worldPad,
+    );
 
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
@@ -191,7 +255,7 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     ctx.fillRect(0, 0, DXF_W, DXF_H);
     ctx.strokeStyle = "#1d4ed8";
     ctx.lineWidth = 1.5;
-    for (const entity of visible) {
+    for (const entity of toDraw) {
       drawDxfEntity(ctx, entity, mapX, mapY, fitScale);
     }
     ctx.restore();
