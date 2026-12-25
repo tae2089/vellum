@@ -252,4 +252,8 @@ test("#311: workspace clears file-loaded tab on + Tab and restores it when switc
   // Switch back to tab-1 -> previous file-loaded document must restore.
   await ws.locator('.tab-bar [data-tab-id="tab-1"]').click();
   await expect(primary.locator(".page-slot").first()).toBeVisible({ timeout: 15_000 });
+  await expect(primary.locator('.page-slot[data-page="0"] .text-layer')).toContainText(
+    "Vellum 한글",
+  );
+  expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
 });

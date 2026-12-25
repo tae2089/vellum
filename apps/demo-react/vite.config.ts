@@ -8,10 +8,21 @@ const coopCoepHeaders = {
 };
 
 export default defineConfig({
-  plugins: [react()],
-  server: {
-    headers: coopCoepHeaders,
-  },
+  plugins: [
+    react(),
+    {
+      name: "vellum-worker-isolation",
+      configureServer(server) {
+        // Vite can end conditional requests before applying server.headers.
+        server.middlewares.use((_req, res, next) => {
+          for (const [name, value] of Object.entries(coopCoepHeaders)) {
+            res.setHeader(name, value);
+          }
+          next();
+        });
+      },
+    },
+  ],
   preview: {
     headers: coopCoepHeaders,
   },
