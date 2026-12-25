@@ -108,16 +108,18 @@ function mergeLevelMaps(base: PptxLevelStyleMap, override: PptxLevelStyleMap): P
   return out;
 }
 
-/** Parses `<a:bodyPr>` anchor and text box insets (`lIns`/`tIns`/`rIns`/`bIns`). (#669) */
+/** Parses `<a:bodyPr>` anchor, `wrap="none"`, and text box insets (`lIns`/`tIns`/`rIns`/`bIns`). (#669, #972) */
 export function parseBodyPr(txBodyXml: string): {
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
+  noWrap?: boolean;
 } {
   const bodyPr = matchTagBlocks(txBodyXml, "a:bodyPr")[0];
   if (!bodyPr) return {};
   const rawAnchor = getXmlAttr(bodyPr.header, "anchor");
   const anchor =
     rawAnchor === "ctr" || rawAnchor === "b" || rawAnchor === "t" ? rawAnchor : undefined;
+  const noWrap = getXmlAttr(bodyPr.header, "wrap")?.toLowerCase() === "none";
   const readIns = (attr: string, fallback: number) => {
     const raw = getXmlAttr(bodyPr.header, attr);
     if (raw === null) return fallback;
@@ -129,6 +131,7 @@ export function parseBodyPr(txBodyXml: string): {
   );
   return {
     ...(anchor ? { anchor } : {}),
+    ...(noWrap ? { noWrap: true } : {}),
     ...(hasAny
       ? {
           insets: {

@@ -1,3 +1,4 @@
+import { decodeXmlEntities } from "./docx/docx-xml.js";
 import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
 import { matchBalancedTags } from "./office-xml-balance.js";
 
@@ -35,15 +36,6 @@ export interface XlsxConditionalRule {
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
 
 const CHART_PALETTE = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
-
-function decodeXmlEntities(text: string): string {
-  return text
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
 
 function extractAllTagBodies(xml: string, tag: string): string[] {
   const regex = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
@@ -283,6 +275,23 @@ function parseCfRuleMeta(
   };
 }
 
+function parseCfvoNumericBounds(ruleBody: string): { minValue?: number; maxValue?: number } {
+  const cfvos = [...ruleBody.matchAll(/<cfvo\b([^>]*?)\/?>/gi)];
+  if (cfvos.length < 2) return {};
+  const bound = (attrs: string): number | undefined => {
+    if (/\btype\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1]?.toLowerCase() !== "num")
+      return undefined;
+    const n = Number.parseFloat(/\bval\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? "");
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const minValue = bound(cfvos[0]?.[1] ?? "");
+  const maxValue = bound(cfvos.at(-1)?.[1] ?? "");
+  return {
+    ...(minValue !== undefined ? { minValue } : {}),
+    ...(maxValue !== undefined ? { maxValue } : {}),
+  };
+}
+
 function parseSingleCfRule(sqref: string, ruleTag: string, ruleBody: string): XlsxConditionalRule {
   const rawType = /\btype\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1] ?? "";
   const operator = /\boperator\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1];
@@ -292,10 +301,10 @@ function parseSingleCfRule(sqref: string, ruleTag: string, ruleBody: string): Xl
   );
   const formulas = extractAllTagBodies(ruleBody, "formula").map((f) => decodeXmlEntities(f.trim()));
   if (rawType === "colorScale" || /<colorScale[\s>]/.test(ruleBody)) {
-    return { sqref, type: "colorScale", colors, ...meta };
+    return { sqref, type: "colorScale", colors, ...meta, ...parseCfvoNumericBounds(ruleBody) };
   }
   if (rawType === "dataBar" || /<dataBar[\s>]/.test(ruleBody)) {
-    return { sqref, type: "dataBar", colors, ...meta };
+    return { sqref, type: "dataBar", colors, ...meta, ...parseCfvoNumericBounds(ruleBody) };
   }
   if (rawType === "cellIs" || rawType === "expression") {
     return {

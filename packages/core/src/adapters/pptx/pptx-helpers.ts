@@ -59,7 +59,7 @@ export function collectSlidePaths(
 function parseCellText(tcBody: string): string {
   return matchTagBlocks(tcBody, "a:p")
     .map((p) =>
-      matchBalancedTags(p.body, ["a:r", "a:br"])
+      matchBalancedTags(p.body, ["a:r", "a:fld", "a:br"])
         .map((n) =>
           n.tag === "a:br"
             ? "\n"
@@ -155,7 +155,16 @@ function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColor
   const hMerge = isBoolAttrTrue(header, "hMerge");
   const vMerge = isBoolAttrTrue(header, "vMerge");
   const tcPr = matchTagBlocks(body, "a:tcPr")[0]?.body ?? "";
-  const fillBlock = matchTagBlocks(tcPr, "a:solidFill")[0];
+  const directNodes = matchBalancedTags(tcPr, [
+    "a:lnL",
+    "a:lnR",
+    "a:lnT",
+    "a:lnB",
+    "a:lnTlToBr",
+    "a:lnBlToTr",
+    "a:solidFill",
+  ]);
+  const fillBlock = directNodes.find((n) => n.tag === "a:solidFill");
   const fillColor = fillBlock && theme ? resolveDrawingColor(fillBlock.body, theme) : null;
   const border = parseCellBorder(tcPr, theme);
   const textStyle = parseCellRunProps(body, theme);

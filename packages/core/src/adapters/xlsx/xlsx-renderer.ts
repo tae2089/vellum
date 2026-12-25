@@ -1,12 +1,24 @@
 import { VellumError } from "../../errors.js";
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
+import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import {
   buildConditionalFillMap,
   computeXlsxOverflowWidth,
   drawSheetCharts,
   drawSheetImages,
 } from "./xlsx-overlays.js";
+
+const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
+
+function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
+  const cached = cfMapCache.get(sheet);
+  if (cached) return cached;
+  const computed = buildConditionalFillMap(sheet);
+  cfMapCache.set(sheet, computed);
+  return computed;
+}
+
 import { colIndexToLetters, resolveXlsxColWidth } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 
@@ -322,7 +334,7 @@ export async function renderXlsxSheetToCanvas(
     throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
   }
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
-  const cfMap = buildConditionalFillMap(sheet);
+  const cfMap = getCachedConditionalFillMap(sheet);
 
   ctx.save();
   ctx.fillStyle = "#ffffff";

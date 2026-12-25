@@ -1,4 +1,9 @@
 import { evaluateDataBarRatio } from "../office-charts-omml.js";
+import {
+  evaluateCfNumericFormula,
+  getNumericCellValue,
+  lookupSheetCell,
+} from "./xlsx-cf-formula.js";
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
 
@@ -63,15 +68,6 @@ function parseSqrefRects(sqref: string): SqrefRect[] {
   return rects;
 }
 
-function getNumericCellValue(cell: XlsxCell | undefined): number | null {
-  if (cell?.rawType !== "n") return null;
-  if (cell.rawNumericValue !== undefined && Number.isFinite(cell.rawNumericValue)) {
-    return cell.rawNumericValue;
-  }
-  const val = Number.parseFloat(cell.value.replace(/[,$₩€£¥%]/g, ""));
-  return Number.isFinite(val) ? val : null;
-}
-
 function unquoteLiteral(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
@@ -89,29 +85,77 @@ function compareOp(op: string, a: number, b: number): boolean {
   return a !== b;
 }
 
-function evaluateCellIs(operator: string, cell: XlsxCell | undefined, formulas: string[]): boolean {
+function warnOnce(sheet: XlsxSheet, msg: string): void {
+  if (!sheet.warnings) sheet.warnings = [];
+  if (!sheet.warnings.includes(msg)) sheet.warnings.push(msg);
+}
+
+const CELL_IS_OPS = new Map<string, string>([
+  ["greaterThan", ">"],
+  ["greaterThanOrEqual", ">="],
+  ["lessThan", "<"],
+  ["lessThanOrEqual", "<="],
+  ["equal", "="],
+  ["notEqual", "<>"],
+]);
+
+function evaluateCellIsNumeric(
+  operator: string,
+  numVal: number,
+  formulas: string[],
+  sheet: XlsxSheet,
+  targetRow: number,
+  targetCol: number,
+  anchorRow: number,
+  anchorCol: number,
+): boolean {
+  const raw0 = (formulas[0] ?? "").trim();
+  const f0 = evaluateCfNumericFormula(raw0, sheet, targetRow, targetCol, anchorRow, anchorCol);
+  if (f0 === null) {
+    if (raw0) warnOnce(sheet, `Unsupported cellIs conditional formula: "${raw0}"`);
+    return false;
+  }
+  if (operator === "between" || operator === "notBetween") {
+    const f1 = evaluateCfNumericFormula(
+      formulas[1] ?? "",
+      sheet,
+      targetRow,
+      targetCol,
+      anchorRow,
+      anchorCol,
+    );
+    if (f1 === null) return false;
+    const inRange = numVal >= Math.min(f0, f1) && numVal <= Math.max(f0, f1);
+    return operator === "between" ? inRange : !inRange;
+  }
+  const op = CELL_IS_OPS.get(operator);
+  return op ? compareOp(op, numVal, f0) : false;
+}
+
+function evaluateCellIs(
+  operator: string,
+  cell: XlsxCell | undefined,
+  formulas: string[],
+  sheet: XlsxSheet,
+  targetRow: number,
+  targetCol: number,
+  anchorRow: number,
+  anchorCol: number,
+): boolean {
   if (!cell) return false;
   const raw0 = (formulas[0] ?? "").trim();
   const numVal = getNumericCellValue(cell);
-  const f0 = Number.parseFloat(raw0);
-  if (numVal !== null && Number.isFinite(f0) && !raw0.startsWith('"')) {
-    const f1 = Number.parseFloat((formulas[1] ?? "").trim());
-    if (operator === "between") {
-      return Number.isFinite(f1) && numVal >= Math.min(f0, f1) && numVal <= Math.max(f0, f1);
-    }
-    if (operator === "notBetween") {
-      return Number.isFinite(f1) && (numVal < Math.min(f0, f1) || numVal > Math.max(f0, f1));
-    }
-    const opMap = new Map<string, string>([
-      ["greaterThan", ">"],
-      ["greaterThanOrEqual", ">="],
-      ["lessThan", "<"],
-      ["lessThanOrEqual", "<="],
-      ["equal", "="],
-      ["notEqual", "<>"],
-    ]);
-    const op = opMap.get(operator);
-    return op ? compareOp(op, numVal, f0) : false;
+  if (numVal !== null && !raw0.startsWith('"')) {
+    return evaluateCellIsNumeric(
+      operator,
+      numVal,
+      formulas,
+      sheet,
+      targetRow,
+      targetCol,
+      anchorRow,
+      anchorCol,
+    );
   }
   if (operator === "equal" || operator === "notEqual") {
     const eq = cell.value.trim().toLowerCase() === unquoteLiteral(raw0).toLowerCase();
@@ -153,7 +197,7 @@ function evaluateRefExpression(
 ): boolean {
   const lookupRow = parsed.absRow ? parsed.refRow : parsed.refRow + (targetRow - anchorRow);
   const lookupCol = parsed.absCol ? parsed.refCol : parsed.refCol + (targetCol - anchorCol);
-  const refCell = sheet.cells.get(`${lookupRow}:${lookupCol}`);
+  const refCell = lookupSheetCell(sheet, `${lookupRow}:${lookupCol}`);
   if (parsed.rhsRaw.startsWith('"')) {
     const rhsStr = unquoteLiteral(parsed.rhsRaw).toLowerCase();
     const cellStr = (refCell?.value ?? "").trim().toLowerCase();
@@ -179,18 +223,29 @@ function applyDxfFirstWins(
   map.set(key, prev);
 }
 
+function pushRectCoords(r0: number, r1: number, c0: number, c1: number) {
+  const out: Array<{ row: number; col: number }> = [];
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) out.push({ row: r, col: c });
+  }
+  return out;
+}
+
 function collectTargetCoords(
   sheet: XlsxSheet,
   rect: SqrefRect,
   includeEmpty: boolean,
 ): Array<{ row: number; col: number }> {
   const area = (rect.r1 - rect.r0 + 1) * (rect.c1 - rect.c0 + 1);
-  if (includeEmpty && area <= SPARSE_RANGE_AREA_LIMIT) {
-    const out: Array<{ row: number; col: number }> = [];
-    for (let r = rect.r0; r <= rect.r1; r++) {
-      for (let c = rect.c0; c <= rect.c1; c++) out.push({ row: r, col: c });
+  if (includeEmpty) {
+    if (area <= SPARSE_RANGE_AREA_LIMIT) return pushRectCoords(rect.r0, rect.r1, rect.c0, rect.c1);
+    // Clip giant ranges to the sheet's visible bounds so empty cells inside visible area still evaluate (#895).
+    const r1 = Math.min(rect.r1, Math.max(0, sheet.rows - 1));
+    const c1 = Math.min(rect.c1, Math.max(0, sheet.cols - 1));
+    const clippedArea = Math.max(0, r1 - rect.r0 + 1) * Math.max(0, c1 - rect.c0 + 1);
+    if (clippedArea > 0 && clippedArea <= SPARSE_RANGE_AREA_LIMIT) {
+      return pushRectCoords(rect.r0, r1, rect.c0, c1);
     }
-    return out;
   }
   const out: Array<{ row: number; col: number }> = [];
   for (const cell of sheet.cells.values()) {
@@ -216,7 +271,16 @@ function evaluateRuleRect(
     if (stopped.has(key)) continue;
     const hit = parsedExpr
       ? evaluateRefExpression(parsedExpr, sheet, row, col, rect.anchorRow, rect.anchorCol)
-      : evaluateCellIs(rule.operator ?? "", sheet.cells.get(key), formulas);
+      : evaluateCellIs(
+          rule.operator ?? "",
+          sheet.cells.get(key),
+          formulas,
+          sheet,
+          row,
+          col,
+          rect.anchorRow,
+          rect.anchorCol,
+        );
     if (!hit) continue;
     applyDxfFirstWins(map, key, dxf);
     if (rule.stopIfTrue) stopped.add(key);
@@ -256,6 +320,16 @@ function collectNumericRuleTargets(
   return nums;
 }
 
+function computeMinMax(nums: ReadonlyArray<{ val: number }>): { dataMin: number; dataMax: number } {
+  let dataMin = Number.POSITIVE_INFINITY;
+  let dataMax = Number.NEGATIVE_INFINITY;
+  for (const n of nums) {
+    if (n.val < dataMin) dataMin = n.val;
+    if (n.val > dataMax) dataMax = n.val;
+  }
+  return { dataMin, dataMax };
+}
+
 function applyScaleOrBarRule(
   sheet: XlsxSheet,
   rule: NonNullable<XlsxSheet["conditionalRules"]>[number],
@@ -264,8 +338,9 @@ function applyScaleOrBarRule(
 ): void {
   const nums = collectNumericRuleTargets(sheet, rule.sqref, stopped);
   if (nums.length === 0) return;
-  const min = Math.min(...nums.map((n) => n.val));
-  const max = Math.max(...nums.map((n) => n.val));
+  const { dataMin, dataMax } = computeMinMax(nums);
+  const min = rule.minValue ?? dataMin;
+  const max = rule.maxValue ?? dataMax;
   const palette = rule.colors.length ? rule.colors : ["#fecaca", "#fef08a", "#bbf7d0"];
   for (const { key, val } of nums) {
     const prev = map.get(key) ?? {};
@@ -283,8 +358,8 @@ function applyScaleOrBarRule(
 
 /**
  * Evaluates XLSX conditional formatting rules in ascending `priority` order with
- * per-cell `stopIfTrue`, sparse large-range evaluation, relative/absolute formula
- * references, and string `equal`/`notEqual` support (#522, #672, #711, #712, #713, #725).
+ * per-cell `stopIfTrue`, sparse large-range clipping, hidden-col refs, numeric
+ * formulas, fixed `cfvo` bounds, and loop-based min/max (#882, #893–#896).
  */
 export function buildConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
   const map = new Map<string, XlsxConditionalStyle>();

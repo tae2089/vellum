@@ -103,3 +103,43 @@ export function parsePptxConnector(
     ...(tailEnd && tailEnd !== "none" ? { tailEnd } : {}),
   };
 }
+
+/** Returns true when a PPTX shape/group/picture declares `<p:cNvPr hidden="1"/>` (#974). */
+export function isPptxNodeHidden(body: string): boolean {
+  const cNvPr = /<p:cNvPr\b([^>]*)>/i.exec(body)?.[1];
+  const hidden = cNvPr ? getXmlAttr(cNvPr, "hidden")?.toLowerCase() : null;
+  return hidden === "1" || hidden === "true";
+}
+
+/** Resolves fill, stroke, preset geometry, and font color reference for a PPTX shape. */
+export function parseShapeFillStroke(
+  spXml: string,
+  theme: PptxThemeColors,
+): {
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  shapeType?: string;
+  fontRefColor?: string;
+} {
+  const spPr = matchTagBlocks(spXml, "p:spPr")[0]?.body ?? "";
+  const prstBlock = matchTagBlocks(spPr, "a:prstGeom")[0];
+  const shapeType = prstBlock ? (getXmlAttr(prstBlock.header, "prst") ?? undefined) : undefined;
+  const ln = matchTagBlocks(spPr, "a:ln")[0];
+  const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
+  const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
+  const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
+  const styleRefs = parsePStyleRefs(spXml, theme);
+  const fillColor =
+    extractSolidFillColor(spPrBody, theme) ?? (hasExplicitNoFill ? undefined : styleRefs.fillColor);
+  const strokeColor =
+    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
+    (hasExplicitLnNoFill ? undefined : styleRefs.strokeColor);
+  const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
+  return {
+    ...(fillColor ? { fillColor } : {}),
+    ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
+    ...(shapeType ? { shapeType } : {}),
+    ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
+  };
+}
