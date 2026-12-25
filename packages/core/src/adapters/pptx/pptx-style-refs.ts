@@ -1,0 +1,105 @@
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { emuToPt } from "./pptx-helpers.js";
+import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
+import type { PptxConnector } from "./pptx-types.js";
+
+export function stripPptxAlternateContent(xml: string): string {
+  return xml.replace(
+    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
+    (_full, inner: string) =>
+      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
+      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
+      "",
+  );
+}
+
+export function extractSolidFillColor(xml: string, theme: PptxThemeColors): string | undefined {
+  if (matchTagBlocks(xml, "a:noFill").length > 0) return undefined;
+  const solid = matchTagBlocks(xml, "a:solidFill")[0];
+  return solid ? (resolveDrawingColor(solid.body, theme) ?? undefined) : undefined;
+}
+
+export interface PptxTransformMeta {
+  rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}
+
+/** Extracts rotation (1/60000 deg) and flipH/flipV flags from `<a:xfrm>` / `<p:xfrm>`. (#668) */
+export function parseTransformMeta(xml: string): PptxTransformMeta {
+  const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
+  if (!xfrm) return {};
+  const rotRaw = getXmlAttr(xfrm.header, "rot");
+  const rotNum = rotRaw !== null ? Number.parseInt(rotRaw, 10) : Number.NaN;
+  const rot = Number.isFinite(rotNum) && rotNum !== 0 ? rotNum / 60000 : undefined;
+  const flipH =
+    getXmlAttr(xfrm.header, "flipH") === "1" || getXmlAttr(xfrm.header, "flipH") === "true";
+  const flipV =
+    getXmlAttr(xfrm.header, "flipV") === "1" || getXmlAttr(xfrm.header, "flipV") === "true";
+  return {
+    ...(rot !== undefined ? { rot } : {}),
+    ...(flipH ? { flipH: true } : {}),
+    ...(flipV ? { flipV: true } : {}),
+  };
+}
+
+export interface PptxStyleRefs {
+  fillColor?: string;
+  strokeColor?: string;
+  fontColor?: string;
+}
+
+/** Resolves `<p:style>` `a:fillRef`, `a:lnRef`, and `a:fontRef` theme colors when `idx > 0`. (#668) */
+export function parsePStyleRefs(spXml: string, theme: PptxThemeColors): PptxStyleRefs {
+  const styleBlock = matchTagBlocks(spXml, "p:style")[0];
+  if (!styleBlock) return {};
+  const resolveRef = (tag: string, requirePositiveIdx: boolean): string | undefined => {
+    const ref = matchTagBlocks(styleBlock.body, tag)[0];
+    if (!ref) return undefined;
+    if (requirePositiveIdx) {
+      const idx = Number.parseInt(getXmlAttr(ref.header, "idx") ?? "0", 10);
+      if (!Number.isFinite(idx) || idx <= 0) return undefined;
+    }
+    return resolveDrawingColor(ref.body, theme) ?? undefined;
+  };
+  const fillColor = resolveRef("a:fillRef", true);
+  const strokeColor = resolveRef("a:lnRef", true);
+  const fontColor = resolveRef("a:fontRef", false);
+  return {
+    ...(fillColor ? { fillColor } : {}),
+    ...(strokeColor ? { strokeColor } : {}),
+    ...(fontColor ? { fontColor } : {}),
+  };
+}
+
+/** Parses a PPTX `<p:cxnSp>` connector with stroke color, width, rotation, flips, and arrow ends. (#668) */
+export function parsePptxConnector(
+  cxnXml: string,
+  box: { x: number; y: number; width: number; height: number },
+  theme: PptxThemeColors,
+): PptxConnector {
+  const spPr = matchTagBlocks(cxnXml, "p:spPr")[0]?.body ?? "";
+  const ln = matchTagBlocks(spPr, "a:ln")[0];
+  const refs = parsePStyleRefs(cxnXml, theme);
+  const lnSolid = ln ? matchTagBlocks(ln.body, "a:solidFill")[0] : undefined;
+  const strokeColor =
+    (lnSolid ? resolveDrawingColor(lnSolid.body, theme) : null) ??
+    refs.strokeColor ??
+    theme.get("accent1") ??
+    "#1e293b";
+  const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
+  const strokeWidth = lnW > 0 ? Math.max(0.75, lnW) : 1.5;
+  const headEndTag = ln ? matchTagBlocks(ln.body, "a:headEnd")[0] : undefined;
+  const tailEndTag = ln ? matchTagBlocks(ln.body, "a:tailEnd")[0] : undefined;
+  const headEnd = headEndTag ? (getXmlAttr(headEndTag.header, "type") ?? undefined) : undefined;
+  const tailEnd = tailEndTag ? (getXmlAttr(tailEndTag.header, "type") ?? undefined) : undefined;
+  const meta = parseTransformMeta(spPr);
+  return {
+    ...box,
+    strokeColor,
+    strokeWidth,
+    ...meta,
+    ...(headEnd && headEnd !== "none" ? { headEnd } : {}),
+    ...(tailEnd && tailEnd !== "none" ? { tailEnd } : {}),
+  };
+}

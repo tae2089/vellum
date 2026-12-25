@@ -1,10 +1,33 @@
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import { emuToPt } from "./pptx-helpers.js";
+import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
+import {
+  extractSolidFillColor,
+  parsePptxConnector,
+  parsePStyleRefs,
+  parseTransformMeta,
+  stripPptxAlternateContent,
+} from "./pptx-style-refs.js";
+
+export { stripPptxAlternateContent };
+
 import { parsePptxParagraph } from "./pptx-text-parse.js";
-import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type { PptxChart, PptxImage, PptxParagraph, PptxTable, PptxTextBox } from "./pptx-types.js";
+import {
+  type PptxTextStyleCascade,
+  parseBodyPr,
+  resolveInheritedLevelStyle,
+} from "./pptx-text-styles.js";
+import type { PptxThemeColors } from "./pptx-theme.js";
+import type {
+  PptxChart,
+  PptxConnector,
+  PptxImage,
+  PptxLayerElement,
+  PptxParagraph,
+  PptxTable,
+  PptxTextBox,
+} from "./pptx-types.js";
 
 export interface PptxBox {
   x: number;
@@ -28,16 +51,6 @@ export interface PlaceholderBoxMap {
 }
 
 const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
-
-export function stripPptxAlternateContent(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
-  );
-}
 
 export function mapBoxThroughGroup(box: PptxBox, g: GroupTransform | null): PptxBox {
   if (!g) return box;
@@ -167,92 +180,88 @@ export function resolveShapeBox(
   return mapBoxThroughGroup({ ...DEFAULT_BOX }, group ?? null);
 }
 
-function extractSolidFillColor(xml: string, theme: PptxThemeColors): string | undefined {
-  if (matchTagBlocks(xml, "a:noFill").length > 0) return undefined;
-  const solid = matchTagBlocks(xml, "a:solidFill")[0];
-  return solid ? (resolveDrawingColor(solid.body, theme) ?? undefined) : undefined;
-}
-
 function parseShapeFillStroke(
   spXml: string,
   theme: PptxThemeColors,
-): { fillColor?: string; strokeColor?: string; strokeWidth?: number; shapeType?: string } {
+): {
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  shapeType?: string;
+  fontRefColor?: string;
+} {
   const spPr = matchTagBlocks(spXml, "p:spPr")[0]?.body ?? "";
-  if (!spPr) return {};
-  const shapeType = matchTagBlocks(spPr, "a:prstGeom")[0]
-    ? (getXmlAttr(matchTagBlocks(spPr, "a:prstGeom")[0]?.header ?? "", "prst") ?? undefined)
-    : undefined;
+  const prstBlock = matchTagBlocks(spPr, "a:prstGeom")[0];
+  const shapeType = prstBlock ? (getXmlAttr(prstBlock.header, "prst") ?? undefined) : undefined;
   const ln = matchTagBlocks(spPr, "a:ln")[0];
   const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
-  const fillColor = extractSolidFillColor(spPrBody, theme);
-  const strokeColor = ln ? extractSolidFillColor(ln.body, theme) : undefined;
+  const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
+  const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
+  const styleRefs = parsePStyleRefs(spXml, theme);
+  const fillColor =
+    extractSolidFillColor(spPrBody, theme) ?? (hasExplicitNoFill ? undefined : styleRefs.fillColor);
+  const strokeColor =
+    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
+    (hasExplicitLnNoFill ? undefined : styleRefs.strokeColor);
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
   return {
     ...(fillColor ? { fillColor } : {}),
     ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
     ...(shapeType ? { shapeType } : {}),
+    ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
   };
+}
+
+function lookupLayoutPlaceholderStyle(
+  cascade: PptxTextStyleCascade | undefined,
+  phRef: { type: string | null; idx: string | null } | null,
+) {
+  if (!cascade || !phRef) return undefined;
+  return (
+    (phRef.idx ? cascade.layoutByIdx.get(phRef.idx) : undefined) ??
+    (phRef.type ? cascade.layoutByType.get(phRef.type) : undefined)
+  );
 }
 
 function parseShapeBox(
   spXml: string,
-  theme: PptxThemeColors,
-  slideNumber: number,
-  layoutBoxes?: PlaceholderBoxMap,
-  masterBoxes?: PlaceholderBoxMap,
+  ctx: WalkShapeContext,
   group?: GroupTransform | null,
 ): PptxTextBox | null {
-  const box = resolveShapeBox(spXml, layoutBoxes, masterBoxes, group);
-  const style = parseShapeFillStroke(spXml, theme);
+  const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
+  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme);
+  const meta = parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml);
+  const phRef = extractPlaceholderRef(spXml);
   const txBody = matchTagBlocks(spXml, "p:txBody")[0];
-  const paragraphs: PptxParagraph[] = [];
+  const shapeLstStyleXml = txBody ? (matchTagBlocks(txBody.body, "a:lstStyle")[0]?.body ?? "") : "";
+  const layoutPh = lookupLayoutPlaceholderStyle(ctx.styleCascade, phRef);
+  const ownBodyPr = txBody ? parseBodyPr(txBody.body) : {};
+  const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
+  const insets = ownBodyPr.insets ?? layoutPh?.insets;
   const autoCounters = new Map<string, number>();
-  if (txBody) {
-    for (const p of matchTagBlocks(txBody.body, "a:p")) {
-      const parsed = parsePptxParagraph(p.body, theme, slideNumber, autoCounters);
-      if (parsed) paragraphs.push(parsed);
-    }
-  }
-  if (paragraphs.length === 0 && !style.fillColor && !style.strokeColor) return null;
-  return { ...box, paragraphs, ...style };
-}
-
-function parseCellText(tcBody: string): string {
-  return matchTagBlocks(tcBody, "a:p")
-    .map((p) =>
-      matchBalancedTags(p.body, ["a:r", "a:br"])
-        .map((n) =>
-          n.tag === "a:br"
-            ? "\n"
-            : matchTagBlocks(n.body, "a:t")
-                .map((t) => decodeXmlEntities(t.body))
-                .join(""),
-        )
-        .join(""),
-    )
-    .join("\n");
-}
-
-function parseGraphicTable(frameXml: string, box: PptxBox): PptxTable | null {
-  const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
-  if (!tbl) return null;
-  const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
-  const colWidths = grid
-    ? matchTagBlocks(grid.body, "a:gridCol").map((c) => emuToPt(getXmlAttr(c.header, "w"), 0))
+  const getStyle = (lvl: number) =>
+    resolveInheritedLevelStyle(
+      ctx.styleCascade,
+      phRef,
+      lvl,
+      fontRefColor,
+      shapeLstStyleXml,
+      ctx.theme,
+    );
+  const paragraphs = txBody
+    ? matchTagBlocks(txBody.body, "a:p")
+        .map((p) => parsePptxParagraph(p.body, ctx.theme, ctx.slideNumber, autoCounters, getStyle))
+        .filter((p): p is PptxParagraph => p !== null)
     : [];
-  const rows: string[][] = [];
-  const rowHeights: number[] = [];
-  for (const tr of matchTagBlocks(tbl.body, "a:tr")) {
-    rowHeights.push(emuToPt(getXmlAttr(tr.header, "h"), 0));
-    const cells = matchTagBlocks(tr.body, "a:tc").map((tc) => parseCellText(tc.body));
-    if (cells.length > 0) rows.push(cells);
-  }
-  if (rows.length === 0) return null;
+  const hasVisibleText = paragraphs.some((p) => p.text.trim().length > 0);
+  if (!hasVisibleText && !style.fillColor && !style.strokeColor) return null;
   return {
     ...box,
-    rows,
-    ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
-    ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
+    paragraphs: hasVisibleText ? paragraphs : [],
+    ...style,
+    ...meta,
+    ...(anchor ? { anchor } : {}),
+    ...(insets ? { insets } : {}),
   };
 }
 
@@ -263,6 +272,7 @@ export interface WalkShapeContext {
   slideNumber: number;
   layoutBoxes?: PlaceholderBoxMap;
   masterBoxes?: PlaceholderBoxMap;
+  styleCascade?: PptxTextStyleCascade;
   skipPlaceholders?: boolean;
 }
 
@@ -271,6 +281,8 @@ export interface SlideElements {
   images: PptxImage[];
   tables: PptxTable[];
   charts: PptxChart[];
+  connectors: PptxConnector[];
+  elements: PptxLayerElement[];
 }
 
 function walkGraphicFrame(
@@ -283,15 +295,19 @@ function walkGraphicFrame(
   const tbl = parseGraphicTable(body, box);
   if (tbl) {
     out.tables.push(tbl);
+    out.elements.push({ kind: "table", item: tbl });
     return;
   }
   const chartTag = /<c:chart\b[^>]*>/.exec(body);
   const rId = chartTag ? getXmlAttr(chartTag[0], "r:id") : null;
   const target = rId ? ctx.rels.get(rId)?.toLowerCase() : undefined;
   const chart = target ? ctx.chartMap.get(target) : undefined;
-  if (chart) out.charts.push({ ...box, chart });
-  else {
-    out.textBoxes.push({
+  if (chart) {
+    const chItem: PptxChart = { ...box, chart };
+    out.charts.push(chItem);
+    out.elements.push({ kind: "chart", item: chItem });
+  } else {
+    const tb: PptxTextBox = {
       ...box,
       paragraphs: [
         {
@@ -302,7 +318,9 @@ function walkGraphicFrame(
           align: "center",
         },
       ],
-    });
+    };
+    out.textBoxes.push(tb);
+    out.elements.push({ kind: "textBox", item: tb });
   }
 }
 
@@ -316,12 +334,18 @@ function walkPicture(
   const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
   const mediaPath = rId ? ctx.rels.get(rId) : undefined;
   if (mediaPath) {
-    out.images.push({
+    const meta = parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body);
+    const img: PptxImage = {
       ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
       mediaPath,
-    });
+      ...meta,
+    };
+    out.images.push(img);
+    out.elements.push({ kind: "image", item: img });
   }
 }
+
+const TREE_TAGS = ["p:grpSp", "p:sp", "p:cxnSp", "p:pic", "p:graphicFrame"] as const;
 
 function walkNode(
   tag: string,
@@ -333,30 +357,38 @@ function walkNode(
   if (tag === "p:grpSp") {
     const grpSpPr = matchTagBlocks(body, "p:grpSpPr")[0]?.body ?? "";
     const nextGroup = composeGroupTransform(group, grpSpPr);
-    for (const child of matchBalancedTags(body, ["p:grpSp", "p:sp", "p:pic", "p:graphicFrame"])) {
+    for (const child of matchBalancedTags(body, TREE_TAGS)) {
       walkNode(child.tag, child.body, ctx, nextGroup, out);
     }
   } else if (tag === "p:sp") {
     if (ctx.skipPlaceholders && extractPlaceholderRef(body)) return;
-    const tb = parseShapeBox(
-      body,
-      ctx.theme,
-      ctx.slideNumber,
-      ctx.layoutBoxes,
-      ctx.masterBoxes,
-      group,
-    );
-    if (tb) out.textBoxes.push(tb);
+    const tb = parseShapeBox(body, ctx, group);
+    if (tb) {
+      out.textBoxes.push(tb);
+      out.elements.push({ kind: "textBox", item: tb });
+    }
+  } else if (tag === "p:cxnSp") {
+    const box = resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group);
+    const conn = parsePptxConnector(body, box, ctx.theme);
+    out.connectors.push(conn);
+    out.elements.push({ kind: "connector", item: conn });
   } else if (tag === "p:pic") walkPicture(body, ctx, group, out);
   else if (tag === "p:graphicFrame") walkGraphicFrame(body, ctx, group, out);
 }
 
-/** Recursively extracts shapes, nested groups, pictures, tables, and charts from a slide `spTree`. */
+/** Recursively extracts shapes, connectors, nested groups, pictures, tables, and charts preserving z-order (#667, #668). */
 export function walkShapeTree(xml: string, ctx: WalkShapeContext): SlideElements {
   const clean = stripPptxAlternateContent(xml);
   const spTree = matchTagBlocks(clean, "p:spTree")[0]?.body ?? clean;
-  const out: SlideElements = { textBoxes: [], images: [], tables: [], charts: [] };
-  for (const node of matchBalancedTags(spTree, ["p:grpSp", "p:sp", "p:pic", "p:graphicFrame"])) {
+  const out: SlideElements = {
+    textBoxes: [],
+    images: [],
+    tables: [],
+    charts: [],
+    connectors: [],
+    elements: [],
+  };
+  for (const node of matchBalancedTags(spTree, TREE_TAGS)) {
     walkNode(node.tag, node.body, ctx, null, out);
   }
   return out;

@@ -164,36 +164,63 @@ function wrapPptxRuns(runs: PptxRun[], maxWidth: number, fallbackFont: number) {
   return st.lines;
 }
 
-/** Lays out all paragraphs inside a PPTX text box with word wrap, alignment, bullets, and per-run styles. */
-export function layoutPptxTextBoxLines(box: PptxTextBox): PptxLaidOutLine[] {
-  const out: PptxLaidOutLine[] = [];
-  let cursorY = box.y;
-  for (const para of box.paragraphs) {
-    const runs: PptxRun[] = para.runs?.length
-      ? para.runs
-      : [{ text: para.text, fontSize: para.fontSize, bold: para.bold, color: para.color }];
-    const markerOffset = para.listMarker
-      ? Math.max(14, estimatePptxTextWidth(`${para.listMarker} `, para.fontSize, false))
-      : 0;
-    const availW = Math.max(24, box.width - markerOffset);
-    const wrapped = wrapPptxRuns(runs, availW, para.fontSize);
-    wrapped.forEach((entry, idx) => {
-      const lineFont = entry.maxFont || para.fontSize;
-      const lineH = lineFont * 1.35;
-      let startX = box.x + markerOffset;
-      if (para.align === "center") startX += Math.max(0, (availW - entry.width) / 2);
-      else if (para.align === "right") startX += Math.max(0, availW - entry.width);
-      out.push({
-        x: startX,
-        y: cursorY,
-        width: entry.width,
-        height: lineH,
-        runs: entry.runs,
-        text: entry.runs.map((r) => r.text).join(""),
-        ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX: box.x } : {}),
-      });
-      cursorY += lineH;
+function pushParagraphLines(
+  para: PptxTextBox["paragraphs"][number],
+  innerX: number,
+  innerW: number,
+  cursorY: number,
+  out: PptxLaidOutLine[],
+): number {
+  const hasMarker = Boolean(para.listMarker);
+  const markerOffset = hasMarker
+    ? Math.max(14, estimatePptxTextWidth(`${para.listMarker} `, para.fontSize, false))
+    : 0;
+  const textLeft =
+    innerX + Math.max(Math.max(0, para.marginLeft ?? 0), hasMarker ? markerOffset : 0);
+  const markerX = hasMarker ? Math.max(innerX, textLeft - markerOffset) : innerX;
+  const availW = Math.max(24, innerW - (textLeft - innerX));
+  if (!para.text && (!para.runs || para.runs.length === 0)) {
+    return cursorY + para.fontSize * 1.35;
+  }
+  const runs: PptxRun[] = para.runs?.length
+    ? para.runs
+    : [{ text: para.text, fontSize: para.fontSize, bold: para.bold, color: para.color }];
+  let y = cursorY;
+  wrapPptxRuns(runs, availW, para.fontSize).forEach((entry, idx) => {
+    const lineH = (entry.maxFont || para.fontSize) * 1.35;
+    let startX = textLeft;
+    if (para.align === "center") startX += Math.max(0, (availW - entry.width) / 2);
+    else if (para.align === "right") startX += Math.max(0, availW - entry.width);
+    out.push({
+      x: startX,
+      y,
+      width: entry.width,
+      height: lineH,
+      runs: entry.runs,
+      text: entry.runs.map((r) => r.text).join(""),
+      ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX } : {}),
     });
+    y += lineH;
+  });
+  return y;
+}
+
+/** Lays out all paragraphs inside a PPTX text box with word wrap, alignment, bullets, insets & vertical anchor (#669). */
+export function layoutPptxTextBoxLines(box: PptxTextBox): PptxLaidOutLine[] {
+  const ins = box.insets ?? { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 };
+  const innerX = box.x + ins.left;
+  const innerW = Math.max(24, box.width - ins.left - ins.right);
+  const innerH = Math.max(12, box.height - ins.top - ins.bottom);
+  const out: PptxLaidOutLine[] = [];
+  let cursorY = box.y + ins.top;
+  for (const para of box.paragraphs) {
+    cursorY = pushParagraphLines(para, innerX, innerW, cursorY, out);
+  }
+  const contentH = cursorY - (box.y + ins.top);
+  if (out.length > 0 && contentH < innerH) {
+    const shift =
+      box.anchor === "ctr" ? (innerH - contentH) / 2 : box.anchor === "b" ? innerH - contentH : 0;
+    if (shift > 0) for (const line of out) line.y += shift;
   }
   return out;
 }

@@ -1,6 +1,15 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { XLSX_MAX_COLS } from "../office-limits.js";
-import type { XlsxCell, XlsxColHiddenRange, XlsxColWidthRange, XlsxSheet } from "./xlsx-types.js";
+import { VellumError } from "../../errors.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
+import { stripPhoneticRuns } from "./xlsx-format.js";
+import type {
+  XlsxCell,
+  XlsxCellRawType,
+  XlsxColHiddenRange,
+  XlsxColWidthRange,
+  XlsxMergeRange,
+  XlsxSheet,
+} from "./xlsx-types.js";
 
 export function bucketXlsxCellsByPage(
   sheet: XlsxSheet,
@@ -60,9 +69,127 @@ export function isColHidden(
   return hiddenRanges.some((r) => col >= r.minCol && col <= r.maxCol);
 }
 
-function isTruthyXmlAttr(value: string | null): boolean {
+export function isTruthyXmlAttr(value: string | null): boolean {
   const lower = value?.trim().toLowerCase();
   return lower === "1" || lower === "true";
+}
+
+export function normalizeZipPath(base: string, target: string): string {
+  if (target.startsWith("/")) return target.slice(1);
+  const out: string[] = [];
+  for (const part of `${base}/${target}`.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out.join("/");
+}
+
+export function extractTagText(xml: string, tag: string): string {
+  return matchTagBlocks(stripPhoneticRuns(xml), tag)
+    .map((b) => decodeXmlEntities(b.body.replace(/<[^>]+>/g, "")))
+    .join("");
+}
+
+export function parseSharedStrings(xml: string): string[] {
+  return matchTagBlocks(xml, "si").map((si) => extractTagText(stripPhoneticRuns(si.body), "t"));
+}
+
+export function parseWorkbookRels(xml: string): Map<string, string> {
+  const rels = new Map<string, string>();
+  for (const rel of matchTagBlocks(xml, "Relationship")) {
+    const id = getXmlAttr(rel.header, "Id");
+    const target = getXmlAttr(rel.header, "Target");
+    if (id && target) rels.set(id, normalizeZipPath("xl", target));
+  }
+  return rels;
+}
+
+export function resolveCellValue(
+  rawType: XlsxCellRawType,
+  body: string,
+  sharedStrings: string[],
+): string {
+  if (rawType === "inlineStr") return extractTagText(body, "t");
+  const v = extractTagText(body, "v");
+  if (rawType === "s") {
+    const idx = Number.parseInt(v, 10);
+    return Number.isFinite(idx) ? (sharedStrings[idx] ?? "") : "";
+  }
+  return rawType === "b" ? (v === "1" ? "TRUE" : "FALSE") : v;
+}
+
+export function parseMergeRange(ref: string): XlsxMergeRange | null {
+  const [a, b] = ref.split(":");
+  if (!a || !b) return null;
+  const s = parseCellRef(a);
+  const e = parseCellRef(b);
+  const startRow = Math.min(s.row, e.row);
+  const startCol = Math.min(s.col, e.col);
+  const endRow = Math.max(s.row, e.row);
+  const endCol = Math.max(s.col, e.col);
+  if (endRow >= XLSX_MAX_ROWS || endCol >= XLSX_MAX_COLS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX merge range "${ref}" exceeds Excel row/column limits.`,
+    );
+  }
+  return { startRow, startCol, endRow, endCol };
+}
+
+export function pickCellStyleProps(
+  style:
+    | {
+        bold?: boolean;
+        italic?: boolean;
+        underline?: boolean;
+        strike?: boolean;
+        wrapText?: boolean;
+        fill?: string;
+        color?: string;
+        fontSize?: number;
+        align?: "left" | "center" | "right";
+        borders?: XlsxCell["borders"];
+      }
+    | undefined,
+): Partial<XlsxCell> {
+  if (!style) return {};
+  return {
+    ...(style.bold ? { bold: true } : {}),
+    ...(style.italic ? { italic: true } : {}),
+    ...(style.underline ? { underline: true } : {}),
+    ...(style.strike ? { strike: true } : {}),
+    ...(style.wrapText ? { wrapText: true } : {}),
+    ...(style.fill ? { fill: style.fill } : {}),
+    ...(style.color ? { color: style.color } : {}),
+    ...(style.fontSize ? { fontSize: style.fontSize } : {}),
+    ...(style.align ? { align: style.align } : {}),
+    ...(style.borders ? { borders: style.borders } : {}),
+  };
+}
+
+export function collectCfWarnings(
+  name: string,
+  rules: ReadonlyArray<{ type: string; rawType?: string }>,
+): string[] {
+  const warnings: string[] = [];
+  for (const rule of rules) {
+    if (rule.type === "unsupported") {
+      const msg = `Sheet "${name}": unsupported conditional formatting rule "${rule.rawType ?? "unknown"}".`;
+      if (!warnings.includes(msg)) warnings.push(msg);
+    }
+  }
+  return warnings;
+}
+
+export function expandSheetBoundsForAnchors(
+  sheet: XlsxSheet,
+  items: ReadonlyArray<{ toRow: number; toCol: number }>,
+): void {
+  for (const item of items) {
+    sheet.rows = Math.max(sheet.rows, item.toRow + 1);
+    sheet.cols = Math.max(sheet.cols, item.toCol + 1);
+  }
 }
 
 function recordColWidthRange(

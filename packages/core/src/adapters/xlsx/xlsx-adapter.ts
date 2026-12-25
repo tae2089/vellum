@@ -76,6 +76,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   readonly id = "xlsx";
   private readonly fontLoader: WebFontLoader;
   private pages: SheetPageState[] = [];
+  private media: Map<string, Uint8Array> | undefined;
+  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
   private mappedFont: string | undefined;
   private hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
@@ -166,6 +168,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
     this.mappedFont = nextFont;
     this.pages = nextPages;
+    this.media = wb.media;
     this.hiddenSummary = wb.hiddenSummary;
     return {
       title: wb.title,
@@ -194,7 +197,15 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       });
     }
     const { layout } = this.ensurePageBuilt(page);
-    renderXlsxSheetToCanvas(page.sheet, layout, canvas, options, this.mappedFont);
+    await renderXlsxSheetToCanvas(
+      page.sheet,
+      layout,
+      canvas,
+      options,
+      this.mappedFont,
+      this.media,
+      this.bitmapCache,
+    );
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -229,6 +240,9 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   dispose(): void {
     this.loadEpoch += 1;
+    for (const bmp of this.bitmapCache.values()) bmp?.close();
+    this.bitmapCache.clear();
+    this.media = undefined;
     this.pages = [];
     this.mappedFont = undefined;
     this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
