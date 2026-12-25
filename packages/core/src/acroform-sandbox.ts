@@ -17,8 +17,41 @@ export const FORBIDDEN_IDENTIFIERS = new Set([
 ]);
 
 const FORBIDDEN_SYNTAX = /[;`{}[\]\\]|=>|\.\./;
-const CURRENCY_PATTERN = /[\s,$€£¥₩원]+|\b(?:USD|EUR|KRW|JPY|GBP|CNY|AUD|CAD|CHF)\b/gi;
+const CURRENCY_PATTERN = /[\s$€£¥₩원]+|\b(?:USD|EUR|KRW|JPY|GBP|CNY|AUD|CAD|CHF)\b/gi;
 const VALID_NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function normalizeMixedSeparators(raw: string): string | null {
+  if (raw.lastIndexOf(",") > raw.lastIndexOf(".")) {
+    // European format: 1.234,50 (#464)
+    return /^[+-]?\d{1,3}(\.\d{3})*,\d+$/.test(raw)
+      ? raw.replace(/\./g, "").replace(",", ".")
+      : null;
+  }
+  // US/KR format: 1,234.50
+  return /^[+-]?\d{1,3}(,\d{3})*\.\d+$/.test(raw) ? raw.replace(/,/g, "") : null;
+}
+
+function normalizeCommaOnly(raw: string): string | null {
+  const commaCount = (raw.match(/,/g) ?? []).length;
+  if (commaCount > 1) {
+    return /^[+-]?\d{1,3}(,\d{3})+$/.test(raw) ? raw.replace(/,/g, "") : null;
+  }
+  if (/^[+-]?\d{1,3},\d{3}$/.test(raw)) return raw.replace(",", "");
+  return /^[+-]?\d+,\d+$/.test(raw) ? raw.replace(",", ".") : null;
+}
+
+function normalizeNumericSeparators(raw: string): string | null {
+  const hasComma = raw.includes(",");
+  const hasDot = raw.includes(".");
+  if (!hasComma && !hasDot) return raw;
+  if (hasComma && hasDot) return normalizeMixedSeparators(raw);
+  if (hasComma) return normalizeCommaOnly(raw);
+  const dotCount = (raw.match(/\./g) ?? []).length;
+  if (dotCount > 1) {
+    return /^[+-]?\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, "") : null;
+  }
+  return raw;
+}
 
 export function parseAcroFormNumber(raw: string | number | undefined): number {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : Number.NaN;
@@ -31,8 +64,10 @@ export function parseAcroFormNumber(raw: string | number | undefined): number {
     text = text.slice(1, -1).trim();
   }
   const stripped = text.replace(CURRENCY_PATTERN, "");
-  if (!stripped || !VALID_NUMBER_PATTERN.test(stripped)) return Number.NaN;
-  const parsed = Number.parseFloat(stripped);
+  if (!stripped) return Number.NaN;
+  const normalized = normalizeNumericSeparators(stripped);
+  if (!normalized || !VALID_NUMBER_PATTERN.test(normalized)) return Number.NaN;
+  const parsed = Number.parseFloat(normalized);
   if (!Number.isFinite(parsed)) return Number.NaN;
   return negative ? -Math.abs(parsed) : parsed;
 }

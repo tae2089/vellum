@@ -1,5 +1,6 @@
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
-const latin1Decoder = new TextDecoder("iso-8859-1");
 
 export interface ParsedEmailAttachment {
   filename: string;
@@ -105,10 +106,19 @@ function parseHeaders(headerBlock: string): Map<string, string> {
     const sep = line.indexOf(":");
     if (sep <= 0) continue;
     const key = line.slice(0, sep).trim().toLowerCase();
-    const val = decodeRfc2047Word(line.slice(sep + 1).trim());
+    const rawVal = line.slice(sep + 1).trim();
+    const decodedUtf8 = hasHighByte(rawVal) ? utf8Decoder.decode(latin1ToBytes(rawVal)) : rawVal;
+    const val = decodeRfc2047Word(decodedUtf8);
     map.set(key, val);
   }
   return map;
+}
+
+function hasHighByte(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 0x80) return true;
+  }
+  return false;
 }
 
 function splitHeaderAndBody(raw: string): [string, string] {
@@ -272,7 +282,7 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
     };
   }
 
-  const rawLatin1 = latin1Decoder.decode(bytes);
+  const rawLatin1 = decodeRawLatin1(bytes);
   const [headerBlock, bodyBlock] = splitHeaderAndBody(rawLatin1);
   const headers = parseHeaders(headerBlock);
   const attachments: ParsedEmailAttachment[] = [];
