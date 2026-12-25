@@ -188,5 +188,9 @@ export const enMessages: VellumMessages = {
     model3dPreview: "3D Model Preview",
     piiAutoDetect: "Auto-Detect PII",
     sanitizeDocument: "Sanitize Document",
+    trackChanges: "Track Changes",
+    acceptChange: "Accept",
+    rejectChange: "Reject",
+    wordComments: "Word Comments",
   },
 };

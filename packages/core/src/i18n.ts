@@ -174,6 +174,10 @@ export interface VellumUiMessages {
   model3dPreview: string;
   piiAutoDetect: string;
   sanitizeDocument: string;
+  trackChanges: string;
+  acceptChange: string;
+  rejectChange: string;
+  wordComments: string;
 }
 
 export interface VellumMessages {
