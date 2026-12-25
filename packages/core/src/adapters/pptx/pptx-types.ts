@@ -42,6 +42,7 @@ export interface PptxTextBox {
   flipV?: boolean;
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
+  noWrap?: boolean;
 }
 
 export interface PptxConnector {

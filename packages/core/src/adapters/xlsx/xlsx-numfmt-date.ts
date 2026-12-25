@@ -34,6 +34,8 @@ const MONTH_LONG = [
 
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const KO_DAY_SHORT = ["일", "월", "화", "수", "목", "금", "토"];
+const KO_DAY_LONG = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
 
 type DateToken = { kind: "lit"; text: string } | { kind: "code"; raw: string; lower: string };
 
@@ -60,6 +62,13 @@ function readDateWordToken(section: string, i: number): { token: DateToken; next
     return {
       token: { kind: "code", raw: ampm[0], lower: ampm[0].toLowerCase() },
       next: i + ampm[0].length,
+    };
+  }
+  const fracSec = /^\.0+/.exec(slice);
+  if (fracSec?.[0]) {
+    return {
+      token: { kind: "code", raw: fracSec[0], lower: fracSec[0] },
+      next: i + fracSec[0].length,
     };
   }
   const ch = section[i] ?? "";
@@ -142,6 +151,8 @@ function formatDayOrAmPm(tok: DateToken & { kind: "code" }, dt: Date): string | 
     if (lower.length === 3) return DAY_SHORT[dt.getUTCDay()] ?? "";
     return lower.length === 2 ? pad2(dt.getUTCDate()) : String(dt.getUTCDate());
   }
+  if (lower === "aaa") return KO_DAY_SHORT[dt.getUTCDay()] ?? "";
+  if (lower === "aaaa") return KO_DAY_LONG[dt.getUTCDay()] ?? "";
   return formatAmPm(raw, lower, dt.getUTCHours());
 }
 
@@ -152,6 +163,11 @@ function formatSingleDateToken(
   dt: Date,
 ): string {
   const { raw, lower } = tok;
+  if (lower.startsWith(".0")) {
+    const digits = Math.max(1, Math.min(3, lower.length - 1));
+    const msStr = String(dt.getUTCMilliseconds()).padStart(3, "0");
+    return `.${msStr.slice(0, digits)}`;
+  }
   if (lower.startsWith("y")) {
     const year = dt.getUTCFullYear();
     return lower.length <= 2 ? pad2(year % 100) : String(year);
@@ -198,7 +214,7 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
   }
   const epochMs = date1904
     ? Date.UTC(1904, 0, 1) + Math.round(serial * 86_400_000)
-    : Date.UTC(1900, 0, 1) + Math.round(((serial > 59 ? serial - 1 : serial) - 1) * 86_400_000);
+    : Date.UTC(1900, 0, 1) + Math.round(((serial >= 60 ? serial - 1 : serial) - 1) * 86_400_000);
   const dt = new Date(epochMs);
   const tokens = tokenizeDateFormat(code);
   const hasAmPm = tokens.some(

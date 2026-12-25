@@ -3,9 +3,9 @@ import type { OoxmlChart } from "../office-charts-omml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
 import {
-  extractSolidFillColor,
+  isPptxNodeHidden,
   parsePptxConnector,
-  parsePStyleRefs,
+  parseShapeFillStroke,
   parseTransformMeta,
   stripPptxAlternateContent,
 } from "./pptx-style-refs.js";
@@ -180,38 +180,6 @@ export function resolveShapeBox(
   return mapBoxThroughGroup({ ...DEFAULT_BOX }, group ?? null);
 }
 
-function parseShapeFillStroke(
-  spXml: string,
-  theme: PptxThemeColors,
-): {
-  fillColor?: string;
-  strokeColor?: string;
-  strokeWidth?: number;
-  shapeType?: string;
-  fontRefColor?: string;
-} {
-  const spPr = matchTagBlocks(spXml, "p:spPr")[0]?.body ?? "";
-  const prstBlock = matchTagBlocks(spPr, "a:prstGeom")[0];
-  const shapeType = prstBlock ? (getXmlAttr(prstBlock.header, "prst") ?? undefined) : undefined;
-  const ln = matchTagBlocks(spPr, "a:ln")[0];
-  const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
-  const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
-  const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
-  const styleRefs = parsePStyleRefs(spXml, theme);
-  const fillColor =
-    extractSolidFillColor(spPrBody, theme) ?? (hasExplicitNoFill ? undefined : styleRefs.fillColor);
-  const strokeColor =
-    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
-    (hasExplicitLnNoFill ? undefined : styleRefs.strokeColor);
-  const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
-  return {
-    ...(fillColor ? { fillColor } : {}),
-    ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
-    ...(shapeType ? { shapeType } : {}),
-    ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
-  };
-}
-
 function lookupLayoutPlaceholderStyle(
   cascade: PptxTextStyleCascade | undefined,
   phRef: { type: string | null; idx: string | null } | null,
@@ -238,6 +206,7 @@ function parseShapeBox(
   const ownBodyPr = txBody ? parseBodyPr(txBody.body) : {};
   const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
   const insets = ownBodyPr.insets ?? layoutPh?.insets;
+  const noWrap = ownBodyPr.noWrap;
   const autoCounters = new Map<string, number>();
   const getStyle = (lvl: number) =>
     resolveInheritedLevelStyle(
@@ -262,6 +231,7 @@ function parseShapeBox(
     ...meta,
     ...(anchor ? { anchor } : {}),
     ...(insets ? { insets } : {}),
+    ...(noWrap ? { noWrap: true } : {}),
   };
 }
 
@@ -354,9 +324,12 @@ function walkNode(
   group: GroupTransform | null,
   out: SlideElements,
 ): void {
+  if (isPptxNodeHidden(body)) return;
   if (tag === "p:grpSp") {
-    const grpSpPr = matchTagBlocks(body, "p:grpSpPr")[0]?.body ?? "";
-    const nextGroup = composeGroupTransform(group, grpSpPr);
+    const nextGroup = composeGroupTransform(
+      group,
+      matchTagBlocks(body, "p:grpSpPr")[0]?.body ?? "",
+    );
     for (const child of matchBalancedTags(body, TREE_TAGS)) {
       walkNode(child.tag, child.body, ctx, nextGroup, out);
     }
@@ -368,8 +341,11 @@ function walkNode(
       out.elements.push({ kind: "textBox", item: tb });
     }
   } else if (tag === "p:cxnSp") {
-    const box = resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group);
-    const conn = parsePptxConnector(body, box, ctx.theme);
+    const conn = parsePptxConnector(
+      body,
+      resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
+      ctx.theme,
+    );
     out.connectors.push(conn);
     out.elements.push({ kind: "connector", item: conn });
   } else if (tag === "p:pic") walkPicture(body, ctx, group, out);

@@ -67,6 +67,44 @@ function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack:
   }
 }
 
+function transformLineRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  box: PptxTextBox,
+): { x: number; y: number; w: number; h: number } {
+  if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const rad = ((box.rot ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const sx = box.flipH ? -1 : 1;
+  const sy = box.flipV ? -1 : 1;
+  const corners = [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ];
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const [px, py] of corners) {
+    const dx = ((px ?? 0) - cx) * sx;
+    const dy = ((py ?? 0) - cy) * sy;
+    const rx = cx + dx * cos - dy * sin;
+    const ry = cy + dx * sin + dy * cos;
+    minX = Math.min(minX, rx);
+    minY = Math.min(minY, ry);
+    maxX = Math.max(maxX, rx);
+    maxY = Math.max(maxY, ry);
+  }
+  return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+}
+
 export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
@@ -75,11 +113,20 @@ export function buildPptxSlideSpans(
   const spans: TextSpan[] = [];
   let fullText = "";
 
-  const pushSpan = (text: string, x: number, y: number, w: number, h: number, fontSize: number) => {
+  const pushSpan = (
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fontSize: number,
+    noJoinSpace = false,
+  ) => {
     const clean = text.trim();
     if (!clean) return;
-    const charStart = fullText ? fullText.length + 1 : 0;
-    fullText = fullText ? `${fullText} ${clean}` : clean;
+    const sep = fullText && !noJoinSpace ? " " : "";
+    const charStart = fullText.length + sep.length;
+    fullText = `${fullText}${sep}${clean}`;
     spans.push({
       text: clean,
       rect: { left: x / slideW, top: y / slideH, width: w / slideW, height: h / slideH },
@@ -91,13 +138,15 @@ export function buildPptxSlideSpans(
 
   for (const box of slide.textBoxes) {
     for (const line of layoutPptxTextBoxLines(box)) {
+      const r = transformLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
       pushSpan(
         line.text,
-        line.x,
-        line.y,
-        Math.max(1, line.width),
-        line.height,
+        r.x,
+        r.y,
+        r.w,
+        r.h,
         line.runs[0]?.fontSize ?? 14,
+        Boolean(line.softWrap && !line.droppedSpaceBefore),
       );
     }
   }

@@ -82,6 +82,7 @@ export interface XlsxSheet {
   rows: number;
   cols: number;
   cells: Map<string, XlsxCell>;
+  hiddenCells?: Map<string, XlsxCell>;
   merges: XlsxMergeRange[];
   colWidths: Map<number, number>;
   rowHeights?: Map<number, number>;

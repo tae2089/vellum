@@ -92,6 +92,7 @@ function parseWorksheetCells(
   hiddenRanges: readonly XlsxColHiddenRange[],
   budget: { remainingCells: number; usedCells: number; omittedCells: number },
   cells: Map<string, XlsxCell>,
+  hiddenCells: Map<string, XlsxCell>,
 ): { rowIdx: number; maxRow: number; maxCol: number } {
   const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
   const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
@@ -118,7 +119,10 @@ function parseWorksheetCells(
       );
     }
     nextCol = cell.col + 1;
-    if (isColHidden(hiddenCols, hiddenRanges, cell.col)) continue;
+    if (isColHidden(hiddenCols, hiddenRanges, cell.col)) {
+      hiddenCells.set(`${cell.row}:${cell.col}`, cell);
+      continue;
+    }
     budget.remainingCells -= 1;
     budget.usedCells += 1;
     cells.set(`${cell.row}:${cell.col}`, cell);
@@ -169,6 +173,7 @@ function parseWorksheet(
   hiddenSummary: XlsxHiddenSummary,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const cells = new Map<string, XlsxCell>();
+  const hiddenCells = new Map<string, XlsxCell>();
   const rowHeights = new Map<number, number>();
   const hiddenRows = new Set<number>();
   const colMeta = parseColMeta(xml);
@@ -197,6 +202,7 @@ function parseWorksheet(
       colMeta.hiddenRanges,
       budget,
       cells,
+      hiddenCells,
     );
     nextRow = res.rowIdx + 1;
     maxRow = Math.max(maxRow, res.maxRow);
@@ -212,6 +218,7 @@ function parseWorksheet(
       rows: Math.max(1, maxRow + 1),
       cols: Math.max(1, maxCol + 1),
       cells,
+      ...(hiddenCells.size > 0 ? { hiddenCells } : {}),
       merges,
       colWidths: colMeta.widths,
       ...(rowHeights.size > 0 ? { rowHeights } : {}),
