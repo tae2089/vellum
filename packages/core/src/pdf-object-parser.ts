@@ -1,4 +1,4 @@
-import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, decodeTrailerTail } from "./pdf-raw-latin1.js";
 
 export interface ParsedIndirectObject {
   objectNumber: number;
@@ -19,6 +19,17 @@ const STREAM_TOKEN = ASCII_ENCODER.encode("stream");
 const ENDSTREAM_TOKEN = ASCII_ENCODER.encode("endstream");
 const ENDOBJ_TOKEN = ASCII_ENCODER.encode("endobj");
 const OBJ_TOKEN = ASCII_ENCODER.encode("obj");
+const TOKEN_CACHE = new Map<string, Uint8Array>();
+
+/** Returns true if the PDF byte buffer contains the given ASCII token without full Latin-1 decoding. */
+export function hasPdfByteToken(bytes: Uint8Array, asciiToken: string): boolean {
+  let needle = TOKEN_CACHE.get(asciiToken);
+  if (!needle) {
+    needle = ASCII_ENCODER.encode(asciiToken);
+    TOKEN_CACHE.set(asciiToken, needle);
+  }
+  return findBytesIndex(bytes, needle) !== -1;
+}
 
 export function findBytesIndex(haystack: Uint8Array, needle: Uint8Array, fromIndex = 0): number {
   const nLen = needle.length;
@@ -299,6 +310,19 @@ export function hasTrailerEncryptEntry(text: string): boolean {
     return /\/Encrypt\s+\d+\s+\d+\s+R/.test(text.slice(trailerIdx));
   }
   return /\/Type\s*\/XRef[\s\S]*\/Encrypt\s+\d+\s+\d+\s+R/.test(text);
+}
+
+/**
+ * Fast byte-level check for an `/Encrypt` entry in the PDF trailer.
+ * Checks only the 64 KiB tail first and short-circuits unencrypted large PDFs
+ * with a byte scan before falling back to full Latin-1 decoding.
+ */
+export function hasTrailerEncryptBytes(bytes: Uint8Array): boolean {
+  const tailLen = 65_536;
+  if (hasTrailerEncryptEntry(decodeTrailerTail(bytes, tailLen))) return true;
+  if (bytes.length <= tailLen) return false;
+  if (!hasPdfByteToken(bytes, "/Encrypt")) return false;
+  return hasTrailerEncryptEntry(decodeLatin1Fast(bytes));
 }
 
 /**

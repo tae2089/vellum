@@ -210,10 +210,20 @@ export function savePdfDocument(
   docHandle: number,
   flags = FPDF_NO_INCREMENTAL,
 ): ArrayBuffer {
-  const chunks: Uint8Array[] = [];
+  let buf = new Uint8Array(65_536);
+  let offset = 0;
   const cbPtr = pdfium.addFunction((_pThis: number, pData: number, size: number) => {
     if (size > 0) {
-      chunks.push(pdfium.HEAPU8.slice(pData, pData + size));
+      const needed = offset + size;
+      if (needed > buf.byteLength) {
+        let nextCap = buf.byteLength * 2;
+        while (nextCap < needed) nextCap *= 2;
+        const grown = new Uint8Array(nextCap);
+        grown.set(buf.subarray(0, offset));
+        buf = grown;
+      }
+      buf.set(pdfium.HEAPU8.subarray(pData, pData + size), offset);
+      offset = needed;
     }
     return 1;
   }, "iiii");
@@ -232,17 +242,7 @@ export function savePdfDocument(
     pdfium.removeFunction(cbPtr);
   }
 
-  let totalLength = 0;
-  for (const chunk of chunks) {
-    totalLength += chunk.byteLength;
-  }
-  const output = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output.buffer;
+  return buf.slice(0, offset).buffer;
 }
 
 /** Allocates and loads PDF bytes into PDFium, mapping error code 4 to `INVALID_PASSWORD` (#471). */

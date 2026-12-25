@@ -1,5 +1,6 @@
 import {
-  hasTrailerEncryptEntry,
+  hasPdfByteToken,
+  hasTrailerEncryptBytes,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
@@ -143,7 +144,8 @@ async function decodeAttachmentStream(
  */
 export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
   // Never emit garbled ciphertext attachment names/data from encrypted raw bytes (#534).
-  if (hasTrailerEncryptEntry(decodeRawLatin1(bytes))) return [];
+  if (hasTrailerEncryptBytes(bytes)) return [];
+  if (!hasPdfByteToken(bytes, "/EF")) return [];
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const obj of parseIndirectObjects(bytes)) {
     objMap.set(obj.objectNumber, obj);
@@ -151,6 +153,7 @@ export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttac
 
   const attachments: PdfAttachment[] = [];
   for (const obj of objMap.values()) {
+    if (!hasPdfByteToken(obj.bodyBytes, "/EF")) continue;
     const body = decodeRawLatin1(obj.bodyBytes);
     if (!body.includes("/Filespec") && !body.includes("/EF")) continue;
     const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);

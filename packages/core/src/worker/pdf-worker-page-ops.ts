@@ -1,5 +1,4 @@
-import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
-import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import { remapStoreAnnotationsForDeletePage } from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
@@ -40,7 +39,7 @@ export function executeWorkerDeletePage(runtime: PdfiumRuntime, pageIndex: numbe
 export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
   const preMergeBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(preMergeBytes));
+  const isEncrypted = hasTrailerEncryptBytes(preMergeBytes);
   let mutated = false;
   let closeSource = () => {};
   try {

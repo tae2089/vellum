@@ -1,8 +1,7 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "../compliance.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
-import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
-import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
 import { decryptToPlainBytes, resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
@@ -104,7 +103,7 @@ export function readCurrentDocBytes(
   }
   const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
   if (!redactedFieldNames || !hasRedactions) return bytes;
-  const isEnc = hasTrailerEncryptEntry(decodeRawLatin1(bytes));
+  const isEnc = hasTrailerEncryptBytes(bytes);
   if (isEnc && options?.allowEncryptedSkipScrub) return bytes;
   return scrubRedactedFieldValues(bytes, redactedFieldNames);
 }
@@ -116,7 +115,7 @@ function runWorkerOptimizeLive(
 ) {
   const bytes = readCurrentDocBytes(runtime, redactedFieldNames, { allowEncryptedSkipScrub: true });
   const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
-  if (redactedFieldNames && hasRedactions && hasTrailerEncryptEntry(decodeRawLatin1(bytes))) {
+  if (redactedFieldNames && hasRedactions && hasTrailerEncryptBytes(bytes)) {
     const { pdfium, docHandle } = runtime.requireDoc();
     const pwd = runtime.getPassword();
     const reEncryptOpts = resolveScrubReEncryptOptions(bytes, pwd, undefined);
