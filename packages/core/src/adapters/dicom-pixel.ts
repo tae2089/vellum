@@ -90,17 +90,18 @@ function normalizeSampleBits(
   return masked;
 }
 
-const MAX_DICOM_FRAMES = 4096;
-const MAX_DICOM_FRAME_PIXELS = 64_000_000;
-const MAX_DICOM_TOTAL_PIXELS = 256_000_000;
+export const MAX_DICOM_FRAMES = 4096;
+export const MAX_DICOM_FRAME_PIXELS = 64_000_000;
+export const MAX_DICOM_TOTAL_PIXELS = 256_000_000;
 
-export function extractDicomFrames(
-  pixelData: Uint8Array,
-  pixelDataFound: boolean,
-  meta: DicomPixelMeta,
+/** Validates DICOM dimensions, frame count, and total pixel bounds before allocating pixel buffers (#862). */
+export function assertDicomPixelBounds(
+  rows: number,
+  columns: number,
+  samplesPerPixel: number,
   numberOfFrames: number,
-): DicomPixelArray[] {
-  if (meta.rows <= 0 || meta.columns <= 0 || meta.samplesPerPixel <= 0) {
+): void {
+  if (rows <= 0 || columns <= 0 || samplesPerPixel <= 0) {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
       "DICOM dimensions and samplesPerPixel must be positive.",
@@ -112,7 +113,7 @@ export function extractDicomFrames(
       `DICOM NumberOfFrames (${numberOfFrames}) exceeds allowed limit (${MAX_DICOM_FRAMES}).`,
     );
   }
-  const framePixels = meta.rows * meta.columns;
+  const framePixels = rows * columns;
   if (
     !Number.isFinite(framePixels) ||
     framePixels > MAX_DICOM_FRAME_PIXELS ||
@@ -123,6 +124,16 @@ export function extractDicomFrames(
       "DICOM total pixel count exceeds allowed memory limit.",
     );
   }
+}
+
+export function extractDicomFrames(
+  pixelData: Uint8Array,
+  pixelDataFound: boolean,
+  meta: DicomPixelMeta,
+  numberOfFrames: number,
+): DicomPixelArray[] {
+  assertDicomPixelBounds(meta.rows, meta.columns, meta.samplesPerPixel, numberOfFrames);
+  const framePixels = meta.rows * meta.columns;
   if (meta.bitsAllocated !== 8 && meta.bitsAllocated !== 16 && meta.bitsAllocated !== 32) {
     throw new VellumError(
       "UNSUPPORTED_FORMAT",

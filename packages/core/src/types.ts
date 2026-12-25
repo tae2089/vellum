@@ -132,7 +132,7 @@ export interface PdfEncryptionOptions {
   userPassword: string;
   ownerPassword?: string;
   permissions?: PdfEncryptionPermissions;
-  /** Encryption algorithm: `"rc4-128"` (default), `"aes-128"` (V=4/R=4), or `"aes-256"` (V=5/R=6). */
+  /** Encryption algorithm: `"aes-256"` (default, V=5/R=6), `"aes-128"` (V=4/R=4), or legacy `"rc4-128"` (V=2/R=3, emits warning). */
   algorithm?: PdfEncryptionAlgorithm;
   /** Optional deterministic 16-byte PDF `/ID` (defaults to random 16-byte value). */
   documentId?: Uint8Array;

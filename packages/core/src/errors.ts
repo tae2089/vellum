@@ -37,3 +37,39 @@ export function toVellumError(err: unknown): VellumError {
   const message = err instanceof Error ? err.message : String(err);
   return new VellumError("UNKNOWN", message, { cause: err });
 }
+
+const KNOWN_ERROR_CODES = new Set<VellumErrorCode>([
+  "COOP_COEP_MISSING",
+  "WASM_LOAD_FAILED",
+  "FETCH_FAILED",
+  "UNSUPPORTED_FORMAT",
+  "INVALID_PASSWORD",
+  "DOCUMENT_OPEN_FAILED",
+  "DOCUMENT_NOT_LOADED",
+  "INVALID_PAGE_INDEX",
+  "RENDER_FAILED",
+  "ANNOTATION_FAILED",
+  "XFDF_IMPORT_FAILED",
+  "PAGE_OPERATION_FAILED",
+  "UNKNOWN",
+]);
+
+export interface VellumDiagnosticSummary {
+  code: VellumErrorCode;
+  message: string;
+  locale: "ko" | "en";
+}
+
+/**
+ * Produces a minimal, safe-to-share diagnostic summary containing only the canonical
+ * SDK error code and its localized default message (no raw message, cause, details, or stack, #834).
+ */
+export function formatDiagnosticSummary(
+  err: unknown,
+  locale: "ko" | "en",
+  resolveMessage: (code: VellumErrorCode, loc: "ko" | "en") => string,
+): VellumDiagnosticSummary {
+  const rawCode = err instanceof VellumError ? err.code : "UNKNOWN";
+  const code: VellumErrorCode = KNOWN_ERROR_CODES.has(rawCode) ? rawCode : "UNKNOWN";
+  return { code, message: resolveMessage(code, locale), locale };
+}

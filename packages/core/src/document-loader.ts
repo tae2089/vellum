@@ -335,6 +335,28 @@ async function readStreamWithProgress(
   return readChunksWithLimit(res.body.getReader(), total, maxBytes, options?.onProgress);
 }
 
+async function resolveLocalDocumentSource(
+  source: Exclude<DocumentSource, string | URL>,
+  maxBytes: number,
+): Promise<LoadedDocumentSource> {
+  if (source instanceof Blob) {
+    if (source.size > maxBytes) throwSizeLimitExceeded(source.size, maxBytes);
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
+    const fileName =
+      typeof File !== "undefined" && source instanceof File ? source.name : "document";
+    return {
+      bytes,
+      fileName,
+      mimeType: resolveMimeType(source.type, bytes),
+      transferable: true,
+    };
+  }
+  const bytes = source instanceof Uint8Array ? source : new Uint8Array(source);
+  if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
+  return { bytes, fileName: "document", mimeType: sniffOfficeMimeType(bytes) };
+}
+
 export async function resolveDocumentSource(
   source: DocumentSource,
   options?: LoadDocumentOptions,
@@ -360,28 +382,5 @@ export async function resolveDocumentSource(
       transferable: true,
     };
   }
-  if (typeof File !== "undefined" && source instanceof File) {
-    const buf = await source.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    return {
-      bytes,
-      fileName: source.name,
-      mimeType: resolveMimeType(source.type, bytes),
-      transferable: true,
-    };
-  }
-  if (source instanceof Blob) {
-    const bytes = new Uint8Array(await source.arrayBuffer());
-    return {
-      bytes,
-      fileName: "document",
-      mimeType: resolveMimeType(source.type, bytes),
-      transferable: true,
-    };
-  }
-  if (source instanceof Uint8Array) {
-    return { bytes: source, fileName: "document", mimeType: sniffOfficeMimeType(source) };
-  }
-  const bytes = new Uint8Array(source);
-  return { bytes, fileName: "document", mimeType: sniffOfficeMimeType(bytes) };
+  return resolveLocalDocumentSource(source, resolveMaxDocumentBytes(options));
 }

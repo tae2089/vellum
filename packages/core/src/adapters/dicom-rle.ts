@@ -1,3 +1,5 @@
+import { VellumError } from "../errors.js";
+import { assertDicomPixelBounds } from "./dicom-pixel.js";
 import { IMPLICIT_VR_LE, parseDicomTagLength, skipUndefinedSequence } from "./dicom-tags.js";
 
 export const DICOM_RLE_TS = "1.2.840.10008.1.2.5";
@@ -60,38 +62,13 @@ export function decodeDicomRleSegment(
   return out;
 }
 
-/**
- * Decodes an encapsulated DICOM RLE Lossless (`1.2.840.10008.1.2.5`) frame buffer
- * into tightly packed little-endian raw pixel bytes (#741).
- */
-export function decodeDicomRleFrame(
-  rleBytes: Uint8Array,
-  width: number,
-  height: number,
-  bitsAllocated: number,
+function packRleSegments(
+  segments: readonly Uint8Array[],
+  expectedTotal: number,
+  pixelCount: number,
+  bytesPerSample: number,
   samplesPerPixel: number,
 ): Uint8Array {
-  if (rleBytes.byteLength < 64) {
-    throw new Error("Invalid DICOM RLE frame: header shorter than 64 bytes.");
-  }
-  const view = new DataView(rleBytes.buffer, rleBytes.byteOffset, rleBytes.byteLength);
-  const numSegments = Math.min(15, view.getUint32(0, true));
-  const bytesPerSample = Math.max(1, bitsAllocated >> 3);
-  const pixelCount = width * height;
-  const expectedTotal = pixelCount * bytesPerSample * samplesPerPixel;
-  if (numSegments === 0) return new Uint8Array(expectedTotal);
-
-  const offsets: number[] = [];
-  for (let i = 0; i < numSegments; i++) offsets.push(view.getUint32(4 + i * 4, true));
-  const segments: Uint8Array[] = [];
-  for (let i = 0; i < numSegments; i++) {
-    const start = offsets[i] ?? rleBytes.byteLength;
-    const end = i + 1 < numSegments ? (offsets[i + 1] ?? rleBytes.byteLength) : rleBytes.byteLength;
-    segments.push(
-      decodeDicomRleSegment(rleBytes, start, Math.min(end, rleBytes.byteLength), pixelCount),
-    );
-  }
-
   const out = new Uint8Array(expectedTotal);
   if (samplesPerPixel === 1 && bytesPerSample === 2) {
     // DICOM RLE stores MSB in segment 0 and LSB in segment 1 for 16-bit samples.
@@ -111,6 +88,49 @@ export function decodeDicomRleFrame(
   return out;
 }
 
+/**
+ * Decodes an encapsulated DICOM RLE Lossless (`1.2.840.10008.1.2.5`) frame buffer
+ * into tightly packed little-endian raw pixel bytes (#741).
+ */
+export function decodeDicomRleFrame(
+  rleBytes: Uint8Array,
+  width: number,
+  height: number,
+  bitsAllocated: number,
+  samplesPerPixel: number,
+): Uint8Array {
+  if (rleBytes.byteLength < 64) {
+    throw new Error("Invalid DICOM RLE frame: header shorter than 64 bytes.");
+  }
+  assertDicomPixelBounds(height, width, samplesPerPixel, 1);
+  const view = new DataView(rleBytes.buffer, rleBytes.byteOffset, rleBytes.byteLength);
+  const numSegments = Math.min(15, view.getUint32(0, true));
+  const bytesPerSample = Math.max(1, bitsAllocated >> 3);
+  const pixelCount = width * height;
+  const expectedTotal = pixelCount * bytesPerSample * samplesPerPixel;
+  if (numSegments === 0) return new Uint8Array(expectedTotal);
+  const payloadBytes = Math.max(0, rleBytes.byteLength - 64);
+  // PackBits expands at most 128 output bytes per 2 input bytes (64x per segment payload).
+  if (expectedTotal > payloadBytes * 128 + 128) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `DICOM RLE frame declares ${expectedTotal} bytes exceeding safe expansion ratio for ${payloadBytes}-byte payload.`,
+    );
+  }
+
+  const offsets: number[] = [];
+  for (let i = 0; i < numSegments; i++) offsets.push(view.getUint32(4 + i * 4, true));
+  const segments: Uint8Array[] = [];
+  for (let i = 0; i < numSegments; i++) {
+    const start = offsets[i] ?? rleBytes.byteLength;
+    const end = i + 1 < numSegments ? (offsets[i + 1] ?? rleBytes.byteLength) : rleBytes.byteLength;
+    segments.push(
+      decodeDicomRleSegment(rleBytes, start, Math.min(end, rleBytes.byteLength), pixelCount),
+    );
+  }
+  return packRleSegments(segments, expectedTotal, pixelCount, bytesPerSample, samplesPerPixel);
+}
+
 /** Reads encapsulated RLE item fragments following `7FE0,0010` and decodes all frames (#741). */
 export function extractEncapsulatedRlePixels(
   bytes: Uint8Array,
@@ -122,6 +142,7 @@ export function extractEncapsulatedRlePixels(
   samplesPerPixel: number,
   numberOfFrames: number,
 ): Uint8Array {
+  assertDicomPixelBounds(height, width, samplesPerPixel, numberOfFrames);
   let cursor = dataStart;
   let itemIdx = 0;
   const fragments: Uint8Array[] = [];
