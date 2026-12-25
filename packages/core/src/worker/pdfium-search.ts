@@ -6,6 +6,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { expandDegenerateRect } from "./pdfium-search-rects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -100,11 +101,24 @@ function collectMatchRects(
       continue;
     }
     const base = rectPtr >> 3;
-    const left = pdfium.HEAPF64[base];
-    const top = pdfium.HEAPF64[base + 1];
-    const right = pdfium.HEAPF64[base + 2];
-    const bottom = pdfium.HEAPF64[base + 3];
-    rects.push(pdfRectToNormalized(pdfium, page, left, top, right, bottom, pageInfo));
+    const rawL = pdfium.HEAPF64[base] ?? 0;
+    const rawT = pdfium.HEAPF64[base + 1] ?? 0;
+    const rawR = pdfium.HEAPF64[base + 2] ?? 0;
+    const rawB = pdfium.HEAPF64[base + 3] ?? 0;
+    const fixed = expandDegenerateRect(
+      pdfium,
+      textPage,
+      startIndex,
+      count,
+      rawL,
+      rawT,
+      rawR,
+      rawB,
+      rectPtr,
+    );
+    rects.push(
+      pdfRectToNormalized(pdfium, page, fixed.left, fixed.top, fixed.right, fixed.bottom, pageInfo),
+    );
   }
   return mergeAdjacentLineRects(rects);
 }

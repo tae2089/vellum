@@ -116,6 +116,7 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
         }
         return 1;
       },
+      _FPDFPath_CountSegments: () => 5,
       _FPDFPage_RemoveObject: removeObj,
       _FPDFPageObj_Destroy: () => {},
       _FPDFPageObj_CreateNewRect: () => 99,

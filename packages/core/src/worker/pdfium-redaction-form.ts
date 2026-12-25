@@ -1,6 +1,8 @@
 import { VellumError } from "../errors.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { pdfBoxesIntersect } from "./pdfium-redaction.js";
+import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
+import { readSafeCharBox } from "./pdfium-redaction-text.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -248,29 +250,17 @@ export function assertNoTextRemainsInBoxes(
   }
   const textPage = pdfium._FPDFText_LoadPage(page);
   if (!textPage) return;
-  const charBoxPtr = checkedMalloc(pdfium, 32, "redaction verify char box");
+  const charBoxPtr = checkedMalloc(pdfium, 48, "redaction verify char box");
   try {
     const count = pdfium._FPDFText_CountChars(textPage);
     for (let i = 0; i < count; i++) {
       const code = pdfium._FPDFText_GetUnicode(textPage, i);
       if (code <= 0x20) continue;
       if (/\s/.test(String.fromCodePoint(code))) continue;
-      const ok = pdfium._FPDFText_GetCharBox(
-        textPage,
-        i,
-        charBoxPtr,
-        charBoxPtr + 8,
-        charBoxPtr + 16,
-        charBoxPtr + 24,
-      );
-      if (!ok) continue;
-      const base = charBoxPtr >> 3;
-      const left = pdfium.HEAPF64[base];
-      const right = pdfium.HEAPF64[base + 1];
-      const bottom = pdfium.HEAPF64[base + 2];
-      const top = pdfium.HEAPF64[base + 3];
-      const cx = (left + right) / 2;
-      const cy = (bottom + top) / 2;
+      const box = readSafeCharBox(pdfium as PartialRedactPdfiumModule, textPage, i, charBoxPtr);
+      if (!box) continue;
+      const cx = (box.left + box.right) / 2;
+      const cy = (box.bottom + box.top) / 2;
       if (boxes.some((b) => cx >= b.left && cx <= b.right && cy >= b.bottom && cy <= b.top)) {
         throw new VellumError(
           "PAGE_OPERATION_FAILED",
