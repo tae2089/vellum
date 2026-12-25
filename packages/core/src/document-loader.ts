@@ -122,7 +122,12 @@ async function probeRangeHead(
   urlStr: string,
   options: LoadDocumentOptions | undefined,
   chunkSize: number,
-): Promise<{ total: number; mimeType: string; contentDisposition: string | null } | null> {
+): Promise<{
+  total: number;
+  mimeType: string;
+  contentDisposition: string | null;
+  etag: string | null;
+} | null> {
   let headRes: Response;
   try {
     headRes = await fetch(urlStr, { ...buildRequestInit(options), method: "HEAD" });
@@ -145,6 +150,7 @@ async function probeRangeHead(
     total,
     mimeType: headRes.headers.get("content-type") || "",
     contentDisposition: headRes.headers.get("content-disposition"),
+    etag: headRes.headers.get("etag"),
   };
 }
 
@@ -179,6 +185,7 @@ async function fetchSingleRangeChunk(
   chunk: { start: number; end: number },
   total: number,
   maxBytes: number,
+  expectedEtag?: string | null,
 ): Promise<Uint8Array | null> {
   const rangeRes = await fetch(urlStr, {
     ...buildRequestInit(options),
@@ -186,6 +193,8 @@ async function fetchSingleRangeChunk(
     headers: mergeHeaders(options?.headers, { range: `bytes=${chunk.start}-${chunk.end}` }),
   });
   if (rangeRes.status !== 206) return null;
+  const resEtag = rangeRes.headers.get("etag");
+  if (expectedEtag && resEtag && resEtag !== expectedEtag) return null;
   const data = new Uint8Array(await rangeRes.arrayBuffer());
   if (
     data.byteLength === 0 ||
@@ -209,7 +218,7 @@ async function tryRangeDownload(
 
   const head = await probeRangeHead(urlStr, options, chunkSize);
   if (!head) return null;
-  const { total, mimeType, contentDisposition } = head;
+  const { total, mimeType, contentDisposition, etag } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
   const buffer = new Uint8Array(total);
   const chunks = buildRangeChunks(total, chunkSize);
@@ -235,6 +244,7 @@ async function tryRangeDownload(
           chunk,
           total,
           maxBytes,
+          etag,
         );
         if (!data) {
           fallback = true;

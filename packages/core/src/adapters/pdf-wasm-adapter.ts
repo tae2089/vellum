@@ -39,6 +39,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   private pages: PageInfo[] = [];
   private loaded = false;
   private docGeneration = 0;
+  private activeLoad: Promise<DocumentInfo> | null = null;
 
   get tileCacheSize(): number {
     return this.tileCache.size;
@@ -63,6 +64,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     viewport: ViewportBounds,
     options: RenderOptions & TileScheduleOptions,
   ): Promise<number> {
+    if (this.activeLoad) await this.activeLoad.catch(() => undefined);
     this.ensureLoaded();
     const gen = this.docGeneration;
     return renderPdfWasmPageTiles(
@@ -105,17 +107,27 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     const assetsPath = options.assetsPath ?? "/vellum-assets";
     const wasmBaseUrl = resolveWasmBaseUrl(assetsPath);
 
+    this.loaded = false;
     this.invalidateTiles();
-    await this.workerClient.init(wasmBaseUrl);
-    const docInfo = await this.workerClient.open(
-      source.bytes,
-      source.fileName,
-      options.password,
-      source.transferable === true,
-    );
-    this.pages = docInfo.pages;
-    this.loaded = true;
-    return docInfo;
+    const loadTask = (async () => {
+      await this.workerClient.init(wasmBaseUrl);
+      const docInfo = await this.workerClient.open(
+        source.bytes,
+        source.fileName,
+        options.password,
+        source.transferable === true,
+      );
+      this.invalidateTiles();
+      this.pages = docInfo.pages;
+      this.loaded = true;
+      return docInfo;
+    })();
+    this.activeLoad = loadTask;
+    try {
+      return await loadTask;
+    } finally {
+      if (this.activeLoad === loadTask) this.activeLoad = null;
+    }
   }
 
   async renderPage(
@@ -123,9 +135,11 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     canvas: HTMLCanvasElement,
     options: RenderOptions,
   ): Promise<void> {
+    if (this.activeLoad) await this.activeLoad.catch(() => undefined);
     if (!this.loaded) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     }
+    const gen = this.docGeneration;
     const pageInfo = this.pages[pageIndex];
     if (!pageInfo) {
       throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
@@ -163,7 +177,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       signal: options.signal,
       tag: `render:${pageIndex}`,
     });
-    if (options.signal?.aborted) return;
+    if (options.signal?.aborted || this.docGeneration !== gen) return;
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.putImageData(new ImageData(pixels, pixelWidth, pixelHeight), 0, 0);

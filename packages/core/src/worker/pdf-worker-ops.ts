@@ -1,7 +1,11 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "../compliance.js";
+import { encryptPdfBytes } from "../pdf-encryption.js";
+import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
+import { decryptToPlainBytes, resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
@@ -86,6 +90,7 @@ export function runWorkerConvertToPdfA2b(
 export function readCurrentDocBytes(
   runtime: PdfiumRuntime,
   redactedFieldNames?: ReadonlySet<string>,
+  options?: { allowEncryptedSkipScrub?: boolean },
 ): Uint8Array {
   let bytes: Uint8Array;
   if (typeof runtime.requireDoc === "function") {
@@ -97,14 +102,45 @@ export function readCurrentDocBytes(
   } else {
     bytes = runtime.readDocBytes();
   }
-  return redactedFieldNames && redactedFieldNames.size > 0
-    ? scrubRedactedFieldValues(bytes, redactedFieldNames)
-    : bytes;
+  const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
+  if (!redactedFieldNames || !hasRedactions) return bytes;
+  const isEnc = hasTrailerEncryptEntry(decodeRawLatin1(bytes));
+  if (isEnc && options?.allowEncryptedSkipScrub) return bytes;
+  return scrubRedactedFieldValues(bytes, redactedFieldNames);
+}
+
+function runWorkerOptimizeLive(
+  runtime: PdfiumRuntime,
+  options: PdfOptimizeOptions | undefined,
+  redactedFieldNames?: ReadonlySet<string>,
+) {
+  const bytes = readCurrentDocBytes(runtime, redactedFieldNames, { allowEncryptedSkipScrub: true });
+  const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
+  if (redactedFieldNames && hasRedactions && hasTrailerEncryptEntry(decodeRawLatin1(bytes))) {
+    const { pdfium, docHandle } = runtime.requireDoc();
+    const pwd = runtime.getPassword();
+    const reEncryptOpts = resolveScrubReEncryptOptions(bytes, pwd, undefined);
+    const plain = scrubRedactedFieldValues(
+      decryptToPlainBytes(pdfium, docHandle, bytes, pwd),
+      redactedFieldNames,
+    );
+    const opt = optimizePdfBytes(plain, options);
+    const reEnc = encryptPdfBytes(opt.bytes, reEncryptOpts).bytes;
+    return {
+      pdfBytes: toTransferableBuffer(reEnc),
+      originalSize: bytes.byteLength,
+      optimizedSize: reEnc.byteLength,
+      removedObjectCount: opt.removedObjectCount,
+      deduplicatedStreamCount: opt.deduplicatedStreamCount ?? 0,
+      linearized: opt.linearized,
+    };
+  }
+  return runWorkerOptimizeDocument(bytes, options);
 }
 
 /**
  * Handles Worker-offloaded heavy PDF operations (`validateCompliance`, `optimizeDocument`,
- * `convertToPdfA2b`) using zero-copy `Transferable` buffers and scrubbed live bytes (#431, #531).
+ * `convertToPdfA2b`) using zero-copy `Transferable` buffers and scrubbed live bytes (#431, #531, #685).
  */
 export function handlePdfWorkerOffloadOp(
   runtime: PdfiumRuntime,
@@ -113,28 +149,25 @@ export function handlePdfWorkerOffloadOp(
   redactedFieldNames?: ReadonlySet<string>,
 ): boolean {
   if (request.type === "validateCompliance") {
-    const report = runWorkerValidateCompliance(
-      runtime.getCore(),
-      readCurrentDocBytes(runtime, redactedFieldNames),
-    );
+    const bytes = readCurrentDocBytes(runtime, redactedFieldNames, {
+      allowEncryptedSkipScrub: true,
+    });
+    const report = runWorkerValidateCompliance(runtime.getCore(), bytes);
     postMessage({ id: request.id, ok: true, type: "validateCompliance", report });
     return true;
   }
   if (request.type === "optimizeDocument") {
-    const result = runWorkerOptimizeDocument(
-      readCurrentDocBytes(runtime, redactedFieldNames),
-      request.options,
-    );
+    const result = runWorkerOptimizeLive(runtime, request.options, redactedFieldNames);
     postMessage({ id: request.id, ok: true, type: "optimizeDocument", ...result }, [
       result.pdfBytes,
     ]);
     return true;
   }
   if (request.type === "convertToPdfA2b") {
-    const result = runWorkerConvertToPdfA2b(
-      readCurrentDocBytes(runtime, redactedFieldNames),
-      request.options,
-    );
+    const bytes = readCurrentDocBytes(runtime, redactedFieldNames, {
+      allowEncryptedSkipScrub: true,
+    });
+    const result = runWorkerConvertToPdfA2b(bytes, request.options);
     postMessage({ id: request.id, ok: true, type: "convertToPdfA2b", ...result }, [
       result.pdfBytes,
     ]);

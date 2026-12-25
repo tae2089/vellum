@@ -169,6 +169,10 @@ export class VellumEngine {
       signal: overrides?.signal,
     });
   }
+  supportsTiledRendering(): boolean {
+    return typeof this.activeAdapter?.renderPageTiles === "function";
+  }
+
   renderPageTiles(
     p: number,
     c: HTMLCanvasElement,

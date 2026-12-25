@@ -63,12 +63,15 @@ function runDeletePage(pageIndex: number) {
 
 function runMergeDocument(bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  const originalBytes = runtime.readDocBytes();
-  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(originalBytes));
+  // Snapshot LIVE document bytes (including applied redactions/page deletions/edits) before merge (#681).
+  const preMergeBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
+  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(preMergeBytes));
+  let mutated = false;
   try {
     const firstBm = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
     const destOutlines = firstBm ? collectOutline(pdfium, docHandle, firstBm) : [];
     const srcOutlines = mergePdfDocument(pdfium, docHandle, new Uint8Array(bytes), pageCount);
+    mutated = true;
     const combinedOutlines = [...destOutlines, ...srcOutlines];
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     if (isEncrypted) {
@@ -77,7 +80,7 @@ function runMergeDocument(bytes: ArrayBuffer) {
           pdfium,
           docHandle,
           saved,
-          originalBytes,
+          preMergeBytes,
           runtime.getPassword(),
           combinedOutlines,
           ensureAcroFormInPdf,
@@ -93,7 +96,7 @@ function runMergeDocument(bytes: ArrayBuffer) {
     runtime.invalidateSearchIndex();
     return runtime.refreshDocumentInfo();
   } catch (err) {
-    runtime.reloadPdfBytesPreservingState(originalBytes);
+    if (mutated) runtime.reloadPdfBytesPreservingState(preMergeBytes);
     throw err;
   }
 }

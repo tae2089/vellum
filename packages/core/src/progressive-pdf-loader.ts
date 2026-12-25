@@ -63,6 +63,7 @@ export class ProgressivePdfLoader {
     state: ProgressiveAvailabilityState,
   ) => void;
   private availableRanges: ByteRangeSegment[] = [];
+  private generation = 0;
   private totalBytes = 0;
   private linearized = false;
   private rangeSupported = false;
@@ -81,7 +82,9 @@ export class ProgressivePdfLoader {
     if (this.initialized) {
       return this.getState();
     }
+    const gen = this.generation;
     const initResult = await this.reader.init();
+    if (this.generation !== gen) return this.getState();
     this.totalBytes = initResult.totalSize;
     this.linearized = initResult.linearized;
     this.rangeSupported = initResult.rangeSupported;
@@ -92,6 +95,7 @@ export class ProgressivePdfLoader {
       : this.totalBytes;
     const firstChunk =
       initialLength > 0 ? await this.reader.readSlice(0, initialLength) : new Uint8Array(0);
+    if (this.generation !== gen) return this.getState();
     if (firstChunk.byteLength > 0) {
       this.markAvailable(0, firstChunk.byteLength);
     }
@@ -104,21 +108,14 @@ export class ProgressivePdfLoader {
   }
 
   isRangeAvailable(offset: number, size: number): boolean {
-    if (size <= 0) return true;
-    if (this.totalBytes <= 0 || offset < 0) return false;
-    const targetStart = Math.floor(offset);
-    const targetEnd = targetStart + Math.ceil(size);
-    if (targetEnd > this.totalBytes) return false;
-    if (this.fallbackToFullGet) {
-      return this.reader.getStats().fallbackLoaded;
-    }
-    return this.availableRanges.some((seg) => seg.start <= targetStart && seg.end >= targetEnd);
+    return this.reader.hasCachedRange(offset, size);
   }
 
   async fetchRange(offset: number, length: number): Promise<Uint8Array> {
     if (!this.initialized) {
       await this.init();
     }
+    const gen = this.generation;
     const start = Math.max(0, Math.floor(offset));
     const reqLen = Math.max(0, Math.ceil(length));
     if (reqLen === 0 || start >= this.totalBytes) {
@@ -126,6 +123,7 @@ export class ProgressivePdfLoader {
     }
     const clampedLen = Math.min(reqLen, this.totalBytes - start);
     const slice = await this.reader.readSlice(start, clampedLen);
+    if (this.generation !== gen) return new Uint8Array(0);
     const stats = this.reader.getStats();
     if (stats.fallbackLoaded) {
       this.rangeSupported = false;
@@ -148,7 +146,7 @@ export class ProgressivePdfLoader {
       rangeSupported: this.rangeSupported,
       fallbackToFullGet: this.fallbackToFullGet,
       firstPageReady: this.firstPageReady,
-      availableRanges: this.availableRanges.map((seg) => ({ ...seg })),
+      availableRanges: this.reader.getCachedRanges(),
     };
   }
 
@@ -165,6 +163,7 @@ export class ProgressivePdfLoader {
   }
 
   clear(): void {
+    this.generation += 1;
     this.reader.clear();
     this.availableRanges = [];
     this.totalBytes = 0;

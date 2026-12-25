@@ -1,3 +1,5 @@
+import { verifyAes256UserPassword } from "./pdf-aes-crypto.js";
+import { computeFileEncryptionKey, computeUserEntry } from "./pdf-crypto.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import type { PdfEncryptionAlgorithm, PdfEncryptionOptions } from "./types.js";
@@ -61,4 +63,61 @@ export function inspectPdfEncryption(pdfBytes: Uint8Array): OriginalEncryptionIn
     permissions.annotate
   );
   return { algorithm, permissions, permissionFlags, hasRestrictions };
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/\s+/g, "");
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+/**
+ * Returns `true` when an encrypted PDF was opened with the owner password instead of
+ * the user password, so callers never silently replace the user password with the owner
+ * password during re-encryption (#682).
+ */
+export function isOpenedWithOwnerPassword(
+  pdfBytes: Uint8Array,
+  password: string | undefined,
+): boolean {
+  if (!password) return false;
+  const fullText = decodeRawLatin1(pdfBytes);
+  const encRef = [...fullText.matchAll(/\/Encrypt\s+(\d+)\s+\d+\s+R/g)].at(-1)?.[1];
+  if (!encRef) return false;
+  const encObjNum = Number.parseInt(encRef, 10);
+  const objects = parseIndirectObjects(pdfBytes);
+  let dictText = "";
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const obj = objects[i];
+    if (obj?.objectNumber === encObjNum) {
+      dictText = decodeRawLatin1(obj.bodyBytes);
+      break;
+    }
+  }
+  if (!dictText) return false;
+  const algorithm = detectEncryptionAlgorithm(dictText);
+  const uHex = /\/U\s*<([0-9A-Fa-f\s]+)>/.exec(dictText)?.[1];
+  if (!uHex) return false;
+  const uBytes = hexToBytes(uHex);
+  if (algorithm === "aes-256") {
+    return !verifyAes256UserPassword(password, uBytes);
+  }
+  const oHex = /\/O\s*<([0-9A-Fa-f\s]+)>/.exec(dictText)?.[1];
+  const idHex = [...fullText.matchAll(/\/ID\s*\[\s*<([0-9A-Fa-f\s]+)>/g)].at(-1)?.[1];
+  if (!oHex || !idHex) return false;
+  const pMatch = /\/P\s+(-?\d+)/.exec(dictText);
+  const pFlags = pMatch?.[1] ? Number.parseInt(pMatch[1], 10) | 0 : -4;
+  const ownerBytes = hexToBytes(oHex);
+  const docId = hexToBytes(idHex).subarray(0, 16);
+  const expectedU = computeUserEntry(
+    computeFileEncryptionKey(password, ownerBytes, pFlags, docId),
+    docId,
+  );
+  for (let i = 0; i < 16; i++) {
+    if ((expectedU[i] ?? 0) !== (uBytes[i] ?? 0)) return true;
+  }
+  return false;
 }

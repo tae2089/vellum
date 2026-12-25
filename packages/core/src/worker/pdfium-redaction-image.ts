@@ -1,10 +1,12 @@
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
-import { readPageCropBox } from "./pdfium-redaction-type3.js";
+import {
+  compositeMaskedImageRedaction,
+  hasTransparentOrMaskImage,
+} from "./pdfium-redaction-smask.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_BITMAP_BGRA = 4;
-const FPDF_BITMAP_GRAY = 1;
 
 export type PartialRedactionOutcome = "redacted" | "untouched" | "fallback-remove";
 
@@ -48,10 +50,7 @@ function invertMatrix(
   return (x: number, y: number) => {
     const dx = x - m.e;
     const dy = y - m.f;
-    return {
-      u: (m.d * dx - m.c * dy) / det,
-      v: (-m.b * dx + m.a * dy) / det,
-    };
+    return { u: (m.d * dx - m.c * dy) / det, v: (-m.b * dx + m.a * dy) / det };
   };
 }
 
@@ -107,9 +106,7 @@ function computePixelBoundsForBox(
 }
 
 function fillPixelBlack(heap: Uint8Array, px: number, bpp: number): void {
-  for (let c = 0; c < bpp; c++) {
-    heap[px + c] = bpp === 4 && c === 3 ? 255 : 0;
-  }
+  for (let c = 0; c < bpp; c++) heap[px + c] = bpp === 4 && c === 3 ? 255 : 0;
 }
 
 function blackenPixelsForBox(
@@ -208,116 +205,6 @@ function verifyBlackenedPixels(
   }
 }
 
-function isMaskMetadata(pdfium: PartialRedactPdfiumModule, obj: number, page: number): boolean {
-  if (!page || typeof pdfium._FPDFImageObj_GetImageMetadata !== "function") return false;
-  const metaPtr = checkedMalloc(pdfium, 28, "img metadata");
-  try {
-    if (!pdfium._FPDFImageObj_GetImageMetadata(obj, page, metaPtr)) return false;
-    const bpp = (pdfium.HEAP32[(metaPtr + 16) >> 2] ?? 0) >>> 0;
-    const colorspace = pdfium.HEAP32[(metaPtr + 20) >> 2] ?? -1;
-    return bpp === 1 || colorspace === 0;
-  } finally {
-    pdfium._free(metaPtr);
-  }
-}
-
-function hasAnyTransparentPixel(
-  heap: Uint8Array,
-  srcBuf: number,
-  w: number,
-  h: number,
-  stride: number,
-): boolean {
-  for (let y = 0; y < h; y++) {
-    const row = srcBuf + y * stride;
-    for (let x = 0; x < w; x++) {
-      if ((heap[row + x * 4 + 3] ?? 255) < 255) return true;
-    }
-  }
-  return false;
-}
-
-function hasTransparentOrMaskImage(
-  pdfium: PartialRedactPdfiumModule,
-  obj: number,
-  page: number,
-  format: number,
-  w: number,
-  h: number,
-  stride: number,
-  srcBuf: number,
-): boolean {
-  if (pdfium._FPDFPageObj_HasTransparency?.(obj) === 1 || format === FPDF_BITMAP_GRAY) return true;
-  if (isMaskMetadata(pdfium, obj, page)) return true;
-  return format === FPDF_BITMAP_BGRA && hasAnyTransparentPixel(pdfium.HEAPU8, srcBuf, w, h, stride);
-}
-
-function compositeMaskedImageRedaction(
-  pdfium: PartialRedactPdfiumModule,
-  page: number,
-  obj: number,
-  objBox: PdfBox,
-  boxes: PdfBox[],
-): PartialRedactionOutcome {
-  if (
-    !page ||
-    typeof pdfium._FPDF_RenderPageBitmap !== "function" ||
-    typeof pdfium._FPDFImageObj_SetMatrix !== "function" ||
-    typeof pdfium._FPDFImageObj_SetBitmap !== "function"
-  ) {
-    return "fallback-remove";
-  }
-  const [cx0, cy0, cx1, cy1] = readPageCropBox(pdfium, page, {
-    pageIndex: 0,
-    width: objBox.right,
-    height: objBox.top,
-    rotation: 0,
-  });
-  const pageW = Math.max(1, cx1 - cx0);
-  const pageH = Math.max(1, cy1 - cy0);
-  const objW = Math.max(1, objBox.right - objBox.left);
-  const objH = Math.max(1, objBox.top - objBox.bottom);
-  const w = Math.max(1, Math.min(2048, Math.round(objW * 2)));
-  const h = Math.max(1, Math.min(2048, Math.round(objH * 2)));
-  const stride = w * 4;
-  const fullPtr = checkedMalloc(pdfium, stride * h, "smask composite bmp");
-  const bmp = pdfium._FPDFBitmap_CreateEx(w, h, FPDF_BITMAP_BGRA, fullPtr, stride);
-  if (!bmp) {
-    pdfium._free(fullPtr);
-    return "fallback-remove";
-  }
-  try {
-    const mat: AffineMatrix = { a: objW, b: 0, c: 0, d: objH, e: objBox.left, f: objBox.bottom };
-    const inv = invertMatrix(mat);
-    if (!inv) return "fallback-remove";
-    pdfium._FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
-    const scaleX = w / objW;
-    const scaleY = h / objH;
-    const startX = Math.round(-(objBox.left - cx0) * scaleX);
-    const startY = Math.round(-(cy1 - objBox.top) * scaleY);
-    // Render without page rotation flag (0) so page coords align with CropBox (cx0..cx1, cy0..cy1).
-    const rot = (pdfium._FPDFPage_GetRotation?.(page) ?? 0) & 3;
-    const renderRot = (4 - rot) & 3;
-    pdfium._FPDF_RenderPageBitmap(
-      bmp,
-      page,
-      startX,
-      startY,
-      Math.round(pageW * scaleX),
-      Math.round(pageH * scaleY),
-      renderRot,
-      0,
-    );
-    blackenPixelsWithMatrix(pdfium.HEAPU8, fullPtr, w, h, stride, mat, inv, boxes);
-    if (!pdfium._FPDFImageObj_SetBitmap(0, 0, obj, bmp)) return "fallback-remove";
-    pdfium._FPDFImageObj_SetMatrix(obj, mat.a, mat.b, mat.c, mat.d, mat.e, mat.f);
-    return "redacted";
-  } finally {
-    pdfium._FPDFBitmap_Destroy(bmp);
-    pdfium._free(fullPtr);
-  }
-}
-
 function hasImageBitmapApis(pdfium: PartialRedactPdfiumModule): boolean {
   return (
     typeof pdfium._FPDFImageObj_GetBitmap === "function" &&
@@ -362,8 +249,7 @@ function redactOpaqueBitmap(
 
 /**
  * Redacts overlapping pixels inside an image object using its actual affine CTM
- * (handles flips, 90°/180°/270° rotations, and skews — #640), and composites
- * SMask/ImageMask images so alpha and stamp colors stay intact (#657).
+ * (#640), and composites SMask/ImageMask images so transparency stays intact (#657, #693).
  */
 export function redactImageObjectWithMatrix(
   pdfium: PartialRedactPdfiumModule,
@@ -371,6 +257,7 @@ export function redactImageObjectWithMatrix(
   objBox: PdfBox,
   boxes: PdfBox[],
   page = 0,
+  docHandle = 0,
 ): PartialRedactionOutcome {
   if (!hasImageBitmapApis(pdfium) || objBox.right <= objBox.left || objBox.top <= objBox.bottom) {
     return "fallback-remove";
@@ -386,8 +273,20 @@ export function redactImageObjectWithMatrix(
     const srcBuf = pdfium._FPDFBitmap_GetBuffer?.(srcBmp) ?? 0;
     const format = pdfium._FPDFBitmap_GetFormat?.(srcBmp) ?? FPDF_BITMAP_BGRA;
     if (w <= 0 || h <= 0 || stride <= 0 || !srcBuf) return "fallback-remove";
-    if (hasTransparentOrMaskImage(pdfium, obj, page, format, w, h, stride, srcBuf)) {
-      return compositeMaskedImageRedaction(pdfium, page, obj, objBox, boxes);
+    if (hasTransparentOrMaskImage(pdfium, obj, page, docHandle, format, w, h, stride, srcBuf)) {
+      return compositeMaskedImageRedaction(
+        pdfium,
+        page,
+        obj,
+        objBox,
+        boxes,
+        (heap, ptr, bw, bh, bStride, m, targetBoxes) => {
+          const mInv = invertMatrix(m);
+          return mInv
+            ? blackenPixelsWithMatrix(heap, ptr, bw, bh, bStride, m, mInv, targetBoxes)
+            : 0;
+        },
+      );
     }
     return redactOpaqueBitmap(pdfium, obj, srcBuf, w, h, stride, format, mat, inv, boxes);
   } finally {

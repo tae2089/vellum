@@ -65,6 +65,18 @@ export function setBoundedMetadata<V>(
   pruneMetadataMap(map, maxEntries, protectedKeys);
 }
 
+/** Returns true only when zoom meets the tiling threshold AND the active adapter supports tiled rendering (#663). */
+export function isTiledRenderActive(engine: {
+  getState?: () => { zoom: number };
+  supportsTiledRendering?: () => boolean;
+  renderPageTiles?: unknown;
+}): boolean {
+  if ((engine.getState?.().zoom ?? 1) < TILED_RENDER_ZOOM_THRESHOLD) return false;
+  return typeof engine.supportsTiledRendering === "function"
+    ? engine.supportsTiledRendering()
+    : typeof engine.renderPageTiles === "function";
+}
+
 /** Dispatches either high-zoom tiled rendering or standard full-page rendering. */
 export async function renderSlotWithEngine(
   engine: {
@@ -86,9 +98,8 @@ export async function renderSlotWithEngine(
   canvas: HTMLCanvasElement,
   signal: AbortSignal,
 ): Promise<void> {
-  const zoom = engine.getState?.().zoom ?? 1;
   const bounds =
-    zoom >= TILED_RENDER_ZOOM_THRESHOLD && typeof engine.renderPageTiles === "function"
+    isTiledRenderActive(engine) && typeof engine.renderPageTiles === "function"
       ? computeSlotViewportBounds(slot)
       : null;
   if (bounds && typeof engine.renderPageTiles === "function") {
