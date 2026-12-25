@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { replaceDocument } from "./replace-document";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -84,7 +85,7 @@ test("applies permanent PDF redaction, blocks text recovery on reload, and handl
   expect(savedBytes.length).toBeGreaterThan(1000);
   expect(Buffer.from(savedBytes.slice(0, 5)).toString("ascii")).toBe("%PDF-");
 
-  await viewer.locator("#file-picker").setInputFiles({
+  await replaceDocument(viewer, {
     name: "redacted.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(savedBytes),
