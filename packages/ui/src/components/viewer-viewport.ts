@@ -267,7 +267,7 @@ export function renderViewerViewport(
     );
     const renderSlot = (page: PageInfo) => html`
         <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}>
-          <canvas></canvas>
+          <canvas width="0" height="0"></canvas>
           ${renderSearchHighlightLayer(
             search.getMatchesForPage(page.pageIndex),
             search.activeIndex,

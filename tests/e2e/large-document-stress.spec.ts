@@ -65,6 +65,11 @@ test("handles 120-page PDF while enforcing LRU canvas cache cap (<= 14)", async 
     { timeout: 15_000 },
   );
 
+  // Offscreen slots reserve layout space without allocating a default 300 × 150 bitmap.
+  const placeholder = viewer.locator(".page-slot canvas").last();
+  await expect(placeholder).toHaveJSProperty("width", 0);
+  await expect(placeholder).toHaveJSProperty("height", 0);
+
   for (const targetPage of [35, 70, 105, 120]) {
     await viewer.evaluate((el, p) => {
       const host = el as unknown as { goToPage(pageNumber: number): void };
