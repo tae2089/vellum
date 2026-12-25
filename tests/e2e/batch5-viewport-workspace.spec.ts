@@ -221,6 +221,7 @@ test("#306: loadDocument called immediately after DOM append succeeds and cleari
       }),
     )
     .toBe(true);
+  await expect(page.locator("vellum-viewer .empty-state")).toBeVisible();
 });
 
 test("#311: workspace clears file-loaded tab on + Tab and restores it when switching back", async ({

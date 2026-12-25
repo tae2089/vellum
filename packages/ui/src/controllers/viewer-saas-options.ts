@@ -65,7 +65,8 @@ export function runViewerUpdatedHooks(
   deps: {
     mountRt: {
       initialSrcLoadedInConnect: string | null;
-      lastLoaded: { source: unknown } | null;
+      // A pending URL request supersedes the last successfully loaded file.
+      hasNonStringRequest?: boolean;
     };
     setLimit: (n: number) => void;
     setScrollSync: (enabled: boolean) => void;
@@ -84,7 +85,7 @@ export function runViewerUpdatedHooks(
       },
       (s) => void host.loadDocument(s),
       () => host.clearDocument(),
-      deps.mountRt.lastLoaded !== null && typeof deps.mountRt.lastLoaded.source !== "string",
+      deps.mountRt.hasNonStringRequest,
     );
   }
   if (changed.has("viewerState")) deps.setupObserver(false);

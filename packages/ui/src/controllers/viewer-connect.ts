@@ -17,6 +17,7 @@ export interface ViewerMountRuntime {
   pendingDisconnectDispose: boolean;
   disposedWithDoc: boolean;
   initialSrcLoadedInConnect: string | null;
+  hasNonStringRequest?: boolean;
   lastLoaded: { source: DocumentSource; options?: LoadDocumentOptions } | null;
   setLimit(limit: number): void;
   initEngine(): void;
