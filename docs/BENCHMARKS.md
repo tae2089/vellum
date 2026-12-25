@@ -52,6 +52,15 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 38 — Rust WASM Streaming OOXML (`XLSX`/`DOCX`/`PPTX`) Parser (`#846`–`#850`)
+
+| Component                    | Module                                           | Key Behavior / Budget                                                                                                                    |
+| ---------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Streaming XML Tokenizer**  | `crates/vellum-core/src/xml_stream.rs`           | Zero-DOM byte-slice tokenizer with `MAX_XML_DEPTH = 128`, `MAX_XML_ENTITY_EXPANSIONS = 100_000`, `MAX_XML_INPUT_BYTES = 128 MiB`.        |
+| **XLSX Streaming Parser**    | `crates/vellum-core/src/xlsx_stream.rs`          | Streams `sharedStrings.xml` (skips `<rPh>`) & worksheets with auto row/col indexing, merges, formulas, `XLSX_MAX_TOTAL_CELLS = 200_000`. |
+| **DOCX/PPTX Stream Parsers** | `crates/vellum-core/src/{ooxml,pptx}_stream.rs`  | Streams DOCX paragraphs/styles/tables/image refs and PPTX text boxes/tables/images with EMU→pt layout coordinates.                       |
+| **Office Worker Bridge**     | `packages/core/src/worker/office-wasm-bridge.ts` | Routes XML `>= 64 KiB` to `vellum_core.wasm` via `checkedMalloc` with automatic safe fallback to existing TS parsers on null/OOM/error.  |
+
 ## Phase 23 — Clip-Based Tile Rendering, `FX_FILEAVAIL` Streaming & Tools Hub (`#258`)
 
 | Capability                         | Module                                           | Key Ceiling / Behavior                                                                                                                           |

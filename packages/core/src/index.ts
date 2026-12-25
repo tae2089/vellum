@@ -350,6 +350,7 @@ export {
   isSafeExternalUrl,
   redactUrlForError,
 } from "./url-policy.js";
+export * from "./worker/office-wasm-bridge.js";
 export type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,

@@ -40,7 +40,7 @@ function ensureOfficeWorker(): Worker {
     if (!task) return;
     pending.delete(res.id);
     clearTimeout(task.timer);
-    if (res.ok) task.resolve(res.result);
+    if (res.ok) task.resolve(res.kind === "init-wasm" ? res.loaded : res.result);
     else task.reject(new VellumError(res.code, res.message));
   };
   worker.onerror = () => {
@@ -164,6 +164,14 @@ export function parseXlsxOffThread(
   return canUseSeparateModuleWorker()
     ? runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, fallback)
     : fallback();
+}
+
+export function initOfficeWasmOffThread(wasmBaseUrl: string): Promise<boolean> {
+  if (!canUseSeparateModuleWorker()) return Promise.resolve(false);
+  return dispatchOfficeTask(
+    (id) => ({ req: { id, kind: "init-wasm", wasmBaseUrl }, transfer: [] }),
+    async () => false,
+  );
 }
 
 export function diffRgbaBuffersOffThread(
