@@ -22,7 +22,7 @@ import {
   XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
-import type { XlsxSheet } from "./xlsx-types.js";
+import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -38,7 +38,20 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   private readonly fontLoader: WebFontLoader;
   private pages: SheetPageState[] = [];
   private mappedFont: string | undefined;
+  private hiddenSummary: XlsxHiddenSummary = {
+    hiddenSheets: [],
+    hiddenRowCount: 0,
+    hiddenColCount: 0,
+  };
   private loadEpoch = 0;
+
+  getHiddenContentSummary(): XlsxHiddenSummary {
+    return {
+      hiddenSheets: [...this.hiddenSummary.hiddenSheets],
+      hiddenRowCount: this.hiddenSummary.hiddenRowCount,
+      hiddenColCount: this.hiddenSummary.hiddenColCount,
+    };
+  }
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -86,6 +99,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
     this.mappedFont = nextFont;
     this.pages = nextPages;
+    this.hiddenSummary = wb.hiddenSummary;
     return {
       title: wb.title,
       mimeType: XLSX_MIME,
@@ -146,5 +160,6 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.loadEpoch += 1;
     this.pages = [];
     this.mappedFont = undefined;
+    this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
   }
 }

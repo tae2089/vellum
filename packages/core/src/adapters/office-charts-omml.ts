@@ -119,9 +119,12 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
   };
 }
 
-function chartMaxVal(chart: OoxmlChart): number {
+function chartValueRange(chart: OoxmlChart): { minVal: number; maxVal: number } {
   const nums = chart.series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
-  return Math.max(1, ...nums);
+  const minVal = Math.min(0, ...nums);
+  const maxVal = Math.max(0, ...nums);
+  if (maxVal === minVal) return { minVal: 0, maxVal: 1 };
+  return { minVal, maxVal };
 }
 
 function renderBarChart(
@@ -132,7 +135,17 @@ function renderBarChart(
   w: number,
   h: number,
 ): void {
-  const maxVal = chartMaxVal(chart);
+  const { minVal, maxVal } = chartValueRange(chart);
+  const span = maxVal - minVal;
+  const zeroY = y + (maxVal / span) * h;
+  if (minVal < 0) {
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, zeroY);
+    ctx.lineTo(x + w, zeroY);
+    ctx.stroke();
+  }
   const count = Math.max(1, ...chart.series.map((s) => s.values.length));
   const seriesCount = Math.max(1, chart.series.length);
   const groupW = w / count;
@@ -142,10 +155,11 @@ function renderBarChart(
     for (let s = 0; s < chart.series.length; s++) {
       const val = chart.series[s]?.values[i];
       if (val === undefined || !Number.isFinite(val)) continue;
-      const barH = Math.max(0, (val / maxVal) * h);
+      const barH = (Math.abs(val) / span) * h;
       ctx.fillStyle = CHART_PALETTE[s % CHART_PALETTE.length] ?? "#2563eb";
       const bx = x + i * groupW + groupW * 0.14 + s * barW;
-      ctx.fillRect(bx, y + h - barH, barW, barH);
+      const by = val >= 0 ? zeroY - barH : zeroY;
+      ctx.fillRect(bx, by, barW, barH);
     }
   }
 }
@@ -158,7 +172,8 @@ function renderLineChart(
   w: number,
   h: number,
 ): void {
-  const maxVal = chartMaxVal(chart);
+  const { minVal, maxVal } = chartValueRange(chart);
+  const span = maxVal - minVal;
   for (let s = 0; s < chart.series.length; s++) {
     const values = chart.series[s]?.values ?? [];
     if (values.length === 0) continue;
@@ -174,7 +189,7 @@ function renderLineChart(
         continue;
       }
       const px = x + i * stepX;
-      const py = y + h - (v / maxVal) * h;
+      const py = y + ((maxVal - v) / span) * h;
       if (!started) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
       started = true;

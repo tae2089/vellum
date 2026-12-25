@@ -1,4 +1,10 @@
 import { listZipEntries, readZipEntryBytes } from "../office-zip.js";
+import {
+  computeTableCellKeepSet,
+  extractEmbeddedVisualBlocks,
+  findBalancedTagRange,
+  findTopLevelTagRanges,
+} from "./docx-paragraph-scan.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -48,7 +54,14 @@ export function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-const DOCX_PARAGRAPH_REGEX = /<w:p(\s[^>]*?)?\/>|<w:p(\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+/** Extracts plain text for each top-level `<w:p>` paragraph (including self-closing empty ones) in `word/document.xml`. */
+export function extractDocxParagraphTexts(documentXml: string): string[] {
+  return findTopLevelTagRanges(documentXml, "w:p").map((range) =>
+    range.selfClosing
+      ? ""
+      : extractParagraphPlainText(documentXml.slice(range.openEnd, range.closeStart)),
+  );
+}
 
 function extractParagraphPlainText(inner: string): string {
   const textParts: string[] = [];
@@ -59,18 +72,6 @@ function extractParagraphPlainText(inner: string): string {
     tMatch = tRegex.exec(inner);
   }
   return textParts.join("");
-}
-
-/** Extracts plain text for each `<w:p>` paragraph (including self-closing empty ones) in `word/document.xml`. */
-export function extractDocxParagraphTexts(documentXml: string): string[] {
-  const results: string[] = [];
-  const pRegex = new RegExp(DOCX_PARAGRAPH_REGEX.source, "g");
-  let match = pRegex.exec(documentXml);
-  while (match !== null) {
-    results.push(match[3] !== undefined ? extractParagraphPlainText(match[3]) : "");
-    match = pRegex.exec(documentXml);
-  }
-  return results;
 }
 
 function buildRunXml(edit: DocxParagraphEdit): string {
@@ -102,62 +103,86 @@ function hasStyleEdit(edit: DocxParagraphEdit): boolean {
   );
 }
 
-function rewriteParagraphMatch(
-  full: string,
-  edit: DocxParagraphEdit | undefined,
-  selfAttrs: string | undefined,
-  openAttrs: string | undefined,
-  inner: string | undefined,
-): string {
-  if (!edit || edit.unchanged) return full;
-  if (edit.action === "delete") return "";
-  const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
-  if (edit.text === currentText && !hasStyleEdit(edit)) return full;
-  const pPrMatch = inner ? /<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/.exec(inner) : null;
-  const pPr = applyParagraphAlign(pPrMatch ? pPrMatch[0] : "", edit.align);
-  const attrs = selfAttrs ?? openAttrs ?? "";
-  // Align-only edit preserves existing hyperlinks, drawings, breaks, and inline formatting (#462).
-  const isAlignOnly =
+function isAlignOnlyEdit(edit: DocxParagraphEdit, currentText: string): boolean {
+  return (
     edit.text === currentText &&
     edit.align !== undefined &&
     edit.bold === undefined &&
     edit.italic === undefined &&
-    edit.underline === undefined;
-  if (isAlignOnly) {
+    edit.underline === undefined
+  );
+}
+
+function rewriteParagraphMatch(
+  full: string,
+  edit: DocxParagraphEdit | undefined,
+  attrs: string,
+  inner: string | undefined,
+  keepNonEmptyCell: boolean,
+): string {
+  if (!edit || edit.unchanged) return full;
+  const pPrRange = inner !== undefined ? findBalancedTagRange(inner, "w:pPr") : null;
+  const rawPPr = pPrRange && inner !== undefined ? inner.slice(pPrRange.start, pPrRange.end) : "";
+  if (edit.action === "delete") {
+    return /<w:sectPr\b/.test(rawPPr) || keepNonEmptyCell ? `<w:p${attrs}>${rawPPr}</w:p>` : "";
+  }
+  const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
+  if (edit.text === currentText && !hasStyleEdit(edit)) return full;
+  const pPr = applyParagraphAlign(rawPPr, edit.align);
+  // Align-only edit preserves existing hyperlinks, drawings, breaks, and inline formatting (#462).
+  if (isAlignOnlyEdit(edit, currentText)) {
     if (inner === undefined) return `<w:p${attrs}>${pPr}</w:p>`;
-    const nextInner = pPrMatch
-      ? inner.replace(/<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/, pPr)
+    const nextInner = pPrRange
+      ? `${inner.slice(0, pPrRange.start)}${pPr}${inner.slice(pPrRange.end)}`
       : `${pPr}${inner}`;
     return `<w:p${attrs}>${nextInner}</w:p>`;
   }
-  return `<w:p${attrs}>${pPr}${buildRunXml(edit)}</w:p>`;
+  const preservedVisuals = inner !== undefined ? extractEmbeddedVisualBlocks(inner).join("") : "";
+  return `<w:p${attrs}>${pPr}${buildRunXml(edit)}${preservedVisuals}</w:p>`;
+}
+
+function partitionParagraphEdits(edits: DocxParagraphEdit[]) {
+  const editMap = new Map<number, DocxParagraphEdit>();
+  const deleteIndices = new Set<number>();
+  const added: DocxParagraphEdit[] = [];
+  for (const edit of edits) {
+    if (edit.action === "add") {
+      added.push(edit);
+    } else {
+      editMap.set(edit.index, edit);
+      if (edit.action === "delete") deleteIndices.add(edit.index);
+    }
+  }
+  return { editMap, deleteIndices, added };
 }
 
 /**
- * Applies paragraph updates, additions, and deletions to `word/document.xml` while preserving
- * self-closing empty paragraphs (`#408`), untouched rich XML (`#374`), and paragraph properties (`#376`).
+ * Applies paragraph updates, additions, and deletions to `word/document.xml` using balanced
+ * `<w:p>` / `<w:pPr>` scanning so text boxes, `w:pPrChange`, table cells, and `w:sectPr` stay valid (#482).
  */
 export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagraphEdit[]): string {
-  const editMap = new Map<number, DocxParagraphEdit>();
-  const added: DocxParagraphEdit[] = [];
-  for (const edit of edits) {
-    if (edit.action === "add") added.push(edit);
-    else editMap.set(edit.index, edit);
-  }
+  const { editMap, deleteIndices, added } = partitionParagraphEdits(edits);
 
-  let pIndex = 0;
-  const replaced = documentXml.replace(
-    new RegExp(DOCX_PARAGRAPH_REGEX.source, "g"),
-    (
-      full,
-      selfAttrs: string | undefined,
-      openAttrs: string | undefined,
-      inner: string | undefined,
-    ) => rewriteParagraphMatch(full, editMap.get(pIndex++), selfAttrs, openAttrs, inner),
-  );
+  const paragraphs = findTopLevelTagRanges(documentXml, "w:p");
+  const keepCellSet = computeTableCellKeepSet(documentXml, paragraphs, deleteIndices);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const range = paragraphs[i];
+    if (!range) continue;
+    parts.push(documentXml.slice(cursor, range.start));
+    const full = documentXml.slice(range.start, range.end);
+    const inner = range.selfClosing
+      ? undefined
+      : documentXml.slice(range.openEnd, range.closeStart);
+    parts.push(rewriteParagraphMatch(full, editMap.get(i), range.attrs, inner, keepCellSet.has(i)));
+    cursor = range.end;
+  }
+  parts.push(documentXml.slice(cursor));
+  const replaced = parts.join("");
 
   for (const [idx, edit] of editMap) {
-    if (idx >= pIndex && edit.action !== "delete" && !edit.unchanged) added.push(edit);
+    if (idx >= paragraphs.length && edit.action !== "delete" && !edit.unchanged) added.push(edit);
   }
   if (added.length === 0) return replaced;
   const addedXml = added

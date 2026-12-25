@@ -123,9 +123,10 @@ export class VellumPasswordModalElement extends LitElement {
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
-    if (trapFocusInContainer(this.renderRoot, event, () => this.cancel())) return;
+    // Focus trap and Escape handling live solely on `.password-dialog` to avoid double handling (#490).
     if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       this.submit();
     }
   }

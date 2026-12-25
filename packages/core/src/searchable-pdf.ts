@@ -29,6 +29,7 @@ export class LazyWasmOcrProvider implements OcrProvider {
   private readonly loadRuntime: LazyWasmOcrProviderOptions["loadRuntime"];
   private runtimePromise: Promise<WasmOcrRuntime> | null = null;
   private resolvedRuntime: WasmOcrRuntime | null = null;
+  private generation = 0;
 
   constructor(options: LazyWasmOcrProviderOptions) {
     this.assetsPath = (options.assetsPath ?? "/vellum-assets").replace(/\/+$/, "");
@@ -44,16 +45,25 @@ export class LazyWasmOcrProvider implements OcrProvider {
     const start = Date.now();
     const langs = input.languages?.length ? input.languages : this.languages;
     const trainedDataUrls = this.getTrainedDataUrls(langs);
+    const gen = this.generation;
     if (!this.runtimePromise) {
+      const loadGen = gen;
       this.runtimePromise = this.loadRuntime({
         assetsPath: this.assetsPath,
         trainedDataUrls,
       }).then((rt) => {
+        if (loadGen !== this.generation) {
+          rt.dispose?.();
+          throw new Error("OCR provider was disposed during initialization.");
+        }
         this.resolvedRuntime = rt;
         return rt;
       });
     }
     const runtime = await this.runtimePromise;
+    if (gen !== this.generation) {
+      throw new Error("OCR provider was disposed before recognition.");
+    }
     const words = await runtime.recognize(input, trainedDataUrls);
     return {
       pageIndex: input.pageIndex,
@@ -64,6 +74,7 @@ export class LazyWasmOcrProvider implements OcrProvider {
   }
 
   dispose(): void {
+    this.generation += 1;
     this.resolvedRuntime?.dispose?.();
     this.resolvedRuntime = null;
     this.runtimePromise = null;

@@ -28,7 +28,14 @@ export interface XlsxSheet {
   colWidths: Map<number, number>;
 }
 
+export interface XlsxHiddenSummary {
+  hiddenSheets: string[];
+  hiddenRowCount: number;
+  hiddenColCount: number;
+}
+
 export interface XlsxParsedWorkbook {
   title: string;
   sheets: XlsxSheet[];
+  hiddenSummary: XlsxHiddenSummary;
 }
