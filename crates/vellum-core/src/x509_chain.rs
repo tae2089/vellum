@@ -2,6 +2,7 @@ use crate::x509::{
     CertificateChainReport, LtvStatus, OID_TIMESTAMP_TOKEN, X509CertificateInfo, contains_subslice,
     extract_cms_signer_serial,
 };
+use crate::x509_verify::verify_ordered_chain_crypto;
 
 pub type Asn1DateTime = (u32, u8, u8, u8, u8, u8);
 
@@ -232,6 +233,9 @@ pub fn evaluate_certificate_chain_at(
             linked = false;
             break;
         }
+    }
+    if linked && ordered.len() >= 2 && !cms_der.is_empty() {
+        linked = verify_ordered_chain_crypto(&ordered, cms_der);
     }
 
     let top = &ordered[ordered.len() - 1];

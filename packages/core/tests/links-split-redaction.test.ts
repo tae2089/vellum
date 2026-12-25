@@ -100,6 +100,7 @@ describe("links, page extract & precision redaction", () => {
     const destroyed: number[] = [];
     const formRemoved: number[] = [];
     const pageRemoved: number[] = [];
+    const pageInserted: number[] = [];
 
     // biome-ignore-start lint/style/useNamingConvention: Mock PDFium C ABI symbols
     const mod = {
@@ -144,7 +145,7 @@ describe("links, page extract & precision redaction", () => {
       _FPDFPageObj_CreateNewRect: vi.fn(() => 99),
       _FPDFPageObj_SetFillColor: vi.fn(() => 1),
       _FPDFPath_SetDrawMode: vi.fn(() => 1),
-      _FPDFPage_InsertObject: vi.fn(),
+      _FPDFPage_InsertObject: vi.fn((_p: number, o: number) => pageInserted.push(o)),
       _FPDFPage_GenerateContent: vi.fn(() => 1),
     } as unknown as PdfiumModule;
     // biome-ignore-end lint/style/useNamingConvention: Mock PDFium C ABI symbols
@@ -156,9 +157,11 @@ describe("links, page extract & precision redaction", () => {
       [{ pageIndex: 0, rect: { x: 0, y: 0, width: 0.5, height: 0.2 } }],
     );
     expect(result.removedObjects).toBe(1);
-    expect(formRemoved).toEqual([51]);
-    expect(destroyed).toEqual([51]);
-    expect(pageRemoved).toEqual([]);
+    // Survivor 52 is hoisted to page; wrapper 50 (with hit child 51) is detached and destroyed (#572).
+    expect(formRemoved).toEqual([52]);
+    expect(pageInserted).toContain(52);
+    expect(pageRemoved).toEqual([50]);
+    expect(destroyed).toEqual([50]);
   });
 
   it("redacts all search matches via VellumEngine.redactSearchMatches", async () => {
