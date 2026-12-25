@@ -105,6 +105,7 @@ export class VellumPasswordModalElement extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.password = "";
     this.previousFocus?.focus?.();
   }
 
@@ -119,6 +120,7 @@ export class VellumPasswordModalElement extends LitElement {
   }
 
   private cancel(): void {
+    this.password = "";
     this.dispatchEvent(new CustomEvent("password-cancel", { bubbles: true, composed: true }));
   }
 

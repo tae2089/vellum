@@ -101,8 +101,15 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     else delete this.customFrameDecoder;
   }
 
-  getMetadataTags(): DicomTagEntry[] {
-    return [...this.metadataTags];
+  /** Returns DICOM metadata tags, optionally filtered to specific tag keys like `(0008,0060)` or `00080060` (#919). */
+  getMetadataTags(tagFilter?: readonly string[]): DicomTagEntry[] {
+    if (tagFilter === undefined) return [...this.metadataTags];
+    if (tagFilter.length === 0) return [];
+    const norm = (t: string) => t.replace(/[(),\s]/g, "").toUpperCase();
+    const allow = new Set(tagFilter.map(norm));
+    return this.metadataTags.filter(
+      (entry) => allow.has(norm(entry.tag)) || allow.has(entry.name.toUpperCase()),
+    );
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {

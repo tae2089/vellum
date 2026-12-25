@@ -22,9 +22,23 @@ export class VellumWorkspaceElement extends LitElement {
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
   @property({ type: Boolean, attribute: "split-mode", reflect: true }) splitMode = false;
+  /** Masks document titles across tabs, close aria-labels, and split view headers (#936). */
+  @property({ type: Boolean, attribute: "mask-titles" }) maskTitles = false;
 
   @state() private readonly ws = new WorkspaceState();
   @state() private version = 0;
+  private readonly maskedSlots = new Map<string, number>();
+  private nextMaskedSlot = 1;
+
+  getDisplayTitle(tab: WorkspaceTab): string {
+    if (!this.maskTitles) return tab.title;
+    let slot = this.maskedSlots.get(tab.id);
+    if (slot === undefined) {
+      slot = this.nextMaskedSlot++;
+      this.maskedSlots.set(tab.id, slot);
+    }
+    return this.locale === "ko" ? `문서 ${slot}` : `Document ${slot}`;
+  }
   private readonly tabSources = new Map<
     string,
     WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>
@@ -266,14 +280,14 @@ export class VellumWorkspaceElement extends LitElement {
                 data-tab-id=${tab.id}
                 @click=${() => this.selectTab(tab.id)}
               >
-                <span>${tab.title}</span>
+                <span>${this.getDisplayTitle(tab)}</span>
                 ${
                   this.ws.tabs.length > 1
                     ? html`
                         <button
                           type="button"
                           class="tab-close"
-                          aria-label="Close ${tab.title}"
+                          aria-label="Close ${this.getDisplayTitle(tab)}"
                           @click=${(e: Event) => {
                             e.stopPropagation();
                             this.closeTab(tab.id);
@@ -306,7 +320,7 @@ export class VellumWorkspaceElement extends LitElement {
         <div class="pane" data-pane-wrap="primary">
           ${
             isSplit
-              ? html`<div class="pane-header"><span>Primary: ${primaryTab?.title ?? ""}</span></div>`
+              ? html`<div class="pane-header"><span>Primary: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
               : nothing
           }
           <vellum-viewer
@@ -334,7 +348,7 @@ export class VellumWorkspaceElement extends LitElement {
                     >
                       ${this.ws.tabs.map(
                         (tab) =>
-                          html`<option value=${tab.id} ?selected=${tab.id === secondaryTab?.id}>${tab.title}</option>`,
+                          html`<option value=${tab.id} ?selected=${tab.id === secondaryTab?.id}>${this.getDisplayTitle(tab)}</option>`,
                       )}
                     </select>
                   </div>
