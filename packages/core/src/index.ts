@@ -224,6 +224,8 @@ export {
   rc4Transform,
 } from "./pdf-crypto.js";
 export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
+export { zlibDeflateSync } from "./pdf-flate.js";
+export { bilinearDownsample } from "./pdf-image-optimize.js";
 export {
   applyPdfLayerVisibility,
   extractPdfLayers,
@@ -231,7 +233,7 @@ export {
   PdfLayerController,
   type PdfLayerState,
 } from "./pdf-layers.js";
-export { optimizePdfBytes } from "./pdf-optimizer.js";
+export { optimizePdfBytes, optimizePdfBytesAsync } from "./pdf-optimizer.js";
 export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 export {
   type ExternalPdfSigner,
