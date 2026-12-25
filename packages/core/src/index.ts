@@ -371,3 +371,4 @@ export {
   type XfaFieldItem,
   type XfaFieldType,
 } from "./xfa-parser.js";
+export * from "./xfa-writer.js";

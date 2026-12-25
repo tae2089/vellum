@@ -178,5 +178,7 @@ export const koMessages: VellumMessages = {
     snapIntersection: "교점",
     batesNumbering: "Bates 번호",
     reflowPreviewLines: "리플로우 줄 수",
+    xfaSaveDatasets: "XFA 데이터 저장",
+    xfaEditableNotice: "XFA datasets XML 양방향 편집 모드가 활성화되었습니다.",
   },
 };

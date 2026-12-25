@@ -165,6 +165,8 @@ export interface VellumUiMessages {
   snapIntersection: string;
   batesNumbering: string;
   reflowPreviewLines: string;
+  xfaSaveDatasets: string;
+  xfaEditableNotice: string;
 }
 
 export interface VellumMessages {

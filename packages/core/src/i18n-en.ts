@@ -179,5 +179,7 @@ export const enMessages: VellumMessages = {
     snapIntersection: "Intersection",
     batesNumbering: "Bates Numbering",
     reflowPreviewLines: "Reflow lines",
+    xfaSaveDatasets: "Save XFA Data",
+    xfaEditableNotice: "Bidirectional XFA datasets XML editing is enabled.",
   },
 };
