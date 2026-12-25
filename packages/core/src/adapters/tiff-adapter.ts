@@ -7,8 +7,13 @@ import type {
   RenderOptions,
 } from "../types.js";
 
-import { decodeTiffSamplesToRgba, mergeStripChunks, validateTiffFormat } from "./tiff-decoder.js";
+import { validateTiffFormat } from "./tiff-decoder.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
+import {
+  decodeTiffRgbaAsync,
+  decodeTiffRgbaSync,
+  isSupportedTiffCompression,
+} from "./tiff-tiles.js";
 
 export { applyTiffOrientationRgba };
 
@@ -20,11 +25,15 @@ const TAG_PHOTOMETRIC = 262;
 const TAG_ORIENTATION = 274;
 const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
+const TAG_ROWS_PER_STRIP = 278;
 const TAG_STRIP_BYTE_COUNTS = 279;
 const TAG_PLANAR_CONFIGURATION = 284;
+const TAG_PREDICTOR = 317;
 const TAG_COLOR_MAP = 320;
 const TAG_TILE_WIDTH = 322;
+const TAG_TILE_LENGTH = 323;
 const TAG_TILE_OFFSETS = 324;
+const TAG_TILE_BYTE_COUNTS = 325;
 
 const MAX_TIFF_PAGES = 512;
 const MAX_TIFF_PAGE_PIXELS = 64_000_000;
@@ -51,10 +60,14 @@ export interface TiffPageDescriptor {
   height: number;
   orientation: number;
   compression: number;
+  predictor: number;
   photometric: number;
   planarConfiguration: number;
   samplesPerPixel: number;
   bitsPerSample: number;
+  rowsPerStrip?: number;
+  tileWidth?: number;
+  tileLength?: number;
   colorMap?: number[];
   offsets: number[];
   counts: number[];
@@ -90,6 +103,27 @@ function readIntValues(
   return out;
 }
 
+function readTiffLayout(
+  entries: Map<number, IfdEntry>,
+  getOne: (tag: number, fallback: number) => number,
+  readArr: (tag: number) => number[],
+  height: number,
+) {
+  const isTiled = entries.has(TAG_TILE_WIDTH) && entries.has(TAG_TILE_OFFSETS);
+  const tileWidth = isTiled ? getOne(TAG_TILE_WIDTH, 0) : undefined;
+  const tileLength = isTiled ? getOne(TAG_TILE_LENGTH, tileWidth ?? 0) : undefined;
+  const rowsPerStrip = !isTiled ? getOne(TAG_ROWS_PER_STRIP, height) : undefined;
+  const offsets = readArr(isTiled ? TAG_TILE_OFFSETS : TAG_STRIP_OFFSETS);
+  const counts = readArr(isTiled ? TAG_TILE_BYTE_COUNTS : TAG_STRIP_BYTE_COUNTS);
+  if (offsets.length === 0) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      isTiled ? "TIFF page is missing tile offsets." : "TIFF page is missing strip offsets.",
+    );
+  }
+  return { rowsPerStrip, tileWidth, tileLength, offsets, counts };
+}
+
 function buildIfdDescriptor(
   view: DataView,
   bytes: Uint8Array,
@@ -101,14 +135,16 @@ function buildIfdDescriptor(
     const e = entries.get(tag);
     return e ? (readIntValues(view, bytes, e, littleEndian)[0] ?? fallback) : fallback;
   };
-  if (entries.has(TAG_TILE_WIDTH) || entries.has(TAG_TILE_OFFSETS)) {
-    throw new VellumError("UNSUPPORTED_FORMAT", "Tiled TIFF format is not supported.");
-  }
+  const readArr = (tag: number): number[] => {
+    const e = entries.get(tag);
+    return e ? readIntValues(view, bytes, e, littleEndian) : [];
+  };
   const compression = getOne(TAG_COMPRESSION, 1);
-  if (compression !== 1 && compression !== 32773) {
+  if (!isSupportedTiffCompression(compression)) {
     const label = COMPRESSION_NAMES[compression] ?? `code ${compression}`;
     throw new VellumError("UNSUPPORTED_FORMAT", `Unsupported TIFF compression: ${label}.`);
   }
+  const predictor = getOne(TAG_PREDICTOR, 1);
   const width = getOne(TAG_IMAGE_WIDTH, 1);
   const height = getOne(TAG_IMAGE_LENGTH, 1);
   const pixelCount = width * height;
@@ -134,9 +170,7 @@ function buildIfdDescriptor(
   const rawOrientation = getOne(TAG_ORIENTATION, 1);
   const orientation = rawOrientation >= 1 && rawOrientation <= 8 ? rawOrientation : 1;
   const planarConfiguration = getOne(TAG_PLANAR_CONFIGURATION, 1);
-  const bpsEntry = entries.get(TAG_BITS_PER_SAMPLE);
-  // Per TIFF 6.0 spec, missing BitsPerSample (tag 258) defaults to 1 bit per sample (#678).
-  const bpsValues = bpsEntry ? readIntValues(view, bytes, bpsEntry, littleEndian) : [1];
+  const bpsValues = entries.has(TAG_BITS_PER_SAMPLE) ? readArr(TAG_BITS_PER_SAMPLE) : [1];
   const samplesPerPixel = getOne(TAG_SAMPLES_PER_PIXEL, photometric === 2 ? 3 : 1);
   const bitsPerSample = validateTiffFormat(
     bpsValues,
@@ -144,61 +178,49 @@ function buildIfdDescriptor(
     planarConfiguration,
     samplesPerPixel,
   );
-  const colorMapEntry = entries.get(TAG_COLOR_MAP);
-  const colorMap = colorMapEntry
-    ? readIntValues(view, bytes, colorMapEntry, littleEndian)
-    : undefined;
+  const colorMap = entries.has(TAG_COLOR_MAP) ? readArr(TAG_COLOR_MAP) : undefined;
   const expectedBytes =
     bitsPerSample === 1
       ? Math.ceil(width / 8) * height
       : pixelCount * samplesPerPixel * Math.max(1, Math.ceil(bitsPerSample / 8));
-  const offEntry = entries.get(TAG_STRIP_OFFSETS);
-  const cntEntry = entries.get(TAG_STRIP_BYTE_COUNTS);
-  const offsets = offEntry ? readIntValues(view, bytes, offEntry, littleEndian) : [];
-  const counts = cntEntry ? readIntValues(view, bytes, cntEntry, littleEndian) : [];
-  if (offsets.length === 0) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", "TIFF page is missing strip offsets.");
-  }
+  const layout = readTiffLayout(entries, getOne, readArr, height);
   return {
     width,
     height,
     orientation,
     compression,
+    predictor,
     photometric,
     planarConfiguration,
     samplesPerPixel,
     bitsPerSample,
+    ...(layout.rowsPerStrip ? { rowsPerStrip: layout.rowsPerStrip } : {}),
+    ...(layout.tileWidth && layout.tileLength
+      ? { tileWidth: layout.tileWidth, tileLength: layout.tileLength }
+      : {}),
     ...(colorMap ? { colorMap } : {}),
-    offsets,
-    counts,
+    offsets: layout.offsets,
+    counts: layout.counts,
     expectedBytes,
     littleEndian,
   };
 }
 
-/** Decodes a single TIFF page lazily from its IFD descriptor (#411, #678). */
+/** Decodes a single TIFF page lazily from its IFD descriptor (#411, #678, #731). */
 export function decodeTiffPageDescriptor(
   bytes: Uint8Array,
   desc: TiffPageDescriptor,
 ): TiffPageData {
-  const stripChunks = desc.offsets.map((off, i) => {
-    const len = desc.counts[i] ?? Math.max(0, bytes.length - off);
-    if (off < 0 || off + len > bytes.length) {
-      throw new VellumError("DOCUMENT_OPEN_FAILED", "TIFF strip data exceeds file length.");
-    }
-    return bytes.subarray(off, off + len);
-  });
-  const rawBytes = mergeStripChunks(stripChunks, desc.compression, desc.expectedBytes);
-  const rgba = decodeTiffSamplesToRgba(rawBytes, {
-    width: desc.width,
-    height: desc.height,
-    bitsPerSample: desc.bitsPerSample,
-    samplesPerPixel: desc.samplesPerPixel,
-    photometric: desc.photometric,
-    planarConfiguration: desc.planarConfiguration,
-    littleEndian: desc.littleEndian,
-    ...(desc.colorMap ? { colorMap: desc.colorMap } : {}),
-  });
+  const rgba = decodeTiffRgbaSync(bytes, desc);
+  return applyTiffOrientationRgba(rgba, desc.width, desc.height, desc.orientation);
+}
+
+/** Async TIFF page decoder supporting Deflate/ZIP (8/32946) alongside all sync compressions (#731). */
+export async function decodeTiffPageDescriptorAsync(
+  bytes: Uint8Array,
+  desc: TiffPageDescriptor,
+): Promise<TiffPageData> {
+  const rgba = await decodeTiffRgbaAsync(bytes, desc);
   return applyTiffOrientationRgba(rgba, desc.width, desc.height, desc.orientation);
 }
 
@@ -245,9 +267,17 @@ export function parseTiffIfdDescriptors(bytes: Uint8Array): TiffPageDescriptor[]
   return descriptors;
 }
 
-/** Parses baseline single- and multi-page TIFF binaries (1-bit bilevel, 8-bit, PackBits). */
+/** Parses single- and multi-page TIFF binaries (sync: raw, PackBits, LZW, CCITT G3/G4, tiled). */
 export function parseTiffIfds(bytes: Uint8Array): TiffPageData[] {
   return parseTiffIfdDescriptors(bytes).map((desc) => decodeTiffPageDescriptor(bytes, desc));
+}
+
+/** Parses TIFF binaries asynchronously including Deflate/ZIP (8/32946) compression (#731). */
+export async function parseTiffIfdsAsync(bytes: Uint8Array): Promise<TiffPageData[]> {
+  const descriptors = parseTiffIfdDescriptors(bytes);
+  const out: TiffPageData[] = [];
+  for (const desc of descriptors) out.push(await decodeTiffPageDescriptorAsync(bytes, desc));
+  return out;
 }
 
 export class TiffDocumentAdapter implements DocumentAdapter {
@@ -293,11 +323,11 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     return this.info;
   }
 
-  private getOrDecodePageRgba(pageIndex: number): {
+  private async getOrDecodePageRgba(pageIndex: number): Promise<{
     width: number;
     height: number;
     rgba: Uint8ClampedArray;
-  } {
+  }> {
     const desc = this.descriptors[pageIndex];
     if (!desc || !this.sourceBytes) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", `Invalid TIFF page index: ${pageIndex}`);
@@ -311,7 +341,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
       this.pageCache.set(pageIndex, cached);
       return { width: orientedW, height: orientedH, rgba: cached };
     }
-    const decoded = decodeTiffPageDescriptor(this.sourceBytes, desc);
+    const decoded = await decodeTiffPageDescriptorAsync(this.sourceBytes, desc);
     this.pageCache.set(pageIndex, decoded.rgba);
     if (this.pageCache.size > MAX_TIFF_CACHE_PAGES) {
       const oldest = this.pageCache.keys().next().value;
@@ -325,7 +355,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     canvas: HTMLCanvasElement,
     options: RenderOptions,
   ): Promise<void> {
-    const page = this.getOrDecodePageRgba(pageIndex);
+    const page = await this.getOrDecodePageRgba(pageIndex);
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;

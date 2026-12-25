@@ -67,8 +67,10 @@ export {
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export { PptxDocumentAdapter } from "./adapters/pptx/pptx-adapter.js";
 export {
+  decodeTiffPageDescriptorAsync,
   isTiffMagic,
   parseTiffIfds,
+  parseTiffIfdsAsync,
   TiffDocumentAdapter,
   type TiffPageData,
 } from "./adapters/tiff-adapter.js";

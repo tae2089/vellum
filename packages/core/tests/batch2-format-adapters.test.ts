@@ -302,7 +302,8 @@ describe("Batch 2: Format adapters regression suite", () => {
     const reds = Array.from({ length: 16 }, (_, i) => pages[0]?.rgba[i * 4]);
     expect(reds).toEqual([255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0]);
 
-    for (const comp of [4, 5, 7, 8]) {
+    // JPEG compressions remain unsupported; CCITT G4 (4), LZW (5), Deflate (8) are now supported (#731).
+    for (const comp of [6, 7]) {
       const bad = buildTiff(
         [
           { tag: 256, type: 4, count: 1, value: 2 },
@@ -324,7 +325,7 @@ describe("Batch 2: Format adapters regression suite", () => {
       ],
       new Uint8Array(0),
     );
-    expect(() => parseTiffIfds(tiled)).toThrow(/Tiled TIFF/i);
+    expect(() => parseTiffIfds(tiled)).toThrow(/missing (strip|tile) offsets/i);
   });
 
   it("#404 rejects oversized TIFF dimensions and truncated strip data before huge allocations", () => {
