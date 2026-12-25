@@ -1,4 +1,5 @@
 import {
+  hasTrailerEncryptEntry,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
@@ -141,6 +142,8 @@ async function decodeAttachmentStream(
  * across incremental updates (#498) and decodes `/Filter` arrays properly (#499).
  */
 export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
+  // Never emit garbled ciphertext attachment names/data from encrypted raw bytes (#534).
+  if (hasTrailerEncryptEntry(decodeRawLatin1(bytes))) return [];
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const obj of parseIndirectObjects(bytes)) {
     objMap.set(obj.objectNumber, obj);

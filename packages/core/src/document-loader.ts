@@ -57,8 +57,49 @@ function isValidContentRange(
   return chunkLength === end - start + 1 && chunkLength <= expectedTotal - expectedStart;
 }
 
-function extractFileName(urlStr: string): string {
-  return urlStr.split("?")[0]?.split("/").pop() || "document";
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function extractContentDispositionFilename(header?: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\s]+)/i.exec(header);
+  if (star?.[1]) return safeDecodeSegment(star[1].replace(/^["']|["']$/g, ""));
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(header);
+  if (quoted?.[1]) return safeDecodeSegment(quoted[1]);
+  const bare = /filename\s*=\s*([^;\s]+)/i.exec(header);
+  return bare?.[1] ? safeDecodeSegment(bare[1]) : null;
+}
+
+function extractFileName(urlStr: string, contentDisposition?: string | null): string {
+  const fromHeader = extractContentDispositionFilename(contentDisposition);
+  if (fromHeader) return fromHeader;
+  const raw = urlStr.split("#")[0]?.split("?")[0]?.split("/").pop() || "document";
+  return safeDecodeSegment(raw);
+}
+
+function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
+  const base = (rawMime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base && base !== "application/octet-stream" && base !== "binary/octet-stream") {
+    return rawMime?.trim() || base;
+  }
+  const sniffed = sniffOfficeMimeType(bytes);
+  if (sniffed) return sniffed;
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return "application/pdf";
+  }
+  return base;
 }
 
 function buildRequestInit(options?: LoadDocumentOptions): RequestInit {
@@ -80,7 +121,7 @@ async function probeRangeHead(
   urlStr: string,
   options: LoadDocumentOptions | undefined,
   chunkSize: number,
-): Promise<{ total: number; mimeType: string } | null> {
+): Promise<{ total: number; mimeType: string; contentDisposition: string | null } | null> {
   let headRes: Response;
   try {
     headRes = await fetch(urlStr, { ...buildRequestInit(options), method: "HEAD" });
@@ -99,7 +140,11 @@ async function probeRangeHead(
   if (total > maxBytes) {
     throwSizeLimitExceeded(total, maxBytes);
   }
-  return { total, mimeType: headRes.headers.get("content-type") || "" };
+  return {
+    total,
+    mimeType: headRes.headers.get("content-type") || "",
+    contentDisposition: headRes.headers.get("content-disposition"),
+  };
 }
 
 async function tryRangeDownload(
@@ -112,7 +157,7 @@ async function tryRangeDownload(
 
   const head = await probeRangeHead(urlStr, options, chunkSize);
   if (!head) return null;
-  const { total, mimeType } = head;
+  const { total, mimeType, contentDisposition } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
 
   const buffer = new Uint8Array(total);
@@ -146,7 +191,11 @@ async function tryRangeDownload(
     });
   }
 
-  return { bytes: buffer, fileName: extractFileName(urlStr), mimeType };
+  return {
+    bytes: buffer,
+    fileName: extractFileName(urlStr, contentDisposition),
+    mimeType: resolveMimeType(mimeType, buffer),
+  };
 }
 
 async function readChunksWithLimit(
@@ -217,18 +266,18 @@ export async function resolveDocumentSource(
     const bytes = await readStreamWithProgress(res, options);
     return {
       bytes,
-      fileName: extractFileName(urlStr),
-      mimeType: res.headers.get("content-type") || "",
+      fileName: extractFileName(urlStr, res.headers.get("content-disposition")),
+      mimeType: resolveMimeType(res.headers.get("content-type"), bytes),
     };
   }
   if (typeof File !== "undefined" && source instanceof File) {
     const buf = await source.arrayBuffer();
-    return { bytes: new Uint8Array(buf), fileName: source.name, mimeType: source.type || "" };
+    const bytes = new Uint8Array(buf);
+    return { bytes, fileName: source.name, mimeType: resolveMimeType(source.type, bytes) };
   }
   if (source instanceof Blob) {
     const bytes = new Uint8Array(await source.arrayBuffer());
-    const mimeType = source.type || sniffOfficeMimeType(bytes);
-    return { bytes, fileName: "document", mimeType };
+    return { bytes, fileName: "document", mimeType: resolveMimeType(source.type, bytes) };
   }
   if (source instanceof Uint8Array) {
     return { bytes: source, fileName: "document", mimeType: sniffOfficeMimeType(source) };

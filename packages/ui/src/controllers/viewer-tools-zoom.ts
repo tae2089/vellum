@@ -15,7 +15,7 @@ import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import { computeVisiblePageNumber } from "./viewport-scroll.js";
 
-/** Extracts OCG layers and embedded attachments from PDF bytes or live saved document (#407). */
+/** Extracts OCG layers and embedded attachments, decrypting unlocked password PDFs first (#407, #534). */
 export async function extractPdfToolsMetadata(
   source: DocumentSource,
   engine: VellumEngine,
@@ -28,6 +28,13 @@ export async function extractPdfToolsMetadata(
       bytes = new Uint8Array(await source.arrayBuffer());
     } else {
       bytes = await engine.saveDocument();
+    }
+    const header = new TextDecoder("latin1").decode(bytes);
+    if (/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(header)) {
+      bytes = await engine.saveDocument({
+        removeSecurity: true,
+        allowBreakingSignatures: true,
+      });
     }
     const [pdfLayers, pdfAttachments] = await Promise.all([
       Promise.resolve(extractPdfLayers(bytes)),

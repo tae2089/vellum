@@ -51,6 +51,7 @@ export interface ViewerShellProps {
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
   activeCustomPanel?: CustomPanelDefinition | null;
@@ -148,6 +149,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       viewMode: props.viewMode,
       theme,
       readOnly,
+      fileAccept: props.fileAccept,
       disabledElements: disabledSet,
       customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,

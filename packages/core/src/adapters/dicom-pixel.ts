@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
 
-export type DicomPixelArray = Uint8Array | Uint16Array | Int16Array;
+export type DicomPixelArray = Uint8Array | Uint16Array | Int16Array | Uint32Array | Int32Array;
 
 export interface DicomPaletteLut {
   redDesc: [number, number, number] | null;
@@ -122,8 +122,14 @@ export function extractDicomFrames(
       "DICOM total pixel count exceeds allowed memory limit.",
     );
   }
+  if (meta.bitsAllocated !== 8 && meta.bitsAllocated !== 16 && meta.bitsAllocated !== 32) {
+    throw new VellumError(
+      "UNSUPPORTED_FORMAT",
+      `Unsupported DICOM BitsAllocated: ${meta.bitsAllocated}. Supported values are 8, 16, and 32.`,
+    );
+  }
   const countPerFrame = framePixels * meta.samplesPerPixel;
-  const bytesPerSample = Math.max(1, Math.ceil(meta.bitsAllocated / 8));
+  const bytesPerSample = meta.bitsAllocated / 8;
   const frameBytes = countPerFrame * bytesPerSample;
   const totalBytes = frameBytes * numberOfFrames;
   if (!pixelDataFound || pixelData.byteLength < totalBytes) {
@@ -140,38 +146,88 @@ export function extractDicomFrames(
   return frames;
 }
 
-function extractSingleFrame(
-  slice: Uint8Array,
+function extract32BitFrame(
+  pv: DataView,
   count: number,
-  meta: DicomPixelMeta,
+  bitsStored: number,
+  highBit: number,
+  signed: boolean,
 ): DicomPixelArray {
-  const pv = new DataView(slice.buffer, slice.byteOffset, slice.byteLength);
-  if (meta.bitsAllocated === 16) {
-    if (meta.pixelRepresentation === 1) {
-      const out = new Int16Array(count);
-      for (let i = 0; i < count; i++) {
-        out[i] = normalizeSampleBits(pv.getUint16(i * 2, true), meta.bitsStored, meta.highBit, 1);
-      }
-      return out;
-    }
-    const out = new Uint16Array(count);
+  const fullWidth = bitsStored >= 32;
+  if (signed) {
+    const out = new Int32Array(count);
     for (let i = 0; i < count; i++) {
-      out[i] = normalizeSampleBits(pv.getUint16(i * 2, true), meta.bitsStored, meta.highBit, 0);
+      out[i] = fullWidth
+        ? pv.getInt32(i * 4, true)
+        : normalizeSampleBits(pv.getUint32(i * 4, true), bitsStored, highBit, 1);
     }
     return out;
   }
-  if (meta.pixelRepresentation === 1) {
+  const out = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = fullWidth
+      ? pv.getUint32(i * 4, true)
+      : normalizeSampleBits(pv.getUint32(i * 4, true), bitsStored, highBit, 0);
+  }
+  return out;
+}
+
+function extract16BitFrame(
+  pv: DataView,
+  count: number,
+  bitsStored: number,
+  highBit: number,
+  signed: boolean,
+): DicomPixelArray {
+  if (signed) {
     const out = new Int16Array(count);
     for (let i = 0; i < count; i++) {
-      out[i] = normalizeSampleBits(slice[i] ?? 0, meta.bitsStored, meta.highBit, 1);
+      out[i] = normalizeSampleBits(pv.getUint16(i * 2, true), bitsStored, highBit, 1);
+    }
+    return out;
+  }
+  const out = new Uint16Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = normalizeSampleBits(pv.getUint16(i * 2, true), bitsStored, highBit, 0);
+  }
+  return out;
+}
+
+function extract8BitFrame(
+  slice: Uint8Array,
+  count: number,
+  bitsStored: number,
+  highBit: number,
+  signed: boolean,
+): DicomPixelArray {
+  if (signed) {
+    const out = new Int16Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = normalizeSampleBits(slice[i] ?? 0, bitsStored, highBit, 1);
     }
     return out;
   }
   const out = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
-    out[i] = normalizeSampleBits(slice[i] ?? 0, meta.bitsStored, meta.highBit, 0);
+    out[i] = normalizeSampleBits(slice[i] ?? 0, bitsStored, highBit, 0);
   }
   return out;
+}
+
+function extractSingleFrame(
+  slice: Uint8Array,
+  count: number,
+  meta: DicomPixelMeta,
+): DicomPixelArray {
+  const signed = meta.pixelRepresentation === 1;
+  if (meta.bitsAllocated === 8) {
+    return extract8BitFrame(slice, count, meta.bitsStored, meta.highBit, signed);
+  }
+  const pv = new DataView(slice.buffer, slice.byteOffset, slice.byteLength);
+  if (meta.bitsAllocated === 32) {
+    return extract32BitFrame(pv, count, meta.bitsStored, meta.highBit, signed);
+  }
+  return extract16BitFrame(pv, count, meta.bitsStored, meta.highBit, signed);
 }
 
 function clampByte(n: number): number {

@@ -13,6 +13,23 @@ import "./tools-hub-panel.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
 
+export const DEFAULT_FILE_ACCEPT =
+  ".pdf,.hwp,.hwpx,.hml,.docx,.xlsx,.pptx,.eml,.msg,.tif,.tiff,image/tiff,image/png,image/jpeg,image/webp,image/gif";
+
+export function mergeFileAccept(extra?: string): string {
+  const trimmed = extra?.trim() ?? "";
+  if (!trimmed) return DEFAULT_FILE_ACCEPT;
+  const seen = new Set(DEFAULT_FILE_ACCEPT.split(",").map((s) => s.trim().toLowerCase()));
+  const out = DEFAULT_FILE_ACCEPT.split(",").map((s) => s.trim());
+  for (const part of trimmed.split(",")) {
+    const token = part.trim();
+    if (!token || seen.has(token.toLowerCase())) continue;
+    seen.add(token.toLowerCase());
+    out.push(token);
+  }
+  return out.join(",");
+}
+
 export interface ViewerToolbarProps {
   viewerState: ViewerState;
   messages: VellumUiMessages;
@@ -21,6 +38,7 @@ export interface ViewerToolbarProps {
   viewMode: ViewMode;
   theme: "light" | "dark";
   readOnly?: boolean;
+  fileAccept?: string;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
   customHeaderItems?: CustomHeaderItem[];
   signatureReport: PdfSignatureReport | null;
@@ -72,7 +90,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       <input
         id="file-picker"
         type="file"
-        accept=".pdf,.hwp,.hwpx,.hml,.docx,.xlsx,.pptx,image/png,image/jpeg,image/webp,image/gif"
+        accept=${mergeFileAccept(props.fileAccept)}
         @change=${props.onFileInputChange}
       />
       ${

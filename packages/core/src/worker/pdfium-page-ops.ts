@@ -1,4 +1,12 @@
 import { VellumError } from "../errors.js";
+import type { OutlineItem } from "../types.js";
+import {
+  ensureAcroFormInPdf,
+  offsetOutlineItems,
+  remapOutlineForExtractedPages,
+} from "./pdf-merge-meta.js";
+import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
+import { collectOutline } from "./pdfium-outline.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
@@ -82,7 +90,7 @@ export function mergePdfDocument(
   docHandle: number,
   srcBytes: Uint8Array,
   pageCount: number,
-): void {
+): OutlineItem[] {
   if (srcBytes.byteLength === 0) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Cannot merge an empty PDF file.");
   }
@@ -92,12 +100,25 @@ export function mergePdfDocument(
     pdfium.HEAPU8.set(srcBytes, srcPtr);
     srcDoc = pdfium._FPDF_LoadMemDocument(srcPtr, srcBytes.byteLength, 0);
     if (!srcDoc) {
+      const lastErr = pdfium._FPDF_GetLastError();
+      if (lastErr === 4) {
+        throw new VellumError(
+          "INVALID_PASSWORD",
+          "Source PDF is password-protected and requires a password to merge.",
+        );
+      }
       throw new VellumError("DOCUMENT_OPEN_FAILED", "Failed to open source PDF for merge.");
     }
+    const firstBookmark =
+      typeof pdfium._FPDFBookmark_GetFirstChild === "function"
+        ? pdfium._FPDFBookmark_GetFirstChild(srcDoc, 0)
+        : 0;
+    const srcOutlines = firstBookmark ? collectOutline(pdfium, srcDoc, firstBookmark) : [];
     const ok = pdfium._FPDF_ImportPages(docHandle, srcDoc, 0, pageCount);
     if (!ok) {
       throw new VellumError("PAGE_OPERATION_FAILED", "Failed to import pages into document.");
     }
+    return offsetOutlineItems(srcOutlines, pageCount);
   } finally {
     if (srcDoc) {
       pdfium._FPDF_CloseDocument(srcDoc);
@@ -118,6 +139,11 @@ export function extractPdfPages(
   for (const idx of pageIndices) {
     assertValidPageIndex(idx, pageCount);
   }
+  const firstBookmark =
+    typeof pdfium._FPDFBookmark_GetFirstChild === "function"
+      ? pdfium._FPDFBookmark_GetFirstChild(docHandle, 0)
+      : 0;
+  const srcOutlines = firstBookmark ? collectOutline(pdfium, docHandle, firstBookmark) : [];
   const destDoc = pdfium._FPDF_CreateNewDocument();
   if (!destDoc) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Failed to create target PDF for extraction.");
@@ -132,7 +158,11 @@ export function extractPdfPages(
     if (!ok) {
       throw new VellumError("PAGE_OPERATION_FAILED", "Failed to extract selected pages.");
     }
-    return savePdfDocument(pdfium, destDoc);
+    let bytes: Uint8Array = new Uint8Array(savePdfDocument(pdfium, destDoc));
+    bytes = ensureAcroFormInPdf(bytes);
+    const remapped = remapOutlineForExtractedPages(srcOutlines, pageIndices);
+    if (remapped.length > 0) bytes = injectOutlinesIntoPdf(bytes, remapped);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   } finally {
     pdfium._free(idxPtr);
     pdfium._FPDF_CloseDocument(destDoc);

@@ -29,14 +29,19 @@ export interface ParsedEmail {
 
 const MAX_MIME_DEPTH = 10;
 
+function trimAsciiWhitespace(raw: string): string {
+  // Never use String.trim() on raw latin1-decoded UTF-8 bytes: 0xA0 is the trailing byte of '토' (#526).
+  return raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+}
+
 function parseHeaders(headerBlock: string): Map<string, string> {
   const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, " ");
   const map = new Map<string, string>();
   for (const line of unfolded.split(/\r?\n/)) {
     const sep = line.indexOf(":");
     if (sep <= 0) continue;
-    const key = line.slice(0, sep).trim().toLowerCase();
-    const rawVal = line.slice(sep + 1).trim();
+    const key = trimAsciiWhitespace(line.slice(0, sep)).toLowerCase();
+    const rawVal = trimAsciiWhitespace(line.slice(sep + 1));
     const decodedUtf8 = hasHighByte(rawVal) ? utf8Decoder.decode(latin1ToBytes(rawVal)) : rawVal;
     const val = decodeRfc2047Word(decodedUtf8);
     map.set(key, val);
@@ -174,7 +179,7 @@ function collectAlternativeBody(
     const subHeaders = parseHeaders(subRawHeaders);
     const subCt = (subHeaders.get("content-type") ?? "text/plain").toLowerCase();
     const bucket: string[] = [];
-    parseMimeNode(subHeaders, subRawBody.trimEnd(), attachments, bucket, depth + 1);
+    parseMimeNode(subHeaders, subRawBody.replace(/\r?\n$/, ""), attachments, bucket, depth + 1);
     if (bucket.length === 0) continue;
     if (subCt.startsWith("text/html")) altHtml.push(...bucket);
     else altPlain.push(...bucket);
@@ -202,7 +207,7 @@ function handleMultipartNode(
     const [subRawHeaders, subRawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
     parseMimeNode(
       parseHeaders(subRawHeaders),
-      subRawBody.trimEnd(),
+      subRawBody.replace(/\r?\n$/, ""),
       attachments,
       bodyParts,
       depth + 1,

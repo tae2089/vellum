@@ -138,12 +138,17 @@ const CODEPAGE_MAP = new Map<string, string>([
   ["UTF-8", "utf-8"],
 ]);
 
-/** Decodes raw DXF bytes respecting `$DWGCODEPAGE` (e.g., `ANSI_949` → `euc-kr`). (#481) */
+/** Decodes raw DXF bytes: AutoCAD 2007+ (`AC1021`+) always uses UTF-8; older versions respect `$DWGCODEPAGE` (#481, #594). */
 export function decodeDxfBytes(bytes: Uint8Array): { text: string; warnings: string[] } {
   const warnings: string[] = [];
   const asciiHead = new TextDecoder("latin1").decode(
     bytes.subarray(0, Math.min(bytes.length, 8192)),
   );
+  const verMatch = /\$ACADVER[\r\n]+\s*1[\r\n]+AC(\d{4})/i.exec(asciiHead);
+  const verNum = verMatch?.[1] ? Number.parseInt(verMatch[1], 10) : 0;
+  if (verNum >= 1021) {
+    return { text: new TextDecoder("utf-8", { fatal: false }).decode(bytes), warnings };
+  }
   const cpMatch = /\$DWGCODEPAGE[\r\n]+\s*3[\r\n]+([^\r\n]+)/i.exec(asciiHead);
   const rawCodepage = cpMatch?.[1]?.trim().toUpperCase();
   if (!rawCodepage) {

@@ -171,14 +171,16 @@ export class WebFontLoader {
     try {
       const res = await this.fetchImpl(`${normalized}/fonts.json`);
       if (!res.ok) {
-        this.manifestCache.set(normalized, null);
+        // Cache only permanent not-found responses; retry on transient 5xx/429/network errors (#581).
+        if (res.status === 404 || res.status === 410) {
+          this.manifestCache.set(normalized, null);
+        }
         return null;
       }
       const manifest = parseFontManifest(await res.json());
       this.manifestCache.set(normalized, manifest);
       return manifest;
     } catch {
-      this.manifestCache.set(normalized, null);
       return null;
     }
   }
@@ -189,14 +191,15 @@ export class WebFontLoader {
     try {
       const res = await this.fetchImpl(url);
       if (!res.ok) {
-        this.assetCache.set(url, null);
+        if (res.status === 404 || res.status === 410) {
+          this.assetCache.set(url, null);
+        }
         return null;
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       this.assetCache.set(url, bytes);
       return bytes;
     } catch {
-      this.assetCache.set(url, null);
       return null;
     }
   }
