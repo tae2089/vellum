@@ -303,11 +303,16 @@ function isNonDefaultExtrusion(f: EntityFields): boolean {
 
 const ADVANCED_ENTITY_KINDS = new Set(["SPLINE", "LEADER", "HATCH"]);
 
-function readAdvancedEntity(cursor: DxfCursor, f: EntityFields, kind: string): DxfEntity[] {
+function readAdvancedEntity(
+  cursor: DxfCursor,
+  f: EntityFields,
+  kind: string,
+  warningsOut: string[],
+): DxfEntity[] {
   resetEntityFields(f, kind);
   if (kind === "SPLINE") return readSplineEntity(cursor, f);
   if (kind === "LEADER") return readLeaderEntity(cursor, f);
-  return readHatchEntity(cursor, f);
+  return readHatchEntity(cursor, f, warningsOut);
 }
 
 function dispatchDxfEntity(
@@ -342,14 +347,15 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     currentBlock: null,
   };
   let extrusionWarnings = 0;
+  const hatchWarnings: string[] = [];
 
   while (nextDxfPair(cursor)) {
     if (cursor.code !== 0) continue;
     const rawKind = cursor.value.trim().toUpperCase();
     if (ADVANCED_ENTITY_KINDS.has(rawKind)) {
       const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
-      if (target) target.push(...readAdvancedEntity(cursor, f, rawKind));
-      else readAdvancedEntity(cursor, f, rawKind);
+      if (target) target.push(...readAdvancedEntity(cursor, f, rawKind, hatchWarnings));
+      else readAdvancedEntity(cursor, f, rawKind, hatchWarnings);
       continue;
     }
     readEntityFields(cursor, f);
@@ -362,7 +368,7 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
 
   resolvePendingDimensions(state);
   const entities: DxfEntity[] = [];
-  const warnings = buildDxfWarnings(state.unsupported, extrusionWarnings);
+  const warnings = [...buildDxfWarnings(state.unsupported, extrusionWarnings), ...hatchWarnings];
   expandInsertItems(state.modelItems, state.blocks, entities, warnings);
   return { entities, layers: state.layers, unsupportedEntities: state.unsupported, warnings };
 }

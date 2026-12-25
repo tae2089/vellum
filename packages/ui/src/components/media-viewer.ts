@@ -4,8 +4,9 @@ import {
   type MediaTimecodeAnnotation,
   type VellumLocale,
 } from "@vellum/core";
-import { css, html, LitElement, type TemplateResult } from "lit";
+import { html, LitElement, type TemplateResult } from "lit";
 import { HotkeyRegistry } from "../controllers/hotkey-manager.js";
+import { mediaViewerStyles } from "../styles/media-viewer-styles.js";
 
 const MARKER_COLORS = ["#38bdf8", "#f59e0b", "#4ade80", "#a78bfa", "#f472b6"] as const;
 
@@ -22,129 +23,7 @@ export class VellumMediaViewerElement extends LitElement {
     draftNote: { state: true },
   };
 
-  static styles = css`
-    :host {
-      display: block;
-      font: 12px/1.45 system-ui, -apple-system, sans-serif;
-      background: #1e293b;
-      color: #e2e8f0;
-      border: 1px solid #334155;
-      border-radius: 10px;
-      padding: 12px;
-      box-sizing: border-box;
-    }
-    .stage {
-      width: 100%;
-      height: 200px;
-      background: #020617;
-      border-radius: 8px;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 10px;
-      position: relative;
-    }
-    video {
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-    }
-    .waveform-wrap {
-      position: relative;
-      height: 58px;
-      background: #0f172a;
-      border: 1px solid #334155;
-      border-radius: 6px;
-      margin-bottom: 8px;
-      overflow: hidden;
-    }
-    canvas.wave {
-      width: 100%;
-      height: 100%;
-      display: block;
-    }
-    .marker {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      opacity: 0.32;
-      pointer-events: none;
-    }
-    .playhead {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      background: #f8fafc;
-      pointer-events: none;
-    }
-    .controls {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-    input[type="range"] {
-      flex: 1;
-      accent-color: #38bdf8;
-    }
-    button {
-      background: #0f172a;
-      color: #e2e8f0;
-      border: 1px solid #475569;
-      border-radius: 6px;
-      padding: 4px 10px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    button.primary {
-      background: #0284c7;
-      border-color: #38bdf8;
-      color: #fff;
-    }
-    .time {
-      font-family: monospace;
-      color: #94a3b8;
-      white-space: nowrap;
-    }
-    .notes {
-      display: grid;
-      gap: 6px;
-      max-height: 130px;
-      overflow-y: auto;
-      margin-bottom: 8px;
-    }
-    .note-row {
-      background: #0f172a;
-      border-left: 3px solid #38bdf8;
-      border-radius: 5px;
-      padding: 6px 8px;
-      font-size: 11.5px;
-    }
-    .mention {
-      display: inline-block;
-      background: #1e3a8a;
-      color: #bfdbfe;
-      padding: 0 5px;
-      border-radius: 999px;
-      font-size: 10px;
-      margin-right: 4px;
-    }
-    .note-form {
-      display: flex;
-      gap: 6px;
-    }
-    input[type="text"] {
-      flex: 1;
-      background: #0f172a;
-      color: #e2e8f0;
-      border: 1px solid #475569;
-      border-radius: 6px;
-      padding: 5px 8px;
-      font-size: 12px;
-    }
-  `;
+  static styles = mediaViewerStyles;
 
   src = "";
   mediaType: "video" | "audio" = "video";
@@ -165,8 +44,25 @@ export class VellumMediaViewerElement extends LitElement {
     this.hotkeys.register("capture-frame", "s", () => this.captureFrameSnapshot(), "captureFrame");
   }
 
+  private getMediaEl(): HTMLMediaElement | null {
+    return (this.shadowRoot?.querySelector("video, audio") as HTMLMediaElement | null) ?? null;
+  }
+
   togglePlay(): void {
-    this.playing = !this.playing;
+    const media = this.getMediaEl();
+    if (media && this.src) {
+      if (media.paused) {
+        this.playing = true;
+        void Promise.resolve(media.play?.()).catch(() => {
+          this.playing = false;
+        });
+      } else {
+        media.pause?.();
+        this.playing = false;
+      }
+    } else {
+      this.playing = !this.playing;
+    }
     this.dispatchEvent(
       new CustomEvent("vellum-media-toggle", {
         detail: { playing: this.playing, currentTime: this.currentTime },
@@ -179,6 +75,8 @@ export class VellumMediaViewerElement extends LitElement {
   seekTo(seconds: number): void {
     const safe = Math.max(0, Math.min(Math.max(0.1, this.duration), seconds));
     this.currentTime = safe;
+    const media = this.getMediaEl();
+    if (media && this.src) media.currentTime = safe;
     this.dispatchEvent(
       new CustomEvent("vellum-media-seek", {
         detail: { currentTime: safe },
@@ -232,16 +130,27 @@ export class VellumMediaViewerElement extends LitElement {
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-    const peaks =
-      this.waveformPeaks.length > 0
-        ? this.waveformPeaks
-        : Array.from({ length: 72 }, (_, i) => 0.25 + 0.65 * Math.abs(Math.sin(i * 0.37)));
-    const barW = w / peaks.length;
+    if (this.waveformPeaks.length === 0) {
+      // Never fabricate fake audio peaks when no waveform data is provided (#803).
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("No waveform data", w / 2, h / 2 - 6);
+      ctx.textAlign = "left";
+      return;
+    }
+    const barW = w / this.waveformPeaks.length;
     const progress = this.duration > 0 ? this.currentTime / this.duration : 0;
-    peaks.forEach((peak, i) => {
+    this.waveformPeaks.forEach((peak, i) => {
       const bh = Math.max(4, Math.min(1, peak) * (h - 10));
       const x = i * barW;
-      ctx.fillStyle = i / peaks.length <= progress ? "#38bdf8" : "#475569";
+      ctx.fillStyle = i / this.waveformPeaks.length <= progress ? "#38bdf8" : "#475569";
       ctx.fillRect(x + 1, (h - bh) / 2, Math.max(1.5, barW - 2), bh);
     });
   }
@@ -260,6 +169,59 @@ export class VellumMediaViewerElement extends LitElement {
     this.draftNote = "";
   }
 
+  private onLoadedMetadata(e: Event): void {
+    const el = e.target as HTMLMediaElement;
+    if (Number.isFinite(el.duration) && el.duration > 0) this.duration = el.duration;
+  }
+
+  private renderMediaElement(): TemplateResult | string {
+    if (this.mediaType === "video") {
+      return html`<div class="stage">
+        ${
+          this.src
+            ? html`<video
+                src=${this.src}
+                @loadedmetadata=${(e: Event) => this.onLoadedMetadata(e)}
+                @timeupdate=${(e: Event) => {
+                  this.currentTime = (e.target as HTMLVideoElement).currentTime;
+                }}
+                @play=${() => {
+                  this.playing = true;
+                }}
+                @pause=${() => {
+                  this.playing = false;
+                }}
+                @ended=${() => {
+                  this.playing = false;
+                }}
+              ></video>`
+            : html`<div style="color:#38bdf8;font-family:monospace;font-size:15px;">
+                ${getMessages(this.locale).ui.mediaTimecodeReview} ·
+                ${formatTimecode(this.currentTime)}
+              </div>`
+        }
+      </div>`;
+    }
+    return this.src
+      ? html`<audio
+          src=${this.src}
+          @loadedmetadata=${(e: Event) => this.onLoadedMetadata(e)}
+          @timeupdate=${(e: Event) => {
+            this.currentTime = (e.target as HTMLAudioElement).currentTime;
+          }}
+          @play=${() => {
+            this.playing = true;
+          }}
+          @pause=${() => {
+            this.playing = false;
+          }}
+          @ended=${() => {
+            this.playing = false;
+          }}
+        ></audio>`
+      : "";
+  }
+
   override render(): TemplateResult {
     const ui = getMessages(this.locale).ui;
     const safeDur = Math.max(0.1, this.duration);
@@ -270,19 +232,7 @@ export class VellumMediaViewerElement extends LitElement {
         tabindex="0"
         @keydown=${(e: KeyboardEvent) => this.hotkeys.handleKeyDown(e)}
       >
-        ${
-          this.mediaType === "video"
-            ? html`<div class="stage">
-                ${
-                  this.src
-                    ? html`<video src=${this.src}></video>`
-                    : html`<div style="color:#38bdf8;font-family:monospace;font-size:15px;">
-                        ${ui.mediaTimecodeReview} · ${formatTimecode(this.currentTime)}
-                      </div>`
-                }
-              </div>`
-            : ""
-        }
+        ${this.renderMediaElement()}
         <div class="waveform-wrap">
           <canvas class="wave" width="600" height="58"></canvas>
           ${this.annotations.map((ann, idx) => {
