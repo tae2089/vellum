@@ -1,6 +1,10 @@
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
+import { formatExcelDate } from "./xlsx-numfmt-date.js";
+import {
+  extractSectionAffixText,
+  pickFormatSection,
+  tryFormatDigitMask,
+  tryFormatFraction,
+} from "./xlsx-numfmt-special.js";
 
 function cleanFloatText(n: number): string {
   if (!Number.isFinite(n)) return "";
@@ -11,14 +15,8 @@ function stripFormatDirectives(code: string): string {
   return code
     .replace(/\[[^\]]*\]/g, "")
     .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "");
-}
-
-function extractCurrencySymbol(code: string): string {
-  const bracket = /\[\$([^\]-]+)(?:-[^\]]+)?\]/.exec(code);
-  if (bracket?.[1]) return bracket[1];
-  const sym = /([₩$€£¥])/.exec(code);
-  return sym?.[1] ?? "";
+    .replace(/\\./g, "")
+    .replace(/_[^\s]?|\*./g, "");
 }
 
 function countFractionDigits(section: string): number {
@@ -64,63 +62,63 @@ function splitFormatSections(code: string): string[] {
   return sections;
 }
 
-function extractQuotedLiterals(section: string): { prefix: string; suffix: string } {
-  const firstToken = section.search(/[0#?]/);
+function extractAffixes(section: string): { prefix: string; suffix: string } {
+  const firstToken = findFirstNumericTokenIndex(section);
   if (firstToken < 0) return { prefix: "", suffix: "" };
-  const lastToken = Math.max(
-    section.lastIndexOf("0"),
-    section.lastIndexOf("#"),
-    section.lastIndexOf("?"),
-  );
-  const grab = (slice: string) =>
-    [...slice.matchAll(/"([^"]*)"|\\(.)/g)].map((m) => m[1] ?? m[2] ?? "").join("");
+  const lastToken = findLastNumericTokenIndex(section);
   return {
-    prefix: grab(section.slice(0, firstToken)),
-    suffix: grab(section.slice(lastToken + 1)),
+    prefix: extractSectionAffixText(section.slice(0, firstToken)),
+    suffix: extractSectionAffixText(section.slice(lastToken + 1)),
   };
 }
 
-function formatElapsedTime(serial: number, lowerSection: string): string {
-  const totalSec = Math.round(Math.abs(serial) * 86_400);
-  const sign = serial < 0 ? "-" : "";
-  const totalHours = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (/\[h+\]/.test(lowerSection)) {
-    return lowerSection.includes(":ss")
-      ? `${sign}${totalHours}:${pad2(mins)}:${pad2(secs)}`
-      : `${sign}${totalHours}:${pad2(mins)}`;
+function findFirstNumericTokenIndex(section: string): number {
+  let i = 0;
+  while (i < section.length) {
+    const ch = section[i] ?? "";
+    if (ch === "[") {
+      const end = section.indexOf("]", i + 1);
+      i = end >= 0 ? end + 1 : section.length;
+      continue;
+    }
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      i = end >= 0 ? end + 1 : section.length;
+      continue;
+    }
+    if (ch === "\\" || ch === "_" || ch === "*") {
+      i += 2;
+      continue;
+    }
+    if (ch === "0" || ch === "#" || ch === "?") return i;
+    i += 1;
   }
-  if (/\[m+\]/.test(lowerSection)) {
-    const totalMins = Math.floor(totalSec / 60);
-    return `${sign}${totalMins}:${pad2(secs)}`;
-  }
-  return `${sign}${totalSec}`;
+  return -1;
 }
 
-function formatExcelDate(serial: number, code: string, date1904: boolean): string {
-  const lowerBracket = code.toLowerCase();
-  if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
-    return formatElapsedTime(serial, lowerBracket);
+function findLastNumericTokenIndex(section: string): number {
+  let last = -1;
+  let i = 0;
+  while (i < section.length) {
+    const ch = section[i] ?? "";
+    if (ch === "[") {
+      const end = section.indexOf("]", i + 1);
+      i = end >= 0 ? end + 1 : section.length;
+      continue;
+    }
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      i = end >= 0 ? end + 1 : section.length;
+      continue;
+    }
+    if (ch === "\\" || ch === "_" || ch === "*") {
+      i += 2;
+      continue;
+    }
+    if (ch === "0" || ch === "#" || ch === "?") last = i;
+    i += 1;
   }
-  const epochMs = date1904
-    ? Date.UTC(1904, 0, 1) + Math.round(serial * 86_400_000)
-    : Date.UTC(1900, 0, 1) + Math.round(((serial > 59 ? serial - 1 : serial) - 1) * 86_400_000);
-  const dt = new Date(epochMs);
-  const yyyy = dt.getUTCFullYear();
-  const mm = pad2(dt.getUTCMonth() + 1);
-  const dd = pad2(dt.getUTCDate());
-  const hh = pad2(dt.getUTCHours());
-  const min = pad2(dt.getUTCMinutes());
-  const sec = pad2(dt.getUTCSeconds());
-  const lower = stripFormatDirectives(code).toLowerCase();
-  const hasDate = /[yd]/.test(lower);
-  const hasHour = /h/.test(lower);
-  const hasSec = /s/.test(lower);
-  if (hasDate && hasHour) return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
-  if (hasHour) return hasSec ? `${hh}:${min}:${sec}` : `${hh}:${min}`;
-  if (!hasDate && /m/.test(lower) && hasSec) return `${min}:${sec}`;
-  return `${yyyy}-${mm}-${dd}`;
+  return last;
 }
 
 function formatScientific(num: number, decimals: number): string {
@@ -145,43 +143,20 @@ function formatWithCommasAndZeros(
   return fracPart !== undefined ? `${intOut}.${fracPart}` : intOut;
 }
 
-function pickSection(
-  sections: string[],
-  num: number,
-): { section: string; negativeHandledBySection: boolean } {
-  if (num < 0 && sections.length >= 2) {
-    return { section: sections[1] ?? "", negativeHandledBySection: true };
-  }
-  if (num === 0 && sections.length >= 3) {
-    return { section: sections[2] ?? "", negativeHandledBySection: true };
-  }
-  return { section: sections[0] ?? "", negativeHandledBySection: false };
-}
+const DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 
 function isDateOrTimeFormat(numFmtId: number, stripped: string, rawSection: string): boolean {
-  const DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
   if (DATE_FMT_IDS.has(numFmtId)) return true;
   if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
-  return /[ymdh]/i.test(stripped) && !/[#0%e]/i.test(stripped);
+  return /[ymdh]/i.test(stripped) && !/[#0?%e]/i.test(stripped);
 }
 
-function applyNegativeWrapper(
-  body: string,
-  section: string,
-  num: number,
-  negativeHandled: boolean,
-): string {
-  if (num >= 0) return body;
-  if (negativeHandled) {
-    const clean = section.replace(/\[[^\]]*\]/g, "");
-    if (clean.includes("(") && clean.includes(")")) return `(${body})`;
-    if (clean.trimStart().startsWith("-")) return `-${body}`;
-    return body;
-  }
-  return `-${body}`;
-}
-
-/** Formats an XLSX numeric cell according to its built-in or custom `numFmt` code (#485, #648). */
+/**
+ * Formats an XLSX numeric cell according to its built-in or custom `numFmt` code,
+ * avoiding duplicate currency symbols, preserving negative sign placement after
+ * currency symbols, rendering text-only zero sections, and supporting date tokens,
+ * fractions, conditional brackets, and digit masks (#485, #648, #705, #706, #710, #716).
+ */
 export function formatXlsxNumber(
   rawValue: string,
   numFmtId: number | undefined,
@@ -195,28 +170,45 @@ export function formatXlsxNumber(
   if (numFmtId === undefined || numFmtId === 0) return cleanFloatText(num);
   const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
   if (!code) return cleanFloatText(num);
+
   const sections = splitFormatSections(code);
-  const { section, negativeHandledBySection } = pickSection(sections, num);
+  const { section, negativeHandledBySection } = pickFormatSection(sections, num);
   if (section === "") return "";
+
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
     return formatExcelDate(num, section, date1904);
   }
-  const { prefix, suffix } = extractQuotedLiterals(section);
+  if (!/[0#?]/.test(stripped)) {
+    return extractSectionAffixText(section);
+  }
+
+  const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
+  const maskResult = tryFormatDigitMask(Math.abs(num), section, leadingSign);
+  if (maskResult !== null) return maskResult;
+
+  const { prefix, suffix } = extractAffixes(section);
+  const fracResult = tryFormatFraction(Math.abs(num), stripped, prefix, suffix, leadingSign);
+  if (fracResult !== null) return fracResult;
+
+  const scaleCommas = countTrailingScaleCommas(stripped);
+  const cleanSuffix = scaleCommas > 0 ? suffix.replace(/^,+/, "") : suffix;
   if (/E[+-]0/i.test(stripped)) {
     const sci = formatScientific(Math.abs(num), countFractionDigits(stripped));
-    return applyNegativeWrapper(`${prefix}${sci}${suffix}`, section, num, negativeHandledBySection);
+    return `${leadingSign}${prefix}${sci}${cleanSuffix}`;
   }
   if (stripped.includes("%")) {
     const pct = `${(Math.abs(num) * 100).toFixed(countFractionDigits(stripped))}%`;
-    return applyNegativeWrapper(`${prefix}${pct}${suffix}`, section, num, negativeHandledBySection);
+    const pctSuffix = cleanSuffix.replace(/^%/, "");
+    return `${leadingSign}${prefix}${pct}${pctSuffix}`;
   }
-  const scaleCommas = countTrailingScaleCommas(stripped);
   const scaled = scaleCommas > 0 ? Math.abs(num) / 1000 ** scaleCommas : Math.abs(num);
-  const currency = extractCurrencySymbol(section);
   const useCommas = stripped.replace(/,+$/, "").includes(",");
-  const decimals = countFractionDigits(stripped);
-  const minZeros = countMinIntegerZeros(stripped);
-  const body = `${currency}${formatWithCommasAndZeros(scaled, decimals, useCommas, minZeros)}`;
-  return applyNegativeWrapper(`${prefix}${body}${suffix}`, section, num, negativeHandledBySection);
+  const body = formatWithCommasAndZeros(
+    scaled,
+    countFractionDigits(stripped),
+    useCommas,
+    countMinIntegerZeros(stripped),
+  );
+  return `${leadingSign}${prefix}${body}${cleanSuffix}`;
 }
