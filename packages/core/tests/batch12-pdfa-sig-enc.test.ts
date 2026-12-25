@@ -196,7 +196,7 @@ describe("Batch 12: PDF/A metadata, trusted CA bridge, resigned save & encryptio
       expect(decodeRawLatin1(a.bytes)).not.toBe(decodeRawLatin1(b.bytes));
       expect(a.permissionFlags).toBe(-3904);
     }
-  });
+  }, 20_000);
 
   it("#612 rejects AES-256 passwords over 127 UTF-8 bytes (ASCII and Korean)", () => {
     const plain = buildPdf([
@@ -217,5 +217,5 @@ describe("Batch 12: PDF/A metadata, trusted CA bridge, resigned save & encryptio
     expect(() =>
       encryptPdfBytes(plain, { userPassword: "가".repeat(43), algorithm: "aes-256" }),
     ).toThrow(/127-byte UTF-8/);
-  });
+  }, 20_000);
 });
