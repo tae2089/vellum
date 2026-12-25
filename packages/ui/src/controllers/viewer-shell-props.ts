@@ -51,7 +51,7 @@ export interface ViewerShellHost {
   onDismissWarnings?: () => void;
   redacting: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark";
+  theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
@@ -329,7 +329,7 @@ export function buildViewerPropsFromState(
     warningsDismissed?: boolean;
     redacting: boolean;
     viewMode: ViewMode;
-    theme: "light" | "dark";
+    theme: "light" | "dark" | "high-contrast";
     fileAccept?: string;
     disabledElements?: string[];
     customHeaderItems?: CustomHeaderItem[];

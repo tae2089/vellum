@@ -31,7 +31,7 @@ export type ViewerUiPatch = Partial<{
   pdfLayers: PdfLayer[];
   redacting: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark";
+  theme: "light" | "dark" | "high-contrast";
 }>;
 
 export interface ViewerActionContext {
@@ -43,7 +43,7 @@ export interface ViewerActionContext {
   getUi: () => {
     sidebarOpen: boolean;
     searchOpen: boolean;
-    theme: "light" | "dark";
+    theme: "light" | "dark" | "high-contrast";
   };
   patch: (next: ViewerUiPatch) => void;
   renderer: ViewportRenderController;

@@ -182,5 +182,8 @@ export const koMessages: VellumMessages = {
     xfaEditableNotice: "XFA datasets XML 양방향 편집 모드가 활성화되었습니다.",
     activeCollaborators: "접속 중인 협업자",
     mediaTimecodeReview: "미디어 타임코드 리뷰",
+    highContrast: "고대비",
+    rtlLayout: "우측에서 좌측(RTL)",
+    model3dPreview: "3D 모델 프리뷰",
   },
 };

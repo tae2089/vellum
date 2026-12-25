@@ -52,14 +52,15 @@ import {
 } from "./controllers/viewer-lifecycle.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
+import { a11yThemeStyles } from "./styles/a11y-theme-styles.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
 import { responsiveStyles } from "./styles/responsive-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
-export type ViewerTheme = "light" | "dark";
+export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
 export class VellumViewerElement extends LitElement {
-  static styles = [viewerStyles, annotationStyles, responsiveStyles];
+  static styles = [viewerStyles, annotationStyles, responsiveStyles, a11yThemeStyles];
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =

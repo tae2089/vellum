@@ -183,5 +183,8 @@ export const enMessages: VellumMessages = {
     xfaEditableNotice: "Bidirectional XFA datasets XML editing is enabled.",
     activeCollaborators: "Active Collaborators",
     mediaTimecodeReview: "Media Timecode Review",
+    highContrast: "High Contrast",
+    rtlLayout: "Right-to-Left (RTL)",
+    model3dPreview: "3D Model Preview",
   },
 };

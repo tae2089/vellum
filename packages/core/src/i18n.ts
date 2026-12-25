@@ -169,6 +169,9 @@ export interface VellumUiMessages {
   xfaEditableNotice: string;
   activeCollaborators: string;
   mediaTimecodeReview: string;
+  highContrast: string;
+  rtlLayout: string;
+  model3dPreview: string;
 }
 
 export interface VellumMessages {

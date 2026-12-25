@@ -55,7 +55,7 @@ export interface ViewerShellProps {
   onDismissWarnings?: () => void;
   redacting: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark";
+  theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
