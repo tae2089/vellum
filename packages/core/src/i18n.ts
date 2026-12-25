@@ -160,6 +160,9 @@ export interface VellumUiMessages {
   documentWarningsTitle: string;
   documentWarningsShow: string;
   documentWarningsHide: string;
+  snapEndpoint: string;
+  snapMidpoint: string;
+  snapIntersection: string;
 }
 
 export interface VellumMessages {

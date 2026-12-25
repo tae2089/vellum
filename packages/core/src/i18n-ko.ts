@@ -173,5 +173,8 @@ export const koMessages: VellumMessages = {
     documentWarningsTitle: "문서 변환 경고",
     documentWarningsShow: "자세히 보기",
     documentWarningsHide: "접기",
+    snapEndpoint: "끝점",
+    snapMidpoint: "중점",
+    snapIntersection: "교점",
   },
 };

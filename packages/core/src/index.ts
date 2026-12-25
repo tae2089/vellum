@@ -36,9 +36,12 @@ export {
   type DxfEntity,
   type DxfPoint,
   extractDxfLayers,
+  extractDxfSnapSegments,
   filterDxfByLayers,
   isDicomPart10Magic,
+  type ParsedDxfDocument,
   parseDicomPart10,
+  parseDxfDocument,
   parseDxfEntities,
   readDicomHounsfieldUnit,
 } from "./adapters/extension-plugins.js";
@@ -182,6 +185,15 @@ export {
   measurePerimeter,
   measurePolygonArea,
 } from "./measurement.js";
+export {
+  collectSnapTargets,
+  computeSegmentIntersection,
+  type MeasurementSegment,
+  type SnapOptions,
+  type SnapTarget,
+  type SnapTargetKind,
+  snapPointToSegments,
+} from "./measurement-snap.js";
 export {
   type DocumentOcrOptions,
   type DocumentOcrPageTask,

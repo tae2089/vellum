@@ -1,3 +1,4 @@
+import { readHatchEntity, readLeaderEntity, readSplineEntity } from "./dxf-advanced.js";
 import { decodeDxfBytes, expandPolylineBulges } from "./dxf-bulge.js";
 import {
   applyDxfNumericCode,
@@ -300,6 +301,25 @@ function isNonDefaultExtrusion(f: EntityFields): boolean {
   return Math.abs(f.ex) > 1e-4 || Math.abs(f.ey) > 1e-4 || Math.abs(f.ez - 1) > 1e-4;
 }
 
+const ADVANCED_ENTITY_KINDS = new Set(["SPLINE", "LEADER", "HATCH"]);
+
+function readAdvancedEntity(cursor: DxfCursor, f: EntityFields, kind: string): DxfEntity[] {
+  resetEntityFields(f, kind);
+  if (kind === "SPLINE") return readSplineEntity(cursor, f);
+  if (kind === "LEADER") return readLeaderEntity(cursor, f);
+  return readHatchEntity(cursor, f);
+}
+
+function dispatchDxfEntity(
+  state: DxfScanState,
+  target: RawDxfItem[],
+  cursor: DxfCursor,
+  f: EntityFields,
+): void {
+  if (f.kind === "POLYLINE") target.push(readPolylineSequence(cursor, f));
+  else recordParsedEntity(state, target, f);
+}
+
 /** Single-pass streaming ASCII DXF parser with layer table, ellipse, and dimension support (#411, #675). */
 export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
   const cursor: DxfCursor = {
@@ -325,13 +345,19 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
 
   while (nextDxfPair(cursor)) {
     if (cursor.code !== 0) continue;
+    const rawKind = cursor.value.trim().toUpperCase();
+    if (ADVANCED_ENTITY_KINDS.has(rawKind)) {
+      const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
+      if (target) target.push(...readAdvancedEntity(cursor, f, rawKind));
+      else readAdvancedEntity(cursor, f, rawKind);
+      continue;
+    }
     readEntityFields(cursor, f);
     if (handleControlTag(state, f) || state.section === "OTHER") continue;
     const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
     if (!target) continue;
     if (isNonDefaultExtrusion(f)) extrusionWarnings += 1;
-    if (f.kind === "POLYLINE") target.push(readPolylineSequence(cursor, f));
-    else recordParsedEntity(state, target, f);
+    dispatchDxfEntity(state, target, cursor, f);
   }
 
   resolvePendingDimensions(state);

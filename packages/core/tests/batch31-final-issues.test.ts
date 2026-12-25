@@ -272,7 +272,7 @@ describe("Batch 31: DXF, warnings, TIFF, DICOM, email, collab", () => {
       "1",
       "5.0 mm",
       "0",
-      "SPLINE",
+      "3DSOLID",
       "8",
       "VISIBLE_R",
       "0",
@@ -298,7 +298,7 @@ describe("Batch 31: DXF, warnings, TIFF, DICOM, email, collab", () => {
 
     expect(parsed.entities.some((e) => e.kind === "ellipse")).toBe(true);
     expect(parsed.entities.some((e) => e.kind === "text" && e.text === "5.0 mm")).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes("SPLINE"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("3DSOLID"))).toBe(true);
 
     const adapter = new DxfCadDocumentAdapter();
     const info = await adapter.load(
@@ -308,7 +308,7 @@ describe("Batch 31: DXF, warnings, TIFF, DICOM, email, collab", () => {
     expect(adapter.getVisibleLayers()).not.toContain("HIDDEN_OFF");
     expect(adapter.getVisibleLayers()).not.toContain("FROZEN_L");
     expect(adapter.getVisibleLayers()).toContain("VISIBLE_R");
-    expect(info.warnings?.some((w) => w.includes("SPLINE"))).toBe(true);
+    expect(info.warnings?.some((w) => w.includes("3DSOLID"))).toBe(true);
     expect(getMessages("ko").ui.documentWarningsTitle).toBeTruthy();
     expect(getMessages("en").ui.documentWarningsTitle).toBeTruthy();
   });
