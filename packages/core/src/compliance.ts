@@ -1,3 +1,6 @@
+import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+
 export type ComplianceProfile = "pdf-a" | "pdf-ua";
 export type ComplianceSeverity = "error" | "warning" | "info";
 
@@ -25,10 +28,8 @@ export interface PdfComplianceReport {
   issues: PdfComplianceIssue[];
 }
 
-const latin1Decoder = new TextDecoder("latin1");
-
 function isTokenBoundary(ch: string | undefined): boolean {
-  return ch === undefined || /[\s/<>[\]]/.test(ch);
+  return ch === undefined || /[\s/<>[\]()]/.test(ch);
 }
 
 function containsPdfName(text: string, name: string): boolean {
@@ -40,6 +41,24 @@ function containsPdfName(text: string, name: string): boolean {
     from = pos + name.length;
   }
   return false;
+}
+
+function hasTypeName(dictText: string, typeName: string): boolean {
+  const re = new RegExp(`/Type\\s*/${typeName}(?=$|[\\s/<>[\\]()])`);
+  return re.test(dictText);
+}
+
+function hasSubtypeName(dictText: string, subtypeName: string): boolean {
+  const re = new RegExp(`/Subtype\\s*/${subtypeName}(?=$|[\\s/<>[\\]()])`);
+  return re.test(dictText);
+}
+
+function hasEmbeddedFontStream(dictText: string): boolean {
+  return (
+    containsPdfName(dictText, "/FontFile") ||
+    containsPdfName(dictText, "/FontFile2") ||
+    containsPdfName(dictText, "/FontFile3")
+  );
 }
 
 function extractDictWindow(text: string, keyPos: number): string {
@@ -76,33 +95,76 @@ function extractXmlTagOrAttr(text: string, name: string): string | undefined {
   return undefined;
 }
 
-function checkFontDescriptors(text: string, issues: PdfComplianceIssue[]): [number, number] {
+function buildObjectDictMap(pdfBytes: Uint8Array): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const obj of parseIndirectObjects(pdfBytes)) {
+    const split = splitObjectStream(obj.bodyBytes);
+    const dictSlice = split ? obj.bodyBytes.subarray(0, split.dictEnd) : obj.bodyBytes;
+    map.set(obj.objectNumber, decodeRawLatin1(dictSlice));
+  }
+  return map;
+}
+
+function isType0WithResolvedDescendant(
+  dictText: string,
+  objMap: ReadonlyMap<number, string>,
+): boolean {
+  if (!hasSubtypeName(dictText, "Type0")) return false;
+  const desc = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(dictText)?.[1];
+  return desc !== undefined && objMap.has(Number.parseInt(desc, 10));
+}
+
+function checkFontObject(
+  dictText: string,
+  objMap: ReadonlyMap<number, string>,
+  visitedDescriptors: Set<number>,
+): { isEmbedded: boolean } | null {
+  if (!hasTypeName(dictText, "Font") || hasSubtypeName(dictText, "Type3")) return null;
+  if (isType0WithResolvedDescendant(dictText, objMap)) return null;
+
+  const descRef = /\/FontDescriptor\s+(\d+)\s+\d+\s+R(?=$|[\s/<>[\]()])/.exec(dictText)?.[1];
+  if (descRef) {
+    const descNum = Number.parseInt(descRef, 10);
+    visitedDescriptors.add(descNum);
+    const descDict = objMap.get(descNum) ?? "";
+    return { isEmbedded: hasEmbeddedFontStream(descDict) };
+  }
+  const inlinePos = dictText.search(/\/FontDescriptor\s*<</);
+  if (inlinePos >= 0) {
+    const open = dictText.indexOf("<<", inlinePos);
+    const close = dictText.indexOf(">>", open);
+    const inlineDict = close >= 0 ? dictText.slice(open, close + 2) : dictText.slice(open);
+    return { isEmbedded: hasEmbeddedFontStream(inlineDict) };
+  }
+  // Standard or non-embedded font without /FontDescriptor (e.g. bare /Helvetica) (#418).
+  return { isEmbedded: false };
+}
+
+function checkFontEmbedding(pdfBytes: Uint8Array, issues: PdfComplianceIssue[]): [number, number] {
+  const objMap = buildObjectDictMap(pdfBytes);
+  const visitedDescriptors = new Set<number>();
   let total = 0;
   let embedded = 0;
-  let from = 0;
-  const key = "/FontDescriptor";
-  while (from <= text.length - key.length) {
-    const pos = text.indexOf(key, from);
-    if (pos < 0) break;
-    if (isTokenBoundary(text[pos + key.length])) {
-      const win = extractDictWindow(text, pos);
-      total += 1;
-      if (
-        containsPdfName(win, "/FontFile") ||
-        containsPdfName(win, "/FontFile2") ||
-        containsPdfName(win, "/FontFile3")
-      ) {
-        embedded += 1;
-      }
-    }
-    from = pos + key.length;
+
+  for (const dictText of objMap.values()) {
+    const result = checkFontObject(dictText, objMap, visitedDescriptors);
+    if (!result) continue;
+    total += 1;
+    if (result.isEmbedded) embedded += 1;
   }
+
+  for (const [objNum, dictText] of objMap) {
+    if (visitedDescriptors.has(objNum) || !hasTypeName(dictText, "FontDescriptor")) continue;
+    total += 1;
+    if (hasEmbeddedFontStream(dictText)) embedded += 1;
+  }
+
   if (total > embedded) {
     issues.push({
       profile: "pdf-a",
       severity: "error",
       code: "PDFA_UNEMBEDDED_FONT",
-      message: `${total - embedded} of ${total} font descriptor(s) lack embedded font streams (/FontFile*)`,
+      message: `${total - embedded} of ${total} font(s) lack embedded font streams (/FontFile*)`,
     });
   }
   return [total, embedded];
@@ -157,7 +219,7 @@ function checkFigures(text: string, issues: PdfComplianceIssue[]): [number, numb
  * environments where `vellum_core.wasm` is not initialized.
  */
 export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport {
-  const text = latin1Decoder.decode(pdfBytes);
+  const text = decodeRawLatin1(pdfBytes);
   const issues: PdfComplianceIssue[] = [];
 
   const hasXmpMetadata = text.includes("xmpmeta") || text.includes("xpacket");
@@ -190,7 +252,7 @@ export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport
     });
   }
 
-  const [fontDescriptorCount, embeddedFontCount] = checkFontDescriptors(text, issues);
+  const [fontDescriptorCount, embeddedFontCount] = checkFontEmbedding(pdfBytes, issues);
   const hasStructTreeRoot = containsPdfName(text, "/StructTreeRoot");
   const isMarked = checkMarkInfo(text);
   const hasDocumentLang = containsPdfName(text, "/Lang");

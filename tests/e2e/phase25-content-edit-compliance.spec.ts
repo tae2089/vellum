@@ -11,16 +11,18 @@ function buildComplianceSamplePdf(options: { unusedObject?: boolean } = {}): Uin
     "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >> endobj\n",
     unused,
     "5 0 obj << /Type /StructTreeRoot /K [ << /S /Figure /Alt (Logo) >> ] >> endobj\n",
-    "6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    "6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontDescriptor 9 0 R >> endobj\n",
     `7 0 obj << /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`,
     "8 0 obj << /Type /Metadata /Subtype /XML >> stream\n<x:xmpmeta><pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></x:xmpmeta>\nendstream endobj\n",
+    "9 0 obj << /Type /FontDescriptor /FontName /Helvetica /FontFile2 10 0 R >> endobj\n",
+    "10 0 obj << /Length 4 >>\nstream\nfont\nendstream\nendobj\n",
   ].filter(Boolean);
 
   let body = "%PDF-1.7\n";
   for (const obj of objs) {
     body += obj;
   }
-  body += "trailer << /Size 9 /Root 1 0 R >>\n%%EOF\n";
+  body += "trailer << /Size 11 /Root 1 0 R >>\n%%EOF\n";
   return new TextEncoder().encode(body);
 }
 

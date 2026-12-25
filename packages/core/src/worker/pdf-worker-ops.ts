@@ -2,6 +2,7 @@ import { type PdfComplianceReport, validatePdfCompliance } from "../compliance.j
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
+import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -80,9 +81,20 @@ export function runWorkerConvertToPdfA2b(
   };
 }
 
+/** Reads live PDFium document bytes (including unsaved page deletions/edits) when available (#431). */
+export function readCurrentDocBytes(runtime: PdfiumRuntime): Uint8Array {
+  if (typeof runtime.requireDoc === "function") {
+    const { pdfium, docHandle } = runtime.requireDoc();
+    if (typeof pdfium._FPDF_SaveAsCopy === "function") {
+      return new Uint8Array(savePdfDocument(pdfium, docHandle));
+    }
+  }
+  return runtime.readDocBytes();
+}
+
 /**
  * Handles Worker-offloaded heavy PDF operations (`validateCompliance`, `optimizeDocument`,
- * `convertToPdfA2b`) using zero-copy `Transferable` buffers.
+ * `convertToPdfA2b`) using zero-copy `Transferable` buffers and live document bytes (#431).
  */
 export function handlePdfWorkerOffloadOp(
   runtime: PdfiumRuntime,
@@ -90,19 +102,19 @@ export function handlePdfWorkerOffloadOp(
   postMessage: (msg: WorkerResponse, transfer?: Transferable[]) => void,
 ): boolean {
   if (request.type === "validateCompliance") {
-    const report = runWorkerValidateCompliance(runtime.getCore(), runtime.readDocBytes());
+    const report = runWorkerValidateCompliance(runtime.getCore(), readCurrentDocBytes(runtime));
     postMessage({ id: request.id, ok: true, type: "validateCompliance", report });
     return true;
   }
   if (request.type === "optimizeDocument") {
-    const result = runWorkerOptimizeDocument(runtime.readDocBytes(), request.options);
+    const result = runWorkerOptimizeDocument(readCurrentDocBytes(runtime), request.options);
     postMessage({ id: request.id, ok: true, type: "optimizeDocument", ...result }, [
       result.pdfBytes,
     ]);
     return true;
   }
   if (request.type === "convertToPdfA2b") {
-    const result = runWorkerConvertToPdfA2b(runtime.readDocBytes(), request.options);
+    const result = runWorkerConvertToPdfA2b(readCurrentDocBytes(runtime), request.options);
     postMessage({ id: request.id, ok: true, type: "convertToPdfA2b", ...result }, [
       result.pdfBytes,
     ]);

@@ -1,11 +1,15 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
 
-const ASCII_ENCODER = new TextEncoder();
+export { stripBalancedPdfDictEntry };
+
 const UTF8_ENCODER = new TextEncoder();
-const PDF_HEADER_17 = ASCII_ENCODER.encode("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n");
+const PDF_HEADER_17 = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
 export interface PdfAConvertOptions {
   /** BCP-47 language tag written to catalog `/Lang` (default `"en-US"`). */
@@ -29,14 +33,6 @@ export interface PdfAConvertResult {
   iccProfileObjectNumber: number;
   outputIntentObjectNumber: number;
   report: PdfComplianceReport;
-}
-
-function decodeLatin1(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return out;
 }
 
 function escapeXml(value: string): string {
@@ -63,8 +59,8 @@ function buildXmpMetadata(title: string, creatorTool: string): Uint8Array {
     '      xmlns:xmp="http://ns.adobe.com/xap/1.0/"',
     '      pdfaid:part="2"',
     '      pdfaid:conformance="B">',
-    `      <pdfaid:part>2</pdfaid:part>`,
-    `      <pdfaid:conformance>B</pdfaid:conformance>`,
+    "      <pdfaid:part>2</pdfaid:part>",
+    "      <pdfaid:conformance>B</pdfaid:conformance>",
     `      <xmp:CreatorTool>${escapeXml(creatorTool)}</xmp:CreatorTool>`,
     `      <xmp:CreateDate>${now}</xmp:CreateDate>`,
     `      <xmp:ModifyDate>${now}</xmp:ModifyDate>`,
@@ -77,45 +73,6 @@ function buildXmpMetadata(title: string, creatorTool: string): Uint8Array {
   return UTF8_ENCODER.encode(xml);
 }
 
-/** Builds a compact, structurally valid 128-byte sRGB ICC profile header stub. */
-function buildMinimalSrgbIccProfile(): Uint8Array {
-  const buf = new Uint8Array(128);
-  const view = new DataView(buf.buffer);
-  view.setUint32(0, 128, false); // profile size
-  buf.set(ASCII_ENCODER.encode("lcms"), 4); // preferred CMM
-  buf[8] = 2; // ICC v2.1
-  buf[9] = 0x10;
-  buf.set(ASCII_ENCODER.encode("mntr"), 12); // display device class
-  buf.set(ASCII_ENCODER.encode("RGB "), 16); // color space
-  buf.set(ASCII_ENCODER.encode("XYZ "), 20); // PCS
-  buf.set(ASCII_ENCODER.encode("acsp"), 36); // signature
-  buf.set(ASCII_ENCODER.encode("APPL"), 40); // primary platform
-  // D50 illuminant XYZ (0.9642, 1.0, 0.8249) in s15Fixed16Number
-  view.setUint32(68, 0x0000f6d6, false);
-  view.setUint32(72, 0x00010000, false);
-  view.setUint32(76, 0x0000d32d, false);
-  return buf;
-}
-
-function stripPdfDictEntry(dictText: string, key: string): { text: string; removed: number } {
-  let out = dictText;
-  let removed = 0;
-  const patterns = [
-    new RegExp(`${key}\\s+<<[\\s\\S]*?>>`, "g"),
-    new RegExp(`${key}\\s+\\((?:\\\\.|[^\\\\)])*\\)`, "g"),
-    new RegExp(`${key}\\s+<[^>]*>`, "g"),
-    new RegExp(`${key}\\s+\\d+\\s+\\d+\\s+R\\b`, "g"),
-    new RegExp(`${key}\\s+\\/[A-Za-z0-9._+-]+`, "g"),
-  ];
-  for (const re of patterns) {
-    out = out.replace(re, () => {
-      removed += 1;
-      return "";
-    });
-  }
-  return { text: out, removed };
-}
-
 function sanitizeDictionary(dictText: string): {
   text: string;
   strippedEncrypt: boolean;
@@ -123,31 +80,24 @@ function sanitizeDictionary(dictText: string): {
 } {
   let text = dictText;
   let strippedActionsCount = 0;
-  let strippedEncrypt = false;
+  const enc = stripBalancedPdfDictEntry(text, "/Encrypt");
+  text = enc.text;
+  const strippedEncrypt = enc.removed > 0;
 
-  const enc = stripPdfDictEntry(text, "/Encrypt");
-  if (enc.removed > 0) {
-    text = enc.text;
-    strippedEncrypt = true;
-  }
-
-  // Strip JavaScript / JS actions
   for (const key of ["/JS", "/JavaScript"]) {
-    const res = stripPdfDictEntry(text, key);
+    const res = stripBalancedPdfDictEntry(text, key);
     text = res.text;
     strippedActionsCount += res.removed;
   }
 
-  // Strip /S /JavaScript action dictionaries when embedded directly
   if (/\/S\s*\/JavaScript\b/.test(text)) {
     text = text.replace(/\/S\s*\/JavaScript\b/g, "/S /Null");
     strippedActionsCount += 1;
   }
 
-  // Remove /OpenAction or /AA if they carry JavaScript
   for (const key of ["/OpenAction", "/AA"]) {
     if (new RegExp(`${key}\\b`).test(text) && /\/(JS|JavaScript|Null)\b/.test(text)) {
-      const res = stripPdfDictEntry(text, key);
+      const res = stripBalancedPdfDictEntry(text, key);
       text = res.text;
       strippedActionsCount += res.removed;
     }
@@ -160,9 +110,8 @@ function injectCatalogEntries(bodyText: string, entries: string[]): string {
   const closeIdx = bodyText.lastIndexOf(">>");
   if (closeIdx < 0) return bodyText;
   let prefix = bodyText.slice(0, closeIdx);
-  // Strip existing keys we are replacing cleanly
   for (const key of ["/Metadata", "/OutputIntents", "/MarkInfo", "/Lang"]) {
-    prefix = stripPdfDictEntry(prefix, key).text;
+    prefix = stripBalancedPdfDictEntry(prefix, key).text;
   }
   const suffix = bodyText.slice(closeIdx);
   return `${prefix.trimEnd()} ${entries.join(" ")} ${suffix}`;
@@ -173,10 +122,10 @@ function buildIndirectStreamObject(
   dictEntries: string,
   data: Uint8Array,
 ): Uint8Array {
-  const header = ASCII_ENCODER.encode(
+  const header = encodeRawLatin1(
     `${objNum} 0 obj\n<< ${dictEntries} /Length ${data.length} >>\nstream\n`,
   );
-  const footer = ASCII_ENCODER.encode("\nendstream\nendobj\n");
+  const footer = encodeRawLatin1("\nendstream\nendobj\n");
   return concatBytes([header, data, footer]);
 }
 
@@ -186,7 +135,7 @@ function detectRootObjectNumber(
 ): number {
   const rootMatch = [...pdfText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)].pop();
   if (rootMatch?.[1]) return Number.parseInt(rootMatch[1], 10);
-  const catalog = objects.find((o) => /\/Type\s*\/Catalog\b/.test(decodeLatin1(o.bodyBytes)));
+  const catalog = objects.find((o) => /\/Type\s*\/Catalog\b/.test(decodeRawLatin1(o.bodyBytes)));
   return catalog?.objectNumber ?? 1;
 }
 
@@ -195,22 +144,16 @@ function rewriteBodyWithSanitization(
   catalogEntries: string[] | null,
 ): { bodyBytes: Uint8Array; strippedEncrypt: boolean; strippedActionsCount: number } {
   const streamSplit = splitObjectStream(bodyBytes);
-  if (streamSplit) {
-    const dictText = decodeLatin1(bodyBytes.subarray(0, streamSplit.dictEnd));
-    const san = sanitizeDictionary(dictText);
-    const updatedDict = catalogEntries ? injectCatalogEntries(san.text, catalogEntries) : san.text;
-    const rest = bodyBytes.subarray(streamSplit.dictEnd);
-    return {
-      bodyBytes: concatBytes([ASCII_ENCODER.encode(updatedDict), rest]),
-      strippedEncrypt: san.strippedEncrypt,
-      strippedActionsCount: san.strippedActionsCount,
-    };
-  }
-  const dictText = decodeLatin1(bodyBytes);
+  const dictText = decodeRawLatin1(
+    streamSplit ? bodyBytes.subarray(0, streamSplit.dictEnd) : bodyBytes,
+  );
   const san = sanitizeDictionary(dictText);
   const updatedDict = catalogEntries ? injectCatalogEntries(san.text, catalogEntries) : san.text;
+  const encodedDict = encodeRawLatin1(updatedDict);
   return {
-    bodyBytes: ASCII_ENCODER.encode(updatedDict),
+    bodyBytes: streamSplit
+      ? concatBytes([encodedDict, bodyBytes.subarray(streamSplit.dictEnd)])
+      : encodedDict,
     strippedEncrypt: san.strippedEncrypt,
     strippedActionsCount: san.strippedActionsCount,
   };
@@ -230,7 +173,7 @@ function buildXrefAndTrailer(
     );
   }
   const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return ASCII_ENCODER.encode(xrefLines.join("") + trailer);
+  return encodeRawLatin1(xrefLines.join("") + trailer);
 }
 
 function serializeSourceObjects(
@@ -243,15 +186,15 @@ function serializeSourceObjects(
   let strippedActionsCount = 0;
   for (const obj of objects) {
     const isCatalog = obj.objectNumber === rootObjNum;
-    const isStandaloneJs = /\/S\s*\/JavaScript\b/.test(decodeLatin1(obj.bodyBytes));
+    const isStandaloneJs = /\/S\s*\/JavaScript\b/.test(decodeRawLatin1(obj.bodyBytes));
     const rewritten = rewriteBodyWithSanitization(obj.bodyBytes, isCatalog ? catalogEntries : null);
     if (rewritten.strippedEncrypt) strippedEncrypt = true;
     strippedActionsCount += rewritten.strippedActionsCount;
     if (!isCatalog && isStandaloneJs && rewritten.strippedActionsCount === 0) {
       strippedActionsCount += 1;
     }
-    const prefix = ASCII_ENCODER.encode(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
-    const suffix = ASCII_ENCODER.encode("\nendobj\n");
+    const prefix = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
+    const suffix = encodeRawLatin1("\nendobj\n");
     pushObj(obj.objectNumber, concatBytes([prefix, rewritten.bodyBytes, suffix]));
   }
   return { strippedEncrypt, strippedActionsCount };
@@ -259,9 +202,9 @@ function serializeSourceObjects(
 
 /**
  * Converts a standard PDF into a PDF/A-2b archival document by injecting XMP metadata
- * (`pdfaid:part=2`, `pdfaid:conformance=B`), an sRGB `/OutputIntents` dictionary,
- * `/MarkInfo << /Marked true >>`, and `/Lang`, while stripping `/Encrypt` and
- * JavaScript actions (`/JavaScript`, `/JS`).
+ * (`pdfaid:part=2`, `pdfaid:conformance=B`), a valid sRGB ICC v2 `/OutputIntents` profile,
+ * `/MarkInfo << /Marked true >>`, and `/Lang`, while stripping nested JavaScript actions.
+ * Rejects encrypted PDFs where ciphertext cannot be safely converted (#398).
  */
 export function convertToPdfA2b(
   pdfBytes: Uint8Array,
@@ -269,7 +212,7 @@ export function convertToPdfA2b(
 ): PdfAConvertResult {
   if (
     pdfBytes.length < 8 ||
-    findBytesIndex(pdfBytes.subarray(0, 8), ASCII_ENCODER.encode("%PDF-")) !== 0
+    findBytesIndex(pdfBytes.subarray(0, 8), encodeRawLatin1("%PDF-")) !== 0
   ) {
     throw new VellumError(
       "UNSUPPORTED_FORMAT",
@@ -277,7 +220,14 @@ export function convertToPdfA2b(
     );
   }
 
-  const pdfText = decodeLatin1(pdfBytes);
+  const pdfText = decodeRawLatin1(pdfBytes);
+  if (/\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(pdfText)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot convert an encrypted PDF to PDF/A-2b without decrypting it first.",
+    );
+  }
+
   const objects = parseIndirectObjects(pdfBytes);
   const rootObjNum = detectRootObjectNumber(pdfText, objects);
   const language = (options.language ?? "en-US").trim() || "en-US";
@@ -311,9 +261,6 @@ export function convertToPdfA2b(
   };
 
   const san = serializeSourceObjects(objects, rootObjNum, catalogEntries, pushObj);
-  const strippedEncrypt = san.strippedEncrypt || /\/Encrypt\s+\d+\s+\d+\s+R\b/.test(pdfText);
-  const strippedActionsCount = san.strippedActionsCount;
-
   pushObj(
     metadataObjectNumber,
     buildIndirectStreamObject(
@@ -327,24 +274,21 @@ export function convertToPdfA2b(
     buildIndirectStreamObject(
       iccProfileObjectNumber,
       "/N 3 /Alternate /DeviceRGB",
-      buildMinimalSrgbIccProfile(),
+      buildValidSrgbIccProfile(),
     ),
   );
   pushObj(
     outputIntentObjectNumber,
-    ASCII_ENCODER.encode(
+    encodeRawLatin1(
       `${outputIntentObjectNumber} 0 obj\n<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile ${iccProfileObjectNumber} 0 R >>\nendobj\n`,
     ),
   );
   if (structTreeObjectNumber !== null) {
     pushObj(
       structTreeObjectNumber,
-      ASCII_ENCODER.encode(
-        `${structTreeObjectNumber} 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n`,
-      ),
+      encodeRawLatin1(`${structTreeObjectNumber} 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n`),
     );
   }
-
   chunks.push(buildXrefAndTrailer(maxObj + 1, rootObjNum, offsets, cursor));
 
   const bytes = concatBytes(chunks);
@@ -353,8 +297,8 @@ export function convertToPdfA2b(
     part: "2",
     conformance: "B",
     language,
-    strippedEncrypt,
-    strippedActionsCount,
+    strippedEncrypt: san.strippedEncrypt,
+    strippedActionsCount: san.strippedActionsCount,
     metadataObjectNumber,
     iccProfileObjectNumber,
     outputIntentObjectNumber,

@@ -57,18 +57,21 @@ describe("Slice 29.1 PDF/A-2b converter (#353)", () => {
     expect(report.hasDocumentLang).toBe(true);
   });
 
-  it("strips /Encrypt and JavaScript actions during conversion", () => {
-    const result = convertToPdfA2b(makeMinimalPdf({ encrypt: true, javascript: true }), {
+  it("strips JavaScript actions during conversion", () => {
+    const result = convertToPdfA2b(makeMinimalPdf({ javascript: true }), {
       ensureStructTree: true,
     });
     const text = new TextDecoder("latin1").decode(result.bytes);
-    expect(result.strippedEncrypt).toBe(true);
+    expect(result.strippedEncrypt).toBe(false);
     expect(result.strippedActionsCount).toBeGreaterThanOrEqual(1);
-    expect(text).not.toContain("/Encrypt ");
     expect(text).not.toContain("/JavaScript");
     expect(text).not.toContain("/JS (");
     expect(result.report.isPdfaCompliant).toBe(true);
     expect(result.report.isPdfuaCompliant).toBe(true);
+  });
+
+  it("rejects encrypted PDFs instead of stripping /Encrypt without decryption (#398)", () => {
+    expect(() => convertToPdfA2b(makeMinimalPdf({ encrypt: true }))).toThrowError(/encrypted PDF/);
   });
 
   it("rejects non-PDF input bytes", () => {

@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+#[path = "compliance_fonts.rs"]
+mod compliance_fonts;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ComplianceProfile {
@@ -102,7 +105,9 @@ fn extract_dict_window(pdf: &[u8], key_pos: usize) -> &[u8] {
 }
 
 fn is_token_boundary(byte: Option<u8>) -> bool {
-    byte.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'<' | b'>' | b'[' | b']'))
+    byte.is_none_or(|b| {
+        b.is_ascii_whitespace() || matches!(b, b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')')
+    })
 }
 
 fn contains_pdf_name(slice: &[u8], name: &[u8]) -> bool {
@@ -114,37 +119,6 @@ fn contains_pdf_name(slice: &[u8], name: &[u8]) -> bool {
         from = pos + name.len();
     }
     false
-}
-
-fn check_font_descriptors(pdf: &[u8], issues: &mut Vec<ComplianceIssue>) -> (usize, usize) {
-    let mut total = 0;
-    let mut embedded = 0;
-    let mut from = 0;
-    while let Some(pos) = find_subslice(pdf, b"/FontDescriptor", from) {
-        if is_token_boundary(pdf.get(pos + b"/FontDescriptor".len()).copied()) {
-            let window = extract_dict_window(pdf, pos);
-            total += 1;
-            let has_stream = contains_pdf_name(window, b"/FontFile")
-                || contains_pdf_name(window, b"/FontFile2")
-                || contains_pdf_name(window, b"/FontFile3");
-            if has_stream {
-                embedded += 1;
-            }
-        }
-        from = pos + b"/FontDescriptor".len();
-    }
-    if total > embedded {
-        let missing = total - embedded;
-        issues.push(ComplianceIssue {
-            profile: ComplianceProfile::PdfA,
-            severity: ComplianceSeverity::Error,
-            code: "PDFA_UNEMBEDDED_FONT".to_string(),
-            message: format!(
-                "{missing} of {total} font descriptor(s) lack embedded font streams (/FontFile*)"
-            ),
-        });
-    }
-    (total, embedded)
 }
 
 fn check_mark_info(pdf: &[u8]) -> bool {
@@ -287,7 +261,7 @@ pub fn validate_pdf_compliance(pdf_bytes: &[u8]) -> PdfComplianceReport {
     let (has_xmp_metadata, pdfa_part, pdfa_conformance, has_output_intents) =
         check_pdfa_metadata(pdf_bytes, &lossy, &mut issues);
     let (font_descriptor_count, embedded_font_count) =
-        check_font_descriptors(pdf_bytes, &mut issues);
+        compliance_fonts::check_font_embedding(pdf_bytes, &mut issues);
     let (
         has_struct_tree_root,
         is_marked,
