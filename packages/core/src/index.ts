@@ -174,6 +174,7 @@ export {
   measurePerimeter,
   measurePolygonArea,
 } from "./measurement.js";
+export * from "./measurement-cad.js";
 export * from "./measurement-snap.js";
 export * from "./media-annotations.js";
 export {
