@@ -67,7 +67,7 @@ test("renders binary HWP 5.0 via @rhwp/core Worker with text layer, search, zoom
     .locator('.page-slot[data-page="0"] canvas')
     .evaluate((el) => (el as HTMLCanvasElement).width);
 
-  await viewer.getByRole("button", { name: "+" }).click();
+  await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect
     .poll(async () =>
       viewer
