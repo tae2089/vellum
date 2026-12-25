@@ -1,0 +1,182 @@
+import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-loader.js";
+import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+import { allocUtf8Checked } from "./wasm-memory.js";
+
+const MAX_AVAIL_ROUNDS = 48;
+
+export interface ProgressivePdfStats {
+  active: boolean;
+  linearized: boolean;
+  totalBytes: number;
+  loadedBytes: number;
+  requestCount: number;
+  rangeSupported: boolean;
+  fallbackToFullGet: boolean;
+  firstPageReady: boolean;
+}
+
+export interface ProgressiveOpenParams {
+  url: string;
+  fileName: string;
+  password?: string;
+  chunkSize?: number;
+  maxDocumentBytes?: number;
+  headers?: Record<string, string>;
+  credentials?: RequestCredentials;
+  fetchImpl?: typeof fetch;
+}
+
+/** Coalesces overlapping or adjacent `FX_DOWNLOADHINTS` byte ranges clamped to `totalBytes`. */
+export function coalesceRequestedSegments(
+  segments: readonly ByteRangeSegment[],
+  totalBytes: number,
+  alignChunkSize = 0,
+): ByteRangeSegment[] {
+  const normalized: ByteRangeSegment[] = [];
+  for (const s of segments) {
+    const start = Math.max(0, Math.floor(s.start));
+    const end = Math.min(totalBytes, Math.ceil(s.end));
+    if (end <= start) continue;
+    if (alignChunkSize > 0) {
+      const aStart = Math.floor(start / alignChunkSize) * alignChunkSize;
+      const aEnd = Math.min(totalBytes, Math.ceil(end / alignChunkSize) * alignChunkSize);
+      normalized.push({ start: aStart, end: aEnd });
+    } else {
+      normalized.push({ start, end });
+    }
+  }
+  normalized.sort((a, b) => a.start - b.start);
+  const merged: ByteRangeSegment[] = [];
+  for (const seg of normalized) {
+    const last = merged[merged.length - 1];
+    if (last && seg.start <= last.end) last.end = Math.max(last.end, seg.end);
+    else merged.push({ start: seg.start, end: seg.end });
+  }
+  return merged;
+}
+
+export class ProgressivePdfSession {
+  private readonly loader: ProgressivePdfLoader;
+  private readonly avail: PdfiumAvailSession;
+  private readonly chunkSize: number;
+  private totalBytes: number;
+  private destroyed = false;
+
+  private constructor(
+    loader: ProgressivePdfLoader,
+    avail: PdfiumAvailSession,
+    totalBytes: number,
+    chunkSize: number,
+  ) {
+    this.loader = loader;
+    this.avail = avail;
+    this.totalBytes = totalBytes;
+    this.chunkSize = chunkSize;
+  }
+
+  /**
+   * Attempts to open a remote URL PDF using HTTP 206 Range requests + PDFium `FPDFAvail_*`.
+   * Returns `{ session, docHandle }` on success, or `{ fallbackBytes }` when Range/linearization
+   * is unsupported so callers can fall back to standard in-memory open.
+   */
+  static async open(
+    pdfium: PdfiumModule,
+    params: ProgressiveOpenParams,
+  ): Promise<
+    | { ok: true; session: ProgressivePdfSession; docHandle: number }
+    | { ok: false; fallbackBytes: Uint8Array | null }
+  > {
+    const chunkSize = Math.max(4096, Math.floor(params.chunkSize ?? 256 * 1024));
+    const loader = new ProgressivePdfLoader({
+      url: params.url,
+      chunkSize,
+      maxDocumentBytes: params.maxDocumentBytes,
+      headers: params.headers,
+      credentials: params.credentials,
+      fetchImpl: params.fetchImpl,
+    });
+    const initState = await loader.init();
+    if (!initState.rangeSupported || initState.totalBytes <= 0) {
+      return { ok: false, fallbackBytes: loader.getFullFallbackBytes() };
+    }
+    const avail = createPdfiumAvailSession(pdfium, {
+      fileLength: initState.totalBytes,
+      isRangeAvailable: (off, sz) => loader.isRangeAvailable(off, sz),
+      readCachedSlice: (off, sz) => loader.readCachedSlice(off, sz),
+    });
+    if (!avail) {
+      return { ok: false, fallbackBytes: await loader.materializeAll() };
+    }
+    const session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
+    const ready = await session.fetchUntilReady(() => avail.checkDocAvail());
+    if (!ready || loader.getState().fallbackToFullGet) {
+      const fb = loader.getFullFallbackBytes() ?? (await loader.materializeAll());
+      session.destroy();
+      return { ok: false, fallbackBytes: fb };
+    }
+    const pwdPtr = params.password ? allocUtf8Checked(pdfium, params.password, "avail pwd") : 0;
+    try {
+      const docHandle = avail.getDocument(pwdPtr);
+      if (!docHandle) {
+        const fb = await loader.materializeAll();
+        session.destroy();
+        return { ok: false, fallbackBytes: fb };
+      }
+      return { ok: true, session, docHandle };
+    } finally {
+      if (pwdPtr) pdfium._free(pwdPtr);
+    }
+  }
+
+  private async fetchUntilReady(checkReady: () => boolean): Promise<boolean> {
+    for (let round = 0; round < MAX_AVAIL_ROUNDS && !this.destroyed; round++) {
+      if (checkReady()) return true;
+      const raw = this.avail.drainRequestedSegments();
+      if (raw.length === 0) return false;
+      const merged = coalesceRequestedSegments(raw, this.totalBytes, this.chunkSize);
+      if (merged.length === 0) return false;
+      let fetchedAny = false;
+      await Promise.all(
+        merged.map(async (seg) => {
+          const slice = await this.loader.fetchRange(seg.start, seg.end - seg.start);
+          if (slice.byteLength > 0) fetchedAny = true;
+        }),
+      );
+      if (this.loader.getState().fallbackToFullGet) return true;
+      if (!fetchedAny) return false;
+    }
+    return checkReady();
+  }
+
+  async ensurePageAvail(pageIndex: number): Promise<boolean> {
+    if (this.destroyed) return false;
+    return this.fetchUntilReady(() => this.avail.checkPageAvail(pageIndex));
+  }
+
+  async materializeFullBytes(): Promise<Uint8Array> {
+    return this.loader.materializeAll();
+  }
+
+  getStats(): ProgressivePdfStats {
+    const ls = this.loader.getState();
+    const rs = this.loader.getStats();
+    return {
+      active: !this.destroyed,
+      linearized: ls.linearized || this.avail.isLinearized(),
+      totalBytes: ls.totalBytes,
+      loadedBytes: ls.loadedBytes,
+      requestCount: rs.requestCount,
+      rangeSupported: ls.rangeSupported,
+      fallbackToFullGet: ls.fallbackToFullGet,
+      firstPageReady: ls.firstPageReady,
+    };
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.avail.destroy();
+    this.loader.clear();
+  }
+}

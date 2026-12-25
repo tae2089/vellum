@@ -261,4 +261,26 @@ export async function sendReplaceTextObject(
     ? res.result
     : { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
 }
+export async function sendOpenProgressive(
+  send: WorkerSendFn,
+  params: {
+    url: string;
+    fileName: string;
+    password?: string;
+    chunkSize?: number;
+    maxDocumentBytes?: number;
+    headers?: Record<string, string>;
+    credentials?: RequestCredentials;
+  },
+) {
+  const res = await send({ type: "openProgressive", ...params });
+  if (res.type !== "openProgressive") {
+    throw new VellumError("UNKNOWN", "Unexpected worker response for openProgressive.");
+  }
+  return { document: res.document, stats: res.stats };
+}
+export async function sendGetProgressiveStats(send: WorkerSendFn) {
+  const res = await send({ type: "getProgressiveStats" });
+  return res.type === "getProgressiveStats" ? res.stats : null;
+}
 export type { FormField, PageLink };

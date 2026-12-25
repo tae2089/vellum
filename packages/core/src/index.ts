@@ -342,6 +342,12 @@ export {
   type PdfImageObjectInfo,
   reflowParagraphLines,
 } from "./worker/pdfium-image-edit.js";
+export {
+  coalesceRequestedSegments,
+  type ProgressiveOpenParams,
+  ProgressivePdfSession,
+  type ProgressivePdfStats,
+} from "./worker/pdfium-progressive.js";
 export type {
   WorkerErrorResponse,
   WorkerRequest,

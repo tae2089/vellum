@@ -26,11 +26,24 @@ import type {
   ReplaceTextObjectOptions,
   ReplaceTextObjectResult,
 } from "./pdfium-content-edit.js";
+import type { ProgressivePdfStats } from "./pdfium-progressive.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 
 export type WorkerRequest =
   | { id: number; type: "init"; wasmBaseUrl: string }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
+  | {
+      id: number;
+      type: "openProgressive";
+      url: string;
+      fileName: string;
+      password?: string;
+      chunkSize?: number;
+      maxDocumentBytes?: number;
+      headers?: Record<string, string>;
+      credentials?: RequestCredentials;
+    }
+  | { id: number; type: "getProgressiveStats" }
   | {
       id: number;
       type: "render";
@@ -89,6 +102,14 @@ export type WorkerRequest =
 export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "init"; engineVersion: string }
   | { id: number; ok: true; type: "open"; document: DocumentInfo }
+  | {
+      id: number;
+      ok: true;
+      type: "openProgressive";
+      document: DocumentInfo;
+      stats: ProgressivePdfStats;
+    }
+  | { id: number; ok: true; type: "getProgressiveStats"; stats: ProgressivePdfStats | null }
   | { id: number; ok: true; type: "render"; width: number; height: number; pixels: ArrayBuffer }
   | { id: number; ok: true; type: "renderTile"; width: number; height: number; pixels: ArrayBuffer }
   | { id: number; ok: true; type: "getPageText"; content: PageTextContent }

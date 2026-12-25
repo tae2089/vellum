@@ -39,6 +39,37 @@ export function computeCachedByteRanges(
   return out;
 }
 
+export function readCachedSliceFromChunks(
+  cache: ReadonlyMap<number, Uint8Array>,
+  fullBuffer: Uint8Array | null,
+  chunkSize: number,
+  totalSize: number,
+  offset: number,
+  size: number,
+): Uint8Array | null {
+  if (size <= 0) return new Uint8Array(0);
+  if (offset < 0 || totalSize <= 0) return null;
+  const start = Math.floor(offset);
+  const end = start + Math.ceil(size);
+  if (end > totalSize) return null;
+  if (fullBuffer) return fullBuffer.subarray(start, end);
+  const out = new Uint8Array(end - start);
+  let written = 0;
+  while (written < out.byteLength) {
+    const cursor = start + written;
+    const chunkIndex = Math.floor(cursor / chunkSize);
+    const chunk = cache.get(chunkIndex);
+    if (!chunk) return null;
+    const chunkOffset = cursor - chunkIndex * chunkSize;
+    const available = chunk.byteLength - chunkOffset;
+    if (available <= 0) return null;
+    const toCopy = Math.min(available, out.byteLength - written);
+    out.set(chunk.subarray(chunkOffset, chunkOffset + toCopy), written);
+    written += toCopy;
+  }
+  return out;
+}
+
 export function validateContentRangeHeader(
   url: string,
   contentRange: string,
