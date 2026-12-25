@@ -12,7 +12,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
-import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
+import { initOfficeWasmOffThread, parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import {
@@ -89,6 +89,9 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const epoch = ++this.loadEpoch;
+    if (options.assetsPath) {
+      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
+    }
     const wb = await parseXlsxOffThread(source.bytes, source.fileName);
     if (epoch !== this.loadEpoch) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");

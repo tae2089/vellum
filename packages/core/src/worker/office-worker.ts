@@ -8,6 +8,7 @@ import {
   type VisualDiffResult,
 } from "../document-diff.js";
 import { toVellumError, type VellumErrorCode } from "../errors.js";
+import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
 import { loadVellumCoreModule } from "./pdfium-loader.js";
 
@@ -54,11 +55,13 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
   try {
     if (req.kind === "init-wasm") {
       try {
-        const mod = (await loadVellumCoreModule(req.wasmBaseUrl)) as unknown as OoxmlWasmExports;
-        setOfficeWasmModule(mod);
+        const mod = await loadVellumCoreModule(req.wasmBaseUrl);
+        setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
+        setBinaryWasmModule(mod as unknown as BinaryWasmExports);
         workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: true });
       } catch {
         setOfficeWasmModule(null);
+        setBinaryWasmModule(null);
         workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: false });
       }
       return;

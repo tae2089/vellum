@@ -2,7 +2,37 @@
 
 Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchmark.mjs`](../scripts/run-perf-benchmark.mjs)) on `2026-12-24` (macOS, local Vite dev server with COOP/COEP headers, Playwright `chromium` and `webkit`).
 
-## Latest Summary (`2026-12-25`, After Phase 31 Batches 21–23)
+## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
+
+1. **Bundle Slimming** (`@vellum/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum/core/layers` & `@vellum/core/attachments`):
+   - `apps/demo-react` `index-*.js`: `646.27 kB` (gzip `185.00 kB`) → **`499.49 kB` (gzip `147.61 kB`)** (**`-146.78 kB` / `-22.7%` raw, `-20.2%` gzip**).
+   - `apps/demo-vue` `index-*.js`: **`340.91 kB` (gzip `102.79 kB`)**.
+2. **Phase 38/39 Rust WASM Hot Paths Wired**: Connected `office-wasm-helpers.ts` and `binary-wasm-helpers.ts` into `xlsx`, `docx`, `pptx`, `document-diff`, `tiff`, `dicom`, `dxf`, and `pdf-crypto` with seamless TS fallback; `office-worker.ts` now registers both Office and Binary WASM bridges lazily via cached `initOfficeWasmOffThread()`.
+3. **100 MB+ Support & Memory Headroom**: Raised `-sMAXIMUM_MEMORY` in `native/build-wasm.sh` from `256 MiB` to **`512 MiB`**, added chunked `File.slice()` reader (`readBlobInChunks`, 4 MiB slices > 8 MiB), freed `ProgressivePdfLoader` chunk cache immediately after assembly, and exposed `maxDocumentBytes` across `EngineOptions`, `<vellum-viewer>` (`max-document-bytes`), React, and Vue.
+
+| Browser      | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU | Plain / Regex (ms) | 500p / 20.6 MB Heap (MB) | Local / Range TTFP (ms) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
+| ------------ | -------------: | ------------------: | --: | -----------------: | -----------------------: | ----------------------: | -----------------------------------------------------: |
+| **chromium** | **99** (←107)  | **7 / 10** (←8/10)  |   2 |              9 / 5 |       **22.03** / 37.77 | **83 / 88** (←116/106)  | **154 / 12 / 86 / 123 / 91** (←163/13/101/133/113)     |
+| **webkit**   | **111** (←162) | **15 / 23** (←21/31)|   2 |            19 / 16 |                n/a / n/a | **98 / 97** (←116/130)  | **114 / 17 / 82 / 178 / 80** (←139/20/98/213/94)       |
+| **firefox**  | **138** (←303) | **12 / 16** (←24/31)|   2 |              9 / 7 |                n/a / n/a | **119 / 119** (←149/195)| **147 / 16 / 93 / 180 / 112** (←167/20/130/199/129)    |
+
+### 109.88 MB High-Res PDF Stress Benchmark (HTTP 206 Range, `maxDocumentBytes: 256 MiB`)
+
+Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILED")`. With `maxDocumentBytes: 256 MiB`:
+
+| Browser      | Range TTFP (ms) | Jump (ms) | Heap Open / After Ops (MB) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
+| ------------ | --------------: | --------: | -------------------------: | -----------------------------------------------------: |
+| **chromium** | **142** (←263)  | **2 / 2** | **132.56 / 132.56** (0 leak)| **465 / 185 / 432 / 615 / 434** (←818/218/582/704/484) |
+| **webkit**   | **142** (←359)  | **3 / 7** |                        n/a | **438 / 80 / 425 / 886 / 447** (←540/114/488/1010/518) |
+| **firefox**  | **252** (←487)  | **4 / 5** |                        n/a | **575 / 195 / 602 / 927 / 526** (←976/211/841/1181/671)|
+
+### Office Benchmarks (`pnpm bench:office` & 120k-cell XLSX)
+
+- XLSX (20k cells, 775 KB): **`49 ms`** (← `62 ms`), Render p0 `4 ms`, Search `4 ms`
+- DOCX (69 KB): **`10 ms`** (← `27 ms`), PPTX (47 KB): **`6 ms`** (← `9 ms`)
+- XLSX 120k cells (3.84 MB XML, TS fallback path): **`230 ms`** (← `320 ms`), `+56.68 MB` JS heap
+
+## Prior Summary (`2026-12-25`, After Phase 31 Batches 21–23)
 
 All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scripts/run-perf-benchmark.mjs` with temp-file `setInputFiles(path)` (eliminating CDP buffer serialization distortion) and 5 Worker operations on the 20.6 MB high-resolution image PDF:
 

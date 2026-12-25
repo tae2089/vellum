@@ -1,0 +1,282 @@
+import {
+  DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
+  getOfficeWasmModule,
+  parseDocxStreamWithWasm,
+  parsePptxSlideWithWasm,
+  parseXlsxSharedStringsWithWasm,
+  parseXlsxSheetWithWasm,
+  runOoxmlWithWasmFallback,
+  type WasmDocxStreamBlock,
+} from "../worker/office-wasm-bridge.js";
+import type {
+  DocxAlign,
+  DocxBlock,
+  DocxParagraph,
+  DocxTable,
+  DocxTableCell,
+} from "./docx/docx-types.js";
+import { DEFAULT_RUN_STYLE } from "./docx/docx-types.js";
+import { parseConditionalFormatting } from "./office-charts-omml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "./office-limits.js";
+import type { PptxSlide, PptxTextBox } from "./pptx/pptx-types.js";
+import {
+  collectCfWarnings,
+  isColHidden,
+  parseSharedStrings,
+  pickCellStyleProps,
+} from "./xlsx/xlsx-cols.js";
+import { formatXlsxNumber, type XlsxParsedStyles } from "./xlsx/xlsx-format.js";
+import type { XlsxCell, XlsxColHiddenRange, XlsxMergeRange, XlsxSheet } from "./xlsx/xlsx-types.js";
+
+const HIDDEN_ROW_RE = /<row\b[^>]*\bhidden\s*=\s*["'](?:1|true)["']/i;
+const DOCX_RICH_FEATURE_RE =
+  /<(?:w:hyperlink|w:drawing|w:pict|m:oMath|w:ins|w:del|w:footnoteReference|w:endnoteReference)\b/i;
+const PPTX_COMPLEX_FEATURE_RE = /<(?:p:grpSp|a:blip|c:chart|p:cxnSp)\b/i;
+
+export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
+  return runOoxmlWithWasmFallback(
+    xml,
+    (mod) => parseXlsxSharedStringsWithWasm(xml, mod),
+    () => parseSharedStrings(xml),
+  ).data;
+}
+
+export interface WasmXlsxSheetResult {
+  sheet: XlsxSheet;
+  usedCells: number;
+  omittedCells: number;
+  warnings: string[];
+}
+
+function mapWasmXlsxCells(
+  rawCells: ReadonlyArray<import("../worker/office-wasm-bridge.js").WasmXlsxStreamCell>,
+  styles: XlsxParsedStyles,
+  date1904: boolean,
+  colMeta: { hiddenCols: Set<number>; hiddenRanges: XlsxColHiddenRange[] },
+): {
+  cells: Map<string, XlsxCell>;
+  hiddenCells: Map<string, XlsxCell>;
+  maxRow: number;
+  maxCol: number;
+  usedCells: number;
+} {
+  const cells = new Map<string, XlsxCell>();
+  const hiddenCells = new Map<string, XlsxCell>();
+  let maxRow = 0;
+  let maxCol = 0;
+  let usedCells = 0;
+  for (const rc of rawCells) {
+    if (rc.row >= XLSX_MAX_ROWS || rc.col >= XLSX_MAX_COLS) continue;
+    const style = rc.styleIndex !== undefined ? styles.xfs[rc.styleIndex] : undefined;
+    const rawNumeric = rc.rawType === "n" && rc.value ? Number(rc.value) : Number.NaN;
+    const value =
+      rc.rawType === "n"
+        ? formatXlsxNumber(rc.value, style?.numFmtId, styles.customFormats, date1904)
+        : rc.value;
+    const cell: XlsxCell = {
+      row: rc.row,
+      col: rc.col,
+      ref: rc.ref,
+      value,
+      rawType: rc.rawType,
+      ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
+      ...(rc.formula ? { formula: rc.formula } : {}),
+      ...pickCellStyleProps(style),
+    };
+    if (isColHidden(colMeta.hiddenCols, colMeta.hiddenRanges, cell.col)) {
+      hiddenCells.set(`${cell.row}:${cell.col}`, cell);
+      continue;
+    }
+    cells.set(`${cell.row}:${cell.col}`, cell);
+    usedCells += 1;
+    maxRow = Math.max(maxRow, cell.row);
+    maxCol = Math.max(maxCol, cell.col);
+  }
+  return { cells, hiddenCells, maxRow, maxCol, usedCells };
+}
+
+export function tryParseXlsxSheetWithWasm(
+  name: string,
+  xml: string,
+  sharedStrings: string[],
+  styles: XlsxParsedStyles,
+  date1904: boolean,
+  sheetCap: number,
+  colMeta: {
+    widths: Map<number, number>;
+    widthRanges: XlsxSheet["colWidthRanges"];
+    hiddenCols: Set<number>;
+    hiddenRanges: XlsxColHiddenRange[];
+  },
+): WasmXlsxSheetResult | null {
+  if (!getOfficeWasmModule() || xml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
+  if (HIDDEN_ROW_RE.test(xml)) return null;
+  const routed = runOoxmlWithWasmFallback(
+    xml,
+    (mod) => parseXlsxSheetWithWasm(xml, sharedStrings, sheetCap, mod),
+    () => null,
+  );
+  if (routed.source !== "wasm" || !routed.data) return null;
+
+  const raw = routed.data;
+  const mapped = mapWasmXlsxCells(raw.cells, styles, date1904, colMeta);
+  const merges: XlsxMergeRange[] = raw.merges.map((m) => ({
+    startRow: m.startRow,
+    startCol: m.startCol,
+    endRow: m.endRow,
+    endCol: m.endCol,
+  }));
+  let { maxRow, maxCol } = mapped;
+  for (const m of merges) {
+    maxRow = Math.max(maxRow, m.endRow);
+    maxCol = Math.max(maxCol, m.endCol);
+  }
+  const conditionalRules = parseConditionalFormatting(xml);
+  return {
+    usedCells: mapped.usedCells,
+    omittedCells: raw.omittedCellCount,
+    warnings: collectCfWarnings(name, conditionalRules),
+    sheet: {
+      name,
+      rows: Math.max(1, maxRow + 1),
+      cols: Math.max(1, maxCol + 1),
+      cells: mapped.cells,
+      ...(mapped.hiddenCells.size > 0 ? { hiddenCells: mapped.hiddenCells } : {}),
+      merges,
+      colWidths: colMeta.widths,
+      ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
+      ...(colMeta.widthRanges?.length ? { colWidthRanges: colMeta.widthRanges } : {}),
+      ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
+      ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
+      ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
+      ...(raw.truncatedCells
+        ? { truncatedCells: true, omittedCellCount: raw.omittedCellCount }
+        : {}),
+    },
+  };
+}
+
+function mapDocxAlign(raw: string): DocxAlign {
+  if (raw === "center" || raw === "right" || raw === "justify") return raw;
+  return "left";
+}
+
+function mapWasmDocxBlock(block: WasmDocxStreamBlock): DocxBlock {
+  if (block.kind === "paragraph") {
+    const para: DocxParagraph = {
+      kind: "paragraph",
+      runs: block.runs.map((r) => ({
+        text: r.text,
+        style: {
+          ...DEFAULT_RUN_STYLE,
+          bold: r.style.bold,
+          italic: r.style.italic,
+          underline: r.style.underline,
+          strike: r.style.strike,
+          ...(r.style.fontSize !== undefined ? { fontSize: r.style.fontSize } : {}),
+          ...(r.style.color ? { color: r.style.color } : {}),
+        },
+      })),
+      headingLevel: block.headingLevel,
+      align: mapDocxAlign(block.align),
+      indentLeft: 0,
+      spaceBefore: 0,
+      spaceAfter: 4,
+    };
+    return para;
+  }
+  const rows: DocxTableCell[][] = block.rows.map((row) =>
+    row.map((text) => ({
+      paragraphs: [
+        {
+          kind: "paragraph" as const,
+          runs: [{ text, style: { ...DEFAULT_RUN_STYLE } }],
+          headingLevel: null,
+          align: "left" as const,
+          indentLeft: 0,
+          spaceBefore: 0,
+          spaceAfter: 0,
+        },
+      ],
+      colSpan: 1,
+    })),
+  );
+  const table: DocxTable = {
+    kind: "table",
+    colWidths: [],
+    rows,
+  };
+  return table;
+}
+
+/**
+ * Routes large plain DOCX `word/document.xml` bodies through `vellum_core.wasm` when loaded.
+ * Returns `null` when complex OOXML features require the full TS parser.
+ */
+export function tryParseDocxStreamWithWasm(title: string, bodyXml: string): DocxBlock[] | null {
+  if (!getOfficeWasmModule() || bodyXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
+    return null;
+  }
+  if (DOCX_RICH_FEATURE_RE.test(bodyXml)) {
+    return null;
+  }
+  const routed = runOoxmlWithWasmFallback(
+    bodyXml,
+    (mod) => parseDocxStreamWithWasm(title, bodyXml, mod),
+    () => null,
+  );
+  if (routed.source !== "wasm" || !routed.data) return null;
+  return routed.data.blocks.map(mapWasmDocxBlock);
+}
+
+/**
+ * Routes large simple PPTX slide XML through `vellum_core.wasm` when loaded.
+ * Returns `null` when complex shapes, images, connectors, or charts require the full TS parser.
+ */
+export function tryParsePptxSlideWithWasm(
+  slideIndex: number,
+  slideXml: string,
+  backgroundColor: string,
+): PptxSlide | null {
+  if (!getOfficeWasmModule() || slideXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
+    return null;
+  }
+  if (PPTX_COMPLEX_FEATURE_RE.test(slideXml)) {
+    return null;
+  }
+  const routed = runOoxmlWithWasmFallback(
+    slideXml,
+    (mod) => parsePptxSlideWithWasm(slideIndex, slideXml, mod),
+    () => null,
+  );
+  if (routed.source !== "wasm" || !routed.data) return null;
+  const textBoxes: PptxTextBox[] = routed.data.textBoxes.map((tb) => ({
+    x: tb.x,
+    y: tb.y,
+    width: tb.width,
+    height: tb.height,
+    paragraphs: tb.paragraphs.map((text) => ({
+      text,
+      fontSize: 18,
+      bold: false,
+      color: "#111827",
+      align: "left",
+    })),
+  }));
+  const tables = routed.data.tables.map((tbl) => ({
+    x: tbl.x,
+    y: tbl.y,
+    width: tbl.width,
+    height: tbl.height,
+    rows: tbl.rows,
+  }));
+  const title = textBoxes[0]?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
+  return {
+    slideIndex,
+    title,
+    backgroundColor,
+    textBoxes,
+    images: [],
+    tables,
+  };
+}

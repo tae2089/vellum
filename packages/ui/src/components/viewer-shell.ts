@@ -19,9 +19,7 @@ import type { SearchController } from "../controllers/search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
-import "./password-modal.js";
 import { renderSearchBar } from "./search-bar.js";
-import "./signature-modal.js";
 import { renderSignaturePopover } from "./signature-status.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
@@ -351,19 +349,27 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     </div>
     ${
       props.signatureModalOpen
-        ? html`
+        ? (
+            () => {
+              void import("./signature-modal.js");
+              return html`
             <vellum-signature-modal
               .messages=${messages}
               @signature-apply=${(e: CustomEvent<{ dataUrl: string }>) =>
                 props.onSignatureApply(e.detail.dataUrl)}
               @signature-close=${props.onSignatureClose}
             ></vellum-signature-modal>
-          `
+          `;
+            }
+          )()
         : nothing
     }
     ${
       props.passwordModalOpen
-        ? html`
+        ? (
+            () => {
+              void import("./password-modal.js");
+              return html`
             <vellum-password-modal
               .messages=${messages}
               .errorMessage=${props.passwordError}
@@ -371,7 +377,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
                 props.onPasswordSubmit(e.detail.password)}
               @password-cancel=${props.onPasswordCancel}
             ></vellum-password-modal>
-          `
+          `;
+            }
+          )()
         : nothing
     }
   `;

@@ -1,3 +1,4 @@
+import { parseDxfEntitiesWithFallback } from "./binary-wasm-helpers.js";
 import { readHatchEntity, readLeaderEntity, readSplineEntity } from "./dxf-advanced.js";
 import { decodeDxfBytes, expandPolylineBulges } from "./dxf-bulge.js";
 import {
@@ -375,5 +376,5 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
 
 /** Parses ASCII DXF 2D entities with `BLOCKS`/`INSERT` expansion and layers. */
 export function parseDxfEntities(dxfText: string): DxfEntity[] {
-  return parseDxfDocument(dxfText).entities;
+  return parseDxfEntitiesWithFallback(dxfText, () => parseDxfDocument(dxfText).entities);
 }

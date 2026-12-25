@@ -1,12 +1,12 @@
 import React, { useEffect, useImperativeHandle, useRef } from "react";
-import "@vellum/ui";
+import "@vellum/ui/viewer";
 import type {
   DocumentInfo,
   DocumentSource,
   VellumLocale,
   VellumViewerElement,
   ViewerTheme,
-} from "@vellum/ui";
+} from "@vellum/ui/viewer";
 
 export interface VellumViewerProps {
   src?: DocumentSource;
@@ -20,6 +20,7 @@ export interface VellumViewerProps {
   disableContextMenu?: boolean;
   redactionFillColor?: string;
   redactionOutlineColor?: string;
+  maxDocumentBytes?: number;
   className?: string;
   style?: React.CSSProperties;
   onDocumentLoad?: (doc: DocumentInfo) => void;
@@ -47,6 +48,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       disableContextMenu,
       redactionFillColor,
       redactionOutlineColor,
+      maxDocumentBytes,
       className,
       style,
       onDocumentLoad,
@@ -116,6 +118,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       "disable-context-menu": disableContextMenu ? "" : undefined,
       "redaction-fill-color": redactionFillColor,
       "redaction-outline-color": redactionOutlineColor,
+      "max-document-bytes": maxDocumentBytes !== undefined ? String(maxDocumentBytes) : undefined,
       theme,
       locale,
       src: typeof src === "string" ? src : undefined,

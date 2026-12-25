@@ -13,7 +13,10 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../../types.js";
-import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
+import {
+  initOfficeWasmOffThread,
+  parseAndLayoutDocxOffThread,
+} from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
@@ -69,6 +72,9 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    if (options.assetsPath) {
+      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
+    }
     const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
       source.bytes,
       source.fileName,

@@ -40,6 +40,14 @@
       "types": "./dist/document-diff.d.ts",
       "import": "./dist/document-diff.js"
     },
+    "./layers": {
+      "types": "./dist/pdf-layers.d.ts",
+      "import": "./dist/pdf-layers.js"
+    },
+    "./attachments": {
+      "types": "./dist/pdf-attachments.d.ts",
+      "import": "./dist/pdf-attachments.js"
+    },
     "./adapters/cad": {
       "types": "./dist/adapters/dxf-adapter.d.ts",
       "import": "./dist/adapters/dxf-adapter.js"

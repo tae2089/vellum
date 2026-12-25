@@ -7,6 +7,7 @@ import type {
   RenderOptions,
 } from "../types.js";
 
+import { decodeTiffPageWithFallback } from "./binary-wasm-helpers.js";
 import { isTiffMagic, parseTiffIfdDescriptors, type TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 import { decodeTiffRgbaAsync, decodeTiffRgbaSync } from "./tiff-tiles.js";
@@ -25,9 +26,12 @@ export interface TiffPageData {
 export function decodeTiffPageDescriptor(
   bytes: Uint8Array,
   desc: TiffPageDescriptor,
+  pageIndex = 0,
 ): TiffPageData {
-  const rgba = decodeTiffRgbaSync(bytes, desc);
-  return applyTiffOrientationRgba(rgba, desc.width, desc.height, desc.orientation);
+  return decodeTiffPageWithFallback(bytes, desc, pageIndex, () => {
+    const rgba = decodeTiffRgbaSync(bytes, desc);
+    return applyTiffOrientationRgba(rgba, desc.width, desc.height, desc.orientation);
+  });
 }
 
 /** Async TIFF page decoder supporting Deflate/ZIP (8/32946) alongside all sync compressions (#731). */
@@ -41,7 +45,9 @@ export async function decodeTiffPageDescriptorAsync(
 
 /** Parses single- and multi-page TIFF binaries (sync: raw, PackBits, LZW, CCITT G3/G4, tiled). */
 export function parseTiffIfds(bytes: Uint8Array): TiffPageData[] {
-  return parseTiffIfdDescriptors(bytes).map((desc) => decodeTiffPageDescriptor(bytes, desc));
+  return parseTiffIfdDescriptors(bytes).map((desc, idx) =>
+    decodeTiffPageDescriptor(bytes, desc, idx),
+  );
 }
 
 /** Parses TIFF binaries asynchronously including Deflate/ZIP (8/32946) compression (#731). */

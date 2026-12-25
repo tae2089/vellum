@@ -1,5 +1,6 @@
 import { isZipBuffer, listZipEntries } from "./adapters/office-zip.js";
 import { VellumError } from "./errors.js";
+import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES, readBlobInChunks } from "./local-file-chunk-reader.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 import { redactUrlForError } from "./url-policy.js";
 
@@ -339,19 +340,22 @@ async function readStreamWithProgress(
 async function resolveLocalDocumentSource(
   source: Exclude<DocumentSource, string | URL>,
   maxBytes: number,
+  options?: LoadDocumentOptions,
 ): Promise<LoadedDocumentSource> {
   if (source instanceof Blob) {
     if (source.size > maxBytes) throwSizeLimitExceeded(source.size, maxBytes);
-    const bytes = new Uint8Array(await source.arrayBuffer());
+    const bytes =
+      source.size > LOCAL_CHUNK_STREAM_THRESHOLD_BYTES
+        ? await readBlobInChunks(source, {
+            maxDocumentBytes: maxBytes,
+            signal: options?.signal,
+            onProgress: options?.onProgress,
+          })
+        : new Uint8Array(await source.arrayBuffer());
     if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
     const fileName =
       typeof File !== "undefined" && source instanceof File ? source.name : "document";
-    return {
-      bytes,
-      fileName,
-      mimeType: resolveMimeType(source.type, bytes),
-      transferable: true,
-    };
+    return { bytes, fileName, mimeType: resolveMimeType(source.type, bytes), transferable: true };
   }
   const bytes = source instanceof Uint8Array ? source : new Uint8Array(source);
   if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
@@ -384,5 +388,5 @@ export async function resolveDocumentSource(
       transferable: true,
     };
   }
-  return resolveLocalDocumentSource(source, resolveMaxDocumentBytes(options));
+  return resolveLocalDocumentSource(source, resolveMaxDocumentBytes(options), options);
 }

@@ -56,7 +56,7 @@ export async function tryLoadProgressiveViaAdapter(
       ...engineOpts,
       password: loadOpts.password,
       chunkSize: loadOpts.rangeChunkSize,
-      maxDocumentBytes: loadOpts.maxDocumentBytes,
+      maxDocumentBytes: loadOpts.maxDocumentBytes ?? engineOpts.maxDocumentBytes,
       headers: loadOpts.headers,
       credentials: loadOpts.credentials,
       signal: loadOpts.signal,
@@ -119,14 +119,32 @@ function buildLoadedSource(
   };
 }
 
+function mergeProgressiveOptions(
+  rawOptions?: LoadDocumentOptions,
+  defaultMaxBytes?: number,
+  onProgressOverride?: LoadDocumentOptions["onProgress"],
+): LoadDocumentOptions | undefined {
+  if (defaultMaxBytes === undefined && !onProgressOverride) return rawOptions;
+  return {
+    ...rawOptions,
+    ...(defaultMaxBytes !== undefined && rawOptions?.maxDocumentBytes === undefined
+      ? { maxDocumentBytes: defaultMaxBytes }
+      : {}),
+    ...(onProgressOverride ? { onProgress: onProgressOverride } : {}),
+  };
+}
+
 /**
  * Loads a URL document using `ProgressivePdfLoader` when `enableProgressiveStreaming` is true,
  * reporting byte availability progress and falling back cleanly to `resolveDocumentSource`.
  */
 export async function resolveDocumentSourceWithProgressive(
   source: DocumentSource,
-  options?: LoadDocumentOptions,
+  rawOptions?: LoadDocumentOptions,
+  defaultMaxBytes?: number,
+  onProgressOverride?: LoadDocumentOptions["onProgress"],
 ): Promise<LoadedDocumentSource> {
+  const options = mergeProgressiveOptions(rawOptions, defaultMaxBytes, onProgressOverride);
   if (
     !options?.enableProgressiveStreaming ||
     !(typeof source === "string" || source instanceof URL)
@@ -195,7 +213,10 @@ export async function resolveDocumentSourceWithProgressive(
       switchedToFullGet || loader.getState().fallbackToFullGet
         ? (loader.getFullFallbackBytes() ?? fullBytes)
         : fullBytes;
-    return buildLoadedSource(finalBytes, urlStr, loader);
+    const loaded = buildLoadedSource(finalBytes, urlStr, loader);
+    // Free cached HTTP 206 chunks immediately to avoid 2x peak memory on 100 MB+ files.
+    loader.clear();
+    return loaded;
   } catch (err) {
     loader.clear();
     if (isSizeLimitError(err) || options.signal?.aborted) {

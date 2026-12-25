@@ -30,6 +30,7 @@ let sharedWorker: Worker | null = null;
 let workerDisabled = false;
 let nextId = 1;
 const pending = new Map<number, PendingOfficeTask>();
+const initWasmCache = new Map<string, Promise<boolean>>();
 
 function ensureOfficeWorker(): Worker {
   if (sharedWorker) return sharedWorker;
@@ -168,10 +169,18 @@ export function parseXlsxOffThread(
 
 export function initOfficeWasmOffThread(wasmBaseUrl: string): Promise<boolean> {
   if (!canUseSeparateModuleWorker()) return Promise.resolve(false);
-  return dispatchOfficeTask(
-    (id) => ({ req: { id, kind: "init-wasm", wasmBaseUrl }, transfer: [] }),
+  const key = wasmBaseUrl.replace(/\/+$/, "");
+  const cached = initWasmCache.get(key);
+  if (cached) return cached;
+  const promise = dispatchOfficeTask(
+    (id) => ({ req: { id, kind: "init-wasm", wasmBaseUrl: key }, transfer: [] }),
     async () => false,
-  );
+  ).catch(() => {
+    initWasmCache.delete(key);
+    return false;
+  });
+  initWasmCache.set(key, promise);
+  return promise;
 }
 
 export function diffRgbaBuffersOffThread(

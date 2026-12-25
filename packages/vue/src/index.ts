@@ -1,12 +1,12 @@
 import { defineComponent, h, onMounted, type PropType, ref, watch } from "vue";
-import "@vellum/ui";
+import "@vellum/ui/viewer";
 import type {
   DocumentInfo,
   DocumentSource,
   VellumLocale,
   VellumViewerElement,
   ViewerTheme,
-} from "@vellum/ui";
+} from "@vellum/ui/viewer";
 
 export const VellumViewer = defineComponent({
   name: "VellumViewer",
@@ -37,6 +37,7 @@ export const VellumViewer = defineComponent({
     disableContextMenu: { type: Boolean, default: false },
     redactionFillColor: { type: String, default: undefined },
     redactionOutlineColor: { type: String, default: undefined },
+    maxDocumentBytes: { type: Number, default: undefined },
   },
   emits: {
     "document-load": (_doc: DocumentInfo) => true,
@@ -79,6 +80,8 @@ export const VellumViewer = defineComponent({
         "disable-context-menu": props.disableContextMenu ? "" : undefined,
         "redaction-fill-color": props.redactionFillColor,
         "redaction-outline-color": props.redactionOutlineColor,
+        "max-document-bytes":
+          props.maxDocumentBytes !== undefined ? String(props.maxDocumentBytes) : undefined,
         theme: props.theme,
         locale: props.locale,
         src: typeof props.src === "string" ? props.src : undefined,
