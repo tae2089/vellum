@@ -33,19 +33,59 @@ export function remapOutlineForExtractedPages(
   return out;
 }
 
+function decodeHexTitle(hex: string): string {
+  const clean = hex.replace(/\s+/g, "");
+  const bytes: number[] = [];
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    bytes.push(Number.parseInt(clean.slice(i, i + 2), 16));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let out = "";
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      out += String.fromCharCode(((bytes[i] ?? 0) << 8) | (bytes[i + 1] ?? 0));
+    }
+    return out;
+  }
+  return decodeRawLatin1(new Uint8Array(bytes));
+}
+
+function encodeTitleOperand(title: string): string {
+  let isAscii = true;
+  for (let i = 0; i < title.length; i++) {
+    if (title.charCodeAt(i) > 0x7f) {
+      isAscii = false;
+      break;
+    }
+  }
+  if (isAscii)
+    return `(${title.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")})`;
+  let hex = "FEFF";
+  for (let i = 0; i < title.length; i++) {
+    hex += title.charCodeAt(i).toString(16).toUpperCase().padStart(4, "0");
+  }
+  return `<${hex}>`;
+}
+
 function readFieldTitle(dictText: string): string | null {
-  const m = /\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/.exec(dictText);
-  return m?.[1] ?? null;
+  const lit = /\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/.exec(dictText);
+  if (lit?.[1] !== undefined) return lit[1];
+  const hex = /\/T\s*<([0-9A-Fa-f\s]*)>/.exec(dictText);
+  if (hex?.[1] !== undefined) return decodeHexTitle(hex[1]);
+  return null;
 }
 
 function rewriteFieldTitle(dictText: string, newTitle: string): string {
-  return dictText.replace(/\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/, `/T (${newTitle})`);
+  const operand = encodeTitleOperand(newTitle);
+  if (/\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/.test(dictText)) {
+    return dictText.replace(/\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/, `/T ${operand}`);
+  }
+  return dictText.replace(/\/T\s*<[0-9A-Fa-f\s]*>/, `/T ${operand}`);
 }
 
-function disambiguateWidgetTitles(byNum: Map<number, string>, widgetNums: number[]): Set<number> {
+function disambiguateFieldTitles(byNum: Map<number, string>, fieldRootNums: number[]): Set<number> {
   const seen = new Map<string, number>();
   const modified = new Set<number>();
-  for (const objNum of widgetNums) {
+  for (const objNum of fieldRootNums) {
     const body = byNum.get(objNum);
     if (!body) continue;
     const title = readFieldTitle(body);
@@ -105,9 +145,101 @@ function rebuildWithUpdates(
   return concatBytes(chunks);
 }
 
+function collectFieldRootNums(byNum: ReadonlyMap<number, string>): number[] {
+  const roots = new Set<number>();
+  for (const [objNum, body] of byNum) {
+    if (!/\/Subtype\s*\/Widget\b/.test(body)) continue;
+    const parentRef = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(body)?.[1];
+    if (parentRef) {
+      let cur = Number.parseInt(parentRef, 10);
+      const seen = new Set<number>([objNum]);
+      while (Number.isFinite(cur) && byNum.has(cur) && !seen.has(cur)) {
+        seen.add(cur);
+        const nextParent = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(byNum.get(cur) ?? "")?.[1];
+        if (!nextParent) {
+          roots.add(cur);
+          break;
+        }
+        cur = Number.parseInt(nextParent, 10);
+      }
+      continue;
+    }
+    if (/\/FT\s*\//.test(body)) roots.add(objNum);
+  }
+  return [...roots].sort((a, b) => a - b);
+}
+
+function mergeMissingFieldRefs(dictBody: string, fieldRootNums: readonly number[]): string | null {
+  const fieldsMatch = /\/Fields\s*\[([\s\S]*?)\]/.exec(dictBody);
+  if (!fieldsMatch) {
+    const closeIdx = dictBody.lastIndexOf(">>");
+    if (closeIdx < 0) return null;
+    const refs = fieldRootNums.map((n) => `${n} 0 R`).join(" ");
+    return `${dictBody.slice(0, closeIdx)}/Fields [${refs}] ${dictBody.slice(closeIdx)}`;
+  }
+  const existingNums = new Set<number>();
+  for (const m of (fieldsMatch[1] ?? "").matchAll(/(\d+)\s+\d+\s+R/g)) {
+    existingNums.add(Number.parseInt(m[1] ?? "0", 10));
+  }
+  const missing = fieldRootNums.filter((n) => !existingNums.has(n));
+  if (missing.length === 0) return null;
+  const existingTrimmed = (fieldsMatch[1] ?? "").trim();
+  const nextInner = [existingTrimmed, ...missing.map((n) => `${n} 0 R`)].filter(Boolean).join(" ");
+  return (
+    dictBody.slice(0, fieldsMatch.index) +
+    `/Fields [${nextInner}]` +
+    dictBody.slice(fieldsMatch.index + fieldsMatch[0].length)
+  );
+}
+
+function applyAcroFormCatalogUpdate(
+  byNum: Map<number, string>,
+  modified: Set<number>,
+  rootObjNum: number,
+  catalogBody: string,
+  fieldRootNums: readonly number[],
+): void {
+  const indirectAcroRef = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(catalogBody)?.[1];
+  if (indirectAcroRef) {
+    const afNum = Number.parseInt(indirectAcroRef, 10);
+    const afBody = byNum.get(afNum);
+    const updatedAf = afBody ? mergeMissingFieldRefs(afBody, fieldRootNums) : null;
+    if (updatedAf) {
+      byNum.set(afNum, updatedAf);
+      modified.add(afNum);
+    }
+    return;
+  }
+  const inlineMatch = /\/AcroForm\s*<</.exec(catalogBody);
+  if (inlineMatch) {
+    const open = catalogBody.indexOf("<<", inlineMatch.index);
+    const close = catalogBody.indexOf(">>", open + 2);
+    if (open >= 0 && close >= 0) {
+      const updatedAf = mergeMissingFieldRefs(catalogBody.slice(open, close + 2), fieldRootNums);
+      if (updatedAf) {
+        byNum.set(
+          rootObjNum,
+          catalogBody.slice(0, open) + updatedAf + catalogBody.slice(close + 2),
+        );
+        modified.add(rootObjNum);
+      }
+    }
+    return;
+  }
+  const refs = fieldRootNums.map((n) => `${n} 0 R`).join(" ");
+  const closeIdx = catalogBody.lastIndexOf(">>");
+  if (closeIdx < 0) return;
+  byNum.set(
+    rootObjNum,
+    `${catalogBody.slice(0, closeIdx)}/AcroForm << /Fields [${refs}] /NeedAppearances true >> ${catalogBody.slice(closeIdx)}`,
+  );
+  modified.add(rootObjNum);
+}
+
 /**
- * Ensures merged/extracted PDFs keep `/AcroForm` with all widget field references
- * registered and duplicate field names disambiguated (#579).
+ * Ensures merged/extracted PDFs keep `/AcroForm` with ALL field roots (including
+ * radio parent dicts with inherited `/T` and `/FT`) registered and duplicate
+ * ASCII or Korean UTF-16BE field names disambiguated (#579, #658).
  */
 export function ensureAcroFormInPdf(pdfBytes: Uint8Array): Uint8Array {
   const fullText = decodeRawLatin1(pdfBytes);
@@ -120,31 +252,14 @@ export function ensureAcroFormInPdf(pdfBytes: Uint8Array): Uint8Array {
   const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
 
   const byNum = new Map<number, string>();
-  const widgetNums: number[] = [];
-  for (const obj of objects) {
-    const body = decodeRawLatin1(obj.bodyBytes);
-    byNum.set(obj.objectNumber, body);
-    if (/\/Subtype\s*\/Widget\b/.test(body) && /\/FT\s*\//.test(body)) {
-      widgetNums.push(obj.objectNumber);
-    }
-  }
-  if (widgetNums.length === 0) return pdfBytes;
-
+  for (const obj of objects) byNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  const fieldRootNums = collectFieldRootNums(byNum);
   const catalogBody = byNum.get(rootObjNum);
-  if (!catalogBody) return pdfBytes;
-  const hasAcroForm = /\/AcroForm\b/.test(catalogBody);
-  const modified = disambiguateWidgetTitles(byNum, widgetNums);
-  if (hasAcroForm && modified.size === 0) return pdfBytes;
+  if (fieldRootNums.length === 0 || !catalogBody) return pdfBytes;
 
-  if (!hasAcroForm) {
-    const refs = widgetNums.map((n) => `${n} 0 R`).join(" ");
-    const closeIdx = catalogBody.lastIndexOf(">>");
-    if (closeIdx < 0) return pdfBytes;
-    const patchedCatalog =
-      `${catalogBody.slice(0, closeIdx)}/AcroForm << /Fields [${refs}] /NeedAppearances true >> ` +
-      catalogBody.slice(closeIdx);
-    byNum.set(rootObjNum, patchedCatalog);
-    modified.add(rootObjNum);
-  }
-  return rebuildWithUpdates(objects, byNum, modified, rootObjNum, infoMatch?.[1]);
+  const modified = disambiguateFieldTitles(byNum, fieldRootNums);
+  applyAcroFormCatalogUpdate(byNum, modified, rootObjNum, catalogBody, fieldRootNums);
+  return modified.size > 0
+    ? rebuildWithUpdates(objects, byNum, modified, rootObjNum, infoMatch?.[1])
+    : pdfBytes;
 }

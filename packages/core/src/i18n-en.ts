@@ -58,6 +58,8 @@ export const enMessages: VellumMessages = {
     movePageDown: "Move Down",
     mergePdf: "Merge PDF",
     savePdf: "Save PDF",
+    signedSaveConfirm:
+      "This document contains digital signatures. Saving modifications will invalidate existing signatures. Continue saving?",
     signature: "Signature",
     clearSignature: "Clear",
     applySignature: "Apply Signature",

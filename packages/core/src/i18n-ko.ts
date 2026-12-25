@@ -58,6 +58,8 @@ export const koMessages: VellumMessages = {
     movePageDown: "아래로 이동",
     mergePdf: "PDF 병합",
     savePdf: "PDF 저장",
+    signedSaveConfirm:
+      "이 문서에는 전자서명이 포함되어 있습니다. 수정 내용을 저장하면 기존 서명이 무효화됩니다. 계속 저장하시겠습니까?",
     signature: "서명",
     clearSignature: "지우기",
     applySignature: "서명 적용",

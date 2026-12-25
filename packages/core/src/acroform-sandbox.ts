@@ -52,8 +52,9 @@ function normalizeCommaOnly(raw: string): string | null {
   if (commaCount > 1) {
     return /^[+-]?\d{1,3}(,\d{3})+$/.test(raw) ? raw.replace(/,/g, "") : null;
   }
-  // Reject ambiguous single-separator 3-digit values like "1,234" without sepStyle (#528).
-  if (/^[+-]?\d{1,3},\d{3}$/.test(raw)) return null;
+  // Reject ambiguous single-separator 3-digit values like "1,234" without sepStyle (#528),
+  // while accepting leading-zero decimals like "0,125" (#649).
+  if (/^[+-]?[1-9]\d{0,2},\d{3}$/.test(raw)) return null;
   return /^[+-]?\d+,\d+$/.test(raw) ? raw.replace(",", ".") : null;
 }
 
@@ -70,8 +71,9 @@ function normalizeNumericSeparators(raw: string, sepStyle?: number): string | nu
   if (dotCount > 1) {
     return /^[+-]?\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, "") : null;
   }
-  // Reject ambiguous single-separator 3-digit values like "1.234" without sepStyle (#528).
-  if (/^[+-]?\d{1,3}\.\d{3}$/.test(raw)) return null;
+  // Reject ambiguous single-separator 3-digit values like "1.234" without sepStyle (#528),
+  // while accepting leading-zero decimals like "0.125" (#649).
+  if (/^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(raw)) return null;
   return raw;
 }
 
@@ -176,7 +178,7 @@ export function splitCallArgs(argsStr: string): string[] {
 
 export function extractSepStyleFromFormat(format?: string): number | undefined {
   if (!format) return undefined;
-  const m = /^AFNumber_Format\(([\s\S]*)\);?$/.exec(format.trim());
+  const m = /^AF(?:Number|Percent)_Format\(([\s\S]*)\);?$/.exec(format.trim());
   if (!m?.[1]) return undefined;
   const args = splitCallArgs(m[1]);
   const val = Number(args[1] ?? 0);

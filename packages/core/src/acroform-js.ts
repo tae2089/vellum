@@ -82,7 +82,7 @@ export function afNumberFormat(
   strCurrency = "",
   bCurrencyPrepend = true,
 ): string {
-  const num = toRequiredNumber(value);
+  const num = toRequiredNumber(value, undefined, sepStyle);
   const body = formatWithSeparators(num, nDec, sepStyle);
   const withCurr = strCurrency
     ? bCurrencyPrepend
@@ -98,7 +98,7 @@ export function afNumberFormat(
 
 /** Formats a fractional ratio (e.g. `0.25` -> `"25.00%"`) per `AFPercent_Format`. */
 export function afPercentFormat(value: string | number, nDec = 2, sepStyle = 0): string {
-  const num = toRequiredNumber(value) * 100;
+  const num = toRequiredNumber(value, undefined, sepStyle) * 100;
   const formatted = formatWithSeparators(num, nDec, sepStyle);
   return `${num < 0 ? "-" : ""}${formatted}%`;
 }
