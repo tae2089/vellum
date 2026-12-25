@@ -273,13 +273,19 @@ export function renderViewerViewport(
           )}
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
           ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage)}
-          ${renderFormLayer(pageFormFields.get(page.pageIndex), st.rotation, onFormFieldChange)}
+          ${renderFormLayer(
+            pageFormFields.get(page.pageIndex),
+            st.rotation,
+            onFormFieldChange,
+            Boolean(annotations.permissions?.readOnly),
+          )}
           ${renderAnnotationLayer({
             pageIndex: page.pageIndex,
             annotations: annotations.getForPage(page.pageIndex),
             selectedId: annotations.selectedId,
             tool: annotations.tool,
             rotation: st.rotation,
+            zoom: st.zoom,
             draft: annotations.draft,
             ...props.annotationHandlers,
           })}

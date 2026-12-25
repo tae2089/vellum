@@ -1,4 +1,5 @@
 import type { Rotation, VellumEngine } from "@vellum/core";
+import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 
 export const DEFAULT_PRINT_SCALE = 2;
 
@@ -10,9 +11,16 @@ function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function buildPrintDocumentHtml(imageUrls: string[], title: string): string {
+export function buildPrintDocumentHtml(
+  imageUrls: string[],
+  title: string,
+  orientations?: Array<"portrait" | "landscape">,
+): string {
   const pages = imageUrls
-    .map((url, idx) => `<div class="print-page"><img src="${url}" alt="Page ${idx + 1}" /></div>`)
+    .map((url, idx) => {
+      const cls = orientations?.[idx] === "landscape" ? "print-page landscape" : "print-page";
+      return `<div class="${cls}"><img src="${url}" alt="Page ${idx + 1}" /></div>`;
+    })
     .join("");
 
   return `<!doctype html>
@@ -22,44 +30,71 @@ export function buildPrintDocumentHtml(imageUrls: string[], title: string): stri
     <title>${escapeHtml(title || "Document")}</title>
     <style>
       @page { margin: 0; }
+      @page landscape { size: landscape; margin: 0; }
       html, body { margin: 0; padding: 0; background: #ffffff; }
-      .print-page { page-break-after: always; display: flex; justify-content: center; }
-      .print-page:last-child { page-break-after: auto; }
-      img { max-width: 100%; height: auto; display: block; }
+      .print-page { width: 100vw; height: 100vh; page-break-after: always; break-after: page; break-inside: avoid; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+      .print-page.landscape { page: landscape; }
+      .print-page:last-child { page-break-after: auto; break-after: auto; }
+      img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
     </style>
   </head>
   <body>${pages}</body>
 </html>`;
 }
 
-export async function printDocumentHighDpi(
+async function renderPrintPages(
   engine: VellumEngine,
-  options?: { scale?: number; rotation?: Rotation },
-): Promise<number> {
-  const doc = engine.getState().document;
-  if (!doc || doc.pageCount === 0) {
-    return 0;
-  }
-  const isSameDoc = () => engine.getState().loaded && engine.getState().document === doc;
-
-  const scale = options?.scale ?? DEFAULT_PRINT_SCALE;
-  const rotation = options?.rotation ?? engine.getState().rotation;
+  pageCount: number,
+  scale: number,
+  rotation: Rotation,
+  includeAnnotations: boolean,
+  isSameDoc: () => boolean,
+): Promise<{ images: string[]; orientations: Array<"portrait" | "landscape"> } | null> {
+  const allAnnotations =
+    includeAnnotations && engine.listAnnotations
+      ? await engine.listAnnotations().catch(() => [])
+      : [];
   const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext?.("2d") ?? null;
   const images: string[] = [];
-
+  const orientations: Array<"portrait" | "landscape"> = [];
   try {
-    for (let i = 0; i < doc.pageCount; i++) {
-      if (!isSameDoc()) return 0;
+    for (let i = 0; i < pageCount; i++) {
+      if (!isSameDoc()) return null;
       await engine.renderPage(i, canvas, { scale, rotation, devicePixelRatio: 1 });
-      if (!isSameDoc()) return 0;
+      if (!isSameDoc()) return null;
+      if (ctx && includeAnnotations) {
+        const pageAnnots = allAnnotations.filter((a) => a.pageIndex === i && !a.inReplyTo);
+        if (pageAnnots.length > 0) {
+          await drawAnnotationsOnCanvas(ctx, pageAnnots, canvas.width, canvas.height, rotation);
+        }
+      }
+      orientations.push(canvas.width > canvas.height ? "landscape" : "portrait");
       images.push(canvas.toDataURL("image/png"));
     }
   } finally {
     canvas.width = 0;
     canvas.height = 0;
   }
+  return isSameDoc() ? { images, orientations } : null;
+}
 
-  if (!isSameDoc()) return 0;
+export async function printDocumentHighDpi(
+  engine: VellumEngine,
+  options?: { scale?: number; rotation?: Rotation; includeAnnotations?: boolean },
+): Promise<number> {
+  const doc = engine.getState().document;
+  if (!doc || doc.pageCount === 0) return 0;
+  const isSameDoc = () => engine.getState().loaded && engine.getState().document === doc;
+  const rendered = await renderPrintPages(
+    engine,
+    doc.pageCount,
+    options?.scale ?? DEFAULT_PRINT_SCALE,
+    options?.rotation ?? engine.getState().rotation,
+    options?.includeAnnotations ?? true,
+    isSameDoc,
+  );
+  if (!rendered) return 0;
 
   const iframe = document.createElement("iframe");
   iframe.style.position = "fixed";
@@ -77,7 +112,7 @@ export async function printDocumentHighDpi(
   }
 
   frameDoc.open();
-  frameDoc.write(buildPrintDocumentHtml(images, doc.title));
+  frameDoc.write(buildPrintDocumentHtml(rendered.images, doc.title, rendered.orientations));
   frameDoc.close();
 
   await new Promise<void>((resolve) => {
@@ -92,5 +127,5 @@ export async function printDocumentHighDpi(
       }
     }, 50);
   });
-  return isSameDoc() ? images.length : 0;
+  return isSameDoc() ? rendered.images.length : 0;
 }

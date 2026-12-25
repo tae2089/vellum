@@ -21,6 +21,7 @@ export interface AnnotationLayerProps {
   selectedId: string | null;
   tool: AnnotationTool;
   rotation: Rotation;
+  zoom?: number;
   draft: DraftAnnotation | null;
   onSelectAnnotation: (id: string | null) => void;
   onPointerStart: (pageIndex: number, displayPoint: AnnotationPoint, pressure?: number) => void;
@@ -57,6 +58,7 @@ function renderAnnotationItem(
   annot: Annotation,
   selected: boolean,
   rotation: Rotation,
+  zoom: number,
   onSelect: (id: string) => void,
 ): TemplateResult | typeof nothing {
   const selectClick = (event: Event) => {
@@ -101,12 +103,13 @@ function renderAnnotationItem(
     }
     case "freeText": {
       const display = toDisplayRect(annot.rect, rotation);
+      const fontPx = Math.max(6, (annot.kind.fontSize || 13) * zoom);
       return html`
         <div
           class="annot-item annot-freetext ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="freeText"
-          style="${rectCss(display)};color:${toRgba(annot.color)};"
+          style="${rectCss(display)};color:${toRgba(annot.color)};font-size:${fontPx.toFixed(2)}px;line-height:1.25;"
           @click=${selectClick}
         >
           ${annot.kind.text}
@@ -209,7 +212,7 @@ function renderAnnotationItem(
       `;
     }
     default:
-      return renderExtendedShape(annot, selectedClass, rotation, selectClick);
+      return renderExtendedShape(annot, selectedClass, rotation, selectClick, zoom);
   }
 }
 
@@ -240,6 +243,8 @@ function renderDraft(draft: DraftAnnotation, rotation: Rotation): TemplateResult
 
 export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResult {
   const { pageIndex, annotations, selectedId, tool, rotation, draft } = props;
+  const zoom = props.zoom ?? 1;
+  const visibleAnnotations = annotations.filter((annot) => !annot.inReplyTo);
   const isDrawing = tool !== "select";
 
   const penPressure = (event: PointerEvent): number | undefined =>
@@ -284,8 +289,8 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       @pointerup=${onPointerUp}
       @pointercancel=${onPointerUp}
     >
-      ${annotations.map((annot) =>
-        renderAnnotationItem(annot, annot.id === selectedId, rotation, (id) =>
+      ${visibleAnnotations.map((annot) =>
+        renderAnnotationItem(annot, annot.id === selectedId, rotation, zoom, (id) =>
           props.onSelectAnnotation(id),
         ),
       )}

@@ -20,6 +20,7 @@ export interface ViewerToolbarProps {
   searchOpen: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  readOnly?: boolean;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
   customHeaderItems?: CustomHeaderItem[];
   signatureReport: PdfSignatureReport | null;
@@ -75,7 +76,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
         @change=${props.onFileInputChange}
       />
       ${
-        show("merge")
+        show("merge") && !props.readOnly
           ? html`<button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
               ${messages.mergePdf}
             </button>`
@@ -95,7 +96,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
           : nothing
       }
       ${
-        show("flatten")
+        show("flatten") && !props.readOnly
           ? html`<button data-action="flatten-pdf" ?disabled=${!isPdf} @click=${props.onFlattenPdf}>
               ${messages.flattenPdf}
             </button>`

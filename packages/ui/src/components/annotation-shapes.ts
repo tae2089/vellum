@@ -26,6 +26,7 @@ export function renderExtendedShape(
   selectedClass: string,
   rotation: Rotation,
   selectClick: (event: Event) => void,
+  zoom = 1,
 ): TemplateResult | typeof nothing {
   switch (annot.kind.type) {
     case "stamp": {
@@ -139,7 +140,7 @@ export function renderExtendedShape(
           class="annot-item annot-freetext ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="callout"
-          style="${rectCss(display)};color:${toRgba(annot.color)};"
+          style="${rectCss(display)};color:${toRgba(annot.color)};font-size:${Math.max(6, 13 * zoom).toFixed(2)}px;line-height:1.25;"
           @click=${selectClick}
         >
           ${annot.kind.text}

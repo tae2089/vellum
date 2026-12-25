@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::history::{AnnotationCommand, remap_vec_delete, remap_vec_move};
+use crate::history::{
+    AnnotationCommand, collect_cascade_remove_indices, remap_vec_delete, remap_vec_move,
+};
 use crate::image_url::sanitize_annotation_image;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -182,14 +184,25 @@ impl AnnotationStore {
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
-        let Some(index) = self.annotations.iter().position(|a| a.id == id) else {
+        if !self.annotations.iter().any(|a| a.id == id) {
             return false;
+        }
+        // Cascade-delete transitive reply annotations so orphaned replies never leak into saves (#563).
+        let indices = collect_cascade_remove_indices(&self.annotations, id);
+        let mut items: Vec<(usize, Annotation)> = Vec::with_capacity(indices.len());
+        for idx in indices.into_iter().rev() {
+            items.push((idx, self.annotations.remove(idx)));
+        }
+        items.reverse();
+        let command = if items.len() == 1 {
+            let Some((index, annotation)) = items.pop() else {
+                return false;
+            };
+            AnnotationCommand::Remove { index, annotation }
+        } else {
+            AnnotationCommand::RemoveBatch { items }
         };
-        let removed = self.annotations.remove(index);
-        self.undo_stack.push(AnnotationCommand::Remove {
-            index,
-            annotation: removed,
-        });
+        self.undo_stack.push(command);
         self.redo_stack.clear();
         true
     }

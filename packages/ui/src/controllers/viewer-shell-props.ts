@@ -292,6 +292,7 @@ export function createViewerKeyArgs(
     hasSelectedAnnotation: Boolean(annotations.selectedId),
     signatureModalOpen,
     searchOpen,
+    readOnly: Boolean(annotations.permissions?.readOnly),
     hasActiveToolOrSelection: annotations.tool !== "select" || Boolean(annotations.selectedId),
     ...actions,
   };

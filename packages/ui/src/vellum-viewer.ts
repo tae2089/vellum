@@ -54,11 +54,9 @@ import { responsiveStyles } from "./styles/responsive-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
 
 export type ViewerTheme = "light" | "dark";
-
 @customElement("vellum-viewer")
 export class VellumViewerElement extends LitElement {
   static styles = [viewerStyles, annotationStyles, responsiveStyles];
-
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
@@ -141,14 +139,16 @@ export class VellumViewerElement extends LitElement {
     this.unsubscribe?.();
     this.engine?.dispose();
   }
-  protected updated(changed: Map<string, unknown>): void {
-    if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
-    if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode !== "single");
+  protected willUpdate(changed: Map<string, unknown>): void {
     if (changed.has("currentUser") || changed.has("readOnly"))
       this.annotations.permissions = {
         currentUser: this.currentUser || null,
         readOnly: this.readOnly,
       };
+  }
+  protected updated(changed: Map<string, unknown>): void {
+    if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
+    if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode !== "single");
     if (changed.has("src"))
       handleViewerSrcChange(
         this.src,

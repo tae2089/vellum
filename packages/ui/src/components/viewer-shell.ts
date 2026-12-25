@@ -130,6 +130,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
   const disabledSet = new Set(props.disabledElements ?? []);
+  const readOnly = Boolean(props.annotations.permissions?.readOnly);
 
   return html`
     <div
@@ -146,6 +147,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       searchOpen,
       viewMode: props.viewMode,
       theme,
+      readOnly,
       disabledElements: disabledSet,
       customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,
@@ -211,7 +213,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             hasSelection: Boolean(props.annotations.selectedId),
             pendingRedactionCount: props.annotations.getPendingRedactions().length,
             redacting: props.redacting,
-            annotationsSupported: doc.mimeType === "application/pdf",
+            annotationsSupported: doc.mimeType === "application/pdf" && !readOnly,
             messages,
             onSelectTool: props.onSelectTool,
             onStampPresetChange: props.onStampPresetChange,
@@ -236,6 +238,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             hasSearched: props.search.hasSearched,
             wholeWord: props.search.wholeWord,
             regex: props.search.regex,
+            readOnly,
             messages,
             onQueryChange: props.onSearchQueryChange,
             onToggleWholeWord: props.onToggleWholeWord,
@@ -263,6 +266,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               messages,
               currentPage: st?.currentPage ?? 1,
               activeTab: sidebarTab,
+              readOnly,
               thumbWindowCenterPage: props.thumbWindowCenterPage,
               onThumbScroll: props.onThumbScroll,
               reviewPanel: {

@@ -155,24 +155,24 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
           class="danger-btn"
           data-action="apply-redactions"
           aria-busy=${redacting ? "true" : "false"}
-          ?disabled=${pendingRedactionCount === 0 || redacting}
+          ?disabled=${!annotationsSupported || pendingRedactionCount === 0 || redacting}
           @click=${props.onApplyRedactions}
         >
           ${redacting ? messages.redacting : messages.applyRedactions}
         </button>
-        <button data-action="undo" ?disabled=${!history.canUndo} @click=${props.onUndo}>
+        <button data-action="undo" ?disabled=${!annotationsSupported || !history.canUndo} @click=${props.onUndo}>
           ${messages.undo}
         </button>
-        <button data-action="redo" ?disabled=${!history.canRedo} @click=${props.onRedo}>
+        <button data-action="redo" ?disabled=${!annotationsSupported || !history.canRedo} @click=${props.onRedo}>
           ${messages.redo}
         </button>
-        <button data-action="delete" ?disabled=${!hasSelection} @click=${props.onDelete}>
+        <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
           ${messages.deleteAnnotation}
         </button>
         <button data-action="export-xfdf" @click=${props.onExportXfdf}>
           ${messages.exportXfdf}
         </button>
-        <button data-action="import-xfdf" @click=${props.onImportXfdfClick}>
+        <button data-action="import-xfdf" ?disabled=${!annotationsSupported} @click=${props.onImportXfdfClick}>
           ${messages.importXfdf}
         </button>
         <input
