@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseConditionalFormatting } from "../office-charts-omml.js";
+import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
   XLSX_MAX_COLS,
   XLSX_MAX_MERGES_PER_SHEET,
@@ -357,6 +358,12 @@ export async function parseXlsxArchive(
         budget,
       )
     : [];
+  const lowerMedia = new Map<string, Uint8Array>();
+  for (const [k, v] of media) lowerMedia.set(k.toLowerCase(), v);
+  const imagePaths = sheets.flatMap((s) =>
+    (s.images ?? []).map((img) => img.mediaPath.toLowerCase()),
+  );
+  warnings.push(...collectUnrenderableMediaWarnings(imagePaths, lowerMedia));
   return {
     title,
     sheets,

@@ -100,6 +100,7 @@ describe("office-charts-omml", () => {
       sqref: "B2:B10",
       type: "colorScale",
       colors: ["#F8696B", "#63BE7B"],
+      priority: 1,
     });
     expect(rules[1]?.type).toBe("dataBar");
     expect(evaluateDataBarRatio(50, 0, 100)).toBe(0.5);

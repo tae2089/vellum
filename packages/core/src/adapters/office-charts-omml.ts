@@ -28,6 +28,8 @@ export interface XlsxConditionalRule {
   formulas?: string[];
   dxfId?: number;
   rawType?: string;
+  priority?: number;
+  stopIfTrue?: boolean;
 }
 
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
@@ -265,39 +267,48 @@ export function renderOoxmlChartToCanvas(
   ctx.restore();
 }
 
+function parseCfRuleMeta(
+  ruleTag: string,
+): Pick<XlsxConditionalRule, "priority" | "stopIfTrue" | "dxfId"> {
+  const dxfRaw = /\bdxfId\s*=\s*["'](\d+)["']/.exec(ruleTag)?.[1];
+  const dxfId = dxfRaw !== undefined ? Number.parseInt(dxfRaw, 10) : undefined;
+  const prioRaw = /\bpriority\s*=\s*["'](\d+)["']/.exec(ruleTag)?.[1];
+  const priority = prioRaw !== undefined ? Number.parseInt(prioRaw, 10) : undefined;
+  const stopRaw = /\bstopIfTrue\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1]?.toLowerCase();
+  const stopIfTrue = stopRaw === "1" || stopRaw === "true";
+  return {
+    ...(priority !== undefined && Number.isFinite(priority) ? { priority } : {}),
+    ...(stopIfTrue ? { stopIfTrue: true } : {}),
+    ...(dxfId !== undefined && Number.isFinite(dxfId) ? { dxfId } : {}),
+  };
+}
+
 function parseSingleCfRule(sqref: string, ruleTag: string, ruleBody: string): XlsxConditionalRule {
   const rawType = /\btype\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1] ?? "";
   const operator = /\boperator\s*=\s*["']([^"']+)["']/.exec(ruleTag)?.[1];
-  const dxfRaw = /\bdxfId\s*=\s*["'](\d+)["']/.exec(ruleTag)?.[1];
-  const dxfId = dxfRaw !== undefined ? Number.parseInt(dxfRaw, 10) : undefined;
+  const meta = parseCfRuleMeta(ruleTag);
   const colors = [...ruleBody.matchAll(/rgb\s*=\s*["']([0-9A-Fa-f]{6,8})["']/g)].map(
     (m) => `#${(m[1] ?? "").slice(-6)}`,
   );
   const formulas = extractAllTagBodies(ruleBody, "formula").map((f) => decodeXmlEntities(f.trim()));
   if (rawType === "colorScale" || /<colorScale[\s>]/.test(ruleBody)) {
-    return { sqref, type: "colorScale", colors };
+    return { sqref, type: "colorScale", colors, ...meta };
   }
   if (rawType === "dataBar" || /<dataBar[\s>]/.test(ruleBody)) {
-    return { sqref, type: "dataBar", colors };
+    return { sqref, type: "dataBar", colors, ...meta };
   }
   if (rawType === "cellIs" || rawType === "expression") {
     return {
       sqref,
       type: rawType,
       colors,
+      ...meta,
       ...(operator ? { operator } : {}),
       ...(formulas.length > 0 ? { formulas } : {}),
-      ...(dxfId !== undefined && Number.isFinite(dxfId) ? { dxfId } : {}),
       rawType,
     };
   }
-  return {
-    sqref,
-    type: "unsupported",
-    colors,
-    ...(dxfId !== undefined && Number.isFinite(dxfId) ? { dxfId } : {}),
-    rawType: rawType || "unknown",
-  };
+  return { sqref, type: "unsupported", colors, ...meta, rawType: rawType || "unknown" };
 }
 
 /** Parses XLSX `<conditionalFormatting>` rules (`colorScale`, `dataBar`, `cellIs`, `expression`). (#522, #672) */

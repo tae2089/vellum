@@ -168,15 +168,45 @@ export function pickCellStyleProps(
   };
 }
 
+const SUPPORTED_CELL_IS_OPS = new Set([
+  "greaterThan",
+  "greaterThanOrEqual",
+  "lessThan",
+  "lessThanOrEqual",
+  "equal",
+  "notEqual",
+  "between",
+  "notBetween",
+]);
+
+const SIMPLE_CF_EXPR_RE =
+  /^\s*=?\s*(\$?[A-Z]+\$?\d+)\s*(>=|<=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?|"[^"]*")\s*$/i;
+
 export function collectCfWarnings(
   name: string,
-  rules: ReadonlyArray<{ type: string; rawType?: string }>,
+  rules: ReadonlyArray<{ type: string; rawType?: string; operator?: string; formulas?: string[] }>,
 ): string[] {
   const warnings: string[] = [];
+  const pushUnique = (msg: string) => {
+    if (!warnings.includes(msg)) warnings.push(msg);
+  };
   for (const rule of rules) {
     if (rule.type === "unsupported") {
-      const msg = `Sheet "${name}": unsupported conditional formatting rule "${rule.rawType ?? "unknown"}".`;
-      if (!warnings.includes(msg)) warnings.push(msg);
+      pushUnique(
+        `Sheet "${name}": unsupported conditional formatting rule "${rule.rawType ?? "unknown"}".`,
+      );
+    } else if (
+      rule.type === "cellIs" &&
+      rule.operator &&
+      !SUPPORTED_CELL_IS_OPS.has(rule.operator)
+    ) {
+      pushUnique(
+        `Sheet "${name}": unsupported conditional formatting operator "${rule.operator}".`,
+      );
+    } else if (rule.type === "expression" && !SIMPLE_CF_EXPR_RE.test(rule.formulas?.[0] ?? "")) {
+      pushUnique(
+        `Sheet "${name}": unsupported conditional formatting expression "${rule.formulas?.[0] ?? ""}".`,
+      );
     }
   }
   return warnings;

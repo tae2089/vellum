@@ -77,7 +77,8 @@ function computeRowHeightMap(
     const cw = colWidths[cell.col] ?? DEFAULT_COL_W;
     const lineCount =
       cell.wrapText || cell.value.includes("\n")
-        ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText)).length
+        ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText), Boolean(cell.bold))
+            .length
         : 1;
     const needed = Math.max(base, lineCount * Math.ceil(fSize * 1.32) + 8);
     if (needed > (heightByRow.get(cell.row) ?? 0)) heightByRow.set(cell.row, needed);

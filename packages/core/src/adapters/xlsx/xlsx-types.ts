@@ -67,6 +67,8 @@ export interface XlsxSheetImage {
   toCol: number;
   toRow: number;
   mediaPath: string;
+  widthPx?: number;
+  heightPx?: number;
 }
 
 export interface XlsxDxfStyle {
