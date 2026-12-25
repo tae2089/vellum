@@ -1,10 +1,15 @@
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import {
+  applyStylePatchPreservingMarkup,
+  patchParagraphTextInPlace,
+} from "./docx-paragraph-edit.js";
+import {
   computeTableCellKeepSet,
   extractEmbeddedVisualBlocks,
   findBalancedTagRange,
   findTopLevelTagRanges,
 } from "./docx-paragraph-scan.js";
+import { decodeXml, encodeTextWithTabsAndBreaks } from "./docx-xml-utils.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -24,24 +29,6 @@ export interface StoredZipFile {
   data: Uint8Array;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
-
 /** Standard IEEE 802.3 CRC-32 checksum used by ZIP headers. */
 export function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
@@ -54,7 +41,7 @@ export function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** Extracts plain text for each top-level `<w:p>` paragraph (including self-closing empty ones) in `word/document.xml`. */
+/** Extracts plain text (including `<w:tab/>`, `<w:br/>`, numeric refs) for each top-level `<w:p>` (#925, #938). */
 export function extractDocxParagraphTexts(documentXml: string): string[] {
   return findTopLevelTagRanges(documentXml, "w:p").map((range) =>
     range.selfClosing
@@ -64,14 +51,22 @@ export function extractDocxParagraphTexts(documentXml: string): string[] {
 }
 
 function extractParagraphPlainText(inner: string): string {
-  const textParts: string[] = [];
-  const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
-  let tMatch = tRegex.exec(inner);
-  while (tMatch !== null) {
-    textParts.push(decodeXml(tMatch[1] ?? ""));
-    tMatch = tRegex.exec(inner);
+  const skipRanges = [
+    ...findTopLevelTagRanges(inner, "w:pict"),
+    ...findTopLevelTagRanges(inner, "w:drawing"),
+  ];
+  const parts: string[] = [];
+  const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
+  let m = re.exec(inner);
+  while (m !== null) {
+    if (!skipRanges.some((r) => m !== null && m.index >= r.start && m.index < r.end)) {
+      if (m[0].startsWith("<w:tab")) parts.push("\t");
+      else if (m[0].startsWith("<w:br")) parts.push("\n");
+      else parts.push(decodeXml(m[1] ?? ""));
+    }
+    m = re.exec(inner);
   }
-  return textParts.join("");
+  return parts.join("");
 }
 
 function buildRunXml(edit: DocxParagraphEdit): string {
@@ -80,8 +75,7 @@ function buildRunXml(edit: DocxParagraphEdit): string {
   if (edit.italic) props.push("<w:i/>");
   if (edit.underline) props.push('<w:u w:val="single"/>');
   const rPr = props.length > 0 ? `<w:rPr>${props.join("")}</w:rPr>` : "";
-  const spaceAttr = /^\s|\s$/.test(edit.text) ? ' xml:space="preserve"' : "";
-  return `<w:r>${rPr}<w:t${spaceAttr}>${escapeXml(edit.text)}</w:t></w:r>`;
+  return `<w:r>${rPr}${encodeTextWithTabsAndBreaks(edit.text)}</w:r>`;
 }
 
 function replaceTopLevelJcInPPr(
@@ -138,16 +132,6 @@ function hasStyleEdit(edit: DocxParagraphEdit): boolean {
   );
 }
 
-function isAlignOnlyEdit(edit: DocxParagraphEdit, currentText: string): boolean {
-  return (
-    edit.text === currentText &&
-    edit.align !== undefined &&
-    edit.bold === undefined &&
-    edit.italic === undefined &&
-    edit.underline === undefined
-  );
-}
-
 function rewriteParagraphMatch(
   full: string,
   edit: DocxParagraphEdit | undefined,
@@ -164,14 +148,26 @@ function rewriteParagraphMatch(
   const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
   if (edit.text === currentText && !hasStyleEdit(edit)) return full;
   const pPr = applyParagraphAlign(rawPPr, edit.align);
-  // Align-only edit preserves existing hyperlinks, drawings, breaks, and inline formatting (#462).
-  if (isAlignOnlyEdit(edit, currentText)) {
-    if (inner === undefined) return `<w:p${attrs}>${pPr}</w:p>`;
-    const nextInner = pPrRange
-      ? `${inner.slice(0, pPrRange.start)}${pPr}${inner.slice(pPrRange.end)}`
-      : `${pPr}${inner}`;
-    return `<w:p${attrs}>${nextInner}</w:p>`;
+  const bodyAfterPPr =
+    inner === undefined
+      ? ""
+      : pPrRange
+        ? `${inner.slice(0, pPrRange.start)}${inner.slice(pPrRange.end)}`
+        : inner;
+
+  // Same-text style/align edits keep tracked changes, links, bookmarks, footnotes, and run fonts (#925, #937).
+  if (edit.text === currentText) {
+    const styled = applyStylePatchPreservingMarkup(bodyAfterPPr, edit);
+    return `<w:p${attrs}>${pPr}${styled}</w:p>`;
   }
+
+  // Span-diff text edit patches only affected `<w:t>`/`<w:tab/>`/`<w:br/>` nodes (#925).
+  const patched = patchParagraphTextInPlace(bodyAfterPPr, currentText, edit.text);
+  if (patched !== null) {
+    const styled = applyStylePatchPreservingMarkup(patched, edit);
+    return `<w:p${attrs}>${pPr}${styled}</w:p>`;
+  }
+
   const preservedVisuals = inner !== undefined ? extractEmbeddedVisualBlocks(inner).join("") : "";
   return `<w:p${attrs}>${pPr}${buildRunXml(edit)}${preservedVisuals}</w:p>`;
 }
@@ -191,13 +187,27 @@ function partitionParagraphEdits(edits: DocxParagraphEdit[]) {
   return { editMap, deleteIndices, added };
 }
 
+function insertAddedParagraphs(replaced: string, addedXml: string): string {
+  const bodyRange = findBalancedTagRange(replaced, "w:body");
+  if (bodyRange && !bodyRange.selfClosing) {
+    const bodyInner = replaced.slice(bodyRange.openEnd, bodyRange.closeStart);
+    const topSectPrs = findTopLevelTagRanges(bodyInner, "w:sectPr");
+    const lastSect = topSectPrs.at(-1);
+    const insertAt = lastSect ? bodyRange.openEnd + lastSect.start : bodyRange.closeStart;
+    return `${replaced.slice(0, insertAt)}${addedXml}${replaced.slice(insertAt)}`;
+  }
+  const bodyClose = replaced.lastIndexOf("</w:body>");
+  return bodyClose !== -1
+    ? `${replaced.slice(0, bodyClose)}${addedXml}${replaced.slice(bodyClose)}`
+    : `${replaced}${addedXml}`;
+}
+
 /**
  * Applies paragraph updates, additions, and deletions to `word/document.xml` using balanced
- * `<w:p>` / `<w:pPr>` scanning so text boxes, `w:pPrChange`, table cells, and `w:sectPr` stay valid (#482).
+ * `<w:p>` / `<w:pPr>` / `<w:sectPr>` / nested `<w:tc>` scanning (#482, #925, #930, #937, #939).
  */
 export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagraphEdit[]): string {
   const { editMap, deleteIndices, added } = partitionParagraphEdits(edits);
-
   const paragraphs = findTopLevelTagRanges(documentXml, "w:p");
   const keepCellSet = computeTableCellKeepSet(documentXml, paragraphs, deleteIndices);
   const parts: string[] = [];
@@ -223,14 +233,7 @@ export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagrap
   const addedXml = added
     .map((e) => `<w:p>${applyParagraphAlign("", e.align)}${buildRunXml(e)}</w:p>`)
     .join("");
-  const sectIdx = replaced.lastIndexOf("<w:sectPr");
-  if (sectIdx !== -1) {
-    return `${replaced.slice(0, sectIdx)}${addedXml}${replaced.slice(sectIdx)}`;
-  }
-  const bodyClose = replaced.lastIndexOf("</w:body>");
-  return bodyClose !== -1
-    ? `${replaced.slice(0, bodyClose)}${addedXml}${replaced.slice(bodyClose)}`
-    : `${replaced}${addedXml}`;
+  return insertAddedParagraphs(replaced, addedXml);
 }
 
 function concatUint8(parts: Uint8Array[]): Uint8Array {

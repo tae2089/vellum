@@ -116,6 +116,32 @@ export function findTopLevelTagRanges(xml: string, tagName: string): BalancedTag
   return ranges;
 }
 
+/** Finds all balanced `<tagName>` ranges at every nesting depth in `xml` (#939). */
+export function findAllTagRanges(xml: string, tagName: string): BalancedTagRange[] {
+  const ranges: BalancedTagRange[] = [];
+  const walk = (base: number, slice: string) => {
+    let cursor = 0;
+    while (cursor < slice.length) {
+      const next = findBalancedTagRange(slice, tagName, cursor);
+      if (!next) break;
+      ranges.push({
+        start: base + next.start,
+        end: base + next.end,
+        openEnd: base + next.openEnd,
+        closeStart: base + next.closeStart,
+        attrs: next.attrs,
+        selfClosing: next.selfClosing,
+      });
+      if (!next.selfClosing) {
+        walk(base + next.openEnd, slice.slice(next.openEnd, next.closeStart));
+      }
+      cursor = next.end;
+    }
+  };
+  walk(0, xml);
+  return ranges;
+}
+
 /** Collects balanced `<w:pict>` and `<w:drawing>` blocks inside a paragraph so edits never orphan closing tags. */
 export function extractEmbeddedVisualBlocks(inner: string): string[] {
   const blocks: Array<{ start: number; xml: string }> = [];
@@ -128,28 +154,45 @@ export function extractEmbeddedVisualBlocks(inner: string): string[] {
   return blocks.map((b) => b.xml);
 }
 
-/** Checks whether deleting paragraph `index` would leave its enclosing `<w:tc>` empty. */
+function findInnermostCellIndex(p: BalancedTagRange, cells: readonly BalancedTagRange[]): number {
+  let bestCellIdx = -1;
+  let bestSpan = Number.POSITIVE_INFINITY;
+  for (let cIdx = 0; cIdx < cells.length; cIdx++) {
+    const cell = cells[cIdx];
+    if (!cell || p.start < cell.openEnd || p.end > cell.closeStart) continue;
+    const span = cell.end - cell.start;
+    if (span < bestSpan) {
+      bestSpan = span;
+      bestCellIdx = cIdx;
+    }
+  }
+  return bestCellIdx;
+}
+
+/** Checks whether deleting paragraph `index` would leave its innermost enclosing `<w:tc>` empty (#939). */
 export function computeTableCellKeepSet(
   xml: string,
   paragraphs: readonly BalancedTagRange[],
   deleteIndices: ReadonlySet<number>,
 ): Set<number> {
   const keepIndices = new Set<number>();
-  const cells = findTopLevelTagRanges(xml, "w:tc");
-  for (const cell of cells) {
-    const memberIndices: number[] = [];
-    for (let i = 0; i < paragraphs.length; i++) {
-      const p = paragraphs[i];
-      if (p && p.start >= cell.openEnd && p.end <= cell.closeStart) {
-        memberIndices.push(i);
-      }
-    }
-    if (memberIndices.length === 0) continue;
-    const anySurviving = memberIndices.some((idx) => !deleteIndices.has(idx));
-    if (!anySurviving) {
-      const last = memberIndices[memberIndices.length - 1];
-      if (last !== undefined) keepIndices.add(last);
-    }
+  const cells = findAllTagRanges(xml, "w:tc");
+  const membersByCell = new Map<number, number[]>();
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+    const p = paragraphs[pIdx];
+    if (!p) continue;
+    const cellIdx = findInnermostCellIndex(p, cells);
+    if (cellIdx < 0) continue;
+    const list = membersByCell.get(cellIdx);
+    if (list) list.push(pIdx);
+    else membersByCell.set(cellIdx, [pIdx]);
+  }
+
+  for (const memberIndices of membersByCell.values()) {
+    if (memberIndices.some((idx) => !deleteIndices.has(idx))) continue;
+    const last = memberIndices.at(-1);
+    if (last !== undefined) keepIndices.add(last);
   }
   return keepIndices;
 }

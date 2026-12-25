@@ -1,5 +1,13 @@
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import { buildStoredZip, type StoredZipFile } from "./docx-serializer.js";
+import {
+  type DocxTemplateFieldAllowlist,
+  findNextTemplateBlock,
+  pickDocxTemplateData,
+} from "./docx-template-blocks.js";
+import { decodeXml, escapeXml } from "./docx-xml-utils.js";
+
+export { type DocxTemplateFieldAllowlist, pickDocxTemplateData };
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
@@ -20,24 +28,6 @@ interface TemplateScope {
   index?: number;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
-
 function isTruthy(v: DocxTemplateValue): boolean {
   if (Array.isArray(v)) return v.length > 0;
   return Boolean(v);
@@ -49,7 +39,7 @@ function resolveFromObj(
 ): { found: boolean; value: DocxTemplateValue } {
   let cur: DocxTemplateValue = root;
   for (const part of parts) {
-    if (cur && typeof cur === "object" && !Array.isArray(cur) && part in cur) {
+    if (cur && typeof cur === "object" && !Array.isArray(cur) && Object.hasOwn(cur, part)) {
       cur = (cur as Record<string, DocxTemplateValue>)[part];
     } else {
       return { found: false, value: undefined };
@@ -104,64 +94,6 @@ function collectTextNodes(paragraphInner: string): TextNodeSpan[] {
   return nodes;
 }
 
-function buildPlaceholderReplacements(
-  nodes: readonly TextNodeSpan[],
-  offsets: readonly number[],
-  joined: string,
-): { start: number; end: number; text: string }[] {
-  const replacements: { start: number; end: number; text: string }[] = [];
-  const phRe = /\{\{[\s\S]*?\}\}/g;
-  let pm = phRe.exec(joined);
-  while (pm) {
-    const pStart = pm.index;
-    const pEnd = pm.index + pm[0].length;
-    const firstIdx = findNodeIndex(offsets, nodes, pStart);
-    const lastIdx = findNodeIndex(offsets, nodes, Math.max(pStart, pEnd - 1));
-    const firstNode = firstIdx >= 0 ? nodes[firstIdx] : undefined;
-    const lastNode = lastIdx > firstIdx ? nodes[lastIdx] : undefined;
-    if (firstNode && lastNode) {
-      const prefixLen = pStart - (offsets[firstIdx] ?? 0);
-      const suffixStart = pEnd - (offsets[lastIdx] ?? 0);
-      replacements.push({
-        start: firstNode.innerStart,
-        end: firstNode.innerEnd,
-        text: firstNode.text.slice(0, prefixLen) + pm[0],
-      });
-      for (let k = firstIdx + 1; k < lastIdx; k++) {
-        const mid = nodes[k];
-        if (mid) replacements.push({ start: mid.innerStart, end: mid.innerEnd, text: "" });
-      }
-      replacements.push({
-        start: lastNode.innerStart,
-        end: lastNode.innerEnd,
-        text: lastNode.text.slice(suffixStart),
-      });
-    }
-    pm = phRe.exec(joined);
-  }
-  return replacements;
-}
-
-function stitchParagraphRuns(paragraphInner: string): string {
-  const nodes = collectTextNodes(paragraphInner);
-  if (nodes.length < 2) return paragraphInner;
-  const offsets: number[] = [];
-  let joined = "";
-  for (const n of nodes) {
-    offsets.push(joined.length);
-    joined += n.text;
-  }
-  if (!joined.includes("{{")) return paragraphInner;
-  const replacements = buildPlaceholderReplacements(nodes, offsets, joined);
-  if (replacements.length === 0) return paragraphInner;
-  replacements.sort((a, b) => b.start - a.start);
-  let out = paragraphInner;
-  for (const r of replacements) {
-    out = `${out.slice(0, r.start)}${escapeXml(r.text)}${out.slice(r.end)}`;
-  }
-  return out;
-}
-
 function findNodeIndex(
   offsets: readonly number[],
   nodes: readonly { text: string }[],
@@ -175,7 +107,70 @@ function findNodeIndex(
   return -1;
 }
 
-/** Stitches `{{...}}` placeholders that Word split across multiple adjacent `<w:r><w:t>` runs (#738). */
+function distributePlainRange(
+  joined: string,
+  from: number,
+  to: number,
+  offsets: readonly number[],
+  nodes: readonly TextNodeSpan[],
+  buckets: string[][],
+): void {
+  if (to <= from) return;
+  for (let i = 0; i < nodes.length; i++) {
+    const nStart = offsets[i] ?? 0;
+    const nEnd = nStart + (nodes[i]?.text.length ?? 0);
+    const segStart = Math.max(from, nStart);
+    const segEnd = Math.min(to, nEnd);
+    if (segEnd > segStart) {
+      buckets[i]?.push(joined.slice(segStart, segEnd));
+    }
+  }
+}
+
+/**
+ * Stitches `{{...}}` placeholders split across adjacent `<w:t>` runs using per-node buckets
+ * so multiple placeholders sharing the same middle run never collide (#738, #795).
+ */
+function stitchParagraphRuns(paragraphInner: string): string {
+  const nodes = collectTextNodes(paragraphInner);
+  if (nodes.length < 2) return paragraphInner;
+  const offsets: number[] = [];
+  let joined = "";
+  for (const n of nodes) {
+    offsets.push(joined.length);
+    joined += n.text;
+  }
+  if (!joined.includes("{{")) return paragraphInner;
+
+  const buckets: string[][] = nodes.map(() => []);
+  const phRe = /\{\{[\s\S]*?\}\}/g;
+  let cursor = 0;
+  let sawCrossRun = false;
+  let pm = phRe.exec(joined);
+  while (pm) {
+    const pStart = pm.index;
+    const pEnd = pStart + pm[0].length;
+    distributePlainRange(joined, cursor, pStart, offsets, nodes, buckets);
+    const firstIdx = findNodeIndex(offsets, nodes, pStart);
+    const lastIdx = findNodeIndex(offsets, nodes, Math.max(pStart, pEnd - 1));
+    if (firstIdx >= 0 && lastIdx > firstIdx) sawCrossRun = true;
+    if (firstIdx >= 0) buckets[firstIdx]?.push(pm[0]);
+    cursor = pEnd;
+    pm = phRe.exec(joined);
+  }
+  if (!sawCrossRun) return paragraphInner;
+  distributePlainRange(joined, cursor, joined.length, offsets, nodes, buckets);
+
+  let out = paragraphInner;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i];
+    if (!node) continue;
+    out = `${out.slice(0, node.innerStart)}${escapeXml((buckets[i] ?? []).join(""))}${out.slice(node.innerEnd)}`;
+  }
+  return out;
+}
+
+/** Stitches `{{...}}` placeholders that Word split across multiple adjacent `<w:r><w:t>` runs (#738, #795). */
 export function stitchSplitRuns(xml: string): string {
   return xml.replace(/<w:p(\b[^>]*)>([\s\S]*?)<\/w:p>/g, (_m, attrs: string, inner: string) => {
     return `<w:p${attrs}>${stitchParagraphRuns(inner)}</w:p>`;
@@ -192,33 +187,17 @@ function expandTableRowLoops(xml: string, scopes: readonly TemplateScope[]): str
       if (closeIdx < openMatch.index) return full;
       const list = lookupPath(scopes, openMatch[1]);
       if (!Array.isArray(list) || list.length === 0) return "";
-      const strippedRow = full.replace(/\{\{#each\s+[^}]+\}\}/, "").replace(/\{\{\/each\}\}/, "");
+      const openEnd = openMatch.index + openMatch[0].length;
+      const strippedInner =
+        inner.slice(0, openMatch.index) +
+        inner.slice(openEnd, closeIdx) +
+        inner.slice(closeIdx + "{{/each}}".length);
+      const strippedRow = full.replace(inner, strippedInner);
       return list
         .map((item, idx) => renderBlockXml(strippedRow, [...scopes, { value: item, index: idx }]))
         .join("");
     },
   );
-}
-
-function renderEachBlocks(xml: string, scopes: readonly TemplateScope[]): string {
-  const re = /\{\{#each\s+([^}]+)\}\}([\s\S]*?)\{\{\/each\}\}/g;
-  return xml.replace(re, (_m, path: string, body: string) => {
-    const list = lookupPath(scopes, path);
-    if (!Array.isArray(list) || list.length === 0) return "";
-    return list
-      .map((item, idx) => renderBlockXml(body, [...scopes, { value: item, index: idx }]))
-      .join("");
-  });
-}
-
-function renderIfBlocks(xml: string, scopes: readonly TemplateScope[]): string {
-  const re = /\{\{#if\s+([^}]+)\}\}([\s\S]*?)\{\{\/if\}\}/g;
-  return xml.replace(re, (_m, path: string, body: string) => {
-    const elseIdx = body.indexOf("{{else}}");
-    const truthy = elseIdx >= 0 ? body.slice(0, elseIdx) : body;
-    const falsy = elseIdx >= 0 ? body.slice(elseIdx + "{{else}}".length) : "";
-    return renderBlockXml(isTruthy(lookupPath(scopes, path)) ? truthy : falsy, scopes);
-  });
 }
 
 function renderPlaceholders(xml: string, scopes: readonly TemplateScope[]): string {
@@ -227,15 +206,40 @@ function renderPlaceholders(xml: string, scopes: readonly TemplateScope[]): stri
   });
 }
 
+/**
+ * Single-pass balanced block renderer supporting nested `{{#each}}`/`{{#if}}` blocks
+ * without re-interpolating data strings that contain `{{...}}` (#796, #807).
+ */
 function renderBlockXml(xml: string, scopes: readonly TemplateScope[]): string {
-  const withEach = renderEachBlocks(xml, scopes);
-  const withIf = renderIfBlocks(withEach, scopes);
-  return renderPlaceholders(withIf, scopes);
+  const out: string[] = [];
+  let cursor = 0;
+  while (cursor < xml.length) {
+    const next = findNextTemplateBlock(xml, cursor);
+    if (!next) {
+      out.push(renderPlaceholders(xml.slice(cursor), scopes));
+      break;
+    }
+    out.push(renderPlaceholders(xml.slice(cursor, next.start), scopes));
+    const { block } = next;
+    if (block.kind === "each") {
+      const list = lookupPath(scopes, block.expr);
+      if (Array.isArray(list)) {
+        for (let idx = 0; idx < list.length; idx++) {
+          out.push(renderBlockXml(block.body, [...scopes, { value: list[idx], index: idx }]));
+        }
+      }
+    } else {
+      const chosen = isTruthy(lookupPath(scopes, block.expr)) ? block.body : (block.elseBody ?? "");
+      out.push(renderBlockXml(chosen, scopes));
+    }
+    cursor = block.end;
+  }
+  return out.join("");
 }
 
 /**
  * Renders a single OOXML template string (`word/document.xml`, headers, footers)
- * with split-run stitching, `{{#each}}` row/block loops, `{{#if}}`, and XML escaping (#738).
+ * with split-run stitching, nested `{{#each}}`/`{{#if}}`, single-pass interpolation, and XML escaping.
  */
 export function renderDocxTemplateXml(xml: string, data: DocxTemplateData): string {
   const stitched = stitchSplitRuns(xml);
