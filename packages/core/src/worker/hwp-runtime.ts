@@ -11,6 +11,19 @@ import type {
   TextSpan,
 } from "../types.js";
 
+import {
+  applyHwpEditOperation,
+  type HwpEditOperation,
+  type HwpEditResult,
+  type RhwpEditableDocument,
+} from "./hwp-edit-ops.js";
+import {
+  exportHwpDocument,
+  type HwpExportOptions,
+  type HwpExportResult,
+  type RhwpExportableDocument,
+} from "./hwp-export-ops.js";
+
 const DEFAULT_PAGE_WIDTH = 595;
 const DEFAULT_PAGE_HEIGHT = 842;
 const RENDER_CACHE_LIMIT = 12;
@@ -346,6 +359,18 @@ export class HwpRuntime {
       matches.push(...findPageTextMatches(page.pageIndex, joined, aligned, regex));
     }
     return { query, matches };
+  }
+
+  applyEdit(command: HwpEditOperation): HwpEditResult {
+    const doc = this.requireDoc();
+    const res = applyHwpEditOperation(doc as unknown as RhwpEditableDocument, command);
+    this.pages = readPageInfos(doc);
+    return res;
+  }
+
+  exportDocument(options: HwpExportOptions): HwpExportResult {
+    const doc = this.requireDoc();
+    return exportHwpDocument(doc as unknown as RhwpExportableDocument, options);
   }
 
   close(): void {

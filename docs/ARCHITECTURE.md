@@ -228,6 +228,8 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 41 — Enterprise Security Isolation** (Done)
   - Strict-CSP `pdfium.mjs` ES module wrapper removing `new Function` (`native/build-wasm.sh`, `pdfium-loader.ts`)
   - Document internal resource/SSRF guards (`document-resource-policy.ts`), Rule 9 static XSS lint (`check-boundaries.mjs`), redaction metadata scrubbing & verification (`redaction-verify.ts`), optional `<vellum-sandboxed-viewer>` iframe wrapper (`sandbox-protocol.ts`), and [`docs/SECURITY.md`](./SECURITY.md)
+- **Phase 42 — `@rhwp/core` HWP 5.0 / HWPX / HML Editor & Export** (Done)
+  - Worker editing RPCs (`hwp-edit-ops.ts`), HWP/HWPX/HML export with password & Content-Loss report (`hwp-export-ops.ts`, guaranteed `DocumentExport.free()`), HWP→PDF conversion, and standalone `<vellum-hwp-editor>` component
 
 ### Future Roadmap
 

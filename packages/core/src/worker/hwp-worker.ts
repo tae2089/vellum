@@ -42,6 +42,17 @@ async function handleRequest(request: HwpWorkerRequest): Promise<void> {
         workerSelf.postMessage({ id: request.id, ok: true, type: "search", result });
         return;
       }
+      case "edit": {
+        const result = runtime.applyEdit(request.command);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "edit", result });
+        return;
+      }
+      case "export": {
+        const result = runtime.exportDocument(request.options);
+        const transfer = [result.bytes.buffer as ArrayBuffer];
+        workerSelf.postMessage({ id: request.id, ok: true, type: "export", result }, transfer);
+        return;
+      }
       case "close": {
         runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });

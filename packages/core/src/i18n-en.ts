@@ -20,6 +20,13 @@ export const enMessages: VellumMessages = {
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   ui: {
+    hwpEditorTitle: "HWP / HWPX Editor",
+    hwpExportHwp: "Export HWP",
+    hwpExportHwpx: "Export HWPX",
+    hwpExportHml: "Export HML",
+    hwpExportPdf: "Convert to PDF",
+    hwpPasswordPlaceholder: "Export password (optional)",
+    hwpContentLossWarning: "Some formatting or objects may change during export:",
     openFile: "Open File",
     hidePanel: "Hide Panel",
     showPanel: "Show Panel",

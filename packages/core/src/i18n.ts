@@ -8,6 +8,13 @@ export { koMessages } from "./i18n-ko.js";
 export type VellumLocale = "ko" | "en";
 
 export interface VellumUiMessages {
+  hwpEditorTitle?: string;
+  hwpExportHwp?: string;
+  hwpExportHwpx?: string;
+  hwpExportHml?: string;
+  hwpExportPdf?: string;
+  hwpPasswordPlaceholder?: string;
+  hwpContentLossWarning?: string;
   openFile: string;
   hidePanel: string;
   showPanel: string;

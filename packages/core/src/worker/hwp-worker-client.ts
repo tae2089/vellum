@@ -1,5 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { DocumentInfo, PageTextContent, SearchOptions, SearchResult } from "../types.js";
+import type { HwpEditOperation, HwpEditResult } from "./hwp-edit-ops.js";
+import type { HwpExportOptions, HwpExportResult } from "./hwp-export-ops.js";
 import type {
   HwpWorkerRequest,
   HwpWorkerResponse,
@@ -17,6 +19,8 @@ type RequestPayload =
   | { type: "renderSvg"; pageIndex: number }
   | { type: "getPageText"; pageIndex: number }
   | { type: "search"; query: string; options?: SearchOptions }
+  | { type: "edit"; command: HwpEditOperation }
+  | { type: "export"; options: HwpExportOptions }
   | { type: "close" };
 
 export class HwpWorkerClient {
@@ -107,6 +111,22 @@ export class HwpWorkerClient {
     const res = await this.send({ type: "search", query, options });
     if (res.type !== "search") {
       throw new VellumError("UNKNOWN", "Unexpected HWP worker response for search.");
+    }
+    return res.result;
+  }
+
+  async applyEdit(command: HwpEditOperation): Promise<HwpEditResult> {
+    const res = await this.send({ type: "edit", command });
+    if (res.type !== "edit") {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected HWP worker response for edit.");
+    }
+    return res.result;
+  }
+
+  async exportDocument(options: HwpExportOptions): Promise<HwpExportResult> {
+    const res = await this.send({ type: "export", options });
+    if (res.type !== "export") {
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected HWP worker response for export.");
     }
     return res.result;
   }
