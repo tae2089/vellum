@@ -1,11 +1,13 @@
-import type {
-  AnnotationPoint,
-  DocumentSource,
-  PdfLayer,
-  SaveDocumentOptions,
-  SearchMatch,
-  VellumEngine,
-  ViewerState,
+import {
+  type AnnotationPoint,
+  type DocumentSource,
+  getMessages,
+  type PdfLayer,
+  type SaveDocumentOptions,
+  type SearchMatch,
+  type VellumEngine,
+  type VellumLocale,
+  type ViewerState,
 } from "@vellum/core";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
@@ -103,6 +105,26 @@ export type ViewerShellActions = Omit<
   | "engine"
 >;
 
+async function saveWithSignaturePrompt(
+  ctx: ViewerActionContext,
+  opts?: SaveDocumentOptions,
+): Promise<Uint8Array> {
+  try {
+    return await ctx.saveDocument(opts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("allowBreakingSignatures")) throw err;
+    const locale = (ctx.host as { locale?: VellumLocale }).locale ?? "en";
+    const confirmMsg = getMessages(locale).ui.signedSaveConfirm;
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      if (window.confirm(confirmMsg)) {
+        return ctx.saveDocument({ ...opts, allowBreakingSignatures: true });
+      }
+    }
+    throw err;
+  }
+}
+
 export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellActions {
   const focusMatch = (m: SearchMatch | null) => {
     if (m) ctx.goToPage(m.pageIndex + 1);
@@ -125,7 +147,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   const save = (opts?: SaveDocumentOptions) =>
     void runPdfSave(
       ctx.host,
-      () => ctx.saveDocument(opts),
+      () => saveWithSignaturePrompt(ctx, opts),
       ctx.getViewerState()?.document?.title,
       ctx.emitError,
     );

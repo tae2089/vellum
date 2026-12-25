@@ -46,6 +46,7 @@ export interface VellumUiMessages {
   movePageDown: string;
   mergePdf: string;
   savePdf: string;
+  signedSaveConfirm: string;
   signature: string;
   clearSignature: string;
   applySignature: string;

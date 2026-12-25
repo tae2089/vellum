@@ -30,7 +30,15 @@ async function saveTabBytesIfDirty(
   ) {
     return null;
   }
-  const bytes = await viewer.saveDocument();
+  let bytes: Uint8Array;
+  try {
+    bytes = await viewer.saveDocument();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("allowBreakingSignatures")) throw err;
+    // Preserve dirty signed-PDF edits/merges in the in-memory tab snapshot across tab switches (#655).
+    bytes = await viewer.saveDocument({ allowBreakingSignatures: true });
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return new File([copy], fallbackName, { type: "application/pdf" });

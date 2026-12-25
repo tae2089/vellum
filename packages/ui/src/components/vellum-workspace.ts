@@ -30,7 +30,7 @@ export class VellumWorkspaceElement extends LitElement {
     WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>
   >();
   private pendingCapture: Promise<unknown> | null = null;
-  private primaryBoundSrc = "";
+  private primaryManagedByController = false;
   private loadedTabId: string | null = null;
 
   private capturePrimarySource(tabId: string): void {
@@ -59,11 +59,23 @@ export class VellumWorkspaceElement extends LitElement {
     if (this.ws.activeTabId !== nextTabId) return;
     if (!saved?.source) {
       viewer.clearDocument?.();
+      this.loadedTabId = null;
       return;
     }
+    viewer.clearDocument?.();
     const loadOpts = saved.password !== undefined ? { password: saved.password } : undefined;
-    await viewer.loadDocument(saved.source, loadOpts);
+    try {
+      await viewer.loadDocument(saved.source, loadOpts);
+    } catch {
+      if (this.ws.activeTabId === nextTabId) this.loadedTabId = null;
+      return;
+    }
     if (this.ws.activeTabId !== nextTabId) return;
+    const isLoaded = viewer.getEngine?.().getState().loaded ?? true;
+    if (!isLoaded) {
+      this.loadedTabId = null;
+      return;
+    }
     restoreTabViewport(viewer, saved);
     await restoreTabAnnotations(viewer, saved.annotations, () => this.ws.activeTabId === nextTabId);
     if (this.ws.activeTabId === nextTabId) this.loadedTabId = nextTabId;
@@ -75,18 +87,22 @@ export class VellumWorkspaceElement extends LitElement {
     const tab = this.ws.getTab(nextTabId);
     const viewer = this.getViewerElement("primary");
     if (!tab || !viewer) return;
-    this.loadedTabId = "";
+    this.loadedTabId = null;
     if (this.tabSources.has(nextTabId)) {
       await this.restoreSnapshotIntoViewer(viewer, nextTabId, this.tabSources.get(nextTabId));
       return;
     }
-    if (!tab.src) {
-      viewer.clearDocument?.();
+    viewer.clearDocument?.();
+    if (!tab.src) return;
+    try {
+      await viewer.loadDocument(tab.src);
+    } catch {
+      if (this.ws.activeTabId === nextTabId) this.loadedTabId = null;
       return;
     }
-    this.primaryBoundSrc = tab.src;
-    await viewer.loadDocument(tab.src);
-    if (this.ws.activeTabId === nextTabId) this.loadedTabId = nextTabId;
+    if (this.ws.activeTabId === nextTabId && (viewer.getEngine?.().getState().loaded ?? true)) {
+      this.loadedTabId = nextTabId;
+    }
   }
 
   private syncPrimaryAfterTabSwitch(nextTabId: string): void {
@@ -102,12 +118,11 @@ export class VellumWorkspaceElement extends LitElement {
   addTab(title?: string, src = ""): WorkspaceTab {
     const prevId = this.ws.activeTabId;
     this.capturePrimarySource(prevId);
-    this.loadedTabId = "";
+    this.loadedTabId = null;
+    this.primaryManagedByController = true;
     const tab = this.ws.addTab(title, src);
     this.bump();
-    if (!tab.src || this.tabSources.has(tab.id) || this.pendingCapture) {
-      this.syncPrimaryAfterTabSwitch(tab.id);
-    }
+    this.syncPrimaryAfterTabSwitch(tab.id);
     return tab;
   }
 
@@ -115,7 +130,8 @@ export class VellumWorkspaceElement extends LitElement {
     const prevId = this.ws.activeTabId;
     if (prevId !== id) {
       this.capturePrimarySource(prevId);
-      this.loadedTabId = "";
+      this.loadedTabId = null;
+      this.primaryManagedByController = true;
     }
     const changed = this.ws.selectTab(id);
     if (changed) {
@@ -187,12 +203,12 @@ export class VellumWorkspaceElement extends LitElement {
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
     const isSplit = this.splitMode || this.ws.splitMode;
-    const nextPrimarySrc = this.pendingCapture
-      ? this.primaryBoundSrc
-      : primaryTab && this.tabSources.has(primaryTab.id)
+    const nextPrimarySrc =
+      this.primaryManagedByController || this.pendingCapture
         ? ""
-        : (primaryTab?.src ?? "");
-    this.primaryBoundSrc = nextPrimarySrc;
+        : primaryTab && this.tabSources.has(primaryTab.id)
+          ? ""
+          : (primaryTab?.src ?? "");
 
     return html`
       <div class="tab-bar" role="tablist" aria-label="Workspace Tabs">

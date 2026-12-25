@@ -8,6 +8,7 @@ import {
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
+import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
@@ -46,6 +47,19 @@ const workerSelf = self as unknown as WorkerScope;
 
 const runtime = new PdfiumRuntime();
 const redactedFieldNames = new Set<string>();
+
+function runDeletePage(pageIndex: number) {
+  const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+  deletePdfPage(pdfium, docHandle, pageIndex, pageCount);
+  const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+  const pruned = pruneOrphanAcroFormFields(saved);
+  if (pruned !== saved) runtime.reloadPdfBytesPreservingState(pruned);
+  runtime.markDirty();
+  const { core, storeHandle } = runtime.requireStore();
+  remapStoreAnnotationsForDeletePage(core, storeHandle, pageIndex);
+  runtime.invalidateSearchIndex();
+  return runtime.refreshDocumentInfo();
+}
 
 function runMergeDocument(bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
@@ -201,13 +215,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "deletePage": {
-        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        deletePdfPage(pdfium, docHandle, request.pageIndex, pageCount);
-        runtime.markDirty();
-        const { core, storeHandle } = runtime.requireStore();
-        remapStoreAnnotationsForDeletePage(core, storeHandle, request.pageIndex);
-        runtime.invalidateSearchIndex();
-        const document = runtime.refreshDocumentInfo();
+        const document = runDeletePage(request.pageIndex);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
