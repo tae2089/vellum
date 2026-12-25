@@ -6,6 +6,8 @@ export {
   parseDicomPart10,
   readDicomHounsfieldUnit,
 } from "./dicom-adapter.js";
+export * from "./dicom-mpr.js";
+export * from "./dicom-rle.js";
 export {
   DxfCadDocumentAdapter,
   type DxfEntity,

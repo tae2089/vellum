@@ -39,6 +39,12 @@ export interface DicomImageData {
 }
 
 import {
+  DICOM_RLE_TS,
+  type DicomTagEntry,
+  extractDicomMetadataTags,
+  extractEncapsulatedRlePixels,
+} from "./dicom-rle.js";
+import {
   applyDicomTag,
   type DicomState,
   IMPLICIT_VR_LE,
@@ -153,6 +159,20 @@ function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
     const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicitVr);
     if (length === 0xffffffff) {
       if (tag === 0x7fe00010) {
+        if (s.transferSyntax === DICOM_RLE_TS) {
+          s.pixelDataFound = true;
+          s.pixelData = extractEncapsulatedRlePixels(
+            bytes,
+            view,
+            dataStart,
+            s.columns,
+            s.rows,
+            s.bitsAllocated,
+            s.samplesPerPixel,
+            s.numberOfFrames,
+          );
+          break;
+        }
         throw new VellumError(
           "UNSUPPORTED_FORMAT",
           "Encapsulated/compressed DICOM pixel data is not supported.",
@@ -239,6 +259,11 @@ export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
 export class DicomDocumentAdapter implements DocumentAdapter {
   readonly id = "dicom";
   private image: DicomImageData | null = null;
+  private metadataTags: DicomTagEntry[] = [];
+
+  getMetadataTags(): DicomTagEntry[] {
+    return [...this.metadataTags];
+  }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -272,6 +297,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
     this.image = parseDicomPart10(source.bytes);
+    this.metadataTags = extractDicomMetadataTags(source.bytes);
     const pageCount = Math.max(1, this.image.numberOfFrames);
     const w = this.image.columns;
     const h = this.image.rows;
@@ -337,5 +363,6 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   dispose(): void {
     this.image = null;
+    this.metadataTags = [];
   }
 }
