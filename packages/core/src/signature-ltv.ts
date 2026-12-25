@@ -1,5 +1,7 @@
+import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import type {
   PdfSignatureInfo,
   PdfSignatureReport,
@@ -267,10 +269,18 @@ export function appendPadesLtvDssIncrement(
   pdfBytes: Uint8Array,
   payload: PadesLtvDssPayload,
 ): Uint8Array {
-  const latin1 = new TextDecoder("latin1").decode(pdfBytes);
+  const latin1 = decodeRawLatin1(pdfBytes);
   const rootObjNum = findRootObjectNumber(latin1);
   const prevXref = findPrevStartXref(latin1);
   const existingObjects = parseIndirectObjects(pdfBytes);
+  // Fail closed when catalog resides inside a compressed /ObjStm (#466).
+  const existingCatalog = existingObjects.find((o) => o.objectNumber === rootObjNum);
+  if (!existingCatalog) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot append LTV /DSS: catalog object is not directly accessible (compressed /ObjStm).",
+    );
+  }
   let nextObjNum = Math.max(findMaxObjectNumber(pdfBytes, latin1), rootObjNum) + 1;
   const allocObj = (): number => nextObjNum++;
 
@@ -279,18 +289,19 @@ export function appendPadesLtvDssIncrement(
   const entries: AppendedObject[] = [];
 
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
-    const nl = ASCII_ENCODER.encode("\n");
+    const nl = encodeRawLatin1("\n");
     chunks.push(nl);
     cursor += nl.byteLength;
   }
 
-  const pushObject = (objNum: number, body: Uint8Array): void => {
+  const pushObject = (objNum: number, body: Uint8Array): number => {
     const offset = cursor;
-    const head = ASCII_ENCODER.encode(`${objNum} 0 obj\n`);
-    const tail = ASCII_ENCODER.encode("\nendobj\n");
+    const head = encodeRawLatin1(`${objNum} 0 obj\n`);
+    const tail = encodeRawLatin1("\nendobj\n");
     chunks.push(head, body, tail);
     cursor += head.byteLength + body.byteLength + tail.byteLength;
     entries.push({ objNum, offset });
+    return offset;
   };
 
   const certRefs = pushStreamObjects(payload.certs, allocObj, pushObject);
@@ -298,20 +309,27 @@ export function appendPadesLtvDssIncrement(
   const crlRefs = pushStreamObjects(payload.crls, allocObj, pushObject);
 
   const dssObjNum = allocObj();
-  pushObject(dssObjNum, ASCII_ENCODER.encode(buildDssDictionary(certRefs, ocspRefs, crlRefs)));
+  pushObject(dssObjNum, encodeRawLatin1(buildDssDictionary(certRefs, ocspRefs, crlRefs)));
 
+  const brSlot = "[0000000000 0000000000 0000000000 0000000000]";
+  let tsPatch: { brOffset: number; contentsOpen: number; contentsClose: number } | null = null;
   if (payload.timestampTokenDer && payload.timestampTokenDer.byteLength > 0) {
     const tsObjNum = allocObj();
-    const tokenHex = bytesToHex(payload.timestampTokenDer);
-    const tsDict = `<< /Type /Sig /SubFilter /ETSI.RFC3161 /DocTimeStamp true /ByteRange [0 ${cursor} ${cursor + tokenHex.length + 2} 0] /Contents <${tokenHex}> >>`;
-    pushObject(tsObjNum, ASCII_ENCODER.encode(tsDict));
+    const tokenHex = bytesToHex(payload.timestampTokenDer).toUpperCase();
+    const tsDict = `<< /Type /Sig /SubFilter /ETSI.RFC3161 /DocTimeStamp true /ByteRange ${brSlot} /Contents <${tokenHex}> >>`;
+    const tsOffset = pushObject(tsObjNum, encodeRawLatin1(tsDict));
+    const headLen = encodeRawLatin1(`${tsObjNum} 0 obj\n`).byteLength;
+    const brMarker = tsDict.indexOf(`/ByteRange ${brSlot}`) + "/ByteRange ".length;
+    const cMarker = tsDict.indexOf(`/Contents <${tokenHex}>`) + "/Contents ".length;
+    tsPatch = {
+      brOffset: tsOffset + headLen + brMarker,
+      contentsOpen: tsOffset + headLen + cMarker,
+      contentsClose: tsOffset + headLen + cMarker + 1 + tokenHex.length + 1,
+    };
   }
 
-  // Preserve ALL existing catalog entries (/Pages, /AcroForm, /Outlines, etc.) when adding /DSS (#415).
-  const existingCatalog = existingObjects.find((o) => o.objectNumber === rootObjNum);
-  const prevCatalogText = existingCatalog
-    ? new TextDecoder("latin1").decode(existingCatalog.bodyBytes)
-    : "<< /Type /Catalog >>";
+  // Preserve ALL existing catalog entries & raw high bytes when adding /DSS (#415, #474).
+  const prevCatalogText = decodeRawLatin1(existingCatalog.bodyBytes);
   const withoutOldDss = prevCatalogText
     .replace(/\/DSS\s+\d+\s+\d+\s+R\b/g, "")
     .replace(/\/DSS\s*<<[\s\S]*?>>/g, "");
@@ -319,12 +337,23 @@ export function appendPadesLtvDssIncrement(
   const nextCatalogText =
     closeIdx >= 0
       ? `${withoutOldDss.slice(0, closeIdx).trimEnd()} /DSS ${dssObjNum} 0 R ${withoutOldDss.slice(closeIdx)}`
-      : `<< /Type /Catalog /DSS ${dssObjNum} 0 R >>`;
-  pushObject(rootObjNum, ASCII_ENCODER.encode(nextCatalogText));
+      : `${withoutOldDss} /DSS ${dssObjNum} 0 R`;
+  pushObject(rootObjNum, encodeRawLatin1(nextCatalogText));
 
   const xrefOffset = cursor;
   const xrefBytes = buildIncrementalXref(entries, nextObjNum - 1, prevXref, rootObjNum, xrefOffset);
   chunks.push(xrefBytes);
 
-  return concatBytes(chunks);
+  const out = concatBytes(chunks);
+  if (tsPatch) {
+    const br = [
+      0,
+      tsPatch.contentsOpen,
+      tsPatch.contentsClose,
+      out.byteLength - tsPatch.contentsClose,
+    ];
+    const brText = `[${br.map((n) => String(n).padStart(10, "0")).join(" ")}]`;
+    out.set(encodeRawLatin1(brText), tsPatch.brOffset);
+  }
+  return out;
 }

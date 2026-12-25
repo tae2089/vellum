@@ -44,7 +44,7 @@ describe("Slice 29.1 PDF/A-2b converter (#353)", () => {
     expect(text).toContain('pdfaid:conformance="B"');
     expect(text).toContain("/S /GTS_PDFA1");
     expect(text).toContain("/OutputConditionIdentifier (sRGB IEC61966-2.1)");
-    expect(text).toContain("/MarkInfo << /Marked true >>");
+    expect(text).not.toContain("/MarkInfo << /Marked true >>");
     expect(text).toContain("/Lang (ko-KR)");
 
     const report = validatePdfCompliance(result.bytes);
@@ -53,7 +53,7 @@ describe("Slice 29.1 PDF/A-2b converter (#353)", () => {
     expect(report.pdfaConformance).toBe("B");
     expect(report.hasXmpMetadata).toBe(true);
     expect(report.hasOutputIntents).toBe(true);
-    expect(report.isMarked).toBe(true);
+    expect(report.isMarked).toBe(false);
     expect(report.hasDocumentLang).toBe(true);
   });
 
@@ -68,6 +68,7 @@ describe("Slice 29.1 PDF/A-2b converter (#353)", () => {
     expect(text).not.toContain("/JS (");
     expect(result.report.isPdfaCompliant).toBe(true);
     expect(result.report.isPdfuaCompliant).toBe(true);
+    expect(result.report.isMarked).toBe(true);
   });
 
   it("rejects encrypted PDFs instead of stripping /Encrypt without decryption (#398)", () => {

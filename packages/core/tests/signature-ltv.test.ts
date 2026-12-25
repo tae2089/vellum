@@ -129,7 +129,7 @@ describe("signature-ltv", () => {
     expect(text).toContain("/OCSPs [4 0 R]");
     expect(text).toContain("/CRLs [5 0 R]");
     expect(text).toContain("/DocTimeStamp true");
-    expect(text).toContain("<3002aabb>");
+    expect(text).toMatch(/<3002aabb>/i);
     expect(text).toContain("/Prev 100");
     expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
   });

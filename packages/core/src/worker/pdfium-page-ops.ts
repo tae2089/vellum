@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_NO_INCREMENTAL = 2;
 
@@ -172,4 +172,41 @@ export function savePdfDocument(pdfium: PdfiumModule, docHandle: number): ArrayB
     offset += chunk.byteLength;
   }
   return output.buffer;
+}
+
+/** Allocates and loads PDF bytes into PDFium, mapping error code 4 to `INVALID_PASSWORD` (#471). */
+export function loadPdfBytesHandle(
+  pdfium: PdfiumModule,
+  bytes: Uint8Array,
+  password?: string,
+  reloadOnly = false,
+): { docHandle: number; dataPtr: number } {
+  const dataPtr = checkedMalloc(
+    pdfium,
+    bytes.byteLength,
+    reloadOnly ? "PDF reload" : "PDF document",
+  );
+  let passPtr = 0;
+  try {
+    pdfium.HEAPU8.set(bytes, dataPtr);
+    if (password) passPtr = allocUtf8Checked(pdfium, password, "PDF password");
+    const docHandle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
+    if (!docHandle) {
+      const lastErr = pdfium._FPDF_GetLastError();
+      pdfium._free(dataPtr);
+      if (reloadOnly) {
+        throw new VellumError("PAGE_OPERATION_FAILED", "Failed to reload updated PDF bytes.");
+      }
+      if (lastErr === 4) {
+        throw new VellumError("INVALID_PASSWORD", "PDF document requires a valid password.");
+      }
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `PDFium failed to open PDF document (error code ${lastErr}).`,
+      );
+    }
+    return { docHandle, dataPtr };
+  } finally {
+    if (passPtr) pdfium._free(passPtr);
+  }
 }

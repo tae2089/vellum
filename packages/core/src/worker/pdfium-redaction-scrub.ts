@@ -1,39 +1,15 @@
 import { VellumError } from "../errors.js";
 import { concatBytes } from "../pdf-crypto.js";
+import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
-
-const ASCII_ENCODER = new TextEncoder();
-
-function decodeLatin1(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return out;
-}
-
-function unescapeSimplePdfLiteral(raw: string): string {
-  return raw.replace(/\\([()\\])/g, "$1");
-}
+import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 
 function extractLocalFieldName(dictText: string): string | null {
-  const lit = /\/T\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/.exec(dictText);
-  if (lit?.[1] !== undefined) return unescapeSimplePdfLiteral(lit[1]);
-  const hex = /\/T\s*<([0-9A-Fa-f\s]+)>/.exec(dictText);
-  if (!hex?.[1]) return null;
-  const cleaned = hex[1].replace(/\s+/g, "");
-  if (cleaned.toUpperCase().startsWith("FEFF")) {
-    let out = "";
-    for (let i = 4; i + 3 < cleaned.length; i += 4) {
-      out += String.fromCharCode(Number.parseInt(cleaned.slice(i, i + 4), 16));
-    }
-    return out;
-  }
-  let out = "";
-  for (let i = 0; i + 1 < cleaned.length; i += 2) {
-    out += String.fromCharCode(Number.parseInt(cleaned.slice(i, i + 2), 16));
-  }
-  return out;
+  const lit = /\/T\s*(\((?:\\.|[^\\)])*\))/.exec(dictText);
+  if (lit?.[1] !== undefined) return decodePdfStringBytes(lit[1]);
+  const hex = /\/T\s*(<[0-9A-Fa-f\s]+>)/.exec(dictText);
+  if (hex?.[1]) return decodePdfStringBytes(hex[1]);
+  return null;
 }
 
 interface FieldNodeMeta {
@@ -47,7 +23,7 @@ function buildFieldMetaMap(
 ): Map<number, FieldNodeMeta> {
   const map = new Map<number, FieldNodeMeta>();
   for (const obj of objects) {
-    const text = decodeLatin1(obj.bodyBytes);
+    const text = decodeRawLatin1(obj.bodyBytes);
     const parentRef = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(text)?.[1];
     map.set(obj.objectNumber, {
       text,
@@ -83,9 +59,12 @@ function resolveFullFieldName(objNum: number, metaMap: ReadonlyMap<number, Field
 }
 
 function clearFieldEntries(dictText: string): string {
-  return dictText
-    .replace(/\/(V|DV|RV)\s*\([^()\\]*(?:\\.[^()\\]*)*\)/g, "/$1 ()")
-    .replace(/\/(V|DV|RV)\s*<[0-9A-Fa-f\s]*>/g, "/$1 ()");
+  let out = dictText;
+  // Strip /V, /DV, /RV regardless of value type (nested literal, hex, array, indirect ref) (#468).
+  for (const key of ["/V", "/DV", "/RV"]) {
+    out = stripBalancedPdfDictEntry(out, key).text;
+  }
+  return out;
 }
 
 function rebuildPdfWithObjects(
@@ -101,13 +80,13 @@ function rebuildPdfWithObjects(
     chunks.push(chunk);
     cursor += chunk.length;
   };
-  push(ASCII_ENCODER.encode("%PDF-1.4\n"));
+  push(encodeRawLatin1("%PDF-1.4\n"));
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
     if (obj.objectNumber > maxObj) maxObj = obj.objectNumber;
-    push(ASCII_ENCODER.encode(`${obj.objectNumber} ${obj.generationNumber} obj`));
+    push(encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj`));
     push(obj.bodyBytes);
-    push(ASCII_ENCODER.encode("endobj\n"));
+    push(encodeRawLatin1("endobj\n"));
   }
   const xrefOffset = cursor;
   const totalSize = maxObj + 1;
@@ -119,9 +98,9 @@ function rebuildPdfWithObjects(
     );
   }
   const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  push(ASCII_ENCODER.encode(xref.join("")));
+  push(encodeRawLatin1(xref.join("")));
   push(
-    ASCII_ENCODER.encode(
+    encodeRawLatin1(
       `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
     ),
   );
@@ -130,15 +109,15 @@ function rebuildPdfWithObjects(
 
 /**
  * Scrubs `/V`, `/DV`, and `/RV` values on hierarchical AcroForm field dictionaries whose
- * full qualified name (e.g. `person.ssn`) matches a redacted widget (#308, #416).
- * Rejects encrypted PDFs where `/T` and values cannot be safely matched in plaintext.
+ * full qualified name (including UTF-16BE Korean names like `person.번호`) matches a redacted widget (#308, #416, #468).
+ * Fails closed on encrypted PDFs or when requested fields cannot be located in plaintext objects.
  */
 export function scrubRedactedFieldValues(
   pdfBytes: Uint8Array,
   redactedFieldNames: ReadonlySet<string>,
 ): Uint8Array {
   if (redactedFieldNames.size === 0) return pdfBytes;
-  const fullText = decodeLatin1(pdfBytes);
+  const fullText = decodeRawLatin1(pdfBytes);
   if (/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(fullText)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -149,16 +128,26 @@ export function scrubRedactedFieldValues(
   if (objects.length === 0) return pdfBytes;
 
   const metaMap = buildFieldMetaMap(objects);
+  const matched = new Set<string>();
   let changed = false;
   const updated = objects.map((obj) => {
     const fullName = resolveFullFieldName(obj.objectNumber, metaMap);
     if (!fullName || !redactedFieldNames.has(fullName)) return obj;
-    const text = metaMap.get(obj.objectNumber)?.text ?? decodeLatin1(obj.bodyBytes);
+    matched.add(fullName);
+    const text = metaMap.get(obj.objectNumber)?.text ?? decodeRawLatin1(obj.bodyBytes);
     const scrubbed = clearFieldEntries(text);
     if (scrubbed === text) return obj;
     changed = true;
-    return { ...obj, bodyBytes: ASCII_ENCODER.encode(scrubbed) };
+    return { ...obj, bodyBytes: encodeRawLatin1(scrubbed) };
   });
+  for (const req of redactedFieldNames) {
+    if (!matched.has(req) && /\/ObjStm\b/.test(fullText)) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Cannot verify redaction scrub for field "${req}" in compressed /ObjStm PDF.`,
+      );
+    }
+  }
   if (!changed) return pdfBytes;
 
   const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText);

@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { appendAcroFormFieldsToPdf } from "../form-pdf-writer.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { extractPageTextObjects, replacePageTextObject } from "./pdfium-content-edit.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields } from "./pdfium-forms.js";
@@ -48,10 +49,19 @@ export function handleContentEditWorkerRequest(
       if (directIdx >= 0) {
         return { id: request.id, ok: true, type: "createFormField", annotIndex: directIdx };
       }
-      // PDFium build 8230 rejects FPDFPage_CreateAnnot(WIDGET); append incrementally & reload (#420).
+      // PDFium build 8230 rejects FPDFPage_CreateAnnot(WIDGET); append incrementally & reload (#420, #470, #471).
       const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+      if (
+        runtime.getPassword() !== undefined ||
+        /\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(decodeRawLatin1(saved))
+      ) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          "Cannot create new form fields inside an encrypted PDF.",
+        );
+      }
       const updated = appendAcroFormFieldsToPdf(saved, [request.draft], pages);
-      runtime.open(updated, "document.pdf", runtime.getPassword());
+      runtime.reloadPdfBytesPreservingState(updated);
       const reopened = runtime.requireDoc();
       const targetPage = reopened.pages[request.draft.pageIndex];
       const fields = targetPage
@@ -65,6 +75,7 @@ export function handleContentEditWorkerRequest(
         : [];
       const created = [...fields].reverse().find((f) => f.name === request.draft.name);
       if (!created) {
+        runtime.reloadPdfBytesPreservingState(saved);
         throw new VellumError(
           "PAGE_OPERATION_FAILED",
           `Failed to create form field "${request.draft.name}".`,

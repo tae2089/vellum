@@ -2,16 +2,11 @@ import { VellumError } from "./errors.js";
 import type { OcrPageResult } from "./ocr.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildInvisibleOcrTextStream, type SearchablePdfOptions } from "./searchable-pdf.js";
 
-const ASCII_ENCODER = new TextEncoder();
-
 export function decodeLatin1Bytes(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return out;
+  return decodeRawLatin1(bytes);
 }
 
 function parseLatestObjectMap(pdfBytes: Uint8Array): Map<number, string> {
@@ -261,7 +256,7 @@ function buildIncrementalTrailer(
     String(xrefOffset),
     "%%EOF\n",
   );
-  return ASCII_ENCODER.encode(xrefLines.join("\n"));
+  return encodeRawLatin1(xrefLines.join("\n"));
 }
 
 /**
@@ -298,11 +293,11 @@ export function writeSearchablePdfIncremental(
   let cursor = pdfBytes.byteLength;
   const entries: Array<{ objNum: number; offset: number }> = [];
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
-    chunks.push(ASCII_ENCODER.encode("\n"));
+    chunks.push(encodeRawLatin1("\n"));
     cursor += 1;
   }
   const pushObj = (objNum: number, body: string): void => {
-    const raw = ASCII_ENCODER.encode(`${objNum} 0 obj\n${body}\nendobj\n`);
+    const raw = encodeRawLatin1(`${objNum} 0 obj\n${body}\nendobj\n`);
     entries.push({ objNum, offset: cursor });
     chunks.push(raw);
     cursor += raw.byteLength;

@@ -1,10 +1,11 @@
 import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
+import { decodePdfStringBytes, findBalancedDictRange } from "./pdf-dict-strip.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
+import { resolveOrderedPages } from "./searchable-pdf-writer.js";
 
-const ASCII_ENCODER = new TextEncoder();
-const LATIN1_DECODER = new TextDecoder("latin1");
 const DEFAULT_PLACEHOLDER_BYTES = 4096;
 const BYTE_RANGE_SLOT = "[0000000000 0000000000 0000000000 0000000000]";
 
@@ -74,21 +75,36 @@ function findPrevStartXref(text: string): number | null {
 
 function findTargetPageObject(
   objects: ReturnType<typeof parseIndirectObjects>,
+  rootObjNum: number,
   pageIndex: number,
 ): ReturnType<typeof parseIndirectObjects>[number] | null {
-  const pageObjs = objects.filter((o) =>
-    /\/Type\s*\/Page\b(?!s)/.test(LATIN1_DECODER.decode(o.bodyBytes)),
-  );
-  return pageObjs[pageIndex] ?? pageObjs[0] ?? null;
+  const objMap = new Map<number, string>();
+  for (const obj of objects) objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  const ordered = resolveOrderedPages(rootObjNum, objMap);
+  const chosen = ordered[pageIndex] ?? ordered[0];
+  if (!chosen) return null;
+  return objects.find((o) => o.objectNumber === chosen.objNum) ?? null;
+}
+
+function nextAvailableSignatureFieldName(objects: ReturnType<typeof parseIndirectObjects>): string {
+  const used = new Set<string>();
+  for (const obj of objects) {
+    const body = decodeRawLatin1(obj.bodyBytes);
+    for (const m of body.matchAll(/\/T\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)/g)) {
+      if (m[1]) used.add(decodePdfStringBytes(m[1]));
+    }
+  }
+  let idx = 1;
+  while (used.has(`Signature${idx}`)) idx += 1;
+  return `Signature${idx}`;
 }
 
 function writeAsciiAt(target: Uint8Array, offset: number, text: string): void {
-  const encoded = ASCII_ENCODER.encode(text);
-  target.set(encoded, offset);
+  target.set(encodeRawLatin1(text), offset);
 }
 
 function validateSignInput(pdfBytes: Uint8Array, options: PdfSignOptions): void {
-  if (pdfBytes.length < 8 || LATIN1_DECODER.decode(pdfBytes.subarray(0, 5)) !== "%PDF-") {
+  if (pdfBytes.length < 8 || decodeRawLatin1(pdfBytes.subarray(0, 5)) !== "%PDF-") {
     throw new VellumError(
       "UNSUPPORTED_FORMAT",
       "Input bytes do not start with a valid %PDF- header.",
@@ -136,14 +152,15 @@ function updateCatalogWithAcroForm(
   objects: ReturnType<typeof parseIndirectObjects>,
   allocObj: () => number,
 ): { catalogBody: string; extraObj?: { num: number; body: string } } {
-  const inlineAcro = /\/AcroForm\s*<<([\s\S]*?)>>/;
-  if (inlineAcro.test(catalogBody)) {
-    const updated = catalogBody.replace(inlineAcro, (_, inner: string) => {
-      const withField = appendRefToArrayDict(`<<${inner}>>`, "/Fields", widgetRef);
-      return /\/SigFlags\b/.test(withField)
-        ? `/AcroForm ${withField}`
-        : `/AcroForm ${withField.replace(/>>\s*$/, " /SigFlags 3 >>")}`;
-    });
+  const inlineRange = findBalancedDictRange(catalogBody, "/AcroForm");
+  if (inlineRange) {
+    const inner = catalogBody.slice(inlineRange.dictStart, inlineRange.dictEnd);
+    let withField = appendRefToArrayDict(inner, "/Fields", widgetRef);
+    if (!/\/SigFlags\b/.test(withField)) withField = withField.replace(/>>\s*$/, " /SigFlags 3 >>");
+    const updated =
+      catalogBody.slice(0, inlineRange.dictStart) +
+      withField +
+      catalogBody.slice(inlineRange.dictEnd);
     return { catalogBody: updated };
   }
   const refAcro = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(catalogBody);
@@ -151,11 +168,7 @@ function updateCatalogWithAcroForm(
     const acroNum = Number.parseInt(refAcro[1], 10);
     const existing = objects.find((o) => o.objectNumber === acroNum);
     if (existing) {
-      let body = appendRefToArrayDict(
-        LATIN1_DECODER.decode(existing.bodyBytes),
-        "/Fields",
-        widgetRef,
-      );
+      let body = appendRefToArrayDict(decodeRawLatin1(existing.bodyBytes), "/Fields", widgetRef);
       if (!/\/SigFlags\b/.test(body)) body = body.replace(/>>\s*$/, " /SigFlags 3 >>");
       return { catalogBody, extraObj: { num: acroNum, body } };
     }
@@ -172,39 +185,45 @@ function updateCatalogWithAcroForm(
 
 function appendSignatureStructureObjects(
   objects: ReturnType<typeof parseIndirectObjects>,
-  pageObj: ReturnType<typeof parseIndirectObjects>[number] | null,
+  pageObj: ReturnType<typeof parseIndirectObjects>[number],
+  catalogObj: ReturnType<typeof parseIndirectObjects>[number],
   rootObjNum: number,
   widgetRef: string,
   allocObj: () => number,
   pushObj: (num: number, raw: Uint8Array) => number,
 ): void {
-  if (pageObj) {
-    const updatedPage = appendRefToArrayDict(
-      LATIN1_DECODER.decode(pageObj.bodyBytes),
-      "/Annots",
-      widgetRef,
-    );
+  const pageText = decodeRawLatin1(pageObj.bodyBytes);
+  const indirectAnnots = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageText)?.[1];
+  if (indirectAnnots) {
+    const annotsNum = Number.parseInt(indirectAnnots, 10);
+    const existingArr = objects.find((o) => o.objectNumber === annotsNum);
+    const arrText = existingArr ? decodeRawLatin1(existingArr.bodyBytes) : "[]";
+    const closePos = arrText.lastIndexOf("]");
+    const updatedArr =
+      closePos >= 0
+        ? `${arrText.slice(0, closePos).trimEnd()} ${widgetRef} ${arrText.slice(closePos)}`
+        : `[${widgetRef}]`;
+    pushObj(annotsNum, encodeRawLatin1(`${annotsNum} 0 obj\n${updatedArr}\nendobj\n`));
+  } else {
+    const updatedPage = appendRefToArrayDict(pageText, "/Annots", widgetRef);
     pushObj(
       pageObj.objectNumber,
-      ASCII_ENCODER.encode(`${pageObj.objectNumber} 0 obj\n${updatedPage}\nendobj\n`),
+      encodeRawLatin1(`${pageObj.objectNumber} 0 obj\n${updatedPage}\nendobj\n`),
     );
   }
-  const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
-  if (catalogObj) {
-    const res = updateCatalogWithAcroForm(
-      LATIN1_DECODER.decode(catalogObj.bodyBytes),
-      widgetRef,
-      objects,
-      allocObj,
+  const res = updateCatalogWithAcroForm(
+    decodeRawLatin1(catalogObj.bodyBytes),
+    widgetRef,
+    objects,
+    allocObj,
+  );
+  if (res.extraObj) {
+    pushObj(
+      res.extraObj.num,
+      encodeRawLatin1(`${res.extraObj.num} 0 obj\n${res.extraObj.body}\nendobj\n`),
     );
-    if (res.extraObj) {
-      pushObj(
-        res.extraObj.num,
-        ASCII_ENCODER.encode(`${res.extraObj.num} 0 obj\n${res.extraObj.body}\nendobj\n`),
-      );
-    }
-    pushObj(rootObjNum, ASCII_ENCODER.encode(`${rootObjNum} 0 obj\n${res.catalogBody}\nendobj\n`));
   }
+  pushObj(rootObjNum, encodeRawLatin1(`${rootObjNum} 0 obj\n${res.catalogBody}\nendobj\n`));
 }
 
 /**
@@ -219,21 +238,28 @@ export async function signPdfBytes(
 ): Promise<PdfSignResult> {
   validateSignInput(pdfBytes, options);
   const objects = parseIndirectObjects(pdfBytes);
-  const fullText = LATIN1_DECODER.decode(pdfBytes);
+  const fullText = decodeRawLatin1(pdfBytes);
   const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText);
   if (objects.length === 0 || !rootMatch?.[1]) {
     throw new VellumError("UNSUPPORTED_FORMAT", "Cannot sign PDF without valid catalog root.");
   }
 
   const rootObjNum = Number.parseInt(rootMatch[1].split(/\s+/)[0] ?? "1", 10);
+  const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
+  const pageObj = findTargetPageObject(objects, rootObjNum, options.pageIndex ?? 0);
+  if (!catalogObj || !pageObj) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot sign PDF: catalog or target page is not directly accessible (compressed /ObjStm).",
+    );
+  }
   let nextObjNum = objects.reduce((max, o) => Math.max(max, o.objectNumber), rootObjNum) + 1;
   const allocObj = () => nextObjNum++;
   const sigObjNum = allocObj();
   const widgetObjNum = allocObj();
   const widgetRef = `${widgetObjNum} 0 R`;
   const prevXref = findPrevStartXref(fullText);
-  const pageObj = findTargetPageObject(objects, options.pageIndex ?? 0);
-  const fieldName = options.fieldName?.trim() || "Signature1";
+  const fieldName = options.fieldName?.trim() || nextAvailableSignatureFieldName(objects);
   const placeholderBytes = Math.max(64, options.placeholderBytes ?? DEFAULT_PLACEHOLDER_BYTES);
   const placeholderHex = "0".repeat(placeholderBytes * 2);
   const rect = options.rect ?? [36, 36, 220, 96];
@@ -246,12 +272,12 @@ export async function signPdfBytes(
     `/V ${sigObjNum} 0 R`,
     `/Rect [${rect.join(" ")}]`,
     "/F 132",
-    ...(pageObj ? [`/P ${pageObj.objectNumber} 0 R`] : []),
+    `/P ${pageObj.objectNumber} 0 R`,
   ];
 
   const sigDictStr = buildSignatureDict(options, placeholderHex);
-  const sigObjBytes = ASCII_ENCODER.encode(`${sigObjNum} 0 obj\n${sigDictStr}\nendobj\n`);
-  const widgetObjBytes = ASCII_ENCODER.encode(
+  const sigObjBytes = encodeRawLatin1(`${sigObjNum} 0 obj\n${sigDictStr}\nendobj\n`);
+  const widgetObjBytes = encodeRawLatin1(
     `${widgetObjNum} 0 obj\n<< ${widgetParts.join(" ")} >>\nendobj\n`,
   );
 
@@ -259,7 +285,7 @@ export async function signPdfBytes(
   const entries: Array<{ num: number; offset: number }> = [];
   let cursor = pdfBytes.byteLength;
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
-    const nl = ASCII_ENCODER.encode("\n");
+    const nl = encodeRawLatin1("\n");
     chunks.push(nl);
     cursor += nl.byteLength;
   }
@@ -273,7 +299,15 @@ export async function signPdfBytes(
 
   const sigOffset = pushObj(sigObjNum, sigObjBytes);
   pushObj(widgetObjNum, widgetObjBytes);
-  appendSignatureStructureObjects(objects, pageObj, rootObjNum, widgetRef, allocObj, pushObj);
+  appendSignatureStructureObjects(
+    objects,
+    pageObj,
+    catalogObj,
+    rootObjNum,
+    widgetRef,
+    allocObj,
+    pushObj,
+  );
 
   const xrefOffset = cursor;
   const xrefLines = ["xref"];
@@ -288,12 +322,12 @@ export async function signPdfBytes(
     String(xrefOffset),
     "%%EOF\n",
   );
-  chunks.push(ASCII_ENCODER.encode(xrefLines.join("\n")));
+  chunks.push(encodeRawLatin1(xrefLines.join("\n")));
 
   const out = concatBytes(chunks);
-  const sigHeaderLen = ASCII_ENCODER.encode(`${sigObjNum} 0 obj\n`).byteLength;
-  const sigDictBytes = ASCII_ENCODER.encode(sigDictStr);
-  const sigDictLatin1 = LATIN1_DECODER.decode(sigDictBytes);
+  const sigHeaderLen = encodeRawLatin1(`${sigObjNum} 0 obj\n`).byteLength;
+  const sigDictBytes = encodeRawLatin1(sigDictStr);
+  const sigDictLatin1 = decodeRawLatin1(sigDictBytes);
   const contentsMarker = sigDictLatin1.indexOf(`/Contents <${placeholderHex}>`);
   const byteRangeMarker = sigDictLatin1.indexOf(`/ByteRange ${BYTE_RANGE_SLOT}`);
   const contentsOpenIdx = sigOffset + sigHeaderLen + contentsMarker + "/Contents ".length;

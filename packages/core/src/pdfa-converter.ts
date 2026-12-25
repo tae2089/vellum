@@ -1,7 +1,7 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
@@ -47,8 +47,11 @@ function escapePdfString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }
 
-function buildXmpMetadata(title: string, creatorTool: string): Uint8Array {
+function buildXmpMetadata(title: string, creatorTool: string, author?: string): Uint8Array {
   const now = new Date().toISOString();
+  const creatorXml = author
+    ? `      <dc:creator><rdf:Seq><rdf:li>${escapeXml(author)}</rdf:li></rdf:Seq></dc:creator>`
+    : "";
   const xml = [
     '<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>',
     '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
@@ -64,6 +67,7 @@ function buildXmpMetadata(title: string, creatorTool: string): Uint8Array {
     `      <xmp:CreatorTool>${escapeXml(creatorTool)}</xmp:CreatorTool>`,
     `      <xmp:CreateDate>${now}</xmp:CreateDate>`,
     `      <xmp:ModifyDate>${now}</xmp:ModifyDate>`,
+    ...(creatorXml ? [creatorXml] : []),
     `      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">${escapeXml(title)}</rdf:li></rdf:Alt></dc:title>`,
     "    </rdf:Description>",
     "  </rdf:RDF>",
@@ -71,6 +75,31 @@ function buildXmpMetadata(title: string, creatorTool: string): Uint8Array {
     '<?xpacket end="w"?>',
   ].join("\n");
   return UTF8_ENCODER.encode(xml);
+}
+
+function readDictTextField(dictText: string, key: string): string | undefined {
+  const lit = new RegExp(`${key}\\s*(\\((?:\\\\.|[^\\\\)])*\\)|<[0-9A-Fa-f\\s]+>)`).exec(dictText);
+  if (!lit?.[1]) return undefined;
+  const decoded = decodePdfStringBytes(lit[1]).trim();
+  return decoded || undefined;
+}
+
+function extractSourceMetadata(
+  pdfText: string,
+  objects: ReturnType<typeof parseIndirectObjects>,
+  rootObjNum: number,
+): { title?: string; author?: string; language?: string } {
+  const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
+  const catalogText = catalogObj ? decodeRawLatin1(catalogObj.bodyBytes) : "";
+  const language = readDictTextField(catalogText, "/Lang");
+  const infoRef = [...pdfText.matchAll(/\/Info\s+(\d+)\s+\d+\s+R/g)].pop()?.[1];
+  const infoObj = infoRef
+    ? objects.find((o) => o.objectNumber === Number.parseInt(infoRef, 10))
+    : undefined;
+  const infoText = infoObj ? decodeRawLatin1(infoObj.bodyBytes) : "";
+  const title = readDictTextField(infoText, "/Title");
+  const author = readDictTextField(infoText, "/Author");
+  return { title, author, language };
 }
 
 function sanitizeDictionary(dictText: string): {
@@ -230,23 +259,28 @@ export function convertToPdfA2b(
 
   const objects = parseIndirectObjects(pdfBytes);
   const rootObjNum = detectRootObjectNumber(pdfText, objects);
-  const language = (options.language ?? "en-US").trim() || "en-US";
-  const title = options.title ?? "PDF/A-2b Document";
+  const srcMeta = extractSourceMetadata(pdfText, objects, rootObjNum);
+  const language = (options.language ?? srcMeta.language ?? "en-US").trim() || "en-US";
+  const title = options.title ?? srcMeta.title ?? "PDF/A-2b Document";
+  const author = srcMeta.author;
   const creatorTool = options.creatorTool ?? "Vellum PDF SDK";
 
   let maxObj = objects.reduce((acc, o) => Math.max(acc, o.objectNumber), rootObjNum);
   const metadataObjectNumber = ++maxObj;
   const iccProfileObjectNumber = ++maxObj;
   const outputIntentObjectNumber = ++maxObj;
-  const structTreeObjectNumber =
-    options.ensureStructTree && !/\/StructTreeRoot\b/.test(pdfText) ? ++maxObj : null;
+  const hasStructTree = /\/StructTreeRoot\b/.test(pdfText);
+  const structTreeObjectNumber = options.ensureStructTree && !hasStructTree ? ++maxObj : null;
 
   const catalogEntries = [
     `/Metadata ${metadataObjectNumber} 0 R`,
     `/OutputIntents [${outputIntentObjectNumber} 0 R]`,
-    "/MarkInfo << /Marked true >>",
     `/Lang (${escapePdfString(language)})`,
   ];
+  // Only mark the document as tagged when a logical /StructTreeRoot actually exists (#475).
+  if (hasStructTree || structTreeObjectNumber !== null) {
+    catalogEntries.push("/MarkInfo << /Marked true >>");
+  }
   if (structTreeObjectNumber !== null) {
     catalogEntries.push(`/StructTreeRoot ${structTreeObjectNumber} 0 R`);
   }
@@ -266,7 +300,7 @@ export function convertToPdfA2b(
     buildIndirectStreamObject(
       metadataObjectNumber,
       "/Type /Metadata /Subtype /XML",
-      buildXmpMetadata(title, creatorTool),
+      buildXmpMetadata(title, creatorTool, author),
     ),
   );
   pushObj(

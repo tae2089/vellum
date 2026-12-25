@@ -322,8 +322,8 @@ describe("Batch 4 regression tests (#291, #292, #293, #296, #302, #305, #308, #3
     );
     expect(scrubbed).not.toContain("SECRET123");
     expect(scrubbed).not.toContain("DEFAULT_SECRET");
-    expect(scrubbed).toContain("/V ()");
-    expect(scrubbed).toContain("/DV ()");
+    expect(scrubbed).not.toContain("/V ");
+    expect(scrubbed).not.toContain("/DV ");
   });
 
   it("#312: injects outlines cleanly and re-encrypts with preserved password path", () => {

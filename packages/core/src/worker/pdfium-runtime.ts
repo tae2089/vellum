@@ -9,6 +9,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { collectOutline } from "./pdfium-outline.js";
+import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
 import { searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
@@ -21,7 +22,7 @@ import {
   setSearchIndexPage,
 } from "./search-index-bridge.js";
 import { verifyPdfSignaturesViaRust } from "./security-bridge.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc } from "./wasm-memory.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -128,37 +129,14 @@ export class PdfiumRuntime {
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
     const { pdfium, core } = this.requireModules();
     this.close();
-
-    const dataPtr = checkedMalloc(pdfium, bytes.byteLength, "PDF document");
-    let passPtr = 0;
-    try {
-      pdfium.HEAPU8.set(bytes, dataPtr);
-      if (password) {
-        passPtr = allocUtf8Checked(pdfium, password, "PDF password");
-      }
-      const handle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
-      if (!handle) {
-        const lastErr = pdfium._FPDF_GetLastError();
-        pdfium._free(dataPtr);
-        if (lastErr === 4) {
-          throw new VellumError("INVALID_PASSWORD", "PDF document requires a valid password.");
-        }
-        throw new VellumError(
-          "DOCUMENT_OPEN_FAILED",
-          `PDFium failed to open PDF document (error code ${lastErr}).`,
-        );
-      }
-      this.docHandle = handle;
-      this.docBytesPtr = dataPtr;
-      this.docBytesLength = bytes.byteLength;
-      this.docPassword = password;
-      this.storeHandle = core._vellum_rs_store_create();
-      this.searchIndexHandle = createSearchIndex(core);
-      this.indexedPages.clear();
-    } finally {
-      if (passPtr) pdfium._free(passPtr);
-    }
-
+    const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, password, false);
+    this.docHandle = docHandle;
+    this.docBytesPtr = dataPtr;
+    this.docBytesLength = bytes.byteLength;
+    this.docPassword = password;
+    this.storeHandle = core._vellum_rs_store_create();
+    this.searchIndexHandle = createSearchIndex(core);
+    this.indexedPages.clear();
     this.title = fileName || "PDF Document";
     return this.refreshDocumentInfo();
   }
@@ -370,6 +348,18 @@ export class PdfiumRuntime {
     this.pages = [];
   }
 
+  /** Reloads PDF bytes in PDFium while keeping annotation store, undo history, title & password (#471). */
+  reloadPdfBytesPreservingState(bytes: Uint8Array): DocumentInfo {
+    const { pdfium } = this.requireModules();
+    const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
+    if (this.docHandle) pdfium._FPDF_CloseDocument(this.docHandle);
+    if (this.docBytesPtr) pdfium._free(this.docBytesPtr);
+    this.docHandle = docHandle;
+    this.docBytesPtr = dataPtr;
+    this.docBytesLength = bytes.byteLength;
+    this.indexedPages.clear();
+    return this.refreshDocumentInfo();
+  }
   getPassword(): string | undefined {
     return this.docPassword;
   }
