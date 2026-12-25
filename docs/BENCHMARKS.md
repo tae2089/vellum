@@ -8,21 +8,21 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 
 | Browser      | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU Canvases | Plain / Regex Search (ms) | 500p / 20.6 MB Heap (MB) | Local / Range TTFP (ms) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
 | ------------ | -------------: | ------------------: | -----------: | ------------------------: | -----------------------: | ----------------------: | -----------------------------------------------------: |
-| **chromium** |             80 |              9 / 20 |           26 |                     9 / 6 |            14.5 / 12.78  |                 67 / 66 |                      611 / **12** / 86 / **120** / **90** |
-| **webkit**   |            102 |             14 / 19 |           26 |                   11 / 15 |                n/a / n/a |                 89 / 92 |                          219 / 18 / 88 / 191 / **87** |
+| **chromium** |             80 |              9 / 20 |           26 |                     9 / 6 |             14.5 / 12.78 |                 67 / 66 |                   611 / **12** / 86 / **120** / **90** |
+| **webkit**   |            102 |             14 / 19 |           26 |                   11 / 15 |                n/a / n/a |                 89 / 92 |                           219 / 18 / 88 / 191 / **87** |
 | **firefox**  |            111 |             12 / 17 |           26 |                    10 / 6 |                n/a / n/a |               101 / 106 |                         2513 / 18 / 100 / 168 / **95** |
 
 ### Phase 31 Before vs After Highlights (20.6 MB High-Res PDF, Chromium)
 
-| Metric                      | Before Phase 31 | After Phase 31 | Improvement         |
-| --------------------------- | --------------: | -------------: | ------------------- |
-| **`convertToPdfA2b()`**     |        673.8 ms |      **90 ms** | **7.5× faster**     |
-| **`optimizeDocument()`**    |        243.3 ms |     **120 ms** | **2.0× faster**     |
-| **`verifySignatures()`**    |         45.1 ms |      **12 ms** | **3.8× faster**     |
-| **20.6 MB Local TTFP**      |          766 ms |      **67 ms** | **11.4× faster**    |
-| **20.6 MB Local JS Heap**   |       414.85 MB |   **12.78 MB** | **32× lower**       |
-| **500p TTFP (Chromium)**    |           93 ms |      **80 ms** | **-14%**            |
-| **500p Jump Avg (WebKit)**  |           29 ms |      **14 ms** | **2.1× faster**     |
+| Metric                     | Before Phase 31 | After Phase 31 | Improvement      |
+| -------------------------- | --------------: | -------------: | ---------------- |
+| **`convertToPdfA2b()`**    |        673.8 ms |      **90 ms** | **7.5× faster**  |
+| **`optimizeDocument()`**   |        243.3 ms |     **120 ms** | **2.0× faster**  |
+| **`verifySignatures()`**   |         45.1 ms |      **12 ms** | **3.8× faster**  |
+| **20.6 MB Local TTFP**     |          766 ms |      **67 ms** | **11.4× faster** |
+| **20.6 MB Local JS Heap**  |       414.85 MB |   **12.78 MB** | **32× lower**    |
+| **500p TTFP (Chromium)**   |           93 ms |      **80 ms** | **-14%**         |
+| **500p Jump Avg (WebKit)** |           29 ms |      **14 ms** | **2.1× faster**  |
 
 > Note: `saveMs` reflects PDFium's full uncompressed 20.6 MB stream copy serialization inside WASM. Local JS heap dropped from `414.85 MB` to `12.78 MB` after removing Playwright CDP `setInputFiles({ buffer })` JSON serialization distortion (`#450`).
 
