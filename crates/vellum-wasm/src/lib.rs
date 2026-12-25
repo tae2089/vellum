@@ -14,7 +14,10 @@ mod office_ffi;
 mod search_ffi;
 mod security_ffi;
 mod xfdf_ffi;
-pub use office_ffi::vellum_rs_parse_office_xml;
+pub use office_ffi::{
+    vellum_rs_parse_docx_stream_xml, vellum_rs_parse_office_xml, vellum_rs_parse_pptx_slide_xml,
+    vellum_rs_parse_xlsx_shared_strings_xml, vellum_rs_parse_xlsx_sheet_xml,
+};
 pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,
     vellum_rs_index_search_json, vellum_rs_index_set_page,

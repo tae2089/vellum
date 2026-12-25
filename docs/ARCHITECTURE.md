@@ -214,6 +214,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Measured `apps/demo-react` main JS bundle: **559 KB → 481 KB (-78 KB / -14.0%)**, gzip **161.6 KB → 136.1 KB (-25.5 KB / -15.8%)**
   - Worker-offloaded `validateCompliance()`, `optimizeDocument()`, and `convertToPdfA2b()` RPCs with zero-copy `Transferable` `ArrayBuffer` (`pdf-worker-ops.ts`, `worker-client-ops.ts`, `engine-pdf-ops.ts`)
   - Pure-Rust `pdf_gc.rs` (BFS reachability + SHA-256 duplicate stream detection reusing `sha256.rs`) exposed via `vellum_rs_analyze_pdf_gc` FFI and optional Worker bridge (`security-bridge.ts`), verified by `phase30-engine-performance.spec.ts`
+- **Phase 38 — Rust WASM Streaming OOXML (`XLSX`/`DOCX`/`PPTX`) Parser** (Done)
+  - Zero-DOM byte-slice streaming XML tokenizer (`xml_stream.rs` with depth/entity/size bounds), streaming XLSX (`xlsx_stream.rs`), DOCX (`ooxml_stream.rs`), and PPTX (`pptx_stream.rs`) parsers
+  - C ABI FFI exports (`vellum_rs_parse_xlsx_shared_strings_xml`, `vellum_rs_parse_xlsx_sheet_xml`, `vellum_rs_parse_docx_stream_xml`, `vellum_rs_parse_pptx_slide_xml`) in `crates/vellum-wasm/src/office_ffi.rs`
+  - Office Worker ↔ `vellum_core.wasm` bridge (`office-wasm-bridge.ts`, `initOfficeWasmOffThread`) with `64 KiB` threshold routing and automatic TS parser fallback
 
 ### Future Roadmap
 

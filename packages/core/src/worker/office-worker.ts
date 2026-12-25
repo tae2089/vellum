@@ -8,8 +8,11 @@ import {
   type VisualDiffResult,
 } from "../document-diff.js";
 import { toVellumError, type VellumErrorCode } from "../errors.js";
+import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
+import { loadVellumCoreModule } from "./pdfium-loader.js";
 
 export type OfficeWorkerRequest =
+  | { id: number; kind: "init-wasm"; wasmBaseUrl: string }
   | { id: number; kind: "docx"; bytes: ArrayBuffer; fileName: string }
   | { id: number; kind: "docx-layout"; bytes: ArrayBuffer; fileName: string }
   | { id: number; kind: "pptx"; bytes: ArrayBuffer; fileName: string }
@@ -31,6 +34,7 @@ export interface DocxWorkerLayoutResult {
 }
 
 export type OfficeWorkerResponse =
+  | { id: number; ok: true; kind: "init-wasm"; loaded: boolean }
   | { id: number; ok: true; kind: "docx"; result: Awaited<ReturnType<typeof parseDocxArchive>> }
   | { id: number; ok: true; kind: "docx-layout"; result: DocxWorkerLayoutResult }
   | { id: number; ok: true; kind: "pptx"; result: Awaited<ReturnType<typeof parsePptxArchive>> }
@@ -48,6 +52,17 @@ const workerSelf = self as unknown as WorkerGlobalLike;
 workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
   const req = event.data;
   try {
+    if (req.kind === "init-wasm") {
+      try {
+        const mod = (await loadVellumCoreModule(req.wasmBaseUrl)) as unknown as OoxmlWasmExports;
+        setOfficeWasmModule(mod);
+        workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: true });
+      } catch {
+        setOfficeWasmModule(null);
+        workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: false });
+      }
+      return;
+    }
     if (req.kind === "diff-rgba") {
       const result = diffRgbaBuffers(
         new Uint8Array(req.before),

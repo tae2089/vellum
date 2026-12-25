@@ -9,7 +9,9 @@ pub mod image_url;
 mod mini_regex;
 mod mini_regex_parse;
 pub mod office;
+pub mod ooxml_stream;
 pub mod pdf_gc;
+pub mod pptx_stream;
 pub mod search;
 mod search_collapse;
 pub mod search_index;
@@ -24,6 +26,8 @@ pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
 mod xfdf_parse;
+pub mod xlsx_stream;
+pub mod xml_stream;
 pub(crate) mod zlib_inflate;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
@@ -39,7 +43,13 @@ pub use image_url::is_safe_annotation_image_data_url;
 pub use office::{
     OfficeBlock, OfficeDocumentIr, OfficeFormat, OfficePage, parse_docx_xml, parse_hwpx_xml,
 };
+pub use ooxml_stream::{
+    DocxStreamBlock, DocxStreamDocument, StreamRun, StreamRunStyle, parse_docx_stream_xml,
+};
 pub use pdf_gc::{DuplicateStreamMapping, PdfGcReport, analyze_pdf_gc};
+pub use pptx_stream::{
+    PptxStreamImage, PptxStreamSlide, PptxStreamTable, PptxStreamTextBox, parse_pptx_stream_xml,
+};
 pub use search::{SearchQuery, TextMatchRange, search_pages};
 pub use search_index::{IndexedSearchQuery, SearchIndex};
 pub use signature_verify::{
@@ -57,5 +67,12 @@ pub use xfdf::{
     import_xfdf_with_page_sizes, import_xfdf_with_report,
 };
 pub use xfdf_coords::PdfPageGeometry;
+pub use xlsx_stream::{
+    XlsxStreamCell, XlsxStreamMerge, XlsxStreamSheet, col_index_to_letters, parse_cell_ref,
+    parse_xlsx_shared_strings_xml, parse_xlsx_sheet_xml,
+};
+pub use xml_stream::{
+    MAX_XML_DEPTH, MAX_XML_ENTITY_EXPANSIONS, XmlStreamError, XmlStreamTokenizer, XmlToken,
+};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
