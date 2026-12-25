@@ -1,4 +1,4 @@
-import type { FormField, Rotation } from "@vellum/core";
+import type { FormField, NormalizedRect, Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export type FormFieldChangeHandler = (
@@ -7,8 +7,23 @@ export type FormFieldChangeHandler = (
   value: string | boolean,
 ) => void;
 
-function fieldStyle(field: FormField): string {
-  const { left, top, width, height } = field.rect;
+/** Rotates a normalized `[0..1]` page-space rectangle to match viewport rotation (#554). */
+export function rotateNormalizedRect(rect: NormalizedRect, rotation: Rotation): NormalizedRect {
+  const { left, top, width, height } = rect;
+  switch (rotation) {
+    case 90:
+      return { left: 1 - top - height, top: left, width: height, height: width };
+    case 180:
+      return { left: 1 - left - width, top: 1 - top - height, width, height };
+    case 270:
+      return { left: top, top: 1 - left - width, width: height, height: width };
+    default:
+      return { left, top, width, height };
+  }
+}
+
+function fieldStyle(field: FormField, rotation: Rotation): string {
+  const { left, top, width, height } = rotateNormalizedRect(field.rect, rotation);
   return [
     `left:${(left * 100).toFixed(4)}%`,
     `top:${(top * 100).toFixed(4)}%`,
@@ -19,9 +34,10 @@ function fieldStyle(field: FormField): string {
 
 function renderFieldControl(
   field: FormField,
+  rotation: Rotation,
   onChange: FormFieldChangeHandler,
 ): TemplateResult | typeof nothing {
-  const style = fieldStyle(field);
+  const style = fieldStyle(field, rotation);
   if (field.type === "text") {
     if (field.multiline) {
       return html`
@@ -58,6 +74,7 @@ function renderFieldControl(
       <input
         class="form-field-checkbox"
         type=${field.type === "radio" ? "radio" : "checkbox"}
+        name=${field.type === "radio" ? field.name : nothing}
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
         .checked=${field.checked}
@@ -70,6 +87,7 @@ function renderFieldControl(
     `;
   }
   if (field.type === "select") {
+    const items = field.optionItems ?? field.options.map((o) => ({ value: o, label: o }));
     return html`
       <select
         class="form-field-select"
@@ -81,8 +99,14 @@ function renderFieldControl(
         @change=${(e: Event) =>
           onChange(field.pageIndex, field.annotIndex, (e.target as HTMLSelectElement).value)}
       >
-        ${field.options.map(
-          (opt) => html`<option value=${opt} ?selected=${opt === field.value}>${opt}</option>`,
+        ${items.map(
+          (item) =>
+            html`<option
+              value=${item.value}
+              ?selected=${item.value === field.value || item.label === field.value}
+            >
+              ${item.label}
+            </option>`,
         )}
       </select>
     `;
@@ -95,12 +119,12 @@ export function renderFormLayer(
   rotation: Rotation,
   onChange: FormFieldChangeHandler,
 ): TemplateResult | typeof nothing {
-  if (!fields || fields.length === 0 || rotation !== 0) {
+  if (!fields || fields.length === 0) {
     return nothing;
   }
   return html`
     <div class="form-layer" part="form-layer">
-      ${fields.map((field) => renderFieldControl(field, onChange))}
+      ${fields.map((field) => renderFieldControl(field, rotation, onChange))}
     </div>
   `;
 }

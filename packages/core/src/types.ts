@@ -98,6 +98,7 @@ export interface FormField {
   value: string;
   checked: boolean;
   options: string[];
+  optionItems?: Array<{ value: string; label: string }>;
   readOnly: boolean;
   multiline?: boolean;
   password?: boolean;
