@@ -69,12 +69,29 @@ export interface PptxImage {
   flipV?: boolean;
 }
 
+export interface PptxTableCell {
+  text: string;
+  fontSize?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: "left" | "center" | "right";
+  fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  colSpan?: number;
+  rowSpan?: number;
+  hMerge?: boolean;
+  vMerge?: boolean;
+}
+
 export interface PptxTable {
   x: number;
   y: number;
   width: number;
   height: number;
   rows: string[][];
+  cells?: PptxTableCell[][];
   colWidths?: number[];
   rowHeights?: number[];
 }

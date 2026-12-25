@@ -1,10 +1,7 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import {
-  estimateTextWidth,
-  justifyPositionedRuns,
-  layoutTabbedParagraphLine,
-} from "./docx-metrics.js";
+import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
+import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import type { DocxChartBlock, DocxFootnote, DocxPageSetup, DocxParagraph } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
 
@@ -110,9 +107,16 @@ export function layoutParagraphIntoLines(
   const firstWidth = maxWidth - firstIndent;
   const tabbed =
     para.tabs && para.tabs.length > 0
-      ? layoutTabbedParagraphLine(para.runs, para.tabs, firstIndent)
+      ? layoutTabbedParagraphLines(
+          para.runs,
+          para.tabs,
+          firstIndent,
+          baseIndent,
+          firstWidth,
+          restWidth,
+        )
       : null;
-  const wrapped = tabbed ? [tabbed] : wrapRuns(para.runs, restWidth, firstWidth);
+  const wrapped = tabbed ?? wrapRuns(para.runs, restWidth, firstWidth);
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {

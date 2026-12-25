@@ -1,15 +1,15 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
 import type {
   PptxConnector,
   PptxLayerElement,
   PptxParsedPresentation,
   PptxSlide,
-  PptxTable,
   PptxTextBox,
 } from "./pptx-types.js";
-import { layoutPptxTextBoxLines, resolvePptxTableGeometry, wrapPptxCellText } from "./pptx-wrap.js";
+import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
 function drawShapePath(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
   const { x, y, width, height, shapeType } = box;
@@ -67,73 +67,6 @@ function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack:
   }
 }
 
-function drawTableCell(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  isHeader: boolean,
-  fontStack: string,
-): void {
-  ctx.fillStyle = isHeader ? "#dbeafe" : "#ffffff";
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeRect(x, y, w, h);
-  ctx.fillStyle = "#0f172a";
-  ctx.font = `${isHeader ? "700" : "400"} 11px ${fontStack}`;
-  const wrapped = wrapPptxCellText(text, Math.max(12, w - 10), 11, isHeader);
-  let cy = y + 5;
-  for (const line of wrapped) {
-    if (cy + 11 > y + h + 2) break;
-    ctx.fillText(line, x + 5, cy);
-    cy += 14;
-  }
-}
-
-function drawTable(ctx: CanvasRenderingContext2D, table: PptxTable, fontStack: string): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(table);
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 0.75;
-  for (let r = 0; r < table.rows.length; r++) {
-    const row = table.rows[r] ?? [];
-    for (let c = 0; c < colWs.length; c++) {
-      drawTableCell(
-        ctx,
-        row[c] ?? "",
-        colXs[c] ?? table.x,
-        rowYs[r] ?? table.y,
-        colWs[c] ?? 60,
-        rowHs[r] ?? 24,
-        r === 0,
-        fontStack,
-      );
-    }
-  }
-}
-
-function pushTableSpans(
-  tbl: PptxTable,
-  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
-): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
-  for (let r = 0; r < tbl.rows.length; r++) {
-    const row = tbl.rows[r] ?? [];
-    for (let c = 0; c < row.length; c++) {
-      pushSpan(
-        row[c] ?? "",
-        colXs[c] ?? tbl.x,
-        rowYs[r] ?? tbl.y,
-        colWs[c] ?? tbl.width,
-        rowHs[r] ?? tbl.height,
-        11,
-      );
-    }
-  }
-}
-
 export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
@@ -168,7 +101,7 @@ export function buildPptxSlideSpans(
       );
     }
   }
-  for (const tbl of slide.tables) pushTableSpans(tbl, pushSpan);
+  for (const tbl of slide.tables) pushPptxTableSpans(tbl, pushSpan);
   for (const ch of slide.charts ?? []) {
     if (ch.chart.title) pushSpan(ch.chart.title, ch.x, ch.y, ch.width, 18, 12);
   }
@@ -279,7 +212,7 @@ function drawElement(
         );
     });
   } else if (el.kind === "table") {
-    drawTable(ctx, el.item, fontStack);
+    drawPptxTable(ctx, el.item, fontStack);
   } else if (el.kind === "chart") {
     renderOoxmlChartToCanvas(ctx, el.item.chart, {
       x: el.item.x,
@@ -298,7 +231,7 @@ function drawLegacySlideOrder(
 ): void {
   for (const img of slide.images)
     drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack);
-  for (const tbl of slide.tables) drawTable(ctx, tbl, fontStack);
+  for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack);
   for (const ch of slide.charts ?? []) {
     renderOoxmlChartToCanvas(ctx, ch.chart, {
       x: ch.x,

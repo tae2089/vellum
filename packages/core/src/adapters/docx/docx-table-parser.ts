@@ -1,13 +1,35 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_GRID_SPAN, DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
 import { parseVMerge } from "./docx-notes.js";
-import type { DocxParagraph, DocxTable, DocxTableCell } from "./docx-types.js";
+import type {
+  DocxBlock,
+  DocxCellMediaBlock,
+  DocxParagraph,
+  DocxTable,
+  DocxTableCell,
+} from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, normalizeHexColor } from "./docx-xml.js";
 
-function parseTableCell(
+function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
+  return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
+}
+
+function collectCellBlocks(
   tcXml: string,
-  parseParagraphs: (pXml: string) => DocxParagraph[],
-): DocxTableCell {
+  parseBlocks: (pXml: string) => DocxBlock[],
+): { paragraphs: DocxParagraph[]; media: DocxCellMediaBlock[] } {
+  const paragraphs: DocxParagraph[] = [];
+  const media: DocxCellMediaBlock[] = [];
+  for (const p of matchTagBlocks(tcXml, "w:p")) {
+    for (const blk of parseBlocks(p.full)) {
+      if (blk.kind === "paragraph") paragraphs.push(blk);
+      else if (isCellMediaBlock(blk)) media.push(blk);
+    }
+  }
+  return { paragraphs, media };
+}
+
+function parseTableCell(tcXml: string, parseBlocks: (pXml: string) => DocxBlock[]): DocxTableCell {
   const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
   const spanBlock = matchTagBlocks(tcPr, "w:gridSpan")[0];
   const rawSpan = spanBlock ? (getXmlAttr(spanBlock.header, "w:val") ?? "1") : "1";
@@ -19,12 +41,10 @@ function parseTableCell(
   const shading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
   const vMerge = parseVMerge(tcPr);
-  const paragraphs: DocxParagraph[] = [];
-  for (const p of matchTagBlocks(tcXml, "w:p")) {
-    paragraphs.push(...parseParagraphs(p.full));
-  }
+  const { paragraphs, media } = collectCellBlocks(tcXml, parseBlocks);
   return {
     paragraphs,
+    ...(media.length > 0 ? { media } : {}),
     colSpan,
     ...(vMerge ? { vMerge } : {}),
     ...(shading ? { shading } : {}),
@@ -33,7 +53,7 @@ function parseTableCell(
 
 export function parseDocxTable(
   tblXml: string,
-  parseParagraphs: (pXml: string) => DocxParagraph[],
+  parseBlocks: (pXml: string) => DocxBlock[],
 ): DocxTable {
   const grid = matchTagBlocks(tblXml, "w:tblGrid")[0]?.body ?? "";
   const colWidths = matchTagBlocks(grid, "w:gridCol").map((col) => {
@@ -47,9 +67,7 @@ export function parseDocxTable(
   }
   const rows: DocxTableCell[][] = [];
   for (const tr of trBlocks) {
-    const cells = matchTagBlocks(tr.body, "w:tc").map((tc) =>
-      parseTableCell(tc.body, parseParagraphs),
-    );
+    const cells = matchTagBlocks(tr.body, "w:tc").map((tc) => parseTableCell(tc.body, parseBlocks));
     if (cells.reduce((sum, cell) => sum + cell.colSpan, 0) > DOCX_MAX_TABLE_COLS) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",

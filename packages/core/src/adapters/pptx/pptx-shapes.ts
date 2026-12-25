@@ -292,7 +292,7 @@ function walkGraphicFrame(
   out: SlideElements,
 ): void {
   const box = resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const tbl = parseGraphicTable(body, box);
+  const tbl = parseGraphicTable(body, box, ctx.theme);
   if (tbl) {
     out.tables.push(tbl);
     out.elements.push({ kind: "table", item: tbl });

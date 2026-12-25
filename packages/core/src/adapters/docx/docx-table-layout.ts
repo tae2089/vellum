@@ -1,7 +1,13 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
-import type { LayoutCell, LayoutLine } from "./docx-layout.js";
-import type { DocxParagraph, DocxTable } from "./docx-types.js";
+import type {
+  LayoutCell,
+  LayoutChart,
+  LayoutImage,
+  LayoutLine,
+  LayoutShape,
+} from "./docx-layout.js";
+import type { DocxCellMediaBlock, DocxParagraph, DocxTable } from "./docx-types.js";
 
 function computeColWidths(table: DocxTable, contentWidth: number): number[] {
   const totalCols = Math.max(
@@ -23,6 +29,14 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
   return Array.from({ length: totalCols }, () => contentWidth / totalCols);
 }
 
+interface PositionedCellMedia {
+  block: DocxCellMediaBlock;
+  relX: number;
+  relY: number;
+  width: number;
+  height: number;
+}
+
 interface PendingRow {
   rowHeight: number;
   cells: Array<{
@@ -33,6 +47,7 @@ interface PendingRow {
     shading?: string;
     vMerge?: "restart" | "continue";
     lines: LayoutLine[];
+    media: PositionedCellMedia[];
   }>;
 }
 
@@ -46,6 +61,9 @@ export interface TableLayoutCallbacks {
   setY: (y: number) => void;
   newPage: () => void;
   pushCell: (cell: LayoutCell) => void;
+  pushImage?: (img: LayoutImage) => void;
+  pushShape?: (shape: LayoutShape) => void;
+  pushChart?: (chart: LayoutChart) => void;
   recordLines: (lines: LayoutLine[]) => void;
   layoutParagraph: (
     para: DocxParagraph,
@@ -53,6 +71,34 @@ export interface TableLayoutCallbacks {
     y: number,
     maxWidth: number,
   ) => { lines: LayoutLine[]; totalHeight: number };
+}
+
+function emitCellMedia(
+  items: PositionedCellMedia[],
+  pageY: number,
+  colShift: number,
+  cb: TableLayoutCallbacks,
+): void {
+  for (const m of items) {
+    const x = m.relX + colShift;
+    const y = pageY + m.relY;
+    if (m.block.kind === "image") {
+      cb.pushImage?.({ mediaPath: m.block.mediaPath, x, y, width: m.width, height: m.height });
+    } else if (m.block.kind === "shape") {
+      cb.pushShape?.({
+        shapeType: m.block.shapeType,
+        x,
+        y,
+        width: m.width,
+        height: m.height,
+        ...(m.block.fill ? { fill: m.block.fill } : {}),
+        ...(m.block.stroke ? { stroke: m.block.stroke } : {}),
+        ...(m.block.text ? { text: m.block.text } : {}),
+      });
+    } else if (m.block.kind === "chart") {
+      cb.pushChart?.({ chart: m.block.chart, x, y, width: m.width, height: m.height });
+    }
+  }
 }
 
 function emitWholeRow(
@@ -83,10 +129,37 @@ function emitWholeRow(
     };
     cb.pushCell(layoutCell);
     cb.recordLines(positionedLines);
+    emitCellMedia(c.media, y, colShift, cb);
     if (c.vMerge === "restart") activeVMerge.set(c.colStart, layoutCell);
     else activeVMerge.delete(c.colStart);
   }
   cb.setY(y + row.rowHeight);
+}
+
+function emitSplitRowSlice(
+  row: PendingRow,
+  slices: LayoutLine[][],
+  y: number,
+  colShift: number,
+  sliceH: number,
+  isFirstSlice: boolean,
+  cb: TableLayoutCallbacks,
+): void {
+  for (let i = 0; i < row.cells.length; i++) {
+    const c = row.cells[i];
+    if (!c || c.vMerge === "continue") continue;
+    const sliceLines = slices[i] ?? [];
+    cb.pushCell({
+      x: c.startX + colShift,
+      y,
+      width: c.spanW,
+      height: sliceH,
+      shading: c.shading,
+      lines: sliceLines,
+    });
+    cb.recordLines(sliceLines);
+    if (isFirstSlice && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
+  }
 }
 
 function emitSplitRow(
@@ -102,18 +175,15 @@ function emitSplitRow(
     row.cells.some((c, i) => c.vMerge !== "continue" && (offsets[i] ?? 0) < c.lines.length);
 
   while (hasMore()) {
-    if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) {
-      cb.newPage();
-    }
+    if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) cb.newPage();
     const y = cb.getY();
     const availH = Math.max(22, cb.bottomLimit - y);
     const colShift = (cb.getStartX?.() ?? cb.startX) - cb.startX;
     let maxBottom = 0;
     const slices: LayoutLine[][] = row.cells.map((c, i) => {
       if (c.vMerge === "continue") return [];
-      const startIdx = offsets[i] ?? 0;
       const slice: LayoutLine[] = [];
-      let idx = startIdx;
+      let idx = offsets[i] ?? 0;
       while (idx < c.lines.length) {
         const line = c.lines[idx];
         if (!line) break;
@@ -128,20 +198,7 @@ function emitSplitRow(
     });
     const more = hasMore();
     const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    for (let i = 0; i < row.cells.length; i++) {
-      const c = row.cells[i];
-      if (!c || c.vMerge === "continue") continue;
-      const sliceLines = slices[i] ?? [];
-      cb.pushCell({
-        x: c.startX + colShift,
-        y,
-        width: c.spanW,
-        height: sliceH,
-        shading: c.shading,
-        lines: sliceLines,
-      });
-      cb.recordLines(sliceLines);
-    }
+    emitSplitRowSlice(row, slices, y, colShift, sliceH, consumedY === 0, cb);
     cb.setY(y + sliceH);
     consumedY += sliceH;
     if (more) cb.newPage();
@@ -160,11 +217,20 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       colIdx += cell.colSpan;
       let cy = cellPad;
       const lines: LayoutLine[] = [];
+      const media: PositionedCellMedia[] = [];
       if (cell.vMerge !== "continue") {
+        const innerW = Math.max(12, spanW - cellPad * 2);
         for (const para of cell.paragraphs) {
-          const laid = cb.layoutParagraph(para, startX + cellPad, cy, spanW - cellPad * 2);
+          const laid = cb.layoutParagraph(para, startX + cellPad, cy, innerW);
           lines.push(...laid.lines);
           cy += laid.totalHeight;
+        }
+        for (const blk of cell.media ?? []) {
+          const scale = blk.widthPt > innerW ? innerW / blk.widthPt : 1;
+          const drawW = blk.widthPt * scale;
+          const drawH = blk.heightPt * scale;
+          media.push({ block: blk, relX: startX + cellPad, relY: cy, width: drawW, height: drawH });
+          cy += drawH + 4;
         }
       }
       return {
@@ -175,6 +241,7 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
         shading: cell.shading,
         vMerge: cell.vMerge,
         lines,
+        media,
         height: Math.max(22, cy + cellPad),
       };
     });
