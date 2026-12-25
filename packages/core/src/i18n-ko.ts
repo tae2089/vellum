@@ -191,5 +191,8 @@ export const koMessages: VellumMessages = {
     acceptChange: "변경 수락",
     rejectChange: "변경 거절",
     wordComments: "워드 코멘트",
+    cinePlay: "시네 재생",
+    cinePause: "일시정지",
+    cineFps: "FPS",
   },
 };
