@@ -246,7 +246,13 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
           .value=${String(viewerState?.currentPage ?? 1)}
           aria-label=${messages.page}
           ?disabled=${!doc}
-          @change=${(e: Event) => props.onGoToPage(Number((e.target as HTMLInputElement).value))}
+          @change=${(e: Event) => {
+            const input = e.currentTarget as HTMLInputElement;
+            const requestedPage = Number(input.value);
+            // Lit skips the value binding when the engine clamps back to the current page.
+            input.value = String(viewerState?.currentPage ?? 1);
+            props.onGoToPage(requestedPage);
+          }}
         />
         <span>/ ${pageCount}</span>
         <button
