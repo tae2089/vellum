@@ -7,6 +7,7 @@ import {
   loadEditablePdfContext,
 } from "./pdf-page-tree.js";
 import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { isSafeExternalUrl } from "./url-policy.js";
 
 export interface EditableOutlineNode {
   id: string;
@@ -334,6 +335,12 @@ export function saveLinksToPdf(
       );
     }
     const destEntry = ctx.pages[destIdx] ?? pageEntry;
+    if (link.uri && !isSafeExternalUrl(link.uri)) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Disallowed link URI scheme: only http, https, mailto, and tel are permitted.`,
+      );
+    }
     const action = link.uri
       ? `/A << /S /URI /URI (${escapePdfUri(link.uri)}) >>`
       : `/Dest [${destEntry.objNum} 0 R /Fit]`;

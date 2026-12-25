@@ -297,6 +297,10 @@ export interface EngineOptions {
   locale?: VellumLocale;
   /** Default trusted root CA SHA-256 fingerprints for signature verification (#550). */
   trustedRootFingerprints?: string[];
+  /** Optional expected SHA-256 hashes keyed by runtime worker asset filename (#901). */
+  assetIntegrity?: Record<string, string>;
+  /** Optional allowlist of adapter IDs permitted on this engine instance (#909). */
+  allowedAdapters?: readonly string[];
 }
 
 export interface LoadProgress {

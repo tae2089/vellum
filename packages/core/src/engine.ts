@@ -52,11 +52,13 @@ export class VellumEngine {
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
-    this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
+    const all = [...(options.adapters ?? []), ...createDefaultAdapters()];
+    const allow = options.allowedAdapters ? new Set(options.allowedAdapters) : null;
+    this.adapters = allow ? all.filter((a) => allow.has(a.id)) : all;
     this.state = createInitialViewerState();
   }
-
   registerAdapter(adapter: DocumentAdapter): void {
+    if (this.options.allowedAdapters && !this.options.allowedAdapters.includes(adapter.id)) return;
     this.adapters.unshift(adapter);
   }
 

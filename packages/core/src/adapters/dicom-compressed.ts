@@ -194,6 +194,14 @@ export interface DicomWebClientOptions {
   baseUrl: string;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
+  /** Explicitly allow non-localhost `http://` endpoints (default: `false`, #906). */
+  allowInsecureHttp?: boolean;
+  /** Max response size in bytes (default: `100 MiB`, #906). */
+  maxResponseBytes?: number;
+  /** Optional request timeout in milliseconds (#906). */
+  timeoutMs?: number;
+  /** Optional AbortSignal for cancelling requests (#906). */
+  signal?: AbortSignal;
 }
 
 export interface DicomWebStudySummary {
@@ -253,26 +261,83 @@ function unwrapMultipartBody(raw: Uint8Array, contentType: string): Uint8Array {
   return raw.subarray(payloadStart, trimmedEnd);
 }
 
-/** Lightweight QIDO-RS / WADO-RS DICOMweb client with injectable `fetchImpl` (#769). */
+/** Lightweight QIDO-RS / WADO-RS DICOMweb client enforcing HTTPS, size cap, and cancellation (#769, #906). */
 export class DicomWebClient {
   private readonly baseUrl: string;
   private readonly headers: Record<string, string>;
   private readonly fetchImpl: typeof fetch;
+  private readonly maxResponseBytes: number;
+  private readonly timeoutMs?: number;
+  private readonly signal?: AbortSignal;
 
   constructor(options: DicomWebClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    const trimmed = options.baseUrl.replace(/\/+$/, "");
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new VellumError("FETCH_FAILED", "Invalid DICOMweb baseUrl.");
+    }
+    const isLocal =
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1";
+    const isHttp = parsed.protocol === "http:";
+    const isHttps = parsed.protocol === "https:";
+    if (!isHttps && !(isHttp && (isLocal || options.allowInsecureHttp))) {
+      throw new VellumError("FETCH_FAILED", "DICOMweb baseUrl must use HTTPS.");
+    }
+    this.baseUrl = trimmed;
     this.headers = { ...(options.headers ?? {}) };
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.maxResponseBytes = options.maxResponseBytes ?? 100 * 1024 * 1024;
+    if (options.timeoutMs !== undefined) this.timeoutMs = options.timeoutMs;
+    if (options.signal) this.signal = options.signal;
+  }
+
+  private async guardedFetch(url: string, accept: string, label: string): Promise<Response> {
+    const ctrl = new AbortController();
+    const timer =
+      this.timeoutMs !== undefined
+        ? setTimeout(() => ctrl.abort(new Error("Request timed out")), this.timeoutMs)
+        : undefined;
+    const onAbort = () => ctrl.abort(this.signal?.reason);
+    if (this.signal) {
+      if (this.signal.aborted) ctrl.abort(this.signal.reason);
+      else this.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    try {
+      const res = await this.fetchImpl(url, {
+        headers: { accept, ...this.headers },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new VellumError("FETCH_FAILED", `${label} failed: HTTP ${res.status}`);
+      const declared = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declared) && declared > this.maxResponseBytes) {
+        throw new VellumError("FETCH_FAILED", `${label} response exceeds maxResponseBytes.`);
+      }
+      return res;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      this.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async readBoundedBytes(res: Response, label: string): Promise<Uint8Array> {
+    const raw = new Uint8Array(await res.arrayBuffer());
+    if (raw.byteLength > this.maxResponseBytes) {
+      throw new VellumError("FETCH_FAILED", `${label} response exceeds maxResponseBytes.`);
+    }
+    return raw;
   }
 
   async searchStudies(params: Record<string, string> = {}): Promise<DicomWebStudySummary[]> {
     const query = new URLSearchParams(params).toString();
     const url = `${this.baseUrl}/studies${query ? `?${query}` : ""}`;
-    const res = await this.fetchImpl(url, {
-      headers: { accept: "application/dicom+json", ...this.headers },
-    });
-    if (!res.ok) throw new Error(`QIDO-RS searchStudies failed: HTTP ${res.status}`);
-    const list = (await res.json()) as Array<Record<string, unknown>>;
+    const res = await this.guardedFetch(url, "application/dicom+json", "QIDO-RS searchStudies");
+    const list = JSON.parse(
+      new TextDecoder("utf-8").decode(await this.readBoundedBytes(res, "QIDO-RS searchStudies")),
+    ) as Array<Record<string, unknown>>;
     return list.map((item) => ({
       studyUid: readTagString(item, "0020000D"),
       patientName: readTagString(item, "00100010"),
@@ -283,11 +348,10 @@ export class DicomWebClient {
 
   async searchSeries(studyUid: string): Promise<DicomWebSeriesSummary[]> {
     const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series`;
-    const res = await this.fetchImpl(url, {
-      headers: { accept: "application/dicom+json", ...this.headers },
-    });
-    if (!res.ok) throw new Error(`QIDO-RS searchSeries failed: HTTP ${res.status}`);
-    const list = (await res.json()) as Array<Record<string, unknown>>;
+    const res = await this.guardedFetch(url, "application/dicom+json", "QIDO-RS searchSeries");
+    const list = JSON.parse(
+      new TextDecoder("utf-8").decode(await this.readBoundedBytes(res, "QIDO-RS searchSeries")),
+    ) as Array<Record<string, unknown>>;
     return list.map((item) => ({
       seriesUid: readTagString(item, "0020000E"),
       modality: readTagString(item, "00080060"),
@@ -297,14 +361,12 @@ export class DicomWebClient {
 
   async retrieveInstance(studyUid: string, seriesUid: string, sopUid: string): Promise<Uint8Array> {
     const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series/${encodeURIComponent(seriesUid)}/instances/${encodeURIComponent(sopUid)}`;
-    const res = await this.fetchImpl(url, {
-      headers: {
-        accept: 'multipart/related; type="application/dicom", application/dicom',
-        ...this.headers,
-      },
-    });
-    if (!res.ok) throw new Error(`WADO-RS retrieveInstance failed: HTTP ${res.status}`);
-    const raw = new Uint8Array(await res.arrayBuffer());
+    const res = await this.guardedFetch(
+      url,
+      'multipart/related; type="application/dicom", application/dicom',
+      "WADO-RS retrieveInstance",
+    );
+    const raw = await this.readBoundedBytes(res, "WADO-RS retrieveInstance");
     const ct = res.headers.get("content-type") ?? "";
     return ct.toLowerCase().includes("multipart/related") ? unwrapMultipartBody(raw, ct) : raw;
   }
@@ -316,10 +378,11 @@ export class DicomWebClient {
     frameNumber = 1,
   ): Promise<Uint8Array> {
     const url = `${this.baseUrl}/studies/${encodeURIComponent(studyUid)}/series/${encodeURIComponent(seriesUid)}/instances/${encodeURIComponent(sopUid)}/frames/${frameNumber}/rendered`;
-    const res = await this.fetchImpl(url, {
-      headers: { accept: "image/jpeg, image/png", ...this.headers },
-    });
-    if (!res.ok) throw new Error(`WADO-RS retrieveRenderedFrame failed: HTTP ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
+    const res = await this.guardedFetch(
+      url,
+      "image/jpeg, image/png",
+      "WADO-RS retrieveRenderedFrame",
+    );
+    return this.readBoundedBytes(res, "WADO-RS retrieveRenderedFrame");
   }
 }
