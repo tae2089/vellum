@@ -150,7 +150,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
 
   return {
     onFormFieldChange: (p, a, v) =>
-      ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError),
+      ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError, () =>
+        ctx.requestUpdate(),
+      ),
     toggleSidebar: () => ctx.patch({ sidebarOpen: !ctx.getUi().sidebarOpen }),
     selectSidebarTab: (t) => ctx.patch({ sidebarTab: t }),
     onThumbScroll: (scrollTop, clientHeight) => {

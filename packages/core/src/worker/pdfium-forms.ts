@@ -1,5 +1,6 @@
 import type { FormField, FormFieldType } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { applyChoiceFieldUpdate, parseChoiceFieldOptions } from "./pdfium-form-opt.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
@@ -38,6 +39,12 @@ interface ExtendedPdfiumModule extends PdfiumModule {
     pageY: number,
   ) => number;
   _FORM_SetFocusedAnnot?: (formHandle: number, annot: number) => number;
+  _FORM_SetIndexSelected?: (
+    formHandle: number,
+    page: number,
+    index: number,
+    selected: number,
+  ) => number;
   _FORM_SelectAllText?: (formHandle: number, page: number) => number;
   _FORM_ReplaceSelection?: (formHandle: number, page: number, wsTextPtr: number) => void;
   _FORM_ForceToKillFocus?: (formHandle: number) => number;
@@ -152,6 +159,7 @@ function readWidgetField(
   annotIndex: number,
   pageWidth: number,
   pageHeight: number,
+  pdfBytes?: Uint8Array,
 ): FormField | null {
   if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return null;
   if (!pdfium._FPDFAnnot_GetRect(annot, rectPtr)) return null;
@@ -167,7 +175,9 @@ function readWidgetField(
   const checked =
     (type === "checkbox" || type === "radio") &&
     pdfium._FPDFAnnot_IsChecked(formHandle, annot) !== 0;
-  const options = type === "select" ? readFieldOptions(pdfium, formHandle, annot) : [];
+  const pdfiumOptions = type === "select" ? readFieldOptions(pdfium, formHandle, annot) : [];
+  const optionItems = type === "select" && pdfBytes ? parseChoiceFieldOptions(pdfBytes, name) : [];
+  const options = pdfiumOptions.length > 0 ? pdfiumOptions : optionItems.map((item) => item.label);
 
   return {
     id: `${pageIndex}:${annotIndex}`,
@@ -179,6 +189,7 @@ function readWidgetField(
     value,
     checked,
     options,
+    ...(optionItems.length > 0 ? { optionItems } : {}),
     readOnly: (flags & FORM_FLAG_READONLY) !== 0,
     ...(type === "text" && (flags & FORM_FLAG_MULTILINE) !== 0 ? { multiline: true } : {}),
     ...(type === "text" && (flags & FORM_FLAG_PASSWORD) !== 0 ? { password: true } : {}),
@@ -191,6 +202,7 @@ export function extractPageFormFields(
   pageIndex: number,
   pageWidth: number,
   pageHeight: number,
+  pdfBytes?: Uint8Array,
 ): FormField[] {
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return [];
@@ -216,6 +228,7 @@ export function extractPageFormFields(
               i,
               pageWidth,
               pageHeight,
+              pdfBytes,
             );
             if (field) fields.push(field);
           } finally {
@@ -294,13 +307,23 @@ function updateStringField(
   annot: number,
   fieldType: number,
   value: string,
+  pdfBytes?: Uint8Array,
 ): void {
+  const isChoice = fieldType === FPDF_FORMFIELD_COMBOBOX || fieldType === FPDF_FORMFIELD_LISTBOX;
+  if (isChoice) {
+    const fieldName = formHandle
+      ? readUtf16(pdfium, (ptr, len) =>
+          pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, ptr, len),
+        )
+      : "";
+    applyChoiceFieldUpdate(pdfium, formHandle, page, annot, fieldName, value, pdfBytes);
+    return;
+  }
+
   const valPtr = allocUtf16(pdfium, value);
   try {
     if (
       formHandle &&
-      fieldType !== FPDF_FORMFIELD_COMBOBOX &&
-      fieldType !== FPDF_FORMFIELD_LISTBOX &&
       typeof pdfium._FORM_SetFocusedAnnot === "function" &&
       typeof pdfium._FORM_SelectAllText === "function" &&
       typeof pdfium._FORM_ReplaceSelection === "function" &&
@@ -330,6 +353,7 @@ export function updatePageFormFieldValue(
   pageIndex: number,
   annotIndex: number,
   value: string | boolean,
+  pdfBytes?: Uint8Array,
 ): boolean {
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return false;
@@ -348,7 +372,7 @@ export function updatePageFormFieldValue(
         if (typeof value === "boolean") {
           updateToggleField(pdfium, formHandle, page, annot, fieldType, value);
         } else {
-          updateStringField(pdfium, formHandle, page, annot, fieldType, value);
+          updateStringField(pdfium, formHandle, page, annot, fieldType, value, pdfBytes);
         }
         pdfium._FPDFPage_GenerateContent(page);
         return true;

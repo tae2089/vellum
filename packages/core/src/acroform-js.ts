@@ -1,7 +1,11 @@
 import {
   assertSafeScript,
+  extractSepStyleFromFormat,
   getOwnValue,
   parseAcroFormNumber,
+  parseBoolArg,
+  parseQuotedString,
+  splitCallArgs,
   toRequiredNumber,
 } from "./acroform-sandbox.js";
 import { VellumError } from "./errors.js";
@@ -33,13 +37,21 @@ export interface FormEvaluationResult {
   errors: Record<string, string>;
 }
 
+export interface AcroFormScriptOptions {
+  /** Acrobat separator style (0=1,234.56 | 1=1234.56 | 2=1.234,56 | 3=1234,56) for unambiguous parsing (#528). */
+  sepStyle?: number;
+}
+
 /** Evaluates Acrobat's `AFSimple_Calculate` (`SUM`, `AVG`, `PRD`, `MIN`, `MAX`). */
 export function afSimpleCalculate(
   op: AfSimpleOp,
   fieldNames: readonly string[],
   values: Readonly<Record<string, string | number>>,
+  options?: AcroFormScriptOptions,
 ): number {
-  const nums = fieldNames.map((name) => toRequiredNumber(getOwnValue(values, name), name));
+  const nums = fieldNames.map((name) =>
+    toRequiredNumber(getOwnValue(values, name), name, options?.sepStyle),
+  );
   if (nums.length === 0) return 0;
   if (op === "SUM") return nums.reduce((a, b) => a + b, 0);
   if (op === "AVG") return nums.reduce((a, b) => a + b, 0) / nums.length;
@@ -98,8 +110,9 @@ export function afRangeValidate(
   nGreaterThan: number,
   bLessThan: boolean,
   nLessThan: number,
+  options?: AcroFormScriptOptions,
 ): AcroFormValidationResult {
-  const num = parseAcroFormNumber(value);
+  const num = parseAcroFormNumber(value, options?.sepStyle);
   if (Number.isNaN(num)) {
     return { valid: false, message: "Value must be a valid number." };
   }
@@ -156,7 +169,9 @@ function tokenizeArithmetic(expr: string): Token[] {
 
 function applyMulOp(op: string | number | undefined, left: number, right: number): number {
   if (op === "*") return left * right;
-  if (right === 0) return 0;
+  if (right === 0) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.");
+  }
   return op === "/" ? left / right : left % right;
 }
 
@@ -164,6 +179,7 @@ function applyMulOp(op: string | number | undefined, left: number, right: number
 export function evaluateSafeArithmetic(
   expression: string,
   values: Readonly<Record<string, string | number>>,
+  options?: AcroFormScriptOptions,
 ): number {
   const safe = assertSafeScript(expression);
   const tokens = tokenizeArithmetic(safe);
@@ -209,7 +225,9 @@ export function evaluateSafeArithmetic(
     const tok = consume();
     if (!tok) throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected end of expression.");
     if (tok.kind === "num") return tok.value;
-    if (tok.kind === "ident") return toRequiredNumber(getOwnValue(values, tok.value), tok.value);
+    if (tok.kind === "ident") {
+      return toRequiredNumber(getOwnValue(values, tok.value), tok.value, options?.sepStyle);
+    }
     if (tok.kind === "paren" && tok.value === "(") {
       const inner = parseExpr();
       const close = consume();
@@ -225,34 +243,53 @@ export function evaluateSafeArithmetic(
   if (pos < tokens.length) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Trailing tokens in expression.");
   }
-  return Number.isFinite(result) ? result : 0;
-}
-
-function parseBoolArg(raw: string | undefined): boolean {
-  return raw?.trim().toLowerCase() === "true";
-}
-
-function parseQuotedString(raw: string | undefined): string {
-  const t = (raw ?? "").trim();
-  const inner =
-    (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))
-      ? t.slice(1, -1)
-      : t;
-  return inner.replace(/\\u([0-9a-fA-F]{4})/g, (_full, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  );
+  if (!Number.isFinite(result)) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.");
+  }
+  return result;
 }
 
 function parseSimpleCalcCall(
   argsStr: string,
   values: Readonly<Record<string, string | number>>,
+  options?: AcroFormScriptOptions,
 ): number {
-  const match = argsStr.match(/^\s*["'](SUM|AVG|PRD|MIN|MAX)["']\s*,\s*([\s\S]+)$/);
-  if (!match?.[1] || !match[2]) {
+  const args = splitCallArgs(argsStr);
+  const op = parseQuotedString(args[0]) as AfSimpleOp;
+  if (!["SUM", "AVG", "PRD", "MIN", "MAX"].includes(op) || args.length < 2) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Invalid AFSimple_Calculate arguments.");
   }
-  const fields = [...match[2].matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? "");
-  return afSimpleCalculate(match[1] as AfSimpleOp, fields, values);
+  const fields = args.slice(1).flatMap((raw) => {
+    const isQuoted =
+      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"));
+    return isQuoted
+      ? parseQuotedString(raw)
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [...raw.matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? "");
+  });
+  return afSimpleCalculate(op, fields, values, options);
+}
+
+function runArithmeticScript(
+  safe: string,
+  values: Readonly<Record<string, string | number>>,
+  options?: AcroFormScriptOptions,
+): AcroFormScriptResult {
+  try {
+    return {
+      kind: "calculate",
+      value: evaluateSafeArithmetic(safe, values, options),
+      valid: true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("Division by zero")) {
+      return { kind: "calculate", value: Number.NaN, valid: false, message: msg };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -263,18 +300,18 @@ export function executeAcroFormScript(
   script: string,
   values: Readonly<Record<string, string | number>>,
   targetValue?: string | number,
+  options?: AcroFormScriptOptions,
 ): AcroFormScriptResult {
   const safe = assertSafeScript(script.replace(/;\s*$/, ""));
 
   const calc = safe.match(/^AFSimple_Calculate\(([\s\S]*)\)$/);
   if (calc?.[1] !== undefined) {
-    const num = parseSimpleCalcCall(calc[1], values);
-    return { kind: "calculate", value: num, valid: true };
+    return { kind: "calculate", value: parseSimpleCalcCall(calc[1], values, options), valid: true };
   }
 
-  const numFmt = safe.match(/^AFNumber_Format\(([^)]*)\)$/);
+  const numFmt = safe.match(/^AFNumber_Format\(([\s\S]*)\)$/);
   if (numFmt?.[1] !== undefined) {
-    const args = numFmt[1].split(",").map((s) => s.trim());
+    const args = splitCallArgs(numFmt[1]);
     const formatted = afNumberFormat(
       targetValue ?? 0,
       Number(args[0] ?? 2),
@@ -287,28 +324,29 @@ export function executeAcroFormScript(
     return { kind: "format", value: formatted, valid: true };
   }
 
-  const pctFmt = safe.match(/^AFPercent_Format\(([^)]*)\)$/);
+  const pctFmt = safe.match(/^AFPercent_Format\(([\s\S]*)\)$/);
   if (pctFmt?.[1] !== undefined) {
-    const args = pctFmt[1].split(",").map((s) => s.trim());
-    const formatted = afPercentFormat(targetValue ?? 0, Number(args[0] ?? 2), Number(args[1] ?? 0));
-    return { kind: "format", value: formatted, valid: true };
+    const args = splitCallArgs(pctFmt[1]);
+    return {
+      kind: "format",
+      value: afPercentFormat(targetValue ?? 0, Number(args[0] ?? 2), Number(args[1] ?? 0)),
+      valid: true,
+    };
   }
-
-  const rngVal = safe.match(/^AFRange_Validate\(([^)]*)\)$/);
+  const rngVal = safe.match(/^AFRange_Validate\(([\s\S]*)\)$/);
   if (rngVal?.[1] !== undefined) {
-    const args = rngVal[1].split(",").map((s) => s.trim());
+    const a = splitCallArgs(rngVal[1]);
     const res = afRangeValidate(
       targetValue ?? 0,
-      parseBoolArg(args[0]),
-      Number(args[1] ?? 0),
-      parseBoolArg(args[2]),
-      Number(args[3] ?? 0),
+      parseBoolArg(a[0]),
+      Number(a[1] ?? 0),
+      parseBoolArg(a[2]),
+      Number(a[3] ?? 0),
+      options,
     );
     return { kind: "validate", value: res.valid, valid: res.valid, message: res.message };
   }
-
-  const num = evaluateSafeArithmetic(safe, values);
-  return { kind: "calculate", value: num, valid: true };
+  return runArithmeticScript(safe, values, options);
 }
 
 function evaluateSingleField(
@@ -317,17 +355,24 @@ function evaluateSingleField(
   formatted: Record<string, string>,
   errors: Record<string, string>,
 ): void {
+  const sepStyle = extractSepStyleFromFormat(field.format);
+  const opts = sepStyle !== undefined ? { sepStyle } : undefined;
   if (field.calculate) {
-    const res = executeAcroFormScript(field.calculate, values, values[field.name]);
+    const res = executeAcroFormScript(field.calculate, values, values[field.name], opts);
+    if (!res.valid) {
+      errors[field.name] = res.message ?? "Calculation failed.";
+      return;
+    }
     if (typeof res.value === "number") values[field.name] = res.value;
   }
   if (field.validate) {
-    const res = executeAcroFormScript(field.validate, values, values[field.name]);
+    const res = executeAcroFormScript(field.validate, values, values[field.name], opts);
     if (!res.valid && res.message) errors[field.name] = res.message;
   }
   if (field.format) {
-    const res = executeAcroFormScript(field.format, values, values[field.name]);
-    formatted[field.name] = String(res.value);
+    formatted[field.name] = String(
+      executeAcroFormScript(field.format, values, values[field.name], opts).value,
+    );
   } else if (Object.hasOwn(values, field.name)) {
     formatted[field.name] = String(values[field.name]);
   }

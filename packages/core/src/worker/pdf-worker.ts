@@ -291,7 +291,14 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
         const page = pages[request.pageIndex];
         const fields = page
-          ? extractPageFormFields(pdfium, docHandle, request.pageIndex, page.width, page.height)
+          ? extractPageFormFields(
+              pdfium,
+              docHandle,
+              request.pageIndex,
+              page.width,
+              page.height,
+              runtime.readDocBytes(),
+            )
           : [];
         workerSelf.postMessage({ id: request.id, ok: true, type: "getFormFields", fields });
         return;
@@ -304,6 +311,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.pageIndex,
           request.annotIndex,
           request.value,
+          runtime.readDocBytes(),
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
         return;

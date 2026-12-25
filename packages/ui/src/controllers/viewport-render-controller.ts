@@ -262,17 +262,37 @@ export class ViewportRenderController {
     }
   }
 
+  private syncSiblingFormFields(source: FormField, value: string | boolean): void {
+    if (!source.name) return;
+    // Keep radio groups mutually exclusive and mirror same-name fields across all pages (#553).
+    const siblings = Array.from(this.pageFormFields.values())
+      .flat()
+      .filter((other) => other !== source && other.name === source.name);
+    for (const other of siblings) {
+      if (source.type === "radio") {
+        if (value === true) other.checked = false;
+      } else if (typeof value === "boolean") {
+        other.checked = value;
+      } else {
+        other.value = value;
+      }
+    }
+  }
+
   updateFormField(
     pageIndex: number,
     annotIndex: number,
     value: string | boolean,
     engine: VellumEngine,
     onError: (err: unknown) => void,
+    onUpdated?: () => void,
   ): void {
     const field = this.pageFormFields.get(pageIndex)?.find((f) => f.annotIndex === annotIndex);
     if (field) {
       if (typeof value === "boolean") field.checked = value;
       else field.value = value;
+      this.syncSiblingFormFields(field, value);
+      onUpdated?.();
     }
     void engine.setFormFieldValue(pageIndex, annotIndex, value).catch(onError);
   }
