@@ -50,6 +50,15 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   readonly id = "email";
   private pageLines: WrappedEmailLine[][] = [];
   private info: DocumentInfo | null = null;
+  private hideAddressHeaders: boolean;
+
+  constructor(options?: { hideAddressHeaders?: boolean }) {
+    this.hideAddressHeaders = Boolean(options?.hideAddressHeaders);
+  }
+
+  setHideAddressHeaders(hide: boolean): void {
+    this.hideAddressHeaders = hide;
+  }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -68,7 +77,9 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
     const email = parseEmailBytes(source.bytes, source.fileName);
-    this.pageLines = paginateEmailWrappedLines(email, LINES_PER_PAGE);
+    this.pageLines = paginateEmailWrappedLines(email, LINES_PER_PAGE, {
+      hideAddressHeaders: this.hideAddressHeaders,
+    });
     this.info = {
       title: email.subject || source.fileName || "Email",
       mimeType:

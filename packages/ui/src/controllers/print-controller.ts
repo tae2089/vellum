@@ -44,7 +44,7 @@ export function buildPrintDocumentHtml(
 
 async function renderPrintPages(
   engine: VellumEngine,
-  pageCount: number,
+  pageIndices: readonly number[],
   scale: number,
   rotation: Rotation,
   includeAnnotations: boolean,
@@ -59,12 +59,12 @@ async function renderPrintPages(
   const images: string[] = [];
   const orientations: Array<"portrait" | "landscape"> = [];
   try {
-    for (let i = 0; i < pageCount; i++) {
+    for (const pageIdx of pageIndices) {
       if (!isSameDoc()) return null;
-      await engine.renderPage(i, canvas, { scale, rotation, devicePixelRatio: 1 });
+      await engine.renderPage(pageIdx, canvas, { scale, rotation, devicePixelRatio: 1 });
       if (!isSameDoc()) return null;
       if (ctx && includeAnnotations) {
-        const pageAnnots = allAnnotations.filter((a) => a.pageIndex === i && !a.inReplyTo);
+        const pageAnnots = allAnnotations.filter((a) => a.pageIndex === pageIdx && !a.inReplyTo);
         if (pageAnnots.length > 0) {
           await drawAnnotationsOnCanvas(ctx, pageAnnots, canvas.width, canvas.height, rotation);
         }
@@ -79,16 +79,38 @@ async function renderPrintPages(
   return isSameDoc() ? { images, orientations } : null;
 }
 
+function resolvePrintPageIndices(pageCount: number, selectedPages?: readonly number[]): number[] {
+  if (selectedPages === undefined) {
+    return Array.from({ length: pageCount }, (_, i) => i);
+  }
+  if (selectedPages.length === 0) {
+    throw new Error("Print page selection cannot be empty.");
+  }
+  for (const idx of selectedPages) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= pageCount) {
+      throw new Error(`Invalid print page index: ${idx} (valid range: 0..${pageCount - 1}).`);
+    }
+  }
+  return [...selectedPages];
+}
+
 export async function printDocumentHighDpi(
   engine: VellumEngine,
-  options?: { scale?: number; rotation?: Rotation; includeAnnotations?: boolean },
+  options?: {
+    scale?: number;
+    rotation?: Rotation;
+    includeAnnotations?: boolean;
+    /** Optional 0-based page indices to render and print in the given order (#934). */
+    pageIndices?: readonly number[];
+  },
 ): Promise<number> {
   const doc = engine.getState().document;
   if (!doc || doc.pageCount === 0) return 0;
+  const pageIndices = resolvePrintPageIndices(doc.pageCount, options?.pageIndices);
   const isSameDoc = () => engine.getState().loaded && engine.getState().document === doc;
   const rendered = await renderPrintPages(
     engine,
-    doc.pageCount,
+    pageIndices,
     options?.scale ?? DEFAULT_PRINT_SCALE,
     options?.rotation ?? engine.getState().rotation,
     options?.includeAnnotations ?? true,

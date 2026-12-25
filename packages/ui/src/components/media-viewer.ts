@@ -118,6 +118,30 @@ export class VellumMediaViewerElement extends LitElement {
     return dataUrl;
   }
 
+  override disconnectedCallback(): void {
+    this.stopPlayback();
+    super.disconnectedCallback();
+  }
+
+  override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("src") && changed.get("src") !== undefined) {
+      this.stopPlayback();
+    }
+  }
+
+  stopPlayback(): void {
+    const media = this.getMediaEl();
+    if (media) {
+      media.pause?.();
+      try {
+        media.currentTime = 0;
+      } catch {
+        // Ignore media elements not yet initialized.
+      }
+    }
+    this.playing = false;
+  }
+
   override updated(): void {
     this.drawWaveform();
   }

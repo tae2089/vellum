@@ -349,14 +349,18 @@ export function wrapEmailLine(line: string, maxUnits = 74): string[] {
   return wrapEmailLineDetailed(line, maxUnits).map((seg) => seg.text);
 }
 
-function buildEmailHeaderLines(email: ParsedEmail): string[] {
+function buildEmailHeaderLines(
+  email: ParsedEmail,
+  options?: { hideAddressHeaders?: boolean },
+): string[] {
+  const hide = Boolean(options?.hideAddressHeaders);
   return [
     `Subject: ${email.subject}`,
-    ...(email.from ? [`From: ${email.from}`] : []),
-    ...(email.to ? [`To: ${email.to}`] : []),
-    ...(email.cc ? [`Cc: ${email.cc}`] : []),
-    ...(email.bcc ? [`Bcc: ${email.bcc}`] : []),
-    ...(email.replyTo ? [`Reply-To: ${email.replyTo}`] : []),
+    ...(!hide && email.from ? [`From: ${email.from}`] : []),
+    ...(!hide && email.to ? [`To: ${email.to}`] : []),
+    ...(!hide && email.cc ? [`Cc: ${email.cc}`] : []),
+    ...(!hide && email.bcc ? [`Bcc: ${email.bcc}`] : []),
+    ...(!hide && email.replyTo ? [`Reply-To: ${email.replyTo}`] : []),
     ...(email.date ? [`Date: ${email.date}`] : []),
     ...(email.attachments.length > 0
       ? [`Attachments: ${email.attachments.map((a) => `${a.filename} (${a.size} B)`).join(", ")}`]
@@ -368,9 +372,10 @@ function buildEmailHeaderLines(email: ParsedEmail): string[] {
 export function paginateEmailWrappedLines(
   email: ParsedEmail,
   linesPerPage: number,
+  options?: { hideAddressHeaders?: boolean },
 ): WrappedEmailLine[][] {
   const wrapped: WrappedEmailLine[] = [];
-  for (const line of [...buildEmailHeaderLines(email), ...email.bodyText.split(/\r?\n/)]) {
+  for (const line of [...buildEmailHeaderLines(email, options), ...email.bodyText.split(/\r?\n/)]) {
     wrapped.push(...wrapEmailLineDetailed(line));
   }
   const pages: WrappedEmailLine[][] = [];
@@ -380,6 +385,10 @@ export function paginateEmailWrappedLines(
   return pages.length > 0 ? pages : [[{ text: email.subject, joinBefore: "\n" }]];
 }
 
-export function paginateEmailLines(email: ParsedEmail, linesPerPage: number): string[][] {
-  return paginateEmailWrappedLines(email, linesPerPage).map((p) => p.map((l) => l.text));
+export function paginateEmailLines(
+  email: ParsedEmail,
+  linesPerPage: number,
+  options?: { hideAddressHeaders?: boolean },
+): string[][] {
+  return paginateEmailWrappedLines(email, linesPerPage, options).map((p) => p.map((l) => l.text));
 }

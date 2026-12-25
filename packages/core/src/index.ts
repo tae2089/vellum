@@ -79,6 +79,7 @@ export type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+export * from "./annotation-xfdf-filter.js";
 export * from "./barcode-qr.js";
 export {
   AnnotationCollabBridge,

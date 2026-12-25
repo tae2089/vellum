@@ -315,6 +315,40 @@ export function diffRgbaBuffers(
   };
 }
 
+export interface TextDiffSummary {
+  unit: "line" | "word";
+  addedCount: number;
+  removedCount: number;
+  unchangedCount: number;
+  changeRatio: number;
+}
+
+export interface VisualDiffSummary {
+  changedPixels: number;
+  totalPixels: number;
+  changeRatio: number;
+}
+
+/** Returns numeric statistics only from a text diff (no raw text or ops array, #941). */
+export function summarizeTextDiff(result: PageTextDiffResult): TextDiffSummary {
+  return {
+    unit: result.unit ?? "line",
+    addedCount: result.addedCount,
+    removedCount: result.removedCount,
+    unchangedCount: result.unchangedCount,
+    changeRatio: result.changeRatio,
+  };
+}
+
+/** Returns numeric statistics only from a visual diff (no images or heatmap buffer, #941). */
+export function summarizeVisualDiff(result: VisualDiffResult): VisualDiffSummary {
+  return {
+    changedPixels: result.changedPixels,
+    totalPixels: result.totalPixels,
+    changeRatio: result.changeRatio,
+  };
+}
+
 /**
  * Offloads large RGBA visual diff heatmap calculations (`>= 262,144` pixels)
  * to the Office Web Worker when available (#412).
