@@ -151,14 +151,14 @@ export class VellumWorkspaceElement extends LitElement {
       typeof File !== "undefined" && fallback instanceof File
         ? fallback.name
         : `${tabTitle || "document"}.pdf`;
-    const fallbackType =
-      typeof File !== "undefined" && fallback instanceof File ? fallback.type : "application/pdf";
     try {
-      if (viewer.getEngine?.().getState().loaded && viewer.saveDocument) {
+      const state = viewer.getEngine?.().getState();
+      // Only snapshot PDF edits via saveDocument(); non-PDF adapters export PDF bytes (#460).
+      if (state?.loaded && state.document?.mimeType === "application/pdf" && viewer.saveDocument) {
         const bytes = await viewer.saveDocument();
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        return new File([copy], fallbackName, { type: fallbackType || "application/pdf" });
+        return new File([copy], fallbackName, { type: "application/pdf" });
       }
     } catch {
       // Non-PDF adapters may not implement saveDocument(); fall back to the loaded source.
@@ -196,8 +196,12 @@ export class VellumWorkspaceElement extends LitElement {
     const viewer = this.getViewerElement("primary");
     if (!tab || !viewer) return;
     if (!this.tabSources.has(nextTabId)) {
-      if (tab.src) void viewer.loadDocument(tab.src);
-      else viewer.clearDocument?.();
+      if (tab.src) {
+        this.primaryBoundSrc = tab.src;
+        void viewer.loadDocument(tab.src);
+      } else {
+        viewer.clearDocument?.();
+      }
       return;
     }
     const raw = this.tabSources.get(nextTabId);
@@ -222,7 +226,9 @@ export class VellumWorkspaceElement extends LitElement {
     this.capturePrimarySource(prevId);
     const tab = this.ws.addTab(title, src);
     this.bump();
-    if (!tab.src || this.tabSources.has(tab.id)) this.syncPrimaryAfterTabSwitch(tab.id);
+    if (!tab.src || this.tabSources.has(tab.id) || this.pendingCapture) {
+      this.syncPrimaryAfterTabSwitch(tab.id);
+    }
     return tab;
   }
 

@@ -33,7 +33,9 @@ describe("Batch 3: Workspace tab IDs & unsaved edits preservation", () => {
     const loadDocument = vi.fn(async () => {});
     const clearDocument = vi.fn();
     const mockViewer = {
-      getEngine: () => ({ getState: () => ({ loaded: true }) }),
+      getEngine: () => ({
+        getState: () => ({ loaded: true, document: { mimeType: "application/pdf" } }),
+      }),
       getLastLoadedSource: () => originalFile,
       saveDocument: vi.fn(async () => editedBytes),
       loadDocument,
@@ -64,7 +66,7 @@ describe("Batch 3: Workspace tab IDs & unsaved edits preservation", () => {
     expect(mockViewer.saveDocument).toHaveBeenCalledTimes(4);
     el.selectTab(srcTab.id);
     await flush();
-    expect(loadDocument).toHaveBeenCalledTimes(3);
+    expect(loadDocument).toHaveBeenCalledTimes(4);
     const lastCall = (loadDocument.mock.calls.at(-1) as unknown as [File])[0];
     expect(lastCall).toBeInstanceOf(File);
     expect(new Uint8Array(await lastCall.arrayBuffer())).toEqual(editedBytes);

@@ -102,6 +102,37 @@ function hasStyleEdit(edit: DocxParagraphEdit): boolean {
   );
 }
 
+function rewriteParagraphMatch(
+  full: string,
+  edit: DocxParagraphEdit | undefined,
+  selfAttrs: string | undefined,
+  openAttrs: string | undefined,
+  inner: string | undefined,
+): string {
+  if (!edit || edit.unchanged) return full;
+  if (edit.action === "delete") return "";
+  const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
+  if (edit.text === currentText && !hasStyleEdit(edit)) return full;
+  const pPrMatch = inner ? /<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/.exec(inner) : null;
+  const pPr = applyParagraphAlign(pPrMatch ? pPrMatch[0] : "", edit.align);
+  const attrs = selfAttrs ?? openAttrs ?? "";
+  // Align-only edit preserves existing hyperlinks, drawings, breaks, and inline formatting (#462).
+  const isAlignOnly =
+    edit.text === currentText &&
+    edit.align !== undefined &&
+    edit.bold === undefined &&
+    edit.italic === undefined &&
+    edit.underline === undefined;
+  if (isAlignOnly) {
+    if (inner === undefined) return `<w:p${attrs}>${pPr}</w:p>`;
+    const nextInner = pPrMatch
+      ? inner.replace(/<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/, pPr)
+      : `${pPr}${inner}`;
+    return `<w:p${attrs}>${nextInner}</w:p>`;
+  }
+  return `<w:p${attrs}>${pPr}${buildRunXml(edit)}</w:p>`;
+}
+
 /**
  * Applies paragraph updates, additions, and deletions to `word/document.xml` while preserving
  * self-closing empty paragraphs (`#408`), untouched rich XML (`#374`), and paragraph properties (`#376`).
@@ -122,19 +153,7 @@ export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagrap
       selfAttrs: string | undefined,
       openAttrs: string | undefined,
       inner: string | undefined,
-    ) => {
-      const idx = pIndex;
-      pIndex += 1;
-      const edit = editMap.get(idx);
-      if (!edit || edit.unchanged) return full;
-      if (edit.action === "delete") return "";
-      const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
-      if (edit.text === currentText && !hasStyleEdit(edit)) return full;
-      const pPrMatch = inner ? /<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/.exec(inner) : null;
-      const pPr = applyParagraphAlign(pPrMatch ? pPrMatch[0] : "", edit.align);
-      const attrs = selfAttrs ?? openAttrs ?? "";
-      return `<w:p${attrs}>${pPr}${buildRunXml(edit)}</w:p>`;
-    },
+    ) => rewriteParagraphMatch(full, editMap.get(pIndex++), selfAttrs, openAttrs, inner),
   );
 
   for (const [idx, edit] of editMap) {

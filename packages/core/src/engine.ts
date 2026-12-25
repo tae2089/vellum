@@ -7,11 +7,7 @@ import type {
 } from "./annotation-types.js";
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
-import {
-  runEngineConvertToPdfA2b,
-  runEngineOptimizeDocument,
-  runEngineValidateCompliance,
-} from "./engine-pdf-ops.js";
+import * as pdfOps from "./engine-pdf-ops.js";
 import {
   collectRedactionRegions,
   createInitialViewerState,
@@ -231,24 +227,19 @@ export class VellumEngine {
     return fn.call(adapter);
   }
   async listAnnotations(): Promise<Annotation[]> {
-    const adapter = this.requireAdapter();
-    return adapter.listAnnotations ? adapter.listAnnotations() : [];
+    return this.requireAdapter().listAnnotations?.() ?? [];
   }
   async undo(): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    return adapter.undo ? adapter.undo() : false;
+    return this.requireAdapter().undo?.() ?? false;
   }
   async redo(): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    return adapter.redo ? adapter.redo() : false;
+    return this.requireAdapter().redo?.() ?? false;
   }
   async getHistoryState(): Promise<AnnotationHistoryState> {
-    const adapter = this.requireAdapter();
-    return adapter.getHistoryState ? adapter.getHistoryState() : { canUndo: false, canRedo: false };
+    return this.requireAdapter().getHistoryState?.() ?? { canUndo: false, canRedo: false };
   }
   async exportXfdf(): Promise<string> {
-    const adapter = this.requireAdapter();
-    return adapter.exportXfdf ? adapter.exportXfdf() : "";
+    return this.requireAdapter().exportXfdf?.() ?? "";
   }
   async importXfdf(xfdf: string): Promise<number> {
     const adapter = this.requireAdapter();
@@ -257,8 +248,7 @@ export class VellumEngine {
     return adapter.importXfdf(xfdf);
   }
   async exportAnnotationsJson(): Promise<string> {
-    const adapter = this.requireAdapter();
-    return adapter.exportAnnotationsJson ? adapter.exportAnnotationsJson() : "[]";
+    return this.requireAdapter().exportAnnotationsJson?.() ?? "[]";
   }
 
   private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
@@ -276,35 +266,54 @@ export class VellumEngine {
     return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
   }
 
-  async deletePage(pageIndex: number): Promise<DocumentInfo> {
-    const { adapter, fn } = this.requirePageOp("deletePage", "page deletion");
-    return this.applyDocumentUpdate(await fn.call(adapter, pageIndex));
-  }
-
-  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
-    const { adapter, fn } = this.requirePageOp("rotatePage", "page rotation");
-    return this.applyDocumentUpdate(await fn.call(adapter, pageIndex, deltaDegrees));
-  }
-
-  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    const { adapter, fn } = this.requirePageOp("movePage", "page reordering");
-    return this.applyDocumentUpdate(await fn.call(adapter, fromIndex, toIndex));
-  }
-
-  async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
+  private makeDocGuard(): (msg: string) => void {
     const reqId = this.loadRequestId;
-    const rawAdapter = this.activeAdapter;
-    const { adapter, fn } = this.requirePageOp("mergeDocument", "PDF merging");
-    const resolved = await resolveDocumentSource(source);
-    const assertCurrent = (msg: string) => {
-      if (this.isStaleRequest(reqId) || this.activeAdapter !== rawAdapter) {
-        throw new VellumError("PAGE_OPERATION_FAILED", msg);
-      }
-    };
-    assertCurrent("Merge cancelled because the active document changed.");
-    const merged = await fn.call(adapter, resolved.bytes, resolved.fileName);
-    assertCurrent("Merge result discarded because the active document changed.");
-    return this.applyDocumentUpdate(merged);
+    const raw = this.activeAdapter;
+    return (m) =>
+      pdfOps.assertEngineDocCurrent(
+        () => this.isStaleRequest(reqId),
+        () => this.activeAdapter,
+        raw,
+        m,
+      );
+  }
+  private async guardedPageOp<K extends "deletePage" | "rotatePage" | "movePage">(
+    key: K,
+    label: string,
+    call: (a: DocumentAdapter, fn: NonNullable<DocumentAdapter[K]>) => Promise<DocumentInfo>,
+  ): Promise<DocumentInfo> {
+    return this.applyDocumentUpdate(
+      await pdfOps.runGuardedEnginePageOp(
+        this.requireAdapter(),
+        key,
+        label,
+        this.makeDocGuard(),
+        call,
+      ),
+    );
+  }
+  deletePage(pageIndex: number): Promise<DocumentInfo> {
+    return this.guardedPageOp("deletePage", "page deletion", (a, fn) => fn.call(a, pageIndex));
+  }
+  rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
+    return this.guardedPageOp("rotatePage", "page rotation", (a, fn) =>
+      fn.call(a, pageIndex, deltaDegrees),
+    );
+  }
+  movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
+    return this.guardedPageOp("movePage", "page reordering", (a, fn) =>
+      fn.call(a, fromIndex, toIndex),
+    );
+  }
+  async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
+    const guard = this.makeDocGuard();
+    return this.applyDocumentUpdate(
+      await pdfOps.runGuardedMergeDocument(
+        this.requireAdapter(),
+        () => resolveDocumentSource(source),
+        guard,
+      ),
+    );
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -321,32 +330,34 @@ export class VellumEngine {
       : { hasSignatures: false, allValidStructure: false, signatures: [] };
   }
   validateCompliance() {
-    return runEngineValidateCompliance(this.requireAdapter());
+    return pdfOps.runEngineValidateCompliance(this.requireAdapter());
   }
   optimizeDocument(options?: import("./types.js").PdfOptimizeOptions) {
-    return runEngineOptimizeDocument(this.requireAdapter(), options);
+    return pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options);
   }
   convertToPdfA2b(options?: import("./pdfa-converter.js").PdfAConvertOptions) {
-    return runEngineConvertToPdfA2b(this.requireAdapter(), options);
+    return pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options);
   }
   async getFormFields(pageIndex: number): Promise<FormField[]> {
-    const adapter = this.requireAdapter();
-    return adapter.getFormFields ? adapter.getFormFields(pageIndex) : [];
+    return this.requireAdapter().getFormFields?.(pageIndex) ?? [];
   }
   async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
-    const adapter = this.requireAdapter();
-    return adapter.setFormFieldValue ? adapter.setFormFieldValue(p, a, v) : false;
+    return this.requireAdapter().setFormFieldValue?.(p, a, v) ?? false;
   }
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {
-    const adapter = this.requireAdapter();
-    return adapter.getPageLinks ? adapter.getPageLinks(pageIndex) : [];
+    return this.requireAdapter().getPageLinks?.(pageIndex) ?? [];
   }
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
     const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
     return fn.call(adapter, pageIndices);
   }
-  async redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
-    return this.applyRedactions(collectRedactionRegions(await this.search(query, options)));
+  redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
+    return pdfOps.runGuardedRedactMatches(
+      this.requireAdapter(),
+      () => this.search(query, options),
+      this.makeDocGuard(),
+      collectRedactionRegions,
+    );
   }
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
@@ -379,13 +390,7 @@ export class VellumEngine {
 
   dispose(): void {
     this.disposed = true;
-    this.loadRequestId += 1;
-    const pending = this.pendingPasswordAdapter;
-    this.pendingPasswordAdapter = null;
-    if (pending && pending !== this.activeAdapter) pending.dispose();
-    this.activeAdapter?.dispose();
-    this.activeAdapter = null;
-    this.setState(createUnloadedStatePatch());
+    this.clear();
     this.listeners.clear();
   }
 }
