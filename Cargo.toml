@@ -32,3 +32,9 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 doc_markdown = "allow"
+
+# Security hardening (#952): keep checked arithmetic and deterministic abort on panic
+# across untrusted PDF/XFDF/Office parsing in release WASM builds.
+[profile.release]
+overflow-checks = true
+panic = "abort"

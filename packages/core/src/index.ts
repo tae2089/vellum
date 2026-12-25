@@ -1,17 +1,4 @@
-export {
-  type AcroFormFieldRule,
-  type AcroFormScriptResult,
-  type AcroFormValidationResult,
-  type AfSimpleOp,
-  afNumberFormat,
-  afPercentFormat,
-  afRangeValidate,
-  afSimpleCalculate,
-  evaluateFormCalculations,
-  evaluateSafeArithmetic,
-  executeAcroFormScript,
-  type FormEvaluationResult,
-} from "./acroform-js.js";
+export * from "./acroform-js.js";
 export { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
 export * from "./adapters/docx/docx-review.js";
 export {
@@ -38,21 +25,7 @@ export {
   type LazyDocumentAdapterConfig,
 } from "./adapters/lazy-adapter.js";
 export { OfficeDocumentAdapter } from "./adapters/office-adapter.js";
-export {
-  drawPptxPresetShape,
-  evaluateDataBarRatio,
-  formatOmmlToPlainText,
-  type OmmlNode,
-  type OoxmlChart,
-  type OoxmlChartSeries,
-  type OoxmlChartType,
-  type PptxPresetShapeType,
-  parseConditionalFormatting,
-  parseOmmlMath,
-  parseOoxmlChartXml,
-  renderOoxmlChartToCanvas,
-  type XlsxConditionalRule,
-} from "./adapters/office-charts-omml.js";
+export * from "./adapters/office-charts-omml.js";
 export { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
 export { PptxDocumentAdapter } from "./adapters/pptx/pptx-adapter.js";
 export {
@@ -227,7 +200,22 @@ export {
 } from "./pdf-crypto.js";
 export * from "./pdf-data-extract.js";
 export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
+export {
+  type DocumentPermissionSummary,
+  type EffectiveUiPermissions,
+  getDocumentPermissionSummary,
+  inspectPdfEncryption,
+  type OriginalEncryptionInfo,
+  type PdfPermissions,
+  resolveEffectiveUiPermissions,
+} from "./pdf-encryption-inspect.js";
 export { zlibDeflateSync } from "./pdf-flate.js";
+export {
+  isSafeImageDimensions,
+  MAX_IMAGE_DECODED_BYTES,
+  MAX_IMAGE_PIXELS,
+  MAX_TOTAL_IMAGE_DECODED_BYTES,
+} from "./pdf-flate-inflate.js";
 export * from "./pdf-flatten-colors.js";
 export { bilinearDownsample } from "./pdf-image-optimize.js";
 export {
@@ -256,6 +244,12 @@ export {
   type PdfAConvertResult,
 } from "./pdfa-converter.js";
 export {
+  countPendingRedactions,
+  notifyPendingRedactions,
+  type PendingRedactionExportKind,
+  type PendingRedactionsEventDetail,
+} from "./pending-redactions.js";
+export {
   type ByteRangeSegment,
   type ProgressiveAvailabilityState,
   ProgressivePdfLoader,
@@ -279,6 +273,7 @@ export {
 export {
   appendPadesLtvDssIncrement,
   enrichSignatureReportWithLtv,
+  evaluateCertificateKeyStrength,
   type LtvEnrichOptions,
   type PadesLtvDssPayload,
   type RevocationCheckResult,

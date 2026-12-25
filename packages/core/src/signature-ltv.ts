@@ -2,111 +2,62 @@ import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import type {
-  PdfSignatureInfo,
-  PdfSignatureReport,
-  RevocationSource,
-  RevocationStatus,
-  SignatureTimestampInfo,
-  X509CertificateInfo,
-} from "./types.js";
+import {
+  evaluateCertificateKeyStrength,
+  type LtvEnrichOptions,
+  type RevocationCheckResult,
+  type RevocationProvider,
+  resolveRevocation,
+  resolveTimestamp,
+  type TimestampDigestAlgorithm,
+  type TimestampProvider,
+  type TimestampToken,
+} from "./signature-ltv-checks.js";
+import type { PdfSignatureInfo, PdfSignatureReport } from "./types.js";
 
-export interface RevocationCheckResult {
-  status: Exclude<RevocationStatus, "not_checked">;
-  source: RevocationSource;
-  reason?: string;
-  checkedAt?: string;
-  nextUpdate?: string;
-}
+export {
+  evaluateCertificateKeyStrength,
+  type LtvEnrichOptions,
+  type RevocationCheckResult,
+  type RevocationProvider,
+  type TimestampDigestAlgorithm,
+  type TimestampProvider,
+  type TimestampToken,
+};
 
-export interface RevocationProvider {
-  checkRevocation(
-    cert: X509CertificateInfo,
-    issuerCert?: X509CertificateInfo | null,
-  ): Promise<RevocationCheckResult>;
-}
-
-export type TimestampDigestAlgorithm = "SHA-256" | "SHA-384" | "SHA-512";
-
-export interface TimestampToken extends SignatureTimestampInfo {
-  digestAlgorithm: TimestampDigestAlgorithm;
-}
-
-export interface TimestampProvider {
-  requestTimestamp(
-    digestHex: string,
-    digestAlgorithm: TimestampDigestAlgorithm,
-  ): Promise<TimestampToken>;
-}
-
-export interface LtvEnrichOptions {
-  revocationProvider?: RevocationProvider;
-  timestampProvider?: TimestampProvider;
-  issuerCert?: X509CertificateInfo | null;
-  digestAlgorithm?: TimestampDigestAlgorithm;
-  /** Original PDF bytes required when requesting SHA-384 or SHA-512 RFC 3161 timestamps. */
-  pdfBytes?: Uint8Array;
-  /** Indicates whether the PDF catalog already contains a valid `/DSS` dictionary. */
-  hasDss?: boolean;
-}
-
-async function resolveRevocation(
-  cert: X509CertificateInfo | null | undefined,
-  options: LtvEnrichOptions,
-): Promise<RevocationCheckResult | null> {
-  if (!cert || !options.revocationProvider) {
-    return null;
-  }
-  try {
-    return await options.revocationProvider.checkRevocation(cert, options.issuerCert);
-  } catch {
-    return { status: "unknown", source: "none", reason: "provider_error" };
-  }
-}
-
-async function computeTimestampDigest(
-  sig: PdfSignatureInfo,
-  alg: TimestampDigestAlgorithm,
-  pdfBytes?: Uint8Array,
-): Promise<{ digestHex?: string; error?: string }> {
-  if (alg === "SHA-256") {
-    return sig.digestSha256 ? { digestHex: sig.digestSha256 } : { error: "missing_sha256_digest" };
-  }
-  if (!pdfBytes) {
-    return { error: `pdf_bytes_required_for_${alg.toLowerCase()}` };
-  }
-  const [o1, l1, o2, l2] = sig.byteRange;
-  if (o1 + l1 > pdfBytes.byteLength || o2 + l2 > pdfBytes.byteLength) {
-    return { error: "invalid_byte_range" };
-  }
-  const signed = concatBytes([pdfBytes.subarray(o1, o1 + l1), pdfBytes.subarray(o2, o2 + l2)]);
-  if (typeof globalThis.crypto?.subtle?.digest !== "function") {
-    return { error: `webcrypto_unavailable_for_${alg.toLowerCase()}` };
-  }
-  const buf = new ArrayBuffer(signed.byteLength);
-  new Uint8Array(buf).set(signed);
-  const hashed = new Uint8Array(await globalThis.crypto.subtle.digest(alg, buf));
-  return { digestHex: bytesToHex(hashed) };
-}
-
-async function resolveTimestamp(
+async function enrichSingleSignature(
   sig: PdfSignatureInfo,
   options: LtvEnrichOptions,
-): Promise<{ token: TimestampToken | null; error?: string }> {
-  if (!options.timestampProvider) {
-    return { token: null };
-  }
-  const alg = options.digestAlgorithm ?? "SHA-256";
-  const digest = await computeTimestampDigest(sig, alg, options.pdfBytes);
-  if (!digest.digestHex) {
-    return { token: null, error: digest.error };
-  }
-  try {
-    return { token: await options.timestampProvider.requestTimestamp(digest.digestHex, alg) };
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : "tsa_request_failed";
-    return { token: null, error: reason };
-  }
+  hasDss: boolean,
+): Promise<PdfSignatureInfo> {
+  const rev = await resolveRevocation(sig.certificate, options);
+  const tsRes = await resolveTimestamp(sig, options);
+  const revocationStatus = rev?.status ?? sig.revocationStatus ?? "not_checked";
+  const revocationSource = rev?.source ?? sig.revocationSource ?? "none";
+  const isRevoked = revocationStatus === "revoked";
+  const timestampToken = tsRes.token ?? sig.timestampToken ?? null;
+  const certificate = sig.certificate
+    ? {
+        ...sig.certificate,
+        weakKey: evaluateCertificateKeyStrength(
+          sig.certificate,
+          options.minRsaKeyBits ?? 2048,
+          options.minEcKeyBits ?? 256,
+        ),
+      }
+    : sig.certificate;
+  return {
+    ...sig,
+    ...(certificate !== undefined ? { certificate } : {}),
+    status: isRevoked ? "certificate_revoked" : sig.status,
+    revocationStatus,
+    revocationSource,
+    ...(rev?.reason ? { revocationReason: rev.reason } : {}),
+    timestampToken,
+    ...(tsRes.error ? { timestampError: tsRes.error } : {}),
+    ltvEnabled: Boolean(sig.ltvEnabled || (hasDss && timestampToken !== null)),
+    ...(isRevoked ? { cryptographicallyVerified: false } : {}),
+  };
 }
 
 /**
@@ -122,34 +73,18 @@ export async function enrichSignatureReportWithLtv(
   }
   const hasDss = options.hasDss === true;
   const signatures: PdfSignatureInfo[] = [];
-
   for (const sig of report.signatures) {
-    const rev = await resolveRevocation(sig.certificate, options);
-    const tsRes = await resolveTimestamp(sig, options);
-    const revocationStatus = rev?.status ?? sig.revocationStatus ?? "not_checked";
-    const revocationSource = rev?.source ?? sig.revocationSource ?? "none";
-    const isRevoked = revocationStatus === "revoked";
-    const nextStatus = isRevoked ? "certificate_revoked" : sig.status;
-    const timestampToken = tsRes.token ?? sig.timestampToken ?? null;
-    const ltvEnabled = Boolean(sig.ltvEnabled || (hasDss && timestampToken !== null));
-    const updated: PdfSignatureInfo = {
-      ...sig,
-      status: nextStatus,
-      revocationStatus,
-      revocationSource,
-      ...(rev?.reason ? { revocationReason: rev.reason } : {}),
-      timestampToken,
-      ...(tsRes.error ? { timestampError: tsRes.error } : {}),
-      ltvEnabled,
-      ...(isRevoked ? { cryptographicallyVerified: false } : {}),
-    };
-    signatures.push(updated);
+    signatures.push(await enrichSingleSignature(sig, options, hasDss));
   }
 
+  const requireRev = options.requireRevocationCheck === true;
   const allCryptographicallyVerified =
     report.hasSignatures &&
     signatures.every(
-      (s) => s.cryptographicallyVerified === true && s.revocationStatus !== "revoked",
+      (s) =>
+        s.cryptographicallyVerified === true &&
+        s.revocationStatus !== "revoked" &&
+        (!requireRev || s.revocationStatus === "good"),
     );
   const allValidStructure =
     report.hasSignatures &&

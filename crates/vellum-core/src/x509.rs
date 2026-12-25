@@ -27,6 +27,12 @@ pub struct X509CertificateInfo {
     pub not_after: Option<String>,
     pub self_signed: bool,
     pub is_ca: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_algorithm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_bits: Option<u32>,
+    #[serde(default)]
+    pub weak_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +197,8 @@ fn detect_basic_constraints_ca(tbs_rest: &[u8]) -> bool {
     false
 }
 
+use crate::cms_parse::extract_spki_key_info;
+
 /// Parses an ASN.1 DER-encoded X.509 certificate into structured metadata.
 #[must_use]
 pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
@@ -230,6 +238,8 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
     let self_signed = subject_cn.is_some() && subject_cn == issuer_cn;
     let is_ca = detect_basic_constraints_ca(subject.rest);
 
+    let (key_algorithm, key_bits, weak_key) = extract_spki_key_info(subject.rest);
+
     let mut hasher = Sha256::new();
     hasher.update(&der[..cert_len]);
     let fingerprint_sha256 = digest_hex(&hasher.finalize());
@@ -243,6 +253,9 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
         not_after,
         self_signed,
         is_ca,
+        key_algorithm,
+        key_bits,
+        weak_key,
     })
 }
 

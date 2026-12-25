@@ -71,17 +71,30 @@ export function renderSignatureBadge(
   `;
 }
 
-function renderRevocationMeta(
-  sig: PdfSignatureInfo,
-  messages: VellumUiMessages,
-): TemplateResult | typeof nothing {
-  if (!sig.revocationStatus || sig.revocationStatus === "not_checked") {
-    return nothing;
+function renderRevocationMeta(sig: PdfSignatureInfo, messages: VellumUiMessages): TemplateResult {
+  const status = sig.revocationStatus ?? "not_checked";
+  if (status === "not_checked") {
+    return html`<span data-revocation-status="not_checked">${messages.signatureRevocation}: ${messages.signatureRevocationNotChecked}</span>`;
+  }
+  if (status === "unknown") {
+    const reason = sig.revocationReason ? ` · ${sig.revocationReason}` : "";
+    return html`<span data-revocation-status="unknown">${messages.signatureRevocation}: ${messages.signatureRevocationUnknown}${reason}</span>`;
   }
   const src =
     sig.revocationSource && sig.revocationSource !== "none" ? ` (${sig.revocationSource})` : "";
   const reason = sig.revocationReason ? ` · ${sig.revocationReason}` : "";
-  return html`<span data-revocation-status=${sig.revocationStatus}>${messages.signatureRevocation}: ${sig.revocationStatus}${src}${reason}</span>`;
+  return html`<span data-revocation-status=${status}>${messages.signatureRevocation}: ${status}${src}${reason}</span>`;
+}
+
+function renderKeyStrengthWarning(
+  sig: PdfSignatureInfo,
+  messages: VellumUiMessages,
+): TemplateResult | typeof nothing {
+  if (!sig.certificate?.weakKey) return nothing;
+  const detail = sig.certificate.keyAlgorithm
+    ? ` (${sig.certificate.keyAlgorithm} ${sig.certificate.keyBits ?? "?"}-bit)`
+    : "";
+  return html`<span data-weak-key="true" class="sig-weak-key">⚠ ${messages.signatureWeakKey}${detail}</span>`;
 }
 
 export function renderSignaturePopover(
@@ -119,6 +132,7 @@ export function renderSignaturePopover(
                     : nothing
                 }
                 ${renderRevocationMeta(sig, messages)}
+                ${renderKeyStrengthWarning(sig, messages)}
                 ${
                   sig.timestampToken?.genTime
                     ? html`<span data-tsa-time=${sig.timestampToken.genTime}>${messages.signatureTimestamp}: ${sig.timestampToken.genTime}</span>`

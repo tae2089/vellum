@@ -1,3 +1,6 @@
+import { zlibInflateAsync } from "../../pdf-flate.js";
+import { isSafeImageDimensions, MAX_IMAGE_DECODED_BYTES } from "../../pdf-flate-inflate.js";
+
 interface ParsedPng {
   width: number;
   height: number;
@@ -122,23 +125,11 @@ function parsePngChunks(bytes: Uint8Array): ParsedPng | null {
   return { width, height, bitDepth, colorType, interlace, idat: concatChunks(idatParts), palette };
 }
 
-async function inflateZlib(data: Uint8Array): Promise<Uint8Array> {
-  const copy = new Uint8Array(data.byteLength);
-  copy.set(data);
-  const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    start(c) {
-      c.enqueue(copy);
-      c.close();
-    },
-  }).pipeThrough(new DecompressionStream("deflate"));
-  const reader = readable.getReader();
-  const chunks: Uint8Array[] = [];
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-  }
-  return concatChunks(chunks);
+async function inflateZlib(
+  data: Uint8Array,
+  maxBytes = MAX_IMAGE_DECODED_BYTES,
+): Promise<Uint8Array | null> {
+  return zlibInflateAsync(data, maxBytes);
 }
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -342,9 +333,12 @@ export async function embedImageXObject(
       png.idat,
     );
   }
+  const srcChannels = channelCount(png.colorType);
+  if (!isSafeImageDimensions(png.width, png.height, srcChannels)) return null;
   if (typeof DecompressionStream === "undefined") return null;
   try {
-    const raw = await inflateZlib(png.idat);
+    const raw = await inflateZlib(png.idat, MAX_IMAGE_DECODED_BYTES);
+    if (!raw) return null;
     const decoded = decodePngPixels8Bit(png, raw);
     if (!decoded) return null;
     return emitDecodedImage(png.width, png.height, decoded.data, decoded.channels, addStreamObj);

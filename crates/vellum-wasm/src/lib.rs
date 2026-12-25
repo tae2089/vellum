@@ -1,3 +1,10 @@
+//! C ABI FFI bridge for `vellum_core.wasm`.
+//!
+//! Panic strategy (#952): workspace release builds set `panic = "abort"` and
+//! `overflow-checks = true` so unexpected panics or integer overflows never unwind
+//! across the C ABI boundary. Dedicated Web Workers surface WASM traps as
+//! `VellumError("WASM_LOAD_FAILED" | ...)` and can recreate the worker instance cleanly.
+
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 

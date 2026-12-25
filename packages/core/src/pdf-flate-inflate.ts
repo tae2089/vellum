@@ -245,6 +245,37 @@ function inflateOneBlock(br: BitReader, out: OutputBuf, btype: number): boolean 
   return false;
 }
 
+export const MAX_IMAGE_PIXELS = 4096 * 4096;
+export const MAX_IMAGE_DECODED_BYTES = 64 * 1024 * 1024;
+export const MAX_TOTAL_IMAGE_DECODED_BYTES = 128 * 1024 * 1024;
+
+/**
+ * Checks whether an image's declared dimensions stay within fixed safety caps
+ * independent of what the untrusted document claims (#1015).
+ */
+export function isSafeImageDimensions(
+  width: number,
+  height: number,
+  channels: number,
+  maxPixels = MAX_IMAGE_PIXELS,
+  maxBytes = MAX_IMAGE_DECODED_BYTES,
+): boolean {
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    !Number.isInteger(channels) ||
+    width <= 0 ||
+    height <= 0 ||
+    channels <= 0
+  ) {
+    return false;
+  }
+  const pixels = width * height;
+  if (!Number.isSafeInteger(pixels) || pixels > maxPixels) return false;
+  const bytes = pixels * channels + height;
+  return Number.isSafeInteger(bytes) && bytes <= maxBytes;
+}
+
 /**
  * Pure-TS synchronous zlib/Deflate decoder (RFC 1950/1951) with strict `maxBytes` cap.
  * Returns `null` on invalid streams, unsupported headers, or decompression limit exceeded.

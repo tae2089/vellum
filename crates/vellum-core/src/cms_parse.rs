@@ -111,6 +111,58 @@ pub(crate) fn parse_spki(spki_der: &[u8]) -> Option<PublicKeyMaterial<'_>> {
     }
 }
 
+pub(crate) const DEFAULT_MIN_RSA_KEY_BITS: u32 = 2048;
+pub(crate) const DEFAULT_MIN_EC_KEY_BITS: u32 = 256;
+
+fn modulus_bit_len(be_bytes: &[u8]) -> u32 {
+    let stripped = be_bytes
+        .iter()
+        .position(|&b| b != 0)
+        .map_or(&[][..], |idx| &be_bytes[idx..]);
+    let Some(&first) = stripped.first() else {
+        return 0;
+    };
+    let leading_bits = 8 - first.leading_zeros();
+    let rest_bits = u32::try_from(stripped.len().saturating_sub(1))
+        .unwrap_or(0)
+        .saturating_mul(8);
+    leading_bits.saturating_add(rest_bits)
+}
+
+/// Extracts `(key_algorithm, key_bits, weak_key)` from trailing X.509 TBS SPKI bytes (#902).
+pub(crate) fn extract_spki_key_info(subject_rest: &[u8]) -> (Option<String>, Option<u32>, bool) {
+    let Some(spki) = read_tlv(subject_rest) else {
+        return (None, None, false);
+    };
+    if spki.tag != 0x30 {
+        return (None, None, false);
+    }
+    let Some(mat) = parse_spki(spki.value) else {
+        return (None, None, false);
+    };
+    match mat {
+        PublicKeyMaterial::Rsa { n, .. } => {
+            let bits = modulus_bit_len(n);
+            (
+                Some("RSA".to_string()),
+                Some(bits),
+                bits < DEFAULT_MIN_RSA_KEY_BITS,
+            )
+        }
+        PublicKeyMaterial::Ec { curve, .. } => {
+            let bits = match curve {
+                EcCurve::P256 => 256,
+                EcCurve::P384 => 384,
+            };
+            (
+                Some("EC".to_string()),
+                Some(bits),
+                bits < DEFAULT_MIN_EC_KEY_BITS,
+            )
+        }
+    }
+}
+
 fn parse_cert_key(cert_inner: &[u8]) -> Option<ParsedCertKey<'_>> {
     let tbs = read_tlv(cert_inner)?;
     if tbs.tag != 0x30 {

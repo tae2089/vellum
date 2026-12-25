@@ -200,5 +200,10 @@ export const enMessages: VellumMessages = {
     addTimecodeNote: "Add Note at Timecode",
     mediaPlay: "Play",
     regexLimitExceeded: "Regex search exceeded safety limits. Simplify the pattern and try again.",
+    signatureWeakKey: "Weak signing key",
+    signatureRevocationNotChecked: "Revocation not checked",
+    signatureRevocationUnknown: "Revocation status unknown",
+    unsavedRedactionsWarning:
+      "There are unapplied redaction marks. Saving or exporting now will omit them and keep original content.",
   },
 };
