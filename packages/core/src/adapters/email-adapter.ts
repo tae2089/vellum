@@ -26,6 +26,24 @@ export { parseEmailBytes, stripHtmlToText, wrapEmailLine };
 const PAGE_W = 595;
 const PAGE_H = 842;
 const LINES_PER_PAGE = 42;
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+function estimateLineWidthPx(text: string, isTitle: boolean): number {
+  const fontSize = isTitle ? 13 : 11;
+  const font = isTitle ? "700 13px system-ui, sans-serif" : "400 11px system-ui, sans-serif";
+  if (typeof document !== "undefined") {
+    if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d");
+    if (measureCtx) {
+      measureCtx.font = font;
+      return Math.min(PAGE_W - 88, Math.max(1, measureCtx.measureText(text).width));
+    }
+  }
+  let width = 0;
+  for (const ch of text) {
+    width += ch.charCodeAt(0) > 0xff ? fontSize * 0.95 : fontSize * 0.56;
+  }
+  return Math.min(PAGE_W - 88, Math.max(1, width));
+}
 
 export class EmailDocumentAdapter implements DocumentAdapter {
   readonly id = "email";
@@ -71,15 +89,17 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     const lines = this.pageLines[pageIndex] ?? [];
     let cursor = 0;
     const spans = lines.map((text, idx) => {
+      const isTitle = idx === 0 && pageIndex === 0;
+      const lineW = estimateLineWidthPx(text, isTitle);
       const span = {
         text,
         rect: {
           left: 44 / PAGE_W,
           top: (48 + idx * 17) / PAGE_H,
-          width: 507 / PAGE_W,
-          height: 15 / PAGE_H,
+          width: lineW / PAGE_W,
+          height: (isTitle ? 16 : 15) / PAGE_H,
         },
-        fontSize: 11,
+        fontSize: isTitle ? 13 : 11,
         charStart: cursor,
         charEnd: cursor + text.length,
       };

@@ -1,4 +1,5 @@
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { isCfbfMagic } from "./cfbf-reader.js";
 import {
   decodeBase64Bytes,
   decodeBytesWithCharset,
@@ -6,6 +7,7 @@ import {
   decodeRfc2047Word,
   extractRfc2231Param,
 } from "./email-mime-decode.js";
+import { parseMsgBytes } from "./msg-parser.js";
 
 export { decodeBytesWithCharset };
 
@@ -264,31 +266,13 @@ function parseMimeNode(
 }
 
 export function isCfbfMsgMagic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 8 &&
-    bytes[0] === 0xd0 &&
-    bytes[1] === 0xcf &&
-    bytes[2] === 0x11 &&
-    bytes[3] === 0xe0 &&
-    bytes[4] === 0xa1 &&
-    bytes[5] === 0xb1 &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0xe1
-  );
+  return isCfbfMagic(bytes);
 }
 
-/** Parses RFC 5322 `.eml` MIME emails (nested multipart, charsets, HTML cleanup) or `.msg` stub. */
+/** Parses RFC 5322 `.eml` MIME emails or Outlook `.msg` OLE2 CFBF containers (#734). */
 export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): ParsedEmail {
   if (isCfbfMsgMagic(bytes) || fileName.toLowerCase().endsWith(".msg")) {
-    return {
-      format: "msg",
-      subject: fileName,
-      from: "(Outlook MSG CFBF container)",
-      to: "",
-      date: "",
-      bodyText: "Outlook .msg binary container detected. Convert to .eml for full MIME rendering.",
-      attachments: [],
-    };
+    return parseMsgBytes(bytes, fileName, stripHtmlToText);
   }
 
   const rawLatin1 = decodeRawLatin1(bytes);
