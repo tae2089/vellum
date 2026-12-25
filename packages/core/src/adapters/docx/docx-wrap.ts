@@ -6,6 +6,8 @@ export interface PositionedRun {
   width: number;
   style: DocxRunStyle;
   hyperlink?: string;
+  footnoteRefId?: string;
+  endnoteRefId?: string;
 }
 
 function isCjk(code: number): boolean {
@@ -86,7 +88,13 @@ function flushWrapLine(st: WrapLineState): void {
 function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
   const last = st.curRuns.at(-1);
-  if (last && last.style === run.style && last.hyperlink === run.hyperlink) {
+  if (
+    last &&
+    last.style === run.style &&
+    last.hyperlink === run.hyperlink &&
+    last.footnoteRefId === run.footnoteRefId &&
+    last.endnoteRefId === run.endnoteRefId
+  ) {
     last.text += text;
     last.width += width;
   } else {
@@ -96,6 +104,8 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
       width,
       style: run.style,
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+      ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
+      ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
     });
   }
   st.curX += width;

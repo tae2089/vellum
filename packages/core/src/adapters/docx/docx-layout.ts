@@ -1,12 +1,12 @@
 import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import {
-  appendDocxNotes,
   createEmptyDocxPage,
   layoutParagraphIntoLines,
   pushDocxChartBlock,
   pushLineArtifacts,
 } from "./docx-layout-extras.js";
+import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxAlign,
@@ -227,19 +227,16 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
   st.y += block.spaceAfter;
 }
 
-function appendNotes(st: LayoutState, notes: DocxFootnote[]): void {
-  appendDocxNotes(
+function appendNotes(st: LayoutState, footnotes: DocxFootnote[], endnotes: DocxFootnote[]): void {
+  layoutDocxFootnotesAndEndnotes(
     st.pages,
     st.textBuffers,
-    st.y,
-    st.heightPt,
-    st.marginLeft,
-    st.contentWidth,
-    st.bottomLimit,
+    st.pageSetup,
+    footnotes,
+    endnotes,
     st.textCursor,
     st.linkCounter,
     pushLineArtifacts,
-    notes,
   );
 }
 
@@ -328,7 +325,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
 
   for (const block of doc.blocks) dispatchDocxBlock(st, block);
 
-  appendNotes(st, [...(doc.footnotes ?? []), ...(doc.endnotes ?? [])]);
+  appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("\n");
   }

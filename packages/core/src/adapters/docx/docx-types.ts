@@ -13,10 +13,14 @@ export interface DocxRunStyle {
   fontFamily: string;
 }
 
+import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
+
 export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  footnoteRefId?: string;
+  endnoteRefId?: string;
 }
 
 export interface DocxParagraph {
@@ -140,6 +144,8 @@ export interface DocxParsedDocument {
   blocks: DocxBlock[];
   headerText: string;
   footerText: string;
+  headers?: DocxHeaderFooterSet;
+  footers?: DocxHeaderFooterSet;
   media: Map<string, Uint8Array>;
   comments: DocxComment[];
   footnotes?: DocxFootnote[];

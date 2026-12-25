@@ -1,6 +1,7 @@
 import type { RenderOptions } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -75,10 +76,34 @@ function drawStyledLine(
   }
 }
 
-function expandFieldText(raw: string, pageNumber: number, totalPages: number): string {
-  return raw.replaceAll("NUMPAGES", String(totalPages)).replaceAll("PAGE", String(pageNumber));
+function drawHeaderFooter(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  doc: DocxParsedDocument,
+  totalPages: number,
+): void {
+  const ps = page.pageSetup ?? doc.pageSetup;
+  const header = resolveHeaderFooterForPage(
+    doc.headers,
+    doc.headerText,
+    page.pageIndex + 1,
+    totalPages,
+  );
+  const footer = resolveHeaderFooterForPage(
+    doc.footers,
+    doc.footerText,
+    page.pageIndex + 1,
+    totalPages,
+  );
+  ctx.font = "400 9px sans-serif";
+  ctx.fillStyle = "#6b7280";
+  if (header) {
+    ctx.fillText(header, ps.marginLeft, Math.max(16, ps.marginTop * 0.4));
+  }
+  if (footer) {
+    ctx.fillText(footer, ps.marginLeft, page.height - Math.max(24, ps.marginBottom * 0.5));
+  }
 }
-
 async function getCachedBitmap(
   mediaPath: string,
   doc: DocxParsedDocument,
@@ -126,31 +151,6 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: DocxLayoutPage["shapes"
     ctx.fillText(shape.text, shape.x + 8, shape.y + shape.height / 2, shape.width - 16);
   }
   ctx.restore();
-}
-
-function drawHeaderFooter(
-  ctx: CanvasRenderingContext2D,
-  page: DocxLayoutPage,
-  doc: DocxParsedDocument,
-  totalPages: number,
-): void {
-  const ps = page.pageSetup ?? doc.pageSetup;
-  ctx.font = "400 9px sans-serif";
-  ctx.fillStyle = "#6b7280";
-  if (doc.headerText) {
-    ctx.fillText(
-      expandFieldText(doc.headerText, page.pageIndex + 1, totalPages),
-      ps.marginLeft,
-      Math.max(16, ps.marginTop * 0.4),
-    );
-  }
-  if (doc.footerText) {
-    ctx.fillText(
-      expandFieldText(doc.footerText, page.pageIndex + 1, totalPages),
-      ps.marginLeft,
-      page.height - Math.max(24, ps.marginBottom * 0.5),
-    );
-  }
 }
 
 function drawPageLayers(

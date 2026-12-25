@@ -84,14 +84,49 @@ function buildRunXml(edit: DocxParagraphEdit): string {
   return `<w:r>${rPr}<w:t${spaceAttr}>${escapeXml(edit.text)}</w:t></w:r>`;
 }
 
+function replaceTopLevelJcInPPr(
+  pPrInner: string,
+  jcTag: string,
+): { next: string; replaced: boolean } {
+  const parts: string[] = [];
+  let cursor = 0;
+  let replaced = false;
+  while (cursor < pPrInner.length) {
+    const jc = findBalancedTagRange(pPrInner, "w:jc", cursor);
+    const chg = findBalancedTagRange(pPrInner, "w:pPrChange", cursor);
+    if (chg && (!jc || chg.start < jc.start)) {
+      parts.push(pPrInner.slice(cursor, chg.end));
+      cursor = chg.end;
+      continue;
+    }
+    if (!jc) {
+      parts.push(pPrInner.slice(cursor));
+      break;
+    }
+    parts.push(pPrInner.slice(cursor, jc.start));
+    if (!replaced) {
+      parts.push(jcTag);
+      replaced = true;
+    }
+    cursor = jc.end;
+  }
+  return { next: parts.join(""), replaced };
+}
+
 function applyParagraphAlign(pPr: string, align?: "left" | "center" | "right"): string {
   if (!align) return pPr;
   const jcTag = `<w:jc w:val="${align}"/>`;
   if (!pPr) return `<w:pPr>${jcTag}</w:pPr>`;
-  if (/<w:jc\b[^>]*\/>/.test(pPr)) {
-    return pPr.replace(/<w:jc\b[^>]*\/>/, jcTag);
+  const selfClose = /^<w:pPr(\b[^>]*)?\/>$/.exec(pPr);
+  if (selfClose) {
+    return `<w:pPr${selfClose[1] ?? ""}>${jcTag}</w:pPr>`;
   }
-  return pPr.replace(/<\/w:pPr>$/, `${jcTag}</w:pPr>`);
+  const openMatch = /^<w:pPr(\b[^>]*)>/.exec(pPr);
+  const closeIdx = pPr.lastIndexOf("</w:pPr>");
+  if (!openMatch || closeIdx < openMatch[0].length) return pPr;
+  const inner = pPr.slice(openMatch[0].length, closeIdx);
+  const { next, replaced } = replaceTopLevelJcInPPr(inner, jcTag);
+  return `${openMatch[0]}${replaced ? next : `${next}${jcTag}`}</w:pPr>`;
 }
 
 function hasStyleEdit(edit: DocxParagraphEdit): boolean {
