@@ -149,10 +149,12 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   };
 
   return {
-    onFormFieldChange: (p, a, v) =>
+    onFormFieldChange: (p, a, v) => {
+      if (ctx.annotations.permissions?.readOnly) return;
       ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError, () =>
         ctx.requestUpdate(),
-      ),
+      );
+    },
     toggleSidebar: () => ctx.patch({ sidebarOpen: !ctx.getUi().sidebarOpen }),
     selectSidebarTab: (t) => ctx.patch({ sidebarTab: t }),
     onThumbScroll: (scrollTop, clientHeight) => {
@@ -177,11 +179,18 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
     pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
     loadDocument: (s) => ctx.loadDocument(s),
-    mergeDocument: (s) => ctx.mergeDocument(s),
-    savePdf: () => save(),
+    mergeDocument: (s) => {
+      if (ctx.annotations.permissions?.readOnly) return Promise.resolve();
+      return ctx.mergeDocument(s);
+    },
+    savePdf: () =>
+      save(ctx.annotations.annotations?.length > 0 ? { includeAnnotations: true } : undefined),
     flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
     goToPage: (p) => ctx.goToPage(p),
-    runPageMutation: (op) => ctx.runPageMutation(op),
+    runPageMutation: (op) => {
+      if (ctx.annotations.permissions?.readOnly) return Promise.resolve();
+      return ctx.runPageMutation(op);
+    },
     triggerRerender: () => ctx.triggerRerender(),
     onZoomChange: (d) => applyZoom(ctx.getViewerState().zoom + d),
     onLayerToggle: (id, visible) => {
@@ -205,7 +214,10 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       void runPdfSave(
         ctx.host,
         async () => {
-          const bytes = await ctx.saveDocument({ encryption: opts });
+          const bytes = await ctx.saveDocument({
+            encryption: opts,
+            ...(ctx.annotations.annotations?.length > 0 ? { includeAnnotations: true } : {}),
+          });
           ctx.patch({ encryptStatus: "Encrypted PDF saved.", encryptError: "" });
           return bytes;
         },
@@ -234,6 +246,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         ctx.emitError,
       ),
     redactMatches: () => {
+      if (ctx.annotations.permissions?.readOnly) return;
       if (!ctx.search.hasSearched || ctx.search.matches.length === 0) return;
       const regions = ctx.search.matches.flatMap((m) =>
         m.rects.map((r) => ({

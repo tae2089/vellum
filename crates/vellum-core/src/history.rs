@@ -33,6 +33,33 @@ pub(crate) fn remap_vec_delete(items: &mut Vec<Annotation>, deleted: u32) {
     });
 }
 
+pub(crate) fn collect_cascade_remove_indices(annotations: &[Annotation], id: &str) -> Vec<usize> {
+    let mut to_remove = std::collections::HashSet::new();
+    to_remove.insert(id.to_string());
+    loop {
+        let mut added = false;
+        for annot in annotations {
+            if !to_remove.contains(&annot.id)
+                && annot
+                    .in_reply_to
+                    .as_deref()
+                    .is_some_and(|p| to_remove.contains(p))
+            {
+                to_remove.insert(annot.id.clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    annotations
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, a)| to_remove.contains(&a.id).then_some(idx))
+        .collect()
+}
+
 pub(crate) fn remap_vec_move(items: &mut [Annotation], from: u32, to: u32) {
     for annot in items {
         annot.page_index = remap_index_move(annot.page_index, from, to);
@@ -48,6 +75,9 @@ pub enum AnnotationCommand {
         index: usize,
         annotation: Annotation,
     },
+    RemoveBatch {
+        items: Vec<(usize, Annotation)>,
+    },
     Update {
         index: usize,
         previous: Annotation,
@@ -62,13 +92,24 @@ pub enum AnnotationCommand {
 impl AnnotationCommand {
     pub fn remap_page_delete(&mut self, deleted: u32) -> bool {
         match self {
-            Self::Add { annotation } | Self::Remove { annotation, .. } => {
+            Self::Remove { annotation, .. } | Self::Add { annotation } => {
                 if let Some(next) = remap_index_delete(annotation.page_index, deleted) {
                     annotation.page_index = next;
                     true
                 } else {
                     false
                 }
+            }
+            Self::RemoveBatch { items } => {
+                items.retain_mut(|(_, annotation)| {
+                    if let Some(next) = remap_index_delete(annotation.page_index, deleted) {
+                        annotation.page_index = next;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                !items.is_empty()
             }
             Self::Update { previous, next, .. } => {
                 let Some(prev_page) = remap_index_delete(previous.page_index, deleted) else {
@@ -93,6 +134,11 @@ impl AnnotationCommand {
         match self {
             Self::Add { annotation } | Self::Remove { annotation, .. } => {
                 annotation.page_index = remap_index_move(annotation.page_index, from, to);
+            }
+            Self::RemoveBatch { items } => {
+                for (_, annotation) in items {
+                    annotation.page_index = remap_index_move(annotation.page_index, from, to);
+                }
             }
             Self::Update { previous, next, .. } => {
                 previous.page_index = remap_index_move(previous.page_index, from, to);
@@ -120,6 +166,18 @@ impl AnnotationCommand {
                     annotations.retain(|a| a.id != annotation.id);
                 }
             }
+            Self::RemoveBatch { items } => {
+                for (index, annotation) in items.iter().rev() {
+                    if annotations
+                        .get(*index)
+                        .is_some_and(|a| a.id == annotation.id)
+                    {
+                        annotations.remove(*index);
+                    } else {
+                        annotations.retain(|a| a.id != annotation.id);
+                    }
+                }
+            }
             Self::Update { index, next, .. } => {
                 if let Some(slot) = annotations.get_mut(*index).filter(|a| a.id == next.id) {
                     *slot = next.clone();
@@ -145,6 +203,12 @@ impl AnnotationCommand {
             Self::Remove { index, annotation } => {
                 let target = (*index).min(annotations.len());
                 annotations.insert(target, annotation.clone());
+            }
+            Self::RemoveBatch { items } => {
+                for (index, annotation) in items {
+                    let target = (*index).min(annotations.len());
+                    annotations.insert(target, annotation.clone());
+                }
             }
             Self::Update {
                 index, previous, ..

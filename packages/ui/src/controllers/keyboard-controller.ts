@@ -60,6 +60,7 @@ export interface ViewerShortcutHandlers {
   hasSelectedAnnotation: boolean;
   signatureModalOpen: boolean;
   searchOpen: boolean;
+  readOnly?: boolean;
   hasActiveToolOrSelection: boolean;
   onOpenSearch: () => void;
   onUndo: () => void;
@@ -139,13 +140,13 @@ export function dispatchViewerShortcut(
   if (action === "open-search") {
     event.preventDefault?.();
     handlers.onOpenSearch();
-  } else if (action === "undo" && handlers.canUndo) {
+  } else if (action === "undo" && handlers.canUndo && !handlers.readOnly) {
     event.preventDefault?.();
     handlers.onUndo();
-  } else if (action === "redo" && handlers.canRedo) {
+  } else if (action === "redo" && handlers.canRedo && !handlers.readOnly) {
     event.preventDefault?.();
     handlers.onRedo();
-  } else if (action === "delete-selected" && handlers.hasSelectedAnnotation) {
+  } else if (action === "delete-selected" && handlers.hasSelectedAnnotation && !handlers.readOnly) {
     event.preventDefault?.();
     handlers.onDeleteSelected();
   }

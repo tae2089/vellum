@@ -1,5 +1,5 @@
 import type { VellumUiMessages } from "@vellum/core";
-import { css, html, LitElement } from "lit";
+import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { takeSelectedFile } from "../controllers/document-io.js";
@@ -96,10 +96,17 @@ export class VellumSignatureModalElement extends LitElement {
     input[type="file"] {
       display: none;
     }
+
+    .signature-error {
+      margin: 0;
+      font-size: 12px;
+      color: #b91c1c;
+    }
   `;
 
   @property({ type: Object }) messages!: VellumUiMessages;
   @state() private hasInk = false;
+  @state() private uploadError = "";
   private drawing = false;
   private uploadedDataUrl: string | null = null;
   private previousFocus: HTMLElement | null = null;
@@ -172,17 +179,29 @@ export class VellumSignatureModalElement extends LitElement {
     }
     this.uploadedDataUrl = null;
     this.hasInk = false;
+    this.uploadError = "";
   }
 
   private handleUploadFile(event: Event): void {
     const file = takeSelectedFile(event);
     if (!file) return;
+    if (
+      !file.type.startsWith("image/") ||
+      file.type === "image/svg+xml" ||
+      file.name.toLowerCase().endsWith(".svg")
+    ) {
+      this.uploadedDataUrl = null;
+      this.hasInk = false;
+      this.uploadError = "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === "string" ? reader.result : null;
-      if (!dataUrl) return;
-      this.uploadedDataUrl = dataUrl;
-      this.hasInk = true;
+      if (!dataUrl) {
+        this.uploadError = "Failed to read the selected image file.";
+        return;
+      }
       const img = new Image();
       img.onload = () => {
         const canvas = this.getCanvas();
@@ -193,8 +212,22 @@ export class VellumSignatureModalElement extends LitElement {
         const w = img.width * scale;
         const h = img.height * scale;
         ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+        // Normalize uploaded images to compact PNG bytes matching the 420x160 signature box (#561).
+        this.uploadedDataUrl = canvas.toDataURL("image/png");
+        this.hasInk = true;
+        this.uploadError = "";
+      };
+      img.onerror = () => {
+        this.uploadedDataUrl = null;
+        this.hasInk = false;
+        this.uploadError = "Unable to decode the selected image file.";
       };
       img.src = dataUrl;
+    };
+    reader.onerror = () => {
+      this.uploadedDataUrl = null;
+      this.hasInk = false;
+      this.uploadError = "Failed to read the selected image file.";
     };
     reader.readAsDataURL(file);
   }
@@ -230,6 +263,7 @@ export class VellumSignatureModalElement extends LitElement {
             <button data-sig-action="close" @click=${this.handleClose}>${m.close}</button>
           </div>
           <p class="signature-hint">${m.drawSignatureHint}</p>
+          ${this.uploadError ? html`<p class="signature-error" role="alert">${this.uploadError}</p>` : nothing}
           <canvas
             class="signature-canvas"
             width="420"
@@ -253,7 +287,7 @@ export class VellumSignatureModalElement extends LitElement {
               <input
                 id="sig-image-picker"
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                accept="image/png,image/jpeg,image/webp"
                 @change=${this.handleUploadFile}
               />
             </div>

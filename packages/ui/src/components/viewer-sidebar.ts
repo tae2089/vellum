@@ -24,6 +24,7 @@ export interface ViewerSidebarProps {
   messages: VellumUiMessages;
   currentPage: number;
   activeTab: SidebarTab;
+  readOnly?: boolean;
   thumbWindowCenterPage?: number | null;
   onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
   reviewPanel?: Omit<AnnotationReviewPanelProps, "messages">;
@@ -148,7 +149,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     <canvas class="thumb-canvas" data-page=${page.pageIndex}></canvas>
                     <span>${messages.page} ${page.pageIndex + 1}</span>
                     ${
-                      isPdf
+                      isPdf && !props.readOnly
                         ? html`
                             <div
                               class="thumb-actions"
@@ -202,6 +203,21 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                               >
                                 ×
                               </button>
+                            </div>
+                          `
+                        : nothing
+                    }
+                    ${
+                      isPdf && props.readOnly
+                        ? html`
+                            <div class="thumb-actions" @click=${(e: Event) => e.stopPropagation()}>
+                              <button
+                                class="thumb-action-btn"
+                                data-page-action="extract"
+                                title=${messages.extractPage}
+                                aria-label=${messages.extractPage}
+                                @click=${() => props.onExtractPage(page.pageIndex)}
+                              >⤓</button>
                             </div>
                           `
                         : nothing

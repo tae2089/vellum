@@ -1,6 +1,24 @@
 import type { AnnotationPoint, AnnotationRect, Rotation } from "@vellum/core";
 
 export const MIN_RECT_SIZE = 0.005;
+const MIN_MARKUP_LINE_HEIGHT = 0.018;
+
+/**
+ * Allows horizontal drags along a text line to create highlight/underline/strikeOut
+ * while still ignoring tiny accidental clicks (#582).
+ */
+export function normalizeMarkupRect(rect: AnnotationRect): AnnotationRect | null {
+  if (rect.width < MIN_RECT_SIZE * 2 && rect.height < MIN_RECT_SIZE) return null;
+  const normalized =
+    rect.width >= MIN_RECT_SIZE * 2 && rect.height < MIN_MARKUP_LINE_HEIGHT
+      ? {
+          ...rect,
+          y: clamp01(rect.y + rect.height / 2 - MIN_MARKUP_LINE_HEIGHT / 2),
+          height: MIN_MARKUP_LINE_HEIGHT,
+        }
+      : rect;
+  return normalized.width < MIN_RECT_SIZE || normalized.height < MIN_RECT_SIZE ? null : normalized;
+}
 
 export function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));

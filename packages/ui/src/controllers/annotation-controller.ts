@@ -16,6 +16,7 @@ import {
   boundingRectFromPoints,
   clamp01,
   MIN_RECT_SIZE,
+  normalizeMarkupRect,
   rectFromPoints,
   toDisplayPoint,
   toDisplayRect,
@@ -103,7 +104,6 @@ export class AnnotationController {
   getForPage(pageIndex: number): Annotation[] {
     return this.annotations.filter((annot) => annot.pageIndex === pageIndex);
   }
-
   startDraft(
     pageIndex: number,
     displayPoint: AnnotationPoint,
@@ -215,19 +215,20 @@ export class AnnotationController {
     }
 
     const rect = rectFromPoints(active.start, active.current);
-    if (rect.width < MIN_RECT_SIZE || rect.height < MIN_RECT_SIZE) return null;
-
     if (active.tool === "highlight" || active.tool === "underline" || active.tool === "strikeOut") {
+      const normalized = normalizeMarkupRect(rect);
+      if (!normalized) return null;
       return {
         id: createAnnotationId(active.tool),
         pageIndex: active.pageIndex,
-        rect,
+        rect: normalized,
         color: DEFAULT_COLORS[active.tool],
         author: null,
         createdAt: now,
-        kind: { type: active.tool, quads: [rect] },
+        kind: { type: active.tool, quads: [normalized] },
       };
     }
+    if (rect.width < MIN_RECT_SIZE || rect.height < MIN_RECT_SIZE) return null;
 
     if (active.tool === "redact") {
       return {
@@ -287,9 +288,8 @@ export class AnnotationController {
       return;
     this.annotations = annotations;
     this.history = history;
-    if (this.selectedId && !annotations.some((a) => a.id === this.selectedId)) {
+    if (this.selectedId && !annotations.some((a) => a.id === this.selectedId))
       this.selectedId = null;
-    }
   }
   async addAnnotation(engine: VellumEngine, annotation: Annotation): Promise<string> {
     if (!canCreateAnnotation(this.permissions)) return "";

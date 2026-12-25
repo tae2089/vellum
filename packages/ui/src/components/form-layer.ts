@@ -36,8 +36,10 @@ function renderFieldControl(
   field: FormField,
   rotation: Rotation,
   onChange: FormFieldChangeHandler,
+  forceReadOnly = false,
 ): TemplateResult | typeof nothing {
   const style = fieldStyle(field, rotation);
+  const disabled = Boolean(field.readOnly || forceReadOnly);
   if (field.type === "text") {
     if (field.multiline) {
       return html`
@@ -46,7 +48,7 @@ function renderFieldControl(
           data-field-name=${field.name}
           data-annot-index=${field.annotIndex}
           .value=${field.value}
-          ?disabled=${field.readOnly}
+          ?disabled=${disabled}
           aria-label=${field.name || "Text field"}
           style="${style};resize:none;white-space:pre-wrap;"
           @change=${(e: Event) =>
@@ -61,7 +63,7 @@ function renderFieldControl(
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
         .value=${field.value}
-        ?disabled=${field.readOnly}
+        ?disabled=${disabled}
         aria-label=${field.name || "Text field"}
         style=${style}
         @change=${(e: Event) =>
@@ -78,7 +80,7 @@ function renderFieldControl(
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
         .checked=${field.checked}
-        ?disabled=${field.readOnly}
+        ?disabled=${disabled}
         aria-label=${field.name || "Checkbox field"}
         style=${style}
         @change=${(e: Event) =>
@@ -93,7 +95,7 @@ function renderFieldControl(
         class="form-field-select"
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
-        ?disabled=${field.readOnly}
+        ?disabled=${disabled}
         aria-label=${field.name || "Select field"}
         style=${style}
         @change=${(e: Event) =>
@@ -118,13 +120,14 @@ export function renderFormLayer(
   fields: FormField[] | undefined,
   rotation: Rotation,
   onChange: FormFieldChangeHandler,
+  forceReadOnly = false,
 ): TemplateResult | typeof nothing {
   if (!fields || fields.length === 0) {
     return nothing;
   }
   return html`
     <div class="form-layer" part="form-layer">
-      ${fields.map((field) => renderFieldControl(field, rotation, onChange))}
+      ${fields.map((field) => renderFieldControl(field, rotation, onChange, forceReadOnly))}
     </div>
   `;
 }

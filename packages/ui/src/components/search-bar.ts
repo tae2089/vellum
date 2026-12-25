@@ -8,6 +8,7 @@ export interface SearchBarProps {
   hasSearched: boolean;
   wholeWord: boolean;
   regex: boolean;
+  readOnly?: boolean;
   messages: VellumUiMessages;
   onQueryChange: (query: string) => void;
   onToggleWholeWord: () => void;
@@ -77,7 +78,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
       <button
         class="danger-btn"
         data-action="redact-matches"
-        ?disabled=${total === 0}
+        ?disabled=${total === 0 || Boolean(props.readOnly)}
         @click=${props.onRedactMatches}
       >
         ${messages.redactAllMatches}
