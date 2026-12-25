@@ -36,7 +36,7 @@ export interface ViewerToolbarProps {
   sidebarOpen: boolean;
   searchOpen: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark";
+  theme: "light" | "dark" | "high-contrast";
   readOnly?: boolean;
   fileAccept?: string;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);

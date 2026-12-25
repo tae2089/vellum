@@ -45,6 +45,7 @@ export {
   AnnotationController,
   type AnnotationTool,
 } from "./controllers/annotation-controller.js";
+export * from "./controllers/modular-ui.js";
 export {
   type CanvasLike,
   DEFAULT_MAX_CACHED_PAGES,

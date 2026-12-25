@@ -40,7 +40,7 @@ export interface ViewerRenderSnapshot {
   warningsDismissed: boolean;
   redacting: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark";
+  theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
   disabledElements: string[];
   uiCustomization: UiCustomizationRegistry;
@@ -83,7 +83,7 @@ export function buildViewerSnapshotFromElement(
     warningsDismissed: v.warningsDismissed as boolean,
     redacting: v.redacting as boolean,
     viewMode: v.viewMode as ViewMode,
-    theme: v.theme as "light" | "dark",
+    theme: v.theme as "light" | "dark" | "high-contrast",
     fileAccept: v.fileAccept as string | undefined,
     disabledElements: v.disabledElements as string[],
     ...deps,
@@ -227,7 +227,7 @@ export function wireViewerElement(
     annotations: AnnotationController;
     engine(): VellumEngine;
     viewerState(): ViewerState;
-    ui(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" };
+    ui(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" | "high-contrast" };
     signaturePanelOpen(): boolean;
     pdfLayers(): PdfLayer[];
     pendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
@@ -276,7 +276,7 @@ export interface ViewerHostDelegates {
   el: EventTarget & { renderRoot: DocumentFragment | HTMLElement; locale: VellumLocale };
   getEngine(): VellumEngine;
   getViewerState(): ViewerState;
-  getUi(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" };
+  getUi(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" | "high-contrast" };
   getSignaturePanelOpen(): boolean;
   getWarningsExpanded(): boolean;
   getPdfLayers(): PdfLayer[];

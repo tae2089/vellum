@@ -19,3 +19,4 @@ export {
   parseDxfDocument,
   parseDxfEntities,
 } from "./dxf-adapter.js";
+export * from "./model3d-adapter.js";
