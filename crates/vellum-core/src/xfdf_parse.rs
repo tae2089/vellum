@@ -168,7 +168,13 @@ pub(crate) fn extract_tag_text(body: &str, tag: &str) -> Option<String> {
             let start = pos + prefix.len() + gt + 1;
             let close = format!("</{tag}>");
             let end = body[start..].find(&close)? + start;
-            return Some(unescape_xml(&body[start..end]));
+            let inner = &body[start..end];
+            if let Some(cdata_start) = inner.strip_prefix("<![CDATA[")
+                && let Some(cdata_end) = cdata_start.find("]]>")
+            {
+                return Some(cdata_start[..cdata_end].to_string());
+            }
+            return Some(unescape_xml(inner));
         }
         from = pos + prefix.len();
     }
@@ -340,7 +346,10 @@ pub(crate) fn format_pdf_date(raw: &str) -> String {
     let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
     if digits.len() >= 14 {
         let mut out = format!("D:{}", &digits[..14]);
-        if let Some(tz_pos) = trimmed.find(['Z', 'z', '+', '-']).filter(|&i| i >= 19) {
+        if let Some(tz_pos) = trimmed
+            .get(19..)
+            .and_then(|tail| tail.find(['Z', 'z', '+', '-']).map(|off| 19 + off))
+        {
             let tz = &trimmed[tz_pos..];
             if tz.starts_with('Z') || tz.starts_with('z') {
                 out.push('Z');

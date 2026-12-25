@@ -4,7 +4,8 @@ use thiserror::Error;
 
 use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Point, Rect};
 use crate::xfdf_coords::{
-    DEFAULT_PDF_PAGE_HEIGHT, DEFAULT_PDF_PAGE_WIDTH, denorm_point, denorm_rect,
+    DEFAULT_PDF_PAGE_HEIGHT, DEFAULT_PDF_PAGE_WIDTH, PdfPageGeometry, denorm_point_geom,
+    denorm_rect_geom, width_to_pdf_pt,
 };
 pub use crate::xfdf_import::{
     SkippedXfdfItem, XfdfImportReport, import_xfdf, import_xfdf_with_page_size,
@@ -79,7 +80,7 @@ pub(crate) fn unescape_xml(input: &str) -> String {
     out
 }
 
-fn write_quads(out: &mut String, quads: &[Rect], pw: f32, ph: f32) {
+fn write_quads(out: &mut String, quads: &[Rect], geom: PdfPageGeometry) {
     if quads.is_empty() {
         return;
     }
@@ -88,7 +89,7 @@ fn write_quads(out: &mut String, quads: &[Rect], pw: f32, ph: f32) {
         if idx > 0 {
             out.push(',');
         }
-        let (x1, y_bottom, x2, y_top) = denorm_rect(*q, pw, ph);
+        let (x1, y_bottom, x2, y_top) = denorm_rect_geom(*q, geom);
         let _ = write!(
             out,
             "{x1:.4},{y_top:.4},{x2:.4},{y_top:.4},{x1:.4},{y_bottom:.4},{x2:.4},{y_bottom:.4}"
@@ -97,7 +98,7 @@ fn write_quads(out: &mut String, quads: &[Rect], pw: f32, ph: f32) {
     out.push('"');
 }
 
-fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>], pw: f32, ph: f32) {
+fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>], geom: PdfPageGeometry) {
     out.push_str("<inklist>");
     for stroke in strokes {
         out.push_str("<gesture>");
@@ -105,7 +106,7 @@ fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>], pw: f32, ph: f32
             if idx > 0 {
                 out.push(';');
             }
-            let p = denorm_point(*pt, pw, ph);
+            let p = denorm_point_geom(*pt, geom);
             let _ = write!(out, "{:.4},{:.4}", p.x, p.y);
         }
         out.push_str("</gesture>");
@@ -141,20 +142,30 @@ fn annotation_tag(kind: &AnnotationKind) -> &'static str {
     }
 }
 
+fn visual_page_width(geom: PdfPageGeometry) -> f32 {
+    let cw = geom.crop_box[2] - geom.crop_box[0];
+    let ch = geom.crop_box[3] - geom.crop_box[1];
+    if matches!(geom.rotation % 360, 90 | 270) {
+        ch
+    } else {
+        cw
+    }
+}
+
 fn write_polygon_vertices(
     out: &mut String,
     tag: &str,
     vertices: &[Point],
     stroke_width: f32,
-    pw: f32,
-    ph: f32,
+    geom: PdfPageGeometry,
 ) {
-    let _ = write!(out, " width=\"{stroke_width:.4}\"><vertices>");
+    let w_pt = width_to_pdf_pt(stroke_width, visual_page_width(geom));
+    let _ = write!(out, " width=\"{w_pt:.4}\"><vertices>");
     for (idx, v) in vertices.iter().enumerate() {
         if idx > 0 {
             out.push(';');
         }
-        let p = denorm_point(*v, pw, ph);
+        let p = denorm_point_geom(*v, geom);
         let _ = write!(out, "{:.4},{:.4}", p.x, p.y);
     }
     let _ = writeln!(out, "</vertices></{tag}>");
@@ -169,34 +180,50 @@ fn write_stamp_body(out: &mut String, tag: &str, label: &str, image_data_url: Op
     }
 }
 
-fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind, pw: f32, ph: f32) {
+fn write_contents_body(out: &mut String, tag: &str, text: &str) {
+    let _ = writeln!(out, "><contents>{}</contents></{tag}>", escape_xml(text));
+}
+
+fn write_annotation_body(
+    out: &mut String,
+    tag: &str,
+    kind: &AnnotationKind,
+    geom: PdfPageGeometry,
+) {
+    let vw = visual_page_width(geom);
     match kind {
         AnnotationKind::Highlight { quads }
         | AnnotationKind::Underline { quads }
         | AnnotationKind::StrikeOut { quads } => {
-            write_quads(out, quads, pw, ph);
+            write_quads(out, quads, geom);
             out.push_str(" />\n");
         }
         AnnotationKind::Rectangle { stroke_width, fill } => {
-            let _ = write!(out, " width=\"{stroke_width:.4}\"");
+            let w_pt = width_to_pdf_pt(*stroke_width, vw);
+            let _ = write!(out, " width=\"{w_pt:.4}\"");
             if let Some(fill_color) = fill {
                 let _ = write!(out, " interior-color=\"{}\"", fill_color.to_hex_rgb());
             }
             out.push_str(" />\n");
         }
         AnnotationKind::Cloud { stroke_width } => {
-            let _ = writeln!(out, " style=\"cloudy\" width=\"{stroke_width:.4}\" />");
+            let _ = writeln!(
+                out,
+                " style=\"cloudy\" width=\"{:.4}\" />",
+                width_to_pdf_pt(*stroke_width, vw)
+            );
         }
         AnnotationKind::Arrow {
             start,
             end,
             stroke_width,
         } => {
-            let s = denorm_point(*start, pw, ph);
-            let e = denorm_point(*end, pw, ph);
+            let s = denorm_point_geom(*start, geom);
+            let e = denorm_point_geom(*end, geom);
+            let w_pt = width_to_pdf_pt(*stroke_width, vw);
             let _ = writeln!(
                 out,
-                " start=\"{:.4},{:.4}\" end=\"{:.4},{:.4}\" head=\"OpenArrow\" width=\"{stroke_width:.4}\" />",
+                " start=\"{:.4},{:.4}\" end=\"{:.4},{:.4}\" head=\"OpenArrow\" width=\"{w_pt:.4}\" />",
                 s.x, s.y, e.x, e.y
             );
         }
@@ -204,13 +231,13 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind, pw:
             vertices,
             stroke_width,
             ..
-        } => write_polygon_vertices(out, tag, vertices, *stroke_width, pw, ph),
+        } => write_polygon_vertices(out, tag, vertices, *stroke_width, geom),
         AnnotationKind::Ink {
             strokes,
             stroke_width,
         } => {
-            let _ = write!(out, " width=\"{stroke_width:.4}\">");
-            write_ink_gestures(out, strokes, pw, ph);
+            let _ = write!(out, " width=\"{:.4}\">", width_to_pdf_pt(*stroke_width, vw));
+            write_ink_gestures(out, strokes, geom);
             let _ = writeln!(out, "</{tag}>");
         }
         AnnotationKind::FreeText { text, font_size } => {
@@ -221,8 +248,8 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind, pw:
             );
         }
         AnnotationKind::Callout { text, anchor, knee } => {
-            let a = denorm_point(*anchor, pw, ph);
-            let k = denorm_point(*knee, pw, ph);
+            let a = denorm_point_geom(*anchor, geom);
+            let k = denorm_point_geom(*knee, geom);
             let _ = writeln!(
                 out,
                 " intent=\"FreeTextCallout\" callout=\"{:.4},{:.4},{:.4},{:.4}\"><contents>{}</contents></{tag}>",
@@ -233,13 +260,11 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind, pw:
                 escape_xml(text),
             );
         }
-        AnnotationKind::Note { contents } => {
-            let _ = writeln!(
-                out,
-                "><contents>{}</contents></{tag}>",
-                escape_xml(contents)
-            );
-        }
+        AnnotationKind::Note { contents } => write_contents_body(out, tag, contents),
+        AnnotationKind::Redact {
+            overlay_text: Some(text),
+            ..
+        } if !text.is_empty() => write_contents_body(out, tag, text),
         AnnotationKind::Watermark {
             text,
             opacity,
@@ -274,6 +299,18 @@ pub fn export_xfdf_with_page_sizes(
     annotations: &[Annotation],
     page_sizes: &[(f32, f32)],
 ) -> String {
+    let geoms: Vec<PdfPageGeometry> = page_sizes
+        .iter()
+        .map(|&(w, h)| PdfPageGeometry::from_size(w, h))
+        .collect();
+    export_xfdf_with_page_geometry(annotations, &geoms)
+}
+
+/// Exports Vellum annotations to XFDF XML honoring per-page `/CropBox` and `/Rotate` (#1029).
+pub fn export_xfdf_with_page_geometry(
+    annotations: &[Annotation],
+    page_geometries: &[PdfPageGeometry],
+) -> String {
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n\
@@ -281,12 +318,14 @@ pub fn export_xfdf_with_page_sizes(
     );
 
     for annot in annotations {
-        let (pw, ph) = page_sizes
+        let geom = page_geometries
             .get(annot.page_index as usize)
             .copied()
-            .unwrap_or((DEFAULT_PDF_PAGE_WIDTH, DEFAULT_PDF_PAGE_HEIGHT));
+            .unwrap_or_else(|| {
+                PdfPageGeometry::from_size(DEFAULT_PDF_PAGE_WIDTH, DEFAULT_PDF_PAGE_HEIGHT)
+            });
         let tag = annotation_tag(&annot.kind);
-        let (x1, y_bottom, x2, y_top) = denorm_rect(annot.rect, pw, ph);
+        let (x1, y_bottom, x2, y_top) = denorm_rect_geom(annot.rect, geom);
         let _ = write!(
             out,
             "    <{tag} page=\"{}\" name=\"{}\" rect=\"{x1:.4},{y_bottom:.4},{x2:.4},{y_top:.4}\" color=\"{}\" opacity=\"{:.2}\"",
@@ -308,7 +347,7 @@ pub fn export_xfdf_with_page_sizes(
         if let Some(status) = annot.status {
             let _ = write!(out, " state=\"{}\"", status_to_xfdf(status));
         }
-        write_annotation_body(&mut out, tag, &annot.kind, pw, ph);
+        write_annotation_body(&mut out, tag, &annot.kind, geom);
     }
 
     out.push_str("  </annots>\n</xfdf>\n");

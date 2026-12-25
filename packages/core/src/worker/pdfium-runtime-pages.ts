@@ -56,6 +56,61 @@ export function renderPageBitmapToRgba(
   }
 }
 
+// biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
+interface PageBoxPdfiumModule extends PdfiumModule {
+  _FPDFPage_GetCropBox?: (
+    page: number,
+    leftPtr: number,
+    bottomPtr: number,
+    rightPtr: number,
+    topPtr: number,
+  ) => number;
+  _FPDFPage_GetMediaBox?: (
+    page: number,
+    leftPtr: number,
+    bottomPtr: number,
+    rightPtr: number,
+    topPtr: number,
+  ) => number;
+}
+// biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
+
+function readPageGeometry(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+  width: number,
+  height: number,
+  boxPtr: number,
+): { rotation: Rotation; cropBox?: readonly [number, number, number, number] } {
+  const ext = pdfium as PageBoxPdfiumModule;
+  if (
+    typeof ext._FPDFPage_GetCropBox !== "function" &&
+    typeof ext._FPDFPage_GetMediaBox !== "function"
+  ) {
+    return { rotation: 0 };
+  }
+  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
+  if (!page) return { rotation: 0 };
+  try {
+    const rotation = (((pdfium._FPDFPage_GetRotation(page) & 3) * 90) % 360) as Rotation;
+    const ok =
+      ext._FPDFPage_GetCropBox?.(page, boxPtr, boxPtr + 4, boxPtr + 8, boxPtr + 12) ||
+      ext._FPDFPage_GetMediaBox?.(page, boxPtr, boxPtr + 4, boxPtr + 8, boxPtr + 12);
+    if (ok) {
+      const f = boxPtr >> 2;
+      const x0 = pdfium.HEAPF32[f] ?? 0;
+      const y0 = pdfium.HEAPF32[f + 1] ?? 0;
+      const x1 = pdfium.HEAPF32[f + 2] ?? width;
+      const y1 = pdfium.HEAPF32[f + 3] ?? height;
+      if (x1 > x0 && y1 > y0) return { rotation, cropBox: [x0, y0, x1, y1] };
+    }
+    return { rotation };
+  } finally {
+    pdfium._FPDF_ClosePage(page);
+  }
+}
+
 export function readPdfPagesInfo(pdfium: PdfiumModule, docHandle: number): PageInfo[] {
   const count = pdfium._FPDF_GetPageCount(docHandle);
   if (count <= 0 || count > MAX_PDF_PAGE_COUNT) {
@@ -66,14 +121,23 @@ export function readPdfPagesInfo(pdfium: PdfiumModule, docHandle: number): PageI
   }
   const pages: PageInfo[] = [];
   const sizePtr = checkedMalloc(pdfium, 16, "page size");
+  const boxPtr = checkedMalloc(pdfium, 16, "page box");
   try {
     for (let i = 0; i < count; i++) {
       const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
       const width = ok ? pdfium.HEAPF64[sizePtr >> 3] : 612;
       const height = ok ? pdfium.HEAPF64[(sizePtr + 8) >> 3] : 792;
-      pages.push({ pageIndex: i, width, height, rotation: 0 });
+      const geom = readPageGeometry(pdfium, docHandle, i, width, height, boxPtr);
+      pages.push({
+        pageIndex: i,
+        width,
+        height,
+        rotation: geom.rotation,
+        ...(geom.cropBox ? { cropBox: geom.cropBox } : {}),
+      });
     }
   } finally {
+    pdfium._free(boxPtr);
     pdfium._free(sizePtr);
   }
   return pages;

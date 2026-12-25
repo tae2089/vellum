@@ -10,6 +10,7 @@ import type {
 import { VellumError } from "../errors.js";
 import type { ImportXfdfOptions, PageInfo } from "../types.js";
 import {
+  hasCustomPageGeometry,
   normalizeXfdfBodyForPageSizes,
   rotateAnnotationCoords,
   serializeAnnotationsToPdfXfdf,
@@ -241,9 +242,7 @@ export function exportStoreJson(core: VellumCoreModule, storeHandle: number): st
 
 export function listStoreAnnotations(core: VellumCoreModule, storeHandle: number): Annotation[] {
   const raw = exportStoreJson(core, storeHandle);
-  if (!raw) {
-    return [];
-  }
+  if (!raw) return [];
   const parsed = JSON.parse(raw) as RustAnnotation[];
   return parsed.map(fromRustAnnotation);
 }
@@ -253,7 +252,10 @@ export function exportStoreXfdf(
   storeHandle: number,
   pages: PageInfo[] = [],
 ): string {
-  if (typeof core._vellum_rs_store_export_xfdf_with_page_sizes === "function") {
+  if (
+    !hasCustomPageGeometry(pages) &&
+    typeof core._vellum_rs_store_export_xfdf_with_page_sizes === "function"
+  ) {
     const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
     try {
       const ptr = core._vellum_rs_store_export_xfdf_with_page_sizes(storeHandle, sizesPtr);
@@ -273,7 +275,10 @@ export function importStoreXfdf(
   options?: ImportXfdfOptions,
 ): number {
   const replace = options?.mode === "replace" ? 1 : 0;
-  if (typeof core._vellum_rs_store_import_xfdf_with_page_sizes === "function") {
+  if (
+    !hasCustomPageGeometry(pages) &&
+    typeof core._vellum_rs_store_import_xfdf_with_page_sizes === "function"
+  ) {
     const xfdfPtr = allocCoreUtf8(core, xfdf);
     const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
     try {

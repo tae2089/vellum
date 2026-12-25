@@ -17,6 +17,8 @@ export interface PageInfo {
   width: number;
   height: number;
   rotation: Rotation;
+  /** Unrotated PDF `/CropBox` `[x0, y0, x1, y1]` in user-space points when available (#1029). */
+  cropBox?: readonly [number, number, number, number];
 }
 
 export interface OutlineItem {

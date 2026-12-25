@@ -1,6 +1,6 @@
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { findBalancedDictRange, stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
 import {
   decodeRawLatin1,
@@ -33,28 +33,55 @@ function readExistingNamesDict(
     const obj = objMap.get(Number.parseInt(ind[1], 10));
     return obj ? decodeRawLatin1(obj.bodyBytes).trim() : "<< >>";
   }
-  const inline = /\/Names\s*(<<[\s\S]*?>>)/.exec(rawCat);
-  return inline?.[1] ?? "<< >>";
+  const range = findBalancedDictRange(rawCat, "/Names");
+  return range ? rawCat.slice(range.dictStart, range.dictEnd) : "<< >>";
+}
+
+function collectNameTreePairs(
+  nodeDict: string,
+  objMap: ReadonlyMap<number, ParsedIndirectObject>,
+  visited: Set<number>,
+  pairs: string[],
+  keys: Set<string>,
+): void {
+  const arr = /\/Names\s*\[([\s\S]*?)\]/.exec(nodeDict)?.[1]?.trim() ?? "";
+  if (arr) {
+    pairs.push(arr);
+    for (const m of arr.matchAll(/(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>)\s+\d+\s+\d+\s+R/g)) {
+      if (m[1]) keys.add(m[1].trim());
+    }
+  }
+  const kidsBody = /\/Kids\s*\[([\s\S]*?)\]/.exec(nodeDict)?.[1] ?? "";
+  for (const m of kidsBody.matchAll(/(\d+)\s+\d+\s+R/g)) {
+    const kidId = Number.parseInt(m[1] ?? "0", 10);
+    if (kidId <= 0 || visited.has(kidId)) continue;
+    visited.add(kidId);
+    const kidObj = objMap.get(kidId);
+    if (!kidObj) continue;
+    collectNameTreePairs(decodeRawLatin1(kidObj.bodyBytes), objMap, visited, pairs, keys);
+  }
 }
 
 function readExistingEmbeddedPairs(
   namesDict: string,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
 ): { existingPairs: string; existingKeys: Set<string> } {
+  const visited = new Set<number>();
   let efDict = "";
   const indEf = /\/EmbeddedFiles\s+(\d+)\s+\d+\s+R\b/.exec(namesDict);
   if (indEf?.[1]) {
-    const obj = objMap.get(Number.parseInt(indEf[1], 10));
+    const rootEfId = Number.parseInt(indEf[1], 10);
+    visited.add(rootEfId);
+    const obj = objMap.get(rootEfId);
     efDict = obj ? decodeRawLatin1(obj.bodyBytes) : "";
   } else {
-    efDict = /\/EmbeddedFiles\s*(<<[\s\S]*?>>)/.exec(namesDict)?.[1] ?? "";
+    const range = findBalancedDictRange(namesDict, "/EmbeddedFiles");
+    efDict = range ? namesDict.slice(range.dictStart, range.dictEnd) : "";
   }
-  const arr = /\/Names\s*\[([\s\S]*?)\]/.exec(efDict)?.[1]?.trim() ?? "";
+  const pairs: string[] = [];
   const existingKeys = new Set<string>();
-  for (const m of arr.matchAll(/(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>)\s+\d+\s+\d+\s+R/g)) {
-    if (m[1]) existingKeys.add(m[1].trim());
-  }
-  return { existingPairs: arr, existingKeys };
+  if (efDict) collectNameTreePairs(efDict, objMap, visited, pairs, existingKeys);
+  return { existingPairs: pairs.join(" "), existingKeys };
 }
 
 function readExistingAfRefs(rawCat: string): string[] {
