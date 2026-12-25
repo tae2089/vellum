@@ -52,20 +52,19 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
     const combinedOutlines = [...destOutlines, ...deferred.outlines];
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     if (isEncrypted) {
-      if (combinedOutlines.length > 0) {
-        const reEnc = finalizeEncryptedMergeBytes(
-          pdfium,
-          docHandle,
-          saved,
-          preMergeBytes,
-          runtime.getPassword(),
-          combinedOutlines,
-          ensureAcroFormInPdf,
-        );
-        runtime.reloadPdfBytesPreservingState(reEnc);
-      } else {
-        runtime.reloadPdfBytesPreservingState(saved);
-      }
+      const reEnc = finalizeEncryptedMergeBytes(
+        pdfium,
+        docHandle,
+        saved,
+        preMergeBytes,
+        runtime.getPassword(),
+        combinedOutlines,
+        (plain) =>
+          ensureAcroFormInPdf(
+            repairExtractedParentFields(plain, srcBytes, { minPageIndex: pageCount }),
+          ),
+      );
+      runtime.reloadPdfBytesPreservingState(reEnc);
     } else {
       let merged = repairExtractedParentFields(saved, srcBytes, { minPageIndex: pageCount });
       merged = ensureAcroFormInPdf(merged);

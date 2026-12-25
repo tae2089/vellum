@@ -214,38 +214,88 @@ export function downsampleImageXObjects(
   return { objects: out, downsampledImageCount: count };
 }
 
-/** Async variant that also decodes and downsamples `/FlateDecode` images via `DecompressionStream`. */
+/** Default cumulative decompression budget across all images during optimization (#863). */
+export const DEFAULT_MAX_TOTAL_INFLATE_BYTES = 64 * 1024 * 1024;
+
+export interface AsyncImageDownsampleResult {
+  objects: ParsedIndirectObject[];
+  downsampledImageCount: number;
+  skippedOversizedImageCount: number;
+  warnings: string[];
+}
+
+async function decodeImagePayloadCapped(
+  objNum: number,
+  meta: ImageCandidateMeta,
+  perImageLimit: number,
+  remainingBudget: number,
+  maxTotalBytes: number,
+  warnings: string[],
+): Promise<Uint8Array | null> {
+  if (!meta.isFlate) return meta.payload;
+  const cap = Math.min(perImageLimit, remainingBudget);
+  if (cap <= 0) {
+    warnings.push(
+      `Skipped image object ${objNum}: cumulative decompression limit (${maxTotalBytes} bytes) reached.`,
+    );
+    return null;
+  }
+  const raw = await zlibInflateAsync(meta.payload, cap);
+  if (!raw) {
+    warnings.push(
+      `Skipped image object ${objNum}: decompressed stream exceeded safe limit (${cap} bytes).`,
+    );
+  }
+  return raw;
+}
+
+/** Async variant that also decodes and downsamples `/FlateDecode` images with strict size caps (#863). */
 export async function downsampleImageXObjectsAsync(
   objects: readonly ParsedIndirectObject[],
   downsampleDpi: number,
-): Promise<{ objects: ParsedIndirectObject[]; downsampledImageCount: number }> {
-  if (!(downsampleDpi > 0)) return { objects: [...objects], downsampledImageCount: 0 };
+  maxTotalBytes = DEFAULT_MAX_TOTAL_INFLATE_BYTES,
+): Promise<AsyncImageDownsampleResult> {
+  if (!(downsampleDpi > 0)) {
+    return {
+      objects: [...objects],
+      downsampledImageCount: 0,
+      skippedOversizedImageCount: 0,
+      warnings: [],
+    };
+  }
   const placed = collectPlacedImageSizes(objects);
   const objNames = mapXObjectNames(objects);
   const excludedMasks = collectExcludedMaskObjects(objects);
   let count = 0;
+  let skippedOversizedImageCount = 0;
+  let totalInflated = 0;
+  const warnings: string[] = [];
   const out: ParsedIndirectObject[] = [];
   for (const obj of objects) {
-    if (excludedMasks.has(obj.objectNumber)) {
-      out.push(obj);
-      continue;
-    }
-    const meta = inspectImageObject(obj.bodyBytes);
+    const meta = excludedMasks.has(obj.objectNumber) ? null : inspectImageObject(obj.bodyBytes);
     if (!meta) {
       out.push(obj);
       continue;
     }
-    const raw = meta.isFlate ? await zlibInflateAsync(meta.payload) : meta.payload;
     const expected = meta.width * meta.height * meta.channels;
-    if (!raw || raw.byteLength < expected) {
+    const raw = await decodeImagePayloadCapped(
+      obj.objectNumber,
+      meta,
+      expected + meta.height,
+      Math.max(0, maxTotalBytes - totalInflated),
+      maxTotalBytes,
+      warnings,
+    );
+    if (!raw) {
+      skippedOversizedImageCount += 1;
       out.push(obj);
       continue;
     }
-    const dims = computeTargetDims(
-      meta,
-      placed.get(objNames.get(obj.objectNumber) ?? ""),
-      downsampleDpi,
-    );
+    if (meta.isFlate) totalInflated += raw.byteLength;
+    const dims =
+      raw.byteLength >= expected
+        ? computeTargetDims(meta, placed.get(objNames.get(obj.objectNumber) ?? ""), downsampleDpi)
+        : null;
     if (!dims) {
       out.push(obj);
       continue;
@@ -258,8 +308,7 @@ export async function downsampleImageXObjectsAsync(
       dims.dstH,
       meta.channels,
     );
-    const compressed = zlibDeflateSync(resized);
-    const bodyBytes = rewriteImageObject(meta, dims.dstW, dims.dstH, compressed);
+    const bodyBytes = rewriteImageObject(meta, dims.dstW, dims.dstH, zlibDeflateSync(resized));
     if (bodyBytes.byteLength < obj.bodyBytes.byteLength) {
       count += 1;
       out.push({ ...obj, bodyBytes });
@@ -267,5 +316,5 @@ export async function downsampleImageXObjectsAsync(
       out.push(obj);
     }
   }
-  return { objects: out, downsampledImageCount: count };
+  return { objects: out, downsampledImageCount: count, skippedOversizedImageCount, warnings };
 }

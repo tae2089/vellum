@@ -38,11 +38,14 @@ fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
 
 #[path = "signature_increment_parse.rs"]
 mod increment_parse;
+#[path = "signature_xref_verify.rs"]
+mod xref_verify;
 
 use increment_parse::{
     DictEntries, collect_indirect_refs_in_body, entries_equal_except, get_entry, has_entry,
     parse_increment_objects, parse_top_level_dict_entries,
 };
+use xref_verify::verify_increment_xref_integrity;
 
 fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
     let header = format!("{obj_num} 0 obj");
@@ -289,7 +292,7 @@ pub(crate) fn is_signature_only_increment_against(prev_pdf: &[u8], gap: &[u8]) -
             return false;
         }
     }
-    true
+    verify_increment_xref_integrity(prev_pdf, gap, &parsed)
 }
 
 pub(crate) fn reconcile_multi_signatures(
