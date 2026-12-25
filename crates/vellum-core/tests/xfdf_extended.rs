@@ -36,7 +36,12 @@ fn assert_extended_shapes(imported: &[Annotation], list: &[Annotation]) {
         }
         other => panic!("expected Arrow, got {other:?}"),
     }
-    assert_eq!(imported[4].kind, list[4].kind);
+    match &imported[4].kind {
+        AnnotationKind::Cloud { stroke_width } => {
+            assert!((stroke_width - 0.004).abs() < 1e-5);
+        }
+        other => panic!("expected Cloud, got {other:?}"),
+    }
     match &imported[5].kind {
         AnnotationKind::Polygon {
             vertices,

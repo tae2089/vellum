@@ -118,7 +118,8 @@ function renderAnnotationItem(
     }
     case "rectangle": {
       const display = toDisplayRect(annot.rect, rotation);
-      const borderWidth = Math.max(1.5, annot.kind.strokeWidth * 600);
+      const rawW = annot.kind.strokeWidth;
+      const borderWidth = Math.max(1.5, rawW >= 1 ? rawW : rawW * 600);
       const fill = annot.kind.fill ? `background:${toRgba(annot.kind.fill, 0.25)};` : "";
       return html`
         <div

@@ -130,6 +130,17 @@ function createPdfFromLines(
   const pageW = 612;
   const pageH = 792;
   const margin = options.marginPt ?? 54;
+  if (
+    !Number.isFinite(margin) ||
+    margin < 0 ||
+    margin * 2 >= pageW - 20 ||
+    margin * 2 >= pageH - 20
+  ) {
+    throw new VellumError(
+      "RENDER_FAILED",
+      `Invalid marginPt (${String(margin)}): must be finite, >= 0, and leave at least 20pt printable width and height.`,
+    );
+  }
   const maxWidthPt = pageW - margin * 2;
   const ttf = options.ttfFontBytes ? parseTrueTypeMetrics(options.ttfFontBytes) : null;
   if (!ttf && !options.allowAsciiFallback && rawLines.some((l) => hasNonAsciiText(l.text))) {
@@ -159,7 +170,7 @@ function createPdfFromLines(
   let y = pageH - margin;
   for (const line of wrappedLines) {
     const step = line.size * 1.45;
-    if (y - step < margin) {
+    if (y - line.size < margin && (pagesLines.at(-1)?.length ?? 0) > 0) {
       pagesLines.push([]);
       y = pageH - margin;
     }
@@ -170,10 +181,12 @@ function createPdfFromLines(
   return buildBasicPdf((addText, addStream, replaceText) => {
     const contentIds = pagesLines.map((pl) => {
       const ops: string[] = ["BT"];
-      let cy = pageH - margin;
+      let topY = pageH - margin;
       for (const l of pl) {
+        // Place baseline one em-size below the line top so glyphs stay inside [margin, pageH - margin] (#983).
+        const cy = topY - l.size;
         ops.push(...encodeLineRunsOps(l, margin, cy, ttf, gidToUni, missing));
-        cy -= l.size * 1.45;
+        topY -= l.size * 1.45;
       }
       ops.push("ET");
       const data = encodeRawLatin1(ops.join("\n"));

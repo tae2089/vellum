@@ -5,6 +5,13 @@ import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import {
+  collectContentStreamIds,
+  convertStreamOperators,
+  detectImageBackdrop,
+  rgbToCmykVals,
+  rgbToGrayVal,
+} from "./pdf-flatten-bg.js";
+import {
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
@@ -68,19 +75,22 @@ function decodeImagePixels(
     : null;
 }
 
-function compositeSmaskOverWhite(
+function compositeSmaskOverBackdrop(
   base: Uint8Array,
   alpha: Uint8Array,
   width: number,
   height: number,
   channels: number,
+  backdropRgb: readonly [number, number, number],
 ): Uint8Array {
   const out = new Uint8Array(width * height * channels);
+  const grayBg = 0.2126 * backdropRgb[0] + 0.7152 * backdropRgb[1] + 0.0722 * backdropRgb[2];
   for (let i = 0; i < width * height; i++) {
     const a = (alpha[i] ?? 255) / 255;
     for (let c = 0; c < channels; c++) {
       const fg = base[i * channels + c] ?? 0;
-      out[i * channels + c] = Math.round(fg * a + 255 * (1 - a));
+      const bg = channels === 1 ? grayBg : (backdropRgb[c] ?? 255);
+      out[i * channels + c] = Math.round(fg * a + bg * (1 - a));
     }
   }
   return out;
@@ -145,6 +155,7 @@ function tryFlattenImageSmask(
   dict: string,
   streamData: Uint8Array | null,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
+  backdropRgb: readonly [number, number, number],
 ): { dict: string; streamData: Uint8Array | null } | null {
   if (!streamData) return null;
   const smaskRef = /\/SMask\s+(\d+)\s+\d+\s+R\b/.exec(dict)?.[1];
@@ -168,12 +179,13 @@ function tryFlattenImageSmask(
   ) {
     return null;
   }
-  const composited = compositeSmaskOverWhite(
+  const composited = compositeSmaskOverBackdrop(
     baseDec.pixels,
     alphaDec.pixels,
     baseDec.width,
     baseDec.height,
     baseDec.channels,
+    backdropRgb,
   );
   const deflated = zlibDeflateSync(composited);
   let outDict = stripBalancedPdfDictEntry(dict, "/SMask").text;
@@ -184,9 +196,9 @@ function tryFlattenImageSmask(
 }
 
 /**
- * Safely flattens transparency by compositing Image XObject `/SMask` over white.
- * Leaves non-compositable transparency (`/ca`, `/CA`, `/BM`, `/S /Transparency`) intact
- * and reports them in `warnings` rather than turning transparent regions black (#759, #798).
+ * Safely flattens transparency by compositing Image XObject `/SMask` over its detected solid
+ * backdrop color (#759, #798, #1033). Leaves non-compositable transparency or ambiguous backdrops
+ * intact and reports them in `warnings` rather than creating black or white boxes.
  */
 export function flattenPdfTransparency(pdfBytes: Uint8Array): {
   bytes: Uint8Array;
@@ -198,12 +210,17 @@ export function flattenPdfTransparency(pdfBytes: Uint8Array): {
   const warnings: string[] = [];
   const bytes = rebuildPdfWithTransform(pdfBytes, (id, dict, streamData, objMap) => {
     if (/\/SMask\s+\d+\s+\d+\s+R\b/.test(dict) && /\/Subtype\s*\/Image\b/.test(dict)) {
-      const flat = tryFlattenImageSmask(dict, streamData, objMap);
-      if (flat) {
-        flattenedCount += 1;
-        return flat;
+      const bd = detectImageBackdrop(id, objMap);
+      if (bd.kind === "unknown") {
+        warnings.push(`Object ${id}: ${bd.reason}; /SMask kept intact.`);
+      } else {
+        const flat = tryFlattenImageSmask(dict, streamData, objMap, bd.rgb);
+        if (flat) {
+          flattenedCount += 1;
+          return flat;
+        }
+        warnings.push(`Object ${id}: unsupported /SMask image format left unflattened.`);
       }
-      warnings.push(`Object ${id}: unsupported /SMask image format left unflattened.`);
     }
     if (
       /\/(?:ca|CA)\s+(?:0?\.\d+|0)\b|\/BM\s*\/(?!Normal\b|Compatible\b)|\/S\s*\/Transparency\b/.test(
@@ -222,17 +239,6 @@ export function flattenPdfTransparency(pdfBytes: Uint8Array): {
     remainingFindings: auditPdfTransparency(bytes).length,
     warnings,
   };
-}
-
-function rgbToGrayVal(r: number, g: number, b: number): number {
-  return Math.max(0, Math.min(1, 0.2126 * r + 0.7152 * g + 0.0722 * b));
-}
-
-function rgbToCmykVals(r: number, g: number, b: number): readonly [number, number, number, number] {
-  const k = 1 - Math.max(r, g, b);
-  if (k >= 0.9999) return [0, 0, 0, 1];
-  const denom = 1 - k;
-  return [(1 - r - k) / denom, (1 - g - k) / denom, (1 - b - k) / denom, k];
 }
 
 function convertImageColorSpace(
@@ -270,27 +276,6 @@ function convertImageColorSpace(
   return { dict: outDict, streamData: zlibDeflateSync(out) };
 }
 
-function convertStreamOperators(
-  text: string,
-  target: "grayscale" | "cmyk",
-): { text: string; count: number } {
-  let count = 0;
-  const rgbOpRe = /([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+(rg|RG|sc|SC|scn|SCN)\b/g;
-  const next = text.replace(rgbOpRe, (_m, rs: string, gs: string, bs: string, op: string) => {
-    const r = Number.parseFloat(rs);
-    const g = Number.parseFloat(gs);
-    const b = Number.parseFloat(bs);
-    const isStroke = op === "RG" || op === "SC" || op === "SCN";
-    count += 1;
-    if (target === "grayscale") {
-      return `${rgbToGrayVal(r, g, b).toFixed(3)} ${isStroke ? "G" : "g"}`;
-    }
-    const [c, m, y, k] = rgbToCmykVals(r, g, b);
-    return `${c.toFixed(3)} ${m.toFixed(3)} ${y.toFixed(3)} ${k.toFixed(3)} ${isStroke ? "K" : "k"}`;
-  });
-  return { text: next, count };
-}
-
 function convertContentStreamColor(
   id: number,
   dict: string,
@@ -319,9 +304,34 @@ function convertContentStreamColor(
   };
 }
 
+function convertImageEntry(
+  id: number,
+  dict: string,
+  streamData: Uint8Array,
+  target: "grayscale" | "cmyk",
+  warnings: string[],
+): { dict: string; streamData: Uint8Array; converted: number; unconverted: number } {
+  if (/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
+    return { dict, streamData, converted: 0, unconverted: 0 };
+  }
+  if (target === "cmyk" && /\/ColorSpace\s*\/DeviceCMYK\b/.test(dict)) {
+    return { dict, streamData, converted: 0, unconverted: 0 };
+  }
+  if (!/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) {
+    const cs = /\/ColorSpace\s*(\/[A-Za-z0-9]+|\[[^\]]*\]|\d+\s+\d+\s+R)/.exec(dict)?.[1];
+    warnings.push(`Object ${id}: image color space ${cs ?? "unknown"} left unconverted.`);
+    return { dict, streamData, converted: 0, unconverted: 1 };
+  }
+  const imgRes = convertImageColorSpace(dict, streamData, target);
+  if (imgRes) return { ...imgRes, converted: 1, unconverted: 0 };
+  warnings.push(`Object ${id}: image color space could not be converted.`);
+  return { dict, streamData, converted: 0, unconverted: 1 };
+}
+
 /**
- * Converts RGB operators (including `/FlateDecode` content streams) and 8-bpc `/DeviceRGB`
- * Image XObjects to Grayscale or CMYK, reporting unconverted streams/spaces (#759, #825).
+ * Converts RGB operators ONLY in page/form content streams (leaving embedded files, fonts, and
+ * metadata byte-for-byte untouched) and converts 8-bpc `/DeviceRGB` Image XObjects to Grayscale
+ * or CMYK, reporting unconverted ICC/Indexed/shading objects (#759, #825, #1030).
  */
 export function convertPdfColorSpace(
   pdfBytes: Uint8Array,
@@ -335,21 +345,22 @@ export function convertPdfColorSpace(
   let convertedOperatorCount = 0;
   let unconvertedCount = 0;
   const warnings: string[] = [];
+  let contentStreamIds: Set<number> | null = null;
 
-  const bytes = rebuildPdfWithTransform(pdfBytes, (id, dict, streamData) => {
-    if (!streamData) return { dict, streamData };
-    if (/\/Subtype\s*\/Image\b/.test(dict)) {
-      if (!/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) return { dict, streamData };
-      const imgRes = convertImageColorSpace(dict, streamData, target);
-      if (imgRes) {
-        convertedOperatorCount += 1;
-        return imgRes;
-      }
+  const bytes = rebuildPdfWithTransform(pdfBytes, (id, dict, streamData, objMap) => {
+    if (!contentStreamIds) contentStreamIds = collectContentStreamIds(objMap);
+    if (/\/ShadingType\s+\d+\b/.test(dict) && !/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
       unconvertedCount += 1;
-      warnings.push(`Object ${id}: image color space could not be converted.`);
+      warnings.push(`Object ${id}: shading (gradient) left unconverted.`);
       return { dict, streamData };
     }
-    const res = convertContentStreamColor(id, dict, streamData, target, warnings);
+    if (!streamData) return { dict, streamData };
+    const res = /\/Subtype\s*\/Image\b/.test(dict)
+      ? convertImageEntry(id, dict, streamData, target, warnings)
+      : contentStreamIds.has(id)
+        ? convertContentStreamColor(id, dict, streamData, target, warnings)
+        : null;
+    if (!res) return { dict, streamData };
     convertedOperatorCount += res.converted;
     unconvertedCount += res.unconverted;
     return { dict: res.dict, streamData: res.streamData };

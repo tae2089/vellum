@@ -51,42 +51,123 @@ fn needs_pdf_normalization(annot: &Annotation) -> bool {
     }
 }
 
-fn norm_rect(rect: Rect, pw: f32, ph: f32) -> Rect {
-    let x1 = rect.x;
-    let x2 = rect.x + rect.width;
-    let y_bottom = rect.y;
-    let y_top = rect.y + rect.height;
-    let nx = (x1 / pw).clamp(0.0, 1.0);
-    let ny = ((ph - y_top) / ph).clamp(0.0, 1.0);
-    let nw = ((x2 - x1) / pw).clamp(0.0, 1.0 - nx);
-    let nh = ((y_top - y_bottom) / ph).clamp(0.0, 1.0 - ny);
+pub(crate) fn normalize_stroke_width(w: &mut f32, page_width: f32) {
+    if *w >= 1.0 && page_width > 0.0 {
+        *w = (*w / page_width).clamp(0.0, 1.0);
+    }
+}
+
+pub(crate) fn width_to_pdf_pt(w: f32, page_width: f32) -> f32 {
+    if w > 0.0 && w < 1.0 && page_width > 0.0 {
+        w * page_width
+    } else {
+        w
+    }
+}
+
+/// PDF page geometry for mapping between normalized display `[0..1]` space and PDF user space (#1029).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfPageGeometry {
+    pub crop_box: [f32; 4],
+    pub rotation: u16,
+}
+
+impl PdfPageGeometry {
+    pub fn from_size(width: f32, height: f32) -> Self {
+        Self {
+            crop_box: [0.0, 0.0, width, height],
+            rotation: 0,
+        }
+    }
+}
+
+fn norm_point_geom(pt: Point, geom: PdfPageGeometry) -> Point {
+    let [cx0, cy0, cx1, cy1] = geom.crop_box;
+    let cw = (cx1 - cx0).max(1e-3);
+    let ch = (cy1 - cy0).max(1e-3);
+    let (dx, dy) = match geom.rotation % 360 {
+        90 => ((pt.y - cy0) / ch, (pt.x - cx0) / cw),
+        180 => ((cx1 - pt.x) / cw, (pt.y - cy0) / ch),
+        270 => ((cy1 - pt.y) / ch, (cx1 - pt.x) / cw),
+        _ => ((pt.x - cx0) / cw, (cy1 - pt.y) / ch),
+    };
+    Point {
+        x: dx.clamp(0.0, 1.0),
+        y: dy.clamp(0.0, 1.0),
+    }
+}
+
+pub(crate) fn denorm_point_geom(pt: Point, geom: PdfPageGeometry) -> Point {
+    let [cx0, cy0, cx1, cy1] = geom.crop_box;
+    let cw = cx1 - cx0;
+    let ch = cy1 - cy0;
+    let (px, py) = match geom.rotation % 360 {
+        90 => (cx0 + pt.y * cw, cy0 + pt.x * ch),
+        180 => (cx1 - pt.x * cw, cy0 + pt.y * ch),
+        270 => (cx1 - pt.y * cw, cy1 - pt.x * ch),
+        _ => (cx0 + pt.x * cw, cy1 - pt.y * ch),
+    };
+    Point { x: px, y: py }
+}
+
+pub(crate) fn denorm_rect_geom(rect: Rect, geom: PdfPageGeometry) -> (f32, f32, f32, f32) {
+    let p1 = denorm_point_geom(
+        Point {
+            x: rect.x,
+            y: rect.y,
+        },
+        geom,
+    );
+    let p2 = denorm_point_geom(
+        Point {
+            x: rect.x + rect.width,
+            y: rect.y + rect.height,
+        },
+        geom,
+    );
+    (
+        p1.x.min(p2.x),
+        p1.y.min(p2.y),
+        p1.x.max(p2.x),
+        p1.y.max(p2.y),
+    )
+}
+
+fn norm_rect_geom(rect: Rect, geom: PdfPageGeometry) -> Rect {
+    let p1 = norm_point_geom(
+        Point {
+            x: rect.x,
+            y: rect.y,
+        },
+        geom,
+    );
+    let p2 = norm_point_geom(
+        Point {
+            x: rect.x + rect.width,
+            y: rect.y + rect.height,
+        },
+        geom,
+    );
+    let (x1, x2) = (p1.x.min(p2.x), p1.x.max(p2.x));
+    let (y1, y2) = (p1.y.min(p2.y), p1.y.max(p2.y));
     Rect {
-        x: nx,
-        y: ny,
-        width: nw,
-        height: nh,
+        x: x1,
+        y: y1,
+        width: x2 - x1,
+        height: y2 - y1,
     }
 }
 
-fn norm_point(pt: Point, pw: f32, ph: f32) -> Point {
-    Point {
-        x: (pt.x / pw).clamp(0.0, 1.0),
-        y: ((ph - pt.y) / ph).clamp(0.0, 1.0),
-    }
-}
-
-pub(crate) fn denorm_rect(rect: Rect, pw: f32, ph: f32) -> (f32, f32, f32, f32) {
-    let x1 = rect.x * pw;
-    let x2 = (rect.x + rect.width) * pw;
-    let y_bottom = ph - (rect.y + rect.height) * ph;
-    let y_top = ph - rect.y * ph;
-    (x1, y_bottom, x2, y_top)
-}
-
-pub(crate) fn denorm_point(pt: Point, pw: f32, ph: f32) -> Point {
-    Point {
-        x: pt.x * pw,
-        y: ph - pt.y * ph,
+fn normalize_kind_stroke_widths(kind: &mut AnnotationKind, page_width: f32) {
+    match kind {
+        AnnotationKind::Rectangle { stroke_width, .. }
+        | AnnotationKind::Cloud { stroke_width }
+        | AnnotationKind::Ink { stroke_width, .. }
+        | AnnotationKind::Arrow { stroke_width, .. }
+        | AnnotationKind::Polygon { stroke_width, .. } => {
+            normalize_stroke_width(stroke_width, page_width);
+        }
+        _ => {}
     }
 }
 
@@ -95,37 +176,53 @@ pub(crate) fn normalize_annotation_coords(
     page_width: f32,
     page_height: f32,
 ) {
-    if page_width <= 0.0 || page_height <= 0.0 || !needs_pdf_normalization(annot) {
+    normalize_annotation_coords_geom(annot, PdfPageGeometry::from_size(page_width, page_height));
+}
+
+pub(crate) fn normalize_annotation_coords_geom(annot: &mut Annotation, geom: PdfPageGeometry) {
+    let [cx0, cy0, cx1, cy1] = geom.crop_box;
+    let pw = cx1 - cx0;
+    let ph = cy1 - cy0;
+    if pw <= 0.0 || ph <= 0.0 {
         return;
     }
-    annot.rect = norm_rect(annot.rect, page_width, page_height);
+    let visual_w = if matches!(geom.rotation % 360, 90 | 270) {
+        ph
+    } else {
+        pw
+    };
+    normalize_kind_stroke_widths(&mut annot.kind, visual_w);
+    if !needs_pdf_normalization(annot) {
+        return;
+    }
+    annot.rect = norm_rect_geom(annot.rect, geom);
     match &mut annot.kind {
         AnnotationKind::Highlight { quads }
         | AnnotationKind::Underline { quads }
         | AnnotationKind::StrikeOut { quads } => {
             for q in quads {
-                *q = norm_rect(*q, page_width, page_height);
+                *q = norm_rect_geom(*q, geom);
             }
         }
         AnnotationKind::Ink { strokes, .. } => {
             for stroke in strokes {
                 for pt in stroke {
-                    *pt = norm_point(*pt, page_width, page_height);
+                    *pt = norm_point_geom(*pt, geom);
                 }
             }
         }
         AnnotationKind::Arrow { start, end, .. } => {
-            *start = norm_point(*start, page_width, page_height);
-            *end = norm_point(*end, page_width, page_height);
+            *start = norm_point_geom(*start, geom);
+            *end = norm_point_geom(*end, geom);
         }
         AnnotationKind::Polygon { vertices, .. } => {
             for pt in vertices {
-                *pt = norm_point(*pt, page_width, page_height);
+                *pt = norm_point_geom(*pt, geom);
             }
         }
         AnnotationKind::Callout { anchor, knee, .. } => {
-            *anchor = norm_point(*anchor, page_width, page_height);
-            *knee = norm_point(*knee, page_width, page_height);
+            *anchor = norm_point_geom(*anchor, geom);
+            *knee = norm_point_geom(*knee, geom);
         }
         _ => {}
     }

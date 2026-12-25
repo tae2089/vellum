@@ -5,13 +5,17 @@ import type {
   AnnotationStatus,
 } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
+import {
+  clamp01,
+  getPageGeom,
+  hasCustomPageGeometry,
+  normalizeXfdfBodyForPageSizes,
+  normalizeXfdfForPageSizes,
+  type PageGeom,
+  widthToPdfPt,
+} from "./annotation-store-xfdf-norm.js";
 
-const DEFAULT_PAGE_W = 612;
-const DEFAULT_PAGE_H = 792;
-
-function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
+export { hasCustomPageGeometry, normalizeXfdfBodyForPageSizes, normalizeXfdfForPageSizes };
 
 export function rotatePointCw(pt: AnnotationPoint, deg: 90 | 180 | 270): AnnotationPoint {
   if (deg === 90) return { x: clamp01(1 - pt.y), y: clamp01(pt.x) };
@@ -71,13 +75,6 @@ export function rotateAnnotationCoords(annot: Annotation, deg: 90 | 180 | 270): 
   }
 }
 
-function getPageDim(pages: PageInfo[], pageIndex: number): { width: number; height: number } {
-  const p = pages[pageIndex];
-  return p && p.width > 0 && p.height > 0
-    ? { width: p.width, height: p.height }
-    : { width: DEFAULT_PAGE_W, height: DEFAULT_PAGE_H };
-}
-
 function escapeXml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -99,7 +96,18 @@ export function formatXfdfDate(raw: string): string {
   const t = raw.trim();
   if (t.startsWith("D:")) return t;
   const digits = t.replaceAll(/\D/g, "");
-  if (digits.length >= 14) return `D:${digits.slice(0, 14)}Z`;
+  if (digits.length >= 14) {
+    const tail = t.length >= 19 ? t.slice(19) : "";
+    const tzMatch = /^([Zz]|[+-]\d{2}:?\d{2})/.exec(tail.trim());
+    if (tzMatch?.[1]) {
+      const tz = tzMatch[1];
+      if (tz === "Z" || tz === "z") return `D:${digits.slice(0, 14)}Z`;
+      const sign = tz[0];
+      const tzDigits = tz.slice(1).replaceAll(":", "");
+      return `D:${digits.slice(0, 14)}${sign}${tzDigits.slice(0, 2)}'${tzDigits.slice(2, 4)}'`;
+    }
+    return `D:${digits.slice(0, 14)}Z`;
+  }
   return t;
 }
 
@@ -107,17 +115,25 @@ function statusToXfdf(status: AnnotationStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function denormRect(r: AnnotationRect, pw: number, ph: number) {
-  return {
-    x1: r.x * pw,
-    x2: (r.x + r.width) * pw,
-    yBottom: ph - (r.y + r.height) * ph,
-    yTop: ph - r.y * ph,
-  };
+function denormPoint(p: AnnotationPoint, geom: PageGeom): { x: number; y: number } {
+  const [cx0, cy0, cx1, cy1] = geom.cropBox;
+  const cw = cx1 - cx0;
+  const ch = cy1 - cy0;
+  if (geom.rotation === 90) return { x: cx0 + p.y * cw, y: cy0 + p.x * ch };
+  if (geom.rotation === 180) return { x: cx1 - p.x * cw, y: cy0 + p.y * ch };
+  if (geom.rotation === 270) return { x: cx1 - p.y * cw, y: cy1 - p.x * ch };
+  return { x: cx0 + p.x * cw, y: cy1 - p.y * ch };
 }
 
-function denormPoint(p: AnnotationPoint, pw: number, ph: number) {
-  return { x: p.x * pw, y: ph - p.y * ph };
+function denormRect(r: AnnotationRect, geom: PageGeom) {
+  const p1 = denormPoint({ x: r.x, y: r.y }, geom);
+  const p2 = denormPoint({ x: r.x + r.width, y: r.y + r.height }, geom);
+  return {
+    x1: Math.min(p1.x, p2.x),
+    x2: Math.max(p1.x, p2.x),
+    yBottom: Math.min(p1.y, p2.y),
+    yTop: Math.max(p1.y, p2.y),
+  };
 }
 
 function tagForKind(kind: Annotation["kind"]): string {
@@ -132,7 +148,8 @@ function tagForKind(kind: Annotation["kind"]): string {
   return kind.type;
 }
 
-function serializeBody(tag: string, kind: Annotation["kind"], pw: number, ph: number): string {
+function serializeBody(tag: string, kind: Annotation["kind"], geom: PageGeom): string {
+  const vw = geom.visualW;
   switch (kind.type) {
     case "highlight":
     case "underline":
@@ -140,7 +157,7 @@ function serializeBody(tag: string, kind: Annotation["kind"], pw: number, ph: nu
       if (kind.quads.length === 0) return " />\n";
       const coords = kind.quads
         .map((q) => {
-          const d = denormRect(q, pw, ph);
+          const d = denormRect(q, geom);
           return `${d.x1.toFixed(4)},${d.yTop.toFixed(4)},${d.x2.toFixed(4)},${d.yTop.toFixed(4)},${d.x1.toFixed(4)},${d.yBottom.toFixed(4)},${d.x2.toFixed(4)},${d.yBottom.toFixed(4)}`;
         })
         .join(",");
@@ -148,23 +165,23 @@ function serializeBody(tag: string, kind: Annotation["kind"], pw: number, ph: nu
     }
     case "rectangle": {
       const fill = kind.fill ? ` interior-color="${toHexRgb(kind.fill)}"` : "";
-      return ` width="${kind.strokeWidth.toFixed(4)}"${fill} />\n`;
+      return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"${fill} />\n`;
     }
     case "cloud":
-      return ` style="cloudy" width="${kind.strokeWidth.toFixed(4)}" />\n`;
+      return ` style="cloudy" width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}" />\n`;
     case "arrow": {
-      const s = denormPoint(kind.start, pw, ph);
-      const e = denormPoint(kind.end, pw, ph);
-      return ` start="${s.x.toFixed(4)},${s.y.toFixed(4)}" end="${e.x.toFixed(4)},${e.y.toFixed(4)}" head="OpenArrow" width="${kind.strokeWidth.toFixed(4)}" />\n`;
+      const s = denormPoint(kind.start, geom);
+      const e = denormPoint(kind.end, geom);
+      return ` start="${s.x.toFixed(4)},${s.y.toFixed(4)}" end="${e.x.toFixed(4)},${e.y.toFixed(4)}" head="OpenArrow" width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}" />\n`;
     }
     case "polygon": {
       const verts = kind.vertices
         .map((v) => {
-          const p = denormPoint(v, pw, ph);
+          const p = denormPoint(v, geom);
           return `${p.x.toFixed(4)},${p.y.toFixed(4)}`;
         })
         .join(";");
-      return ` width="${kind.strokeWidth.toFixed(4)}"><vertices>${verts}</vertices></${tag}>\n`;
+      return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"><vertices>${verts}</vertices></${tag}>\n`;
     }
     case "ink": {
       const gestures = kind.strokes
@@ -172,23 +189,27 @@ function serializeBody(tag: string, kind: Annotation["kind"], pw: number, ph: nu
           (s) =>
             `<gesture>${s
               .map((pt) => {
-                const p = denormPoint(pt, pw, ph);
+                const p = denormPoint(pt, geom);
                 return `${p.x.toFixed(4)},${p.y.toFixed(4)}`;
               })
               .join(";")}</gesture>`,
         )
         .join("");
-      return ` width="${kind.strokeWidth.toFixed(4)}"><inklist>${gestures}</inklist></${tag}>\n`;
+      return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"><inklist>${gestures}</inklist></${tag}>\n`;
     }
     case "freeText":
       return ` fontsize="${kind.fontSize.toFixed(2)}"><contents>${escapeXml(kind.text)}</contents></${tag}>\n`;
     case "callout": {
-      const a = denormPoint(kind.anchor, pw, ph);
-      const k = denormPoint(kind.knee, pw, ph);
+      const a = denormPoint(kind.anchor, geom);
+      const k = denormPoint(kind.knee, geom);
       return ` intent="FreeTextCallout" callout="${a.x.toFixed(4)},${a.y.toFixed(4)},${k.x.toFixed(4)},${k.y.toFixed(4)}"><contents>${escapeXml(kind.text)}</contents></${tag}>\n`;
     }
     case "note":
       return `><contents>${escapeXml(kind.contents)}</contents></${tag}>\n`;
+    case "redact":
+      return kind.overlayText
+        ? `><contents>${escapeXml(kind.overlayText)}</contents></${tag}>\n`
+        : " />\n";
     case "watermark":
       return ` wm-opacity="${kind.opacity.toFixed(2)}" rotation="${kind.rotationDeg.toFixed(2)}"><contents>${escapeXml(kind.text)}</contents></${tag}>\n`;
     case "stamp": {
@@ -207,8 +228,9 @@ function serializeBody(tag: string, kind: Annotation["kind"], pw: number, ph: nu
 }
 
 /**
- * Serializes annotations to ISO XFDF XML with PDF bottom-left point coordinates (#516, #518).
- * Used when the prebuilt Rust WASM module does not yet export `_vellum_rs_store_export_xfdf_with_page_sizes`.
+ * Serializes annotations to ISO XFDF XML with PDF bottom-left point coordinates,
+ * honoring page `/CropBox`, `/Rotate`, timezone offsets, redact overlay text, and
+ * point-unit stroke widths (#516, #518, #1021, #1029, #1032).
  */
 export function serializeAnnotationsToPdfXfdf(
   annotations: Annotation[],
@@ -220,9 +242,9 @@ export function serializeAnnotationsToPdfXfdf(
     "  <annots>",
   ];
   for (const a of annotations) {
-    const { width: pw, height: ph } = getPageDim(pages, a.pageIndex);
+    const geom = getPageGeom(pages, a.pageIndex);
     const tag = tagForKind(a.kind);
-    const d = denormRect(a.rect, pw, ph);
+    const d = denormRect(a.rect, geom);
     let attrs = `page="${a.pageIndex}" name="${escapeXml(a.id)}" rect="${d.x1.toFixed(4)},${d.yBottom.toFixed(4)},${d.x2.toFixed(4)},${d.yTop.toFixed(4)}" color="${toHexRgb(a.color)}" opacity="${(a.color.a / 255).toFixed(2)}"`;
     if (a.author) attrs += ` title="${escapeXml(a.author)}"`;
     if (a.createdAt?.trim()) {
@@ -231,97 +253,8 @@ export function serializeAnnotationsToPdfXfdf(
     }
     if (a.inReplyTo) attrs += ` inreplyto="${escapeXml(a.inReplyTo)}"`;
     if (a.status) attrs += ` state="${statusToXfdf(a.status)}"`;
-    lines.push(`    <${tag} ${attrs}${serializeBody(tag, a.kind, pw, ph).trimEnd()}`);
+    lines.push(`    <${tag} ${attrs}${serializeBody(tag, a.kind, geom).trimEnd()}`);
   }
   lines.push("  </annots>", "</xfdf>", "");
   return lines.join("\n");
-}
-
-function normNums(raw: string, pw: number, ph: number, isQuad: boolean): string {
-  const nums = raw
-    .split(",")
-    .map((s) => Number.parseFloat(s.trim()))
-    .filter(Number.isFinite);
-  if (nums.length < 4 || !nums.some((n) => n > 2)) return raw;
-  const mapped = nums.map((n, i) => (i % 2 === 0 ? clamp01(n / pw) : clamp01((ph - n) / ph)));
-  if (!isQuad && mapped.length === 4) {
-    const x1 = Math.min(mapped[0], mapped[2]);
-    const y1 = Math.min(mapped[1], mapped[3]);
-    const x2 = Math.max(mapped[0], mapped[2]);
-    const y2 = Math.max(mapped[1], mapped[3]);
-    return [x1, y1, x2, y2].map((v) => v.toFixed(6)).join(",");
-  }
-  return mapped.map((v) => v.toFixed(6)).join(",");
-}
-
-function normPairList(raw: string, pw: number, ph: number): string {
-  const pairs = raw.split(";").filter((s) => s.trim().length > 0);
-  const parsed = pairs.map((p) => p.split(",").map((s) => Number.parseFloat(s.trim())));
-  if (!parsed.some((p) => p.length === 2 && ((p[0] ?? 0) > 2 || (p[1] ?? 0) > 2))) return raw;
-  return parsed
-    .map((p) => {
-      if (p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return "";
-      return `${clamp01(p[0] / pw).toFixed(6)},${clamp01((ph - p[1]) / ph).toFixed(6)}`;
-    })
-    .filter(Boolean)
-    .join(";");
-}
-
-/**
- * Pre-normalizes PDF-point XFDF coordinates per page into top-down `[0..1]` space for
- * prebuilt WASM builds that still assume Letter dimensions (#516).
- * Legacy `[0..1]` XFDF files are left untouched.
- */
-export function normalizeXfdfForPageSizes(xfdf: string, pages: PageInfo[]): string {
-  return xfdf.replace(
-    /<(highlight|underline|strikeout|square|line|polyline|polygon|ink|freetext|text|redact|watermark|stamp)\b([^>]*?)(\/?)>/g,
-    (full, _tag: string, rawAttrs: string, selfClose: string) => {
-      const pageMatch = /\bpage\s*=\s*["'](\d+)["']/.exec(rawAttrs);
-      if (!pageMatch) return full;
-      const pageIdx = Number.parseInt(pageMatch[1] ?? "0", 10);
-      const { width: pw, height: ph } = getPageDim(pages, pageIdx);
-      const nextAttrs = rawAttrs
-        .replace(/\brect\s*=\s*(["'])([^"']+)\1/, (_m, q: string, val: string) => {
-          const n = normNums(val, pw, ph, false);
-          return `rect=${q}${n}${q}`;
-        })
-        .replace(/\bcoords\s*=\s*(["'])([^"']+)\1/, (_m, q: string, val: string) => {
-          const n = normNums(val, pw, ph, true);
-          return `coords=${q}${n}${q}`;
-        })
-        .replace(
-          /\b(start|end|callout)\s*=\s*(["'])([^"']+)\2/,
-          (_m, name: string, q: string, val: string) => {
-            const nums = val.split(",").map((s) => Number.parseFloat(s.trim()));
-            if (nums.length < 2 || !nums.some((v) => v > 2)) return `${name}=${q}${val}${q}`;
-            const out = nums
-              .map((v, i) => (i % 2 === 0 ? clamp01(v / pw) : clamp01((ph - v) / ph)).toFixed(6))
-              .join(",");
-            return `${name}=${q}${out}${q}`;
-          },
-        );
-      return `<${_tag}${nextAttrs}${selfClose}>`;
-    },
-  );
-}
-
-/** Normalizes `<vertices>` and `<gesture>` pairs inside elements referencing pages with PDF coords. */
-export function normalizeXfdfBodyForPageSizes(xfdf: string, pages: PageInfo[]): string {
-  const step1 = normalizeXfdfForPageSizes(xfdf, pages);
-  return step1.replace(
-    /<(polyline|polygon|line|ink)\b([^>]*page\s*=\s*["'](\d+)["'][^>]*)>([\s\S]*?)<\/\1>/g,
-    (full, tag: string, attrs: string, pageStr: string, body: string) => {
-      const { width: pw, height: ph } = getPageDim(pages, Number.parseInt(pageStr, 10));
-      const nextBody = body
-        .replace(
-          /<vertices>([\s\S]*?)<\/vertices>/g,
-          (_m, inner: string) => `<vertices>${normPairList(inner, pw, ph)}</vertices>`,
-        )
-        .replace(
-          /<gesture>([\s\S]*?)<\/gesture>/g,
-          (_m, inner: string) => `<gesture>${normPairList(inner, pw, ph)}</gesture>`,
-        );
-      return nextBody === body ? full : `<${tag}${attrs}>${nextBody}</${tag}>`;
-    },
-  );
 }
