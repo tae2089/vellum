@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { appendAcroFormFieldsToPdf } from "../form-pdf-writer.js";
+import { applyPdfLayerVisibility } from "../pdf-layers.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { extractPageTextObjects, replacePageTextObject } from "./pdfium-content-edit.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
@@ -82,6 +83,13 @@ export function handleContentEditWorkerRequest(
         );
       }
       return { id: request.id, ok: true, type: "createFormField", annotIndex: created.annotIndex };
+    }
+    case "setLayerVisibility": {
+      const { pdfium, docHandle } = runtime.requireDoc();
+      const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+      const updated = applyPdfLayerVisibility(saved, request.hiddenObjNums);
+      runtime.reloadPdfBytesPreservingState(updated);
+      return { id: request.id, ok: true, type: "setLayerVisibility" };
     }
     default:
       return null;

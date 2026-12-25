@@ -78,6 +78,7 @@ export type WorkerRequest =
     }
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
+  | { id: number; type: "setLayerVisibility"; hiddenObjNums: number[] }
   | { id: number; type: "verifySignatures" }
   | { id: number; type: "validateCompliance" }
   | { id: number; type: "optimizeDocument"; options?: PdfOptimizeOptions }
@@ -112,6 +113,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "replaceTextObject"; result: ReplaceTextObjectResult }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
+  | { id: number; ok: true; type: "setLayerVisibility" }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
   | { id: number; ok: true; type: "validateCompliance"; report: PdfComplianceReport }
   | {

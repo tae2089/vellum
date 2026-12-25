@@ -1,3 +1,12 @@
+import {
+  appendIncrementalObjectUpdate,
+  findBalancedDictRange,
+  rewriteLayerDefaultDict,
+  rewriteOcPropertiesDict,
+} from "./pdf-layer-writer.js";
+import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
+import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+
 export interface PdfLayer {
   id: string;
   name: string;
@@ -51,73 +60,56 @@ export class PdfLayerController {
   }
 }
 
-function bytesToLatin1String(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+const ESCAPE_MAP: Record<string, number> = {
+  n: 0x0a,
+  r: 0x0d,
+  t: 0x09,
+  b: 0x08,
+  f: 0x0c,
+};
+
+function readPdfEscape(text: string, slashIdx: number, out: number[]): number {
+  const next = text[slashIdx + 1] ?? "";
+  if (next === "\r" && text[slashIdx + 2] === "\n") return slashIdx + 3;
+  if (next === "\n" || next === "\r") return slashIdx + 2;
+  const mapped = ESCAPE_MAP[next];
+  if (mapped !== undefined) {
+    out.push(mapped);
+    return slashIdx + 2;
   }
-  return parts.join("");
-}
-
-function latin1StringToBytes(str: string): Uint8Array {
-  const out = new Uint8Array(str.length);
-  for (let i = 0; i < str.length; i++) {
-    out[i] = str.charCodeAt(i) & 0xff;
+  if (/[0-7]/.test(next)) {
+    const oct = /^[0-7]{1,3}/.exec(text.slice(slashIdx + 1))?.[0] ?? "";
+    out.push(Number.parseInt(oct, 8) & 0xff);
+    return slashIdx + 1 + oct.length;
   }
-  return out;
+  out.push((next.charCodeAt(0) || 0) & 0xff);
+  return slashIdx + 2;
 }
 
-function parseRefNumbers(text: string): number[] {
-  const refs = text.match(/\b(\d+)\s+0\s+R\b/g) ?? [];
-  return refs
-    .map((ref) => Number.parseInt(ref.split(/\s+/)[0] ?? "0", 10))
-    .filter((n) => Number.isFinite(n) && n > 0);
-}
-
-function findBalancedDictRange(
-  text: string,
-  openIdx: number,
-): { start: number; end: number } | null {
-  if (text[openIdx] !== "<" || text[openIdx + 1] !== "<") return null;
-  let depth = 0;
-  for (let i = openIdx; i < text.length - 1; i++) {
-    if (text[i] === "<" && text[i + 1] === "<") {
-      depth += 1;
-      i += 1;
-    } else if (text[i] === ">" && text[i + 1] === ">") {
-      depth -= 1;
-      i += 1;
-      if (depth === 0) {
-        return { start: openIdx, end: i + 1 };
-      }
+/** Parses a balanced PDF literal string handling escapes, nested parens, and UTF-16BE (#502). */
+function parseBalancedPdfLiteral(text: string, openParenIdx: number): string {
+  const out: number[] = [];
+  let depth = 1;
+  let i = openParenIdx + 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i] ?? "";
+    if (ch === "\\") {
+      i = readPdfEscape(text, i, out);
+      continue;
     }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+    out.push(ch.charCodeAt(0) & 0xff);
+    i += 1;
   }
-  return null;
-}
-
-function findOcPropertiesRange(text: string): { start: number; end: number } | null {
-  const markerIdx = text.indexOf("/OCProperties");
-  if (markerIdx === -1) return null;
-  const after = text.slice(markerIdx + "/OCProperties".length);
-  const wsLen = (/^\s*/.exec(after)?.[0] ?? "").length;
-  const valueStart = markerIdx + "/OCProperties".length + wsLen;
-
-  if (text.startsWith("<<", valueStart)) {
-    return findBalancedDictRange(text, valueStart);
+  const bytes = new Uint8Array(out);
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
-
-  const refMatch = /^(\d+)\s+0\s+R\b/.exec(text.slice(valueStart));
-  if (!refMatch?.[1]) return null;
-  const objNum = Number.parseInt(refMatch[1], 10);
-  const objRegex = new RegExp(`(?:^|\\r|\\n)${objNum}\\s+0\\s+obj\\b`);
-  const objMatch = objRegex.exec(text);
-  if (!objMatch) return null;
-
-  const objBodyStart = objMatch.index + objMatch[0].length;
-  const endObjIdx = text.indexOf("endobj", objBodyStart);
-  const openIdx = text.indexOf("<<", objBodyStart);
-  if (openIdx === -1 || (endObjIdx !== -1 && openIdx > endObjIdx)) return null;
-  return findBalancedDictRange(text, openIdx);
+  return decodeRawLatin1(bytes);
 }
 
 function decodeHexPdfString(hexRaw: string): string {
@@ -130,55 +122,181 @@ function decodeHexPdfString(hexRaw: string): string {
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
-  return bytesToLatin1String(bytes);
+  return decodeRawLatin1(bytes);
 }
 
-function decodePdfLiteralString(raw: string): string {
-  const bytes = latin1StringToBytes(raw);
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+function parseRefNumbers(text: string): number[] {
+  const refs = text.match(/\b(\d+)\s+\d+\s+R\b/g) ?? [];
+  return refs
+    .map((ref) => Number.parseInt(ref.split(/\s+/)[0] ?? "0", 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
+
+interface ResolvedOcContext {
+  rootObjNum: number;
+  ocTargetObjNum: number;
+  ocTargetGen: number;
+  ocTargetBody: string;
+  ocDictRange: { start: number; end: number };
+  ocDict: string;
+  dObjNum: number | null;
+  dObjGen: number;
+  dDict: string;
+}
+
+function buildObjMap(bytes: Uint8Array): Map<number, ParsedIndirectObject> {
+  const map = new Map<number, ParsedIndirectObject>();
+  for (const obj of parseIndirectObjects(bytes)) {
+    map.set(obj.objectNumber, obj);
   }
-  return raw;
+  return map;
+}
+
+function resolveRootObj(
+  bytes: Uint8Array,
+  objMap: Map<number, ParsedIndirectObject>,
+): ParsedIndirectObject | null {
+  const tailText = decodeRawLatin1(bytes.subarray(Math.max(0, bytes.byteLength - 4096)));
+  const rootMatches = [...tailText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)];
+  const lastRoot = rootMatches.at(-1)?.[1];
+  if (lastRoot) {
+    const obj = objMap.get(Number.parseInt(lastRoot, 10));
+    if (obj) return obj;
+  }
+  for (const obj of objMap.values()) {
+    if (/\/Type\s*\/Catalog\b/.test(decodeRawLatin1(obj.bodyBytes))) return obj;
+  }
+  return null;
+}
+
+function findOcHostObj(
+  root: ParsedIndirectObject | null,
+  objMap: Map<number, ParsedIndirectObject>,
+): ParsedIndirectObject | null {
+  if (root && decodeRawLatin1(root.bodyBytes).includes("/OCProperties")) return root;
+  let found: ParsedIndirectObject | null = null;
+  for (const obj of objMap.values()) {
+    if (decodeRawLatin1(obj.bodyBytes).includes("/OCProperties")) found = obj;
+  }
+  return found;
+}
+
+function resolveOcTarget(
+  hostObj: ParsedIndirectObject,
+  objMap: Map<number, ParsedIndirectObject>,
+): Pick<
+  ResolvedOcContext,
+  "ocTargetObjNum" | "ocTargetGen" | "ocTargetBody" | "ocDictRange" | "ocDict"
+> | null {
+  const hostText = decodeRawLatin1(hostObj.bodyBytes);
+  const marker = /\/OCProperties\s*/.exec(hostText);
+  if (!marker) return null;
+  const valStart = marker.index + marker[0].length;
+  if (hostText.startsWith("<<", valStart)) {
+    const ocDictRange = findBalancedDictRange(hostText, valStart);
+    if (!ocDictRange) return null;
+    return {
+      ocTargetObjNum: hostObj.objectNumber,
+      ocTargetGen: hostObj.generationNumber,
+      ocTargetBody: hostText,
+      ocDictRange,
+      ocDict: hostText.slice(ocDictRange.start, ocDictRange.end),
+    };
+  }
+  const refMatch = /^(\d+)\s+\d+\s+R\b/.exec(hostText.slice(valStart));
+  if (!refMatch?.[1]) return null;
+  const ocObj = objMap.get(Number.parseInt(refMatch[1], 10));
+  if (!ocObj) return null;
+  const ocTargetBody = decodeRawLatin1(ocObj.bodyBytes);
+  const openIdx = ocTargetBody.indexOf("<<");
+  const ocDictRange = openIdx === -1 ? null : findBalancedDictRange(ocTargetBody, openIdx);
+  if (!ocDictRange) return null;
+  return {
+    ocTargetObjNum: ocObj.objectNumber,
+    ocTargetGen: ocObj.generationNumber,
+    ocTargetBody,
+    ocDictRange,
+    ocDict: ocTargetBody.slice(ocDictRange.start, ocDictRange.end),
+  };
+}
+
+function resolveDefaultDict(
+  ocDict: string,
+  objMap: Map<number, ParsedIndirectObject>,
+): Pick<ResolvedOcContext, "dObjNum" | "dObjGen" | "dDict"> {
+  const dMatch = /\/D\s*/.exec(ocDict);
+  if (!dMatch) return { dObjNum: null, dObjGen: 0, dDict: ocDict };
+  const dStart = dMatch.index + dMatch[0].length;
+  if (ocDict.startsWith("<<", dStart)) {
+    const range = findBalancedDictRange(ocDict, dStart);
+    return {
+      dObjNum: null,
+      dObjGen: 0,
+      dDict: range ? ocDict.slice(range.start, range.end) : ocDict,
+    };
+  }
+  const dRef = /^(\d+)\s+\d+\s+R\b/.exec(ocDict.slice(dStart));
+  const dObj = dRef?.[1] ? objMap.get(Number.parseInt(dRef[1], 10)) : undefined;
+  if (!dObj) return { dObjNum: null, dObjGen: 0, dDict: ocDict };
+  return {
+    dObjNum: dObj.objectNumber,
+    dObjGen: dObj.generationNumber,
+    dDict: decodeRawLatin1(dObj.bodyBytes).trim(),
+  };
+}
+
+function resolveOcContext(
+  bytes: Uint8Array,
+  objMap: Map<number, ParsedIndirectObject>,
+): ResolvedOcContext | null {
+  const root = resolveRootObj(bytes, objMap);
+  const hostObj = findOcHostObj(root, objMap);
+  if (!hostObj) return null;
+  const target = resolveOcTarget(hostObj, objMap);
+  if (!target) return null;
+  return {
+    rootObjNum: root?.objectNumber ?? 1,
+    ...target,
+    ...resolveDefaultDict(target.ocDict, objMap),
+  };
 }
 
 function extractOcgName(objBody: string, objNum: number): string {
-  const literal = /\/Name\s*\(([^)]*)\)/.exec(objBody);
-  if (literal?.[1] !== undefined) {
-    return decodePdfLiteralString(literal[1]);
+  const keyMatch = /\/Name\s*([(<])/.exec(objBody);
+  if (!keyMatch?.[1]) return `Layer ${objNum}`;
+  const tokenIdx = keyMatch.index + keyMatch[0].length - 1;
+  if (keyMatch[1] === "(") {
+    return parseBalancedPdfLiteral(objBody, tokenIdx);
   }
-  const hex = /\/Name\s*<([0-9A-Fa-f\s]+)>/.exec(objBody);
-  if (hex?.[1] !== undefined) {
-    return decodeHexPdfString(hex[1]);
-  }
-  return `Layer ${objNum}`;
+  const closeIdx = objBody.indexOf(">", tokenIdx + 1);
+  if (closeIdx === -1) return `Layer ${objNum}`;
+  return decodeHexPdfString(objBody.slice(tokenIdx + 1, closeIdx));
 }
 
+/**
+ * Extracts OCG layers from the latest incremental Catalog/OCProperties/D/OCG objects,
+ * resolving indirect `/D` (#501) and full escaped/long `/Name` strings (#502, #508).
+ */
 export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
-  const text = bytesToLatin1String(bytes);
-  const ocRange = findOcPropertiesRange(text);
-  if (!ocRange) return [];
+  const objMap = buildObjMap(bytes);
+  const ctx = resolveOcContext(bytes, objMap);
+  if (!ctx) return [];
 
-  const ocDict = text.slice(ocRange.start, ocRange.end);
-  const ocgsMatch = /\/OCGs\s*\[([^\]]*)\]/s.exec(ocDict);
+  const ocgsMatch = /\/OCGs\s*\[([^\]]*)\]/s.exec(ctx.ocDict);
   const ocgNums = ocgsMatch?.[1] ? parseRefNumbers(ocgsMatch[1]) : [];
   if (ocgNums.length === 0) return [];
 
-  const dIdx = ocDict.indexOf("/D");
-  const dOpen = dIdx === -1 ? -1 : ocDict.indexOf("<<", dIdx);
-  const dRange = dOpen === -1 ? null : findBalancedDictRange(ocDict, dOpen);
-  const dDict = dRange ? ocDict.slice(dRange.start, dRange.end) : ocDict;
-
-  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(dDict)?.[1] ?? "ON";
-  const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(dDict);
+  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(ctx.dDict)?.[1] ?? "ON";
+  const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(ctx.dDict);
   const offSet = new Set(offMatch?.[1] ? parseRefNumbers(offMatch[1]) : []);
-  const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(dDict);
+  const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(ctx.dDict);
   const onSet = new Set(onMatch?.[1] ? parseRefNumbers(onMatch[1]) : []);
 
   const layers: PdfLayer[] = [];
   for (const objNum of ocgNums) {
-    const objRegex = new RegExp(`(?:^|\\r|\\n)${objNum}\\s+0\\s+obj\\b([\\s\\S]{0,600}?)endobj`);
-    const objMatch = objRegex.exec(text);
-    const body = objMatch?.[1] ?? "";
+    const ocgObj = objMap.get(objNum);
+    if (!ocgObj) continue;
+    const body = decodeRawLatin1(ocgObj.bodyBytes);
     if (!body.includes("/OCG")) continue;
 
     const visible =
@@ -194,28 +312,33 @@ export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
   return layers;
 }
 
+/**
+ * Updates OCG layer visibility using a valid PDF incremental update so `startxref`
+ * and object offsets remain exact (#500) and indirect `/D` is never duplicated (#501).
+ */
 export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number[]): Uint8Array {
-  const text = bytesToLatin1String(bytes);
-  const ocRange = findOcPropertiesRange(text);
-  if (!ocRange) return new Uint8Array(bytes);
+  const objMap = buildObjMap(bytes);
+  const ctx = resolveOcContext(bytes, objMap);
+  if (!ctx) return new Uint8Array(bytes);
 
-  const ocDict = text.slice(ocRange.start, ocRange.end);
-  const newOffStr = `/OFF [${hiddenObjNums.map((n) => `${n} 0 R`).join(" ")}]`;
-
-  let nextDict = ocDict;
-  if (/\/OFF\s*\[[^\]]*\]/s.test(nextDict)) {
-    nextDict = nextDict.replace(/\/OFF\s*\[[^\]]*\]/s, newOffStr);
-  } else if (/\/D\s*<</.test(nextDict)) {
-    nextDict = nextDict.replace(/\/D\s*<</, `/D << ${newOffStr} `);
-  } else {
-    nextDict = nextDict.replace(/>>$/, ` /D << ${newOffStr} >> >>`);
+  if (ctx.dObjNum !== null) {
+    const updatedDDict = rewriteLayerDefaultDict(ctx.dDict, hiddenObjNums);
+    return appendIncrementalObjectUpdate(
+      bytes,
+      ctx.dObjNum,
+      ctx.dObjGen,
+      updatedDDict,
+      ctx.rootObjNum,
+    );
   }
-  nextDict = nextDict.replace(/\/BaseState\s*\/OFF\b/, "/BaseState /ON");
 
-  const encoded = latin1StringToBytes(nextDict);
-  const out = new Uint8Array(bytes.byteLength - (ocRange.end - ocRange.start) + encoded.byteLength);
-  out.set(bytes.subarray(0, ocRange.start), 0);
-  out.set(encoded, ocRange.start);
-  out.set(bytes.subarray(ocRange.end), ocRange.start + encoded.byteLength);
-  return out;
+  const updatedOc = rewriteOcPropertiesDict(ctx.ocDict, hiddenObjNums);
+  const updatedBody = `${ctx.ocTargetBody.slice(0, ctx.ocDictRange.start)}${updatedOc}${ctx.ocTargetBody.slice(ctx.ocDictRange.end)}`;
+  return appendIncrementalObjectUpdate(
+    bytes,
+    ctx.ocTargetObjNum,
+    ctx.ocTargetGen,
+    updatedBody,
+    ctx.rootObjNum,
+  );
 }

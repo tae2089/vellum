@@ -351,6 +351,9 @@ export class VellumEngine {
     const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
     return fn.call(adapter, pageIndices);
   }
+  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
+    await this.requireAdapter().setLayerVisibility?.(hiddenObjNums);
+  }
   redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     return pdfOps.runGuardedRedactMatches(
       this.requireAdapter(),
