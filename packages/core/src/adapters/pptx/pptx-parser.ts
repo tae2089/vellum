@@ -1,5 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
+import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
   createZipReadBudget,
   listZipEntries,
@@ -377,5 +378,16 @@ export async function parsePptxArchive(
     );
   }
 
-  return { title, slideWidthPt: size.width, slideHeightPt: size.height, slides, media };
+  const warnings = collectUnrenderableMediaWarnings(
+    slides.flatMap((s) => s.images.map((img) => img.mediaPath)),
+    media,
+  );
+  return {
+    title,
+    slideWidthPt: size.width,
+    slideHeightPt: size.height,
+    slides,
+    media,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }

@@ -1,17 +1,25 @@
-import type { NormalizedRect, OutlineItem, PageLink, TextSpan } from "../../types.js";
+import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
-import { appendDocxNotes, pushDocxChartBlock } from "./docx-layout-extras.js";
+import {
+  appendDocxNotes,
+  createEmptyDocxPage,
+  layoutParagraphIntoLines,
+  pushDocxChartBlock,
+  pushLineArtifacts,
+} from "./docx-layout-extras.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxAlign,
   DocxChartBlock,
   DocxFootnote,
   DocxImageBlock,
+  DocxPageSetup,
   DocxParagraph,
   DocxParsedDocument,
+  DocxSectionBreak,
   DocxShapeBlock,
 } from "./docx-types.js";
-import { estimateTextWidth, type PositionedRun, toAlignedOffset, wrapRuns } from "./docx-wrap.js";
+import { estimateTextWidth, type PositionedRun } from "./docx-wrap.js";
 
 export { estimateTextWidth, type PositionedRun };
 
@@ -23,6 +31,7 @@ export interface LayoutLine {
   align: DocxAlign;
   runs: PositionedRun[];
   listMarker?: string;
+  listMarkerOffset?: number;
 }
 
 export interface LayoutCell {
@@ -65,6 +74,7 @@ export interface DocxLayoutPage {
   pageIndex: number;
   width: number;
   height: number;
+  pageSetup?: DocxPageSetup;
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];
@@ -81,100 +91,6 @@ export interface DocxLayoutResult {
   outline: OutlineItem[];
 }
 
-function isSafeExternalUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function pushLineArtifacts(
-  page: DocxLayoutPage,
-  line: LayoutLine,
-  textCursor: { value: number },
-  linkCounter: { value: number },
-): string {
-  const parts: string[] = [];
-  for (const run of line.runs) {
-    const rect: NormalizedRect = {
-      left: (line.x + run.x) / page.width,
-      top: line.y / page.height,
-      width: Math.max(0.002, run.width / page.width),
-      height: line.height / page.height,
-    };
-    page.spans.push({
-      text: run.text,
-      rect,
-      fontSize: run.style.fontSize,
-      charStart: textCursor.value,
-      charEnd: textCursor.value + run.text.length,
-    });
-    textCursor.value += run.text.length;
-    parts.push(run.text);
-
-    if (run.hyperlink && isSafeExternalUrl(run.hyperlink)) {
-      page.links.push({
-        id: `docx-link-${page.pageIndex}-${linkCounter.value++}`,
-        pageIndex: page.pageIndex,
-        rect,
-        uri: run.hyperlink,
-        destPageIndex: null,
-      });
-    }
-  }
-  textCursor.value += 1;
-  return parts.join("");
-}
-
-function createEmptyPage(pageIndex: number, width: number, height: number): DocxLayoutPage {
-  return {
-    pageIndex,
-    width,
-    height,
-    lines: [],
-    cells: [],
-    images: [],
-    shapes: [],
-    spans: [],
-    links: [],
-    fullText: "",
-  };
-}
-
-function layoutParagraphIntoLines(
-  para: DocxParagraph,
-  x: number,
-  y: number,
-  maxWidth: number,
-): { lines: LayoutLine[]; totalHeight: number } {
-  const markerOffset = para.listMarker ? 16 : 0;
-  const wrapped = wrapRuns(para.runs, maxWidth - para.indentLeft - markerOffset);
-  const lines: LayoutLine[] = [];
-  let curY = y;
-  wrapped.forEach((entry, idx) => {
-    const offset = toAlignedOffset(
-      para.align,
-      maxWidth - para.indentLeft - markerOffset,
-      entry.width,
-    );
-    lines.push({
-      x: x + para.indentLeft + markerOffset + offset,
-      y: curY,
-      width: entry.width,
-      height: entry.height,
-      align: para.align,
-      runs: entry.runs,
-      ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker } : {}),
-    });
-    curY += entry.height;
-  });
-  return { lines, totalHeight: curY - y };
-}
-
 interface LayoutState {
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
@@ -186,6 +102,7 @@ interface LayoutState {
   y: number;
   widthPt: number;
   heightPt: number;
+  pageSetup: DocxPageSetup;
   marginTop: number;
   marginLeft: number;
   contentWidth: number;
@@ -214,7 +131,7 @@ function advanceFlow(st: LayoutState): void {
 }
 
 function startNewPage(st: LayoutState): void {
-  st.current = createEmptyPage(st.pages.length, st.widthPt, st.heightPt);
+  st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, st.pageSetup);
   st.curTexts = [];
   st.textCursor.value = 0;
   st.pages.push(st.current);
@@ -326,13 +243,64 @@ function appendNotes(st: LayoutState, notes: DocxFootnote[]): void {
   );
 }
 
+function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
+  const next = brk.pageSetup;
+  const sameSize = next.widthPt === st.widthPt && next.heightPt === st.heightPt;
+  const colCount = Math.max(1, next.columnCount ?? 1);
+  const colGap = colCount > 1 ? 18 : 0;
+  const contentWidth = Math.max(100, next.widthPt - next.marginLeft - next.marginRight);
+  st.pageSetup = next;
+  st.widthPt = next.widthPt;
+  st.heightPt = next.heightPt;
+  st.marginTop = next.marginTop;
+  st.marginLeft = next.marginLeft;
+  st.contentWidth = contentWidth;
+  st.columnCount = colCount;
+  st.columnGap = colGap;
+  st.columnWidth = (contentWidth - colGap * (colCount - 1)) / colCount;
+  st.bottomLimit = next.heightPt - next.marginBottom;
+  if (!brk.continuous || !sameSize) {
+    startNewPage(st);
+  }
+}
+
+function dispatchDocxBlock(st: LayoutState, block: DocxParsedDocument["blocks"][number]): void {
+  if (block.kind === "pageBreak") startNewPage(st);
+  else if (block.kind === "sectionBreak") applySectionBreak(st, block);
+  else if (block.kind === "image") layoutImageBlock(st, block);
+  else if (block.kind === "shape") layoutShapeBlock(st, block);
+  else if (block.kind === "chart") layoutChartBlock(st, block);
+  else if (block.kind === "paragraph") layoutParagraphBlock(st, block);
+  else {
+    layoutDocxTable(block, {
+      startX: columnLeft(st),
+      getStartX: () => columnLeft(st),
+      contentWidth: st.columnWidth,
+      marginTop: st.marginTop,
+      bottomLimit: st.bottomLimit,
+      getY: () => st.y,
+      setY: (y) => {
+        st.y = y;
+      },
+      newPage: () => advanceFlow(st),
+      pushCell: (cell) => st.current.cells.push(cell),
+      recordLines: (lines) => {
+        for (const line of lines) {
+          st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
+        }
+      },
+      layoutParagraph: layoutParagraphIntoLines,
+    });
+  }
+}
+
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
   const columnCount = Math.max(1, doc.pageSetup.columnCount ?? 1);
   const columnGap = columnCount > 1 ? 18 : 0;
   const columnWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
-  const firstPage = createEmptyPage(0, widthPt, heightPt);
+  const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
   const firstTexts: string[] = [];
   const st: LayoutState = {
     pages: [firstPage],
@@ -345,6 +313,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     y: marginTop,
     widthPt,
     heightPt,
+    pageSetup: doc.pageSetup,
     marginTop,
     marginLeft,
     contentWidth,
@@ -357,34 +326,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     floatReserveWidth: 0,
   };
 
-  for (const block of doc.blocks) {
-    if (block.kind === "pageBreak") startNewPage(st);
-    else if (block.kind === "image") layoutImageBlock(st, block);
-    else if (block.kind === "shape") layoutShapeBlock(st, block);
-    else if (block.kind === "chart") layoutChartBlock(st, block);
-    else if (block.kind === "paragraph") layoutParagraphBlock(st, block);
-    else {
-      layoutDocxTable(block, {
-        startX: columnLeft(st),
-        getStartX: () => columnLeft(st),
-        contentWidth: st.columnWidth,
-        marginTop: st.marginTop,
-        bottomLimit: st.bottomLimit,
-        getY: () => st.y,
-        setY: (y) => {
-          st.y = y;
-        },
-        newPage: () => advanceFlow(st),
-        pushCell: (cell) => st.current.cells.push(cell),
-        recordLines: (lines) => {
-          for (const line of lines) {
-            st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
-          }
-        },
-        layoutParagraph: layoutParagraphIntoLines,
-      });
-    }
-  }
+  for (const block of doc.blocks) dispatchDocxBlock(st, block);
 
   appendNotes(st, [...(doc.footnotes ?? []), ...(doc.endnotes ?? [])]);
   for (let i = 0; i < st.pages.length; i++) {

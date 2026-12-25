@@ -31,6 +31,7 @@ export interface DocumentInfo {
   pageCount: number;
   pages: PageInfo[];
   outline: OutlineItem[];
+  warnings?: string[];
 }
 
 export interface RenderOptions {

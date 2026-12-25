@@ -29,6 +29,7 @@ export interface DocxParagraph {
   spaceAfter: number;
   listMarker?: string;
   pageBreakBefore?: boolean;
+  defaultFontSize?: number;
 }
 
 export interface DocxTableCell {
@@ -76,8 +77,20 @@ export interface DocxPageBreak {
   kind: "pageBreak";
 }
 
+export interface DocxSectionBreak {
+  kind: "sectionBreak";
+  pageSetup: DocxPageSetup;
+  continuous?: boolean;
+}
+
 export type DocxBlock =
-  DocxParagraph | DocxTable | DocxImageBlock | DocxShapeBlock | DocxChartBlock | DocxPageBreak;
+  | DocxParagraph
+  | DocxTable
+  | DocxImageBlock
+  | DocxShapeBlock
+  | DocxChartBlock
+  | DocxPageBreak
+  | DocxSectionBreak;
 
 export interface DocxFootnote {
   id: string;
@@ -109,8 +122,16 @@ export interface DocxStyleDef {
   headingLevel: number | null;
   fontSize?: number;
   bold?: boolean;
+  italic?: boolean;
   color?: string;
+  fontFamily?: string;
   align?: DocxAlign;
+  spaceBefore?: number;
+  spaceAfter?: number;
+  numId?: string;
+  ilvl?: number;
+  basedOn?: string;
+  isDefault?: boolean;
 }
 
 export interface DocxParsedDocument {
@@ -123,6 +144,7 @@ export interface DocxParsedDocument {
   comments: DocxComment[];
   footnotes?: DocxFootnote[];
   endnotes?: DocxFootnote[];
+  warnings?: string[];
 }
 
 export const DEFAULT_RUN_STYLE: DocxRunStyle = {

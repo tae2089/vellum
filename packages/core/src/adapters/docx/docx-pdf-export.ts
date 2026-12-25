@@ -97,7 +97,7 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number): void {
   if (line.listMarker) {
     const marker = encodePdfTextRun(line.listMarker);
     const fontSize = line.runs[0]?.style.fontSize ?? 11;
-    const mx = Math.max(12, line.x - 16);
+    const mx = Math.max(12, line.x - (line.listMarkerOffset ?? 16));
     const my = pageH - line.y - fontSize;
     cmds.push(
       `BT ${marker.font} ${fontSize.toFixed(1)} Tf 0.000 0.000 0.000 rg 1 0 0 1 ${mx.toFixed(2)} ${my.toFixed(2)} Tm ${marker.literal} Tj ET`,

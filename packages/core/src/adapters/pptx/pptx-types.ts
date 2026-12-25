@@ -56,4 +56,5 @@ export interface PptxParsedPresentation {
   slideHeightPt: number;
   slides: PptxSlide[];
   media: Map<string, Uint8Array>;
+  warnings?: string[];
 }

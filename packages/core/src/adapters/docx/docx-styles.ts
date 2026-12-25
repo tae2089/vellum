@@ -1,0 +1,157 @@
+import type { DocxStyleDef } from "./docx-types.js";
+import {
+  getXmlAttr,
+  matchTagBlocks,
+  normalizeHexColor,
+  parseAlign,
+  type XmlBlock,
+} from "./docx-xml.js";
+
+function parseToggleFlag(xml: string, tag: string): boolean | undefined {
+  const block = matchTagBlocks(xml, tag)[0];
+  if (!block) return undefined;
+  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
+  return val !== "false" && val !== "0" && val !== "none";
+}
+
+function parseIntAttr(xml: string, tag: string, attr: string): number {
+  const block = matchTagBlocks(xml, tag)[0];
+  const raw = block ? getXmlAttr(block.header, attr) : null;
+  return raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
+}
+
+function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
+  const szNum = parseIntAttr(rPr, "w:sz", "w:val");
+  const colorBlock = matchTagBlocks(rPr, "w:color")[0];
+  const color = normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null);
+  const bold = parseToggleFlag(rPr, "w:b");
+  const italic = parseToggleFlag(rPr, "w:i");
+  const fontBlock = matchTagBlocks(rPr, "w:rFonts")[0];
+  const fontFamily = fontBlock
+    ? (getXmlAttr(fontBlock.header, "w:eastAsia") ??
+      getXmlAttr(fontBlock.header, "w:ascii") ??
+      getXmlAttr(fontBlock.header, "w:hAnsi"))
+    : null;
+  return {
+    ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: Math.max(6, szNum / 2) } : {}),
+    ...(bold !== undefined ? { bold } : {}),
+    ...(italic !== undefined ? { italic } : {}),
+    ...(color ? { color } : {}),
+    ...(fontFamily ? { fontFamily } : {}),
+  };
+}
+
+function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
+  const jcBlock = matchTagBlocks(pPr, "w:jc")[0];
+  const align = parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null);
+  const beforeNum = parseIntAttr(pPr, "w:spacing", "w:before");
+  const afterNum = parseIntAttr(pPr, "w:spacing", "w:after");
+  const numPr = matchTagBlocks(pPr, "w:numPr")[0]?.body;
+  const numId = numPr
+    ? getXmlAttr(matchTagBlocks(numPr, "w:numId")[0]?.header ?? "", "w:val")
+    : null;
+  const ilvlNum = numPr ? parseIntAttr(numPr, "w:ilvl", "w:val") : Number.NaN;
+  return {
+    ...(align ? { align } : {}),
+    ...(Number.isFinite(beforeNum) ? { spaceBefore: beforeNum / 20 } : {}),
+    ...(Number.isFinite(afterNum) ? { spaceAfter: afterNum / 20 } : {}),
+    ...(numId ? { numId } : {}),
+    ...(Number.isFinite(ilvlNum) && ilvlNum >= 0 ? { ilvl: ilvlNum } : {}),
+  };
+}
+
+function headingFromStyle(styleId: string, name: string): number | null {
+  const combined = `${styleId} ${name}`.toLowerCase();
+  if (/\btitle\b/.test(combined) && !/\bsubtitle\b/.test(combined)) return 1;
+  if (/\bsubtitle\b/.test(combined)) return 2;
+  const match = /heading\s*(\d+)/.exec(combined);
+  if (match) return Math.min(6, Math.max(1, Number.parseInt(match[1] ?? "1", 10)));
+  return null;
+}
+
+function mergeStyleDef(parent: DocxStyleDef, child: DocxStyleDef): DocxStyleDef {
+  return {
+    ...parent,
+    ...child,
+    headingLevel: child.headingLevel ?? parent.headingLevel,
+  };
+}
+
+function parseSingleStyleBlock(
+  block: XmlBlock,
+): { id: string; def: DocxStyleDef; isDefaultPara: boolean } | null {
+  const id = getXmlAttr(block.header, "w:styleId");
+  if (!id) return null;
+  const styleType = getXmlAttr(block.header, "w:type")?.toLowerCase();
+  const isDefaultRaw = getXmlAttr(block.header, "w:default")?.toLowerCase();
+  const isDefault = isDefaultRaw === "1" || isDefaultRaw === "true";
+  const nameBlock = matchTagBlocks(block.body, "w:name")[0];
+  const name = nameBlock ? (getXmlAttr(nameBlock.header, "w:val") ?? "") : "";
+  const basedOnBlock = matchTagBlocks(block.body, "w:basedOn")[0];
+  const basedOn = basedOnBlock
+    ? (getXmlAttr(basedOnBlock.header, "w:val") ?? undefined)
+    : undefined;
+  const rPr = matchTagBlocks(block.body, "w:rPr")[0]?.body ?? "";
+  const pPr = matchTagBlocks(block.body, "w:pPr")[0]?.body ?? "";
+  return {
+    id,
+    isDefaultPara: isDefault && (!styleType || styleType === "paragraph"),
+    def: {
+      headingLevel: headingFromStyle(id, name),
+      ...parseRunStyleProps(rPr),
+      ...parseParaStyleProps(pPr),
+      ...(basedOn ? { basedOn } : {}),
+      ...(isDefault ? { isDefault: true } : {}),
+    },
+  };
+}
+
+export interface DocxParsedStyles {
+  styles: Map<string, DocxStyleDef>;
+  docDefaults: DocxStyleDef;
+  defaultParagraphStyleId?: string;
+}
+
+/** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, and `w:basedOn` inheritance. */
+export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
+  const defaultsBlock = matchTagBlocks(xml, "w:docDefaults")[0]?.body ?? "";
+  const rDef = matchTagBlocks(defaultsBlock, "w:rPrDefault")[0]?.body ?? "";
+  const pDef = matchTagBlocks(defaultsBlock, "w:pPrDefault")[0]?.body ?? "";
+  const docDefaults: DocxStyleDef = {
+    headingLevel: null,
+    ...parseRunStyleProps(matchTagBlocks(rDef, "w:rPr")[0]?.body ?? ""),
+    ...parseParaStyleProps(matchTagBlocks(pDef, "w:pPr")[0]?.body ?? ""),
+  };
+
+  const raw = new Map<string, DocxStyleDef>();
+  let defaultParagraphStyleId: string | undefined;
+  for (const block of matchTagBlocks(xml, "w:style")) {
+    const parsed = parseSingleStyleBlock(block);
+    if (!parsed) continue;
+    if (parsed.isDefaultPara) defaultParagraphStyleId = parsed.id;
+    raw.set(parsed.id, parsed.def);
+  }
+
+  const resolved = new Map<string, DocxStyleDef>();
+  const resolveOne = (id: string, visiting: Set<string>): DocxStyleDef => {
+    const cached = resolved.get(id);
+    if (cached) return cached;
+    const self = raw.get(id);
+    if (!self) return docDefaults;
+    if (visiting.has(id)) return mergeStyleDef(docDefaults, self);
+    visiting.add(id);
+    const parent =
+      self.basedOn && self.basedOn !== id ? resolveOne(self.basedOn, visiting) : docDefaults;
+    visiting.delete(id);
+    const merged = mergeStyleDef(parent, self);
+    resolved.set(id, merged);
+    return merged;
+  };
+
+  for (const id of raw.keys()) resolveOne(id, new Set());
+  return {
+    styles: resolved,
+    docDefaults,
+    ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
+  };
+}
