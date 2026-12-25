@@ -1,4 +1,5 @@
 import type { NormalizedRect } from "../types.js";
+import { normalizedRectToPdfBox, pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -16,6 +17,7 @@ export interface PdfiumImageEditBindings extends PdfiumModule {
     e: number,
     f: number,
   ) => number;
+  _FPDFPageObj_GetMatrix?: (obj: number, matrixPtr: number) => number;
   _FPDFPageObj_SetMatrix?: (obj: number, matrixPtr: number) => number;
 }
 // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -30,6 +32,7 @@ export interface PdfImageObjectInfo {
 
 function normalizeBounds(
   pdfium: PdfiumModule,
+  page: number,
   boundsPtr: number,
   pageWidth: number,
   pageHeight: number,
@@ -39,12 +42,10 @@ function normalizeBounds(
   const bottom = pdfium.HEAPF32[base + 1] ?? 0;
   const right = pdfium.HEAPF32[base + 2] ?? 0;
   const top = pdfium.HEAPF32[base + 3] ?? 0;
-  return {
-    left: pageWidth > 0 ? Math.max(0, left / pageWidth) : 0,
-    top: pageHeight > 0 ? Math.max(0, (pageHeight - top) / pageHeight) : 0,
-    width: pageWidth > 0 ? Math.max(0, (right - left) / pageWidth) : 0,
-    height: pageHeight > 0 ? Math.max(0, (top - bottom) / pageHeight) : 0,
-  };
+  return pdfRectToNormalized(pdfium, page, left, top, right, bottom, {
+    width: pageWidth,
+    height: pageHeight,
+  });
 }
 
 /**
@@ -83,7 +84,7 @@ export function extractPageImageObjects(
       out.push({
         objectIndex: i,
         pageIndex,
-        rect: normalizeBounds(pdfium, boundsPtr, pageWidth, pageHeight),
+        rect: normalizeBounds(pdfium, page, boundsPtr, pageWidth, pageHeight),
         pixelWidth,
         pixelHeight,
       });
@@ -97,8 +98,61 @@ export function extractPageImageObjects(
   }
 }
 
+function computePreservedMatrix(
+  pdfium: PdfiumImageEditBindings,
+  obj: number,
+  newBox: { left: number; bottom: number; right: number; top: number },
+): [number, number, number, number, number, number] {
+  const newW = Math.max(1, newBox.right - newBox.left);
+  const newH = Math.max(1, newBox.top - newBox.bottom);
+  if (typeof pdfium._FPDFPageObj_GetMatrix !== "function") {
+    return [newW, 0, 0, newH, newBox.left, newBox.bottom];
+  }
+  const boundsPtr = checkedMalloc(pdfium, 16, "image cur bounds");
+  const matPtr = checkedMalloc(pdfium, 24, "image cur matrix");
+  try {
+    const hasBounds = pdfium._FPDFPageObj_GetBounds(
+      obj,
+      boundsPtr,
+      boundsPtr + 4,
+      boundsPtr + 8,
+      boundsPtr + 12,
+    );
+    const hasMat = pdfium._FPDFPageObj_GetMatrix(obj, matPtr);
+    if (!hasBounds || !hasMat) return [newW, 0, 0, newH, newBox.left, newBox.bottom];
+    const bb = boundsPtr >> 2;
+    const oldL = pdfium.HEAPF32[bb] ?? 0;
+    const oldB = pdfium.HEAPF32[bb + 1] ?? 0;
+    const oldW = (pdfium.HEAPF32[bb + 2] ?? 0) - oldL;
+    const oldH = (pdfium.HEAPF32[bb + 3] ?? 0) - oldB;
+    if (oldW <= 0 || oldH <= 0) return [newW, 0, 0, newH, newBox.left, newBox.bottom];
+    const mb = matPtr >> 2;
+    const a = pdfium.HEAPF32[mb] ?? 1;
+    const b = pdfium.HEAPF32[mb + 1] ?? 0;
+    const c = pdfium.HEAPF32[mb + 2] ?? 0;
+    const d = pdfium.HEAPF32[mb + 3] ?? 1;
+    const e = pdfium.HEAPF32[mb + 4] ?? 0;
+    const f = pdfium.HEAPF32[mb + 5] ?? 0;
+    const sx = newW / oldW;
+    const sy = newH / oldH;
+    // Scale linear part & offset relative to old bounds so rotation, flips, and skew persist (#440).
+    return [
+      a * sx,
+      b * sy,
+      c * sx,
+      d * sy,
+      newBox.left + (e - oldL) * sx,
+      newBox.bottom + (f - oldB) * sy,
+    ];
+  } finally {
+    pdfium._free(matPtr);
+    pdfium._free(boundsPtr);
+  }
+}
+
 /**
- * Moves and resizes a PDF image object by updating its affine transform matrix in PDF user space.
+ * Moves and resizes a PDF image object while preserving rotation, flips, and skew (#440)
+ * and respecting page `/Rotate` and `/CropBox` (#423).
  */
 export function transformPageImageObject(
   pdfium: PdfiumImageEditBindings,
@@ -114,21 +168,23 @@ export function transformPageImageObject(
   try {
     const obj = pdfium._FPDFPage_GetObject(page, objectIndex);
     if (!obj || pdfium._FPDFPageObj_GetType(obj) !== FPDF_PAGEOBJ_IMAGE) return false;
-    const scaleX = Math.max(1, targetRect.width * pageWidth);
-    const scaleY = Math.max(1, targetRect.height * pageHeight);
-    const tx = targetRect.left * pageWidth;
-    const ty = (1 - targetRect.top - targetRect.height) * pageHeight;
+    const newBox = normalizedRectToPdfBox(
+      pdfium,
+      page,
+      { x: targetRect.left, y: targetRect.top, width: targetRect.width, height: targetRect.height },
+      { width: pageWidth, height: pageHeight },
+    );
+    const mat = computePreservedMatrix(pdfium, obj, newBox);
 
     if (pdfium._FPDFImageObj_SetMatrix) {
-      const ok = pdfium._FPDFImageObj_SetMatrix(obj, scaleX, 0, 0, scaleY, tx, ty) !== 0;
+      const ok = pdfium._FPDFImageObj_SetMatrix(obj, ...mat) !== 0;
       if (ok) pdfium._FPDFPage_GenerateContent(page);
       return ok;
     }
     if (pdfium._FPDFPageObj_SetMatrix) {
       const matPtr = checkedMalloc(pdfium, 24, "image transform matrix");
       try {
-        const base = matPtr >> 2;
-        pdfium.HEAPF32.set([scaleX, 0, 0, scaleY, tx, ty], base);
+        pdfium.HEAPF32.set(mat, matPtr >> 2);
         const ok = pdfium._FPDFPageObj_SetMatrix(obj, matPtr) !== 0;
         if (ok) pdfium._FPDFPage_GenerateContent(page);
         return ok;

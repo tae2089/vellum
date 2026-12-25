@@ -56,7 +56,7 @@ function makeMockPdfium(setTextResult: number) {
       return 1;
     }),
     _FPDFPageObj_SetMatrix: vi.fn(),
-    _FPDFText_SetText: vi.fn(() => setTextResult),
+    _FPDFText_SetText: vi.fn((obj: number) => (obj === 200 ? 1 : setTextResult)),
     _FPDFPageObj_NewTextObj: vi.fn(() => 200),
     _FPDFPage_InsertObject: vi.fn(),
     _FPDFPage_RemoveObject: vi.fn(),

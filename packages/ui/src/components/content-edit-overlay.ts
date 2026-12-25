@@ -159,6 +159,33 @@ export class VellumContentEditOverlayElement extends LitElement {
     );
   }
 
+  /** Reindexes cached text/image objects, selection, and history after a fallback replacement (#419). */
+  applyObjectReindex(pageIndex: number, oldIndex: number, newIndex: number): void {
+    if (oldIndex === newIndex) return;
+    const shift = (idx: number): number => {
+      if (idx === oldIndex) return newIndex;
+      if (oldIndex < newIndex && idx > oldIndex && idx <= newIndex) return idx - 1;
+      if (newIndex < oldIndex && idx >= newIndex && idx < oldIndex) return idx + 1;
+      return idx;
+    };
+    this.history.remapObjectIndex(pageIndex, oldIndex, newIndex);
+    const selectedList = this.selected?.kind === "text" ? this.textObjects : this.imageObjects;
+    const selectedMatchesPage =
+      this.selected !== null &&
+      selectedList.some(
+        (item) => item.objectIndex === this.selected?.objectIndex && item.pageIndex === pageIndex,
+      );
+    this.textObjects = this.textObjects.map((t) =>
+      t.pageIndex === pageIndex ? { ...t, objectIndex: shift(t.objectIndex) } : t,
+    );
+    this.imageObjects = this.imageObjects.map((img) =>
+      img.pageIndex === pageIndex ? { ...img, objectIndex: shift(img.objectIndex) } : img,
+    );
+    if (this.selected && selectedMatchesPage) {
+      this.selected = { ...this.selected, objectIndex: shift(this.selected.objectIndex) };
+    }
+  }
+
   undo(): void {
     const cmd = this.history.undo();
     if (!cmd) return;
