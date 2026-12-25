@@ -88,6 +88,8 @@ export {
   canCreateAnnotation,
   canEditAnnotation,
 } from "./collaboration.js";
+export * from "./collaboration-crdt.js";
+export * from "./collaboration-presence.js";
 export {
   type ComplianceProfile,
   type ComplianceSeverity,
@@ -170,15 +172,8 @@ export {
   measurePerimeter,
   measurePolygonArea,
 } from "./measurement.js";
-export {
-  collectSnapTargets,
-  computeSegmentIntersection,
-  type MeasurementSegment,
-  type SnapOptions,
-  type SnapTarget,
-  type SnapTargetKind,
-  snapPointToSegments,
-} from "./measurement-snap.js";
+export * from "./measurement-snap.js";
+export * from "./media-annotations.js";
 export {
   type DocumentOcrOptions,
   type DocumentOcrPageTask,

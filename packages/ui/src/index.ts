@@ -19,6 +19,10 @@ export {
   renderMeasurementShapes,
   VellumMeasurementLayerElement,
 } from "./components/measurement-layer.js";
+export {
+  renderPresencePills,
+  VellumPresenceBarElement,
+} from "./components/presence-bar.js";
 export { VellumSignerWorkflowPanelElement } from "./components/signer-workflow-panel.js";
 export {
   DEFAULT_ENABLED_TOOLS,

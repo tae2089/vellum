@@ -181,5 +181,7 @@ export const enMessages: VellumMessages = {
     reflowPreviewLines: "Reflow lines",
     xfaSaveDatasets: "Save XFA Data",
     xfaEditableNotice: "Bidirectional XFA datasets XML editing is enabled.",
+    activeCollaborators: "Active Collaborators",
+    mediaTimecodeReview: "Media Timecode Review",
   },
 };
