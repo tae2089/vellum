@@ -1,12 +1,14 @@
 import { encodeQrCode, type QrCodeResult } from "./barcode-qr-matrix.js";
-import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
-import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { VellumError } from "./errors.js";
+import {
+  appendIncrementalPdfUpdate,
+  encodePdfStreamObject,
+  loadEditablePdfContext,
+  wrapPageContentsWithOverlay,
+} from "./pdf-page-tree.js";
+import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export { encodeQrCode, type QrCodeResult };
-
-const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
 // Standard ISO/IEC 15417 Code 128 bar/space width patterns (indices 0..106)
 const CODE128_PATTERNS: readonly string[] = [
@@ -231,86 +233,57 @@ function buildVectorOps(opts: BarcodeStampOptions): string {
   return ops.join("\n");
 }
 
-function appendContentRef(dict: string, streamId: number): string {
-  const arr = /\/Contents\s*\[([^\]]*)\]/.exec(dict);
-  if (arr?.[1]) return dict.replace(arr[0], `/Contents [${arr[1]} ${streamId} 0 R]`);
-  const single = /\/Contents\s+(\d+\s+\d+\s+R)/.exec(dict);
-  if (single?.[1]) return dict.replace(single[0], `/Contents [${single[1]} ${streamId} 0 R]`);
-  return dict.replace(/>>\s*$/, ` /Contents [${streamId} 0 R] >>`);
-}
-
-function appendObjBytes(
-  chunks: Uint8Array[],
-  id: number,
-  gen: number,
-  dict: string,
-  stream: Uint8Array | null,
-): number {
-  const d = stream
-    ? stripBalancedPdfDictEntry(dict, "/Length").text.replace(
-        />>\s*$/,
-        ` /Length ${stream.byteLength} >>`,
-      )
-    : dict;
-  const head = encodeRawLatin1(`${id} ${gen} obj\n${d}`);
-  chunks.push(head);
-  if (!stream) {
-    const end = encodeRawLatin1("\nendobj\n");
-    chunks.push(end);
-    return head.byteLength + end.byteLength;
-  }
-  const a = encodeRawLatin1("\nstream\n");
-  const b = encodeRawLatin1("\nendstream\nendobj\n");
-  chunks.push(a, stream, b);
-  return head.byteLength + a.byteLength + stream.byteLength + b.byteLength;
-}
-
 /**
  * Stamps a crisp vector Code 128B barcode or QR Code onto `options.pageIndex`
- * by appending a vector graphics content stream (`re f`) cleanly readable by PDFium.
+ * in page-tree order, isolating prior graphics transforms and preserving indirect
+ * `/Contents` arrays via an incremental PDF update (#788, #789, #790, #797).
  */
 export function stampBarcodeOnPdf(pdfBytes: Uint8Array, options: BarcodeStampOptions): Uint8Array {
-  const objects = parseIndirectObjects(pdfBytes);
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const pageNums = objects
-    .filter((o) => /\/Type\s*\/Page\b(?!s)/.test(decodeRawLatin1(o.bodyBytes)))
-    .map((o) => o.objectNumber);
-  const targetPageObj = pageNums[options.pageIndex];
-  if (targetPageObj === undefined) throw new Error(`Page index ${options.pageIndex} not found.`);
-
-  const stampStreamId = objects.reduce((m, o) => Math.max(m, o.objectNumber), rootObjNum) + 1;
-  const chunks: Uint8Array[] = [PDF_HEADER];
-  const offsets = new Map<number, number>();
-  let cursor = PDF_HEADER.byteLength;
-
-  for (const obj of objects) {
-    offsets.set(obj.objectNumber, cursor);
-    const sp = splitObjectStream(obj.bodyBytes);
-    const rawDict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
-    const nextDict =
-      obj.objectNumber === targetPageObj ? appendContentRef(rawDict, stampStreamId) : rawDict;
-    const stream = sp ? obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd) : null;
-    cursor += appendObjBytes(chunks, obj.objectNumber, obj.generationNumber, nextDict, stream);
+  const ctx = loadEditablePdfContext(pdfBytes, "stamp barcode");
+  const targetPage = ctx.pages[options.pageIndex];
+  if (!targetPage) {
+    throw new VellumError("INVALID_PAGE_INDEX", `Page index ${options.pageIndex} not found.`, {
+      details: { pageIndex: options.pageIndex },
+    });
   }
-  offsets.set(stampStreamId, cursor);
-  cursor += appendObjBytes(
-    chunks,
-    stampStreamId,
-    0,
-    "<< >>",
-    encodeRawLatin1(buildVectorOps(options)),
-  );
-
-  const size = stampStreamId + 1;
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
+  const origPageDict = ctx.objMap.get(targetPage.objNum);
+  if (!origPageDict) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Page object ${targetPage.objNum} is not directly accessible.`,
     );
   }
-  lines.push(`trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${cursor}\n%%EOF\n`);
-  chunks.push(encodeRawLatin1(lines.join("")));
-  return concatBytes(chunks);
+
+  let nextId = ctx.nextId;
+  const qStreamId = nextId++;
+  const bigQStreamId = nextId++;
+  const stampStreamId = nextId++;
+  const updatedPageDict = wrapPageContentsWithOverlay(
+    origPageDict,
+    ctx.objMap,
+    stampStreamId,
+    qStreamId,
+    bigQStreamId,
+  );
+
+  const newObjects = [
+    { id: qStreamId, bytes: encodePdfStreamObject(qStreamId, "<< >>", encodeRawLatin1("q\n")) },
+    {
+      id: bigQStreamId,
+      bytes: encodePdfStreamObject(bigQStreamId, "<< >>", encodeRawLatin1("\nQ\n")),
+    },
+    {
+      id: stampStreamId,
+      bytes: encodePdfStreamObject(
+        stampStreamId,
+        "<< >>",
+        encodeRawLatin1(buildVectorOps(options)),
+      ),
+    },
+    {
+      id: targetPage.objNum,
+      bytes: encodeRawLatin1(`${targetPage.objNum} 0 obj\n${updatedPageDict}\nendobj\n`),
+    },
+  ];
+  return appendIncrementalPdfUpdate(pdfBytes, newObjects, nextId, ctx, "stamp barcode");
 }
