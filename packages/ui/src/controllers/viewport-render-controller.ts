@@ -23,6 +23,7 @@ import {
   renderSlotWithEngine,
   scrollThumbListToPage,
   syncSiblingFormFieldsInMap,
+  thumbnailScale,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
 
@@ -343,7 +344,7 @@ export class ViewportRenderController {
     this.inflightThumbs.add(idx);
     try {
       await engine.renderPage(idx, canvas, {
-        scale: Math.min(140 / page.width, 0.35),
+        scale: thumbnailScale(page.width),
         rotation,
         devicePixelRatio: 1,
         priority: "low",

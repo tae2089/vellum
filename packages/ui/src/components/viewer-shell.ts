@@ -280,6 +280,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               document: doc,
               messages,
               currentPage: st?.currentPage ?? 1,
+              rotation: st?.rotation,
               activeTab: sidebarTab,
               readOnly,
               thumbWindowCenterPage: props.thumbWindowCenterPage,

@@ -2,6 +2,10 @@ export const MAX_CACHED_METADATA_PAGES = 64;
 export const MAX_CACHED_THUMBS = 48;
 export const TILED_RENDER_ZOOM_THRESHOLD = 2.5;
 
+export function thumbnailScale(pageWidth: number): number {
+  return Math.min(140 / pageWidth, 0.35);
+}
+
 /** Moves an existing key to the most-recently-used position in a JS Map. */
 export function touchMapKey<K, V>(map: Map<K, V>, key: K): void {
   if (!map.has(key)) return;

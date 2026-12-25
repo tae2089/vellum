@@ -3,11 +3,14 @@ import type {
   AnnotationStatus,
   DocumentInfo,
   OutlineItem,
+  PageInfo,
+  Rotation,
   VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
+import { thumbnailScale } from "../controllers/viewport-cache-helpers.js";
 import {
   type AnnotationReviewPanelProps,
   renderAnnotationReviewPanel,
@@ -23,6 +26,7 @@ export interface ViewerSidebarProps {
   document: DocumentInfo | null;
   messages: VellumUiMessages;
   currentPage: number;
+  rotation?: Rotation;
   activeTab: SidebarTab;
   readOnly?: boolean;
   thumbWindowCenterPage?: number | null;
@@ -64,6 +68,15 @@ function renderOutlineTree(
       )}
     </ul>
   `;
+}
+
+// Reserve the final CSS size so earlier thumbnails cannot push the scroll target out of view.
+function thumbnailStyle(page: PageInfo, rotation: Rotation = 0): string {
+  const scale = thumbnailScale(page.width);
+  const swapped = rotation === 90 || rotation === 270;
+  const width = Math.max(1, Math.round((swapped ? page.height : page.width) * scale));
+  const height = Math.max(1, Math.round((swapped ? page.width : page.height) * scale));
+  return `width:${width}px;height:${height}px`;
 }
 
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
@@ -146,7 +159,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     data-thumb-page=${page.pageIndex}
                     @click=${() => onGoToPage(page.pageIndex + 1)}
                   >
-                    <canvas class="thumb-canvas" data-page=${page.pageIndex}></canvas>
+                    <canvas class="thumb-canvas" data-page=${page.pageIndex} style=${thumbnailStyle(page, props.rotation)}></canvas>
                     <span>${messages.page} ${page.pageIndex + 1}</span>
                     ${
                       isPdf && !props.readOnly
