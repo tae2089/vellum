@@ -7,6 +7,8 @@ export interface KeyboardEventTargetLike {
 
 export interface KeyboardEventLike {
   key: string;
+  keyCode?: number;
+  isComposing?: boolean;
   ctrlKey?: boolean;
   metaKey?: boolean;
   shiftKey?: boolean;
@@ -36,6 +38,7 @@ function resolveModShortcut(key: string, shiftKey: boolean): ViewerShortcutActio
 }
 
 export function resolveViewerShortcut(event: KeyboardEventLike): ViewerShortcutAction | null {
+  if (event.isComposing || event.keyCode === 229) return null;
   if (event.key === "Escape") return "escape";
   if (isEditableTarget(event) || event.altKey) return null;
 

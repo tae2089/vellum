@@ -1,4 +1,9 @@
-import { formatAttachmentSize, type PdfAttachment } from "@vellum/core";
+import {
+  enMessages,
+  formatAttachmentSize,
+  type PdfAttachment,
+  type VellumUiMessages,
+} from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
@@ -22,9 +27,10 @@ export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
 export function renderAttachmentList(
   attachments: PdfAttachment[],
   onDownload: (attachment: PdfAttachment) => void,
+  messages: VellumUiMessages = enMessages.ui,
 ) {
   if (attachments.length === 0) {
-    return html`<div class="empty">No embedded files found in this document.</div>`;
+    return html`<div class="empty">${messages.noAttachments}</div>`;
   }
 
   return html`
@@ -43,10 +49,10 @@ export function renderAttachmentList(
               type="button"
               class="dl-btn"
               data-action="download"
-              aria-label="Download ${att.fileName}"
+              aria-label="${messages.download} ${att.fileName}"
               @click=${() => onDownload(att)}
             >
-              Download
+              ${messages.download}
             </button>
           </div>
         `,
@@ -138,6 +144,7 @@ export class VellumAttachmentPanelElement extends LitElement {
   `;
 
   @property({ type: Array }) attachments: PdfAttachment[] = [];
+  @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
 
   private handleDownload(attachment: PdfAttachment): void {
     const event = new CustomEvent("attachment-download", {
@@ -154,11 +161,11 @@ export class VellumAttachmentPanelElement extends LitElement {
   render() {
     return html`
       <div class="header">
-        <span>Attachments</span>
+        <span>${this.messages.attachmentsTitle}</span>
         <span class="count">${this.attachments.length}</span>
       </div>
       <div class="content">
-        ${renderAttachmentList(this.attachments, (att) => this.handleDownload(att))}
+        ${renderAttachmentList(this.attachments, (att) => this.handleDownload(att), this.messages)}
       </div>
     `;
   }

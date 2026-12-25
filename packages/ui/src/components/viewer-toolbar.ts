@@ -119,9 +119,9 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
   const doc = viewerState?.document;
   return html`
     <div class="toolbar-group">
-      <button title="Zoom out" ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
+      <button title=${messages.zoomOut} aria-label=${messages.zoomOut} ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
       <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
-      <button title="Zoom in" ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
+      <button title=${messages.zoomIn} aria-label=${messages.zoomIn} ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
       <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
       <button data-action="fit-page" ?disabled=${!doc} @click=${props.onFitPage}>
         ${messages.fitPage}
@@ -131,7 +131,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
           ? html`<select
               class="view-mode-select"
               data-action="view-mode"
-              aria-label="View mode"
+              aria-label=${messages.viewModeLabel}
               .value=${props.viewMode}
               ?disabled=${!doc}
               @change=${(e: Event) =>
@@ -210,7 +210,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
   const show = makeShowCheck(props.disabledElements);
 
   return html`
-    <div class="toolbar" part="toolbar" role="toolbar" aria-label="Document toolbar">
+    <div class="toolbar" part="toolbar" role="toolbar" aria-label=${messages.documentToolbar}>
       ${renderLeftGroup(props, show)}
       <div class="toolbar-group">
         <button

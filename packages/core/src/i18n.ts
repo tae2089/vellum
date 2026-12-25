@@ -129,6 +129,33 @@ export interface VellumUiMessages {
   docxEditorParagraph: string;
   a11yStatusRegion: string;
   a11yDialogEscapeHint: string;
+  layersTitle: string;
+  noLayers: string;
+  showAll: string;
+  hideAll: string;
+  attachmentsTitle: string;
+  noAttachments: string;
+  download: string;
+  encryptTitle: string;
+  encryptSave: string;
+  encryptFormLabel: string;
+  userPasswordLabel: string;
+  ownerPasswordLabel: string;
+  allowPrint: string;
+  allowCopy: string;
+  allowModify: string;
+  allowAnnotate: string;
+  measurementNotConfigured: string;
+  diffNotConfigured: string;
+  diffSideBySide: string;
+  diffOverlay: string;
+  diffHeatmap: string;
+  zoomIn: string;
+  zoomOut: string;
+  viewModeLabel: string;
+  documentToolbar: string;
+  signerNotConfigured: string;
+  noSignerWorkflow: string;
 }
 
 export interface VellumMessages {

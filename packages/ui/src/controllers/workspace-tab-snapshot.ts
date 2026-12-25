@@ -96,6 +96,49 @@ export function restoreTabViewport(viewer: VellumViewerElement, saved: Workspace
   }
 }
 
+async function loadSnapshotIntoSecondary(
+  secViewer: VellumViewerElement,
+  saved: WorkspaceTabSnapshot,
+): Promise<boolean> {
+  if (!saved.source) return false;
+  const opts = saved.password !== undefined ? { password: saved.password } : undefined;
+  await secViewer.loadDocument(saved.source, opts);
+  restoreTabViewport(secViewer, saved);
+  await restoreTabAnnotations(secViewer, saved.annotations, () => true);
+  return true;
+}
+
+/**
+ * Loads a tab's File/edited snapshot (or active primary document) into the secondary
+ * split-view pane so File-opened documents display side-by-side (#602).
+ */
+export async function syncSecondaryPaneViewer(
+  secViewer: VellumViewerElement | null,
+  primaryViewer: VellumViewerElement | null,
+  secTab: { id: string; title: string; src: string } | undefined,
+  activeTabId: string,
+  tabSources: Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>,
+): Promise<void> {
+  if (!secViewer || !secTab) return;
+  if (secTab.id === activeTabId && primaryViewer) {
+    const fallback = primaryViewer.getLastLoadedSource?.() ?? (secTab.src || null);
+    if (!fallback) {
+      secViewer.clearDocument?.();
+      return;
+    }
+    const snap = await captureTabSnapshot(primaryViewer, fallback, secTab.title);
+    await loadSnapshotIntoSecondary(secViewer, snap);
+    return;
+  }
+  const raw = tabSources.get(secTab.id);
+  if (raw) {
+    const saved = raw instanceof Promise ? await raw : raw;
+    if (await loadSnapshotIntoSecondary(secViewer, saved)) return;
+  }
+  if (secTab.src) await secViewer.loadDocument(secTab.src);
+  else secViewer.clearDocument?.();
+}
+
 /** Restores captured annotations into the viewer after loading the tab's document. (#483) */
 export async function restoreTabAnnotations(
   viewer: VellumViewerElement,

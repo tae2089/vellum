@@ -1,10 +1,12 @@
-import type {
-  Pkcs7SignerHook,
-  SignatureFieldType,
-  SignerField,
-  SignerRole,
-  SignerWorkflowController,
-  SignerWorkflowSnapshot,
+import {
+  enMessages,
+  type Pkcs7SignerHook,
+  type SignatureFieldType,
+  type SignerField,
+  type SignerRole,
+  type SignerWorkflowController,
+  type SignerWorkflowSnapshot,
+  type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 
@@ -36,6 +38,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
     pkcs7Hook: { attribute: false },
     documentBytes: { attribute: false },
     getDocumentBytes: { attribute: false },
+    messages: { attribute: false },
     snapshot: { state: true },
     pendingFieldIds: { state: true },
     errorMessage: { state: true },
@@ -146,6 +149,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   pkcs7Hook?: Pkcs7SignerHook;
   documentBytes?: Uint8Array;
   getDocumentBytes?: () => Promise<Uint8Array> | Uint8Array;
+  messages: VellumUiMessages = enMessages.ui;
   snapshot: SignerWorkflowSnapshot | null = null;
   pendingFieldIds: string[] = [];
   errorMessage: string | null = null;
@@ -253,7 +257,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   protected render(): TemplateResult {
     const snap = this.snapshot;
     if (!snap) {
-      return html`<div class="panel">No signing workflow configured.</div>`;
+      return html`<div class="panel">${this.messages.noSignerWorkflow}</div>`;
     }
     return html`
       <section class="panel" aria-label="Multi-Signer Workflow">

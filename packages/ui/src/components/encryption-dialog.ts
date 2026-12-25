@@ -3,6 +3,7 @@ import {
   type PdfEncryptionAlgorithm,
   type PdfEncryptionOptions,
   type VellumLocale,
+  type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 
@@ -10,6 +11,7 @@ export class VellumEncryptionDialogElement extends LitElement {
   static properties = {
     open: { type: Boolean, reflect: true },
     locale: { type: String },
+    messages: { attribute: false },
     algorithm: { state: true },
     userPassword: { state: true },
     ownerPassword: { state: true },
@@ -86,6 +88,7 @@ export class VellumEncryptionDialogElement extends LitElement {
 
   open = true;
   locale: VellumLocale = "en";
+  messages: VellumUiMessages | null = null;
   algorithm: PdfEncryptionAlgorithm = "aes-256";
   userPassword = "";
   ownerPassword = "";
@@ -123,10 +126,10 @@ export class VellumEncryptionDialogElement extends LitElement {
     if (!this.open) {
       return html``;
     }
-    const ui = getMessages(this.locale).ui;
+    const ui = this.messages ?? getMessages(this.locale).ui;
     return html`
-      <form class="card" @submit=${this.handleSubmit} aria-label="PDF Encryption Options">
-        <h3>Encrypt & Save PDF</h3>
+      <form class="card" @submit=${this.handleSubmit} aria-label=${ui.encryptFormLabel}>
+        <h3>${ui.encryptTitle}</h3>
         <label class="field">
           <span>${ui.encryptionAlgorithm}</span>
           <select
@@ -142,7 +145,7 @@ export class VellumEncryptionDialogElement extends LitElement {
           </select>
         </label>
         <label class="field">
-          <span>User Password (Open)</span>
+          <span>${ui.userPasswordLabel}</span>
           <input
             type="password"
             name="userPassword"
@@ -153,7 +156,7 @@ export class VellumEncryptionDialogElement extends LitElement {
           />
         </label>
         <label class="field">
-          <span>Owner Password (Permissions)</span>
+          <span>${ui.ownerPasswordLabel}</span>
           <input
             type="password"
             name="ownerPassword"
@@ -172,7 +175,7 @@ export class VellumEncryptionDialogElement extends LitElement {
                 this.allowPrint = (e.target as HTMLInputElement).checked;
               }}
             />
-            Allow Print
+            ${ui.allowPrint}
           </label>
           <label class="perm">
             <input
@@ -182,7 +185,7 @@ export class VellumEncryptionDialogElement extends LitElement {
                 this.allowCopy = (e.target as HTMLInputElement).checked;
               }}
             />
-            Allow Copy
+            ${ui.allowCopy}
           </label>
           <label class="perm">
             <input
@@ -192,7 +195,7 @@ export class VellumEncryptionDialogElement extends LitElement {
                 this.allowModify = (e.target as HTMLInputElement).checked;
               }}
             />
-            Allow Modify
+            ${ui.allowModify}
           </label>
           <label class="perm">
             <input
@@ -202,11 +205,11 @@ export class VellumEncryptionDialogElement extends LitElement {
                 this.allowAnnotate = (e.target as HTMLInputElement).checked;
               }}
             />
-            Allow Annotate
+            ${ui.allowAnnotate}
           </label>
         </div>
         <div class="actions">
-          <button type="submit" class="primary">Encrypt & Save</button>
+          <button type="submit" class="primary">${ui.encryptSave}</button>
         </div>
       </form>
     `;

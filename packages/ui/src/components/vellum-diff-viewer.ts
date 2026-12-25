@@ -1,4 +1,9 @@
-import type { PageTextDiffResult, VisualDiffResult } from "@vellum/core";
+import {
+  enMessages,
+  type PageTextDiffResult,
+  type VellumUiMessages,
+  type VisualDiffResult,
+} from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
@@ -179,6 +184,7 @@ export class VellumDiffViewerElement extends LitElement {
   @property({ type: String, attribute: "after-label" }) afterLabel = "Revised";
   @property({ attribute: false }) textDiff: PageTextDiffResult | null = null;
   @property({ attribute: false }) visualDiff: VisualDiffResult | null = null;
+  @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
 
   render() {
     return html`
@@ -208,7 +214,7 @@ export class VellumDiffViewerElement extends LitElement {
               this.mode = "side-by-side";
             }}
           >
-            Side-by-Side
+            ${this.messages.diffSideBySide}
           </button>
           <button
             type="button"
@@ -219,7 +225,7 @@ export class VellumDiffViewerElement extends LitElement {
               this.mode = "overlay";
             }}
           >
-            Overlay
+            ${this.messages.diffOverlay}
           </button>
         </div>
       </div>

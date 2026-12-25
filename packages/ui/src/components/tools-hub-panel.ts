@@ -208,14 +208,14 @@ export class VellumToolsHubElement extends LitElement {
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
     switch (tab) {
       case "layers":
-        return html`<vellum-layer-panel .layers=${this.layers}></vellum-layer-panel>`;
+        return html`<vellum-layer-panel .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
       case "attachments":
-        return html`<vellum-attachment-panel .attachments=${this.attachments}></vellum-attachment-panel>`;
+        return html`<vellum-attachment-panel .attachments=${this.attachments} .messages=${this.messages}></vellum-attachment-panel>`;
       case "measurements":
         return html`
           ${
             !this.measurementsConnected && this.measurements.length === 0
-              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="measurements">Measurement tool is not configured in this viewer.</div>`
+              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="measurements">${this.messages.measurementNotConfigured}</div>`
               : nothing
           }
           <vellum-measurement-layer .measurements=${this.measurements}></vellum-measurement-layer>
@@ -224,10 +224,10 @@ export class VellumToolsHubElement extends LitElement {
         return html`
           ${
             !this.diffConnected && !this.diffResult
-              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="diff">Document comparison requires a second document (not configured in this viewer).</div>`
+              ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="diff">${this.messages.diffNotConfigured}</div>`
               : nothing
           }
-          <vellum-diff-viewer .textDiff=${this.diffResult}></vellum-diff-viewer>
+          <vellum-diff-viewer .textDiff=${this.diffResult} .messages=${this.messages}></vellum-diff-viewer>
         `;
       case "security":
         return html`
@@ -242,13 +242,13 @@ export class VellumToolsHubElement extends LitElement {
                 ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>`
                 : nothing
             }
-            <vellum-encryption-dialog></vellum-encryption-dialog>
+            <vellum-encryption-dialog .messages=${this.messages}></vellum-encryption-dialog>
             ${
               !this.signerConfigured
-                ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="signer">Signing workflow is not configured in this viewer.</div>`
+                ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="signer">${this.messages.signerNotConfigured}</div>`
                 : nothing
             }
-            <vellum-signer-workflow-panel></vellum-signer-workflow-panel>
+            <vellum-signer-workflow-panel .messages=${this.messages}></vellum-signer-workflow-panel>
           </div>
         `;
     }

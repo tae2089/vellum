@@ -234,21 +234,24 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         ctx.emitError,
       ),
     redactMatches: () => {
-      const query = ctx.search.query.trim();
-      if (!query) return;
-      const options =
-        ctx.search.wholeWord || ctx.search.regex
-          ? { wholeWord: ctx.search.wholeWord, regex: ctx.search.regex }
-          : undefined;
+      if (!ctx.search.hasSearched || ctx.search.matches.length === 0) return;
+      const regions = ctx.search.matches.flatMap((m) =>
+        m.rects.map((r) => ({
+          pageIndex: m.pageIndex,
+          rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+        })),
+      );
+      if (regions.length === 0) return;
       ctx.patch({ redacting: true });
       void ctx
         .getEngine()
-        .redactSearchMatches(query, options)
+        .applyRedactions(regions)
         .then((result) => {
           if (result && result.appliedRegions === 0 && result.removedObjects === 0) {
             ctx.emitError(new Error("No matching items were redacted."));
             return;
           }
+          ctx.search.clear();
           ctx.refreshAfterChange();
         })
         .catch(ctx.emitError)
