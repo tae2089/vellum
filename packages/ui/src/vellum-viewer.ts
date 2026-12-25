@@ -42,7 +42,6 @@ import {
   createViewerEngine,
   goToViewerPage,
   handleViewerHostKeyDown,
-  handleViewerSrcChange,
   loadViewerDocument,
   resetViewerCaches,
   runViewerPageMutation,
@@ -50,6 +49,11 @@ import {
   syncViewerObserver,
   triggerViewerRerender,
 } from "./controllers/viewer-lifecycle.js";
+import {
+  applySaasViewerHostStyles,
+  bindViewerSaasContextMenu,
+  runViewerUpdatedHooks,
+} from "./controllers/viewer-saas-options.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
 import { a11yThemeStyles } from "./styles/a11y-theme-styles.js";
@@ -73,6 +77,13 @@ export class VellumViewerElement extends LitElement {
   @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
   @property({ type: String, attribute: "file-accept" }) fileAccept = "";
   @property({ type: Array, attribute: false }) disabledElements: string[] = [];
+  @property({ type: Boolean, attribute: "disable-forms" }) disableForms = false;
+  @property({ type: Boolean, attribute: "disable-text-selection" }) disableTextSelection = false;
+  @property({ type: Boolean, attribute: "keep-selected-tool" }) keepSelectedTool = false;
+  @property({ type: Boolean, attribute: "disable-context-menu" }) disableContextMenu = false;
+  @property({ type: String, attribute: "redaction-fill-color" }) redactionFillColor = "#000000";
+  @property({ type: String, attribute: "redaction-outline-color" }) redactionOutlineColor =
+    "#ef4444";
   @property({ type: String }) src = "";
   /** @internal */ @state() viewerState!: ViewerState;
   /** @internal */ @state() sidebarOpen = true;
@@ -128,6 +139,7 @@ export class VellumViewerElement extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     handleViewerConnected(this, this.mountRt);
+    bindViewerSaasContextMenu(this);
   }
   disconnectedCallback(): void {
     super.disconnectedCallback();
@@ -139,23 +151,15 @@ export class VellumViewerElement extends LitElement {
         currentUser: this.currentUser || null,
         readOnly: this.readOnly,
       };
+    applySaasViewerHostStyles(this, this);
   }
   protected updated(changed: Map<string, unknown>): void {
-    if (changed.has("maxCachedPages")) this.renderer.setLimit(this.maxCachedPages);
-    if (changed.has("viewMode")) this.scrollSync.setEnabled(this.viewMode !== "single");
-    if (changed.has("src"))
-      handleViewerSrcChange(
-        this.src,
-        changed.get("src"),
-        this.mountRt.initialSrcLoadedInConnect,
-        () => {
-          this.mountRt.initialSrcLoadedInConnect = null;
-        },
-        (s) => void this.loadDocument(s),
-        () => this.clearDocument(),
-        this.mountRt.lastLoaded !== null && typeof this.mountRt.lastLoaded.source !== "string",
-      );
-    if (changed.has("viewerState")) this.setupObserver(false);
+    runViewerUpdatedHooks(this, changed, {
+      mountRt: this.mountRt,
+      setLimit: (n) => this.renderer.setLimit(n),
+      setScrollSync: (enabled) => this.scrollSync.setEnabled(enabled),
+      setupObserver: (f) => this.setupObserver(f),
+    });
   }
   /** @internal */ initEngine(): void {
     this.unsubscribe?.();
@@ -345,23 +349,22 @@ export class VellumViewerElement extends LitElement {
     );
   }
   private handleKeyDown(event: KeyboardEvent): void {
-    handleViewerHostKeyDown(
-      buildKeyDownContext(
-        this,
-        event,
-        this.engine,
-        this.renderRoot,
-        Boolean(this.viewerState?.document),
-        this.annotations,
-        this.signatureModalOpen,
-        this.searchOpen,
-        this.updateComplete,
-        this.search,
-        this.patch,
-        (p) => this.emitMutation(p),
-        () => this.requestUpdate(),
-      ),
+    const ctx = buildKeyDownContext(
+      this,
+      event,
+      this.engine,
+      this.renderRoot,
+      Boolean(this.viewerState?.document),
+      this.annotations,
+      this.signatureModalOpen,
+      this.searchOpen,
+      this.updateComplete,
+      this.search,
+      this.patch,
+      (p) => this.emitMutation(p),
+      () => this.requestUpdate(),
     );
+    handleViewerHostKeyDown(ctx);
   }
   private emitMutation(promise: Promise<unknown>): void {
     void promise

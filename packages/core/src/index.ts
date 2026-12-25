@@ -343,13 +343,7 @@ export type {
   ViewerState,
   X509CertificateInfo,
 } from "./types.js";
-export {
-  ALLOWED_LINK_SCHEMES,
-  assertAllowedAssetsOrigin,
-  isAllowedExternalDomain,
-  isSafeExternalUrl,
-  redactUrlForError,
-} from "./url-policy.js";
+export * from "./url-policy.js";
 export * from "./worker/binary-wasm-bridge.js";
 export * from "./worker/office-wasm-bridge.js";
 export type {
@@ -357,6 +351,7 @@ export type {
   ReplaceTextObjectOptions,
   ReplaceTextObjectResult,
 } from "./worker/pdfium-content-edit.js";
+export * from "./worker/pdfium-fonts.js";
 export {
   type PdfImageObjectInfo,
   reflowParagraphLines,
@@ -368,6 +363,7 @@ export {
   ProgressivePdfSession,
   type ProgressivePdfStats,
 } from "./worker/pdfium-progressive.js";
+export * from "./worker/preload.js";
 export type {
   WorkerErrorResponse,
   WorkerRequest,

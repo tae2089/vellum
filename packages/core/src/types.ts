@@ -320,6 +320,20 @@ export interface EngineOptions {
   allowedAssetOrigins?: readonly string[];
   /** Optional allowlist of external link domains permitted in `<vellum-viewer>` (#973). */
   allowedLinkDomains?: readonly string[];
+  /** Opt-in: require `crossOriginIsolated` (COOP/COEP). Default `false` uses Transferable mode (#1036). */
+  requireCrossOriginIsolated?: boolean;
+  /** Disable interactive AcroForm fields (#1038). */
+  disableForms?: boolean;
+  /** Disable text-layer selection (#1038). */
+  disableTextSelection?: boolean;
+  /** Keep active drawing/redaction tool selected after placing a shape (#1038). */
+  keepSelectedTool?: boolean;
+  /** Custom redaction rectangle fill color CSS string (#1038). */
+  redactionFillColor?: string;
+  /** Custom redaction rectangle outline color CSS string (#1038). */
+  redactionOutlineColor?: string;
+  /** Block browser context menu inside the viewer surface (#1038). */
+  disableContextMenu?: boolean;
 }
 
 export interface LoadProgress {

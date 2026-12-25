@@ -95,7 +95,11 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    if (typeof self !== "undefined" && !self.crossOriginIsolated) {
+    if (
+      options.requireCrossOriginIsolated &&
+      typeof self !== "undefined" &&
+      !self.crossOriginIsolated
+    ) {
       throw new VellumError(
         "COOP_COEP_MISSING",
         "Vellum PDF WASM engine requires SharedArrayBuffer (crossOriginIsolated=true). " +

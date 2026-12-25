@@ -221,6 +221,10 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 39 — Rust WASM Binary Crypto, Diff & TIFF/DICOM/DXF Decoders** (Done)
   - Pure-Rust RC4-128 & AES-128/256-CBC (`pdf_crypto.rs`), RGBA diff heatmap & Hirschberg linear LCS text diff (`binary_diff.rs`), lazy TIFF IFD & DICOM 16-bit LUT (`tiff_dicom.rs`), and single-pass DXF parser (`dxf_stream.rs`)
   - C ABI FFI exports in `crates/vellum-wasm/src/binary_ffi.rs` and Worker bridge `packages/core/src/worker/binary-wasm-bridge.ts` with `32 KiB` threshold routing and automatic TS fallback
+- **Phase 40 — Non-COOP/COEP Default, PDFium Korean Font Fallback & SaaS Options** (Done)
+  - `Transferable` Non-COOP/COEP default mode (`requireCrossOriginIsolated?: boolean` opt-in in `EngineOptions`)
+  - PDFium Korean font fallback bridge (`packages/core/src/worker/pdfium-fonts.ts`) mounting `fonts.json` entries into Emscripten virtual FS + `_FPDF_AddInstalledFont`
+  - `preloadVellum()` deduplicated asset prefetching (`packages/core/src/preload.ts`), SaaS viewer compatibility options (`viewer-saas-options.ts`, `@vellum/react`, `@vellum/vue`), and [`docs/MIGRATION.md`](./MIGRATION.md)
 
 ### Future Roadmap
 
