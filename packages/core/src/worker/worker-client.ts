@@ -9,6 +9,7 @@ import type { FormFieldDraft } from "../form-builder.js";
 import type {
   DocumentInfo,
   FormField,
+  ImportXfdfOptions,
   PageLink,
   PageTextContent,
   PdfSignatureReport,
@@ -235,8 +236,8 @@ export class PdfWorkerClient {
     return res.type === "exportXfdf" ? res.xfdf : "";
   }
 
-  async importXfdf(xfdf: string): Promise<number> {
-    const res = await this.send({ type: "importXfdf", xfdf });
+  async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
+    const res = await this.send({ type: "importXfdf", xfdf, mode: options?.mode });
     if (res.type !== "importXfdf") {
       throw new VellumError("XFDF_IMPORT_FAILED", "Unexpected worker response for importXfdf.");
     }

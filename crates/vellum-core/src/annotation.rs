@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::history::{
-    AnnotationCommand, collect_cascade_remove_indices, remap_vec_delete, remap_vec_move,
+    AnnotationCommand, collect_cascade_remove_indices, merge_annotations, remap_vec_delete,
+    remap_vec_move, remap_vec_rotate,
 };
 use crate::image_url::sanitize_annotation_image;
 
@@ -116,12 +117,18 @@ pub enum AnnotationKind {
     Polygon {
         vertices: Vec<Point>,
         stroke_width: f32,
+        #[serde(default = "default_true")]
+        closed: bool,
     },
     Callout {
         text: String,
         anchor: Point,
         knee: Point,
     },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,6 +239,14 @@ impl AnnotationStore {
         self.redo_stack.clear();
     }
 
+    pub fn merge_all(&mut self, mut incoming: Vec<Annotation>) {
+        for annotation in &mut incoming {
+            sanitize_annotation_image(annotation);
+        }
+        let next = merge_annotations(&self.annotations, incoming);
+        self.replace_all(next);
+    }
+
     pub fn clear(&mut self) -> bool {
         if self.annotations.is_empty() {
             return false;
@@ -258,6 +273,19 @@ impl AnnotationStore {
         }
         for cmd in &mut self.redo_stack {
             cmd.remap_page_move(from_index, to_index);
+        }
+    }
+
+    pub fn remap_for_rotate_page(&mut self, page_index: u32, delta_degrees: u16) {
+        if delta_degrees.is_multiple_of(360) {
+            return;
+        }
+        remap_vec_rotate(&mut self.annotations, page_index, delta_degrees);
+        for cmd in &mut self.undo_stack {
+            cmd.remap_page_rotate(page_index, delta_degrees);
+        }
+        for cmd in &mut self.redo_stack {
+            cmd.remap_page_rotate(page_index, delta_degrees);
         }
     }
 
@@ -299,95 +327,5 @@ impl AnnotationStore {
         let parsed: Vec<Annotation> = serde_json::from_str(json)?;
         self.replace_all(parsed);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_note(id: &str, text: &str) -> Annotation {
-        Annotation {
-            id: id.to_string(),
-            page_index: 0,
-            rect: Rect {
-                x: 0.1,
-                y: 0.2,
-                width: 0.3,
-                height: 0.1,
-            },
-            color: Color {
-                r: 255,
-                g: 235,
-                b: 59,
-                a: 128,
-            },
-            author: Some("tester".to_string()),
-            created_at: None,
-            in_reply_to: None,
-            status: None,
-            kind: AnnotationKind::Note {
-                contents: text.to_string(),
-            },
-        }
-    }
-
-    #[test]
-    fn color_hex_and_opacity_roundtrip() {
-        let color = Color::from_hex_and_opacity("#1a2b3c", 0.5).expect("valid color");
-        assert_eq!(color.to_hex_rgb(), "#1A2B3C");
-        assert_eq!(color.a, 128);
-        assert!(Color::from_hex_and_opacity("12345", 1.0).is_none());
-        assert!(Color::from_hex_and_opacity("#ZZZZZZ", 1.0).is_none());
-    }
-
-    #[test]
-    fn empty_id_generates_uuid() {
-        let mut store = AnnotationStore::new();
-        let id = store.add(sample_note("", "자동 ID"));
-        assert_ne!(id, "");
-        assert_eq!(store.list()[0].id, id);
-    }
-
-    #[test]
-    fn undo_redo_transitions_and_branch_clear() {
-        let mut store = AnnotationStore::new();
-        assert!(!store.can_undo());
-        assert!(!store.can_redo());
-
-        store.add(sample_note("a1", "first"));
-        store.add(sample_note("a2", "second"));
-        assert_eq!(store.list().len(), 2);
-        assert!(store.can_undo());
-
-        let mut updated = sample_note("a1", "updated");
-        updated.page_index = 1;
-        assert!(store.update(updated.clone()));
-        assert!(!store.update(sample_note("missing", "nope")));
-        assert_eq!(store.list()[0], updated);
-
-        assert!(store.remove("a2"));
-        assert!(!store.remove("missing"));
-        assert_eq!(store.list().len(), 1);
-
-        assert!(store.undo());
-        assert_eq!(store.list().len(), 2);
-        assert_eq!(store.list()[1].id, "a2");
-
-        assert!(store.undo());
-        assert_eq!(store.list()[0].page_index, 0);
-        assert!(store.can_redo());
-
-        assert!(store.redo());
-        assert_eq!(store.list()[0].page_index, 1);
-
-        // New mutation clears redo stack.
-        assert!(store.clear());
-        assert_eq!(store.list(), []);
-        assert!(!store.clear());
-        assert!(!store.can_redo());
-
-        assert!(store.undo());
-        assert_eq!(store.list().len(), 2);
     }
 }

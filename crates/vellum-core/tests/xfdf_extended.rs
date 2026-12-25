@@ -21,6 +21,44 @@ fn red() -> Color {
     }
 }
 
+fn assert_extended_shapes(imported: &[Annotation], list: &[Annotation]) {
+    assert_eq!(imported[1].kind, list[1].kind);
+    assert_eq!(imported[2].kind, list[2].kind);
+    match &imported[3].kind {
+        AnnotationKind::Arrow {
+            start,
+            end,
+            stroke_width,
+        } => {
+            assert!((start.x - 0.1).abs() < 1e-4 && (start.y - 0.1).abs() < 1e-4);
+            assert!((end.x - 0.5).abs() < 1e-4 && (end.y - 0.4).abs() < 1e-4);
+            assert!((stroke_width - 0.003).abs() < 1e-5);
+        }
+        other => panic!("expected Arrow, got {other:?}"),
+    }
+    assert_eq!(imported[4].kind, list[4].kind);
+    match &imported[5].kind {
+        AnnotationKind::Polygon {
+            vertices,
+            stroke_width,
+            closed,
+        } => {
+            assert!(*closed && vertices.len() == 3 && (stroke_width - 0.003).abs() < 1e-5);
+            assert!((vertices[0].x - 0.1).abs() < 1e-4 && (vertices[0].y - 0.1).abs() < 1e-4);
+            assert!((vertices[2].x - 0.25).abs() < 1e-4 && (vertices[2].y - 0.3).abs() < 1e-4);
+        }
+        other => panic!("expected Polygon, got {other:?}"),
+    }
+    match &imported[6].kind {
+        AnnotationKind::Callout { text, anchor, knee } => {
+            assert_eq!(text, "주석 설명");
+            assert!((anchor.x - 0.1).abs() < 1e-4 && (anchor.y - 0.1).abs() < 1e-4);
+            assert!((knee.x - 0.2).abs() < 1e-4 && (knee.y - 0.15).abs() < 1e-4);
+        }
+        other => panic!("expected Callout, got {other:?}"),
+    }
+}
+
 #[test]
 fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
     let mut reply = Annotation::new(
@@ -84,6 +122,7 @@ fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
                     Point { x: 0.25, y: 0.3 },
                 ],
                 stroke_width: 0.003,
+                closed: true,
             },
         ),
         Annotation::new(
@@ -107,12 +146,7 @@ fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
     assert_eq!(imported.len(), list.len());
     assert_eq!(imported[0].in_reply_to.as_deref(), Some("parent-1"));
     assert_eq!(imported[0].status, Some(AnnotationStatus::Accepted));
-    assert_eq!(imported[1].kind, list[1].kind);
-    assert_eq!(imported[2].kind, list[2].kind);
-    assert_eq!(imported[3].kind, list[3].kind);
-    assert_eq!(imported[4].kind, list[4].kind);
-    assert_eq!(imported[5].kind, list[5].kind);
-    assert_eq!(imported[6].kind, list[6].kind);
+    assert_extended_shapes(&imported, &list);
 }
 
 #[test]

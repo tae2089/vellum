@@ -17,6 +17,7 @@ import type {
   DocumentInfo,
   EngineOptions,
   FormField,
+  ImportXfdfOptions,
   LoadedDocumentSource,
   PageInfo,
   PageLink,
@@ -278,9 +279,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.exportXfdf();
   }
 
-  async importXfdf(xfdf: string): Promise<number> {
+  async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
     this.ensureLoaded();
-    return this.workerClient.importXfdf(xfdf);
+    return this.workerClient.importXfdf(xfdf, options);
   }
 
   async exportAnnotationsJson(): Promise<string> {

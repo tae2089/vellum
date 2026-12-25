@@ -3,10 +3,14 @@ use std::fmt::Write;
 use thiserror::Error;
 
 use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Point, Rect};
+use crate::xfdf_coords::{
+    DEFAULT_PDF_PAGE_HEIGHT, DEFAULT_PDF_PAGE_WIDTH, denorm_point, denorm_rect,
+};
 pub use crate::xfdf_import::{
     SkippedXfdfItem, XfdfImportReport, import_xfdf, import_xfdf_with_page_size,
-    import_xfdf_with_report,
+    import_xfdf_with_page_sizes, import_xfdf_with_report,
 };
+use crate::xfdf_parse::format_pdf_date;
 
 #[derive(Debug, Error)]
 pub enum XfdfError {
@@ -75,7 +79,7 @@ pub(crate) fn unescape_xml(input: &str) -> String {
     out
 }
 
-fn write_quads(out: &mut String, quads: &[Rect]) {
+fn write_quads(out: &mut String, quads: &[Rect], pw: f32, ph: f32) {
     if quads.is_empty() {
         return;
     }
@@ -84,16 +88,16 @@ fn write_quads(out: &mut String, quads: &[Rect]) {
         if idx > 0 {
             out.push(',');
         }
-        let (x1, y1, x2, y2) = (q.x, q.y, q.x + q.width, q.y + q.height);
+        let (x1, y_bottom, x2, y_top) = denorm_rect(*q, pw, ph);
         let _ = write!(
             out,
-            "{x1:.4},{y1:.4},{x2:.4},{y1:.4},{x1:.4},{y2:.4},{x2:.4},{y2:.4}"
+            "{x1:.4},{y_top:.4},{x2:.4},{y_top:.4},{x1:.4},{y_bottom:.4},{x2:.4},{y_bottom:.4}"
         );
     }
     out.push('"');
 }
 
-fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>]) {
+fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>], pw: f32, ph: f32) {
     out.push_str("<inklist>");
     for stroke in strokes {
         out.push_str("<gesture>");
@@ -101,7 +105,8 @@ fn write_ink_gestures(out: &mut String, strokes: &[Vec<Point>]) {
             if idx > 0 {
                 out.push(';');
             }
-            let _ = write!(out, "{:.4},{:.4}", pt.x, pt.y);
+            let p = denorm_point(*pt, pw, ph);
+            let _ = write!(out, "{:.4},{:.4}", p.x, p.y);
         }
         out.push_str("</gesture>");
     }
@@ -131,17 +136,26 @@ fn annotation_tag(kind: &AnnotationKind) -> &'static str {
         AnnotationKind::Signature { .. } | AnnotationKind::Stamp { .. } => "stamp",
         AnnotationKind::Watermark { .. } => "watermark",
         AnnotationKind::Arrow { .. } => "line",
-        AnnotationKind::Polygon { .. } => "polygon",
+        AnnotationKind::Polygon { closed: false, .. } => "polyline",
+        AnnotationKind::Polygon { closed: true, .. } => "polygon",
     }
 }
 
-fn write_polygon_vertices(out: &mut String, tag: &str, vertices: &[Point], stroke_width: f32) {
+fn write_polygon_vertices(
+    out: &mut String,
+    tag: &str,
+    vertices: &[Point],
+    stroke_width: f32,
+    pw: f32,
+    ph: f32,
+) {
     let _ = write!(out, " width=\"{stroke_width:.4}\"><vertices>");
     for (idx, v) in vertices.iter().enumerate() {
         if idx > 0 {
             out.push(';');
         }
-        let _ = write!(out, "{:.4},{:.4}", v.x, v.y);
+        let p = denorm_point(*v, pw, ph);
+        let _ = write!(out, "{:.4},{:.4}", p.x, p.y);
     }
     let _ = writeln!(out, "</vertices></{tag}>");
 }
@@ -155,12 +169,12 @@ fn write_stamp_body(out: &mut String, tag: &str, label: &str, image_data_url: Op
     }
 }
 
-fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind) {
+fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind, pw: f32, ph: f32) {
     match kind {
         AnnotationKind::Highlight { quads }
         | AnnotationKind::Underline { quads }
         | AnnotationKind::StrikeOut { quads } => {
-            write_quads(out, quads);
+            write_quads(out, quads, pw, ph);
             out.push_str(" />\n");
         }
         AnnotationKind::Rectangle { stroke_width, fill } => {
@@ -178,22 +192,25 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind) {
             end,
             stroke_width,
         } => {
+            let s = denorm_point(*start, pw, ph);
+            let e = denorm_point(*end, pw, ph);
             let _ = writeln!(
                 out,
                 " start=\"{:.4},{:.4}\" end=\"{:.4},{:.4}\" head=\"OpenArrow\" width=\"{stroke_width:.4}\" />",
-                start.x, start.y, end.x, end.y
+                s.x, s.y, e.x, e.y
             );
         }
         AnnotationKind::Polygon {
             vertices,
             stroke_width,
-        } => write_polygon_vertices(out, tag, vertices, *stroke_width),
+            ..
+        } => write_polygon_vertices(out, tag, vertices, *stroke_width, pw, ph),
         AnnotationKind::Ink {
             strokes,
             stroke_width,
         } => {
             let _ = write!(out, " width=\"{stroke_width:.4}\">");
-            write_ink_gestures(out, strokes);
+            write_ink_gestures(out, strokes, pw, ph);
             let _ = writeln!(out, "</{tag}>");
         }
         AnnotationKind::FreeText { text, font_size } => {
@@ -204,13 +221,15 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind) {
             );
         }
         AnnotationKind::Callout { text, anchor, knee } => {
+            let a = denorm_point(*anchor, pw, ph);
+            let k = denorm_point(*knee, pw, ph);
             let _ = writeln!(
                 out,
                 " intent=\"FreeTextCallout\" callout=\"{:.4},{:.4},{:.4},{:.4}\"><contents>{}</contents></{tag}>",
-                anchor.x,
-                anchor.y,
-                knee.x,
-                knee.y,
+                a.x,
+                a.y,
+                k.x,
+                k.y,
                 escape_xml(text),
             );
         }
@@ -245,8 +264,16 @@ fn write_annotation_body(out: &mut String, tag: &str, kind: &AnnotationKind) {
     }
 }
 
-/// Exports Vellum annotations to PDFTron/ISO-standard XFDF XML.
+/// Exports Vellum annotations to PDFTron/ISO-standard XFDF XML using default Letter page size.
 pub fn export_xfdf(annotations: &[Annotation]) -> String {
+    export_xfdf_with_page_sizes(annotations, &[])
+}
+
+/// Exports Vellum annotations to ISO-standard XFDF XML with PDF bottom-left point coordinates (#516).
+pub fn export_xfdf_with_page_sizes(
+    annotations: &[Annotation],
+    page_sizes: &[(f32, f32)],
+) -> String {
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n\
@@ -254,12 +281,15 @@ pub fn export_xfdf(annotations: &[Annotation]) -> String {
     );
 
     for annot in annotations {
+        let (pw, ph) = page_sizes
+            .get(annot.page_index as usize)
+            .copied()
+            .unwrap_or((DEFAULT_PDF_PAGE_WIDTH, DEFAULT_PDF_PAGE_HEIGHT));
         let tag = annotation_tag(&annot.kind);
-        let (x1, y1) = (annot.rect.x, annot.rect.y);
-        let (x2, y2) = (x1 + annot.rect.width, y1 + annot.rect.height);
+        let (x1, y_bottom, x2, y_top) = denorm_rect(annot.rect, pw, ph);
         let _ = write!(
             out,
-            "    <{tag} page=\"{}\" name=\"{}\" rect=\"{x1:.4},{y1:.4},{x2:.4},{y2:.4}\" color=\"{}\" opacity=\"{:.2}\"",
+            "    <{tag} page=\"{}\" name=\"{}\" rect=\"{x1:.4},{y_bottom:.4},{x2:.4},{y_top:.4}\" color=\"{}\" opacity=\"{:.2}\"",
             annot.page_index,
             escape_xml(&annot.id),
             annot.color.to_hex_rgb(),
@@ -268,13 +298,17 @@ pub fn export_xfdf(annotations: &[Annotation]) -> String {
         if let Some(author) = &annot.author {
             let _ = write!(out, " title=\"{}\"", escape_xml(author));
         }
+        if let Some(ts) = annot.created_at.as_deref().filter(|s| !s.trim().is_empty()) {
+            let pdf_ts = escape_xml(&format_pdf_date(ts));
+            let _ = write!(out, " creationdate=\"{pdf_ts}\" date=\"{pdf_ts}\"");
+        }
         if let Some(reply_to) = &annot.in_reply_to {
             let _ = write!(out, " inreplyto=\"{}\"", escape_xml(reply_to));
         }
         if let Some(status) = annot.status {
             let _ = write!(out, " state=\"{}\"", status_to_xfdf(status));
         }
-        write_annotation_body(&mut out, tag, &annot.kind);
+        write_annotation_body(&mut out, tag, &annot.kind, pw, ph);
     }
 
     out.push_str("  </annots>\n</xfdf>\n");

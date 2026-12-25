@@ -1,4 +1,5 @@
 import type { Annotation } from "./annotation-types.js";
+import type { ImportXfdfOptions } from "./types.js";
 
 export interface AnnotationPermissionConfig {
   currentUser?: string | null;
@@ -37,7 +38,7 @@ export interface AnnotationSyncTransport {
 
 export interface AnnotationSyncTarget {
   exportXfdf(): Promise<string>;
-  importXfdf(xfdf: string): Promise<number>;
+  importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number>;
 }
 
 export class AnnotationCollabBridge {
@@ -85,7 +86,9 @@ export class AnnotationCollabBridge {
     if (this.disposed) return 0;
     this.activeRemoteCount += 1;
     try {
-      const count = await this.target.importXfdf(event.xfdf);
+      const count = await this.target.importXfdf(event.xfdf, {
+        mode: event.type === "delete" ? "replace" : "merge",
+      });
       if (!this.disposed) this.onRemoteApplied?.();
       return count;
     } finally {

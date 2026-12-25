@@ -49,8 +49,8 @@ pub use x509::{
     parse_x509_certificate,
 };
 pub use xfdf::{
-    SkippedXfdfItem, XfdfError, XfdfImportReport, export_xfdf, import_xfdf,
-    import_xfdf_with_page_size, import_xfdf_with_report,
+    SkippedXfdfItem, XfdfError, XfdfImportReport, export_xfdf, export_xfdf_with_page_sizes,
+    import_xfdf, import_xfdf_with_page_size, import_xfdf_with_page_sizes, import_xfdf_with_report,
 };
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

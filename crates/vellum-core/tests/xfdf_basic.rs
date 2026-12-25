@@ -128,13 +128,18 @@ fn roundtrips_highlight_rect_and_ink() {
             }),
         }
     );
-    assert_eq!(
-        imported[2].kind,
-        AnnotationKind::Ink {
-            strokes: vec![vec![Point { x: 0.1, y: 0.2 }, Point { x: 0.3, y: 0.35 }]],
-            stroke_width: 0.004,
-        }
-    );
+    let AnnotationKind::Ink {
+        strokes,
+        stroke_width,
+    } = &imported[2].kind
+    else {
+        panic!("expected ink");
+    };
+    assert!((stroke_width - 0.004).abs() < 1e-5);
+    assert_eq!(strokes.len(), 1);
+    assert_eq!(strokes[0].len(), 2);
+    assert!((strokes[0][0].x - 0.1).abs() < 1e-4 && (strokes[0][0].y - 0.2).abs() < 1e-4);
+    assert!((strokes[0][1].x - 0.3).abs() < 1e-4 && (strokes[0][1].y - 0.35).abs() < 1e-4);
 }
 
 #[test]

@@ -203,13 +203,25 @@ export interface VellumCoreModule {
   _vellum_rs_store_clear(store: number): number;
   _vellum_rs_store_remap_delete_page?(store: number, deletedPageIndex: number): number;
   _vellum_rs_store_remap_move_page?(store: number, fromIndex: number, toIndex: number): number;
+  _vellum_rs_store_remap_rotate_page?(
+    store: number,
+    pageIndex: number,
+    deltaDegrees: number,
+  ): number;
   _vellum_rs_store_undo(store: number): number;
   _vellum_rs_store_redo(store: number): number;
   _vellum_rs_store_can_undo(store: number): number;
   _vellum_rs_store_can_redo(store: number): number;
   _vellum_rs_store_import_xfdf(store: number, xfdfPtr: number): number;
+  _vellum_rs_store_import_xfdf_with_page_sizes?(
+    store: number,
+    xfdfPtr: number,
+    pageSizesJsonPtr: number,
+    replace: number,
+  ): number;
   _vellum_rs_store_export_json(store: number): number;
   _vellum_rs_store_export_xfdf(store: number): number;
+  _vellum_rs_store_export_xfdf_with_page_sizes?(store: number, pageSizesJsonPtr: number): number;
   _vellum_rs_index_create(): number;
   _vellum_rs_index_destroy(index: number): void;
   _vellum_rs_index_clear(index: number): void;

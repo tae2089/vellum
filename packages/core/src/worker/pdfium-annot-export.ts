@@ -2,6 +2,7 @@ import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-
 import { VellumError } from "../errors.js";
 import type { PageInfo, SaveDocumentOptions } from "../types.js";
 import type { DecodedRasterImage } from "./pdfium-annot-appearance.js";
+import { linkReplyAnnotationsInPdf, writeAnnotationMetadata } from "./pdfium-annot-metadata.js";
 import {
   allocUtf16,
   createAnnotationPageObjects,
@@ -149,6 +150,7 @@ function writeAnnotationOnPage(
     }
 
     const contents = getAnnotationContents(annotation);
+    writeAnnotationMetadata(pdfium, annot, annotation);
     if (contents !== null) {
       const keyPtr = allocBytes(pdfium, utf8Encoder.encode("Contents"));
       const valPtr = allocUtf16(pdfium, contents);
@@ -284,7 +286,15 @@ export function bakeAnnotationsAndSave(
         decodedImages,
       );
     }
-    return savePdfDocument(pdfium, tempDoc);
+    const saved = savePdfDocument(pdfium, tempDoc);
+    if (!options.flatten && options.includeAnnotations && annotations.some((a) => a.inReplyTo)) {
+      const linked = linkReplyAnnotationsInPdf(new Uint8Array(saved), annotations);
+      return linked.buffer.slice(
+        linked.byteOffset,
+        linked.byteOffset + linked.byteLength,
+      ) as ArrayBuffer;
+    }
+    return saved;
   } finally {
     if (tempDoc) pdfium._FPDF_CloseDocument(tempDoc);
     if (passPtr) pdfium._free(passPtr);

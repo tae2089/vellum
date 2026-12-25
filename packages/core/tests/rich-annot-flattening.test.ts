@@ -131,13 +131,13 @@ describe("Slice 27.1 rich annotation flattening (#345)", () => {
     expect(isNonAsciiText("Hello")).toBe(false);
     const { mod, setText } = makeMockPdfium();
     const note: Annotation = {
-      id: "n-kr",
+      id: "ft-kr",
       pageIndex: 0,
       rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 },
       color: { r: 255, g: 200, b: 0, a: 255 },
       author: null,
       createdAt: null,
-      kind: { type: "note", contents: "한글 전용" },
+      kind: { type: "freeText", text: "한글 전용", fontSize: 12 },
     };
     expect(() =>
       createAnnotationPageObjects(

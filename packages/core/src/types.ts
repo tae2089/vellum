@@ -216,6 +216,10 @@ export interface PdfSignatureReport {
   signatures: PdfSignatureInfo[];
 }
 
+export interface ImportXfdfOptions {
+  mode?: "merge" | "replace";
+}
+
 export interface DocumentAdapter {
   readonly id: string;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
@@ -232,7 +236,7 @@ export interface DocumentAdapter {
   redo?(): Promise<boolean>;
   getHistoryState?(): Promise<AnnotationHistoryState>;
   exportXfdf?(): Promise<string>;
-  importXfdf?(xfdf: string): Promise<number>;
+  importXfdf?(xfdf: string, options?: ImportXfdfOptions): Promise<number>;
   exportAnnotationsJson?(): Promise<string>;
   deletePage?(pageIndex: number): Promise<DocumentInfo>;
   rotatePage?(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo>;
