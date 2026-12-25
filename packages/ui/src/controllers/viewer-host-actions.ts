@@ -2,6 +2,8 @@ import {
   type DocumentSource,
   getMessages,
   type LoadDocumentOptions,
+  type PdfAttachment,
+  type PdfLayer,
   type PdfSignatureReport,
   type RedactionResult,
   type SaveDocumentOptions,
@@ -28,6 +30,10 @@ export interface ViewerRenderSnapshot {
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
+  pdfLayers: PdfLayer[];
+  pdfAttachments: PdfAttachment[];
+  encryptStatus: string;
+  encryptError: string;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -42,6 +48,116 @@ export interface ViewerRenderSnapshot {
   requestUpdate: () => void;
 }
 
+/** Reads typed reactive fields off a `VellumViewerElement` instance to keep it under 400 lines. */
+export function buildViewerSnapshotFromElement(
+  el: object,
+  deps: {
+    renderer: ViewportRenderController;
+    search: SearchController;
+    annotations: AnnotationController;
+    engine: VellumEngine;
+    uiCustomization: UiCustomizationRegistry;
+    requestUpdate: () => void;
+  },
+): ViewerRenderSnapshot {
+  const v = el as Record<string, unknown>;
+  return {
+    viewerState: v.viewerState as ViewerState,
+    locale: v.locale as VellumLocale,
+    sidebarOpen: v.sidebarOpen as boolean,
+    sidebarTab: v.sidebarTab as SidebarTab,
+    searchOpen: v.searchOpen as boolean,
+    signatureModalOpen: v.signatureModalOpen as boolean,
+    signatureReport: v.signatureReport as PdfSignatureReport | null,
+    signaturePanelOpen: v.signaturePanelOpen as boolean,
+    pdfLayers: v.pdfLayers as PdfLayer[],
+    pdfAttachments: v.pdfAttachments as PdfAttachment[],
+    encryptStatus: v.encryptStatus as string,
+    encryptError: v.encryptError as string,
+    passwordModalOpen: v.passwordModalOpen as boolean,
+    passwordError: v.passwordError as string,
+    redacting: v.redacting as boolean,
+    viewMode: v.viewMode as ViewMode,
+    theme: v.theme as "light" | "dark",
+    disabledElements: v.disabledElements as string[],
+    ...deps,
+  };
+}
+
+/** Builds `loadViewerDocument` context from element state and callbacks to keep `vellum-viewer.ts` concise. */
+export function buildLoadDocContext(
+  engine: VellumEngine,
+  renderRoot: DocumentFragment | HTMLElement,
+  renderer: ViewportRenderController,
+  annotations: AnnotationController,
+  locale: VellumLocale,
+  epoch: number,
+  getLoadEpoch: () => number,
+  getViewerState: () => ViewerState | undefined,
+  updateComplete: Promise<boolean>,
+  resetCaches: () => void,
+  setupObserver: (f: boolean) => void,
+  patch: (n: Record<string, unknown>) => void,
+  emitDoc: (d: unknown) => void,
+  emitError: (e: unknown) => void,
+  requestUpdate: () => void,
+) {
+  return {
+    engine,
+    renderRoot,
+    renderer,
+    annotations,
+    locale,
+    getEpoch: () => epoch,
+    isCurrentEpoch: (e: number) => e === getLoadEpoch(),
+    getViewerState,
+    updateComplete,
+    resetCaches,
+    setupObserver,
+    patch,
+    emitDocumentLoad: emitDoc,
+    emitError,
+    requestUpdate,
+  };
+}
+
+/** Binds `handleViewerHostKeyDown` for a viewer element to keep `vellum-viewer.ts` well under 400 lines. */
+export function buildKeyDownContext(
+  host: HTMLElement,
+  event: KeyboardEvent,
+  engine: VellumEngine,
+  renderRoot: DocumentFragment | HTMLElement,
+  hasDocument: boolean,
+  annotations: AnnotationController,
+  signatureModalOpen: boolean,
+  searchOpen: boolean,
+  updateComplete: Promise<boolean>,
+  search: SearchController,
+  patch: (n: Record<string, unknown>) => void,
+  emitMutation: (p: Promise<unknown>) => void,
+  requestUpdate: () => void,
+) {
+  return {
+    host,
+    event,
+    engine,
+    renderRoot,
+    hasDocument,
+    annotations,
+    signatureModalOpen,
+    searchOpen,
+    updateComplete,
+    emitMutation,
+    onOpenSearch: () => patch({ searchOpen: true }),
+    onCloseSignatureModal: () => closeViewerSignatureModal(annotations, patch, requestUpdate),
+    onCloseSearch: () => {
+      patch({ searchOpen: false });
+      search.clear();
+    },
+    requestUpdate,
+  };
+}
+
 export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShellActions) {
   return buildViewerPropsFromState(
     {
@@ -54,6 +170,10 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       signatureModalOpen: s.signatureModalOpen,
       signatureReport: s.signatureReport,
       signaturePanelOpen: s.signaturePanelOpen,
+      pdfLayers: s.pdfLayers,
+      pdfAttachments: s.pdfAttachments,
+      encryptStatus: s.encryptStatus,
+      encryptError: s.encryptError,
       passwordModalOpen: s.passwordModalOpen,
       passwordError: s.passwordError,
       redacting: s.redacting,
@@ -100,6 +220,7 @@ export function wireViewerElement(
     viewerState(): ViewerState;
     ui(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" };
     signaturePanelOpen(): boolean;
+    pdfLayers(): PdfLayer[];
     pendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
     patch(n: Record<string, unknown>): void;
     runPageMutation(op: () => Promise<unknown>): Promise<void>;
@@ -115,6 +236,7 @@ export function wireViewerElement(
     getViewerState: get.viewerState,
     getUi: get.ui,
     getSignaturePanelOpen: get.signaturePanelOpen,
+    getPdfLayers: get.pdfLayers,
     getPendingPasswordSource: get.pendingPasswordSource,
     patch: get.patch,
     renderer: get.renderer,
@@ -131,6 +253,8 @@ export function wireViewerElement(
     runPageMutation: get.runPageMutation,
     refreshAfterChange: get.refreshAfterChange,
     triggerRerender: get.triggerRerender,
+    setZoomAnchored: (z) =>
+      (el as unknown as { setZoomAnchored?: (z: number) => void }).setZoomAnchored?.(z),
     emitError: get.emitError,
     emitMutation: get.emitMutation,
     requestUpdate: () => el.requestUpdate(),
@@ -143,6 +267,7 @@ export interface ViewerHostDelegates {
   getViewerState(): ViewerState;
   getUi(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" };
   getSignaturePanelOpen(): boolean;
+  getPdfLayers(): PdfLayer[];
   getPendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
   patch(next: Record<string, unknown>): void;
   renderer: ViewportRenderController;
@@ -159,6 +284,7 @@ export interface ViewerHostDelegates {
   runPageMutation(op: () => Promise<unknown>): Promise<void>;
   refreshAfterChange(): void;
   triggerRerender(): void;
+  setZoomAnchored(zoom: number): void;
   emitError(err: unknown): void;
   emitMutation(p: Promise<unknown>): void;
   requestUpdate(): void;
@@ -171,6 +297,7 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     getEngine: d.getEngine,
     getViewerState: d.getViewerState,
     getUi: d.getUi,
+    getPdfLayers: d.getPdfLayers,
     patch: d.patch,
     renderer: d.renderer,
     search: d.search,
@@ -186,6 +313,7 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     runPageMutation: d.runPageMutation,
     refreshAfterChange: d.refreshAfterChange,
     triggerRerender: d.triggerRerender,
+    setZoomAnchored: d.setZoomAnchored,
     emitError: d.emitError,
     emitMutation: d.emitMutation,
     ...createViewerAnnotHandlers({

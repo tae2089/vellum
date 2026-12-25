@@ -37,37 +37,19 @@ export const viewerStyles = css`
   }
 
   .toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    height: 46px;
-    padding: 0 12px;
-    background: var(--vellum-surface);
-    border-bottom: 1px solid var(--vellum-border);
-    flex-shrink: 0;
-    user-select: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    height: 46px; padding: 0 8px; background: var(--vellum-surface);
+    border-bottom: 1px solid var(--vellum-border); flex-shrink: 0;
+    user-select: none; overflow-x: auto; scrollbar-width: thin;
   }
-
-  .toolbar-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
+  .toolbar-group { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .toolbar span { white-space: nowrap; flex-shrink: 0; }
   button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
-    font-size: 12px;
-    cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 28px; padding: 0 7px; border-radius: 6px;
+    border: 1px solid var(--vellum-border); background: var(--vellum-surface);
+    color: var(--vellum-text); font-size: 11.5px; cursor: pointer;
+    white-space: nowrap; flex-shrink: 0;
   }
 
   button:hover:not(:disabled) {

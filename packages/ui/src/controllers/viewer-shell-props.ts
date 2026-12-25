@@ -6,6 +6,9 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
+  PdfAttachment,
+  PdfEncryptionOptions,
+  PdfLayer,
   PdfSignatureReport,
   SearchMatch,
   VellumEngine,
@@ -32,6 +35,14 @@ export interface ViewerShellHost {
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
+  pdfLayers?: PdfLayer[];
+  pdfAttachments?: PdfAttachment[];
+  encryptStatus?: string;
+  encryptError?: string;
+  onLayerToggle: (id: string, visible: boolean) => void;
+  onLayerShowAll: () => void;
+  onLayerHideAll: () => void;
+  onEncryptSave: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
   redacting: boolean;
@@ -66,6 +77,7 @@ export interface ViewerShellHost {
   handleFitPage: () => void;
   setViewMode: (mode: ViewMode) => void;
   extractPage: (pageIndex: number) => void;
+  onZoomChange?: (delta: number) => void;
   redactMatches: () => void;
   runSearch: () => Promise<void>;
   focusSearchMatch: (match: SearchMatch | null) => void;
@@ -103,6 +115,14 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     signatureModalOpen: host.signatureModalOpen,
     signatureReport: host.signatureReport,
     signaturePanelOpen: host.signaturePanelOpen,
+    pdfLayers: host.pdfLayers,
+    pdfAttachments: host.pdfAttachments,
+    encryptStatus: host.encryptStatus,
+    encryptError: host.encryptError,
+    onLayerToggle: host.onLayerToggle,
+    onLayerShowAll: host.onLayerShowAll,
+    onLayerHideAll: host.onLayerHideAll,
+    onEncryptSave: host.onEncryptSave,
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     redacting: host.redacting,
@@ -139,10 +159,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onMovePage: (from, to) => void host.runPageMutation(() => host.engine.movePage(from, to)),
     onDeletePage: (p) => void host.runPageMutation(() => host.engine.deletePage(p)),
     onExtractPage: host.extractPage,
-    onZoomChange: (d) => {
-      host.engine.setZoom(host.viewerState.zoom + d);
-      host.triggerRerender();
-    },
+    onZoomChange: (d) => host.onZoomChange?.(d),
     onFitWidth: host.handleFitWidth,
     onFitPage: host.handleFitPage,
     onViewModeChange: host.setViewMode,
@@ -285,6 +302,10 @@ export function buildViewerPropsFromState(
     signatureModalOpen: boolean;
     signatureReport: PdfSignatureReport | null;
     signaturePanelOpen: boolean;
+    pdfLayers?: PdfLayer[];
+    pdfAttachments?: PdfAttachment[];
+    encryptStatus?: string;
+    encryptError?: string;
     passwordModalOpen: boolean;
     passwordError: string;
     redacting: boolean;
@@ -312,6 +333,10 @@ export function buildViewerPropsFromState(
     | "signatureModalOpen"
     | "signatureReport"
     | "signaturePanelOpen"
+    | "pdfLayers"
+    | "pdfAttachments"
+    | "encryptStatus"
+    | "encryptError"
     | "passwordModalOpen"
     | "passwordError"
     | "redacting"

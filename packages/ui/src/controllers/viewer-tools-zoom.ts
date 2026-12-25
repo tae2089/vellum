@@ -1,0 +1,80 @@
+import {
+  type DocumentSource,
+  extractPdfAttachments,
+  extractPdfLayers,
+  type PdfAttachment,
+  type PdfLayer,
+  type VellumEngine,
+} from "@vellum/core";
+import type { ViewMode } from "../components/viewer-toolbar.js";
+import { estimatePageAtScrollTop } from "../components/viewer-viewport.js";
+import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
+import type { ViewportRenderController } from "./viewport-render-controller.js";
+import { computeVisiblePageNumber } from "./viewport-scroll.js";
+
+/** Extracts OCG layers and embedded attachments from PDF bytes or live saved document (#407). */
+export async function extractPdfToolsMetadata(
+  source: DocumentSource,
+  engine: VellumEngine,
+): Promise<{ pdfLayers: PdfLayer[]; pdfAttachments: PdfAttachment[] }> {
+  try {
+    let bytes: Uint8Array;
+    if (source instanceof Uint8Array) bytes = source;
+    else if (source instanceof ArrayBuffer) bytes = new Uint8Array(source);
+    else if (typeof Blob !== "undefined" && source instanceof Blob) {
+      bytes = new Uint8Array(await source.arrayBuffer());
+    } else {
+      bytes = await engine.saveDocument();
+    }
+    const [pdfLayers, pdfAttachments] = await Promise.all([
+      Promise.resolve(extractPdfLayers(bytes)),
+      extractPdfAttachments(bytes),
+    ]);
+    return { pdfLayers, pdfAttachments };
+  } catch {
+    return { pdfLayers: [], pdfAttachments: [] };
+  }
+}
+
+/** Applies a zoom update while keeping the focal viewport anchor and current page synced (#422). */
+export function applyZoomWithAnchor(params: {
+  nextZoom: number;
+  anchor?: { x: number; y: number };
+  engine: VellumEngine;
+  renderRoot: DocumentFragment | HTMLElement;
+  renderer: ViewportRenderController;
+  viewMode: ViewMode;
+  updateComplete: Promise<boolean>;
+  setupObserver: (force: boolean) => void;
+  emitPageChange: (page: number) => void;
+}): void {
+  const { engine, renderRoot, renderer, viewMode } = params;
+  const st = engine.getState();
+  const viewport = renderRoot.querySelector<HTMLElement>(".viewport");
+  const oldZoom = st.zoom;
+  const prevScrollTop = viewport?.scrollTop ?? 0;
+  const prevScrollLeft = viewport?.scrollLeft ?? 0;
+  engine.setZoom(params.nextZoom);
+  const newZoom = engine.getState().zoom;
+  renderer.clearPageCache();
+  void params.updateComplete.then(() => {
+    const vp = renderRoot.querySelector<HTMLElement>(".viewport");
+    if (vp) {
+      scaleScrollForZoomAnchor(vp, oldZoom, newZoom, prevScrollTop, prevScrollLeft, params.anchor);
+    }
+    params.setupObserver(true);
+    const nextState = engine.getState();
+    if (nextState.document) {
+      void renderer.renderThumbnails(renderRoot, nextState.document, engine, nextState.rotation);
+      if (vp) {
+        const detected = computeVisiblePageNumber(vp, (top, h) =>
+          estimatePageAtScrollTop(top, h, nextState.document?.pages ?? [], nextState, viewMode),
+        );
+        if (detected !== null && detected !== nextState.currentPage) {
+          engine.setCurrentPage(detected);
+          params.emitPageChange(detected);
+        }
+      }
+    }
+  });
+}

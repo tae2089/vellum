@@ -1,6 +1,8 @@
 import type {
   DocumentSource,
   LoadDocumentOptions,
+  PdfAttachment,
+  PdfLayer,
   PdfSignatureReport,
   RedactionResult,
   SaveDocumentOptions,
@@ -22,11 +24,17 @@ import {
   type CustomPanelDefinition,
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
-import { buildHostShellProps, wireViewerElement } from "./controllers/viewer-host-actions.js";
+import {
+  buildHostShellProps,
+  buildKeyDownContext,
+  buildLoadDocContext,
+  buildViewerSnapshotFromElement,
+  wireViewerElement,
+} from "./controllers/viewer-host-actions.js";
 import {
   applyViewerRedactions,
+  applyZoomWithAnchor,
   bindViewerHostListeners,
-  closeViewerSignatureModal,
   createViewerEngine,
   goToViewerPage,
   handleViewerHostKeyDown,
@@ -64,17 +72,21 @@ export class VellumViewerElement extends LitElement {
   @property({ type: Array, attribute: false }) disabledElements: string[] = [];
   @property({ type: String }) src = "";
 
-  @state() private viewerState!: ViewerState;
-  @state() private sidebarOpen = true;
-  @state() private sidebarTab: SidebarTab = "thumbnails";
-  @state() private searchOpen = false;
-  @state() private signatureModalOpen = false;
-  @state() private signatureReport: PdfSignatureReport | null = null;
-  @state() private signaturePanelOpen = false;
-  @state() private passwordModalOpen = false;
-  @state() private passwordError = "";
-  @state() private redacting = false;
-  @state() private viewMode: ViewMode = "continuous";
+  /** @internal */ @state() viewerState!: ViewerState;
+  /** @internal */ @state() sidebarOpen = true;
+  /** @internal */ @state() sidebarTab: SidebarTab = "thumbnails";
+  /** @internal */ @state() searchOpen = false;
+  /** @internal */ @state() signatureModalOpen = false;
+  /** @internal */ @state() signatureReport: PdfSignatureReport | null = null;
+  /** @internal */ @state() signaturePanelOpen = false;
+  /** @internal */ @state() pdfLayers: PdfLayer[] = [];
+  /** @internal */ @state() pdfAttachments: PdfAttachment[] = [];
+  /** @internal */ @state() encryptStatus = "";
+  /** @internal */ @state() encryptError = "";
+  /** @internal */ @state() passwordModalOpen = false;
+  /** @internal */ @state() passwordError = "";
+  /** @internal */ @state() redacting = false;
+  /** @internal */ @state() viewMode: ViewMode = "continuous";
 
   private engine!: VellumEngine;
   private pendingPasswordSource: { source: DocumentSource; options?: LoadDocumentOptions } | null =
@@ -101,6 +113,7 @@ export class VellumViewerElement extends LitElement {
     viewerState: () => this.viewerState,
     ui: () => ({ sidebarOpen: this.sidebarOpen, searchOpen: this.searchOpen, theme: this.theme }),
     signaturePanelOpen: () => this.signaturePanelOpen,
+    pdfLayers: () => this.pdfLayers,
     pendingPasswordSource: () => this.pendingPasswordSource,
     patch: this.patch,
     runPageMutation: (op) => this.runPageMutation(op),
@@ -197,7 +210,6 @@ export class VellumViewerElement extends LitElement {
     this.requestUpdate();
     return ok;
   }
-
   getEngine(): VellumEngine {
     return this.engine;
   }
@@ -205,9 +217,9 @@ export class VellumViewerElement extends LitElement {
     return this.annotations.exportXfdf(this.engine);
   }
   async importXfdf(xml: string): Promise<number> {
-    const count = await this.annotations.importXfdf(this.engine, xml);
+    const n = await this.annotations.importXfdf(this.engine, xml);
     this.requestUpdate();
-    return count;
+    return n;
   }
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
     return this.engine.saveDocument(options);
@@ -234,27 +246,24 @@ export class VellumViewerElement extends LitElement {
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     this.lastLoadedSource = source;
     const epoch = ++this.loadEpoch;
-    await loadViewerDocument(
-      {
-        engine: this.engine,
-        renderRoot: this.renderRoot,
-        renderer: this.renderer,
-        annotations: this.annotations,
-        locale: this.locale,
-        getEpoch: () => epoch,
-        isCurrentEpoch: (e) => e === this.loadEpoch,
-        getViewerState: () => this.viewerState,
-        updateComplete: this.updateComplete,
-        resetCaches: () => this.resetCaches(),
-        setupObserver: (f) => this.setupObserver(f),
-        patch: (next) => Object.assign(this, next),
-        emitDocumentLoad: (doc) => this.emit("document-load", doc),
-        emitError: (err) => this.emitError(err),
-        requestUpdate: () => this.requestUpdate(),
-      },
-      source,
-      options,
+    const ctx = buildLoadDocContext(
+      this.engine,
+      this.renderRoot,
+      this.renderer,
+      this.annotations,
+      this.locale,
+      epoch,
+      () => this.loadEpoch,
+      () => this.viewerState,
+      this.updateComplete,
+      () => this.resetCaches(),
+      (f) => this.setupObserver(f),
+      this.patch,
+      (doc) => this.emit("document-load", doc),
+      (err) => this.emitError(err),
+      () => this.requestUpdate(),
     );
+    await loadViewerDocument(ctx, source, options);
   }
 
   goToPage(pageNumber: number): void {
@@ -298,11 +307,21 @@ export class VellumViewerElement extends LitElement {
       this.touchGestures.attach(
         vp,
         () => this.viewerState?.zoom ?? 1,
-        (z) => {
-          this.engine.setZoom(z);
-          this.triggerRerender();
-        },
+        (z, anchor) => this.setZoomAnchored(z, anchor),
       );
+  }
+  setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {
+    applyZoomWithAnchor({
+      nextZoom,
+      anchor,
+      engine: this.engine,
+      renderRoot: this.renderRoot,
+      renderer: this.renderer,
+      viewMode: this.viewMode,
+      updateComplete: this.updateComplete,
+      setupObserver: (f) => this.setupObserver(f),
+      emitPageChange: (page) => this.emit("page-change", { page }),
+    });
   }
   private refreshAfterDocumentChange(): void {
     this.renderer.clearTexts();
@@ -329,28 +348,24 @@ export class VellumViewerElement extends LitElement {
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
-    handleViewerHostKeyDown({
-      host: this,
-      event,
-      engine: this.engine,
-      renderRoot: this.renderRoot,
-      hasDocument: Boolean(this.viewerState?.document),
-      annotations: this.annotations,
-      signatureModalOpen: this.signatureModalOpen,
-      searchOpen: this.searchOpen,
-      updateComplete: this.updateComplete,
-      emitMutation: (p) => this.emitMutation(p),
-      onOpenSearch: () => this.patch({ searchOpen: true }),
-      onCloseSignatureModal: () =>
-        closeViewerSignatureModal(this.annotations, this.patch, () => this.requestUpdate()),
-      onCloseSearch: () => {
-        this.patch({ searchOpen: false });
-        this.search.clear();
-      },
-      requestUpdate: () => this.requestUpdate(),
-    });
+    handleViewerHostKeyDown(
+      buildKeyDownContext(
+        this,
+        event,
+        this.engine,
+        this.renderRoot,
+        Boolean(this.viewerState?.document),
+        this.annotations,
+        this.signatureModalOpen,
+        this.searchOpen,
+        this.updateComplete,
+        this.search,
+        this.patch,
+        (p) => this.emitMutation(p),
+        () => this.requestUpdate(),
+      ),
+    );
   }
-
   private emitMutation(promise: Promise<unknown>): void {
     void promise
       .then(() => this.requestUpdate())
@@ -363,28 +378,14 @@ export class VellumViewerElement extends LitElement {
   render() {
     return renderViewerShell(
       buildHostShellProps(
-        {
-          viewerState: this.viewerState,
-          locale: this.locale,
-          sidebarOpen: this.sidebarOpen,
-          sidebarTab: this.sidebarTab,
-          searchOpen: this.searchOpen,
-          signatureModalOpen: this.signatureModalOpen,
-          signatureReport: this.signatureReport,
-          signaturePanelOpen: this.signaturePanelOpen,
-          passwordModalOpen: this.passwordModalOpen,
-          passwordError: this.passwordError,
-          redacting: this.redacting,
-          viewMode: this.viewMode,
-          theme: this.theme,
-          disabledElements: this.disabledElements,
-          uiCustomization: this.uiCustomization,
+        buildViewerSnapshotFromElement(this, {
           renderer: this.renderer,
           search: this.search,
           annotations: this.annotations,
           engine: this.engine,
+          uiCustomization: this.uiCustomization,
           requestUpdate: () => this.requestUpdate(),
-        },
+        }),
         this.shellActions,
       ),
     );
