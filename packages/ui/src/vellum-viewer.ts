@@ -177,6 +177,7 @@ export class VellumViewerElement extends LitElement {
   clearDocument(): void {
     this.loadEpoch += 1;
     this.mountRt.lastLoaded = null;
+    this.mountRt.hasNonStringRequest = false;
     this.resetCaches();
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
@@ -244,6 +245,7 @@ export class VellumViewerElement extends LitElement {
   }
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
+    this.mountRt.hasNonStringRequest = typeof source !== "string";
     const ok = await loadViewerDocument(
       buildLoadDocContext(
         this.engine,
