@@ -3,6 +3,19 @@
  * Unlike WHATWG `TextDecoder("latin1")` (which remaps 0x80..0x9F via Windows-1252)
  * or `TextEncoder` (which UTF-8-expands >= 0x80), these keep a strict 1:1 byte mapping.
  */
+const LATIN1_DECODER = new TextDecoder("latin1");
+
+/** Fast native Latin-1 decoding for ASCII/token PDF sections (header, trailer, dicts) (#447). */
+export function decodeLatin1Fast(bytes: Uint8Array): string {
+  return LATIN1_DECODER.decode(bytes);
+}
+
+/** Decodes only the trailer tail of a PDF without touching multi-MB binary streams (#447). */
+export function decodeTrailerTail(bytes: Uint8Array, tailLen = 65_536): string {
+  const start = Math.max(0, bytes.length - tailLen);
+  return LATIN1_DECODER.decode(bytes.subarray(start));
+}
+
 export function decodeRawLatin1(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {

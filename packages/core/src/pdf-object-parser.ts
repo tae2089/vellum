@@ -1,3 +1,5 @@
+import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
+
 export interface ParsedIndirectObject {
   objectNumber: number;
   generationNumber: number;
@@ -16,18 +18,25 @@ const ASCII_ENCODER = new TextEncoder();
 const STREAM_TOKEN = ASCII_ENCODER.encode("stream");
 const ENDSTREAM_TOKEN = ASCII_ENCODER.encode("endstream");
 const ENDOBJ_TOKEN = ASCII_ENCODER.encode("endobj");
+const OBJ_TOKEN = ASCII_ENCODER.encode("obj");
 
 export function findBytesIndex(haystack: Uint8Array, needle: Uint8Array, fromIndex = 0): number {
-  const limit = haystack.length - needle.length;
-  for (let i = fromIndex; i <= limit; i++) {
+  const nLen = needle.length;
+  if (nLen === 0) return fromIndex;
+  const first = needle[0];
+  if (first === undefined) return -1;
+  const limit = haystack.length - nLen;
+  let pos = haystack.indexOf(first, fromIndex);
+  while (pos !== -1 && pos <= limit) {
     let match = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) {
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[pos + j] !== needle[j]) {
         match = false;
         break;
       }
     }
-    if (match) return i;
+    if (match) return pos;
+    pos = haystack.indexOf(first, pos + 1);
   }
   return -1;
 }
@@ -105,10 +114,7 @@ export function findDictionaryEnd(bytes: Uint8Array, startIdx: number): number {
 }
 
 function readDirectStreamLength(dictBytes: Uint8Array): number | null {
-  let text = "";
-  for (let i = 0; i < dictBytes.length; i++) {
-    text += String.fromCharCode(dictBytes[i] ?? 0);
-  }
+  const text = decodeLatin1Fast(dictBytes);
   // Match direct integer `/Length 123` (must NOT match indirect ref `/Length 12 0 R`).
   const match = /\/Length\s+(\d+)(?!\s+\d+\s+R)\b/.exec(text);
   if (!match?.[1]) return null;
@@ -122,6 +128,19 @@ function startsWithToken(bytes: Uint8Array, offset: number, token: Uint8Array): 
     if (bytes[offset + i] !== token[i]) return false;
   }
   return true;
+}
+
+function findEndstreamWithLength(
+  bytes: Uint8Array,
+  dataStart: number,
+  directLen: number | null,
+): number {
+  if (directLen !== null) {
+    let cursor = dataStart + directLen;
+    while (cursor < bytes.length && isPdfWhitespace(bytes[cursor])) cursor += 1;
+    if (startsWithToken(bytes, cursor, ENDSTREAM_TOKEN)) return cursor;
+  }
+  return findBytesIndex(bytes, ENDSTREAM_TOKEN, dataStart);
 }
 
 /**
@@ -147,9 +166,7 @@ export function splitObjectStream(bodyBytes: Uint8Array): StreamSplit | null {
   }
 
   const directLen = readDirectStreamLength(bodyBytes.subarray(0, dictEnd));
-  const searchFrom =
-    directLen !== null ? Math.min(bodyBytes.length, dataStart + directLen) : dataStart;
-  const endIdx = findBytesIndex(bodyBytes, ENDSTREAM_TOKEN, searchFrom);
+  const endIdx = findEndstreamWithLength(bodyBytes, dataStart, directLen);
   if (endIdx === -1) return null;
 
   const dataEnd =
@@ -215,9 +232,7 @@ function skipStreamPayload(pdfBytes: Uint8Array, bodyStart: number): number {
   else return dictEnd;
 
   const directLen = readDirectStreamLength(pdfBytes.subarray(bodyStart, dictEnd));
-  const searchFrom =
-    directLen !== null ? Math.min(pdfBytes.length, dataStart + directLen) : dataStart;
-  const endIdx = findBytesIndex(pdfBytes, ENDSTREAM_TOKEN, searchFrom);
+  const endIdx = findEndstreamWithLength(pdfBytes, dataStart, directLen);
   return endIdx === -1 ? dictEnd : endIdx + ENDSTREAM_TOKEN.length;
 }
 
@@ -225,10 +240,9 @@ function findNextObjStart(
   bytes: Uint8Array,
   from: number,
 ): { objectNumber: number; generationNumber: number; bodyStart: number } | null {
-  const objToken = ASCII_ENCODER.encode("obj");
   let cursor = from;
   while (cursor < bytes.length) {
-    const idx = findBytesIndex(bytes, objToken, cursor);
+    const idx = findBytesIndex(bytes, OBJ_TOKEN, cursor);
     if (idx === -1) return null;
     const after = bytes[idx + 3];
     if (

@@ -117,3 +117,30 @@ endstream endobj
     assert!(!bad.is_pdfa_compliant);
     assert!(bad.issues.iter().any(|i| i.code == "PDFA_UNEMBEDDED_FONT"));
 }
+
+#[test]
+fn ignores_fake_tokens_inside_large_binary_image_stream() {
+    let fake_payload = b" /OutputIntents [ ] /StructTreeRoot 99 0 R /MarkInfo << /Marked true >> /Lang (en) /S /Figure /FontDescriptor 88 0 R ";
+    let mut stream = Vec::with_capacity(200_000);
+    stream.extend_from_slice(fake_payload);
+    stream.resize(200_000, 0x7f);
+
+    let mut pdf = Vec::with_capacity(stream.len() + 512);
+    pdf.extend_from_slice(
+        format!(
+            "%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n2 0 obj << /Type /XObject /Subtype /Image /Length {} >> stream\n",
+            stream.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&stream);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+
+    let report = validate_pdf_compliance(&pdf);
+    assert!(!report.has_output_intents);
+    assert!(!report.has_struct_tree_root);
+    assert!(!report.is_marked);
+    assert!(!report.has_document_lang);
+    assert_eq!(report.figure_count, 0);
+    assert_eq!(report.font_descriptor_count, 0);
+}

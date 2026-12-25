@@ -20,6 +20,69 @@ function formatUtcTimestamp(date = new Date()): string {
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
 }
 
+interface CachedWasmBytes {
+  ptr: number;
+  byteLength: number;
+  fingerprint: string;
+}
+
+const cachedBytesByCore = new WeakMap<VellumCoreModule, CachedWasmBytes>();
+const cacheEnabledCores = new WeakSet<VellumCoreModule>();
+
+/** Enables document-lifetime WASM buffer reuse for a runtime session (#449). */
+export function enableSecurityBytesCache(core: VellumCoreModule | null): void {
+  if (core) cacheEnabledCores.add(core);
+}
+
+function computeBytesFingerprint(bytes: Uint8Array): string {
+  const len = bytes.byteLength;
+  const sample = (offset: number): number => {
+    let h = 0x811c9dc5;
+    const end = Math.min(len, offset + 24);
+    for (let i = offset; i < end; i++) {
+      h ^= bytes[i] ?? 0;
+      h = Math.imul(h, 0x01000193);
+    }
+    return h >>> 0;
+  };
+  return `${len}:${sample(0)}:${sample(len >> 1)}:${sample(Math.max(0, len - 24))}`;
+}
+
+function acquirePdfBytesPtr(
+  core: VellumCoreModule,
+  pdfBytes: Uint8Array,
+  label: string,
+): { ptr: number; release: () => void } {
+  if (!cacheEnabledCores.has(core)) {
+    const ptr = checkedMalloc(core, pdfBytes.byteLength, label);
+    core.HEAPU8.set(pdfBytes, ptr);
+    return { ptr, release: () => core._free(ptr) };
+  }
+  const fingerprint = computeBytesFingerprint(pdfBytes);
+  const cached = cachedBytesByCore.get(core);
+  if (cached && cached.byteLength === pdfBytes.byteLength && cached.fingerprint === fingerprint) {
+    return { ptr: cached.ptr, release: () => undefined };
+  }
+  if (cached) {
+    core._free(cached.ptr);
+    cachedBytesByCore.delete(core);
+  }
+  const ptr = checkedMalloc(core, pdfBytes.byteLength, label);
+  core.HEAPU8.set(pdfBytes, ptr);
+  cachedBytesByCore.set(core, { ptr, byteLength: pdfBytes.byteLength, fingerprint });
+  return { ptr, release: () => undefined };
+}
+
+/** Releases the cached WASM heap copy held for consecutive security/compliance calls (#449). */
+export function releaseCachedSecurityBytes(core: VellumCoreModule | null): void {
+  if (!core) return;
+  cacheEnabledCores.delete(core);
+  const cached = cachedBytesByCore.get(core);
+  if (!cached) return;
+  core._free(cached.ptr);
+  cachedBytesByCore.delete(core);
+}
+
 export function verifyPdfSignaturesViaRust(
   core: VellumCoreModule,
   pdfBytes: Uint8Array,
@@ -28,12 +91,11 @@ export function verifyPdfSignaturesViaRust(
   if (pdfBytes.byteLength === 0) {
     return EMPTY_REPORT;
   }
-  const ptr = checkedMalloc(core, pdfBytes.byteLength, "signature verification PDF bytes");
+  const { ptr, release } = acquirePdfBytesPtr(core, pdfBytes, "signature verification PDF bytes");
   let fpsPtr = 0;
   let nowPtr = 0;
   let outPtr = 0;
   try {
-    core.HEAPU8.set(pdfBytes, ptr);
     if (typeof core._vellum_rs_verify_pdf_signatures_with_options === "function") {
       const fpsCsv = (options?.trustedRootFingerprints ?? []).join(",");
       const nowUtc = options?.nowUtc ?? formatUtcTimestamp();
@@ -57,7 +119,7 @@ export function verifyPdfSignaturesViaRust(
     if (outPtr) core._vellum_rs_free_string(outPtr);
     if (nowPtr) core._free(nowPtr);
     if (fpsPtr) core._free(fpsPtr);
-    core._free(ptr);
+    release();
   }
 }
 
@@ -83,10 +145,9 @@ export function validatePdfComplianceViaRust(
   if (pdfBytes.byteLength === 0) {
     return EMPTY_COMPLIANCE_REPORT;
   }
-  const ptr = checkedMalloc(core, pdfBytes.byteLength, "compliance check PDF bytes");
+  const { ptr, release } = acquirePdfBytesPtr(core, pdfBytes, "compliance check PDF bytes");
   let outPtr = 0;
   try {
-    core.HEAPU8.set(pdfBytes, ptr);
     outPtr = core._vellum_rs_validate_pdf_compliance(ptr, pdfBytes.byteLength);
     if (!outPtr) {
       return EMPTY_COMPLIANCE_REPORT;
@@ -97,7 +158,7 @@ export function validatePdfComplianceViaRust(
     if (outPtr) {
       core._vellum_rs_free_string(outPtr);
     }
-    core._free(ptr);
+    release();
   }
 }
 
@@ -125,16 +186,15 @@ export function analyzePdfGcViaRust(
   if (pdfBytes.byteLength === 0 || typeof core._vellum_rs_analyze_pdf_gc !== "function") {
     return null;
   }
-  const ptr = checkedMalloc(core, pdfBytes.byteLength, "PDF GC analysis bytes");
+  const { ptr, release } = acquirePdfBytesPtr(core, pdfBytes, "PDF GC analysis bytes");
   let outPtr = 0;
   try {
-    core.HEAPU8.set(pdfBytes, ptr);
     outPtr = core._vellum_rs_analyze_pdf_gc(ptr, pdfBytes.byteLength);
     if (!outPtr) return null;
     return JSON.parse(core.UTF8ToString(outPtr)) as PdfGcReport;
   } finally {
     if (outPtr) core._vellum_rs_free_string(outPtr);
-    core._free(ptr);
+    release();
   }
 }
 

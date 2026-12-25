@@ -1,8 +1,8 @@
 import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { decodePdfStringBytes, findBalancedDictRange } from "./pdf-dict-strip.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
-import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
 import { resolveOrderedPages } from "./searchable-pdf-writer.js";
 
@@ -79,7 +79,13 @@ function findTargetPageObject(
   pageIndex: number,
 ): ReturnType<typeof parseIndirectObjects>[number] | null {
   const objMap = new Map<number, string>();
-  for (const obj of objects) objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  for (const obj of objects) {
+    const sp = splitObjectStream(obj.bodyBytes);
+    objMap.set(
+      obj.objectNumber,
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
+    );
+  }
   const ordered = resolveOrderedPages(rootObjNum, objMap);
   const chosen = ordered[pageIndex] ?? ordered[0];
   if (!chosen) return null;
@@ -89,7 +95,8 @@ function findTargetPageObject(
 function nextAvailableSignatureFieldName(objects: ReturnType<typeof parseIndirectObjects>): string {
   const used = new Set<string>();
   for (const obj of objects) {
-    const body = decodeRawLatin1(obj.bodyBytes);
+    const sp = splitObjectStream(obj.bodyBytes);
+    const body = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
     for (const m of body.matchAll(/\/T\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)/g)) {
       if (m[1]) used.add(decodePdfStringBytes(m[1]));
     }
@@ -238,8 +245,8 @@ export async function signPdfBytes(
 ): Promise<PdfSignResult> {
   validateSignInput(pdfBytes, options);
   const objects = parseIndirectObjects(pdfBytes);
-  const fullText = decodeRawLatin1(pdfBytes);
-  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText);
+  const trailerTail = decodeTrailerTail(pdfBytes);
+  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerTail);
   if (objects.length === 0 || !rootMatch?.[1]) {
     throw new VellumError("UNSUPPORTED_FORMAT", "Cannot sign PDF without valid catalog root.");
   }
@@ -258,7 +265,7 @@ export async function signPdfBytes(
   const sigObjNum = allocObj();
   const widgetObjNum = allocObj();
   const widgetRef = `${widgetObjNum} 0 R`;
-  const prevXref = findPrevStartXref(fullText);
+  const prevXref = findPrevStartXref(trailerTail);
   const fieldName = options.fieldName?.trim() || nextAvailableSignatureFieldName(objects);
   const placeholderBytes = Math.max(64, options.placeholderBytes ?? DEFAULT_PLACEHOLDER_BYTES);
   const placeholderHex = "0".repeat(placeholderBytes * 2);
