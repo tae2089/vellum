@@ -5,7 +5,52 @@ import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { PageInfo } from "../types.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
+import { readSafeCharBox } from "./pdfium-redaction-text.js";
 import { checkedMalloc } from "./wasm-memory.js";
+
+/** Pads zero-height/zero-width redaction boxes so unembedded CJK lines cannot slip through (#699). */
+export function padDegenerateBox(box: PdfBox): PdfBox {
+  const minH = box.top - box.bottom < 1 ? 6 : 0;
+  const minW = box.right - box.left < 1 ? 2 : 0;
+  return minH > 0 || minW > 0
+    ? {
+        left: box.left - minW,
+        bottom: box.bottom - minH,
+        right: box.right + minW,
+        top: box.top + minH,
+      }
+    : box;
+}
+
+/** Counts non-whitespace characters strictly outside `boxes` for char-loss guard (#701). */
+export function countUnredactedChars(
+  pdfium: PartialRedactPdfiumModule,
+  page: number,
+  boxes: PdfBox[],
+): number {
+  const tp = pdfium._FPDFText_LoadPage?.(page) ?? 0;
+  if (!tp) return 0;
+  const ptr = checkedMalloc(pdfium, 48, "count unredacted chars");
+  let count = 0;
+  try {
+    const total = pdfium._FPDFText_CountChars(tp);
+    for (let i = 0; i < total; i++) {
+      const code = pdfium._FPDFText_GetUnicode(tp, i);
+      if (code <= 0x20 || /\s/.test(String.fromCodePoint(code))) continue;
+      const box = readSafeCharBox(pdfium, tp, i, ptr);
+      if (!box) continue;
+      const cx = (box.left + box.right) / 2;
+      const cy = (box.bottom + box.top) / 2;
+      if (!boxes.some((b) => cx >= b.left && cx <= b.right && cy >= b.bottom && cy <= b.top)) {
+        count += 1;
+      }
+    }
+    return count;
+  } finally {
+    pdfium._free(ptr);
+    pdfium._FPDFText_ClosePage(tp);
+  }
+}
 
 const FPDF_BITMAP_BGRA = 4;
 
@@ -14,21 +59,8 @@ export function hasType3FontInPdf(pdfBytes?: Uint8Array): boolean {
   return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
 }
 
-/** Detects whether a specific page references a `/Subtype /Type3` font (#641). */
-export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: number): boolean {
-  if (!pdfBytes || pdfBytes.byteLength === 0) return false;
-  if (!hasType3FontInPdf(pdfBytes)) return false;
-  const text = decodeRawLatin1(pdfBytes);
-  const rootRef = /\/Root\s+(\d+)\s+\d+\s+R/.exec(text)?.[1];
-  if (!rootRef) return true;
-  const objMap = new Map<number, string>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
-    objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
-  }
-  const pages = resolveOrderedPages(Number.parseInt(rootRef, 10), objMap);
-  const target = pages[pageIndex];
-  if (!target) return true;
-  let resourcesText = target.dictBody;
+function dictReferencesType3Font(dictBody: string, objMap: ReadonlyMap<number, string>): boolean {
+  let resourcesText = dictBody;
   const resRef = /\/Resources\s+(\d+)\s+\d+\s+R/.exec(resourcesText)?.[1];
   if (resRef) resourcesText = objMap.get(Number.parseInt(resRef, 10)) ?? resourcesText;
   if (/\/Subtype\s*\/Type3\b/.test(resourcesText)) return true;
@@ -40,6 +72,87 @@ export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: n
     if (/\/Subtype\s*\/Type3\b/.test(body)) return true;
   }
   return false;
+}
+
+/** Detects whether a specific page (including inherited `/Parent` `/Resources`) references a `/Subtype /Type3` font (#641, #701). */
+export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: number): boolean {
+  if (!pdfBytes || pdfBytes.byteLength === 0 || !hasType3FontInPdf(pdfBytes)) return false;
+  const text = decodeRawLatin1(pdfBytes);
+  const rootRef = /\/Root\s+(\d+)\s+\d+\s+R/.exec(text)?.[1];
+  if (!rootRef) return true;
+  const objMap = new Map<number, string>();
+  for (const obj of parseIndirectObjects(pdfBytes)) {
+    objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  }
+  const target = resolveOrderedPages(Number.parseInt(rootRef, 10), objMap)[pageIndex];
+  if (!target) return true;
+  let curDict: string | undefined = target.dictBody;
+  const seen = new Set<string>();
+  while (curDict && !seen.has(curDict)) {
+    seen.add(curDict);
+    if (dictReferencesType3Font(curDict, objMap)) return true;
+    const parentRef: string | undefined = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(curDict)?.[1];
+    curDict = parentRef ? objMap.get(Number.parseInt(parentRef, 10)) : undefined;
+  }
+  return false;
+}
+
+// biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
+interface FontNamePdfium extends PartialRedactPdfiumModule {
+  _FPDFFont_GetBaseFontName?: (font: number, bufPtr: number, len: number) => number;
+  _FPDFFont_GetFamilyName?: (font: number, bufPtr: number, len: number) => number;
+}
+// biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
+
+function isType3TextObj(fMod: FontNamePdfium, obj: number, bufPtr: number): boolean {
+  const font = fMod._FPDFTextObj_GetFont?.(obj) ?? 0;
+  if (!font) return false;
+  const baseLen = fMod._FPDFFont_GetBaseFontName?.(font, bufPtr, 256) ?? -1;
+  const famLen = fMod._FPDFFont_GetFamilyName?.(font, bufPtr, 256) ?? -1;
+  return baseLen === 1 && famLen <= 1;
+}
+
+function walkContainerForType3(
+  fMod: FontNamePdfium,
+  container: number,
+  isForm: boolean,
+  depth: number,
+  bufPtr: number,
+): boolean {
+  if (depth > 16) return false;
+  const count = isForm
+    ? (fMod._FPDFFormObj_CountObjects?.(container) ?? 0)
+    : fMod._FPDFPage_CountObjects(container);
+  for (let i = 0; i < count; i++) {
+    const obj = isForm
+      ? (fMod._FPDFFormObj_GetObject?.(container, i) ?? 0)
+      : fMod._FPDFPage_GetObject(container, i);
+    if (!obj) continue;
+    const objType = fMod._FPDFPageObj_GetType(obj);
+    if (objType === 5 && walkContainerForType3(fMod, obj, true, depth + 1, bufPtr)) return true;
+    if (objType === 1 && isType3TextObj(fMod, obj, bufPtr)) return true;
+  }
+  return false;
+}
+
+/**
+ * Inspects live PDFium page objects (including Form XObjects) to catch Type 3 fonts
+ * even when compressed inside `/ObjStm` or inherited from parent `/Pages` nodes (#701).
+ */
+export function pageObjectsUseType3Font(pdfium: PartialRedactPdfiumModule, page: number): boolean {
+  const fMod = pdfium as FontNamePdfium;
+  if (
+    typeof fMod._FPDFTextObj_GetFont !== "function" ||
+    typeof fMod._FPDFFont_GetBaseFontName !== "function"
+  ) {
+    return false;
+  }
+  const bufPtr = checkedMalloc(pdfium, 256, "type3 font name");
+  try {
+    return walkContainerForType3(fMod, page, false, 0, bufPtr);
+  } finally {
+    pdfium._free(bufPtr);
+  }
 }
 
 export function readPageCropBox(

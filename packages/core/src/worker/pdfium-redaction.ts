@@ -9,6 +9,12 @@ import {
   redactType3PageViaRaster,
   tryPartialObjectRedaction,
 } from "./pdfium-redaction-partial.js";
+import { isSimpleStructuralPath, redactPathObject } from "./pdfium-redaction-path.js";
+import {
+  countUnredactedChars,
+  padDegenerateBox,
+  pageObjectsUseType3Font,
+} from "./pdfium-redaction-type3.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -16,20 +22,6 @@ const FPDF_FILLMODE_WINDING = 2;
 const FPDF_PAGEOBJ_PATH = 2;
 const FPDF_PAGEOBJ_FORM = 5;
 const DEVICE_COORD_SCALE = 10000;
-
-function isStructuralBackgroundPath(objBox: PdfBox, boxes: PdfBox[]): boolean {
-  const pathArea =
-    Math.max(0, objBox.right - objBox.left) * Math.max(0, objBox.top - objBox.bottom);
-  if (pathArea <= 0) return false;
-  let covered = 0;
-  for (const b of boxes) {
-    const ix = Math.max(0, Math.min(objBox.right, b.right) - Math.max(objBox.left, b.left));
-    const iy = Math.max(0, Math.min(objBox.top, b.top) - Math.max(objBox.bottom, b.bottom));
-    covered += ix * iy;
-  }
-  // Keep large page backgrounds and multi-cell table border grids when mostly outside mask (#692).
-  return covered < pathArea * 0.5;
-}
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface ExtendedPdfiumModule extends PdfiumModule {
@@ -153,11 +145,8 @@ function groupByPage(regions: RedactionRegion[]): Map<number, AnnotationRect[]> 
   const grouped = new Map<number, AnnotationRect[]>();
   for (const region of regions) {
     const existing = grouped.get(region.pageIndex);
-    if (existing) {
-      existing.push(region.rect);
-    } else {
-      grouped.set(region.pageIndex, [region.rect]);
-    }
+    if (existing) existing.push(region.rect);
+    else grouped.set(region.pageIndex, [region.rect]);
   }
   return grouped;
 }
@@ -199,19 +188,12 @@ function redactSingleObject(
   if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) {
     return { removed: 0, widened: false };
   }
-  if (objType === FPDF_PAGEOBJ_PATH && isStructuralBackgroundPath(objBox, boxes)) {
-    return { removed: 0, widened: false };
-  }
-  const outcome = tryPartialObjectRedaction(
-    pdfium,
-    objType,
-    textPage,
-    obj,
-    objBox,
-    boxes,
-    docHandle,
-    page,
-  );
+  const outcome =
+    objType === FPDF_PAGEOBJ_PATH
+      ? isSimpleStructuralPath(pdfium, obj, objBox, boxes)
+        ? "untouched"
+        : redactPathObject(pdfium, page, obj, boxes)
+      : tryPartialObjectRedaction(pdfium, objType, textPage, obj, objBox, boxes, docHandle, page);
   if (outcome === "redacted") return { removed: 1, widened: false };
   if (outcome === "untouched") return { removed: 0, widened: false };
   if (pdfium._FPDFPage_RemoveObject(page, obj)) {
@@ -277,12 +259,15 @@ function redactSinglePage(
   const boundsPtr = checkedMalloc(pdfium, 16, "redaction bounds");
 
   try {
-    const boxes = rects.map(
-      (r) =>
+    const boxes = rects.map((r) =>
+      padDegenerateBox(
         rectToPdfBoxViaDevice(pdfium, page, r, boundsPtr) ??
-        denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
+          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
+      ),
     );
-    const objRes = useType3Raster
+    const effectiveType3 = useType3Raster || pageObjectsUseType3Font(pdfium, page);
+    const preUnredacted = effectiveType3 ? 0 : countUnredactedChars(pdfium, page, boxes);
+    const objRes = effectiveType3
       ? {
           removed: redactType3PageViaRaster(pdfium, docHandle, page, pageInfo, boxes),
           widenedCount: 0,
@@ -318,6 +303,16 @@ function redactSinglePage(
       );
     }
     assertNoTextRemainsInBoxes(pdfium, page, boxes, pageInfo.pageIndex);
+    if (!effectiveType3 && objRes.widenedCount === 0 && preUnredacted > 0) {
+      const postUnredacted = countUnredactedChars(pdfium, page, boxes);
+      if (postUnredacted < preUnredacted) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          `Redaction removed unexpected text outside masked region on page ${pageInfo.pageIndex + 1} (${postUnredacted}/${preUnredacted} remained).`,
+          { details: { pageIndex: pageInfo.pageIndex } },
+        );
+      }
+    }
     return { removed: objRes.removed + removedAnnots, widenedCount: objRes.widenedCount };
   } finally {
     pdfium._free(boundsPtr);

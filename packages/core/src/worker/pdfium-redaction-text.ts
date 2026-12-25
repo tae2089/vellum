@@ -41,12 +41,43 @@ function readCharOrigin(
   return { ox: pdfium.HEAPF64[b] ?? 0, oy: pdfium.HEAPF64[b + 1] ?? 0 };
 }
 
-function readCharCenter(
+// biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
+interface LooseCharBoxModule extends PartialRedactPdfiumModule {
+  _FPDFText_GetLooseCharBox?: (tp: number, idx: number, rectPtr: number) => number;
+}
+// biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
+
+function readLooseFallbackBox(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  index: number,
+  loosePtr: number,
+): PdfBox | null {
+  const fn = (pdfium as LooseCharBoxModule)._FPDFText_GetLooseCharBox;
+  if (typeof fn !== "function" || !fn(textPage, index, loosePtr)) return null;
+  const b = loosePtr >> 2;
+  const left = pdfium.HEAPF32[b] ?? 0;
+  const top = pdfium.HEAPF32[b + 1] ?? 0;
+  const right = pdfium.HEAPF32[b + 2] ?? 0;
+  const bottom = pdfium.HEAPF32[b + 3] ?? 0;
+  return {
+    left: Math.min(left, right),
+    right: Math.max(left, right),
+    bottom: Math.min(bottom, top),
+    top: Math.max(bottom, top),
+  };
+}
+
+/**
+ * Reads a character's page-space bounding box, falling back to `FPDFText_GetLooseCharBox`
+ * and font-size inflation when unembedded CJK fonts report zero height (#699).
+ */
+export function readSafeCharBox(
   pdfium: PartialRedactPdfiumModule,
   textPage: number,
   index: number,
   charBoxPtr: number,
-): { cx: number; cy: number; left: number; bottom: number; ox?: number; oy?: number } | null {
+): PdfBox | null {
   const ok = pdfium._FPDFText_GetCharBox(
     textPage,
     index,
@@ -57,16 +88,48 @@ function readCharCenter(
   );
   if (!ok) return null;
   const b = charBoxPtr >> 3;
-  const left = pdfium.HEAPF64[b] ?? 0;
-  const right = pdfium.HEAPF64[b + 1] ?? 0;
-  const bottom = pdfium.HEAPF64[b + 2] ?? 0;
-  const top = pdfium.HEAPF64[b + 3] ?? 0;
+  let left = pdfium.HEAPF64[b] ?? 0;
+  let right = pdfium.HEAPF64[b + 1] ?? 0;
+  let bottom = pdfium.HEAPF64[b + 2] ?? 0;
+  let top = pdfium.HEAPF64[b + 3] ?? 0;
+  if (Math.abs(top - bottom) < 0.5 || Math.abs(right - left) < 0.5) {
+    const loose = readLooseFallbackBox(pdfium, textPage, index, charBoxPtr + 32);
+    if (loose && loose.top - loose.bottom >= 0.5) {
+      left = Math.min(left, loose.left);
+      right = Math.max(right, loose.right);
+      bottom = loose.bottom;
+      top = loose.top;
+    } else {
+      const fs = Math.max(6, pdfium._FPDFText_GetFontSize?.(textPage, index) ?? 12);
+      if (Math.abs(top - bottom) < 0.5) {
+        top = bottom + fs * 0.85;
+        bottom = bottom - fs * 0.2;
+      }
+      if (Math.abs(right - left) < 0.5) right = left + fs * 0.6;
+    }
+  }
+  return {
+    left: Math.min(left, right),
+    right: Math.max(left, right),
+    bottom: Math.min(bottom, top),
+    top: Math.max(bottom, top),
+  };
+}
+
+function readCharCenter(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  index: number,
+  charBoxPtr: number,
+): { cx: number; cy: number; left: number; bottom: number; ox?: number; oy?: number } | null {
+  const safe = readSafeCharBox(pdfium, textPage, index, charBoxPtr);
+  if (!safe) return null;
   const origin = readCharOrigin(pdfium, textPage, index, charBoxPtr + 32);
   return {
-    cx: (left + right) / 2,
-    cy: (bottom + top) / 2,
-    left,
-    bottom,
+    cx: (safe.left + safe.right) / 2,
+    cy: (safe.bottom + safe.top) / 2,
+    left: safe.left,
+    bottom: safe.bottom,
     ox: origin?.ox,
     oy: origin?.oy,
   };

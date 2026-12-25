@@ -5,16 +5,15 @@ import { readPageCropBox } from "./pdfium-redaction-type3.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_BITMAP_BGRA = 4;
-const FPDF_BITMAP_GRAY = 1;
 
 function isMaskMetadata(pdfium: PartialRedactPdfiumModule, obj: number, page: number): boolean {
   if (!page || typeof pdfium._FPDFImageObj_GetImageMetadata !== "function") return false;
   const metaPtr = checkedMalloc(pdfium, 28, "img metadata");
   try {
     if (!pdfium._FPDFImageObj_GetImageMetadata(obj, page, metaPtr)) return false;
-    const bpp = (pdfium.HEAP32[(metaPtr + 16) >> 2] ?? 0) >>> 0;
     const colorspace = pdfium.HEAP32[(metaPtr + 20) >> 2] ?? -1;
-    return bpp === 1 || colorspace === 0;
+    // Only stencil ImageMasks (colorspace === 0) require compositing; opaque 1-bit scans stay native (#702).
+    return colorspace === 0;
   } finally {
     pdfium._free(metaPtr);
   }
@@ -73,7 +72,7 @@ export function hasTransparentOrMaskImage(
   stride: number,
   srcBuf: number,
 ): boolean {
-  if (pdfium._FPDFPageObj_HasTransparency?.(obj) === 1 || format === FPDF_BITMAP_GRAY) return true;
+  if (pdfium._FPDFPageObj_HasTransparency?.(obj) === 1) return true;
   if (isMaskMetadata(pdfium, obj, page)) return true;
   if (format === FPDF_BITMAP_BGRA && hasAnyTransparentPixel(pdfium.HEAPU8, srcBuf, w, h, stride)) {
     return true;
@@ -116,8 +115,29 @@ export function compositeMaskedImageRedaction(
   const pageH = Math.max(1, cy1 - cy0);
   const objW = Math.max(1, objBox.right - objBox.left);
   const objH = Math.max(1, objBox.top - objBox.bottom);
-  const w = Math.max(1, Math.min(2048, Math.round(objW * 2)));
-  const h = Math.max(1, Math.min(2048, Math.round(objH * 2)));
+  let targetW = Math.round(objW * 2);
+  let targetH = Math.round(objH * 2);
+  const sizeFn = (
+    pdfium as PartialRedactPdfiumModule & {
+      // biome-ignore lint/style/useNamingConvention: External PDFium C ABI symbol
+      _FPDFImageObj_GetImagePixelSize?: (o: number, wPtr: number, hPtr: number) => number;
+    }
+  )._FPDFImageObj_GetImagePixelSize;
+  if (typeof sizeFn === "function") {
+    const sp = checkedMalloc(pdfium, 8, "smask native size");
+    try {
+      if (sizeFn(obj, sp, sp + 4)) {
+        const nw = (pdfium.HEAP32[sp >> 2] ?? 0) >>> 0;
+        const nh = (pdfium.HEAP32[(sp + 4) >> 2] ?? 0) >>> 0;
+        if (nw > targetW) targetW = nw;
+        if (nh > targetH) targetH = nh;
+      }
+    } finally {
+      pdfium._free(sp);
+    }
+  }
+  const w = Math.max(1, Math.min(4096, targetW));
+  const h = Math.max(1, Math.min(4096, targetH));
   const stride = w * 4;
   const fullPtr = checkedMalloc(pdfium, stride * h, "smask composite bmp");
   const bmp = pdfium._FPDFBitmap_CreateEx(w, h, FPDF_BITMAP_BGRA, fullPtr, stride);
