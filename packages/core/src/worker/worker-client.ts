@@ -354,8 +354,10 @@ export class PdfWorkerClient {
   applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     return sendApplyRedactions((p) => this.send(p), regions);
   }
-  verifySignatures(): Promise<PdfSignatureReport> {
-    return sendVerifySignatures((p) => this.send(p));
+  verifySignatures(
+    options?: Parameters<typeof sendVerifySignatures>[1],
+  ): Promise<PdfSignatureReport> {
+    return sendVerifySignatures((p) => this.send(p), options);
   }
   validateCompliance() {
     return sendValidateCompliance((p) => this.send(p));

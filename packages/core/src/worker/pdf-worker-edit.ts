@@ -33,6 +33,7 @@ export function handleContentEditWorkerRequest(
         request.options,
       );
       if (result.replaced) {
+        runtime.markDirty();
         runtime.invalidateSearchIndex([request.pageIndex]);
       }
       return { id: request.id, ok: true, type: "replaceTextObject", result };
@@ -48,6 +49,7 @@ export function handleContentEditWorkerRequest(
       }
       const directIdx = createPdfFormWidget(pdfium, docHandle, request.draft, p.width, p.height);
       if (directIdx >= 0) {
+        runtime.markDirty();
         return { id: request.id, ok: true, type: "createFormField", annotIndex: directIdx };
       }
       // PDFium build 8230 rejects FPDFPage_CreateAnnot(WIDGET); append incrementally & reload (#420, #470, #471).
@@ -82,6 +84,7 @@ export function handleContentEditWorkerRequest(
           `Failed to create form field "${request.draft.name}".`,
         );
       }
+      runtime.markDirty();
       return { id: request.id, ok: true, type: "createFormField", annotIndex: created.annotIndex };
     }
     case "setLayerVisibility": {
@@ -89,6 +92,7 @@ export function handleContentEditWorkerRequest(
       const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
       const updated = applyPdfLayerVisibility(saved, request.hiddenObjNums);
       runtime.reloadPdfBytesPreservingState(updated);
+      runtime.markDirty();
       return { id: request.id, ok: true, type: "setLayerVisibility" };
     }
     default:

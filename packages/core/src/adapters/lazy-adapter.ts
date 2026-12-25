@@ -198,9 +198,11 @@ export class LazyDocumentAdapter implements DocumentAdapter {
       : false;
   }
 
-  async verifySignatures(): Promise<PdfSignatureReport> {
+  async verifySignatures(
+    options?: import("../types.js").SignatureVerifyOptions,
+  ): Promise<PdfSignatureReport> {
     return this.instance?.verifySignatures
-      ? this.instance.verifySignatures()
+      ? this.instance.verifySignatures(options)
       : { hasSignatures: false, allValidStructure: false, signatures: [] };
   }
 

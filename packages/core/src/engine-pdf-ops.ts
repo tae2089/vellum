@@ -1,7 +1,14 @@
 import type { RedactionRegion, RedactionResult } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
-import type { DocumentAdapter, DocumentInfo, PdfOptimizeOptions, SearchResult } from "./types.js";
+import type {
+  DocumentAdapter,
+  DocumentInfo,
+  PdfOptimizeOptions,
+  PdfSignatureReport,
+  SearchResult,
+  SignatureVerifyOptions,
+} from "./types.js";
 
 export function assertEngineDocCurrent(
   isStale: () => boolean,
@@ -85,4 +92,15 @@ export async function runEngineConvertToPdfA2b(
   if (!save) throw new Error("Active adapter cannot save documents.");
   const { convertToPdfA2b } = await import("./pdfa-converter.js");
   return convertToPdfA2b(await save.call(adapter), options);
+}
+
+export async function runEngineVerifySignatures(
+  adapter: DocumentAdapter,
+  trustedRootFingerprints?: string[],
+  options?: SignatureVerifyOptions,
+): Promise<PdfSignatureReport> {
+  const opts = options ?? (trustedRootFingerprints ? { trustedRootFingerprints } : undefined);
+  return adapter.verifySignatures
+    ? adapter.verifySignatures(opts)
+    : { hasSignatures: false, allValidStructure: false, signatures: [] };
 }

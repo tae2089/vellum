@@ -78,6 +78,62 @@ function decryptToPlainBytes(
   }
 }
 
+/** Executes full save pipeline (passthrough for unsigned-clean signed PDFs, scrub, optimize, encrypt) (#531, #593, #605). */
+export function runWorkerSaveDocument(
+  runtime: {
+    requireDoc: () => {
+      pdfium: PdfiumModule;
+      docHandle: number;
+      pages: import("../types.js").PageInfo[];
+    };
+    readDocBytes: () => Uint8Array;
+    isDirty: () => boolean;
+    getPassword: () => string | undefined;
+  },
+  options: SaveDocumentOptions | undefined,
+  bakeFn: () => ArrayBuffer,
+  scrubFn: (bytes: Uint8Array) => Uint8Array,
+  optimizeFn: (bytes: Uint8Array, opt: NonNullable<SaveDocumentOptions["optimize"]>) => Uint8Array,
+): ArrayBuffer {
+  const { pdfium, docHandle } = runtime.requireDoc();
+  const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
+  if (passthrough) return passthrough;
+  const rawPdfBytes = bakeFn();
+  const scrubbed = scrubFn(new Uint8Array(rawPdfBytes)).buffer as ArrayBuffer;
+  const maybeOpt = options?.optimize
+    ? (optimizeFn(new Uint8Array(scrubbed), options.optimize).buffer as ArrayBuffer)
+    : scrubbed;
+  return exportWithOptionalEncryption(pdfium, docHandle, maybeOpt, options, runtime.getPassword());
+}
+
+/**
+ * Preserves exact original bytes when saving an unmodified signed PDF (#593), and
+ * refuses to silently rewrite/invalidate signatures when the document is dirty.
+ */
+export function resolveSignedPdfSaveBytes(
+  originalBytes: Uint8Array,
+  dirty: boolean,
+  options?: SaveDocumentOptions,
+): ArrayBuffer | null {
+  const hasSignatures = decodeRawLatin1(originalBytes).includes("/ByteRange");
+  if (!hasSignatures) return null;
+  const wantsTransform = Boolean(
+    options?.includeAnnotations || options?.flatten || options?.optimize || options?.encryption,
+  );
+  if (!dirty && !wantsTransform) {
+    const copy = new Uint8Array(originalBytes.byteLength);
+    copy.set(originalBytes);
+    return copy.buffer;
+  }
+  if ((dirty || wantsTransform) && !options?.allowBreakingSignatures) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Document has existing digital signatures; saving modifications will invalidate them. Pass allowBreakingSignatures: true to proceed.",
+    );
+  }
+  return null;
+}
+
 /**
  * Re-encrypts PDF bytes with a new password while preserving layers, attachments,
  * forms, page labels, annotations, and outlines (#312, #605).

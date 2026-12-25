@@ -1,10 +1,11 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
+import { catalogHasStructTreeRoot, extractPdfASourceMetadata } from "./pdfa-metadata.js";
 
 export { stripBalancedPdfDictEntry };
 
@@ -75,31 +76,6 @@ function buildXmpMetadata(title: string, creatorTool: string, author?: string): 
     '<?xpacket end="w"?>',
   ].join("\n");
   return UTF8_ENCODER.encode(xml);
-}
-
-function readDictTextField(dictText: string, key: string): string | undefined {
-  const lit = new RegExp(`${key}\\s*(\\((?:\\\\.|[^\\\\)])*\\)|<[0-9A-Fa-f\\s]+>)`).exec(dictText);
-  if (!lit?.[1]) return undefined;
-  const decoded = decodePdfStringBytes(lit[1]).trim();
-  return decoded || undefined;
-}
-
-function extractSourceMetadata(
-  pdfText: string,
-  objects: ReturnType<typeof parseIndirectObjects>,
-  rootObjNum: number,
-): { title?: string; author?: string; language?: string } {
-  const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
-  const catalogText = catalogObj ? decodeRawLatin1(catalogObj.bodyBytes) : "";
-  const language = readDictTextField(catalogText, "/Lang");
-  const infoRef = [...pdfText.matchAll(/\/Info\s+(\d+)\s+\d+\s+R/g)].pop()?.[1];
-  const infoObj = infoRef
-    ? objects.find((o) => o.objectNumber === Number.parseInt(infoRef, 10))
-    : undefined;
-  const infoText = infoObj ? decodeRawLatin1(infoObj.bodyBytes) : "";
-  const title = readDictTextField(infoText, "/Title");
-  const author = readDictTextField(infoText, "/Author");
-  return { title, author, language };
 }
 
 function sanitizeDictionary(dictText: string): {
@@ -193,6 +169,7 @@ function buildXrefAndTrailer(
   rootObjNum: number,
   offsets: Map<number, number>,
   xrefOffset: number,
+  infoRef?: string,
 ): Uint8Array {
   const xrefLines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
   for (let i = 1; i < size; i++) {
@@ -201,7 +178,8 @@ function buildXrefAndTrailer(
       off !== undefined ? `${String(off).padStart(10, "0")} 00000 n \n` : "0000000000 65535 f \n",
     );
   }
-  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const infoPart = infoRef ? `/Info ${infoRef} ` : "";
+  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   return encodeRawLatin1(xrefLines.join("") + trailer);
 }
 
@@ -259,7 +237,7 @@ export function convertToPdfA2b(
 
   const objects = parseIndirectObjects(pdfBytes);
   const rootObjNum = detectRootObjectNumber(pdfText, objects);
-  const srcMeta = extractSourceMetadata(pdfText, objects, rootObjNum);
+  const srcMeta = extractPdfASourceMetadata(pdfText, objects, rootObjNum);
   const language = (options.language ?? srcMeta.language ?? "en-US").trim() || "en-US";
   const title = options.title ?? srcMeta.title ?? "PDF/A-2b Document";
   const author = srcMeta.author;
@@ -269,7 +247,8 @@ export function convertToPdfA2b(
   const metadataObjectNumber = ++maxObj;
   const iccProfileObjectNumber = ++maxObj;
   const outputIntentObjectNumber = ++maxObj;
-  const hasStructTree = /\/StructTreeRoot\b/.test(pdfText);
+  // Inspect only the Catalog dict (ignoring strings like `/Title (Guide to /StructTreeRoot)`) (#591).
+  const hasStructTree = catalogHasStructTreeRoot(objects, rootObjNum);
   const structTreeObjectNumber = options.ensureStructTree && !hasStructTree ? ++maxObj : null;
 
   const catalogEntries = [
@@ -323,7 +302,7 @@ export function convertToPdfA2b(
       encodeRawLatin1(`${structTreeObjectNumber} 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n`),
     );
   }
-  chunks.push(buildXrefAndTrailer(maxObj + 1, rootObjNum, offsets, cursor));
+  chunks.push(buildXrefAndTrailer(maxObj + 1, rootObjNum, offsets, cursor, srcMeta.infoRef));
 
   const bytes = concatBytes(chunks);
   return {

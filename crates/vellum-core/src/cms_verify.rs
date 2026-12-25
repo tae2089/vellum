@@ -5,6 +5,7 @@ use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaKey};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use signature::Verifier;
+use signature::hazmat::PrehashVerifier;
 
 use crate::cms_parse::{
     DigestAlg, EcCurve, OID_EC_PUBLIC_KEY, OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512,
@@ -62,7 +63,14 @@ fn verify_rsa(n: &[u8], e: &[u8], alg: DigestAlg, message: &[u8], sig: &[u8]) ->
     }
 }
 
-fn verify_ecdsa(curve: EcCurve, point: &[u8], message: &[u8], sig: &[u8]) -> CmsVerifyOutcome {
+fn verify_ecdsa(
+    curve: EcCurve,
+    point: &[u8],
+    alg: DigestAlg,
+    message: &[u8],
+    sig: &[u8],
+) -> CmsVerifyOutcome {
+    let prehash = compute_range_digest(alg, message, &[]);
     match curve {
         EcCurve::P256 => {
             let Ok(vk) = P256Key::from_sec1_bytes(point) else {
@@ -71,7 +79,7 @@ fn verify_ecdsa(curve: EcCurve, point: &[u8], message: &[u8], sig: &[u8]) -> Cms
             let Ok(parsed) = P256Sig::from_der(sig) else {
                 return CmsVerifyOutcome::SignatureInvalid;
             };
-            if vk.verify(message, &parsed).is_ok() {
+            if vk.verify_prehash(&prehash, &parsed).is_ok() {
                 CmsVerifyOutcome::Verified
             } else {
                 CmsVerifyOutcome::SignatureInvalid
@@ -84,12 +92,21 @@ fn verify_ecdsa(curve: EcCurve, point: &[u8], message: &[u8], sig: &[u8]) -> Cms
             let Ok(parsed) = P384Sig::from_der(sig) else {
                 return CmsVerifyOutcome::SignatureInvalid;
             };
-            if vk.verify(message, &parsed).is_ok() {
+            if vk.verify_prehash(&prehash, &parsed).is_ok() {
                 CmsVerifyOutcome::Verified
             } else {
                 CmsVerifyOutcome::SignatureInvalid
             }
         }
+    }
+}
+
+fn resolve_ecdsa_digest(sig_alg_oid: &[u8], fallback: DigestAlg) -> DigestAlg {
+    match sig_alg_oid {
+        OID_ECDSA_SHA256 => DigestAlg::Sha256,
+        OID_ECDSA_SHA384 => DigestAlg::Sha384,
+        OID_ECDSA_SHA512 => DigestAlg::Sha512,
+        _ => fallback,
     }
 }
 
@@ -166,7 +183,8 @@ pub fn verify_cms_signature(cms_der: &[u8], part1: &[u8], part2: &[u8]) -> CmsVe
             verify_rsa(n, e, alg, &message, si.signature)
         }
         PublicKeyMaterial::Ec { curve, point } => {
-            verify_ecdsa(curve, point, &message, si.signature)
+            let alg = resolve_ecdsa_digest(si.sig_alg_oid, si.digest_alg);
+            verify_ecdsa(curve, point, alg, &message, si.signature)
         }
     }
 }

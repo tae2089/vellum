@@ -19,6 +19,7 @@ import type {
   SaveDocumentOptions,
   SearchOptions,
   SearchResult,
+  SignatureVerifyOptions,
 } from "../types.js";
 import type {
   PdfTextObjectInfo,
@@ -79,7 +80,7 @@ export type WorkerRequest =
   | { id: number; type: "getPageLinks"; pageIndex: number }
   | { id: number; type: "extractPages"; pageIndices: number[] }
   | { id: number; type: "setLayerVisibility"; hiddenObjNums: number[] }
-  | { id: number; type: "verifySignatures" }
+  | { id: number; type: "verifySignatures"; options?: SignatureVerifyOptions }
   | { id: number; type: "validateCompliance" }
   | { id: number; type: "optimizeDocument"; options?: PdfOptimizeOptions }
   | { id: number; type: "convertToPdfA2b"; options?: PdfAConvertOptions }

@@ -95,6 +95,7 @@ export class PdfiumRuntime {
   private readonly indexedPages = new Set<number>();
   private title = "PDF Document";
   private pages: PageInfo[] = [];
+  private dirty = false;
 
   async init(wasmBaseUrl: string): Promise<string> {
     if (this.pdfium && this.core) return this.readEngineVersion(this.core);
@@ -138,6 +139,7 @@ export class PdfiumRuntime {
     this.searchIndexHandle = createSearchIndex(core);
     this.indexedPages.clear();
     this.title = fileName || "PDF Document";
+    this.dirty = false;
     return this.refreshDocumentInfo();
   }
 
@@ -344,6 +346,7 @@ export class PdfiumRuntime {
       this.searchIndexHandle = 0;
     }
     this.docPassword = undefined;
+    this.dirty = false;
     this.indexedPages.clear();
     this.pages = [];
   }
@@ -372,8 +375,14 @@ export class PdfiumRuntime {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     return pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
   }
-  verifySignatures(): PdfSignatureReport {
-    return verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes());
+  markDirty(): void {
+    this.dirty = true;
+  }
+  isDirty(): boolean {
+    return this.dirty;
+  }
+  verifySignatures(options?: import("../types.js").SignatureVerifyOptions): PdfSignatureReport {
+    return verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes(), options);
   }
   requireStore(): { core: VellumCoreModule; storeHandle: number } {
     const { core } = this.requireModules();

@@ -25,7 +25,6 @@ import type {
   LoadDocumentOptions,
   PageLink,
   PageTextContent,
-  PdfSignatureReport,
   RenderOptions,
   Rotation,
   SaveDocumentOptions,
@@ -323,11 +322,12 @@ export class VellumEngine {
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     return signPdfBytes(await this.saveDocument(), options);
   }
-  async verifySignatures(): Promise<PdfSignatureReport> {
-    const adapter = this.requireAdapter();
-    return adapter.verifySignatures
-      ? adapter.verifySignatures()
-      : { hasSignatures: false, allValidStructure: false, signatures: [] };
+  verifySignatures(options?: import("./types.js").SignatureVerifyOptions) {
+    return pdfOps.runEngineVerifySignatures(
+      this.requireAdapter(),
+      this.options.trustedRootFingerprints,
+      options,
+    );
   }
   validateCompliance() {
     return pdfOps.runEngineValidateCompliance(this.requireAdapter());

@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import { concatBytes, md5Bytes } from "./pdf-crypto.js";
 import { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 
@@ -218,6 +219,17 @@ export function encodePasswordMax127(password: string): Uint8Array {
   return encoded.length > 127 ? encoded.subarray(0, 127) : encoded;
 }
 
+/** Rejects AES-256 passwords exceeding PDF 2.0's 127-byte UTF-8 limit before saving (#612). */
+export function assertAes256PasswordLength(password: string | undefined, label: string): void {
+  if (!password) return;
+  if (UTF8_ENCODER.encode(password).length > 127) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `AES-256 ${label} password exceeds the PDF 2.0 127-byte UTF-8 limit.`,
+    );
+  }
+}
+
 /** ISO 32000-2 Algorithm 2.B hardened password hash (PDF 2.0, R=6). */
 export function computeHash2B(
   passwordBytes: Uint8Array,
@@ -280,6 +292,8 @@ export function buildAes256SecurityEntries(
   const permsRand = entropy?.permsRand ?? randomBytes(4);
   const zeroIv = new Uint8Array(16);
 
+  assertAes256PasswordLength(userPassword, "user");
+  assertAes256PasswordLength(ownerPassword, "owner");
   const uPwd = encodePasswordMax127(userPassword);
   const oPwd = encodePasswordMax127(
     ownerPassword && ownerPassword.length > 0 ? ownerPassword : userPassword,
