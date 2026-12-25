@@ -1,0 +1,11 @@
+[advisories]
+ignore = [
+  # rsa 0.9.10 — Marvin Attack timing side-channel applies only to private-key
+  # decryption/signing. Vellum uses rsa strictly for public-key signature
+  # verification (CMS/PDF signature checks). Remove once rsa 0.10 stabilizes.
+  "RUSTSEC-2023-0071",
+  # crypto-bigint 0.5.5 — transitive dependency of rsa 0.9.10. Constant-time
+  # timing variability does not affect public-key verification. Remove once
+  # upstream rsa updates crypto-bigint to >=0.7.6.
+  "RUSTSEC-2026-0387",
+]
