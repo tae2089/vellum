@@ -71,15 +71,19 @@ function rewriteHexEntriesToLiteral(pdfBytes: Uint8Array): Uint8Array {
   return encodeRawLatin1(text);
 }
 
+const hereDir = path.dirname(fileURLToPath(import.meta.url));
+const pdfiumWasmDir = path.resolve(hereDir, "../assets/wasm");
+const hasPdfiumWasm =
+  fs.existsSync(path.join(pdfiumWasmDir, "pdfium.js")) &&
+  fs.existsSync(path.join(pdfiumWasmDir, "pdfium.wasm"));
+
 let cachedPdfium: Promise<PdfiumModule> | null = null;
 function loadRealPdfium(): Promise<PdfiumModule> {
   if (cachedPdfium) return cachedPdfium;
   cachedPdfium = (async () => {
     const req = createRequire(import.meta.url);
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const wasmDir = path.resolve(here, "../assets/wasm");
-    const scriptText = fs.readFileSync(path.join(wasmDir, "pdfium.js"), "utf8");
-    const pdfiumWasm = fs.readFileSync(path.join(wasmDir, "pdfium.wasm"));
+    const scriptText = fs.readFileSync(path.join(pdfiumWasmDir, "pdfium.js"), "utf8");
+    const pdfiumWasm = fs.readFileSync(path.join(pdfiumWasmDir, "pdfium.wasm"));
     return new Promise<PdfiumModule>((resolve, reject) => {
       const config: Record<string, unknown> = {
         wasmBinary: pdfiumWasm,
@@ -92,8 +96,8 @@ function loadRealPdfium(): Promise<PdfiumModule> {
       new Function("Module", "require", "__dirname", "__filename", scriptText)(
         config,
         req,
-        wasmDir,
-        path.join(wasmDir, "pdfium.js"),
+        pdfiumWasmDir,
+        path.join(pdfiumWasmDir, "pdfium.js"),
       );
     });
   })();
@@ -224,155 +228,201 @@ describe("Batch B — PDF forms, merge/extract & encryption (#703, #704, #717, #
     expect(titles).toEqual(["a", "a_3", "a_2"]);
   });
 
-  it("#721: prunes orphan form field values on encrypted PDFs and preserves encryption", async () => {
-    const pdfium = await loadRealPdfium();
-    const twoPageForm = buildPdf([
-      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /NeedAppearances true >> >>",
-      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-      "<< /Type /Annot /Subtype /Widget /FT /Tx /T (secret) /V (FIELDVAL) /Rect [50 700 200 720] /P 3 0 R >>",
-    ]);
-    const enc = encryptPdfBytes(twoPageForm, {
-      userPassword: "u",
-      ownerPassword: "o",
-      algorithm: "rc4-128",
-      permissions: { print: false, modify: true, copy: false, annotate: true },
-    }).bytes;
-
-    // Simulate user-password session deleting page 1.
-    const userDoc = loadPdfBytesHandle(pdfium, enc, "u");
-    try {
-      deletePdfPage(pdfium, userDoc.docHandle, 0, 2);
-      const savedAfterDel = new Uint8Array(savePdfDocument(pdfium, userDoc.docHandle));
-      const prunedEnc = pruneDeletedPageForms(pdfium, userDoc.docHandle, savedAfterDel, "u");
-      expect(prunedEnc).not.toBeNull();
-      const outBytes = prunedEnc ?? savedAfterDel;
-      expect(hasTrailerEncryptEntry(decodeRawLatin1(outBytes))).toBe(true);
-      const checkDoc = loadPdfBytesHandle(pdfium, outBytes, "u");
-      try {
-        const plainSaved = new Uint8Array(savePdfDocument(pdfium, checkDoc.docHandle, 3));
-        expect(decodeRawLatin1(plainSaved)).not.toContain("FIELDVAL");
-        expect(decodeRawLatin1(plainSaved)).not.toContain("4649454C4456414C");
-      } finally {
-        pdfium._FPDF_CloseDocument(checkDoc.docHandle);
-        pdfium._free(checkDoc.dataPtr);
-      }
-    } finally {
-      pdfium._FPDF_CloseDocument(userDoc.docHandle);
-      pdfium._free(userDoc.dataPtr);
-    }
-
-    // Owner-password session cannot auto-preserve unknown user password -> throws clearly.
-    const ownerDoc = loadPdfBytesHandle(pdfium, enc, "o");
-    try {
-      deletePdfPage(pdfium, ownerDoc.docHandle, 0, 2);
-      const savedOwner = new Uint8Array(savePdfDocument(pdfium, ownerDoc.docHandle));
-      expect(() => pruneDeletedPageForms(pdfium, ownerDoc.docHandle, savedOwner, "o")).toThrow(
-        /owner password/i,
-      );
-    } finally {
-      pdfium._FPDF_CloseDocument(ownerDoc.docHandle);
-      pdfium._free(ownerDoc.dataPtr);
-    }
-  });
-
-  it("#717 & #722: real PDFium WASM merge & extract preserve radio groups and parent fields", async () => {
-    const pdfium = await loadRealPdfium();
-    const basePdf = buildPdf([
-      "<< /Type /Catalog /Pages 2 0 R >>",
-      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-    ]);
-    const radioPdf = buildPdf([
-      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true >> >>",
+  it("#717 & #722 (pure JS): repairs colliding XObject /Parent refs without touching earlier pages", () => {
+    const srcRadio = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
       "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R 6 0 R] >>",
       "<< /FT /Btn /Ff 49152 /T (g) /V /Opt1 /Kids [5 0 R 6 0 R] >>",
-      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 700 70 720] /AS /Opt1 /AP << /N << /Opt1 7 0 R /Off 8 0 R >> >> /P 3 0 R >>",
-      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [90 700 110 720] /AS /Off /AP << /N << /Opt2 7 0 R /Off 8 0 R >> >> /P 3 0 R >>",
-      "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 15 >>\nstream\n0 0 20 20 re f\nendstream",
-      "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 15 >>\nstream\n0 0 20 20 re S\nendstream",
+      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 700 70 720] /AS /Opt1 >>",
+      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [90 700 110 720] /AS /Off >>",
     ]);
-    const parentTextPdf = buildPdf([
-      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true >> >>",
-      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
-      "<< /FT /Tx /T (fullname) /V (KIM) /Kids [5 0 R] >>",
-      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 650 200 670] /P 3 0 R >>",
+    // Dest snapshot where page 0 has its own field 6 (`keep`), and page 1's imported widgets
+    // have stale /Parent 4 pointing at an XObject Form collision.
+    const destWithCollision = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>",
+      "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+      "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [7 0 R 8 0 R] >>",
+      "<< /Type /Annot /Subtype /Widget /FT /Tx /T (keep) /V (OK) /Rect [10 10 80 30] /P 3 0 R >>",
+      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 700 70 720] /AS /Opt1 /P 5 0 R >>",
+      "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [90 700 110 720] /AS /Off /P 5 0 R >>",
     ]);
-
-    // #717: Merge radio group & parent text field after deleting a page.
-    for (const [src, expectName, expectType, expectVal] of [
-      [radioPdf, "g", "radio", "Opt1"],
-      [parentTextPdf, "fullname", "text", "KIM"],
-    ] as const) {
-      const h = loadPdfBytesHandle(pdfium, basePdf);
-      deletePdfPage(pdfium, h.docHandle, 1, 2);
-      const deferred = mergePdfDocumentDeferred(pdfium, h.docHandle, src, 1);
-      let saved: Uint8Array;
-      try {
-        saved = new Uint8Array(savePdfDocument(pdfium, h.docHandle));
-      } finally {
-        deferred.closeSource();
-        pdfium._FPDF_CloseDocument(h.docHandle);
-        pdfium._free(h.dataPtr);
-      }
-      const merged = ensureAcroFormInPdf(
-        repairExtractedParentFields(saved, src, { minPageIndex: 1 }),
-      );
-      const h2 = loadPdfBytesHandle(pdfium, merged);
-      try {
-        const fields = extractPageFormFields(pdfium, h2.docHandle, 1, 612, 792, merged);
-        expect(fields.length).toBeGreaterThan(0);
-        expect(fields[0]?.name).toBe(expectName);
-        expect(fields[0]?.type).toBe(expectType);
-        expect(fields[0]?.value).toBe(expectVal);
-        if (expectType === "radio") {
-          expect(fields[0]?.checked).toBe(true);
-          expect(fields[1]?.checked).toBe(false);
-        }
-      } finally {
-        pdfium._FPDF_CloseDocument(h2.docHandle);
-        pdfium._free(h2.dataPtr);
-      }
-    }
-
-    // #722: Extract page with radio group and verify /AcroForm /Fields never points to an XObject.
-    const hr = loadPdfBytesHandle(pdfium, radioPdf);
-    let extracted: Uint8Array;
-    try {
-      extracted = new Uint8Array(extractPdfPages(pdfium, hr.docHandle, [0], 1, radioPdf));
-    } finally {
-      pdfium._FPDF_CloseDocument(hr.docHandle);
-      pdfium._free(hr.dataPtr);
-    }
-    const extObjs = parseIndirectObjects(extracted);
-    const extText = decodeRawLatin1(extracted);
-    const fieldsMatch = /\/Fields\s*\[([\s\S]*?)\]/.exec(extText)?.[1] ?? "";
-    const fieldRefs = [...fieldsMatch.matchAll(/(\d+)\s+\d+\s+R/g)].map((m) =>
+    const repaired = ensureAcroFormInPdf(
+      repairExtractedParentFields(destWithCollision, srcRadio, { minPageIndex: 1 }),
+    );
+    const repObjs = parseIndirectObjects(repaired);
+    const repText = decodeRawLatin1(repaired);
+    const fieldsRaw = /\/Fields\s*\[([\s\S]*?)\]/.exec(repText)?.[1] ?? "";
+    const refs = [...fieldsRaw.matchAll(/(\d+)\s+\d+\s+R/g)].map((m) =>
       Number.parseInt(m[1] ?? "0", 10),
     );
-    expect(fieldRefs.length).toBe(1);
-    const rootFieldObj = extObjs.find((o) => o.objectNumber === fieldRefs[0]);
-    const rootFieldBody = decodeRawLatin1(rootFieldObj?.bodyBytes ?? new Uint8Array());
-    expect(rootFieldBody).not.toContain("/Subtype/Form");
-    expect(rootFieldBody).toContain("/FT /Btn");
-
-    const hExt = loadPdfBytesHandle(pdfium, extracted);
-    try {
-      const fields = extractPageFormFields(pdfium, hExt.docHandle, 0, 612, 792, extracted);
-      expect(fields).toHaveLength(2);
-      expect(fields[0]?.name).toBe("g");
-      expect(fields[0]?.type).toBe("radio");
-      expect(fields[0]?.checked).toBe(true);
-      expect(fields[1]?.name).toBe("g");
-      expect(fields[1]?.type).toBe("radio");
-      expect(fields[1]?.checked).toBe(false);
-    } finally {
-      pdfium._FPDF_CloseDocument(hExt.docHandle);
-      pdfium._free(hExt.dataPtr);
-    }
+    // Must never register object 4 (XObject Form) as a field root.
+    expect(refs).not.toContain(4);
+    expect(refs).toContain(6);
+    const clonedParent = repObjs.find(
+      (o) =>
+        refs.includes(o.objectNumber) &&
+        o.objectNumber !== 6 &&
+        decodeRawLatin1(o.bodyBytes).includes("/FT /Btn"),
+    );
+    expect(clonedParent).toBeDefined();
+    expect(decodeRawLatin1(clonedParent?.bodyBytes ?? new Uint8Array())).toContain(
+      "/Kids [7 0 R 8 0 R]",
+    );
   });
+
+  it.skipIf(!hasPdfiumWasm)(
+    "#721: prunes orphan form field values on encrypted PDFs and preserves encryption",
+    async () => {
+      const pdfium = await loadRealPdfium();
+      const twoPageForm = buildPdf([
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /NeedAppearances true >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (secret) /V (FIELDVAL) /Rect [50 700 200 720] /P 3 0 R >>",
+      ]);
+      const enc = encryptPdfBytes(twoPageForm, {
+        userPassword: "u",
+        ownerPassword: "o",
+        algorithm: "rc4-128",
+        permissions: { print: false, modify: true, copy: false, annotate: true },
+      }).bytes;
+
+      // Simulate user-password session deleting page 1.
+      const userDoc = loadPdfBytesHandle(pdfium, enc, "u");
+      try {
+        deletePdfPage(pdfium, userDoc.docHandle, 0, 2);
+        const savedAfterDel = new Uint8Array(savePdfDocument(pdfium, userDoc.docHandle));
+        const prunedEnc = pruneDeletedPageForms(pdfium, userDoc.docHandle, savedAfterDel, "u");
+        expect(prunedEnc).not.toBeNull();
+        const outBytes = prunedEnc ?? savedAfterDel;
+        expect(hasTrailerEncryptEntry(decodeRawLatin1(outBytes))).toBe(true);
+        const checkDoc = loadPdfBytesHandle(pdfium, outBytes, "u");
+        try {
+          const plainSaved = new Uint8Array(savePdfDocument(pdfium, checkDoc.docHandle, 3));
+          expect(decodeRawLatin1(plainSaved)).not.toContain("FIELDVAL");
+          expect(decodeRawLatin1(plainSaved)).not.toContain("4649454C4456414C");
+        } finally {
+          pdfium._FPDF_CloseDocument(checkDoc.docHandle);
+          pdfium._free(checkDoc.dataPtr);
+        }
+      } finally {
+        pdfium._FPDF_CloseDocument(userDoc.docHandle);
+        pdfium._free(userDoc.dataPtr);
+      }
+
+      // Owner-password session cannot auto-preserve unknown user password -> throws clearly.
+      const ownerDoc = loadPdfBytesHandle(pdfium, enc, "o");
+      try {
+        deletePdfPage(pdfium, ownerDoc.docHandle, 0, 2);
+        const savedOwner = new Uint8Array(savePdfDocument(pdfium, ownerDoc.docHandle));
+        expect(() => pruneDeletedPageForms(pdfium, ownerDoc.docHandle, savedOwner, "o")).toThrow(
+          /owner password/i,
+        );
+      } finally {
+        pdfium._FPDF_CloseDocument(ownerDoc.docHandle);
+        pdfium._free(ownerDoc.dataPtr);
+      }
+    },
+  );
+
+  it.skipIf(!hasPdfiumWasm)(
+    "#717 & #722: real PDFium WASM merge & extract preserve radio groups and parent fields",
+    async () => {
+      const pdfium = await loadRealPdfium();
+      const basePdf = buildPdf([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+      ]);
+      const radioPdf = buildPdf([
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R 6 0 R] >>",
+        "<< /FT /Btn /Ff 49152 /T (g) /V /Opt1 /Kids [5 0 R 6 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 700 70 720] /AS /Opt1 /AP << /N << /Opt1 7 0 R /Off 8 0 R >> >> /P 3 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [90 700 110 720] /AS /Off /AP << /N << /Opt2 7 0 R /Off 8 0 R >> >> /P 3 0 R >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 15 >>\nstream\n0 0 20 20 re f\nendstream",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 15 >>\nstream\n0 0 20 20 re S\nendstream",
+      ]);
+      const parentTextPdf = buildPdf([
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+        "<< /FT /Tx /T (fullname) /V (KIM) /Kids [5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [50 650 200 670] /P 3 0 R >>",
+      ]);
+
+      // #717: Merge radio group & parent text field after deleting a page.
+      for (const [src, expectName, expectType, expectVal] of [
+        [radioPdf, "g", "radio", "Opt1"],
+        [parentTextPdf, "fullname", "text", "KIM"],
+      ] as const) {
+        const h = loadPdfBytesHandle(pdfium, basePdf);
+        deletePdfPage(pdfium, h.docHandle, 1, 2);
+        const deferred = mergePdfDocumentDeferred(pdfium, h.docHandle, src, 1);
+        let saved: Uint8Array;
+        try {
+          saved = new Uint8Array(savePdfDocument(pdfium, h.docHandle));
+        } finally {
+          deferred.closeSource();
+          pdfium._FPDF_CloseDocument(h.docHandle);
+          pdfium._free(h.dataPtr);
+        }
+        const merged = ensureAcroFormInPdf(
+          repairExtractedParentFields(saved, src, { minPageIndex: 1 }),
+        );
+        const h2 = loadPdfBytesHandle(pdfium, merged);
+        try {
+          const fields = extractPageFormFields(pdfium, h2.docHandle, 1, 612, 792, merged);
+          expect(fields.length).toBeGreaterThan(0);
+          expect(fields[0]?.name).toBe(expectName);
+          expect(fields[0]?.type).toBe(expectType);
+          expect(fields[0]?.value).toBe(expectVal);
+          if (expectType === "radio") {
+            expect(fields[0]?.checked).toBe(true);
+            expect(fields[1]?.checked).toBe(false);
+          }
+        } finally {
+          pdfium._FPDF_CloseDocument(h2.docHandle);
+          pdfium._free(h2.dataPtr);
+        }
+      }
+
+      // #722: Extract page with radio group and verify /AcroForm /Fields never points to an XObject.
+      const hr = loadPdfBytesHandle(pdfium, radioPdf);
+      let extracted: Uint8Array;
+      try {
+        extracted = new Uint8Array(extractPdfPages(pdfium, hr.docHandle, [0], 1, radioPdf));
+      } finally {
+        pdfium._FPDF_CloseDocument(hr.docHandle);
+        pdfium._free(hr.dataPtr);
+      }
+      const extObjs = parseIndirectObjects(extracted);
+      const extText = decodeRawLatin1(extracted);
+      const fieldsRaw = /\/Fields\s*\[([\s\S]*?)\]/.exec(extText)?.[1] ?? "";
+      const fieldRefs = [...fieldsRaw.matchAll(/(\d+)\s+\d+\s+R/g)].map((m) => Number(m[1]));
+      expect(fieldRefs).toHaveLength(1);
+      const rootBody = decodeRawLatin1(
+        extObjs.find((o) => o.objectNumber === fieldRefs[0])?.bodyBytes ?? new Uint8Array(),
+      );
+      expect(rootBody).not.toContain("/Subtype/Form");
+      expect(rootBody).toContain("/FT /Btn");
+      const hExt = loadPdfBytesHandle(pdfium, extracted);
+      try {
+        const fields = extractPageFormFields(pdfium, hExt.docHandle, 0, 612, 792, extracted);
+        expect(fields.map((f) => [f.name, f.type, f.checked])).toEqual([
+          ["g", "radio", true],
+          ["g", "radio", false],
+        ]);
+      } finally {
+        pdfium._FPDF_CloseDocument(hExt.docHandle);
+        pdfium._free(hExt.dataPtr);
+      }
+    },
+  );
 });
