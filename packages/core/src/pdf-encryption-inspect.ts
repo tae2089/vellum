@@ -74,10 +74,99 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+const SIMPLE_ESCAPES = new Map<string, number>([
+  ["n", 0x0a],
+  ["r", 0x0d],
+  ["t", 0x09],
+  ["b", 0x08],
+  ["f", 0x0c],
+  ["(", 0x28],
+  [")", 0x29],
+  ["\\", 0x5c],
+]);
+
+/** Decodes a PDF literal byte string `(...)` handling escapes, octals, and line continuations (#720, #723). */
+export function decodePdfLiteralBytes(raw: string): Uint8Array {
+  const out: number[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch !== "\\") {
+      out.push(raw.charCodeAt(i) & 0xff);
+      i += 1;
+      continue;
+    }
+    const next = raw[i + 1] ?? "";
+    if (next === "\r") {
+      i += raw[i + 2] === "\n" ? 3 : 2;
+      continue;
+    }
+    if (next === "\n") {
+      i += 2;
+      continue;
+    }
+    if (/[0-7]/.test(next)) {
+      const oct = raw.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)?.[0] ?? next;
+      out.push(Number.parseInt(oct, 8) & 0xff);
+      i += 1 + oct.length;
+      continue;
+    }
+    const mapped = SIMPLE_ESCAPES.get(next);
+    out.push(mapped !== undefined ? mapped : next.charCodeAt(0) & 0xff);
+    i += 2;
+  }
+  return new Uint8Array(out);
+}
+
+function readBalancedLiteralAfter(text: string, openIdx: number): string | null {
+  if (text[openIdx] !== "(") return null;
+  let i = openIdx + 1;
+  let depth = 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    i += 1;
+  }
+  return depth === 0 ? text.slice(openIdx + 1, i - 1) : null;
+}
+
+/** Extracts raw bytes of a PDF dictionary entry encoded as either `<hex>` or `(...)` (#720). */
+export function readPdfStringEntryBytes(dictText: string, key: string): Uint8Array | null {
+  const re = new RegExp(`${key}\\s*(<(?!<)|\\()`);
+  const match = re.exec(dictText);
+  if (!match?.[1]) return null;
+  const start = match.index + match[0].length - 1;
+  if (match[1] === "<") {
+    const end = dictText.indexOf(">", start + 1);
+    if (end < 0) return null;
+    return hexToBytes(dictText.slice(start + 1, end));
+  }
+  const lit = readBalancedLiteralAfter(dictText, start);
+  return lit !== null ? decodePdfLiteralBytes(lit) : null;
+}
+
+function readLastTrailerFirstIdBytes(fullText: string): Uint8Array | null {
+  const matches = [...fullText.matchAll(/\/ID\s*\[\s*(<|\()/g)];
+  const last = matches.at(-1);
+  if (!last?.[1] || last.index === undefined) return null;
+  const start = last.index + last[0].length - 1;
+  if (last[1] === "<") {
+    const end = fullText.indexOf(">", start + 1);
+    return end >= 0 ? hexToBytes(fullText.slice(start + 1, end)) : null;
+  }
+  const lit = readBalancedLiteralAfter(fullText, start);
+  return lit !== null ? decodePdfLiteralBytes(lit) : null;
+}
+
 /**
- * Returns `true` when an encrypted PDF was opened with the owner password instead of
- * the user password, so callers never silently replace the user password with the owner
- * password during re-encryption (#682).
+ * Returns `true` when an encrypted PDF was opened with the owner password (or when the
+ * password role cannot be verified unambiguously), preventing silent user-password
+ * overwrites during re-encryption (#682, #720).
  */
 export function isOpenedWithOwnerPassword(
   pdfBytes: Uint8Array,
@@ -97,21 +186,19 @@ export function isOpenedWithOwnerPassword(
       break;
     }
   }
-  if (!dictText) return false;
+  if (!dictText) return true;
   const algorithm = detectEncryptionAlgorithm(dictText);
-  const uHex = /\/U\s*<([0-9A-Fa-f\s]+)>/.exec(dictText)?.[1];
-  if (!uHex) return false;
-  const uBytes = hexToBytes(uHex);
+  const uBytes = readPdfStringEntryBytes(dictText, "\\/U");
+  if (!uBytes) return true;
   if (algorithm === "aes-256") {
     return !verifyAes256UserPassword(password, uBytes);
   }
-  const oHex = /\/O\s*<([0-9A-Fa-f\s]+)>/.exec(dictText)?.[1];
-  const idHex = [...fullText.matchAll(/\/ID\s*\[\s*<([0-9A-Fa-f\s]+)>/g)].at(-1)?.[1];
-  if (!oHex || !idHex) return false;
+  const ownerBytes = readPdfStringEntryBytes(dictText, "\\/O");
+  const rawId = readLastTrailerFirstIdBytes(fullText);
+  if (!ownerBytes || !rawId) return true;
   const pMatch = /\/P\s+(-?\d+)/.exec(dictText);
   const pFlags = pMatch?.[1] ? Number.parseInt(pMatch[1], 10) | 0 : -4;
-  const ownerBytes = hexToBytes(oHex);
-  const docId = hexToBytes(idHex).subarray(0, 16);
+  const docId = rawId.subarray(0, 16);
   const expectedU = computeUserEntry(
     computeFileEncryptionKey(password, ownerBytes, pFlags, docId),
     docId,

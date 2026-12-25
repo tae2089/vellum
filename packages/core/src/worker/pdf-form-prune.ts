@@ -7,19 +7,34 @@ function parseRefs(raw: string): number[] {
   return [...raw.matchAll(/(\d+)\s+\d+\s+R/g)].map((m) => Number.parseInt(m[1] ?? "0", 10));
 }
 
+function readRefArrayEntry(
+  dictBody: string,
+  key: string,
+  byNum: ReadonlyMap<number, string>,
+): { refs: number[]; targetObjNum: number | null; inlineMatch: RegExpExecArray | null } | null {
+  const inlineRe = new RegExp(`\\/${key}\\s*\\[([\\s\\S]*?)\\]`);
+  const inlineMatch = inlineRe.exec(dictBody);
+  if (inlineMatch?.[1] !== undefined) {
+    return { refs: parseRefs(inlineMatch[1]), targetObjNum: null, inlineMatch };
+  }
+  const indRe = new RegExp(`\\/${key}\\s+(\\d+)\\s+\\d+\\s+R`);
+  const indMatch = indRe.exec(dictBody)?.[1];
+  if (indMatch) {
+    const targetObjNum = Number.parseInt(indMatch, 10);
+    const arrBody = byNum.get(targetObjNum) ?? "";
+    const bracket = /\[([\s\S]*?)\]/.exec(arrBody)?.[1] ?? arrBody;
+    return { refs: parseRefs(bracket), targetObjNum, inlineMatch: null };
+  }
+  return null;
+}
+
 function collectLiveAnnots(rootObjNum: number, byNum: ReadonlyMap<number, string>): Set<number> {
   const live = new Set<number>();
   const pages = resolveOrderedPages(rootObjNum, byNum);
   for (const page of pages) {
-    const inlineMatch = /\/Annots\s*\[([\s\S]*?)\]/.exec(page.dictBody);
-    if (inlineMatch?.[1]) {
-      for (const n of parseRefs(inlineMatch[1])) live.add(n);
-      continue;
-    }
-    const indMatch = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(page.dictBody)?.[1];
-    if (indMatch) {
-      const arrBody = byNum.get(Number.parseInt(indMatch, 10)) ?? "";
-      for (const n of parseRefs(arrBody)) live.add(n);
+    const entry = readRefArrayEntry(page.dictBody, "Annots", byNum);
+    if (entry) {
+      for (const n of entry.refs) live.add(n);
     }
   }
   return live;
@@ -72,6 +87,31 @@ function rebuildPdfWithoutObjects(
   return concatBytes(chunks);
 }
 
+function updateArrayObj(
+  ownerObjNum: number,
+  ownerBody: string,
+  key: string,
+  entry: NonNullable<ReturnType<typeof readRefArrayEntry>>,
+  keptRefs: readonly number[],
+  byNum: Map<number, string>,
+  modified: Set<number>,
+): void {
+  const nextInner = keptRefs.map((k) => `${k} 0 R`).join(" ");
+  if (entry.targetObjNum !== null) {
+    byNum.set(entry.targetObjNum, `[${nextInner}]`);
+    modified.add(entry.targetObjNum);
+  } else if (entry.inlineMatch) {
+    const m = entry.inlineMatch;
+    byNum.set(
+      ownerObjNum,
+      ownerBody.slice(0, m.index) +
+        `/${key} [${nextInner}]` +
+        ownerBody.slice(m.index + m[0].length),
+    );
+    modified.add(ownerObjNum);
+  }
+}
+
 function pruneFieldNode(
   fieldNum: number,
   liveAnnots: ReadonlySet<number>,
@@ -81,27 +121,24 @@ function pruneFieldNode(
 ): boolean {
   const body = byNum.get(fieldNum);
   if (!body) return false;
-  const kidsMatch = /\/Kids\s*\[([\s\S]*?)\]/.exec(body);
-  if (!kidsMatch?.[1]) {
+  const kidsEntry = readRefArrayEntry(body, "Kids", byNum);
+  if (!kidsEntry) {
+    // Keep non-visual / calculation fields that have no /Subtype /Widget binding (#703).
+    if (!/\/Subtype\s*\/Widget\b/.test(body)) return true;
     if (liveAnnots.has(fieldNum)) return true;
     removed.add(fieldNum);
     return false;
   }
-  const kids = parseRefs(kidsMatch[1]);
-  const keptKids = kids.filter((k) => pruneFieldNode(k, liveAnnots, byNum, modified, removed));
+  const keptKids = kidsEntry.refs.filter((k) =>
+    pruneFieldNode(k, liveAnnots, byNum, modified, removed),
+  );
   if (keptKids.length === 0) {
+    if (kidsEntry.refs.length === 0 && !/\/Subtype\s*\/Widget\b/.test(body)) return true;
     removed.add(fieldNum);
     return false;
   }
-  if (keptKids.length !== kids.length) {
-    const nextInner = keptKids.map((k) => `${k} 0 R`).join(" ");
-    byNum.set(
-      fieldNum,
-      body.slice(0, kidsMatch.index) +
-        `/Kids [${nextInner}]` +
-        body.slice(kidsMatch.index + kidsMatch[0].length),
-    );
-    modified.add(fieldNum);
+  if (keptKids.length !== kidsEntry.refs.length) {
+    updateArrayObj(fieldNum, body, "Kids", kidsEntry, keptKids, byNum, modified);
   }
   return true;
 }
@@ -125,25 +162,19 @@ function pruneAcroFormFieldsList(
   modified: Set<number>,
   removed: Set<number>,
 ): void {
-  const fieldsMatch = /\/Fields\s*\[([\s\S]*?)\]/.exec(afBody);
-  if (!fieldsMatch?.[1]) return;
-  const fields = parseRefs(fieldsMatch[1]);
-  const keptFields = fields.filter((f) => pruneFieldNode(f, liveAnnots, byNum, modified, removed));
-  if (keptFields.length === fields.length) return;
-  const nextInner = keptFields.map((f) => `${f} 0 R`).join(" ");
-  byNum.set(
-    afTargetNum,
-    afBody.slice(0, fieldsMatch.index) +
-      `/Fields [${nextInner}]` +
-      afBody.slice(fieldsMatch.index + fieldsMatch[0].length),
+  const fieldsEntry = readRefArrayEntry(afBody, "Fields", byNum);
+  if (!fieldsEntry) return;
+  const keptFields = fieldsEntry.refs.filter((f) =>
+    pruneFieldNode(f, liveAnnots, byNum, modified, removed),
   );
-  modified.add(afTargetNum);
+  if (keptFields.length === fieldsEntry.refs.length) return;
+  updateArrayObj(afTargetNum, afBody, "Fields", fieldsEntry, keptFields, byNum, modified);
 }
 
 /**
  * Removes orphaned AcroForm fields and dead widget objects (and their `/V` values)
- * that belonged solely to deleted pages, while preserving fields still attached
- * to surviving pages (#659).
+ * that belonged solely to deleted pages, while dereferencing indirect `/Kids`/`/Fields`/`/Annots`
+ * and preserving non-visual calculation fields (#659, #703).
  */
 export function pruneOrphanAcroFormFields(pdfBytes: Uint8Array): Uint8Array {
   const fullText = decodeRawLatin1(pdfBytes);

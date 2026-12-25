@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { OutlineItem } from "../types.js";
+import { repairExtractedParentFields } from "./pdf-extract-parents.js";
 import {
   ensureAcroFormInPdf,
   offsetOutlineItems,
@@ -85,17 +86,37 @@ export function movePdfPage(
   }
 }
 
-export function mergePdfDocument(
+export interface DeferredMergeResult {
+  outlines: OutlineItem[];
+  closeSource: () => void;
+}
+
+/**
+ * Imports pages from `srcBytes` into `docHandle` while keeping the source PDFium document
+ * and its backing buffer alive until the caller finishes saving and reloading `docHandle`
+ * (`closeSource()`), preventing use-after-free crashes on hierarchical/radio form fields (#717).
+ */
+export function mergePdfDocumentDeferred(
   pdfium: PdfiumModule,
   docHandle: number,
   srcBytes: Uint8Array,
   pageCount: number,
-): OutlineItem[] {
+): DeferredMergeResult {
   if (srcBytes.byteLength === 0) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Cannot merge an empty PDF file.");
   }
   const srcPtr = checkedMalloc(pdfium, srcBytes.byteLength, "merge PDF bytes");
   let srcDoc = 0;
+  let closed = false;
+  const closeSource = () => {
+    if (closed) return;
+    closed = true;
+    if (srcDoc) {
+      pdfium._FPDF_CloseDocument(srcDoc);
+      srcDoc = 0;
+    }
+    pdfium._free(srcPtr);
+  };
   try {
     pdfium.HEAPU8.set(srcBytes, srcPtr);
     srcDoc = pdfium._FPDF_LoadMemDocument(srcPtr, srcBytes.byteLength, 0);
@@ -118,12 +139,24 @@ export function mergePdfDocument(
     if (!ok) {
       throw new VellumError("PAGE_OPERATION_FAILED", "Failed to import pages into document.");
     }
-    return offsetOutlineItems(srcOutlines, pageCount);
+    return { outlines: offsetOutlineItems(srcOutlines, pageCount), closeSource };
+  } catch (err) {
+    closeSource();
+    throw err;
+  }
+}
+
+export function mergePdfDocument(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  srcBytes: Uint8Array,
+  pageCount: number,
+): OutlineItem[] {
+  const result = mergePdfDocumentDeferred(pdfium, docHandle, srcBytes, pageCount);
+  try {
+    return result.outlines;
   } finally {
-    if (srcDoc) {
-      pdfium._FPDF_CloseDocument(srcDoc);
-    }
-    pdfium._free(srcPtr);
+    result.closeSource();
   }
 }
 
@@ -132,6 +165,7 @@ export function extractPdfPages(
   docHandle: number,
   pageIndices: number[],
   pageCount: number,
+  srcBytes?: Uint8Array,
 ): ArrayBuffer {
   if (pageIndices.length === 0) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No pages selected for extraction.");
@@ -159,6 +193,8 @@ export function extractPdfPages(
       throw new VellumError("PAGE_OPERATION_FAILED", "Failed to extract selected pages.");
     }
     let bytes: Uint8Array = new Uint8Array(savePdfDocument(pdfium, destDoc));
+    const sourceForParents = srcBytes ?? new Uint8Array(savePdfDocument(pdfium, docHandle));
+    bytes = repairExtractedParentFields(bytes, sourceForParents);
     bytes = ensureAcroFormInPdf(bytes);
     const remapped = remapOutlineForExtractedPages(srcOutlines, pageIndices);
     if (remapped.length > 0) bytes = injectOutlinesIntoPdf(bytes, remapped);
