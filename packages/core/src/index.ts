@@ -22,6 +22,7 @@ export {
   repackageDocxZip,
   type StoredZipFile,
 } from "./adapters/docx/docx-serializer.js";
+export * from "./adapters/docx/docx-template.js";
 export {
   EmailDocumentAdapter,
   type ParsedEmail,
