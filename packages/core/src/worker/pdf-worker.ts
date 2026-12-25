@@ -347,6 +347,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "getTextObjects":
       case "replaceTextObject":
+      case "setLayerVisibility":
         return;
       case "validateCompliance":
       case "optimizeDocument":

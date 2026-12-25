@@ -338,6 +338,12 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.extractPages(pageIndices);
   }
 
+  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
+    this.ensureLoaded();
+    await this.workerClient.setLayerVisibility(hiddenObjNums);
+    this.clearTileCache();
+  }
+
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     this.ensureLoaded();
     const result = await this.workerClient.applyRedactions(regions);

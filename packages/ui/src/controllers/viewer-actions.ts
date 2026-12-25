@@ -129,6 +129,24 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.getViewerState()?.document?.title,
       ctx.emitError,
     );
+  const applyLayers = (nextLayers: PdfLayer[]) => {
+    const prevLayers = ctx.getPdfLayers?.() ?? [];
+    ctx.patch({ pdfLayers: nextLayers });
+    ctx.requestUpdate();
+    const hiddenObjNums = nextLayers.filter((l) => !l.visible).map((l) => l.objNum);
+    void ctx
+      .getEngine()
+      .setLayerVisibility(hiddenObjNums)
+      .then(() => {
+        ctx.renderer.clearPageCache();
+        ctx.triggerRerender();
+      })
+      .catch((err) => {
+        ctx.patch({ pdfLayers: prevLayers });
+        ctx.requestUpdate();
+        ctx.emitError(err);
+      });
+  };
 
   return {
     onFormFieldChange: (p, a, v) =>
@@ -166,16 +184,13 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     onZoomChange: (d) => applyZoom(ctx.getViewerState().zoom + d),
     onLayerToggle: (id, visible) => {
       const next = (ctx.getPdfLayers?.() ?? []).map((l) => (l.id === id ? { ...l, visible } : l));
-      ctx.patch({ pdfLayers: next });
-      ctx.requestUpdate();
+      applyLayers(next);
     },
     onLayerShowAll: () => {
-      ctx.patch({ pdfLayers: (ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: true })) });
-      ctx.requestUpdate();
+      applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: true })));
     },
     onLayerHideAll: () => {
-      ctx.patch({ pdfLayers: (ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })) });
-      ctx.requestUpdate();
+      applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })));
     },
     onEncryptSave: (opts) => {
       if (!opts.userPassword && !opts.ownerPassword) {

@@ -238,6 +238,7 @@ export interface DocumentAdapter {
   ): Promise<boolean>;
   getPageLinks?(pageIndex: number): Promise<PageLink[]>;
   extractPages?(pageIndices: number[]): Promise<Uint8Array>;
+  setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;
   verifySignatures?(): Promise<PdfSignatureReport>;
   validateCompliance?(): Promise<PdfComplianceReport>;
   optimizeDocument?(options?: PdfOptimizeOptions): Promise<PdfOptimizeResult>;

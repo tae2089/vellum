@@ -204,6 +204,12 @@ export class LazyDocumentAdapter implements DocumentAdapter {
       : { hasSignatures: false, allValidStructure: false, signatures: [] };
   }
 
+  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
+    if (this.instance?.setLayerVisibility) {
+      await this.instance.setLayerVisibility(hiddenObjNums);
+    }
+  }
+
   async validateCompliance(): Promise<PdfComplianceReport> {
     if (this.instance?.validateCompliance) return this.instance.validateCompliance();
     const { validatePdfCompliance } = await import("../compliance.js");

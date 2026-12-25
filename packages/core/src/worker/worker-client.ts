@@ -348,6 +348,9 @@ export class PdfWorkerClient {
   extractPages(pageIndices: number[]): Promise<Uint8Array> {
     return sendExtractPages((p) => this.send(p), pageIndices);
   }
+  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
+    await this.send({ type: "setLayerVisibility", hiddenObjNums });
+  }
   applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     return sendApplyRedactions((p) => this.send(p), regions);
   }

@@ -1,3 +1,10 @@
+import {
+  type ParsedIndirectObject,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "./pdf-object-parser.js";
+import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+
 export interface PdfAttachment {
   id: string;
   fileName: string;
@@ -6,14 +13,6 @@ export interface PdfAttachment {
   description: string;
   data: Uint8Array;
   compressed: boolean;
-}
-
-function bytesToLatin1String(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  }
-  return parts.join("");
 }
 
 function decodeHexString(hexRaw: string): string {
@@ -26,7 +25,7 @@ function decodeHexString(hexRaw: string): string {
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
-  return bytesToLatin1String(bytes);
+  return decodeRawLatin1(bytes);
 }
 
 const ESCAPE_MAP: Record<string, number> = {
@@ -85,7 +84,7 @@ function readPdfStringField(dict: string, key: string): string {
     if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
       return new TextDecoder("utf-16be").decode(bytes.subarray(2));
     }
-    return bytesToLatin1String(bytes);
+    return decodeRawLatin1(bytes);
   }
   const closeIdx = dict.indexOf(">", tokenIdx + 1);
   if (closeIdx === -1) return "";
@@ -98,59 +97,14 @@ function decodePdfName(raw: string): string {
   );
 }
 
-function findBalancedDictEnd(text: string, openIdx: number): number {
-  let depth = 0;
-  for (let i = openIdx; i < text.length - 1; i++) {
-    if (text[i] === "<" && text[i + 1] === "<") {
-      depth += 1;
-      i += 1;
-    } else if (text[i] === ">" && text[i + 1] === ">") {
-      depth -= 1;
-      i += 1;
-      if (depth === 0) return i + 1;
-    }
+/** Parses PDF `/Filter` supporting both single name and array syntax (#499). */
+function parseStreamFilters(header: string): string[] {
+  const arrayMatch = /\/Filter\s*\[([^\]]*)\]/.exec(header);
+  if (arrayMatch?.[1] !== undefined) {
+    return [...arrayMatch[1].matchAll(/\/([^\s/<>[\]()]+)/g)].map((m) => decodePdfName(m[1] ?? ""));
   }
-  return -1;
-}
-
-function findObjectSlice(
-  bytes: Uint8Array,
-  text: string,
-  objNum: number,
-): { start: number; end: number; header: string } | null {
-  const regex = new RegExp(`(?:^|\\r|\\n)${objNum}\\s+0\\s+obj\\b`);
-  const match = regex.exec(text);
-  if (!match) return null;
-  const objStart = match.index + match[0].length;
-  const dictOpen = text.indexOf("<<", objStart);
-  const dictEnd = dictOpen === -1 ? -1 : findBalancedDictEnd(text, dictOpen);
-  const searchAfter = dictEnd !== -1 ? dictEnd : objStart;
-
-  const afterDict = text.slice(searchAfter);
-  const streamKeywordMatch = /^\s*stream(?:\r\n|\r|\n)/.exec(afterDict);
-  if (!streamKeywordMatch) {
-    const endObjIdx = text.indexOf("endobj", searchAfter);
-    if (endObjIdx === -1) return null;
-    return { start: objStart, end: objStart, header: text.slice(objStart, endObjIdx) };
-  }
-
-  const streamIdx = searchAfter + afterDict.indexOf("stream");
-  const header = text.slice(objStart, streamIdx);
-  let dataStart = streamIdx + 6;
-  if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
-  else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
-
-  const lenMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)\b/.exec(header);
-  if (lenMatch?.[1]) {
-    const len = Number.parseInt(lenMatch[1], 10);
-    if (Number.isFinite(len) && dataStart + len <= bytes.length) {
-      return { start: dataStart, end: dataStart + len, header };
-    }
-  }
-
-  const endMarker = /\r?\n?endstream\s+endobj/.exec(text.slice(dataStart));
-  if (!endMarker) return null;
-  return { start: dataStart, end: dataStart + endMarker.index, header };
+  const singleMatch = /\/Filter\s*\/([^\s/<>[\]()]+)/.exec(header);
+  return singleMatch?.[1] ? [decodePdfName(singleMatch[1])] : [];
 }
 
 async function tryInflateFlate(raw: Uint8Array): Promise<{ data: Uint8Array; inflated: boolean }> {
@@ -166,42 +120,59 @@ async function tryInflateFlate(raw: Uint8Array): Promise<{ data: Uint8Array; inf
   }
 }
 
-export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
-  const text = bytesToLatin1String(bytes);
-  const filespecRegex = /(\d+)\s+0\s+obj\b([\s\S]*?)endobj/g;
-  const attachments: PdfAttachment[] = [];
+async function decodeAttachmentStream(
+  header: string,
+  rawBytes: Uint8Array,
+): Promise<{ data: Uint8Array; compressed: boolean }> {
+  const filters = parseStreamFilters(header);
+  if (filters.length === 0) {
+    return { data: rawBytes, compressed: false };
+  }
+  if (filters.length === 1 && filters[0] === "FlateDecode") {
+    const result = await tryInflateFlate(rawBytes);
+    return { data: result.data, compressed: !result.inflated };
+  }
+  // Never mark streams with unsupported or multi-stage filters as decompressed (#499).
+  return { data: rawBytes, compressed: true };
+}
 
-  for (const match of text.matchAll(filespecRegex)) {
-    const body = match[2] ?? "";
+/**
+ * Extracts embedded PDF attachments using the latest indirect object definitions
+ * across incremental updates (#498) and decodes `/Filter` arrays properly (#499).
+ */
+export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
+  const objMap = new Map<number, ParsedIndirectObject>();
+  for (const obj of parseIndirectObjects(bytes)) {
+    objMap.set(obj.objectNumber, obj);
+  }
+
+  const attachments: PdfAttachment[] = [];
+  for (const obj of objMap.values()) {
+    const body = decodeRawLatin1(obj.bodyBytes);
     if (!body.includes("/Filespec") && !body.includes("/EF")) continue;
-    const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+0\s+R/.exec(body);
+    const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
     if (!efMatch?.[1]) continue;
 
     const streamObjNum = Number.parseInt(efMatch[1], 10);
-    const streamSlice = findObjectSlice(bytes, text, streamObjNum);
-    if (!streamSlice) continue;
+    const streamObj = objMap.get(streamObjNum);
+    if (!streamObj) continue;
 
+    const split = splitObjectStream(streamObj.bodyBytes);
+    if (!split) continue;
+
+    const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
+    const rawBytes = streamObj.bodyBytes.slice(split.dataStart, split.dataEnd);
     const fileName =
       readPdfStringField(body, "UF") ||
       readPdfStringField(body, "F") ||
       `attachment-${streamObjNum}.bin`;
     const description = readPdfStringField(body, "Desc");
-    const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(streamSlice.header);
+    const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
     const mimeType = subtypeMatch?.[1]
       ? decodePdfName(subtypeMatch[1])
       : "application/octet-stream";
 
-    const rawBytes = bytes.slice(streamSlice.start, streamSlice.end);
-    const isFlate = /\/Filter\s*\/FlateDecode/.test(streamSlice.header);
-    let data: Uint8Array = rawBytes;
-    let compressed = false;
-
-    if (isFlate) {
-      const result = await tryInflateFlate(rawBytes);
-      data = result.data;
-      compressed = !result.inflated;
-    }
-
+    const { data, compressed } = await decodeAttachmentStream(header, rawBytes);
     attachments.push({
       id: `att-${streamObjNum}`,
       fileName,
