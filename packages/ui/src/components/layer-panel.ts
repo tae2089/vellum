@@ -1,10 +1,14 @@
-import type { PdfLayer } from "@vellum/core";
+import { enMessages, type PdfLayer, type VellumUiMessages } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
-export function renderLayerList(layers: PdfLayer[], onToggle: (id: string) => void) {
+export function renderLayerList(
+  layers: PdfLayer[],
+  onToggle: (id: string) => void,
+  messages: VellumUiMessages = enMessages.ui,
+) {
   if (layers.length === 0) {
-    return html`<div class="empty">No layers found in this document.</div>`;
+    return html`<div class="empty">${messages.noLayers}</div>`;
   }
 
   return html`
@@ -103,6 +107,7 @@ export class VellumLayerPanelElement extends LitElement {
   `;
 
   @property({ type: Array }) layers: PdfLayer[] = [];
+  @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
 
   private handleToggle(id: string): void {
     this.layers = this.layers.map((layer) =>
@@ -131,16 +136,16 @@ export class VellumLayerPanelElement extends LitElement {
   render() {
     return html`
       <div class="header">
-        <span class="title">Layers (OCG)</span>
+        <span class="title">${this.messages.layersTitle}</span>
         ${
           this.layers.length > 0
             ? html`
                 <div class="actions">
                   <button type="button" data-action="show-all" @click=${this.handleShowAll}>
-                    Show All
+                    ${this.messages.showAll}
                   </button>
                   <button type="button" data-action="hide-all" @click=${this.handleHideAll}>
-                    Hide All
+                    ${this.messages.hideAll}
                   </button>
                 </div>
               `
@@ -148,7 +153,7 @@ export class VellumLayerPanelElement extends LitElement {
         }
       </div>
       <div class="content">
-        ${renderLayerList(this.layers, (id) => this.handleToggle(id))}
+        ${renderLayerList(this.layers, (id) => this.handleToggle(id), this.messages)}
       </div>
     `;
   }

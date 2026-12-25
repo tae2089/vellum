@@ -123,6 +123,7 @@ export class VellumPasswordModalElement extends LitElement {
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
+    if (event.isComposing || event.keyCode === 229) return;
     // Focus trap and Escape handling live solely on `.password-dialog` to avoid double handling (#490).
     if (event.key === "Enter") {
       event.preventDefault();
@@ -140,7 +141,10 @@ export class VellumPasswordModalElement extends LitElement {
           aria-modal="true"
           aria-label=${this.messages.passwordRequired}
           aria-description=${this.messages.a11yDialogEscapeHint}
-          @keydown=${(e: KeyboardEvent) => trapFocusInContainer(this.renderRoot, e, () => this.cancel())}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            trapFocusInContainer(this.renderRoot, e, () => this.cancel());
+          }}
         >
           <h2 class="password-title">${this.messages.passwordRequired}</h2>
           <p class="password-hint">${this.messages.passwordPrompt}</p>

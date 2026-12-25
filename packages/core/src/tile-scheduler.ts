@@ -23,14 +23,23 @@ export interface TileScheduleOptions {
   tileSize?: number;
   minZoomForTiling?: number;
   overscan?: number;
+  rotation?: number;
 }
 
 const DEFAULT_TILE_SIZE = 512;
 const DEFAULT_MIN_ZOOM = 2.5;
 const DEFAULT_OVERSCAN = 1;
 
-export function makeTileKey(pageIndex: number, col: number, row: number, scale: number): TileKey {
-  return `${pageIndex}:${scale.toFixed(2)}:${col}:${row}`;
+export function makeTileKey(
+  pageIndex: number,
+  col: number,
+  row: number,
+  scale: number,
+  rotation = 0,
+  fullWidth = 0,
+  fullHeight = 0,
+): TileKey {
+  return `${pageIndex}:${scale.toFixed(2)}:r${rotation}:${fullWidth}x${fullHeight}:${col}:${row}`;
 }
 
 export function shouldUseTiledRendering(scale: number, minZoom = DEFAULT_MIN_ZOOM): boolean {
@@ -47,6 +56,7 @@ export function computeVisibleTiles(
 ): TileRect[] {
   const tileSize = Math.max(64, Math.floor(options.tileSize ?? DEFAULT_TILE_SIZE));
   const overscan = Math.max(0, Math.floor(options.overscan ?? DEFAULT_OVERSCAN));
+  const rotation = options.rotation ?? 0;
   const totalCols = Math.max(1, Math.ceil(pageWidthPx / tileSize));
   const totalRows = Math.max(1, Math.ceil(pageHeightPx / tileSize));
 
@@ -70,7 +80,7 @@ export function computeVisibleTiles(
       const width = Math.min(tileSize, pageWidthPx - x);
       const height = Math.min(tileSize, pageHeightPx - y);
       tiles.push({
-        key: makeTileKey(pageIndex, col, row, scale),
+        key: makeTileKey(pageIndex, col, row, scale, rotation, pageWidthPx, pageHeightPx),
         pageIndex,
         col,
         row,

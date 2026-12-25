@@ -25,6 +25,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
     total > 0 ? `${activeIndex + 1} / ${total}` : hasSearched ? messages.noResults : "";
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       props.onClose();

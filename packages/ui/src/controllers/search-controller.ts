@@ -25,10 +25,12 @@ export class SearchController {
   setQuery(query: string): void {
     if (query !== this.query) {
       this.searchEpoch += 1;
+      this.matches = [];
+      this.activeIndex = -1;
       this.searching = false;
+      this.hasSearched = false;
     }
     this.query = query;
-    this.hasSearched = false;
   }
 
   setSearching(query: string): void {
@@ -74,11 +76,21 @@ export class SearchController {
 
   toggleWholeWord(): boolean {
     this.wholeWord = !this.wholeWord;
+    this.searchEpoch += 1;
+    this.matches = [];
+    this.activeIndex = -1;
+    this.searching = false;
+    this.hasSearched = false;
     return this.wholeWord;
   }
 
   toggleRegex(): boolean {
     this.regex = !this.regex;
+    this.searchEpoch += 1;
+    this.matches = [];
+    this.activeIndex = -1;
+    this.searching = false;
+    this.hasSearched = false;
     return this.regex;
   }
 

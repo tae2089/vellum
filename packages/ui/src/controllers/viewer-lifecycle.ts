@@ -10,7 +10,11 @@ import {
   type ViewerState,
 } from "@vellum/core";
 import type { ViewMode } from "../components/viewer-toolbar.js";
-import { estimatePageAtScrollTop } from "../components/viewer-viewport.js";
+import {
+  computePageScrollTop,
+  estimatePageAtScrollTop,
+  VIEWPORT_PADDING_PX,
+} from "../components/viewer-viewport.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import {
   dispatchViewerShortcut,
@@ -191,7 +195,11 @@ export function syncViewerObserver(
     scrollSync.attach(
       viewport,
       (page) => {
-        if (page === viewerState?.currentPage) return;
+        const current = engine.getState().currentPage;
+        // Preserve even page selection when both pages of a facing spread are on screen (#535).
+        if (page === current || (viewMode === "facing" && page % 2 === 1 && current === page + 1)) {
+          return;
+        }
         engine.setCurrentPage(page);
         renderer.thumbCenterPage = null;
         onPageChange(page);
@@ -233,16 +241,25 @@ export function triggerViewerRerender(
   viewerState: ViewerState | undefined,
   updateComplete: Promise<boolean>,
   setupObserver: (force: boolean) => void,
+  viewMode: ViewMode = "continuous",
 ): void {
+  const targetPage = engine.getState().currentPage || viewerState?.currentPage || 1;
   renderer.clearPageCache();
   void updateComplete.then(() => {
+    const st = engine.getState();
+    const doc = st.document ?? viewerState?.document ?? null;
+    const viewport = renderRoot.querySelector<HTMLElement>(".viewport");
+    if (viewport && doc && viewMode !== "single") {
+      const slot = renderRoot.querySelector<HTMLElement>(
+        `.page-slot[data-page="${targetPage - 1}"]`,
+      );
+      viewport.scrollTop = slot
+        ? Math.max(0, slot.offsetTop - VIEWPORT_PADDING_PX)
+        : computePageScrollTop(targetPage, doc.pages, st.zoom, st.rotation, viewMode);
+      engine.setCurrentPage(targetPage);
+    }
     setupObserver(true);
-    void renderer.renderThumbnails(
-      renderRoot,
-      viewerState?.document ?? null,
-      engine,
-      viewerState?.rotation ?? 0,
-    );
+    void renderer.renderThumbnails(renderRoot, doc, engine, st.rotation);
   });
 }
 

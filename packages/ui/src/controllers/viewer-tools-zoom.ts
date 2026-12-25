@@ -7,7 +7,10 @@ import {
   type VellumEngine,
 } from "@vellum/core";
 import type { ViewMode } from "../components/viewer-toolbar.js";
-import { estimatePageAtScrollTop } from "../components/viewer-viewport.js";
+import {
+  computeAnchoredZoomScrollTop,
+  estimatePageAtScrollTop,
+} from "../components/viewer-viewport.js";
 import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import { computeVisiblePageNumber } from "./viewport-scroll.js";
@@ -59,8 +62,32 @@ export function applyZoomWithAnchor(params: {
   renderer.clearPageCache();
   void params.updateComplete.then(() => {
     const vp = renderRoot.querySelector<HTMLElement>(".viewport");
+    const pages = st.document?.pages ?? [];
     if (vp) {
-      scaleScrollForZoomAnchor(vp, oldZoom, newZoom, prevScrollTop, prevScrollLeft, params.anchor);
+      if (pages.length > 0 && viewMode !== "single" && oldZoom > 0 && newZoom > 0) {
+        vp.scrollTop = computeAnchoredZoomScrollTop(
+          pages,
+          oldZoom,
+          newZoom,
+          st.rotation,
+          viewMode,
+          prevScrollTop,
+          vp.clientHeight,
+          params.anchor?.y,
+        );
+        const ratio = newZoom / oldZoom;
+        const ax = params.anchor?.x ?? vp.clientWidth / 2;
+        vp.scrollLeft = Math.max(0, Math.round((prevScrollLeft + ax) * ratio - ax));
+      } else {
+        scaleScrollForZoomAnchor(
+          vp,
+          oldZoom,
+          newZoom,
+          prevScrollTop,
+          prevScrollLeft,
+          params.anchor,
+        );
+      }
     }
     params.setupObserver(true);
     const nextState = engine.getState();

@@ -72,7 +72,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    const dpr =
+    const rawDpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = options.rotation ?? 0;
     const swapped = rotation === 90 || rotation === 270;
@@ -84,9 +84,20 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       1,
       Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
     );
+    // Cap backing-store dimensions and total pixels (16MP / 8192px) to prevent OOM at extreme zoom (#601).
+    const maxScale = Math.min(
+      8192 / cssWidth,
+      8192 / cssHeight,
+      Math.sqrt(16_777_216 / (cssWidth * cssHeight)),
+    );
+    const dpr = Math.max(0.25, Math.min(rawDpr, maxScale));
     const fullWidth = Math.max(1, Math.round(cssWidth * dpr));
     const fullHeight = Math.max(1, Math.round(cssHeight * dpr));
 
+    if (canvas.width !== fullWidth || canvas.height !== fullHeight) {
+      canvas.width = fullWidth;
+      canvas.height = fullHeight;
+    }
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;
     const scaledViewport: ViewportBounds = {
@@ -101,7 +112,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       fullHeight,
       scaledViewport,
       options.scale,
-      options,
+      { ...options, rotation },
     );
     const ctx = canvas.getContext("2d");
     for (const tile of tiles) {
@@ -325,7 +336,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     value: string | boolean,
   ): Promise<boolean> {
     this.ensureLoaded();
-    return this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
+    const ok = await this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
+    if (ok) this.clearTileCache();
+    return ok;
   }
 
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {

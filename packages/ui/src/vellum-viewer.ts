@@ -71,7 +71,6 @@ export class VellumViewerElement extends LitElement {
   @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
   @property({ type: Array, attribute: false }) disabledElements: string[] = [];
   @property({ type: String }) src = "";
-
   /** @internal */ @state() viewerState!: ViewerState;
   /** @internal */ @state() sidebarOpen = true;
   /** @internal */ @state() sidebarTab: SidebarTab = "thumbnails";
@@ -347,6 +346,7 @@ export class VellumViewerElement extends LitElement {
       this.viewerState,
       this.updateComplete,
       (f) => this.setupObserver(f),
+      this.viewMode,
     );
   }
   private handleKeyDown(event: KeyboardEvent): void {

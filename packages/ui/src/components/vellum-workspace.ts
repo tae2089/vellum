@@ -1,141 +1,22 @@
 import type { VellumLocale } from "@vellum/core";
-import { css, html, LitElement, nothing } from "lit";
+import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
 import {
   captureTabSnapshot,
   restoreTabAnnotations,
   restoreTabViewport,
+  syncSecondaryPaneViewer,
   type WorkspaceTabSnapshot,
 } from "../controllers/workspace-tab-snapshot.js";
+import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 
 export { WorkspaceState, type WorkspaceTab };
 
 @customElement("vellum-workspace")
 export class VellumWorkspaceElement extends LitElement {
-  static styles = css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      width: 100%;
-      height: 100%;
-      min-height: 480px;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: var(--vellum-workspace-bg, #f1f5f9);
-      color: var(--vellum-workspace-fg, #0f172a);
-    }
-    :host([theme="dark"]) {
-      --vellum-workspace-bg: #0f172a;
-      --vellum-workspace-fg: #f1f5f9;
-      --vellum-tab-bg: #1e293b;
-      --vellum-tab-active-bg: #0f172a;
-      --vellum-tab-border: #334155;
-    }
-    .tab-bar {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 8px;
-      background: var(--vellum-tab-bg, #e2e8f0);
-      border-bottom: 1px solid var(--vellum-tab-border, #cbd5e1);
-      overflow-x: auto;
-      flex-shrink: 0;
-    }
-    .tabs {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      flex: 1;
-      min-width: 0;
-    }
-    .tab {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
-      border-radius: 6px 6px 0 0;
-      border: 1px solid transparent;
-      background: transparent;
-      color: inherit;
-      font-size: 12px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .tab.active {
-      background: var(--vellum-tab-active-bg, #ffffff);
-      border-color: var(--vellum-tab-border, #cbd5e1);
-      font-weight: 600;
-    }
-    .tab-close {
-      border: none;
-      background: transparent;
-      color: inherit;
-      opacity: 0.65;
-      cursor: pointer;
-      padding: 0 2px;
-      font-size: 13px;
-      line-height: 1;
-    }
-    .tab-close:hover {
-      opacity: 1;
-    }
-    .ws-btn {
-      padding: 5px 10px;
-      border: 1px solid var(--vellum-tab-border, #cbd5e1);
-      border-radius: 6px;
-      background: var(--vellum-tab-active-bg, #ffffff);
-      color: inherit;
-      font-size: 12px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .ws-btn.active {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
-    }
-    .panes {
-      flex: 1;
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 4px;
-      min-height: 0;
-    }
-    .panes.split {
-      grid-template-columns: 1fr 1fr;
-    }
-    .pane {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-      min-height: 0;
-      border: 1px solid var(--vellum-tab-border, #cbd5e1);
-      background: var(--vellum-tab-active-bg, #ffffff);
-    }
-    .pane-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 4px 8px;
-      font-size: 11px;
-      border-bottom: 1px solid var(--vellum-tab-border, #cbd5e1);
-      background: var(--vellum-tab-bg, #e2e8f0);
-    }
-    .pane vellum-viewer {
-      flex: 1;
-      min-height: 0;
-      display: block;
-    }
-    select {
-      font-size: 11px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      border: 1px solid var(--vellum-tab-border, #cbd5e1);
-      background: var(--vellum-tab-active-bg, #ffffff);
-      color: inherit;
-    }
-  `;
+  static styles = workspaceStyles;
 
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
@@ -244,9 +125,25 @@ export class VellumWorkspaceElement extends LitElement {
     return changed;
   }
 
+  private syncSecondaryPane(): void {
+    if (!this.ws.splitMode) return;
+    void this.updateComplete.then(() =>
+      syncSecondaryPaneViewer(
+        this.getViewerElement("secondary"),
+        this.getViewerElement("primary"),
+        this.ws.getTab(this.ws.secondaryTabId),
+        this.ws.activeTabId,
+        this.tabSources,
+      ),
+    );
+  }
+
   selectSecondaryTab(id: string): boolean {
     const changed = this.ws.selectSecondaryTab(id);
-    if (changed) this.bump();
+    if (changed) {
+      this.bump();
+      this.syncSecondaryPane();
+    }
     return changed;
   }
 
@@ -264,6 +161,7 @@ export class VellumWorkspaceElement extends LitElement {
   toggleSplitView(): boolean {
     const next = this.ws.toggleSplitView();
     this.bump();
+    if (next) this.syncSecondaryPane();
     return next;
   }
 

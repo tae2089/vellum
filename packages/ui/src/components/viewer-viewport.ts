@@ -4,6 +4,7 @@ import type {
   PageInfo,
   PageLink,
   PageTextContent,
+  Rotation,
   ViewerState,
 } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
@@ -42,11 +43,86 @@ export interface ViewerViewportProps {
 const VIEWPORT_VIRTUALIZE_THRESHOLD = 60;
 const VIEWPORT_WINDOW_RADIUS = 25;
 export const VIEWPORT_PAGE_GAP_PX = 20;
-const VIEWPORT_PADDING_PX = 24;
+export const VIEWPORT_PADDING_PX = 24;
+
+function getPageHeightPxForZoom(page: PageInfo, zoom: number, rotation: Rotation): number {
+  const swapped = rotation === 90 || rotation === 270;
+  return Math.round((swapped ? page.width : page.height) * zoom);
+}
 
 function getPageHeightPx(page: PageInfo, viewerState: ViewerState): number {
-  const swapped = viewerState.rotation === 90 || viewerState.rotation === 270;
-  return Math.round((swapped ? page.width : page.height) * viewerState.zoom);
+  return getPageHeightPxForZoom(page, viewerState.zoom, viewerState.rotation);
+}
+
+function rowHeightAt(
+  pages: PageInfo[],
+  rowStart: number,
+  zoom: number,
+  rotation: Rotation,
+  viewMode: ViewMode,
+): number {
+  const p1 = pages[rowStart];
+  const h1 = p1 ? getPageHeightPxForZoom(p1, zoom, rotation) : 0;
+  if (viewMode !== "facing") return h1;
+  const p2 = pages[rowStart + 1];
+  const h2 = p2 ? getPageHeightPxForZoom(p2, zoom, rotation) : 0;
+  return Math.max(h1, h2);
+}
+
+/** Computes exact scrollTop for a 1-indexed page without scaling fixed padding or gaps (#503, #535). */
+export function computePageScrollTop(
+  pageNumber: number,
+  pages: PageInfo[],
+  zoom: number,
+  rotation: Rotation,
+  viewMode: ViewMode,
+): number {
+  if (pages.length === 0 || pageNumber <= 1 || viewMode === "single") return 0;
+  const step = viewMode === "facing" ? 2 : 1;
+  const targetIdx = Math.min(pages.length - 1, Math.max(0, pageNumber - 1));
+  let top = VIEWPORT_PADDING_PX;
+  for (let i = 0; i + step <= targetIdx; i += step) {
+    top += rowHeightAt(pages, i, zoom, rotation, viewMode) + VIEWPORT_PAGE_GAP_PX;
+  }
+  return top;
+}
+
+/** Scales only the offset inside the focal page row while keeping fixed gaps unscaled (#503). */
+export function computeAnchoredZoomScrollTop(
+  pages: PageInfo[],
+  oldZoom: number,
+  newZoom: number,
+  rotation: Rotation,
+  viewMode: ViewMode,
+  prevScrollTop: number,
+  viewportHeight: number,
+  anchorY?: number,
+): number {
+  if (pages.length === 0 || viewMode === "single" || !(oldZoom > 0) || !(newZoom > 0)) {
+    return prevScrollTop;
+  }
+  const ay = anchorY ?? viewportHeight / 2;
+  const focalY = Math.max(0, prevScrollTop + ay);
+  const step = viewMode === "facing" ? 2 : 1;
+  let oldTop = VIEWPORT_PADDING_PX;
+  let newTop = VIEWPORT_PADDING_PX;
+  for (let i = 0; i < pages.length; i += step) {
+    const oldH = rowHeightAt(pages, i, oldZoom, rotation, viewMode);
+    const newH = rowHeightAt(pages, i, newZoom, rotation, viewMode);
+    const oldEnd = oldTop + oldH;
+    const isLast = i + step >= pages.length;
+    if (focalY <= oldEnd + VIEWPORT_PAGE_GAP_PX || isLast) {
+      const clampedInRow = Math.min(oldH + VIEWPORT_PAGE_GAP_PX, Math.max(0, focalY - oldTop));
+      const newFocalY =
+        clampedInRow <= oldH && oldH > 0
+          ? newTop + clampedInRow * (newH / oldH)
+          : newTop + newH + (clampedInRow - oldH);
+      return Math.max(0, Math.round(newFocalY - ay));
+    }
+    oldTop += oldH + VIEWPORT_PAGE_GAP_PX;
+    newTop += newH + VIEWPORT_PAGE_GAP_PX;
+  }
+  return Math.max(0, Math.round(newTop - ay));
 }
 
 function sumSpanHeightPx(

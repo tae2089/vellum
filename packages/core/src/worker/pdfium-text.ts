@@ -155,14 +155,20 @@ export function extractPageText(
         continue;
       }
       const base = boxPtr >> 3;
+      const left = pdfium.HEAPF64[base];
+      const right = pdfium.HEAPF64[base + 1];
+      const bottom = pdfium.HEAPF64[base + 2];
+      const top = pdfium.HEAPF64[base + 3];
+      const rawFontSize = pdfium._FPDFText_GetFontSize(textPage, i);
+      const boxHeight = Math.abs(top - bottom);
       chars.push({
         index: i,
         char: ch,
-        left: pdfium.HEAPF64[base],
-        right: pdfium.HEAPF64[base + 1],
-        bottom: pdfium.HEAPF64[base + 2],
-        top: pdfium.HEAPF64[base + 3],
-        fontSize: pdfium._FPDFText_GetFontSize(textPage, i),
+        left,
+        right,
+        bottom,
+        top,
+        fontSize: boxHeight > rawFontSize * 1.15 ? boxHeight : rawFontSize,
       });
     }
   } finally {

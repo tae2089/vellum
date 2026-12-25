@@ -51,11 +51,19 @@ describe("UI viewer regressions", () => {
     expect(onMatch).not.toHaveBeenCalled();
   });
 
-  it("#197: redactMatches forwards wholeWord/regex options and notifies when 0 matches redacted", async () => {
+  it("#197/#560: redactMatches uses displayed matches only and notifies when 0 matches redacted", async () => {
     const search = new SearchController();
-    search.query = "cat";
-    search.toggleWholeWord();
-    const redactSearchMatches = vi
+    search.setResult({
+      query: "cat",
+      matches: [
+        {
+          pageIndex: 0,
+          text: "cat",
+          rects: [{ left: 0.1, top: 0.2, width: 0.1, height: 0.03 }],
+        },
+      ],
+    });
+    const applyRedactions = vi
       .fn()
       .mockResolvedValue({ pagesModified: 0, removedObjects: 0, appliedRegions: 0 });
     const emitError = vi.fn();
@@ -63,7 +71,7 @@ describe("UI viewer regressions", () => {
     const actions = createViewerShellActions({
       host: {} as HTMLElement,
       renderRoot: {} as HTMLElement,
-      getEngine: () => ({ redactSearchMatches }) as never,
+      getEngine: () => ({ applyRedactions }) as never,
       getViewerState: () => undefined,
       getUi: () => ({ sidebarOpen: true, searchOpen: true, theme: "light" }),
       patch: () => undefined,
@@ -96,9 +104,17 @@ describe("UI viewer regressions", () => {
     actions.redactMatches();
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(redactSearchMatches).toHaveBeenCalledWith("cat", { wholeWord: true, regex: false });
+    expect(applyRedactions).toHaveBeenCalledWith([
+      { pageIndex: 0, rect: { x: 0.1, y: 0.2, width: 0.1, height: 0.03 } },
+    ]);
     expect(emitError).toHaveBeenCalledTimes(1);
     expect(refreshAfterChange).not.toHaveBeenCalled();
+
+    // Changing query clears stale matches so redactMatches is a no-op (#560)
+    search.setQuery("dog");
+    actions.redactMatches();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(applyRedactions).toHaveBeenCalledTimes(1);
   });
 
   it("#206, #207 & #306: skips duplicate initial src load, ignores initial empty mount, clears on non-empty->empty", () => {
