@@ -147,6 +147,7 @@ test("#287/#288/#289/#307: virtualized 120-page scroll, spacer jump, thumbnails,
       { timeout: 10_000 },
     )
     .toBe("119");
+  await expect(viewer.locator('.thumb-canvas[data-page="119"]')).toBeInViewport();
 
   // #307: Switch to facing (2-up) mode and scroll through document from start toward end.
   await viewer.locator("select.view-mode-select").selectOption("facing");
