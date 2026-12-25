@@ -6,6 +6,73 @@ export function rgba(color: AnnotationColor, alphaOverride?: number): string {
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`;
 }
 
+function breakLongToken(
+  measure: (s: string) => number,
+  token: string,
+  safeMax: number,
+  out: string[],
+): string {
+  let current = "";
+  for (const ch of Array.from(token)) {
+    const candidate = current + ch;
+    if (current && measure(candidate) > safeMax) {
+      out.push(current);
+      current = ch;
+    } else {
+      current = candidate;
+    }
+  }
+  return current;
+}
+
+function wrapParagraph(
+  measure: (s: string) => number,
+  paragraph: string,
+  safeMax: number,
+  out: string[],
+): void {
+  if (!paragraph) {
+    out.push("");
+    return;
+  }
+  const tokens = paragraph.match(/\S+|\s+/g) ?? [paragraph];
+  let current = "";
+  for (const token of tokens) {
+    const isSpace = /^\s+$/.test(token);
+    if (!current && isSpace) continue;
+    const candidate = current + token;
+    if (measure(candidate) <= safeMax) {
+      current = candidate;
+      continue;
+    }
+    if (current) {
+      out.push(current.trimEnd());
+      current = "";
+    }
+    if (isSpace) continue;
+    current = measure(token) <= safeMax ? token : breakLongToken(measure, token, safeMax, out);
+  }
+  out.push(current.trimEnd());
+}
+
+/**
+ * Wraps explicit paragraphs into visual lines matching box width, breaking on
+ * word boundaries first and falling back to character-level breaks for long
+ * unspaced English or CJK runs (#729).
+ */
+export function wrapTextLines(
+  measure: (s: string) => number,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const safeMax = Math.max(10, maxWidth);
+  const out: string[] = [];
+  for (const paragraph of text.split(/\r?\n/)) {
+    wrapParagraph(measure, paragraph, safeMax, out);
+  }
+  return out;
+}
+
 export function drawMultilineText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -15,10 +82,14 @@ export function drawMultilineText(
   fontSizePx: number,
 ): void {
   const lineHeight = fontSizePx * 1.25;
-  const lines = text.split(/\r?\n/);
+  const measure =
+    typeof ctx.measureText === "function"
+      ? (s: string) => ctx.measureText(s).width
+      : (s: string) => s.length * fontSizePx * 0.6;
+  const lines = wrapTextLines(measure, text, maxWidth);
   ctx.textBaseline = "top";
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i] ?? "", x, y + i * lineHeight, Math.max(10, maxWidth));
+    ctx.fillText(lines[i] ?? "", x, y + i * lineHeight);
   }
 }
 
