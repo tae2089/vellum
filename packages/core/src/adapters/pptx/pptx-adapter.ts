@@ -30,7 +30,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private readonly fontLoader: WebFontLoader;
   private pres: PptxParsedPresentation | null = null;
   private slideTexts: SlideTextState[] = [];
-  private readonly bitmapCache = new Map<string, ImageBitmap>();
+  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
   private mappedFont: string | undefined;
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
@@ -73,6 +73,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
         pageIndex,
         children: [],
       })),
+      ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
     };
   }
 
@@ -126,7 +127,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
-    for (const bmp of this.bitmapCache.values()) bmp.close();
+    for (const bmp of this.bitmapCache.values()) bmp?.close();
     this.bitmapCache.clear();
     this.pres = null;
     this.slideTexts = [];

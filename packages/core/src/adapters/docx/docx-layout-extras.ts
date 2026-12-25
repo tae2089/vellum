@@ -1,5 +1,127 @@
+import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import type { DocxChartBlock, DocxFootnote } from "./docx-types.js";
+import type { DocxChartBlock, DocxFootnote, DocxPageSetup, DocxParagraph } from "./docx-types.js";
+import { estimateTextWidth, toAlignedOffset, wrapRuns } from "./docx-wrap.js";
+
+function isSafeExternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function pushLineArtifacts(
+  page: DocxLayoutPage,
+  line: LayoutLine,
+  textCursor: { value: number },
+  linkCounter: { value: number },
+): string {
+  const parts: string[] = [];
+  for (const run of line.runs) {
+    const rect: NormalizedRect = {
+      left: (line.x + run.x) / page.width,
+      top: line.y / page.height,
+      width: Math.max(0.002, run.width / page.width),
+      height: line.height / page.height,
+    };
+    page.spans.push({
+      text: run.text,
+      rect,
+      fontSize: run.style.fontSize,
+      charStart: textCursor.value,
+      charEnd: textCursor.value + run.text.length,
+    });
+    textCursor.value += run.text.length;
+    parts.push(run.text);
+    if (run.hyperlink && isSafeExternalUrl(run.hyperlink)) {
+      page.links.push({
+        id: `docx-link-${page.pageIndex}-${linkCounter.value++}`,
+        pageIndex: page.pageIndex,
+        rect,
+        uri: run.hyperlink,
+        destPageIndex: null,
+      });
+    }
+  }
+  textCursor.value += 1;
+  return parts.join("");
+}
+
+export function createEmptyDocxPage(
+  pageIndex: number,
+  width: number,
+  height: number,
+  pageSetup?: DocxPageSetup,
+): DocxLayoutPage {
+  return {
+    pageIndex,
+    width,
+    height,
+    ...(pageSetup ? { pageSetup } : {}),
+    lines: [],
+    cells: [],
+    images: [],
+    shapes: [],
+    spans: [],
+    links: [],
+    fullText: "",
+  };
+}
+
+export function layoutParagraphIntoLines(
+  para: DocxParagraph,
+  x: number,
+  y: number,
+  maxWidth: number,
+): { lines: LayoutLine[]; totalHeight: number } {
+  if (para.runs.length === 0 && !para.listMarker) {
+    const emptyHeight = (para.defaultFontSize ?? 11) * 1.45;
+    return {
+      lines: [{ x, y, width: 0, height: emptyHeight, align: para.align, runs: [] }],
+      totalHeight: emptyHeight,
+    };
+  }
+  const markerStyle = para.runs[0]?.style ?? {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    fontSize: para.defaultFontSize ?? 11,
+    color: "#111827",
+    highlight: null,
+    fontFamily: "sans-serif",
+  };
+  const markerOffset = para.listMarker
+    ? Math.max(16, estimateTextWidth(`${para.listMarker} `, markerStyle))
+    : 0;
+  const wrapped = wrapRuns(para.runs, maxWidth - para.indentLeft - markerOffset);
+  const lines: LayoutLine[] = [];
+  let curY = y;
+  wrapped.forEach((entry, idx) => {
+    const offset = toAlignedOffset(
+      para.align,
+      maxWidth - para.indentLeft - markerOffset,
+      entry.width,
+    );
+    lines.push({
+      x: x + para.indentLeft + markerOffset + offset,
+      y: curY,
+      width: entry.width,
+      height: entry.height,
+      align: para.align,
+      runs: entry.runs,
+      ...(idx === 0 && para.listMarker
+        ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
+        : {}),
+    });
+    curY += entry.height;
+  });
+  return { lines, totalHeight: curY - y };
+}
 
 export function appendDocxNotes(
   pages: DocxLayoutPage[],

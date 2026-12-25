@@ -1,5 +1,6 @@
 import type { RenderOptions } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
+import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -58,7 +59,7 @@ function drawStyledLine(
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
     ctx.fillStyle = "#111827";
-    ctx.fillText(line.listMarker, line.x - 14, line.y);
+    ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), line.y);
   }
   for (const run of line.runs) {
     const rx = line.x + run.x;
@@ -81,18 +82,13 @@ function expandFieldText(raw: string, pageNumber: number, totalPages: number): s
 async function getCachedBitmap(
   mediaPath: string,
   doc: DocxParsedDocument,
-  bitmapCache: Map<string, ImageBitmap>,
+  bitmapCache: Map<string, ImageBitmap | null>,
 ): Promise<ImageBitmap | null> {
-  const existing = bitmapCache.get(mediaPath);
-  if (existing) return existing;
-  const raw = doc.media.get(mediaPath);
-  if (!raw || typeof createImageBitmap === "undefined") return null;
-  const copy = new Uint8Array(raw.byteLength);
-  copy.set(raw);
-  const lower = mediaPath.toLowerCase();
-  const mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : "image/png";
-  const bitmap = await createImageBitmap(new Blob([copy], { type: mime }));
-  bitmapCache.set(mediaPath, bitmap);
+  const { bitmap } = await decodeOfficeImageBitmap(
+    mediaPath,
+    doc.media.get(mediaPath),
+    bitmapCache,
+  );
   return bitmap;
 }
 
@@ -138,20 +134,21 @@ function drawHeaderFooter(
   doc: DocxParsedDocument,
   totalPages: number,
 ): void {
+  const ps = page.pageSetup ?? doc.pageSetup;
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
   if (doc.headerText) {
     ctx.fillText(
       expandFieldText(doc.headerText, page.pageIndex + 1, totalPages),
-      doc.pageSetup.marginLeft,
-      Math.max(16, doc.pageSetup.marginTop * 0.4),
+      ps.marginLeft,
+      Math.max(16, ps.marginTop * 0.4),
     );
   }
   if (doc.footerText) {
     ctx.fillText(
       expandFieldText(doc.footerText, page.pageIndex + 1, totalPages),
-      doc.pageSetup.marginLeft,
-      page.height - Math.max(24, doc.pageSetup.marginBottom * 0.5),
+      ps.marginLeft,
+      page.height - Math.max(24, ps.marginBottom * 0.5),
     );
   }
 }
@@ -189,7 +186,7 @@ export async function renderDocxPageToCanvas(
   totalPages: number,
   canvas: HTMLCanvasElement,
   options: RenderOptions,
-  bitmapCache: Map<string, ImageBitmap>,
+  bitmapCache: Map<string, ImageBitmap | null>,
   fontOptions?: DocxFontRenderOptions,
 ): Promise<void> {
   const dpr =
@@ -227,17 +224,20 @@ export async function renderDocxPageToCanvas(
   drawPageLayers(ctx, page, fontOptions);
 
   if (page.footnoteDividerY !== undefined) {
+    const ps = page.pageSetup ?? doc.pageSetup;
     ctx.strokeStyle = "#94a3b8";
     ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.moveTo(doc.pageSetup.marginLeft, page.footnoteDividerY);
-    ctx.lineTo(doc.pageSetup.marginLeft + 140, page.footnoteDividerY);
+    ctx.moveTo(ps.marginLeft, page.footnoteDividerY);
+    ctx.lineTo(ps.marginLeft + 140, page.footnoteDividerY);
     ctx.stroke();
   }
 
   for (const { img, bitmap } of bitmaps) {
     if (bitmap) {
       ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
+    } else {
+      drawMissingImagePlaceholder(ctx, img.x, img.y, img.width, img.height, img.mediaPath);
     }
   }
   ctx.restore();

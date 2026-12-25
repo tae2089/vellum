@@ -182,86 +182,13 @@ export function parseRelationships(xml: string): Map<string, DocxRelationship> {
   return rels;
 }
 
-function headingFromStyle(styleId: string, name: string): number | null {
-  const combined = `${styleId} ${name}`.toLowerCase();
-  if (/\btitle\b/.test(combined) && !/\bsubtitle\b/.test(combined)) return 1;
-  if (/\bsubtitle\b/.test(combined)) return 2;
-  const match = /heading\s*(\d+)/.exec(combined);
-  if (match) {
-    return Math.min(6, Math.max(1, Number.parseInt(match[1] ?? "1", 10)));
-  }
-  return null;
-}
+import { parseNumbering } from "./docx-numbering.js";
+import { parseStylesWithDefaults } from "./docx-styles.js";
 
-function parseSingleStyle(block: XmlBlock): [string, DocxStyleDef] | null {
-  const id = getXmlAttr(block.header, "w:styleId");
-  if (!id) return null;
-  const nameBlock = matchTagBlocks(block.body, "w:name")[0];
-  const name = nameBlock ? (getXmlAttr(nameBlock.header, "w:val") ?? "") : "";
-  const rPr = matchTagBlocks(block.body, "w:rPr")[0]?.body ?? "";
-  const pPr = matchTagBlocks(block.body, "w:pPr")[0]?.body ?? "";
-  const szVal = matchTagBlocks(rPr, "w:sz")[0];
-  const sz = szVal ? getXmlAttr(szVal.header, "w:val") : null;
-  const colorBlock = matchTagBlocks(rPr, "w:color")[0];
-  const jcBlock = matchTagBlocks(pPr, "w:jc")[0];
-  const boldBlock = matchTagBlocks(rPr, "w:b")[0];
-  const boldVal = boldBlock ? getXmlAttr(boldBlock.header, "w:val")?.toLowerCase() : undefined;
-  const bold = boldBlock ? boldVal !== "false" && boldVal !== "0" && boldVal !== "none" : false;
-  return [
-    id,
-    {
-      headingLevel: headingFromStyle(id, name),
-      fontSize: sz ? Math.max(6, Number.parseInt(sz, 10) / 2) : undefined,
-      bold: bold || undefined,
-      color:
-        normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null) ?? undefined,
-      align: parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null),
-    },
-  ];
-}
+export { parseNumbering };
 
 export function parseStyles(xml: string): Map<string, DocxStyleDef> {
-  const styles = new Map<string, DocxStyleDef>();
-  for (const block of matchTagBlocks(xml, "w:style")) {
-    const parsed = parseSingleStyle(block);
-    if (parsed) styles.set(parsed[0], parsed[1]);
-  }
-  return styles;
-}
-
-function parseAbstractNumLevels(absBody: string): Map<number, "bullet" | "decimal"> {
-  const lvlMap = new Map<number, "bullet" | "decimal">();
-  for (const lvl of matchTagBlocks(absBody, "w:lvl")) {
-    const ilvl = Number.parseInt(getXmlAttr(lvl.header, "w:ilvl") ?? "0", 10);
-    const fmtBlock = matchTagBlocks(lvl.body, "w:numFmt")[0];
-    const fmtVal = fmtBlock ? getXmlAttr(fmtBlock.header, "w:val") : null;
-    lvlMap.set(Number.isFinite(ilvl) ? ilvl : 0, fmtVal === "bullet" ? "bullet" : "decimal");
-  }
-  if (lvlMap.size === 0) {
-    const fmtBlock = matchTagBlocks(absBody, "w:numFmt")[0];
-    const fmtVal = fmtBlock ? getXmlAttr(fmtBlock.header, "w:val") : null;
-    lvlMap.set(0, fmtVal === "bullet" ? "bullet" : "decimal");
-  }
-  return lvlMap;
-}
-
-export function parseNumbering(xml: string): Map<string, "bullet" | "decimal"> {
-  const abstractFmts = new Map<string, Map<number, "bullet" | "decimal">>();
-  for (const abs of matchTagBlocks(xml, "w:abstractNum")) {
-    const id = getXmlAttr(abs.header, "w:abstractNumId");
-    if (id) abstractFmts.set(id, parseAbstractNumLevels(abs.body));
-  }
-  const numMap = new Map<string, "bullet" | "decimal">();
-  for (const num of matchTagBlocks(xml, "w:num")) {
-    const numId = getXmlAttr(num.header, "w:numId");
-    const absRef = matchTagBlocks(num.body, "w:abstractNumId")[0];
-    const absId = absRef ? getXmlAttr(absRef.header, "w:val") : null;
-    const lvlMap = numId && absId ? abstractFmts.get(absId) : undefined;
-    if (!numId || !lvlMap) continue;
-    for (const [ilvl, fmt] of lvlMap) numMap.set(`${numId}:${ilvl}`, fmt);
-    numMap.set(numId, lvlMap.get(0) ?? "bullet");
-  }
-  return numMap;
+  return parseStylesWithDefaults(xml).styles;
 }
 
 export function parseComments(xml: string): DocxComment[] {
@@ -277,24 +204,41 @@ export function parseComments(xml: string): DocxComment[] {
   return comments;
 }
 
-export function parseSectPr(xml: string): DocxPageSetup {
-  const sect = matchTagBlocks(xml, "w:sectPr").at(-1);
-  if (!sect) return { ...DEFAULT_PAGE_SETUP };
-  const pgSz = matchTagBlocks(sect.body, "w:pgSz")[0];
-  const pgMar = matchTagBlocks(sect.body, "w:pgMar")[0];
+export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionType?: string } {
+  const pgSz = matchTagBlocks(sectBody, "w:pgSz")[0];
+  const pgMar = matchTagBlocks(sectBody, "w:pgMar")[0];
+  const colsBlock = matchTagBlocks(sectBody, "w:cols")[0];
+  const typeBlock = matchTagBlocks(sectBody, "w:type")[0];
   const twips = (block: XmlBlock | undefined, attr: string, fallback: number): number => {
     const raw = block ? getXmlAttr(block.header, attr) : null;
     const num = raw ? Number.parseInt(raw, 10) : Number.NaN;
     return Number.isFinite(num) && num > 0 ? num / 20 : fallback;
   };
+  let widthPt = twips(pgSz, "w:w", DEFAULT_PAGE_SETUP.widthPt);
+  let heightPt = twips(pgSz, "w:h", DEFAULT_PAGE_SETUP.heightPt);
+  const orient = pgSz ? getXmlAttr(pgSz.header, "w:orient")?.toLowerCase() : null;
+  if (orient === "landscape" && widthPt < heightPt) {
+    [widthPt, heightPt] = [heightPt, widthPt];
+  }
+  const colsRaw = colsBlock ? Number.parseInt(getXmlAttr(colsBlock.header, "w:num") ?? "", 10) : 0;
+  const sectionType = typeBlock ? (getXmlAttr(typeBlock.header, "w:val") ?? undefined) : undefined;
   return {
-    widthPt: twips(pgSz, "w:w", DEFAULT_PAGE_SETUP.widthPt),
-    heightPt: twips(pgSz, "w:h", DEFAULT_PAGE_SETUP.heightPt),
+    widthPt,
+    heightPt,
     marginTop: twips(pgMar, "w:top", DEFAULT_PAGE_SETUP.marginTop),
     marginRight: twips(pgMar, "w:right", DEFAULT_PAGE_SETUP.marginRight),
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
+    ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
+    ...(sectionType ? { sectionType } : {}),
   };
+}
+
+export function parseSectPr(xml: string): DocxPageSetup {
+  const sect = matchTagBlocks(xml, "w:sectPr").at(-1);
+  if (!sect) return { ...DEFAULT_PAGE_SETUP };
+  const { sectionType: _ignored, ...setup } = parseSectPrElement(sect.body);
+  return setup;
 }
 
 const HIGHLIGHT_MAP: Record<string, string> = {
@@ -334,11 +278,12 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
       (getXmlAttr(fontBlock.header, "w:eastAsia") ??
         getXmlAttr(fontBlock.header, "w:ascii") ??
         getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
+    styleDef?.fontFamily ||
     DEFAULT_RUN_STYLE.fontFamily;
 
   return {
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
-    italic: resolveToggle(rPrXml, "w:i"),
+    italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: resolveToggle(rPrXml, "w:u"),
     strike: resolveToggle(rPrXml, "w:strike"),
     fontSize:

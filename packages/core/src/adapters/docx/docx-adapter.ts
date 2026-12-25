@@ -55,7 +55,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   private commentAnnotations: Annotation[] = [];
   private fontFamilyMap = new Map<string, string>();
   private disableBrowserFontSubstitution = false;
-  private readonly bitmapCache = new Map<string, ImageBitmap>();
+  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -100,6 +100,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         rotation: 0,
       })),
       outline,
+      ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
     };
   }
 
@@ -171,7 +172,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   dispose(): void {
     for (const bitmap of this.bitmapCache.values()) {
-      bitmap.close();
+      bitmap?.close();
     }
     this.bitmapCache.clear();
     this.parsed = null;

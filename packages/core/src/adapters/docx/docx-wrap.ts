@@ -39,63 +39,121 @@ export function toAlignedOffset(align: DocxAlign, contentWidth: number, lineWidt
   return 0;
 }
 
+/** Splits run text into line-breakable tokens: newlines, whitespace, CJK chars, and hyphen-split words. */
+function tokenizeWrapText(text: string): string[] {
+  const tokens: string[] = [];
+  let word = "";
+  const flushWord = () => {
+    if (word) {
+      tokens.push(word);
+      word = "";
+    }
+  };
+  for (const ch of text) {
+    if (ch === "\n" || ch === " " || ch === "\t") {
+      flushWord();
+      tokens.push(ch);
+      continue;
+    }
+    if (isCjk(ch.codePointAt(0) ?? 32)) {
+      flushWord();
+      tokens.push(ch);
+      continue;
+    }
+    word += ch;
+    if (ch === "-") flushWord();
+  }
+  flushWord();
+  return tokens;
+}
+
+interface WrapLineState {
+  lines: { runs: PositionedRun[]; width: number; height: number }[];
+  curRuns: PositionedRun[];
+  curX: number;
+  curMaxFont: number;
+  safeMax: number;
+}
+
+function flushWrapLine(st: WrapLineState): void {
+  if (st.curRuns.length === 0) return;
+  st.lines.push({ runs: st.curRuns, width: st.curX, height: st.curMaxFont * 1.45 });
+  st.curRuns = [];
+  st.curX = 0;
+  st.curMaxFont = 11;
+}
+
+function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
+  if (!text) return;
+  const last = st.curRuns.at(-1);
+  if (last && last.style === run.style && last.hyperlink === run.hyperlink) {
+    last.text += text;
+    last.width += width;
+  } else {
+    st.curRuns.push({
+      text,
+      x: st.curX,
+      width,
+      style: run.style,
+      ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+    });
+  }
+  st.curX += width;
+  st.curMaxFont = Math.max(st.curMaxFont, run.style.fontSize);
+}
+
+function breakOversizedToken(st: WrapLineState, token: string, run: DocxRun): void {
+  let buf = "";
+  let bufW = 0;
+  for (const ch of token) {
+    const chW = estimateTextWidth(ch, run.style);
+    if (st.curX + bufW + chW > st.safeMax && (st.curRuns.length > 0 || buf.length > 0)) {
+      appendRunFragment(st, buf, bufW, run);
+      flushWrapLine(st);
+      buf = "";
+      bufW = 0;
+    }
+    buf += ch;
+    bufW += chW;
+  }
+  appendRunFragment(st, buf, bufW, run);
+}
+
+function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void {
+  if (token === "\n") {
+    if (st.curRuns.length > 0) flushWrapLine(st);
+    else st.lines.push({ runs: [], width: 0, height: run.style.fontSize * 1.45 });
+    return;
+  }
+  const tokenW = estimateTextWidth(token, run.style);
+  if (st.curX + tokenW > st.safeMax && st.curRuns.length > 0) {
+    flushWrapLine(st);
+    if (token === " ") return;
+  }
+  if (tokenW > st.safeMax && token.length > 1) {
+    breakOversizedToken(st, token, run);
+  } else {
+    appendRunFragment(st, token, tokenW, run);
+  }
+}
+
 export function wrapRuns(
   runs: DocxRun[],
   maxWidth: number,
 ): { runs: PositionedRun[]; width: number; height: number }[] {
-  const safeMax = Math.max(40, maxWidth);
-  const lines: { runs: PositionedRun[]; width: number; height: number }[] = [];
-  let curRuns: PositionedRun[] = [];
-  let curX = 0;
-  let curMaxFont = 11;
-
-  const flush = () => {
-    if (curRuns.length === 0) return;
-    lines.push({ runs: curRuns, width: curX, height: curMaxFont * 1.45 });
-    curRuns = [];
-    curX = 0;
-    curMaxFont = 11;
+  const st: WrapLineState = {
+    lines: [],
+    curRuns: [],
+    curX: 0,
+    curMaxFont: 11,
+    safeMax: Math.max(40, maxWidth),
   };
 
   for (const run of runs) {
-    let buffer = "";
-    let bufWidth = 0;
-    const pushBuffer = () => {
-      if (!buffer) return;
-      curRuns.push({
-        text: buffer,
-        x: curX,
-        width: bufWidth,
-        style: run.style,
-        ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
-      });
-      curX += bufWidth;
-      curMaxFont = Math.max(curMaxFont, run.style.fontSize);
-      buffer = "";
-      bufWidth = 0;
-    };
-
-    for (const ch of run.text) {
-      if (ch === "\n") {
-        pushBuffer();
-        if (curRuns.length > 0) {
-          flush();
-        } else {
-          lines.push({ runs: [], width: 0, height: run.style.fontSize * 1.45 });
-        }
-        continue;
-      }
-      const chW = estimateTextWidth(ch, run.style);
-      if (curX + bufWidth + chW > safeMax && (curRuns.length > 0 || buffer.length > 0)) {
-        pushBuffer();
-        flush();
-        if (ch === " ") continue;
-      }
-      buffer += ch;
-      bufWidth += chW;
+    for (const token of tokenizeWrapText(run.text)) {
+      processWrapToken(st, token, run);
     }
-    pushBuffer();
   }
-  flush();
-  return lines;
+  flushWrapLine(st);
+  return st.lines;
 }

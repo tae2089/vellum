@@ -1,5 +1,6 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
+import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import type { PptxParsedPresentation, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
 
 function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack: string): void {
@@ -90,18 +91,9 @@ export function buildPptxSlideSpans(
 async function getBitmap(
   mediaPath: string,
   pres: PptxParsedPresentation,
-  cache: Map<string, ImageBitmap>,
+  cache: Map<string, ImageBitmap | null>,
 ): Promise<ImageBitmap | null> {
-  const cached = cache.get(mediaPath);
-  if (cached) return cached;
-  const raw = pres.media.get(mediaPath);
-  if (!raw || typeof createImageBitmap === "undefined") return null;
-  const copy = new Uint8Array(raw.byteLength);
-  copy.set(raw);
-  const lower = mediaPath.toLowerCase();
-  const mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : "image/png";
-  const bitmap = await createImageBitmap(new Blob([copy], { type: mime }));
-  cache.set(mediaPath, bitmap);
+  const { bitmap } = await decodeOfficeImageBitmap(mediaPath, pres.media.get(mediaPath), cache);
   return bitmap;
 }
 
@@ -110,7 +102,7 @@ export async function renderPptxSlideToCanvas(
   pres: PptxParsedPresentation,
   canvas: HTMLCanvasElement,
   options: RenderOptions,
-  bitmapCache: Map<string, ImageBitmap>,
+  bitmapCache: Map<string, ImageBitmap | null>,
   fontFamily?: string,
 ): Promise<void> {
   const dpr =
@@ -151,6 +143,7 @@ export async function renderPptxSlideToCanvas(
 
   for (const { img, bitmap } of images) {
     if (bitmap) ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
+    else drawMissingImagePlaceholder(ctx, img.x, img.y, img.width, img.height, img.mediaPath);
   }
   for (const tbl of slide.tables) drawTable(ctx, tbl, fontStack);
   for (const ch of slide.charts ?? []) {
