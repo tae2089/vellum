@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { NormalizedRect } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -238,7 +239,7 @@ function replaceWithFallbackTextObj(
 
 export function pdfBytesUseType3Font(pdfBytes?: Uint8Array): boolean {
   if (!pdfBytes || pdfBytes.byteLength === 0) return false;
-  const latin1 = new TextDecoder("latin1").decode(pdfBytes);
+  const latin1 = decodeRawLatin1(pdfBytes);
   return /\/Subtype\s*\/Type3\b/.test(latin1);
 }
 

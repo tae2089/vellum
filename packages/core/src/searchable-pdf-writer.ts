@@ -1,7 +1,7 @@
 import { VellumError } from "./errors.js";
 import type { OcrPageResult } from "./ocr.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import {
   buildIdentityToUnicodeCmap,
@@ -305,14 +305,16 @@ function buildIncrementalTrailer(
   rootObjNum: number,
   prevXref: number,
   xrefOffset: number,
+  idEntry?: string | null,
 ): Uint8Array {
   const xrefLines = ["xref"];
   for (const entry of entries) {
     xrefLines.push(`${entry.objNum} 1`, `${String(entry.offset).padStart(10, "0")} 00000 n `);
   }
+  const idPart = idEntry ? ` /ID ${idEntry}` : "";
   xrefLines.push(
     "trailer",
-    `<< /Size ${totalSize} /Root ${rootObjNum} 0 R /Prev ${prevXref} >>`,
+    `<< /Size ${totalSize} /Root ${rootObjNum} 0 R /Prev ${prevXref}${idPart} >>`,
     "startxref",
     String(xrefOffset),
     "%%EOF\n",
@@ -336,6 +338,13 @@ export function writeSearchablePdfIncremental(
   if (nonEmptyPages.length === 0) return pdfBytes;
 
   const latin1 = decodeLatin1Bytes(pdfBytes);
+  if (hasTrailerEncryptEntry(latin1)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "exportSearchablePdf cannot incrementally update an encrypted PDF; decrypt the document first.",
+    );
+  }
+  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
   const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(latin1)?.[1] ?? "1", 10) || 1;
   const prevXref =
     Number.parseInt([...latin1.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1] ?? "0", 10) || 0;
@@ -377,6 +386,6 @@ export function writeSearchablePdfIncremental(
   );
   if (attached === 0) return pdfBytes;
 
-  chunks.push(buildIncrementalTrailer(entries, nextObjNum, rootObjNum, prevXref, cursor));
+  chunks.push(buildIncrementalTrailer(entries, nextObjNum, rootObjNum, prevXref, cursor, idEntry));
   return concatBytes(chunks);
 }

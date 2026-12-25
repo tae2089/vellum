@@ -1,5 +1,10 @@
-import { toVellumError } from "../errors.js";
+import { toVellumError, VellumError } from "../errors.js";
+import { encryptPdfBytes } from "../pdf-encryption.js";
+import { inspectPdfEncryption } from "../pdf-encryption-inspect.js";
+import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import type { OutlineItem } from "../types.js";
 import {
   listStoreAnnotations,
   remapStoreAnnotationsForDeletePage,
@@ -11,7 +16,11 @@ import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
-import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
+import {
+  decryptToPlainBytes,
+  resolveSignedPdfSaveBytes,
+  runWorkerSaveDocument,
+} from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
@@ -41,19 +50,66 @@ const workerSelf = self as unknown as WorkerScope;
 const runtime = new PdfiumRuntime();
 const redactedFieldNames = new Set<string>();
 
+function finalizeEncryptedMerge(
+  pdfium: import("./pdfium-types.js").PdfiumModule,
+  docHandle: number,
+  saved: Uint8Array,
+  originalBytes: Uint8Array,
+  combinedOutlines: OutlineItem[],
+): Uint8Array {
+  const origEnc = inspectPdfEncryption(originalBytes);
+  const pwd = runtime.getPassword();
+  if (!pwd) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot merge outline/metadata into an owner-password-only encrypted PDF without losing security restrictions.",
+    );
+  }
+  const plainSaved = decryptToPlainBytes(pdfium, docHandle, saved, pwd);
+  let plainMerged = ensureAcroFormInPdf(plainSaved);
+  if (combinedOutlines.length > 0) {
+    plainMerged = injectOutlinesIntoPdf(plainMerged, combinedOutlines);
+  }
+  return encryptPdfBytes(plainMerged, {
+    userPassword: pwd,
+    algorithm: origEnc?.algorithm ?? "rc4-128",
+    permissions: origEnc?.permissions,
+  }).bytes;
+}
+
 function runMergeDocument(bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  const firstBm = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
-  const destOutlines = firstBm ? collectOutline(pdfium, docHandle, firstBm) : [];
-  const srcOutlines = mergePdfDocument(pdfium, docHandle, new Uint8Array(bytes), pageCount);
-  const combinedOutlines = [...destOutlines, ...srcOutlines];
-  const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  let merged = ensureAcroFormInPdf(saved);
-  if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
-  if (merged !== saved) runtime.reloadPdfBytesPreservingState(merged);
-  runtime.markDirty();
-  runtime.invalidateSearchIndex();
-  return runtime.refreshDocumentInfo();
+  const originalBytes = runtime.readDocBytes();
+  const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(originalBytes));
+  try {
+    const firstBm = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
+    const destOutlines = firstBm ? collectOutline(pdfium, docHandle, firstBm) : [];
+    const srcOutlines = mergePdfDocument(pdfium, docHandle, new Uint8Array(bytes), pageCount);
+    const combinedOutlines = [...destOutlines, ...srcOutlines];
+    const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+    if (isEncrypted) {
+      if (combinedOutlines.length > 0) {
+        const reEncrypted = finalizeEncryptedMerge(
+          pdfium,
+          docHandle,
+          saved,
+          originalBytes,
+          combinedOutlines,
+        );
+        runtime.reloadPdfBytesPreservingState(reEncrypted);
+      }
+    } else {
+      let merged = ensureAcroFormInPdf(saved);
+      if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
+      if (merged !== saved) runtime.reloadPdfBytesPreservingState(merged);
+    }
+    runtime.markDirty();
+    runtime.invalidateSearchIndex();
+    return runtime.refreshDocumentInfo();
+  } catch (err) {
+    runtime.reloadPdfBytesPreservingState(originalBytes);
+    throw err;
+  }
 }
 
 function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {

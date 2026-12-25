@@ -126,6 +126,8 @@ export function expandPolylineBulges(
   return out;
 }
 
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+
 const CODEPAGE_MAP = new Map<string, string>([
   ["ANSI_949", "euc-kr"],
   ["ANSI_932", "shift_jis"],
@@ -141,9 +143,7 @@ const CODEPAGE_MAP = new Map<string, string>([
 /** Decodes raw DXF bytes: AutoCAD 2007+ (`AC1021`+) always uses UTF-8; older versions respect `$DWGCODEPAGE` (#481, #594). */
 export function decodeDxfBytes(bytes: Uint8Array): { text: string; warnings: string[] } {
   const warnings: string[] = [];
-  const asciiHead = new TextDecoder("latin1").decode(
-    bytes.subarray(0, Math.min(bytes.length, 8192)),
-  );
+  const asciiHead = decodeRawLatin1(bytes.subarray(0, Math.min(bytes.length, 8192)));
   const verMatch = /\$ACADVER[\r\n]+\s*1[\r\n]+AC(\d{4})/i.exec(asciiHead);
   const verNum = verMatch?.[1] ? Number.parseInt(verMatch[1], 10) : 0;
   if (verNum >= 1021) {

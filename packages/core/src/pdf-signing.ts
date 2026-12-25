@@ -1,7 +1,11 @@
 import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { decodePdfStringBytes, findBalancedDictRange } from "./pdf-dict-strip.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import {
+  hasTrailerEncryptEntry,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
 import { resolveOrderedPages } from "./searchable-pdf-writer.js";
@@ -59,10 +63,7 @@ function encodePdfTextString(value: string): string {
 }
 
 function formatPdfDate(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `D:${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(
-    date.getUTCHours(),
-  )}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+  return `D:${date.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
 }
 
 function findPrevStartXref(text: string): number | null {
@@ -121,6 +122,12 @@ function validateSignInput(pdfBytes: Uint8Array, options: PdfSignOptions): void 
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "An externalSigner callback is required to embed a cryptographic PKCS#7/CMS signature.",
+    );
+  }
+  if (hasTrailerEncryptEntry(decodeTrailerTail(pdfBytes))) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "signPdfBytes cannot incrementally update an encrypted PDF; decrypt the document first.",
     );
   }
 }
@@ -322,9 +329,11 @@ export async function signPdfBytes(
     xrefLines.push(`${e.num} 1`, `${String(e.offset).padStart(10, "0")} 00000 n `);
   }
   const prevPart = prevXref !== null ? `/Prev ${prevXref} ` : "";
+  const idMatch = /\/ID\s*(\[[^\]]*\])/.exec(trailerTail);
+  const idPart = idMatch?.[1] ? `/ID ${idMatch[1]} ` : "";
   xrefLines.push(
     "trailer",
-    `<< /Size ${nextObjNum} /Root ${rootMatch[1]} ${prevPart}>>`,
+    `<< /Size ${nextObjNum} /Root ${rootMatch[1]} ${prevPart}${idPart}>>`,
     "startxref",
     String(xrefOffset),
     "%%EOF\n",

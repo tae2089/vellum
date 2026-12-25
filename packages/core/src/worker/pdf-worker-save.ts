@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
+import { inspectPdfEncryption } from "../pdf-encryption-inspect.js";
 import { hasTrailerEncryptEntry } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
@@ -16,7 +17,7 @@ function hasLossyCatalogMetadata(pdfBytes: Uint8Array): string[] {
   return LOSSY_METADATA_KEYS.filter((key) => text.includes(key));
 }
 
-function decryptToPlainBytes(
+export function decryptToPlainBytes(
   pdfium: PdfiumModule,
   docHandle: number,
   encryptedBytes: Uint8Array,
@@ -78,6 +79,53 @@ function decryptToPlainBytes(
   }
 }
 
+function resolveScrubReEncryptOptions(
+  rawBytes: Uint8Array,
+  pwd: string | undefined,
+  options: SaveDocumentOptions | undefined,
+): NonNullable<SaveDocumentOptions["encryption"]> {
+  if (options?.encryption) return options.encryption;
+  const origEnc = inspectPdfEncryption(rawBytes);
+  if (!pwd) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot preserve owner-only security restrictions without the owner password. Pass options.encryption to re-encrypt with a new owner password, or options.removeSecurity: true to save unencrypted.",
+      {
+        details: {
+          requiresOwnerPasswordDecision: "true",
+          algorithm: origEnc?.algorithm ?? "rc4-128",
+        },
+      },
+    );
+  }
+  return {
+    userPassword: pwd,
+    algorithm: origEnc?.algorithm ?? "rc4-128",
+    permissions: origEnc?.permissions,
+  };
+}
+
+function finalizeSaveBytes(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  plainBytes: Uint8Array,
+  options: SaveDocumentOptions | undefined,
+  optimizeFn: (bytes: Uint8Array, opt: NonNullable<SaveDocumentOptions["optimize"]>) => Uint8Array,
+  pwd: string | undefined,
+): ArrayBuffer {
+  const maybeOpt = options?.optimize ? optimizeFn(plainBytes, options.optimize) : plainBytes;
+  return exportWithOptionalEncryption(
+    pdfium,
+    docHandle,
+    maybeOpt.buffer.slice(
+      maybeOpt.byteOffset,
+      maybeOpt.byteOffset + maybeOpt.byteLength,
+    ) as ArrayBuffer,
+    options,
+    pwd,
+  );
+}
+
 /** Executes full save pipeline (passthrough for unsigned-clean signed PDFs, scrub, optimize, encrypt) (#531, #593, #605). */
 export function runWorkerSaveDocument(
   runtime: {
@@ -98,8 +146,7 @@ export function runWorkerSaveDocument(
   const { pdfium, docHandle } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) return passthrough;
-  const rawPdfBytes = bakeFn();
-  const rawBytes = new Uint8Array(rawPdfBytes);
+  const rawBytes = new Uint8Array(bakeFn());
   const pwd = runtime.getPassword();
   const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(rawBytes));
   if (options?.removeSecurity && isEncrypted) {
@@ -109,41 +156,25 @@ export function runWorkerSaveDocument(
       decrypted.byteOffset + decrypted.byteLength,
     ) as ArrayBuffer;
   }
-  let plainBytes: Uint8Array = rawBytes;
   if (isEncrypted) {
-    // Decrypt before scrubbing redacted AcroForm fields so encrypted saves never fail (#540).
+    // Decrypt before scrubbing redacted AcroForm fields so encrypted saves never fail (#540),
+    // and preserve original algorithm + permission flags (#656).
     try {
-      plainBytes = scrubFn(rawBytes);
+      return finalizeSaveBytes(pdfium, docHandle, scrubFn(rawBytes), options, optimizeFn, pwd);
     } catch {
-      const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
-      plainBytes = scrubFn(decrypted);
-      const reEncryptOpts = options?.encryption ?? (pwd ? { userPassword: pwd } : undefined);
-      const maybeOpt = options?.optimize ? optimizeFn(plainBytes, options.optimize) : plainBytes;
-      return exportWithOptionalEncryption(
+      const reEncryptOpts = resolveScrubReEncryptOptions(rawBytes, pwd, options);
+      const plainBytes = scrubFn(decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd));
+      return finalizeSaveBytes(
         pdfium,
         docHandle,
-        maybeOpt.buffer.slice(
-          maybeOpt.byteOffset,
-          maybeOpt.byteOffset + maybeOpt.byteLength,
-        ) as ArrayBuffer,
-        reEncryptOpts ? { ...options, encryption: reEncryptOpts } : options,
+        plainBytes,
+        { ...options, encryption: reEncryptOpts },
+        optimizeFn,
         pwd,
       );
     }
-  } else {
-    plainBytes = scrubFn(rawBytes);
   }
-  const maybeOpt = options?.optimize ? optimizeFn(plainBytes, options.optimize) : plainBytes;
-  return exportWithOptionalEncryption(
-    pdfium,
-    docHandle,
-    maybeOpt.buffer.slice(
-      maybeOpt.byteOffset,
-      maybeOpt.byteOffset + maybeOpt.byteLength,
-    ) as ArrayBuffer,
-    options,
-    pwd,
-  );
+  return finalizeSaveBytes(pdfium, docHandle, scrubFn(rawBytes), options, optimizeFn, pwd);
 }
 
 /**

@@ -6,7 +6,7 @@ import {
   resolvePageGeometry,
 } from "./form-pdf-geometry.js";
 import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 function concatBytes(chunks: Uint8Array[]): Uint8Array {
@@ -211,14 +211,16 @@ function buildIncrementalXref(
   rootObjNum: number,
   prevXref: number,
   xrefOffset: number,
+  idEntry?: string | null,
 ): Uint8Array {
   const lines = ["xref"];
   for (const entry of entries) {
     lines.push(`${entry.objNum} 1`, `${String(entry.offset).padStart(10, "0")} 00000 n `);
   }
+  const idPart = idEntry ? ` /ID ${idEntry}` : "";
   lines.push(
     "trailer",
-    `<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref} >>`,
+    `<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref}${idPart} >>`,
     "startxref",
     String(xrefOffset),
     "%%EOF\n",
@@ -285,6 +287,13 @@ export function appendAcroFormFieldsToPdf(
 ): Uint8Array {
   if (drafts.length === 0) return pdfBytes;
   const latin1 = decodeRawLatin1(pdfBytes);
+  if (hasTrailerEncryptEntry(latin1)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "appendAcroFormFieldsToPdf cannot incrementally update an encrypted PDF; decrypt the document first.",
+    );
+  }
+  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
   const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(latin1)?.[1] ?? "1", 10) || 1;
   const prevXref =
     Number.parseInt([...latin1.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1] ?? "0", 10) || 0;
@@ -320,6 +329,6 @@ export function appendAcroFormFieldsToPdf(
     pushObj,
   );
   mergeCatalogAcroForm(rootBody, fieldRefs, objMap, pushObj, rootObjNum);
-  chunks.push(buildIncrementalXref(entries, nextObjNum, rootObjNum, prevXref, cursor));
+  chunks.push(buildIncrementalXref(entries, nextObjNum, rootObjNum, prevXref, cursor, idEntry));
   return concatBytes(chunks);
 }

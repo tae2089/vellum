@@ -1,3 +1,4 @@
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { PageInfo } from "../types.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { collectSurvivingRuns, emitSplitTextRuns } from "./pdfium-redaction-text.js";
@@ -55,7 +56,7 @@ export interface PartialRedactPdfiumModule extends PdfiumModule {
 
 export function hasType3FontInPdf(pdfBytes?: Uint8Array): boolean {
   if (!pdfBytes || pdfBytes.byteLength === 0) return false;
-  return /\/Subtype\s*\/Type3\b/.test(new TextDecoder("latin1").decode(pdfBytes));
+  return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
 }
 
 function boxContains(outer: PdfBox, inner: PdfBox): boolean {
