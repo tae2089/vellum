@@ -1,3 +1,8 @@
+import { VellumError } from "../errors.js";
+
+export const MAX_IFC_BYTES = 20 * 1024 * 1024;
+export const MAX_IFC_ENTITIES = 200_000;
+
 export interface IfcEntity {
   id: number;
   type: string;
@@ -216,8 +221,92 @@ function ingestIfcLine(
   }
 }
 
-/** Parses an IFC STEP (`ISO-10303-21`) text document with `\X2\` decoding, multi-line records, and placement chains (#830). */
+function skipWs(text: string, idx: number): number {
+  let i = idx;
+  while (i < text.length && text.charCodeAt(i) <= 32) i += 1;
+  return i;
+}
+
+function readStepHeader(
+  text: string,
+  hashIdx: number,
+): { id: number; type: string; argsStart: number } | null {
+  const len = text.length;
+  let i = hashIdx + 1;
+  let id = 0;
+  while (i < len && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) {
+    id = id * 10 + (text.charCodeAt(i) - 48);
+    i += 1;
+  }
+  if (i === hashIdx + 1) return null;
+  i = skipWs(text, i);
+  if (text[i] !== "=") return null;
+  i = skipWs(text, i + 1);
+  const typeStart = i;
+  while (i < len && /[A-Za-z0-9_]/.test(text[i] ?? "")) i += 1;
+  const type = text.slice(typeStart, i).toUpperCase();
+  i = skipWs(text, i);
+  if (!type || text[i] !== "(") return null;
+  return { id, type, argsStart: i + 1 };
+}
+
+function findBalancedParenEnd(text: string, argsStart: number): number {
+  let j = argsStart;
+  let depth = 1;
+  let inQuote = false;
+  while (j < text.length && depth > 0) {
+    const ch = text[j];
+    if (inQuote) {
+      if (ch === "'" && text[j + 1] === "'") j += 1;
+      else if (ch === "'") inQuote = false;
+    } else if (ch === "'") inQuote = true;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    j += 1;
+  }
+  return depth === 0 ? j : -1;
+}
+
+function scanIfcStatements(
+  text: string,
+  onStatement: (id: number, type: string, rawArgs: string) => void,
+): void {
+  let pos = 0;
+  let count = 0;
+  while (pos < text.length) {
+    const hashIdx = text.indexOf("#", pos);
+    if (hashIdx < 0) break;
+    const header = readStepHeader(text, hashIdx);
+    if (!header) {
+      pos = hashIdx + 1;
+      continue;
+    }
+    const end = findBalancedParenEnd(text, header.argsStart);
+    if (end < 0) break;
+    count += 1;
+    if (count > MAX_IFC_ENTITIES) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `IFC entity count exceeds limit (${MAX_IFC_ENTITIES}).`,
+      );
+    }
+    onStatement(
+      header.id,
+      header.type,
+      text.slice(header.argsStart, end - 1).replace(/\r?\n/g, " "),
+    );
+    pos = end;
+  }
+}
+
+/** Parses an IFC STEP (`ISO-10303-21`) text document in linear time with size/entity limits (#830, #864). */
 export function parseIfcStepDocument(text: string): IfcDocument {
+  if (text.length > MAX_IFC_BYTES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `IFC document size (${text.length} chars) exceeds limit (${MAX_IFC_BYTES}).`,
+    );
+  }
   const doc: IfcDocument = {
     schema: extractHeaderValue(text, "FILE_SCHEMA"),
     description: extractHeaderValue(text, "FILE_DESCRIPTION"),
@@ -232,18 +321,9 @@ export function parseIfcStepDocument(text: string): IfcDocument {
     localPlacements: new Map(),
     unsupportedCounts: new Map(),
   };
-  const stmtRe = /#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([\s\S]*?)\)\s*;/g;
-  let match = stmtRe.exec(text);
-  while (match !== null) {
-    ingestIfcLine(
-      Number.parseInt(match[1] ?? "0", 10),
-      (match[2] ?? "").toUpperCase(),
-      (match[3] ?? "").replace(/\r?\n/g, " "),
-      doc,
-      maps,
-    );
-    match = stmtRe.exec(text);
-  }
+  scanIfcStatements(text, (id, type, rawArgs) => {
+    ingestIfcLine(id, type, rawArgs, doc, maps);
+  });
   for (const ent of doc.entities) {
     const hit = parseStepRefs(ent.rawArgs)
       .map((r) => resolvePlacementCoord(r, maps))

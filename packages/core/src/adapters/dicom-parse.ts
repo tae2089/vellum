@@ -7,6 +7,7 @@ import {
   isCompressedDicomTransferSyntax,
 } from "./dicom-compressed.js";
 import {
+  assertDicomPixelBounds,
   createEmptyPaletteLut,
   type DicomPaletteLut,
   type DicomPixelArray,
@@ -81,6 +82,8 @@ function handleEncapsulatedPixelData(
   s: DicomState,
   dataStart: number,
 ): void {
+  // Always enforce pixel/frame bounds before decompressing encapsulated streams (#862).
+  assertDicomPixelBounds(s.rows, s.columns, s.samplesPerPixel, s.numberOfFrames);
   if (s.transferSyntax === DICOM_RLE_TS) {
     s.pixelDataFound = true;
     s.pixelData = extractEncapsulatedRlePixels(

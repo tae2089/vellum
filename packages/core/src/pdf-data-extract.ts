@@ -262,13 +262,36 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-/** Serializes an extracted table to RFC 4180 CSV text. */
-export function tableToCsv(table: ExtractedTable): string {
-  const lines = [
-    table.headers.map(escapeCsvCell).join(","),
-    ...table.rows.map((row) => row.map(escapeCsvCell).join(",")),
-  ];
-  return lines.join("\n");
+export interface TableCsvOptions {
+  /** Zero-based column indices to export, in the requested output order (#886). */
+  columns?: readonly number[];
+}
+
+function resolveCsvColumnIndices(
+  table: ExtractedTable,
+  options?: TableCsvOptions,
+): readonly number[] | null {
+  if (!options || options.columns === undefined) return null;
+  if (options.columns.length === 0) {
+    throw new Error("CSV column selection cannot be empty.");
+  }
+  const maxCols = table.headers.length;
+  for (const col of options.columns) {
+    if (!Number.isInteger(col) || col < 0 || col >= maxCols) {
+      throw new Error(`Invalid CSV column index: ${col} (valid range: 0..${maxCols - 1}).`);
+    }
+  }
+  return options.columns;
+}
+
+/** Serializes an extracted table to RFC 4180 CSV text, optionally projecting selected columns (#886). */
+export function tableToCsv(table: ExtractedTable, options?: TableCsvOptions): string {
+  const cols = resolveCsvColumnIndices(table, options);
+  const pick = (row: readonly string[]): string => {
+    const selected = cols ? cols.map((i) => row[i] ?? "") : row;
+    return selected.map(escapeCsvCell).join(",");
+  };
+  return [pick(table.headers), ...table.rows.map(pick)].join("\n");
 }
 
 /** Serializes extracted tables and key-value pairs to formatted JSON. */

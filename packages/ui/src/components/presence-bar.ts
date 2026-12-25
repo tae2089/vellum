@@ -1,4 +1,9 @@
-import { getMessages, type PresenceUser, type VellumLocale } from "@vellum/core";
+import {
+  getMessages,
+  type PresenceUser,
+  sanitizePresenceColor,
+  type VellumLocale,
+} from "@vellum/core";
 import { css, html, LitElement } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
@@ -11,7 +16,7 @@ export function renderPresencePills(users: readonly PresenceUser[]) {
         data-user-id=${u.userId}
         title="${u.name} (p.${u.pageIndex + 1})"
       >
-        <span class="avatar" style="background:${u.color}">${initial}</span>
+        <span class="avatar" style="background:${sanitizePresenceColor(u.color)}">${initial}</span>
         <span class="name">${u.name}</span>
         <span class="page-badge">p.${u.pageIndex + 1}</span>
       </span>

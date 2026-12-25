@@ -30,6 +30,7 @@ export interface PdfEncryptionResult {
   documentIdHex: string;
   encryptObjectNumber: number;
   algorithm: PdfEncryptionAlgorithm;
+  warnings?: string[];
 }
 
 const ASCII_ENCODER = new TextEncoder();
@@ -313,7 +314,7 @@ export function encryptPdfBytes(
     );
   }
   const { rootRef, infoRef } = extractTrailerRefs(fullText);
-  const algorithm: PdfEncryptionAlgorithm = options.algorithm ?? "rc4-128";
+  const algorithm: PdfEncryptionAlgorithm = options.algorithm ?? "aes-256";
   const documentId =
     options.documentId && options.documentId.length === 16 ? options.documentId : randomBytes(16);
   const documentIdHex = bytesToHex(documentId).toUpperCase();
@@ -359,11 +360,16 @@ export function encryptPdfBytes(
     ),
   );
 
+  const warnings =
+    algorithm === "rc4-128"
+      ? ["RC4-128 is a legacy weak encryption algorithm; prefer AES-256."]
+      : undefined;
   return {
     bytes: concatBytes(chunks),
     permissionFlags,
     documentIdHex,
     encryptObjectNumber: encryptObjNum,
     algorithm,
+    ...(warnings ? { warnings } : {}),
   };
 }

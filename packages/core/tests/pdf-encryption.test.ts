@@ -96,6 +96,7 @@ describe("pdf-crypto & pdf-encryption", () => {
       ownerPassword: "admin-password",
       permissions: { print: true, copy: false, modify: false, annotate: false },
       documentId: docId,
+      algorithm: "rc4-128",
     });
 
     const text = new TextDecoder("latin1").decode(result.bytes);
@@ -189,7 +190,11 @@ describe("pdf-crypto & pdf-encryption", () => {
       ].join("\n"),
     );
     const docId = new Uint8Array(16).fill(0x22);
-    const result = encryptPdfBytes(pdf, { userPassword: "pw", documentId: docId });
+    const result = encryptPdfBytes(pdf, {
+      userPassword: "pw",
+      documentId: docId,
+      algorithm: "rc4-128",
+    });
     const text = new TextDecoder("latin1").decode(result.bytes);
     expect(text).toContain("/Subtype /application#2Foctet-stream");
 

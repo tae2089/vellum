@@ -12,6 +12,17 @@ export interface PresenceUser {
   lastSeenMs: number;
 }
 
+export const DEFAULT_PRESENCE_COLOR = "#38bdf8";
+
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** Validates external collaborator colors to strict hex format, falling back to default (#865). */
+export function sanitizePresenceColor(raw: unknown): string {
+  if (typeof raw !== "string") return DEFAULT_PRESENCE_COLOR;
+  const trimmed = raw.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed : DEFAULT_PRESENCE_COLOR;
+}
+
 const MENTION_RE = /@([\p{L}\p{N}_.-]+)/gu;
 
 /** Extracts unique `@mention` handles supporting Korean and ASCII identifiers (#743). */
@@ -28,13 +39,14 @@ export function extractMentions(text: string): string[] {
   return out;
 }
 
-/** Tracks active document collaborators, live page/cursor state, and stale pruning (#743). */
+/** Tracks active document collaborators, live page/cursor state, and stale pruning (#743, #865, #885). */
 export class PresenceTracker {
   private readonly users = new Map<string, PresenceUser>();
 
   joinOrUpdate(user: PresenceUser): void {
     this.users.set(user.userId, {
       ...user,
+      color: sanitizePresenceColor(user.color),
       ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
     });
   }
@@ -60,5 +72,19 @@ export class PresenceTracker {
 
   getUsersOnPage(pageIndex: number): PresenceUser[] {
     return this.getUsers().filter((u) => u.pageIndex === pageIndex);
+  }
+
+  /** Returns active collaborator count without exposing participant details (#885). */
+  getUserCount(): number {
+    return this.users.size;
+  }
+
+  /** Returns active collaborator count on a specific page without participant details (#885). */
+  getUserCountOnPage(pageIndex: number): number {
+    let count = 0;
+    for (const u of this.users.values()) {
+      if (u.pageIndex === pageIndex) count += 1;
+    }
+    return count;
   }
 }

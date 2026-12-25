@@ -116,7 +116,9 @@ export {
 export { DEFAULT_MAX_DOCUMENT_BYTES, resolveDocumentSource } from "./document-loader.js";
 export { VellumEngine } from "./engine.js";
 export {
+  formatDiagnosticSummary,
   toVellumError,
+  type VellumDiagnosticSummary,
   VellumError,
   type VellumErrorCode,
   type VellumErrorOptions,
@@ -235,6 +237,7 @@ export {
 export { hasPdfByteToken, hasTrailerEncryptBytes } from "./pdf-object-parser.js";
 export { optimizePdfBytes, optimizePdfBytesAsync } from "./pdf-optimizer.js";
 export * from "./pdf-pii-sanitize.js";
+export * from "./pdf-pii-summary.js";
 export { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 export {
   type ExternalPdfSigner,
