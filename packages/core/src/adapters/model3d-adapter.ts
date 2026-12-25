@@ -5,6 +5,13 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import {
+  type ClipPlane3d,
+  clipMeshByPlane,
+  isGlbMagic,
+  parseGlbMesh,
+  parseGltfJsonMesh,
+} from "./model3d-gltf.js";
 
 export type Vec3 = readonly [number, number, number];
 export type TriFace = readonly [number, number, number];
@@ -198,10 +205,11 @@ function renderMeshCanvas(
 const VIEW_W = 640;
 const VIEW_H = 480;
 
-/** Zero-dependency 3D `.obj`/`.stl` preview adapter with Canvas 2D Lambertian shading (#744). */
+/** Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Canvas 2D shading & section clipping (#744, #767). */
 export class Model3dDocumentAdapter implements DocumentAdapter {
   readonly id = "model3d";
   private mesh: Mesh3d | null = null;
+  private clipPlane: ClipPlane3d | null = null;
   private yaw = 0.55;
   private pitch = 0.42;
   private zoom = 1;
@@ -212,13 +220,25 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     return (
       lowerMime === "model/obj" ||
       lowerMime === "model/stl" ||
+      lowerMime === "model/gltf+json" ||
+      lowerMime === "model/gltf-binary" ||
       lowerName.endsWith(".obj") ||
-      lowerName.endsWith(".stl")
+      lowerName.endsWith(".stl") ||
+      lowerName.endsWith(".gltf") ||
+      lowerName.endsWith(".glb")
     );
   }
 
   getMesh(): Mesh3d | null {
     return this.mesh;
+  }
+
+  setClipPlane(plane: ClipPlane3d | null): void {
+    this.clipPlane = plane;
+  }
+
+  getClipPlane(): ClipPlane3d | null {
+    return this.clipPlane;
   }
 
   setOrbit(yawRad: number, pitchRad: number, zoom = this.zoom): void {
@@ -228,15 +248,24 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    const isStl =
-      source.fileName.toLowerCase().endsWith(".stl") ||
-      source.mimeType.toLowerCase() === "model/stl";
-    this.mesh = isStl
-      ? parseStlMesh(source.bytes)
-      : parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+    const lowerName = source.fileName.toLowerCase();
+    const lowerMime = source.mimeType.toLowerCase();
+    if (
+      lowerName.endsWith(".glb") ||
+      lowerMime === "model/gltf-binary" ||
+      isGlbMagic(source.bytes)
+    ) {
+      this.mesh = parseGlbMesh(source.bytes);
+    } else if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
+      this.mesh = parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
+    } else if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
+      this.mesh = parseStlMesh(source.bytes);
+    } else {
+      this.mesh = parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+    }
     return {
       title: source.fileName || "3D Model",
-      mimeType: source.mimeType || (isStl ? "model/stl" : "model/obj"),
+      mimeType: source.mimeType || "model/gltf-binary",
       pageCount: 1,
       pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
       outline: [],
@@ -249,6 +278,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     options: RenderOptions,
   ): Promise<void> {
     if (!this.mesh) return;
+    const activeMesh = this.clipPlane ? clipMeshByPlane(this.mesh, this.clipPlane) : this.mesh;
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const cssW = Math.max(1, Math.round(VIEW_W * options.scale));
@@ -261,7 +291,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     if (!ctx) return;
     ctx.save();
     ctx.scale(options.scale * dpr, options.scale * dpr);
-    renderMeshCanvas(ctx, this.mesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
+    renderMeshCanvas(ctx, activeMesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
     ctx.restore();
   }
 
