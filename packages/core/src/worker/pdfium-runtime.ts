@@ -129,8 +129,9 @@ export class PdfiumRuntime {
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
     const { pdfium, core } = this.requireModules();
-    this.close();
+    // Open & validate before closing the current document so failed/cancelled opens preserve it (#608).
     const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, password, false);
+    this.close();
     this.docHandle = docHandle;
     this.docBytesPtr = dataPtr;
     this.docBytesLength = bytes.byteLength;

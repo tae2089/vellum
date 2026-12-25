@@ -47,6 +47,7 @@ export class AnnotationCollabBridge {
   private readonly onRemoteApplied?: () => void;
   private readonly unsubscribe: () => void;
   private activeRemoteCount = 0;
+  private disposed = false;
   private pendingBroadcast: { type: AnnotationSyncEventType; annotationId?: string } | null = null;
 
   constructor(
@@ -64,11 +65,13 @@ export class AnnotationCollabBridge {
   }
 
   async broadcast(type: AnnotationSyncEventType, annotationId?: string): Promise<void> {
+    if (this.disposed) return;
     if (this.activeRemoteCount > 0) {
       this.pendingBroadcast = { type, annotationId };
       return;
     }
     const xfdf = await this.target.exportXfdf();
+    if (this.disposed) return;
     this.transport.send({
       type,
       annotationId,
@@ -79,14 +82,15 @@ export class AnnotationCollabBridge {
   }
 
   async applyRemote(event: AnnotationSyncEvent): Promise<number> {
+    if (this.disposed) return 0;
     this.activeRemoteCount += 1;
     try {
       const count = await this.target.importXfdf(event.xfdf);
-      this.onRemoteApplied?.();
+      if (!this.disposed) this.onRemoteApplied?.();
       return count;
     } finally {
       this.activeRemoteCount = Math.max(0, this.activeRemoteCount - 1);
-      if (this.activeRemoteCount === 0 && this.pendingBroadcast) {
+      if (!this.disposed && this.activeRemoteCount === 0 && this.pendingBroadcast) {
         const pending = this.pendingBroadcast;
         this.pendingBroadcast = null;
         await this.broadcast(pending.type, pending.annotationId);
@@ -95,6 +99,8 @@ export class AnnotationCollabBridge {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.pendingBroadcast = null;
     this.unsubscribe();
   }
 }

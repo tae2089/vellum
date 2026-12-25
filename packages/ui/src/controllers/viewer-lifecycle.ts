@@ -70,16 +70,16 @@ export async function loadViewerDocument(
   ctx: LoadDocumentContext,
   source: DocumentSource,
   options?: LoadDocumentOptions,
-): Promise<void> {
+): Promise<boolean> {
   const epoch = ctx.getEpoch();
-  ctx.resetCaches();
   try {
     const doc = await ctx.engine.load(source, options);
-    if (!ctx.isCurrentEpoch(epoch)) return;
+    if (!ctx.isCurrentEpoch(epoch)) return false;
+    ctx.resetCaches();
     ctx.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     ctx.emitDocumentLoad(doc);
     await ctx.updateComplete;
-    if (!ctx.isCurrentEpoch(epoch)) return;
+    if (!ctx.isCurrentEpoch(epoch)) return false;
     ctx.setupObserver(true);
     void ctx.renderer.renderThumbnails(
       ctx.renderRoot,
@@ -96,8 +96,9 @@ export async function loadViewerDocument(
         if (ctx.isCurrentEpoch(epoch)) ctx.patch(meta);
       });
     }
+    return true;
   } catch (err) {
-    if (!ctx.isCurrentEpoch(epoch)) return;
+    if (!ctx.isCurrentEpoch(epoch)) return false;
     if (isInvalidPasswordError(err, ctx.getViewerState()?.errorCode)) {
       const passwordError =
         options?.password !== undefined ? getMessages(ctx.locale).ui.incorrectPassword : "";
@@ -106,9 +107,10 @@ export async function loadViewerDocument(
         passwordError,
         pendingPasswordSource: { source, options },
       });
-      return;
+      return false;
     }
     ctx.emitError(err);
+    return false;
   }
 }
 
@@ -331,14 +333,15 @@ export function handleViewerSrcChange(
   clearInitial: () => void,
   loadDoc: (src: string) => void,
   clearDoc: () => void,
+  hasNonStringSource = false,
 ): void {
   clearInitial();
   if (src && src === initialSrcLoadedInConnect) return;
   if (src) {
     loadDoc(src);
-  } else if (typeof prevSrc === "string" && prevSrc.length > 0) {
-    // Only clear when transitioning from a non-empty src; initial empty mount
-    // must not cancel an imperative loadDocument() call made before updateComplete (#306).
+  } else if (typeof prevSrc === "string" && prevSrc.length > 0 && !hasNonStringSource) {
+    // Only clear when transitioning from a non-empty src; initial empty mount or
+    // an imperative non-string loadDocument() must not clear the active document (#306, #506).
     clearDoc();
   }
 }

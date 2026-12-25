@@ -223,12 +223,18 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onApplyRedactions: () => void host.applyRedactions().catch(() => undefined),
     onExportXfdf: host.exportXfdf,
     onImportXfdfClick: () => host.pickFile("#xfdf-picker"),
-    onImportXfdfFile: (e) =>
+    onImportXfdfFile: (e) => {
+      const targetDoc = host.engine.getState().document;
       readSelectedTextFile(
         e,
-        (xml) => host.importXfdf(xml),
+        (xml) => {
+          const state = host.engine.getState();
+          if (!targetDoc || !state.loaded || state.document !== targetDoc) return;
+          return host.importXfdf(xml);
+        },
         (err) => host.emitError(err),
-      ),
+      );
+    },
     onSelectAnnotation: (id) => {
       host.annotations.selectAnnotation(id);
       host.requestUpdate();

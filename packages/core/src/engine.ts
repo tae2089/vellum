@@ -44,6 +44,7 @@ export class VellumEngine {
   private state: ViewerState;
   private loadRequestId = 0;
   private disposed = false;
+  private documentDirty = false;
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
@@ -58,7 +59,9 @@ export class VellumEngine {
   getState(): ViewerState {
     return this.state;
   }
-
+  isDocumentDirty(): boolean {
+    return this.documentDirty;
+  }
   subscribe(listener: StateListener): () => void {
     this.listeners.add(listener);
     listener(this.state);
@@ -66,45 +69,41 @@ export class VellumEngine {
       this.listeners.delete(listener);
     };
   }
-
   private setState(patch: Partial<ViewerState>): void {
     this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) {
-      listener(this.state);
-    }
+    for (const listener of this.listeners) listener(this.state);
   }
-
   private isStaleRequest(reqId: number): boolean {
     return reqId !== this.loadRequestId || this.disposed;
   }
-
   private activateAdapter(adapter: DocumentAdapter): void {
     if (this.pendingPasswordAdapter && this.pendingPasswordAdapter !== adapter) {
       this.pendingPasswordAdapter.dispose();
     }
     this.pendingPasswordAdapter = null;
-    if (this.activeAdapter && this.activeAdapter !== adapter) {
-      this.activeAdapter.dispose();
-    }
+    if (this.activeAdapter && this.activeAdapter !== adapter) this.activeAdapter.dispose();
     this.activeAdapter = adapter;
   }
-
-  private handleLoadFailure(err: VellumError): void {
-    if (this.activeAdapter) {
-      if (err.code === "INVALID_PASSWORD") {
-        this.pendingPasswordAdapter = this.activeAdapter;
-      } else {
-        this.activeAdapter.dispose();
-        this.pendingPasswordAdapter = null;
+  private handleLoadFailure(err: VellumError, failedAdapter?: DocumentAdapter): void {
+    const target = failedAdapter ?? this.activeAdapter;
+    if (err.code === "INVALID_PASSWORD") {
+      if (this.pendingPasswordAdapter && this.pendingPasswordAdapter !== target) {
+        this.pendingPasswordAdapter.dispose();
       }
-      this.activeAdapter = null;
+      this.pendingPasswordAdapter = target ?? null;
+    } else {
+      target?.dispose();
+      this.pendingPasswordAdapter = null;
     }
+    if (this.activeAdapter === target) this.activeAdapter = null;
     this.setState(createUnloadedStatePatch(err.message, err.code));
   }
-
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
     if (this.disposed) throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
     const reqId = ++this.loadRequestId;
+    const prevAdapter = this.activeAdapter;
+    const prevLoaded = this.state.loaded;
+    let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
       const resolved = await resolveDocumentSource(source, {
@@ -117,17 +116,18 @@ export class VellumEngine {
       });
       if (this.isStaleRequest(reqId))
         throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
-      const adapter = findMatchingAdapter(this.adapters, resolved);
-      this.activateAdapter(adapter);
+      candidate = findMatchingAdapter(this.adapters, resolved);
       const opts =
         loadOptions?.password !== undefined
           ? { ...this.options, password: loadOptions.password }
           : this.options;
-      const docInfo = await adapter.load(resolved, opts);
+      const docInfo = await candidate.load(resolved, opts);
       if (this.isStaleRequest(reqId)) {
-        if (this.disposed && this.activeAdapter !== adapter) adapter.dispose();
+        if (this.disposed && this.activeAdapter !== candidate) candidate.dispose();
         return docInfo;
       }
+      this.activateAdapter(candidate);
+      this.documentDirty = false;
       this.setState({
         loaded: true,
         loading: false,
@@ -142,7 +142,12 @@ export class VellumEngine {
     } catch (err) {
       const vellumErr = toVellumError(err);
       if (this.isStaleRequest(reqId)) throw vellumErr;
-      this.handleLoadFailure(vellumErr);
+      if (prevLoaded && prevAdapter) {
+        this.activeAdapter = prevAdapter;
+        this.setState({ loading: false, loadProgress: null, error: null, errorCode: null });
+      } else {
+        this.handleLoadFailure(vellumErr, candidate);
+      }
       throw vellumErr;
     }
   }
@@ -163,44 +168,28 @@ export class VellumEngine {
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
-    if (!this.activeAdapter) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    }
-    const pageInfo = this.state.document?.pages[pageIndex];
-    if (!this.activeAdapter.getPageText) {
-      return {
-        pageIndex,
-        pageWidth: pageInfo?.width ?? 0,
-        pageHeight: pageInfo?.height ?? 0,
-        fullText: "",
-        spans: [],
-      };
-    }
-    return this.activeAdapter.getPageText(pageIndex);
+    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    const info = this.state.document?.pages[pageIndex];
+    if (this.activeAdapter.getPageText) return this.activeAdapter.getPageText(pageIndex);
+    return {
+      pageIndex,
+      pageWidth: info?.width ?? 0,
+      pageHeight: info?.height ?? 0,
+      fullText: "",
+      spans: [],
+    };
   }
-
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    if (!this.activeAdapter) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    }
-    if (!query.trim()) {
-      return { query, matches: [] };
-    }
-    if (!this.activeAdapter.search) {
-      return { query, matches: [] };
-    }
+    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    if (!query.trim() || !this.activeAdapter.search) return { query, matches: [] };
     return this.activeAdapter.search(query, options);
   }
-
   private requireAdapter(): DocumentAdapter {
-    if (!this.activeAdapter) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    }
+    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
     return this.activeAdapter instanceof LazyDocumentAdapter
       ? (this.activeAdapter.getLoadedAdapter() ?? this.activeAdapter)
       : this.activeAdapter;
   }
-
   private requireAnnotOp<K extends keyof DocumentAdapter>(key: K) {
     const adapter = this.requireAdapter();
     const fn = adapter[key];
@@ -251,6 +240,7 @@ export class VellumEngine {
   }
 
   private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
+    this.documentDirty = true;
     this.setState({
       document: docInfo,
       currentPage: Math.min(Math.max(1, this.state.currentPage), Math.max(1, docInfo.pageCount)),
@@ -281,15 +271,16 @@ export class VellumEngine {
     label: string,
     call: (a: DocumentAdapter, fn: NonNullable<DocumentAdapter[K]>) => Promise<DocumentInfo>,
   ): Promise<DocumentInfo> {
-    return this.applyDocumentUpdate(
-      await pdfOps.runGuardedEnginePageOp(
-        this.requireAdapter(),
-        key,
-        label,
-        this.makeDocGuard(),
-        call,
-      ),
+    const guard = this.makeDocGuard();
+    const updated = await pdfOps.runGuardedEnginePageOp(
+      this.requireAdapter(),
+      key,
+      label,
+      guard,
+      call,
     );
+    guard(`${label} discarded: active document changed.`);
+    return this.applyDocumentUpdate(updated);
   }
   deletePage(pageIndex: number): Promise<DocumentInfo> {
     return this.guardedPageOp("deletePage", "page deletion", (a, fn) => fn.call(a, pageIndex));
@@ -306,13 +297,13 @@ export class VellumEngine {
   }
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
     const guard = this.makeDocGuard();
-    return this.applyDocumentUpdate(
-      await pdfOps.runGuardedMergeDocument(
-        this.requireAdapter(),
-        () => resolveDocumentSource(source),
-        guard,
-      ),
+    const merged = await pdfOps.runGuardedMergeDocument(
+      this.requireAdapter(),
+      () => resolveDocumentSource(source),
+      guard,
     );
+    guard("Merge result discarded because the active document changed.");
+    return this.applyDocumentUpdate(merged);
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -342,7 +333,9 @@ export class VellumEngine {
     return this.requireAdapter().getFormFields?.(pageIndex) ?? [];
   }
   async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
-    return this.requireAdapter().setFormFieldValue?.(p, a, v) ?? false;
+    const ok = (await this.requireAdapter().setFormFieldValue?.(p, a, v)) ?? false;
+    if (ok) this.documentDirty = true;
+    return ok;
   }
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {
     return this.requireAdapter().getPageLinks?.(pageIndex) ?? [];
@@ -353,6 +346,7 @@ export class VellumEngine {
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.requireAdapter().setLayerVisibility?.(hiddenObjNums);
+    this.documentDirty = true;
   }
   redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     return pdfOps.runGuardedRedactMatches(
@@ -365,7 +359,9 @@ export class VellumEngine {
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const { adapter, fn } = this.requirePageOp("applyRedactions", "redaction");
-    return fn.call(adapter, regions);
+    const res = await fn.call(adapter, regions);
+    if (res.appliedRegions > 0 || res.pagesModified > 0) this.documentDirty = true;
+    return res;
   }
 
   setZoom(zoom: number): void {
@@ -383,6 +379,7 @@ export class VellumEngine {
   /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {
     this.loadRequestId += 1;
+    this.documentDirty = false;
     const pending = this.pendingPasswordAdapter;
     this.pendingPasswordAdapter = null;
     if (pending && pending !== this.activeAdapter) pending.dispose();

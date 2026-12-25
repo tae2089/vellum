@@ -1,4 +1,4 @@
-import { defineComponent, h, type PropType, ref, watch } from "vue";
+import { defineComponent, h, onMounted, type PropType, ref, watch } from "vue";
 import "@vellum/ui";
 import type {
   DocumentInfo,
@@ -36,11 +36,19 @@ export const VellumViewer = defineComponent({
   setup(props, { emit, expose }) {
     const viewerRef = ref<VellumViewerElement | null>(null);
 
+    onMounted(() => {
+      if (props.src && typeof props.src !== "string") {
+        void viewerRef.value?.loadDocument(props.src);
+      }
+    });
+
     watch(
       () => props.src,
-      (next) => {
+      (next, prev) => {
         if (next && typeof next !== "string") {
           void viewerRef.value?.loadDocument(next);
+        } else if (!next && prev && typeof prev !== "string") {
+          viewerRef.value?.clearDocument?.();
         }
       },
     );

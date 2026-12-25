@@ -86,22 +86,20 @@ export class AnnotationController {
   filterStatus = "all";
   filterAuthor = "";
   permissions: AnnotationPermissionConfig = {};
+  private syncEpoch = 0;
 
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
     this.draft = null;
     if (tool !== "select") this.selectedId = null;
   }
-
   setSignatureDataUrl(dataUrl: string | null): void {
     this.pendingSignatureDataUrl = dataUrl;
     if (dataUrl) this.setTool("signature");
   }
-
   selectAnnotation(id: string | null): void {
     this.selectedId = id;
   }
-
   getForPage(pageIndex: number): Annotation[] {
     return this.annotations.filter((annot) => annot.pageIndex === pageIndex);
   }
@@ -257,32 +255,42 @@ export class AnnotationController {
   getPendingRedactions(): Annotation[] {
     return this.annotations.filter((a) => a.kind.type === "redact" && !a.kind.applied);
   }
-
   async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
     // Always sync from the engine first so page moves/deletions cannot target stale pages (#604).
     await this.syncFromEngine(engine);
+    const startEpoch = this.syncEpoch;
+    const startDoc = engine.getState?.().document;
+    const isCurrent = () =>
+      this.syncEpoch === startEpoch &&
+      (!engine.getState || (engine.getState().loaded && engine.getState().document === startDoc));
     const pending = this.getPendingRedactions();
     if (pending.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const result = await engine.applyRedactions(
       pending.map((annot) => ({ pageIndex: annot.pageIndex, rect: annot.rect })),
     );
-    for (const annot of pending) await engine.removeAnnotation(annot.id);
-    await this.syncFromEngine(engine);
+    if (!isCurrent()) return result;
+    for (const annot of pending) {
+      if (!isCurrent()) return result;
+      await engine.removeAnnotation(annot.id);
+    }
+    if (isCurrent()) await this.syncFromEngine(engine);
     return result;
   }
-
   async syncFromEngine(engine: VellumEngine): Promise<void> {
+    const reqEpoch = ++this.syncEpoch;
+    const startDoc = engine.getState?.().document;
     const [annotations, history] = await Promise.all([
       engine.listAnnotations(),
       engine.getHistoryState(),
     ]);
+    if (reqEpoch !== this.syncEpoch || (engine.getState && engine.getState().document !== startDoc))
+      return;
     this.annotations = annotations;
     this.history = history;
     if (this.selectedId && !annotations.some((a) => a.id === this.selectedId)) {
       this.selectedId = null;
     }
   }
-
   async addAnnotation(engine: VellumEngine, annotation: Annotation): Promise<string> {
     if (!canCreateAnnotation(this.permissions)) return "";
     const withAuthor =
@@ -293,7 +301,6 @@ export class AnnotationController {
     await this.syncFromEngine(engine);
     return id;
   }
-
   async removeSelected(engine: VellumEngine): Promise<boolean> {
     if (!this.selectedId) return false;
     const target = this.annotations.find((a) => a.id === this.selectedId);
@@ -305,13 +312,11 @@ export class AnnotationController {
     }
     return changed;
   }
-
   async undo(engine: VellumEngine): Promise<boolean> {
     const changed = await engine.undo();
     if (changed) await this.syncFromEngine(engine);
     return changed;
   }
-
   async redo(engine: VellumEngine): Promise<boolean> {
     const changed = await engine.redo();
     if (changed) await this.syncFromEngine(engine);
@@ -321,13 +326,11 @@ export class AnnotationController {
   async exportXfdf(engine: VellumEngine): Promise<string> {
     return engine.exportXfdf();
   }
-
   async importXfdf(engine: VellumEngine, xfdf: string): Promise<number> {
     const count = await engine.importXfdf(xfdf);
     await this.syncFromEngine(engine);
     return count;
   }
-
   getFilteredAnnotations(): Annotation[] {
     return filterAnnotationsList(
       this.annotations,
@@ -336,11 +339,9 @@ export class AnnotationController {
       this.filterAuthor,
     );
   }
-
   getRepliesMap(): Map<string, Annotation[]> {
     return groupAnnotationReplies(this.annotations);
   }
-
   async replyToAnnotation(
     engine: VellumEngine,
     parentId: string,
@@ -363,14 +364,12 @@ export class AnnotationController {
     };
     return this.addAnnotation(engine, reply);
   }
-
   async addWatermark(engine: VellumEngine, pageIndex: number, text: string): Promise<string> {
     return this.addAnnotation(
       engine,
       createWatermarkAnnotation(createAnnotationId("wm"), pageIndex, text),
     );
   }
-
   async setAnnotationStatus(
     engine: VellumEngine,
     id: string,
@@ -383,8 +382,8 @@ export class AnnotationController {
     if (changed) await this.syncFromEngine(engine);
     return changed;
   }
-
   reset(): void {
+    this.syncEpoch += 1;
     this.tool = "select";
     this.annotations = [];
     this.selectedId = null;
