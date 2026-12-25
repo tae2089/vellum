@@ -12,7 +12,7 @@ rsa = { version = "0.9", default-features = false, features = ["sha2"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { version = "0.10", default-features = false }
-signature = { version = "2", default-features = false }
+signature = { version = "3", default-features = false }
 thiserror.workspace = true
 uuid.workspace = true
 
