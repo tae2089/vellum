@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import {
   type Affine2D,
   applyAffine,
@@ -10,6 +11,7 @@ import type { DxfBlockDef, DxfEntity, DxfInsertRef, DxfPoint, RawDxfItem } from 
 
 const MAX_INSERT_DEPTH = 8;
 const MAX_ARRAY_INSTANCES = 4096;
+const MAX_EXPANDED_ENTITIES = 100_000;
 
 function tessellateArcAffine(
   cx: number,
@@ -172,6 +174,12 @@ function expandInsertItemsWithMatrix(
   if (depth > MAX_INSERT_DEPTH) return;
   for (const item of items) {
     if (item.kind !== "insert") {
+      if (out.length >= MAX_EXPANDED_ENTITIES) {
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `DXF block expansion exceeds maximum allowed entity limit (${MAX_EXPANDED_ENTITIES}).`,
+        );
+      }
       out.push(transformEntity(item, matrix, fallbackLayer));
       continue;
     }

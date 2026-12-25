@@ -1,4 +1,4 @@
-import { listZipEntries, readZipEntryBytes } from "../office-zip.js";
+import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import {
   computeTableCellKeepSet,
   extractEmbeddedVisualBlocks,
@@ -270,11 +270,12 @@ export async function repackageDocxZip(
   edits: DocxParagraphEdit[],
 ): Promise<Uint8Array> {
   const entries = listZipEntries(originalDocxBytes);
+  const budget = createZipReadBudget();
   const decoder = new TextDecoder("utf-8");
   const rebuilt: StoredZipFile[] = [];
 
   for (const entry of entries) {
-    const raw = await readZipEntryBytes(originalDocxBytes, entry);
+    const raw = await readZipEntryBytes(originalDocxBytes, entry, { budget });
     if (entry.name === "word/document.xml") {
       const updatedXml = applyDocxParagraphEdits(decoder.decode(raw), edits);
       rebuilt.push({ name: entry.name, data: utf8Encoder.encode(updatedXml) });

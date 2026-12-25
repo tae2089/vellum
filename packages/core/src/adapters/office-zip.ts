@@ -13,6 +13,11 @@ export interface ZipReadBudget {
   remainingBytes: number;
 }
 
+/** Creates a shared total-decompression byte budget across all entries in a single ZIP archive. (#521) */
+export function createZipReadBudget(maxTotalBytes = ZIP_MAX_TOTAL_BYTES): ZipReadBudget {
+  return { remainingBytes: maxTotalBytes };
+}
+
 const textDecoder = new TextDecoder("utf-8");
 
 export interface ZipEntryMeta {

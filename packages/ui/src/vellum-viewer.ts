@@ -327,7 +327,7 @@ export class VellumViewerElement extends LitElement {
     this.renderer.clearTexts();
     this.search.clear();
     this.triggerRerender();
-    this.requestUpdate();
+    void this.annotations.syncFromEngine(this.engine).finally(() => this.requestUpdate());
   }
   private async runPageMutation(op: () => Promise<unknown>): Promise<void> {
     await runViewerPageMutation(

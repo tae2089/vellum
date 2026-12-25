@@ -1,10 +1,12 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import {
+  createZipReadBudget,
   listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
+  type ZipReadBudget,
 } from "../office-zip.js";
 import {
   collectSlidePaths,
@@ -287,6 +289,7 @@ async function loadSlidePlaceholders(
   entries: ZipEntryMeta[],
   rels: Map<string, string>,
   cache: Map<string, PlaceholderBoxMap>,
+  budget: ZipReadBudget,
 ): Promise<{ layoutBoxes?: PlaceholderBoxMap; masterBoxes?: PlaceholderBoxMap }> {
   const loadBoxes = async (targetPath: string): Promise<PlaceholderBoxMap | undefined> => {
     const key = targetPath.toLowerCase();
@@ -294,7 +297,7 @@ async function loadSlidePlaceholders(
     if (cached) return cached;
     const entry = findEntry(entries, targetPath);
     if (!entry) return undefined;
-    const boxes = collectPlaceholderBoxes(await readZipEntryText(bytes, entry));
+    const boxes = collectPlaceholderBoxes(await readZipEntryText(bytes, entry, { budget }));
     cache.set(key, boxes);
     return boxes;
   };
@@ -304,7 +307,10 @@ async function loadSlidePlaceholders(
   const layoutFile = layoutPath.split("/").pop() ?? "";
   const layoutRelsEntry = findEntry(entries, `ppt/slideLayouts/_rels/${layoutFile}.rels`);
   if (!layoutRelsEntry) return { layoutBoxes };
-  const layoutRels = parseRels(await readZipEntryText(bytes, layoutRelsEntry), "ppt/slideLayouts");
+  const layoutRels = parseRels(
+    await readZipEntryText(bytes, layoutRelsEntry, { budget }),
+    "ppt/slideLayouts",
+  );
   const masterPath = [...layoutRels.values()].find((v) =>
     /slidemasters\/slideMaster\d+\.xml$/i.test(v),
   );
@@ -317,6 +323,7 @@ export async function parsePptxArchive(
   fileName: string,
 ): Promise<PptxParsedPresentation> {
   const entries = listZipEntries(bytes);
+  const budget = createZipReadBudget();
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
   const media = new Map<string, Uint8Array>();
   const chartMap = new Map<string, OoxmlChart>();
@@ -324,19 +331,19 @@ export async function parsePptxArchive(
   for (const entry of entries) {
     const lower = entry.name.toLowerCase();
     if (lower.startsWith("ppt/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry));
+      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
     } else if (/^ppt\/charts\/.*\.xml$/.test(lower)) {
-      chartMap.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry)));
+      chartMap.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
     }
   }
 
   const presEntry = findEntry(entries, "ppt/presentation.xml");
-  const presXml = presEntry ? await readZipEntryText(bytes, presEntry) : "";
+  const presXml = presEntry ? await readZipEntryText(bytes, presEntry, { budget }) : "";
   const size = parseSlideSize(presXml);
 
   const presRelsEntry = findEntry(entries, "ppt/_rels/presentation.xml.rels");
   const presRels = presRelsEntry
-    ? parseRels(await readZipEntryText(bytes, presRelsEntry), "ppt")
+    ? parseRels(await readZipEntryText(bytes, presRelsEntry, { budget }), "ppt")
     : new Map<string, string>();
   const slidePaths = collectSlidePaths(presXml, presRels, entries);
 
@@ -349,18 +356,19 @@ export async function parsePptxArchive(
     const file = path.split("/").pop() ?? "";
     const relsEntry = findEntry(entries, `ppt/slides/_rels/${file}.rels`);
     const rels = relsEntry
-      ? parseRels(await readZipEntryText(bytes, relsEntry), "ppt/slides")
+      ? parseRels(await readZipEntryText(bytes, relsEntry, { budget }), "ppt/slides")
       : new Map<string, string>();
     const { layoutBoxes, masterBoxes } = await loadSlidePlaceholders(
       bytes,
       entries,
       rels,
       placeholderCache,
+      budget,
     );
     slides.push(
       parseSlide(
         i,
-        await readZipEntryText(bytes, slideEntry),
+        await readZipEntryText(bytes, slideEntry, { budget }),
         rels,
         chartMap,
         layoutBoxes,
