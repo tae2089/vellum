@@ -8,7 +8,9 @@ import {
 import { deduplicatePdfStreams } from "./pdf-optimizer-gc.js";
 import {
   compactPdfDictPreservingStrings,
+  decodeLatin1Fast,
   decodeRawLatin1,
+  decodeTrailerTail,
   encodeRawLatin1,
 } from "./pdf-raw-latin1.js";
 import type { PdfOptimizeOptions, PdfOptimizeResult } from "./types.js";
@@ -199,8 +201,8 @@ export function optimizePdfBytes(
     };
   }
 
-  const pdfText = decodeRawLatin1(pdfBytes);
-  const trailerRefs = parseTrailerRefs(pdfText);
+  const headerText = decodeLatin1Fast(pdfBytes.subarray(0, 64));
+  const trailerRefs = parseTrailerRefs(decodeTrailerTail(pdfBytes));
   const isEncrypted = trailerRefs.encryptRef !== null;
   if (isEncrypted && trailerRefs.idArrayRaw === null) {
     throw new VellumError(
@@ -246,7 +248,7 @@ export function optimizePdfBytes(
 
   const linearize = options?.linearize === true;
   const optimizedBytes = assembleOptimizedPdf(
-    extractHeader(pdfText),
+    extractHeader(headerText),
     kept,
     trailerRefs,
     linearize,

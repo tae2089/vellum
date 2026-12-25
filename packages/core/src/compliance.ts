@@ -1,5 +1,9 @@
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+
+const XMP_OPEN_TOKEN = new TextEncoder().encode("xmpmeta");
+const XMP_CLOSE_TOKEN = new TextEncoder().encode("xmpmeta>");
+const XPACKET_TOKEN = new TextEncoder().encode("xpacket");
 
 export type ComplianceProfile = "pdf-a" | "pdf-ua";
 export type ComplianceSeverity = "error" | "warning" | "info";
@@ -95,16 +99,6 @@ function extractXmlTagOrAttr(text: string, name: string): string | undefined {
   return undefined;
 }
 
-function buildObjectDictMap(pdfBytes: Uint8Array): Map<number, string> {
-  const map = new Map<number, string>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
-    const split = splitObjectStream(obj.bodyBytes);
-    const dictSlice = split ? obj.bodyBytes.subarray(0, split.dictEnd) : obj.bodyBytes;
-    map.set(obj.objectNumber, decodeRawLatin1(dictSlice));
-  }
-  return map;
-}
-
 function isType0WithResolvedDescendant(
   dictText: string,
   objMap: ReadonlyMap<number, string>,
@@ -140,8 +134,49 @@ function checkFontObject(
   return { isEmbedded: false };
 }
 
-function checkFontEmbedding(pdfBytes: Uint8Array, issues: PdfComplianceIssue[]): [number, number] {
-  const objMap = buildObjectDictMap(pdfBytes);
+function collectComplianceSections(pdfBytes: Uint8Array): {
+  dictText: string;
+  xmpText: string;
+  objMap: Map<number, string>;
+} {
+  const dictParts: string[] = [];
+  const xmpParts: string[] = [];
+  const objMap = new Map<number, string>();
+  const objects = parseIndirectObjects(pdfBytes);
+  if (objects.length === 0) {
+    const raw = decodeRawLatin1(pdfBytes);
+    return { dictText: raw, xmpText: raw, objMap };
+  }
+  for (const obj of objects) {
+    const split = splitObjectStream(obj.bodyBytes);
+    const dictSlice = split ? obj.bodyBytes.subarray(0, split.dictEnd) : obj.bodyBytes;
+    const dict = decodeRawLatin1(dictSlice);
+    objMap.set(obj.objectNumber, dict);
+    dictParts.push(dict);
+    if (split && /\/Subtype\s*\/XML\b|\/Type\s*\/Metadata\b/.test(dict)) {
+      xmpParts.push(decodeRawLatin1(obj.bodyBytes.subarray(split.dataStart, split.dataEnd)));
+    }
+  }
+  if (xmpParts.length === 0) {
+    // Support inline XMP outside indirect objects without decoding binary streams (#447).
+    const xmpPos = findBytesIndex(pdfBytes, XMP_OPEN_TOKEN, 0);
+    if (xmpPos >= 0) {
+      const start = Math.max(0, xmpPos - 16);
+      const endPos = findBytesIndex(pdfBytes, XMP_CLOSE_TOKEN, xmpPos + XMP_OPEN_TOKEN.length);
+      const end =
+        endPos >= 0 ? endPos + XMP_CLOSE_TOKEN.length : Math.min(pdfBytes.length, start + 8192);
+      xmpParts.push(decodeRawLatin1(pdfBytes.subarray(start, end)));
+    } else if (findBytesIndex(pdfBytes, XPACKET_TOKEN, 0) >= 0) {
+      xmpParts.push("<?xpacket?>");
+    }
+  }
+  return { dictText: dictParts.join("\n"), xmpText: xmpParts.join("\n"), objMap };
+}
+
+function checkFontEmbeddingFromMap(
+  objMap: ReadonlyMap<number, string>,
+  issues: PdfComplianceIssue[],
+): [number, number] {
   const visitedDescriptors = new Set<number>();
   let total = 0;
   let embedded = 0;
@@ -219,12 +254,13 @@ function checkFigures(text: string, issues: PdfComplianceIssue[]): [number, numb
  * environments where `vellum_core.wasm` is not initialized.
  */
 export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport {
-  const text = decodeRawLatin1(pdfBytes);
+  const { dictText: text, xmpText, objMap } = collectComplianceSections(pdfBytes);
+  const xmlSource = xmpText || text;
   const issues: PdfComplianceIssue[] = [];
 
-  const hasXmpMetadata = text.includes("xmpmeta") || text.includes("xpacket");
-  const pdfaPart = extractXmlTagOrAttr(text, "pdfaid:part");
-  const pdfaConformance = extractXmlTagOrAttr(text, "pdfaid:conformance");
+  const hasXmpMetadata = xmlSource.includes("xmpmeta") || xmlSource.includes("xpacket");
+  const pdfaPart = extractXmlTagOrAttr(xmlSource, "pdfaid:part");
+  const pdfaConformance = extractXmlTagOrAttr(xmlSource, "pdfaid:conformance");
   const hasOutputIntents = containsPdfName(text, "/OutputIntents");
 
   if (!hasXmpMetadata) {
@@ -252,7 +288,7 @@ export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport
     });
   }
 
-  const [fontDescriptorCount, embeddedFontCount] = checkFontEmbedding(pdfBytes, issues);
+  const [fontDescriptorCount, embeddedFontCount] = checkFontEmbeddingFromMap(objMap, issues);
   const hasStructTreeRoot = containsPdfName(text, "/StructTreeRoot");
   const isMarked = checkMarkInfo(text);
   const hasDocumentLang = containsPdfName(text, "/Lang");

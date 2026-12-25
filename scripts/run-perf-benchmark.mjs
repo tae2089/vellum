@@ -1,169 +1,13 @@
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import http from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { chromium, webkit } from "@playwright/test";
+import { chromium, firefox, webkit } from "@playwright/test";
+import { buildHighResImagePdf, buildTextPdf, startRangeServer } from "./perf-bench-fixtures.mjs";
 
 const VITE_PORT = 5173;
 const VITE_URL = `http://localhost:${VITE_PORT}`;
-
-function buildTextPdf(pageCount) {
-  const objects = [];
-  const addObj = (body) => {
-    objects.push(body);
-    return objects.length;
-  };
-  const catalogId = addObj("");
-  const pagesId = addObj("");
-  const fontId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-  const pageIds = [];
-
-  for (let i = 1; i <= pageCount; i++) {
-    const stream = `BT /F1 16 Tf 56 720 Td (Vellum Perf Page ${i} token-${i}) Tj ET`;
-    const contentId = addObj(
-      `<< /Length ${Buffer.byteLength(stream, "ascii")} >>\nstream\n${stream}\nendstream`,
-    );
-    const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
-    );
-    pageIds.push(pageId);
-  }
-  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
-  objects[pagesId - 1] =
-    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageCount} >>`;
-
-  const chunks = [Buffer.from("%PDF-1.4\n", "ascii")];
-  const offsets = [0];
-  let cursor = chunks[0].length;
-  for (let i = 0; i < objects.length; i++) {
-    offsets.push(cursor);
-    const buf = Buffer.from(`${i + 1} 0 obj\n${objects[i]}\nendobj\n`, "ascii");
-    chunks.push(buf);
-    cursor += buf.length;
-  }
-  const xrefOffset = cursor;
-  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (let i = 1; i <= objects.length; i++) {
-    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-  xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  chunks.push(Buffer.from(xref, "ascii"));
-  return Buffer.concat(chunks);
-}
-
-function buildHighResImagePdf(pageCount = 6, width = 1200, height = 1000) {
-  const rawImage = Buffer.alloc(width * height * 3);
-  for (let y = 0; y < height; y++) {
-    const rowOff = y * width * 3;
-    const base = (y * 255) / height;
-    for (let x = 0; x < width; x++) {
-      const idx = rowOff + x * 3;
-      rawImage[idx] = (base + x) & 255;
-      rawImage[idx + 1] = (y ^ x) & 255;
-      rawImage[idx + 2] = 200;
-    }
-  }
-  const objects = [];
-  const addObj = (bufs) => {
-    objects.push(bufs);
-    return objects.length;
-  };
-  const catalogId = addObj([Buffer.alloc(0)]);
-  const pagesId = addObj([Buffer.alloc(0)]);
-  const pageIds = [];
-
-  for (let i = 0; i < pageCount; i++) {
-    const imgHeader = Buffer.from(
-      `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${rawImage.length} >>\nstream\n`,
-      "ascii",
-    );
-    const imgId = addObj([imgHeader, rawImage, Buffer.from("\nendstream", "ascii")]);
-    const content = `q 500 0 0 416 56 320 cm /Im0 Do Q`;
-    const contentId = addObj([
-      Buffer.from(
-        `<< /Length ${Buffer.byteLength(content, "ascii")} >>\nstream\n${content}\nendstream`,
-        "ascii",
-      ),
-    ]);
-    const pageId = addObj([
-      Buffer.from(
-        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>`,
-        "ascii",
-      ),
-    ]);
-    pageIds.push(pageId);
-  }
-  objects[catalogId - 1] = [Buffer.from(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`, "ascii")];
-  objects[pagesId - 1] = [
-    Buffer.from(
-      `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageCount} >>`,
-      "ascii",
-    ),
-  ];
-
-  const chunks = [Buffer.from("%PDF-1.4\n", "ascii")];
-  const offsets = [0];
-  let cursor = chunks[0].length;
-  for (let i = 0; i < objects.length; i++) {
-    offsets.push(cursor);
-    const head = Buffer.from(`${i + 1} 0 obj\n`, "ascii");
-    const tail = Buffer.from("\nendobj\n", "ascii");
-    chunks.push(head, ...objects[i], tail);
-    cursor += head.length + tail.length + objects[i].reduce((sum, b) => sum + b.length, 0);
-  }
-  const xrefOffset = cursor;
-  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (let i = 1; i <= objects.length; i++) {
-    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-  xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  chunks.push(Buffer.from(xref, "ascii"));
-  return Buffer.concat(chunks);
-}
-
-function startRangeServer(pdfBuffer) {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const commonHeaders = {
-        "access-control-allow-origin": "*",
-        "cross-origin-resource-policy": "cross-origin",
-        "accept-ranges": "bytes",
-        "content-type": "application/pdf",
-      };
-      if (req.method === "OPTIONS") {
-        res.writeHead(204, commonHeaders);
-        res.end();
-        return;
-      }
-      if (req.method === "HEAD") {
-        res.writeHead(200, { ...commonHeaders, "content-length": String(pdfBuffer.length) });
-        res.end();
-        return;
-      }
-      const range = req.headers.range;
-      if (range?.startsWith("bytes=")) {
-        const [rawStart, rawEnd] = range.slice(6).split("-");
-        const start = Number.parseInt(rawStart, 10) || 0;
-        const end = rawEnd
-          ? Math.min(pdfBuffer.length - 1, Number.parseInt(rawEnd, 10))
-          : pdfBuffer.length - 1;
-        res.writeHead(206, {
-          ...commonHeaders,
-          "content-range": `bytes ${start}-${end}/${pdfBuffer.length}`,
-          "content-length": String(end - start + 1),
-        });
-        res.end(pdfBuffer.subarray(start, end + 1));
-        return;
-      }
-      res.writeHead(200, { ...commonHeaders, "content-length": String(pdfBuffer.length) });
-      res.end(pdfBuffer);
-    });
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address();
-      resolve({ server, url: `http://127.0.0.1:${addr.port}/highres.pdf` });
-    });
-  });
-}
 
 async function waitForServer(url, timeoutMs = 30_000) {
   const start = Date.now();
@@ -231,17 +75,45 @@ async function openFreshPage(browser, name) {
   return { context, page };
 }
 
-async function benchBrowser(name, launcher, pdf500, highResPdf, highResUrl) {
-  const browser = await launcher.launch();
+async function measureWorkerOps(page) {
+  return page.evaluate(async () => {
+    const engine = document.querySelector("vellum-viewer").getEngine();
+    const timed = async (fn) => {
+      const t0 = performance.now();
+      await fn();
+      return Math.round(performance.now() - t0);
+    };
+    const saveMs = await timed(() => engine.saveDocument());
+    const verifySignaturesMs = await timed(() => engine.verifySignatures());
+    const validateComplianceMs = await timed(() => engine.validateCompliance());
+    const optimizeMs = await timed(() => engine.optimizeDocument());
+    const convertPdfAMs = await timed(() => engine.convertToPdfA2b({ language: "ko-KR" }));
+    return { saveMs, verifySignaturesMs, validateComplianceMs, optimizeMs, convertPdfAMs };
+  });
+}
+
+async function benchBrowser(
+  name,
+  launcher,
+  pdf500Path,
+  pdf500Len,
+  highResPath,
+  highResLen,
+  highResUrl,
+) {
+  let browser;
+  try {
+    browser = await launcher.launch();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[${name}] unavailable: ${msg}`);
+    return { browser: name, unavailable: msg };
+  }
   const s1 = await openFreshPage(browser, name);
   const page = s1.page;
 
   const ttfp500Start = performance.now();
-  await page.locator("vellum-viewer #file-picker").setInputFiles({
-    name: "perf-500p.pdf",
-    mimeType: "application/pdf",
-    buffer: pdf500,
-  });
+  await page.locator("vellum-viewer #file-picker").setInputFiles(pdf500Path);
   await waitForCanvasRendered(page, 0);
   const ttfp500Ms = Math.round(performance.now() - ttfp500Start);
 
@@ -280,20 +152,19 @@ async function benchBrowser(name, launcher, pdf500, highResPdf, highResUrl) {
   await s1.context.close();
 
   const s2 = await openFreshPage(browser, name);
-  console.error(`[${name}] starting 22MB local load...`);
+  console.error(`[${name}] starting 20.6MB local load via temp file path (no CDP buffer copy)...`);
   const localStart = performance.now();
-  await s2.page.locator("vellum-viewer #file-picker").setInputFiles({
-    name: "highres-22mb.pdf",
-    mimeType: "application/pdf",
-    buffer: highResPdf,
-  });
+  await s2.page.locator("vellum-viewer #file-picker").setInputFiles(highResPath);
   await waitForCanvasRendered(s2.page, 0, 45_000);
   const highResLocalMs = Math.round(performance.now() - localStart);
   const heapHighResLocalMb = await readHeapMb(s2.page);
+
+  console.error(`[${name}] measuring 5 Worker ops on 20.6MB PDF...`);
+  const workerOps = await measureWorkerOps(s2.page);
   await s2.context.close();
 
   const s3 = await openFreshPage(browser, name);
-  console.error(`[${name}] starting 22MB HTTP 206 range load...`);
+  console.error(`[${name}] starting 20.6MB HTTP 206 range load...`);
   const rangeStart = performance.now();
   await s3.page.evaluate(async (url) => {
     await document.querySelector("vellum-viewer").loadDocument(url);
@@ -307,7 +178,7 @@ async function benchBrowser(name, launcher, pdf500, highResPdf, highResUrl) {
   return {
     browser: name,
     pdf500: {
-      sizeMb: Number((pdf500.length / (1024 * 1024)).toFixed(2)),
+      sizeMb: Number((pdf500Len / (1024 * 1024)).toFixed(2)),
       ttfpMs: ttfp500Ms,
       jumpAvgMs: Math.round(jumpMs.reduce((a, b) => a + b, 0) / jumpMs.length),
       jumpP95Ms: p95(jumpMs),
@@ -316,11 +187,12 @@ async function benchBrowser(name, launcher, pdf500, highResPdf, highResUrl) {
       heapMb: heap500Mb,
     },
     highRes: {
-      sizeMb: Number((highResPdf.length / (1024 * 1024)).toFixed(2)),
+      sizeMb: Number((highResLen / (1024 * 1024)).toFixed(2)),
       localTtfpMs: highResLocalMs,
       rangeTtfpMs: highResRangeMs,
       heapLocalMb: heapHighResLocalMb,
       heapRangeMb: heapHighResRangeMb,
+      workerOps,
     },
   };
 }
@@ -330,6 +202,11 @@ async function main() {
   const outPath = outIdx >= 0 ? process.argv[outIdx + 1] : null;
   const pdf500 = buildTextPdf(500);
   const highResPdf = buildHighResImagePdf(6, 1200, 1000);
+  const tmpDir = mkdtempSync(join(tmpdir(), "vellum-bench-"));
+  const pdf500Path = join(tmpDir, "perf-500p.pdf");
+  const highResPath = join(tmpDir, "highres-20mb.pdf");
+  writeFileSync(pdf500Path, pdf500);
+  writeFileSync(highResPath, highResPdf);
   console.error(
     `[bench] pdf500=${(pdf500.length / 1048576).toFixed(2)}MB, highRes=${(highResPdf.length / 1048576).toFixed(2)}MB`,
   );
@@ -341,25 +218,44 @@ async function main() {
     for (const [name, launcher] of [
       ["chromium", chromium],
       ["webkit", webkit],
+      ["firefox", firefox],
     ]) {
-      results.push(await benchBrowser(name, launcher, pdf500, highResPdf, highResUrl));
+      results.push(
+        await benchBrowser(
+          name,
+          launcher,
+          pdf500Path,
+          pdf500.length,
+          highResPath,
+          highResPdf.length,
+          highResUrl,
+        ),
+      );
     }
     const report = { generatedAt: new Date().toISOString(), results };
     const json = JSON.stringify(report, null, 2);
     if (outPath) writeFileSync(outPath, `${json}\n`, "utf8");
     console.log(json);
     console.log(
-      "\n| Browser | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU Canvases | Plain / Regex Search (ms) | 500p Heap (MB) | 22MB Local / Range TTFP (ms) |",
+      "\n| Browser | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU | Plain / Regex (ms) | 500p / 20.6MB Heap (MB) | Local / Range TTFP (ms) | save / verify / compliance / opt / pdfa (ms) |",
     );
-    console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const r of results) {
+      if (r.unavailable) {
+        console.log(
+          `| ${r.browser} | unavailable (${r.unavailable.split("\n")[0]}) | - | - | - | - | - | - |`,
+        );
+        continue;
+      }
+      const w = r.highRes.workerOps;
       console.log(
-        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpP95Ms} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${r.highRes.rangeTtfpMs} |`,
+        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpP95Ms} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} / ${r.highRes.heapLocalMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${r.highRes.rangeTtfpMs} | ${w.saveMs} / ${w.verifySignaturesMs} / ${w.validateComplianceMs} / ${w.optimizeMs} / ${w.convertPdfAMs} |`,
       );
     }
   } finally {
     rangeServer.close();
     viteProc?.kill("SIGTERM");
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 

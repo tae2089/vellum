@@ -3,7 +3,7 @@ import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
-import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
 import { catalogHasStructTreeRoot, extractPdfASourceMetadata } from "./pdfa-metadata.js";
 
@@ -140,7 +140,12 @@ function detectRootObjectNumber(
 ): number {
   const rootMatch = [...pdfText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)].pop();
   if (rootMatch?.[1]) return Number.parseInt(rootMatch[1], 10);
-  const catalog = objects.find((o) => /\/Type\s*\/Catalog\b/.test(decodeRawLatin1(o.bodyBytes)));
+  const catalog = objects.find((o) => {
+    const sp = splitObjectStream(o.bodyBytes);
+    return /\/Type\s*\/Catalog\b/.test(
+      decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
+    );
+  });
   return catalog?.objectNumber ?? 1;
 }
 
@@ -193,7 +198,9 @@ function serializeSourceObjects(
   let strippedActionsCount = 0;
   for (const obj of objects) {
     const isCatalog = obj.objectNumber === rootObjNum;
-    const isStandaloneJs = /\/S\s*\/JavaScript\b/.test(decodeRawLatin1(obj.bodyBytes));
+    const sp = splitObjectStream(obj.bodyBytes);
+    const dictSlice = sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes;
+    const isStandaloneJs = /\/S\s*\/JavaScript\b/.test(decodeRawLatin1(dictSlice));
     const rewritten = rewriteBodyWithSanitization(obj.bodyBytes, isCatalog ? catalogEntries : null);
     if (rewritten.strippedEncrypt) strippedEncrypt = true;
     strippedActionsCount += rewritten.strippedActionsCount;
@@ -227,17 +234,24 @@ export function convertToPdfA2b(
     );
   }
 
-  const pdfText = decodeRawLatin1(pdfBytes);
-  if (/\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(pdfText)) {
+  const trailerTail = decodeTrailerTail(pdfBytes);
+  const objects = parseIndirectObjects(pdfBytes);
+  const hasEncrypt =
+    /\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(trailerTail) ||
+    objects.some((o) => {
+      const sp = splitObjectStream(o.bodyBytes);
+      const dict = decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
+      return /\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(dict);
+    });
+  if (hasEncrypt) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot convert an encrypted PDF to PDF/A-2b without decrypting it first.",
     );
   }
 
-  const objects = parseIndirectObjects(pdfBytes);
-  const rootObjNum = detectRootObjectNumber(pdfText, objects);
-  const srcMeta = extractPdfASourceMetadata(pdfText, objects, rootObjNum);
+  const rootObjNum = detectRootObjectNumber(trailerTail, objects);
+  const srcMeta = extractPdfASourceMetadata(trailerTail, objects, rootObjNum);
   const language = (options.language ?? srcMeta.language ?? "en-US").trim() || "en-US";
   const title = options.title ?? srcMeta.title ?? "PDF/A-2b Document";
   const author = srcMeta.author;

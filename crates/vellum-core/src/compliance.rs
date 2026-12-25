@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 
 #[path = "compliance_fonts.rs"]
 mod compliance_fonts;
+#[path = "compliance_stream.rs"]
+mod compliance_stream;
+
+use compliance_stream::{extract_dict_and_xmp_bytes, find_subslice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,16 +51,6 @@ pub struct PdfComplianceReport {
     pub figure_count: usize,
     pub figure_missing_alt_count: usize,
     pub issues: Vec<ComplianceIssue>,
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from >= haystack.len() || haystack.len() - from < needle.len() {
-        return None;
-    }
-    haystack[from..]
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|rel| from + rel)
 }
 
 fn count_token(haystack: &[u8], needle: &[u8]) -> usize {
@@ -170,14 +164,16 @@ fn check_figures(pdf: &[u8], issues: &mut Vec<ComplianceIssue>) -> (usize, usize
 }
 
 fn check_pdfa_metadata(
-    pdf: &[u8],
-    lossy: &str,
+    dict_bytes: &[u8],
+    xml_bytes: &[u8],
+    xml_lossy: &str,
     issues: &mut Vec<ComplianceIssue>,
 ) -> (bool, Option<String>, Option<String>, bool) {
-    let has_xmp_metadata = count_token(pdf, b"xmpmeta") > 0 || count_token(pdf, b"xpacket") > 0;
-    let pdfa_part = extract_xml_tag_or_attr(lossy, "pdfaid:part");
-    let pdfa_conformance = extract_xml_tag_or_attr(lossy, "pdfaid:conformance");
-    let has_output_intents = contains_pdf_name(pdf, b"/OutputIntents");
+    let has_xmp_metadata =
+        count_token(xml_bytes, b"xmpmeta") > 0 || count_token(xml_bytes, b"xpacket") > 0;
+    let pdfa_part = extract_xml_tag_or_attr(xml_lossy, "pdfaid:part");
+    let pdfa_conformance = extract_xml_tag_or_attr(xml_lossy, "pdfaid:conformance");
+    let has_output_intents = contains_pdf_name(dict_bytes, b"/OutputIntents");
 
     if !has_xmp_metadata {
         issues.push(ComplianceIssue {
@@ -256,19 +252,25 @@ fn check_pdfua_structure(
 #[must_use]
 pub fn validate_pdf_compliance(pdf_bytes: &[u8]) -> PdfComplianceReport {
     let mut issues = Vec::new();
-    let lossy = String::from_utf8_lossy(pdf_bytes);
+    let (dict_bytes, xmp_bytes) = extract_dict_and_xmp_bytes(pdf_bytes);
+    let xml_slice = if xmp_bytes.is_empty() {
+        dict_bytes.as_slice()
+    } else {
+        xmp_bytes.as_slice()
+    };
+    let xml_lossy = String::from_utf8_lossy(xml_slice);
 
     let (has_xmp_metadata, pdfa_part, pdfa_conformance, has_output_intents) =
-        check_pdfa_metadata(pdf_bytes, &lossy, &mut issues);
+        check_pdfa_metadata(&dict_bytes, xml_slice, &xml_lossy, &mut issues);
     let (font_descriptor_count, embedded_font_count) =
-        compliance_fonts::check_font_embedding(pdf_bytes, &mut issues);
+        compliance_fonts::check_font_embedding(&dict_bytes, &mut issues);
     let (
         has_struct_tree_root,
         is_marked,
         has_document_lang,
         figure_count,
         figure_missing_alt_count,
-    ) = check_pdfua_structure(pdf_bytes, &mut issues);
+    ) = check_pdfua_structure(&dict_bytes, &mut issues);
 
     let archival_ok = !issues
         .iter()

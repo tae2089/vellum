@@ -23,7 +23,11 @@ import {
   searchWithRustIndex,
   setSearchIndexPage,
 } from "./search-index-bridge.js";
-import { verifyPdfSignaturesViaRust } from "./security-bridge.js";
+import {
+  enableSecurityBytesCache,
+  releaseCachedSecurityBytes,
+  verifyPdfSignaturesViaRust,
+} from "./security-bridge.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_BITMAP_BGRA = 4;
@@ -89,6 +93,7 @@ export class PdfiumRuntime {
     this.docBytesLength = bytes.byteLength;
     this.docPassword = password;
     this.storeHandle = core._vellum_rs_store_create();
+    enableSecurityBytesCache(core);
     this.searchIndexHandle = createSearchIndex(core);
     this.indexedPages.clear();
     this.rotationLoaded.clear();
@@ -310,6 +315,7 @@ export class PdfiumRuntime {
 
   close(): void {
     this.destroyFormHandle();
+    releaseCachedSecurityBytes(this.core);
     if (this.pdfium && this.docHandle) {
       this.pdfium._FPDF_CloseDocument(this.docHandle);
       this.docHandle = 0;
@@ -340,6 +346,8 @@ export class PdfiumRuntime {
     const { pdfium } = this.requireModules();
     const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
     this.destroyFormHandle();
+    releaseCachedSecurityBytes(this.core);
+    enableSecurityBytesCache(this.core);
     if (this.docHandle) pdfium._FPDF_CloseDocument(this.docHandle);
     if (this.docBytesPtr) pdfium._free(this.docBytesPtr);
     this.docHandle = docHandle;

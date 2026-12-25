@@ -37,32 +37,44 @@ function remapIndirectRefs(bodyBytes: Uint8Array, remap: ReadonlyMap<number, num
  * the canonical object number, and dropping redundant stream objects (#347).
  */
 export function deduplicatePdfStreams(objects: ParsedIndirectObject[]): StreamDedupResult {
-  const canonicalByHash = new Map<string, number>();
-  const remap = new Map<number, number>();
-  const kept: ParsedIndirectObject[] = [];
-
+  const byLength = new Map<
+    number,
+    Array<{ obj: ParsedIndirectObject; dictKey: string; payload: Uint8Array }>
+  >();
   for (const obj of objects) {
     const stream = splitObjectStream(obj.bodyBytes);
-    if (!stream) {
-      kept.push(obj);
-      continue;
-    }
-    const dictKey = normalizeDictKey(obj.bodyBytes.subarray(0, stream.dictEnd));
+    if (!stream) continue;
     const payload = obj.bodyBytes.subarray(stream.dataStart, stream.dataEnd);
-    const digest = bytesToHex(sha256Bytes(concatBytes([encodeRawLatin1(`${dictKey}\n`), payload])));
-    const canonical = canonicalByHash.get(digest);
-    if (canonical !== undefined && canonical !== obj.objectNumber) {
-      remap.set(obj.objectNumber, canonical);
-      continue;
+    const dictKey = normalizeDictKey(obj.bodyBytes.subarray(0, stream.dictEnd));
+    let bucket = byLength.get(payload.byteLength);
+    if (!bucket) {
+      bucket = [];
+      byLength.set(payload.byteLength, bucket);
     }
-    canonicalByHash.set(digest, obj.objectNumber);
-    kept.push(obj);
+    bucket.push({ obj, dictKey, payload });
+  }
+
+  const remap = new Map<number, number>();
+  for (const bucket of byLength.values()) {
+    if (bucket.length < 2) continue;
+    const canonicalByKey = new Map<string, number>();
+    for (const item of bucket) {
+      // Hash payload directly without copying dict+payload; include normalized dictKey in map key (#446, #448).
+      const compositeKey = `${item.dictKey}\n${bytesToHex(sha256Bytes(item.payload))}`;
+      const canonical = canonicalByKey.get(compositeKey);
+      if (canonical !== undefined && canonical !== item.obj.objectNumber) {
+        remap.set(item.obj.objectNumber, canonical);
+      } else {
+        canonicalByKey.set(compositeKey, item.obj.objectNumber);
+      }
+    }
   }
 
   if (remap.size === 0) {
     return { objects, deduplicatedStreamCount: 0, remap };
   }
 
+  const kept = objects.filter((obj) => !remap.has(obj.objectNumber));
   const remapped = kept.map((obj) => ({
     ...obj,
     bodyBytes: remapIndirectRefs(obj.bodyBytes, remap),
