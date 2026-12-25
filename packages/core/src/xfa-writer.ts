@@ -1,9 +1,14 @@
 import { VellumError } from "./errors.js";
+import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { assertWellFormedXml, findExactTagSpans, validateTagName } from "./xfa-xml-scan.js";
+
+export { assertWellFormedXml };
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
+const MAX_XFA_INFLATE_BYTES = 32 * 1024 * 1024;
 
 export interface SaveXfaValuesResult {
   bytes: Uint8Array;
@@ -20,27 +25,25 @@ function escapeXmlText(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-function sanitizeTagName(raw: string): string {
-  const cleaned = raw.trim().replace(/[^A-Za-z0-9_.:-]/g, "");
-  return cleaned && /^[A-Za-z_]/.test(cleaned) ? cleaned : "field";
-}
-
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function updateDataInner(dataInner: string, values: Record<string, string>): string {
   let out = dataInner;
   const additions: string[] = [];
   for (const [rawKey, rawVal] of Object.entries(values)) {
-    const key = sanitizeTagName(rawKey);
+    const key = validateTagName(rawKey);
     const escapedVal = escapeXmlText(rawVal);
-    const pairRe = new RegExp(`<${escapeRegExp(key)}(\\b[^>]*)>[\\s\\S]*?</${escapeRegExp(key)}>`);
-    const selfRe = new RegExp(`<${escapeRegExp(key)}(\\b[^>]*)/\\s*>`);
-    if (pairRe.test(out)) {
-      out = out.replace(pairRe, `<${key}$1>${escapedVal}</${key}>`);
-    } else if (selfRe.test(out)) {
-      out = out.replace(selfRe, `<${key}>${escapedVal}</${key}>`);
+    const spans = findExactTagSpans(out, key);
+    if (spans.length > 1) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Ambiguous XFA field "${key}": found ${spans.length} matching elements.`,
+      );
+    }
+    if (spans.length === 1 && spans[0]) {
+      const span = spans[0];
+      const replacement = span.selfClosing
+        ? `<${key}>${escapedVal}</${key}>`
+        : `${out.slice(span.start, span.openTagEnd)}${escapedVal}</${key}>`;
+      out = out.slice(0, span.start) + replacement + out.slice(span.end);
     } else {
       additions.push(`<${key}>${escapedVal}</${key}>`);
     }
@@ -49,57 +52,125 @@ function updateDataInner(dataInner: string, values: Record<string, string>): str
 }
 
 /**
- * Updates leaf field values inside `<xfa:data>` / `<data>` with strict XML escaping
- * while preserving surrounding XFA `<template>` and `<config>` XML (#742).
+ * Updates leaf field values inside `<xfa:data>` / `<data>` (paired or self-closing)
+ * with exact tag matching, strict XML escaping, and `$`-safe slicing (#742, #800, #822, #838–#840).
  */
 export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, string>): string {
-  const dataRe = /<((?:xfa:)?data\b[^>]*)>([\s\S]*?)<\/((?:xfa:)?data)>/i;
-  const match = dataRe.exec(xfaXml);
-  if (match?.[1] && match[3]) {
-    const inner = updateDataInner(match[2] ?? "", values);
-    return xfaXml.replace(dataRe, `<${match[1]}>${inner}</${match[3]}>`);
+  const pairedRe = /<((?:xfa:)?data)(?=[\s>])([^>]*)>([\s\S]*?)<\/\1>/i;
+  const paired = pairedRe.exec(xfaXml);
+  if (paired?.[1] && paired.index !== undefined) {
+    const tag = paired[1];
+    const attrs = paired[2] ?? "";
+    const inner = updateDataInner(paired[3] ?? "", values);
+    const updated = `<${tag}${attrs}>${inner}</${tag}>`;
+    return xfaXml.slice(0, paired.index) + updated + xfaXml.slice(paired.index + paired[0].length);
   }
+
+  const selfRe = /<((?:xfa:)?data)(?=[\s/])([^>]*)\/\s*>/i;
+  const self = selfRe.exec(xfaXml);
+  if (self?.[1] && self.index !== undefined) {
+    const tag = self[1];
+    const attrs = (self[2] ?? "").trimEnd();
+    const inner = updateDataInner("", values);
+    const updated = `<${tag}${attrs}>${inner}</${tag}>`;
+    return xfaXml.slice(0, self.index) + updated + xfaXml.slice(self.index + self[0].length);
+  }
+
   const inserted = updateDataInner("", values);
   const block = `<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
-  if (/<\/xdp:xdp>/i.test(xfaXml)) {
-    return xfaXml.replace(/<\/xdp:xdp>/i, `${block}</xdp:xdp>`);
+  const closeXdp = /<\/xdp:xdp>/i.exec(xfaXml);
+  if (closeXdp && closeXdp.index !== undefined) {
+    return xfaXml.slice(0, closeXdp.index) + block + xfaXml.slice(closeXdp.index);
   }
   return `${xfaXml}${block}`;
 }
 
-function findXfaDatasetsObjNum(pdfBytes: Uint8Array): number | null {
-  const objects = parseIndirectObjects(pdfBytes);
-  const dictMap = new Map<number, string>();
-  for (const o of objects) {
-    const sp = splitObjectStream(o.bodyBytes);
-    dictMap.set(
-      o.objectNumber,
-      decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
-    );
-  }
-  for (const dict of dictMap.values()) {
-    const arrMatch = /\/XFA\s*\[([^\]]*)\]/.exec(dict);
-    if (arrMatch?.[1]) {
-      const dsRef = /\(datasets\)\s+(\d+)\s+\d+\s+R/i.exec(arrMatch[1])?.[1];
-      if (dsRef) return Number.parseInt(dsRef, 10);
-      const anyRef = /(\d+)\s+\d+\s+R/.exec(arrMatch[1])?.[1];
-      if (anyRef) return Number.parseInt(anyRef, 10);
-    }
-    const singleRef = /\/XFA\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
-    if (singleRef) return Number.parseInt(singleRef, 10);
-  }
-  return null;
+function parseFilterList(dict: string): string[] {
+  const arr = /\/Filter\s*\[([^\]]*)\]/.exec(dict)?.[1];
+  if (arr !== undefined) return [...arr.matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1] ?? "");
+  const single = /\/Filter\s*\/([A-Za-z0-9]+)/.exec(dict)?.[1];
+  return single ? [single] : [];
 }
 
-/** Extracts the UTF-8 XML payload of the primary `/XFA` (or `datasets`) stream in a PDF (#742). */
-export function extractXfaXmlFromPdf(pdfBytes: Uint8Array): string | null {
-  const targetNum = findXfaDatasetsObjNum(pdfBytes);
-  if (targetNum === null) return null;
-  const obj = parseIndirectObjects(pdfBytes).find((o) => o.objectNumber === targetNum);
+function decodeXfaStreamBytes(dict: string, rawBytes: Uint8Array): string {
+  const filters = parseFilterList(dict);
+  if (filters.length === 0) return utf8Dec.decode(rawBytes);
+  if (filters.length === 1 && (filters[0] === "FlateDecode" || filters[0] === "Fl")) {
+    const inflated = zlibInflateSync(rawBytes, MAX_XFA_INFLATE_BYTES);
+    if (!inflated) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Failed to decompress FlateDecode /XFA stream.",
+      );
+    }
+    return utf8Dec.decode(inflated);
+  }
+  throw new VellumError(
+    "PAGE_OPERATION_FAILED",
+    `Unsupported /XFA stream filter: /${filters.join(", /")}.`,
+  );
+}
+
+function findXfaStreamObjNums(pdfBytes: Uint8Array): {
+  datasetsObj: number | null;
+  allObjs: number[];
+} {
+  const objects = parseIndirectObjects(pdfBytes);
+  for (const o of objects) {
+    const sp = splitObjectStream(o.bodyBytes);
+    const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
+    const arrMatch = /\/XFA\s*\[([^\]]*)\]/.exec(dict);
+    if (arrMatch?.[1]) {
+      const allObjs = [...arrMatch[1].matchAll(/(\d+)\s+\d+\s+R/g)]
+        .map((m) => Number.parseInt(m[1] ?? "0", 10))
+        .filter((n) => n > 0);
+      const dsRef = /\(datasets\)\s+(\d+)\s+\d+\s+R/i.exec(arrMatch[1])?.[1];
+      const datasetsObj = dsRef ? Number.parseInt(dsRef, 10) : (allObjs[0] ?? null);
+      return { datasetsObj, allObjs };
+    }
+    const singleRef = /\/XFA\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
+    if (singleRef) {
+      const num = Number.parseInt(singleRef, 10);
+      return { datasetsObj: num, allObjs: [num] };
+    }
+  }
+  return { datasetsObj: null, allObjs: [] };
+}
+
+function readXfaPacketXml(
+  objects: ReturnType<typeof parseIndirectObjects>,
+  targetNum: number,
+): string | null {
+  let obj: (typeof objects)[number] | undefined;
+  for (const candidate of objects) {
+    if (candidate.objectNumber === targetNum) obj = candidate;
+  }
   if (!obj) return null;
   const sp = splitObjectStream(obj.bodyBytes);
   if (!sp) return null;
-  return utf8Dec.decode(obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd));
+  const dict = decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd));
+  const raw = obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd);
+  return decodeXfaStreamBytes(dict, raw);
+}
+
+/** Extracts the UTF-8 XML payload of the primary `/XFA` (or `datasets`) stream (#742, #800). */
+export function extractXfaXmlFromPdf(pdfBytes: Uint8Array): string | null {
+  const { datasetsObj } = findXfaStreamObjNums(pdfBytes);
+  if (datasetsObj === null) return null;
+  return readXfaPacketXml(parseIndirectObjects(pdfBytes), datasetsObj);
+}
+
+/** Extracts and concatenates all `/XFA` packet streams (template, datasets, etc.) (#800, #823). */
+export function extractAllXfaXmlFromPdf(pdfBytes: Uint8Array): string | null {
+  const { allObjs } = findXfaStreamObjNums(pdfBytes);
+  if (allObjs.length === 0) return null;
+  const objects = parseIndirectObjects(pdfBytes);
+  const parts: string[] = [];
+  for (const objNum of allObjs) {
+    const xml = readXfaPacketXml(objects, objNum);
+    if (xml) parts.push(xml);
+  }
+  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 function appendUpdatedXfaStream(
@@ -149,21 +220,22 @@ function appendUpdatedXfaStream(
 
 /**
  * Updates XFA `<xfa:datasets>` field values inside a PDF using a non-destructive
- * incremental PDF update so reloading with `detectXfaInPdf` preserves edits (#742).
+ * incremental PDF update after decompressing and validating XML well-formedness (#742, #800).
  */
 export function saveXfaValuesToPdf(
   pdfBytes: Uint8Array,
   values: Record<string, string>,
 ): SaveXfaValuesResult {
-  const targetNum = findXfaDatasetsObjNum(pdfBytes);
-  if (targetNum === null) {
+  const { datasetsObj } = findXfaStreamObjNums(pdfBytes);
+  if (datasetsObj === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No /XFA datasets stream found in PDF.");
   }
-  const currentXml = extractXfaXmlFromPdf(pdfBytes);
+  const currentXml = readXfaPacketXml(parseIndirectObjects(pdfBytes), datasetsObj);
   if (currentXml === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Unable to read /XFA XML stream payload.");
   }
   const updatedXml = updateXfaDatasetsXml(currentXml, values);
-  const bytes = appendUpdatedXfaStream(pdfBytes, targetNum, utf8Enc.encode(updatedXml));
-  return { bytes, updatedXml, updatedObjectNumber: targetNum };
+  assertWellFormedXml(updatedXml);
+  const bytes = appendUpdatedXfaStream(pdfBytes, datasetsObj, utf8Enc.encode(updatedXml));
+  return { bytes, updatedXml, updatedObjectNumber: datasetsObj };
 }

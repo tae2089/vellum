@@ -1,0 +1,265 @@
+import type { FormBuilderFieldType, FormFieldDraft } from "./form-builder.js";
+import { resolveOrderedPageObjNums, resolvePageGeometry } from "./form-pdf-geometry.js";
+import { appendAcroFormFieldsToPdf } from "./form-pdf-writer.js";
+import { concatBytes } from "./pdf-crypto.js";
+import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { parseXfaXml, type XfaFieldItem, type XfaFieldType } from "./xfa-parser.js";
+import { extractAllXfaXmlFromPdf } from "./xfa-writer.js";
+
+const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+const GRID_COLS = 2;
+const GRID_ROWS_PER_PAGE = 10;
+const GRID_PER_PAGE = GRID_COLS * GRID_ROWS_PER_PAGE;
+
+export interface XfaToAcroFormResult {
+  bytes: Uint8Array;
+  convertedCount: number;
+  warnings: string[];
+}
+
+interface PageSize {
+  width: number;
+  height: number;
+}
+
+function mapXfaType(xfaType: XfaFieldType): FormBuilderFieldType {
+  if (xfaType === "checkbox") return "checkbox";
+  if (xfaType === "choice") return "select";
+  if (xfaType === "signature") return "signature";
+  return "text";
+}
+
+function buildObjectDictMap(pdfBytes: Uint8Array): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const obj of parseIndirectObjects(pdfBytes)) {
+    const sp = splitObjectStream(obj.bodyBytes);
+    map.set(
+      obj.objectNumber,
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
+    );
+  }
+  return map;
+}
+
+function readExistingPageSizes(pdfBytes: Uint8Array): PageSize[] {
+  const tail = decodeTrailerTail(pdfBytes);
+  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
+  const objMap = buildObjectDictMap(pdfBytes);
+  try {
+    const pageNums = resolveOrderedPageObjNums(rootObjNum, objMap);
+    return pageNums.map((num) => {
+      const box = resolvePageGeometry(num, objMap, { width: 612, height: 792 }).box;
+      return { width: box.width, height: box.height };
+    });
+  } catch {
+    return [{ width: 612, height: 792 }];
+  }
+}
+
+function writeRewrittenObj(
+  obj: ReturnType<typeof parseIndirectObjects>[number],
+  pagesObjNum: number,
+  newPageIds: readonly number[],
+  chunks: Uint8Array[],
+): number {
+  const sp = splitObjectStream(obj.bodyBytes);
+  let rawDict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+  rawDict = stripBalancedPdfDictEntry(rawDict, "/XFA").text;
+  if (obj.objectNumber === pagesObjNum && newPageIds.length > 0) {
+    rawDict = appendKidsToPagesDict(rawDict, newPageIds);
+  }
+  const rawStream = sp ? obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd) : null;
+  const head = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n${rawDict}`);
+  chunks.push(head);
+  let written = head.byteLength;
+  if (rawStream !== null) {
+    const sHead = encodeRawLatin1("\nstream\n");
+    const sTail = encodeRawLatin1("\nendstream\nendobj\n");
+    chunks.push(sHead, rawStream, sTail);
+    written += sHead.byteLength + rawStream.byteLength + sTail.byteLength;
+  } else {
+    const end = encodeRawLatin1("\nendobj\n");
+    chunks.push(end);
+    written += end.byteLength;
+  }
+  return written;
+}
+
+function stripXfaAndAppendPages(
+  pdfBytes: Uint8Array,
+  extraPages: number,
+  extraSize: PageSize,
+): Uint8Array {
+  const tail = decodeTrailerTail(pdfBytes);
+  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
+  const objects = parseIndirectObjects(pdfBytes);
+  const chunks: Uint8Array[] = [PDF_HEADER];
+  const offsets = new Map<number, number>();
+  let cursor = PDF_HEADER.byteLength;
+  let maxId = Math.max(rootObjNum, ...objects.map((o) => o.objectNumber));
+
+  const dictMap = buildObjectDictMap(pdfBytes);
+  const pagesObjNum = Number.parseInt(
+    /\/Pages\s+(\d+)\s+\d+\s+R/.exec(dictMap.get(rootObjNum) ?? "")?.[1] ?? "0",
+    10,
+  );
+  const newPageIds: number[] = [];
+  if (extraPages > 0 && pagesObjNum > 0) {
+    for (let i = 0; i < extraPages; i++) {
+      maxId += 1;
+      newPageIds.push(maxId);
+    }
+  }
+
+  for (const obj of objects) {
+    offsets.set(obj.objectNumber, cursor);
+    cursor += writeRewrittenObj(obj, pagesObjNum, newPageIds, chunks);
+  }
+
+  for (const newId of newPageIds) {
+    offsets.set(newId, cursor);
+    const buf = encodeRawLatin1(
+      `${newId} 0 obj\n<< /Type /Page /Parent ${pagesObjNum} 0 R /MediaBox [0 0 ${extraSize.width} ${extraSize.height}] >>\nendobj\n`,
+    );
+    chunks.push(buf);
+    cursor += buf.byteLength;
+  }
+
+  const size = Math.max(maxId, ...offsets.keys()) + 1;
+  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
+  for (let i = 1; i < size; i++) {
+    const off = offsets.get(i);
+    lines.push(
+      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
+    );
+  }
+  lines.push(`trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${cursor}\n%%EOF\n`);
+  chunks.push(encodeRawLatin1(lines.join("")));
+  return concatBytes(chunks);
+}
+
+function appendKidsToPagesDict(pagesDict: string, newPageIds: readonly number[]): string {
+  const refs = newPageIds.map((id) => `${id} 0 R`).join(" ");
+  let next = pagesDict.replace(/\/Kids\s*\[([\s\S]*?)\]/, (_m, inner: string) => {
+    const prev = inner.trim();
+    return `/Kids [${prev ? `${prev} ` : ""}${refs}]`;
+  });
+  const countMatch = /\/Count\s+(\d+)/.exec(next);
+  if (countMatch?.[1]) {
+    const total = Number.parseInt(countMatch[1], 10) + newPageIds.length;
+    next = next.replace(/\/Count\s+\d+/, `/Count ${total}`);
+  }
+  return next;
+}
+
+function clampNorm(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function buildFieldRect(
+  field: XfaFieldItem,
+  fallbackSlot: number,
+  pageSizes: readonly PageSize[],
+): { pageIndex: number; rect: FormFieldDraft["rect"]; usedFallback: boolean } {
+  const hasGeom =
+    field.xPt !== undefined &&
+    field.yPt !== undefined &&
+    field.widthPt !== undefined &&
+    field.heightPt !== undefined &&
+    field.widthPt > 0 &&
+    field.heightPt > 0;
+  if (hasGeom) {
+    const pageIndex = Math.max(0, field.pageIndex ?? 0);
+    const sz = pageSizes[pageIndex] ?? pageSizes.at(-1) ?? { width: 612, height: 792 };
+    const width = clampNorm((field.widthPt ?? 120) / sz.width, 0.02, 1);
+    const height = clampNorm((field.heightPt ?? 24) / sz.height, 0.02, 1);
+    const left = clampNorm((field.xPt ?? 0) / sz.width, 0, 1 - width);
+    const top = clampNorm((field.yPt ?? 0) / sz.height, 0, 1 - height);
+    return { pageIndex, rect: { left, top, width, height }, usedFallback: false };
+  }
+  const pageIndex = Math.floor(fallbackSlot / GRID_PER_PAGE);
+  const slotOnPage = fallbackSlot % GRID_PER_PAGE;
+  const col = slotOnPage % GRID_COLS;
+  const row = Math.floor(slotOnPage / GRID_COLS);
+  return {
+    pageIndex,
+    rect: { left: col === 0 ? 0.08 : 0.52, top: 0.08 + row * 0.085, width: 0.38, height: 0.055 },
+    usedFallback: true,
+  };
+}
+
+function buildChoiceOptions(
+  field: XfaFieldItem,
+  defaultValue: string,
+  warnings: string[],
+): string[] {
+  if (field.options && field.options.length > 0) {
+    const opts = [...field.options];
+    if (defaultValue && !opts.includes(defaultValue)) opts.unshift(defaultValue);
+    return opts;
+  }
+  warnings.push(`Choice field "${field.name}" had no XFA <items>; defaulted to single option.`);
+  return [defaultValue || "Option 1"];
+}
+
+/**
+ * Converts an XFA PDF into a standard static AcroForm PDF by preserving XFA coordinates,
+ * choice list options, multi-page overflow, and original `/XFA` when no fields are found (#800, #823).
+ */
+export function convertXfaToAcroFormPdf(
+  pdfBytes: Uint8Array,
+  overrides: Record<string, string> = {},
+): XfaToAcroFormResult {
+  const xml = extractAllXfaXmlFromPdf(pdfBytes);
+  const parsed = xml ? parseXfaXml(xml) : { isXfa: false, fields: [] };
+  if (parsed.fields.length === 0) {
+    return {
+      bytes: pdfBytes,
+      convertedCount: 0,
+      warnings: ["No convertible XFA fields found; original /XFA preserved."],
+    };
+  }
+
+  const warnings: string[] = [];
+  const baseSizes = readExistingPageSizes(pdfBytes);
+  const lastSize = baseSizes.at(-1) ?? { width: 612, height: 792 };
+  let fallbackCount = 0;
+  let maxPageIdx = baseSizes.length - 1;
+
+  const drafts: FormFieldDraft[] = parsed.fields.map((field, idx) => {
+    const layout = buildFieldRect(field, fallbackCount, baseSizes);
+    if (layout.usedFallback) fallbackCount += 1;
+    maxPageIdx = Math.max(maxPageIdx, layout.pageIndex);
+    const defaultValue = overrides[field.name] ?? field.value;
+    const base: FormFieldDraft = {
+      id: `xfa-${idx + 1}`,
+      pageIndex: layout.pageIndex,
+      type: mapXfaType(field.type),
+      name: field.name || `field_${idx + 1}`,
+      rect: layout.rect,
+      defaultValue,
+    };
+    if (field.type === "choice") {
+      base.options = buildChoiceOptions(field, defaultValue, warnings);
+    }
+    return base;
+  });
+
+  if (fallbackCount > 0) {
+    warnings.push(
+      `Placed ${fallbackCount} XFA field(s) using automatic 2-column grid layout (no coordinates in template).`,
+    );
+  }
+  const extraPages = Math.max(0, maxPageIdx + 1 - baseSizes.length);
+  if (extraPages > 0) {
+    warnings.push(`Added ${extraPages} overflow page(s) to fit converted XFA fields.`);
+  }
+  const pageSizes = [...baseSizes];
+  for (let i = 0; i < extraPages; i++) pageSizes.push({ ...lastSize });
+
+  const stripped = stripXfaAndAppendPages(pdfBytes, extraPages, lastSize);
+  const bytes = appendAcroFormFieldsToPdf(stripped, drafts, pageSizes);
+  return { bytes, convertedCount: drafts.length, warnings };
+}

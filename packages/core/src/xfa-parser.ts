@@ -1,4 +1,5 @@
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { extractXfaChoiceOptions, parseXfaFieldGeometry } from "./xfa-template-meta.js";
 
 export type XfaFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
 
@@ -8,6 +9,12 @@ export interface XfaFieldItem {
   value: string;
   type: XfaFieldType;
   readOnly: true;
+  xPt?: number;
+  yPt?: number;
+  widthPt?: number;
+  heightPt?: number;
+  pageIndex?: number;
+  options?: string[];
 }
 
 export interface XfaDocumentResult {
@@ -130,7 +137,7 @@ function parseDatasetIndex(xml: string): DatasetIndex {
 
   const stack: DatasetFrame[] = [];
   const rootCounts = new Map<string, number>();
-  const tokenRe = /<(\/)?([A-Za-z_][\w.:-]*)\b([^>]*)>|([^<]+)/g;
+  const tokenRe = /<(\/)?([\p{L}_:][\p{L}\p{N}_.:-]*)(?=[\s/>])([^>]*)>|([^<]+)/gu;
 
   for (const m of dataBlock.matchAll(tokenRe)) {
     if (m[4] !== undefined) {
@@ -157,13 +164,21 @@ interface TemplateField {
   type: XfaFieldType;
   indexedPath: string;
   unindexedPath: string;
+  xPt?: number;
+  yPt?: number;
+  widthPt?: number;
+  heightPt?: number;
+  pageIndex?: number;
+  options?: string[];
 }
 
 function buildTemplateField(
   name: string,
+  attrs: string,
   body: string,
   subformStack: readonly { name: string; index: number }[],
   fieldIndex: number,
+  pageIndex?: number,
 ): TemplateField {
   const caption = extractFirstTagText(body, "caption") || name;
   const valueBody = body
@@ -182,7 +197,19 @@ function buildTemplateField(
     `${name}[${fieldIndex}]`,
   ].join("/");
   const unindexedPath = [...namedAncestors.map((s) => s.name), name].join("/");
-  return { name, caption, inlineValue, type: inferXfaFieldType(body), indexedPath, unindexedPath };
+  const geom = parseXfaFieldGeometry(attrs, pageIndex);
+  const type = inferXfaFieldType(body);
+  const options = type === "choice" ? extractXfaChoiceOptions(body) : undefined;
+  return {
+    name,
+    caption,
+    inlineValue,
+    type,
+    indexedPath,
+    unindexedPath,
+    ...geom,
+    ...(options ? { options } : {}),
+  };
 }
 
 type SubformFrame = { name: string; index: number; childCounts: Map<string, number> };
@@ -204,7 +231,9 @@ function parseTemplateFields(xml: string): TemplateField[] {
   const fields: TemplateField[] = [];
   const subformStack: SubformFrame[] = [];
   const rootCounts = new Map<string, number>();
-  const re = /<(\/)?subform\b([^>]*)>|<field\b([^>]*)>([\s\S]*?)<\/field>/gi;
+  let pageAreaCount = 0;
+  let explicitPageIndex: number | undefined;
+  const re = /<(\/)?subform\b([^>]*)>|<pageArea\b[^>]*>|<field\b([^>]*)>([\s\S]*?)<\/field>/gi;
 
   for (const m of xml.matchAll(re)) {
     if (m[3] !== undefined && m[4] !== undefined) {
@@ -213,7 +242,10 @@ function parseTemplateFields(xml: string): TemplateField[] {
       const counts = subformStack.at(-1)?.childCounts ?? rootCounts;
       const idx = counts.get(name) ?? 0;
       counts.set(name, idx + 1);
-      fields.push(buildTemplateField(name, m[4], subformStack, idx));
+      fields.push(buildTemplateField(name, m[3], m[4], subformStack, idx, explicitPageIndex));
+    } else if (m[0]?.toLowerCase().startsWith("<pagearea")) {
+      explicitPageIndex = pageAreaCount;
+      pageAreaCount += 1;
     } else if (m[1] === "/") {
       subformStack.pop();
     } else {
@@ -221,6 +253,23 @@ function parseTemplateFields(xml: string): TemplateField[] {
     }
   }
   return fields;
+}
+
+function toFieldItem(tf: TemplateField, value: string): XfaFieldItem {
+  const item: XfaFieldItem = {
+    name: tf.name,
+    caption: tf.caption,
+    value,
+    type: tf.type,
+    readOnly: true,
+  };
+  if (tf.xPt !== undefined) item.xPt = tf.xPt;
+  if (tf.yPt !== undefined) item.yPt = tf.yPt;
+  if (tf.widthPt !== undefined) item.widthPt = tf.widthPt;
+  if (tf.heightPt !== undefined) item.heightPt = tf.heightPt;
+  if (tf.pageIndex !== undefined) item.pageIndex = tf.pageIndex;
+  if (tf.options !== undefined) item.options = tf.options;
+  return item;
 }
 
 function findMatchingLeavesBySuffix(templatePath: string, ds: DatasetIndex): DataLeaf[] {
@@ -244,15 +293,7 @@ function resolveTemplateFieldValues(
   if (exactIndexed) {
     usedLeafPaths.add(exactIndexed.indexedPath);
     return {
-      items: [
-        {
-          name: tf.name,
-          caption: tf.caption,
-          value: exactIndexed.value,
-          type: tf.type,
-          readOnly: true,
-        },
-      ],
+      items: [toFieldItem(tf, exactIndexed.value)],
       ambiguous: false,
     };
   }
@@ -263,18 +304,12 @@ function resolveTemplateFieldValues(
     if ((templatePathCount.get(tf.unindexedPath) ?? 0) === 1) {
       for (const leaf of pathMatches) usedLeafPaths.add(leaf.indexedPath);
       return {
-        items: pathMatches.map((leaf) => ({
-          name: tf.name,
-          caption: tf.caption,
-          value: leaf.value,
-          type: tf.type,
-          readOnly: true,
-        })),
+        items: pathMatches.map((leaf) => toFieldItem(tf, leaf.value)),
         ambiguous: false,
       };
     }
     return {
-      items: [{ name: tf.name, caption: tf.caption, value: "", type: tf.type, readOnly: true }],
+      items: [toFieldItem(tf, "")],
       ambiguous: true,
     };
   }
@@ -284,29 +319,19 @@ function resolveTemplateFieldValues(
   if (byLeaf.length === 1 && byLeaf[0]) {
     usedLeafPaths.add(byLeaf[0].indexedPath);
     return {
-      items: [
-        {
-          name: tf.name,
-          caption: tf.caption,
-          value: byLeaf[0].value,
-          type: tf.type,
-          readOnly: true,
-        },
-      ],
+      items: [toFieldItem(tf, byLeaf[0].value)],
       ambiguous: false,
     };
   }
   if (byLeaf.length > 1) {
     return {
-      items: [{ name: tf.name, caption: tf.caption, value: "", type: tf.type, readOnly: true }],
+      items: [toFieldItem(tf, "")],
       ambiguous: true,
     };
   }
 
   return {
-    items: [
-      { name: tf.name, caption: tf.caption, value: tf.inlineValue, type: tf.type, readOnly: true },
-    ],
+    items: [toFieldItem(tf, tf.inlineValue)],
     ambiguous: false,
   };
 }
