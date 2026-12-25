@@ -118,6 +118,10 @@ export interface PdfiumModule {
   _FPDFFormObj_CountObjects(formObj: number): number;
   _FPDFFormObj_GetObject(formObj: number, index: number): number;
   _FPDFFormObj_RemoveObject(formObj: number, pageObj: number): number;
+  _FPDFPageObj_GetClipPath?(obj: number): number;
+  _FPDFClipPath_CountPaths?(clipPath: number): number;
+  _FPDFPageObj_HasTransparency?(obj: number): number;
+  _FPDFPage_InsertObjectAtIndex?(page: number, pageObj: number, index: number): void;
   _FPDF_SaveAsCopy(doc: number, fileWritePtr: number, flags: number): number;
   _FPDFPage_CountObjects(page: number): number;
   _FPDFPage_GetObject(page: number, index: number): number;

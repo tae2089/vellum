@@ -2,9 +2,9 @@ import {
   hasPdfByteToken,
   hasTrailerEncryptBytes,
   type ParsedIndirectObject,
-  parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { hasObjStmToken, parseAllPdfObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface PdfAttachment {
@@ -138,6 +138,40 @@ async function decodeAttachmentStream(
   return { data: rawBytes, compressed: true };
 }
 
+async function parseSingleAttachment(
+  obj: ParsedIndirectObject,
+  objMap: ReadonlyMap<number, ParsedIndirectObject>,
+): Promise<PdfAttachment | null> {
+  if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
+  const body = decodeRawLatin1(obj.bodyBytes);
+  if (!body.includes("/Filespec") && !body.includes("/EF")) return null;
+  const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
+  if (!efMatch?.[1]) return null;
+  const streamObjNum = Number.parseInt(efMatch[1], 10);
+  const streamObj = objMap.get(streamObjNum);
+  const split = streamObj ? splitObjectStream(streamObj.bodyBytes) : null;
+  if (!streamObj || !split) return null;
+  const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
+  const rawBytes = streamObj.bodyBytes.slice(split.dataStart, split.dataEnd);
+  const fileName =
+    readPdfStringField(body, "UF") ||
+    readPdfStringField(body, "F") ||
+    `attachment-${streamObjNum}.bin`;
+  const description = readPdfStringField(body, "Desc");
+  const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
+  const mimeType = subtypeMatch?.[1] ? decodePdfName(subtypeMatch[1]) : "application/octet-stream";
+  const { data, compressed } = await decodeAttachmentStream(header, rawBytes);
+  return {
+    id: `att-${streamObjNum}`,
+    fileName,
+    mimeType,
+    size: data.byteLength,
+    description,
+    data,
+    compressed,
+  };
+}
+
 /**
  * Extracts embedded PDF attachments using the latest indirect object definitions
  * across incremental updates (#498) and decodes `/Filter` arrays properly (#499).
@@ -145,51 +179,17 @@ async function decodeAttachmentStream(
 export async function extractPdfAttachments(bytes: Uint8Array): Promise<PdfAttachment[]> {
   // Never emit garbled ciphertext attachment names/data from encrypted raw bytes (#534).
   if (hasTrailerEncryptBytes(bytes)) return [];
-  if (!hasPdfByteToken(bytes, "/EF")) return [];
+  // Do not bail out early when /ObjStm is present: /EF may live inside a compressed object stream (#887).
+  if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return [];
   const objMap = new Map<number, ParsedIndirectObject>();
-  for (const obj of parseIndirectObjects(bytes)) {
+  for (const obj of parseAllPdfObjects(bytes)) {
     objMap.set(obj.objectNumber, obj);
   }
-
   const attachments: PdfAttachment[] = [];
   for (const obj of objMap.values()) {
-    if (!hasPdfByteToken(obj.bodyBytes, "/EF")) continue;
-    const body = decodeRawLatin1(obj.bodyBytes);
-    if (!body.includes("/Filespec") && !body.includes("/EF")) continue;
-    const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
-    if (!efMatch?.[1]) continue;
-
-    const streamObjNum = Number.parseInt(efMatch[1], 10);
-    const streamObj = objMap.get(streamObjNum);
-    if (!streamObj) continue;
-
-    const split = splitObjectStream(streamObj.bodyBytes);
-    if (!split) continue;
-
-    const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
-    const rawBytes = streamObj.bodyBytes.slice(split.dataStart, split.dataEnd);
-    const fileName =
-      readPdfStringField(body, "UF") ||
-      readPdfStringField(body, "F") ||
-      `attachment-${streamObjNum}.bin`;
-    const description = readPdfStringField(body, "Desc");
-    const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
-    const mimeType = subtypeMatch?.[1]
-      ? decodePdfName(subtypeMatch[1])
-      : "application/octet-stream";
-
-    const { data, compressed } = await decodeAttachmentStream(header, rawBytes);
-    attachments.push({
-      id: `att-${streamObjNum}`,
-      fileName,
-      mimeType,
-      size: data.byteLength,
-      description,
-      data,
-      compressed,
-    });
+    const att = await parseSingleAttachment(obj, objMap);
+    if (att) attachments.push(att);
   }
-
   return attachments;
 }
 

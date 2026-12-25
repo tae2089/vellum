@@ -1,11 +1,17 @@
 import { VellumError } from "../errors.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { pdfBoxesIntersect } from "./pdfium-redaction.js";
+import { redactImageObjectWithMatrix } from "./pdfium-redaction-image.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
+import { redactTextObjectPartially } from "./pdfium-redaction-partial.js";
+import { isSimpleStructuralPath } from "./pdfium-redaction-path.js";
 import { readSafeCharBox } from "./pdfium-redaction-text.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
+const FPDF_PAGEOBJ_TEXT = 1;
+const FPDF_PAGEOBJ_PATH = 2;
+const FPDF_PAGEOBJ_IMAGE = 3;
 const FPDF_PAGEOBJ_FORM = 5;
 const MAX_FORM_DEPTH = 32;
 
@@ -113,6 +119,7 @@ interface LeafEntry {
   child: number;
   parentMatrix: Matrix6;
   localMatrix: Matrix6 | null;
+  pageBox: PdfBox | null;
   hit: boolean;
 }
 
@@ -155,15 +162,43 @@ function collectFormLeaves(
     const localMatrix = readObjectMatrix(pdfium, child, matrixPtr);
     const pageBox = rawBox ? transformPdfBox(rawBox, parentMatrix) : null;
     const hit = pageBox ? boxes.some((target) => pdfBoxesIntersect(pageBox, target)) : false;
-    out.push({ ownerForm: formObj, child, parentMatrix, localMatrix, hit });
+    out.push({ ownerForm: formObj, child, parentMatrix, localMatrix, pageBox, hit });
   }
 }
 
-function hoistSurvivingLeaf(
+function formHasClipOrTransparency(pdfium: PdfiumModule, formObj: number): boolean {
+  if (pdfium._FPDFPageObj_HasTransparency?.(formObj) === 1) return true;
+  const clip = pdfium._FPDFPageObj_GetClipPath?.(formObj);
+  return Boolean(clip && (pdfium._FPDFClipPath_CountPaths?.(clip) ?? 0) > 0);
+}
+
+function redactHitLeafAction(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  entry: LeafEntry,
+  boxes: PdfBox[],
+): "keep" | "partial" | "remove" {
+  if (!entry.pageBox) return "remove";
+  const t = pdfium._FPDFPageObj_GetType(entry.child);
+  if (t === FPDF_PAGEOBJ_PATH && isSimpleStructuralPath(pdfium, entry.child, entry.pageBox, boxes))
+    return "keep";
+  if (t === FPDF_PAGEOBJ_TEXT) {
+    const r = redactTextObjectPartially(pdfium, textPage, entry.child, entry.pageBox, boxes, 0, 0);
+    return r === "untouched" ? "keep" : r === "redacted" ? "partial" : "remove";
+  }
+  if (t === FPDF_PAGEOBJ_IMAGE) {
+    const r = redactImageObjectWithMatrix(pdfium, entry.child, entry.pageBox, boxes, 0, 0);
+    return r === "untouched" ? "keep" : r === "redacted" ? "partial" : "remove";
+  }
+  return "remove";
+}
+
+function hoistSurvivingLeafAt(
   pdfium: PdfiumModule,
   page: number,
   entry: LeafEntry,
   matrixPtr: number,
+  insertIndex: number | undefined,
 ): boolean {
   if (!pdfium._FPDFFormObj_RemoveObject(entry.ownerForm, entry.child)) {
     return false;
@@ -179,14 +214,87 @@ function hoistSurvivingLeaf(
     const [a, b, c, d, e, f] = entry.parentMatrix;
     pdfium._FPDFPageObj_Transform(entry.child, a, b, c, d, e, f);
   }
-  pdfium._FPDFPage_InsertObject(page, entry.child);
+  if (insertIndex !== undefined && typeof pdfium._FPDFPage_InsertObjectAtIndex === "function") {
+    pdfium._FPDFPage_InsertObjectAtIndex(page, entry.child, insertIndex);
+  } else {
+    pdfium._FPDFPage_InsertObject(page, entry.child);
+  }
   return true;
 }
 
+function redactFormInPlace(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  leaves: readonly LeafEntry[],
+  boxes: PdfBox[],
+): { removed: number; anyKept: boolean } {
+  let removed = 0;
+  let anyKept = false;
+  for (const leaf of leaves) {
+    if (!leaf.hit) {
+      anyKept = true;
+      continue;
+    }
+    const action = redactHitLeafAction(pdfium, textPage, leaf, boxes);
+    if (action === "keep") {
+      anyKept = true;
+      continue;
+    }
+    if (action === "partial") {
+      removed += 1;
+      anyKept = true;
+      continue;
+    }
+    if (pdfium._FPDFFormObj_RemoveObject(leaf.ownerForm, leaf.child)) {
+      pdfium._FPDFPageObj_Destroy(leaf.child);
+      removed += 1;
+    }
+  }
+  return { removed, anyKept };
+}
+
+function hoistFormLeavesAt(
+  pdfium: PartialRedactPdfiumModule,
+  page: number,
+  formObj: number,
+  leaves: readonly LeafEntry[],
+  boxes: PdfBox[],
+  matrixPtr: number,
+  textPage: number,
+  formIndex?: number,
+): number {
+  let removedCount = 0;
+  let insertIdx = formIndex;
+  for (const leaf of leaves) {
+    if (leaf.hit) {
+      const action = redactHitLeafAction(pdfium, textPage, leaf, boxes);
+      if (action === "remove") {
+        removedCount += 1;
+        continue;
+      }
+      if (action === "partial") removedCount += 1;
+    }
+    if (!hoistSurvivingLeafAt(pdfium, page, leaf, matrixPtr, insertIdx)) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Failed to preserve non-redacted object inside Form XObject.",
+      );
+    }
+    if (insertIdx !== undefined) insertIdx += 1;
+  }
+  if (!pdfium._FPDFPage_RemoveObject(page, formObj)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Failed to remove Form XObject during redaction.",
+    );
+  }
+  pdfium._FPDFPageObj_Destroy(formObj);
+  return removedCount;
+}
+
 /**
- * Redacts a top-level Form XObject without mutating its shared XObject stream (#572).
- * If any descendant hits a redaction box, hoists surviving leaf objects directly onto
- * the page with composed page-space matrices, then removes and destroys the form wrapper.
+ * Redacts a top-level Form XObject preserving z-order, clip paths, transparency, structural
+ * backgrounds, and partial text inside the form (#572, #878).
  */
 export function redactFormObject(
   pdfium: PdfiumModule,
@@ -194,6 +302,8 @@ export function redactFormObject(
   formObj: number,
   boxes: PdfBox[],
   boundsPtr: number,
+  formIndex?: number,
+  textPage = 0,
 ): { handled: boolean; removed: number } {
   const childCount = pdfium._FPDFFormObj_CountObjects(formObj);
   if (childCount <= 0) {
@@ -204,26 +314,28 @@ export function redactFormObject(
     const formMatrix = readObjectMatrix(pdfium, formObj, matrixPtr) ?? IDENTITY_MATRIX;
     const leaves: LeafEntry[] = [];
     collectFormLeaves(pdfium, formObj, formMatrix, boxes, boundsPtr, matrixPtr, leaves, 0);
-    const removedCount = leaves.filter((leaf) => leaf.hit).length;
-    if (removedCount === 0) {
+    if (!leaves.some((leaf) => leaf.hit)) {
       return { handled: true, removed: 0 };
     }
-    const survivors = leaves.filter((leaf) => !leaf.hit);
-    for (const survivor of survivors) {
-      if (!hoistSurvivingLeaf(pdfium, page, survivor, matrixPtr)) {
-        throw new VellumError(
-          "PAGE_OPERATION_FAILED",
-          "Failed to preserve non-redacted object inside Form XObject.",
-        );
+    const pMod = pdfium as PartialRedactPdfiumModule;
+    // Keep clipped/transparent forms in place so outer & inner clip paths and opacity stay intact (#878).
+    if (formHasClipOrTransparency(pdfium, formObj)) {
+      const { removed, anyKept } = redactFormInPlace(pMod, textPage, leaves, boxes);
+      if (!anyKept && pdfium._FPDFPage_RemoveObject(page, formObj)) {
+        pdfium._FPDFPageObj_Destroy(formObj);
       }
+      return { handled: true, removed };
     }
-    if (!pdfium._FPDFPage_RemoveObject(page, formObj)) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Failed to remove Form XObject during redaction.",
-      );
-    }
-    pdfium._FPDFPageObj_Destroy(formObj);
+    const removedCount = hoistFormLeavesAt(
+      pMod,
+      page,
+      formObj,
+      leaves,
+      boxes,
+      matrixPtr,
+      textPage,
+      formIndex,
+    );
     return { handled: true, removed: removedCount };
   } finally {
     pdfium._free(matrixPtr);

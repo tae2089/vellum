@@ -176,13 +176,14 @@ function redactSingleObject(
   page: number,
   textPage: number,
   obj: number,
+  objIndex: number,
   canInspectType: boolean,
   boxes: PdfBox[],
   boundsPtr: number,
 ): { removed: number; widened: boolean } {
   const objType = canInspectType ? pdfium._FPDFPageObj_GetType(obj) : 0;
   if (objType === FPDF_PAGEOBJ_FORM) {
-    const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr);
+    const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr, objIndex, textPage);
     if (formRes.handled) return { removed: formRes.removed, widened: false };
   }
   const objBox = readObjectBox(pdfium, obj, boundsPtr);
@@ -227,6 +228,7 @@ function redactPageObjects(
         page,
         textPage,
         obj,
+        i,
         canInspectType,
         boxes,
         boundsPtr,

@@ -1,6 +1,12 @@
 import { VellumError } from "./errors.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { downsampleImageXObjects, downsampleImageXObjectsAsync } from "./pdf-image-optimize.js";
+import {
+  DEFAULT_MAX_IMAGE_INFLATE_BYTES,
+  DEFAULT_MAX_PROPORTIONAL_INFLATE_BYTES,
+  DEFAULT_MAX_TOTAL_INFLATE_BYTES,
+  downsampleImageXObjects,
+  downsampleImageXObjectsAsync,
+} from "./pdf-image-optimize.js";
 import {
   type ParsedIndirectObject,
   parseIndirectObjects,
@@ -320,7 +326,17 @@ export async function optimizePdfBytesAsync(
     if (reachable.size > 0) kept = parsed.filter((obj) => reachable.has(obj.objectNumber));
   }
   const removedObjectCount = parsed.length - kept.length;
-  const imgOpt = await downsampleImageXObjectsAsync(kept, options.downsampleDpi);
+  // Scale cumulative budget proportionally with input size so multi-page color scans succeed (#958).
+  const autoTotalCap = Math.min(
+    DEFAULT_MAX_PROPORTIONAL_INFLATE_BYTES,
+    Math.max(DEFAULT_MAX_TOTAL_INFLATE_BYTES, pdfBytes.byteLength * 8),
+  );
+  const imgOpt = await downsampleImageXObjectsAsync(
+    kept,
+    options.downsampleDpi,
+    options.maxTotalInflateBytes ?? autoTotalCap,
+    options.maxImageInflateBytes ?? DEFAULT_MAX_IMAGE_INFLATE_BYTES,
+  );
   kept = imgOpt.objects;
   let deduplicatedStreamCount = 0;
   if (options.deduplicateStreams !== false) {

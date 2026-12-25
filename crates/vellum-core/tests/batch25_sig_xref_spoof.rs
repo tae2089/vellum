@@ -101,10 +101,20 @@ fn accepts_legitimate_new_xref_stream_at_startxref_in_signature_increment_642() 
     let (br2_pos, c2_open, c2_close) = append_sig_obj(&mut buf, 6, &dummy_hex);
 
     let xref_stm_off = buf.len();
-    let xref_bytes = [0u8, 0, 0, 0, 1, 0, 10, 0];
+    #[allow(clippy::cast_possible_truncation)]
+    let xref_bytes = [
+        1u8,
+        (sig2_off >> 8) as u8,
+        (sig2_off & 0xff) as u8,
+        0u8,
+        1u8,
+        (xref_stm_off >> 8) as u8,
+        (xref_stm_off & 0xff) as u8,
+        0u8,
+    ];
     buf.extend_from_slice(
         format!(
-            "7 0 obj\n<< /Type /XRef /Size 8 /W [1 2 1] /Root 1 0 R /Prev {prev_xref} /Length {} >>\nstream\n",
+            "7 0 obj\n<< /Type /XRef /Size 8 /Index [6 2] /W [1 2 1] /Root 1 0 R /Prev {prev_xref} /Length {} >>\nstream\n",
             xref_bytes.len()
         )
         .as_bytes(),
@@ -113,7 +123,6 @@ fn accepts_legitimate_new_xref_stream_at_startxref_in_signature_increment_642() 
     buf.extend_from_slice(
         format!("\nendstream\nendobj\nstartxref\n{xref_stm_off}\n%%EOF\n").as_bytes(),
     );
-    let _ = sig2_off;
     patch_byte_range(&mut buf, br2_pos, c2_open, c2_close);
 
     let report = verify_pdf_signatures(&buf);

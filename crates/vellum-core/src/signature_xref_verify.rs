@@ -4,6 +4,16 @@ use super::increment_parse::{
     DictEntries, ParsedIncrement, get_entry, has_entry, parse_top_level_dict_entries, skip_ws,
 };
 use super::{find_subslice, is_ws, parse_uint};
+use crate::zlib_inflate::{unfilter_png_predictor, zlib_inflate};
+
+const MAX_XREF_INFLATE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum XrefVerifyStatus {
+    Valid,
+    Tampered,
+    Unverifiable,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct XrefTableEntry {
@@ -109,18 +119,192 @@ fn has_tampered_trailer_root(prev_pdf: &[u8], gap: &[u8]) -> bool {
     false
 }
 
-/// Validates incremental xref tables, trailer `/Root`, and `/XRef` streams to prevent
-/// object-offset remapping, freeing existing objects, or opaque stream spoofing (#859).
+fn parse_int_array(raw: &[u8]) -> Option<Vec<u32>> {
+    let inner = raw.strip_prefix(b"[")?.strip_suffix(b"]")?;
+    let mut out = Vec::new();
+    let mut i = skip_ws(inner, 0);
+    while i < inner.len() {
+        let (v, next) = parse_uint(inner, i)?;
+        out.push(v);
+        i = skip_ws(inner, next);
+    }
+    Some(out)
+}
+
+fn extract_stream_bytes(body: &[u8], stream_start: usize) -> &[u8] {
+    let mut data = &body[stream_start..];
+    if let Some(end) = find_subslice(data, b"endstream", 0) {
+        data = &data[..end];
+    }
+    if let Some(stripped) = data.strip_suffix(b"\r\n") {
+        data = stripped;
+    } else if let Some(stripped) = data.strip_suffix(b"\n") {
+        data = stripped;
+    } else if let Some(stripped) = data.strip_suffix(b"\r") {
+        data = stripped;
+    }
+    data
+}
+
+fn read_be_uint(slice: &[u8]) -> usize {
+    let mut v = 0usize;
+    for &b in slice {
+        v = (v << 8) | usize::from(b);
+    }
+    v
+}
+
+fn extract_predictor_columns(entries: &DictEntries<'_>, row_width: usize) -> Option<(u32, usize)> {
+    let Some(parms) = get_entry(entries, b"/DecodeParms") else {
+        return Some((1, row_width));
+    };
+    let (p_entries, _) = parse_top_level_dict_entries(parms)?;
+    let predictor = get_entry(&p_entries, b"/Predictor")
+        .and_then(|v| parse_uint(v.trim_ascii(), 0).map(|(n, _)| n))
+        .unwrap_or(1);
+    let cols = get_entry(&p_entries, b"/Columns")
+        .and_then(|v| parse_uint(v.trim_ascii(), 0).map(|(n, _)| n as usize))
+        .unwrap_or(row_width);
+    Some((predictor, cols))
+}
+
+fn verify_root_match(entries: &DictEntries<'_>, prev_root: Option<&[u8]>) -> bool {
+    if let (Some(cur), Some(prev)) = (get_entry(entries, b"/Root"), prev_root) {
+        let mut norm_cur = cur.to_vec();
+        norm_cur.retain(|b| !is_ws(*b));
+        let mut norm_prev = prev.to_vec();
+        norm_prev.retain(|b| !is_ws(*b));
+        return norm_cur == norm_prev;
+    }
+    true
+}
+
+fn verify_xref_stream_entries(
+    decoded: &[u8],
+    entries: &DictEntries<'_>,
+    allowed_offsets: &HashMap<u32, usize>,
+    prev_len: usize,
+) -> XrefVerifyStatus {
+    let Some(w_vals) = get_entry(entries, b"/W").and_then(parse_int_array) else {
+        return XrefVerifyStatus::Unverifiable;
+    };
+    if w_vals.len() != 3 {
+        return XrefVerifyStatus::Unverifiable;
+    }
+    let (w1, w2, w3) = (w_vals[0] as usize, w_vals[1] as usize, w_vals[2] as usize);
+    let row_len = w1 + w2 + w3;
+    if row_len == 0 {
+        return XrefVerifyStatus::Unverifiable;
+    }
+    let size = get_entry(entries, b"/Size")
+        .and_then(|v| parse_uint(v.trim_ascii(), 0).map(|(n, _)| n))
+        .unwrap_or(0);
+    let index = get_entry(entries, b"/Index")
+        .and_then(parse_int_array)
+        .unwrap_or_else(|| vec![0, size]);
+    if !index.len().is_multiple_of(2) {
+        return XrefVerifyStatus::Unverifiable;
+    }
+    let mut cursor = 0usize;
+    let (pair_chunks, _) = index.as_chunks::<2>();
+    for &[start_id, count] in pair_chunks {
+        for i in 0..count {
+            let Some(row) = decoded.get(cursor..cursor + row_len) else {
+                return XrefVerifyStatus::Unverifiable;
+            };
+            cursor += row_len;
+            let Some(obj_num) = start_id.checked_add(i) else {
+                return XrefVerifyStatus::Tampered;
+            };
+            if obj_num == 0 {
+                continue;
+            }
+            let entry_type = if w1 == 0 { 1 } else { read_be_uint(&row[..w1]) };
+            let field2 = read_be_uint(&row[w1..w1 + w2]);
+            match entry_type {
+                0 => return XrefVerifyStatus::Tampered,
+                1 => {
+                    if field2 < prev_len {
+                        return XrefVerifyStatus::Tampered;
+                    }
+                    if allowed_offsets.get(&obj_num) != Some(&field2) {
+                        return XrefVerifyStatus::Tampered;
+                    }
+                }
+                _ => return XrefVerifyStatus::Unverifiable,
+            }
+        }
+    }
+    XrefVerifyStatus::Valid
+}
+
+fn verify_single_xref_stream(
+    body: &[u8],
+    entries: &DictEntries<'_>,
+    stream_start: Option<usize>,
+    prev_root: Option<&[u8]>,
+    allowed_offsets: &HashMap<u32, usize>,
+    prev_len: usize,
+) -> XrefVerifyStatus {
+    let Some(start) = stream_start else {
+        return XrefVerifyStatus::Unverifiable;
+    };
+    if !verify_root_match(entries, prev_root) {
+        return XrefVerifyStatus::Tampered;
+    }
+    let raw = extract_stream_bytes(body, start);
+    let is_flate = match get_entry(entries, b"/Filter") {
+        None => false,
+        Some(f) => {
+            let mut norm = f.to_vec();
+            norm.retain(|b| !is_ws(*b));
+            if norm == b"/FlateDecode" || norm == b"[/FlateDecode]" {
+                true
+            } else {
+                return XrefVerifyStatus::Unverifiable;
+            }
+        }
+    };
+    let mut decoded = if is_flate {
+        match zlib_inflate(raw, MAX_XREF_INFLATE_BYTES) {
+            Ok(v) => v,
+            Err(_) => return XrefVerifyStatus::Unverifiable,
+        }
+    } else {
+        raw.to_vec()
+    };
+    let w_sum = get_entry(entries, b"/W")
+        .and_then(parse_int_array)
+        .filter(|w| w.len() == 3)
+        .map_or(0, |w| (w[0] + w[1] + w[2]) as usize);
+    if w_sum > 0 && has_entry(entries, b"/DecodeParms") {
+        let Some((predictor, cols)) = extract_predictor_columns(entries, w_sum) else {
+            return XrefVerifyStatus::Unverifiable;
+        };
+        if (10..=15).contains(&predictor) {
+            match unfilter_png_predictor(&decoded, cols) {
+                Ok(u) => decoded = u,
+                Err(_) => return XrefVerifyStatus::Unverifiable,
+            }
+        } else if predictor != 1 {
+            return XrefVerifyStatus::Unverifiable;
+        }
+    }
+    verify_xref_stream_entries(&decoded, entries, allowed_offsets, prev_len)
+}
+
+/// Validates incremental xref tables, trailer `/Root`, and `/XRef` streams (including
+/// `/FlateDecode` + PNG predictor streams) while keeping unverified streams distinct (#859, #956).
 pub(super) fn verify_increment_xref_integrity(
     prev_pdf: &[u8],
     gap: &[u8],
     parsed: &ParsedIncrement<'_>,
-) -> bool {
+) -> XrefVerifyStatus {
     if has_tampered_trailer_root(prev_pdf, gap) {
-        return false;
+        return XrefVerifyStatus::Tampered;
     }
     let Some(xref_entries) = parse_classic_xref_entries(gap) else {
-        return false;
+        return XrefVerifyStatus::Tampered;
     };
     let allowed_offsets: HashMap<u32, usize> = parsed
         .objects
@@ -133,123 +317,34 @@ pub(super) fn verify_increment_xref_integrity(
         if entry.obj_num == 0 {
             continue;
         }
-        if !entry.in_use {
-            // Freeing an existing object in an incremental signature update is disallowed.
-            return false;
-        }
-        if entry.offset < prev_pdf.len() {
-            // Remapping an object number to an offset inside prev_pdf alters prior meaning.
-            return false;
-        }
-        let Some(&expected) = allowed_offsets.get(&entry.obj_num) else {
-            return false;
-        };
-        if entry.offset != expected {
-            return false;
+        if !entry.in_use
+            || entry.offset < prev_pdf.len()
+            || allowed_offsets.get(&entry.obj_num) != Some(&entry.offset)
+        {
+            return XrefVerifyStatus::Tampered;
         }
     }
 
     for &(_, _, body) in &parsed.objects {
         if let Some((entries, stream_start)) = parse_top_level_dict_entries(body)
             && get_entry(&entries, b"/Type") == Some(b"/XRef")
-            && !is_verifiable_xref_stream(&entries, stream_start.is_some(), prev_root.as_deref())
         {
-            return false;
+            let status = verify_single_xref_stream(
+                body,
+                &entries,
+                stream_start,
+                prev_root.as_deref(),
+                &allowed_offsets,
+                prev_pdf.len(),
+            );
+            if status != XrefVerifyStatus::Valid {
+                return status;
+            }
         }
     }
-    true
-}
-
-fn is_verifiable_xref_stream(
-    entries: &DictEntries<'_>,
-    has_stream: bool,
-    prev_root: Option<&[u8]>,
-) -> bool {
-    if !has_stream || has_entry(entries, b"/Filter") {
-        return false;
-    }
-    if let (Some(cur), Some(prev)) = (get_entry(entries, b"/Root"), prev_root) {
-        let mut norm_cur = cur.to_vec();
-        norm_cur.retain(|b| !is_ws(*b));
-        let mut norm_prev = prev.to_vec();
-        norm_prev.retain(|b| !is_ws(*b));
-        if norm_cur != norm_prev {
-            return false;
-        }
-    }
-    true
+    XrefVerifyStatus::Valid
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::signature_multi::is_signature_only_increment_against;
-
-    fn base_pdf() -> Vec<u8> {
-        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 2 >>\nstream\nhi\nendstream\nendobj\nxref\n0 5\ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n".to_vec()
-    }
-
-    #[test]
-    fn rejects_xref_remapping_into_prev_pdf() {
-        let prev = base_pdf();
-        let sig_obj = b"5 0 obj\n<< /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >>\nendobj\n";
-        let mut gap = sig_obj.to_vec();
-        // Map obj 5 to offset 10 (inside prev_pdf) — must be rejected!
-        gap.extend_from_slice(
-            b"xref\n5 1\n0000000010 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n",
-        );
-        assert!(!is_signature_only_increment_against(&prev, &gap));
-    }
-
-    #[test]
-    fn rejects_xref_freeing_existing_object() {
-        let prev = base_pdf();
-        let sig_obj = b"5 0 obj\n<< /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >>\nendobj\n";
-        let mut gap = sig_obj.to_vec();
-        gap.extend_from_slice(
-            b"xref\n4 1\n0000000000 00001 f \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n",
-        );
-        assert!(!is_signature_only_increment_against(&prev, &gap));
-    }
-
-    #[test]
-    fn rejects_trailer_root_hijack() {
-        let prev = base_pdf();
-        let sig_obj = b"5 0 obj\n<< /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >>\nendobj\n";
-        let off = prev.len();
-        let mut gap = sig_obj.to_vec();
-        gap.extend_from_slice(
-            format!(
-                "xref\n5 1\n{off:010} 00000 n \ntrailer\n<< /Size 6 /Root 9 0 R >>\nstartxref\n0\n%%EOF\n"
-            )
-            .as_bytes(),
-        );
-        assert!(!is_signature_only_increment_against(&prev, &gap));
-    }
-
-    #[test]
-    fn accepts_valid_sig_increment_with_exact_xref_offset() {
-        let prev = base_pdf();
-        let sig_obj = b"5 0 obj\n<< /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >>\nendobj\n";
-        let off = prev.len();
-        let mut gap = sig_obj.to_vec();
-        gap.extend_from_slice(
-            format!(
-                "xref\n5 1\n{off:010} 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
-            )
-            .as_bytes(),
-        );
-        assert!(is_signature_only_increment_against(&prev, &gap));
-    }
-
-    #[test]
-    fn rejects_filtered_xref_stream_in_increment() {
-        let prev = base_pdf();
-        let sig_obj = b"5 0 obj\n<< /Type /Sig /ByteRange [0 1 2 3] /Contents <00> >>\nendobj\n";
-        let xref_off = prev.len() + sig_obj.len();
-        let xref_obj = b"6 0 obj\n<< /Type /XRef /Size 7 /W [1 2 1] /Root 1 0 R /Filter /FlateDecode /Length 4 >>\nstream\n\x00\x00\x00\x00\nendstream\nendobj\n";
-        let mut gap = sig_obj.to_vec();
-        gap.extend_from_slice(xref_obj);
-        gap.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
-        assert!(!is_signature_only_increment_against(&prev, &gap));
-    }
-}
+#[path = "signature_xref_verify_tests.rs"]
+mod tests;

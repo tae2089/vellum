@@ -85,10 +85,42 @@ export function extractTextInBoxes(
   return [...out];
 }
 
+function isAsciiWordChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    ch === "_"
+  );
+}
+
+/**
+ * Matches redacted tokens on word boundaries for ASCII/numeric tokens so redacting `"10"`
+ * does not wipe `"Sales chart 2010 total"` in unrelated image Alt-text (#960).
+ */
+function matchesTokenWithBoundary(text: string, token: string): boolean {
+  if (token.length < 2) return false;
+  const lowerText = text.toLowerCase();
+  const lowerToken = token.toLowerCase();
+  const startIsWord = isAsciiWordChar(lowerToken[0]);
+  const endIsWord = isAsciiWordChar(lowerToken[lowerToken.length - 1]);
+  let from = 0;
+  while (from <= lowerText.length - lowerToken.length) {
+    const idx = lowerText.indexOf(lowerToken, from);
+    if (idx < 0) return false;
+    const prevOk = !startIsWord || !isAsciiWordChar(lowerText[idx - 1]);
+    const nextOk = !endIsWord || !isAsciiWordChar(lowerText[idx + lowerToken.length]);
+    if (prevOk && nextOk) return true;
+    from = idx + 1;
+  }
+  return false;
+}
+
 function matchesAnyToken(text: string, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return false;
-  const lower = text.toLowerCase();
-  return tokens.some((t) => t.length >= 2 && lower.includes(t.toLowerCase()));
+  return tokens.some((t) => matchesTokenWithBoundary(text, t));
 }
 
 function stripAltKeysIfMatching(
@@ -266,6 +298,11 @@ export function scrubRedactedSideCopies(
   });
 
   const finalBytes = changed ? rebuildPdfFromEntries(processed, rootObjNum, infoObjNum) : pdfBytes;
+  if (scrubbedAltCount > 0) {
+    warnings.push(
+      `Scrubbed ${scrubbedAltCount} accessibility Alt/ActualText metadata entr${scrubbedAltCount === 1 ? "y" : "ies"} matching redacted text.`,
+    );
+  }
   for (const token of redactedTokens) {
     if (token.length >= 3 && hasPdfByteToken(finalBytes, token)) {
       warnings.push(`Residual redacted text "${token}" detected in saved PDF bytes.`);

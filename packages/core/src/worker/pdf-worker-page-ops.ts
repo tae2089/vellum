@@ -13,15 +13,21 @@ import type { PdfiumRuntime } from "./pdfium-runtime.js";
  * when password-protected), rolling back live document bytes on failure (#659, #721).
  */
 export function executeWorkerDeletePage(runtime: PdfiumRuntime, pageIndex: number) {
+  runtime.assertNotCorrupted("delete page");
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  const beforeBytes = runtime.readDocBytes();
+  // Copy out of WASM linear memory so heap growth cannot detach the rollback snapshot (#954).
+  const beforeBytes = new Uint8Array(runtime.readDocBytes());
   deletePdfPage(pdfium, docHandle, pageIndex, pageCount);
   try {
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     const pruned = pruneDeletedPageForms(pdfium, docHandle, saved, runtime.getPassword());
     if (pruned) runtime.reloadPdfBytesPreservingState(pruned);
   } catch (err) {
-    runtime.reloadPdfBytesPreservingState(beforeBytes);
+    try {
+      runtime.reloadPdfBytesPreservingState(beforeBytes);
+    } catch {
+      runtime.markCorrupted();
+    }
     throw err;
   }
   runtime.markDirty();
