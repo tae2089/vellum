@@ -40,7 +40,7 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
         }>
       ).detail;
       events.push(
-        `encrypt:${detail.userPassword}:${detail.ownerPassword ?? ""}:print=${detail.permissions?.print}:copy=${detail.permissions?.copy}`,
+        `encrypt:${detail.userPassword === "open-2026"}:${detail.ownerPassword === "owner-admin"}:print=${detail.permissions?.print}:copy=${detail.permissions?.copy}`,
       );
     });
 
@@ -168,9 +168,13 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
   // 1. Encryption dialog: enter user/owner passwords, uncheck copy, submit
   const encDialog = page.locator("vellum-encryption-dialog");
   await encDialog.locator('input[name="userPassword"]').fill("open-2026");
+  await encDialog.locator('input[name="confirmUserPassword"]').fill("open-2026");
   await encDialog.locator('input[name="ownerPassword"]').fill("owner-admin");
   await encDialog.locator("label.perm", { hasText: "Allow Copy" }).locator("input").click();
   await encDialog.locator('button[type="submit"]').click();
+  await expect(encDialog.locator('input[name="userPassword"]')).toHaveValue("");
+  await expect(encDialog.locator('input[name="confirmUserPassword"]')).toHaveValue("");
+  await expect(encDialog.locator('input[name="ownerPassword"]')).toHaveValue("");
 
   // 2. Multi-Signer sequential flow: s2 locked until s1 finishes both fields
   const signerPanel = page.locator("vellum-signer-workflow-panel");
@@ -201,7 +205,7 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
   const now = new Date();
   const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   expect(recorded).toEqual([
-    "encrypt:open-2026:owner-admin:print=true:copy=false",
+    "encrypt:true:true:print=true:copy=false",
     "signed:f1:Kim Taebin",
     `signed:f2:${todayLocal}`,
     "signed:f3:LJ",

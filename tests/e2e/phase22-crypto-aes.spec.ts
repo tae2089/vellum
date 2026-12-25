@@ -58,7 +58,11 @@ test("supports Phase 22 AES-256 dialog selector, PDFium AES-256 round-trip, and 
   await expect(select).toHaveValue("aes-128");
   await select.selectOption("aes-256");
   await dialog.locator('input[name="userPassword"]').fill("phase22-aes");
+  await dialog.locator('input[name="confirmUserPassword"]').fill("phase22-aes");
   await dialog.locator('button[type="submit"]').click();
+  await expect(dialog.locator('input[name="userPassword"]')).toHaveValue("");
+  await expect(dialog.locator('input[name="confirmUserPassword"]')).toHaveValue("");
+  await expect(dialog.locator('input[name="ownerPassword"]')).toHaveValue("");
 
   const detail = await page.evaluate(
     () =>
