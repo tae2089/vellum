@@ -1,4 +1,7 @@
+import { decodeDxfBytes, expandPolylineBulges } from "./dxf-bulge.js";
 import { expandInsertItems } from "./dxf-transform.js";
+
+export { decodeDxfBytes };
 
 export interface DxfPoint {
   x: number;
@@ -29,6 +32,10 @@ export interface DxfInsertRef {
   scaleX: number;
   scaleY: number;
   rotationDeg: number;
+  colCount?: number;
+  rowCount?: number;
+  colSpacing?: number;
+  rowSpacing?: number;
 }
 
 export type RawDxfItem = DxfEntity | DxfInsertRef;
@@ -55,8 +62,14 @@ const STRUCTURAL_TAGS = new Set([
   "VERTEX",
 ]);
 
-function readLwPolylinePoints(pairs: Array<[number, string]>, start: number, end: number) {
-  const points: DxfPoint[] = [];
+function readLwPolylinePoints(
+  pairs: Array<[number, string]>,
+  start: number,
+  end: number,
+  closed: boolean,
+): DxfPoint[] {
+  const vertices: DxfPoint[] = [];
+  const bulges: number[] = [];
   let pendingX: number | null = null;
   for (let i = start; i < end; i++) {
     const code = pairs[i]?.[0];
@@ -64,11 +77,14 @@ function readLwPolylinePoints(pairs: Array<[number, string]>, start: number, end
     if (!Number.isFinite(val)) continue;
     if (code === 10) pendingX = val;
     else if (code === 20 && pendingX !== null) {
-      points.push({ x: pendingX, y: val });
+      vertices.push({ x: pendingX, y: val });
+      bulges.push(0);
       pendingX = null;
+    } else if (code === 42 && bulges.length > 0) {
+      bulges[bulges.length - 1] = val;
     }
   }
-  return points;
+  return expandPolylineBulges(vertices, bulges, closed);
 }
 
 function readEntityMap(
@@ -93,7 +109,8 @@ function readEntityMap(
 
 function cleanMtext(raw: string): string {
   return raw
-    .replace(/\\P/gi, " ")
+    .replace(/\\p[^;]*;/g, "")
+    .replace(/\\P/g, " ")
     .replace(/\\[A-Za-z][^;]*;/g, "")
     .replace(/[{}]/g, "")
     .replace(/%%d/gi, "°")
@@ -105,6 +122,27 @@ function cleanMtext(raw: string): string {
 function mapNum(values: Map<number, string>, code: number, fallback = 0): number {
   const parsed = Number.parseFloat(values.get(code) ?? "");
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function buildInsertItem(
+  values: Map<number, string>,
+  withLayer: <T extends object>(base: T) => T,
+): RawDxfItem | null {
+  const blockName = values.get(2) ?? "";
+  if (!blockName) return null;
+  const colCount = Math.max(1, Number.parseInt(values.get(70) ?? "1", 10) || 1);
+  const rowCount = Math.max(1, Number.parseInt(values.get(71) ?? "1", 10) || 1);
+  return withLayer({
+    kind: "insert" as const,
+    blockName,
+    x: mapNum(values, 10),
+    y: mapNum(values, 20),
+    scaleX: mapNum(values, 41, 1),
+    scaleY: mapNum(values, 42, 1),
+    rotationDeg: mapNum(values, 50),
+    ...(colCount > 1 ? { colCount, colSpacing: mapNum(values, 44, 0) } : {}),
+    ...(rowCount > 1 ? { rowCount, rowSpacing: mapNum(values, 45, 0) } : {}),
+  });
 }
 
 function buildDxfItem(
@@ -141,12 +179,14 @@ function buildDxfItem(
       startDeg: mapNum(values, 50),
       endDeg: mapNum(values, 51, 360),
     });
-  if (kind === "LWPOLYLINE")
+  if (kind === "LWPOLYLINE") {
+    const closed = (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1;
     return withLayer({
       kind: "lwpolyline" as const,
-      points: readLwPolylinePoints(pairs, startIdx + 1, endIdx),
-      closed: (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1,
+      points: readLwPolylinePoints(pairs, startIdx + 1, endIdx, closed),
+      closed,
     });
+  }
   if (kind === "TEXT")
     return withLayer({
       kind: "text" as const,
@@ -163,20 +203,7 @@ function buildDxfItem(
       height: mapNum(values, 40, 12),
       text: cleanMtext(textChunks.join("")),
     });
-  if (kind === "INSERT") {
-    const blockName = values.get(2) ?? "";
-    return blockName
-      ? withLayer({
-          kind: "insert" as const,
-          blockName,
-          x: mapNum(values, 10),
-          y: mapNum(values, 20),
-          scaleX: mapNum(values, 41, 1),
-          scaleY: mapNum(values, 42, 1),
-          rotationDeg: mapNum(values, 50),
-        })
-      : null;
-  }
+  if (kind === "INSERT") return buildInsertItem(values, withLayer);
   return null;
 }
 
@@ -187,7 +214,8 @@ function readPolylineSequence(
 ): { entity: DxfEntity; nextIdx: number } {
   const layer = values.get(8)?.trim() || undefined;
   const closed = (Number.parseInt(values.get(70) ?? "0", 10) & 1) === 1;
-  const points: DxfPoint[] = [];
+  const vertices: DxfPoint[] = [];
+  const bulges: number[] = [];
   let cursor = startIdx;
   while (cursor < pairs.length) {
     if (pairs[cursor]?.[0] !== 0) {
@@ -198,10 +226,15 @@ function readPolylineSequence(
     cursor = endIdx;
     if (kind === "SEQEND") break;
     if (kind === "VERTEX") {
-      points.push({ x: mapNum(vMap, 10), y: mapNum(vMap, 20) });
+      vertices.push({ x: mapNum(vMap, 10), y: mapNum(vMap, 20) });
+      bulges.push(mapNum(vMap, 42, 0));
     }
   }
-  const base = { kind: "lwpolyline" as const, points, closed };
+  const base = {
+    kind: "lwpolyline" as const,
+    points: expandPolylineBulges(vertices, bulges, closed),
+    closed,
+  };
   return { entity: layer ? { ...base, layer } : base, nextIdx: cursor };
 }
 
@@ -259,6 +292,29 @@ function handleDxfControlTag(state: DxfScanState, kind: string, values: Map<numb
   return false;
 }
 
+function hasNonDefaultExtrusion(values: Map<number, string>): boolean {
+  const ex = mapNum(values, 210, 0);
+  const ey = mapNum(values, 220, 0);
+  const ez = mapNum(values, 230, 1);
+  return Math.abs(ex) > 1e-4 || Math.abs(ey) > 1e-4 || Math.abs(ez - 1) > 1e-4;
+}
+
+function buildDxfWarnings(
+  unsupported: Record<string, number>,
+  extrusionWarnings: number,
+): string[] {
+  const warnings = Object.entries(unsupported).map(
+    ([type, count]) => `Unsupported DXF entity omitted: ${type} (${count}).`,
+  );
+  if (extrusionWarnings > 0) {
+    const suffix = extrusionWarnings === 1 ? "y" : "ies";
+    warnings.push(
+      `Non-default 3D DXF extrusion direction ignored on ${extrusionWarnings} entit${suffix}.`,
+    );
+  }
+  return warnings;
+}
+
 /** Parses ASCII DXF with `BLOCKS`/`ENTITIES` separation, `INSERT` transforms, `POLYLINE`, `MTEXT`. */
 export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
   const pairs = parseDxfPairs(dxfText);
@@ -270,6 +326,7 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     currentBlock: null,
   };
   let cursor = 0;
+  let extrusionWarnings = 0;
   while (cursor < pairs.length) {
     if (pairs[cursor]?.[0] !== 0) {
       cursor += 1;
@@ -281,6 +338,7 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     if (handleDxfControlTag(state, kind, values) || state.section === "OTHER") continue;
     const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
     if (!target) continue;
+    if (hasNonDefaultExtrusion(values)) extrusionWarnings += 1;
     if (kind === "POLYLINE") {
       const poly = readPolylineSequence(pairs, cursor, values);
       cursor = poly.nextIdx;
@@ -292,10 +350,8 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     else recordUnsupported(state.unsupported, kind);
   }
   const entities: DxfEntity[] = [];
-  expandInsertItems(state.modelItems, state.blocks, 0, 0, null, entities, new Set(), 0);
-  const warnings = Object.entries(state.unsupported).map(
-    ([type, count]) => `Unsupported DXF entity omitted: ${type} (${count}).`,
-  );
+  const warnings = buildDxfWarnings(state.unsupported, extrusionWarnings);
+  expandInsertItems(state.modelItems, state.blocks, entities, warnings);
   return { entities, unsupportedEntities: state.unsupported, warnings };
 }
 
