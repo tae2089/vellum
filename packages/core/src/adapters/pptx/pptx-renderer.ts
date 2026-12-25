@@ -2,43 +2,127 @@ import type { RenderOptions, TextSpan } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import type { PptxParsedPresentation, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
+import { layoutPptxTextBoxLines, resolvePptxTableGeometry, wrapPptxCellText } from "./pptx-wrap.js";
+
+function drawShapePath(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+  const { x, y, width, height, shapeType } = box;
+  ctx.beginPath();
+  if (shapeType === "ellipse") {
+    ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, Math.PI * 2);
+  } else if (shapeType === "roundRect" && typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, width, height, Math.min(8, width / 6, height / 6));
+  } else if (shapeType === "triangle") {
+    ctx.moveTo(x + width / 2, y);
+    ctx.lineTo(x + width, y + height);
+    ctx.lineTo(x, y + height);
+    ctx.closePath();
+  } else {
+    ctx.rect(x, y, width, height);
+  }
+}
+
+function drawShapeBackground(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+  if (!box.fillColor && !box.strokeColor) return;
+  ctx.save();
+  drawShapePath(ctx, box);
+  if (box.fillColor) {
+    ctx.fillStyle = box.fillColor;
+    ctx.fill();
+  }
+  if (box.strokeColor) {
+    ctx.strokeStyle = box.strokeColor;
+    ctx.lineWidth = box.strokeWidth ?? 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 
 function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack: string): void {
-  let cursorY = box.y;
+  drawShapeBackground(ctx, box);
+  if (box.paragraphs.length === 0) return;
   ctx.textBaseline = "top";
-  for (const para of box.paragraphs) {
-    ctx.font = `${para.bold ? "700" : "400"} ${para.fontSize}px ${fontStack}`;
-    ctx.fillStyle = para.color;
-    ctx.textAlign = para.align;
-    let tx = box.x;
-    if (para.align === "center") tx = box.x + box.width / 2;
-    else if (para.align === "right") tx = box.x + box.width;
-    ctx.fillText(para.text, tx, cursorY, box.width);
-    cursorY += para.fontSize * 1.4;
-  }
   ctx.textAlign = "left";
+  for (const line of layoutPptxTextBoxLines(box)) {
+    if (line.listMarker && line.markerX !== undefined) {
+      const mSize = line.runs[0]?.fontSize ?? 14;
+      ctx.font = `400 ${mSize}px ${fontStack}`;
+      ctx.fillStyle = line.runs[0]?.color ?? "#0f172a";
+      ctx.fillText(line.listMarker, line.markerX, line.y);
+    }
+    let runX = line.x;
+    for (const run of line.runs) {
+      const stylePrefix = run.italic ? "italic " : "";
+      ctx.font = `${stylePrefix}${run.bold ? "700" : "400"} ${run.fontSize}px ${fontStack}`;
+      ctx.fillStyle = run.color;
+      ctx.fillText(run.text, runX, line.y);
+      runX += typeof ctx.measureText === "function" ? ctx.measureText(run.text).width : run.width;
+    }
+  }
+}
+
+function drawTableCell(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  isHeader: boolean,
+  fontStack: string,
+): void {
+  ctx.fillStyle = isHeader ? "#dbeafe" : "#ffffff";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `${isHeader ? "700" : "400"} 11px ${fontStack}`;
+  const wrapped = wrapPptxCellText(text, Math.max(12, w - 10), 11, isHeader);
+  let cy = y + 5;
+  for (const line of wrapped) {
+    if (cy + 11 > y + h + 2) break;
+    ctx.fillText(line, x + 5, cy);
+    cy += 14;
+  }
 }
 
 function drawTable(ctx: CanvasRenderingContext2D, table: PptxTable, fontStack: string): void {
-  const rowCount = Math.max(1, table.rows.length);
-  const colCount = Math.max(1, Math.max(...table.rows.map((r) => r.length)));
-  const cellW = table.width / colCount;
-  const cellH = table.height / rowCount;
-  ctx.textBaseline = "middle";
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(table);
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 0.75;
-
   for (let r = 0; r < table.rows.length; r++) {
     const row = table.rows[r] ?? [];
-    for (let c = 0; c < colCount; c++) {
-      const x = table.x + c * cellW;
-      const y = table.y + r * cellH;
-      ctx.fillStyle = r === 0 ? "#dbeafe" : "#ffffff";
-      ctx.fillRect(x, y, cellW, cellH);
-      ctx.strokeRect(x, y, cellW, cellH);
-      ctx.fillStyle = "#0f172a";
-      ctx.font = `${r === 0 ? "700" : "400"} 11px ${fontStack}`;
-      ctx.fillText(row[c] ?? "", x + 6, y + cellH / 2, cellW - 12);
+    for (let c = 0; c < colWs.length; c++) {
+      drawTableCell(
+        ctx,
+        row[c] ?? "",
+        colXs[c] ?? table.x,
+        rowYs[r] ?? table.y,
+        colWs[c] ?? 60,
+        rowHs[r] ?? 24,
+        r === 0,
+        fontStack,
+      );
+    }
+  }
+}
+
+function pushTableSpans(
+  tbl: PptxTable,
+  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
+): void {
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
+  for (let r = 0; r < tbl.rows.length; r++) {
+    const row = tbl.rows[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      pushSpan(
+        row[c] ?? "",
+        colXs[c] ?? tbl.x,
+        rowYs[r] ?? tbl.y,
+        colWs[c] ?? tbl.width,
+        rowHs[r] ?? tbl.height,
+        11,
+      );
     }
   }
 }
@@ -66,22 +150,18 @@ export function buildPptxSlideSpans(
   };
 
   for (const box of slide.textBoxes) {
-    let cursorY = box.y;
-    for (const para of box.paragraphs) {
-      pushSpan(para.text, box.x, cursorY, box.width, para.fontSize * 1.3, para.fontSize);
-      cursorY += para.fontSize * 1.4;
+    for (const line of layoutPptxTextBoxLines(box)) {
+      pushSpan(
+        line.text,
+        line.x,
+        line.y,
+        Math.max(1, line.width),
+        line.height,
+        line.runs[0]?.fontSize ?? 14,
+      );
     }
   }
-  for (const tbl of slide.tables) {
-    const rowH = tbl.height / Math.max(1, tbl.rows.length);
-    for (let r = 0; r < tbl.rows.length; r++) {
-      const row = tbl.rows[r] ?? [];
-      const colW = tbl.width / Math.max(1, row.length);
-      for (let c = 0; c < row.length; c++) {
-        pushSpan(row[c] ?? "", tbl.x + c * colW, tbl.y + r * rowH, colW, rowH, 11);
-      }
-    }
-  }
+  for (const tbl of slide.tables) pushTableSpans(tbl, pushSpan);
   for (const ch of slide.charts ?? []) {
     if (ch.chart.title) pushSpan(ch.chart.title, ch.x, ch.y, ch.width, 18, 12);
   }

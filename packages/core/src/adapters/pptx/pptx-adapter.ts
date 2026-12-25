@@ -32,6 +32,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private slideTexts: SlideTextState[] = [];
   private readonly bitmapCache = new Map<string, ImageBitmap | null>();
   private mappedFont: string | undefined;
+  private loadEpoch = 0;
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -44,21 +45,20 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
+    const epoch = ++this.loadEpoch;
     const pres = await parsePptxArchive(source.bytes, source.fileName);
+    let mappedFont: string | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
       );
-      this.mappedFont = loaded.familyMap.get("sans-serif");
+      mappedFont = loaded.familyMap.get("sans-serif");
     }
-    this.pres = pres;
-    this.slideTexts = pres.slides.map((slide) =>
+    const slideTexts = pres.slides.map((slide) =>
       buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt),
     );
-
-    return {
+    const info: DocumentInfo = {
       title: pres.title,
       mimeType: PPTX_MIME,
       pageCount: pres.slides.length,
@@ -75,6 +75,15 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       })),
       ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
     };
+    if (epoch !== this.loadEpoch) {
+      return info;
+    }
+    for (const bmp of this.bitmapCache.values()) bmp?.close();
+    this.bitmapCache.clear();
+    this.pres = pres;
+    this.slideTexts = slideTexts;
+    this.mappedFont = mappedFont;
+    return info;
   }
 
   async renderPage(
@@ -127,6 +136,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loadEpoch += 1;
     for (const bmp of this.bitmapCache.values()) bmp?.close();
     this.bitmapCache.clear();
     this.pres = null;
