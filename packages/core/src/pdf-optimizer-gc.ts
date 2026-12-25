@@ -1,9 +1,7 @@
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
-
-const latin1Decoder = new TextDecoder("latin1");
-const asciiEncoder = new TextEncoder();
 
 export interface StreamDedupResult {
   objects: ParsedIndirectObject[];
@@ -12,14 +10,14 @@ export interface StreamDedupResult {
 }
 
 function normalizeDictKey(dictBytes: Uint8Array): string {
-  return latin1Decoder.decode(dictBytes).replace(/\s+/g, " ").trim();
+  return decodeRawLatin1(dictBytes).replace(/\s+/g, " ").trim();
 }
 
 function remapIndirectRefs(bodyBytes: Uint8Array, remap: ReadonlyMap<number, number>): Uint8Array {
   if (remap.size === 0) return bodyBytes;
   const stream = splitObjectStream(bodyBytes);
   const dictSlice = stream ? bodyBytes.subarray(0, stream.dictEnd) : bodyBytes;
-  const origDict = latin1Decoder.decode(dictSlice);
+  const origDict = decodeRawLatin1(dictSlice);
   const nextDict = origDict.replace(
     /(\d+)(\s+\d+\s+R)\b/g,
     (full, numStr: string, rest: string) => {
@@ -29,8 +27,8 @@ function remapIndirectRefs(bodyBytes: Uint8Array, remap: ReadonlyMap<number, num
     },
   );
   if (nextDict === origDict) return bodyBytes;
-  if (!stream) return asciiEncoder.encode(nextDict);
-  return concatBytes([asciiEncoder.encode(nextDict), bodyBytes.subarray(stream.dictEnd)]);
+  if (!stream) return encodeRawLatin1(nextDict);
+  return concatBytes([encodeRawLatin1(nextDict), bodyBytes.subarray(stream.dictEnd)]);
 }
 
 /**
@@ -51,9 +49,7 @@ export function deduplicatePdfStreams(objects: ParsedIndirectObject[]): StreamDe
     }
     const dictKey = normalizeDictKey(obj.bodyBytes.subarray(0, stream.dictEnd));
     const payload = obj.bodyBytes.subarray(stream.dataStart, stream.dataEnd);
-    const digest = bytesToHex(
-      sha256Bytes(concatBytes([asciiEncoder.encode(`${dictKey}\n`), payload])),
-    );
+    const digest = bytesToHex(sha256Bytes(concatBytes([encodeRawLatin1(`${dictKey}\n`), payload])));
     const canonical = canonicalByHash.get(digest);
     if (canonical !== undefined && canonical !== obj.objectNumber) {
       remap.set(obj.objectNumber, canonical);

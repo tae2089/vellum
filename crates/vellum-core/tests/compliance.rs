@@ -85,3 +85,35 @@ fn supports_element_style_pdfaid_tags() {
     assert_eq!(report.pdfa_part.as_deref(), Some("3"));
     assert_eq!(report.pdfa_conformance.as_deref(), Some("U"));
 }
+
+#[test]
+fn follows_indirect_font_descriptor_once_and_flags_bare_standard_font() {
+    let embedded = br"%PDF-1.7
+1 0 obj << /Type /Catalog /OutputIntents [ << /S /GTS_PDFA1 >> ] /Metadata 4 0 R >> endobj
+2 0 obj << /Type /Font /Subtype /TrueType /BaseFont /NotoSansKR /FontDescriptor 3 0 R >> endobj
+3 0 obj << /Type /FontDescriptor /FontName /NotoSansKR /FontFile2 5 0 R >> endobj
+4 0 obj << /Type /Metadata /Subtype /XML >> stream
+<x:xmpmeta><pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></x:xmpmeta>
+endstream endobj
+5 0 obj << /Length 4 >> stream
+font
+endstream endobj
+%%EOF";
+    let ok = validate_pdf_compliance(embedded);
+    assert_eq!(ok.font_descriptor_count, 1);
+    assert_eq!(ok.embedded_font_count, 1);
+    assert!(ok.is_pdfa_compliant, "issues: {:?}", ok.issues);
+
+    let unembedded = br"%PDF-1.7
+1 0 obj << /Type /Catalog /OutputIntents [ << /S /GTS_PDFA1 >> ] /Metadata 3 0 R >> endobj
+2 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+3 0 obj << /Type /Metadata /Subtype /XML >> stream
+<x:xmpmeta><pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></x:xmpmeta>
+endstream endobj
+%%EOF";
+    let bad = validate_pdf_compliance(unembedded);
+    assert_eq!(bad.font_descriptor_count, 1);
+    assert_eq!(bad.embedded_font_count, 0);
+    assert!(!bad.is_pdfa_compliant);
+    assert!(bad.issues.iter().any(|i| i.code == "PDFA_UNEMBEDDED_FONT"));
+}

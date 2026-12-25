@@ -122,27 +122,67 @@ fn extract_refs(slice: &[u8]) -> Vec<u32> {
     refs
 }
 
-fn extract_trailer_roots(pdf: &[u8]) -> Vec<u32> {
+fn push_dict_roots(window: &[u8], roots: &mut Vec<u32>) {
+    for key in [
+        b"/Root".as_slice(),
+        b"/Info".as_slice(),
+        b"/Encrypt".as_slice(),
+    ] {
+        if let Some(kpos) = find_bytes(window, key, 0) {
+            let slice = &window[kpos + key.len()..];
+            if let Some(r) = extract_refs(slice).first().copied() {
+                roots.push(r);
+            }
+        }
+    }
+}
+
+fn is_xref_stream_dict(dict: &[u8]) -> bool {
+    let Some(tpos) = find_bytes(dict, b"/Type", 0) else {
+        return false;
+    };
+    let after = skip_ws(dict, tpos + b"/Type".len());
+    dict[after..].starts_with(b"/XRef")
+        && dict
+            .get(after + b"/XRef".len())
+            .is_none_or(|b| !b.is_ascii_alphanumeric())
+}
+
+fn extract_trailer_roots(pdf: &[u8], objects: &BTreeMap<u32, &[u8]>) -> Vec<u32> {
     let mut roots = Vec::new();
     let mut from = 0;
     while let Some(pos) = find_bytes(pdf, b"trailer", from) {
         let end = find_bytes(pdf, b">>", pos).map_or(pdf.len(), |p| (p + 2).min(pdf.len()));
-        let window = &pdf[pos..end];
-        for key in [
-            b"/Root".as_slice(),
-            b"/Info".as_slice(),
-            b"/Encrypt".as_slice(),
-        ] {
-            if let Some(kpos) = find_bytes(window, key, 0) {
-                let slice = &window[kpos + key.len()..];
-                if let Some(r) = extract_refs(slice).first().copied() {
-                    roots.push(r);
-                }
-            }
-        }
+        push_dict_roots(&pdf[pos..end], &mut roots);
         from = end;
     }
+    // Also read trailer keys from cross-reference stream (/Type /XRef) objects (#446).
+    for body in objects.values() {
+        let dict = dict_portion(body);
+        if is_xref_stream_dict(dict) {
+            push_dict_roots(dict, &mut roots);
+        }
+    }
     roots
+}
+
+fn normalize_dict_key(dict: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(dict.len());
+    let mut in_ws = false;
+    for &b in dict {
+        if is_ws(b) {
+            if !out.is_empty() {
+                in_ws = true;
+            }
+            continue;
+        }
+        if in_ws {
+            out.push(b' ');
+            in_ws = false;
+        }
+        out.push(b);
+    }
+    out
 }
 
 fn extract_stream_payload(body: &[u8]) -> Option<&[u8]> {
@@ -169,40 +209,43 @@ fn dict_portion(body: &[u8]) -> &[u8] {
     find_bytes(body, b"stream", 0).map_or(body, |pos| &body[..pos])
 }
 
-/// Analyzes indirect PDF objects for BFS reachability from trailer roots and
-/// detects duplicate stream payloads using zero-dependency FIPS 180-4 SHA-256.
+/// Analyzes indirect PDF objects for BFS reachability from trailer / XRef-stream roots
+/// and detects duplicate stream objects by hashing normalized dictionary + payload (#446).
 #[must_use]
 pub fn analyze_pdf_gc(pdf_bytes: &[u8]) -> PdfGcReport {
     let objects = parse_indirect_objects(pdf_bytes);
-    let mut roots = extract_trailer_roots(pdf_bytes);
-    if roots.is_empty()
-        && let Some((&first_obj, _)) = objects.iter().next()
-    {
-        roots.push(first_obj);
-    }
+    let roots = extract_trailer_roots(pdf_bytes, &objects);
 
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    for r in roots {
-        if objects.contains_key(&r) && visited.insert(r) {
-            queue.push_back(r);
+    // If no root can be identified, avoid falsely flagging live objects as unreachable (#446).
+    let (visited, unreachable_object_numbers) = if roots.is_empty() {
+        (
+            objects.keys().copied().collect::<BTreeSet<u32>>(),
+            Vec::new(),
+        )
+    } else {
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        for r in roots {
+            if objects.contains_key(&r) && visited.insert(r) {
+                queue.push_back(r);
+            }
         }
-    }
-    while let Some(obj_num) = queue.pop_front() {
-        if let Some(body) = objects.get(&obj_num) {
-            for target in extract_refs(dict_portion(body)) {
-                if objects.contains_key(&target) && visited.insert(target) {
-                    queue.push_back(target);
+        while let Some(obj_num) = queue.pop_front() {
+            if let Some(body) = objects.get(&obj_num) {
+                for target in extract_refs(dict_portion(body)) {
+                    if objects.contains_key(&target) && visited.insert(target) {
+                        queue.push_back(target);
+                    }
                 }
             }
         }
-    }
-
-    let unreachable_object_numbers: Vec<u32> = objects
-        .keys()
-        .copied()
-        .filter(|id| !visited.contains(id))
-        .collect();
+        let unreachable = objects
+            .keys()
+            .copied()
+            .filter(|id| !visited.contains(id))
+            .collect();
+        (visited, unreachable)
+    };
 
     let mut seen_hashes: HashMap<String, u32> = HashMap::new();
     let mut duplicate_streams = Vec::new();
@@ -211,7 +254,10 @@ pub fn analyze_pdf_gc(pdf_bytes: &[u8]) -> PdfGcReport {
             continue;
         }
         if let Some(payload) = extract_stream_payload(body) {
+            let norm_dict = normalize_dict_key(dict_portion(body));
             let mut hasher = Sha256::new();
+            hasher.update(&norm_dict);
+            hasher.update(b"\n");
             hasher.update(payload);
             let hash = digest_hex(&hasher.finalize());
             if let Some(&canonical_obj) = seen_hashes.get(&hash) {
