@@ -26,8 +26,8 @@ export function decodeXmlEntities(raw: string): string {
 
 export function getXmlAttr(header: string, name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`\\b${escaped}="([^"]*)"`).exec(header);
-  return match ? decodeXmlEntities(match[1] ?? "") : null;
+  const match = new RegExp(`\\b${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(header);
+  return match ? decodeXmlEntities(match[1] ?? match[2] ?? "") : null;
 }
 
 export interface XmlBlock {

@@ -111,6 +111,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         rotation: 0,
       })),
       outline,
+      ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
     };
   }
 
