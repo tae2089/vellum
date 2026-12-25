@@ -86,14 +86,22 @@ async function inflateRaw(
       "DecompressionStream is unavailable in this runtime for deflate ZIP entries.",
     );
   }
-  const copy = new Uint8Array(compressed.byteLength);
-  copy.set(compressed);
+  const isShared =
+    typeof SharedArrayBuffer !== "undefined" && compressed.buffer instanceof SharedArrayBuffer;
+  const chunkView: Uint8Array<ArrayBuffer> =
+    !isShared && compressed.buffer instanceof ArrayBuffer
+      ? (compressed as Uint8Array<ArrayBuffer>)
+      : (() => {
+          const copy = new Uint8Array(compressed.byteLength);
+          copy.set(compressed);
+          return copy;
+        })();
   const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
   try {
     const stream = new DecompressionStream("deflate-raw");
     const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
       start(controller) {
-        controller.enqueue(copy);
+        controller.enqueue(chunkView);
         controller.close();
       },
     }).pipeThrough(stream);

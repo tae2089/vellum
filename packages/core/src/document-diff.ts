@@ -29,7 +29,10 @@ export interface VisualDiffResult {
   heatmap: Uint8ClampedArray;
 }
 
+import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
+
 const MAX_LCS_CELLS = 250_000;
+const DIFF_WORKER_PIXEL_THRESHOLD = 262_144;
 
 function splitDiffUnits(
   beforeText: string,
@@ -52,15 +55,23 @@ function splitDiffUnits(
   };
 }
 
-function lcsRow(a: string[], b: string[], reverse: boolean): Uint32Array {
-  const m = a.length;
-  const n = b.length;
+function lcsRow(
+  a: string[],
+  aStart: number,
+  aEnd: number,
+  b: string[],
+  bStart: number,
+  bEnd: number,
+  reverse: boolean,
+): Uint32Array {
+  const m = aEnd - aStart;
+  const n = bEnd - bStart;
   let prev = new Uint32Array(n + 1);
   let curr = new Uint32Array(n + 1);
   for (let i = 1; i <= m; i++) {
-    const aItem = a[reverse ? m - i : i - 1];
+    const aItem = a[reverse ? aEnd - i : aStart + i - 1];
     for (let j = 1; j <= n; j++) {
-      const bItem = b[reverse ? n - j : j - 1];
+      const bItem = b[reverse ? bEnd - j : bStart + j - 1];
       curr[j] = aItem === bItem ? (prev[j - 1] ?? 0) + 1 : Math.max(prev[j] ?? 0, curr[j - 1] ?? 0);
     }
     const tmp = prev;
@@ -71,44 +82,76 @@ function lcsRow(a: string[], b: string[], reverse: boolean): Uint32Array {
   return prev;
 }
 
-function hirschbergSingleRow(token: string, b: string[]): TextDiffOp[] {
-  const matchIdx = b.indexOf(token);
-  if (matchIdx === -1) {
-    return [
-      { kind: "delete", value: token },
-      ...b.map((v) => ({ kind: "insert" as const, value: v })),
-    ];
+function hirschbergSingleRow(
+  token: string,
+  b: string[],
+  bStart: number,
+  bEnd: number,
+  out: TextDiffOp[],
+): void {
+  let matchIdx = -1;
+  for (let j = bStart; j < bEnd; j++) {
+    if (b[j] === token) {
+      matchIdx = j;
+      break;
+    }
   }
-  const ops: TextDiffOp[] = [];
-  for (let j = 0; j < matchIdx; j++) ops.push({ kind: "insert", value: b[j] ?? "" });
-  ops.push({ kind: "equal", value: token });
-  for (let j = matchIdx + 1; j < b.length; j++) ops.push({ kind: "insert", value: b[j] ?? "" });
-  return ops;
+  if (matchIdx === -1) {
+    out.push({ kind: "delete", value: token });
+    for (let j = bStart; j < bEnd; j++) out.push({ kind: "insert", value: b[j] ?? "" });
+    return;
+  }
+  for (let j = bStart; j < matchIdx; j++) out.push({ kind: "insert", value: b[j] ?? "" });
+  out.push({ kind: "equal", value: token });
+  for (let j = matchIdx + 1; j < bEnd; j++) out.push({ kind: "insert", value: b[j] ?? "" });
 }
 
-function hirschbergLcs(a: string[], b: string[]): TextDiffOp[] {
-  if (a.length === 0) return b.map((v) => ({ kind: "insert", value: v }));
-  if (b.length === 0) return a.map((v) => ({ kind: "delete", value: v }));
-  if (a.length === 1) return hirschbergSingleRow(a[0] ?? "", b);
+function hirschbergLcsRange(
+  a: string[],
+  aStart: number,
+  aEnd: number,
+  b: string[],
+  bStart: number,
+  bEnd: number,
+  out: TextDiffOp[],
+): void {
+  const m = aEnd - aStart;
+  const n = bEnd - bStart;
+  if (m === 0) {
+    for (let j = bStart; j < bEnd; j++) out.push({ kind: "insert", value: b[j] ?? "" });
+    return;
+  }
+  if (n === 0) {
+    for (let i = aStart; i < aEnd; i++) out.push({ kind: "delete", value: a[i] ?? "" });
+    return;
+  }
+  if (m === 1) {
+    hirschbergSingleRow(a[aStart] ?? "", b, bStart, bEnd, out);
+    return;
+  }
 
-  const mid = Math.floor(a.length / 2);
-  const top = lcsRow(a.slice(0, mid), b, false);
-  const bot = lcsRow(a.slice(mid), b, true);
+  const mid = aStart + (m >> 1);
+  const top = lcsRow(a, aStart, mid, b, bStart, bEnd, false);
+  const bot = lcsRow(a, mid, aEnd, b, bStart, bEnd, true);
 
-  let splitJ = 0;
+  let splitJ = bStart;
   let bestScore = -1;
-  for (let j = 0; j <= b.length; j++) {
-    const score = (top[j] ?? 0) + (bot[b.length - j] ?? 0);
+  for (let j = 0; j <= n; j++) {
+    const score = (top[j] ?? 0) + (bot[n - j] ?? 0);
     if (score > bestScore) {
       bestScore = score;
-      splitJ = j;
+      splitJ = bStart + j;
     }
   }
 
-  return [
-    ...hirschbergLcs(a.slice(0, mid), b.slice(0, splitJ)),
-    ...hirschbergLcs(a.slice(mid), b.slice(splitJ)),
-  ];
+  hirschbergLcsRange(a, aStart, mid, b, bStart, splitJ, out);
+  hirschbergLcsRange(a, mid, aEnd, b, splitJ, bEnd, out);
+}
+
+function hirschbergLcs(a: string[], b: string[]): TextDiffOp[] {
+  const out: TextDiffOp[] = [];
+  hirschbergLcsRange(a, 0, a.length, b, 0, b.length, out);
+  return out;
 }
 
 function buildLcsTable(before: string[], after: string[]): Uint32Array {
@@ -270,4 +313,23 @@ export function diffRgbaBuffers(
     changeRatio: totalPixels === 0 ? 0 : changedPixels / totalPixels,
     heatmap,
   };
+}
+
+/**
+ * Offloads large RGBA visual diff heatmap calculations (`>= 262,144` pixels)
+ * to the Office Web Worker when available (#412).
+ */
+export async function diffRgbaBuffersAsync(
+  before: Uint8ClampedArray | Uint8Array,
+  after: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  options: VisualDiffOptions = {},
+): Promise<VisualDiffResult> {
+  const safeW = Math.max(0, Math.floor(width));
+  const safeH = Math.max(0, Math.floor(height));
+  if (safeW * safeH >= DIFF_WORKER_PIXEL_THRESHOLD) {
+    return diffRgbaBuffersOffThread(before, after, safeW, safeH, options);
+  }
+  return diffRgbaBuffers(before, after, safeW, safeH, options);
 }

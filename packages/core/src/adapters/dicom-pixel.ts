@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { renderMonochromeLutRgba } from "./dicom-lut.js";
 
 export type DicomPixelArray = Uint8Array | Uint16Array | Int16Array | Uint32Array | Int32Array;
 
@@ -352,17 +353,13 @@ export function renderDicomFrameRgba(
 ): Uint8ClampedArray {
   const colorRgba = renderColorPixels(raw, meta);
   if (colorRgba) return colorRgba;
-  const count = meta.rows * meta.columns;
-  const rgba = new Uint8ClampedArray(count * 4);
-  const safeWidth = Math.max(1, windowWidth);
-  const low = windowCenter - safeWidth / 2;
-  const invert = meta.photometricInterpretation === "MONOCHROME1";
-  for (let i = 0; i < count; i++) {
-    const hu = (raw[i] ?? 0) * meta.rescaleSlope + meta.rescaleIntercept;
-    const norm = Math.max(0, Math.min(255, Math.round(((hu - low) / safeWidth) * 255)));
-    const px = invert ? 255 - norm : norm;
-    rgba.fill(px, i * 4, i * 4 + 3);
-    rgba[i * 4 + 3] = 255;
-  }
-  return rgba;
+  return renderMonochromeLutRgba(
+    raw,
+    meta.rows * meta.columns,
+    meta.rescaleSlope,
+    meta.rescaleIntercept,
+    windowCenter,
+    windowWidth,
+    meta.photometricInterpretation === "MONOCHROME1",
+  );
 }

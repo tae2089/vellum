@@ -24,24 +24,21 @@ pub struct IndexedSearchQuery {
 #[derive(Debug, Default)]
 pub struct SearchIndex {
     pages: HashMap<u32, String>,
-    bigrams: HashMap<String, BTreeSet<u32>>,
+    bigrams: HashMap<(char, char), BTreeSet<u32>>,
 }
 
 fn fold_lower(text: &str) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
-fn extract_bigrams(text: &str) -> BTreeSet<String> {
+fn extract_bigrams(text: &str) -> BTreeSet<(char, char)> {
     let chars: Vec<char> = fold_lower(text).chars().collect();
     let mut out = BTreeSet::new();
     for pair in chars.windows(2) {
         if pair[0].is_whitespace() || pair[1].is_whitespace() {
             continue;
         }
-        let mut gram = String::with_capacity(8);
-        gram.push(pair[0]);
-        gram.push(pair[1]);
-        out.insert(gram);
+        out.insert((pair[0], pair[1]));
     }
     out
 }
@@ -104,16 +101,18 @@ impl SearchIndex {
         if !query.regex {
             let grams = extract_bigrams(query.query.trim());
             if !grams.is_empty() {
-                let mut iter = grams.iter();
-                if let Some(first) = iter.next() {
-                    let Some(initial) = self.bigrams.get(first) else {
+                let mut postings: Vec<&BTreeSet<u32>> = Vec::with_capacity(grams.len());
+                for gram in &grams {
+                    let Some(set) = self.bigrams.get(gram) else {
                         return Vec::new();
                     };
-                    let mut candidates: BTreeSet<u32> = initial.clone();
-                    for gram in iter {
-                        let Some(next) = self.bigrams.get(gram) else {
-                            return Vec::new();
-                        };
+                    postings.push(set);
+                }
+                postings.sort_unstable_by_key(|set| set.len());
+                let mut iter = postings.into_iter();
+                if let Some(smallest) = iter.next() {
+                    let mut candidates: BTreeSet<u32> = smallest.clone();
+                    for next in iter {
                         candidates.retain(|p| next.contains(p));
                         if candidates.is_empty() {
                             return Vec::new();
@@ -329,5 +328,25 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].start_char, expected_start);
         assert_eq!(hits[0].char_len, 6);
+    }
+
+    #[test]
+    fn intersects_smallest_posting_list_with_copy_bigrams() {
+        let mut index = SearchIndex::new();
+        for p in 0..200_u32 {
+            index.set_page(p, "ab ab ab common header".to_string());
+        }
+        index.set_page(142, "ab common header zqrare".to_string());
+
+        let q = IndexedSearchQuery {
+            query: "ab common header zqrare".to_string(),
+            case_sensitive: false,
+            whole_word: false,
+            regex: false,
+        };
+        assert_eq!(index.candidate_pages(&q), vec![142]);
+        let hits = index.search(&q);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].page_index, 142);
     }
 }

@@ -48,13 +48,33 @@ export class ViewportScrollSync {
   private fallbackEstimator: ScrollPageFallback | null = null;
   private pendingTargetPage: number | null = null;
   private targetTimer: ReturnType<typeof setTimeout> | null = null;
+  private rafId: number | null = null;
   private enabled = true;
 
-  private readonly onScroll = () => this.handleScroll();
+  private readonly onScroll = () => {
+    if (!this.enabled || !this.viewport || !this.onPageDetected) return;
+    if (typeof requestAnimationFrame !== "function") {
+      this.handleScroll();
+      return;
+    }
+    if (this.rafId !== null) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      this.handleScroll();
+    });
+  };
   private readonly onScrollEnd = () => {
+    this.cancelPendingRaf();
     this.clearTargetLock();
     this.handleScroll();
   };
+
+  private cancelPendingRaf(): void {
+    if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = null;
+  }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -84,6 +104,7 @@ export class ViewportScrollSync {
   }
 
   detach(): void {
+    this.cancelPendingRaf();
     this.clearTargetLock();
     this.detachListeners();
     this.viewport = null;

@@ -13,10 +13,10 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../../types.js";
-import { parseDocxOffThread } from "../../worker/office-worker-client.js";
+import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
-import { type DocxLayoutPage, layoutDocxDocument } from "./docx-layout.js";
+import type { DocxLayoutPage } from "./docx-layout.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -69,14 +69,16 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     this.dispose();
-    const parsed = await parseDocxOffThread(source.bytes, source.fileName);
+    const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
+      source.bytes,
+      source.fileName,
+    );
     this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
     if (options.customFontUrl) {
       const families = collectDocxFontFamilies(parsed);
       const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
       this.fontFamilyMap = loaded.familyMap;
     }
-    const { pages, outline } = layoutDocxDocument(parsed);
     this.parsed = parsed;
     this.pages = pages;
     this.commentAnnotations = parsed.comments.map((comment, idx) => ({

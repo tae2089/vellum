@@ -1,9 +1,21 @@
+import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
 import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
 import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
+import { parsePptxArchive } from "../adapters/pptx/pptx-parser.js";
+import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import { parseXlsxArchive } from "../adapters/xlsx/xlsx-parser.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
+import {
+  diffRgbaBuffers,
+  type VisualDiffOptions,
+  type VisualDiffResult,
+} from "../document-diff.js";
 import { VellumError } from "../errors.js";
-import type { OfficeWorkerRequest, OfficeWorkerResponse } from "./office-worker.js";
+import type {
+  DocxWorkerLayoutResult,
+  OfficeWorkerRequest,
+  OfficeWorkerResponse,
+} from "./office-worker.js";
 
 const OFFICE_PARSE_TIMEOUT_MS = 15_000;
 
@@ -20,9 +32,7 @@ let nextId = 1;
 const pending = new Map<number, PendingOfficeTask>();
 
 function ensureOfficeWorker(): Worker {
-  if (sharedWorker) {
-    return sharedWorker;
-  }
+  if (sharedWorker) return sharedWorker;
   const worker = new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<OfficeWorkerResponse>) => {
     const res = event.data;
@@ -30,17 +40,12 @@ function ensureOfficeWorker(): Worker {
     if (!task) return;
     pending.delete(res.id);
     clearTimeout(task.timer);
-    if (res.ok) {
-      task.resolve(res.result);
-    } else {
-      task.reject(new VellumError(res.code, res.message));
-    }
+    if (res.ok) task.resolve(res.result);
+    else task.reject(new VellumError(res.code, res.message));
   };
   worker.onerror = () => {
     workerDisabled = true;
-    if (sharedWorker === worker) {
-      sharedWorker = null;
-    }
+    if (sharedWorker === worker) sharedWorker = null;
     worker.terminate();
     const tasks = Array.from(pending.values());
     pending.clear();
@@ -53,24 +58,17 @@ function ensureOfficeWorker(): Worker {
   return worker;
 }
 
-function runInWorker<T>(
-  kind: "docx" | "xlsx",
-  bytes: Uint8Array,
-  fileName: string,
+function dispatchOfficeTask<T>(
+  buildReq: (id: number) => { req: OfficeWorkerRequest; transfer: Transferable[] },
   fallback: () => Promise<T>,
 ): Promise<T> {
-  if (workerDisabled) {
-    return fallback();
-  }
+  if (workerDisabled) return fallback();
   const worker = ensureOfficeWorker();
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      const task = pending.get(id);
-      if (!task) return;
-      if (sharedWorker === worker) {
-        sharedWorker = null;
-      }
+      if (!pending.has(id)) return;
+      if (sharedWorker === worker) sharedWorker = null;
       worker.terminate();
       const timedOut = Array.from(pending.values());
       pending.clear();
@@ -90,11 +88,27 @@ function runInWorker<T>(
       fallback: fallback as () => Promise<unknown>,
       timer,
     });
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const req: OfficeWorkerRequest = { id, kind, bytes: copy.buffer, fileName };
-    worker.postMessage(req, [copy.buffer]);
+    const { req, transfer } = buildReq(id);
+    worker.postMessage(req, transfer);
   });
+}
+
+function copyBytesBuffer(bytes: Uint8Array | Uint8ClampedArray): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+function runInWorker<T>(
+  kind: "docx" | "docx-layout" | "pptx" | "xlsx",
+  bytes: Uint8Array,
+  fileName: string,
+  fallback: () => Promise<T>,
+): Promise<T> {
+  return dispatchOfficeTask((id) => {
+    const buf = copyBytesBuffer(bytes);
+    return { req: { id, kind, bytes: buf, fileName }, transfer: [buf] };
+  }, fallback);
 }
 
 function canUseSeparateModuleWorker(): boolean {
@@ -112,22 +126,61 @@ export function parseDocxOffThread(
   bytes: Uint8Array,
   fileName: string,
 ): Promise<DocxParsedDocument> {
-  if (canUseSeparateModuleWorker()) {
-    return runInWorker<DocxParsedDocument>("docx", bytes, fileName, () =>
-      parseDocxArchive(bytes, fileName),
-    );
-  }
-  return parseDocxArchive(bytes, fileName);
+  const fallback = () => parseDocxArchive(bytes, fileName);
+  return canUseSeparateModuleWorker()
+    ? runInWorker<DocxParsedDocument>("docx", bytes, fileName, fallback)
+    : fallback();
+}
+
+export function parseAndLayoutDocxOffThread(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<DocxWorkerLayoutResult> {
+  const fallback = async (): Promise<DocxWorkerLayoutResult> => {
+    const parsed = await parseDocxArchive(bytes, fileName);
+    const { pages, outline } = layoutDocxDocument(parsed);
+    return { parsed, pages, outline };
+  };
+  return canUseSeparateModuleWorker()
+    ? runInWorker<DocxWorkerLayoutResult>("docx-layout", bytes, fileName, fallback)
+    : fallback();
+}
+
+export function parsePptxOffThread(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<PptxParsedPresentation> {
+  const fallback = () => parsePptxArchive(bytes, fileName);
+  return canUseSeparateModuleWorker()
+    ? runInWorker<PptxParsedPresentation>("pptx", bytes, fileName, fallback)
+    : fallback();
 }
 
 export function parseXlsxOffThread(
   bytes: Uint8Array,
   fileName: string,
 ): Promise<XlsxParsedWorkbook> {
-  if (canUseSeparateModuleWorker()) {
-    return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, () =>
-      parseXlsxArchive(bytes, fileName),
-    );
-  }
-  return parseXlsxArchive(bytes, fileName);
+  const fallback = () => parseXlsxArchive(bytes, fileName);
+  return canUseSeparateModuleWorker()
+    ? runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, fallback)
+    : fallback();
+}
+
+export function diffRgbaBuffersOffThread(
+  before: Uint8ClampedArray | Uint8Array,
+  after: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  options?: VisualDiffOptions,
+): Promise<VisualDiffResult> {
+  const fallback = async () => diffRgbaBuffers(before, after, width, height, options);
+  if (!canUseSeparateModuleWorker()) return fallback();
+  return dispatchOfficeTask((id) => {
+    const beforeBuf = copyBytesBuffer(before);
+    const afterBuf = copyBytesBuffer(after);
+    return {
+      req: { id, kind: "diff-rgba", before: beforeBuf, after: afterBuf, width, height, options },
+      transfer: [beforeBuf, afterBuf],
+    };
+  }, fallback);
 }
