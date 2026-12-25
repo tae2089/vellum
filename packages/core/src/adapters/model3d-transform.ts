@@ -1,4 +1,56 @@
-import type { Vec3 } from "./model3d-adapter.js";
+import { VellumError } from "../errors.js";
+import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+
+/** Computes bounding center/radius and packed `Float32Array` positions for a `Mesh3d`. */
+export function buildMeshBounds(vertices: Vec3[], faces: TriFace[]): Mesh3d {
+  if (vertices.length === 0) return { vertices, faces, center: [0, 0, 0], radius: 1 };
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (const [x, y, z] of vertices) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  const center: Vec3 = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
+  let radius = 1e-6;
+  for (const [x, y, z] of vertices) {
+    radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
+  }
+  return { vertices, faces, center, radius };
+}
+
+export const MAX_3D_BYTES = 50 * 1024 * 1024;
+export const MAX_3D_VERTICES = 2_000_000;
+export const MAX_3D_FACES = 4_000_000;
+
+/** Validates 3D mesh byte size, vertex count, and face count bounds (#907). */
+export function assert3dLimits(byteLength: number, vertexCount: number, faceCount: number): void {
+  if (byteLength > MAX_3D_BYTES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `3D model size (${byteLength} bytes) exceeds limit (${MAX_3D_BYTES}).`,
+    );
+  }
+  if (vertexCount > MAX_3D_VERTICES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `3D model vertex count (${vertexCount}) exceeds limit (${MAX_3D_VERTICES}).`,
+    );
+  }
+  if (faceCount > MAX_3D_FACES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `3D model face count (${faceCount}) exceeds limit (${MAX_3D_FACES}).`,
+    );
+  }
+}
 
 export type Mat4 = readonly [
   number,

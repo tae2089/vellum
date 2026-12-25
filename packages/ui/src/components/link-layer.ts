@@ -1,11 +1,10 @@
-import type { PageLink, Rotation } from "@vellum/core";
+import { isSafeExternalUrl, type PageLink, type Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { rotateNormalizedRect } from "./form-layer.js";
 
-/** Allows `http:`, `https:`, `mailto:`, and `tel:` while blocking unsafe schemes (#554). */
+/** Allows `http:`, `https:`, `mailto:`, and `tel:` while blocking unsafe schemes (#554, #903). */
 export function isSafeExternalUri(uri: string): boolean {
-  const trimmed = uri.trim();
-  return /^(?:https?:\/\/|mailto:|tel:)/i.test(trimmed);
+  return isSafeExternalUrl(uri);
 }
 
 function linkStyle(link: PageLink, rotation: Rotation): string {

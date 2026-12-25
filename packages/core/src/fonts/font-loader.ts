@@ -19,10 +19,19 @@ export interface LoadedFontAsset {
 export interface WebFontLoadResult {
   familyMap: Map<string, string>;
   loadedAssets: LoadedFontAsset[];
+  warnings?: string[];
 }
 
 export interface WebFontLoaderOptions {
   fetchImpl?: typeof fetch;
+  /** Allow font assets from origins different than `baseUrl` (default: `false`, #905). */
+  allowCrossOrigin?: boolean;
+  /** Max font manifest entries loaded/considered (default: `256`, #905). */
+  maxFontEntries?: number;
+  /** Max single font file size in bytes (default: `20 MiB`, #905). */
+  maxFontFileBytes?: number;
+  /** Max total cached font bytes across the loader (default: `64 MiB`, #905). */
+  maxTotalCacheBytes?: number;
 }
 
 const GENERIC_FONT_FAMILIES = new Set([
@@ -173,6 +182,11 @@ export function rewriteSvgWithWebFonts(
 
 export class WebFontLoader {
   private readonly fetchImpl: typeof fetch | null;
+  private readonly allowCrossOrigin: boolean;
+  private readonly maxFontEntries: number;
+  private readonly maxFontFileBytes: number;
+  private readonly maxTotalCacheBytes: number;
+  private cachedBytesTotal = 0;
   private readonly manifestCache = new Map<string, FontManifest | null>();
   private readonly assetCache = new Map<string, Uint8Array | null>();
   private readonly registeredKeys = new Set<string>();
@@ -180,6 +194,21 @@ export class WebFontLoader {
   constructor(options: WebFontLoaderOptions = {}) {
     this.fetchImpl =
       options.fetchImpl ?? (typeof fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+    this.allowCrossOrigin = options.allowCrossOrigin ?? false;
+    this.maxFontEntries = options.maxFontEntries ?? 256;
+    this.maxFontFileBytes = options.maxFontFileBytes ?? 20 * 1024 * 1024;
+    this.maxTotalCacheBytes = options.maxTotalCacheBytes ?? 64 * 1024 * 1024;
+  }
+
+  private isAllowedFontOrigin(baseUrl: string, assetUrl: string): boolean {
+    if (this.allowCrossOrigin) return true;
+    try {
+      const base = new URL(baseUrl, "https://local.invalid");
+      const target = new URL(assetUrl, base);
+      return target.origin === base.origin;
+    } catch {
+      return false;
+    }
   }
 
   async loadManifest(baseUrl: string): Promise<FontManifest | null> {
@@ -197,7 +226,11 @@ export class WebFontLoader {
         }
         return null;
       }
-      const manifest = parseFontManifest(await res.json());
+      const rawManifest = parseFontManifest(await res.json());
+      const manifest: FontManifest =
+        rawManifest.fontList.length > this.maxFontEntries
+          ? { ...rawManifest, fontList: rawManifest.fontList.slice(0, this.maxFontEntries) }
+          : rawManifest;
       this.manifestCache.set(normalized, manifest);
       return manifest;
     } catch {
@@ -205,7 +238,7 @@ export class WebFontLoader {
     }
   }
 
-  private async fetchFontBytes(url: string): Promise<Uint8Array | null> {
+  private async fetchFontBytes(url: string, warnings: string[]): Promise<Uint8Array | null> {
     if (!this.fetchImpl) return null;
     if (this.assetCache.has(url)) return this.assetCache.get(url) ?? null;
     try {
@@ -216,7 +249,21 @@ export class WebFontLoader {
         }
         return null;
       }
+      const declaredLen = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declaredLen) && declaredLen > this.maxFontFileBytes) {
+        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${url}`);
+        return null;
+      }
       const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength > this.maxFontFileBytes) {
+        warnings.push(`Font skipped (exceeds maxFontFileBytes): ${url}`);
+        return null;
+      }
+      if (this.cachedBytesTotal + bytes.byteLength > this.maxTotalCacheBytes) {
+        warnings.push(`Font skipped (exceeds maxTotalCacheBytes): ${url}`);
+        return null;
+      }
+      this.cachedBytesTotal += bytes.byteLength;
       this.assetCache.set(url, bytes);
       return bytes;
     } catch {
@@ -250,6 +297,7 @@ export class WebFontLoader {
   ): Promise<WebFontLoadResult> {
     const familyMap = new Map<string, string>();
     const loadedAssets: LoadedFontAsset[] = [];
+    const warnings: string[] = [];
     const manifest = await this.loadManifest(baseUrl);
     if (!manifest) return { familyMap, loadedAssets };
 
@@ -262,12 +310,18 @@ export class WebFontLoader {
 
       const entries = resolveFontMatch(requested, manifest);
       if (entries.length === 0) continue;
-      const loadedForFamily = await this.loadEntries(entries, baseUrl, seenAssets, loadedAssets);
+      const loadedForFamily = await this.loadEntries(
+        entries,
+        baseUrl,
+        seenAssets,
+        loadedAssets,
+        warnings,
+      );
       if (loadedForFamily.length > 0) {
         familyMap.set(requested, loadedForFamily[0]?.entry.family ?? entries[0]?.family ?? "");
       }
     }
-    return { familyMap, loadedAssets };
+    return { familyMap, loadedAssets, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
   private async loadEntries(
@@ -275,11 +329,16 @@ export class WebFontLoader {
     baseUrl: string,
     seenAssets: Set<string>,
     loadedAssets: LoadedFontAsset[],
+    warnings: string[],
   ): Promise<LoadedFontAsset[]> {
     const result: LoadedFontAsset[] = [];
     for (const entry of entries) {
       const url = resolveAssetUrl(baseUrl, entry.file);
-      const bytes = await this.fetchFontBytes(url);
+      if (!this.isAllowedFontOrigin(baseUrl, url)) {
+        warnings.push(`Cross-origin font blocked: ${entry.family}`);
+        continue;
+      }
+      const bytes = await this.fetchFontBytes(url, warnings);
       if (!bytes) continue;
       const format = entry.format ?? inferFontFormat(entry.file);
       const asset: LoadedFontAsset = {

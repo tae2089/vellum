@@ -341,6 +341,7 @@ export type {
   ViewerState,
   X509CertificateInfo,
 } from "./types.js";
+export { ALLOWED_LINK_SCHEMES, isSafeExternalUrl } from "./url-policy.js";
 export type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,
@@ -350,6 +351,7 @@ export {
   type PdfImageObjectInfo,
   reflowParagraphLines,
 } from "./worker/pdfium-image-edit.js";
+export { verifyAssetSha256 } from "./worker/pdfium-loader.js";
 export {
   coalesceRequestedSegments,
   type ProgressiveOpenParams,

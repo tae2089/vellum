@@ -152,13 +152,20 @@ export interface OcrPageFailure {
   error: string;
 }
 
+export type OcrProviderLocality = "local" | "remote";
+
 export interface DocumentOcrOptions extends MergeOcrOptions {
   onPageError?: (failure: OcrPageFailure) => void;
+  /** Host-reviewed map declaring whether each provider ID executes locally or remotely (#908). */
+  providerLocality?: Readonly<Record<string, OcrProviderLocality>>;
+  /** When true, rejects remote or unclassified providers without invoking `recognizePage` (#908). */
+  localOnly?: boolean;
 }
 
 export interface DocumentOcrReport {
   pages: PageTextContent[];
   failures: OcrPageFailure[];
+  blockedReason?: string;
 }
 
 /**
@@ -170,6 +177,22 @@ export async function runDocumentOcrWithReport(
   provider: OcrProvider,
   options: DocumentOcrOptions = {},
 ): Promise<DocumentOcrReport> {
+  if (options.localOnly && options.providerLocality?.[provider.id] !== "local") {
+    const blockedReason = `OCR provider "${provider.id}" blocked by localOnly policy.`;
+    const failures = pages.map((t) => ({ pageIndex: t.existing.pageIndex, error: blockedReason }));
+    for (const f of failures) options.onPageError?.(f);
+    return {
+      pages: pages.map((t) => ({
+        pageIndex: t.existing.pageIndex,
+        pageWidth: t.existing.pageWidth,
+        pageHeight: t.existing.pageHeight,
+        fullText: t.existing.fullText,
+        spans: t.existing.spans.map((s) => ({ ...s, rect: { ...s.rect } })),
+      })),
+      failures,
+      blockedReason,
+    };
+  }
   const merged: PageTextContent[] = [];
   const failures: OcrPageFailure[] = [];
   for (const task of pages) {

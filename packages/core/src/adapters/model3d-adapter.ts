@@ -12,7 +12,7 @@ import {
   parseGlbMesh,
   parseGltfJsonMesh,
 } from "./model3d-gltf.js";
-import { triangulatePolygon3d } from "./model3d-transform.js";
+import { assert3dLimits, triangulatePolygon3d } from "./model3d-transform.js";
 
 export type Vec3 = readonly [number, number, number];
 export type TriFace = readonly [number, number, number];
@@ -22,6 +22,7 @@ export interface Mesh3d {
   faces: TriFace[];
   center: Vec3;
   radius: number;
+  positions?: Float32Array;
 }
 
 function finalizeMesh(vertices: Vec3[], faces: TriFace[]): Mesh3d {
@@ -45,7 +46,7 @@ function finalizeMesh(vertices: Vec3[], faces: TriFace[]): Mesh3d {
   for (const [x, y, z] of vertices) {
     radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
   }
-  return { vertices, faces, center, radius };
+  return { vertices, faces, center, radius, positions: Float32Array.from(vertices.flat()) };
 }
 
 function appendObjFace(
@@ -74,6 +75,7 @@ function appendObjFace(
 
 /** Parses Wavefront `.obj` vertices and triangulated faces (supports `v/vt/vn` & negative indices) (#744). */
 export function parseObjMesh(text: string): Mesh3d {
+  assert3dLimits(text.length, 0, 0);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
@@ -86,8 +88,10 @@ export function parseObjMesh(text: string): Mesh3d {
         Number.parseFloat(parts[2] ?? "0"),
         Number.parseFloat(parts[3] ?? "0"),
       ]);
+      assert3dLimits(0, vertices.length, faces.length);
     } else if (parts[0] === "f" && parts.length >= 4) {
       appendObjFace(parts, vertices, faces);
+      assert3dLimits(0, vertices.length, faces.length);
     }
   }
   return finalizeMesh(vertices, faces);
@@ -114,6 +118,7 @@ function parseAsciiStl(text: string): Mesh3d {
 function parseBinaryStl(bytes: Uint8Array): Mesh3d {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const triCount = view.getUint32(80, true);
+  assert3dLimits(bytes.byteLength, triCount * 3, triCount);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
   for (let i = 0; i < triCount; i++) {

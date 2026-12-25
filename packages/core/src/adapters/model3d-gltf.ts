@@ -1,7 +1,10 @@
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
 import {
+  assert3dLimits,
+  buildMeshBounds,
   type GltfNode,
   IDENTITY_MAT4,
+  MAX_3D_BYTES,
   type Mat4,
   multiplyMat4,
   nodeLocalMatrix,
@@ -63,35 +66,12 @@ interface GltfDocument {
   scenes?: Array<{ nodes?: number[] }>;
 }
 
-function buildMeshBounds(vertices: Vec3[], faces: TriFace[]): Mesh3d {
-  if (vertices.length === 0) return { vertices, faces, center: [0, 0, 0], radius: 1 };
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  for (const [x, y, z] of vertices) {
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-    minZ = Math.min(minZ, z);
-    maxZ = Math.max(maxZ, z);
-  }
-  const center: Vec3 = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
-  let radius = 1e-6;
-  for (const [x, y, z] of vertices) {
-    radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
-  }
-  return { vertices, faces, center, radius };
-}
-
 function decodeDataUri(uri: string): Uint8Array | null {
   const marker = ";base64,";
   const idx = uri.indexOf(marker);
   if (!uri.startsWith("data:") || idx < 0) return null;
   const b64 = uri.slice(idx + marker.length);
+  if (Math.ceil((b64.length * 3) / 4) > MAX_3D_BYTES) assert3dLimits(MAX_3D_BYTES + 1, 0, 0);
   const binStr = atob(b64);
   const out = new Uint8Array(binStr.length);
   for (let i = 0; i < binStr.length; i++) out[i] = binStr.charCodeAt(i);
@@ -188,6 +168,7 @@ function appendPrimitive(
   for (const pt of pts) {
     vertices.push(worldMatrix === IDENTITY_MAT4 ? pt : transformVec3(pt, worldMatrix));
   }
+  assert3dLimits(0, vertices.length, faces.length);
 
   if (prim.indices !== undefined) {
     const idxAcc = accessors[prim.indices];
@@ -273,6 +254,7 @@ export function isGlbMagic(bytes: Uint8Array): boolean {
 
 /** Parses a binary glTF 2.0 (`.glb`) asset into a triangle `Mesh3d`. */
 export function parseGlbMesh(bytes: Uint8Array): Mesh3d {
+  assert3dLimits(bytes.byteLength, 0, 0);
   if (!isGlbMagic(bytes)) throw new Error("Invalid GLB file: missing glTF magic header.");
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const totalLen = Math.min(bytes.byteLength, dv.getUint32(8, true));
@@ -300,6 +282,7 @@ export function parseGltfJsonMesh(
   jsonText: string,
   externalBuffers?: Record<string, Uint8Array>,
 ): Mesh3d {
+  assert3dLimits(jsonText.length, 0, 0);
   const doc = JSON.parse(jsonText) as GltfDocument;
   return buildMeshFromGltf(doc, null, externalBuffers);
 }
