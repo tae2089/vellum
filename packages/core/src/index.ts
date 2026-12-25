@@ -364,6 +364,7 @@ export {
   type WorkerPoolStats,
   type WorkerTaskPriority,
 } from "./worker/worker-pool.js";
+export * from "./xfa-dynamic.js";
 export {
   detectXfaInPdf,
   parseXfaXml,
