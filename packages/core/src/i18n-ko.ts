@@ -187,5 +187,9 @@ export const koMessages: VellumMessages = {
     model3dPreview: "3D 모델 프리뷰",
     piiAutoDetect: "개인정보 자동 탐지",
     sanitizeDocument: "문서 정제",
+    trackChanges: "변경 내용 추적",
+    acceptChange: "변경 수락",
+    rejectChange: "변경 거절",
+    wordComments: "워드 코멘트",
   },
 };

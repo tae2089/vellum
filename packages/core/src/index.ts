@@ -13,6 +13,7 @@ export {
   type FormEvaluationResult,
 } from "./acroform-js.js";
 export { DocxDocumentAdapter } from "./adapters/docx/docx-adapter.js";
+export * from "./adapters/docx/docx-review.js";
 export {
   applyDocxParagraphEdits,
   buildStoredZip,
