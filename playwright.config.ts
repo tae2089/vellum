@@ -12,10 +12,18 @@ export default defineConfig({
     { name: "webkit", use: { browserName: "webkit" } },
     { name: "firefox", use: { browserName: "firefox" } },
   ],
-  webServer: {
-    command: "pnpm dev:react --port 5173 --strictPort",
-    url: "http://localhost:5173",
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: "pnpm dev:react --port 5173 --strictPort",
+      url: "http://localhost:5173",
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm dev:vue --strictPort",
+      url: "http://localhost:5174",
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+  ],
 });
