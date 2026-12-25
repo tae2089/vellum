@@ -174,6 +174,10 @@ export class RangeChunkReader {
     this.cache.clear();
     this.inFlight.clear();
     this.fullBuffer = null;
+    this.initialized = false;
+    this.totalSize = 0;
+    this.rangeSupported = false;
+    this.linearized = false;
   }
 
   private buildInit(extraHeaders?: Record<string, string>): RequestInit {
@@ -244,7 +248,32 @@ export class RangeChunkReader {
       );
     }
 
+    const contentRange = res.headers.get("content-range") ?? "";
+    const crMatch = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange.trim());
+    if (!crMatch) {
+      throw new VellumError(
+        "FETCH_FAILED",
+        `Invalid or missing Content-Range header for ${this.url}`,
+        { details: { contentRange, start, end } },
+      );
+    }
+    const crStart = Number.parseInt(crMatch[1] ?? "-1", 10);
+    const crEnd = Number.parseInt(crMatch[2] ?? "-1", 10);
+    const crTotalRaw = crMatch[3] ?? "*";
+    const crTotalValid = crTotalRaw === "*" || Number.parseInt(crTotalRaw, 10) === this.totalSize;
     const chunk = new Uint8Array(await res.arrayBuffer());
+    if (
+      crStart !== start ||
+      crEnd !== end ||
+      !crTotalValid ||
+      chunk.byteLength !== end - start + 1
+    ) {
+      throw new VellumError(
+        "FETCH_FAILED",
+        `Mismatched 206 Content-Range (${contentRange}) for requested bytes=${start}-${end}`,
+        { details: { contentRange, start, end, actualLength: chunk.byteLength } },
+      );
+    }
     this.bytesFetched += chunk.byteLength;
     this.putCache(chunkIndex, chunk);
     return chunk;

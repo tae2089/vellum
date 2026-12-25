@@ -341,30 +341,9 @@ function createTextAnnotationObjects(
   return objs;
 }
 
-function rasterizeUnicodeAnnotText(
-  label: string,
-  box: PdfBox,
-  color: Annotation["color"],
-  fontSize: number,
-  alpha: number,
-): DecodedRasterImage | null {
-  if (typeof OffscreenCanvas === "undefined") return null;
-  const wPt = Math.max(16, Math.round(box.right - box.left));
-  const hPt = Math.max(16, Math.round(box.top - box.bottom));
-  const width = Math.min(2048, wPt * 2);
-  const height = Math.min(2048, hPt * 2);
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.clearRect(0, 0, width, height);
-  const safeSize = Math.max(6, Math.min(72, fontSize)) * 2;
-  ctx.font = `600 ${safeSize}px "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
-  ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${(alpha / 255).toFixed(3)})`;
-  ctx.textBaseline = "top";
-  ctx.fillText(label, 4, 4, Math.max(8, width - 8));
-  const img = ctx.getImageData(0, 0, width, height);
-  return { width, height, rgba: new Uint8ClampedArray(img.data) };
-}
+import { rasterizeUnicodeAnnotText } from "./pdfium-annot-text-raster.js";
+
+export { rasterizeUnicodeAnnotText };
 
 export function createAnnotationPageObjects(
   pdfium: ExtendedAnnotPdfiumModule,

@@ -1,7 +1,12 @@
-import type { DocumentSource, VellumLocale } from "@vellum/core";
+import type { VellumLocale } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
+import {
+  captureTabSnapshot,
+  restoreTabAnnotations,
+  type WorkspaceTabSnapshot,
+} from "../controllers/workspace-tab-snapshot.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 
 export { WorkspaceState, type WorkspaceTab };
@@ -138,41 +143,12 @@ export class VellumWorkspaceElement extends LitElement {
 
   @state() private readonly ws = new WorkspaceState();
   @state() private version = 0;
-  private readonly tabSources = new Map<string, DocumentSource | Promise<DocumentSource | null>>();
+  private readonly tabSources = new Map<
+    string,
+    WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>
+  >();
   private pendingCapture: Promise<unknown> | null = null;
   private primaryBoundSrc = "";
-
-  private async snapshotViewerDocument(
-    viewer: VellumViewerElement,
-    fallback: DocumentSource | null,
-    tabTitle: string,
-  ): Promise<DocumentSource | null> {
-    const fallbackName =
-      typeof File !== "undefined" && fallback instanceof File
-        ? fallback.name
-        : `${tabTitle || "document"}.pdf`;
-    try {
-      const state = viewer.getEngine?.().getState();
-      // Only snapshot PDF edits via saveDocument(); non-PDF adapters export PDF bytes (#460).
-      if (state?.loaded && state.document?.mimeType === "application/pdf" && viewer.saveDocument) {
-        const bytes = await viewer.saveDocument();
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        return new File([copy], fallbackName, { type: "application/pdf" });
-      }
-    } catch {
-      // Non-PDF adapters may not implement saveDocument(); fall back to the loaded source.
-    }
-    if (typeof File !== "undefined" && fallback instanceof File) {
-      try {
-        const buf = await fallback.arrayBuffer();
-        return new File([buf], fallback.name, { type: fallback.type });
-      } catch {
-        return null;
-      }
-    }
-    return fallback;
-  }
 
   private capturePrimarySource(tabId: string): void {
     const tab = this.ws.getTab(tabId);
@@ -181,7 +157,7 @@ export class VellumWorkspaceElement extends LitElement {
     const loaded = viewer.getEngine?.().getState().loaded ?? false;
     const last = viewer.getLastLoadedSource?.() ?? null;
     if (!loaded && !last) return;
-    const snap = this.snapshotViewerDocument(viewer, last, tab.title);
+    const snap = captureTabSnapshot(viewer, last, tab.title);
     this.tabSources.set(tabId, snap);
     const pending = snap.finally(() => {
       if (this.pendingCapture === pending) this.pendingCapture = null;
@@ -207,8 +183,14 @@ export class VellumWorkspaceElement extends LitElement {
     const raw = this.tabSources.get(nextTabId);
     const saved = raw instanceof Promise ? await raw : raw;
     if (this.ws.activeTabId !== nextTabId) return;
-    if (saved) void viewer.loadDocument(saved);
-    else viewer.clearDocument?.();
+    if (saved?.source) {
+      await viewer.loadDocument(saved.source);
+      await restoreTabAnnotations(
+        viewer,
+        saved.annotations,
+        () => this.ws.activeTabId === nextTabId,
+      );
+    } else viewer.clearDocument?.();
   }
 
   private syncPrimaryAfterTabSwitch(nextTabId: string): void {

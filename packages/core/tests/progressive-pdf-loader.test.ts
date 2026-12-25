@@ -32,7 +32,10 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
       const match = rangeHeader.match(/bytes=(\d+)-(\d+)/);
       const start = Number(match?.[1] ?? 0);
       const end = Number(match?.[2] ?? full.byteLength - 1);
-      return new Response(full.slice(start, end + 1), { status: 206 });
+      return new Response(full.slice(start, end + 1), {
+        status: 206,
+        headers: { "content-range": `bytes ${start}-${end}/${full.byteLength}` },
+      });
     }) as typeof fetch;
 
     const loader = new ProgressivePdfLoader({

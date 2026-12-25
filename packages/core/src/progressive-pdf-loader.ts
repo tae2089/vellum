@@ -104,14 +104,13 @@ export class ProgressivePdfLoader {
 
   isRangeAvailable(offset: number, size: number): boolean {
     if (size <= 0) return true;
-    if (this.fallbackToFullGet && this.totalBytes > 0) {
-      return offset >= 0 && offset + size <= this.totalBytes;
+    if (this.totalBytes <= 0 || offset < 0) return false;
+    const targetStart = Math.floor(offset);
+    const targetEnd = targetStart + Math.ceil(size);
+    if (targetEnd > this.totalBytes) return false;
+    if (this.fallbackToFullGet) {
+      return this.reader.getStats().fallbackLoaded;
     }
-    const targetStart = Math.max(0, Math.floor(offset));
-    const targetEnd = Math.min(
-      this.totalBytes || Number.MAX_SAFE_INTEGER,
-      targetStart + Math.ceil(size),
-    );
     return this.availableRanges.some((seg) => seg.start <= targetStart && seg.end >= targetEnd);
   }
 
@@ -158,7 +157,13 @@ export class ProgressivePdfLoader {
   clear(): void {
     this.reader.clear();
     this.availableRanges = [];
+    this.totalBytes = 0;
+    this.linearized = false;
+    this.rangeSupported = false;
+    this.fallbackToFullGet = false;
     this.firstPageReady = false;
+    this.initialized = false;
+    this.onStateChange?.(this.getState());
   }
 
   private markAvailable(start: number, end: number): void {
