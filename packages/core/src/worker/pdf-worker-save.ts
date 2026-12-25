@@ -102,6 +102,13 @@ export function runWorkerSaveDocument(
   const rawBytes = new Uint8Array(rawPdfBytes);
   const pwd = runtime.getPassword();
   const isEncrypted = hasTrailerEncryptEntry(decodeRawLatin1(rawBytes));
+  if (options?.removeSecurity && isEncrypted) {
+    const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
+    return decrypted.buffer.slice(
+      decrypted.byteOffset,
+      decrypted.byteOffset + decrypted.byteLength,
+    ) as ArrayBuffer;
+  }
   let plainBytes: Uint8Array = rawBytes;
   if (isEncrypted) {
     // Decrypt before scrubbing redacted AcroForm fields so encrypted saves never fail (#540).

@@ -4,7 +4,11 @@ import {
   rewriteLayerDefaultDict,
   rewriteOcPropertiesDict,
 } from "./pdf-layer-writer.js";
-import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
+import {
+  hasTrailerEncryptEntry,
+  type ParsedIndirectObject,
+  parseIndirectObjects,
+} from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface PdfLayer {
@@ -278,6 +282,8 @@ function extractOcgName(objBody: string, objNum: number): string {
  * resolving indirect `/D` (#501) and full escaped/long `/Name` strings (#502, #508).
  */
 export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
+  // Never emit garbled ciphertext layer names from encrypted raw bytes (#534).
+  if (hasTrailerEncryptEntry(decodeRawLatin1(bytes))) return [];
   const objMap = buildObjMap(bytes);
   const ctx = resolveOcContext(bytes, objMap);
   if (!ctx) return [];

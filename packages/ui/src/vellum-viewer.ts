@@ -67,6 +67,7 @@ export class VellumViewerElement extends LitElement {
   disableBrowserFontSubstitution = false;
   @property({ type: String, attribute: "current-user" }) currentUser = "";
   @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
+  @property({ type: String, attribute: "file-accept" }) fileAccept = "";
   @property({ type: Array, attribute: false }) disabledElements: string[] = [];
   @property({ type: String }) src = "";
   /** @internal */ @state() viewerState!: ViewerState;
@@ -189,28 +190,25 @@ export class VellumViewerElement extends LitElement {
   getLastLoadedOptions(): LoadDocumentOptions | undefined {
     return this.lastLoaded?.options;
   }
-  registerHeaderItem(item: CustomHeaderItem): void {
-    this.uiCustomization.registerHeaderItem(item);
+  private updateUi<T>(fn: () => T): T {
+    const out = fn();
     this.requestUpdate();
+    return out;
+  }
+  registerHeaderItem(item: CustomHeaderItem): void {
+    this.updateUi(() => this.uiCustomization.registerHeaderItem(item));
   }
   unregisterHeaderItem(id: string): boolean {
-    const ok = this.uiCustomization.unregisterHeaderItem(id);
-    this.requestUpdate();
-    return ok;
+    return this.updateUi(() => this.uiCustomization.unregisterHeaderItem(id));
   }
   registerCustomPanel(panel: CustomPanelDefinition): void {
-    this.uiCustomization.registerCustomPanel(panel);
-    this.requestUpdate();
+    this.updateUi(() => this.uiCustomization.registerCustomPanel(panel));
   }
   unregisterCustomPanel(id: string): boolean {
-    const ok = this.uiCustomization.unregisterCustomPanel(id);
-    this.requestUpdate();
-    return ok;
+    return this.updateUi(() => this.uiCustomization.unregisterCustomPanel(id));
   }
   toggleCustomPanel(id: string): boolean {
-    const ok = this.uiCustomization.toggleCustomPanel(id);
-    this.requestUpdate();
-    return ok;
+    return this.updateUi(() => this.uiCustomization.toggleCustomPanel(id));
   }
   getEngine(): VellumEngine {
     return this.engine;

@@ -57,7 +57,7 @@ export function isDicomPart10Magic(bytes: Uint8Array): boolean {
 }
 
 function computeAutoWindow(
-  rawPixels: Uint8Array | Uint16Array | Int16Array,
+  rawPixels: DicomPixelArray,
   slope: number,
   intercept: number,
 ): { center: number; width: number } {

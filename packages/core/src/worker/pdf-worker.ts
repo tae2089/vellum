@@ -6,6 +6,8 @@ import {
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
+import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
+import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
@@ -14,12 +16,14 @@ import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
+import { collectOutline } from "./pdfium-outline.js";
 import {
   deletePdfPage,
   extractPdfPages,
   mergePdfDocument,
   movePdfPage,
   rotatePdfPage,
+  savePdfDocument,
 } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
@@ -36,6 +40,21 @@ const workerSelf = self as unknown as WorkerScope;
 
 const runtime = new PdfiumRuntime();
 const redactedFieldNames = new Set<string>();
+
+function runMergeDocument(bytes: ArrayBuffer) {
+  const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+  const firstBm = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
+  const destOutlines = firstBm ? collectOutline(pdfium, docHandle, firstBm) : [];
+  const srcOutlines = mergePdfDocument(pdfium, docHandle, new Uint8Array(bytes), pageCount);
+  const combinedOutlines = [...destOutlines, ...srcOutlines];
+  const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+  let merged = ensureAcroFormInPdf(saved);
+  if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
+  if (merged !== saved) runtime.reloadPdfBytesPreservingState(merged);
+  runtime.markDirty();
+  runtime.invalidateSearchIndex();
+  return runtime.refreshDocumentInfo();
+}
 
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
@@ -150,11 +169,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "mergeDocument": {
-        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        mergePdfDocument(pdfium, docHandle, new Uint8Array(request.bytes), pageCount);
-        runtime.markDirty();
-        runtime.invalidateSearchIndex();
-        const document = runtime.refreshDocumentInfo();
+        const document = runMergeDocument(request.bytes);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }

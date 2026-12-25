@@ -165,6 +165,8 @@ export interface SaveDocumentOptions {
   optimize?: PdfOptimizeOptions;
   /** Allow saving edits that invalidate existing digital signatures (#593). */
   allowBreakingSignatures?: boolean;
+  /** Strip document encryption when saving from an unlocked password session (#534). */
+  removeSecurity?: boolean;
 }
 
 export interface X509CertificateInfo {

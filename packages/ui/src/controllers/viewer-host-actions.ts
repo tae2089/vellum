@@ -39,6 +39,7 @@ export interface ViewerRenderSnapshot {
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  fileAccept?: string;
   disabledElements: string[];
   uiCustomization: UiCustomizationRegistry;
   renderer: ViewportRenderController;
@@ -79,6 +80,7 @@ export function buildViewerSnapshotFromElement(
     redacting: v.redacting as boolean,
     viewMode: v.viewMode as ViewMode,
     theme: v.theme as "light" | "dark",
+    fileAccept: v.fileAccept as string | undefined,
     disabledElements: v.disabledElements as string[],
     ...deps,
   };
@@ -179,6 +181,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       redacting: s.redacting,
       viewMode: s.viewMode,
       theme: s.theme,
+      fileAccept: s.fileAccept,
       disabledElements: s.disabledElements,
       customHeaderItems: s.uiCustomization.getHeaderItems(),
       activeCustomPanel: s.uiCustomization.getActivePanel(),

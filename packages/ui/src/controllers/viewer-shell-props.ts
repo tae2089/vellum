@@ -48,6 +48,7 @@ export interface ViewerShellHost {
   redacting: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark";
+  fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
   activeCustomPanel?: CustomPanelDefinition | null;
@@ -128,6 +129,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     redacting: host.redacting,
     viewMode: host.viewMode,
     theme: host.theme,
+    fileAccept: host.fileAccept,
     disabledElements: host.disabledElements,
     customHeaderItems: host.customHeaderItems,
     activeCustomPanel: host.activeCustomPanel,
@@ -318,6 +320,7 @@ export function buildViewerPropsFromState(
     redacting: boolean;
     viewMode: ViewMode;
     theme: "light" | "dark";
+    fileAccept?: string;
     disabledElements?: string[];
     customHeaderItems?: CustomHeaderItem[];
     activeCustomPanel?: CustomPanelDefinition | null;
@@ -349,6 +352,7 @@ export function buildViewerPropsFromState(
     | "redacting"
     | "viewMode"
     | "theme"
+    | "fileAccept"
     | "disabledElements"
     | "customHeaderItems"
     | "activeCustomPanel"
