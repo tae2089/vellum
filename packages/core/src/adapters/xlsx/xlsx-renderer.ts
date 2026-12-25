@@ -8,7 +8,7 @@ import {
   type XlsxConditionalStyle,
 } from "./xlsx-overlays.js";
 import { colIndexToLetters, resolveXlsxColWidth } from "./xlsx-parser.js";
-import type { XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 
 const ROW_HEADER_W = 42;
 const COL_HEADER_H = 26;
@@ -147,15 +147,20 @@ function cellRect(
   return { x, y, w: Math.max(1, w), h: Math.max(ROW_H, h) };
 }
 
+export { bucketXlsxCellsByPage } from "./xlsx-cols.js";
+
 export function buildXlsxPageSpans(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
+  pageCells?: XlsxCell[],
 ): { spans: TextSpan[]; fullText: string } {
   const spans: TextSpan[] = [];
   let fullText = sheet.name;
-  const sorted = [...sheet.cells.values()]
-    .filter((c) => c.row >= layout.rowStart && c.row < layout.rowEnd)
-    .sort((a, b) => a.row - b.row || a.col - b.col);
+  const sorted =
+    pageCells ??
+    [...sheet.cells.values()]
+      .filter((c) => c.row >= layout.rowStart && c.row < layout.rowEnd)
+      .sort((a, b) => a.row - b.row || a.col - b.col);
 
   for (const cell of sorted) {
     if (

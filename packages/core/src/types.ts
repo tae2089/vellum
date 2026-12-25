@@ -38,6 +38,8 @@ export interface RenderOptions {
   scale: number;
   rotation?: Rotation;
   devicePixelRatio?: number;
+  priority?: "high" | "normal" | "low";
+  signal?: AbortSignal;
 }
 
 export type DocumentSource = string | URL | File | Blob | ArrayBuffer | Uint8Array;
@@ -46,6 +48,8 @@ export interface LoadedDocumentSource {
   bytes: Uint8Array;
   fileName: string;
   mimeType: string;
+  /** True when the loader freshly allocated `bytes` so ownership can be transferred zero-copy. */
+  transferable?: boolean;
 }
 
 export interface NormalizedRect {
@@ -228,7 +232,13 @@ export interface DocumentAdapter {
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
   load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo>;
   renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
-  getPageText?(pageIndex: number): Promise<PageTextContent>;
+  renderPageTiles?(
+    pageIndex: number,
+    canvas: HTMLCanvasElement,
+    viewport: { scrollLeft: number; scrollTop: number; width: number; height: number },
+    options: RenderOptions,
+  ): Promise<number>;
+  getPageText?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageTextContent>;
   search?(query: string, options?: SearchOptions): Promise<SearchResult>;
   addAnnotation?(annotation: Annotation): Promise<string>;
   removeAnnotation?(id: string): Promise<boolean>;
@@ -247,13 +257,13 @@ export interface DocumentAdapter {
   mergeDocument?(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo>;
   saveDocument?(options?: SaveDocumentOptions): Promise<Uint8Array>;
   applyRedactions?(regions: RedactionRegion[]): Promise<RedactionResult>;
-  getFormFields?(pageIndex: number): Promise<FormField[]>;
+  getFormFields?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]>;
   setFormFieldValue?(
     pageIndex: number,
     annotIndex: number,
     value: string | boolean,
   ): Promise<boolean>;
-  getPageLinks?(pageIndex: number): Promise<PageLink[]>;
+  getPageLinks?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]>;
   extractPages?(pageIndices: number[]): Promise<Uint8Array>;
   setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;
   verifySignatures?(options?: SignatureVerifyOptions): Promise<PdfSignatureReport>;
@@ -297,6 +307,10 @@ export interface LoadDocumentOptions {
   password?: string;
   /** Enable HEAD + HTTP 206 Range chunk downloads when supported (default: true). */
   enableRangeStreaming?: boolean;
+  /** Enable ProgressivePdfLoader streaming path for URL PDFs (default: false). */
+  enableProgressiveStreaming?: boolean;
+  /** Maximum concurrent HTTP 206 Range chunk requests (default: 4, clamped 1..8). */
+  rangeConcurrency?: number;
   /** Chunk size in bytes for HTTP Range requests (default: 512 KiB). */
   rangeChunkSize?: number;
   /** Maximum permitted downloaded document size in bytes (default: 100 MiB). */

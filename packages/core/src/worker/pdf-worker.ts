@@ -56,6 +56,42 @@ function runMergeDocument(bytes: ArrayBuffer) {
   return runtime.refreshDocumentInfo();
 }
 
+function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
+  if (request.type === "getFormFields") {
+    const { pdfium, docHandle, pages } = runtime.requireDoc();
+    const page = pages[request.pageIndex];
+    const formHandle = page ? runtime.getOrCreateFormHandle() : 0;
+    const fields = page
+      ? extractPageFormFields(
+          pdfium,
+          docHandle,
+          request.pageIndex,
+          page.width,
+          page.height,
+          runtime.readDocBytes(),
+          formHandle || undefined,
+        )
+      : [];
+    return { id: request.id, ok: true, type: "getFormFields", fields };
+  }
+  if (request.type === "setFormFieldValue") {
+    const { pdfium, docHandle } = runtime.requireDoc();
+    const formHandle = runtime.getOrCreateFormHandle();
+    const updated = updatePageFormFieldValue(
+      pdfium,
+      docHandle,
+      request.pageIndex,
+      request.annotIndex,
+      request.value,
+      runtime.readDocBytes(),
+      formHandle || undefined,
+    );
+    if (updated) runtime.markDirty();
+    return { id: request.id, ok: true, type: "setFormFieldValue", updated };
+  }
+  return null;
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
     const annotRes = handleAnnotationWorkerRequest(runtime, request);
@@ -66,6 +102,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
     const editRes = handleContentEditWorkerRequest(runtime, request);
     if (editRes) {
       workerSelf.postMessage(editRes);
+      return;
+    }
+    const formRes = runFormFieldOp(request);
+    if (formRes) {
+      workerSelf.postMessage(formRes);
       return;
     }
 
@@ -214,36 +255,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         ]);
         return;
       }
-      case "getFormFields": {
-        const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const page = pages[request.pageIndex];
-        const fields = page
-          ? extractPageFormFields(
-              pdfium,
-              docHandle,
-              request.pageIndex,
-              page.width,
-              page.height,
-              runtime.readDocBytes(),
-            )
-          : [];
-        workerSelf.postMessage({ id: request.id, ok: true, type: "getFormFields", fields });
+      case "getFormFields":
+      case "setFormFieldValue":
         return;
-      }
-      case "setFormFieldValue": {
-        const { pdfium, docHandle } = runtime.requireDoc();
-        const updated = updatePageFormFieldValue(
-          pdfium,
-          docHandle,
-          request.pageIndex,
-          request.annotIndex,
-          request.value,
-          runtime.readDocBytes(),
-        );
-        if (updated) runtime.markDirty();
-        workerSelf.postMessage({ id: request.id, ok: true, type: "setFormFieldValue", updated });
-        return;
-      }
       case "getPageLinks": {
         const { pdfium, docHandle, pages } = runtime.requireDoc();
         const page = pages[request.pageIndex];

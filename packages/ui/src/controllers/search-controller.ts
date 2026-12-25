@@ -13,6 +13,7 @@ export class SearchController {
   wholeWord = false;
   regex = false;
   private searchEpoch = 0;
+  private matchesByPage = new Map<number, IndexedSearchMatch[]>();
 
   get total(): number {
     return this.matches.length;
@@ -26,6 +27,7 @@ export class SearchController {
     if (query !== this.query) {
       this.searchEpoch += 1;
       this.matches = [];
+      this.matchesByPage.clear();
       this.activeIndex = -1;
       this.searching = false;
       this.hasSearched = false;
@@ -41,10 +43,25 @@ export class SearchController {
   setResult(result: SearchResult): SearchMatch | null {
     this.query = result.query;
     this.matches = result.matches;
+    this.rebuildPageIndex();
     this.activeIndex = result.matches.length > 0 ? 0 : -1;
     this.searching = false;
     this.hasSearched = result.query.trim().length > 0;
     return this.activeMatch;
+  }
+
+  private rebuildPageIndex(): void {
+    const byPage = new Map<number, IndexedSearchMatch[]>();
+    for (let i = 0; i < this.matches.length; i++) {
+      const match = this.matches[i];
+      let list = byPage.get(match.pageIndex);
+      if (!list) {
+        list = [];
+        byPage.set(match.pageIndex, list);
+      }
+      list.push({ ...match, globalIndex: i });
+    }
+    this.matchesByPage = byPage;
   }
 
   nextMatch(): SearchMatch | null {
@@ -64,20 +81,14 @@ export class SearchController {
   }
 
   getMatchesForPage(pageIndex: number): IndexedSearchMatch[] {
-    const out: IndexedSearchMatch[] = [];
-    for (let i = 0; i < this.matches.length; i++) {
-      const match = this.matches[i];
-      if (match.pageIndex === pageIndex) {
-        out.push({ ...match, globalIndex: i });
-      }
-    }
-    return out;
+    return this.matchesByPage.get(pageIndex) ?? [];
   }
 
   toggleWholeWord(): boolean {
     this.wholeWord = !this.wholeWord;
     this.searchEpoch += 1;
     this.matches = [];
+    this.matchesByPage.clear();
     this.activeIndex = -1;
     this.searching = false;
     this.hasSearched = false;
@@ -88,6 +99,7 @@ export class SearchController {
     this.regex = !this.regex;
     this.searchEpoch += 1;
     this.matches = [];
+    this.matchesByPage.clear();
     this.activeIndex = -1;
     this.searching = false;
     this.hasSearched = false;
@@ -131,6 +143,7 @@ export class SearchController {
     this.searchEpoch += 1;
     this.query = "";
     this.matches = [];
+    this.matchesByPage.clear();
     this.activeIndex = -1;
     this.searching = false;
     this.hasSearched = false;

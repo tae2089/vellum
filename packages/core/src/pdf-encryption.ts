@@ -32,6 +32,7 @@ export interface PdfEncryptionResult {
 }
 
 const ASCII_ENCODER = new TextEncoder();
+const LATIN1_DECODER = new TextDecoder("latin1");
 
 function encodeLatin1(text: string): Uint8Array {
   const out = new Uint8Array(text.length);
@@ -42,11 +43,7 @@ function encodeLatin1(text: string): Uint8Array {
 }
 
 function decodeLatin1(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return out;
+  return LATIN1_DECODER.decode(bytes);
 }
 
 function parseHexToBytes(hex: string): Uint8Array {

@@ -3,6 +3,7 @@ import { VellumError } from "./errors.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 
 const DEFAULT_RANGE_CHUNK_SIZE = 512 * 1024;
+const DEFAULT_RANGE_CONCURRENCY = 4;
 export const DEFAULT_MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -147,6 +148,57 @@ async function probeRangeHead(
   };
 }
 
+function createLinkedAbort(callerSignal?: AbortSignal): {
+  controller: AbortController;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    controller,
+    cleanup: () => callerSignal?.removeEventListener("abort", onAbort),
+  };
+}
+
+function buildRangeChunks(total: number, chunkSize: number): Array<{ start: number; end: number }> {
+  const chunks: Array<{ start: number; end: number }> = [];
+  for (let start = 0; start < total; start += chunkSize) {
+    chunks.push({ start, end: Math.min(start + chunkSize - 1, total - 1) });
+  }
+  return chunks;
+}
+
+async function fetchSingleRangeChunk(
+  urlStr: string,
+  options: LoadDocumentOptions | undefined,
+  signal: AbortSignal,
+  chunk: { start: number; end: number },
+  total: number,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const rangeRes = await fetch(urlStr, {
+    ...buildRequestInit(options),
+    signal,
+    headers: mergeHeaders(options?.headers, { range: `bytes=${chunk.start}-${chunk.end}` }),
+  });
+  if (rangeRes.status !== 206) return null;
+  const data = new Uint8Array(await rangeRes.arrayBuffer());
+  if (
+    data.byteLength === 0 ||
+    !isValidContentRange(rangeRes.headers.get("content-range"), chunk.start, total, data.byteLength)
+  ) {
+    return null;
+  }
+  if (chunk.start + data.byteLength > maxBytes) {
+    throwSizeLimitExceeded(chunk.start + data.byteLength, maxBytes);
+  }
+  return data;
+}
+
 async function tryRangeDownload(
   urlStr: string,
   options: LoadDocumentOptions | undefined,
@@ -159,42 +211,69 @@ async function tryRangeDownload(
   if (!head) return null;
   const { total, mimeType, contentDisposition } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
-
   const buffer = new Uint8Array(total);
+  const chunks = buildRangeChunks(total, chunkSize);
+  const concurrency = Math.max(
+    1,
+    Math.min(8, Math.floor(options?.rangeConcurrency ?? DEFAULT_RANGE_CONCURRENCY)),
+  );
+  const { controller, cleanup } = createLinkedAbort(options?.signal);
+  let cursor = 0;
   let loaded = 0;
+  let fallback = false;
+  let fatalError: unknown = null;
 
-  while (loaded < total) {
-    const end = Math.min(loaded + chunkSize - 1, total - 1);
-    const rangeRes = await fetch(urlStr, {
-      ...buildRequestInit(options),
-      headers: mergeHeaders(options?.headers, { range: `bytes=${loaded}-${end}` }),
-    });
-    if (rangeRes.status !== 206) {
-      return null;
+  const worker = async () => {
+    while (cursor < chunks.length && !fallback && !controller.signal.aborted) {
+      const chunk = chunks[cursor++];
+      if (!chunk) break;
+      try {
+        const data = await fetchSingleRangeChunk(
+          urlStr,
+          options,
+          controller.signal,
+          chunk,
+          total,
+          maxBytes,
+        );
+        if (!data) {
+          fallback = true;
+          controller.abort();
+          return;
+        }
+        buffer.set(data, chunk.start);
+        loaded += data.byteLength;
+        options?.onProgress?.({
+          loaded: Math.min(loaded, total),
+          total,
+          ratio: Math.min(loaded / total, 1),
+        });
+      } catch (err) {
+        if (!fallback && !options?.signal?.aborted) {
+          fatalError = err;
+          controller.abort();
+        }
+        return;
+      }
     }
-    const chunk = new Uint8Array(await rangeRes.arrayBuffer());
-    if (
-      chunk.byteLength === 0 ||
-      !isValidContentRange(rangeRes.headers.get("content-range"), loaded, total, chunk.byteLength)
-    ) {
-      return null;
-    }
-    if (loaded + chunk.byteLength > maxBytes) {
-      throwSizeLimitExceeded(loaded + chunk.byteLength, maxBytes);
-    }
-    buffer.set(chunk, loaded);
-    loaded += chunk.byteLength;
-    options?.onProgress?.({
-      loaded: Math.min(loaded, total),
-      total,
-      ratio: Math.min(loaded / total, 1),
-    });
+  };
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, worker));
+  } finally {
+    cleanup();
   }
+  if (fatalError) throw fatalError;
+  if (options?.signal?.aborted && !fallback) {
+    throw options.signal.reason ?? new Error("Download aborted");
+  }
+  if (fallback || loaded < total) return null;
 
   return {
     bytes: buffer,
     fileName: extractFileName(urlStr, contentDisposition),
     mimeType: resolveMimeType(mimeType, buffer),
+    transferable: true,
   };
 }
 
@@ -268,16 +347,27 @@ export async function resolveDocumentSource(
       bytes,
       fileName: extractFileName(urlStr, res.headers.get("content-disposition")),
       mimeType: resolveMimeType(res.headers.get("content-type"), bytes),
+      transferable: true,
     };
   }
   if (typeof File !== "undefined" && source instanceof File) {
     const buf = await source.arrayBuffer();
     const bytes = new Uint8Array(buf);
-    return { bytes, fileName: source.name, mimeType: resolveMimeType(source.type, bytes) };
+    return {
+      bytes,
+      fileName: source.name,
+      mimeType: resolveMimeType(source.type, bytes),
+      transferable: true,
+    };
   }
   if (source instanceof Blob) {
     const bytes = new Uint8Array(await source.arrayBuffer());
-    return { bytes, fileName: "document", mimeType: resolveMimeType(source.type, bytes) };
+    return {
+      bytes,
+      fileName: "document",
+      mimeType: resolveMimeType(source.type, bytes),
+      transferable: true,
+    };
   }
   if (source instanceof Uint8Array) {
     return { bytes: source, fileName: "document", mimeType: sniffOfficeMimeType(source) };

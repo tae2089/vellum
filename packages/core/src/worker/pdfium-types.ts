@@ -45,6 +45,12 @@ export interface PdfiumModule {
   _FPDFText_ClosePage(textPage: number): void;
   _FPDFText_CountChars(textPage: number): number;
   _FPDFText_GetUnicode(textPage: number, index: number): number;
+  _FPDFText_GetText?(
+    textPage: number,
+    startIndex: number,
+    count: number,
+    resultPtr: number,
+  ): number;
   _FPDFText_GetFontSize(textPage: number, index: number): number;
   _FPDFText_GetCharBox(
     textPage: number,

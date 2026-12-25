@@ -16,6 +16,7 @@ import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import {
+  bucketXlsxCellsByPage,
   buildXlsxPageSpans,
   computeXlsxGridLayout,
   renderXlsxSheetToCanvas,
@@ -89,11 +90,18 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       const startPageIndex = nextPages.length;
       outline.push({ title: sheet.name, pageIndex: startPageIndex, children: [] });
       const totalRows = Math.max(1, sheet.rows);
+      const cellBuckets = bucketXlsxCellsByPage(sheet, XLSX_MAX_ROWS_PER_PAGE);
+      let sheetPageIdx = 0;
       for (let rowStart = 0; rowStart < totalRows; rowStart += XLSX_MAX_ROWS_PER_PAGE) {
         const rowEnd = Math.min(totalRows, rowStart + XLSX_MAX_ROWS_PER_PAGE);
         const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
-        const { spans, fullText } = buildXlsxPageSpans(sheet, layout);
+        const { spans, fullText } = buildXlsxPageSpans(
+          sheet,
+          layout,
+          cellBuckets.get(sheetPageIdx) ?? [],
+        );
         nextPages.push({ sheet, layout, spans, fullText });
+        sheetPageIdx += 1;
       }
     }
 

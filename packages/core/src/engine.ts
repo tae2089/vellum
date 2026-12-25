@@ -9,6 +9,10 @@ import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
 import * as pdfOps from "./engine-pdf-ops.js";
 import {
+  renderEnginePageTiles,
+  resolveDocumentSourceWithProgressive,
+} from "./engine-progressive.js";
+import {
   collectRedactionRegions,
   createInitialViewerState,
   createUnloadedStatePatch,
@@ -21,10 +25,8 @@ import type {
   DocumentInfo,
   DocumentSource,
   EngineOptions,
-  FormField,
   ImportXfdfOptions,
   LoadDocumentOptions,
-  PageLink,
   PageTextContent,
   RenderOptions,
   Rotation,
@@ -107,12 +109,12 @@ export class VellumEngine {
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
-      const resolved = await resolveDocumentSource(source, {
+      const resolved = await resolveDocumentSourceWithProgressive(source, {
         ...loadOptions,
-        onProgress: (progress) => {
+        onProgress: (p) => {
           if (this.isStaleRequest(reqId)) return;
-          this.setState({ loadProgress: progress });
-          loadOptions?.onProgress?.(progress);
+          this.setState({ loadProgress: p });
+          loadOptions?.onProgress?.(p);
         },
       });
       if (this.isStaleRequest(reqId))
@@ -146,9 +148,7 @@ export class VellumEngine {
       if (prevLoaded && prevAdapter) {
         this.activeAdapter = prevAdapter;
         this.setState({ loading: false, loadProgress: null, error: null, errorCode: null });
-      } else {
-        this.handleLoadFailure(vellumErr, candidate);
-      }
+      } else this.handleLoadFailure(vellumErr, candidate);
       throw vellumErr;
     }
   }
@@ -165,15 +165,24 @@ export class VellumEngine {
       scale: overrides?.scale ?? this.state.zoom,
       rotation: overrides?.rotation ?? this.state.rotation,
       devicePixelRatio: overrides?.devicePixelRatio,
+      priority: overrides?.priority,
+      signal: overrides?.signal,
     });
   }
-
-  async getPageText(pageIndex: number): Promise<PageTextContent> {
+  renderPageTiles(
+    p: number,
+    c: HTMLCanvasElement,
+    vp: { scrollLeft: number; scrollTop: number; width: number; height: number },
+    o?: Partial<RenderOptions>,
+  ): Promise<number> {
+    return renderEnginePageTiles(this.activeAdapter, this.state, p, c, vp, o);
+  }
+  async getPageText(p: number, opts?: { signal?: AbortSignal }): Promise<PageTextContent> {
     if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    const info = this.state.document?.pages[pageIndex];
-    if (this.activeAdapter.getPageText) return this.activeAdapter.getPageText(pageIndex);
+    const info = this.state.document?.pages[p];
+    if (this.activeAdapter.getPageText) return this.activeAdapter.getPageText(p, opts);
     return {
-      pageIndex,
+      pageIndex: p,
       pageWidth: info?.width ?? 0,
       pageHeight: info?.height ?? 0,
       fullText: "",
@@ -199,46 +208,37 @@ export class VellumEngine {
     return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
   }
 
-  async addAnnotation(a: Annotation): Promise<string> {
+  addAnnotation = async (a: Annotation): Promise<string> => {
     const { adapter, fn } = this.requireAnnotOp("addAnnotation");
     return fn.call(adapter, a);
-  }
-  async removeAnnotation(id: string): Promise<boolean> {
+  };
+  removeAnnotation = async (id: string): Promise<boolean> => {
     const { adapter, fn } = this.requireAnnotOp("removeAnnotation");
     return fn.call(adapter, id);
-  }
-  async updateAnnotation(a: Annotation): Promise<boolean> {
+  };
+  updateAnnotation = async (a: Annotation): Promise<boolean> => {
     const { adapter, fn } = this.requireAnnotOp("updateAnnotation");
     return fn.call(adapter, a);
-  }
-  async clearAnnotations(): Promise<boolean> {
+  };
+  clearAnnotations = async (): Promise<boolean> => {
     const { adapter, fn } = this.requireAnnotOp("clearAnnotations");
     return fn.call(adapter);
-  }
-  async listAnnotations(): Promise<Annotation[]> {
-    return this.requireAdapter().listAnnotations?.() ?? [];
-  }
-  async undo(): Promise<boolean> {
-    return this.requireAdapter().undo?.() ?? false;
-  }
-  async redo(): Promise<boolean> {
-    return this.requireAdapter().redo?.() ?? false;
-  }
-  async getHistoryState(): Promise<AnnotationHistoryState> {
-    return this.requireAdapter().getHistoryState?.() ?? { canUndo: false, canRedo: false };
-  }
-  async exportXfdf(): Promise<string> {
-    return this.requireAdapter().exportXfdf?.() ?? "";
-  }
+  };
+  listAnnotations = async (): Promise<Annotation[]> =>
+    (await this.requireAdapter().listAnnotations?.()) ?? [];
+  undo = async (): Promise<boolean> => (await this.requireAdapter().undo?.()) ?? false;
+  redo = async (): Promise<boolean> => (await this.requireAdapter().redo?.()) ?? false;
+  getHistoryState = async (): Promise<AnnotationHistoryState> =>
+    (await this.requireAdapter().getHistoryState?.()) ?? { canUndo: false, canRedo: false };
+  exportXfdf = async (): Promise<string> => (await this.requireAdapter().exportXfdf?.()) ?? "";
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
     const adapter = this.requireAdapter();
     if (!adapter.importXfdf)
       throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
     return adapter.importXfdf(xfdf, options);
   }
-  async exportAnnotationsJson(): Promise<string> {
-    return this.requireAdapter().exportAnnotationsJson?.() ?? "[]";
-  }
+  exportAnnotationsJson = async (): Promise<string> =>
+    (await this.requireAdapter().exportAnnotationsJson?.()) ?? "[]";
 
   private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
     this.documentDirty = true;
@@ -314,33 +314,26 @@ export class VellumEngine {
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     return signPdfBytes(await this.saveDocument(), options);
   }
-  verifySignatures(options?: import("./types.js").SignatureVerifyOptions) {
-    return pdfOps.runEngineVerifySignatures(
+  verifySignatures = async (options?: import("./types.js").SignatureVerifyOptions) =>
+    pdfOps.runEngineVerifySignatures(
       this.requireAdapter(),
       this.options.trustedRootFingerprints,
       options,
     );
-  }
-  validateCompliance() {
-    return pdfOps.runEngineValidateCompliance(this.requireAdapter());
-  }
-  optimizeDocument(options?: import("./types.js").PdfOptimizeOptions) {
-    return pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options);
-  }
-  convertToPdfA2b(options?: import("./pdfa-converter.js").PdfAConvertOptions) {
-    return pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options);
-  }
-  async getFormFields(pageIndex: number): Promise<FormField[]> {
-    return this.requireAdapter().getFormFields?.(pageIndex) ?? [];
-  }
+  validateCompliance = async () => pdfOps.runEngineValidateCompliance(this.requireAdapter());
+  optimizeDocument = async (options?: import("./types.js").PdfOptimizeOptions) =>
+    pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options);
+  convertToPdfA2b = async (options?: import("./pdfa-converter.js").PdfAConvertOptions) =>
+    pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options);
+  getFormFields = async (p: number, opts?: { signal?: AbortSignal }) =>
+    (await this.requireAdapter().getFormFields?.(p, opts)) ?? [];
   async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
     const ok = (await this.requireAdapter().setFormFieldValue?.(p, a, v)) ?? false;
     if (ok) this.documentDirty = true;
     return ok;
   }
-  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
-    return this.requireAdapter().getPageLinks?.(pageIndex) ?? [];
-  }
+  getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
+    (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
     const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
     return fn.call(adapter, pageIndices);

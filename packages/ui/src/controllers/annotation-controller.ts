@@ -1,6 +1,5 @@
 import {
   type Annotation,
-  type AnnotationColor,
   type AnnotationHistoryState,
   type AnnotationPermissionConfig,
   type AnnotationPoint,
@@ -11,7 +10,13 @@ import {
   type Rotation,
   type VellumEngine,
 } from "@vellum/core";
-import { filterAnnotationsList, groupAnnotationReplies } from "./annotation-filter.js";
+import {
+  createAnnotationId,
+  DEFAULT_ANNOTATION_COLORS as DEFAULT_COLORS,
+  filterAnnotationsList,
+  groupAnnotationReplies,
+  indexAnnotationsByPage,
+} from "./annotation-filter.js";
 import {
   boundingRectFromPoints,
   clamp01,
@@ -53,27 +58,6 @@ export interface DraftAnnotation {
   pressures?: number[];
 }
 
-const DEFAULT_COLORS: Record<Exclude<AnnotationTool, "select">, AnnotationColor> = {
-  highlight: { r: 250, g: 204, b: 21, a: 110 },
-  underline: { r: 37, g: 99, b: 235, a: 255 },
-  strikeOut: { r: 220, g: 38, b: 38, a: 255 },
-  rectangle: { r: 37, g: 99, b: 235, a: 255 },
-  ink: { r: 220, g: 38, b: 38, a: 255 },
-  freeText: { r: 17, g: 24, b: 39, a: 255 },
-  note: { r: 245, g: 158, b: 11, a: 255 },
-  stamp: { r: 22, g: 163, b: 74, a: 255 },
-  signature: { r: 17, g: 24, b: 39, a: 255 },
-  redact: { r: 220, g: 38, b: 38, a: 255 },
-};
-
-function createAnnotationId(prefix: string): string {
-  const random =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return `${prefix}-${random}`;
-}
-
 export class AnnotationController {
   tool: AnnotationTool = "select";
   annotations: Annotation[] = [];
@@ -88,6 +72,8 @@ export class AnnotationController {
   filterAuthor = "";
   permissions: AnnotationPermissionConfig = {};
   private syncEpoch = 0;
+  private pageIndexCache = new Map<number, Annotation[]>();
+  private cachedAnnotRef: Annotation[] | null = null;
 
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
@@ -102,7 +88,11 @@ export class AnnotationController {
     this.selectedId = id;
   }
   getForPage(pageIndex: number): Annotation[] {
-    return this.annotations.filter((annot) => annot.pageIndex === pageIndex);
+    if (this.cachedAnnotRef !== this.annotations) {
+      this.pageIndexCache = indexAnnotationsByPage(this.annotations);
+      this.cachedAnnotRef = this.annotations;
+    }
+    return this.pageIndexCache.get(pageIndex) ?? [];
   }
   startDraft(
     pageIndex: number,

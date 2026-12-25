@@ -1,6 +1,10 @@
 import { buildOfficeSearchRegex } from "../adapters/office-adapter.js";
 import type { PageInfo, SearchOptions, SearchResult } from "../types.js";
-import { collectCharRangeRects, findCrossLineRanges, readPageTextString } from "./pdfium-search.js";
+import {
+  collectCharRangesRectsForPage,
+  findCrossLineRanges,
+  readPageTextString,
+} from "./pdfium-search.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked } from "./wasm-memory.js";
 
@@ -84,26 +88,25 @@ function searchRegexWithJs(
     const raw = readPageTextString(pdfium, docHandle, pageInfo.pageIndex);
     if (!raw) continue;
     const seen = new Set<string>();
+    const ranges: Array<{ startIndex: number; count: number }> = [];
     const addRange = (start: number, len: number) => {
       const key = `${start}:${len}`;
       if (len <= 0 || seen.has(key)) return;
       seen.add(key);
-      const rects = collectCharRangeRects(pdfium, docHandle, pageInfo, start, len);
-      if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
+      ranges.push({ startIndex: start, count: len });
     };
     regex.lastIndex = 0;
     let m = regex.exec(raw);
     while (m !== null) {
-      if (m[0].length === 0) {
-        regex.lastIndex = m.index + 1;
-      } else {
-        addRange(m.index, m[0].length);
-      }
+      if (m[0].length === 0) regex.lastIndex = m.index + 1;
+      else addRange(m.index, m[0].length);
       if (m.index >= raw.length) break;
       m = regex.exec(raw);
     }
-    for (const r of findCrossLineRanges(raw, regex, true)) {
-      addRange(r.start, r.length);
+    for (const r of findCrossLineRanges(raw, regex, true)) addRange(r.start, r.length);
+    const rectGroups = collectCharRangesRectsForPage(pdfium, docHandle, pageInfo, ranges);
+    for (const rects of rectGroups) {
+      if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
     }
   }
   return { query: query.trim(), matches };
@@ -131,13 +134,23 @@ export function searchWithRustIndex(
     }
   }
   const hits = querySearchIndex(core, indexHandle, query, options);
-  const matches = hits
-    .map((hit) => {
-      const pageInfo = pages[hit.pageIndex];
-      if (!pageInfo) return null;
-      const rects = collectCharRangeRects(pdfium, docHandle, pageInfo, hit.startChar, hit.charLen);
-      return rects.length > 0 ? { pageIndex: hit.pageIndex, rects } : null;
-    })
-    .filter((m): m is NonNullable<typeof m> => m !== null);
+  const grouped = new Map<number, Array<{ startIndex: number; count: number }>>();
+  for (const hit of hits) {
+    let list = grouped.get(hit.pageIndex);
+    if (!list) {
+      list = [];
+      grouped.set(hit.pageIndex, list);
+    }
+    list.push({ startIndex: hit.startChar, count: hit.charLen });
+  }
+  const matches: SearchResult["matches"] = [];
+  for (const [pageIndex, ranges] of grouped) {
+    const pageInfo = pages[pageIndex];
+    if (!pageInfo) continue;
+    const rectGroups = collectCharRangesRectsForPage(pdfium, docHandle, pageInfo, ranges);
+    for (const rects of rectGroups) {
+      if (rects.length > 0) matches.push({ pageIndex, rects });
+    }
+  }
   return { query: query.trim(), matches };
 }

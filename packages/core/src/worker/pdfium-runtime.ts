@@ -8,11 +8,13 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { swizzleBgraToRgba } from "./bgra-swizzle.js";
+import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
-import { searchDocument } from "./pdfium-search.js";
+import { readPageTextString, searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
-import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
 import {
   clearSearchIndex,
@@ -24,64 +26,11 @@ import {
 import { verifyPdfSignaturesViaRust } from "./security-bridge.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
-type VellumCoreFactory = (opts?: {
-  locateFile?: (file: string) => string;
-}) => Promise<VellumCoreModule>;
-
 const FPDF_BITMAP_BGRA = 4;
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
+const FORM_INFO_BYTES = 160;
 const PDFIUM_BUILD_TAG = "chromium/8230";
-
-function swizzleBgraToRgba(src: Uint8Array, width: number, height: number): Uint8ClampedArray {
-  const pixelCount = width * height;
-  const dst = new Uint8ClampedArray(pixelCount * 4);
-  for (let i = 0; i < pixelCount; i++) {
-    const offset = i * 4;
-    dst[offset] = src[offset + 2];
-    dst[offset + 1] = src[offset + 1];
-    dst[offset + 2] = src[offset];
-    dst[offset + 3] = src[offset + 3];
-  }
-  return dst;
-}
-
-async function loadPdfiumModule(wasmBaseUrl: string): Promise<PdfiumModule> {
-  const scriptUrl = `${wasmBaseUrl}/pdfium.js`;
-  const res = await fetch(scriptUrl);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} while fetching ${scriptUrl}`);
-  }
-  const scriptText = await res.text();
-
-  return new Promise<PdfiumModule>((resolve, reject) => {
-    let moduleRef: PdfiumModuleConfig | null = null;
-    const config: PdfiumModuleConfig = {
-      locateFile: (file: string) => `${wasmBaseUrl}/${file}`,
-      onRuntimeInitialized: () => {
-        const initialized = moduleRef as unknown as PdfiumModule;
-        initialized._FPDF_InitLibrary();
-        resolve(initialized);
-      },
-      onAbort: (reason: unknown) => {
-        reject(new Error(`PDFium WASM aborted: ${String(reason)}`));
-      },
-    };
-    moduleRef = config;
-    try {
-      const runner = new Function("Module", scriptText) as (mod: PdfiumModuleConfig) => void;
-      runner(config);
-    } catch (err) {
-      reject(err);
-    }
-  });
-}
-
-async function loadVellumCoreModule(wasmBaseUrl: string): Promise<VellumCoreModule> {
-  const entryUrl = `${wasmBaseUrl}/vellum_core.mjs`;
-  const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
-  return imported.default({ locateFile: (file: string) => `${wasmBaseUrl}/${file}` });
-}
 
 export class PdfiumRuntime {
   private pdfium: PdfiumModule | null = null;
@@ -91,8 +40,11 @@ export class PdfiumRuntime {
   private docBytesLength = 0;
   private docPassword: string | undefined;
   private storeHandle = 0;
+  private formHandle = 0;
+  private formInfoPtr = 0;
   private searchIndexHandle = 0;
   private readonly indexedPages = new Set<number>();
+  private readonly rotationLoaded = new Set<number>();
   private title = "PDF Document";
   private pages: PageInfo[] = [];
   private dirty = false;
@@ -139,6 +91,7 @@ export class PdfiumRuntime {
     this.storeHandle = core._vellum_rs_store_create();
     this.searchIndexHandle = createSearchIndex(core);
     this.indexedPages.clear();
+    this.rotationLoaded.clear();
     this.title = fileName || "PDF Document";
     this.dirty = false;
     return this.refreshDocumentInfo();
@@ -146,6 +99,7 @@ export class PdfiumRuntime {
 
   refreshDocumentInfo(): DocumentInfo {
     const { pdfium, docHandle } = this.requireDoc();
+    this.rotationLoaded.clear();
     const pages = this.readPages(pdfium, docHandle);
     this.pages = pages;
 
@@ -183,13 +137,7 @@ export class PdfiumRuntime {
         const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
         const width = ok ? pdfium.HEAPF64[sizePtr >> 3] : 612;
         const height = ok ? pdfium.HEAPF64[(sizePtr + 8) >> 3] : 792;
-        const page = pdfium._FPDF_LoadPage(docHandle, i);
-        let rotation: Rotation = 0;
-        if (page) {
-          rotation = (((pdfium._FPDFPage_GetRotation(page) & 3) * 90) % 360) as Rotation;
-          pdfium._FPDF_ClosePage(page);
-        }
-        pages.push({ pageIndex: i, width, height, rotation });
+        pages.push({ pageIndex: i, width, height, rotation: 0 });
       }
     } finally {
       pdfium._free(sizePtr);
@@ -211,6 +159,10 @@ export class PdfiumRuntime {
     const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
     if (!page) {
       throw new VellumError("RENDER_FAILED", failMsg, { details: { pageIndex } });
+    }
+    if (!this.rotationLoaded.has(pageIndex)) {
+      pageInfo.rotation = (((pdfium._FPDFPage_GetRotation(page) & 3) * 90) % 360) as Rotation;
+      this.rotationLoaded.add(pageIndex);
     }
     return { pdfium, page, pageInfo };
   }
@@ -304,7 +256,9 @@ export class PdfiumRuntime {
         this.pages,
         this.indexedPages,
         (idx) => {
-          this.getPageText(idx);
+          const text = readPageTextString(pdfium, this.docHandle, idx);
+          setSearchIndexPage(core, this.searchIndexHandle, idx, text);
+          this.indexedPages.add(idx);
         },
         query,
         options,
@@ -327,7 +281,35 @@ export class PdfiumRuntime {
     }
   }
 
+  getOrCreateFormHandle(): number {
+    const { pdfium, docHandle } = this.requireDoc();
+    if (this.formHandle) return this.formHandle;
+    const infoPtr = checkedMalloc(pdfium, FORM_INFO_BYTES, "form fill info");
+    pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
+    pdfium.HEAP32[infoPtr >> 2] = 1;
+    const handle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
+    if (!handle) {
+      pdfium._free(infoPtr);
+      return 0;
+    }
+    this.formInfoPtr = infoPtr;
+    this.formHandle = handle;
+    return handle;
+  }
+
+  private destroyFormHandle(): void {
+    if (this.pdfium && this.formHandle) {
+      this.pdfium._FPDFDOC_ExitFormFillEnvironment(this.formHandle);
+      this.formHandle = 0;
+    }
+    if (this.pdfium && this.formInfoPtr) {
+      this.pdfium._free(this.formInfoPtr);
+      this.formInfoPtr = 0;
+    }
+  }
+
   close(): void {
+    this.destroyFormHandle();
     if (this.pdfium && this.docHandle) {
       this.pdfium._FPDF_CloseDocument(this.docHandle);
       this.docHandle = 0;
@@ -349,6 +331,7 @@ export class PdfiumRuntime {
     this.docPassword = undefined;
     this.dirty = false;
     this.indexedPages.clear();
+    this.rotationLoaded.clear();
     this.pages = [];
   }
 
@@ -356,12 +339,14 @@ export class PdfiumRuntime {
   reloadPdfBytesPreservingState(bytes: Uint8Array): DocumentInfo {
     const { pdfium } = this.requireModules();
     const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
+    this.destroyFormHandle();
     if (this.docHandle) pdfium._FPDF_CloseDocument(this.docHandle);
     if (this.docBytesPtr) pdfium._free(this.docBytesPtr);
     this.docHandle = docHandle;
     this.docBytesPtr = dataPtr;
     this.docBytesLength = bytes.byteLength;
     this.indexedPages.clear();
+    this.rotationLoaded.clear();
     return this.refreshDocumentInfo();
   }
   getPassword(): string | undefined {
