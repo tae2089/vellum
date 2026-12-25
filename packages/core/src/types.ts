@@ -316,6 +316,10 @@ export interface EngineOptions {
   allowedAdapters?: readonly string[];
   /** Respect PDF permission flags (print/copy/modify/annotate) in viewer UI (default: `false`, advisory only, #988). */
   respectPermissions?: boolean;
+  /** Explicitly allowed cross-origin HTTPS asset origins for `assetsPath` (same-origin only by default, #971). */
+  allowedAssetOrigins?: readonly string[];
+  /** Optional allowlist of external link domains permitted in `<vellum-viewer>` (#973). */
+  allowedLinkDomains?: readonly string[];
 }
 
 export interface LoadProgress {

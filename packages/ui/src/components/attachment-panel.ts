@@ -2,6 +2,8 @@ import {
   enMessages,
   formatAttachmentSize,
   type PdfAttachment,
+  sanitizeDisplayName,
+  splitFileNameExtension,
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
@@ -15,7 +17,7 @@ export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = attachment.fileName;
+  link.download = sanitizeDisplayName(attachment.fileName);
   link.style.display = "none";
   document.body.appendChild(link);
   link.click();
@@ -35,15 +37,18 @@ export function renderAttachmentList(
 
   return html`
     <div class="att-list" role="list">
-      ${attachments.map(
-        (att) => html`
+      ${attachments.map((att) => {
+        const nameParts = splitFileNameExtension(att.fileName);
+        return html`
           <div class="att-item" role="listitem" data-attachment-id=${att.id}>
             <div class="att-meta">
-              <div class="att-name" title=${att.fileName}>${att.fileName}</div>
+              <div class="att-name" title=${nameParts.fullName}>
+                ${nameParts.baseName}${nameParts.extension ? html` <span class="att-ext" data-ext=${nameParts.extension}>${nameParts.extension}</span>` : nothing}
+              </div>
               <div class="att-sub">
                 ${formatAttachmentSize(att.size)} · ${att.mimeType}
               </div>
-              ${att.description ? html`<div class="att-desc">${att.description}</div>` : nothing}
+              ${att.description ? html`<div class="att-desc">${sanitizeDisplayName(att.description)}</div>` : nothing}
               ${att.skippedReason ? html`<div class="att-desc">${att.skippedReason}</div>` : nothing}
             </div>
             <button
@@ -51,14 +56,14 @@ export function renderAttachmentList(
               class="dl-btn"
               data-action="download"
               ?disabled=${Boolean(att.skippedReason)}
-              aria-label="${messages.download} ${att.fileName}"
+              aria-label="${messages.download} ${nameParts.fullName}"
               @click=${() => onDownload(att)}
             >
               ${messages.download}
             </button>
           </div>
-        `,
-      )}
+        `;
+      })}
     </div>
   `;
 }

@@ -11,6 +11,7 @@ import type {
 export interface VellumViewerProps {
   src?: DocumentSource;
   assetsPath?: string;
+  allowedAssetOrigins?: readonly string[];
   theme?: ViewerTheme;
   locale?: VellumLocale;
   className?: string;
@@ -31,6 +32,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     {
       src,
       assetsPath = "/vellum-assets",
+      allowedAssetOrigins,
       theme = "light",
       locale = "en",
       className,
@@ -95,6 +97,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     return React.createElement("vellum-viewer", {
       ref: elRef,
       "assets-path": assetsPath,
+      "allowed-asset-origins": allowedAssetOrigins?.join(","),
       theme,
       locale,
       src: typeof src === "string" ? src : undefined,

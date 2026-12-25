@@ -190,6 +190,13 @@ export interface VellumUiMessages {
   signatureRevocationNotChecked: string;
   signatureRevocationUnknown: string;
   unsavedRedactionsWarning: string;
+  confirmPasswordLabel: string;
+  passwordMismatchError: string;
+  passwordTooShortError: string;
+  deletePageConfirmTitle: string;
+  bulkReviewConfirmTitle: string;
+  bulkRedactionConfirmTitle: string;
+  confirmAction: string;
 }
 
 export interface VellumMessages {

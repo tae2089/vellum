@@ -14,7 +14,10 @@ export class VellumEncryptionDialogElement extends LitElement {
     messages: { attribute: false },
     algorithm: { state: true },
     userPassword: { state: true },
+    confirmUserPassword: { state: true },
     ownerPassword: { state: true },
+    minPasswordLength: { type: Number },
+    validationError: { state: true },
     allowPrint: { state: true },
     allowCopy: { state: true },
     allowModify: { state: true },
@@ -91,11 +94,37 @@ export class VellumEncryptionDialogElement extends LitElement {
   messages: VellumUiMessages | null = null;
   algorithm: PdfEncryptionAlgorithm = "aes-256";
   userPassword = "";
+  confirmUserPassword = "";
   ownerPassword = "";
+  minPasswordLength = 4;
+  validationError = "";
   allowPrint = true;
   allowCopy = true;
   allowModify = false;
   allowAnnotate = false;
+
+  clearPasswords(): void {
+    this.userPassword = "";
+    this.confirmUserPassword = "";
+    this.ownerPassword = "";
+    this.validationError = "";
+  }
+
+  protected override updated(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("open") && !this.open) {
+      this.clearPasswords();
+    }
+  }
+
+  validatePasswords(ui: VellumUiMessages): string | null {
+    if (this.userPassword.length === 0 || this.userPassword.length < this.minPasswordLength) {
+      return ui.passwordTooShortError;
+    }
+    if (this.userPassword !== this.confirmUserPassword) {
+      return ui.passwordMismatchError;
+    }
+    return null;
+  }
 
   getOptions(): PdfEncryptionOptions {
     return {
@@ -113,9 +142,18 @@ export class VellumEncryptionDialogElement extends LitElement {
 
   private handleSubmit(event: Event): void {
     event.preventDefault();
+    const ui = this.messages ?? getMessages(this.locale).ui;
+    const err = this.validatePasswords(ui);
+    if (err) {
+      this.validationError = err;
+      return;
+    }
+    this.validationError = "";
+    const detail = this.getOptions();
+    this.clearPasswords();
     this.dispatchEvent(
       new CustomEvent<PdfEncryptionOptions>("vellum-encrypt-save", {
-        detail: this.getOptions(),
+        detail,
         bubbles: true,
         composed: true,
       }),
@@ -149,9 +187,22 @@ export class VellumEncryptionDialogElement extends LitElement {
           <input
             type="password"
             name="userPassword"
+            autocomplete="new-password"
             .value=${this.userPassword}
             @input=${(e: Event) => {
               this.userPassword = (e.target as HTMLInputElement).value;
+            }}
+          />
+        </label>
+        <label class="field">
+          <span>${ui.confirmPasswordLabel}</span>
+          <input
+            type="password"
+            name="confirmUserPassword"
+            autocomplete="new-password"
+            .value=${this.confirmUserPassword}
+            @input=${(e: Event) => {
+              this.confirmUserPassword = (e.target as HTMLInputElement).value;
             }}
           />
         </label>
@@ -160,12 +211,18 @@ export class VellumEncryptionDialogElement extends LitElement {
           <input
             type="password"
             name="ownerPassword"
+            autocomplete="new-password"
             .value=${this.ownerPassword}
             @input=${(e: Event) => {
               this.ownerPassword = (e.target as HTMLInputElement).value;
             }}
           />
         </label>
+        ${
+          this.validationError
+            ? html`<div role="alert" style="color:#dc2626;font-size:12px;margin-bottom:8px;">${this.validationError}</div>`
+            : html``
+        }
         <div class="perms">
           <label class="perm">
             <input

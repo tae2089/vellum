@@ -205,5 +205,12 @@ export const koMessages: VellumMessages = {
     signatureRevocationUnknown: "폐기 여부 확인 실패",
     unsavedRedactionsWarning:
       "적용되지 않은 영구 삭제 표시가 있습니다. 지금 저장/내보내기하면 표시가 빠지고 원문이 그대로 남습니다.",
+    confirmPasswordLabel: "열기 비밀번호 확인",
+    passwordMismatchError: "비밀번호가 서로 일치하지 않습니다.",
+    passwordTooShortError: "비밀번호가 비어 있거나 너무 짧습니다.",
+    deletePageConfirmTitle: "페이지 삭제 확인",
+    bulkReviewConfirmTitle: "변경 사항 일괄 처리 확인",
+    bulkRedactionConfirmTitle: "검색 결과 일괄 영구 삭제 확인",
+    confirmAction: "확인",
   },
 };
