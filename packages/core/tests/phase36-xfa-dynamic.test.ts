@@ -70,11 +70,12 @@ describe("phase 36.2 XFA dynamic runtime & AcroForm conversion", () => {
     expect(eval2.visibility.vpApproval).toBe("hidden");
     expect(eval2.visibility.autoApprove).toBe("visible");
 
-    // Non-executing safety check on malicious string
+    // Non-executing safety check on malicious string (#822, #841, #904: records error instead of silent 0)
     const safe = evaluateXfaRules({ values: {} }, [
       { targetField: "out", kind: "calculate", expression: "process.exit(1)" },
     ]);
-    expect(safe.values.out).toBe(0);
+    expect(safe.values.out).toBeUndefined();
+    expect(safe.errors.out).toBeTruthy();
   });
 
   it("converts an XFA PDF to a standard static AcroForm PDF without /XFA", () => {
