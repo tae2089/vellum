@@ -25,12 +25,17 @@ const MODIFIER_ALIASES = new Map<string, (typeof MODIFIER_ORDER)[number]>([
   ["super", "meta"],
 ]);
 
-/** Canonicalizes a shortcut string into sorted lowercase modifiers + key (e.g. `ctrl+shift+k`). */
+/** Canonicalizes a shortcut string into sorted lowercase modifiers + key (preserving literal `+`, #933). */
 export function normalizeKeyCombo(combo: string): string {
   if (combo === " ") return "space";
-  const parts = combo
+  if (combo === "+") return "+";
+  const placeholder = "\u0000plus\u0000";
+  const safeCombo = combo.endsWith("++")
+    ? `${combo.slice(0, -1)}${placeholder}`
+    : combo.replaceAll("+++", `+${placeholder}+`);
+  const parts = safeCombo
     .split("+")
-    .map((p) => (p === " " ? "space" : p.trim().toLowerCase()))
+    .map((p) => (p === placeholder ? "+" : p === " " ? "space" : p.trim().toLowerCase()))
     .filter(Boolean);
   const mods = new Set<(typeof MODIFIER_ORDER)[number]>();
   let key = "";
@@ -39,8 +44,9 @@ export function normalizeKeyCombo(combo: string): string {
     if (mod) mods.add(mod);
     else key = part === " " ? "space" : part;
   }
+  if (!key) return "";
   const ordered = MODIFIER_ORDER.filter((m) => mods.has(m));
-  return key ? [...ordered, key].join("+") : ordered.join("+");
+  return [...ordered, key].join("+");
 }
 
 /** Converts a browser `KeyboardEvent` into a canonical shortcut string. */
@@ -82,6 +88,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
+function isInteractiveButtonTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const tag = ((target as { tagName?: string }).tagName ?? "").toUpperCase();
+  return tag === "BUTTON" || tag === "A" || tag === "SUMMARY";
+}
+
 function hasModifier(combo: string): boolean {
   return combo.includes("ctrl+") || combo.includes("alt+") || combo.includes("meta+");
 }
@@ -102,6 +114,9 @@ export class HotkeyRegistry {
 
   register(action: string, combo: string, handler: HotkeyHandler, descriptionKey?: string): void {
     const normalized = normalizeKeyCombo(combo);
+    if (!normalized) {
+      throw new Error(`Invalid hotkey combo "${combo}": a non-modifier key is required.`);
+    }
     this.bindings.set(action, {
       action,
       combo: normalized,
@@ -113,6 +128,9 @@ export class HotkeyRegistry {
   /** Rebinds `action` to `newCombo`, reporting any previous action that owned the combo. */
   rebind(action: string, newCombo: string): HotkeyRebindResult {
     const normalized = normalizeKeyCombo(newCombo);
+    if (!normalized) {
+      throw new Error(`Invalid hotkey combo "${newCombo}": a non-modifier key is required.`);
+    }
     let conflictAction: string | null = null;
     for (const [otherAction, binding] of this.bindings.entries()) {
       if (otherAction !== action && binding.combo === normalized) {
@@ -152,10 +170,12 @@ export class HotkeyRegistry {
     const combo = eventToKeyCombo(event);
     if (!combo) return false;
     if (isEditableTarget(event.target) && !hasModifier(combo)) return false;
+    if (combo === "space" && isInteractiveButtonTarget(event.target)) return false;
     const action = this.getActionForCombo(combo);
     if (!action) return false;
     const handler = this.handlers.get(action);
     if (!handler) return false;
+    if (typeof event.preventDefault === "function") event.preventDefault();
     handler(event);
     return true;
   }

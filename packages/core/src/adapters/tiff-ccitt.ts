@@ -157,22 +157,52 @@ function seekG3Eol(r: BitReader): void {
   }
 }
 
-/** Decodes CCITT Group 3 1D (compression 2 = byte-aligned no-EOL, 3 = T.4 with EOL). */
+const BIT_REVERSE_TABLE = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  let v = i;
+  let r = 0;
+  for (let b = 0; b < 8; b++) {
+    r = (r << 1) | (v & 1);
+    v >>= 1;
+  }
+  BIT_REVERSE_TABLE[i] = r;
+}
+
+/** Reverses bit ordering of every byte when TIFF `FillOrder = 2` (LSB-to-MSB) (#829). */
+export function reverseBitOrderBytes(src: Uint8Array): Uint8Array {
+  const out = new Uint8Array(src.byteLength);
+  for (let i = 0; i < src.byteLength; i++) {
+    out[i] = BIT_REVERSE_TABLE[src[i] ?? 0] ?? 0;
+  }
+  return out;
+}
+
+/**
+ * Decodes CCITT Group 3 1D/2D (compression 2 = byte-aligned no-EOL, 3 = T.4 with optional 2D tag bit) (#829).
+ */
 export function decodeCcittGroup3(
   src: Uint8Array,
   width: number,
   height: number,
   hasEol: boolean,
+  is2d = false,
 ): Uint8Array {
   const rowBytes = Math.ceil(width / 8);
   const out = new Uint8Array(rowBytes * height);
   const r: BitReader = { src, pos: 0, end: src.byteLength * 8 };
-  const cur = new Uint8Array(width);
+  let ref = new Uint8Array(width);
+  let cur = new Uint8Array(width);
   for (let y = 0; y < height; y++) {
     if (hasEol) seekG3Eol(r);
     else if ((r.pos & 7) !== 0) r.pos += 8 - (r.pos & 7);
-    decodeG3Line(r, cur, width);
+    const is1dRow = !is2d || readBit(r) === 1;
+    cur.fill(0);
+    if (is1dRow) decodeG3Line(r, cur, width);
+    else decodeG4Row(r, ref, cur, width);
     packPixelsToBilevel(cur, width, out, y * rowBytes);
+    const tmp = ref;
+    ref = cur;
+    cur = tmp;
   }
   return out;
 }

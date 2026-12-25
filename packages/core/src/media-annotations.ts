@@ -10,12 +10,13 @@ export interface MediaTimecodeAnnotation {
   createdAt: string;
 }
 
-/** Formats seconds into `MM:SS.d` timecode notation for audio/video review (#743). */
+/** Formats seconds into `MM:SS.d` timecode notation avoiding IEEE 754 floor drift (#743, #844). */
 export function formatTimecode(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-  const mins = Math.floor(safe / 60);
-  const secs = Math.floor(safe % 60);
-  const tenths = Math.floor((safe - Math.floor(safe)) * 10);
+  const totalTenths = Math.round(safe * 10);
+  const mins = Math.floor(totalTenths / 600);
+  const secs = Math.floor((totalTenths % 600) / 10);
+  const tenths = totalTenths % 10;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
 }
 
@@ -66,10 +67,16 @@ export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotatio
   return parsed.annotations.filter((entry): entry is MediaTimecodeAnnotation => {
     if (!entry || typeof entry !== "object") return false;
     const item = entry as Partial<MediaTimecodeAnnotation>;
+    const hasValidStart =
+      typeof item.startSec === "number" && Number.isFinite(item.startSec) && item.startSec >= 0;
+    if (!hasValidStart) return false;
+    const startSec = item.startSec as number;
+    const hasValidEnd =
+      item.endSec === undefined ||
+      (typeof item.endSec === "number" && Number.isFinite(item.endSec) && item.endSec >= startSec);
     return (
+      hasValidEnd &&
       typeof item.id === "string" &&
-      typeof item.startSec === "number" &&
-      Number.isFinite(item.startSec) &&
       typeof item.author === "string" &&
       typeof item.content === "string" &&
       Array.isArray(item.mentions)

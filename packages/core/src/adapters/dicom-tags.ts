@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { type DicomCompressedCodec, isCompressedDicomTransferSyntax } from "./dicom-compressed.js";
 import type { DicomPaletteLut } from "./dicom-pixel.js";
 
 const asciiDecoder = new TextDecoder("ascii");
@@ -31,6 +32,9 @@ export interface DicomState {
   pixelDataFound: boolean;
   pixelData: Uint8Array;
   palette: DicomPaletteLut;
+  allowCompressed?: boolean;
+  compressedCodec?: DicomCompressedCodec;
+  compressedFrames?: Uint8Array[];
 }
 
 export function parseDicomTagLength(
@@ -137,7 +141,10 @@ export function applyDicomTag(
 ): boolean {
   if (tag === 0x00020010) {
     s.transferSyntax = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
-    if (!SUPPORTED_TRANSFER_SYNTAXES.has(s.transferSyntax)) {
+    const allowed =
+      SUPPORTED_TRANSFER_SYNTAXES.has(s.transferSyntax) ||
+      (Boolean(s.allowCompressed) && isCompressedDicomTransferSyntax(s.transferSyntax));
+    if (!allowed) {
       throw new VellumError(
         "UNSUPPORTED_FORMAT",
         `Unsupported DICOM transfer syntax: ${s.transferSyntax}.`,

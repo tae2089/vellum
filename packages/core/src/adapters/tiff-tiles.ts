@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { TiffPageDescriptor } from "./tiff-adapter.js";
-import { decodeCcittGroup3, decodeCcittGroup4 } from "./tiff-ccitt.js";
+import { decodeCcittGroup3, decodeCcittGroup4, reverseBitOrderBytes } from "./tiff-ccitt.js";
 import { decodePackBits, decodeTiffSamplesToRgba } from "./tiff-decoder.js";
 import { inflateTiffDeflate } from "./tiff-deflate.js";
 import { applyHorizontalPredictor, decodeTiffLzw } from "./tiff-lzw.js";
@@ -24,13 +24,17 @@ function decodeSyncChunk(
   width: number,
   height: number,
   expectedBytes: number,
+  fillOrder = 1,
+  t4Options = 0,
 ): Uint8Array {
   if (compression === 1) return chunk;
   if (compression === 32773) return decodePackBits(chunk, expectedBytes);
   if (compression === 5) return decodeTiffLzw(chunk, expectedBytes);
-  if (compression === 2) return decodeCcittGroup3(chunk, width, height, false);
-  if (compression === 3) return decodeCcittGroup3(chunk, width, height, true);
-  if (compression === 4) return decodeCcittGroup4(chunk, width, height);
+  const faxSrc = fillOrder === 2 ? reverseBitOrderBytes(chunk) : chunk;
+  if (compression === 2) return decodeCcittGroup3(faxSrc, width, height, false, false);
+  if (compression === 3)
+    return decodeCcittGroup3(faxSrc, width, height, true, (t4Options & 1) !== 0);
+  if (compression === 4) return decodeCcittGroup4(faxSrc, width, height);
   throw new VellumError(
     "UNSUPPORTED_FORMAT",
     `Compression ${compression} requires async decoding (use parseTiffIfdsAsync).`,
@@ -43,11 +47,13 @@ async function decodeChunkAsync(
   width: number,
   height: number,
   expectedBytes: number,
+  fillOrder = 1,
+  t4Options = 0,
 ): Promise<Uint8Array> {
   if (compression === 8 || compression === 32946) {
     return inflateTiffDeflate(chunk, expectedBytes);
   }
-  return decodeSyncChunk(chunk, compression, width, height, expectedBytes);
+  return decodeSyncChunk(chunk, compression, width, height, expectedBytes, fillOrder, t4Options);
 }
 
 function sliceChunks(bytes: Uint8Array, offsets: readonly number[], counts: readonly number[]) {
@@ -86,7 +92,14 @@ function finalizeDecodedRaw(
   height: number,
 ): Uint8ClampedArray {
   if (desc.predictor === 2 && (desc.bitsPerSample === 8 || desc.bitsPerSample === 16)) {
-    applyHorizontalPredictor(raw, width, height, desc.samplesPerPixel, desc.bitsPerSample);
+    applyHorizontalPredictor(
+      raw,
+      width,
+      height,
+      desc.samplesPerPixel,
+      desc.bitsPerSample,
+      desc.littleEndian,
+    );
   }
   return decodeTiffSamplesToRgba(raw, {
     width,
@@ -112,6 +125,8 @@ function mergeDecodedStrips(
   decodeFn: (c: Uint8Array, h: number, exp: number) => Uint8Array,
 ): Uint8Array {
   const rowsPerStrip = desc.rowsPerStrip ?? desc.height;
+  const isPlanar = desc.planarConfiguration === 2 && desc.samplesPerPixel > 1;
+  const stripsPerPlane = Math.max(1, Math.ceil(desc.height / rowsPerStrip));
   const merged = new Uint8Array(desc.expectedBytes);
   let cursor = 0;
   for (let i = 0; i < chunks.length; i++) {
@@ -119,12 +134,11 @@ function mergeDecodedStrips(
     if (!chunk) continue;
     const remaining = desc.expectedBytes - cursor;
     if (remaining <= 0) break;
-    const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - i * rowsPerStrip));
-    const decoded = decodeFn(
-      chunk,
-      stripH,
-      Math.min(remaining, expectedBytesFor(desc, desc.width, stripH)),
-    );
+    const rowIdx = isPlanar ? i % stripsPerPlane : i;
+    const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - rowIdx * rowsPerStrip));
+    const fullExp = expectedBytesFor(desc, desc.width, stripH);
+    const stripExp = isPlanar ? Math.ceil(fullExp / desc.samplesPerPixel) : fullExp;
+    const decoded = decodeFn(chunk, stripH, Math.min(remaining, stripExp));
     const copyLen = Math.min(decoded.byteLength, remaining);
     merged.set(decoded.subarray(0, copyLen), cursor);
     cursor += copyLen;
@@ -149,7 +163,15 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       if (!chunk) continue;
-      const raw = decodeSyncChunk(chunk, desc.compression, tw, th, tileExp);
+      const raw = decodeSyncChunk(
+        chunk,
+        desc.compression,
+        tw,
+        th,
+        tileExp,
+        desc.fillOrder,
+        desc.t4Options,
+      );
       const tileRgba = finalizeDecodedRaw(raw, desc, tw, th);
       blitTileRgba(
         pageRgba,
@@ -165,44 +187,46 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
     return pageRgba;
   }
   const merged = mergeDecodedStrips(chunks, desc, (c, h, exp) =>
-    decodeSyncChunk(c, desc.compression, desc.width, h, exp),
+    decodeSyncChunk(c, desc.compression, desc.width, h, exp, desc.fillOrder, desc.t4Options),
   );
   return finalizeDecodedRaw(merged, desc, desc.width, desc.height);
 }
 
-export async function decodeTiffRgbaAsync(
-  bytes: Uint8Array,
+async function decodeDeflateTiles(
+  chunks: readonly Uint8Array[],
+  desc: TiffPageDescriptor,
+  tw: number,
+  th: number,
+): Promise<Uint8ClampedArray> {
+  const tilesAcross = Math.ceil(desc.width / tw);
+  const tileExp = expectedBytesFor(desc, tw, th);
+  const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    if (!chunk) continue;
+    const raw = await decodeChunkAsync(chunk, desc.compression, tw, th, tileExp);
+    const tileRgba = finalizeDecodedRaw(raw, desc, tw, th);
+    blitTileRgba(
+      pageRgba,
+      desc.width,
+      desc.height,
+      tileRgba,
+      tw,
+      th,
+      (i % tilesAcross) * tw,
+      Math.floor(i / tilesAcross) * th,
+    );
+  }
+  return pageRgba;
+}
+
+async function decodeDeflateStrips(
+  chunks: readonly Uint8Array[],
   desc: TiffPageDescriptor,
 ): Promise<Uint8ClampedArray> {
-  if (desc.compression !== 8 && desc.compression !== 32946) {
-    return decodeTiffRgbaSync(bytes, desc);
-  }
-  const chunks = sliceChunks(bytes, desc.offsets, desc.counts);
-  if (desc.tileWidth && desc.tileLength) {
-    const tw = desc.tileWidth;
-    const th = desc.tileLength;
-    const tilesAcross = Math.ceil(desc.width / tw);
-    const tileExp = expectedBytesFor(desc, tw, th);
-    const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      if (!chunk) continue;
-      const raw = await decodeChunkAsync(chunk, desc.compression, tw, th, tileExp);
-      const tileRgba = finalizeDecodedRaw(raw, desc, tw, th);
-      blitTileRgba(
-        pageRgba,
-        desc.width,
-        desc.height,
-        tileRgba,
-        tw,
-        th,
-        (i % tilesAcross) * tw,
-        Math.floor(i / tilesAcross) * th,
-      );
-    }
-    return pageRgba;
-  }
   const rowsPerStrip = desc.rowsPerStrip ?? desc.height;
+  const isPlanar = desc.planarConfiguration === 2 && desc.samplesPerPixel > 1;
+  const stripsPerPlane = Math.max(1, Math.ceil(desc.height / rowsPerStrip));
   const merged = new Uint8Array(desc.expectedBytes);
   let cursor = 0;
   for (let i = 0; i < chunks.length; i++) {
@@ -210,13 +234,16 @@ export async function decodeTiffRgbaAsync(
     if (!chunk) continue;
     const remaining = desc.expectedBytes - cursor;
     if (remaining <= 0) break;
-    const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - i * rowsPerStrip));
+    const rowIdx = isPlanar ? i % stripsPerPlane : i;
+    const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - rowIdx * rowsPerStrip));
+    const fullExp = expectedBytesFor(desc, desc.width, stripH);
+    const stripExp = isPlanar ? Math.ceil(fullExp / desc.samplesPerPixel) : fullExp;
     const decoded = await decodeChunkAsync(
       chunk,
       desc.compression,
       desc.width,
       stripH,
-      Math.min(remaining, expectedBytesFor(desc, desc.width, stripH)),
+      Math.min(remaining, stripExp),
     );
     const copyLen = Math.min(decoded.byteLength, remaining);
     merged.set(decoded.subarray(0, copyLen), cursor);
@@ -229,4 +256,18 @@ export async function decodeTiffRgbaAsync(
     );
   }
   return finalizeDecodedRaw(merged, desc, desc.width, desc.height);
+}
+
+export async function decodeTiffRgbaAsync(
+  bytes: Uint8Array,
+  desc: TiffPageDescriptor,
+): Promise<Uint8ClampedArray> {
+  if (desc.compression !== 8 && desc.compression !== 32946) {
+    return decodeTiffRgbaSync(bytes, desc);
+  }
+  const chunks = sliceChunks(bytes, desc.offsets, desc.counts);
+  if (desc.tileWidth && desc.tileLength) {
+    return decodeDeflateTiles(chunks, desc, desc.tileWidth, desc.tileLength);
+  }
+  return decodeDeflateStrips(chunks, desc);
 }

@@ -15,144 +15,16 @@ export {
   inspectDwgFile,
 } from "./dwg-format.js";
 
-export interface IfcEntity {
-  id: number;
-  type: string;
-  name: string;
-  rawArgs: string;
-  point?: readonly [number, number];
-}
+export {
+  type IfcDocument,
+  type IfcEntity,
+  type IfcProperty,
+  type IfcRelation,
+  parseIfcStepDocument,
+} from "./ifc-parser.js";
 
-export interface IfcRelation {
-  type: string;
-  parentId: number;
-  childIds: number[];
-}
-
-export interface IfcProperty {
-  name: string;
-  value: string;
-}
-
-export interface IfcDocument {
-  schema: string;
-  description: string;
-  fileName: string;
-  entities: IfcEntity[];
-  relations: IfcRelation[];
-  properties: IfcProperty[];
-}
-
-const BIM_TYPES = new Set([
-  "IFCPROJECT",
-  "IFCSITE",
-  "IFCBUILDING",
-  "IFCBUILDINGSTOREY",
-  "IFCWALL",
-  "IFCWALLSTANDARDCASE",
-  "IFCSLAB",
-  "IFCCOLUMN",
-  "IFCDOOR",
-  "IFCWINDOW",
-  "IFCSPACE",
-]);
-
-function extractHeaderValue(text: string, key: string): string {
-  const raw = new RegExp(`${key}\\s*\\(([^;]+)\\)`, "i").exec(text)?.[1] ?? "";
-  return /'([^']*)'/.exec(raw)?.[1] ?? raw.trim();
-}
-
-function parseStepRefs(arg: string): number[] {
-  return [...arg.matchAll(/#(\d+)/g)].map((m) => Number.parseInt(m[1] ?? "0", 10));
-}
-
-function parseCartesianPoint(rawArgs: string): readonly [number, number] | undefined {
-  const inner = /\(([-\d.eE+\s,]+)\)/.exec(rawArgs)?.[1];
-  if (!inner) return undefined;
-  const nums = inner.split(",").map((s) => Number.parseFloat(s.trim()));
-  return nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])
-    ? [nums[0] ?? 0, nums[1] ?? 0]
-    : undefined;
-}
-
-function readEntityName(rawArgs: string): string {
-  const strings = [...rawArgs.matchAll(/'([^']*)'/g)].map((m) => m[1] ?? "");
-  return strings[1] ?? strings[0] ?? "";
-}
-
-function parseRelationArgs(type: string, rawArgs: string): IfcRelation | null {
-  const listMatch = /\((#[0-9,\s#]+)\)\s*,\s*#(\d+)/.exec(rawArgs);
-  if (listMatch?.[1] && listMatch[2]) {
-    return {
-      type,
-      childIds: parseStepRefs(listMatch[1]),
-      parentId: Number.parseInt(listMatch[2], 10),
-    };
-  }
-  const aggMatch = /#(\d+)\s*,\s*\((#[0-9,\s#]+)\)/.exec(rawArgs);
-  if (aggMatch?.[1] && aggMatch[2]) {
-    return {
-      type,
-      parentId: Number.parseInt(aggMatch[1], 10),
-      childIds: parseStepRefs(aggMatch[2]),
-    };
-  }
-  return null;
-}
-
-function ingestIfcLine(
-  id: number,
-  type: string,
-  rawArgs: string,
-  doc: IfcDocument,
-  points: Map<number, readonly [number, number]>,
-): void {
-  if (type === "IFCCARTESIANPOINT") {
-    const pt = parseCartesianPoint(rawArgs);
-    if (pt) points.set(id, pt);
-  } else if (type === "IFCPROPERTYSINGLEVALUE") {
-    const name = /'([^']*)'/.exec(rawArgs)?.[1] ?? `prop_${id}`;
-    const value = (/IFC[A-Z]+\(([^)]+)\)/.exec(rawArgs)?.[1] ?? "").replaceAll("'", "").trim();
-    doc.properties.push({ name, value });
-  } else if (type === "IFCRELAGGREGATES" || type === "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-    const rel = parseRelationArgs(type, rawArgs);
-    if (rel) doc.relations.push(rel);
-  } else if (BIM_TYPES.has(type)) {
-    doc.entities.push({ id, type, name: readEntityName(rawArgs) || `${type}#${id}`, rawArgs });
-  }
-}
-
-/** Parses an IFC STEP (`ISO-10303-21`) text document into BIM entities, relations, and properties. */
-export function parseIfcStepDocument(text: string): IfcDocument {
-  const doc: IfcDocument = {
-    schema: extractHeaderValue(text, "FILE_SCHEMA"),
-    description: extractHeaderValue(text, "FILE_DESCRIPTION"),
-    fileName: extractHeaderValue(text, "FILE_NAME"),
-    entities: [],
-    relations: [],
-    properties: [],
-  };
-  const points = new Map<number, readonly [number, number]>();
-  const lineRe = /^\s*#(\d+)\s*=\s*([A-Z0-9_]+)\s*\((.*)\)\s*;\s*$/gm;
-  let match = lineRe.exec(text);
-  while (match !== null) {
-    ingestIfcLine(
-      Number.parseInt(match[1] ?? "0", 10),
-      (match[2] ?? "").toUpperCase(),
-      match[3] ?? "",
-      doc,
-      points,
-    );
-    match = lineRe.exec(text);
-  }
-  for (const ent of doc.entities) {
-    const hit = parseStepRefs(ent.rawArgs)
-      .map((r) => points.get(r))
-      .find((p) => p !== undefined);
-    if (hit) ent.point = hit;
-  }
-  return doc;
-}
+import type { IfcDocument } from "./ifc-parser.js";
+import { parseIfcStepDocument } from "./ifc-parser.js";
 
 function entityColor(type: string): string {
   if (type.includes("WALL")) return "#38bdf8";
@@ -224,15 +96,21 @@ function drawIfcFloorplan(
   ctx.fillStyle = "#cbd5e1";
   ctx.font = "bold 12px monospace";
   ctx.fillText(`${doc.schema || "IFC"} · ${doc.entities.length} BIM entities`, 20, 26);
-  ctx.strokeStyle = "#38bdf8";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(20, h - 22);
-  ctx.lineTo(120, h - 22);
-  ctx.stroke();
-  ctx.fillStyle = "#38bdf8";
-  ctx.font = "11px monospace";
-  ctx.fillText("10 m scale", 20, h - 28);
+  if (placed.length > 0) {
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(20, h - 22);
+    ctx.lineTo(120, h - 22);
+    ctx.stroke();
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "11px monospace";
+    ctx.fillText("10 m scale", 20, h - 28);
+  } else {
+    ctx.fillStyle = "#f59e0b";
+    ctx.font = "11px monospace";
+    ctx.fillText("Schematic grid (no placement coords)", 20, h - 24);
+  }
 }
 
 const VIEW_W = 640;
@@ -261,6 +139,7 @@ export class IfcBimDocumentAdapter implements DocumentAdapter {
       pageCount: 1,
       pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
       outline: [],
+      ...(this.doc.warnings?.length ? { warnings: [...this.doc.warnings] } : {}),
     };
   }
 
@@ -281,7 +160,7 @@ export class IfcBimDocumentAdapter implements DocumentAdapter {
     ctx.restore();
   }
 
-  async getTextContent(pageIndex: number): Promise<PageTextContent> {
+  async getPageText(pageIndex: number): Promise<PageTextContent> {
     const lines = [
       ...(this.doc?.entities.map((e) => `#${e.id} ${e.type} ${e.name}`) ?? []),
       ...(this.doc?.properties.map((p) => `${p.name}: ${p.value}`) ?? []),
@@ -293,6 +172,10 @@ export class IfcBimDocumentAdapter implements DocumentAdapter {
       fullText: lines.join("\n"),
       spans: [],
     };
+  }
+
+  async getTextContent(pageIndex: number): Promise<PageTextContent> {
+    return this.getPageText(pageIndex);
   }
 
   dispose(): void {

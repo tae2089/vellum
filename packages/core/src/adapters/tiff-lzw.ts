@@ -140,7 +140,13 @@ function applyPredictor8(data: Uint8Array, width: number, height: number, spp: n
   }
 }
 
-function applyPredictor16(data: Uint8Array, width: number, height: number, spp: number): void {
+function applyPredictor16(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  spp: number,
+  littleEndian: boolean,
+): void {
   const rowBytes = width * spp * 2;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   for (let y = 0; y < height; y++) {
@@ -148,21 +154,24 @@ function applyPredictor16(data: Uint8Array, width: number, height: number, spp: 
     for (let x = spp; x < width * spp; x++) {
       const idx = rowOff + x * 2;
       if (idx + 1 >= data.byteLength) return;
-      const sum = (view.getUint16(idx, false) + view.getUint16(idx - spp * 2, false)) & 0xffff;
-      view.setUint16(idx, sum, false);
+      const sum =
+        (view.getUint16(idx, littleEndian) + view.getUint16(idx - spp * 2, littleEndian)) & 0xffff;
+      view.setUint16(idx, sum, littleEndian);
     }
   }
 }
 
-/** Applies TIFF horizontal differencing predictor (Tag 317 = 2) in-place. */
+/** Applies TIFF horizontal differencing predictor (Tag 317 = 2) honoring file endianness (#806). */
 export function applyHorizontalPredictor(
   data: Uint8Array,
   width: number,
   height: number,
   samplesPerPixel: number,
   bitsPerSample: number,
+  littleEndian = false,
 ): Uint8Array {
   if (bitsPerSample === 8) applyPredictor8(data, width, height, samplesPerPixel);
-  else if (bitsPerSample === 16) applyPredictor16(data, width, height, samplesPerPixel);
+  else if (bitsPerSample === 16)
+    applyPredictor16(data, width, height, samplesPerPixel, littleEndian);
   return data;
 }
