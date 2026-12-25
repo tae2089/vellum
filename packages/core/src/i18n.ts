@@ -172,6 +172,8 @@ export interface VellumUiMessages {
   highContrast: string;
   rtlLayout: string;
   model3dPreview: string;
+  piiAutoDetect: string;
+  sanitizeDocument: string;
 }
 
 export interface VellumMessages {

@@ -185,5 +185,7 @@ export const koMessages: VellumMessages = {
     highContrast: "고대비",
     rtlLayout: "우측에서 좌측(RTL)",
     model3dPreview: "3D 모델 프리뷰",
+    piiAutoDetect: "개인정보 자동 탐지",
+    sanitizeDocument: "문서 정제",
   },
 };

@@ -186,5 +186,7 @@ export const enMessages: VellumMessages = {
     highContrast: "High Contrast",
     rtlLayout: "Right-to-Left (RTL)",
     model3dPreview: "3D Model Preview",
+    piiAutoDetect: "Auto-Detect PII",
+    sanitizeDocument: "Sanitize Document",
   },
 };
