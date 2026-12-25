@@ -79,6 +79,7 @@ export type {
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
+export * from "./barcode-qr.js";
 export {
   AnnotationCollabBridge,
   type AnnotationPermissionConfig,
@@ -218,6 +219,7 @@ export {
   padPdfPassword,
   rc4Transform,
 } from "./pdf-crypto.js";
+export * from "./pdf-data-extract.js";
 export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
 export { zlibDeflateSync } from "./pdf-flate.js";
 export * from "./pdf-flatten-colors.js";
