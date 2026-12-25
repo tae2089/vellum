@@ -5,15 +5,23 @@ import {
 } from "./adapters/docx/docx-pdf-font.js";
 import { VellumError } from "./errors.js";
 import {
-  decodeHtmlEntities,
+  convertHtmlToFormattedLines,
+  extractPdfToMarkdown,
+  extractPdfToReflowHtml,
+  extractPdfToSvg,
+} from "./pdf-convert-html.js";
+import {
   type FormattedTextLine,
   parseCsvRows,
   stripInlineMarkdown,
-  wrapTextToWidth,
+  type TextRun,
+  widthOfString,
+  wrapRunsToWidth,
 } from "./pdf-convert-text.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { encodePdfTextString, encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
-import type { PageTextContent } from "./types.js";
+
+export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg };
 
 const UTF8_ENC = new TextEncoder();
 
@@ -41,18 +49,11 @@ function escapeAsciiFallback(s: string): string {
   return hasNonAsciiText(s) ? s.replace(/[^\x20-\x7e]/g, "_") : s;
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 function buildBasicPdf(
   buildObjects: (
     addText: (body: string) => number,
     addStream: (dict: string, data: Uint8Array) => number,
+    replaceText: (id: number, body: string) => void,
   ) => number,
 ): Uint8Array {
   const objs: { id: number; bytes: Uint8Array }[] = [];
@@ -61,6 +62,10 @@ function buildBasicPdf(
     const id = nextId++;
     objs.push({ id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) });
     return id;
+  };
+  const replaceText = (id: number, body: string): void => {
+    const idx = objs.findIndex((o) => o.id === id);
+    if (idx >= 0) objs[idx] = { id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) };
   };
   const addStream = (dict: string, data: Uint8Array): number => {
     const id = nextId++;
@@ -74,7 +79,7 @@ function buildBasicPdf(
     });
     return id;
   };
-  const rootId = buildObjects(addText, addStream);
+  const rootId = buildObjects(addText, addStream, replaceText);
   const header = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
   const chunks: Uint8Array[] = [header];
   const offsets: number[] = [0];
@@ -92,6 +97,30 @@ function buildBasicPdf(
   xref += `trailer\n<< /Size ${nextId} /Root ${rootId} 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`;
   chunks.push(encodeRawLatin1(xref));
   return concatBytes(chunks);
+}
+
+function encodeLineRunsOps(
+  line: FormattedTextLine,
+  margin: number,
+  cy: number,
+  ttf: ReturnType<typeof parseTrueTypeMetrics> | null,
+  gidToUni: Map<number, number>,
+  missing: Set<string>,
+): string[] {
+  const runs: readonly TextRun[] =
+    line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
+  const ops: string[] = [];
+  let x = margin;
+  for (const run of runs) {
+    if (!run.text) continue;
+    const fontName = !ttf && run.bold ? "/F2" : "/F1";
+    const enc = ttf
+      ? encodeTextWithTtf(run.text, ttf, gidToUni, missing)
+      : `(${escapePdfLit(run.text)})`;
+    ops.push(`${fontName} ${line.size} Tf 1 0 0 1 ${x.toFixed(1)} ${cy.toFixed(1)} Tm ${enc} Tj`);
+    x += widthOfString(run.text, line.size);
+  }
+  return ops;
 }
 
 function createPdfFromLines(
@@ -113,8 +142,16 @@ function createPdfFromLines(
   const missing = new Set<string>();
   const wrappedLines: FormattedTextLine[] = [];
   for (const line of rawLines) {
-    for (const part of wrapTextToWidth(line.text, line.size, maxWidthPt)) {
-      wrappedLines.push({ text: part, size: line.size, bold: line.bold });
+    const runs =
+      line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
+    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt)) {
+      const partText = partRuns.map((r) => r.text).join("");
+      wrappedLines.push({
+        text: partText,
+        size: line.size,
+        bold: partRuns.length > 0 && partRuns.every((r) => r.bold),
+        runs: partRuns,
+      });
     }
   }
 
@@ -130,16 +167,12 @@ function createPdfFromLines(
     y -= step;
   }
 
-  return buildBasicPdf((addText, addStream) => {
+  return buildBasicPdf((addText, addStream, replaceText) => {
     const contentIds = pagesLines.map((pl) => {
       const ops: string[] = ["BT"];
       let cy = pageH - margin;
       for (const l of pl) {
-        const fontName = !ttf && l.bold ? "/F2" : "/F1";
-        const enc = ttf
-          ? encodeTextWithTtf(l.text, ttf, gidToUni, missing)
-          : `(${escapePdfLit(l.text)})`;
-        ops.push(`${fontName} ${l.size} Tf 1 0 0 1 ${margin} ${cy.toFixed(1)} Tm ${enc} Tj`);
+        ops.push(...encodeLineRunsOps(l, margin, cy, ttf, gidToUni, missing));
         cy -= l.size * 1.45;
       }
       ops.push("ET");
@@ -157,20 +190,22 @@ function createPdfFromLines(
           "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
         );
     const resDict = `/Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldFontId} 0 R >> >>`;
+    // Update the single /Pages object in place so every page /Parent matches its real /Pages node (#985).
     const pagesId = addText("<< /Type /Pages /Kids [] /Count 0 >>");
     const pageIds = contentIds.map((cid) =>
       addText(
         `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] ${resDict} /Contents ${cid} 0 R >>`,
       ),
     );
-    const realPagesId = addText(
+    replaceText(
+      pagesId,
       `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`,
     );
-    return addText(`<< /Type /Catalog /Pages ${realPagesId} 0 R >>`);
+    return addText(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
   });
 }
 
-/** Converts Markdown headings, inline emphasis, bullets, and wrapped paragraphs into PDF (#760, #801, #802). */
+/** Converts Markdown headings, inline emphasis runs, bullets, and wrapped paragraphs into PDF (#760, #801, #802, #994, #999, #1000). */
 export function createPdfFromMarkdown(
   markdown: string,
   options: PdfGenerateOptions = {},
@@ -182,44 +217,33 @@ export function createPdfFromMarkdown(
     if (!t) {
       lines.push({ text: " ", size: baseSize * 0.6 });
     } else if (t.startsWith("# ")) {
-      lines.push({
-        text: stripInlineMarkdown(t.slice(2).trim()).text,
-        size: baseSize + 9,
-        bold: true,
-      });
+      const parsed = stripInlineMarkdown(t.slice(2).trim());
+      lines.push({ text: parsed.text, size: baseSize + 9, bold: true });
     } else if (t.startsWith("## ")) {
-      lines.push({
-        text: stripInlineMarkdown(t.slice(3).trim()).text,
-        size: baseSize + 5,
-        bold: true,
-      });
+      const parsed = stripInlineMarkdown(t.slice(3).trim());
+      lines.push({ text: parsed.text, size: baseSize + 5, bold: true });
     } else if (t.startsWith("- ") || t.startsWith("* ")) {
       const parsed = stripInlineMarkdown(t.slice(2).trim());
-      lines.push({ text: `- ${parsed.text}`, size: baseSize, bold: parsed.bold });
+      lines.push({
+        text: `- ${parsed.text}`,
+        size: baseSize,
+        bold: parsed.bold,
+        runs: [{ text: "- " }, ...parsed.runs],
+      });
     } else {
       const parsed = stripInlineMarkdown(t);
-      lines.push({ text: parsed.text, size: baseSize, bold: parsed.bold });
+      lines.push({ text: parsed.text, size: baseSize, bold: parsed.bold, runs: parsed.runs });
     }
   }
   return createPdfFromLines(lines, options);
 }
 
-/** Converts HTML markup (with entity decoding and bold formatting) into PDF (#760, #802). */
+/** Converts HTML markup directly into structured PDF lines (#760, #802, #980–#982, #984, #996). */
 export function createPdfFromHtml(html: string, options: PdfGenerateOptions = {}): Uint8Array {
-  const normalized = html
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
-    .replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-  return createPdfFromMarkdown(decodeHtmlEntities(normalized), options);
+  return createPdfFromLines(convertHtmlToFormattedLines(html, options.fontSize ?? 11), options);
 }
 
-/** Converts RFC 4180 CSV rows (supporting quoted commas/newlines) into PDF (#760, #802). */
+/** Converts RFC 4180 CSV rows (supporting quoted commas/spaces/blank rows) into PDF (#760, #802, #997). */
 export function createPdfFromCsv(csv: string, options: PdfGenerateOptions = {}): Uint8Array {
   const baseSize = options.fontSize ?? 10;
   const lines: FormattedTextLine[] = [];
@@ -273,12 +297,12 @@ export function createPdfFromImageRgba(
   });
 }
 
-/** Creates a paginated PDF Portfolio (`/Collection`) with UTF-16BE filenames (#760, #801, #814). */
+/** Creates a paginated PDF Portfolio (`/Collection`) with UTF-16BE filenames (#760, #801, #814, #985). */
 export function createPdfPortfolio(
   files: readonly PortfolioFileEntry[],
   coverTitle = "Vellum PDF Portfolio",
 ): Uint8Array {
-  return buildBasicPdf((addText, addStream) => {
+  return buildBasicPdf((addText, addStream, replaceText) => {
     const fontId = addText(
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     );
@@ -325,51 +349,15 @@ export function createPdfPortfolio(
     const pagesId = addText("<< /Type /Pages /Kids [] /Count 0 >>");
     const pageIds = contentIds.map((cId) =>
       addText(
-        `<< /Type /Page /Parent ${pagesId + contentIds.length + 1} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${cId} 0 R >>`,
+        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${cId} 0 R >>`,
       ),
     );
-    const realPagesId = addText(
+    replaceText(
+      pagesId,
       `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`,
     );
     return addText(
-      `<< /Type /Catalog /Pages ${realPagesId} 0 R /Names ${namesId} 0 R /Collection << /Type /Collection /View /D >> >>`,
+      `<< /Type /Catalog /Pages ${pagesId} 0 R /Names ${namesId} 0 R /Collection << /Type /Collection /View /D >> >>`,
     );
   });
-}
-
-/** Exports extracted PDF text pages to responsive semantic Reflow HTML (#760). */
-export function extractPdfToReflowHtml(pages: readonly PageTextContent[]): string {
-  const sections = pages.map((page) => {
-    const blocks = page.spans
-      .map((s) => {
-        const tag = (s.fontSize ?? 12) >= 16 ? "h2" : "p";
-        return `    <${tag}>${escapeHtml(s.text)}</${tag}>`;
-      })
-      .join("\n");
-    return `  <section data-page="${page.pageIndex}">\n${blocks}\n  </section>`;
-  });
-  return `<article class="vellum-reflow">\n${sections.join("\n")}\n</article>`;
-}
-
-/** Exports extracted PDF text pages to Markdown (#760). */
-export function extractPdfToMarkdown(pages: readonly PageTextContent[]): string {
-  return pages
-    .map((p) => {
-      const lines = p.spans.map((s) => ((s.fontSize ?? 12) >= 16 ? `## ${s.text}` : s.text));
-      return lines.join("\n\n");
-    })
-    .join("\n\n---\n\n");
-}
-
-/** Exports a single PDF text page to positioned SVG vector markup (#760). */
-export function extractPdfToSvg(page: PageTextContent): string {
-  const w = Math.max(1, page.pageWidth);
-  const h = Math.max(1, page.pageHeight);
-  const texts = page.spans.map((s) => {
-    const x = (s.rect.left * w).toFixed(1);
-    const y = ((s.rect.top + s.rect.height) * h).toFixed(1);
-    const fs = (s.fontSize ?? 12).toFixed(1);
-    return `  <text x="${x}" y="${y}" font-size="${fs}" font-family="sans-serif" fill="#0f172a">${escapeHtml(s.text)}</text>`;
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">\n  <rect width="${w}" height="${h}" fill="#ffffff"/>\n${texts.join("\n")}\n</svg>`;
 }
