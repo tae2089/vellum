@@ -1,5 +1,10 @@
 import { VellumError } from "./errors.js";
 import type { FormFieldDraft } from "./form-builder.js";
+import {
+  normalizedRectToPdfRect,
+  resolveOrderedPageObjNums,
+  resolvePageGeometry,
+} from "./form-pdf-geometry.js";
 import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -39,87 +44,51 @@ function parseLatestObjectMap(pdfBytes: Uint8Array): Map<number, string> {
   return map;
 }
 
-function parseRefList(raw: string): number[] {
-  return [...raw.matchAll(/(\d+)\s+\d+\s+R/g)]
-    .map((m) => Number.parseInt(m[1] ?? "0", 10))
-    .filter((n) => n > 0);
+function parseToggleDefaultChecked(defaultValue: string | undefined, fieldName: string): boolean {
+  if (defaultValue === undefined || defaultValue === "") return false;
+  const norm = defaultValue.trim().toLowerCase();
+  if (norm === "yes" || norm === "true" || norm === "1" || norm === "on") return true;
+  if (norm === "off" || norm === "false" || norm === "0") return false;
+  throw new VellumError(
+    "PAGE_OPERATION_FAILED",
+    `Unsupported default value "${defaultValue}" for toggle field "${fieldName}".`,
+  );
 }
 
-function walkPageTree(
-  objNum: number,
-  objMap: ReadonlyMap<number, string>,
-  out: number[],
-  visited: Set<number>,
-): void {
-  if (visited.has(objNum)) return;
-  visited.add(objNum);
-  const body = objMap.get(objNum);
-  if (!body) return;
-  if (/\/Type\s*\/Pages\b/.test(body)) {
-    const kidsMatch = /\/Kids\s*\[([\s\S]*?)\]/.exec(body);
-    if (!kidsMatch?.[1]) return;
-    for (const child of parseRefList(kidsMatch[1])) {
-      walkPageTree(child, objMap, out, visited);
-    }
-    return;
-  }
-  if (/\/Type\s*\/Page\b(?!s)/.test(body)) {
-    out.push(objNum);
-  }
-}
-
-function resolveOrderedPageObjNums(
-  rootObjNum: number,
-  objMap: ReadonlyMap<number, string>,
-): number[] {
-  const out: number[] = [];
-  const rootBody = objMap.get(rootObjNum) ?? "";
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R/.exec(rootBody)?.[1];
-  if (pagesRef) {
-    walkPageTree(Number.parseInt(pagesRef, 10), objMap, out, new Set());
-  }
-  if (out.length > 0) return out;
-  for (const [objNum, body] of objMap) {
-    if (/\/Type\s*\/Page\b(?!s)/.test(body)) out.push(objNum);
-  }
-  return out;
-}
-
-function parseCropBoxOrigin(
-  pageObjNum: number,
-  objMap: ReadonlyMap<number, string>,
-): { x0: number; y0: number } {
-  const visited = new Set<number>();
-  let cur: number | null = pageObjNum;
-  // Walk /Parent chain to inherit /CropBox or /MediaBox origin (#473).
-  while (cur !== null && !visited.has(cur)) {
-    visited.add(cur);
-    const body: string = objMap.get(cur) ?? "";
-    const match =
-      /\/CropBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/.exec(body) ??
-      /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/.exec(body);
-    if (match) {
-      const x0 = Number.parseFloat(match[1] ?? "0");
-      const y0 = Number.parseFloat(match[2] ?? "0");
-      return { x0: Number.isFinite(x0) ? x0 : 0, y0: Number.isFinite(y0) ? y0 : 0 };
-    }
-    const parentRef: string | undefined = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(body)?.[1];
-    cur = parentRef ? Number.parseInt(parentRef, 10) : null;
-  }
-  return { x0: 0, y0: 0 };
+function buildToggleAppearanceStreams(
+  width: number,
+  height: number,
+  isRadio: boolean,
+  allocObjNum: () => number,
+  pushObj: (objNum: number, body: string) => void,
+): { onObj: number; offObj: number } {
+  const w = Math.max(8, Math.round(width));
+  const h = Math.max(8, Math.round(height));
+  const onBody = isRadio
+    ? `q 1 g 0 0 ${w} ${h} re f 0 g 0 0 ${w} ${h} re S 0.2 0.45 0.85 rg ${Math.round(w * 0.25)} ${Math.round(h * 0.25)} ${Math.round(w * 0.5)} ${Math.round(h * 0.5)} re f Q`
+    : `q 1 g 0 0 ${w} ${h} re f 0 g 0 0 ${w} ${h} re S 1.5 w 2 ${Math.round(h * 0.5)} m ${Math.round(w * 0.42)} 2 l ${w - 2} ${h - 2} l S Q`;
+  const offBody = `q 1 g 0 0 ${w} ${h} re f 0 g 0 0 ${w} ${h} re S Q`;
+  const onObj = allocObjNum();
+  pushObj(
+    onObj,
+    `<< /Type /XObject /Subtype /Form /BBox [0 0 ${w} ${h}] /Length ${onBody.length} >>\nstream\n${onBody}\nendstream`,
+  );
+  const offObj = allocObjNum();
+  pushObj(
+    offObj,
+    `<< /Type /XObject /Subtype /Form /BBox [0 0 ${w} ${h}] /Length ${offBody.length} >>\nstream\n${offBody}\nendstream`,
+  );
+  return { onObj, offObj };
 }
 
 function buildWidgetDict(
   draft: FormFieldDraft,
   pageObjNum: number,
-  pageWidth: number,
-  pageHeight: number,
-  origin: { x0: number; y0: number },
+  pdfRect: [number, number, number, number],
+  allocObjNum: () => number,
+  pushObj: (objNum: number, body: string) => void,
 ): string {
-  const x1 = Number((origin.x0 + draft.rect.left * pageWidth).toFixed(2));
-  const y2 = Number((origin.y0 + (1 - draft.rect.top) * pageHeight).toFixed(2));
-  const x2 = Number((origin.x0 + (draft.rect.left + draft.rect.width) * pageWidth).toFixed(2));
-  const y1 = Number((origin.y0 + (1 - draft.rect.top - draft.rect.height) * pageHeight).toFixed(2));
+  const [x1, y1, x2, y2] = pdfRect;
   const parts = [
     "/Type /Annot",
     "/Subtype /Widget",
@@ -130,7 +99,22 @@ function buildWidgetDict(
     "/F 4",
     `/Ff ${fieldFlags(draft)}`,
   ];
-  if (draft.defaultValue !== undefined && draft.defaultValue !== "") {
+  if (draft.type === "checkbox" || draft.type === "radio") {
+    const checked = parseToggleDefaultChecked(draft.defaultValue, draft.name);
+    const state = checked ? "/Yes" : "/Off";
+    const { onObj, offObj } = buildToggleAppearanceStreams(
+      x2 - x1,
+      y2 - y1,
+      draft.type === "radio",
+      allocObjNum,
+      pushObj,
+    );
+    parts.push(
+      `/V ${state}`,
+      `/AS ${state}`,
+      `/AP << /N << /Yes ${onObj} 0 R /Off ${offObj} 0 R >> >>`,
+    );
+  } else if (draft.defaultValue !== undefined && draft.defaultValue !== "") {
     parts.push(`/V ${encodePdfUnicodeString(draft.defaultValue)}`);
   }
   if (draft.type === "select" && draft.options && draft.options.length > 0) {
@@ -153,6 +137,10 @@ function mergeArrayEntryInDict(dictBody: string, key: string, newRefs: readonly 
   return `${dictBody.slice(0, closeIdx)} /${key} [${newRefs.join(" ")}] ${dictBody.slice(closeIdx)}`;
 }
 
+/**
+ * Updates only the target page's `/Annots` array without mutating a potentially shared
+ * indirect `/Annots N 0 R` array referenced by other pages (#585).
+ */
 function mergePageAnnots(
   pageObjNum: number,
   pageBody: string,
@@ -164,8 +152,9 @@ function mergePageAnnots(
   if (indirectMatch?.[1]) {
     const arrObjNum = Number.parseInt(indirectMatch[1], 10);
     const arrBody = objMap.get(arrObjNum) ?? "[]";
-    const updatedArr = arrBody.replace(/\]/, ` ${newWidgetRefs.join(" ")} ]`);
-    pushObj(arrObjNum, updatedArr);
+    const existingRefs = [...arrBody.matchAll(/\d+\s+\d+\s+R/g)].map((m) => m[0]);
+    const inlineArr = `/Annots [${[...existingRefs, ...newWidgetRefs].join(" ")}]`;
+    pushObj(pageObjNum, pageBody.replace(/\/Annots\s+\d+\s+\d+\s+R/, inlineArr));
     return;
   }
   pushObj(pageObjNum, mergeArrayEntryInDict(pageBody, "Annots", newWidgetRefs));
@@ -248,7 +237,17 @@ function appendFormWidgetsAndAnnots(
   const fieldRefs: string[] = [];
   const annotsByPage = new Map<number, string[]>();
   for (const draft of drafts) {
-    const pageObjNum = pageObjNums[draft.pageIndex] ?? pageObjNums[0];
+    if (
+      !Number.isInteger(draft.pageIndex) ||
+      draft.pageIndex < 0 ||
+      draft.pageIndex >= pageObjNums.length
+    ) {
+      throw new VellumError(
+        "INVALID_PAGE_INDEX",
+        `Invalid page index ${draft.pageIndex} for form field "${draft.name}".`,
+      );
+    }
+    const pageObjNum = pageObjNums[draft.pageIndex];
     if (pageObjNum === undefined || !objMap.has(pageObjNum)) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
@@ -256,9 +255,10 @@ function appendFormWidgetsAndAnnots(
       );
     }
     const size = pageSizes[draft.pageIndex] ?? { width: 612, height: 792 };
-    const origin = parseCropBoxOrigin(pageObjNum, objMap);
+    const geom = resolvePageGeometry(pageObjNum, objMap, size);
+    const pdfRect = normalizedRectToPdfRect(draft.rect, geom);
     const widgetObjNum = allocObjNum();
-    pushObj(widgetObjNum, buildWidgetDict(draft, pageObjNum, size.width, size.height, origin));
+    pushObj(widgetObjNum, buildWidgetDict(draft, pageObjNum, pdfRect, allocObjNum, pushObj));
     const ref = `${widgetObjNum} 0 R`;
     fieldRefs.push(ref);
     const list = annotsByPage.get(pageObjNum) ?? [];
@@ -275,7 +275,8 @@ function appendFormWidgetsAndAnnots(
 
 /**
  * Appends real AcroForm `/Subtype /Widget` annotations as a non-destructive incremental PDF update,
- * preserving existing pages, `/Contents`, `/Resources`, `/Annots`, `/Outlines`, raw bytes, and `/AcroForm` fields (#387, #466, #470, #473, #474).
+ * handling indirect `/Kids` (#584), shared `/Annots` (#585), inherited `/CropBox` (#586),
+ * inherited `/Rotate` (#537), out-of-range page rejection (#587), and toggle defaults (#588).
  */
 export function appendAcroFormFieldsToPdf(
   pdfBytes: Uint8Array,
@@ -297,12 +298,6 @@ export function appendAcroFormFieldsToPdf(
   }
   let nextObjNum = findMaxObjectNumber(objMap, rootObjNum) + 1;
   const pageObjNums = resolveOrderedPageObjNums(rootObjNum, objMap);
-  if (pageObjNums.length === 0) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot add form fields: target page is not directly accessible (compressed /ObjStm).",
-    );
-  }
   const chunks: Uint8Array[] = [pdfBytes];
   let cursor = pdfBytes.byteLength;
   const entries: Array<{ objNum: number; offset: number }> = [];
