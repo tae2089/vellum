@@ -179,10 +179,10 @@ export class VellumDocxReviewBarElement extends LitElement {
         <span class="title">${ui.trackChanges} (${this.changes.length})</span>
         <div class="bulk-actions">
           <button type="button" class="accept" @click=${() => this.emitBulk("vellum-accept-all")}>
-            ${ui.acceptChange} All
+            ${ui.acceptAllChanges}
           </button>
           <button type="button" class="reject" @click=${() => this.emitBulk("vellum-reject-all")}>
-            ${ui.rejectChange} All
+            ${ui.rejectAllChanges}
           </button>
         </div>
       </div>
@@ -191,7 +191,7 @@ export class VellumDocxReviewBarElement extends LitElement {
           (ch) => html`
             <div class="row ${ch.type}">
               <div class="row-top">
-                <span class="badge ${ch.type}">${ch.type === "insert" ? "INS" : "DEL"}</span>
+                <span class="badge ${ch.type}">${ch.type === "insert" ? ui.changeInsertBadge : ui.changeDeleteBadge}</span>
                 <span>${ch.author} · ${ch.date}</span>
               </div>
               <div class=${ch.type === "insert" ? "text-ins" : "text-del"}>${ch.text}</div>

@@ -124,8 +124,8 @@ export function renderSignaturePopover(
                 #${sig.index + 1} · ${statusLabel(sig, messages)}
               </div>
               <div class="sig-item-meta">
-                <span>${messages.coversWholeDoc}: ${sig.coversWholeDocument ? "Yes" : "No"}</span>
-                <span>Bytes: ${sig.contentsByteLength}</span>
+                <span>${messages.coversWholeDoc}: ${sig.coversWholeDocument ? messages.sigYes : messages.sigNo}</span>
+                <span>${messages.sigBytes}: ${sig.contentsByteLength}</span>
                 ${
                   sig.chainStatus
                     ? html`<span data-chain-status=${sig.chainStatus}>${messages.signatureChain}: ${sig.chainStatus}</span>`
@@ -144,9 +144,9 @@ export function renderSignaturePopover(
                 sig.certificate
                   ? html`
                       <div class="sig-cert" data-cert-subject=${sig.certificate.subjectCn ?? ""}>
-                        ${sig.cryptographicallyVerified === true ? "Signer" : "Unverified Signer"}:
-                        ${sig.certificate.subjectCn ?? "Unknown"} · Issuer:
-                        ${sig.certificate.issuerCn ?? "Unknown"}
+                        ${sig.cryptographicallyVerified === true ? messages.sigSigner : messages.sigUnverifiedSigner}:
+                        ${sig.certificate.subjectCn ?? messages.sigUnknown} · ${messages.sigIssuer}:
+                        ${sig.certificate.issuerCn ?? messages.sigUnknown}
                       </div>
                     `
                   : nothing

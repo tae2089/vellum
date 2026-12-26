@@ -1,5 +1,6 @@
 import {
   ContentEditHistory,
+  getMessages,
   type NormalizedRect,
   type PdfImageObjectInfo,
   type PdfTextObjectInfo,
@@ -243,8 +244,9 @@ export class VellumContentEditOverlayElement extends LitElement {
   }
 
   protected render(): TemplateResult {
+    const ui = getMessages(this.locale).ui;
     return html`
-      <div class="canvas-overlay" role="region" aria-label="Content Edit Overlay">
+      <div class="canvas-overlay" role="region" aria-label=${ui.contentEditOverlayLabel}>
         ${this.textObjects.map(
           (t) => html`
             <button
@@ -274,8 +276,8 @@ export class VellumContentEditOverlayElement extends LitElement {
       </div>
       <div class="inspector">
         <div class="row">
-          <button type="button" data-action="edit-undo" ?disabled=${!this.canUndo} @click=${this.undo}>Undo</button>
-          <button type="button" data-action="edit-redo" ?disabled=${!this.canRedo} @click=${this.redo}>Redo</button>
+          <button type="button" data-action="edit-undo" ?disabled=${!this.canUndo} @click=${this.undo}>${ui.undo}</button>
+          <button type="button" data-action="edit-redo" ?disabled=${!this.canRedo} @click=${this.redo}>${ui.redo}</button>
         </div>
         ${
           this.selected?.kind === "text"
@@ -283,13 +285,13 @@ export class VellumContentEditOverlayElement extends LitElement {
                 <div class="row" data-editor="text">
                   <input
                     type="text"
-                    aria-label="Edit text content"
+                    aria-label=${ui.contentEditTextLabel}
                     .value=${this.draftText}
                     @input=${(e: Event) => {
                       this.draftText = (e.target as HTMLInputElement).value;
                     }}
                   />
-                  <button type="button" class="primary" data-action="apply-text" @click=${this.applyTextEdit}>Apply Text</button>
+                  <button type="button" class="primary" data-action="apply-text" @click=${this.applyTextEdit}>${ui.contentEditApplyText}</button>
                 </div>
                 ${renderReflowPreview(this.draftText, this.reflowMaxWidthPts, this.locale)}
               `
