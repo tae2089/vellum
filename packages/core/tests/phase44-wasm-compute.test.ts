@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffRgbaBuffers } from "../src/document-diff.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
 
@@ -70,6 +71,47 @@ describe("Phase 44 WASM compute bridges", () => {
     expect(res.changedPixels).toBe(42);
     expect(res.totalPixels).toBe(10_000);
     expect(res.heatmap[0]).toBe(239);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("prefers raw RGBA byte buffer FFI for TIFF decoding over JSON arrays (#1203)", () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const jsonSpy = vi.fn(() => 0);
+    const rawFn = vi.fn((_t: number, _l: number, _p: number, metaPtr: number, lenPtr: number) => {
+      const view = new DataView(heap.HEAPU8.buffer);
+      view.setUint32(metaPtr, 2, true);
+      view.setUint32(metaPtr + 4, 2, true);
+      view.setUint32(metaPtr + 8, 1, true);
+      return heap.writeBytesAt(lenPtr, new Uint8Array(16).fill(180));
+    });
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_decode_tiff_page_rgba: rawFn,
+      _vellum_rs_decode_tiff_page_json: jsonSpy,
+    } as unknown as BinaryWasmExports);
+
+    const out = decodeTiffPageDescriptor(
+      new Uint8Array(40_000),
+      {
+        width: 2,
+        height: 2,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        compression: 1,
+        photometric: 2,
+        orientation: 1,
+        stripOffsets: [0],
+        stripByteCounts: [16],
+        rowsPerStrip: 2,
+        planarConfiguration: 1,
+        predictor: 1,
+        fillOrder: 1,
+      },
+      0,
+    );
+    expect(rawFn).toHaveBeenCalledTimes(1);
+    expect(jsonSpy).not.toHaveBeenCalled();
+    expect(out.rgba[0]).toBe(180);
     expect(heap.freed.length).toBe(1);
   });
 });
