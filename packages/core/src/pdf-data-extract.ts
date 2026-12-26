@@ -313,3 +313,43 @@ export function tableToCsv(table: ExtractedTable, options?: TableCsvOptions): st
 export function structuredDataToJson(result: StructuredDataResult): string {
   return JSON.stringify(result, null, 2);
 }
+
+export interface KeyValueSelection {
+  /** Exact, case-sensitive key as returned by extractStructuredData. */
+  key: string;
+  /** Zero-based page index. Use "all" explicitly to include every page. */
+  pageIndex: number | "all";
+}
+
+/**
+ * Return just the matching { pageIndex, key, value } rows as a JSON array.
+ * Keep source order and repeated rows. Overlapping selections never duplicate
+ * a row. Empty or unmatched selections serialize as [] (#1232).
+ */
+export function selectedKeyValuesToJson(
+  result: StructuredDataResult,
+  selection: readonly KeyValueSelection[],
+): string {
+  const everyPage = new Set<string>();
+  const byPage = new Map<number, Set<string>>();
+  for (const { key, pageIndex } of selection) {
+    if (pageIndex === "all") {
+      everyPage.add(key);
+    } else if (Number.isSafeInteger(pageIndex) && pageIndex >= 0) {
+      const keys = byPage.get(pageIndex) ?? new Set<string>();
+      keys.add(key);
+      byPage.set(pageIndex, keys);
+    }
+  }
+  if (!everyPage.size && !byPage.size) return "[]";
+
+  const selected: ExtractedKeyValue[] = [];
+  for (const pair of result.keyValues) {
+    const { key, pageIndex } = pair;
+    if (!Number.isSafeInteger(pageIndex) || pageIndex < 0) continue;
+    if (!everyPage.has(key) && !byPage.get(pageIndex)?.has(key)) continue;
+    // Project only the three public fields, even if a host enriched a row.
+    selected.push({ pageIndex, key, value: pair.value });
+  }
+  return JSON.stringify(selected, null, 2);
+}

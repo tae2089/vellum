@@ -125,6 +125,32 @@ leaves the viewer title, original PDF metadata, printed page images, page
 selection and annotation settings unchanged. The browser and operating
 system choose the final print job name.
 
+### Share selected key-value pairs
+
+`selectedKeyValuesToJson` from `@vellum/core` returns a JSON array of
+`{ pageIndex, key, value }` rows. Specify a zero-based page for each key or
+explicitly use `"all"` for that key on every page.
+
+```ts
+import { extractStructuredData, selectedKeyValuesToJson } from "@vellum/core";
+
+const result = extractStructuredData(spans);
+const json = selectedKeyValuesToJson(result, [
+  { key: "Invoice No", pageIndex: 0 },
+  { key: "Currency", pageIndex: "all" },
+]);
+```
+
+Keys must match the extracted text exactly, including case and whitespace.
+A page index must be a nonnegative safe integer. Invalid page indices are
+ignored in both rules and source rows, even with an all-pages selection.
+An empty selection or no matching rows produces `[]`. Each matching row
+appears once in extraction order, even if several rules match it. Repeated
+keys on the same page keep **all** their values, including identical rows.
+Review those values before sharing. No tables, ungrouped rows or extra
+properties are included. The input stays intact and `structuredDataToJson(result)`
+continues to serialize the full result.
+
 ### Integration checks
 
 Run `tests/e2e/pdf-asset-integrity.spec.ts`, `hwp-asset-integrity.spec.ts` and
