@@ -1,0 +1,65 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 5 0 R /Lang (en-US) /Metadata 7 0 R /OutputIntents [8 0 R] >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << >> /Contents 4 0 R /StructParents 0 >>
+endobj
+4 0 obj
+<<  /Length 170 >>
+stream
+/Figure << /MCID 0 >> BDC
+0.94 0.96 1 rg 0 0 320 240 re f
+0.08 0.23 0.47 rg 44 40 64 48 re f
+0.12 0.40 0.73 rg 128 40 64 104 re f
+0.04 0.57 0.53 rg 212 40 64 160 re f
+EMC
+endstream
+endobj
+5 0 obj
+<< /Type /StructTreeRoot /K [6 0 R] /ParentTree << /Nums [0 [6 0 R]] >> /ParentTreeNextKey 1 >>
+endobj
+6 0 obj
+<< /Type /StructElem /S /Figure /P 5 0 R /Pg 3 0 R /K 0 /A << /O /Layout /Placement /Block >> /Alt (Three ascending bars) >>
+endobj
+7 0 obj
+<< /Type /Metadata /Subtype /XML /Length 294 >>
+stream
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>
+</rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>
+endstream
+endobj
+8 0 obj
+<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) /DestOutputProfile 9 0 R >>
+endobj
+9 0 obj
+<< /N 3 /Alternate /DeviceRGB /Filter /ASCIIHexDecode /Length 953 >>
+stream
+000001dc6c636d73021000006d6e74725247422058595a2007ea00010001000000000000616373704150504c0000000000000000000000000000000000000000000000000000f6d6000100000000d32d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000964657363000000f00000006c637072740000015c00000020777470740000017c000000147258595a00000190000000146758595a000001a4000000146258595a000001b80000001472545243000001cc0000001067545243000001cc0000001062545243000001cc00000010646573630000000000000012735247422049454336313936362d322e3100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000746578740000000056656c6c756d204f70656e20536f75726365204d4954000058595a20000000000000f35400010000000116c958595a200000000000006fa4000038f60000038f58595a2000000000000062960000b787000018dc58595a2000000000000024a200000f830000b6cf63757276000000000000000102330000>
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000162 00000 n 
+0000000219 00000 n 
+0000000340 00000 n 
+0000000562 00000 n 
+0000000673 00000 n 
+0000000813 00000 n 
+0000001188 00000 n 
+0000001302 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+2357
+%%EOF

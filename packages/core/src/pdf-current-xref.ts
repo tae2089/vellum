@@ -73,6 +73,7 @@ export function currentXref(
   byOffset: ReadonlyMap<number, ParsedIndirectObject>,
   budget: PdfDataBudget,
   rewriteTrailer?: Map<string, string>,
+  allowClassicIndex = false,
 ): ReadonlyMap<number, Entry> | undefined {
   const tail = decodeTrailerTail(bytes);
   const start = tail.lastIndexOf("startxref");
@@ -148,5 +149,5 @@ export function currentXref(
     if (rewriteTrailer && dict.has("Prev") && pos === undefined) return unresolved();
   }
   // Older, table-only fixtures may carry compressed objects without type-2 rows.
-  return hasStream ? rows : undefined;
+  return hasStream || (allowClassicIndex && rows.size > 0) ? rows : undefined;
 }

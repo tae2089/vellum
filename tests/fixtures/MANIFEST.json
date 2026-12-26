@@ -70,6 +70,34 @@
       "source": "Synthetic Korean DOCX sample",
       "redistribution": "MIT (synthetic)",
       "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "structure-classic.pdf",
+      "purpose": "PDF/UA checks with a marked content reference before Alt (#1442)",
+      "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "structure-attribute.pdf",
+      "purpose": "PDF/UA checks with a layout attribute before Alt (#1442)",
+      "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "structure-compressed.pdf",
+      "purpose": "PDF/UA checks with compressed catalog and figure (#1442)",
+      "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts saved by pikepdf 10.19.0 with ObjectStreamMode.generate",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
+      "file": "structure-missing.pdf",
+      "purpose": "PDF/UA checks with compressed figure without Alt (#1442)",
+      "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts saved by pikepdf 10.19.0 with ObjectStreamMode.generate",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
     }
   ]
 }
