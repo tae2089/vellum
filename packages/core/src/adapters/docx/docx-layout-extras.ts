@@ -54,6 +54,27 @@ export function pushLineArtifacts(
   return `${sep}${parts.join("")}`;
 }
 
+export function pushParagraphBox(
+  boxPage: DocxLayoutPage,
+  block: DocxParagraph,
+  colLeft: number,
+  effWidth: number,
+  startY: number,
+  endY: number,
+): void {
+  if (!boxPage.paraBoxes) boxPage.paraBoxes = [];
+  const boxX = colLeft + block.indentLeft;
+  const boxW = Math.max(40, effWidth - block.indentLeft - (block.indentRight ?? 0));
+  boxPage.paraBoxes.push({
+    x: boxX,
+    y: startY - 1,
+    width: boxW,
+    height: endY - startY + 2,
+    ...(block.shading ? { shading: block.shading } : {}),
+    ...(block.borders ? { borders: block.borders } : {}),
+  });
+}
+
 export function createEmptyDocxPage(
   pageIndex: number,
   width: number,
@@ -154,9 +175,10 @@ export function layoutParagraphIntoLines(
     ? Math.max(16, estimateTextWidth(`${para.listMarker} `, markerStyle))
     : 0;
   const baseIndent = para.indentLeft + markerOffset;
+  const rightIndent = para.indentRight ?? 0;
   const firstIndent = baseIndent + firstDelta;
-  const restWidth = maxWidth - baseIndent;
-  const firstWidth = maxWidth - firstIndent;
+  const restWidth = Math.max(40, maxWidth - baseIndent - rightIndent);
+  const firstWidth = Math.max(40, maxWidth - firstIndent - rightIndent);
   const tabbed =
     para.tabs && para.tabs.length > 0
       ? layoutTabbedParagraphLines(

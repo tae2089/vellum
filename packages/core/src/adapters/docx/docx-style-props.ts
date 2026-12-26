@@ -1,0 +1,216 @@
+import type {
+  DocxBorderEdge,
+  DocxParagraphBorders,
+  DocxRunStyle,
+  DocxStyleDef,
+} from "./docx-types.js";
+import { getXmlAttr, matchTagBlocks, normalizeHexColor } from "./docx-xml.js";
+
+/** Complete ECMA-376 ST_HighlightColor palette (all 16 Word highlight colors, #1455). */
+export const WORD_HIGHLIGHT_MAP: Record<string, string> = {
+  yellow: "#fef08a",
+  green: "#86efac",
+  cyan: "#67e8f9",
+  magenta: "#f0abfc",
+  blue: "#93c5fd",
+  red: "#fca5a5",
+  darkblue: "#1e3a8a",
+  darkcyan: "#155e75",
+  darkgreen: "#14532d",
+  darkmagenta: "#701a75",
+  darkred: "#7f1d1d",
+  darkyellow: "#854d0e",
+  darkgray: "#6b7280",
+  lightgray: "#d1d5db",
+  black: "#000000",
+  white: "#ffffff",
+};
+
+function parseFlag(xml: string, tag: string): boolean | undefined {
+  const block = matchTagBlocks(xml, tag)[0];
+  if (!block) return undefined;
+  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
+  return val !== "false" && val !== "0" && val !== "none";
+}
+
+function parseIntXml(xml: string, tag: string, attr: string): number {
+  const block = matchTagBlocks(xml, tag)[0];
+  const raw = block ? getXmlAttr(block.header, attr) : null;
+  return raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
+}
+
+export function parseShadingFill(xml: string): string | undefined {
+  const shd = matchTagBlocks(xml, "w:shd")[0];
+  if (!shd) return undefined;
+  const fill = getXmlAttr(shd.header, "w:fill")?.toLowerCase();
+  if (!fill || fill === "auto" || fill === "none") return undefined;
+  return normalizeHexColor(fill) ?? undefined;
+}
+
+export function parseBorderEdge(xml: string, tag: string): DocxBorderEdge | undefined {
+  const edge = matchTagBlocks(xml, tag)[0];
+  if (!edge) return undefined;
+  const val = getXmlAttr(edge.header, "w:val")?.toLowerCase();
+  if (!val || val === "none" || val === "nil") return undefined;
+  const rawColor = getXmlAttr(edge.header, "w:color");
+  const color = normalizeHexColor(rawColor) ?? "#111827";
+  const szRaw = Number.parseInt(getXmlAttr(edge.header, "w:sz") ?? "4", 10);
+  const sizePt = Number.isFinite(szRaw) && szRaw > 0 ? Math.max(0.5, szRaw / 8) : 0.75;
+  return { color, sizePt };
+}
+
+export function parseParagraphBorders(pPrXml: string): DocxParagraphBorders | undefined {
+  const bdr = matchTagBlocks(pPrXml, "w:pBdr")[0]?.body;
+  if (!bdr) return undefined;
+  const top = parseBorderEdge(bdr, "w:top");
+  const bottom = parseBorderEdge(bdr, "w:bottom");
+  const left = parseBorderEdge(bdr, "w:left") ?? parseBorderEdge(bdr, "w:start");
+  const right = parseBorderEdge(bdr, "w:right") ?? parseBorderEdge(bdr, "w:end");
+  if (!top && !bottom && !left && !right) return undefined;
+  return {
+    ...(top ? { top } : {}),
+    ...(bottom ? { bottom } : {}),
+    ...(left ? { left } : {}),
+    ...(right ? { right } : {}),
+  };
+}
+
+function parseUnderlineDetails(rPrXml: string): {
+  underline?: boolean;
+  underlineStyle?: string;
+  underlineColor?: string;
+} {
+  const uBlock = matchTagBlocks(rPrXml, "w:u")[0];
+  if (!uBlock) return {};
+  const val = getXmlAttr(uBlock.header, "w:val")?.toLowerCase();
+  if (val === "none" || val === "false" || val === "0") return { underline: false };
+  const color = normalizeHexColor(getXmlAttr(uBlock.header, "w:color")) ?? undefined;
+  return {
+    underline: true,
+    ...(val && val !== "single" ? { underlineStyle: val } : {}),
+    ...(color ? { underlineColor: color } : {}),
+  };
+}
+
+function parseRunMetricsProps(rPrXml: string): Partial<DocxStyleDef> {
+  const spRaw = parseIntXml(rPrXml, "w:spacing", "w:val");
+  const scaleRaw = parseIntXml(rPrXml, "w:w", "w:val");
+  const posRaw = parseIntXml(rPrXml, "w:position", "w:val");
+  const textBorder = parseBorderEdge(rPrXml, "w:bdr");
+  const emRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:em")[0]?.header ?? "", "w:val")?.toLowerCase();
+  const emphasisMark = emRaw && emRaw !== "none" ? emRaw : undefined;
+  return {
+    ...(Number.isFinite(spRaw) && spRaw !== 0 ? { charSpacingPt: spRaw / 20 } : {}),
+    ...(Number.isFinite(scaleRaw) && scaleRaw > 0 && scaleRaw !== 100
+      ? { charScalePct: scaleRaw }
+      : {}),
+    ...(Number.isFinite(posRaw) && posRaw !== 0 ? { positionPt: posRaw / 2 } : {}),
+    ...(textBorder ? { textBorder } : {}),
+    ...(emphasisMark ? { emphasisMark } : {}),
+  };
+}
+
+/** Parses extended run formatting props used in both style defs and direct `<w:rPr>` (#1217, #1455, #1583, #1708). */
+export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
+  const u = parseUnderlineDetails(rPrXml);
+  const strike = parseFlag(rPrXml, "w:strike");
+  const doubleStrike = parseFlag(rPrXml, "w:dstrike");
+  const outline = parseFlag(rPrXml, "w:outline");
+  const hlRaw = getXmlAttr(
+    matchTagBlocks(rPrXml, "w:highlight")[0]?.header ?? "",
+    "w:val",
+  )?.toLowerCase();
+  const highlight = hlRaw ? WORD_HIGHLIGHT_MAP[hlRaw] : undefined;
+  const shading = parseShadingFill(rPrXml);
+  return {
+    ...u,
+    ...(strike !== undefined ? { strike } : {}),
+    ...(doubleStrike !== undefined ? { doubleStrike } : {}),
+    ...(outline !== undefined ? { outline } : {}),
+    ...(highlight ? { highlight } : {}),
+    ...(shading ? { shading } : {}),
+    ...parseRunMetricsProps(rPrXml),
+  };
+}
+
+function pickDefined<T>(primary: T | undefined, fallback: T | undefined): T | undefined {
+  return primary !== undefined ? primary : fallback;
+}
+
+/** Merges extended run properties from `parseExtraRunProps` over an inherited `DocxStyleDef`. */
+export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Partial<DocxRunStyle> {
+  const e = parseExtraRunProps(rPrXml);
+  const s = styleDef;
+  const underlineStyle = pickDefined(e.underlineStyle, s?.underlineStyle);
+  const underlineColor = pickDefined(e.underlineColor, s?.underlineColor);
+  const doubleStrike = pickDefined(e.doubleStrike, s?.doubleStrike);
+  const emphasisMark = pickDefined(e.emphasisMark, s?.emphasisMark);
+  const outline = pickDefined(e.outline, s?.outline);
+  const shading = pickDefined(e.shading, s?.shading);
+  const charSpacingPt = pickDefined(e.charSpacingPt, s?.charSpacingPt);
+  const charScalePct = pickDefined(e.charScalePct, s?.charScalePct);
+  const positionPt = pickDefined(e.positionPt, s?.positionPt);
+  const textBorder = pickDefined(e.textBorder, s?.textBorder);
+  const out: Partial<DocxRunStyle> = {
+    underline: e.underline ?? Boolean(s?.underline),
+    strike: e.strike ?? Boolean(s?.strike),
+    highlight: e.highlight ?? s?.highlight ?? null,
+  };
+  if (doubleStrike) out.doubleStrike = true;
+  if (underlineStyle) out.underlineStyle = underlineStyle;
+  if (underlineColor) out.underlineColor = underlineColor;
+  if (emphasisMark) out.emphasisMark = emphasisMark;
+  if (outline) out.outline = true;
+  if (shading) out.shading = shading;
+  if (charSpacingPt) out.charSpacingPt = charSpacingPt;
+  if (charScalePct && charScalePct !== 100) out.charScalePct = charScalePct;
+  if (positionPt) out.positionPt = positionPt;
+  if (textBorder) out.textBorder = textBorder;
+  return out;
+}
+
+/** Merges optional `<w:rStyle>` character style over paragraph style definition (#1455). */
+export function mergeRunCharStyle(
+  rPrXml: string,
+  styles: ReadonlyMap<string, DocxStyleDef>,
+  styleDef?: DocxStyleDef,
+): DocxStyleDef | undefined {
+  const rStyleId = getXmlAttr(matchTagBlocks(rPrXml, "w:rStyle")[0]?.header ?? "", "w:val");
+  const rStyle = rStyleId ? styles.get(rStyleId) : undefined;
+  if (!rStyle) return styleDef;
+  return { ...styleDef, ...rStyle, headingLevel: styleDef?.headingLevel ?? null };
+}
+
+/** Resolves paragraph left/start/right/end indent, shading, and borders with style inheritance (#1582). */
+export function parseParagraphBoxProps(
+  pPrXml: string,
+  styleDef: DocxStyleDef,
+): {
+  indentLeft: number;
+  indentRight?: number;
+  shading?: string;
+  borders?: DocxParagraphBorders;
+} {
+  const lRaw = parseIntXml(pPrXml, "w:ind", "w:left");
+  const sRaw = parseIntXml(pPrXml, "w:ind", "w:start");
+  const indentLeft = Number.isFinite(lRaw)
+    ? lRaw / 20
+    : Number.isFinite(sRaw)
+      ? sRaw / 20
+      : (styleDef.indentLeft ?? 0);
+  const rRaw = parseIntXml(pPrXml, "w:ind", "w:right");
+  const eRaw = parseIntXml(pPrXml, "w:ind", "w:end");
+  const indentRight = Number.isFinite(rRaw)
+    ? rRaw / 20
+    : Number.isFinite(eRaw)
+      ? eRaw / 20
+      : styleDef.indentRight;
+  const shading = parseShadingFill(pPrXml) ?? styleDef.paraShading;
+  const borders = parseParagraphBorders(pPrXml) ?? styleDef.paraBorders;
+  return {
+    indentLeft,
+    ...(indentRight && indentRight > 0 ? { indentRight } : {}),
+    ...(shading ? { shading } : {}),
+    ...(borders ? { borders } : {}),
+  };
+}

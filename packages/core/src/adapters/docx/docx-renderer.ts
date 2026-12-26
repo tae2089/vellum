@@ -3,35 +3,9 @@ import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { getEffectiveFontSize } from "./docx-metrics.js";
+import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import type { DocxParsedDocument } from "./docx-types.js";
-
-function drawRunDecoration(
-  ctx: CanvasRenderingContext2D,
-  rx: number,
-  baselineY: number,
-  width: number,
-  style: LayoutLine["runs"][number]["style"],
-  isLink: boolean,
-): void {
-  const effSize = getEffectiveFontSize(style);
-  if (style.underline || isLink) {
-    ctx.strokeStyle = isLink ? "#2563eb" : style.color;
-    ctx.lineWidth = Math.max(0.75, effSize / 16);
-    ctx.beginPath();
-    ctx.moveTo(rx, baselineY + Math.max(1.2, effSize * 0.14));
-    ctx.lineTo(rx + width, baselineY + Math.max(1.2, effSize * 0.14));
-    ctx.stroke();
-  }
-  if (style.strike) {
-    ctx.strokeStyle = style.color;
-    ctx.lineWidth = Math.max(0.75, effSize / 16);
-    ctx.beginPath();
-    ctx.moveTo(rx, baselineY - effSize * 0.28);
-    ctx.lineTo(rx + width, baselineY - effSize * 0.28);
-    ctx.stroke();
-  }
-}
 
 export interface DocxFontRenderOptions {
   familyMap?: Map<string, string>;
@@ -75,18 +49,13 @@ function drawStyledLine(
     const { style } = run;
     const effSize = getEffectiveFontSize(style);
     const ry =
-      style.vertAlign === "superscript"
+      (style.vertAlign === "superscript"
         ? baselineY - style.fontSize * 0.35
         : style.vertAlign === "subscript"
           ? baselineY + style.fontSize * 0.2
-          : baselineY;
-    if (style.highlight) {
-      ctx.fillStyle = style.highlight;
-      ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
-    }
+          : baselineY) - (style.positionPt ?? 0);
     ctx.font = formatCanvasFont(style, fontOptions);
-    ctx.fillStyle = run.hyperlink ? "#2563eb" : style.color;
-    ctx.fillText(getRunDisplayText(run.text, style), rx, ry);
+    drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
     drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
   }
   ctx.restore();
@@ -178,6 +147,7 @@ function drawPageLayers(
   page: DocxLayoutPage,
   fontOptions?: DocxFontRenderOptions,
 ): void {
+  drawParagraphBoxes(ctx, page.paraBoxes);
   for (const cell of page.cells) {
     if (cell.shading) {
       ctx.fillStyle = cell.shading;

@@ -5,6 +5,7 @@ import {
   layoutParagraphIntoLines,
   pushDocxChartBlock,
   pushLineArtifacts,
+  pushParagraphBox,
 } from "./docx-layout-extras.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
@@ -15,6 +16,7 @@ import type {
   DocxImageBlock,
   DocxPageSetup,
   DocxParagraph,
+  DocxParagraphBorders,
   DocxParsedDocument,
   DocxSectionBreak,
   DocxShapeBlock,
@@ -74,12 +76,22 @@ export interface LayoutChart {
   height: number;
 }
 
+export interface LayoutParagraphBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shading?: string;
+  borders?: DocxParagraphBorders;
+}
+
 export interface DocxLayoutPage {
   pageIndex: number;
   sectionPageNumber?: number;
   width: number;
   height: number;
   pageSetup?: DocxPageSetup;
+  paraBoxes?: LayoutParagraphBox[];
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];
@@ -220,6 +232,8 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
   const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
 
   let outlineRecorded = false;
+  const boxStartY = st.y;
+  const boxPage = st.current;
   for (const line of laid.lines) {
     if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) {
       advanceFlow(st);
@@ -240,6 +254,9 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
     st.current.lines.push(positioned);
     st.curTexts.push(pushLineArtifacts(st.current, positioned, st.textCursor, st.linkCounter));
     st.y += line.height;
+  }
+  if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
+    pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y);
   }
   st.y += block.spaceAfter;
 }

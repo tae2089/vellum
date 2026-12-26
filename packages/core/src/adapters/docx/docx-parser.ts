@@ -30,6 +30,7 @@ import {
   readDocxMediaAndCharts,
   resolveDocxMainPartPath,
 } from "./docx-sections.js";
+import { mergeRunCharStyle, parseParagraphBoxProps } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
@@ -102,7 +103,7 @@ function parseRunItems(
     }
     const rPrXml = matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "";
     if (resolveToggle(rPrXml, "w:vanish")) continue;
-    const style = parseRunStyle(rPrXml, styleDef);
+    const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
     const hasShape = pushRunMediaAndShape(node.body, ctx, target);
     const runBodyForText = hasShape
@@ -134,10 +135,13 @@ interface ParagraphMeta {
   headingLevel: number | null;
   align: DocxParagraph["align"];
   indentLeft: number;
+  indentRight?: number;
   firstLineIndent: number;
   tabs?: DocxParagraph["tabs"];
   spaceBefore: number;
   spaceAfter: number;
+  shading?: string;
+  borders?: DocxParagraph["borders"];
   pageBreakBefore: boolean;
   defaultFontSize: number;
   listMarker?: string;
@@ -154,10 +158,13 @@ function createParagraphFromMeta(
     headingLevel: isFirst ? meta.headingLevel : null,
     align: meta.align,
     indentLeft: meta.indentLeft,
+    ...(meta.indentRight ? { indentRight: meta.indentRight } : {}),
     ...(isFirst && meta.firstLineIndent !== 0 ? { firstLineIndent: meta.firstLineIndent } : {}),
     ...(meta.tabs ? { tabs: meta.tabs } : {}),
     spaceBefore: isFirst ? meta.spaceBefore : 0,
     spaceAfter: meta.spaceAfter,
+    ...(meta.shading ? { shading: meta.shading } : {}),
+    ...(meta.borders ? { borders: meta.borders } : {}),
     defaultFontSize: meta.defaultFontSize,
     ...(isFirst && meta.listMarker ? { listMarker: meta.listMarker } : {}),
     ...(isFirst && meta.pageBreakBefore ? { pageBreakBefore: true } : {}),
@@ -222,7 +229,7 @@ function buildParagraphMeta(
       align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
-      indentLeft: readTwipsAttr(pPr, "w:ind", "w:left", styleDef.indentLeft ?? 0),
+      ...parseParagraphBoxProps(pPr, styleDef),
       firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
       ...(tabs ? { tabs } : {}),
       pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
