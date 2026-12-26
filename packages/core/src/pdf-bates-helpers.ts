@@ -1,0 +1,67 @@
+import type { BatesStampOptions } from "./pdf-bates-stamp.js";
+
+/** Formats a zero-padded Bates number label for a 0-based page offset (#737). */
+export function formatBatesNumber(pageOffset: number, options: BatesStampOptions = {}): string {
+  const start = options.startNumber ?? 1;
+  const digits = Math.max(1, Math.min(16, Math.trunc(options.digits ?? 6)));
+  const num = String(Math.max(0, Math.trunc(start + pageOffset))).padStart(digits, "0");
+  return `${options.prefix ?? ""}${num}${options.suffix ?? ""}`;
+}
+
+/** Replaces `{page}`, `{total}`, and `{bates}` tokens literally (safe for `$&` / `$$`) (#737, #1316). */
+export function interpolateStampTokens(
+  template: string,
+  pageNumber: number,
+  totalPages: number,
+  bates: string,
+): string {
+  return template
+    .replaceAll("{page}", () => String(pageNumber))
+    .replaceAll("{total}", () => String(totalPages))
+    .replaceAll("{bates}", () => bates);
+}
+
+/** Returns true if any header/footer template embeds the `{bates}` token (#1316). */
+export function hasBatesTemplateToken(options: BatesStampOptions): boolean {
+  return [
+    options.headerLeft,
+    options.headerCenter,
+    options.headerRight,
+    options.footerLeft,
+    options.footerCenter,
+    options.footerRight,
+  ].some((tpl) => typeof tpl === "string" && tpl.includes("{bates}"));
+}
+
+/** Returns the raw header/footer template occupying the same corner as `pos` (#1314). */
+export function getSlotTemplateForPosition(
+  options: BatesStampOptions,
+  pos: NonNullable<BatesStampOptions["position"]>,
+): string | undefined {
+  switch (pos) {
+    case "top-left":
+      return options.headerLeft;
+    case "top-right":
+      return options.headerRight;
+    case "bottom-left":
+      return options.footerLeft;
+    default:
+      return options.footerRight;
+  }
+}
+
+/** Resolves non-overlapping standalone Bates position, or `null` if embedded in that slot (#1314). */
+export function resolveBatesPosition(
+  options: BatesStampOptions,
+  topY: number,
+  botY: number,
+  fontSize: number,
+): { align: "left" | "right"; y: number } | null {
+  const pos = options.position ?? "bottom-right";
+  const slotTpl = getSlotTemplateForPosition(options, pos);
+  if (slotTpl?.includes("{bates}")) return null;
+  const isTop = pos.startsWith("top");
+  const baseY = isTop ? topY : botY;
+  const offset = slotTpl?.trim() ? (isTop ? -(fontSize + 3) : fontSize + 3) : 0;
+  return { align: pos.endsWith("left") ? "left" : "right", y: baseY + offset };
+}

@@ -130,11 +130,13 @@ const FORMAT_BITS_L_M0 = "111011111000100";
 
 function writeFormatBits(matrix: boolean[][], size: number): void {
   const bitAt = (i: number): boolean => FORMAT_BITS_L_M0[14 - i] === "1";
-  for (let i = 0; i < 6; i++) setCell(matrix, 8, i, bitAt(i));
-  setCell(matrix, 8, 7, bitAt(6));
+  // ISO/IEC 18004 Copy 1 around the top-left finder pattern (#1520).
+  for (let i = 0; i < 6; i++) setCell(matrix, i, 8, bitAt(i));
+  setCell(matrix, 7, 8, bitAt(6));
   setCell(matrix, 8, 8, bitAt(7));
-  setCell(matrix, 7, 8, bitAt(8));
-  for (let i = 9; i < 15; i++) setCell(matrix, 14 - i, 8, bitAt(i));
+  setCell(matrix, 8, 7, bitAt(8));
+  for (let i = 9; i < 15; i++) setCell(matrix, 8, 14 - i, bitAt(i));
+  // Copy 2 split across top-right and bottom-left finder patterns.
   for (let i = 0; i < 8; i++) setCell(matrix, 8, size - 1 - i, bitAt(i));
   for (let i = 0; i < 7; i++) setCell(matrix, size - 7 + i, 8, bitAt(8 + i));
 }

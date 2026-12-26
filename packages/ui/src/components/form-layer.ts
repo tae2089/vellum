@@ -32,6 +32,27 @@ function fieldStyle(field: FormField, rotation: Rotation): string {
   ].join(";");
 }
 
+const lastEmittedText = new WeakMap<
+  Element,
+  { fieldId: string; emitted: string; seenProp: string }
+>();
+
+function commitTextValue(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  field: FormField,
+  onChange: FormFieldChangeHandler,
+): void {
+  const prevState = lastEmittedText.get(el);
+  const stillValid =
+    prevState &&
+    prevState.fieldId === field.id &&
+    (field.value === prevState.emitted || field.value === prevState.seenProp);
+  const prev = stillValid ? prevState.emitted : field.value;
+  if (el.value === prev) return;
+  lastEmittedText.set(el, { fieldId: field.id, emitted: el.value, seenProp: field.value });
+  onChange(field.pageIndex, field.annotIndex, el.value);
+}
+
 function renderFieldControl(
   field: FormField,
   rotation: Rotation,
@@ -41,6 +62,12 @@ function renderFieldControl(
   const style = fieldStyle(field, rotation);
   const disabled = Boolean(field.readOnly || forceReadOnly);
   if (field.type === "text") {
+    const handleText = (e: Event) =>
+      commitTextValue(e.target as HTMLInputElement | HTMLTextAreaElement, field, onChange);
+    const handlePaste = (e: Event) => {
+      const el = e.target as HTMLInputElement | HTMLTextAreaElement;
+      queueMicrotask(() => commitTextValue(el, field, onChange));
+    };
     if (field.multiline) {
       return html`
         <textarea
@@ -51,8 +78,10 @@ function renderFieldControl(
           ?disabled=${disabled}
           aria-label=${field.name || "Text field"}
           style="${style};resize:none;white-space:pre-wrap;"
-          @change=${(e: Event) =>
-            onChange(field.pageIndex, field.annotIndex, (e.target as HTMLTextAreaElement).value)}
+          @input=${handleText}
+          @paste=${handlePaste}
+          @blur=${handleText}
+          @change=${handleText}
         ></textarea>
       `;
     }
@@ -66,8 +95,10 @@ function renderFieldControl(
         ?disabled=${disabled}
         aria-label=${field.name || "Text field"}
         style=${style}
-        @change=${(e: Event) =>
-          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLInputElement).value)}
+        @input=${handleText}
+        @paste=${handlePaste}
+        @blur=${handleText}
+        @change=${handleText}
       />
     `;
   }

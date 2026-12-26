@@ -1,3 +1,4 @@
+import { encodePdfNameToken } from "./form-pdf-radio.js";
 import type { NormalizedRect } from "./types.js";
 
 export type FormBuilderFieldType = "text" | "checkbox" | "radio" | "select" | "signature";
@@ -17,7 +18,13 @@ export interface FormFieldDraft {
 
 export interface FormBuilderValidationIssue {
   fieldId: string;
-  code: "empty_name" | "duplicate_name" | "invalid_rect" | "invalid_page" | "missing_options";
+  code:
+    | "empty_name"
+    | "duplicate_name"
+    | "duplicate_export_value"
+    | "invalid_rect"
+    | "invalid_page"
+    | "missing_options";
   message: string;
 }
 
@@ -38,12 +45,38 @@ function clampRect(rect: NormalizedRect): NormalizedRect {
   return { left, top, width, height };
 }
 
+function checkRadioExportDuplicate(
+  field: FormFieldDraft,
+  trimmed: string,
+  radioExportsByName: Map<string, Set<string>>,
+  issues: FormBuilderValidationIssue[],
+): void {
+  if (field.type !== "radio") return;
+  let groupSet = radioExportsByName.get(trimmed);
+  if (!groupSet) {
+    groupSet = new Set();
+    radioExportsByName.set(trimmed, groupSet);
+  }
+  const rawExport = field.exportValue ?? field.options?.[0] ?? `Option${groupSet.size + 1}`;
+  const token = encodePdfNameToken(rawExport);
+  if (groupSet.has(token)) {
+    issues.push({
+      fieldId: field.id,
+      code: "duplicate_export_value",
+      message: `Duplicate radio export value "${rawExport}" in group "${trimmed}".`,
+    });
+  } else {
+    groupSet.add(token);
+  }
+}
+
 export function validateFormFieldDrafts(
   drafts: readonly FormFieldDraft[],
   pageCount?: number,
 ): FormBuilderValidationIssue[] {
   const issues: FormBuilderValidationIssue[] = [];
   const seenTypesByName = new Map<string, FormBuilderFieldType>();
+  const radioExportsByName = new Map<string, Set<string>>();
   for (const field of drafts) {
     const trimmed = field.name.trim();
     if (trimmed.length === 0) {
@@ -64,6 +97,7 @@ export function validateFormFieldDrafts(
       } else {
         seenTypesByName.set(trimmed, field.type);
       }
+      checkRadioExportDuplicate(field, trimmed, radioExportsByName, issues);
     }
     if (
       !Number.isInteger(field.pageIndex) ||

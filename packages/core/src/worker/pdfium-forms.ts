@@ -1,3 +1,4 @@
+import { decodePdfDocUtf8 } from "../form-pdf-radio.js";
 import type { FormField, FormFieldType } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import { applyChoiceFieldUpdate, parseChoiceFieldOptions } from "./pdfium-form-opt.js";
@@ -169,9 +170,10 @@ function readWidgetField(
   const name = readUtf16(pdfium, (ptr, len) =>
     pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, ptr, len),
   );
-  const value = readUtf16(pdfium, (ptr, len) =>
+  const rawValue = readUtf16(pdfium, (ptr, len) =>
     pdfium._FPDFAnnot_GetFormFieldValue(formHandle, annot, ptr, len),
   );
+  const value = type === "radio" ? decodePdfDocUtf8(rawValue) : rawValue;
   const checked =
     (type === "checkbox" || type === "radio") &&
     pdfium._FPDFAnnot_IsChecked(formHandle, annot) !== 0;
