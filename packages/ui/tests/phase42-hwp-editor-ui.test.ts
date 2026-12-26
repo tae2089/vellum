@@ -8,6 +8,24 @@ describe("Phase 42: <vellum-hwp-editor>", () => {
     const el = new VellumHwpEditorElement();
     expect(el.locale).toBe("ko");
     expect(el.contentLossWarnings).toEqual([]);
+    el.contentLossWarnings.push("font-replaced");
+    expect(el.contentLossWarnings).toEqual(["font-replaced"]);
+    const warnings: string[] = [];
+    el.contentLossWarnings = warnings;
+    expect(el.contentLossWarnings).toBe(warnings);
+  });
+
+  it("distinguishes reported warnings, an empty report and a missing report in ko/en (#1101)", () => {
+    const ko = getMessages("ko").ui;
+    const en = getMessages("en").ui;
+    expect(ko.hwpContentLossWarning).toContain("손실될 수 있습니다");
+    expect(ko.hwpContentLossNone).toContain("보고된 경고가 없습니다");
+    expect(ko.hwpContentLossUnavailable).toContain("손실 여부를 확인할 수 없습니다");
+    expect(ko.hwpContentLossUnavailable).toContain("원본과 사본을 대조");
+    expect(en.hwpContentLossWarning).toContain("may change during export");
+    expect(en.hwpContentLossNone).toContain("No warnings were reported");
+    expect(en.hwpContentLossUnavailable).toContain("cannot determine whether content was lost");
+    expect(en.hwpContentLossUnavailable).toContain("Compare the original and the exported copy");
   });
 
   it("provides localized ko/en strings for formatting, alignment, insert, and textarea (#1080)", () => {

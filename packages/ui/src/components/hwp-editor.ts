@@ -2,10 +2,17 @@ import {
   getMessages,
   type HwpEditOperation,
   type HwpExportFormat,
+  type HwpExportOptions,
+  type HwpExportResult,
   type VellumLocale,
 } from "@vellum/core";
 import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+
+export interface HwpExportEventDetail extends HwpExportOptions {
+  requestId: number;
+  hasUnappliedChanges: boolean;
+}
 
 /**
  * Standalone HWP 5.0 / HWPX / HML inline editor component powered by `@rhwp/core` (#1049, #1158).
@@ -21,7 +28,8 @@ export class VellumHwpEditorElement extends LitElement {
     .toolbar button.apply-btn { background: #2563eb; color: #fff; border-color: #1d4ed8; font-weight: 600; }
     .toolbar button.apply-btn:disabled { opacity: 0.45; cursor: default; }
     .toolbar input { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; }
-    .banner { padding: 6px 10px; background: #fef3c7; color: #92400e; font-size: 12px; border-bottom: 1px solid #fde68a; }
+    .banner { padding: 8px 10px; background: #fef3c7; color: #92400e; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; border-bottom: 1px solid #fde68a; }
+    .banner[role="status"] { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
     .canvas-area { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
     textarea { width: 100%; min-height: 120px; box-sizing: border-box; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; line-height: 1.5; }
   `;
@@ -30,7 +38,30 @@ export class VellumHwpEditorElement extends LitElement {
   @property({ type: String }) paragraphText = "";
   @property({ type: Number }) sectionIndex = 0;
   @property({ type: Number }) paraIndex = 0;
-  @property({ type: Array }) contentLossWarnings: string[] = [];
+
+  private nextRequestId = 0;
+  private pendingExport?: number;
+  private warnings: string[] = [];
+  @state() private reportState: "idle" | "reported" | "unavailable" = "idle";
+
+  /** Legacy warning-only input. Use setExportReport to distinguish empty and absent reports. */
+  @property({ type: Array })
+  get contentLossWarnings(): string[] {
+    return this.warnings;
+  }
+
+  set contentLossWarnings(items: string[]) {
+    this.warnings = items ?? [];
+    this.reportState = "idle";
+    this.pendingExport = undefined;
+  }
+
+  /** Apply the report from the matching hwp-export event, ignoring superseded requests. */
+  setExportReport(requestId: number, contentLoss: HwpExportResult["contentLoss"]): void {
+    if (this.pendingExport === undefined || this.pendingExport !== requestId) return;
+    this.contentLossWarnings = contentLoss ? [...contentLoss.items] : [];
+    this.reportState = contentLoss ? "reported" : "unavailable";
+  }
 
   @state() private password = "";
   @state() private draftText = "";
@@ -62,12 +93,15 @@ export class VellumHwpEditorElement extends LitElement {
   }
 
   private emitExport(format: HwpExportFormat): void {
+    this.contentLossWarnings = [];
+    this.pendingExport = ++this.nextRequestId;
     if (this.dirty) {
       this.unsavedWarning = true;
     }
     this.dispatchEvent(
-      new CustomEvent("hwp-export", {
+      new CustomEvent<HwpExportEventDetail>("hwp-export", {
         detail: {
+          requestId: this.pendingExport,
           format,
           password: this.password || undefined,
           includeReport: true,
@@ -80,6 +114,7 @@ export class VellumHwpEditorElement extends LitElement {
   }
 
   private emitPdfExport(): void {
+    this.contentLossWarnings = [];
     if (this.dirty) {
       this.unsavedWarning = true;
     }
@@ -156,6 +191,19 @@ export class VellumHwpEditorElement extends LitElement {
     `;
   }
 
+  private renderReport(ui: ReturnType<typeof getMessages>["ui"]) {
+    if (this.reportState === "unavailable") {
+      return html`<div class="banner" role="alert">${ui.hwpContentLossUnavailable}</div>`;
+    }
+    if (this.contentLossWarnings.length === 0) {
+      if (this.reportState === "idle") return "";
+      return html`<div class="banner" role="status">${ui.hwpContentLossNone}</div>`;
+    }
+    return html`<div class="banner" role="alert">
+      ${ui.hwpContentLossWarning} ${this.contentLossWarnings.join(" · ")}
+    </div>`;
+  }
+
   override render() {
     const ui = getMessages(this.locale).ui;
     return html`
@@ -167,14 +215,7 @@ export class VellumHwpEditorElement extends LitElement {
             </div>`
           : ""
       }
-      ${
-        this.contentLossWarnings.length > 0
-          ? html`<div class="banner" role="alert">
-              ${ui.hwpContentLossWarning ?? "Content-loss warnings:"}
-              ${this.contentLossWarnings.join(" · ")}
-            </div>`
-          : ""
-      }
+      ${this.renderReport(ui)}
       <div class="canvas-area">
         <textarea
           aria-label=${ui.hwpParagraphEditorLabel ?? "HWP paragraph editor"}

@@ -16,7 +16,7 @@ export {
 export { VellumDocxReviewBarElement } from "./components/docx-review-bar.js";
 export { VellumEncryptionDialogElement } from "./components/encryption-dialog.js";
 export { VellumFormBuilderElement } from "./components/form-builder.js";
-export { VellumHwpEditorElement } from "./components/hwp-editor.js";
+export { type HwpExportEventDetail, VellumHwpEditorElement } from "./components/hwp-editor.js";
 export { renderLayerList, VellumLayerPanelElement } from "./components/layer-panel.js";
 export {
   renderMeasurementShapes,

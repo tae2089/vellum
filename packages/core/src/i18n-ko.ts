@@ -37,6 +37,9 @@ export const koMessages: VellumMessages = {
     hwpExportPdf: "PDF 변환",
     hwpPasswordPlaceholder: "내보내기 비밀번호 (선택)",
     hwpContentLossWarning: "일부 서식 또는 개체가 변환 중 손실될 수 있습니다:",
+    hwpContentLossNone: "보고된 경고가 없습니다. 중요한 서식과 개체는 원본과 대조해 주세요.",
+    hwpContentLossUnavailable:
+      "보고서가 없어 손실 여부를 확인할 수 없습니다. 원본과 사본을 대조해 주세요.",
     openFile: "파일 열기",
     hidePanel: "패널 숨기기",
     showPanel: "패널 보기",

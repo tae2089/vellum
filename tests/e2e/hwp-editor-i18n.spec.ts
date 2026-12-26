@@ -1,18 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { mountHwpEditor } from "./hwp-editor";
 
 test("localizes HWP editor toolbar controls, accessible names, and textarea in ko/en (#1080)", async ({
   page,
 }) => {
-  await page.goto("/");
-
-  await page.evaluate(() => {
-    const existing = document.querySelector("vellum-hwp-editor");
-    if (existing) existing.remove();
-    const editor = document.createElement("vellum-hwp-editor");
-    editor.setAttribute("locale", "ko");
-    editor.setAttribute("id", "hwp-i18n-test");
+  const editor = await mountHwpEditor(page, "ko");
+  await editor.evaluate((editor) => {
     (editor as unknown as { paragraphText: string }).paragraphText = "한글 문단 테스트";
-    document.body.prepend(editor);
 
     const events: unknown[] = [];
     (window as unknown as { __hwpEditEvents: unknown[] }).__hwpEditEvents = events;
@@ -21,7 +15,6 @@ test("localizes HWP editor toolbar controls, accessible names, and textarea in k
     });
   });
 
-  const editor = page.locator("vellum-hwp-editor#hwp-i18n-test");
   await expect(editor).toBeVisible();
 
   // Korean locale: accessible names and labels are localized, symbols B/I/U preserved
