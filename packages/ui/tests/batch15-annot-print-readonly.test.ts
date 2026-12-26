@@ -155,7 +155,9 @@ describe("Batch 15: save annotations, print layout, readOnly, freeText zoom, rep
       onExtractPage: () => {},
     });
     // Invoke Lit repeat() template function to inspect the rendered thumbnail HTML
-    const listTpl = sidebarTpl.values.find((v) => typeof v === "object" && v !== null) as {
+    const listTpl = sidebarTpl.values.find(
+      (v) => typeof v === "object" && v !== null && "strings" in v,
+    ) as {
       values: Array<{ values: unknown[] }>;
     };
     const repeatArgs = listTpl.values[1].values as [

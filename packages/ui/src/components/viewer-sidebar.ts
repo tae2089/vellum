@@ -83,48 +83,46 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
   const isPdf = doc?.mimeType === "application/pdf";
 
-  const tabOrder: SidebarTab[] = ["thumbnails", "outline", "comments"];
+  const tabs = [
+    { id: "thumbnails", label: messages.pages },
+    { id: "outline", label: messages.outline },
+    { id: "comments", label: messages.comments },
+  ] as const;
   const onTabKeyDown = (event: KeyboardEvent) => {
     const bar = event.currentTarget as HTMLElement;
     const buttons = Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'));
-    const cur = tabOrder.indexOf(activeTab);
-    handleRovingTabKeyDown(buttons, Math.max(0, cur), event, (idx) => {
-      const next = tabOrder[idx];
-      if (next) onSelectTab(next);
+    const focused = buttons.indexOf(event.target as HTMLElement);
+    if (focused < 0) return;
+    handleRovingTabKeyDown(buttons, focused, event, (idx) => {
+      onSelectTab(tabs[idx].id);
     });
   };
 
   return html`
     <aside class="sidebar" part="sidebar" aria-label=${messages.pages}>
       <div class="sidebar-tabs" role="tablist" aria-label=${messages.pages} @keydown=${onTabKeyDown}>
-        <button
-          class="sidebar-tab ${activeTab === "thumbnails" ? "active" : ""}"
-          role="tab"
-          aria-selected=${activeTab === "thumbnails" ? "true" : "false"}
-          @click=${() => onSelectTab("thumbnails")}
-        >
-          ${messages.pages}
-        </button>
-        <button
-          class="sidebar-tab ${activeTab === "outline" ? "active" : ""}"
-          role="tab"
-          aria-selected=${activeTab === "outline" ? "true" : "false"}
-          @click=${() => onSelectTab("outline")}
-        >
-          ${messages.outline}
-        </button>
-        <button
-          class="sidebar-tab ${activeTab === "comments" ? "active" : ""}"
-          role="tab"
-          aria-selected=${activeTab === "comments" ? "true" : "false"}
-          @click=${() => onSelectTab("comments")}
-        >
-          ${messages.comments}
-        </button>
+        ${tabs.map(({ id, label }) => {
+          const selected = activeTab === id;
+          return html`
+            <button
+              id=${`sidebar-tab-${id}`}
+              class="sidebar-tab ${selected ? "active" : ""}"
+              role="tab"
+              tabindex=${selected ? 0 : -1}
+              aria-selected=${String(selected)}
+              aria-controls="sidebar-panel"
+              @click=${() => onSelectTab(id)}
+            >
+              ${label}
+            </button>
+          `;
+        })}
       </div>
       <div
+        id="sidebar-panel"
         class="sidebar-content"
         role="tabpanel"
+        aria-labelledby=${`sidebar-tab-${activeTab}`}
         @scroll=${(e: Event) => {
           if (activeTab !== "thumbnails") return;
           const el = e.currentTarget as HTMLElement;
