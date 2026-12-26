@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { mountWorkspace } from "./mount-workspace";
 
 const PDF_FIXTURE = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -228,27 +229,17 @@ test("#306: loadDocument called immediately after DOM append succeeds and cleari
 test("#311: workspace clears file-loaded tab on + Tab and restores it when switching back", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-workspace")));
-  await page.evaluate(() => {
-    const root = document.getElementById("root");
-    if (!root) return;
-    root.innerHTML = "";
-    const ws = document.createElement("vellum-workspace");
-    ws.style.width = "100vw";
-    ws.style.height = "100vh";
-    ws.setAttribute("assets-path", "/vellum-assets");
-    root.appendChild(ws);
-  });
-
-  const ws = page.locator("vellum-workspace");
+  const ws = await mountWorkspace(page);
   const primary = ws.locator('vellum-viewer[data-pane="primary"]');
   await primary.locator("#file-picker").setInputFiles(PDF_FIXTURE);
-  await expect(primary.locator(".page-slot").first()).toBeVisible({ timeout: 15_000 });
+  await expect(primary.locator(".text-layer").first()).toContainText("Vellum 한글", {
+    timeout: 15_000,
+  });
 
   // Open new empty tab -> previous file-loaded document must clear.
   await ws.locator('button[data-action="add-tab"]').click();
   await expect(primary.locator(".empty-state")).toBeVisible({ timeout: 10_000 });
+  await expect(primary.locator(".page-slot")).toHaveCount(0);
 
   // Switch back to tab-1 -> previous file-loaded document must restore.
   await ws.locator('.tab-bar [data-tab-id="tab-1"]').click();

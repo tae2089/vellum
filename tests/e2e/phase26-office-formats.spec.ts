@@ -7,6 +7,7 @@ import {
   parseOoxmlChartXml,
 } from "../../packages/core/src/adapters/office-charts-omml.js";
 import { parseTiffIfds } from "../../packages/core/src/adapters/tiff-adapter.js";
+import { loadDemoComponents } from "./load-demo-components";
 
 function buildOnePageTiff(): Uint8Array {
   const buf = new ArrayBuffer(128);
@@ -68,7 +69,7 @@ test("renders Phase 26 DOCX inline editor, OOXML chart/OMML, TIFF, EML, and CAD/
   expect(dxf).toHaveLength(2);
 
   await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-docx-editor-overlay")));
+  await loadDemoComponents(page, "vellum-docx-editor-overlay");
 
   await page.evaluate(
     ({ summary }) => {

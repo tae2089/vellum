@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { loadDemoComponents } from "./load-demo-components";
 
 test("renders and interacts with Phase 20 Diff, Layer, Attachment, and Measurement components", async ({
   page,
@@ -7,12 +8,12 @@ test("renders and interacts with Phase 20 Diff, Layer, Attachment, and Measureme
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.goto("/");
-  await page.waitForFunction(
-    () =>
-      Boolean(customElements.get("vellum-diff-viewer")) &&
-      Boolean(customElements.get("vellum-layer-panel")) &&
-      Boolean(customElements.get("vellum-attachment-panel")) &&
-      Boolean(customElements.get("vellum-measurement-layer")),
+  await loadDemoComponents(
+    page,
+    "vellum-diff-viewer",
+    "vellum-layer-panel",
+    "vellum-attachment-panel",
+    "vellum-measurement-layer",
   );
 
   await page.evaluate(() => {

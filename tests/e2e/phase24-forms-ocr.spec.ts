@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { loadDemoComponents } from "./load-demo-components";
 
 function buildSearchablePdfBuffer(token: string): Buffer {
   const stream = `BT /F1 16 Tf 3 Tr 1 0 0 1 72 700 Tm (${token}) Tj ET`;
@@ -31,7 +32,7 @@ test("renders Phase 24 Form Builder, XFA read-only mode, and extracts invisible 
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-form-builder")));
+  await loadDemoComponents(page, "vellum-form-builder");
   const viewer = page.locator("vellum-viewer");
   await expect(viewer).toBeVisible();
 
