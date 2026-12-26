@@ -67,5 +67,8 @@
   },
   "devDependencies": {
     "typescript": "^5.8.2"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
   }
 }
