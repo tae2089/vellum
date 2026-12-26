@@ -9,7 +9,6 @@ import type {
   PageLink,
   PageTextContent,
   RenderOptions,
-  SearchMatch,
   SearchOptions,
   SearchResult,
 } from "../../types.js";
@@ -18,8 +17,8 @@ import {
   parseAndLayoutDocxOffThread,
 } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
-import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
@@ -192,13 +191,12 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildOfficeSearchRegex(query, options);
-    if (!regex) return { query, matches: [] };
-    const matches: SearchMatch[] = [];
-    for (const page of this.pages) {
-      matches.push(...findPageTextMatches(page.pageIndex, page.fullText, page.spans, regex));
-    }
-    return { query, matches };
+    return searchOfficePages(
+      query,
+      options,
+      () => this.pages,
+      (page) => page,
+    );
   }
 
   dispose(): void {

@@ -64,6 +64,7 @@ export class PdfiumRuntime {
   private formHandle = 0;
   private formInfoPtr = 0;
   private searchIndexHandle = 0;
+  private searchRevision = 0;
   private readonly indexedPages = new Set<number>();
   private readonly rotationLoaded = new Set<number>();
   private title = "PDF Document";
@@ -203,12 +204,15 @@ export class PdfiumRuntime {
     }
   }
 
-  search(query: string, options?: SearchOptions): SearchResult {
+  async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     const { pdfium, core } = this.requireModules();
     if (!this.docHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     // The JS regex path also works when the optional Rust search index is unavailable.
     if (options?.regex || (options?.wholeWord && this.searchIndexHandle)) {
+      const pages = this.pages;
+      const revision = this.searchRevision;
+      const handle = this.docHandle;
       return searchWithRustIndex(
         pdfium,
         this.docHandle,
@@ -223,12 +227,14 @@ export class PdfiumRuntime {
         },
         query,
         options,
+        () => this.pages === pages && this.docHandle === handle && this.searchRevision === revision,
       );
     }
     return searchDocument(pdfium, this.docHandle, this.pages, query, options);
   }
 
   invalidateSearchIndex(pageIndices?: number[]): void {
+    this.searchRevision++;
     if (!pageIndices) {
       this.indexedPages.clear();
       if (this.core && this.searchIndexHandle) clearSearchIndex(this.core, this.searchIndexHandle);
@@ -365,6 +371,7 @@ export class PdfiumRuntime {
     return pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
   }
   markDirty(): void {
+    this.searchRevision++;
     this.dirty = true;
   }
   isDirty(): boolean {

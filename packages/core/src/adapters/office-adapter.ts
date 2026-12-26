@@ -7,19 +7,21 @@ import type {
   NormalizedRect,
   PageTextContent,
   RenderOptions,
-  SearchMatch,
   SearchOptions,
   SearchResult,
   TextSpan,
 } from "../types.js";
 import { decodeXmlEntities } from "../xml-entities.js";
 import { AdapterLoad } from "./adapter-load.js";
+import { searchOfficePages } from "./office-search.js";
 import {
   createZipReadBudget,
   isZipBuffer,
   listZipEntries,
   readZipEntryText,
 } from "./office-zip.js";
+
+export { buildOfficeSearchRegex, findPageTextMatches } from "./office-search.js";
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
@@ -127,87 +129,6 @@ function paginateBlocks(blocks: OfficeBlock[]): OfficePageModel[] {
 
 function blockToText(block: OfficeBlock): string {
   return block.type === "tableRow" ? block.cells.join(" | ") : block.text;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function buildOfficeSearchRegex(query: string, options?: SearchOptions): RegExp | null {
-  if (!query) return null;
-  const source = options?.regex ? query : escapeRegExp(query);
-  const pattern = options?.wholeWord
-    ? `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`
-    : source;
-  const flags = `${options?.caseSensitive ? "" : "i"}gum`;
-  try {
-    return new RegExp(pattern, flags);
-  } catch (err) {
-    if (options?.regex) {
-      throw new VellumError("INVALID_REGEX", `Invalid regex "${query}": ${String(err)}`, {
-        cause: err,
-      });
-    }
-    if (!options?.wholeWord) {
-      try {
-        return new RegExp(pattern, options?.caseSensitive ? "gm" : "gim");
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
-function computeMatchSpanRect(
-  span: TextSpan,
-  matchStart: number,
-  matchEnd: number,
-): NormalizedRect {
-  const localStart = Math.max(0, matchStart - span.charStart);
-  const localEnd = Math.min(span.text.length, matchEnd - span.charStart);
-  if (localStart === 0 && localEnd === span.text.length) {
-    return span.rect;
-  }
-  const len = Math.max(1, span.text.length);
-  return {
-    left: span.rect.left + (span.rect.width * localStart) / len,
-    top: span.rect.top,
-    width: Math.max(0.002, (span.rect.width * (localEnd - localStart)) / len),
-    height: span.rect.height,
-  };
-}
-
-function advanceRegexPastEmptyMatch(fullText: string, regex: RegExp, matchStart: number): boolean {
-  if (matchStart >= fullText.length) return false;
-  const cp = fullText.codePointAt(matchStart);
-  regex.lastIndex = matchStart + (cp !== undefined && cp > 0xffff ? 2 : 1);
-  return true;
-}
-
-export function findPageTextMatches(
-  pageIndex: number,
-  fullText: string,
-  spans: TextSpan[],
-  regex: RegExp,
-): SearchMatch[] {
-  const matches: SearchMatch[] = [];
-  regex.lastIndex = 0;
-  let m = regex.exec(fullText);
-  while (m !== null) {
-    const matchStart = m.index;
-    const matchEnd = matchStart + m[0].length;
-    if (m[0].length === 0) {
-      if (!advanceRegexPastEmptyMatch(fullText, regex, matchStart)) break;
-    } else {
-      const rects = spans
-        .filter((span) => span.charStart < matchEnd && span.charEnd > matchStart)
-        .map((span) => computeMatchSpanRect(span, matchStart, matchEnd));
-      if (rects.length > 0) matches.push({ pageIndex, rects });
-    }
-    m = regex.exec(fullText);
-  }
-  return matches;
 }
 
 export class OfficeDocumentAdapter implements DocumentAdapter {
@@ -342,6 +263,11 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
+    return this.pageText(page);
+  }
+
+  private pageText(page: OfficePageModel): PageTextContent {
+    const { pageIndex } = page;
     const spans: TextSpan[] = [];
     const lines: string[] = [];
     let cursor = 0;
@@ -372,16 +298,12 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildOfficeSearchRegex(query, options);
-    if (!regex) {
-      return { query, matches: [] };
-    }
-    const matches: SearchMatch[] = [];
-    for (const page of this.pages) {
-      const content = await this.getPageText(page.pageIndex);
-      matches.push(...findPageTextMatches(page.pageIndex, content.fullText, content.spans, regex));
-    }
-    return { query, matches };
+    return searchOfficePages(
+      query,
+      options,
+      () => this.pages,
+      (page) => this.pageText(page),
+    );
   }
 
   dispose(): void {

@@ -277,7 +277,7 @@ export const viewerStyles = css`
 
   .search-count {
     min-width: 56px;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     font-size: 12px;
     color: var(--vellum-text-muted);
     text-align: center;

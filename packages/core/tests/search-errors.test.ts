@@ -23,14 +23,17 @@ describe("Search errors (#1263)", () => {
 
   it.each([0, 1])(
     "rejects malformed PDF regexes with search index handle %i",
-    (searchIndexHandle) => {
+    async (searchIndexHandle) => {
       const runtime = new PdfiumRuntime();
       // Validation must run before reading page text or calling either WASM module.
       Object.assign(runtime, { pdfium: {}, core: {}, docHandle: 1, searchIndexHandle });
-      expect(() => runtime.search(invalidPattern, { regex: true })).toThrow(
+      await expect(runtime.search(invalidPattern, { regex: true })).rejects.toThrow(
         expect.objectContaining({ code: "INVALID_REGEX", cause: expect.any(SyntaxError) }),
       );
-      expect(runtime.search("valid", { regex: true })).toEqual({ query: "valid", matches: [] });
+      await expect(runtime.search("valid", { regex: true })).resolves.toEqual({
+        query: "valid",
+        matches: [],
+      });
     },
   );
 

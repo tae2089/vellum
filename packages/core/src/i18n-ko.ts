@@ -1,5 +1,8 @@
 import type { VellumMessages } from "./i18n.js";
 
+const regexLimitExceeded =
+  "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.";
+
 export const koMessages: VellumMessages = {
   // biome-ignore-start lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   errors: {
@@ -14,6 +17,7 @@ export const koMessages: VellumMessages = {
     INVALID_PAGE_INDEX: "유효하지 않은 페이지 번호입니다.",
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
     INVALID_REGEX: "정규식 문법이 올바르지 않습니다.",
+    REGEX_LIMIT_EXCEEDED: regexLimitExceeded,
     SEARCH_FAILED: "검색에 실패했습니다.",
     ANNOTATION_FAILED: "주석 작업을 처리하지 못했습니다.",
     XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
@@ -233,8 +237,7 @@ export const koMessages: VellumMessages = {
     keyboardShortcuts: "키보드 단축키",
     addTimecodeNote: "타임코드 메모 추가",
     mediaPlay: "재생",
-    regexLimitExceeded:
-      "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.",
+    regexLimitExceeded,
     signatureWeakKey: "약한 서명 키",
     signatureRevocationNotChecked: "폐기 여부 미확인",
     signatureRevocationUnknown: "폐기 여부 확인 실패",

@@ -22,6 +22,12 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 
 These are viewer controls. A visible redaction mark still has underlying content until you apply redactions. The preview colors do not change the applied PDF. In HTML use `redaction-fill-color` and `redaction-outline-color`.
 
+### Regular expression search
+
+PDF and Office searches with `regex: true` accept up to 256 Unicode code points and 12 nested groups. Each search shares a two-second deadline and a budget of 200,000 match attempts across all pages, including empty matches and PDF line-break handling. JavaScript engines do not expose their internal backtracking count. A separate Worker lets the caller stop a slow match without closing the document. Synchronous page extraction and geometry work check the deadline at processing boundaries.
+
+Handle `REGEX_LIMIT_EXCEEDED` by simplifying the pattern and retrying. Invalid syntax still raises `INVALID_REGEX`. A failed search returns no partial results, and `redactSearchMatches` does not modify the document. Hosts must serve the bundled module Worker and allow it under their worker policy. Node hosts need `node:worker_threads` via `process.getBuiltinModule`.
+
 ### PDF permissions and confirmations
 
 Set `respectPermissions` in React or Vue, or add the `respect-permissions` attribute to a viewer or workspace. The default is `false`. When enabled, the viewer uses the PDF permission metadata reported by the Worker.

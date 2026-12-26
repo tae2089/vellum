@@ -1,6 +1,6 @@
 import { type SearchMatch, type SearchResult, type VellumEngine, VellumError } from "@vellum/core";
 
-export type SearchErrorCode = "INVALID_REGEX" | "SEARCH_FAILED";
+export type SearchErrorCode = "INVALID_REGEX" | "REGEX_LIMIT_EXCEEDED" | "SEARCH_FAILED";
 
 export interface IndexedSearchMatch extends SearchMatch {
   globalIndex: number;
@@ -126,10 +126,11 @@ export class SearchController {
       result = await engine.search(query, options);
     } catch (err) {
       if (epoch !== this.searchEpoch) return;
-      this.searching = false;
+      this.resetResults();
       const code =
-        err instanceof VellumError && err.code === "INVALID_REGEX"
-          ? "INVALID_REGEX"
+        err instanceof VellumError &&
+        (err.code === "INVALID_REGEX" || err.code === "REGEX_LIMIT_EXCEEDED")
+          ? err.code
           : "SEARCH_FAILED";
       this.errorCode = code;
       onUpdate();

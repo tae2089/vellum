@@ -28,15 +28,18 @@ export interface SearchBarProps {
   onClose: () => void;
 }
 
+function searchStatus(props: SearchBarProps): string {
+  const { activeIndex, total, hasSearched, messages, errorCode } = props;
+  if (errorCode === "REGEX_LIMIT_EXCEEDED") return messages.regexLimitExceeded;
+  if (errorCode) return formatErrorMessage(errorCode, props.locale);
+  if (total > 0) return `${activeIndex + 1} / ${total}`;
+  return hasSearched ? messages.noResults : "";
+}
+
 export function renderSearchBar(props: SearchBarProps): TemplateResult {
-  const { query, activeIndex, total, hasSearched, messages } = props;
-  const countText = props.errorCode
-    ? formatErrorMessage(props.errorCode, props.locale)
-    : total > 0
-      ? `${activeIndex + 1} / ${total}`
-      : hasSearched
-        ? messages.noResults
-        : "";
+  const { query, total, hasSearched, messages, errorCode } = props;
+  const hasMatches = total > 0 && !errorCode;
+  const invalidPattern = errorCode === "INVALID_REGEX" || errorCode === "REGEX_LIMIT_EXCEEDED";
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -50,7 +53,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
       e.preventDefault();
       if (e.shiftKey) {
         props.onPrev();
-      } else if (total > 0 && hasSearched) {
+      } else if (hasMatches && hasSearched) {
         props.onNext();
       } else {
         props.onSubmitSearch();
@@ -64,7 +67,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
         <input
           class="search-input"
           type="text"
-          aria-invalid=${props.errorCode === "INVALID_REGEX" ? "true" : "false"}
+          aria-invalid=${invalidPattern ? "true" : "false"}
           aria-describedby="search-status"
           .value=${query}
           placeholder=${messages.searchPlaceholder}
@@ -91,13 +94,13 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
         <button @click=${props.onSubmitSearch}>${messages.search}</button>
       </div>
       <div class="search-actions">
-        <span id="search-status" class="search-count" role="status" aria-live="polite">${countText}</span>
-        <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
-        <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
+        <span id="search-status" class="search-count" role="status" aria-live="polite">${searchStatus(props)}</span>
+        <button ?disabled=${!hasMatches} @click=${props.onPrev}>${messages.prev}</button>
+        <button ?disabled=${!hasMatches} @click=${props.onNext}>${messages.next}</button>
         <button
           class="danger-btn"
           data-action="redact-matches"
-          ?disabled=${total === 0 || Boolean(props.errorCode) || Boolean(props.readOnly)}
+          ?disabled=${!hasMatches || Boolean(props.readOnly)}
           @click=${(event: MouseEvent) => props.onRedactMatches(event.currentTarget as HTMLButtonElement)}
         >
           ${messages.redactAllMatches}
