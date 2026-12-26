@@ -1,4 +1,12 @@
-import { zlibInflateSync } from "./pdf-flate-inflate.js";
+import {
+  checkPdfDataLimit,
+  MAX_OBJECT_STREAM_BYTES,
+  MAX_OBJECT_STREAMS,
+  MAX_OBJECTS_PER_STREAM,
+  MAX_TOTAL_OBJECT_STREAM_BYTES,
+  MAX_TOTAL_STREAM_OBJECTS,
+  PdfDataBudget,
+} from "./pdf-data-limits.js";
 import {
   hasPdfByteToken,
   type ParsedIndirectObject,
@@ -7,9 +15,18 @@ import {
 } from "./pdf-object-parser.js";
 import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
 
-const MAX_OBJSTM_INFLATE_BYTES = 16 * 1024 * 1024;
-const MAX_OBJSTM_COUNT = 256;
-const MAX_OBJSTM_OBJECTS_PER_STREAM = 8192;
+class ObjectStreamBudget {
+  private streams = 0;
+  private objects = 0;
+  readonly bytes = new PdfDataBudget("object-stream-bytes", MAX_TOTAL_OBJECT_STREAM_BYTES);
+
+  begin(count: number) {
+    checkPdfDataLimit("object-streams", ++this.streams, MAX_OBJECT_STREAMS);
+    checkPdfDataLimit("objects-per-stream", count, MAX_OBJECTS_PER_STREAM);
+    this.objects += count;
+    checkPdfDataLimit("stream-objects", this.objects, MAX_TOTAL_STREAM_OBJECTS);
+  }
+}
 
 function hasFlateOnlyFilter(dictText: string): boolean {
   const arr = /\/Filter\s*\[\s*([^\]]*)\]/.exec(dictText);
@@ -19,12 +36,6 @@ function hasFlateOnlyFilter(dictText: string): boolean {
   }
   const single = /\/Filter\s*(\/[A-Za-z0-9]+)/.exec(dictText);
   return !single?.[1] || single[1] === "/FlateDecode";
-}
-
-function inflateObjStmPayload(dictText: string, data: Uint8Array): Uint8Array | null {
-  if (!/\/Filter\s*/.test(dictText)) return data;
-  if (!hasFlateOnlyFilter(dictText)) return null;
-  return zlibInflateSync(data, MAX_OBJSTM_INFLATE_BYTES);
 }
 
 function readObjStmPairs(
@@ -50,7 +61,7 @@ function parseObjStmEntries(
   count: number,
   first: number,
 ): ParsedIndirectObject[] {
-  if (count <= 0 || count > MAX_OBJSTM_OBJECTS_PER_STREAM) return [];
+  if (count <= 0) return [];
   if (first < 0 || first > inflated.byteLength) return [];
   const pairs = readObjStmPairs(decodeLatin1Fast(inflated.subarray(0, first)), count);
   const out: ParsedIndirectObject[] = [];
@@ -71,21 +82,26 @@ function parseObjStmEntries(
   return out;
 }
 
-function extractObjStmInnerObjects(obj: ParsedIndirectObject): ParsedIndirectObject[] | null {
+function extractObjStmInnerObjects(
+  obj: ParsedIndirectObject,
+  budget: ObjectStreamBudget,
+): ParsedIndirectObject[] {
   const sp = splitObjectStream(obj.bodyBytes);
-  if (!sp) return null;
+  if (!sp) return [];
   const dictText = decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd));
-  if (!/\/Type\s*\/ObjStm\b/.test(dictText)) return null;
+  if (!/\/Type\s*\/ObjStm\b/.test(dictText)) return [];
   const nMatch = /\/N\s+(\d+)/.exec(dictText);
+  const count = Number(nMatch?.[1] ?? 0);
+  budget.begin(count);
   const firstMatch = /\/First\s+(\d+)/.exec(dictText);
-  if (!nMatch?.[1] || !firstMatch?.[1]) return [];
-  const inflated = inflateObjStmPayload(dictText, obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd));
-  if (!inflated) return [];
-  return parseObjStmEntries(
-    inflated,
-    Number.parseInt(nMatch[1], 10),
-    Number.parseInt(firstMatch[1], 10),
+  if (!count || !firstMatch?.[1] || !hasFlateOnlyFilter(dictText)) return [];
+  const inflated = budget.bytes.decode(
+    obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd),
+    /\/Filter\b/.test(dictText),
+    MAX_OBJECT_STREAM_BYTES,
   );
+  if (!inflated) return [];
+  return parseObjStmEntries(inflated, count, Number(firstMatch[1]));
 }
 
 /**
@@ -97,13 +113,9 @@ export function parseAllPdfObjects(pdfBytes: Uint8Array): ParsedIndirectObject[]
   if (!hasPdfByteToken(pdfBytes, "/ObjStm")) return topLevel;
   const merged = new Map<number, ParsedIndirectObject>();
   for (const obj of topLevel) merged.set(obj.objectNumber, obj);
-  let stmSeen = 0;
+  const budget = new ObjectStreamBudget();
   for (const obj of topLevel) {
-    if (stmSeen >= MAX_OBJSTM_COUNT) break;
-    const extracted = extractObjStmInnerObjects(obj);
-    if (extracted === null) continue;
-    stmSeen += 1;
-    for (const inner of extracted) {
+    for (const inner of extractObjStmInnerObjects(obj, budget)) {
       if (!merged.has(inner.objectNumber)) merged.set(inner.objectNumber, inner);
     }
   }

@@ -110,6 +110,17 @@ describe("Document protection messages (#1103)", () => {
     }
   });
 
+  it("explains why a PDF object or XFA form data limit stops the operation (#1324)", () => {
+    const ko = koMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
+    const en = enMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
+    expect(ko).toMatch(/PDF 객체.*XFA 양식 데이터.*처리 한도.*작업을 중단/);
+    expect(en).toMatch(/operation stopped.*PDF objects.*XFA form data.*processing limit/);
+    for (const message of [ko, en]) {
+      expect(placeholders(message)).toBe("");
+      expect(message).not.toMatch(/\d/);
+    }
+  });
+
   it("names image coordinates and requires positive dimensions in both locales (#1631)", () => {
     const labels = (ui: VellumUiMessages) => [
       ui.contentEditImageLeft,

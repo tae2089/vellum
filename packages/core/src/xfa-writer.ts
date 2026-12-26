@@ -1,6 +1,16 @@
 import { VellumError } from "./errors.js";
-import { zlibInflateSync } from "./pdf-flate-inflate.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import {
+  checkPdfDataLimit,
+  MAX_XFA_BYTES,
+  MAX_XFA_PACKETS,
+  PdfDataBudget,
+} from "./pdf-data-limits.js";
+import {
+  findDictionaryEnd,
+  type ParsedIndirectObject,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import {
   extractBalancedArrayInner,
@@ -24,7 +34,6 @@ export { assertWellFormedXml };
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
-const MAX_XFA_INFLATE_BYTES = 32 * 1024 * 1024;
 
 export interface SaveXfaValuesResult {
   bytes: Uint8Array;
@@ -126,47 +135,34 @@ function parseFilterList(dict: string): string[] {
   return single ? [single] : [];
 }
 
-function decodeXfaStreamBytes(dict: string, rawBytes: Uint8Array): string {
-  const filters = parseFilterList(dict);
-  if (filters.length === 0) return utf8Dec.decode(rawBytes);
-  if (filters.length === 1 && (filters[0] === "FlateDecode" || filters[0] === "Fl")) {
-    const inflated = zlibInflateSync(rawBytes, MAX_XFA_INFLATE_BYTES);
-    if (!inflated) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        "Failed to decompress FlateDecode /XFA stream.",
-      );
-    }
-    return utf8Dec.decode(inflated);
+function packetReferences(inner: string) {
+  const unique = new Set<number>();
+  let count = 0;
+  let datasetsObj: number | undefined;
+  for (const { key, objectNumber } of pdfReferencePairs(inner)) {
+    // Count every candidate, even aliases or references that cannot be resolved.
+    checkPdfDataLimit("xfa-packets", ++count, MAX_XFA_PACKETS);
+    unique.add(objectNumber);
+    if (key.toLowerCase() === "(datasets)") datasetsObj ??= objectNumber;
   }
-  throw new VellumError(
-    "PAGE_OPERATION_FAILED",
-    `Unsupported /XFA stream filter: /${filters.join(", /")}.`,
-  );
+  const allObjs = [...unique];
+  return { datasetsObj: datasetsObj ?? allObjs[0] ?? null, allObjs };
 }
 
-function findXfaStreamObjNums(pdfBytes: Uint8Array): {
-  datasetsObj: number | null;
-  allObjs: number[];
-} {
-  const objects = parseIndirectObjects(pdfBytes);
-  for (const o of objects) {
-    const sp = splitObjectStream(o.bodyBytes);
-    const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
+function findXfaReferences(objects: Iterable<ParsedIndirectObject>) {
+  for (const obj of objects) {
+    const end = findDictionaryEnd(obj.bodyBytes, 0);
+    if (end < 0) continue;
+    const dict = decodeLatin1Fast(obj.bodyBytes.subarray(0, end));
     const arrMatch = /\/XFA\s*\[/.exec(dict);
     if (arrMatch) {
       const array = extractBalancedArrayInner(dict, arrMatch.index + arrMatch[0].length - 1);
-      if (!array) continue;
-      const allObjs: number[] = [];
-      let datasetsObj: number | undefined;
-      for (const { key, objectNumber } of pdfReferencePairs(array.inner)) {
-        allObjs.push(objectNumber);
-        if (key.toLowerCase() === "(datasets)") datasetsObj ??= objectNumber;
-      }
-      return { datasetsObj: datasetsObj ?? allObjs[0] ?? null, allObjs };
+      if (array) return packetReferences(array.inner);
+      continue;
     }
     const singleRef = /\/XFA\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
     if (singleRef) {
+      checkPdfDataLimit("xfa-packets", 1, MAX_XFA_PACKETS);
       const num = Number.parseInt(singleRef, 10);
       return { datasetsObj: num, allObjs: [num] };
     }
@@ -174,37 +170,52 @@ function findXfaStreamObjNums(pdfBytes: Uint8Array): {
   return { datasetsObj: null, allObjs: [] };
 }
 
-function readXfaPacketXml(
-  objects: ReturnType<typeof parseIndirectObjects>,
-  targetNum: number,
-): string | null {
-  let obj: (typeof objects)[number] | undefined;
-  for (const candidate of objects) {
-    if (candidate.objectNumber === targetNum) obj = candidate;
+function openXfaPackets(pdfBytes: Uint8Array) {
+  const objects = new Map<number, ParsedIndirectObject>();
+  for (const obj of parseIndirectObjects(pdfBytes)) objects.set(obj.objectNumber, obj);
+  const refs = findXfaReferences(objects.values());
+  const budget = new PdfDataBudget("xfa-bytes", MAX_XFA_BYTES);
+  function readBytes(targetNum: number): Uint8Array | null {
+    const obj = objects.get(targetNum);
+    if (!obj) return null;
+    const sp = splitObjectStream(obj.bodyBytes);
+    if (!sp) return null;
+    const filters = parseFilterList(decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd)));
+    const flate = filters.length === 1 && (filters[0] === "FlateDecode" || filters[0] === "Fl");
+    if (filters.length > 0 && !flate) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Unsupported /XFA stream filter: /${filters.join(", /")}.`,
+      );
+    }
+    const bytes = budget.decode(obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd), flate);
+    if (!bytes) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Failed to decompress FlateDecode /XFA stream.",
+      );
+    }
+    return bytes;
   }
-  if (!obj) return null;
-  const sp = splitObjectStream(obj.bodyBytes);
-  if (!sp) return null;
-  const dict = decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd));
-  const raw = obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd);
-  return decodeXfaStreamBytes(dict, raw);
+  function read(target: number) {
+    const bytes = readBytes(target);
+    return bytes ? utf8Dec.decode(bytes) : null;
+  }
+  return { ...refs, read, readBytes };
 }
 
 /** Extracts the UTF-8 XML payload of the primary `/XFA` (or `datasets`) stream (#742, #800). */
 export function extractXfaXmlFromPdf(pdfBytes: Uint8Array): string | null {
-  const { datasetsObj } = findXfaStreamObjNums(pdfBytes);
-  if (datasetsObj === null) return null;
-  return readXfaPacketXml(parseIndirectObjects(pdfBytes), datasetsObj);
+  const { datasetsObj, read } = openXfaPackets(pdfBytes);
+  return datasetsObj === null ? null : read(datasetsObj);
 }
 
-/** Extracts and concatenates all `/XFA` packet streams (template, datasets, etc.) (#800, #823). */
+/** Joins distinct XFA packets in order of first reference, under a shared byte budget. */
 export function extractAllXfaXmlFromPdf(pdfBytes: Uint8Array): string | null {
-  const { allObjs } = findXfaStreamObjNums(pdfBytes);
-  if (allObjs.length === 0) return null;
-  const objects = parseIndirectObjects(pdfBytes);
+  const { allObjs, read } = openXfaPackets(pdfBytes);
   const parts: string[] = [];
   for (const objNum of allObjs) {
-    const xml = readXfaPacketXml(objects, objNum);
+    const xml = read(objNum);
     if (xml) parts.push(xml);
   }
   return parts.length > 0 ? parts.join("\n") : null;
@@ -270,16 +281,24 @@ export function saveXfaValuesToPdf(
   values: Record<string, string>,
 ): SaveXfaValuesResult {
   assertUnencryptedPdf(pdfBytes, "save XFA values");
-  const { datasetsObj } = findXfaStreamObjNums(pdfBytes);
+  const { datasetsObj, allObjs, read, readBytes } = openXfaPackets(pdfBytes);
   if (datasetsObj === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No /XFA datasets stream found in PDF.");
   }
-  const currentXml = readXfaPacketXml(parseIndirectObjects(pdfBytes), datasetsObj);
+  const currentXml = read(datasetsObj);
   if (currentXml === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Unable to read /XFA XML stream payload.");
   }
+  // Keep both the source and the replacement within the full-reader budget.
+  let otherBytes = 0;
+  for (const id of allObjs) {
+    if (id !== datasetsObj) otherBytes += readBytes(id)?.byteLength ?? 0;
+  }
   const updatedXml = updateXfaDatasetsXml(currentXml, values);
+  checkPdfDataLimit("xfa-bytes", otherBytes + updatedXml.length, MAX_XFA_BYTES);
+  const xmlBytes = utf8Enc.encode(updatedXml);
+  checkPdfDataLimit("xfa-bytes", otherBytes + xmlBytes.byteLength, MAX_XFA_BYTES);
   assertWellFormedXml(updatedXml);
-  const bytes = appendUpdatedXfaStream(pdfBytes, datasetsObj, utf8Enc.encode(updatedXml));
+  const bytes = appendUpdatedXfaStream(pdfBytes, datasetsObj, xmlBytes);
   return { bytes, updatedXml, updatedObjectNumber: datasetsObj };
 }
