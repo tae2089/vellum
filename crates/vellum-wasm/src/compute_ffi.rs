@@ -6,6 +6,8 @@ use vellum_core::analyze_pdf_gc;
 use vellum_core::compute_hash_2b;
 use vellum_core::dicom_rle::decode_dicom_rle_frame;
 use vellum_core::image_ops::{bilinear_downsample, unfilter_png_rows};
+use vellum_core::tiff_ccitt::decode_tiff_ccitt;
+use vellum_core::tiff_lzw::decode_tiff_lzw;
 use vellum_core::zlib_inflate::{inflate_raw, zlib_inflate};
 
 use crate::binary_ffi::alloc_out_bytes;
@@ -178,6 +180,52 @@ pub unsafe extern "C" fn vellum_rs_compute_hash_2b(
     };
     match compute_hash_2b(pwd, salt, u_entry) {
         Ok(hash) => alloc_out_bytes(hash.to_vec(), out_len),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Decodes a TIFF 6.0 MSB-first LZW byte stream in Rust WASM.
+///
+/// # Safety
+/// `src_ptr` must be valid for `src_len` bytes; `out_len` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_decode_tiff_lzw(
+    src_ptr: *const u8,
+    src_len: usize,
+    max_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if src_ptr.is_null() || out_len.is_null() || src_len == 0 || max_len == 0 {
+        return std::ptr::null_mut();
+    }
+    let src = unsafe { std::slice::from_raw_parts(src_ptr, src_len) };
+    match decode_tiff_lzw(src, max_len) {
+        Ok(out) => alloc_out_bytes(out, out_len),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Decodes a CCITT Group 3/4 bilevel fax stream in Rust WASM.
+/// `flags`: bit 0 = `group4`, bit 1 = `has_eol`, bit 2 = `is_2d`.
+///
+/// # Safety
+/// `src_ptr` must be valid for `src_len` bytes; `out_len` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_decode_tiff_ccitt(
+    src_ptr: *const u8,
+    src_len: usize,
+    width: usize,
+    height: usize,
+    flags: u32,
+    fill_order: u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if src_ptr.is_null() || out_len.is_null() || src_len == 0 {
+        return std::ptr::null_mut();
+    }
+    let src = unsafe { std::slice::from_raw_parts(src_ptr, src_len) };
+    match decode_tiff_ccitt(src, width, height, flags, fill_order) {
+        Ok(out) => alloc_out_bytes(out, out_len),
         Err(_) => std::ptr::null_mut(),
     }
 }

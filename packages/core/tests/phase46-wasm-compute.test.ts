@@ -1,5 +1,8 @@
 // biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeCcittGroup3, decodeCcittGroup4 } from "../src/adapters/tiff-ccitt.js";
+import { inflateTiffDeflate } from "../src/adapters/tiff-deflate.js";
+import { decodeTiffLzw } from "../src/adapters/tiff-lzw.js";
 import { computeHash2B } from "../src/pdf-aes-crypto.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
 
@@ -75,5 +78,40 @@ describe("Phase 46 WASM compute bridges", () => {
     ).toBe(true);
     expect(heap.HEAPU8.subarray(seen.uPtr, seen.uPtr + seen.uLen).every((b) => b === 0)).toBe(true);
     expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large TIFF LZW, CCITT G3/G4, and Deflate chunks to Rust WASM", async () => {
+    const heap = createMockHeap();
+    const lzwFn = vi.fn((_s: number, _l: number, _m: number, lenPtr: number) =>
+      heap.writeBytesAt(lenPtr, new Uint8Array([1, 2, 3, 4])),
+    );
+    const ccittFn = vi.fn(
+      (_s: number, _l: number, _w: number, _h: number, flags: number, _f: number, lenPtr: number) =>
+        heap.writeBytesAt(lenPtr, new Uint8Array([flags])),
+    );
+    const zlibFn = vi.fn((_s: number, _l: number, _m: number, lenPtr: number) =>
+      heap.writeBytesAt(lenPtr, new Uint8Array([9, 8, 7])),
+    );
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_decode_tiff_lzw: lzwFn,
+      _vellum_rs_decode_tiff_ccitt: ccittFn,
+      _vellum_rs_inflate_zlib: zlibFn,
+    } as unknown as BinaryWasmExports);
+
+    const lzwOut = decodeTiffLzw(new Uint8Array([0x80, 0x20]), 64 * 1024);
+    expect(Array.from(lzwOut)).toEqual([1, 2, 3, 4]);
+    expect(lzwFn).toHaveBeenCalledTimes(1);
+
+    const g3Out = decodeCcittGroup3(new Uint8Array([0xff]), 256, 256, true, false);
+    const g4Out = decodeCcittGroup4(new Uint8Array([0xff]), 256, 256);
+    expect(Array.from(g3Out)).toEqual([2]);
+    expect(Array.from(g4Out)).toEqual([1]);
+    expect(ccittFn).toHaveBeenCalledTimes(2);
+
+    const defOut = await inflateTiffDeflate(new Uint8Array([0x78, 0x9c, 0x03, 0x00]), 64 * 1024);
+    expect(Array.from(defOut)).toEqual([9, 8, 7]);
+    expect(zlibFn).toHaveBeenCalledTimes(1);
+    expect(heap.freed.length).toBe(4);
   });
 });
