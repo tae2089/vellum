@@ -14,6 +14,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
+import { focusThumbnail } from "./thumbnail-navigation.js";
 import type { ViewerShellHost } from "./viewer-shell-props.js";
 import { computeFitZoom, focusSearchInput, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
@@ -184,6 +185,18 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     },
     toggleSidebar: () => ctx.patch({ sidebarOpen: !ctx.getUi().sidebarOpen }),
     selectSidebarTab: (t) => ctx.patch({ sidebarTab: t }),
+    onThumbFocus: (pageNumber) => {
+      const root = ctx.renderRoot();
+      if (focusThumbnail(root, pageNumber)) return;
+      // Recenter the virtual window before focusing a page outside the current DOM.
+      ctx.renderer.thumbCenterPage = pageNumber;
+      ctx.requestUpdate();
+      queueMicrotask(() => {
+        if (!focusThumbnail(root, pageNumber)) return;
+        const st = ctx.getViewerState();
+        void ctx.renderer.renderThumbnails(root, st.document, ctx.getEngine(), st.rotation);
+      });
+    },
     onThumbScroll: (scrollTop, clientHeight) => {
       const st = ctx.getViewerState();
       const total = st?.document?.pages.length ?? 0;

@@ -10,6 +10,7 @@ import type {
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
+import { handleThumbnailKey, scrollThumbnailPanel } from "../controllers/thumbnail-navigation.js";
 import { thumbnailScale } from "../controllers/viewport-cache-helpers.js";
 import {
   type AnnotationReviewPanelProps,
@@ -31,6 +32,7 @@ export interface ViewerSidebarProps {
   readOnly?: boolean;
   thumbWindowCenterPage?: number | null;
   onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
+  onThumbFocus?: (pageNumber: number) => void;
   reviewPanel?: Omit<AnnotationReviewPanelProps, "messages">;
   onSelectTab: (tab: SidebarTab) => void;
   onGoToPage: (pageNumber: number) => void;
@@ -79,6 +81,28 @@ function thumbnailStyle(page: PageInfo, rotation: Rotation = 0): string {
   return `width:${width}px;height:${height}px`;
 }
 
+function renderThumbnailButton(page: PageInfo, total: number, props: ViewerSidebarProps) {
+  const pageNumber = page.pageIndex + 1;
+  return html`
+    <button
+      type="button"
+      class="thumb-select"
+      aria-current=${props.currentPage === pageNumber ? "page" : nothing}
+      @click=${() => props.onGoToPage(pageNumber)}
+      @keydown=${(event: KeyboardEvent) =>
+        handleThumbnailKey(event, pageNumber, total, props.onThumbFocus)}
+    >
+      <canvas
+        aria-hidden="true"
+        class="thumb-canvas"
+        data-page=${page.pageIndex}
+        style=${thumbnailStyle(page, props.rotation)}
+      ></canvas>
+      <span>${props.messages.page} ${pageNumber}</span>
+    </button>
+  `;
+}
+
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
   const isPdf = doc?.mimeType === "application/pdf";
@@ -93,6 +117,12 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
     const buttons = Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'));
     const focused = buttons.indexOf(event.target as HTMLElement);
     if (focused < 0) return;
+    if (activeTab === "thumbnails" && tabs[focused].id === activeTab && doc?.pages.length) {
+      if (event.key === "ArrowDown") {
+        handleThumbnailKey(event, currentPage - 1, doc.pages.length, props.onThumbFocus);
+        return;
+      }
+    }
     handleRovingTabKeyDown(buttons, focused, event, (idx) => {
       onSelectTab(tabs[idx].id);
     });
@@ -122,11 +152,11 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
         id="sidebar-panel"
         class="sidebar-content"
         role="tabpanel"
+        tabindex=${activeTab === "thumbnails" ? "-1" : nothing}
         aria-labelledby=${`sidebar-tab-${activeTab}`}
         @scroll=${(e: Event) => {
           if (activeTab !== "thumbnails") return;
-          const el = e.currentTarget as HTMLElement;
-          props.onThumbScroll?.(el.scrollTop, el.clientHeight);
+          scrollThumbnailPanel(e.currentTarget as HTMLElement, props.onThumbScroll);
         }}
       >
         ${
@@ -155,17 +185,12 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                   <div
                     class="thumb-item ${currentPage === page.pageIndex + 1 ? "active" : ""}"
                     data-thumb-page=${page.pageIndex}
-                    @click=${() => onGoToPage(page.pageIndex + 1)}
                   >
-                    <canvas class="thumb-canvas" data-page=${page.pageIndex} style=${thumbnailStyle(page, props.rotation)}></canvas>
-                    <span>${messages.page} ${page.pageIndex + 1}</span>
+                    ${renderThumbnailButton(page, total, props)}
                     ${
                       isPdf && !props.readOnly
                         ? html`
-                            <div
-                              class="thumb-actions"
-                              @click=${(e: Event) => e.stopPropagation()}
-                            >
+                            <div class="thumb-actions">
                               <button
                                 class="thumb-action-btn"
                                 data-page-action="move-up"
@@ -221,7 +246,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     ${
                       isPdf && props.readOnly
                         ? html`
-                            <div class="thumb-actions" @click=${(e: Event) => e.stopPropagation()}>
+                            <div class="thumb-actions">
                               <button
                                 class="thumb-action-btn"
                                 data-page-action="extract"

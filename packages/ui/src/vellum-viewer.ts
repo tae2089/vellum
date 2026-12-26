@@ -16,6 +16,7 @@ import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
+import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
@@ -43,7 +44,6 @@ import {
   handleViewerHostKeyDown,
   resetViewerCaches,
   runViewerPageMutation,
-  setActiveViewerHost,
   syncViewerObserver,
   triggerViewerRerender,
 } from "./controllers/viewer-lifecycle.js";
@@ -350,6 +350,7 @@ export class VellumViewerElement extends LitElement {
     );
   }
   private handleKeyDown(event: KeyboardEvent): void {
+    if (dispatchDocumentHotkey(this, event, this.shellActions)) return;
     const ctx = buildKeyDownContext(
       this,
       event,
