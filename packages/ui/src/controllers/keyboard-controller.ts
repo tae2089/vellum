@@ -13,6 +13,7 @@ export interface KeyboardEventLike {
   key: string;
   keyCode?: number;
   isComposing?: boolean;
+  repeat?: boolean;
   ctrlKey?: boolean;
   metaKey?: boolean;
   shiftKey?: boolean;
@@ -217,9 +218,11 @@ export function dispatchViewerShortcut(
   } else if (action === "redo" && handlers.canRedo && !handlers.readOnly) {
     event.preventDefault?.();
     handlers.onRedo();
-  } else if (action === "delete-selected" && handlers.hasSelectedAnnotation && !handlers.readOnly) {
+  } else if (action === "delete-selected") {
+    // Backspace can navigate away in WebKit once the worker has cleared the selection.
+    if (!handlers.hasSelectedAnnotation && !event.repeat) return action;
     event.preventDefault?.();
-    handlers.onDeleteSelected();
+    if (!event.repeat && !handlers.readOnly) handlers.onDeleteSelected();
   }
   return action;
 }
