@@ -1,12 +1,14 @@
 import { VellumError } from "../errors.js";
 import type { OutlineItem } from "../types.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
+import { restoreImportedLinks } from "./pdf-import-links.js";
 import {
   ensureAcroFormInPdf,
   offsetOutlineItems,
   remapOutlineForExtractedPages,
 } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
+import { restorePageInfo } from "./pdf-page-info.js";
 import { collectOutline } from "./pdfium-outline.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
@@ -88,6 +90,7 @@ export function movePdfPage(
 
 export interface DeferredMergeResult {
   outlines: OutlineItem[];
+  restoreLinks: (result: Uint8Array) => Uint8Array;
   closeSource: () => void;
 }
 
@@ -139,7 +142,11 @@ export function mergePdfDocumentDeferred(
     if (!ok) {
       throw new VellumError("PAGE_OPERATION_FAILED", "Failed to import pages into document.");
     }
-    return { outlines: offsetOutlineItems(srcOutlines, pageCount), closeSource };
+    return {
+      outlines: offsetOutlineItems(srcOutlines, pageCount),
+      restoreLinks: (result) => restoreImportedLinks(result, pdfium, srcDoc, { offset: pageCount }),
+      closeSource,
+    };
   } catch (err) {
     closeSource();
     throw err;
@@ -166,6 +173,7 @@ export function extractPdfPages(
   pageIndices: number[],
   pageCount: number,
   srcBytes?: Uint8Array,
+  outcome?: { omittedLinks: boolean },
 ): ArrayBuffer {
   if (pageIndices.length === 0) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No pages selected for extraction.");
@@ -197,8 +205,10 @@ export function extractPdfPages(
     const sourceForParents = srcBytes ?? new Uint8Array(savePdfDocument(pdfium, docHandle));
     bytes = repairExtractedParentFields(bytes, sourceForParents);
     bytes = ensureAcroFormInPdf(bytes);
+    bytes = restoreImportedLinks(bytes, pdfium, docHandle, { selection: pageIndices }, outcome);
     const remapped = remapOutlineForExtractedPages(srcOutlines, pageIndices);
     if (remapped.length > 0) bytes = injectOutlinesIntoPdf(bytes, remapped);
+    bytes = restorePageInfo(bytes, sourceForParents);
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   } finally {
     if (idxPtr) pdfium._free(idxPtr);

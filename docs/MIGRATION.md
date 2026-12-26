@@ -361,3 +361,13 @@ Incremental form, signature, DSS and OCR writers can now address objects from su
 ## Rust compliance reports
 
 When constructing `vellum_core`'s `PdfComplianceReport` with a Rust struct literal, initialize the new `unavailable_checks` field with `Vec::new()` or use `..PdfComplianceReport::default()`. The JSON field `unavailableChecks` is omitted when empty. Reports without that field still deserialize. See the [scanner limits and Worker selection](PDF_COMPLIANCE.md#dictionary-limits-and-scanner-selection) for details.
+
+## PDF page links after merge and extraction
+
+For PDFs, `mergeDocument` keeps the first document's title and author. `extractPages` carries over the source document's string entries from its unencrypted `/Info` dictionary, including the title and author. Review these values before sharing a copy. This operation does not sanitize the document. It does not transfer arbitrary referenced objects or synthesize document metadata for an encrypted source.
+
+In a saved copy, local links keep their target when that page is included. If the selection repeats a target page, the link uses the first copy. A link to an excluded page is omitted. Any text or button artwork drawn into the underlying PDF page remains visible.
+
+After a successful extraction, check `engine.getState().document?.warnings` on the source document. The viewer displays the warning in the document banner. A later successful extraction replaces the previous omission warning and retains unrelated warnings. Direct `PdfWorkerClient` users can supply a callback as the second argument of `extractPages(indices, onWarning)`.
+
+The optional `OutlineItem.uri` field exposes HTTP and HTTPS bookmarks. The viewer applies `allowedLinkDomains` and dispatches the cancellable `vellum-external-link` event before navigating. For a document-level bookmark, the event's zero-based `pageIndex` identifies the current page. Blocked bookmarks keep their titles.

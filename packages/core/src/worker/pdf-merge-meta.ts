@@ -1,12 +1,23 @@
-import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
+import {
+  attachmentDictionary,
+  attachmentFields,
+  attachmentReference,
+} from "../pdf-attachment-values.js";
+import {
+  buildClassicTrailer,
+  conversionMetadata,
+  readClassicSource,
+  xrefReference,
+} from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { findBalancedDictRange } from "../pdf-dict-strip.js";
 import { readPdfStringEntryBytes } from "../pdf-encryption-inspect.js";
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import { extractBalancedArrayInner } from "../pdf-page-tree-parse.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
 import type { OutlineItem } from "../types.js";
+import { httpBookmarkUri } from "./pdfium-outline.js";
 
 /** Shifts all outline destination page indices by `pageDelta` for document merging (#579). */
 export function offsetOutlineItems(items: OutlineItem[], pageDelta: number): OutlineItem[] {
@@ -31,7 +42,7 @@ export function remapOutlineForExtractedPages(
   for (const item of items) {
     const children = remapOutlineForExtractedPages(item.children, extractedIndices);
     const mappedPage = item.pageIndex !== null ? (indexMap.get(item.pageIndex) ?? null) : null;
-    if (mappedPage !== null || children.length > 0) {
+    if (mappedPage !== null || children.length > 0 || httpBookmarkUri(item.uri)) {
       out.push({ ...item, pageIndex: mappedPage, children });
     }
   }
@@ -139,12 +150,31 @@ export function isActualFieldDict(body: string): boolean {
   return /\/FT\s*\//.test(body) || /\/Kids\s*[[0-9]/.test(body) || /\/T\s*[(<]/.test(body);
 }
 
+/** PDFium saves a classic trailer. An OutputIntent's /Info key and literal
+ * references in page content are unrelated to the document's metadata. */
+export function readPageOperationSource(bytes: Uint8Array) {
+  const { objects, fields } = readClassicSource(bytes);
+  if (fields.has("Encrypt") || hasTrailerEncryptBytes(bytes)) return null;
+  const byId = new Map(objects.map((obj) => [obj.objectNumber, obj]));
+  const root = attachmentReference(fields.get("Root"), byId);
+  if (!root) return null;
+  const catalog = attachmentFields(attachmentDictionary(root));
+  if (catalog.get("Type") !== "/Catalog" || !catalog.has("Pages")) return null;
+  const metadata = conversionMetadata(fields, objects);
+  const info = attachmentReference(fields.get("Info"), byId);
+  if (!info || info === root || !attachmentDictionary(info)) delete metadata.infoRef;
+  const byNum = new Map<number, string>();
+  for (const obj of objects) byNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  return { objects, byNum, catalog, rootObjNum: root.objectNumber, ...metadata };
+}
+
 export function rebuildWithUpdates(
   objects: readonly { objectNumber: number; generationNumber: number; bodyBytes: Uint8Array }[],
   byNum: ReadonlyMap<number, string>,
   modifiedNums: ReadonlySet<number>,
   rootObjNum: number,
   infoRef?: string,
+  idArray?: string,
 ): Uint8Array {
   const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
@@ -167,15 +197,13 @@ export function rebuildWithUpdates(
     push(body);
     push(encodeRawLatin1("endobj\n"));
   }
-  const xrefOffset = cursor;
-  const totalSize = maxObj + 1;
-  const rootRef = xrefReference(rootObjNum, generations);
-  const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  push(encodeRawLatin1(formatClassicXref(offsets, generations)));
   push(
-    encodeRawLatin1(
-      `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
-    ),
+    buildClassicTrailer(offsets, generations, cursor, {
+      size: maxObj + 1,
+      rootRef: xrefReference(rootObjNum, generations),
+      infoRef,
+      idArray,
+    }),
   );
   return concatBytes(chunks);
 }
@@ -290,17 +318,9 @@ function applyAcroFormCatalogUpdate(
  * duplicate ASCII/escaped/UTF-16BE field names disambiguated (#579, #658, #704, #722, #723).
  */
 export function ensureAcroFormInPdf(pdfBytes: Uint8Array): Uint8Array {
-  const fullText = decodeRawLatin1(pdfBytes);
-  if (hasTrailerEncryptEntry(fullText)) return pdfBytes;
-  const objects = parseIndirectObjects(pdfBytes);
-  if (objects.length === 0) return pdfBytes;
-  const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
-  if (!rootMatch?.[1]) return pdfBytes;
-  const rootObjNum = Number.parseInt(rootMatch[1], 10);
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
-
-  const byNum = new Map<number, string>();
-  for (const obj of objects) byNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  const source = readPageOperationSource(pdfBytes);
+  if (!source) return pdfBytes;
+  const { objects, byNum, rootObjNum, infoRef, idArray } = source;
   const modified = new Set<number>();
   const fieldRootNums = collectFieldRootNums(byNum, modified);
   const catalogBody = byNum.get(rootObjNum);
@@ -312,6 +332,6 @@ export function ensureAcroFormInPdf(pdfBytes: Uint8Array): Uint8Array {
     applyAcroFormCatalogUpdate(byNum, modified, rootObjNum, catalogBody, fieldRootNums);
   }
   return modified.size > 0
-    ? rebuildWithUpdates(objects, byNum, modified, rootObjNum, infoMatch?.[1])
+    ? rebuildWithUpdates(objects, byNum, modified, rootObjNum, infoRef, idArray)
     : pdfBytes;
 }

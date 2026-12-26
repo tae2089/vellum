@@ -5,7 +5,12 @@ import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { finalizeEncryptedMergeBytes, pruneDeletedPageForms } from "./pdf-worker-save.js";
 import { collectOutline } from "./pdfium-outline.js";
-import { deletePdfPage, mergePdfDocumentDeferred, savePdfDocument } from "./pdfium-page-ops.js";
+import {
+  deletePdfPage,
+  extractPdfPages,
+  mergePdfDocumentDeferred,
+  savePdfDocument,
+} from "./pdfium-page-ops.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 
 /**
@@ -66,14 +71,16 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
         runtime.getPassword(),
         combinedOutlines,
         (plain) =>
-          ensureAcroFormInPdf(
-            repairExtractedParentFields(plain, srcBytes, { minPageIndex: pageCount }),
+          deferred.restoreLinks(
+            ensureAcroFormInPdf(
+              repairExtractedParentFields(plain, srcBytes, { minPageIndex: pageCount }),
+            ),
           ),
       );
       runtime.reloadPdfBytesPreservingState(reEnc);
     } else {
       let merged = repairExtractedParentFields(saved, srcBytes, { minPageIndex: pageCount });
-      merged = ensureAcroFormInPdf(merged);
+      merged = deferred.restoreLinks(ensureAcroFormInPdf(merged));
       if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
       runtime.reloadPdfBytesPreservingState(merged);
     }
@@ -86,4 +93,11 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
   } finally {
     closeSource();
   }
+}
+
+export function executeWorkerExtractPages(runtime: PdfiumRuntime, indices: number[]) {
+  const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+  const outcome = { omittedLinks: false };
+  const pdfBytes = extractPdfPages(pdfium, docHandle, indices, pageCount, undefined, outcome);
+  return { pdfBytes, ...outcome };
 }

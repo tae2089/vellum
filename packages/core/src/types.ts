@@ -24,6 +24,8 @@ export interface PageInfo {
 export interface OutlineItem {
   title: string;
   pageIndex: number | null;
+  /** Absolute HTTP(S) target for a PDF bookmark without a page destination. */
+  uri?: string;
   children: OutlineItem[];
 }
 
@@ -290,7 +292,7 @@ export interface DocumentAdapter {
     value: string | boolean,
   ): Promise<boolean>;
   getPageLinks?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]>;
-  extractPages?(pageIndices: number[]): Promise<Uint8Array>;
+  extractPages?(pageIndices: number[], onWarning?: (warning: string) => void): Promise<Uint8Array>;
   setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;
   verifySignatures?(options?: SignatureVerifyOptions): Promise<PdfSignatureReport>;
   validateCompliance?(): Promise<PdfComplianceReport>;

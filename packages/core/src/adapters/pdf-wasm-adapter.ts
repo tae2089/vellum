@@ -344,9 +344,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     });
   }
 
-  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
+  async extractPages(pageIndices: number[], onWarning?: (warning: string) => void) {
     this.ensureLoaded();
-    return this.workerClient.extractPages(pageIndices);
+    return this.workerClient.extractPages(pageIndices, onWarning);
   }
 
   setLayerVisibility(hidden: number[]) {

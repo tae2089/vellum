@@ -1,31 +1,13 @@
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
-import { isActualFieldDict, rebuildWithUpdates } from "./pdf-merge-meta.js";
-
-function parseObjectMap(pdfBytes: Uint8Array): {
-  objects: ReturnType<typeof parseIndirectObjects>;
-  byNum: Map<number, string>;
-  rootObjNum: number;
-  infoRef?: string;
-} | null {
-  const fullText = decodeRawLatin1(pdfBytes);
-  if (hasTrailerEncryptEntry(fullText)) return null;
-  const objects = parseIndirectObjects(pdfBytes);
-  if (objects.length === 0) return null;
-  const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
-  if (!rootMatch?.[1]) return null;
-  const byNum = new Map<number, string>();
-  for (const obj of objects) byNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
-  return {
-    objects,
-    byNum,
-    rootObjNum: Number.parseInt(rootMatch[1], 10),
-    infoRef: infoMatch?.[1],
-  };
-}
+import {
+  isActualFieldDict,
+  readPageOperationSource,
+  rebuildWithUpdates,
+} from "./pdf-merge-meta.js";
 
 function getParentRefNum(body: string): number | null {
   const match = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(body)?.[1];
@@ -198,21 +180,29 @@ export function repairExtractedParentFields(
   srcPdfBytes: Uint8Array,
   options?: { minPageIndex?: number },
 ): Uint8Array {
-  const destParsed = parseObjectMap(destPdfBytes);
-  const srcParsed = parseObjectMap(srcPdfBytes);
-  if (!destParsed || !srcParsed) return destPdfBytes;
+  const destParsed = readPageOperationSource(destPdfBytes);
+  if (!destParsed || hasTrailerEncryptBytes(srcPdfBytes)) return destPdfBytes;
 
-  const { objects, byNum: destByNum, rootObjNum, infoRef } = destParsed;
+  const { objects, byNum: destByNum, rootObjNum, infoRef, idArray } = destParsed;
+  const widgets = collectTargetWidgetNums(rootObjNum, destByNum, options?.minPageIndex);
+  if (!widgets.length) return destPdfBytes;
+  // Merge inputs can still use an xref stream. Only the PDFium output
+  // needs a classic trailer. Parent fields come from the source object map.
+  const srcByNum = new Map<number, string>();
+  for (const obj of parseAllPdfObjects(srcPdfBytes)) {
+    srcByNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+  }
+  if (!srcByNum.size) return destPdfBytes;
   const modified = new Set<number>();
   const srcToDest = new Map<number, number>();
   const kidsByDestParent = new Map<number, Set<number>>();
   const maxObj = objects.reduce((acc, obj) => Math.max(acc, obj.objectNumber), 0);
   const nextObjRef = { value: maxObj };
 
-  for (const widgetNum of collectTargetWidgetNums(rootObjNum, destByNum, options?.minPageIndex)) {
+  for (const widgetNum of widgets) {
     relinkWidgetParent(
       widgetNum,
-      srcParsed.byNum,
+      srcByNum,
       destByNum,
       srcToDest,
       kidsByDestParent,
@@ -230,5 +220,5 @@ export function repairExtractedParentFields(
     }
   }
   finalObjects.sort((a, b) => a.objectNumber - b.objectNumber);
-  return rebuildWithUpdates(finalObjects, destByNum, modified, rootObjNum, infoRef);
+  return rebuildWithUpdates(finalObjects, destByNum, modified, rootObjNum, infoRef, idArray);
 }

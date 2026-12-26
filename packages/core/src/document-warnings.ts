@@ -4,6 +4,8 @@ import type { DocumentInfo } from "./types.js";
 
 /** Stable SDK messages for partial imports. Keep document contents out of warnings. */
 export const documentWarnings = {
+  omittedPageLinks:
+    "Some links were omitted from the extracted copy because their destination pages were not selected.",
   fontIntegrity:
     "Some custom fonts could not be verified and were skipped. A substitute may be used or text may be missing.",
   fontIntegrityFallback:

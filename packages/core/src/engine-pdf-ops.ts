@@ -1,4 +1,5 @@
 import type { RedactionRegion, RedactionResult } from "./annotation-types.js";
+import { documentWarnings } from "./document-warnings.js";
 import { VellumError } from "./errors.js";
 import type { PdfSignOptions } from "./pdf-signing.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
@@ -131,4 +132,21 @@ export async function runEngineVerifySignatures(
   return adapter.verifySignatures
     ? adapter.verifySignatures(opts)
     : { hasSignatures: false, allValidStructure: false, signatures: [] };
+}
+
+export async function extractWithWarnings(
+  extract: NonNullable<DocumentAdapter["extractPages"]>,
+  indices: number[],
+) {
+  const warnings: string[] = [];
+  const bytes = await extract(indices, (warning) => warnings.push(warning));
+  return { bytes, warnings };
+}
+
+/** Only the last successful extraction describes the copy just returned. */
+export function applyExtractionWarnings(doc: DocumentInfo, warnings: string[]) {
+  if (!warnings.length && !doc.warnings?.includes(documentWarnings.omittedPageLinks)) return false;
+  const prior = doc.warnings?.filter((w) => w !== documentWarnings.omittedPageLinks) ?? [];
+  doc.warnings = [...new Set([...prior, ...warnings])];
+  return true;
 }

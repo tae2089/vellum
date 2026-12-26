@@ -39,7 +39,11 @@ function linkStyle(link: PageLink, rotation: Rotation) {
   return elementStyle(rectStyle(rotateNormalizedRect(link.rect, rotation)));
 }
 
-function handleExternalClick(link: PageLink, event: Event, options?: LinkLayerOptions): void {
+export function handleExternalClick(
+  link: Pick<PageLink, "uri" | "pageIndex">,
+  event: Event,
+  options?: LinkLayerOptions,
+): void {
   const uri = link.uri;
   if (!uri) return;
   if (!isAllowedExternalDomain(uri, options?.allowedDomains)) {

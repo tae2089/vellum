@@ -255,6 +255,8 @@ export const koMessages: VellumMessages = {
     signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
     noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
     documentWarningMessages: {
+      [documentWarnings.omittedPageLinks]:
+        "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
       [documentWarnings.fontIntegrity]:
         "일부 사용자 지정 글꼴을 검증하지 못해 건너뛰었습니다. 대체 글꼴이 사용되거나 일부 글자가 표시되지 않을 수 있습니다.",
       [documentWarnings.fontIntegrityFallback]:
