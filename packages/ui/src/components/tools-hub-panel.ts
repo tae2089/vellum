@@ -6,7 +6,7 @@ import {
   type PdfLayer,
   type VellumUiMessages,
 } from "@vellum/core";
-import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
 export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
@@ -71,6 +71,8 @@ export class VellumToolsHubElement extends LitElement {
     signerConfigured: { type: Boolean },
     encryptStatus: { type: String },
     encryptError: { type: String },
+    encryptionOpen: { state: true },
+    openedFromSecurityTab: { state: true },
   };
 
   static styles = css`
@@ -193,6 +195,36 @@ export class VellumToolsHubElement extends LitElement {
   signerConfigured = false;
   encryptStatus = "";
   encryptError = "";
+  private encryptionOpen = true;
+  private openedFromSecurityTab = false;
+
+  protected override firstUpdated(): void {
+    // When mounted already open, the toggle did not exist during the first render.
+    if (this.open && this.shadowRoot?.querySelector("vellum-encryption-dialog"))
+      this.requestUpdate();
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    if (changed.has("open")) {
+      this.openedFromSecurityTab = false;
+      this.encryptionOpen = true;
+    } else if (changed.has("activeTab")) {
+      this.openedFromSecurityTab = this.activeTab === "security";
+      this.encryptionOpen = true;
+    }
+  }
+
+  private get encryptionTrigger(): HTMLButtonElement | null {
+    const selector = this.openedFromSecurityTab
+      ? '[data-tool-tab="security"]'
+      : '[data-action="toggle-tools-hub"]';
+    return this.shadowRoot?.querySelector<HTMLButtonElement>(selector) ?? null;
+  }
+
+  private cancelEncryption(): void {
+    if (this.openedFromSecurityTab) this.encryptionOpen = false;
+    else this.close();
+  }
 
   getVisibleTabs(): ToolsHubTab[] {
     const allowed = this.enabledTools.length > 0 ? this.enabledTools : DEFAULT_ENABLED_TOOLS;
@@ -200,6 +232,11 @@ export class VellumToolsHubElement extends LitElement {
   }
 
   selectTab(tab: ToolsHubTab): void {
+    // Re-selecting the active tab should reopen a canceled form without remounting the signer.
+    if (tab === "security") {
+      this.openedFromSecurityTab = true;
+      this.encryptionOpen = true;
+    }
     this.activeTab = tab;
     this.dispatchEvent(
       new CustomEvent<ToolsHubTab>("vellum-tools-tab-change", {
@@ -276,7 +313,12 @@ export class VellumToolsHubElement extends LitElement {
                 ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>`
                 : nothing
             }
-            <vellum-encryption-dialog .messages=${this.messages}></vellum-encryption-dialog>
+            <vellum-encryption-dialog
+              .messages=${this.messages}
+              .open=${this.encryptionOpen}
+              .returnFocus=${this.encryptionTrigger}
+              @vellum-encrypt-cancel=${this.cancelEncryption}
+            ></vellum-encryption-dialog>
             ${
               !this.signerConfigured
                 ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="signer">${this.messages.signerNotConfigured}</div>`

@@ -5,13 +5,16 @@ import {
   type VellumLocale,
   type VellumUiMessages,
 } from "@vellum/core";
-import { css, html, LitElement, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { focusedElement, trapFocusInContainer } from "../controllers/a11y-controller.js";
+import { encryptionDialogStyles } from "../styles/encryption-dialog-styles.js";
 
 type PasswordValidationKey = "passwordTooShortError" | "passwordMismatchError";
 
 export class VellumEncryptionDialogElement extends LitElement {
   static properties = {
     open: { type: Boolean, reflect: true },
+    returnFocus: { attribute: false },
     locale: { type: String },
     messages: { attribute: false },
     algorithm: { state: true },
@@ -26,72 +29,11 @@ export class VellumEncryptionDialogElement extends LitElement {
     allowAnnotate: { state: true },
   };
 
-  static styles = css`
-    :host {
-      display: block;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    .card {
-      border: 1px solid #d1d5db;
-      border-radius: 10px;
-      background: #ffffff;
-      color: #111827;
-      padding: 16px;
-      max-width: 360px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-    }
-    h3 {
-      margin: 0 0 12px;
-      font-size: 15px;
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      margin-bottom: 10px;
-      font-size: 13px;
-    }
-    input[type="password"],
-    select {
-      padding: 6px 8px;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      font-size: 13px;
-      background: #ffffff;
-    }
-    .perms {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      margin: 10px 0 14px;
-      font-size: 12px;
-    }
-    label.perm {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
-    button {
-      padding: 6px 12px;
-      border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      cursor: pointer;
-      font-size: 13px;
-    }
-    button.primary {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
-    }
-  `;
+  static styles = encryptionDialogStyles;
 
   open = true;
+  returnFocus: HTMLElement | null = null;
+  private opener: HTMLElement | null = null;
   locale: VellumLocale = "en";
   messages: VellumUiMessages | null = null;
   algorithm: PdfEncryptionAlgorithm = "aes-256";
@@ -122,12 +64,52 @@ export class VellumEncryptionDialogElement extends LitElement {
     this.confirmUserPassword = "";
     this.ownerPassword = "";
     this.validation = null;
+    // Also clear native inputs if input and submission happen in the same Lit update.
+    for (const input of this.shadowRoot?.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    ) ?? []) {
+      input.value = "";
+    }
   }
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("open") && !this.open) {
+    if (!changed.has("open")) return;
+    if (!this.open) {
+      this.opener = null;
       this.clearPasswords();
+      return;
     }
+    if (!this.isConnected) return;
+    const active = focusedElement(this);
+    this.opener = this.returnFocus ?? (active instanceof HTMLElement ? active : null);
+    this.renderRoot.querySelector<HTMLInputElement>('input[name="userPassword"]')?.focus();
+  }
+
+  override disconnectedCallback(): void {
+    this.opener = null;
+    this.clearPasswords();
+    super.disconnectedCallback();
+  }
+
+  private cancel(): void {
+    if (!this.open) return;
+    const opener = this.returnFocus ?? this.opener;
+    this.open = false;
+    this.clearPasswords();
+    this.dispatchEvent(new CustomEvent("vellum-encrypt-cancel", { bubbles: true, composed: true }));
+    if (opener?.isConnected) opener.focus();
+  }
+
+  private handleKeyDown(event: KeyboardEvent): void {
+    // The viewer also listens for Escape, Delete and other shortcuts on window.
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+    trapFocusInContainer(this.renderRoot, event, () => this.cancel());
+  }
+
+  private clearInputError(): void {
+    if (typeof this.validation === "string") this.validation = null;
   }
 
   private passwordValidationKey(): PasswordValidationKey | null {
@@ -161,8 +143,18 @@ export class VellumEncryptionDialogElement extends LitElement {
 
   private handleSubmit(event: Event): void {
     event.preventDefault();
+    if (!this.open) return;
     this.validation = this.passwordValidationKey();
-    if (this.validation) return;
+    if (this.validation) {
+      if (this.isConnected) {
+        void this.updateComplete.then(() => {
+          if (this.open && this.isConnected) {
+            this.renderRoot.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+          }
+        });
+      }
+      return;
+    }
     const detail = this.getOptions();
     this.clearPasswords();
     this.dispatchEvent(
@@ -180,110 +172,122 @@ export class VellumEncryptionDialogElement extends LitElement {
     }
     const ui = this.messages ?? getMessages(this.locale).ui;
     const validationError = this.validationError;
+    const userInvalid = this.validation === "passwordTooShortError";
+    const confirmInvalid = this.validation === "passwordMismatchError";
     return html`
-      <form class="card" @submit=${this.handleSubmit} aria-label=${ui.encryptFormLabel}>
-        <h3>${ui.encryptTitle}</h3>
-        <label class="field">
-          <span>${ui.encryptionAlgorithm}</span>
-          <select
-            name="algorithm"
-            .value=${this.algorithm}
-            @change=${(e: Event) => {
-              this.algorithm = (e.target as HTMLSelectElement).value as PdfEncryptionAlgorithm;
-            }}
-          >
-            <option value="aes-256">${ui.algAes256}</option>
-            <option value="aes-128">${ui.algAes128}</option>
-            <option value="rc4-128">${ui.algRc4128}</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>${ui.userPasswordLabel}</span>
-          <input
-            type="password"
-            name="userPassword"
-            autocomplete="new-password"
-            .value=${this.userPassword}
-            @input=${(e: Event) => {
-              this.userPassword = (e.target as HTMLInputElement).value;
-            }}
-          />
-        </label>
-        <label class="field">
-          <span>${ui.confirmPasswordLabel}</span>
-          <input
-            type="password"
-            name="confirmUserPassword"
-            autocomplete="new-password"
-            .value=${this.confirmUserPassword}
-            @input=${(e: Event) => {
-              this.confirmUserPassword = (e.target as HTMLInputElement).value;
-            }}
-          />
-        </label>
-        <label class="field">
-          <span>${ui.ownerPasswordLabel}</span>
-          <input
-            type="password"
-            name="ownerPassword"
-            autocomplete="new-password"
-            .value=${this.ownerPassword}
-            @input=${(e: Event) => {
-              this.ownerPassword = (e.target as HTMLInputElement).value;
-            }}
-          />
-        </label>
-        ${
-          validationError
-            ? html`<div role="alert" style="color:#dc2626;font-size:12px;margin-bottom:8px;">${validationError}</div>`
-            : html``
-        }
-        <div class="perms">
-          <label class="perm">
-            <input
-              type="checkbox"
-              .checked=${this.allowPrint}
+      <section role="dialog" aria-labelledby="encrypt-title" aria-describedby="encrypt-hint">
+        <form class="card" @keydown=${this.handleKeyDown} @submit=${this.handleSubmit} aria-label=${ui.encryptFormLabel}>
+          <h3 id="encrypt-title">${ui.encryptTitle}</h3>
+          <p class="hint" id="encrypt-hint">${ui.a11yDialogEscapeHint}</p>
+          <label class="field">
+            <span>${ui.encryptionAlgorithm}</span>
+            <select
+              name="algorithm"
+              .value=${this.algorithm}
               @change=${(e: Event) => {
-                this.allowPrint = (e.target as HTMLInputElement).checked;
+                this.algorithm = (e.target as HTMLSelectElement).value as PdfEncryptionAlgorithm;
+              }}
+            >
+              <option value="aes-256">${ui.algAes256}</option>
+              <option value="aes-128">${ui.algAes128}</option>
+              <option value="rc4-128">${ui.algRc4128}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>${ui.userPasswordLabel}</span>
+            <input
+              type="password"
+              name="userPassword"
+              aria-invalid=${userInvalid ? "true" : nothing}
+              aria-describedby=${userInvalid ? "encrypt-error" : nothing}
+              autocomplete="new-password"
+              .value=${this.userPassword}
+              @input=${(e: Event) => {
+                this.userPassword = (e.target as HTMLInputElement).value;
+                this.clearInputError();
               }}
             />
-            ${ui.allowPrint}
           </label>
-          <label class="perm">
+          <label class="field">
+            <span>${ui.confirmPasswordLabel}</span>
             <input
-              type="checkbox"
-              .checked=${this.allowCopy}
-              @change=${(e: Event) => {
-                this.allowCopy = (e.target as HTMLInputElement).checked;
+              type="password"
+              name="confirmUserPassword"
+              aria-invalid=${confirmInvalid ? "true" : nothing}
+              aria-describedby=${confirmInvalid ? "encrypt-error" : nothing}
+              autocomplete="new-password"
+              .value=${this.confirmUserPassword}
+              @input=${(e: Event) => {
+                this.confirmUserPassword = (e.target as HTMLInputElement).value;
+                if (this.validation === "passwordMismatchError") this.clearInputError();
               }}
             />
-            ${ui.allowCopy}
           </label>
-          <label class="perm">
+          <label class="field">
+            <span>${ui.ownerPasswordLabel}</span>
             <input
-              type="checkbox"
-              .checked=${this.allowModify}
-              @change=${(e: Event) => {
-                this.allowModify = (e.target as HTMLInputElement).checked;
+              type="password"
+              name="ownerPassword"
+              autocomplete="new-password"
+              .value=${this.ownerPassword}
+              @input=${(e: Event) => {
+                this.ownerPassword = (e.target as HTMLInputElement).value;
               }}
             />
-            ${ui.allowModify}
           </label>
-          <label class="perm">
-            <input
-              type="checkbox"
-              .checked=${this.allowAnnotate}
-              @change=${(e: Event) => {
-                this.allowAnnotate = (e.target as HTMLInputElement).checked;
-              }}
-            />
-            ${ui.allowAnnotate}
-          </label>
-        </div>
-        <div class="actions">
-          <button type="submit" class="primary">${ui.encryptSave}</button>
-        </div>
-      </form>
+          ${
+            validationError
+              ? html`<div role="alert" id="encrypt-error">${validationError}</div>`
+              : html``
+          }
+          <div class="perms">
+            <label class="perm">
+              <input
+                type="checkbox"
+                .checked=${this.allowPrint}
+                @change=${(e: Event) => {
+                  this.allowPrint = (e.target as HTMLInputElement).checked;
+                }}
+              />
+              ${ui.allowPrint}
+            </label>
+            <label class="perm">
+              <input
+                type="checkbox"
+                .checked=${this.allowCopy}
+                @change=${(e: Event) => {
+                  this.allowCopy = (e.target as HTMLInputElement).checked;
+                }}
+              />
+              ${ui.allowCopy}
+            </label>
+            <label class="perm">
+              <input
+                type="checkbox"
+                .checked=${this.allowModify}
+                @change=${(e: Event) => {
+                  this.allowModify = (e.target as HTMLInputElement).checked;
+                }}
+              />
+              ${ui.allowModify}
+            </label>
+            <label class="perm">
+              <input
+                type="checkbox"
+                .checked=${this.allowAnnotate}
+                @change=${(e: Event) => {
+                  this.allowAnnotate = (e.target as HTMLInputElement).checked;
+                }}
+              />
+              ${ui.allowAnnotate}
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" @click=${this.cancel}>${ui.cancel}</button>
+            <button type="submit" class="primary">${ui.encryptSave}</button>
+          </div>
+        </form>
+      </section>
     `;
   }
 }
