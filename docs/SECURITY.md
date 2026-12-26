@@ -23,12 +23,31 @@ module from a temporary blob URL when the module digest is set. If the Worker CS
 disallows that import, or a check fails, Office keeps its built-in JavaScript parser.
 The JavaScript parser also handles requests during warm-up and on WebKit.
 
-## 2. Document Internal Resource & SSRF Blocking
+## 2. Document resource and action helpers
 
-- Embedded resources inside parsed documents (SVG, DOCX, PPTX, XFA, EML, glTF) are validated by `isAllowedInlineDocumentResource()` — only inline `data:image/{png,jpeg,webp};base64,...` is allowed.
-- `sanitizeDocumentSvgExternalRefs()` strips `<script>`, `<foreignObject>`, inline `on*` handlers, and external/relative `href`/`xlink:href`/`src`.
-- `isForbiddenPdfAction()` blocks `javascript:`, `data:`, `file:`, `Launch`, `SubmitForm`, and `GoToR`.
-- `scripts/check-boundaries.mjs` **Rule 9** rejects `eval()`, `new Function()`, `unsafeHTML`, and `.innerHTML =` in CI.
+These are opt-in functions exported by `@vellum/core`. Calling a helper checks
+only its input. It does not intercept requests from every adapter or host.
+
+- `isAllowedInlineDocumentResource(value)` recognizes the inline base64 PNG,
+  JPEG and WebP URL forms. The caller remains responsible for image decoding.
+- `sanitizeDocumentSvgExternalRefs(xml)` uses [saxes](https://github.com/lddubeau/saxes)
+  in namespace mode and serializes a static drawing from approved XML elements
+  and attributes. Browser builds must bundle the CommonJS parser dependency. It retains common geometry, labels, simple paint and gradients.
+  SVG [references](https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/href)
+  are limited to local fragments for `use` and gradients, local paint and clipping IDs, and the
+  inline image forms above for `image`. The output omits CSS declarations, style
+  elements, classes, animations, event handlers and unknown subtrees. This can
+  change visual styling and reveal objects hidden only by CSS. Render the result as a standalone image. Avoid placing
+  its IDs in a host document where they can interact with other elements.
+  An empty result means there is no usable drawing. Skip the preview in that case.
+  Malformed XML, document type declarations, non-SVG roots and documents over
+  4,194,304 UTF-16 code units (input or output), 50,000 elements or 128 levels are rejected.
+- `isForbiddenPdfAction(action)` returns false for a local `GoTo` without a URL,
+  or `URI` with a parseable HTTP(S), mail or telephone target. Missing and unknown
+  action types are rejected. Apply any host domain restrictions separately.
+
+`scripts/check-boundaries.mjs` Rule 9 rejects `eval()`, `new Function()`,
+`unsafeHTML` and `.innerHTML =` in package sources.
 
 ## 3. Redaction Integrity & Metadata Scrubbing
 
