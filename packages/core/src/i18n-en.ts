@@ -37,6 +37,10 @@ export const enMessages: VellumMessages = {
     hwpExportPdf: "Convert to PDF",
     hwpPasswordPlaceholder: "Export password (optional)",
     hwpContentLossWarning: "Some formatting or objects may change during export:",
+    hwpContentLossNone:
+      "No warnings were reported. Check important formatting and objects against the original.",
+    hwpContentLossUnavailable:
+      "Without a report, we cannot determine whether content was lost. Compare the original and the exported copy.",
     openFile: "Open File",
     hidePanel: "Hide Panel",
     showPanel: "Show Panel",

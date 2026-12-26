@@ -35,7 +35,28 @@ Cross-Origin-Embedder-Policy: require-corp
 - **Hancom-Specific Objects**: Specialized objects such as WordArt (글맵시), embedded OLE objects, and complex overlapping multi-column layouts may differ slightly from desktop Hancom Office.
 - **Metrics Timing**: First-frame line-wrap metrics inside `@rhwp/core` use `OffscreenCanvas` `measureTextWidth` inside the Worker; exact parity with a custom font depends on providing equivalent font metrics through `fonts.json`.
 
-## 3. Related References
+## 3. Showing the export report
+
+The standalone `<vellum-hwp-editor>` emits `hwp-export` for HWP, HWPX and HML. Pass the report back to the same editor with the request ID from the event. For example, a host with a loaded HWP adapter can register this listener.
+
+```ts
+import type { HwpExportEventDetail } from "@vellum/ui";
+
+editor.addEventListener("hwp-export", async (event) => {
+  const { requestId, format, password, includeReport } = (
+    event as CustomEvent<HwpExportEventDetail>
+  ).detail;
+  const result = await adapter.exportDocument({ format, password, includeReport });
+  editor.setExportReport(requestId, result.contentLoss);
+  // Save result.bytes using the host application's normal download flow.
+});
+```
+
+Pass `null` through unchanged when the export succeeded without a report. An empty `items` list means the report flagged no warnings. Neither outcome guarantees that all formatting and objects survived conversion. Handle export failures separately in the host.
+
+Starting another export, including PDF conversion, clears the banner and invalidates earlier request IDs. The legacy `contentLossWarnings` property still displays a list of warnings. Assigning an empty array to that property clears the banner.
+
+## 4. Related References
 
 - [`packages/core/src/fonts/font-manifest.ts`](../packages/core/src/fonts/font-manifest.ts)
 - [`packages/core/src/fonts/font-loader.ts`](../packages/core/src/fonts/font-loader.ts)

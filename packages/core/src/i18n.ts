@@ -25,6 +25,8 @@ export interface VellumUiMessages {
   hwpExportPdf?: string;
   hwpPasswordPlaceholder?: string;
   hwpContentLossWarning?: string;
+  hwpContentLossNone?: string;
+  hwpContentLossUnavailable?: string;
   openFile: string;
   hidePanel: string;
   showPanel: string;
