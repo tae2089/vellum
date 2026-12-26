@@ -30,6 +30,7 @@ export interface BatesStampOptions {
   footerLeft?: string;
   footerCenter?: string;
   footerRight?: string;
+  /** Maximum size in points. Lines wider than the space between the margins scale down uniformly. */
   fontSize?: number;
   marginPt?: number;
   colorRgb?: readonly [number, number, number];
@@ -45,8 +46,10 @@ export interface BatesStampResult {
 }
 
 import {
+  fitStampText,
   formatBatesNumber,
   hasBatesTemplateToken,
+  helveticaStampText,
   interpolateStampTokens,
   resolveBatesPosition,
 } from "./pdf-bates-helpers.js";
@@ -63,12 +66,7 @@ interface DrawItem {
   text: string;
   x: number;
   y: number;
-}
-
-function estimateTextWidth(text: string, fontSize: number): number {
-  let w = 0;
-  for (const ch of text) w += ch.charCodeAt(0) > 0xff ? fontSize * 0.98 : fontSize * 0.52;
-  return w;
+  scale: number;
 }
 
 function buildPageDrawItems(
@@ -77,6 +75,7 @@ function buildPageDrawItems(
   total: number,
   bates: string,
   options: BatesStampOptions,
+  ttfMetrics: EmbeddedTtfMetrics | null,
 ): DrawItem[] {
   const [x0, y0, x1, y1] = box;
   const fontSize = options.fontSize ?? 9;
@@ -88,9 +87,9 @@ function buildPageDrawItems(
   const items: DrawItem[] = [];
   const pushAligned = (text: string, align: "left" | "center" | "right", y: number) => {
     if (!text) return;
-    const tw = estimateTextWidth(text, fontSize);
+    const { width: tw, scale } = fitStampText(text, fontSize, x1 - x0 - 2 * margin, ttfMetrics);
     const x = align === "left" ? x0 + margin : align === "center" ? cx - tw / 2 : x1 - margin - tw;
-    items.push({ text, x, y });
+    items.push({ text, x, y, scale });
   };
   pushAligned(fmt(options.headerLeft), "left", topY);
   pushAligned(fmt(options.headerCenter), "center", topY);
@@ -247,8 +246,9 @@ function buildOverlayStream(
   for (const item of items) {
     const encoded = ttfMetrics
       ? encodeTextWithTtf(item.text, ttfMetrics, gidToUnicode, missingChars)
-      : `(${escapePdfLiteral(item.text)})`;
-    lines.push(`1 0 0 1 ${item.x.toFixed(2)} ${item.y.toFixed(2)} Tm ${encoded} Tj`);
+      : `(${escapePdfLiteral(helveticaStampText(item.text))})`;
+    const scale = item.scale === 1 ? "1" : item.scale.toFixed(9);
+    lines.push(`${scale} 0 0 ${scale} ${item.x.toFixed(2)} ${item.y.toFixed(2)} Tm ${encoded} Tj`);
   }
   lines.push("ET", "Q");
   return lines.join("\n");
@@ -313,7 +313,14 @@ export function applyHeadersFootersAndBates(
     const { vw, vh, cm } = getVisualBoxAndMatrix(page.cropBox, page.rotate);
     const bates = hasBates ? formatBatesNumber(i, options) : "";
     if (bates) batesLabels.push(bates);
-    const items = buildPageDrawItems([0, 0, vw, vh], i, ctx.pages.length, bates, options);
+    const items = buildPageDrawItems(
+      [0, 0, vw, vh],
+      i,
+      ctx.pages.length,
+      bates,
+      options,
+      ttfMetrics,
+    );
     if (!ttfMetrics && items.some((it) => hasNonAsciiText(it.text))) {
       const msg =
         "Non-ASCII Bates/header/footer text requires ttfFontBytes; Helvetica cannot render these characters accurately.";
@@ -335,6 +342,12 @@ export function applyHeadersFootersAndBates(
     return { page, streamId };
   });
 
+  // encodeTextWithTtf substitutes '?' for a missing character, so include its
+  // actual advance in /W even if the original string contained no question mark.
+  const fallbackGid = ttfMetrics?.cmap.get(0x3f);
+  if (missingChars.size && fallbackGid !== undefined && !gidToUnicode.has(fallbackGid)) {
+    gidToUnicode.set(fallbackGid, 0x3f);
+  }
   const fontObjId = ttfMetrics
     ? embedTrueTypeFontPdf(
         ttfMetrics,

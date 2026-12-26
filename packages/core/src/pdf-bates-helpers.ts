@@ -1,4 +1,7 @@
+import type { EmbeddedTtfMetrics } from "./adapters/docx/docx-pdf-font.js";
+import { VellumError } from "./errors.js";
 import type { BatesStampOptions } from "./pdf-bates-stamp.js";
+import { helveticaWidth1000 } from "./pdf-helvetica-width.js";
 
 /** Formats a zero-padded Bates number label for a 0-based page offset (#737). */
 export function formatBatesNumber(pageOffset: number, options: BatesStampOptions = {}): string {
@@ -64,4 +67,43 @@ export function resolveBatesPosition(
   const baseY = isTop ? topY : botY;
   const offset = slotTpl?.trim() ? (isTop ? -(fontSize + 3) : fontSize + 3) : 0;
   return { align: pos.endsWith("left") ? "left" : "right", y: baseY + offset };
+}
+
+/** Measure and write the same one-byte text even for a missing TTF. */
+export function helveticaStampText(text: string): string {
+  return text.replace(/[^\x20-\xff]/gu, "?");
+}
+
+/** Match the advances actually used by Tj (no kerning or additional spacing). */
+export function fitStampText(
+  text: string,
+  fontSize: number,
+  available: number,
+  metrics: EmbeddedTtfMetrics | null,
+): { width: number; scale: number } {
+  if (
+    !Number.isFinite(available) ||
+    available <= 0 ||
+    !Number.isFinite(fontSize) ||
+    fontSize <= 0
+  ) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "A stamp needs a positive font size and space between the margins.",
+    );
+  }
+  let units = 0;
+  if (metrics) {
+    const fallback = metrics.cmap.get(0x3f);
+    for (const char of text) {
+      const gid = metrics.cmap.get(char.codePointAt(0) ?? 0x3f) ?? fallback;
+      // The CID font declares /DW 1000 for unmapped glyphs.
+      units += gid === undefined ? 1000 : metrics.getAdvanceWidth1000(gid);
+    }
+  } else {
+    for (const ch of helveticaStampText(text)) units += helveticaWidth1000(ch.charCodeAt(0));
+  }
+  const width = (units * fontSize) / 1000;
+  if (width > available) return { width: available, scale: available / width };
+  return { width, scale: 1 };
 }
