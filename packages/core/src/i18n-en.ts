@@ -262,6 +262,7 @@ export const enMessages: VellumMessages = {
     workspaceSplitView: "Split View",
     workspacePrimary: "Primary",
     workspaceSecondary: "Secondary",
+    workspaceSecondaryEdits: "secondary edits",
     workspaceTabsLabel: "Workspace Tabs",
     workspaceSecondaryTabLabel: "Secondary pane tab",
     workspaceDefaultTab: "Document",

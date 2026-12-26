@@ -7,6 +7,7 @@ import type {
 } from "./annotation-types.js";
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
+import { EngineEdits } from "./engine-edits.js";
 import * as pdfOps from "./engine-pdf-ops.js";
 import {
   renderEnginePageTiles,
@@ -48,7 +49,7 @@ export class VellumEngine {
   private state: ViewerState;
   private loadRequestId = 0;
   private disposed = false;
-  private documentDirty = false;
+  private readonly edits = new EngineEdits();
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
@@ -63,7 +64,9 @@ export class VellumEngine {
   }
 
   getState = (): ViewerState => this.state;
-  isDocumentDirty = (): boolean => this.documentDirty;
+  isDocumentDirty = (): boolean => this.edits.documentDirty;
+  /** @internal */ getEditRevision = (): number => this.edits.revision;
+  /** @internal */ getPendingEdits = (): Promise<void> | null => this.edits.getPending();
   subscribe(listener: StateListener): () => void {
     this.listeners.add(listener);
     listener(this.state);
@@ -143,7 +146,7 @@ export class VellumEngine {
         return docInfo;
       }
       this.activateAdapter(candidate);
-      this.documentDirty = false;
+      this.edits.resetDocument();
       this.setState({
         loaded: true,
         loading: false,
@@ -217,40 +220,31 @@ export class VellumEngine {
       ? (this.activeAdapter.getLoadedAdapter() ?? this.activeAdapter)
       : this.activeAdapter;
   }
-  private requireAnnotOp<K extends keyof DocumentAdapter>(key: K) {
-    const adapter = this.requireAdapter();
-    const fn = adapter[key];
-    if (!fn)
-      throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    return { adapter, fn: fn as NonNullable<DocumentAdapter[K]> };
-  }
-
   addAnnotation = async (a: Annotation): Promise<string> =>
-    (await this.requireAnnotOp("addAnnotation")).fn.call(this.requireAdapter(), a);
+    this.edits.annotation(this.requireAdapter().addAnnotation?.(a));
   removeAnnotation = async (id: string): Promise<boolean> =>
-    (await this.requireAnnotOp("removeAnnotation")).fn.call(this.requireAdapter(), id);
+    this.edits.annotation(this.requireAdapter().removeAnnotation?.(id));
   updateAnnotation = async (a: Annotation): Promise<boolean> =>
-    (await this.requireAnnotOp("updateAnnotation")).fn.call(this.requireAdapter(), a);
+    this.edits.annotation(this.requireAdapter().updateAnnotation?.(a));
   clearAnnotations = async (): Promise<boolean> =>
-    (await this.requireAnnotOp("clearAnnotations")).fn.call(this.requireAdapter());
+    this.edits.annotation(this.requireAdapter().clearAnnotations?.());
   listAnnotations = async (): Promise<Annotation[]> =>
     (await this.requireAdapter().listAnnotations?.()) ?? [];
-  undo = async (): Promise<boolean> => (await this.requireAdapter().undo?.()) ?? false;
-  redo = async (): Promise<boolean> => (await this.requireAdapter().redo?.()) ?? false;
+  undo = async (): Promise<boolean> =>
+    this.edits.annotation(this.requireAdapter().undo?.() ?? Promise.resolve(false));
+  redo = async (): Promise<boolean> =>
+    this.edits.annotation(this.requireAdapter().redo?.() ?? Promise.resolve(false));
   getHistoryState = async (): Promise<AnnotationHistoryState> =>
     (await this.requireAdapter().getHistoryState?.()) ?? { canUndo: false, canRedo: false };
   exportXfdf = async (): Promise<string> => (await this.requireAdapter().exportXfdf?.()) ?? "";
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
-    const adapter = this.requireAdapter();
-    if (!adapter.importXfdf)
-      throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
-    return adapter.importXfdf(xfdf, options);
+    return this.edits.importXfdf(this.requireAdapter(), xfdf, options);
   }
   exportAnnotationsJson = async (): Promise<string> =>
     (await this.requireAdapter().exportAnnotationsJson?.()) ?? "[]";
 
   private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
-    this.documentDirty = true;
+    this.edits.documentChanged();
     this.setState({
       document: docInfo,
       currentPage: Math.min(Math.max(1, this.state.currentPage), Math.max(1, docInfo.pageCount)),
@@ -280,17 +274,20 @@ export class VellumEngine {
     key: K,
     label: string,
     call: (a: DocumentAdapter, fn: NonNullable<DocumentAdapter[K]>) => Promise<DocumentInfo>,
+    changed = true,
   ): Promise<DocumentInfo> {
-    const guard = this.makeDocGuard();
-    const updated = await pdfOps.runGuardedEnginePageOp(
-      this.requireAdapter(),
-      key,
-      label,
-      guard,
-      call,
-    );
-    guard(`${label} discarded: active document changed.`);
-    return this.applyDocumentUpdate(updated);
+    return this.edits.track(async () => {
+      const guard = this.makeDocGuard();
+      const updated = await pdfOps.runGuardedEnginePageOp(
+        this.requireAdapter(),
+        key,
+        label,
+        guard,
+        call,
+      );
+      guard(`${label} discarded: active document changed.`);
+      return changed ? this.applyDocumentUpdate(updated) : updated;
+    });
   }
   deletePage(pageIndex: number): Promise<DocumentInfo> {
     return this.guardedPageOp("deletePage", "page deletion", (a, fn) => fn.call(a, pageIndex));
@@ -301,19 +298,24 @@ export class VellumEngine {
     );
   }
   movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    return this.guardedPageOp("movePage", "page reordering", (a, fn) =>
-      fn.call(a, fromIndex, toIndex),
+    return this.guardedPageOp(
+      "movePage",
+      "page reordering",
+      (a, fn) => fn.call(a, fromIndex, toIndex),
+      fromIndex !== toIndex,
     );
   }
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
-    const guard = this.makeDocGuard();
-    const merged = await pdfOps.runGuardedMergeDocument(
-      this.requireAdapter(),
-      () => resolveDocumentSource(source),
-      guard,
-    );
-    guard("Merge result discarded because the active document changed.");
-    return this.applyDocumentUpdate(merged);
+    return this.edits.track(async () => {
+      const guard = this.makeDocGuard();
+      const merged = await pdfOps.runGuardedMergeDocument(
+        this.requireAdapter(),
+        () => resolveDocumentSource(source),
+        guard,
+      );
+      guard("Merge result discarded because the active document changed.");
+      return this.applyDocumentUpdate(merged);
+    });
   }
 
   async saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -337,9 +339,7 @@ export class VellumEngine {
   getFormFields = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getFormFields?.(p, opts)) ?? [];
   async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
-    const ok = (await this.requireAdapter().setFormFieldValue?.(p, a, v)) ?? false;
-    if (ok) this.documentDirty = true;
-    return ok;
+    return this.edits.form(this.requireAdapter().setFormFieldValue?.(p, a, v));
   }
   getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
@@ -347,23 +347,21 @@ export class VellumEngine {
     return this.requirePageOp("extractPages", "page extraction").fn.call(this.requireAdapter(), i);
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
-    await this.requireAdapter().setLayerVisibility?.(hiddenObjNums);
-    this.documentDirty = true;
+    return this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
   }
   redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
-    return pdfOps.runGuardedRedactMatches(
+    const request = pdfOps.runGuardedRedactMatches(
       this.requireAdapter(),
       () => this.search(query, options),
       this.makeDocGuard(),
       collectRedactionRegions,
     );
+    return this.edits.redaction(request);
   }
   async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const { adapter, fn } = this.requirePageOp("applyRedactions", "redaction");
-    const res = await fn.call(adapter, regions);
-    if (res.appliedRegions > 0 || res.pagesModified > 0) this.documentDirty = true;
-    return res;
+    return this.edits.redaction(fn.call(adapter, regions));
   }
 
   setZoom(zoom: number): void {
@@ -381,7 +379,7 @@ export class VellumEngine {
   /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {
     this.loadRequestId += 1;
-    this.documentDirty = false;
+    this.edits.resetDocument();
     const pending = this.pendingPasswordAdapter;
     this.pendingPasswordAdapter = null;
     if (pending && pending !== this.activeAdapter) pending.dispose();

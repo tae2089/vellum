@@ -2,7 +2,7 @@ import type { DocumentSource } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { WorkspaceTab } from "./workspace-state.js";
 import {
-  captureTabSnapshot,
+  captureStableSnapshot,
   restorePaneDocument,
   type WorkspaceProblem,
   type WorkspaceTabSnapshot,
@@ -14,13 +14,25 @@ type Binding = {
   tabId: string;
   source: DocumentSource;
   mirrored: boolean;
+  revision: number;
+  primaryChanged: boolean;
+  direct: boolean;
 };
+
+function revision(viewer: VellumViewerElement): number {
+  return viewer.getEngine().getEditRevision?.() ?? 0;
+}
 
 /** Selection changes immediately. Ownership follows once the document and annotations are ready. */
 export class WorkspacePane {
   private owner: Binding | null = null;
   private pending: Promise<boolean> | null = null;
   private readonly blocked = new WeakSet<VellumViewerElement>();
+
+  private generation = 0;
+  private previousRequest = -1;
+  private automaticRequest = -1;
+  private changedDuringRestore = false;
 
   get saving(): Promise<boolean> | null {
     return this.pending;
@@ -29,9 +41,6 @@ export class WorkspacePane {
   private allowEditing(viewer: VellumViewerElement): void {
     if (this.blocked.delete(viewer)) viewer.inert = false;
   }
-  private generation = 0;
-  private previousRequest = -1;
-  private automaticRequest = -1;
 
   constructor(
     private target = "",
@@ -41,6 +50,7 @@ export class WorkspacePane {
 
   select(tabId: string, viewer: VellumViewerElement | null): () => boolean {
     this.target = tabId;
+    this.changedDuringRestore = false;
     this.owner = null;
     // A viewer created by the upcoming Lit render starts at request zero.
     this.previousRequest = viewer?.getLoadEpoch() ?? 0;
@@ -62,7 +72,15 @@ export class WorkspacePane {
       return false;
     this.generation++;
     this.allowEditing(viewer);
-    this.owner = { viewer, tabId, source, mirrored: false };
+    this.owner = {
+      viewer,
+      tabId,
+      source,
+      mirrored: false,
+      revision: revision(viewer),
+      primaryChanged: false,
+      direct: true,
+    };
     return true;
   }
 
@@ -73,6 +91,48 @@ export class WorkspacePane {
     return state.loaded && !state.loading && owner.source === viewer.getLastLoadedSource();
   }
 
+  edited(tabId: string): boolean {
+    const owner = this.owner;
+    return (
+      !!owner &&
+      owner.tabId === tabId &&
+      (owner.revision !== revision(owner.viewer) || !!owner.viewer.getEngine().getPendingEdits?.())
+    );
+  }
+
+  /** Record the baseline before copying to the other pane. */
+  checkpoint(tabId: string, afterSave?: Promise<boolean>): void {
+    const owner = this.owner;
+    if (!owner || owner.tabId !== tabId) return;
+    const before = revision(owner.viewer);
+    const commit = (saved: boolean) => {
+      if (!saved || this.owner !== owner) return;
+      owner.revision = before;
+      owner.direct = false;
+    };
+    if (afterSave) void afterSave.then(commit);
+    else commit(true);
+  }
+
+  primaryMovedOn(tabId: string): void {
+    if (this.owner?.tabId === tabId) this.owner.primaryChanged = true;
+    else if (this.target === tabId) this.changedDuringRestore = true;
+  }
+
+  hasNewerPrimary(tabId: string): boolean {
+    return this.owner?.tabId === tabId && this.owner.primaryChanged;
+  }
+
+  shouldShare(tabId: string): boolean {
+    const owner = this.owner;
+    return (
+      !!owner &&
+      owner.tabId === tabId &&
+      !owner.primaryChanged &&
+      (owner.direct || this.edited(tabId))
+    );
+  }
+
   capture(
     viewer: VellumViewerElement | null,
     tab: WorkspaceTab | undefined,
@@ -81,12 +141,22 @@ export class WorkspacePane {
   ): boolean {
     if (!viewer || !tab || !this.owns(viewer, tab.id)) return false;
     // An untouched secondary copy must never replace newer edits in the primary pane.
-    if ((this.owner?.mirrored || activeId === tab.id) && !viewer.hasEdits()) return false;
+    if (
+      activeId !== undefined &&
+      !this.edited(tab.id) &&
+      (this.owner?.mirrored || this.owner?.primaryChanged || activeId === tab.id)
+    )
+      return false;
     const owner = this.owner;
     const request = viewer.getLoadEpoch();
-    const snap = captureTabSnapshot(viewer, viewer.getLastLoadedSource(), tab.title, (problem) => {
-      if (sources.get(tab.id) === snap) this.report?.(tab.id, problem);
-    });
+    const snap = captureStableSnapshot(
+      viewer,
+      viewer.getLastLoadedSource(),
+      tab.title,
+      (problem) => {
+        if (sources.get(tab.id) === snap) this.report?.(tab.id, problem);
+      },
+    );
     sources.set(tab.id, snap);
     const pending = snap.then((saved) => {
       if (this.pending === pending) this.pending = null;
@@ -106,6 +176,21 @@ export class WorkspacePane {
     return true;
   }
 
+  private bindRestored(
+    viewer: VellumViewerElement,
+    tabId: string,
+    binding: Pick<Binding, "source" | "mirrored">,
+  ): void {
+    this.owner = {
+      ...binding,
+      viewer,
+      tabId,
+      revision: revision(viewer),
+      primaryChanged: this.changedDuringRestore,
+      direct: false,
+    };
+  }
+
   async restore(
     viewer: VellumViewerElement,
     getPrimary: (() => VellumViewerElement | null) | null,
@@ -123,7 +208,7 @@ export class WorkspacePane {
       this.allowEditing(viewer);
       viewer.clearDocument();
     }
-    let binding: Binding | null = null;
+    let binding: Pick<Binding, "source" | "mirrored"> | null = null;
     try {
       const restored = await restorePaneDocument(
         viewer,
@@ -134,7 +219,7 @@ export class WorkspacePane {
         current,
         (source, mirrored) => {
           this.automaticRequest = viewer.getLoadEpoch() + 1;
-          binding = { viewer, tabId: tab.id, source, mirrored };
+          binding = { source, mirrored };
         },
         (problem) => {
           if (!current()) return;
@@ -145,8 +230,8 @@ export class WorkspacePane {
           this.report?.(tab.id, problem);
         },
       );
-      if (current() && restored && viewer.getLoadEpoch() === this.automaticRequest) {
-        this.owner = binding;
+      if (current() && restored && binding && viewer.getLoadEpoch() === this.automaticRequest) {
+        this.bindRestored(viewer, tab.id, binding);
       }
     } catch {
       // A rejected viewer load must never make the previous document capturable.
