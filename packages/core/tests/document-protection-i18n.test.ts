@@ -24,6 +24,7 @@ const PROTECTION_KEYS = [
   "attachmentStoredSize",
   "confirmAttachmentDownload",
   "unsavedRedactionsWarning",
+  "layerCountLimit",
   "hiddenLayersNotice",
   "contentEditSingleLineNotice",
   "contentEditApplyText",

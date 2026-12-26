@@ -230,6 +230,7 @@ export {
   type PdfLayer,
   PdfLayerController,
   type PdfLayerState,
+  type PdfLayerWarning,
 } from "./pdf-layers.js";
 export * from "./pdf-metadata-client.js";
 export { hasPdfByteToken, hasTrailerEncryptBytes } from "./pdf-object-parser.js";

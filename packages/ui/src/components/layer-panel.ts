@@ -128,10 +128,12 @@ export class VellumLayerPanelElement extends LitElement {
   `;
 
   @property({ type: Boolean }) readOnly = false;
+  @property({ attribute: false }) limitExceeded = false;
   @property({ type: Array }) layers: PdfLayer[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
 
   private handleToggle(id: string): void {
+    if (this.limitExceeded) return;
     this.layers = this.layers.map((layer) =>
       layer.id === id ? { ...layer, visible: !layer.visible } : layer,
     );
@@ -146,16 +148,21 @@ export class VellumLayerPanelElement extends LitElement {
   }
 
   private handleShowAll(): void {
+    if (this.limitExceeded) return;
     this.layers = this.layers.map((layer) => ({ ...layer, visible: true }));
     this.dispatchEvent(new CustomEvent("layer-show-all", { bubbles: true, composed: true }));
   }
 
   private handleHideAll(): void {
+    if (this.limitExceeded) return;
     this.layers = this.layers.map((layer) => ({ ...layer, visible: false }));
     this.dispatchEvent(new CustomEvent("layer-hide-all", { bubbles: true, composed: true }));
   }
 
   render() {
+    if (this.limitExceeded) {
+      return html`<p class="layer-notice" role="status">${this.messages.layerCountLimit}</p>`;
+    }
     return html`
       <div class="header">
         <span class="title">${this.messages.layersTitle}</span>

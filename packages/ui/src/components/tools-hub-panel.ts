@@ -45,6 +45,7 @@ export class VellumToolsHubElement extends LitElement {
     enabledTools: { attribute: false },
     messages: { attribute: false },
     layers: { attribute: false },
+    layerLimitExceeded: { attribute: false },
     layersReadOnly: { type: Boolean },
     attachments: { attribute: false },
     measurements: { attribute: false },
@@ -172,6 +173,7 @@ export class VellumToolsHubElement extends LitElement {
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
   messages: VellumUiMessages = enMessages.ui;
   layers: PdfLayer[] = [];
+  layerLimitExceeded = false;
   layersReadOnly = false;
   attachments: PdfAttachmentRow[] = [];
   measurements: MeasurementItem[] = [];
@@ -260,7 +262,12 @@ export class VellumToolsHubElement extends LitElement {
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
     switch (tab) {
       case "layers":
-        return html`<vellum-layer-panel .readOnly=${this.layersReadOnly} .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
+        return html`<vellum-layer-panel
+          .readOnly=${this.layersReadOnly}
+          .layers=${this.layers}
+          .limitExceeded=${this.layerLimitExceeded}
+          .messages=${this.messages}
+        ></vellum-layer-panel>`;
       case "attachments":
         return html`<vellum-attachment-panel
           .attachments=${this.attachments}

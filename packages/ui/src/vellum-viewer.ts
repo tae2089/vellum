@@ -103,6 +103,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   /** @internal */ @state() signatureReport: PdfSignatureReport | null = null;
   /** @internal */ @state() signaturePanelOpen = false;
   /** @internal */ @state() pdfLayers: PdfLayer[] = [];
+  /** @internal */ @state() pdfLayerLimitExceeded = false;
   /** @internal */ @state() pdfAttachments: PdfAttachmentRow[] = [];
   /** @internal */ @state() encryptNotice: EncryptNotice = null;
   /** @internal */ @state() passwordModalOpen = false;

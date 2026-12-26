@@ -347,6 +347,7 @@ export function resetViewerCaches(
     warningsExpanded: false,
     warningsDismissed: false,
     pdfLayers: [],
+    pdfLayerLimitExceeded: false,
     pdfAttachments: [],
     encryptNotice: null,
   });

@@ -18,7 +18,7 @@ export type PdfAttachmentRow =
   | (Omit<PdfAttachment, "data"> & {
       read: () => Promise<PdfAttachment>;
     });
-type DeferredMetadata = { pdfLayers: Metadata["pdfLayers"]; pdfAttachments: PdfAttachmentRow[] };
+type DeferredMetadata = Omit<Metadata, "pdfAttachments"> & { pdfAttachments: PdfAttachmentRow[] };
 
 function failed() {
   return new VellumError("PDF_METADATA_FAILED", "Could not read PDF layers and attachments.");
@@ -167,12 +167,12 @@ async function run(
     if (result === "encrypted") return result;
     if (!deferred) return result as Metadata;
     if (!signal) throw failed();
-    const { pdfLayers, pdfAttachments, limitExceeded } = result as Listed;
+    const { pdfAttachments, limitExceeded, ...layers } = result as Listed;
     if (!pdfAttachments.length)
-      return { pdfLayers, pdfAttachments: limitExceeded ? [unavailable()] : [] };
+      return { ...layers, pdfAttachments: limitExceeded ? [unavailable()] : [] };
     const rows = connectRows(thread, signal, pdfAttachments);
     thread = undefined; // Ownership moved to the reader until the document signal is aborted.
-    return { pdfLayers, pdfAttachments: rows };
+    return { ...layers, pdfAttachments: rows };
   } catch (error) {
     if (error instanceof VellumError) throw error;
     throw failed();

@@ -323,3 +323,9 @@ The viewer lists stored sizes and requests a file only when the user selects its
 For headless use, `openPdfMetadataInWorker(source, { signal })` returns rows with a `read()` function for available files. Check for `skippedReason` before use. Abort the signal on replacement or close to release cached data and cancel pending reads. Each request has 15 seconds. If communication stops, reopen the document. Explicit bulk extraction with `extractPdfAttachments` and `readPdfMetadataInWorker` remains available. Unsupported filters return the stored bytes with `compressed: true`.
 
 A list can contain up to 256 attachments. Direct calls throw `PDF_ATTACHMENT_LIMIT_EXCEEDED` above this count. The viewer reports the limit in the panel while retaining layers. Default limits are 50 MiB per file and 150 MiB per read session. Each unique stream is processed once and a failed attempt consumes its remaining per-file allowance. Each distinct attachment ID counts separately towards total returned bytes even when IDs share a stream. Reading the same ID again returns an independent copy without a second charge.
+
+### Repeated and oversized PDF layer lists
+
+The SDK returns each active layer once, in order of first reference. It accepts up to 256 distinct layers. Duplicated references do not count toward that limit. If the limit is exceeded, `extractPdfLayers(bytes, { onWarning })` calls the optional handler once with `{ code: "PDF_LAYER_LIMIT_EXCEEDED", limit: 256 }` and returns an empty array. The two Worker metadata APIs set `pdfLayerLimitExceeded: true` in this case.
+
+The viewer keeps the document's visibility settings, continues to display attachments and replaces layer controls with a warning. A partial list would make it possible for a bulk change to alter hidden layers the user cannot see.

@@ -6,9 +6,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
-  PdfAttachmentRow,
   PdfEncryptionOptions,
-  PdfLayer,
   PdfSignatureReport,
   SearchMatch,
   VellumEngine,
@@ -18,7 +16,7 @@ import type {
 import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
-import type { ViewMode } from "../components/viewer-toolbar.js";
+import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import type { StampPreset } from "./annotation-presets.js";
@@ -28,7 +26,7 @@ import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "./ui-customization.js";
 
-export interface ViewerShellHost {
+export interface ViewerShellHost extends ViewerToolsState {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -37,10 +35,6 @@ export interface ViewerShellHost {
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
-  pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachmentRow[];
-  encryptStatus?: string;
-  encryptError?: string;
   onLayerToggle: (id: string, visible: boolean) => void;
   onLayerShowAll: () => void;
   onLayerHideAll: () => void;
@@ -132,6 +126,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     signatureReport: host.signatureReport,
     signaturePanelOpen: host.signaturePanelOpen,
     pdfLayers: host.pdfLayers,
+    pdfLayerLimitExceeded: host.pdfLayerLimitExceeded,
     pdfAttachments: host.pdfAttachments,
     encryptStatus: host.encryptStatus,
     encryptError: host.encryptError,
@@ -314,7 +309,7 @@ export function createViewerKeyArgs(
 }
 
 export function buildViewerPropsFromState(
-  state: {
+  state: ViewerToolsState & {
     viewerState: ViewerState;
     messages: VellumUiMessages;
     sidebarOpen: boolean;
@@ -324,10 +319,6 @@ export function buildViewerPropsFromState(
     signatureModalOpen: boolean;
     signatureReport: PdfSignatureReport | null;
     signaturePanelOpen: boolean;
-    pdfLayers?: PdfLayer[];
-    pdfAttachments?: PdfAttachmentRow[];
-    encryptStatus?: string;
-    encryptError?: string;
     passwordModalOpen: boolean;
     passwordError: string;
     loadErrorNotice?: string | null;
@@ -363,10 +354,7 @@ export function buildViewerPropsFromState(
     | "signatureModalOpen"
     | "signatureReport"
     | "signaturePanelOpen"
-    | "pdfLayers"
-    | "pdfAttachments"
-    | "encryptStatus"
-    | "encryptError"
+    | keyof ViewerToolsState
     | "passwordModalOpen"
     | "passwordError"
     | "warningsExpanded"

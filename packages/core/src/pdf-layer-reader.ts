@@ -1,9 +1,9 @@
 import { findBalancedDictRange } from "./pdf-layer-writer.js";
-import type { PdfLayer } from "./pdf-layers.js";
+import type { PdfLayer, PdfLayerWarning } from "./pdf-layers.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { findCatalogObjNumAcrossXref } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { scanPdfReferences } from "./pdf-reference-scan.js";
 import type { PdfToolObjects } from "./pdf-tool-objects.js";
 
 const ESCAPE_MAP: Record<string, number> = {
@@ -202,38 +202,73 @@ function extractOcgName(objBody: string, objNum: number): string {
   return decodeHexPdfString(objBody.slice(tokenIdx + 1, closeIdx));
 }
 
-export function readPdfLayers(input: PdfToolObjects): PdfLayer[] {
+const MAX_LAYERS = 256;
+
+interface LayerEntry {
+  layer: PdfLayer;
+  generation: number;
+}
+
+function setVisibility(entries: ReadonlyMap<number, LayerEntry>, refs: string, visible: boolean) {
+  for (const { objectNumber, generationNumber } of scanPdfReferences(refs)) {
+    const entry = entries.get(objectNumber);
+    if (entry?.generation === generationNumber) entry.layer.visible = visible;
+  }
+}
+
+export function readPdfLayers(
+  input: PdfToolObjects,
+  onWarning?: (warning: PdfLayerWarning) => void,
+): PdfLayer[] {
   const objMap = input.forToken("/OCGs");
   if (!objMap) return [];
   const ctx = resolveOcContext(input.bytes, objMap);
   if (!ctx) return [];
 
-  const ocgsMatch = /\/OCGs\s*\[([^\]]*)\]/s.exec(ctx.ocDict);
-  const ocgNums = ocgsMatch?.[1] ? pdfReferenceNumbers(ocgsMatch[1]) : [];
-  if (ocgNums.length === 0) return [];
-
-  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(ctx.dDict)?.[1] ?? "ON";
-  const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(ctx.dDict);
-  const offSet = new Set(offMatch?.[1] ? pdfReferenceNumbers(offMatch[1]) : []);
-  const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(ctx.dDict);
-  const onSet = new Set(onMatch?.[1] ? pdfReferenceNumbers(onMatch[1]) : []);
-
-  const layers: PdfLayer[] = [];
-  for (const objNum of ocgNums) {
-    const ocgObj = objMap.get(objNum);
-    if (!ocgObj) continue;
-    const body = decodeRawLatin1(ocgObj.bodyBytes);
-    if (!body.includes("/OCG")) continue;
-
-    const visible =
-      baseState === "OFF" ? onSet.has(objNum) && !offSet.has(objNum) : !offSet.has(objNum);
-    layers.push({
+  const refs = /\/OCGs\s*\[([^\]]*)\]/s.exec(ctx.ocDict)?.[1];
+  if (!refs) return [];
+  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(ctx.dDict)?.[1];
+  const layers = new Map<number, LayerEntry>();
+  const visited = new Set<number>();
+  // Stream references instead of materializing one entry per occurrence.
+  // A stale generation cannot hide a later reference to the active layer.
+  for (const { objectNumber: objNum, generationNumber } of scanPdfReferences(refs)) {
+    if (visited.has(objNum)) continue;
+    const obj = objMap.get(objNum);
+    if (obj?.generationNumber !== generationNumber) continue;
+    visited.add(objNum);
+    const body = decodeRawLatin1(obj.bodyBytes);
+    if (!/\/OCG\b/.test(body)) continue;
+    if (layers.size === MAX_LAYERS) {
+      onWarning?.({ code: "PDF_LAYER_LIMIT_EXCEEDED", limit: MAX_LAYERS });
+      return [];
+    }
+    const layer = {
       id: `ocg-${objNum}`,
       name: extractOcgName(body, objNum),
-      visible,
+      visible: baseState !== "OFF",
       objNum,
-    });
+    };
+    layers.set(objNum, { layer, generation: generationNumber });
   }
 
-  return layers;
+  // Resolve ON and OFF only against the accepted entries, retaining OFF precedence.
+  if (baseState === "OFF") {
+    const on = /\/ON\s*\[([^\]]*)\]/s.exec(ctx.dDict)?.[1];
+    if (on) setVisibility(layers, on, true);
+  }
+  const off = /\/OFF\s*\[([^\]]*)\]/s.exec(ctx.dDict)?.[1];
+  if (off) setVisibility(layers, off, false);
+  return Array.from(layers.values(), (entry) => entry.layer);
+}
+
+export function readLayerMetadata(input: PdfToolObjects): {
+  pdfLayers: PdfLayer[];
+  pdfLayerLimitExceeded?: boolean;
+} {
+  let exceeded = false;
+  const pdfLayers = readPdfLayers(input, () => {
+    exceeded = true;
+  });
+  return exceeded ? { pdfLayers, pdfLayerLimitExceeded: true } : { pdfLayers };
 }

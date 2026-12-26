@@ -4,7 +4,7 @@ import {
   type PdfAttachment,
   type PdfAttachmentMeta,
 } from "../pdf-attachment-reader.js";
-import { readPdfLayers } from "../pdf-layer-reader.js";
+import { readLayerMetadata } from "../pdf-layer-reader.js";
 import type { PdfLayer } from "../pdf-layers.js";
 import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import { PdfToolObjects } from "../pdf-tool-objects.js";
@@ -13,6 +13,7 @@ import { acceptScriptPolicy } from "./script-approval.js";
 
 interface AttachmentList {
   pdfLayers: PdfLayer[];
+  pdfLayerLimitExceeded?: boolean;
   pdfAttachments: PdfAttachmentMeta[];
   limitExceeded?: boolean;
 }
@@ -41,14 +42,14 @@ let reader: ReturnType<typeof openAttachmentReader> | undefined;
 
 function list(bytes: Uint8Array): AttachmentList {
   const input = new PdfToolObjects(bytes);
-  const pdfLayers = readPdfLayers(input);
+  const layers = readLayerMetadata(input);
   try {
     reader = openAttachmentReader(input);
-    return { pdfLayers, pdfAttachments: reader.list };
+    return { ...layers, pdfAttachments: reader.list };
   } catch (error) {
     if (!(error instanceof VellumError && error.code === "PDF_ATTACHMENT_LIMIT_EXCEEDED"))
       throw error;
-    return { pdfLayers, pdfAttachments: [], limitExceeded: true };
+    return { ...layers, pdfAttachments: [], limitExceeded: true };
   }
 }
 

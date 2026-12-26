@@ -158,6 +158,7 @@ export interface VellumUiMessages {
   a11yStatusRegion: string;
   a11yDialogEscapeHint: string;
   layersTitle: string;
+  layerCountLimit: string;
   hiddenLayersNotice: string;
   noLayers: string;
   showAll: string;
