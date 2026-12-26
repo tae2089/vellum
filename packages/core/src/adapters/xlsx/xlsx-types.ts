@@ -1,6 +1,6 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 
-export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d";
+export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
 export interface XlsxBorderSide {
   style: string;
@@ -12,6 +12,14 @@ export interface XlsxCellBorders {
   right?: XlsxBorderSide;
   bottom?: XlsxBorderSide;
   left?: XlsxBorderSide;
+  diagonal?: XlsxBorderSide;
+  diagonalUp?: boolean;
+  diagonalDown?: boolean;
+}
+
+export interface XlsxBandStyle {
+  fill?: string;
+  borders?: XlsxCellBorders;
 }
 
 export interface XlsxTextRun {
@@ -41,6 +49,11 @@ export interface XlsxCell {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  vertAlign?: "top" | "center" | "bottom";
+  textRotation?: number;
+  indent?: number;
+  shrinkToFit?: boolean;
+  fontVertAlign?: "superscript" | "subscript";
   borders?: XlsxCellBorders;
   runs?: XlsxTextRun[];
   hyperlink?: string;
@@ -104,6 +117,12 @@ export interface XlsxSheet {
   hiddenCols?: Set<number>;
   colWidthRanges?: XlsxColWidthRange[];
   hiddenColRanges?: XlsxColHiddenRange[];
+  showGridLines?: boolean;
+  showRowColHeaders?: boolean;
+  rightToLeft?: boolean;
+  rowStyles?: Map<number, XlsxBandStyle>;
+  colStyles?: Map<number, XlsxBandStyle>;
+  colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
   conditionalRules?: XlsxConditionalRule[];
   dxfs?: XlsxDxfStyle[];
   charts?: XlsxSheetChart[];

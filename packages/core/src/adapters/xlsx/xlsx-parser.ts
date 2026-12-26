@@ -30,16 +30,25 @@ import {
   parseCellRef,
   parseColMeta,
   parseSheetMerges,
+  parseSheetViewFlags,
   parseWorkbookRels,
   resolveXlsxColWidth,
+  toBandStyle,
 } from "./xlsx-cols.js";
 import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
 import { parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
-import { parseSharedStringRuns, parseXlsxCellBlock, unescapeOoxmlHex } from "./xlsx-rich-text.js";
+import {
+  attachXlsxBandAndViewFlags,
+  parseSharedStringRuns,
+  parseXlsxCellBlock,
+  recordXlsxRowMeta,
+  unescapeOoxmlHex,
+} from "./xlsx-rich-text.js";
 import type {
+  XlsxBandStyle,
   XlsxCell,
   XlsxColHiddenRange,
   XlsxHiddenSummary,
@@ -124,7 +133,8 @@ function parseWorksheet(
   hiddenSummary: XlsxHiddenSummary,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
-  const colMeta = parseColMeta(xml);
+  const colMeta = parseColMeta(xml, styles.xfs);
+  const viewFlags = parseSheetViewFlags(xml);
   hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
   const wasmSheet = tryParseXlsxSheetWithWasm(
     name,
@@ -136,10 +146,14 @@ function parseWorksheet(
     colMeta,
     hiddenSummary,
   );
-  if (wasmSheet) return wasmSheet;
+  if (wasmSheet) {
+    attachXlsxBandAndViewFlags(wasmSheet.sheet, viewFlags, colMeta);
+    return wasmSheet;
+  }
   const cells = new Map<string, XlsxCell>();
   const hiddenCells = new Map<string, XlsxCell>();
   const rowHeights = new Map<number, number>();
+  const rowStyles = new Map<number, XlsxBandStyle>();
   const hiddenRows = new Set<number>();
   let { merges, maxRow, maxCol } = parseSheetMerges(xml, name);
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
@@ -152,9 +166,7 @@ function parseWorksheet(
       nextRow = rowIdx + 1;
       continue;
     }
-    const htAttr = Number.parseFloat(getXmlAttr(rowBlock.header, "ht") ?? "");
-    if (Number.isFinite(htAttr) && htAttr > 0)
-      rowHeights.set(rowIdx, Math.max(16, Math.round(htAttr * 1.333)));
+    recordXlsxRowMeta(rowBlock.header, rowIdx, styles.xfs, rowHeights, rowStyles, toBandStyle);
     const res = parseWorksheetCells(
       rowBlock,
       nextRow,
@@ -173,29 +185,32 @@ function parseWorksheet(
     maxCol = Math.max(maxCol, res.maxCol);
   }
   const conditionalRules = parseConditionalFormatting(xml);
+  const sheet: XlsxSheet = {
+    name,
+    rows: Math.max(1, maxRow + 1),
+    cols: Math.max(1, maxCol + 1),
+    cells,
+    ...(hiddenCells.size > 0 ? { hiddenCells } : {}),
+    merges,
+    colWidths: colMeta.widths,
+    ...(rowHeights.size > 0 ? { rowHeights } : {}),
+    ...(rowStyles.size > 0 ? { rowStyles } : {}),
+    ...(hiddenRows.size > 0 ? { hiddenRows } : {}),
+    ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
+    ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
+    ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
+    ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
+    ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
+    ...(budget.omittedCells > 0
+      ? { truncatedCells: true, omittedCellCount: budget.omittedCells }
+      : {}),
+  };
+  attachXlsxBandAndViewFlags(sheet, viewFlags, colMeta);
   return {
     usedCells: budget.usedCells,
     omittedCells: budget.omittedCells,
     warnings: collectCfWarnings(name, conditionalRules),
-    sheet: {
-      name,
-      rows: Math.max(1, maxRow + 1),
-      cols: Math.max(1, maxCol + 1),
-      cells,
-      ...(hiddenCells.size > 0 ? { hiddenCells } : {}),
-      merges,
-      colWidths: colMeta.widths,
-      ...(rowHeights.size > 0 ? { rowHeights } : {}),
-      ...(hiddenRows.size > 0 ? { hiddenRows } : {}),
-      ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
-      ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
-      ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
-      ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
-      ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
-      ...(budget.omittedCells > 0
-        ? { truncatedCells: true, omittedCellCount: budget.omittedCells }
-        : {}),
-    },
+    sheet,
   };
 }
 

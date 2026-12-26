@@ -17,6 +17,11 @@ export interface XlsxStyleInfo {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  vertAlign?: "top" | "center" | "bottom";
+  textRotation?: number;
+  indent?: number;
+  shrinkToFit?: boolean;
+  fontVertAlign?: "superscript" | "subscript";
   numFmtId?: number;
   borders?: XlsxCellBorders;
 }
@@ -139,6 +144,10 @@ function parseFontEntry(body: string, themeSlots: string[], indexedColors: reado
   const szTag = matchTagBlocks(body, "sz")[0];
   const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
   const colorTag = matchTagBlocks(body, "color")[0];
+  const vaTag = matchTagBlocks(body, "vertAlign")[0];
+  const vaRaw = vaTag ? getXmlAttr(vaTag.header, "val")?.toLowerCase() : null;
+  const fontVertAlign: "superscript" | "subscript" | undefined =
+    vaRaw === "superscript" || vaRaw === "subscript" ? vaRaw : undefined;
   return {
     bold: hasEnabledFlag(body, "b"),
     italic: hasEnabledFlag(body, "i"),
@@ -146,6 +155,7 @@ function parseFontEntry(body: string, themeSlots: string[], indexedColors: reado
     strike: hasEnabledFlag(body, "strike"),
     ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
     ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots, indexedColors) } : {}),
+    ...(fontVertAlign ? { fontVertAlign } : {}),
   };
 }
 
@@ -182,6 +192,7 @@ function parseBorderSide(
 }
 
 function parseBorderEntry(
+  borderHeader: string,
   body: string,
   themeSlots: string[],
   indexedColors: readonly string[],
@@ -190,12 +201,20 @@ function parseBorderEntry(
   const right = parseBorderSide(body, "right", themeSlots, indexedColors);
   const bottom = parseBorderSide(body, "bottom", themeSlots, indexedColors);
   const left = parseBorderSide(body, "left", themeSlots, indexedColors);
-  if (!top && !right && !bottom && !left) return undefined;
+  const diagonal = parseBorderSide(body, "diagonal", themeSlots, indexedColors);
+  const diagUpRaw = getXmlAttr(borderHeader, "diagonalUp")?.toLowerCase();
+  const diagDownRaw = getXmlAttr(borderHeader, "diagonalDown")?.toLowerCase();
+  const diagonalUp = diagUpRaw === "1" || diagUpRaw === "true";
+  const diagonalDown = diagDownRaw === "1" || diagDownRaw === "true";
+  if (!top && !right && !bottom && !left && !diagonal) return undefined;
   return {
     ...(top ? { top } : {}),
     ...(right ? { right } : {}),
     ...(bottom ? { bottom } : {}),
     ...(left ? { left } : {}),
+    ...(diagonal ? { diagonal } : {}),
+    ...(diagonalUp ? { diagonalUp: true } : {}),
+    ...(diagonalDown ? { diagonalDown: true } : {}),
   };
 }
 
@@ -233,6 +252,27 @@ function buildFontFlags(font: ReturnType<typeof parseFontEntry> | undefined): Xl
     ...(font.strike ? { strike: true } : {}),
     ...(font.fontSize ? { fontSize: font.fontSize } : {}),
     ...(font.color ? { color: font.color } : {}),
+    ...(font.fontVertAlign ? { fontVertAlign: font.fontVertAlign } : {}),
+  };
+}
+
+function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
+  const alignBlock = matchTagBlocks(body, "alignment")[0];
+  if (!alignBlock) return {};
+  const hdr = alignBlock.header;
+  const h = getXmlAttr(hdr, "horizontal")?.toLowerCase();
+  const v = getXmlAttr(hdr, "vertical")?.toLowerCase();
+  const rotRaw = Number.parseInt(getXmlAttr(hdr, "textRotation") ?? "", 10);
+  const indRaw = Number.parseInt(getXmlAttr(hdr, "indent") ?? "", 10);
+  const wrapAttr = getXmlAttr(hdr, "wrapText")?.toLowerCase();
+  const shrinkAttr = getXmlAttr(hdr, "shrinkToFit")?.toLowerCase();
+  return {
+    ...(wrapAttr === "1" || wrapAttr === "true" ? { wrapText: true } : {}),
+    ...(shrinkAttr === "1" || shrinkAttr === "true" ? { shrinkToFit: true } : {}),
+    ...(h === "center" || h === "right" || h === "left" ? { align: h } : {}),
+    ...(v === "top" || v === "center" || v === "bottom" ? { vertAlign: v } : {}),
+    ...(Number.isFinite(rotRaw) && rotRaw > 0 ? { textRotation: rotRaw } : {}),
+    ...(Number.isFinite(indRaw) && indRaw > 0 ? { indent: indRaw } : {}),
   };
 }
 
@@ -246,15 +286,10 @@ function buildXfStyle(
   const fill = fills[Number.parseInt(getXmlAttr(xf.header, "fillId") ?? "0", 10)];
   const border = borders[Number.parseInt(getXmlAttr(xf.header, "borderId") ?? "0", 10)];
   const numFmtId = Number.parseInt(getXmlAttr(xf.header, "numFmtId") ?? "0", 10);
-  const alignBlock = matchTagBlocks(xf.body, "alignment")[0];
-  const h = alignBlock ? getXmlAttr(alignBlock.header, "horizontal") : null;
-  const wrapAttr = alignBlock ? getXmlAttr(alignBlock.header, "wrapText")?.toLowerCase() : null;
-  const align = h === "center" || h === "right" || h === "left" ? h : undefined;
   return {
     ...buildFontFlags(font),
-    ...(wrapAttr === "1" || wrapAttr === "true" ? { wrapText: true } : {}),
+    ...parseXfAlignment(xf.body),
     ...(fill ? { fill } : {}),
-    ...(align ? { align } : {}),
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
   };
@@ -288,7 +323,7 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
   const bordersBlock = matchTagBlocks(xml, "borders")[0];
   const borders = bordersBlock
     ? matchTagBlocks(bordersBlock.body, "border").map((b) =>
-        parseBorderEntry(b.body, themeSlots, indexedColors),
+        parseBorderEntry(b.header, b.body, themeSlots, indexedColors),
       )
     : [];
   const dxfs = parseDxfs(xml, themeSlots, indexedColors);

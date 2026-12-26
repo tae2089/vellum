@@ -1,48 +1,20 @@
 import {
+  computeEffectiveTextFont,
+  computeVertStartY,
+  drawBorderSideSegment,
+  drawDiagonalBorders,
+  drawRotatedXlsxText,
+} from "./xlsx-cell-style-draw.js";
+import { resolveXlsxBandStyle } from "./xlsx-cols.js";
+import {
   type computeXlsxOverflowWidth,
   resolveContrastingTextColor,
   type XlsxConditionalStyle,
 } from "./xlsx-overlays.js";
 import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
-import type {
-  XlsxBorderSide,
-  XlsxCell,
-  XlsxCellBorders,
-  XlsxMergeRange,
-  XlsxSheet,
-} from "./xlsx-types.js";
+import type { XlsxCell, XlsxCellBorders, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 
-function borderLineWidth(style: string): number {
-  if (style === "thick") return 2.5;
-  if (style === "medium" || style === "mediumdashed" || style === "double") return 1.75;
-  return 1;
-}
-
-function drawBorderSegment(
-  ctx: CanvasRenderingContext2D,
-  side: XlsxBorderSide | undefined,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): void {
-  if (!side) return;
-  ctx.save();
-  ctx.strokeStyle = side.color ?? "#0f172a";
-  ctx.lineWidth = borderLineWidth(side.style);
-  if (side.style.includes("dashed") && typeof ctx.setLineDash === "function") {
-    ctx.setLineDash([4, 2]);
-  } else if (side.style.includes("dotted") && typeof ctx.setLineDash === "function") {
-    ctx.setLineDash([1.5, 2]);
-  }
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-/** Draws explicit XLSX cell borders on top of default grid lines (#670). */
+/** Draws explicit XLSX cell borders (including double & diagonal) on top of grid lines (#670, #1586). */
 export function drawXlsxCellBorders(
   ctx: CanvasRenderingContext2D,
   borders: XlsxCellBorders | undefined,
@@ -52,10 +24,11 @@ export function drawXlsxCellBorders(
   h: number,
 ): void {
   if (!borders) return;
-  drawBorderSegment(ctx, borders.top, x, y, x + w, y);
-  drawBorderSegment(ctx, borders.right, x + w, y, x + w, y + h);
-  drawBorderSegment(ctx, borders.bottom, x, y + h, x + w, y + h);
-  drawBorderSegment(ctx, borders.left, x, y, x, y + h);
+  drawBorderSideSegment(ctx, borders.top, x, y, x + w, y);
+  drawBorderSideSegment(ctx, borders.right, x + w, y, x + w, y + h);
+  drawBorderSideSegment(ctx, borders.bottom, x, y + h, x + w, y + h);
+  drawBorderSideSegment(ctx, borders.left, x, y, x, y + h);
+  drawDiagonalBorders(ctx, borders, x, y, w, h);
 }
 
 function isCjkCodePoint(code: number): boolean {
@@ -196,6 +169,23 @@ function formatNumericOverflowHashes(
   return "#".repeat(Math.max(1, Math.floor(availW / hashW)));
 }
 
+function resolveCellTextAlign(cell: XlsxCell): "left" | "center" | "right" {
+  if (cell.align) return cell.align;
+  if (cell.rawType === "n" || cell.rawType === "d") return "right";
+  if (cell.rawType === "b" || cell.rawType === "e") return "center";
+  return "left";
+}
+
+function resolveCellTextX(
+  rect: { x: number; w: number },
+  align: "left" | "center" | "right",
+  indentPx: number,
+): number {
+  if (align === "center") return rect.x + rect.w / 2;
+  if (align === "right") return rect.x + rect.w - 8 - indentPx;
+  return rect.x + 8 + indentPx;
+}
+
 /** Draws styled (bold/italic/underline/strike) multi-line text inside a clipped XLSX cell rect (#670, #1460). */
 export function drawStyledXlsxCellLines(
   ctx: CanvasRenderingContext2D,
@@ -208,19 +198,46 @@ export function drawStyledXlsxCellLines(
   fontStack: string,
   bold: boolean,
 ): void {
-  const tx =
-    align === "center" ? rect.x + rect.w / 2 : align === "right" ? rect.x + rect.w - 8 : rect.x + 8;
+  const indentPx = (cell.indent ?? 0) * 8;
+  const tx = resolveCellTextX(rect, align, indentPx);
   ctx.fillStyle = color;
   ctx.font = `${cell.italic ? "italic " : ""}${bold ? "700" : "400"} ${fontSize}px ${fontStack}`;
   const isNumericOrDate = cell.rawType === "n" || cell.rawType === "d";
   const displayValue =
-    isNumericOrDate && !cell.wrapText
+    isNumericOrDate && !cell.wrapText && !cell.shrinkToFit
       ? formatNumericOverflowHashes(ctx, cell.value, rect.w, fontSize)
       : cell.value;
-  const lines = wrapXlsxCellLines(displayValue, clipW, fontSize, Boolean(cell.wrapText), bold);
-  const lineH = Math.ceil(fontSize * 1.32);
-  const startY = rect.y + Math.max(lineH / 2 + 2, (rect.h - lines.length * lineH) / 2 + lineH / 2);
-
+  const eff = computeEffectiveTextFont(
+    ctx,
+    cell,
+    displayValue,
+    fontSize,
+    Math.max(8, rect.w - 10 - indentPx),
+    bold,
+    fontStack,
+  );
+  if (
+    drawRotatedXlsxText(
+      ctx,
+      displayValue,
+      rect,
+      eff.fontSize,
+      color,
+      eff.font,
+      cell.textRotation ?? 0,
+    )
+  ) {
+    return;
+  }
+  const lines = wrapXlsxCellLines(
+    displayValue,
+    Math.max(12, clipW - indentPx),
+    eff.fontSize,
+    Boolean(cell.wrapText),
+    bold,
+  );
+  const lineH = Math.ceil(eff.fontSize * 1.32);
+  const startY = computeVertStartY(rect, lines.length, lineH, cell.vertAlign) + eff.yOffset;
   ctx.textAlign = align;
   ctx.save();
   ctx.beginPath();
@@ -234,8 +251,8 @@ export function drawStyledXlsxCellLines(
       const tw =
         typeof ctx.measureText === "function"
           ? ctx.measureText(line).width
-          : line.length * fontSize * 0.55;
-      drawLineDecoration(ctx, cell, tx, ly, tw, align, fontSize, color);
+          : line.length * eff.fontSize * 0.55;
+      drawLineDecoration(ctx, cell, tx, ly, tw, align, eff.fontSize, color);
     }
   }
   ctx.restore();
@@ -269,7 +286,7 @@ function drawSingleCellBg(
   const rect = getRect(r, c, layout.mergeByOrigin.get(key));
   if (rect.w <= 0 || rect.h <= 0) return;
   const cf = cfMap.get(key);
-  const bg = cf?.bgColor ?? sheet.cells.get(key)?.fill;
+  const bg = cf?.bgColor ?? sheet.cells.get(key)?.fill ?? resolveXlsxBandStyle(sheet, r, c)?.fill;
   if (bg) {
     ctx.fillStyle = bg;
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
@@ -278,7 +295,7 @@ function drawSingleCellBg(
     ctx.fillStyle = cf.dataBar.color;
     ctx.fillRect(rect.x + 2, rect.y + 3, (rect.w - 4) * cf.dataBar.ratio, Math.max(4, rect.h - 6));
   }
-  ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+  if (sheet.showGridLines !== false) ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
 }
 
 function drawSingleCellFg(
@@ -296,14 +313,15 @@ function drawSingleCellFg(
   const key = `${r}:${c}`;
   if (layout.hiddenCells.has(key)) return;
   const cell = sheet.cells.get(key);
-  if (!cell) return;
+  const band = resolveXlsxBandStyle(sheet, r, c);
+  if (!cell && !band?.borders) return;
   const merge = layout.mergeByOrigin.get(key);
   const rect = getRect(r, c, merge);
   if (rect.w <= 0 || rect.h <= 0) return;
-  drawXlsxCellBorders(ctx, cell.borders, rect.x, rect.y, rect.w, rect.h);
-  if (!cell.value) return;
+  drawXlsxCellBorders(ctx, cell?.borders ?? band?.borders, rect.x, rect.y, rect.w, rect.h);
+  if (!cell?.value) return;
   const cf = cfMap.get(key);
-  const align = cell.align ?? (cell.rawType === "n" ? "right" : "left");
+  const align = resolveCellTextAlign(cell);
   const clipW =
     align === "left" && !merge && !cell.wrapText
       ? overflowFn(sheet, layout as never, r, c, rect.w, defaultColW)

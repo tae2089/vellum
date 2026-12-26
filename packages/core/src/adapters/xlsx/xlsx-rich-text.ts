@@ -268,7 +268,12 @@ export function parseXlsxCellBlock(
   const { row, col } = parseCellRef(refAttr);
   const tAttr = getXmlAttr(header, "t");
   const rawType: XlsxCellRawType =
-    tAttr === "s" || tAttr === "b" || tAttr === "str" || tAttr === "inlineStr" || tAttr === "d"
+    tAttr === "s" ||
+    tAttr === "b" ||
+    tAttr === "str" ||
+    tAttr === "inlineStr" ||
+    tAttr === "d" ||
+    tAttr === "e"
       ? tAttr
       : "n";
   const sAttr = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
@@ -302,4 +307,43 @@ export function parseXlsxCellBlock(
     ...(disp.fmtColor ? { color: disp.fmtColor } : {}),
     ...(disp.runs ? { runs: disp.runs } : {}),
   };
+}
+
+export function recordXlsxRowMeta(
+  header: string,
+  rowIdx: number,
+  xfs: XlsxParsedStyles["xfs"],
+  rowHeights: Map<number, number>,
+  rowStyles: Map<number, import("./xlsx-types.js").XlsxBandStyle>,
+  toBand: (
+    xf: { fill?: string; borders?: XlsxCell["borders"] } | undefined,
+  ) => import("./xlsx-types.js").XlsxBandStyle | undefined,
+): void {
+  const htAttr = Number.parseFloat(getXmlAttr(header, "ht") ?? "");
+  if (Number.isFinite(htAttr) && htAttr > 0) {
+    rowHeights.set(rowIdx, Math.max(16, Math.round(htAttr * 1.333)));
+  }
+  const customFmt = getXmlAttr(header, "customFormat")?.toLowerCase();
+  if (customFmt === "1" || customFmt === "true") {
+    const sIdx = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
+    const band = sIdx >= 0 ? toBand(xfs[sIdx]) : undefined;
+    if (band) rowStyles.set(rowIdx, band);
+  }
+}
+
+export function attachXlsxBandAndViewFlags(
+  sheet: import("./xlsx-types.js").XlsxSheet,
+  viewFlags: { showGridLines?: boolean; showRowColHeaders?: boolean; rightToLeft?: boolean },
+  colMeta: {
+    colStyles: Map<number, import("./xlsx-types.js").XlsxBandStyle>;
+    colStyleRanges: Array<{
+      minCol: number;
+      maxCol: number;
+      style: import("./xlsx-types.js").XlsxBandStyle;
+    }>;
+  },
+): void {
+  Object.assign(sheet, viewFlags);
+  if (colMeta.colStyles.size > 0) sheet.colStyles = colMeta.colStyles;
+  if (colMeta.colStyleRanges.length > 0) sheet.colStyleRanges = colMeta.colStyleRanges;
 }

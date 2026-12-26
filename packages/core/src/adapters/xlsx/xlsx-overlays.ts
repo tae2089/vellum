@@ -43,16 +43,21 @@ function resolveAnchorBounds(
   if (anchor.toRow < layout.rowStart || anchor.fromRow >= layout.rowEnd) return null;
   const fromC = Math.min(anchor.fromCol, Math.max(0, layout.colXs.length - 1));
   const fromR = Math.max(0, anchor.fromRow - layout.rowStart);
+  const fromW = layout.colWidths[fromC] ?? 0;
   const x = layout.colXs[fromC] ?? 42;
   const y = layout.rowYs[fromR] ?? 60;
   if (anchor.widthPx && anchor.heightPx) {
-    return { x, y, width: Math.max(minW, anchor.widthPx), height: Math.max(minH, anchor.heightPx) };
+    const rtl = layout.colXs.length >= 2 && (layout.colXs[0] ?? 0) > (layout.colXs[1] ?? 0);
+    const width = Math.max(minW, anchor.widthPx);
+    const drawX = rtl ? x + fromW - width : x;
+    return { x: drawX, y, width, height: Math.max(minH, anchor.heightPx) };
   }
   const toC = Math.min(anchor.toCol, Math.max(0, layout.colXs.length - 1));
   const toR = Math.min(layout.rowYs.length - 1, anchor.toRow - layout.rowStart);
-  const endX = (layout.colXs[toC] ?? x + 104) + (layout.colWidths[toC] ?? 0);
+  const x1 = Math.min(x, layout.colXs[toC] ?? x);
+  const x2 = Math.max(x + fromW, (layout.colXs[toC] ?? x + 104) + (layout.colWidths[toC] ?? 0));
   const endY = (layout.rowYs[toR] ?? y + 26) + (layout.rowHeights[toR] ?? 0);
-  return { x, y, width: Math.max(minW, endX - x), height: Math.max(minH, endY - y) };
+  return { x: x1, y, width: Math.max(minW, x2 - x1), height: Math.max(minH, endY - y) };
 }
 
 export function computeXlsxOverflowWidth(
