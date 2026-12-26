@@ -47,3 +47,40 @@ fn parses_pptx_groups_and_connectors() {
     assert!(json.contains("\"srcRect\"") || !json.contains("src_rect"));
     assert!(json.contains("\"strokeColor\":\"#FF0000\""));
 }
+
+#[test]
+fn ignores_ext_lst_uri_tags_and_skips_hidden_shapes() {
+    let xml = r#"<p:sld><p:cSld><p:spTree>
+      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="2" name="Table 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="127000" y="127000"/><a:ext cx="5080000" cy="1270000"/></p:xfrm>
+        <a:graphic><a:graphicData><a:tbl>
+          <a:tblGrid><a:gridCol w="2032000"><a:extLst><a:ext uri="{9D8B030D-6E8A-4147-A177-3AD203B41FA5}"><a16:colId val="1"/></a:ext></a:extLst></a:gridCol></a:tblGrid>
+          <a:tr h="370840"><a:tc><a:txBody><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+        </a:tbl></a:graphicData></a:graphic>
+      </p:graphicFrame>
+      <p:pic>
+        <p:nvPicPr><p:cNvPr id="3" name="Img"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></a:xfrm><a:extLst><a:ext uri="{1111}"/></a:extLst></p:spPr>
+      </p:pic>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="4" name="Secret" hidden="1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm></p:spPr>
+        <p:txBody><a:p><a:r><a:t>HIDDEN</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:cxnSp>
+        <p:nvCxnSpPr><p:cNvPr id="5" name="HiddenLine" hidden="1"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="0"/></a:xfrm></p:spPr>
+      </p:cxnSp>
+    </p:spTree></p:cSld></p:sld>"#;
+    let slide = parse_pptx_stream_xml(0, xml).expect("slide");
+    assert_eq!(slide.tables.len(), 1);
+    assert!((slide.tables[0].width - 400.0).abs() < 0.01);
+    assert!((slide.tables[0].height - 100.0).abs() < 0.01);
+    assert_eq!(slide.images.len(), 1);
+    assert!((slide.images[0].width - 200.0).abs() < 0.01);
+    assert!((slide.images[0].height - 100.0).abs() < 0.01);
+    assert_eq!(slide.text_boxes.len(), 0);
+    assert_eq!(slide.connectors.len(), 0);
+}
