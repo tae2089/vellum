@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import type { PptxGradientFill, PptxGradientStop } from "./pptx-types.js";
 
 export type PptxThemeColors = Map<string, string>;
 
@@ -23,6 +24,90 @@ function normalizeHex(val: string | null): string | null {
   return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toLowerCase()}` : null;
 }
 
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hue2rgb(p: number, q: number, tRaw: number): number {
+  let t = tRaw;
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function readColorModifier(body: string, tag: string): number | null {
+  const block = matchTagBlocks(body, tag)[0];
+  if (!block) return null;
+  const raw = getXmlAttr(block.header, "val");
+  const n = raw !== null ? Number.parseFloat(raw) : Number.NaN;
+  return Number.isFinite(n) ? n / 100000 : null;
+}
+
+/** Applies OOXML `lumMod`, `lumOff`, `tint`, `shade`, and `alpha` color transforms (#1456, #1572). */
+function applyColorModifiers(baseHex: string, body: string): string {
+  const r0 = Number.parseInt(baseHex.slice(1, 3), 16) / 255;
+  const g0 = Number.parseInt(baseHex.slice(3, 5), 16) / 255;
+  const b0 = Number.parseInt(baseHex.slice(5, 7), 16) / 255;
+  let r = r0;
+  let g = g0;
+  let b = b0;
+  const lumMod = readColorModifier(body, "a:lumMod");
+  const lumOff = readColorModifier(body, "a:lumOff");
+  if (lumMod !== null || lumOff !== null) {
+    const [h, s, l] = rgbToHsl(r, g, b);
+    const nextL = clamp01(l * (lumMod ?? 1) + (lumOff ?? 0));
+    [r, g, b] = hslToRgb(h, s, nextL);
+  }
+  const shade = readColorModifier(body, "a:shade");
+  if (shade !== null) {
+    const f = clamp01(shade);
+    r *= f;
+    g *= f;
+    b *= f;
+  }
+  const tint = readColorModifier(body, "a:tint");
+  if (tint !== null) {
+    const f = clamp01(tint);
+    r = r * f + (1 - f);
+    g = g * f + (1 - f);
+    b = b * f + (1 - f);
+  }
+  const r8 = Math.round(clamp01(r) * 255);
+  const g8 = Math.round(clamp01(g) * 255);
+  const b8 = Math.round(clamp01(b) * 255);
+  const alpha = readColorModifier(body, "a:alpha");
+  if (alpha !== null && alpha < 1 - 1e-4) {
+    const a = Number(clamp01(alpha).toFixed(4));
+    return `rgba(${r8}, ${g8}, ${b8}, ${a})`;
+  }
+  const hex = (v: number) => v.toString(16).padStart(2, "0");
+  return `#${hex(r8)}${hex(g8)}${hex(b8)}`;
+}
+
 function parseColorMap(masterXml: string | undefined, theme: PptxThemeColors): void {
   const defaults: ReadonlyArray<readonly [string, string]> = [
     ["bg1", "lt1"],
@@ -40,7 +125,7 @@ function parseColorMap(masterXml: string | undefined, theme: PptxThemeColors): v
   }
 }
 
-/** Parses `ppt/theme/theme1.xml` `<a:clrScheme>` and master `<p:clrMap>` into a lowercase color lookup. */
+/** Parses `ppt/theme/themeN.xml` `<a:clrScheme>` and master `<p:clrMap>` into a lowercase color lookup. */
 export function parseThemeColors(themeXml: string, masterXml?: string): PptxThemeColors {
   const theme: PptxThemeColors = new Map(DEFAULT_THEME_COLORS);
   const scheme = matchTagBlocks(themeXml, "a:clrScheme")[0];
@@ -64,37 +149,91 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
   return theme;
 }
 
-/** Resolves `<a:srgbClr>`, `<a:schemeClr>`, or `<a:sysClr>` inside an XML fragment using the theme. */
+/** Resolves `<a:srgbClr>`, `<a:schemeClr>`, or `<a:sysClr>` with color modifiers (`lumMod`/`lumOff`/`tint`/`shade`/`alpha`). */
 export function resolveDrawingColor(xml: string, theme: PptxThemeColors): string | null {
   const srgb = matchTagBlocks(xml, "a:srgbClr")[0];
   const srgbHex = normalizeHex(srgb ? getXmlAttr(srgb.header, "val") : null);
-  if (srgbHex) return srgbHex;
+  if (srgb && srgbHex) return applyColorModifiers(srgbHex, srgb.body);
   const scheme = matchTagBlocks(xml, "a:schemeClr")[0];
   const schemeVal = scheme ? getXmlAttr(scheme.header, "val")?.toLowerCase() : null;
-  if (schemeVal) {
+  if (scheme && schemeVal) {
     const mapped = theme.get(schemeVal);
-    if (mapped) return mapped;
+    if (mapped) return applyColorModifiers(mapped, scheme.body);
   }
   const sys = matchTagBlocks(xml, "a:sysClr")[0];
-  return normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
+  const sysHex = normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
+  return sys && sysHex ? applyColorModifiers(sysHex, sys.body) : null;
 }
 
-/** Extracts slide/layout/master background color, returning `null` when absent so callers can cascade. */
-export function parseSlideBackground(xml: string, theme: PptxThemeColors): string | null {
+/** Extracts `<a:gradFill>` stops and linear angle (#1456). */
+export function parseGradientFill(xml: string, theme: PptxThemeColors): PptxGradientFill | null {
+  const grad = matchTagBlocks(xml, "a:gradFill")[0];
+  if (!grad) return null;
+  const stops: PptxGradientStop[] = [];
+  for (const gs of matchTagBlocks(grad.body, "a:gs")) {
+    const posRaw = getXmlAttr(gs.header, "pos");
+    const posNum = posRaw !== null ? Number.parseFloat(posRaw) : 0;
+    const color = resolveDrawingColor(gs.body, theme);
+    if (color) stops.push({ pos: clamp01(Number.isFinite(posNum) ? posNum / 100000 : 0), color });
+  }
+  if (stops.length === 0) return null;
+  stops.sort((a, b) => a.pos - b.pos);
+  const lin = matchTagBlocks(grad.body, "a:lin")[0];
+  const angRaw = lin ? getXmlAttr(lin.header, "ang") : null;
+  const angNum = angRaw !== null ? Number.parseFloat(angRaw) : 0;
+  const angleDeg = Number.isFinite(angNum) ? angNum / 60000 : 0;
+  return { angleDeg, stops };
+}
+
+/** Extracts `<a:blip r:embed="..."/>` media path from a fragment containing `<a:blipFill>` (#1475). */
+export function parseBlipFillImagePath(
+  xml: string,
+  rels: ReadonlyMap<string, string> | undefined,
+): string | undefined {
+  if (!rels) return undefined;
+  const blipFill = matchTagBlocks(xml, "a:blipFill")[0];
+  if (!blipFill) return undefined;
+  const blip = matchTagBlocks(blipFill.body, "a:blip")[0];
+  const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
+  return rId ? rels.get(rId) : undefined;
+}
+
+export interface PptxBackgroundStyle {
+  color?: string;
+  gradient?: PptxGradientFill;
+  imagePath?: string;
+}
+
+/** Extracts slide/layout/master background solid color, gradient, or picture fill (#1456, #1475). */
+export function parseSlideBackgroundRich(
+  xml: string,
+  theme: PptxThemeColors,
+  rels?: ReadonlyMap<string, string>,
+): PptxBackgroundStyle | null {
   const bg = matchTagBlocks(xml, "p:bg")[0];
   if (!bg) return null;
   const bgPr = matchTagBlocks(bg.body, "p:bgPr")[0];
   if (bgPr) {
     if (matchTagBlocks(bgPr.body, "a:noFill").length > 0) return null;
+    const imagePath = parseBlipFillImagePath(bgPr.body, rels);
+    if (imagePath) return { imagePath };
     const solid = matchTagBlocks(bgPr.body, "a:solidFill")[0];
-    if (solid) return resolveDrawingColor(solid.body, theme);
-    const grad = matchTagBlocks(bgPr.body, "a:gradFill")[0];
-    if (grad) {
-      const stop = matchTagBlocks(grad.body, "a:gs")[0];
-      if (stop) return resolveDrawingColor(stop.body, theme);
+    if (solid) {
+      const color = resolveDrawingColor(solid.body, theme);
+      return color ? { color } : null;
     }
+    const gradient = parseGradientFill(bgPr.body, theme);
+    if (gradient) return { color: gradient.stops[0]?.color, gradient };
   }
   const bgRef = matchTagBlocks(bg.body, "p:bgRef")[0];
-  if (bgRef) return resolveDrawingColor(bgRef.body, theme);
+  if (bgRef) {
+    const color = resolveDrawingColor(bgRef.body, theme);
+    return color ? { color } : null;
+  }
   return null;
+}
+
+/** Extracts slide/layout/master background color, returning `null` when absent so callers can cascade. */
+export function parseSlideBackground(xml: string, theme: PptxThemeColors): string | null {
+  return parseSlideBackgroundRich(xml, theme)?.color ?? null;
 }

@@ -27,6 +27,16 @@ export interface PptxBoxInsets {
   bottom: number;
 }
 
+export interface PptxGradientStop {
+  pos: number;
+  color: string;
+}
+
+export interface PptxGradientFill {
+  angleDeg: number;
+  stops: PptxGradientStop[];
+}
+
 export interface PptxTextBox {
   x: number;
   y: number;
@@ -34,8 +44,11 @@ export interface PptxTextBox {
   height: number;
   paragraphs: PptxParagraph[];
   fillColor?: string;
+  fillGradient?: PptxGradientFill;
+  fillImagePath?: string;
   strokeColor?: string;
   strokeWidth?: number;
+  dashStyle?: string;
   shapeType?: string;
   rot?: number;
   flipH?: boolean;
@@ -52,6 +65,7 @@ export interface PptxConnector {
   height: number;
   strokeColor: string;
   strokeWidth: number;
+  dashStyle?: string;
   rot?: number;
   flipH?: boolean;
   flipV?: boolean;
@@ -118,6 +132,8 @@ export interface PptxSlide {
   slideIndex: number;
   title: string;
   backgroundColor: string;
+  backgroundGradient?: PptxGradientFill;
+  backgroundImagePath?: string;
   textBoxes: PptxTextBox[];
   images: PptxImage[];
   tables: PptxTable[];

@@ -139,7 +139,7 @@ function parseShapeBox(
   group?: GroupTransform | null,
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme);
+  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels);
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml),
     group,
@@ -168,7 +168,9 @@ function parseShapeBox(
         .filter((p): p is PptxParagraph => p !== null)
     : [];
   const hasVisibleText = paragraphs.some((p) => p.text.trim().length > 0);
-  if (!hasVisibleText && !style.fillColor && !style.strokeColor) return null;
+  if (!hasVisibleText && !style.fillColor && !style.strokeColor && !style.fillImagePath) {
+    return null;
+  }
   return {
     ...box,
     paragraphs: hasVisibleText ? paragraphs : [],
@@ -221,22 +223,31 @@ function walkGraphicFrame(
     const chItem: PptxChart = { ...box, chart };
     out.charts.push(chItem);
     out.elements.push({ kind: "chart", item: chItem });
-  } else {
-    const tb: PptxTextBox = {
-      ...box,
-      paragraphs: [
-        {
-          text: "[Unsupported graphic element]",
-          fontSize: 11,
-          bold: false,
-          color: "#64748b",
-          align: "center",
-        },
-      ],
-    };
-    out.textBoxes.push(tb);
-    out.elements.push({ kind: "textBox", item: tb });
+    return;
   }
+  const fallbackBlip = matchTagBlocks(body, "a:blip")[0];
+  const fallbackRid = fallbackBlip ? getXmlAttr(fallbackBlip.header, "r:embed") : null;
+  const fallbackMedia = fallbackRid ? ctx.rels.get(fallbackRid) : undefined;
+  if (fallbackMedia) {
+    const img: PptxImage = { ...box, mediaPath: fallbackMedia };
+    out.images.push(img);
+    out.elements.push({ kind: "image", item: img });
+    return;
+  }
+  const tb: PptxTextBox = {
+    ...box,
+    paragraphs: [
+      {
+        text: "[Unsupported graphic element]",
+        fontSize: 11,
+        bold: false,
+        color: "#64748b",
+        align: "center",
+      },
+    ],
+  };
+  out.textBoxes.push(tb);
+  out.elements.push({ kind: "textBox", item: tb });
 }
 
 function parseSrcRect(body: string): PptxImage["srcRect"] | undefined {
@@ -245,13 +256,15 @@ function parseSrcRect(body: string): PptxImage["srcRect"] | undefined {
   const read = (attr: string) => {
     const raw = getXmlAttr(m[1] ?? "", attr);
     const n = raw !== null ? Number.parseInt(raw, 10) : 0;
-    return Number.isFinite(n) ? Math.max(0, Math.min(0.49, n / 100000)) : 0;
+    return Number.isFinite(n) ? n / 100000 : 0;
   };
   const l = read("l");
   const t = read("t");
   const r = read("r");
   const b = read("b");
-  return l > 0 || t > 0 || r > 0 || b > 0 ? { l, t, r, b } : undefined;
+  // Allow crops >=50% and negative insets as long as visible span stays positive (#1475).
+  if (l + r >= 1 || t + b >= 1) return undefined;
+  return l !== 0 || t !== 0 || r !== 0 || b !== 0 ? { l, t, r, b } : undefined;
 }
 
 function walkPicture(

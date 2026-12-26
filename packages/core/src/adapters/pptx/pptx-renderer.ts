@@ -1,6 +1,14 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import {
+  applyLineDash,
+  collectSlideMediaPaths,
+  drawImageWithSrcRect,
+  drawPresetShapePath,
+  drawSlideBackground,
+  resolveLinearGradientFill,
+} from "./pptx-geometry.js";
 import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
 import type {
   PptxConnector,
@@ -11,60 +19,79 @@ import type {
 } from "./pptx-types.js";
 import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
-function drawShapePath(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
-  const { x, y, width, height, shapeType } = box;
-  ctx.beginPath();
-  if (shapeType === "ellipse") {
-    ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, Math.PI * 2);
-  } else if (shapeType === "roundRect" && typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, width, height, Math.min(8, width / 6, height / 6));
-  } else if (shapeType === "triangle") {
-    ctx.moveTo(x + width / 2, y);
-    ctx.lineTo(x + width, y + height);
-    ctx.lineTo(x, y + height);
-    ctx.closePath();
-  } else {
-    ctx.rect(x, y, width, height);
-  }
-}
-
-function drawShapeBackground(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
-  if (!box.fillColor && !box.strokeColor) return;
+function drawShapeBackground(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+): void {
+  if (!box.fillColor && !box.fillGradient && !box.fillImagePath && !box.strokeColor) return;
   ctx.save();
-  drawShapePath(ctx, box);
-  if (box.fillColor) {
+  drawPresetShapePath(ctx, box);
+  const fillBmp = box.fillImagePath ? bitmapByPath.get(box.fillImagePath) : undefined;
+  if (fillBmp) {
+    ctx.save();
+    if (typeof ctx.clip === "function") ctx.clip();
+    ctx.drawImage(fillBmp, box.x, box.y, box.width, box.height);
+    ctx.restore();
+  } else if (box.fillGradient) {
+    ctx.fillStyle = resolveLinearGradientFill(
+      ctx,
+      box.fillGradient,
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+    );
+    ctx.fill();
+  } else if (box.fillColor) {
     ctx.fillStyle = box.fillColor;
     ctx.fill();
   }
   if (box.strokeColor) {
+    const sw = box.strokeWidth ?? 1;
     ctx.strokeStyle = box.strokeColor;
-    ctx.lineWidth = box.strokeWidth ?? 1;
+    ctx.lineWidth = sw;
+    applyLineDash(ctx, box.dashStyle, sw);
     ctx.stroke();
   }
   ctx.restore();
 }
 
-function drawTextBox(ctx: CanvasRenderingContext2D, box: PptxTextBox, fontStack: string): void {
-  drawShapeBackground(ctx, box);
-  if (box.paragraphs.length === 0) return;
+function drawBoxTextLines(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  fontStack: string,
+): void {
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (const line of layoutPptxTextBoxLines(box)) {
     if (line.listMarker && line.markerX !== undefined) {
-      const mSize = line.runs[0]?.fontSize ?? 14;
-      ctx.font = `400 ${mSize}px ${fontStack}`;
+      ctx.font = `400 ${line.runs[0]?.fontSize ?? 14}px ${fontStack}`;
       ctx.fillStyle = line.runs[0]?.color ?? "#0f172a";
       ctx.fillText(line.listMarker, line.markerX, line.y);
     }
     let runX = line.x;
     for (const run of line.runs) {
-      const stylePrefix = run.italic ? "italic " : "";
-      ctx.font = `${stylePrefix}${run.bold ? "700" : "400"} ${run.fontSize}px ${fontStack}`;
+      ctx.font = `${run.italic ? "italic " : ""}${run.bold ? "700" : "400"} ${run.fontSize}px ${fontStack}`;
       ctx.fillStyle = run.color;
       ctx.fillText(run.text, runX, line.y);
       runX += typeof ctx.measureText === "function" ? ctx.measureText(run.text).width : run.width;
     }
   }
+}
+
+function drawTextBox(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  fontStack: string,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+): void {
+  // Apply flipH/flipV only to shape geometry, never mirroring text glyphs (#1573).
+  withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath));
+  if (box.paragraphs.length === 0) return;
+  withBoxTransform(ctx, { ...box, flipH: false, flipV: false }, () =>
+    drawBoxTextLines(ctx, box, fontStack),
+  );
 }
 
 function transformLineRect(
@@ -224,6 +251,7 @@ function drawConnector(ctx: CanvasRenderingContext2D, conn: PptxConnector): void
     ctx.save();
     ctx.strokeStyle = conn.strokeColor;
     ctx.lineWidth = conn.strokeWidth;
+    applyLineDash(ctx, conn.dashStyle, conn.strokeWidth);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -243,21 +271,15 @@ function drawElement(
   fontStack: string,
 ): void {
   if (el.kind === "textBox") {
-    withBoxTransform(ctx, el.item, () => drawTextBox(ctx, el.item, fontStack));
+    drawTextBox(ctx, el.item, fontStack, bitmapByPath);
   } else if (el.kind === "connector") {
     drawConnector(ctx, el.item);
   } else if (el.kind === "image") {
     const bmp = bitmapByPath.get(el.item.mediaPath);
     const crop = el.item.srcRect;
     withBoxTransform(ctx, el.item, () => {
-      if (bmp && crop) {
-        const sx = bmp.width * crop.l;
-        const sy = bmp.height * crop.t;
-        const sw = Math.max(1, bmp.width * (1 - crop.l - crop.r));
-        const sh = Math.max(1, bmp.height * (1 - crop.t - crop.b));
-        ctx.drawImage(bmp, sx, sy, sw, sh, el.item.x, el.item.y, el.item.width, el.item.height);
-      } else if (bmp) {
-        ctx.drawImage(bmp, el.item.x, el.item.y, el.item.width, el.item.height);
+      if (bmp) {
+        drawImageWithSrcRect(ctx, bmp, el.item.x, el.item.y, el.item.width, el.item.height, crop);
       } else
         drawMissingImagePlaceholder(
           ctx,
@@ -298,8 +320,7 @@ function drawLegacySlideOrder(
     });
   }
   for (const conn of slide.connectors ?? []) drawConnector(ctx, conn);
-  for (const box of slide.textBoxes)
-    withBoxTransform(ctx, box, () => drawTextBox(ctx, box, fontStack));
+  for (const box of slide.textBoxes) drawTextBox(ctx, box, fontStack, bitmapByPath);
 }
 
 export async function renderPptxSlideToCanvas(
@@ -332,10 +353,8 @@ export async function renderPptxSlideToCanvas(
 
   const bitmapByPath = new Map<string, ImageBitmap | null>();
   await Promise.all(
-    slide.images.map(async (img) => {
-      if (!bitmapByPath.has(img.mediaPath)) {
-        bitmapByPath.set(img.mediaPath, await getBitmap(img.mediaPath, pres, bitmapCache));
-      }
+    collectSlideMediaPaths(slide).map(async (path) => {
+      bitmapByPath.set(path, await getBitmap(path, pres, bitmapCache));
     }),
   );
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
@@ -347,6 +366,7 @@ export async function renderPptxSlideToCanvas(
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.scale(options.scale * dpr, options.scale * dpr);
   ctx.translate(-pres.slideWidthPt / 2, -pres.slideHeightPt / 2);
+  drawSlideBackground(ctx, slide, pres, bitmapByPath);
 
   if (slide.elements?.length) {
     for (const el of slide.elements) drawElement(ctx, el, bitmapByPath, fontStack);
