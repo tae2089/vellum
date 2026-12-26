@@ -1,9 +1,9 @@
 import { parseTrueTypeMetrics } from "./adapters/docx/docx-pdf-font.js";
 import { assertPdfObjectNumber, parseRewriteObjects } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { zlibInflateSync } from "./pdf-flate-inflate.js";
+import { PdfFontMappings } from "./pdf-font-mappings.js";
 import { splitObjectStream } from "./pdf-object-parser.js";
-import { decodeLatin1Fast, decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface EmbedUnembeddedFontsResult {
   bytes: Uint8Array;
@@ -38,9 +38,10 @@ function makeStreamBytes(id: number, dict: string, data: Uint8Array): Uint8Array
   return buf;
 }
 
-function isFontUnembedded(dict: string): boolean {
-  if (!/\/Type\s*\/Font\b/.test(dict) || /\/Subtype\s*\/Type3\b/.test(dict)) return false;
-  return !/\/FontFile[23]?\b/.test(dict);
+function hasFontFile(dict: string, objMap: ReadonlyMap<number, string>): boolean {
+  const ref = /\/FontDescriptor\s+(\d+)\s+\d+\s+R\b/.exec(dict)?.[1];
+  const descriptor = ref ? (objMap.get(Number(ref)) ?? "") : dict;
+  return /\/FontFile[23]?\b/.test(descriptor);
 }
 
 function buildCidToGidBytes(cidToGid: ReadonlyMap<number, number>): Uint8Array {
@@ -84,51 +85,6 @@ function buildIdentityUcs2ToUnicodeCMap(): Uint8Array {
   return encodeRawLatin1(body);
 }
 
-function parseBfCharSection(body: string, out: Map<number, number>): void {
-  for (const m of body.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-    const cid = Number.parseInt(m[1] ?? "", 16);
-    const uni = Number.parseInt(m[2] ?? "", 16);
-    if (Number.isFinite(cid) && Number.isFinite(uni) && (m[2] ?? "").length <= 4) {
-      out.set(cid, uni);
-    }
-  }
-}
-
-function parseBfRangeSection(body: string, out: Map<number, number>): void {
-  for (const m of body.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-    const start = Number.parseInt(m[1] ?? "", 16);
-    const end = Number.parseInt(m[2] ?? "", 16);
-    let uni = Number.parseInt(m[3] ?? "", 16);
-    if (end >= start && end - start <= 0xffff && Number.isFinite(uni)) {
-      for (let cid = start; cid <= end; cid++) out.set(cid, uni++);
-    }
-  }
-}
-
-function parseToUnicodeMap(
-  origDict: string,
-  objMap: ReadonlyMap<number, string>,
-  rawStreamMap: ReadonlyMap<number, Uint8Array>,
-): Map<number, number> | null {
-  const ref = /\/ToUnicode\s+(\d+)\s+\d+\s+R\b/.exec(origDict)?.[1];
-  if (!ref) return null;
-  const id = Number.parseInt(ref, 10);
-  const dict = objMap.get(id) ?? "";
-  const raw = rawStreamMap.get(id);
-  if (!raw) return null;
-  const textBytes = /\/Filter\s*\/FlateDecode\b/.test(dict) ? zlibInflateSync(raw) : raw;
-  if (!textBytes) return null;
-  const cmapText = decodeRawLatin1(textBytes);
-  const out = new Map<number, number>();
-  for (const blk of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
-    parseBfCharSection(blk[1] ?? "", out);
-  }
-  for (const blk of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-    parseBfRangeSection(blk[1] ?? "", out);
-  }
-  return out.size > 0 ? out : null;
-}
-
 function getType0Encoding(dict: string): "ucs2" | "identity" | "other" {
   if (!/\/Subtype\s*\/Type0\b/.test(dict)) return "other";
   if (/\/Encoding\s*\/(?:UniKS-UCS2-H|UniGB-UCS2-H|UniJIS-UCS2-H)\b/.test(dict)) return "ucs2";
@@ -158,12 +114,11 @@ interface FontAllocCtx {
 function buildIdentityCidMapId(
   origDict: string,
   ttfCmap: ReadonlyMap<number, number>,
-  objMap: ReadonlyMap<number, string>,
-  rawStreamMap: ReadonlyMap<number, Uint8Array>,
+  mappings: PdfFontMappings,
   alloc: FontAllocCtx,
   newObjects: IncrementalPdfObject[],
 ): number | null {
-  const cidToUni = parseToUnicodeMap(origDict, objMap, rawStreamMap);
+  const cidToUni = mappings.read(origDict);
   if (!cidToUni) return null;
   const cidToGid = new Map<number, number>();
   for (const [cid, uni] of cidToUni.entries()) {
@@ -183,11 +138,16 @@ function processType0Font(
   objNum: number,
   origDict: string,
   objMap: ReadonlyMap<number, string>,
-  rawStreamMap: ReadonlyMap<number, Uint8Array>,
+  mappings: PdfFontMappings,
   alloc: FontAllocCtx,
   newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
+  const descId = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(origDict)?.[1];
+  const cidObjNum = descId ? Number.parseInt(descId, 10) : 0;
+  const cidDict = objMap.get(cidObjNum);
+  if (!cidDict || hasFontFile(cidDict, objMap)) return 0;
+
   const encKind = getType0Encoding(origDict);
   if (encKind === "other") {
     warnings.push(`Font object ${objNum}: unsupported Type0 CMap left unembedded.`);
@@ -198,11 +158,6 @@ function processType0Font(
     warnings.push(`Font object ${objNum}: font bytes are not parseable TrueType; Type0 skipped.`);
     return 0;
   }
-  const descId = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(origDict)?.[1];
-  const cidObjNum = descId ? Number.parseInt(descId, 10) : 0;
-  const cidDict = objMap.get(cidObjNum);
-  if (!cidDict) return 0;
-
   let mapId: number | null = null;
   if (encKind === "ucs2") {
     mapId = alloc.ensureUcs2CidMap();
@@ -212,7 +167,7 @@ function processType0Font(
     nextType0 = nextType0.replace(/>>\s*$/, ` /Encoding /Identity-H${toUniPatch} >>`);
     alloc.rewriteFont(objNum, nextType0);
   } else {
-    mapId = buildIdentityCidMapId(origDict, ttf.cmap, objMap, rawStreamMap, alloc, newObjects);
+    mapId = buildIdentityCidMapId(origDict, ttf.cmap, mappings, alloc, newObjects);
     if (mapId === null) {
       warnings.push(
         `Font object ${objNum}: Identity-H font lacks /ToUnicode mapping; skipped to avoid garbled glyphs.`,
@@ -235,17 +190,16 @@ function processSingleFontEntry(
   objNum: number,
   origDict: string,
   objMap: ReadonlyMap<number, string>,
-  rawStreamMap: ReadonlyMap<number, Uint8Array>,
+  mappings: PdfFontMappings,
   alloc: FontAllocCtx,
   newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
-  if (!isFontUnembedded(origDict)) return 0;
-  const descRef = /\/FontDescriptor\s+(\d+)\s+\d+\s+R/.exec(origDict)?.[1];
-  if (descRef && /\/FontFile[23]?\b/.test(objMap.get(Number.parseInt(descRef, 10)) ?? "")) return 0;
+  if (!/\/Type\s*\/Font\b/.test(origDict) || /\/Subtype\s*\/Type3\b/.test(origDict)) return 0;
+  if (hasFontFile(origDict, objMap)) return 0;
 
   if (/\/Subtype\s*\/Type0\b/.test(origDict)) {
-    return processType0Font(objNum, origDict, objMap, rawStreamMap, alloc, newObjects, warnings);
+    return processType0Font(objNum, origDict, objMap, mappings, alloc, newObjects, warnings);
   }
   if (/\/Subtype\s*\/CIDFontType[02]\b/.test(origDict)) return 0;
 
@@ -360,12 +314,13 @@ export function embedUnembeddedFontsImpl(
       return identityToUniId;
     },
   };
+  const mappings = new PdfFontMappings(objMap, rawStreamMap);
   for (const [objNum, origDict] of objMap.entries()) {
     embeddedCount += processSingleFontEntry(
       objNum,
       origDict,
       objMap,
-      rawStreamMap,
+      mappings,
       alloc,
       newObjects,
       warnings,

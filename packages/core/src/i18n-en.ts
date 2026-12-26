@@ -43,6 +43,8 @@ export const enMessages: VellumMessages = {
       "PDF layers and attachments could not be read. You can still view the document.",
     PDF_STRUCTURE_LIMIT_EXCEEDED:
       "The operation stopped because the PDF structure is too deeply nested. The original file is unchanged.",
+    PDF_FONT_MAPPING_LIMIT_EXCEEDED:
+      "A character code is outside the supported range or the document's font mappings exceed the processing limit. Font embedding and PDF/A conversion stopped. The original file is unchanged.",
     PDF_DATA_LIMIT_EXCEEDED:
       "The operation stopped because PDF objects or XFA form data exceeded the processing limit.",
     HWP_PAGE_LIMIT:
