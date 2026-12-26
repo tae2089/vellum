@@ -37,35 +37,44 @@ export function dispatchXfdfExport(host: EventTarget, xfdf: string): void {
   downloadBlob(xfdf, "application/vnd.adobe.xfdf", "annotations.xfdf");
 }
 
-export function dispatchPdfSave(host: EventTarget, bytes: Uint8Array, title?: string): void {
-  host.dispatchEvent(
-    new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
-  );
-  downloadBlob(new Uint8Array(bytes), "application/pdf", buildSavedFileName(title));
+type PdfCopy = "edited" | "flattened" | "encrypted" | { pageIndex: number };
+
+interface DownloadContext {
+  host: EventTarget & { genericDownloadNames?: boolean };
+  getViewerState(): { document?: { title?: string } | null };
+}
+
+function copyName(title: string | undefined, copy: PdfCopy): string {
+  if (typeof copy === "string") return buildSavedFileName(title);
+  const base = (title || "document").replace(/\.pdf$/i, "");
+  return buildSavedFileName(`${base}-p${copy.pageIndex + 1}.pdf`);
 }
 
 export async function runPdfSave(
-  host: EventTarget,
+  ctx: DownloadContext,
   getBytes: () => Promise<Uint8Array>,
-  title: string | undefined,
+  copy: PdfCopy,
   onError: (err: unknown) => void,
+  genericAtClick = false,
 ): Promise<void> {
   try {
-    dispatchPdfSave(host, await getBytes(), title);
+    // Use the original document's title only if both ends of the save allow it.
+    const generic = genericAtClick || ctx.host.genericDownloadNames;
+    const title = generic ? undefined : ctx.getViewerState()?.document?.title;
+    const bytes = await getBytes();
+    ctx.host.dispatchEvent(
+      new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
+    );
+    const fileName =
+      generic || ctx.host.genericDownloadNames
+        ? typeof copy === "string"
+          ? `${copy}.pdf`
+          : "extracted.pdf"
+        : copyName(title, copy);
+    downloadBlob(new Uint8Array(bytes), "application/pdf", fileName);
   } catch (err) {
     onError(err);
   }
-}
-
-export async function runExtractPage(
-  host: EventTarget,
-  extract: (indices: number[]) => Promise<Uint8Array>,
-  pageIndex: number,
-  title: string | undefined,
-  onError: (err: unknown) => void,
-): Promise<void> {
-  const base = (title || "document").replace(/\.pdf$/i, "");
-  await runPdfSave(host, () => extract([pageIndex]), `${base}-p${pageIndex + 1}.pdf`, onError);
 }
 
 // A native file chooser can outlive a document replacement and a Lit rerender.

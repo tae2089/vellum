@@ -38,7 +38,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   onLayerToggle: (id: string, visible: boolean) => void;
   onLayerShowAll: () => void;
   onLayerHideAll: () => void;
-  onEncryptSave: (options: PdfEncryptionOptions, include?: boolean) => void;
+  onEncryptSave: (options: PdfEncryptionOptions, include?: boolean, generic?: boolean) => void;
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
@@ -75,15 +75,15 @@ export interface ViewerShellHost extends ViewerToolsState {
   pickFile: (selector: string) => void;
   loadDocument: (source: DocumentSource) => Promise<void>;
   mergeDocument: (source: DocumentSource) => Promise<void>;
-  savePdf: (include?: boolean) => void;
-  flattenPdf: () => void;
+  savePdf: (include?: boolean, generic?: boolean) => void;
+  flattenPdf: (generic?: boolean) => void;
   goToPage: (pageNumber: number) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   triggerRerender: () => void;
   handleFitWidth: () => void;
   handleFitPage: () => void;
   setViewMode: (mode: ViewMode) => void;
-  extractPage: (pageIndex: number) => void;
+  extractPage: (pageIndex: number, generic?: boolean) => void;
   onZoomChange?: (delta: number) => void;
   redactMatches: () => void;
   runSearch: (startAt?: "first" | "last") => Promise<void>;
@@ -133,7 +133,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onLayerToggle: host.onLayerToggle,
     onLayerShowAll: host.onLayerShowAll,
     onLayerHideAll: host.onLayerHideAll,
-    onEncryptSave: (opts, _, include) => host.onEncryptSave(opts, include),
+    onEncryptSave: (opts, _, include, generic) => host.onEncryptSave(opts, include, generic),
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     loadErrorNotice: host.loadErrorNotice,
@@ -172,14 +172,14 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       const file = takeEditFile(e, host);
       if (file) void host.mergeDocument(file);
     },
-    onSavePdf: (_, include) => host.savePdf(include),
-    onFlattenPdf: host.flattenPdf,
+    onSavePdf: (_, include, generic) => host.savePdf(include, generic),
+    onFlattenPdf: (_, generic) => host.flattenPdf(generic),
     onDropFile: (file) => void host.loadDocument(file),
     onGoToPage: host.goToPage,
     onRotatePage: (p) => void host.runPageMutation(() => host.engine.rotatePage(p, 90)),
     onMovePage: (from, to) => void host.runPageMutation(() => host.engine.movePage(from, to)),
     onDeletePage: (p) => void host.runPageMutation(() => host.engine.deletePage(p)),
-    onExtractPage: host.extractPage,
+    onExtractPage: (page, _, generic) => host.extractPage(page, generic),
     onZoomChange: (d) => host.onZoomChange?.(d),
     onFitWidth: host.handleFitWidth,
     onFitPage: host.handleFitPage,

@@ -96,10 +96,9 @@ export class VellumWorkspaceElement extends ViewerOptionsElement {
     if (this.hasUpdated && this.isUpdatePending) this.performUpdate();
   }
 
-  protected onLinkDomainsChange(): void {
-    // A link in an existing pane may be activated before the next workspace render.
-    for (const viewer of this.renderRoot?.querySelectorAll("vellum-viewer") ?? [])
-      viewer.allowedLinkDomains = this.allowedLinkDomains;
+  protected syncViewerOption(update: (viewer: ViewerOptionsElement) => void): void {
+    // Links and downloads can be activated before the next workspace render.
+    for (const viewer of this.renderRoot?.querySelectorAll("vellum-viewer") ?? []) update(viewer);
   }
   disconnectedCallback(): void {
     this.primary.preserveOnDisconnect();

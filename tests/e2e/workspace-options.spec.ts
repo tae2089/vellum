@@ -18,6 +18,7 @@ const restricted = {
   allowedAssetOrigins: ["https://assets.example.test"],
   trustedRootFingerprints: ["ab".repeat(32)],
   hideAddressHeaders: true,
+  genericDownloadNames: true,
   disableContextMenu: true,
   disableForms: true,
   disableTextSelection: true,
@@ -35,6 +36,7 @@ const updated = {
   allowedAssetOrigins: ["https://new.example.test"],
   trustedRootFingerprints: ["cd".repeat(32)],
   hideAddressHeaders: false,
+  genericDownloadNames: false,
   disableContextMenu: false,
   disableForms: false,
   disableTextSelection: false,
@@ -113,6 +115,7 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
       allowedAssetOrigins: viewer.allowedAssetOrigins ?? null,
       trustedRootFingerprints: viewer.trustedRootFingerprints ?? null,
       hideAddressHeaders: viewer.hideAddressHeaders,
+      genericDownloadNames: viewer.genericDownloadNames,
       disableContextMenu: viewer.disableContextMenu,
       disableForms: viewer.disableForms,
       disableTextSelection: viewer.disableTextSelection,
@@ -136,6 +139,7 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
     allowedAssetOrigins: null,
     trustedRootFingerprints: null,
     hideAddressHeaders: false,
+    genericDownloadNames: false,
     disableContextMenu: false,
     disableForms: false,
     disableTextSelection: false,
@@ -205,6 +209,28 @@ for (const [framework, url] of [
   ["React", "/"],
   ["Vue", "http://localhost:5174/"],
 ] as const) {
+  test(`${framework} updates download names in both panes before the next render (#1170)`, async ({
+    page,
+  }) => {
+    const { ws, close } = await mount(page, url, { splitMode: true });
+    try {
+      const changes = await ws.evaluate((el) => {
+        const host = el as VellumWorkspaceElement;
+        const panes = [host.getViewerElement("primary"), host.getViewerElement("secondary")];
+        return [true, false].map((enabled) => {
+          host.genericDownloadNames = enabled;
+          return panes.map((viewer) => viewer?.genericDownloadNames);
+        });
+      });
+      expect(changes).toEqual([
+        [true, true],
+        [false, false],
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
   test(`${framework} enforces limits before either pane opens a file and clears omitted options (#1535)`, async ({
     page,
   }) => {

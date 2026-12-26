@@ -60,6 +60,7 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
     options: PdfEncryptionOptions,
     trigger: HTMLButtonElement,
     includeAnnotations?: boolean,
+    generic?: boolean,
   ) => void;
   onToggleSignaturePanel: () => void;
   onToggleSidebar: () => void;

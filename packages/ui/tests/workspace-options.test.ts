@@ -43,6 +43,7 @@ describe.each(["primary", "secondary"] as const)("workspace %s viewer (#1535)", 
       allowedAdapters: ["email", "pdf-wasm"],
       disabledElements: ["annotations", "sidebar"],
       hideAddressHeaders: true,
+      genericDownloadNames: true,
       currentUser: "Reviewer",
       restrictToOwnAuthor: true,
       disableForms: true,
@@ -51,6 +52,7 @@ describe.each(["primary", "secondary"] as const)("workspace %s viewer (#1535)", 
       keepSelectedTool: true,
     } satisfies Partial<VellumWorkspaceElement>;
     const defaults = bindings(host, pane);
+    expect(defaults.genericDownloadNames).toBe(false);
     for (const key of Object.keys(options) as (keyof typeof options)[]) {
       expect(defaults).toHaveProperty(key, viewer[key]);
       Object.assign(host, { [key]: options[key] });

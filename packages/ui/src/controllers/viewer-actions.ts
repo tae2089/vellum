@@ -14,7 +14,7 @@ import {
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
-import { dispatchXfdfExport, pickViewerFile, runExtractPage, runPdfSave } from "./document-io.js";
+import { dispatchXfdfExport, pickViewerFile, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
 import { viewerPermissions } from "./viewer-permissions.js";
@@ -45,6 +45,7 @@ export interface ViewerActionContext {
     locale?: VellumLocale;
     disableForms?: boolean;
     respectPermissions?: boolean;
+    genericDownloadNames?: boolean;
     viewerState?: ViewerState;
     readOnly?: boolean;
     pdfLayerLimitExceeded?: boolean;
@@ -171,12 +172,13 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     ctx.getEngine().setZoom(zoom);
     ctx.triggerRerender("fit");
   };
-  const save = (opts?: SaveDocumentOptions) =>
+  const save = (generic?: boolean, opts?: SaveDocumentOptions) =>
     void runPdfSave(
-      ctx.host,
+      ctx,
       () => saveWithSignaturePrompt(ctx, opts),
-      ctx.getViewerState()?.document?.title,
+      opts?.flatten ? "flattened" : "edited",
       ctx.emitError,
+      generic,
     );
   // Every change publishes a new array. A later failure must skip rejected optimistic states.
   const rejectedLayers = new WeakMap<PdfLayer[], PdfLayer[]>();
@@ -264,9 +266,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     pickFile: (s) => pickViewerFile(ctx.renderRoot(), s, ctx.getEngine()),
     loadDocument: (s) => ctx.loadDocument(s),
     mergeDocument: (s) => runToolbarMutation(() => ctx.mergeDocument(s)),
-    savePdf: (include = !!ctx.annotations.annotations?.length) =>
-      save(include ? { includeAnnotations: true } : undefined),
-    flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
+    savePdf: (include = !!ctx.annotations.annotations?.length, generic) =>
+      save(generic, include ? { includeAnnotations: true } : undefined),
+    flattenPdf: (generic) => save(generic, { includeAnnotations: true, flatten: true }),
     goToPage: (p) => ctx.goToPage(p),
     runPageMutation: (op) => runToolbarMutation(() => ctx.runPageMutation(op)),
     triggerRerender: () => ctx.triggerRerender(),
@@ -281,7 +283,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     onLayerHideAll: () => {
       void applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })));
     },
-    onEncryptSave: (opts, include = !!ctx.annotations.annotations?.length) => {
+    onEncryptSave: (opts, include = !!ctx.annotations.annotations?.length, generic) => {
       if (!opts.userPassword && !opts.ownerPassword) {
         ctx.patch({ encryptNotice: "encryptPasswordRequired" });
         ctx.emitError(new VellumError("INVALID_PASSWORD", ui().encryptPasswordRequired));
@@ -289,7 +291,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       }
       ctx.patch({ encryptNotice: null });
       void runPdfSave(
-        ctx.host,
+        ctx,
         async () => {
           const bytes = await ctx.saveDocument({
             encryption: opts,
@@ -298,11 +300,12 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
           ctx.patch({ encryptNotice: "encryptSaveSuccess" });
           return bytes;
         },
-        ctx.getViewerState()?.document?.title,
+        "encrypted",
         (err) => {
           ctx.patch({ encryptNotice: "encryptSaveFailed" });
           ctx.emitError(err);
         },
+        generic,
       );
     },
     handleFitWidth: () => fit("width"),
@@ -311,14 +314,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.patch({ viewMode: m });
       ctx.triggerRerender();
     },
-    extractPage: (p) =>
-      void runExtractPage(
-        ctx.host,
-        ctx.extractPages,
-        p,
-        ctx.getViewerState()?.document?.title,
-        ctx.emitError,
-      ),
+    extractPage: (i, generic) =>
+      void runPdfSave(ctx, () => ctx.extractPages([i]), { pageIndex: i }, ctx.emitError, generic),
     redactMatches: () => {
       if (ctx.annotations.permissions?.readOnly || editBlocked()) return;
       if (ctx.search.errorCode || !ctx.search.hasSearched || !ctx.search.matches.length) return;
