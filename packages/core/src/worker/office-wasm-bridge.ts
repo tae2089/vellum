@@ -38,6 +38,8 @@ export interface WasmXlsxStreamSheet {
   cols: number;
   cells: WasmXlsxStreamCell[];
   merges: Array<{ startRow: number; startCol: number; endRow: number; endCol: number }>;
+  hiddenRows?: number[];
+  rowHeights?: Array<[number, number]>;
   truncatedCells: boolean;
   omittedCellCount: number;
 }

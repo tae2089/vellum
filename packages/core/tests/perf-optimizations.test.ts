@@ -110,10 +110,12 @@ describe("Office WASM adapter helpers", () => {
     const sheetFn = vi.fn(() =>
       heap.writeString(
         JSON.stringify({
-          rows: 1,
+          rows: 4,
           cols: 1,
           cells: [{ row: 0, col: 0, ref: "A1", value: "42", rawType: "n" }],
           merges: [],
+          hiddenRows: [1, 2],
+          rowHeights: [[0, 40]],
           truncatedCells: false,
           omittedCellCount: 0,
         }),
@@ -189,18 +191,21 @@ describe("Office WASM adapter helpers", () => {
     expect(ws?.sheet.cells.get("0:0")?.value).toBe("42");
     expect(sheetFn).toHaveBeenCalledTimes(1);
 
-    // Hidden rows bypass WASM and return null for TS fallback
-    expect(
-      tryParseXlsxSheetWithWasm(
-        "Sheet1",
-        `<worksheet><row hidden="1"/>${pad}</worksheet>`,
-        [],
-        { xfs: [], customFormats: new Map() },
-        false,
-        1000,
-        { widths: new Map(), widthRanges: [], hiddenCols: new Set(), hiddenRanges: [] },
-      ),
-    ).toBeNull();
+    // Hidden rows and custom row heights now route directly through Rust WASM
+    const summary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
+    const wsHidden = tryParseXlsxSheetWithWasm(
+      "Sheet1",
+      `<worksheet><row hidden="1"/>${pad}</worksheet>`,
+      [],
+      { xfs: [], customFormats: new Map() },
+      false,
+      1000,
+      { widths: new Map(), widthRanges: [], hiddenCols: new Set(), hiddenRanges: [] },
+      summary,
+    );
+    expect(wsHidden?.sheet.hiddenRows).toEqual(new Set([1, 2]));
+    expect(wsHidden?.sheet.rowHeights?.get(0)).toBe(40);
+    expect(summary.hiddenRowCount).toBe(2);
 
     const rels = new Map([
       ["rIdLink", { target: "https://example.com", type: "hyperlink" }],

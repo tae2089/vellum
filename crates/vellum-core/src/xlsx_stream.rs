@@ -1,7 +1,6 @@
 //! Streaming byte-slice XLSX XML parser (`sharedStrings.xml` and `sheet*.xml`).
 
-use serde::{Deserialize, Serialize};
-
+pub use crate::xlsx_stream_types::{XlsxStreamCell, XlsxStreamMerge, XlsxStreamSheet};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
@@ -11,41 +10,6 @@ pub const XLSX_MAX_COLS: u32 = 16_384;
 pub const XLSX_MAX_TOTAL_CELLS: usize = 200_000;
 pub const XLSX_MAX_MERGES_PER_SHEET: usize = 20_000;
 pub const XLSX_MAX_SHARED_STRINGS: usize = 500_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XlsxStreamCell {
-    pub row: u32,
-    pub col: u32,
-    #[serde(rename = "ref")]
-    pub cell_ref: String,
-    pub value: String,
-    pub raw_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub style_index: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub formula: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XlsxStreamMerge {
-    pub start_row: u32,
-    pub start_col: u32,
-    pub end_row: u32,
-    pub end_col: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XlsxStreamSheet {
-    pub rows: u32,
-    pub cols: u32,
-    pub cells: Vec<XlsxStreamCell>,
-    pub merges: Vec<XlsxStreamMerge>,
-    pub truncated_cells: bool,
-    pub omitted_cell_count: usize,
-}
 
 #[must_use]
 pub fn col_index_to_letters(col: u32) -> String {
@@ -246,6 +210,9 @@ struct SheetCursor {
     cell_cap: usize,
     cells: Vec<XlsxStreamCell>,
     merges: Vec<XlsxStreamMerge>,
+    hidden_rows: Vec<u32>,
+    row_heights: Vec<(u32, u32)>,
+    skip_row: bool,
     entity_budget: usize,
     current_row: u32,
     next_row: u32,
@@ -267,7 +234,21 @@ impl SheetCursor {
                 self.current_row = parsed.map_or(self.next_row, |r| r - 1);
                 self.next_row = self.current_row.saturating_add(1);
                 self.next_col = 0;
+                let hidden = find_attr(attrs_raw, "hidden")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                self.skip_row = hidden && !self_closing;
+                if hidden {
+                    self.hidden_rows.push(self.current_row);
+                } else if let Some(ht) = find_attr(attrs_raw, "ht")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|&v| v.is_finite() && v > 0.0)
+                {
+                    let px = (ht * 1.333).round().max(16.0);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    self.row_heights.push((self.current_row, px as u32));
+                }
             }
+            "c" if self.skip_row => {}
             "c" if !self_closing && self.current_row < XLSX_MAX_ROWS => {
                 self.cell
                     .reset_for(attrs_raw, self.current_row, self.next_col);
@@ -317,6 +298,7 @@ impl SheetCursor {
                 self.cell.rph_depth = 0;
             }
             "rPh" if self.cell.rph_depth > 0 => self.cell.rph_depth -= 1,
+            "row" => self.skip_row = false,
             _ => {}
         }
     }
@@ -338,6 +320,9 @@ pub fn parse_xlsx_sheet_xml(
         cell_cap,
         cells: Vec::new(),
         merges: Vec::new(),
+        hidden_rows: Vec::new(),
+        row_heights: Vec::new(),
+        skip_row: false,
         entity_budget: 0,
         current_row: 0,
         next_row: 0,
@@ -369,6 +354,8 @@ pub fn parse_xlsx_sheet_xml(
         cols: cur.max_col,
         cells: cur.cells,
         merges: cur.merges,
+        hidden_rows: cur.hidden_rows,
+        row_heights: cur.row_heights,
         truncated_cells: cur.truncated_cells,
         omitted_cell_count: cur.omitted_cell_count,
     })

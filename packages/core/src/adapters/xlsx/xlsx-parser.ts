@@ -185,6 +185,7 @@ function parseWorksheet(
     date1904,
     sheetCap,
     colMeta,
+    hiddenSummary,
   );
   if (wasmSheet) return wasmSheet;
   const cells = new Map<string, XlsxCell>();

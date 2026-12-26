@@ -32,6 +32,7 @@ mod xfdf_coords;
 mod xfdf_import;
 mod xfdf_parse;
 pub mod xlsx_stream;
+mod xlsx_stream_types;
 pub mod xml_stream;
 pub(crate) mod zlib_inflate;
 
