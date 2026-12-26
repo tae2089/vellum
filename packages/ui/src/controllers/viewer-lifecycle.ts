@@ -33,7 +33,7 @@ import {
 import { formatLoadErrorNotice } from "./viewer-load-helper.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
 import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
-import { scrollToPageSlot } from "./viewport-dom.js";
+import { alignFittedPage, scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
 
@@ -253,6 +253,7 @@ export function triggerViewerRerender(
   updateComplete: Promise<boolean>,
   setupObserver: (force: boolean) => void,
   viewMode: ViewMode = "continuous",
+  align?: "fit",
 ): void {
   const targetPage = engine.getState().currentPage || viewerState?.currentPage || 1;
   renderer.clearPageCache();
@@ -260,10 +261,10 @@ export function triggerViewerRerender(
     const st = engine.getState();
     const doc = st.document ?? viewerState?.document ?? null;
     const viewport = renderRoot.querySelector<HTMLElement>(".viewport");
-    if (viewport && doc && viewMode !== "single") {
-      const slot = renderRoot.querySelector<HTMLElement>(
-        `.page-slot[data-page="${targetPage - 1}"]`,
-      );
+    if (viewport && doc && (viewMode !== "single" || align === "fit")) {
+      const selector = `.page-slot[data-page="${targetPage - 1}"]`;
+      const slot = renderRoot.querySelector<HTMLElement>(selector);
+      if (slot && align === "fit") alignFittedPage(viewport, slot);
       viewport.scrollTop = slot
         ? Math.max(0, slot.offsetTop - VIEWPORT_PADDING_PX)
         : computePageScrollTop(targetPage, doc.pages, st.zoom, st.rotation, viewMode);

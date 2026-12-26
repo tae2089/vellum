@@ -344,7 +344,7 @@ export class ViewportRenderController {
     this.inflightThumbs.add(idx);
     try {
       await engine.renderPage(idx, canvas, {
-        scale: thumbnailScale(page.width),
+        scale: thumbnailScale(page, rotation),
         rotation,
         devicePixelRatio: 1,
         priority: "low",

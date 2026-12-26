@@ -253,7 +253,7 @@ export function wireViewerElement(
     patch(n: Record<string, unknown>): void;
     runPageMutation(op: () => Promise<unknown>): Promise<void>;
     refreshAfterChange(): void;
-    triggerRerender(): void;
+    triggerRerender(align?: "fit"): void;
     emitError(err: unknown): void;
     emitMutation(p: Promise<unknown>): void;
   },
@@ -314,7 +314,7 @@ export interface ViewerHostDelegates {
   goToPage(page: number): void;
   runPageMutation(op: () => Promise<unknown>): Promise<void>;
   refreshAfterChange(): void;
-  triggerRerender(): void;
+  triggerRerender(align?: "fit"): void;
   setZoomAnchored(zoom: number): void;
   emitError(err: unknown): void;
   emitMutation(p: Promise<unknown>): void;

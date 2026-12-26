@@ -9,6 +9,13 @@ export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
   }
 }
 
+/** A wider sibling can keep the viewport horizontally scrolled after a fit. */
+export function alignFittedPage(viewport: HTMLElement, slot: HTMLElement): void {
+  const left = slot.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+  const margin = Math.max(0, (viewport.clientWidth - slot.offsetWidth) / 2);
+  viewport.scrollLeft += left - viewport.clientLeft - margin;
+}
+
 export function computeFitWidthZoom(
   root: ParentNode,
   page: { width: number; height: number },
@@ -66,8 +73,8 @@ export function restoreSearchFocus(root: ParentNode): void {
 }
 
 /**
- * Scales scroll offsets around a focal viewport anchor `(x, y)` so zoom buttons,
- * fit-width/fit-page, and pinch-to-zoom keep the viewed page in place (#422).
+ * Scales scroll offsets around a focal viewport anchor `(x, y)` so zoom buttons
+ * and pinch-to-zoom keep the viewed page in place (#422).
  */
 export function scaleScrollForZoomAnchor(
   viewport: HTMLElement,

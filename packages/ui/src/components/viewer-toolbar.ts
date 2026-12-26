@@ -228,6 +228,16 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
   const doc = viewerState?.document;
   const pageCount = doc?.pageCount ?? 0;
   const show = makeShowCheck(props.disabledElements);
+  const currentPage = viewerState?.currentPage ?? 1;
+  const commitPageNumber = (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const requestedPage = input.valueAsNumber;
+    // Lit skips the value binding when an invalid or clamped value leaves the page unchanged.
+    input.value = String(currentPage);
+    if (Number.isInteger(requestedPage) && requestedPage !== currentPage) {
+      props.onGoToPage(requestedPage);
+    }
+  };
 
   return html`
     <div class="toolbar" part="toolbar" role="toolbar" aria-label=${messages.documentToolbar}>
@@ -244,15 +254,14 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
           type="number"
           min="1"
           max=${pageCount || 1}
-          .value=${String(viewerState?.currentPage ?? 1)}
+          .value=${String(currentPage)}
           aria-label=${messages.page}
           ?disabled=${!doc}
-          @change=${(e: Event) => {
-            const input = e.currentTarget as HTMLInputElement;
-            const requestedPage = Number(input.value);
-            // Lit skips the value binding when the engine clamps back to the current page.
-            input.value = String(viewerState?.currentPage ?? 1);
-            props.onGoToPage(requestedPage);
+          @change=${commitPageNumber}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            commitPageNumber(e);
           }}
         />
         <span>/ ${pageCount}</span>

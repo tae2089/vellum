@@ -59,7 +59,7 @@ export interface ViewerActionContext {
   goToPage: (pageNumber: number) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   refreshAfterChange: () => void;
-  triggerRerender: () => void;
+  triggerRerender: (align?: "fit") => void;
   setZoomAnchored?: (zoom: number) => void;
   emitError: (err: unknown) => void;
   emitMutation: (promise: Promise<unknown>) => void;
@@ -140,11 +140,14 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   };
   const fit = (mode: "width" | "page") => {
     const st = ctx.getViewerState();
-    const first = st?.document?.pages[0];
-    if (!first) return;
-    const zoom = computeFitZoom(ctx.renderRoot(), first, st.rotation, mode);
+    const page = st?.document?.pages[st.currentPage - 1];
+    if (!page) return;
+    const zoom = computeFitZoom(ctx.renderRoot(), page, st.rotation, mode);
     if (zoom === null) return;
-    applyZoom(zoom);
+    // Fitting should bring the current page back into view, even after scrolling
+    // down a magnified page. Normal zoom keeps the pointer/viewport anchor.
+    ctx.getEngine().setZoom(zoom);
+    ctx.triggerRerender("fit");
   };
   const save = (opts?: SaveDocumentOptions) =>
     void runPdfSave(
