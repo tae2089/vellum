@@ -34,8 +34,8 @@ function fixture(items: Annotation[] = [redaction("own", "Reviewer")]) {
     redo: vi.fn(async () => true),
     importXfdf: vi.fn(async () => 1),
     exportXfdf: vi.fn(async () => "<xfdf/>"),
-    applyRedactions: vi.fn(async () => ({
-      appliedRegions: 1,
+    applyRedactions: vi.fn(async (regions: readonly unknown[]) => ({
+      appliedRegions: regions.length,
       pagesModified: 1,
       removedObjects: 1,
     })),
@@ -133,6 +133,19 @@ describe("restrictToOwnAuthor (#1637)", () => {
     expect(engine.removeAnnotation).toHaveBeenCalledTimes(1);
     expect(engine.removeAnnotation).toHaveBeenCalledWith("own");
     expect(controller.annotations.map((a) => a.id)).toEqual(["other"]);
+  });
+
+  it("retains all marks when the adapter reports only a partial application", async () => {
+    const marks = [redaction("a", "Reviewer"), redaction("b", "Reviewer")];
+    const { controller, engine } = fixture(marks);
+    vi.mocked(engine.applyRedactions).mockResolvedValueOnce({
+      appliedRegions: 1,
+      pagesModified: 1,
+      removedObjects: 1,
+    });
+    await controller.applyPendingRedactions(engine);
+    expect(engine.removeAnnotation).not.toHaveBeenCalled();
+    expect(controller.getPendingRedactions()).toEqual(marks);
   });
 
   it("checks the current author after synchronization and ignores superseded reads", async () => {

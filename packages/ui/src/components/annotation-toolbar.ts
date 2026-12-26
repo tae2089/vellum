@@ -9,6 +9,7 @@ import type { AnnotationController, AnnotationTool } from "../controllers/annota
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
 
 export interface AnnotationToolbarProps {
+  permissions?: import("@vellum/core").EffectiveUiPermissions;
   tool: AnnotationTool;
   noteText: string;
   stampPreset: StampPreset;
@@ -28,7 +29,7 @@ export interface AnnotationToolbarProps {
   onRedo: () => void;
   onDelete: () => void;
   onApplyRedactions: () => void;
-  onExportXfdf: () => void;
+  onExportXfdf: (trigger: HTMLButtonElement) => void;
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
 }
@@ -124,7 +125,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
               class="tool-btn ${tool === item ? "active" : ""}"
               data-tool=${item}
               aria-pressed=${tool === item ? "true" : "false"}
-              ?disabled=${!annotationsSupported && item !== "select"}
+              ?disabled=${(!annotationsSupported && item !== "select") || (item === "redact" && props.permissions?.canModify === false)}
               @click=${() => props.onSelectTool(item)}
             >
               ${toolLabel(item, messages)}
@@ -179,7 +180,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
           class="danger-btn"
           data-action="apply-redactions"
           aria-busy=${redacting ? "true" : "false"}
-          ?disabled=${!annotationsSupported || !canApplyRedactions || redacting}
+          ?disabled=${!annotationsSupported || props.permissions?.canModify === false || !canApplyRedactions || redacting}
           @click=${props.onApplyRedactions}
         >
           ${redacting ? messages.redacting : messages.applyRedactions}
@@ -193,7 +194,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
         <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
           ${messages.deleteAnnotation}
         </button>
-        <button data-action="export-xfdf" @click=${props.onExportXfdf}>
+        <button data-action="export-xfdf" ?disabled=${props.permissions?.canCopy === false} @click=${(event: MouseEvent) => props.onExportXfdf(event.currentTarget as HTMLButtonElement)}>
           ${messages.exportXfdf}
         </button>
         <button data-action="import-xfdf" ?disabled=${disableGlobalEdits} @click=${props.onImportXfdfClick}>

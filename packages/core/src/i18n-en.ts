@@ -239,6 +239,16 @@ export const enMessages: VellumMessages = {
     signatureWeakKey: "Weak signing key",
     signatureRevocationNotChecked: "Revocation not checked",
     signatureRevocationUnknown: "Revocation status unknown",
+    pendingRedactionTitle: "Unapplied redaction marks ({count})",
+    pendingRedactionMessage:
+      "The original content is still in the PDF. Applying redactions permanently removes it and cannot be undone.",
+    pendingRedactionContinue: "Continue without applying",
+    pendingRedactionApply: "Apply redactions and continue",
+    pendingRedactionKeep:
+      "The original content is still in the PDF. Continue without applying redactions?",
+    redactionExportStopped:
+      "Export stopped. Some redactions may already have been applied. Review the document and remaining marks.",
+    confirmAttachmentDownload: "Download this attachment?",
     unsavedRedactionsWarning:
       "There are unapplied redaction marks. Saving or exporting now will omit them and keep original content.",
     confirmPasswordLabel: "Confirm User Password",
@@ -247,6 +257,8 @@ export const enMessages: VellumMessages = {
     deletePageConfirmTitle: "Confirm Page Deletion",
     deletePageConfirmMessage: "Delete page {page}? This action cannot be undone.",
     bulkReviewConfirmTitle: "Confirm Bulk Track Changes",
+    bulkAcceptChangesConfirmMessage: "Accept all tracked changes ({count})?",
+    bulkRejectChangesConfirmMessage: "Reject all tracked changes ({count})?",
     bulkRedactionConfirmTitle: "Confirm Bulk Redaction",
     bulkRedactionConfirmMessage:
       "Permanently remove all search matches ({count}) from the affected pages ({pages})? This action cannot be undone.",

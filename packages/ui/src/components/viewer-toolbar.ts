@@ -31,6 +31,7 @@ export function mergeFileAccept(extra?: string): string {
 }
 
 export interface ViewerToolbarProps {
+  permissions?: import("@vellum/core").EffectiveUiPermissions;
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -50,7 +51,11 @@ export interface ViewerToolbarProps {
   onLayerToggle?: (id: string, visible: boolean) => void;
   onLayerShowAll?: () => void;
   onLayerHideAll?: () => void;
-  onEncryptSave?: (options: PdfEncryptionOptions) => void;
+  onEncryptSave?: (
+    options: PdfEncryptionOptions,
+    trigger: HTMLButtonElement,
+    includeAnnotations?: boolean,
+  ) => void;
   onToggleSignaturePanel: () => void;
   onToggleSidebar: () => void;
   onToggleSearch: () => void;
@@ -58,15 +63,15 @@ export interface ViewerToolbarProps {
   onFileInputChange: (event: Event) => void;
   onMergePdfClick: () => void;
   onMergePdfFile: (event: Event) => void;
-  onSavePdf: () => void;
-  onFlattenPdf: () => void;
+  onSavePdf: (trigger: HTMLButtonElement) => void;
+  onFlattenPdf: (trigger: HTMLButtonElement) => void;
   onGoToPage: (pageNumber: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
   onFitPage: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
-  onPrint: () => void;
+  onPrint: (trigger: HTMLButtonElement) => void;
   onToggleTheme: () => void;
 }
 
@@ -95,7 +100,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       />
       ${
         show("merge") && !props.readOnly
-          ? html`<button data-action="merge-pdf" ?disabled=${!isPdf} @click=${props.onMergePdfClick}>
+          ? html`<button data-action="merge-pdf" ?disabled=${!isPdf || props.permissions?.canModify === false} @click=${props.onMergePdfClick}>
               ${messages.mergePdf}
             </button>`
           : nothing
@@ -108,14 +113,14 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       />
       ${
         show("save")
-          ? html`<button data-action="save-pdf" ?disabled=${!isPdf} @click=${props.onSavePdf}>
+          ? html`<button data-action="save-pdf" ?disabled=${!isPdf} @click=${(event: MouseEvent) => props.onSavePdf(event.currentTarget as HTMLButtonElement)}>
               ${messages.savePdf}
             </button>`
           : nothing
       }
       ${
         show("flatten") && !props.readOnly
-          ? html`<button data-action="flatten-pdf" ?disabled=${!isPdf} @click=${props.onFlattenPdf}>
+          ? html`<button data-action="flatten-pdf" ?disabled=${!isPdf || props.permissions?.canModify === false} @click=${(event: MouseEvent) => props.onFlattenPdf(event.currentTarget as HTMLButtonElement)}>
               ${messages.flattenPdf}
             </button>`
           : nothing
@@ -184,7 +189,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
       }
       ${show("rotate") ? html`<button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>` : nothing}
       ${show("search") ? renderSearchToggle(props) : nothing}
-      ${show("print") ? html`<button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>` : nothing}
+      ${show("print") ? html`<button data-action="print" ?disabled=${!doc || props.permissions?.canPrint === false} @click=${(event: MouseEvent) => props.onPrint(event.currentTarget as HTMLButtonElement)}>${messages.print}</button>` : nothing}
       ${
         show("theme")
           ? html`<button @click=${props.onToggleTheme}>
@@ -197,6 +202,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
           ? html`<vellum-tools-hub
               .messages=${messages}
               .layers=${props.pdfLayers ?? []}
+              .layersReadOnly=${props.permissions?.canModify === false}
               .attachments=${props.pdfAttachments ?? []}
               .encryptStatus=${props.encryptStatus ?? ""}
               .encryptError=${props.encryptError ?? ""}
@@ -204,8 +210,12 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
                 props.onLayerToggle?.(e.detail.id, e.detail.visible)}
               @layer-show-all=${() => props.onLayerShowAll?.()}
               @layer-hide-all=${() => props.onLayerHideAll?.()}
-              @vellum-encrypt-save=${(e: CustomEvent<PdfEncryptionOptions>) =>
-                props.onEncryptSave?.(e.detail)}
+              @vellum-encrypt-save=${(e: CustomEvent<PdfEncryptionOptions>) => {
+                const source = e.composedPath()[0] as HTMLElement;
+                const trigger =
+                  source.shadowRoot?.querySelector<HTMLButtonElement>('button[type="submit"]');
+                if (trigger) props.onEncryptSave?.(e.detail, trigger);
+              }}
             ></vellum-tools-hub>`
           : nothing
       }

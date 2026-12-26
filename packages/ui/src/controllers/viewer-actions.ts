@@ -17,6 +17,7 @@ import type { AnnotationController } from "./annotation-controller.js";
 import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
+import { viewerPermissions } from "./viewer-permissions.js";
 import type { ViewerShellHost } from "./viewer-shell-props.js";
 import { computeFitZoom, openViewerSearch, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
@@ -43,6 +44,9 @@ export interface ViewerActionContext {
   host: EventTarget & {
     locale?: VellumLocale;
     disableForms?: boolean;
+    respectPermissions?: boolean;
+    viewerState?: ViewerState;
+    readOnly?: boolean;
     readonly updateComplete?: Promise<boolean>;
   };
   renderRoot: () => DocumentFragment | HTMLElement;
@@ -137,8 +141,11 @@ async function saveWithSignaturePrompt(
 
 export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellActions {
   const ui = () => getMessages(ctx.host.locale).ui;
+  const editBlocked = () =>
+    (ctx.host.readOnly ?? ctx.annotations.permissions?.readOnly) ||
+    !viewerPermissions(ctx.host).canModify;
   const runToolbarMutation = async (mutate: () => Promise<void>) => {
-    if (ctx.annotations.permissions?.readOnly) return;
+    if (editBlocked()) return;
     try {
       await mutate();
     } catch {
@@ -174,6 +181,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.emitError,
     );
   const applyLayers = (nextLayers: PdfLayer[]) => {
+    if (!viewerPermissions(ctx.host).canModify) return;
     const prevLayers = ctx.getPdfLayers?.() ?? [];
     ctx.patch({ pdfLayers: nextLayers });
     ctx.requestUpdate();
@@ -195,7 +203,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   return {
     onFormFieldChange: (p, a, v) => {
       // A focused control may emit change/blur before Lit removes the form layer's controls.
-      if (ctx.host.disableForms || ctx.annotations.permissions?.readOnly) return;
+      if (ctx.host.disableForms || editBlocked()) return;
       ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError, () =>
         ctx.requestUpdate(),
       );
@@ -249,19 +257,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
     loadDocument: (s) => ctx.loadDocument(s),
     mergeDocument: (s) => runToolbarMutation(() => ctx.mergeDocument(s)),
-    savePdf: () => {
-      void (async () => {
-        let hasEngineAnnots = (ctx.annotations.annotations?.length ?? 0) > 0;
-        if (!hasEngineAnnots) {
-          try {
-            hasEngineAnnots = (await ctx.getEngine().listAnnotations()).length > 0;
-          } catch {
-            // Non-annotatable adapter; fall back to controller state.
-          }
-        }
-        save(hasEngineAnnots ? { includeAnnotations: true } : undefined);
-      })();
-    },
+    savePdf: (include = !!ctx.annotations.annotations?.length) =>
+      save(include ? { includeAnnotations: true } : undefined),
     flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
     goToPage: (p) => ctx.goToPage(p),
     runPageMutation: (op) => runToolbarMutation(() => ctx.runPageMutation(op)),
@@ -277,7 +274,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     onLayerHideAll: () => {
       applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })));
     },
-    onEncryptSave: (opts) => {
+    onEncryptSave: (opts, include = !!ctx.annotations.annotations?.length) => {
       if (!opts.userPassword && !opts.ownerPassword) {
         ctx.patch({ encryptNotice: "encryptPasswordRequired" });
         ctx.emitError(new VellumError("INVALID_PASSWORD", ui().encryptPasswordRequired));
@@ -289,7 +286,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         async () => {
           const bytes = await ctx.saveDocument({
             encryption: opts,
-            ...(ctx.annotations.annotations?.length > 0 ? { includeAnnotations: true } : {}),
+            ...(include ? { includeAnnotations: true } : {}),
           });
           ctx.patch({ encryptNotice: "encryptSaveSuccess" });
           return bytes;
@@ -316,7 +313,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         ctx.emitError,
       ),
     redactMatches: () => {
-      if (ctx.annotations.permissions?.readOnly) return;
+      if (ctx.annotations.permissions?.readOnly || editBlocked()) return;
       if (ctx.search.errorCode || !ctx.search.hasSearched || !ctx.search.matches.length) return;
       const regions = ctx.search.matches.flatMap((m) =>
         m.rects.map((r) => ({

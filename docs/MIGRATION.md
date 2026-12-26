@@ -22,6 +22,27 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 
 These are viewer controls. A visible redaction mark still has underlying content until you apply redactions. The preview colors do not change the applied PDF. In HTML use `redaction-fill-color` and `redaction-outline-color`.
 
+### PDF permissions and confirmations
+
+Set `respectPermissions` in React or Vue, or add the `respect-permissions` attribute to a viewer or workspace. The default is `false`. When enabled, the viewer uses the PDF permission metadata reported by the Worker.
+
+| PDF permission | Controls when restricted                                                |
+| -------------- | ----------------------------------------------------------------------- |
+| Print          | Disables Print                                                          |
+| Copy           | Disables page text selection, page extraction and XFDF export           |
+| Modify         | Disables page edits, merge, flatten, form entry and permanent redaction |
+| Annotate       | Disables annotation editing and redaction                               |
+
+These restrictions are advisory. Enforce authorization on your server. The UI allows operations when permission metadata is unavailable or the document was opened as an owner. The standard PDF loader reads the metadata from the original bytes. A custom adapter or a streaming session without the full file may omit it. Explicit host restrictions such as `readOnly` and `disableTextSelection` remain in effect.
+
+With unapplied redaction marks, the viewer emits a cancelable `vellum-pending-redactions` event before a regular or encrypted save, flatten, extract, print or XFDF export. Its detail contains `count` and `action`. Call `event.preventDefault()` to stop the operation and handle the warning in your host. Otherwise the user can cancel, continue with the original content intact, or permanently apply the marks first when permitted. Programmatic SDK saves and workspace snapshots keep their existing behavior.
+
+Avoid editing the document while redactions are being applied. A concurrent edit can stop export after the Worker has already removed content. In that case, review the document and any remaining marks before trying again.
+
+The Tools Hub asks for confirmation before downloading attachments. The standalone attachment panel retains its original direct download behavior. In either case a host can cancel the `attachment-download` event. Servers must check download authorization independently.
+
+The DOCX review bar asks for confirmation before accepting or rejecting all pending changes. When reusing the bar and the same change list across documents, change its `documentId` property to invalidate any outstanding decision.
+
 ## 3. React & Vue Example
 
 ```tsx

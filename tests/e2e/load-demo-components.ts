@@ -4,6 +4,8 @@ import type { Page } from "@playwright/test";
 // The demo ships the viewer-only entry point. Exercise optional components through
 // their individual built modules without eagerly registering them in either demo.
 const components = {
+  "vellum-encryption-dialog": "encryption-dialog",
+  "vellum-signer-workflow-panel": "signer-workflow-panel",
   "vellum-workspace": "vellum-workspace",
   "vellum-diff-viewer": "vellum-diff-viewer",
   "vellum-layer-panel": "layer-panel",
@@ -11,6 +13,7 @@ const components = {
   "vellum-measurement-layer": "measurement-layer",
   "vellum-form-builder": "form-builder",
   "vellum-docx-editor-overlay": "docx-editor-overlay",
+  "vellum-docx-review-bar": "docx-review-bar",
   "vellum-hwp-editor": "hwp-editor",
 };
 

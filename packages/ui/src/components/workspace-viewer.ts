@@ -13,6 +13,7 @@ export function renderWorkspaceViewer(
       theme=${host.theme}
       locale=${host.locale}
       assets-path=${host.assetsPath}
+      .respectPermissions=${host.respectPermissions}
       .readOnly=${host.readOnly}
       .currentUser=${host.currentUser}
       .restrictToOwnAuthor=${host.restrictToOwnAuthor}

@@ -58,7 +58,7 @@ export interface DocxBulkReviewSnapshot {
 }
 
 function idsFingerprint(ids: readonly string[]): string {
-  return [...ids].sort().join("|");
+  return JSON.stringify([...ids].sort());
 }
 
 /** Coordinates DOCX bulk track-change accept/reject confirmation (#1005). */
@@ -69,7 +69,10 @@ export class DocxBulkReviewConfirmation {
     action: DocxBulkReviewAction,
     changeIds: readonly string[],
   ): DocxBulkReviewSnapshot | null {
-    if (changeIds.length === 0) return null;
+    if (changeIds.length === 0) {
+      this.cancel();
+      return null;
+    }
     const snap: DocxBulkReviewSnapshot = {
       action,
       count: changeIds.length,

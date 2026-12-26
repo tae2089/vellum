@@ -11,9 +11,11 @@ import {
   type VellumEngine,
 } from "@vellum/core";
 import {
+  applyApprovedRedactions,
   canApplyRedactions,
   canDeleteSelected,
   canEditAllAnnotations,
+  redactionSnapshot,
 } from "./annotation-access.js";
 import {
   createAnnotationId,
@@ -76,7 +78,10 @@ export class AnnotationController {
   filterType = "all";
   filterStatus = "all";
   filterAuthor = "";
-  constructor(public permissions: AnnotationPermissionConfig = {}) {}
+  constructor(
+    public permissions: AnnotationPermissionConfig = {},
+    private readonly canModify = () => true,
+  ) {}
   private syncEpoch = 0;
   private pageIndexCache = new Map<number, Annotation[]>();
   private cachedAnnotRef: Annotation[] | null = null;
@@ -253,7 +258,7 @@ export class AnnotationController {
     return this.annotations.filter((a) => a.kind.type === "redact" && !a.kind.applied);
   }
   async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
-    // Always sync from the engine first so page moves/deletions cannot target stale pages (#604).
+    const unchanged = redactionSnapshot(engine);
     const sync = this.syncFromEngine(engine);
     const startEpoch = this.syncEpoch;
     const startDoc = engine.getState?.().document;
@@ -262,16 +267,12 @@ export class AnnotationController {
       (!engine.getState || (engine.getState().loaded && engine.getState().document === startDoc));
     await sync;
     const pending = this.getPendingRedactions();
-    if (!isCurrent() || !canApplyRedactions(pending, this.permissions))
+    const valid = (edits: number) => unchanged(edits) && isCurrent() && this.canModify();
+    if (!valid(0) || !canApplyRedactions(pending, this.permissions))
       return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    const result = await engine.applyRedactions(
-      pending.map((annot) => ({ pageIndex: annot.pageIndex, rect: annot.rect })),
-    );
-    if (!isCurrent()) return result;
-    for (const annot of pending) {
-      if (!isCurrent()) return result;
-      await engine.removeAnnotation(annot.id);
-    }
+    const canRemove = (edits: number, mark: Annotation) =>
+      valid(edits) && canEditAnnotation(mark, this.permissions);
+    const result = await applyApprovedRedactions(engine, pending, canRemove);
     if (isCurrent()) await this.syncFromEngine(engine);
     return result;
   }

@@ -192,6 +192,11 @@ describe("PR 18 Rust, signature, redaction & image cap hardening", () => {
       },
     ];
     expect(countPendingRedactions(annots)).toBe(1);
+    expect(
+      countPendingRedactions([
+        { ...annots[0], kind: { type: "redact", applied: true, overlayText: null } },
+      ]),
+    ).toBe(0);
     expect(enMessages.ui.unsavedRedactionsWarning.length).toBeGreaterThan(10);
     expect(koMessages.ui.unsavedRedactionsWarning.length).toBeGreaterThan(10);
 

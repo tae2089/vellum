@@ -219,6 +219,13 @@ export interface VellumUiMessages {
   signatureWeakKey: string;
   signatureRevocationNotChecked: string;
   signatureRevocationUnknown: string;
+  pendingRedactionTitle: string;
+  pendingRedactionMessage: string;
+  pendingRedactionContinue: string;
+  pendingRedactionApply: string;
+  pendingRedactionKeep: string;
+  redactionExportStopped: string;
+  confirmAttachmentDownload: string;
   unsavedRedactionsWarning: string;
   confirmPasswordLabel: string;
   passwordMismatchError: string;
@@ -227,6 +234,8 @@ export interface VellumUiMessages {
   /** {page} is the one-based page number shown in the viewer. */
   deletePageConfirmMessage: string;
   bulkReviewConfirmTitle: string;
+  bulkAcceptChangesConfirmMessage: string;
+  bulkRejectChangesConfirmMessage: string;
   bulkRedactionConfirmTitle: string;
   /** {count} is the number of matches and {pages} is the number of affected pages. */
   bulkRedactionConfirmMessage: string;

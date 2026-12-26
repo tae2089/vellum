@@ -1,4 +1,4 @@
-import { html, render } from "lit";
+import { html, nothing, render } from "lit";
 
 interface ActionConfirmationOptions {
   title: string;
@@ -15,8 +15,7 @@ const pending = new WeakSet<ShadowRoot>();
 function handleDialogKey(
   event: KeyboardEvent,
   root: ShadowRoot,
-  cancel: HTMLButtonElement,
-  confirm: HTMLButtonElement,
+  buttons: HTMLButtonElement[],
   dismiss: () => void,
 ): void {
   event.stopPropagation();
@@ -28,18 +27,24 @@ function handleDialogKey(
   }
   if (event.key !== "Tab") return;
   event.preventDefault();
-  // With exactly two buttons, either Tab direction moves to the other one.
-  const active = root.activeElement;
-  if (active === cancel) confirm.focus();
-  else if (active === confirm) cancel.focus();
-  else (event.shiftKey ? confirm : cancel).focus();
+  const index = buttons.indexOf(root.activeElement as HTMLButtonElement);
+  const start = index < 0 ? (event.shiftKey ? 0 : -1) : index;
+  buttons[(start + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
 }
 
 /** A second request must never share the first request's approval. */
 export function requestActionConfirmation(
   root: ShadowRoot,
+  options: ActionConfirmationOptions & { apply: string | undefined },
+): Promise<boolean | "apply">;
+export function requestActionConfirmation(
+  root: ShadowRoot,
   options: ActionConfirmationOptions,
-): Promise<boolean> {
+): Promise<boolean>;
+export function requestActionConfirmation(
+  root: ShadowRoot,
+  options: ActionConfirmationOptions & { apply?: string },
+): Promise<boolean | "apply"> {
   const { signal, trigger } = options;
   const doc = root.ownerDocument;
   const view = doc.defaultView;
@@ -66,19 +71,21 @@ export function requestActionConfirmation(
       <p id="confirm-escape">${options.escapeHint}</p>
       <div class="confirm-actions">
         <button type="button" data-action="cancel">${options.cancel}</button>
+        ${options.apply ? html`<button type="button" data-action="apply">${options.apply}</button>` : nothing}
         <button type="button" data-action="confirm">${options.action}</button>
       </div>
     `,
     dialog,
     { creationScope: doc },
   );
-  const [cancel, confirm] = dialog.querySelectorAll("button");
+  const buttons = Array.from(dialog.querySelectorAll("button"));
+  const cancel = buttons[0];
   const lifetime = new view.AbortController();
   const listeners = { signal: lifetime.signal };
   pending.add(root);
 
-  return new Promise<boolean>((resolve) => {
-    function finish(approved: boolean) {
+  return new Promise<boolean | "apply">((resolve) => {
+    function finish(approved: boolean | "apply") {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       // Native close() restores the previous focus. On document replacement that
@@ -89,17 +96,20 @@ export function requestActionConfirmation(
         trigger.focus({ preventScroll: true });
       }
       pending.delete(root);
-      resolve(approved && !signal.aborted);
+      resolve(signal.aborted ? false : approved);
     }
     const dismiss = () => finish(false);
     signal.addEventListener("abort", dismiss, listeners);
     cancel.addEventListener("click", dismiss, listeners);
-    confirm.addEventListener("click", () => finish(true), listeners);
+    for (const button of buttons.slice(1)) {
+      const choice = button.dataset.action === "apply" ? "apply" : true;
+      button.addEventListener("click", () => finish(choice), listeners);
+    }
     dialog.addEventListener("cancel", dismiss, listeners);
     dialog.addEventListener("close", dismiss, listeners);
     dialog.addEventListener(
       "keydown",
-      (event) => handleDialogKey(event, root, cancel, confirm, dismiss),
+      (event) => handleDialogKey(event, root, buttons, dismiss),
       listeners,
     );
 

@@ -2,11 +2,11 @@ import type {
   Annotation,
   AnnotationPoint,
   AnnotationStatus,
+  EffectiveUiPermissions,
   FormField,
   PageLink,
   PageTextContent,
   PdfAttachment,
-  PdfEncryptionOptions,
   PdfLayer,
   PdfSignatureReport,
   VellumUiMessages,
@@ -17,14 +17,15 @@ import type { AnnotationController, AnnotationTool } from "../controllers/annota
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
+import { shellAccess } from "../controllers/viewer-permissions.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
-import { renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
+import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
-import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
+import { renderViewerToolbar, type ViewerToolbarProps, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 import { renderDocumentWarningsBanner } from "./warning-banner.js";
 
@@ -47,7 +48,7 @@ export interface ViewerShellProps {
   onLayerToggle?: (id: string, visible: boolean) => void;
   onLayerShowAll?: () => void;
   onLayerHideAll?: () => void;
-  onEncryptSave?: (options: PdfEncryptionOptions) => void;
+  onEncryptSave?: ViewerToolbarProps["onEncryptSave"];
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
@@ -70,6 +71,8 @@ export interface ViewerShellProps {
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   disableForms?: boolean;
+  permissions?: EffectiveUiPermissions;
+  readOnly?: boolean;
   pageLinks: Map<number, PageLink[]>;
   linkOptions?: LinkLayerOptions;
   onFormFieldChange: FormFieldChangeHandler;
@@ -82,20 +85,20 @@ export interface ViewerShellProps {
   onFileInputChange: (event: Event) => void;
   onMergePdfClick: () => void;
   onMergePdfFile: (event: Event) => void;
-  onSavePdf: () => void;
-  onFlattenPdf: () => void;
+  onSavePdf: (trigger: HTMLButtonElement, includeAnnotations?: boolean) => void;
+  onFlattenPdf: (trigger: HTMLButtonElement) => void;
   onDropFile: (file: File) => void;
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
   onDeletePage: (pageIndex: number, trigger: HTMLButtonElement) => void;
-  onExtractPage: (pageIndex: number) => void;
+  onExtractPage: (pageIndex: number, trigger: HTMLButtonElement) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
   onFitPage: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
-  onPrint: () => void;
+  onPrint: (trigger: HTMLButtonElement) => void;
   onToggleTheme: () => void;
   onSearchQueryChange: (query: string) => void;
   onToggleWholeWord: () => void;
@@ -113,7 +116,7 @@ export interface ViewerShellProps {
   onRedo: () => void;
   onDeleteAnnotation: () => void;
   onApplyRedactions: () => void;
-  onExportXfdf: () => void;
+  onExportXfdf: (trigger: HTMLButtonElement) => void;
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
   onSelectAnnotation: (id: string | null) => void;
@@ -134,17 +137,11 @@ export interface ViewerShellProps {
   onPasswordCancel: () => void;
 }
 
-function computeLiveStatus(st: ViewerState | undefined, messages: VellumUiMessages): string {
-  if (st?.loading) return messages.loadingDocument;
-  if (st?.document) return `${messages.page} ${st.currentPage} of ${st.document.pageCount}`;
-  return "";
-}
-
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
   const disabledSet = new Set(props.disabledElements ?? []);
-  const readOnly = Boolean(props.annotations.permissions?.readOnly);
+  const { readOnly, annotationsSupported, redactDisabled } = shellAccess(props);
 
   return html`
     <div
@@ -162,6 +159,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       viewMode: props.viewMode,
       theme,
       readOnly,
+      permissions: props.permissions,
       fileAccept: props.fileAccept,
       disabledElements: disabledSet,
       customHeaderItems: props.customHeaderItems,
@@ -231,8 +229,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       doc && !disabledSet.has("annotations")
         ? renderAnnotationToolbar({
             ...annotationToolbarState(props.annotations),
+            permissions: props.permissions,
             redacting: props.redacting,
-            annotationsSupported: doc.mimeType === "application/pdf" && !readOnly,
+            annotationsSupported,
             messages,
             onSelectTool: props.onSelectTool,
             onStampPresetChange: props.onStampPresetChange,
@@ -252,7 +251,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       searchOpen
         ? renderSearchBar({
             ...searchBarState(props.search, props.locale),
-            readOnly,
+            readOnly: redactDisabled,
             messages,
             onQueryChange: props.onSearchQueryChange,
             onToggleWholeWord: props.onToggleWholeWord,
@@ -282,6 +281,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               rotation: st?.rotation,
               activeTab: sidebarTab,
               readOnly,
+              permissions: props.permissions,
               thumbWindowCenterPage: props.thumbWindowCenterPage,
               onThumbScroll: props.onThumbScroll,
               onThumbFocus: props.onThumbFocus,

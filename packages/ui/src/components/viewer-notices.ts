@@ -1,4 +1,4 @@
-import type { VellumLocale, VellumUiMessages } from "@vellum/core";
+import type { VellumLocale, VellumUiMessages, ViewerState } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { ViewerShellProps } from "./viewer-shell.js";
 
@@ -80,4 +80,10 @@ export function renderLoadErrorBanner({
       }
     </div>
   `;
+}
+
+export function computeLiveStatus(st: ViewerState | undefined, messages: VellumUiMessages): string {
+  if (st?.loading) return messages.loadingDocument;
+  if (st?.document) return `${messages.page} ${st.currentPage} of ${st.document.pageCount}`;
+  return "";
 }
