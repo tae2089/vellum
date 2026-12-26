@@ -53,7 +53,7 @@ function skipBalancedDictOrArray(text: string, start: number): number {
   return i;
 }
 
-function skipPdfValue(text: string, start: number): number {
+export function skipPdfValue(text: string, start: number): number {
   let i = start;
   while (i < text.length && /\s/.test(text[i] ?? "")) i += 1;
   if (i >= text.length) return i;
