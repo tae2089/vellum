@@ -2,6 +2,7 @@ import { VellumError } from "./errors.js";
 import { concatBytes, md5Bytes } from "./pdf-crypto.js";
 import { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
 import { encryptAesCbcWithWasm, runBinaryWithWasmFallback } from "./worker/binary-wasm-bridge.js";
+import { computeHash2BWithWasm } from "./worker/compute-wasm-bridge.js";
 
 const SBOX = new Uint8Array(256);
 const RCON = new Uint8Array([0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]);
@@ -249,6 +250,12 @@ export function computeHash2B(
   uEntry48: Uint8Array = new Uint8Array(0),
 ): Uint8Array {
   const pwd = passwordBytes.length > 127 ? passwordBytes.subarray(0, 127) : passwordBytes;
+  try {
+    const wasmHash = computeHash2BWithWasm(pwd, salt8, uEntry48);
+    if (wasmHash !== null) return wasmHash;
+  } catch {
+    // Fall back to pure-TS Algorithm 2.B below.
+  }
   let k = sha256Bytes(concatBytes([pwd, salt8, uEntry48]));
   let round = 0;
   let e: Uint8Array = new Uint8Array(0);

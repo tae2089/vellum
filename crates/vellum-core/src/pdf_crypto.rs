@@ -98,7 +98,7 @@ fn gf_mul(mut a: u8, mut b: u8) -> u8 {
     res
 }
 
-fn expand_key(key: &[u8]) -> Result<(Vec<[u8; 16]>, usize), PdfCryptoError> {
+pub(crate) fn expand_key(key: &[u8]) -> Result<(Vec<[u8; 16]>, usize), PdfCryptoError> {
     let (nk, nr) = match key.len() {
         16 => (4usize, 10usize),
         32 => (8usize, 14usize),
@@ -188,7 +188,7 @@ fn inv_mix_columns(s: &mut [u8; 16]) {
     }
 }
 
-fn encrypt_block(block: &mut [u8; 16], round_keys: &[[u8; 16]], nr: usize) {
+pub(crate) fn encrypt_block(block: &mut [u8; 16], round_keys: &[[u8; 16]], nr: usize) {
     add_round_key(block, &round_keys[0]);
     for rk in &round_keys[1..nr] {
         for b in block.iter_mut() {

@@ -3,6 +3,7 @@
 use std::os::raw::c_char;
 
 use vellum_core::analyze_pdf_gc;
+use vellum_core::compute_hash_2b;
 use vellum_core::dicom_rle::decode_dicom_rle_frame;
 use vellum_core::image_ops::{bilinear_downsample, unfilter_png_rows};
 use vellum_core::zlib_inflate::{inflate_raw, zlib_inflate};
@@ -142,6 +143,41 @@ pub unsafe extern "C" fn vellum_rs_decode_dicom_rle_frame(
     let rle = unsafe { std::slice::from_raw_parts(rle_ptr, rle_len) };
     match decode_dicom_rle_frame(rle, width, height, bits_allocated, samples_per_pixel) {
         Ok(out) => alloc_out_bytes(out, out_len),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Computes ISO 32000-2 Algorithm 2.B (PDF 2.0 AES-256) 32-byte key hash in Rust WASM.
+/// Allows null `pwd_ptr` when `pwd_len == 0` and null `u_ptr` when `u_len == 0`.
+///
+/// # Safety
+/// Non-null pointers must be valid for their declared byte lengths; `out_len` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_compute_hash_2b(
+    pwd_ptr: *const u8,
+    pwd_len: usize,
+    salt_ptr: *const u8,
+    salt_len: usize,
+    u_ptr: *const u8,
+    u_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if salt_ptr.is_null() || salt_len < 8 || out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let pwd = if pwd_len == 0 || pwd_ptr.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(pwd_ptr, pwd_len) }
+    };
+    let salt = unsafe { std::slice::from_raw_parts(salt_ptr, salt_len) };
+    let u_entry = if u_len == 0 || u_ptr.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(u_ptr, u_len) }
+    };
+    match compute_hash_2b(pwd, salt, u_entry) {
+        Ok(hash) => alloc_out_bytes(hash.to_vec(), out_len),
         Err(_) => std::ptr::null_mut(),
     }
 }
