@@ -1,4 +1,5 @@
 import {
+  type ContentEditCommand,
   ContentEditHistory,
   getMessages,
   type NormalizedRect,
@@ -9,8 +10,17 @@ import {
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { renderReflowPreview } from "./content-edit-reflow.js";
 
+/** Direct assignments without a page are supported only for unambiguous objects. */
 export type SelectedContentTarget =
-  { kind: "text"; objectIndex: number } | { kind: "image"; objectIndex: number } | null;
+  | { kind: "text"; pageIndex?: number; objectIndex: number }
+  | { kind: "image"; pageIndex?: number; objectIndex: number }
+  | null;
+
+type Address = Pick<ContentEditCommand, "pageIndex" | "objectIndex">;
+
+function matches(a: Address, b: Address): boolean {
+  return a.pageIndex === b.pageIndex && a.objectIndex === b.objectIndex;
+}
 
 export class VellumContentEditOverlayElement extends LitElement {
   static properties = {
@@ -107,62 +117,72 @@ export class VellumContentEditOverlayElement extends LitElement {
   imageObjects: PdfImageObjectInfo[] = [];
   locale: VellumLocale = "en";
   reflowMaxWidthPts = 240;
-  selected: SelectedContentTarget = null;
+  private target: (SelectedContentTarget & Address) | null = null;
   draftText = "";
   draftRect: NormalizedRect = { left: 0, top: 0, width: 0.2, height: 0.1 };
   canUndo = false;
   canRedo = false;
 
   selectText(obj: PdfTextObjectInfo): void {
-    this.selected = { kind: "text", objectIndex: obj.objectIndex };
+    this.selected = { kind: "text", pageIndex: obj.pageIndex, objectIndex: obj.objectIndex };
     this.draftText = obj.text;
   }
 
   selectImage(obj: PdfImageObjectInfo): void {
-    this.selected = { kind: "image", objectIndex: obj.objectIndex };
+    this.selected = { kind: "image", pageIndex: obj.pageIndex, objectIndex: obj.objectIndex };
     this.draftRect = { ...obj.rect };
   }
 
+  get selected(): SelectedContentTarget {
+    return this.target;
+  }
+
+  set selected(value: SelectedContentTarget) {
+    // Resolve once so swapping to a different page cannot redirect an existing draft.
+    this.target = this.resolveTarget(value);
+  }
+
+  private resolveTarget(selected: SelectedContentTarget) {
+    if (!selected) return null;
+    const { pageIndex, objectIndex } = selected;
+    if (pageIndex !== undefined) return { ...selected, pageIndex };
+    const items = selected.kind === "text" ? this.textObjects : this.imageObjects;
+    const candidates = items.filter((obj) => obj.objectIndex === objectIndex);
+    const [only] = candidates;
+    return only && candidates.length === 1 ? { ...selected, pageIndex: only.pageIndex } : null;
+  }
+
   applyTextEdit(): void {
-    if (this.selected?.kind !== "text") return;
-    const obj = this.textObjects.find((t) => t.objectIndex === this.selected?.objectIndex);
+    const target = this.target;
+    if (target?.kind !== "text") return;
+    const obj = this.textObjects.find((t) => matches(t, target));
     if (!obj) return;
-    const cmd = {
-      kind: "replace-text" as const,
-      pageIndex: obj.pageIndex,
-      objectIndex: obj.objectIndex,
-      before: obj.text,
-      after: this.draftText,
-    };
-    this.history.push(cmd);
-    this.syncHistoryState();
-    this.textObjects = this.textObjects.map((t) =>
-      t.objectIndex === obj.objectIndex ? { ...t, text: this.draftText } : t,
-    );
-    this.dispatchEvent(
-      new CustomEvent("vellum-content-edit-text", { detail: cmd, bubbles: true, composed: true }),
+    this.updateContent(
+      {
+        kind: "replace-text",
+        pageIndex: obj.pageIndex,
+        objectIndex: obj.objectIndex,
+        before: obj.text,
+        after: this.draftText,
+      },
+      "text",
     );
   }
 
   applyImageTransform(): void {
-    if (this.selected?.kind !== "image") return;
-    const obj = this.imageObjects.find((i) => i.objectIndex === this.selected?.objectIndex);
+    const target = this.target;
+    if (target?.kind !== "image") return;
+    const obj = this.imageObjects.find((i) => matches(i, target));
     if (!obj) return;
-    const nextRect = { ...this.draftRect };
-    const cmd = {
-      kind: "transform-image" as const,
-      pageIndex: obj.pageIndex,
-      objectIndex: obj.objectIndex,
-      before: { ...obj.rect },
-      after: nextRect,
-    };
-    this.history.push(cmd);
-    this.syncHistoryState();
-    this.imageObjects = this.imageObjects.map((i) =>
-      i.objectIndex === obj.objectIndex ? { ...i, rect: nextRect } : i,
-    );
-    this.dispatchEvent(
-      new CustomEvent("vellum-content-edit-image", { detail: cmd, bubbles: true, composed: true }),
+    this.updateContent(
+      {
+        kind: "transform-image",
+        pageIndex: obj.pageIndex,
+        objectIndex: obj.objectIndex,
+        before: { ...obj.rect },
+        after: { ...this.draftRect },
+      },
+      "image",
     );
   }
 
@@ -176,60 +196,51 @@ export class VellumContentEditOverlayElement extends LitElement {
       return idx;
     };
     this.history.remapObjectIndex(pageIndex, oldIndex, newIndex);
-    const selectedList = this.selected?.kind === "text" ? this.textObjects : this.imageObjects;
-    const selectedMatchesPage =
-      this.selected !== null &&
-      selectedList.some(
-        (item) => item.objectIndex === this.selected?.objectIndex && item.pageIndex === pageIndex,
-      );
+    const selected = this.target;
     this.textObjects = this.textObjects.map((t) =>
       t.pageIndex === pageIndex ? { ...t, objectIndex: shift(t.objectIndex) } : t,
     );
     this.imageObjects = this.imageObjects.map((img) =>
       img.pageIndex === pageIndex ? { ...img, objectIndex: shift(img.objectIndex) } : img,
     );
-    if (this.selected && selectedMatchesPage) {
-      this.selected = { ...this.selected, objectIndex: shift(this.selected.objectIndex) };
-    }
+    this.selected =
+      selected?.pageIndex === pageIndex
+        ? { ...selected, objectIndex: shift(selected.objectIndex) }
+        : selected;
   }
 
   undo(): void {
     const cmd = this.history.undo();
-    if (!cmd) return;
-    this.syncHistoryState();
-    if (cmd.kind === "replace-text") {
-      this.textObjects = this.textObjects.map((t) =>
-        t.objectIndex === cmd.objectIndex ? { ...t, text: cmd.before } : t,
-      );
-      this.draftText = cmd.before;
-    } else {
-      this.imageObjects = this.imageObjects.map((i) =>
-        i.objectIndex === cmd.objectIndex ? { ...i, rect: { ...cmd.before } } : i,
-      );
-      this.draftRect = { ...cmd.before };
-    }
-    this.dispatchEvent(
-      new CustomEvent("vellum-content-edit-undo", { detail: cmd, bubbles: true, composed: true }),
-    );
+    if (cmd) this.updateContent(cmd, "undo");
   }
 
   redo(): void {
     const cmd = this.history.redo();
-    if (!cmd) return;
+    if (cmd) this.updateContent(cmd, "redo");
+  }
+
+  private updateContent(cmd: ContentEditCommand, action: "text" | "image" | "undo" | "redo"): void {
+    if (action === "text" || action === "image") this.history.push(cmd);
     this.syncHistoryState();
+    const selected = this.target;
+    const value = action === "undo" ? "before" : "after";
     if (cmd.kind === "replace-text") {
       this.textObjects = this.textObjects.map((t) =>
-        t.objectIndex === cmd.objectIndex ? { ...t, text: cmd.after } : t,
+        matches(t, cmd) ? { ...t, text: cmd[value] } : t,
       );
-      this.draftText = cmd.after;
+      if (selected?.kind === "text" && matches(selected, cmd)) this.draftText = cmd[value];
     } else {
       this.imageObjects = this.imageObjects.map((i) =>
-        i.objectIndex === cmd.objectIndex ? { ...i, rect: { ...cmd.after } } : i,
+        matches(i, cmd) ? { ...i, rect: { ...cmd[value] } } : i,
       );
-      this.draftRect = { ...cmd.after };
+      if (selected?.kind === "image" && matches(selected, cmd)) this.draftRect = { ...cmd[value] };
     }
     this.dispatchEvent(
-      new CustomEvent("vellum-content-edit-redo", { detail: cmd, bubbles: true, composed: true }),
+      new CustomEvent(`vellum-content-edit-${action}`, {
+        detail: cmd,
+        bubbles: true,
+        composed: true,
+      }),
     );
   }
 
@@ -244,6 +255,7 @@ export class VellumContentEditOverlayElement extends LitElement {
   }
 
   protected render(): TemplateResult {
+    const selected = this.target;
     const ui = getMessages(this.locale).ui;
     return html`
       <div class="canvas-overlay" role="region" aria-label=${ui.contentEditOverlayLabel}>
@@ -253,7 +265,8 @@ export class VellumContentEditOverlayElement extends LitElement {
               type="button"
               class="obj-box text"
               data-text-obj=${t.objectIndex}
-              data-selected=${this.selected?.kind === "text" && this.selected.objectIndex === t.objectIndex ? "true" : "false"}
+              data-page-index=${t.pageIndex}
+              data-selected=${selected?.kind === "text" && matches(selected, t) ? "true" : "false"}
               style=${this.rectStyle(t.rect)}
               title=${t.text}
               @click=${() => this.selectText(t)}
@@ -266,7 +279,8 @@ export class VellumContentEditOverlayElement extends LitElement {
               type="button"
               class="obj-box image"
               data-image-obj=${img.objectIndex}
-              data-selected=${this.selected?.kind === "image" && this.selected.objectIndex === img.objectIndex ? "true" : "false"}
+              data-page-index=${img.pageIndex}
+              data-selected=${selected?.kind === "image" && matches(selected, img) ? "true" : "false"}
               style=${this.rectStyle(img.rect)}
               title="Image ${img.pixelWidth}x${img.pixelHeight}"
               @click=${() => this.selectImage(img)}
@@ -280,7 +294,7 @@ export class VellumContentEditOverlayElement extends LitElement {
           <button type="button" data-action="edit-redo" ?disabled=${!this.canRedo} @click=${this.redo}>${ui.redo}</button>
         </div>
         ${
-          this.selected?.kind === "text"
+          selected?.kind === "text"
             ? html`
                 <div class="row" data-editor="text">
                   <input
@@ -298,7 +312,7 @@ export class VellumContentEditOverlayElement extends LitElement {
             : nothing
         }
         ${
-          this.selected?.kind === "image"
+          selected?.kind === "image"
             ? html`
                 <div class="coords" data-editor="image">
                   <input type="number" step="0.01" .value=${String(this.draftRect.left)} @change=${(

@@ -2,6 +2,42 @@ import { describe, expect, it } from "vitest";
 import { VellumContentEditOverlayElement } from "../src/components/content-edit-overlay.js";
 
 describe("VellumContentEditOverlayElement", () => {
+  it("resolves page-less selections only when the object index is unique", () => {
+    const el = new VellumContentEditOverlayElement();
+    const first = {
+      pageIndex: 0,
+      objectIndex: 2,
+      rect: { left: 0.1, top: 0.3, width: 0.3, height: 0.2 },
+      pixelWidth: 400,
+      pixelHeight: 300,
+    };
+    const second = { ...first, pageIndex: 1 };
+    el.imageObjects = [first, second];
+    el.selected = { kind: "image", objectIndex: 2 };
+    el.draftRect = { ...first.rect, width: 0.5 };
+    expect(el.selected).toBeNull();
+    el.imageObjects = [first];
+    el.selected = { kind: "image", objectIndex: 2 };
+    el.imageObjects = [second];
+    el.applyImageTransform();
+    expect(el.imageObjects[0]?.rect.width).toBe(0.3);
+    el.imageObjects = [first, second];
+    el.selected = { kind: "image", objectIndex: 2 };
+    el.applyImageTransform();
+    expect(el.imageObjects.map((obj) => obj.rect.width)).toEqual([0.3, 0.3]);
+    expect(el.canUndo).toBe(false);
+    el.applyObjectReindex(0, 2, 4);
+    expect(el.selected).toBeNull();
+
+    el.selected = { kind: "image", objectIndex: 2 };
+    el.applyImageTransform();
+    expect(el.imageObjects.map((obj) => obj.rect.width)).toEqual([0.3, 0.5]);
+    el.applyObjectReindex(1, 2, 4);
+    expect(el.selected).toEqual({ kind: "image", pageIndex: 1, objectIndex: 4 });
+    el.undo();
+    expect(el.imageObjects.map((obj) => obj.rect.width)).toEqual([0.3, 0.3]);
+  });
+
   it("applies inline text and image edits with Undo/Redo events", () => {
     const el = new VellumContentEditOverlayElement();
     const events: string[] = [];

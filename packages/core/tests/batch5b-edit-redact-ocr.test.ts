@@ -220,7 +220,7 @@ describe("Batch 5b regressions (#399, #400, #416, #419, #423, #440)", () => {
     overlay.applyTextEdit();
     overlay.applyObjectReindex(0, 0, 1);
 
-    expect(overlay.selected).toEqual({ kind: "text", objectIndex: 1 });
+    expect(overlay.selected).toEqual({ kind: "text", pageIndex: 0, objectIndex: 1 });
     expect(overlay.textObjects.map((t) => ({ i: t.objectIndex, text: t.text }))).toEqual([
       { i: 1, text: "First" },
       { i: 0, text: "Second" },
