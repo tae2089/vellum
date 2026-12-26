@@ -254,11 +254,12 @@ export function triggerViewerRerender(
   viewMode: ViewMode = "continuous",
   align?: "fit",
 ): void {
-  const targetPage = engine.getState().currentPage || viewerState?.currentPage || 1;
   renderer.clearPageCache();
   void updateComplete.then(() => {
     const st = engine.getState();
-    const doc = st.document ?? viewerState?.document ?? null;
+    const doc = st.document;
+    if (viewerState?.document && viewerState.document !== doc) return;
+    const targetPage = st.currentPage || viewerState?.currentPage || 1;
     const viewport = renderRoot.querySelector<HTMLElement>(".viewport");
     if (viewport && doc && (viewMode !== "single" || align === "fit")) {
       const selector = `.page-slot[data-page="${targetPage - 1}"]`;

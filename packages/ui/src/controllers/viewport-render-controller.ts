@@ -53,6 +53,10 @@ export class ViewportRenderController {
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
 
+  get cacheRevision(): number {
+    return this.renderEpoch;
+  }
+
   setLimit(limit: number): void {
     this.pageCache.setLimit(limit, this.visiblePages);
   }

@@ -13,6 +13,36 @@ export interface ViewerMountHost extends HTMLElement {
   loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void>;
 }
 
+/** Refresh SDK and workspace transforms once, leaving anchored zoom and fit to their handlers. */
+export function subscribeViewerState(
+  host: Pick<ViewerMountHost, "getEngine" | "viewerState" | "isConnected">,
+  renderer: { readonly cacheRevision: number },
+  refresh: () => void,
+): () => void {
+  let request = 0;
+  const unsubscribe = host.getEngine().subscribe((next) => {
+    const previous = host.viewerState;
+    host.viewerState = next;
+    if (!next.document || previous?.document !== next.document) {
+      request++;
+      return;
+    }
+    if (previous.zoom === next.zoom && previous.rotation === next.rotation) return;
+    const current = ++request;
+    const revision = renderer.cacheRevision;
+    queueMicrotask(() => {
+      // Toolbar and gesture handlers invalidate the cache synchronously after setting zoom.
+      if (current === request && host.isConnected && revision === renderer.cacheRevision) {
+        refresh();
+      }
+    });
+  });
+  return () => {
+    request++;
+    unsubscribe();
+  };
+}
+
 export interface ViewerMountRuntime {
   pendingDisconnectDispose: boolean;
   disposedWithDoc: boolean;
