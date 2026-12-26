@@ -160,16 +160,19 @@ function trimTrailingEol(bytes: Uint8Array, start: number, end: number): number 
 export function parseIndirectObjects(
   pdfBytes: Uint8Array,
   onSection?: (section: Uint8Array) => void,
+  // Xref readers need every physical definition, including overwritten numbers.
+  byOffset?: Map<number, ParsedIndirectObject>,
 ): ParsedIndirectObject[] {
   // Only expose gaps between complete objects, after resolving indirect lengths.
   // They contain the outer document's xref tables and classic trailers.
   const sections: number[] | undefined = onSection ? [] : undefined;
-  let scan = scanObjects(pdfBytes, undefined, sections);
+  let scan = scanObjects(pdfBytes, undefined, sections, byOffset);
   // A length object can follow its stream. Skip embedded endstream/endobj pairs
   // on the second pass using the now indexed integer objects.
   if (scan.hasIndirectLength) {
     if (sections) sections.length = 0;
-    scan = scanObjects(pdfBytes, scan.objects, sections);
+    byOffset?.clear();
+    scan = scanObjects(pdfBytes, scan.objects, sections, byOffset);
   }
   if (onSection && sections) {
     for (let i = 0; i < sections.length; i += 2) {
@@ -183,6 +186,7 @@ function scanObjects(
   pdfBytes: Uint8Array,
   previous?: ReadonlyMap<number, ParsedIndirectObject>,
   sections?: number[],
+  byOffset?: Map<number, ParsedIndirectObject>,
 ) {
   const objects = new Map<number, ParsedIndirectObject>();
   let hasIndirectLength = false;
@@ -209,11 +213,13 @@ function scanObjects(
     const afterStream = skipStreamPayload(pdfBytes, bodyStart, resolveLength);
     const endObjIdx = findBytesIndex(pdfBytes, ENDOBJ_TOKEN, afterStream);
     if (endObjIdx === -1) break;
-    objects.set(objectNumber, {
+    const obj = {
       objectNumber,
       generationNumber,
       bodyBytes: pdfBytes.subarray(bodyStart, endObjIdx),
-    });
+    };
+    objects.set(objectNumber, obj);
+    byOffset?.set(objPos.headerStart, obj);
     cursor = endObjIdx + ENDOBJ_TOKEN.length;
   }
   return { objects, hasIndirectLength };
