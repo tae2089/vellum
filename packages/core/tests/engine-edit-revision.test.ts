@@ -211,7 +211,7 @@ describe("Engine edit revision for workspace snapshots (#1359)", () => {
     expect(engine.isDocumentDirty()).toBe(false);
   });
 
-  it.each(["reload", "clear", "dispose"])("ignores late edit results after %s", async (action) => {
+  it.each(["reload", "clear", "dispose"])("rejects late edit results after %s", async (action) => {
     const { promise: pending, resolve: finish } = deferred<void>();
     const engine = await openDocument({
       addAnnotation: () => pending.then(() => note.id),
@@ -237,7 +237,8 @@ describe("Engine edit revision for workspace snapshots (#1359)", () => {
     expect(engine.getPendingEdits()).toBeNull();
     finish();
     await expect(deletion).rejects.toMatchObject({ code: "PAGE_OPERATION_FAILED" });
-    await Promise.all(edits);
+    for (const edit of edits)
+      await expect(edit).rejects.toMatchObject({ code: "PAGE_OPERATION_FAILED" });
     await expect(wait).resolves.toBeUndefined();
     expect(engine.getEditRevision()).toBe(0);
     expect(engine.isDocumentDirty()).toBe(false);
@@ -312,7 +313,7 @@ describe("Pending workspace edits (#1359)", () => {
     const second = engine.setLayerVisibility([7]);
     const currentWait = engine.getPendingEdits();
     old.resolve(note.id);
-    await first;
+    await expect(first).rejects.toMatchObject({ code: "PAGE_OPERATION_FAILED" });
     await expect(previousWait).resolves.toBeUndefined();
     expect(engine.getPendingEdits()).toBeInstanceOf(Promise);
     expect(engine.getEditRevision()).toBe(0);

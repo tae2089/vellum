@@ -260,15 +260,13 @@ export class VellumEngine {
   }
 
   private makeDocGuard(): (msg: string) => void {
+    // Cancel on a newer request, or on commit of a replacement already in flight.
     const reqId = this.loadRequestId;
-    const raw = this.activeAdapter;
-    return (m) =>
-      pdfOps.assertEngineDocCurrent(
-        () => this.isStaleRequest(reqId),
-        () => this.activeAdapter,
-        raw,
-        m,
-      );
+    const target = this.edits.active;
+    return (message) => {
+      if (this.isStaleRequest(reqId) || this.edits.active !== target)
+        throw new VellumError("PAGE_OPERATION_FAILED", message);
+    };
   }
   private async guardedPageOp<K extends "deletePage" | "rotatePage" | "movePage">(
     key: K,

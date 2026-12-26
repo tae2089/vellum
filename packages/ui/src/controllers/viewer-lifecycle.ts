@@ -218,6 +218,8 @@ export async function applyViewerRedactions(
   onAfterChange: () => void,
   emitError: (err: unknown) => void,
 ): Promise<RedactionResult> {
+  if (engine.getState?.().loading)
+    return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
   setRedacting(true);
   try {
     const result = await annotations.applyPendingRedactions(engine);

@@ -1,4 +1,5 @@
 import type { RedactionResult } from "./annotation-types.js";
+import { runDocumentEdit } from "./document-edit.js";
 import { VellumError } from "./errors.js";
 import type { DocumentAdapter, ImportXfdfOptions } from "./types.js";
 
@@ -62,7 +63,7 @@ export class EngineEdits {
     const batch = this.pending;
     batch.count++;
     try {
-      return await edit(() => this.pending === batch);
+      return await runDocumentEdit(() => this.pending === batch, edit);
     } finally {
       if (--batch.count === 0) {
         if (this.pending === batch) this.pending = null;

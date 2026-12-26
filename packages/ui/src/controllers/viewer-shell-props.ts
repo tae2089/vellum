@@ -22,7 +22,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import type { StampPreset } from "./annotation-presets.js";
-import { readSelectedTextFile, takeSelectedFile } from "./document-io.js";
+import { readSelectedTextFile, takeEditFile, takeSelectedFile } from "./document-io.js";
 import type { ViewerShortcutActions } from "./keyboard-controller.js";
 import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
@@ -172,7 +172,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     },
     onMergePdfClick: () => host.pickFile("#merge-picker"),
     onMergePdfFile: (e) => {
-      const file = takeSelectedFile(e);
+      const file = takeEditFile(e, host);
       if (file) void host.mergeDocument(file);
     },
     onSavePdf: (_, include) => host.savePdf(include),
@@ -221,10 +221,8 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onRedactMatches: host.redactMatches,
     onSearchClose: host.closeSearch,
     onSelectTool: (tool) => {
-      if (tool === "signature") {
-        host.openSignatureModal();
-        return;
-      }
+      if (tool !== "select" && host.annotations.permissions?.readOnly) return;
+      if (tool === "signature") return host.openSignatureModal();
       host.annotations.setTool(tool);
       host.requestUpdate();
     },
@@ -252,17 +250,9 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     },
     onImportXfdfFile: (e) => {
       if (!canEditAllAnnotations(host.annotations.permissions)) return;
-      const targetDoc = host.engine.getState().document;
-      readSelectedTextFile(
-        e,
-        (xml) => {
-          const state = host.engine.getState();
-          if (!targetDoc || !state.loaded || state.document !== targetDoc) return;
-          if (!canEditAllAnnotations(host.annotations.permissions)) return;
-          return host.importXfdf(xml);
-        },
-        (err) => host.emitError(err),
-      );
+      readSelectedTextFile(e, host, (xml) => {
+        if (canEditAllAnnotations(host.annotations.permissions)) return host.importXfdf(xml);
+      });
     },
     onSelectAnnotation: (id) => {
       host.annotations.selectAnnotation(id);

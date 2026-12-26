@@ -9,7 +9,15 @@ export interface PermissionHost {
 }
 
 export function viewerPermissions(host: PermissionHost) {
-  return resolveEffectiveUiPermissions(host.viewerState?.document, host.respectPermissions);
+  const permissions = resolveEffectiveUiPermissions(
+    host.viewerState?.document,
+    host.respectPermissions,
+  );
+  // The old document remains loaded during replacement. Check the live state even for
+  // events delivered before Lit has updated the controls.
+  return host.viewerState?.loading
+    ? { ...permissions, canModify: false, canAnnotate: false }
+    : permissions;
 }
 
 /** Permission flags are advisory. Keep them separate from the host's own read-only policy. */
@@ -26,7 +34,14 @@ export function viewerAccess(host: VellumViewerElement) {
 
 export function updateViewerAccess(host: VellumViewerElement, annotations: AnnotationController) {
   const { permissions, disableForms, disableTextSelection } = viewerAccess(host);
-  if (!permissions.canAnnotate || (!permissions.canModify && annotations.tool === "redact")) {
+  if (host.viewerState?.loading) {
+    // Do not complete an interrupted gesture. Preserve the tool if the old document returns.
+    annotations.draft = null;
+    host.signatureModalOpen = false;
+  } else if (
+    !permissions.canAnnotate ||
+    (!permissions.canModify && annotations.tool === "redact")
+  ) {
     annotations.setTool("select");
   }
   applySaasViewerHostStyles(host, {

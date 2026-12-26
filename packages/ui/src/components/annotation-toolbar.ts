@@ -138,6 +138,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
                 <select
                   class="review-select"
                   data-action="select-stamp-preset"
+                  ?disabled=${!annotationsSupported}
                   aria-label=${messages.stamp}
                   .value=${props.stampPreset}
                   @change=${(e: Event) =>
@@ -163,6 +164,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
             ? html`
                 <input
                   class="note-input"
+                  ?disabled=${!annotationsSupported}
                   type="text"
                   .value=${noteText}
                   placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
