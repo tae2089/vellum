@@ -93,9 +93,26 @@ export class VellumDicomCineControlsElement extends LitElement {
     );
   }
 
+  override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("totalFrames") || changed.has("frameIndex")) {
+      const maxIdx = Math.max(0, this.totalFrames - 1);
+      const clamped = Math.max(0, Math.min(maxIdx, Math.trunc(this.frameIndex) || 0));
+      if (clamped !== this.frameIndex) this.frameIndex = clamped;
+    }
+  }
+
+  private getFpsOptions(): number[] {
+    const set = new Set<number>(FPS_OPTIONS);
+    if (Number.isFinite(this.fps) && this.fps > 0) set.add(this.fps);
+    return [...set].sort((a, b) => a - b);
+  }
+
   override render(): TemplateResult {
     const ui = getMessages(this.locale).ui;
-    const maxIdx = Math.max(0, this.totalFrames - 1);
+    const total = Math.max(1, this.totalFrames);
+    const maxIdx = total - 1;
+    const clampedIdx = Math.max(0, Math.min(maxIdx, Math.trunc(this.frameIndex) || 0));
+    const fpsOptions = this.getFpsOptions();
     return html`
       <button type="button" class=${this.playing ? "active" : ""} @click=${this.togglePlay}>
         ${this.playing ? ui.cinePause : ui.cinePlay}
@@ -104,14 +121,14 @@ export class VellumDicomCineControlsElement extends LitElement {
         type="range"
         min="0"
         max=${maxIdx}
-        .value=${String(this.frameIndex)}
+        .value=${String(clampedIdx)}
         @input=${this.handleScrub}
       />
-      <span class="counter">Frame ${this.frameIndex + 1} / ${Math.max(1, this.totalFrames)}</span>
+      <span class="counter">${ui.cineFrameLabel} ${clampedIdx + 1} / ${total}</span>
       <label style="display:flex;align-items:center;gap:4px;">
         <span>${ui.cineFps}</span>
-        <select @change=${this.handleFps}>
-          ${FPS_OPTIONS.map((f) => html`<option value=${String(f)} ?selected=${f === this.fps}>${f}</option>`)}
+        <select .value=${String(this.fps)} @change=${this.handleFps}>
+          ${fpsOptions.map((f) => html`<option value=${String(f)} ?selected=${f === this.fps}>${f}</option>`)}
         </select>
       </label>
     `;

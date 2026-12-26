@@ -214,6 +214,29 @@ export interface VellumUiMessages {
   bulkRedactionConfirmTitle: string;
   confirmAction: string;
   annotationLimitExceeded: string;
+  sigYes: string;
+  sigNo: string;
+  sigBytes: string;
+  sigSigner: string;
+  sigUnverifiedSigner: string;
+  sigIssuer: string;
+  sigUnknown: string;
+  acceptAllChanges: string;
+  rejectAllChanges: string;
+  changeInsertBadge: string;
+  changeDeleteBadge: string;
+  cineFrameLabel: string;
+  workspaceAddTab: string;
+  workspaceSplitView: string;
+  workspacePrimary: string;
+  workspaceSecondary: string;
+  workspaceTabsLabel: string;
+  workspaceSecondaryTabLabel: string;
+  workspaceDefaultTab: string;
+  workspaceCloseTab: string;
+  contentEditOverlayLabel: string;
+  contentEditTextLabel: string;
+  contentEditApplyText: string;
 }
 
 export interface VellumMessages {

@@ -89,9 +89,35 @@ export function readDicomHounsfieldUnit(
   return raw * image.rescaleSlope + image.rescaleIntercept;
 }
 
+function clampLutByte(value: number, low: number, inv: number): number {
+  const mapped = (value - low) * inv;
+  if (mapped <= 0) return 0;
+  if (mapped >= 255) return 255;
+  return Math.round(mapped);
+}
+
+function remapRgbaWindowLevel(
+  source: Uint8ClampedArray,
+  windowCenter: number,
+  windowWidth: number,
+): Uint8ClampedArray {
+  const safeWidth = Math.max(1e-6, windowWidth);
+  const low = windowCenter - safeWidth / 2;
+  const inv = 255 / safeWidth;
+  const out = new Uint8ClampedArray(source.length);
+  for (let i = 0; i < source.length; i += 4) {
+    out[i] = clampLutByte(source[i] ?? 0, low, inv);
+    out[i + 1] = clampLutByte(source[i + 1] ?? 0, low, inv);
+    out[i + 2] = clampLutByte(source[i + 2] ?? 0, low, inv);
+    out[i + 3] = source[i + 3] ?? 255;
+  }
+  return out;
+}
+
 export class DicomDocumentAdapter implements DocumentAdapter {
   readonly id = "dicom";
   private image: DicomImageData | null = null;
+  private sourceDecodedRgbaFrames: Uint8ClampedArray[] | null = null;
   private metadataTags: DicomTagEntry[] = [];
   private customFrameDecoder?: DicomFrameDecoderFn;
 
@@ -133,6 +159,20 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   setWindowLevel(windowCenter: number, windowWidth: number): void {
     if (!this.image) return;
     const safeWidth = Math.max(1e-6, windowWidth);
+    if (this.sourceDecodedRgbaFrames && this.sourceDecodedRgbaFrames.length > 0) {
+      // Apply non-destructive Window/Level ramp to compressed decoded RGBA frames (#1497).
+      const remapped = this.sourceDecodedRgbaFrames.map((frame) =>
+        remapRgbaWindowLevel(frame, windowCenter, safeWidth),
+      );
+      this.image = {
+        ...this.image,
+        windowCenter,
+        windowWidth: safeWidth,
+        decodedRgbaFrames: remapped,
+        rgba: remapped[0] ?? this.image.rgba,
+      };
+      return;
+    }
     this.image = {
       ...this.image,
       windowCenter,
@@ -147,6 +187,9 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
     this.image = await parseDicomPart10Async(source.bytes, this.customFrameDecoder);
+    this.sourceDecodedRgbaFrames = this.image.decodedRgbaFrames
+      ? this.image.decodedRgbaFrames.map((f) => new Uint8ClampedArray(f))
+      : null;
     this.metadataTags = extractDicomMetadataTags(source.bytes);
     const pageCount = Math.max(1, this.image.numberOfFrames);
     const w = this.image.columns;
@@ -214,6 +257,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
 
   dispose(): void {
     this.image = null;
+    this.sourceDecodedRgbaFrames = null;
     this.metadataTags = [];
   }
 }

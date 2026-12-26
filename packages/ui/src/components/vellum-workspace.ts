@@ -1,4 +1,4 @@
-import type { VellumLocale } from "@vellum/core";
+import { getMessages, type VellumLocale } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
@@ -31,13 +31,17 @@ export class VellumWorkspaceElement extends LitElement {
   private nextMaskedSlot = 1;
 
   getDisplayTitle(tab: WorkspaceTab): string {
-    if (!this.maskTitles) return tab.title;
+    const ui = getMessages(this.locale).ui;
+    if (!this.maskTitles) {
+      const autoMatch = /^Document (\d+)$/.exec(tab.title);
+      return autoMatch ? `${ui.workspaceDefaultTab} ${autoMatch[1]}` : tab.title;
+    }
     let slot = this.maskedSlots.get(tab.id);
     if (slot === undefined) {
       slot = this.nextMaskedSlot++;
       this.maskedSlots.set(tab.id, slot);
     }
-    return this.locale === "ko" ? `문서 ${slot}` : `Document ${slot}`;
+    return `${ui.workspaceDefaultTab} ${slot}`;
   }
   private readonly tabSources = new Map<
     string,
@@ -268,8 +272,9 @@ export class VellumWorkspaceElement extends LitElement {
           ? ""
           : (primaryTab?.src ?? "");
 
+    const ui = getMessages(this.locale).ui;
     return html`
-      <div class="tab-bar" role="tablist" aria-label="Workspace Tabs">
+      <div class="tab-bar" role="tablist" aria-label=${ui.workspaceTabsLabel}>
         <div class="tabs">
           ${this.ws.tabs.map(
             (tab) => html`
@@ -287,7 +292,7 @@ export class VellumWorkspaceElement extends LitElement {
                         <button
                           type="button"
                           class="tab-close"
-                          aria-label="Close ${this.getDisplayTitle(tab)}"
+                          aria-label="${ui.workspaceCloseTab} ${this.getDisplayTitle(tab)}"
                           @click=${(e: Event) => {
                             e.stopPropagation();
                             this.closeTab(tab.id);
@@ -303,7 +308,7 @@ export class VellumWorkspaceElement extends LitElement {
           )}
         </div>
         <button type="button" class="ws-btn" data-action="add-tab" @click=${() => this.addTab()}>
-          + Tab
+          ${ui.workspaceAddTab}
         </button>
         <button
           type="button"
@@ -312,7 +317,7 @@ export class VellumWorkspaceElement extends LitElement {
           aria-pressed=${isSplit}
           @click=${() => this.toggleSplitView()}
         >
-          Split View
+          ${ui.workspaceSplitView}
         </button>
       </div>
 
@@ -320,7 +325,7 @@ export class VellumWorkspaceElement extends LitElement {
         <div class="pane" data-pane-wrap="primary">
           ${
             isSplit
-              ? html`<div class="pane-header"><span>Primary: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
+              ? html`<div class="pane-header"><span>${ui.workspacePrimary}: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
               : nothing
           }
           <vellum-viewer
@@ -337,9 +342,9 @@ export class VellumWorkspaceElement extends LitElement {
             ? html`
                 <div class="pane" data-pane-wrap="secondary">
                   <div class="pane-header">
-                    <span>Secondary</span>
+                    <span>${ui.workspaceSecondary}</span>
                     <select
-                      aria-label="Secondary pane tab"
+                      aria-label=${ui.workspaceSecondaryTabLabel}
                       .value=${secondaryTab?.id ?? ""}
                       @change=${(e: Event) => {
                         const target = e.target as HTMLSelectElement;
