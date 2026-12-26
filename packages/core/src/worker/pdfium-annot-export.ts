@@ -1,5 +1,6 @@
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
+import { checkedSaveOptions } from "../save-options.js";
 import type { PageInfo, SaveDocumentOptions } from "../types.js";
 import type { DecodedRasterImage } from "./pdfium-annot-appearance.js";
 import {
@@ -231,10 +232,11 @@ export function bakeAnnotationsAndSave(
   docHandle: number,
   pages: PageInfo[],
   annotations: Annotation[],
-  options?: SaveDocumentOptions,
+  requested?: SaveDocumentOptions,
   password?: string,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
 ): ArrayBuffer {
+  const options = checkedSaveOptions(requested);
   if (!options?.includeAnnotations && !options?.flatten) {
     return savePdfDocument(pdfium, docHandle);
   }

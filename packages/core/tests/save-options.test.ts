@@ -17,6 +17,10 @@ const bytes = new Uint8Array([1, 2, 3]);
 const unsupported = Object.freeze({ includeAnnotations: true, scrubMetadata: true });
 const ordinary = Object.freeze({ includeAnnotations: true, scrubMetadata: false });
 
+const flatten = Object.freeze({ flatten: true, allowBreakingSignatures: true });
+const withoutMarks = Object.freeze({ ...flatten, includeAnnotations: false });
+const withMarks = { ...flatten, includeAnnotations: true };
+
 afterEach(() => vi.restoreAllMocks());
 
 async function expectUnsupported(request: Promise<Uint8Array>) {
@@ -27,7 +31,7 @@ async function expectUnsupported(request: Promise<Uint8Array>) {
   });
 }
 
-describe("legacy save options (#1159)", () => {
+describe("save options (#1159, #1539)", () => {
   it("rejects unsupported metadata removal before delegating to any adapter", async () => {
     const saveDocument = vi.fn(async () => bytes);
     const adapter: DocumentAdapter = {
@@ -46,6 +50,14 @@ describe("legacy save options (#1159)", () => {
     expect(saveDocument).toHaveBeenCalledExactlyOnceWith({ includeAnnotations: true });
     await expect(engine.saveDocument()).resolves.toBe(bytes);
     expect(saveDocument).toHaveBeenLastCalledWith(undefined);
+    await engine.saveDocument(flatten);
+    expect(saveDocument).toHaveBeenLastCalledWith(withMarks);
+    const legacy = Object.freeze({ ...flatten, scrubMetadata: false });
+    await engine.saveDocument(legacy);
+    expect(saveDocument).toHaveBeenLastCalledWith(withMarks);
+    await engine.saveDocument(withoutMarks);
+    expect(saveDocument).toHaveBeenLastCalledWith(withoutMarks);
+    expect(flatten).not.toHaveProperty("includeAnnotations");
     engine.dispose();
   });
 
@@ -73,9 +85,13 @@ describe("legacy save options (#1159)", () => {
       expect(send).not.toHaveBeenCalled();
       await expect(target.saveDocument(ordinary)).resolves.toEqual(bytes);
       await expect(target.saveDocument()).resolves.toEqual(bytes);
+      await target.saveDocument(flatten);
+      await target.saveDocument(withoutMarks);
       expect(send.mock.calls.map(([request]) => request)).toEqual([
         { type: "saveDocument", options: { includeAnnotations: true } },
         { type: "saveDocument", options: undefined },
+        { type: "saveDocument", options: withMarks },
+        { type: "saveDocument", options: withoutMarks },
       ]);
       target.dispose();
     },

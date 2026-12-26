@@ -185,7 +185,9 @@ export interface SignatureVerifyOptions {
 }
 
 export interface SaveDocumentOptions {
+  /** Include SDK annotations (defaults to true when flattening, false otherwise). */
   includeAnnotations?: boolean;
+  /** Flatten existing PDF annotations and, unless includeAnnotations is false, SDK marks. Does not apply redactions. */
   flatten?: boolean;
   encryption?: PdfEncryptionOptions;
   optimize?: PdfOptimizeOptions;
