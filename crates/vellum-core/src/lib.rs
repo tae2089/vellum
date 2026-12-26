@@ -19,6 +19,7 @@ mod mini_regex;
 mod mini_regex_parse;
 pub mod office;
 pub mod ooxml_stream;
+mod ooxml_stream_types;
 pub mod pdf_crypto;
 pub mod pdf_gc;
 pub mod pdf_hash2b;

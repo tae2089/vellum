@@ -64,6 +64,10 @@ export type WasmDocxStreamBlock =
       headingLevel: number | null;
       align: string;
       imageRefs: string[];
+      indentLeft?: number;
+      firstLineIndent?: number;
+      spaceBefore?: number;
+      spaceAfter?: number;
     }
   | { kind: "table"; rows: string[][] }
   | { kind: "pageBreak" };
