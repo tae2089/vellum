@@ -52,7 +52,7 @@ export interface BatesStampResult {
 import {
   fitStampText,
   formatBatesNumber,
-  hasBatesTemplateToken,
+  hasBatesNumbering,
   helveticaStampText,
   interpolateStampTokens,
   resolveBatesPosition,
@@ -264,13 +264,7 @@ export function applyHeadersFootersAndBates(
   const updatedDicts = new Map<number, string>();
   const fontSize = options.fontSize ?? 9;
   const colorRgb = options.colorRgb ?? [0.15, 0.2, 0.3];
-  const hasBates = Boolean(
-    options.prefix ||
-      options.suffix ||
-      options.startNumber !== undefined ||
-      options.digits !== undefined ||
-      hasBatesTemplateToken(options),
-  );
+  const hasBates = hasBatesNumbering(options);
 
   const allFontDicts = ctx.pages.flatMap((p) =>
     resolvePageFontDicts(ctx.objMap.get(p.objNum) ?? "", p.inheritedResources, ctx.objMap),

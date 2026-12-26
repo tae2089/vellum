@@ -185,6 +185,7 @@ export {
   type PdfAttachment,
   type PdfAttachmentMeta,
 } from "./pdf-attachments.js";
+export * from "./pdf-bates-plan.js";
 export * from "./pdf-bates-stamp.js";
 export * from "./pdf-convert-extract.js";
 export {
