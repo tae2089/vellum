@@ -86,6 +86,19 @@ describe("Document protection messages (#1103)", () => {
     expect(checkMessage(key, koMessages.ui, enMessages.ui)).toEqual([]);
   });
 
+  it("explains why editing stopped and that the original PDF is unchanged (#1403)", () => {
+    const ko = koMessages.errors.PDF_TRAILER_LIMIT_EXCEEDED;
+    const en = enMessages.errors.PDF_TRAILER_LIMIT_EXCEEDED;
+    expect(ko).toMatch(/PDF 문서 정보.*처리 한도.*편집을 중단.*원본 파일은 변경되지 않았습니다/);
+    expect(en).toMatch(
+      /Editing stopped.*PDF document information.*processing limit.*original file is unchanged/,
+    );
+    for (const message of [ko, en]) {
+      expect(placeholders(message)).toBe("");
+      expect(message).not.toMatch(/\d/);
+    }
+  });
+
   it("names image coordinates and requires positive dimensions in both locales (#1631)", () => {
     const labels = (ui: VellumUiMessages) => [
       ui.contentEditImageLeft,

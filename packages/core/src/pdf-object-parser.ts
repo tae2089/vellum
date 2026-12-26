@@ -71,7 +71,7 @@ function readDirectStreamLength(dictBytes: Uint8Array): number | null {
   return Number.isFinite(val) && val >= 0 ? val : null;
 }
 
-function startsWithToken(bytes: Uint8Array, offset: number, token: Uint8Array): boolean {
+export function startsWithToken(bytes: Uint8Array, offset: number, token: Uint8Array): boolean {
   if (offset + token.length > bytes.length) return false;
   for (let i = 0; i < token.length; i++) {
     if (bytes[offset + i] !== token[i]) return false;
@@ -157,17 +157,33 @@ function trimTrailingEol(bytes: Uint8Array, start: number, end: number): number 
  * Parses top-level indirect objects (`N G obj ... endobj`) while skipping over binary
  * stream payloads so embedded `endobj` sequences inside attachments do not split objects.
  */
-export function parseIndirectObjects(pdfBytes: Uint8Array): ParsedIndirectObject[] {
-  const first = scanObjects(pdfBytes);
+export function parseIndirectObjects(
+  pdfBytes: Uint8Array,
+  onSection?: (section: Uint8Array) => void,
+): ParsedIndirectObject[] {
+  // Only expose gaps between complete objects, after resolving indirect lengths.
+  // They contain the outer document's xref tables and classic trailers.
+  const sections: number[] | undefined = onSection ? [] : undefined;
+  let scan = scanObjects(pdfBytes, undefined, sections);
   // A length object can follow its stream. Skip embedded endstream/endobj pairs
   // on the second pass using the now indexed integer objects.
-  const objects = first.hasIndirectLength
-    ? scanObjects(pdfBytes, first.objects).objects
-    : first.objects;
-  return Array.from(objects.values()).sort((a, b) => a.objectNumber - b.objectNumber);
+  if (scan.hasIndirectLength) {
+    if (sections) sections.length = 0;
+    scan = scanObjects(pdfBytes, scan.objects, sections);
+  }
+  if (onSection && sections) {
+    for (let i = 0; i < sections.length; i += 2) {
+      onSection(pdfBytes.subarray(sections[i], sections[i + 1]));
+    }
+  }
+  return Array.from(scan.objects.values()).sort((a, b) => a.objectNumber - b.objectNumber);
 }
 
-function scanObjects(pdfBytes: Uint8Array, previous?: ReadonlyMap<number, ParsedIndirectObject>) {
+function scanObjects(
+  pdfBytes: Uint8Array,
+  previous?: ReadonlyMap<number, ParsedIndirectObject>,
+  sections?: number[],
+) {
   const objects = new Map<number, ParsedIndirectObject>();
   let hasIndirectLength = false;
   function resolveLength(number: number, generation: number): number | null {
@@ -186,6 +202,8 @@ function scanObjects(pdfBytes: Uint8Array, previous?: ReadonlyMap<number, Parsed
   while (cursor < len) {
     // Decode small header windows only instead of scanning the entire binary.
     const objPos = findNextObjStart(pdfBytes, cursor);
+    const gapEnd = objPos?.headerStart ?? len;
+    if (sections && gapEnd - cursor >= 7) sections.push(cursor, gapEnd);
     if (!objPos) break;
     const { objectNumber, generationNumber, bodyStart } = objPos;
     const afterStream = skipStreamPayload(pdfBytes, bodyStart, resolveLength);
@@ -230,13 +248,34 @@ function skipStreamPayload(
   return endIdx === -1 ? dictEnd : endIdx + ENDSTREAM_TOKEN.length;
 }
 
+// A trailer can contain a comment or literal describing another object.
+// Skip those spans without splitting the enclosing trailer into two sections.
+function nextObjectToken(bytes: Uint8Array, cursor: number): number {
+  while (cursor < bytes.length) {
+    const idx = findBytesIndex(bytes, OBJ_TOKEN, cursor);
+    if (idx < 0) return -1;
+    while (cursor < idx) {
+      if (bytes[cursor] === 0x25) cursor = skipSpaceOrComments(bytes, cursor);
+      else if (bytes[cursor] === 0x28) cursor = skipPdfLiteral(bytes, cursor);
+      else cursor++;
+    }
+    if (cursor === idx) return idx;
+  }
+  return -1;
+}
+
 function findNextObjStart(
   bytes: Uint8Array,
   from: number,
-): { objectNumber: number; generationNumber: number; bodyStart: number } | null {
+): {
+  objectNumber: number;
+  generationNumber: number;
+  headerStart: number;
+  bodyStart: number;
+} | null {
   let cursor = from;
   while (cursor < bytes.length) {
-    const idx = findBytesIndex(bytes, OBJ_TOKEN, cursor);
+    const idx = nextObjectToken(bytes, cursor);
     if (idx === -1) return null;
     const after = bytes[idx + 3];
     if (
@@ -276,14 +315,14 @@ function readDigitsBackward(
 function parseObjHeaderBefore(
   bytes: Uint8Array,
   objIdx: number,
-): { objectNumber: number; generationNumber: number } | null {
+): { objectNumber: number; generationNumber: number; headerStart: number } | null {
   if (objIdx <= 0 || !isPdfWhitespace(bytes[objIdx - 1])) return null;
   const gen = readDigitsBackward(bytes, objIdx - 1);
   if (!gen || !isPdfWhitespace(bytes[gen.start - 1])) return null;
   const num = readDigitsBackward(bytes, gen.start - 1);
   if (!num) return null;
   if (num.start > 0 && !isPdfWhitespace(bytes[num.start - 1])) return null;
-  return { objectNumber: num.value, generationNumber: gen.value };
+  return { objectNumber: num.value, generationNumber: gen.value, headerStart: num.start };
 }
 
 /** Returns true if the PDF trailer contains an `/Encrypt` entry. */

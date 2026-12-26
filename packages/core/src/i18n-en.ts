@@ -33,6 +33,8 @@ export const enMessages: VellumMessages = {
     PDF_WORKER_ABORTED: "PDF processing stopped. Reopen the document to continue.",
     PDF_WORKER_ABORTED_UNSAVED:
       "PDF processing stopped. Unsaved annotations may be lost. Reopen the document to continue.",
+    PDF_TRAILER_LIMIT_EXCEEDED:
+      "Editing stopped because the PDF document information exceeded the processing limit. The original file is unchanged.",
     HWP_PAGE_LIMIT:
       "HWP documents support up to 10,000 pages. If an edit exceeds the limit, unsaved edits may be lost. Reopen the original document.",
     DOCUMENT_NOT_LOADED: "No document loaded.",

@@ -1,9 +1,11 @@
 import { VellumError } from "./errors.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
   hasTrailerEncryptBytes,
+  type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
@@ -11,15 +13,12 @@ import {
   extractBalancedDictSpan,
   generateFreshPdfIdHex,
   intersectBoxes,
-  mergeTrailerMeta,
   type PdfBoxTuple,
   parseBoxEntry,
   resolveArrayInner,
-  scanTrailerDictsIntoMeta,
   stripPdfComments,
-  type TrailerMeta,
 } from "./pdf-page-tree-parse.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferenceStrings } from "./pdf-reference-scan.js";
 
 export type { PdfBoxTuple };
@@ -80,25 +79,13 @@ export function resolveIndirectArrayRefs(
   return inner === null ? null : pdfReferenceStrings(inner);
 }
 
-function parseTrailerHeader(pdfBytes: Uint8Array, operation: string) {
-  const tail = decodeTrailerTail(pdfBytes);
-  let prevXref = -1;
-  for (const m of tail.matchAll(/startxref\s+(\d+)/g)) {
-    prevXref = Number.parseInt(m[1] ?? "-1", 10);
-  }
+function parseTrailerHeader(reader: PdfEditTrailerReader, operation: string) {
+  const { meta, prevXref } = reader;
   if (prevXref < 0) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Cannot ${operation}: PDF does not have a classic trailer/startxref.`,
     );
-  }
-  const meta: TrailerMeta = {};
-  const tIdx = tail.lastIndexOf("trailer");
-  if (tIdx >= 0) mergeTrailerMeta(meta, tail.slice(tIdx));
-
-  // Follow classic trailer dicts across linearized PDFs where /Root lives in the head trailer (#932).
-  if (!meta.rootRef || !meta.size || !meta.infoRef || !meta.idFirstHex) {
-    scanTrailerDictsIntoMeta(pdfBytes, meta);
   }
   if (!meta.size || !meta.rootRef) {
     throw new VellumError(
@@ -116,10 +103,10 @@ function parseTrailerHeader(pdfBytes: Uint8Array, operation: string) {
   };
 }
 
-function buildObjMap(pdfBytes: Uint8Array, initialMaxId: number) {
+function buildObjMap(objects: ParsedIndirectObject[], initialMaxId: number) {
   const objMap = new Map<number, string>();
   let maxId = initialMaxId;
-  for (const obj of parseIndirectObjects(pdfBytes)) {
+  for (const obj of objects) {
     maxId = Math.max(maxId, obj.objectNumber);
     const sp = splitObjectStream(obj.bodyBytes);
     objMap.set(
@@ -217,8 +204,10 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: PDF uses compressed object streams (/ObjStm) or xref streams (/XRef).`,
     );
   }
-  const trailer = parseTrailerHeader(pdfBytes, operation);
-  const { objMap, maxId } = buildObjMap(pdfBytes, trailer.size - 1);
+  const reader = new PdfEditTrailerReader();
+  const objects = parseIndirectObjects(pdfBytes, (section) => reader.read(section));
+  const trailer = parseTrailerHeader(reader, operation);
+  const { objMap, maxId } = buildObjMap(objects, trailer.size - 1);
   const rootDict = objMap.get(trailer.rootNum);
   if (!rootDict) {
     throw new VellumError(
