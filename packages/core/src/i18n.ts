@@ -44,6 +44,9 @@ export interface VellumUiMessages {
   loadingDocument: string;
   emptyHint: string;
   openFileFailed: string;
+  errorPrefix: string;
+  emptyFile: string;
+  fileTooLarge: string;
   search: string;
   searchPlaceholder: string;
   noResults: string;
@@ -93,6 +96,7 @@ export interface VellumUiMessages {
   viewFacing: string;
   extractPage: string;
   redactAllMatches: string;
+  noMatchesRedacted: string;
   wholeWord: string;
   regex: string;
   signatureValid: string;
@@ -159,6 +163,9 @@ export interface VellumUiMessages {
   download: string;
   encryptTitle: string;
   encryptSave: string;
+  encryptPasswordRequired: string;
+  encryptSaveSuccess: string;
+  encryptSaveFailed: string;
   encryptFormLabel: string;
   userPasswordLabel: string;
   ownerPasswordLabel: string;

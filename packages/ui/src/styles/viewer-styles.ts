@@ -313,6 +313,7 @@ export const viewerStyles = css`
   }
 
   .error-banner {
+    overflow-wrap: anywhere;
     border-style: solid;
     border-color: #ef4444;
     color: #ef4444;

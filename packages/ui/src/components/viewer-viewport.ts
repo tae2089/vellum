@@ -5,8 +5,10 @@ import type {
   PageLink,
   PageTextContent,
   Rotation,
+  VellumLocale,
   ViewerState,
 } from "@vellum/core";
+import { formatErrorMessage, getMessages } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
@@ -27,6 +29,8 @@ export interface ViewportAnnotationHandlers {
 
 export interface ViewerViewportProps {
   viewerState: ViewerState;
+  locale?: VellumLocale;
+  loadErrorNotice?: string | null;
   loadingLabel: string;
   emptyHint: string;
   pageTexts: Map<number, PageTextContent>;
@@ -257,7 +261,10 @@ export function renderViewerViewport(
     return html`<div class="empty-state">${loadingLabel}</div>`;
   }
   if (st?.error) {
-    return html`<div class="error-banner"><strong>Error:</strong> ${st.error}</div>`;
+    const prefix = getMessages(props.locale).ui.errorPrefix;
+    const reason =
+      props.loadErrorNotice ?? formatErrorMessage(st.errorCode ?? "UNKNOWN", props.locale);
+    return html`<div class="error-banner" role="alert"><strong>${prefix}</strong> ${reason}</div>`;
   }
   if (doc) {
     const { startIdx, endIdx, topSpacerPx, bottomSpacerPx } = computeViewportWindow(

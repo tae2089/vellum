@@ -7,6 +7,8 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 
+type PasswordValidationKey = "passwordTooShortError" | "passwordMismatchError";
+
 export class VellumEncryptionDialogElement extends LitElement {
   static properties = {
     open: { type: Boolean, reflect: true },
@@ -17,7 +19,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     confirmUserPassword: { state: true },
     ownerPassword: { state: true },
     minPasswordLength: { type: Number },
-    validationError: { state: true },
+    validation: { state: true },
     allowPrint: { state: true },
     allowCopy: { state: true },
     allowModify: { state: true },
@@ -97,17 +99,29 @@ export class VellumEncryptionDialogElement extends LitElement {
   confirmUserPassword = "";
   ownerPassword = "";
   minPasswordLength = 4;
-  validationError = "";
+  private validation: PasswordValidationKey | { message: string } | null = null;
   allowPrint = true;
   allowCopy = true;
   allowModify = false;
   allowAnnotate = false;
 
+  get validationError(): string {
+    if (!this.validation) return "";
+    return typeof this.validation === "string"
+      ? (this.messages ?? getMessages(this.locale).ui)[this.validation]
+      : this.validation.message;
+  }
+
+  // Preserve caller-provided messages verbatim when the dialog language changes.
+  set validationError(message: string) {
+    this.validation = message ? { message } : null;
+  }
+
   clearPasswords(): void {
     this.userPassword = "";
     this.confirmUserPassword = "";
     this.ownerPassword = "";
-    this.validationError = "";
+    this.validation = null;
   }
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
@@ -116,14 +130,19 @@ export class VellumEncryptionDialogElement extends LitElement {
     }
   }
 
-  validatePasswords(ui: VellumUiMessages): string | null {
+  private passwordValidationKey(): PasswordValidationKey | null {
     if (this.userPassword.length === 0 || this.userPassword.length < this.minPasswordLength) {
-      return ui.passwordTooShortError;
+      return "passwordTooShortError";
     }
     if (this.userPassword !== this.confirmUserPassword) {
-      return ui.passwordMismatchError;
+      return "passwordMismatchError";
     }
     return null;
+  }
+
+  validatePasswords(ui: VellumUiMessages): string | null {
+    const key = this.passwordValidationKey();
+    return key ? ui[key] : null;
   }
 
   getOptions(): PdfEncryptionOptions {
@@ -142,13 +161,8 @@ export class VellumEncryptionDialogElement extends LitElement {
 
   private handleSubmit(event: Event): void {
     event.preventDefault();
-    const ui = this.messages ?? getMessages(this.locale).ui;
-    const err = this.validatePasswords(ui);
-    if (err) {
-      this.validationError = err;
-      return;
-    }
-    this.validationError = "";
+    this.validation = this.passwordValidationKey();
+    if (this.validation) return;
     const detail = this.getOptions();
     this.clearPasswords();
     this.dispatchEvent(
@@ -165,6 +179,7 @@ export class VellumEncryptionDialogElement extends LitElement {
       return html``;
     }
     const ui = this.messages ?? getMessages(this.locale).ui;
+    const validationError = this.validationError;
     return html`
       <form class="card" @submit=${this.handleSubmit} aria-label=${ui.encryptFormLabel}>
         <h3>${ui.encryptTitle}</h3>
@@ -219,8 +234,8 @@ export class VellumEncryptionDialogElement extends LitElement {
           />
         </label>
         ${
-          this.validationError
-            ? html`<div role="alert" style="color:#dc2626;font-size:12px;margin-bottom:8px;">${this.validationError}</div>`
+          validationError
+            ? html`<div role="alert" style="color:#dc2626;font-size:12px;margin-bottom:8px;">${validationError}</div>`
             : html``
         }
         <div class="perms">

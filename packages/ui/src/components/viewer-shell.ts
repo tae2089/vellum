@@ -215,7 +215,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           `
         : nothing
     }
-      ${renderLoadErrorBanner(props.loadErrorNotice, messages.close, props.onDismissLoadError)}
+      ${renderLoadErrorBanner(props)}
       ${renderDocumentWarningsBanner({
         warnings: doc?.warnings,
         expanded: Boolean(props.warningsExpanded),
@@ -320,6 +320,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       <main class="viewport view-${props.viewMode}" part="viewport">
         ${renderViewerViewport({
           viewerState: st,
+          locale: props.locale,
+          loadErrorNotice: props.loadErrorNotice,
           loadingLabel: messages.loadingDocument,
           emptyHint: resolveEmptyHint(messages, props.fileAccept, props.locale),
           pageTexts: props.pageTexts,
