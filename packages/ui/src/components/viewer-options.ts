@@ -1,0 +1,32 @@
+import { LitElement } from "lit";
+import { property } from "lit/decorators.js";
+
+// Omission and an explicit empty allowlist have different meanings.
+export function readOptionList(value: string | null): readonly string[] | undefined {
+  return value === null
+    ? undefined
+    : value
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
+}
+
+/** Host policy shared by document surfaces. Array properties also accept CSV attributes. */
+export abstract class ViewerOptionsElement extends LitElement {
+  @property({ attribute: "trusted-root-fingerprints", converter: readOptionList })
+  trustedRootFingerprints?: readonly string[];
+  @property({ attribute: "allowed-asset-origins", converter: readOptionList })
+  allowedAssetOrigins?: readonly string[];
+  @property({ attribute: "allowed-adapters", converter: readOptionList })
+  allowedAdapters?: readonly string[];
+  @property({ type: Boolean, attribute: "hide-address-headers" }) hideAddressHeaders = false;
+  @property({ type: Boolean, attribute: "restrict-to-own-author" }) restrictToOwnAuthor = false;
+  @property({ type: Number, attribute: "memory-budget-bytes" }) memoryBudgetBytes?: number;
+  @property({ type: Number, attribute: "max-document-bytes" }) maxDocumentBytes?: number;
+  @property({ type: String, attribute: "current-user" }) currentUser = "";
+  @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
+  @property({ type: Boolean, attribute: "disable-forms" }) disableForms = false;
+  @property({ type: Boolean, attribute: "disable-text-selection" }) disableTextSelection = false;
+  @property({ type: Boolean, attribute: "keep-selected-tool" }) keepSelectedTool = false;
+  @property({ type: Boolean, attribute: "disable-context-menu" }) disableContextMenu = false;
+}

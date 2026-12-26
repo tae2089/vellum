@@ -20,10 +20,23 @@ export const VellumViewer = defineComponent({
       type: String,
       default: "/vellum-assets",
     },
+    trustedRootFingerprints: {
+      type: Array as PropType<readonly string[] | undefined>,
+      default: undefined,
+    },
+    allowedAdapters: {
+      type: Array as PropType<readonly string[] | undefined>,
+      default: undefined,
+    },
     allowedAssetOrigins: {
       type: Array as PropType<readonly string[] | undefined>,
       default: undefined,
     },
+    restrictToOwnAuthor: { type: Boolean, default: false },
+    hideAddressHeaders: { type: Boolean, default: false },
+    readOnly: { type: Boolean, default: false },
+    currentUser: { type: String, default: undefined },
+    memoryBudgetBytes: { type: Number, default: undefined },
     theme: {
       type: String as PropType<ViewerTheme>,
       default: "light",
@@ -71,6 +84,8 @@ export const VellumViewer = defineComponent({
           viewerRef.value?.clearDocument?.();
         }
       },
+      // A File and its viewer options can change together in one render.
+      { flush: "post" },
     );
 
     expose({
@@ -82,7 +97,14 @@ export const VellumViewer = defineComponent({
       h("vellum-viewer", {
         ref: viewerRef,
         "assets-path": props.assetsPath,
+        "trusted-root-fingerprints": props.trustedRootFingerprints?.join(","),
+        "allowed-adapters": props.allowedAdapters?.join(","),
         "allowed-asset-origins": props.allowedAssetOrigins?.join(","),
+        "restrict-to-own-author": props.restrictToOwnAuthor ? "" : undefined,
+        "hide-address-headers": props.hideAddressHeaders ? "" : undefined,
+        "read-only": props.readOnly ? "" : undefined,
+        "current-user": props.currentUser,
+        "memory-budget-bytes": props.memoryBudgetBytes?.toString(),
         "disable-forms": props.disableForms ? "" : undefined,
         "disable-text-selection": props.disableTextSelection ? "" : undefined,
         "keep-selected-tool": props.keepSelectedTool ? "" : undefined,

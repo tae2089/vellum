@@ -58,15 +58,19 @@ export function resolveViewerShortcut(event: KeyboardEventLike): ViewerShortcutA
   return null;
 }
 
-export interface ViewerShortcutHandlers {
+export interface ViewerShortcutHandlers extends ViewerShortcutActions {
   hasDocument: boolean;
   canUndo: boolean;
   canRedo: boolean;
   hasSelectedAnnotation: boolean;
+  canDeleteSelected?: boolean;
   signatureModalOpen: boolean;
   searchOpen: boolean;
   readOnly?: boolean;
   hasActiveToolOrSelection: boolean;
+}
+
+export interface ViewerShortcutActions {
   onOpenSearch: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -222,7 +226,8 @@ export function dispatchViewerShortcut(
     // Backspace can navigate away in WebKit once the worker has cleared the selection.
     if (!handlers.hasSelectedAnnotation && !event.repeat) return action;
     event.preventDefault?.();
-    if (!event.repeat && !handlers.readOnly) handlers.onDeleteSelected();
+    if (!event.repeat && !handlers.readOnly && handlers.canDeleteSelected !== false)
+      handlers.onDeleteSelected();
   }
   return action;
 }

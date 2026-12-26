@@ -11,6 +11,11 @@ import {
   type VellumEngine,
 } from "@vellum/core";
 import {
+  canApplyRedactions,
+  canDeleteSelected,
+  canEditAllAnnotations,
+} from "./annotation-access.js";
+import {
   createAnnotationId,
   DEFAULT_ANNOTATION_COLORS as DEFAULT_COLORS,
   filterAnnotationsList,
@@ -70,7 +75,7 @@ export class AnnotationController {
   filterType = "all";
   filterStatus = "all";
   filterAuthor = "";
-  permissions: AnnotationPermissionConfig = {};
+  constructor(public permissions: AnnotationPermissionConfig = {}) {}
   private syncEpoch = 0;
   private pageIndexCache = new Map<number, Annotation[]>();
   private cachedAnnotRef: Annotation[] | null = null;
@@ -248,14 +253,16 @@ export class AnnotationController {
   }
   async applyPendingRedactions(engine: VellumEngine): Promise<RedactionResult> {
     // Always sync from the engine first so page moves/deletions cannot target stale pages (#604).
-    await this.syncFromEngine(engine);
+    const sync = this.syncFromEngine(engine);
     const startEpoch = this.syncEpoch;
     const startDoc = engine.getState?.().document;
     const isCurrent = () =>
       this.syncEpoch === startEpoch &&
       (!engine.getState || (engine.getState().loaded && engine.getState().document === startDoc));
+    await sync;
     const pending = this.getPendingRedactions();
-    if (pending.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
+    if (!isCurrent() || !canApplyRedactions(pending, this.permissions))
+      return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
     const result = await engine.applyRedactions(
       pending.map((annot) => ({ pageIndex: annot.pageIndex, rect: annot.rect })),
     );
@@ -292,9 +299,7 @@ export class AnnotationController {
     return id;
   }
   async removeSelected(engine: VellumEngine): Promise<boolean> {
-    if (!this.selectedId) return false;
-    const target = this.annotations.find((a) => a.id === this.selectedId);
-    if (!target || !canEditAnnotation(target, this.permissions)) return false;
+    if (!this.selectedId || !canDeleteSelected(this)) return false;
     const changed = await engine.removeAnnotation(this.selectedId);
     if (changed) {
       this.selectedId = null;
@@ -303,11 +308,13 @@ export class AnnotationController {
     return changed;
   }
   async undo(engine: VellumEngine): Promise<boolean> {
+    if (!canEditAllAnnotations(this.permissions)) return false;
     const changed = await engine.undo();
     if (changed) await this.syncFromEngine(engine);
     return changed;
   }
   async redo(engine: VellumEngine): Promise<boolean> {
+    if (!canEditAllAnnotations(this.permissions)) return false;
     const changed = await engine.redo();
     if (changed) await this.syncFromEngine(engine);
     return changed;
@@ -317,6 +324,7 @@ export class AnnotationController {
     return engine.exportXfdf();
   }
   async importXfdf(engine: VellumEngine, xfdf: string): Promise<number> {
+    if (!canEditAllAnnotations(this.permissions)) return 0;
     const count = await engine.importXfdf(xfdf);
     await this.syncFromEngine(engine);
     return count;

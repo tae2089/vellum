@@ -5,7 +5,7 @@ import {
   type LoadDocumentOptions,
   type PdfSignatureReport,
   type RedactionResult,
-  VellumEngine,
+  type VellumEngine,
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
@@ -37,23 +37,8 @@ import { alignFittedPage, scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
 
+export { createViewerEngine } from "./viewer-engine.js";
 export { applyZoomWithAnchor };
-
-export function createViewerEngine(opts: {
-  assetsPath: string;
-  customFontUrl: string;
-  disableBrowserFontSubstitution: boolean;
-  locale: VellumLocale;
-  maxDocumentBytes?: number;
-}): VellumEngine {
-  return new VellumEngine({
-    assetsPath: opts.assetsPath,
-    customFontUrl: opts.customFontUrl || undefined,
-    disableBrowserFontSubstitution: opts.disableBrowserFontSubstitution,
-    locale: opts.locale,
-    ...(opts.maxDocumentBytes !== undefined ? { maxDocumentBytes: opts.maxDocumentBytes } : {}),
-  });
-}
 
 export interface LoadDocumentContext {
   engine: VellumEngine;

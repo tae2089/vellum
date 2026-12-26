@@ -19,9 +19,11 @@ import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
+import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import type { StampPreset } from "./annotation-presets.js";
 import { readSelectedTextFile, takeSelectedFile } from "./document-io.js";
+import type { ViewerShortcutActions } from "./keyboard-controller.js";
 import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "./ui-customization.js";
@@ -245,14 +247,18 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onDeleteAnnotation: () => host.emitMutation(host.annotations.removeSelected(host.engine)),
     onApplyRedactions: () => void host.applyRedactions().catch(() => undefined),
     onExportXfdf: host.exportXfdf,
-    onImportXfdfClick: () => host.pickFile("#xfdf-picker"),
+    onImportXfdfClick: () => {
+      if (canEditAllAnnotations(host.annotations.permissions)) host.pickFile("#xfdf-picker");
+    },
     onImportXfdfFile: (e) => {
+      if (!canEditAllAnnotations(host.annotations.permissions)) return;
       const targetDoc = host.engine.getState().document;
       readSelectedTextFile(
         e,
         (xml) => {
           const state = host.engine.getState();
           if (!targetDoc || !state.loaded || state.document !== targetDoc) return;
+          if (!canEditAllAnnotations(host.annotations.permissions)) return;
           return host.importXfdf(xml);
         },
         (err) => host.emitError(err),
@@ -298,20 +304,14 @@ export function createViewerKeyArgs(
   annotations: AnnotationController,
   signatureModalOpen: boolean,
   searchOpen: boolean,
-  actions: {
-    onOpenSearch: () => void;
-    onUndo: () => void;
-    onRedo: () => void;
-    onDeleteSelected: () => void;
-    onCloseSignatureModal: () => void;
-    onCloseSearch: () => void;
-    onResetSelection: () => void;
-  },
+  actions: ViewerShortcutActions,
 ) {
+  const canEditAll = canEditAllAnnotations(annotations.permissions);
   return {
     hasDocument,
-    canUndo: annotations.history.canUndo,
-    canRedo: annotations.history.canRedo,
+    canUndo: canEditAll && annotations.history.canUndo,
+    canRedo: canEditAll && annotations.history.canRedo,
+    canDeleteSelected: canDeleteSelected(annotations),
     hasSelectedAnnotation: Boolean(annotations.selectedId),
     signatureModalOpen,
     searchOpen,

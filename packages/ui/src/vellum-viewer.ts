@@ -10,11 +10,12 @@ import type {
   VellumLocale,
   ViewerState,
 } from "@vellum/core";
-import { LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { ViewerOptionsElement } from "./components/viewer-options.js";
 import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
+import { viewerAnnotationPermissions } from "./controllers/annotation-access.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
 import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
 import { dispatchViewerError, type LoadFailure } from "./controllers/load-failure.js";
@@ -65,25 +66,18 @@ import { viewerStyles } from "./styles/viewer-styles.js";
 
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
-export class VellumViewerElement extends LitElement {
+export class VellumViewerElement extends ViewerOptionsElement {
   static styles = [viewerStyles, annotationStyles, responsiveStyles, a11yThemeStyles];
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
     DEFAULT_MAX_CACHED_PAGES;
-  @property({ type: Number, attribute: "max-document-bytes" }) maxDocumentBytes?: number;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
   @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
   @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
   disableBrowserFontSubstitution = false;
-  @property({ type: String, attribute: "current-user" }) currentUser = "";
-  @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
   @property({ type: String, attribute: "file-accept" }) fileAccept = "";
   @property({ type: Array, attribute: false }) disabledElements: string[] = [];
-  @property({ type: Boolean, attribute: "disable-forms" }) disableForms = false;
-  @property({ type: Boolean, attribute: "disable-text-selection" }) disableTextSelection = false;
-  @property({ type: Boolean, attribute: "keep-selected-tool" }) keepSelectedTool = false;
-  @property({ type: Boolean, attribute: "disable-context-menu" }) disableContextMenu = false;
   @property({ type: String, attribute: "redaction-fill-color" }) redactionFillColor = "#000000";
   @property({ type: String, attribute: "redaction-outline-color" }) redactionOutlineColor =
     "#ef4444";
@@ -118,7 +112,7 @@ export class VellumViewerElement extends LitElement {
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
   private readonly search = new SearchController();
-  private readonly annotations = new AnnotationController();
+  private readonly annotations = new AnnotationController(viewerAnnotationPermissions(this));
   private readonly uiCustomization = new UiCustomizationRegistry();
   /** @internal */ readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   /** @internal */ readonly onActivateHost = () => setActiveViewerHost(this);
@@ -152,18 +146,13 @@ export class VellumViewerElement extends LitElement {
     super.disconnectedCallback();
     handleViewerDisconnected(this, this.mountRt);
   }
-  protected willUpdate(changed: Map<string, unknown>): void {
-    if (changed.has("currentUser") || changed.has("readOnly"))
-      this.annotations.permissions = {
-        currentUser: this.currentUser || null,
-        readOnly: this.readOnly,
-      };
+  protected willUpdate(): void {
     applySaasViewerHostStyles(this, this);
   }
   protected updated(changed: Map<string, unknown>): void {
     runViewerUpdatedHooks(this, changed, {
       mountRt: this.mountRt,
-      setLimit: (n) => this.renderer.setLimit(n),
+      setLimit: (n) => this.renderer.setLimit(n, this.memoryBudgetBytes),
       setScrollSync: (enabled) => this.scrollSync.setEnabled(enabled),
       setupObserver: (f) => this.setupObserver(f),
     });
@@ -171,13 +160,7 @@ export class VellumViewerElement extends LitElement {
   /** @internal */ initEngine(): void {
     this.unsubscribe?.();
     this.engine?.dispose();
-    this.engine = createViewerEngine({
-      assetsPath: this.assetsPath,
-      customFontUrl: this.customFontUrl,
-      disableBrowserFontSubstitution: this.disableBrowserFontSubstitution,
-      locale: this.locale,
-      maxDocumentBytes: this.maxDocumentBytes,
-    });
+    this.engine = createViewerEngine(this);
     this.unsubscribe = subscribeViewerState(this, this.renderer, () => this.triggerRerender());
   }
   clearDocument(): void {

@@ -1,0 +1,46 @@
+import { VellumEngine, type VellumLocale } from "@vellum/core";
+
+interface ViewerEngineOptions {
+  assetsPath: string;
+  customFontUrl: string;
+  disableBrowserFontSubstitution: boolean;
+  locale: VellumLocale;
+  maxDocumentBytes?: number;
+  trustedRootFingerprints?: readonly string[];
+  allowedAdapters?: readonly string[];
+  allowedAssetOrigins?: readonly string[];
+  hideAddressHeaders?: boolean;
+}
+
+/** The engine snapshots these values when loading begins, without replacing the active document. */
+export function createViewerEngine(host: ViewerEngineOptions): VellumEngine {
+  return new VellumEngine({
+    get assetsPath() {
+      return host.assetsPath;
+    },
+    get customFontUrl() {
+      return host.customFontUrl || undefined;
+    },
+    get disableBrowserFontSubstitution() {
+      return host.disableBrowserFontSubstitution;
+    },
+    get locale() {
+      return host.locale;
+    },
+    get maxDocumentBytes() {
+      return host.maxDocumentBytes ?? undefined;
+    },
+    get allowedAdapters() {
+      return host.allowedAdapters;
+    },
+    get allowedAssetOrigins() {
+      return host.allowedAssetOrigins;
+    },
+    get trustedRootFingerprints() {
+      return host.trustedRootFingerprints;
+    },
+    get hideAddressHeaders() {
+      return host.hideAddressHeaders || undefined;
+    },
+  });
+}

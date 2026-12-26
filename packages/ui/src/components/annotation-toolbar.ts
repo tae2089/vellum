@@ -1,6 +1,11 @@
 import type { AnnotationHistoryState, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
-import type { AnnotationTool } from "../controllers/annotation-controller.js";
+import {
+  canApplyRedactions,
+  canDeleteSelected,
+  canEditAllAnnotations,
+} from "../controllers/annotation-access.js";
+import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
 
 export interface AnnotationToolbarProps {
@@ -10,6 +15,8 @@ export interface AnnotationToolbarProps {
   history: AnnotationHistoryState;
   hasSelection: boolean;
   pendingRedactionCount: number;
+  canApplyRedactions?: boolean;
+  canEditAll?: boolean;
   redacting: boolean;
   annotationsSupported?: boolean;
   messages: VellumUiMessages;
@@ -24,6 +31,20 @@ export interface AnnotationToolbarProps {
   onExportXfdf: () => void;
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
+}
+
+export function annotationToolbarState(controller: AnnotationController) {
+  const pending = controller.getPendingRedactions();
+  return {
+    tool: controller.tool,
+    noteText: controller.noteText,
+    stampPreset: controller.stampPreset,
+    history: controller.history,
+    hasSelection: canDeleteSelected(controller),
+    pendingRedactionCount: pending.length,
+    canApplyRedactions: canApplyRedactions(pending, controller.permissions),
+    canEditAll: canEditAllAnnotations(controller.permissions),
+  };
 }
 
 const TOOL_ORDER: AnnotationTool[] = [
@@ -87,10 +108,13 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
     history,
     hasSelection,
     pendingRedactionCount,
+    canApplyRedactions = pendingRedactionCount > 0,
     redacting,
     annotationsSupported = true,
+    canEditAll = true,
     messages,
   } = props;
+  const disableGlobalEdits = !annotationsSupported || !canEditAll;
   return html`
     <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-label="Annotation toolbar">
       <div class="toolbar-group">
@@ -155,15 +179,15 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
           class="danger-btn"
           data-action="apply-redactions"
           aria-busy=${redacting ? "true" : "false"}
-          ?disabled=${!annotationsSupported || pendingRedactionCount === 0 || redacting}
+          ?disabled=${!annotationsSupported || !canApplyRedactions || redacting}
           @click=${props.onApplyRedactions}
         >
           ${redacting ? messages.redacting : messages.applyRedactions}
         </button>
-        <button data-action="undo" ?disabled=${!annotationsSupported || !history.canUndo} @click=${props.onUndo}>
+        <button data-action="undo" ?disabled=${disableGlobalEdits || !history.canUndo} @click=${props.onUndo}>
           ${messages.undo}
         </button>
-        <button data-action="redo" ?disabled=${!annotationsSupported || !history.canRedo} @click=${props.onRedo}>
+        <button data-action="redo" ?disabled=${disableGlobalEdits || !history.canRedo} @click=${props.onRedo}>
           ${messages.redo}
         </button>
         <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
@@ -172,13 +196,14 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
         <button data-action="export-xfdf" @click=${props.onExportXfdf}>
           ${messages.exportXfdf}
         </button>
-        <button data-action="import-xfdf" ?disabled=${!annotationsSupported} @click=${props.onImportXfdfClick}>
+        <button data-action="import-xfdf" ?disabled=${disableGlobalEdits} @click=${props.onImportXfdfClick}>
           ${messages.importXfdf}
         </button>
         <input
           id="xfdf-picker"
           type="file"
           accept=".xfdf,.xml"
+          ?disabled=${disableGlobalEdits}
           @change=${props.onImportXfdfFile}
         />
       </div>

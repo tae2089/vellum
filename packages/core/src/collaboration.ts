@@ -17,8 +17,8 @@ export function canEditAnnotation(
 ): boolean {
   if (config.readOnly) return false;
   if (!config.restrictToOwnAuthor) return true;
-  if (!annotation.author || !config.currentUser) return false;
-  return annotation.author.trim().toLowerCase() === config.currentUser.trim().toLowerCase();
+  const user = config.currentUser?.trim();
+  return !!user && annotation.author?.trim().toLowerCase() === user.toLowerCase();
 }
 
 export type AnnotationSyncEventType = "add" | "update" | "delete" | "import";

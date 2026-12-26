@@ -12,7 +12,14 @@ import type {
 export interface VellumViewerProps {
   src?: DocumentSource;
   assetsPath?: string;
+  trustedRootFingerprints?: readonly string[];
+  allowedAdapters?: readonly string[];
   allowedAssetOrigins?: readonly string[];
+  restrictToOwnAuthor?: boolean;
+  hideAddressHeaders?: boolean;
+  readOnly?: boolean;
+  currentUser?: string;
+  memoryBudgetBytes?: number;
   theme?: ViewerTheme;
   locale?: VellumLocale;
   disableForms?: boolean;
@@ -43,7 +50,14 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     {
       src,
       assetsPath = "/vellum-assets",
+      trustedRootFingerprints,
+      allowedAdapters,
       allowedAssetOrigins,
+      restrictToOwnAuthor,
+      hideAddressHeaders,
+      readOnly,
+      currentUser,
+      memoryBudgetBytes,
       theme = "light",
       locale = "en",
       disableForms,
@@ -123,7 +137,14 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     return React.createElement("vellum-viewer", {
       ref: elRef,
       "assets-path": assetsPath,
+      "trusted-root-fingerprints": trustedRootFingerprints?.join(","),
+      "allowed-adapters": allowedAdapters?.join(","),
       "allowed-asset-origins": allowedAssetOrigins?.join(","),
+      "restrict-to-own-author": restrictToOwnAuthor ? "" : undefined,
+      "hide-address-headers": hideAddressHeaders ? "" : undefined,
+      "read-only": readOnly ? "" : undefined,
+      "current-user": currentUser,
+      "memory-budget-bytes": memoryBudgetBytes?.toString(),
       "disable-forms": disableForms ? "" : undefined,
       "disable-text-selection": disableTextSelection ? "" : undefined,
       "keep-selected-tool": keepSelectedTool ? "" : undefined,
