@@ -153,7 +153,19 @@ describe("Office WASM adapter helpers", () => {
           slideIndex: 0,
           textBoxes: [{ x: 10, y: 10, width: 100, height: 40, paragraphs: ["Slide WASM"] }],
           tables: [],
-          images: [],
+          images: [
+            {
+              x: 0,
+              y: 0,
+              width: 80,
+              height: 60,
+              embedId: "rIdImg",
+              srcRect: { l: 0.1, t: 0, r: 0.1, b: 0 },
+            },
+          ],
+          connectors: [
+            { x: 0, y: 0, width: 50, height: 10, strokeColor: "#FF0000", strokeWidth: 2 },
+          ],
         }),
       ),
     );
@@ -227,10 +239,24 @@ describe("Office WASM adapter helpers", () => {
       tryParseDocxStreamWithWasm("Doc", `<w:body><w:footnoteReference/>${pad}</w:body>`, rels),
     ).toBeNull();
 
-    const pptxSlide = tryParsePptxSlideWithWasm(0, `<p:sld>${pad}</p:sld>`, "#ffffff");
+    const pptxRels = new Map([["rIdImg", "ppt/media/pic1.png"]]);
+    const pptxSlide = tryParsePptxSlideWithWasm(0, `<p:sld>${pad}</p:sld>`, "#ffffff", pptxRels);
     expect(pptxSlide?.title).toBe("Slide WASM");
+    expect(pptxSlide?.images[0]).toMatchObject({
+      mediaPath: "ppt/media/pic1.png",
+      srcRect: { l: 0.1, t: 0, r: 0.1, b: 0 },
+    });
+    expect(pptxSlide?.connectors?.[0]).toMatchObject({
+      strokeColor: "#FF0000",
+      strokeWidth: 2,
+    });
     expect(pptxFn).toHaveBeenCalledTimes(1);
-    expect(tryParsePptxSlideWithWasm(0, `<p:sld><c:chart/>${pad}</p:sld>`, "#fff")).toBeNull();
+    const forcedSmall = tryParsePptxSlideWithWasm(0, "<p:sld/>", "#fff", pptxRels, true);
+    expect(forcedSmall?.title).toBe("Slide WASM");
+    expect(pptxFn).toHaveBeenCalledTimes(2);
+    expect(
+      tryParsePptxSlideWithWasm(0, `<p:sld><c:chart/>${pad}</p:sld>`, "#fff", pptxRels),
+    ).toBeNull();
   });
 });
 

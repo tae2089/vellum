@@ -111,6 +111,10 @@ async function resolveThemeColors(
   return parseThemeColors(themeXml, masterXml || undefined);
 }
 
+function hasVisibleShapes(xml: string): boolean {
+  return /<p:(?:sp|pic|graphicFrame|cxnSp)\b/.test(xml);
+}
+
 function buildSlideObject(
   slideIndex: number,
   slideXml: string,
@@ -119,6 +123,7 @@ function buildSlideObject(
   chartMap: Map<string, OoxmlChart>,
   ancestors: SlideAncestors,
   theme: PptxThemeColors,
+  forceWasmDeck = false,
 ): PptxSlide {
   const showMaster = shouldShowMasterShapes(slideXml);
   const bg =
@@ -126,8 +131,10 @@ function buildSlideObject(
     parseSlideBackground(ancestors.layoutXml, theme) ??
     parseSlideBackground(ancestors.masterXml, theme) ??
     "#ffffff";
-  if (!showMaster || (!ancestors.masterXml && !ancestors.layoutXml)) {
-    const wasmSlide = tryParsePptxSlideWithWasm(slideIndex, slideXml, bg);
+  const ancestorsHaveShapes =
+    showMaster && (hasVisibleShapes(ancestors.masterXml) || hasVisibleShapes(ancestors.layoutXml));
+  if (!ancestorsHaveShapes) {
+    const wasmSlide = tryParsePptxSlideWithWasm(slideIndex, slideXml, bg, rels, forceWasmDeck);
     if (wasmSlide) return wasmSlide;
   }
   const styleCascade = buildPptxTextStyleCascade(
@@ -250,7 +257,16 @@ export async function parsePptxArchive(
     const ancestors = await loadSlideAncestors(bytes, entries, rels, xmlCache, budget);
     const theme = await resolveThemeColors(bytes, entries, ancestors.masterXml, budget);
     slides.push(
-      buildSlideObject(slides.length, slideXml, presXml, rels, chartMap, ancestors, theme),
+      buildSlideObject(
+        slides.length,
+        slideXml,
+        presXml,
+        rels,
+        chartMap,
+        ancestors,
+        theme,
+        slidePaths.length >= 20,
+      ),
     );
   }
 
