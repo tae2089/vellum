@@ -116,6 +116,14 @@
 - 새 기능이 추가될 때는 해당 계층의 핵심 테스트를 함께 추가합니다.
 - Vitest/Playwright 설정이 아직 추가되기 전 단계에서는, 해당 Phase의 Spec에 테스트 도구 셋업 작업을 포함하여 도입합니다.
 
+### React·Vue 데모 로그와 문서 정보 전달 확인 (#1377)
+
+기본 데모는 로드 성공과 오류 상태만 콘솔에 기록합니다. 호스트의 `onDocumentLoad`는 기존 `DocumentInfo`를 그대로 받습니다.
+
+1. `pnpm build:all`로 두 데모를 빌드합니다.
+2. `pnpm exec playwright test tests/e2e/demo-logs.spec.ts tests/e2e/host-document-info.spec.ts`로 개발 서버에서 기본 출력과 호스트 콜백을 확인합니다.
+3. 5173·5174 포트의 개발 서버가 종료된 상태에서 `pnpm exec playwright test --config playwright-demo-logs.config.ts`로 배포 빌드에도 같은 로그 검사를 실행합니다.
+
 ### 한글 입력기와 주석 삭제 키 수동 확인 (#1190, #1252)
 
 Playwright의 [조합 입력 검사](../tests/e2e/annotation-ime.spec.ts)와 [키 반복 검사](../tests/e2e/annotation-key-repeat.spec.ts)는 브라우저 이벤트를 재현합니다. **실제 운영체제 한글 입력기 검증은 미실시**입니다. 아래 절차는 Chrome·Safari·Firefox에서 별도로 수행합니다.
