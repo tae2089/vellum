@@ -1,5 +1,5 @@
+import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { parseEmailBytes } from "../../packages/core/src/adapters/email-adapter.js";
 import { parseDxfEntities } from "../../packages/core/src/adapters/extension-plugins.js";
 import {
   formatOmmlToPlainText,
@@ -52,12 +52,22 @@ test("renders Phase 26 DOCX inline editor, OOXML chart/OMML, TIFF, EML, and CAD/
     ),
   );
   const tiffPages = parseTiffIfds(buildOnePageTiff());
-  const eml = parseEmailBytes(
-    new TextEncoder().encode(
-      "Subject: Vellum Phase 26\r\nFrom: dev@vellum.test\r\n\r\nHello email!",
-    ),
-    "phase26.eml",
-  );
+  // The Office search path resolves module entries with import.meta.url.
+  // Load the browser SDK as ESM rather than compiling it in the test runner.
+  await page.goto("/");
+  const core = path.resolve("packages/core/dist/index.js").replaceAll(path.sep, "/");
+  const eml = await page.evaluate(async (url) => {
+    const { parseEmailBytes }: typeof import("../../packages/core/src/index.js") = await import(
+      url
+    );
+    const { subject, format } = parseEmailBytes(
+      new TextEncoder().encode(
+        "Subject: Vellum Phase 26\r\nFrom: dev@vellum.test\r\n\r\nHello email!",
+      ),
+      "phase26.eml",
+    );
+    return { subject, format };
+  }, `/@fs/${core}`);
   const dxf = parseDxfEntities(
     "0\nLINE\n10\n0\n20\n0\n11\n100\n21\n50\n0\nCIRCLE\n10\n50\n20\n25\n40\n10",
   );
@@ -68,7 +78,6 @@ test("renders Phase 26 DOCX inline editor, OOXML chart/OMML, TIFF, EML, and CAD/
   expect(eml.subject).toBe("Vellum Phase 26");
   expect(dxf).toHaveLength(2);
 
-  await page.goto("/");
   await loadDemoComponents(page, "vellum-docx-editor-overlay");
 
   await page.evaluate(
