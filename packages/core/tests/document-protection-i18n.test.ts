@@ -21,6 +21,8 @@ const PROTECTION_KEYS = [
   "confirmAttachmentDownload",
   "unsavedRedactionsWarning",
   "hiddenLayersNotice",
+  "contentEditSingleLineNotice",
+  "contentEditApplyText",
   "applyRedactions",
   "bulkRedactionConfirmTitle",
   "bulkRedactionConfirmMessage",

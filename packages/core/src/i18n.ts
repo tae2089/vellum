@@ -272,6 +272,7 @@ export interface VellumUiMessages {
   contentEditOverlayLabel: string;
   contentEditTextLabel: string;
   contentEditApplyText: string;
+  contentEditSingleLineNotice: string;
 }
 
 export interface VellumMessages {
