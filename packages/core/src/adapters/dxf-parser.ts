@@ -14,7 +14,7 @@ import {
   nextDxfPair,
   resetEntityFields,
 } from "./dxf-scanner.js";
-import { buildLayerInfo, type DxfLayerInfo } from "./dxf-tables.js";
+import { buildDxfWarnings, buildLayerInfo, type DxfLayerInfo } from "./dxf-tables.js";
 import { expandInsertItems } from "./dxf-transform.js";
 
 export type { DxfLayerInfo };
@@ -206,6 +206,9 @@ interface DxfScanState {
   modelItems: RawDxfItem[];
   pendingDims: PendingDimension[];
   unsupported: Record<string, number>;
+  hatchWarnings: string[];
+  extrusionWarnings: number;
+  paperSpaceCount: number;
   section: "NONE" | "TABLES" | "BLOCKS" | "ENTITIES" | "OTHER";
   inLayerTable: boolean;
   currentBlock: DxfBlockDef | null;
@@ -232,7 +235,9 @@ function handleBlocksTag(state: DxfScanState, f: EntityFields): boolean {
     return true;
   }
   if (f.kind === "ENDBLK") {
-    if (state.currentBlock?.name) state.blocks.set(state.currentBlock.name, state.currentBlock);
+    if (state.currentBlock?.name) {
+      state.blocks.set(state.currentBlock.name.toUpperCase(), state.currentBlock);
+    }
     state.currentBlock = null;
     return true;
   }
@@ -262,18 +267,6 @@ function handleControlTag(state: DxfScanState, f: EntityFields): boolean {
   if (state.section === "TABLES") return handleTablesTag(state, f);
   if (state.section === "BLOCKS") return handleBlocksTag(state, f);
   return false;
-}
-
-function buildDxfWarnings(unsupported: Record<string, number>, extWarnings: number): string[] {
-  const warnings = Object.entries(unsupported).map(
-    ([type, count]) => `Unsupported DXF entity omitted: ${type} (${count}).`,
-  );
-  if (extWarnings > 0) {
-    warnings.push(
-      `Non-default 3D DXF extrusion direction ignored on ${extWarnings} entit${extWarnings === 1 ? "y" : "ies"}.`,
-    );
-  }
-  return warnings;
 }
 
 function recordParsedEntity(state: DxfScanState, target: RawDxfItem[], f: EntityFields): void {
@@ -326,6 +319,29 @@ function dispatchDxfEntity(
   else recordParsedEntity(state, target, f);
 }
 
+function consumeDxfRecord(state: DxfScanState, cursor: DxfCursor, f: EntityFields): void {
+  const rawKind = cursor.value.trim().toUpperCase();
+  const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
+  if (ADVANCED_ENTITY_KINDS.has(rawKind)) {
+    const items = readAdvancedEntity(cursor, f, rawKind, state.hatchWarnings);
+    if (f.isInvisible) return;
+    if (state.section !== "BLOCKS" && f.inPaperSpace) {
+      state.paperSpaceCount += items.length > 0 ? 1 : 0;
+      return;
+    }
+    if (target) target.push(...items);
+    return;
+  }
+  readEntityFields(cursor, f);
+  if (handleControlTag(state, f) || state.section === "OTHER" || !target || f.isInvisible) return;
+  if (state.section !== "BLOCKS" && f.inPaperSpace) {
+    state.paperSpaceCount += 1;
+    return;
+  }
+  if (isNonDefaultExtrusion(f)) state.extrusionWarnings += 1;
+  dispatchDxfEntity(state, target, cursor, f);
+}
+
 /** Single-pass streaming ASCII DXF parser with layer table, ellipse, and dimension support (#411, #675). */
 export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
   const cursor: DxfCursor = {
@@ -343,33 +359,22 @@ export function parseDxfDocument(dxfText: string): ParsedDxfDocument {
     modelItems: [],
     pendingDims: [],
     unsupported: {},
+    hatchWarnings: [],
+    extrusionWarnings: 0,
+    paperSpaceCount: 0,
     section: "NONE",
     inLayerTable: false,
     currentBlock: null,
   };
-  let extrusionWarnings = 0;
-  const hatchWarnings: string[] = [];
-
   while (nextDxfPair(cursor)) {
-    if (cursor.code !== 0) continue;
-    const rawKind = cursor.value.trim().toUpperCase();
-    if (ADVANCED_ENTITY_KINDS.has(rawKind)) {
-      const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
-      if (target) target.push(...readAdvancedEntity(cursor, f, rawKind, hatchWarnings));
-      else readAdvancedEntity(cursor, f, rawKind, hatchWarnings);
-      continue;
-    }
-    readEntityFields(cursor, f);
-    if (handleControlTag(state, f) || state.section === "OTHER") continue;
-    const target = state.section === "BLOCKS" ? state.currentBlock?.items : state.modelItems;
-    if (!target) continue;
-    if (isNonDefaultExtrusion(f)) extrusionWarnings += 1;
-    dispatchDxfEntity(state, target, cursor, f);
+    if (cursor.code === 0) consumeDxfRecord(state, cursor, f);
   }
-
   resolvePendingDimensions(state);
   const entities: DxfEntity[] = [];
-  const warnings = [...buildDxfWarnings(state.unsupported, extrusionWarnings), ...hatchWarnings];
+  const warnings = [
+    ...buildDxfWarnings(state.unsupported, state.extrusionWarnings, state.paperSpaceCount),
+    ...state.hatchWarnings,
+  ];
   expandInsertItems(state.modelItems, state.blocks, entities, warnings);
   return { entities, layers: state.layers, unsupportedEntities: state.unsupported, warnings };
 }

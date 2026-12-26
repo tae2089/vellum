@@ -1,3 +1,4 @@
+import { expandPolylineBulges } from "./dxf-bulge.js";
 import { buildEntityMeta } from "./dxf-entity-build.js";
 import type { DxfEntity, DxfPoint } from "./dxf-parser.js";
 import { type DxfCursor, type EntityFields, nextDxfPair } from "./dxf-scanner.js";
@@ -13,6 +14,14 @@ function applyCommonMeta(header: EntityFields, code: number, raw: string): boole
       header.colorIndex = c;
       header.hasColor = true;
     }
+    return true;
+  }
+  if (code === 60) {
+    header.isInvisible = Number.parseInt(raw.trim(), 10) !== 0;
+    return true;
+  }
+  if (code === 67) {
+    header.inPaperSpace = Number.parseInt(raw.trim(), 10) !== 0;
     return true;
   }
   return false;
@@ -95,6 +104,7 @@ interface HatchLoop {
 interface HatchScan {
   loops: HatchLoop[];
   current: DxfPoint[];
+  bulges: number[];
   pathFlags: number;
   expectedVerts: number;
   edgeMode: boolean;
@@ -132,12 +142,17 @@ function flushArcEdge(state: HatchScan): void {
 function flushHatchLoop(state: HatchScan): void {
   if (state.edgeMode && state.edgeType === 2) flushArcEdge(state);
   if (state.current.length >= 2) {
+    const points =
+      !state.edgeMode && state.bulges.some((b) => Math.abs(b) > 1e-6)
+        ? expandPolylineBulges(state.current, state.bulges, true)
+        : state.current;
     state.loops.push({
-      points: state.current,
+      points,
       isOuter: (state.pathFlags & 1) !== 0 || state.loops.length === 0,
     });
   }
   state.current = [];
+  state.bulges = [];
   state.expectedVerts = -1;
   state.edgeMode = false;
   state.edgeType = 0;
@@ -183,6 +198,7 @@ function applyHatchCoordCode(state: HatchScan, code: number, v: number): void {
   }
   if (state.expectedVerts < 0 || state.current.length < state.expectedVerts) {
     state.current.push({ x: state.px, y: v });
+    if (!state.edgeMode) state.bulges.push(0);
   }
   state.px = null;
 }
@@ -197,7 +213,9 @@ function applyHatchCode(state: HatchScan, code: number, v: number): void {
     flushHatchLoop(state);
     state.inSeedSection = true;
   } else if (code === 93) state.expectedVerts = Math.max(0, Math.floor(v));
-  else if (code === 52) state.angleDeg = v;
+  else if (code === 42 && !state.edgeMode && !state.inSeedSection && state.bulges.length > 0) {
+    state.bulges[state.bulges.length - 1] = v;
+  } else if (code === 52) state.angleDeg = v;
   else if (code === 41 && v > 0) state.scale = v;
   else if (!applyHatchEdgeCode(state, code, v)) applyHatchCoordCode(state, code, v);
 }
@@ -211,6 +229,7 @@ export function readHatchEntity(
   const state: HatchScan = {
     loops: [],
     current: [],
+    bulges: [],
     pathFlags: 0,
     expectedVerts: -1,
     edgeMode: false,

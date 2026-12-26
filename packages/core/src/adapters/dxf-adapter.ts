@@ -148,6 +148,7 @@ function resolveTextAlign(hAlign: number | undefined): CanvasTextAlign {
 function resolveTextBaseline(vAlign: number | undefined): CanvasTextBaseline {
   if (vAlign === 3) return "top";
   if (vAlign === 2) return "middle";
+  if (vAlign === 1) return "bottom";
   return "alphabetic";
 }
 

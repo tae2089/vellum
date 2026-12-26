@@ -7,8 +7,8 @@ export interface DxfLayerInfo {
   visible: boolean;
 }
 
-const ACI_PALETTE: Record<number, string> = {
-  1: "#dc2626", // Red
+const ACI_BASE_PALETTE: Readonly<Record<number, string>> = {
+  1: "#dc2626", // Red (slightly darkened for light CAD background legibility)
   2: "#ca8a04", // Yellow (darkened for light background legibility)
   3: "#16a34a", // Green
   4: "#0891b2", // Cyan
@@ -17,20 +17,6 @@ const ACI_PALETTE: Record<number, string> = {
   7: "#0f172a", // White/Black
   8: "#475569", // Dark gray
   9: "#94a3b8", // Light gray
-  10: "#ef4444",
-  30: "#ea580c",
-  40: "#d97706",
-  50: "#eab308",
-  60: "#84cc16",
-  70: "#22c55e",
-  90: "#10b981",
-  130: "#06b6d4",
-  140: "#0284c7",
-  150: "#3b82f6",
-  170: "#6366f1",
-  190: "#8b5cf6",
-  210: "#d946ef",
-  230: "#ec4899",
   250: "#1e293b",
   251: "#334155",
   252: "#64748b",
@@ -39,11 +25,40 @@ const ACI_PALETTE: Record<number, string> = {
   255: "#e2e8f0",
 };
 
-/** Maps an AutoCAD Color Index (ACI) to a readable CSS hex color on light CAD backgrounds. */
+const ACI_VALUE_STEPS = [1, 1, 0.8, 0.8, 0.6, 0.6, 0.5, 0.5, 0.3, 0.3] as const;
+
+function hsvToHex(hueDeg: number, sat: number, val: number): string {
+  const c = val * sat;
+  const x = c * (1 - Math.abs(((hueDeg / 60) % 2) - 1));
+  const m = val - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hueDeg < 60) [r, g, b] = [c, x, 0];
+  else if (hueDeg < 120) [r, g, b] = [x, c, 0];
+  else if (hueDeg < 180) [r, g, b] = [0, c, x];
+  else if (hueDeg < 240) [r, g, b] = [0, x, c];
+  else if (hueDeg < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (ch: number) =>
+    Math.round((ch + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+/** Maps AutoCAD Color Index (ACI 1..255) to a CSS hex color (#1494). */
 export function aciToHex(aci: number, fallback = "#1d4ed8"): string {
   const idx = Math.abs(Math.trunc(aci));
-  if (idx === 0 || idx === 256) return fallback;
-  return ACI_PALETTE[idx] ?? fallback;
+  if (idx === 0 || idx === 256 || idx > 255) return fallback;
+  const base = ACI_BASE_PALETTE[idx];
+  if (base) return base;
+  const offset = idx - 10;
+  const hueDeg = Math.floor(offset / 10) * 15;
+  const row = offset % 10;
+  const val = ACI_VALUE_STEPS[row] ?? 1;
+  const sat = row % 2 === 0 ? 1 : 0.5;
+  return hsvToHex(hueDeg, sat, val);
 }
 
 export function buildLayerInfo(name: string, rawColor: number, flags: number): DxfLayerInfo {
@@ -58,4 +73,23 @@ export function buildLayerInfo(name: string, rawColor: number, flags: number): D
     frozen,
     visible: !off && !frozen,
   };
+}
+
+export function buildDxfWarnings(
+  unsupported: Readonly<Record<string, number>>,
+  extWarnings: number,
+  paperSpaceCount: number,
+): string[] {
+  const warnings = Object.entries(unsupported).map(
+    ([type, count]) => `Unsupported DXF entity omitted: ${type} (${count}).`,
+  );
+  if (extWarnings > 0) {
+    warnings.push(
+      `Non-default 3D DXF extrusion direction ignored on ${extWarnings} entit${extWarnings === 1 ? "y" : "ies"}.`,
+    );
+  }
+  if (paperSpaceCount > 0) {
+    warnings.push(`Paper-space DXF entities omitted from model view (${paperSpaceCount}).`);
+  }
+  return warnings;
 }

@@ -136,9 +136,14 @@ function transformCurveEntity(
   });
 }
 
-function transformEntity(e: DxfEntity, m: Affine2D, fallbackLayer?: string): DxfEntity {
+function transformEntity(
+  e: DxfEntity,
+  m: Affine2D,
+  fallbackLayer?: string,
+  fallbackColor?: number,
+): DxfEntity {
   const layer = e.layer && e.layer !== "0" ? e.layer : fallbackLayer;
-  const colorIndex = e.colorIndex;
+  const colorIndex = e.colorIndex === 0 ? fallbackColor : e.colorIndex;
   const withMeta = <T extends object>(base: T) => ({
     ...base,
     ...(layer ? { layer } : {}),
@@ -174,11 +179,13 @@ function expandArrayInsert(
   def: DxfBlockDef,
   parentMatrix: Affine2D,
   parentLayer: string | undefined,
+  parentColor: number | undefined,
   blocks: ReadonlyMap<string, DxfBlockDef>,
   out: DxfEntity[],
   stack: Set<string>,
   depth: number,
   warnings: string[],
+  missingBlocks: Set<string>,
 ): void {
   const cols = Math.max(1, item.colCount ?? 1);
   const rows = Math.max(1, item.rowCount ?? 1);
@@ -194,6 +201,11 @@ function expandArrayInsert(
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const layer = item.layer && item.layer !== "0" ? item.layer : parentLayer;
+  const insertColor =
+    item.colorIndex !== undefined && item.colorIndex !== 0 && item.colorIndex !== 256
+      ? item.colorIndex
+      : parentColor;
+  const blockKey = item.blockName.toUpperCase();
   let emitted = 0;
   for (let r = 0; r < rows && emitted < MAX_ARRAY_INSTANCES; r++) {
     for (let c = 0; c < cols && emitted < MAX_ARRAY_INSTANCES; c++) {
@@ -212,18 +224,20 @@ function expandArrayInsert(
         def.baseY,
       );
       const effectiveMatrix = mulAffine(parentMatrix, childMatrix);
-      stack.add(item.blockName);
+      stack.add(blockKey);
       expandInsertItemsWithMatrix(
         def.items,
         blocks,
         effectiveMatrix,
         layer,
+        insertColor,
         out,
         stack,
         depth + 1,
         warnings,
+        missingBlocks,
       );
-      stack.delete(item.blockName);
+      stack.delete(blockKey);
     }
   }
 }
@@ -233,10 +247,12 @@ function expandInsertItemsWithMatrix(
   blocks: ReadonlyMap<string, DxfBlockDef>,
   matrix: Affine2D,
   fallbackLayer: string | undefined,
+  fallbackColor: number | undefined,
   out: DxfEntity[],
   stack: Set<string>,
   depth: number,
   warnings: string[],
+  missingBlocks: Set<string>,
 ): void {
   if (depth > MAX_INSERT_DEPTH) return;
   for (const item of items) {
@@ -247,16 +263,36 @@ function expandInsertItemsWithMatrix(
           `DXF block expansion exceeds maximum allowed entity limit (${MAX_EXPANDED_ENTITIES}).`,
         );
       }
-      out.push(transformEntity(item, matrix, fallbackLayer));
+      out.push(transformEntity(item, matrix, fallbackLayer, fallbackColor));
       continue;
     }
-    const def = blocks.get(item.blockName);
-    if (!def || stack.has(item.blockName)) continue;
-    expandArrayInsert(item, def, matrix, fallbackLayer, blocks, out, stack, depth, warnings);
+    const blockKey = item.blockName.toUpperCase();
+    const def = blocks.get(blockKey) ?? blocks.get(item.blockName);
+    if (!def) {
+      if (!missingBlocks.has(blockKey)) {
+        missingBlocks.add(blockKey);
+        warnings.push(`Missing DXF block definition: "${item.blockName}".`);
+      }
+      continue;
+    }
+    if (stack.has(blockKey)) continue;
+    expandArrayInsert(
+      item,
+      def,
+      matrix,
+      fallbackLayer,
+      fallbackColor,
+      blocks,
+      out,
+      stack,
+      depth,
+      warnings,
+      missingBlocks,
+    );
   }
 }
 
-/** Recursively expands DXF `INSERT` (including array inserts) using 2D affine composition (#481, #491). */
+/** Recursively expands DXF `INSERT` (including array inserts) using 2D affine composition (#481, #491, #1491, #1494). */
 export function expandInsertItems(
   items: readonly RawDxfItem[],
   blocks: ReadonlyMap<string, DxfBlockDef>,
@@ -268,9 +304,11 @@ export function expandInsertItems(
     blocks,
     IDENTITY_AFFINE,
     undefined,
+    undefined,
     out,
     new Set(),
     0,
     warnings,
+    new Set(),
   );
 }
