@@ -10,7 +10,13 @@ test("loads remote PDF via custom headers and HTTP 206 Range chunks", async ({ p
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   const pdfBytes = fs.readFileSync(FIXTURE_PDF);
+  const headers = {
+    "accept-ranges": "bytes",
+    "content-type": "application/pdf",
+    etag: '"vellum-korean-1"',
+  };
   let rangeRequests = 0;
+  let fullGets = 0;
   let sawAuthHeader = true;
 
   await page.route("**/remote-range-sample.pdf", async (route) => {
@@ -22,9 +28,8 @@ test("loads remote PDF via custom headers and HTTP 206 Range chunks", async ({ p
       await route.fulfill({
         status: 200,
         headers: {
-          "accept-ranges": "bytes",
+          ...headers,
           "content-length": String(pdfBytes.byteLength),
-          "content-type": "application/pdf",
         },
         body: "",
       });
@@ -34,7 +39,8 @@ test("loads remote PDF via custom headers and HTTP 206 Range chunks", async ({ p
     const range = req.headers().range ?? "";
     const match = /bytes=(\d+)-(\d+)/.exec(range);
     if (!match) {
-      await route.fulfill({ status: 400, body: "Missing Range header" });
+      fullGets++;
+      await route.fulfill({ status: 200, headers, body: pdfBytes });
       return;
     }
     rangeRequests += 1;
@@ -44,9 +50,9 @@ test("loads remote PDF via custom headers and HTTP 206 Range chunks", async ({ p
     await route.fulfill({
       status: 206,
       headers: {
+        ...headers,
         "content-range": `bytes ${start}-${end}/${pdfBytes.byteLength}`,
         "content-length": String(slice.byteLength),
-        "content-type": "application/pdf",
       },
       body: slice,
     });
@@ -71,6 +77,7 @@ test("loads remote PDF via custom headers and HTTP 206 Range chunks", async ({ p
 
   expect(sawAuthHeader).toBe(true);
   expect(rangeRequests).toBeGreaterThanOrEqual(2);
+  expect(fullGets).toBe(0);
   await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
   await expect(viewer.locator('.page-slot[data-page="0"] .text-layer span').first()).toContainText(
     "Vellum 한글 PDF 렌더링 테스트",

@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { isLinearizedPdfHeader } from "./range-chunk-helpers.js";
 import {
   RangeChunkReader,
   type RangeChunkReaderOptions,
@@ -149,10 +150,7 @@ export class ProgressivePdfLoader {
     try {
       await Promise.all(Array.from({ length: count }, worker));
       check();
-      const bytes = this.reader.getFullFallbackBytes() ?? out;
-      if (bytes.length !== out.length)
-        throw new VellumError("FETCH_FAILED", "Incomplete PDF download.");
-      return bytes;
+      return this.reader.getFullFallbackBytes() ?? out;
     } finally {
       // If one read failed, other readers must not start another range.
       offset = out.length;
@@ -169,14 +167,16 @@ export class ProgressivePdfLoader {
     if (reqLen === 0 || start >= this.totalBytes) {
       return new Uint8Array(0);
     }
-    const clampedLen = Math.min(reqLen, this.totalBytes - start);
-    const slice = await this.reader.readSlice(start, clampedLen);
+    const slice = await this.reader.readSlice(start, reqLen);
     if (this.generation !== gen) return new Uint8Array(0);
     const stats = this.reader.getStats();
     if (stats.fallbackLoaded) {
       this.rangeSupported = false;
       this.fallbackToFullGet = true;
       this.totalBytes = stats.totalSize;
+      this.linearized = isLinearizedPdfHeader(
+        this.reader.getFullFallbackBytes() ?? new Uint8Array(0),
+      );
       this.availableRanges = this.totalBytes > 0 ? [{ start: 0, end: this.totalBytes }] : [];
       this.onStateChange?.(this.getState());
     } else if (slice.byteLength > 0) {
@@ -200,6 +200,11 @@ export class ProgressivePdfLoader {
 
   getFullFallbackBytes(): Uint8Array | null {
     return this.reader.getFullFallbackBytes();
+  }
+
+  /** @internal */
+  pinVersion(): void {
+    this.reader.pinVersion();
   }
 
   getResponseMeta(): RangeResponseMeta {

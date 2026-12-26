@@ -71,7 +71,7 @@ function makeRangeFetch(data: Uint8Array, rangeSupported = true) {
         headers: {
           "content-length": String(data.byteLength),
           "content-type": "application/pdf",
-          ...(rangeSupported ? { "accept-ranges": "bytes" } : {}),
+          ...(rangeSupported ? { "accept-ranges": "bytes", etag: '"A"' } : {}),
         },
       });
     }
@@ -86,12 +86,17 @@ function makeRangeFetch(data: Uint8Array, rangeSupported = true) {
           "content-type": "application/pdf",
           "content-range": `bytes ${start}-${end}/${data.byteLength}`,
           "content-length": String(slice.byteLength),
+          etag: '"A"',
         },
       });
     }
     return new Response(data, {
       status: 200,
-      headers: { "content-type": "application/pdf", "content-length": String(data.byteLength) },
+      headers: {
+        "content-type": "application/pdf",
+        "content-length": String(data.byteLength),
+        ...(rangeSupported ? { etag: '"A"' } : {}),
+      },
     });
   }) as typeof fetch;
   return { fetchImpl, requests };

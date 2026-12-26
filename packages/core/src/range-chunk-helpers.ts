@@ -71,6 +71,23 @@ export function readCachedSliceFromChunks(
   return out;
 }
 
+export function matchesContentRange(
+  contentRange: string | null,
+  start: number,
+  end: number,
+  totalSize: number,
+  actualLength: number,
+): boolean {
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(contentRange?.trim() ?? "");
+  return (
+    !!match &&
+    Number(match[1]) === start &&
+    Number(match[2]) === end &&
+    Number(match[3]) === totalSize &&
+    actualLength === end - start + 1
+  );
+}
+
 export function validateContentRangeHeader(
   url: string,
   contentRange: string,
@@ -79,26 +96,14 @@ export function validateContentRangeHeader(
   totalSize: number,
   actualLength: number,
 ): void {
-  const crMatch = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange.trim());
-  if (!crMatch) {
+  if (!matchesContentRange(contentRange, start, end, totalSize, actualLength)) {
     const safeUrl = redactUrlForError(url);
     throw new VellumError(
       "FETCH_FAILED",
-      `Invalid or missing Content-Range header for ${safeUrl}`,
+      `Invalid or mismatched 206 Content-Range header for ${safeUrl}`,
       {
-        details: { contentRange, start, end, url: safeUrl },
+        details: { contentRange, start, end, actualLength, url: safeUrl },
       },
-    );
-  }
-  const crStart = Number.parseInt(crMatch[1] ?? "-1", 10);
-  const crEnd = Number.parseInt(crMatch[2] ?? "-1", 10);
-  const crTotalRaw = crMatch[3] ?? "*";
-  const crTotalValid = crTotalRaw === "*" || Number.parseInt(crTotalRaw, 10) === totalSize;
-  if (crStart !== start || crEnd !== end || !crTotalValid || actualLength !== end - start + 1) {
-    throw new VellumError(
-      "FETCH_FAILED",
-      `Mismatched 206 Content-Range (${contentRange}) for requested bytes=${start}-${end}`,
-      { details: { contentRange, start, end, actualLength } },
     );
   }
 }

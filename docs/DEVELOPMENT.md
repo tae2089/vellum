@@ -149,6 +149,27 @@ Playwright의 [조합 입력 검사](../tests/e2e/annotation-ime.spec.ts)와 [�
 3. 두 언어를 나란히 읽고 확인 시 바뀌는 대상과 범위, 되돌릴 수 있는지, 확인하지 못한 사항이 같은 의미인지 검토합니다. 서명된 문서 저장 시 기존 서명이 무효가 되는 점과 미적용 마스킹을 둔 채 저장하면 원문이 남는 점을 각각 명확히 안내해야 합니다.
 4. 확인과 취소의 의미를 버튼 문구와 함께 검토합니다. 일괄 변경을 거절하면 변경 사항이 처리되지만, 확인 창에서 취소하면 이번 작업을 실행하지 않고 기존 편집 상태를 유지한다는 차이가 두 언어에서 분명해야 합니다.
 
+### URL 문서의 분할 다운로드와 버전 확인 (#1201)
+
+같은 URL에서 파일이 바뀌어도 서로 다른 버전의 조각이 섞이지 않도록 서버와 CDN의 `HEAD` 및 `GET` 응답을 함께 설정하세요. `HEAD`에는 `Accept-Ranges: bytes`, 전체 파일의 `Content-Length`, `"edition-7"`처럼 파일 내용이 달라질 때마다 바뀌는 강한 `ETag`를 보내세요. 각 `206 Partial Content` 응답에도 같은 검증 값과 실제 구간 및 전체 길이가 담긴 `Content-Range`가 필요합니다.
+
+SDK는 [If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)에 강한 `ETag`를 우선 사용합니다. `ETag`가 없을 때는 [수정 시각을 검증 값으로 사용하는 조건](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.2.2)을 고려해 `Last-Modified`와 전체 길이를 대조합니다. Vellum은 서버 간 시계 오차를 감안해 `HEAD` 응답에서 `Last-Modified`가 `Date`보다 최소 60초 앞선 경우에만 수정 시각을 사용합니다. `W/"edition-7"`처럼 약한 `ETag`가 있거나 사용할 수 있는 검증 값이 없으면 처음부터 전체 파일을 `GET`으로 받습니다.
+
+다른 출처에서 문서를 제공한다면 뷰어의 출처를 허용하고, 사전 요청(`OPTIONS`)에서 `GET`·`HEAD`와 `Range`·`If-Range` 헤더를 허용하세요. 실제 응답에는 브라우저가 검증 값을 읽을 수 있도록 노출할 헤더를 지정합니다. 다음은 뷰어가 `https://viewer.example`인 경우의 예입니다.
+
+```http
+Access-Control-Allow-Origin: https://viewer.example
+Access-Control-Allow-Methods: GET, HEAD
+Access-Control-Allow-Headers: Range, If-Range
+Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length, ETag, Last-Modified, Date
+```
+
+파일이 바뀌면 서버는 `If-Range` 요청에 새 파일 전체를 `200 OK`로 반환해야 합니다. SDK는 문서 상태에 따라 다음과 같이 처리합니다.
+
+- `RangeChunkReader`와 `ProgressivePdfLoader`는 전체 응답이 크기 검사를 통과하면 이전 조각을 버리고 해당 응답을 사용합니다. `206`에서 검증 값이 누락되거나 검증 값 또는 전체 길이가 달라지면 `FETCH_FAILED`로 읽기를 중단합니다.
+- 일반 다운로드 경로인 `resolveDocumentSource`는 두 경우 모두 이전 조각을 버리고 조건 없는 전체 `GET`으로 다시 시작합니다.
+- PDFium이 점진 로딩으로 이미 연 문서는 열 때의 버전을 유지합니다. `200` 전체 응답이라도 검증 값이 달라지거나 누락되면 기존 문서에 새 내용이 섞이지 않도록 `FETCH_FAILED`로 거부합니다. 새 버전을 사용하려면 문서를 다시 여세요.
+
 ### 로컬 파일 읽기 취소 (#1259)
 
 `VellumEngine.load()`에 `AbortSignal`을 전달하면 URL 다운로드나 로컬 `File`·`Blob` 읽기를 취소할 수 있습니다. 로컬 파일은 8 MiB 이하면 한 번에 읽고, 8 MiB를 초과하면 기본 4 MiB씩 나눠 읽습니다. URL의 HTTP Range 요청에 쓰는 `rangeChunkSize`는 로컬 파일에 영향을 주지 않습니다.

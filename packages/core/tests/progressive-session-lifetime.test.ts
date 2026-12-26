@@ -40,7 +40,7 @@ function partial(start: number, source = data) {
   const end = Math.min(source.length, start + chunkSize);
   return new Response(source.slice(start, end), {
     status: 206,
-    headers: { "content-range": `bytes ${start}-${end - 1}/${source.length}` },
+    headers: { "content-range": `bytes ${start}-${end - 1}/${source.length}`, etag: '"A"' },
   });
 }
 
@@ -49,7 +49,7 @@ function fixture(source = data) {
   const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "HEAD") {
       return new Response(null, {
-        headers: { "accept-ranges": "bytes", "content-length": String(source.length) },
+        headers: { "accept-ranges": "bytes", "content-length": String(source.length), etag: '"A"' },
       });
     }
     const range = new Headers(init?.headers).get("range");
@@ -83,6 +83,31 @@ function fixture(source = data) {
   };
   return { avail, clear, fetchImpl, nextRange, open, start };
 }
+
+describe("Progressive PDF editions (#1201)", () => {
+  const replacement = () => new Response(data.slice().fill(66), { headers: { etag: '"B"' } });
+
+  it("does not show a replacement to the original availability session during open", async () => {
+    const { avail, nextRange, open } = fixture();
+    avail.checkDocAvail.mockReturnValueOnce(false);
+    nextRange.mockResolvedValueOnce(replacement());
+    await expect(open()).resolves.toEqual({ ok: false, fallbackBytes: data.slice().fill(66) });
+    expect(avail.checkDocAvail).toHaveBeenCalledOnce();
+    expect(avail.getDocument).not.toHaveBeenCalled();
+    expect(avail.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an open document on its own edition after a changed HTTP 200", async () => {
+    const { avail, nextRange, start } = fixture();
+    const session = await start();
+    nextRange.mockResolvedValueOnce(replacement());
+    await expect(session.ensurePageAvail(1)).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    avail.checkPageAvail.mockReturnValueOnce(true);
+    await expect(session.ensurePageAvail(0)).resolves.toBe(true);
+    await expect(session.materializeFullBytes()).resolves.toEqual(data);
+    session.destroy();
+  });
+});
 
 describe("Progressive PDF cache limits (#1151)", () => {
   it.each([1, 2])("signals 33 hinted chunks without fetching them (stride %i)", async (stride) => {
@@ -165,7 +190,9 @@ describe("Progressive PDF session lifetime (#1590)", () => {
     const requests = fetchImpl.mock.calls.length;
     session.destroy();
     session.destroy();
-    response.resolve(status === 206 ? partial(chunkSize) : new Response(data));
+    response.resolve(
+      status === 206 ? partial(chunkSize) : new Response(data, { headers: { etag: '"A"' } }),
+    );
     await expect(pending).resolves.toBe(false);
     await expect(session.ensurePageAvail(1)).resolves.toBe(false);
     await expect(session.materializeFullBytes()).rejects.toMatchObject(closed);

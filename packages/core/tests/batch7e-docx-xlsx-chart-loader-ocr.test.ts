@@ -139,23 +139,23 @@ describe("Batch 7e core regressions (#482, #485, #486, #487, #492, #493, #494, #
       if (init?.method === "HEAD") {
         return new Response(null, {
           status: 200,
-          headers: { "accept-ranges": "bytes", "content-length": "2048" },
+          headers: { "accept-ranges": "bytes", "content-length": "2048", etag: '"A"' },
         });
       }
       const range = (init?.headers as Record<string, string> | undefined)?.range ?? "";
-      if (mode === "200") return new Response(data, { status: 200 });
+      if (mode === "200") return new Response(data, { status: 200, headers: { etag: '"A"' } });
       const m = /bytes=(\d+)-(\d+)/.exec(range);
       const s = Number.parseInt(m?.[1] ?? "0", 10);
       const e = Number.parseInt(m?.[2] ?? "1023", 10);
       if (mode === "bad206" && s === 1024) {
         return new Response(data.subarray(0, 1024), {
           status: 206,
-          headers: { "content-range": "bytes 0-1023/2048" },
+          headers: { "content-range": "bytes 0-1023/2048", etag: '"A"' },
         });
       }
       return new Response(data.subarray(s, e + 1), {
         status: 206,
-        headers: { "content-range": `bytes ${s}-${e}/2048` },
+        headers: { "content-range": `bytes ${s}-${e}/2048`, etag: '"A"' },
       });
     };
 
