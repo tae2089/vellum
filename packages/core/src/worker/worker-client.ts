@@ -289,8 +289,8 @@ export class PdfWorkerClient {
     return res.type === "getPageLinks" ? res.links : [];
   }
 
-  extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    return ops.sendExtractPages((p) => this.send(p), pageIndices);
+  extractPages(pageIndices: number[], onWarning?: (warning: string) => void): Promise<Uint8Array> {
+    return ops.sendExtractPages((p) => this.send(p), pageIndices, onWarning);
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.send({ type: "setLayerVisibility", hiddenObjNums });

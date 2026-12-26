@@ -337,7 +337,12 @@ export class VellumEngine {
   getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
   async extractPages(i: number[]): Promise<Uint8Array> {
-    return this.requirePageOp("extractPages", "page extraction").fn.call(this.requireAdapter(), i);
+    const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
+    const doc = this.state.document;
+    const { bytes, warnings } = await pdfOps.extractWithWarnings(fn.bind(adapter), i);
+    if (doc && doc === this.state.document && pdfOps.applyExtractionWarnings(doc, warnings))
+      this.setState({ document: doc });
+    return bytes;
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     return this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));

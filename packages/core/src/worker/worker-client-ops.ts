@@ -5,6 +5,7 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import type { PdfComplianceReport } from "../compliance.js";
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
 import type { PdfAConvertOptions } from "../pdfa-converter.js";
@@ -45,11 +46,16 @@ export interface WorkerPdfAConvertResult {
   report: PdfComplianceReport;
 }
 
-export async function sendExtractPages(send: WorkerSendFn, pageIndices: number[]) {
+export async function sendExtractPages(
+  send: WorkerSendFn,
+  pageIndices: number[],
+  onWarning?: (warning: string) => void,
+) {
   const res = await send({ type: "extractPages", pageIndices });
   if (res.type !== "extractPages") {
     throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for extractPages.");
   }
+  if (res.omittedLinks) onWarning?.(documentWarnings.omittedPageLinks);
   return new Uint8Array(res.pdfBytes);
 }
 

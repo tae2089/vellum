@@ -28,12 +28,22 @@ export interface ViewerMountHost extends HTMLElement {
 
 /** Refresh SDK and workspace transforms once, leaving anchored zoom and fit to their handlers. */
 export function subscribeViewerState(
-  host: Pick<ViewerMountHost, "getEngine" | "viewerState" | "isConnected">,
+  host: Pick<ViewerMountHost, "getEngine" | "viewerState" | "isConnected"> & {
+    warningsDismissed?: boolean;
+  },
   renderer: { readonly cacheRevision: number; readonly interruption?: ViewportInterruption },
   refresh: () => void,
 ): () => void {
   let request = 0;
+  // The engine appends warnings to the live DocumentInfo. Keep the array
+  // reference separately so a later operation can surface its own warning.
+  let warnings = host.viewerState?.document?.warnings;
   const unsubscribe = host.getEngine().subscribe((next) => {
+    const latest = next.document?.warnings;
+    if (latest && latest !== warnings && latest.length >= (warnings?.length ?? 0)) {
+      host.warningsDismissed = false;
+    }
+    warnings = latest;
     const previous = host.viewerState;
     host.viewerState = next;
     if (next.document && !next.loading && next.errorCode) {

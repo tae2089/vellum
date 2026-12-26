@@ -143,7 +143,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "getTextObjects"; objects: PdfTextObjectInfo[] }
   | { id: number; ok: true; type: "replaceTextObject"; result: ReplaceTextObjectResult }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
-  | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer }
+  | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer; omittedLinks?: boolean }
   | { id: number; ok: true; type: "setLayerVisibility" }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
   | { id: number; ok: true; type: "validateCompliance"; report: PdfComplianceReport }

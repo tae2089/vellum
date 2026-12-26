@@ -284,6 +284,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           ? renderViewerSidebar({
               document: doc,
               messages,
+              linkOptions: props.linkOptions,
               currentPage: st?.currentPage ?? 1,
               rotation: st?.rotation,
               activeTab: sidebarTab,

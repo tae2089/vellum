@@ -7,6 +7,7 @@ import type {
   Rotation,
   VellumUiMessages,
 } from "@vellum/core";
+import { isAllowedExternalDomain } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
@@ -17,6 +18,7 @@ import {
   type AnnotationReviewPanelProps,
   renderAnnotationReviewPanel,
 } from "./annotation-review-panel.js";
+import { handleExternalClick, type LinkLayerOptions } from "./link-layer.js";
 
 export type SidebarTab = "thumbnails" | "outline" | "comments";
 
@@ -28,6 +30,7 @@ export interface ViewerSidebarProps {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
   document: DocumentInfo | null;
   messages: VellumUiMessages;
+  linkOptions?: LinkLayerOptions;
   currentPage: number;
   rotation?: Rotation;
   activeTab: SidebarTab;
@@ -46,13 +49,45 @@ export interface ViewerSidebarProps {
 
 export type { Annotation, AnnotationStatus };
 
-function renderOutlineTree(
-  items: OutlineItem[],
-  noOutlineLabel: string,
-  onGoToPage: (pageNumber: number) => void,
-): TemplateResult {
+function renderOutlineTarget(item: OutlineItem, props: ViewerSidebarProps) {
+  if (item.pageIndex !== null) {
+    const pageNumber = item.pageIndex + 1;
+    return html`<button type="button" class="outline-btn" @click=${() => props.onGoToPage(pageNumber)}>
+      ${item.title}
+    </button>`;
+  }
+  const uri = item.uri?.trim();
+  const style = {
+    display: "block",
+    "box-sizing": "border-box",
+    "font-size": "11.5px",
+    "overflow-wrap": "anywhere",
+  };
+  if (
+    !uri ||
+    !/^https?:\/\//i.test(uri) ||
+    !isAllowedExternalDomain(uri, props.linkOptions?.allowedDomains)
+  ) {
+    return html`<span class="outline-btn" ${elementStyle(style)}>${item.title}</span>`;
+  }
+  const link = { uri, pageIndex: props.currentPage - 1 };
+  const activate = (event: Event) => handleExternalClick(link, event, props.linkOptions);
+  return html`<a
+    class="outline-btn"
+    href=${uri}
+    target="_blank"
+    rel="noopener noreferrer"
+    ${elementStyle({ ...style, color: "var(--vellum-accent)" })}
+    @click=${activate}
+    @auxclick=${(event: MouseEvent) => {
+      if (event.button === 1) activate(event);
+    }}
+  >${item.title || uri}</a>`;
+}
+
+function renderOutlineTree(items: OutlineItem[], props: ViewerSidebarProps): TemplateResult {
   if (!items.length) {
-    return html`<p class="outline-empty">${noOutlineLabel}</p>`;
+    return html`<p class="outline-empty">${props.messages.noOutline}</p>`;
   }
 
   return html`
@@ -60,13 +95,8 @@ function renderOutlineTree(
       ${items.map(
         (item) => html`
           <li>
-            <button
-              class="outline-btn"
-              @click=${() => item.pageIndex !== null && onGoToPage(item.pageIndex + 1)}
-            >
-              ${item.title}
-            </button>
-            ${item.children.length ? renderOutlineTree(item.children, noOutlineLabel, onGoToPage) : nothing}
+            ${renderOutlineTarget(item, props)}
+            ${item.children.length ? renderOutlineTree(item.children, props) : nothing}
           </li>
         `,
       )}
@@ -106,7 +136,7 @@ function renderThumbnailButton(page: PageInfo, total: number, props: ViewerSideb
 }
 
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
-  const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
+  const { document: doc, messages, currentPage, activeTab, onSelectTab } = props;
   const isPdf = doc?.mimeType === "application/pdf";
   const locked = props.permissions?.canModify === false;
   const canMoveTo = (index: number) => !locked && index >= 0 && index < (doc?.pageCount ?? 0);
@@ -275,7 +305,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     ${bottomPx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: `${bottomPx}px` })}></div>` : nothing}
                   `;
                 })()
-              : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)
+              : renderOutlineTree(doc?.outline ?? [], props)
         }
       </div>
     </aside>

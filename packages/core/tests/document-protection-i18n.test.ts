@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { documentWarnings } from "../src/document-warnings.js";
 import { enMessages, koMessages, type VellumUiMessages } from "../src/i18n.js";
 
 const PROTECTION_KEYS = [
@@ -87,6 +88,12 @@ function checkMessage(
 }
 
 describe("Document protection messages (#1103)", () => {
+  it("explains which links were omitted from an extracted copy (#1425)", () => {
+    const warning = documentWarnings.omittedPageLinks;
+    expect(enMessages.ui.documentWarningMessages?.[warning]).toContain("destination pages");
+    expect(koMessages.ui.documentWarningMessages?.[warning]).toContain("대상 쪽");
+  });
+
   it.each(PROTECTION_KEYS)("checks ko/en presence and placeholders for %s", (key) => {
     expect(checkMessage(key, koMessages.ui, enMessages.ui)).toEqual([]);
   });

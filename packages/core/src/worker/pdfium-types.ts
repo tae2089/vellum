@@ -42,6 +42,16 @@ export interface PdfiumModule {
   _FPDFBookmark_GetNextSibling(doc: number, bookmark: number): number;
   _FPDFBookmark_GetTitle(bookmark: number, buffer: number, bufLen: number): number;
   _FPDFBookmark_GetDest(doc: number, bookmark: number): number;
+  _FPDFDest_GetView?(dest: number, count: number, params: number): number;
+  _FPDFDest_GetLocationInPage?(
+    dest: number,
+    hasX: number,
+    hasY: number,
+    hasZoom: number,
+    x: number,
+    y: number,
+    zoom: number,
+  ): number;
   _FPDFDest_GetDestPageIndex(doc: number, dest: number): number;
   _FPDFText_LoadPage(page: number): number;
   _FPDFText_ClosePage(textPage: number): void;

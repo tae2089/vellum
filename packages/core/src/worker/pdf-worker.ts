@@ -10,14 +10,18 @@ import { changedAnnotations, handleAnnotationWorkerRequest } from "./pdf-worker-
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { isWasmTrap, PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
-import { executeWorkerDeletePage, executeWorkerMergeDocument } from "./pdf-worker-page-ops.js";
+import {
+  executeWorkerDeletePage,
+  executeWorkerExtractPages,
+  executeWorkerMergeDocument,
+} from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
 import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
-import { extractPdfPages, movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
+import { movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
@@ -336,10 +340,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "extractPages": {
-        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        const pdfBytes = extractPdfPages(pdfium, docHandle, request.pageIndices, pageCount);
-        workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", pdfBytes }, [
-          pdfBytes,
+        const result = executeWorkerExtractPages(runtime, request.pageIndices);
+        workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", ...result }, [
+          result.pdfBytes,
         ]);
         return;
       }

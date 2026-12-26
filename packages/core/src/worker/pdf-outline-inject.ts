@@ -1,16 +1,13 @@
 import { VellumError } from "../errors.js";
-import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
-import { concatBytes } from "../pdf-crypto.js";
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
-import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
-import { scanPdfReferences } from "../pdf-reference-scan.js";
+import { xrefReference } from "../pdf-classic-xref.js";
+import { bytesToHex } from "../pdf-crypto.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { OutlineItem } from "../types.js";
+import { readPageOperationSource, rebuildWithUpdates } from "./pdf-merge-meta.js";
+import { httpBookmarkUri } from "./pdfium-outline.js";
 
 const ASCII_ENCODER = new TextEncoder();
-
-function decodeLatin1(bytes: Uint8Array): string {
-  return decodeRawLatin1(bytes);
-}
 
 function encodeUtf16BeHex(text: string): string {
   let hex = "FEFF";
@@ -20,25 +17,6 @@ function encodeUtf16BeHex(text: string): string {
   return hex;
 }
 
-function collectPageObjNumbers(
-  byNum: Map<number, string>,
-  nodeNum: number,
-  visited = new Set<number>(),
-): number[] {
-  if (visited.has(nodeNum)) return [];
-  visited.add(nodeNum);
-  const body = byNum.get(nodeNum) ?? "";
-  if (/\/Type\s*\/Page\b(?!s)/.test(body)) return [nodeNum];
-  const kidsMatch = /\/Kids\s*\[([\s\S]*?)\]/.exec(body);
-  if (!kidsMatch?.[1]) return [];
-  const pages: number[] = [];
-  for (const { objectNumber, generationNumber } of scanPdfReferences(kidsMatch[1])) {
-    if (generationNumber !== 0) continue;
-    pages.push(...collectPageObjNumbers(byNum, objectNumber, visited));
-  }
-  return pages;
-}
-
 interface BuiltOutline {
   objects: Array<{ num: number; body: string }>;
   firstNum: number;
@@ -46,10 +24,20 @@ interface BuiltOutline {
   totalCount: number;
 }
 
+function outlineDestination(item: OutlineItem, pageRefs: string[]): string | undefined {
+  if (item.pageIndex !== null) {
+    const target = pageRefs[item.pageIndex];
+    return target === undefined ? undefined : `/Dest [${target} /Fit]`;
+  }
+  const uri = httpBookmarkUri(item.uri);
+  // A byte string keeps delimiters such as parentheses out of PDF syntax.
+  return uri ? `/A << /S /URI /URI <${bytesToHex(ASCII_ENCODER.encode(uri))}> >>` : undefined;
+}
+
 function buildOutlineNodes(
   items: OutlineItem[],
   parentNum: number,
-  pageObjNums: number[],
+  pageRefs: string[],
   nextNum: () => number,
 ): BuiltOutline | null {
   if (items.length === 0) return null;
@@ -62,7 +50,7 @@ function buildOutlineNodes(
     const num = nodeNums[i];
     const prev = i > 0 ? nodeNums[i - 1] : null;
     const next = i < nodeNums.length - 1 ? nodeNums[i + 1] : null;
-    const childTree = buildOutlineNodes(item.children, num, pageObjNums, nextNum);
+    const childTree = buildOutlineNodes(item.children, num, pageRefs, nextNum);
     totalCount += 1 + (childTree?.totalCount ?? 0);
 
     const parts = [`/Title <${encodeUtf16BeHex(item.title)}>`, `/Parent ${parentNum} 0 R`];
@@ -76,10 +64,8 @@ function buildOutlineNodes(
       );
       objects.push(...childTree.objects);
     }
-    const targetPageObj = item.pageIndex !== null ? pageObjNums[item.pageIndex] : undefined;
-    if (targetPageObj !== undefined) {
-      parts.push(`/Dest [${targetPageObj} 0 R /Fit]`);
-    }
+    const destination = outlineDestination(item, pageRefs);
+    if (destination) parts.push(destination);
     objects.push({ num, body: `<< ${parts.join(" ")} >>` });
   }
 
@@ -97,85 +83,34 @@ function buildOutlineNodes(
  */
 export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem[]): Uint8Array {
   if (outline.length === 0) return pdfBytes;
-  const fullText = decodeLatin1(pdfBytes);
-  if (hasTrailerEncryptEntry(fullText)) {
+  if (hasTrailerEncryptBytes(pdfBytes)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot inject outlines into an encrypted PDF directly; decrypt the document first.",
     );
   }
-  const objects = parseIndirectObjects(pdfBytes);
-  if (objects.length === 0) return pdfBytes;
-  const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
-  if (!rootMatch?.[1]) return pdfBytes;
-  const rootObjNum = Number.parseInt(rootMatch[1], 10);
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
-
-  const byNum = new Map<number, string>();
-  let maxObjNum = 0;
-  for (const obj of objects) {
-    byNum.set(obj.objectNumber, decodeLatin1(obj.bodyBytes));
-    if (obj.objectNumber > maxObjNum) maxObjNum = obj.objectNumber;
-  }
-  const catalogBody = byNum.get(rootObjNum);
-  const pagesMatch = catalogBody ? /\/Pages\s+(\d+)\s+0\s+R/.exec(catalogBody) : null;
-  if (!catalogBody || !pagesMatch?.[1]) return pdfBytes;
-
-  const pageObjNums = collectPageObjNumbers(byNum, Number.parseInt(pagesMatch[1], 10));
-  let counter = maxObjNum;
+  const source = readPageOperationSource(pdfBytes);
+  if (!source) return pdfBytes;
+  const { objects, byNum, catalog, rootObjNum, infoRef, idArray } = source;
+  const generations = new Map(objects.map((obj) => [obj.objectNumber, obj.generationNumber]));
+  const pageRefs = resolveOrderedPages(rootObjNum, byNum).map(({ objNum }) =>
+    xrefReference(objNum, generations),
+  );
+  let counter = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), 0);
   const nextNum = () => ++counter;
   const outlinesRootNum = nextNum();
-  const built = buildOutlineNodes(outline, outlinesRootNum, pageObjNums, nextNum);
+  const built = buildOutlineNodes(outline, outlinesRootNum, pageRefs, nextNum);
   if (!built) return pdfBytes;
 
-  const updatedCatalog = catalogBody
-    .replace(/\s*\/Outlines\s+\d+\s+\d+\s+R/, "")
-    .replace(/>>\s*$/, ` /Outlines ${outlinesRootNum} 0 R >>`);
+  catalog.set("Outlines", `${outlinesRootNum} 0 R`);
+  const entries = Array.from(catalog, ([name, value]) => `/${name} ${value}`);
+  byNum.set(rootObjNum, `<< ${entries.join(" ")} >>`);
+  const modified = new Set([rootObjNum]);
   const outlinesDict = `<< /Type /Outlines /First ${built.firstNum} 0 R /Last ${built.lastNum} 0 R /Count ${built.totalCount} >>`;
-
-  const allEntries: Array<{ num: number; gen: number; body: Uint8Array }> = objects.map((o) => ({
-    num: o.objectNumber,
-    gen: o.generationNumber,
-    body: o.objectNumber === rootObjNum ? encodeRawLatin1(`\n${updatedCatalog}\n`) : o.bodyBytes,
-  }));
-  allEntries.push({
-    num: outlinesRootNum,
-    gen: 0,
-    body: ASCII_ENCODER.encode(`\n${outlinesDict}\n`),
-  });
-  for (const node of built.objects) {
-    allEntries.push({
-      num: node.num,
-      gen: 0,
-      body: ASCII_ENCODER.encode(`\n${node.body}\n`),
-    });
+  for (const { num, body } of [{ num: outlinesRootNum, body: outlinesDict }, ...built.objects]) {
+    objects.push({ objectNumber: num, generationNumber: 0, bodyBytes: new Uint8Array(0) });
+    byNum.set(num, body);
+    modified.add(num);
   }
-
-  const chunks: Uint8Array[] = [];
-  const offsets = new Map<number, number>();
-  const generations = new Map<number, number>();
-  let cursor = 0;
-  const push = (chunk: Uint8Array) => {
-    chunks.push(chunk);
-    cursor += chunk.length;
-  };
-  push(ASCII_ENCODER.encode("%PDF-1.4\n"));
-  for (const entry of allEntries) {
-    offsets.set(entry.num, cursor);
-    generations.set(entry.num, entry.gen);
-    push(ASCII_ENCODER.encode(`${entry.num} ${entry.gen} obj`));
-    push(entry.body);
-    push(ASCII_ENCODER.encode("endobj\n"));
-  }
-  const xrefOffset = cursor;
-  const totalSize = counter + 1;
-  const rootRef = xrefReference(rootObjNum, generations);
-  const infoPart = infoMatch?.[1] ? `/Info ${infoMatch[1]} ` : "";
-  push(ASCII_ENCODER.encode(formatClassicXref(offsets, generations)));
-  push(
-    ASCII_ENCODER.encode(
-      `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
-    ),
-  );
-  return concatBytes(chunks);
+  return rebuildWithUpdates(objects, byNum, modified, rootObjNum, infoRef, idArray);
 }
