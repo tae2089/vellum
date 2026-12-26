@@ -27,14 +27,14 @@ function decodeSyncChunk(
   fillOrder = 1,
   t4Options = 0,
 ): Uint8Array {
-  if (compression === 1) return chunk;
-  if (compression === 32773) return decodePackBits(chunk, expectedBytes);
-  if (compression === 5) return decodeTiffLzw(chunk, expectedBytes);
-  const faxSrc = fillOrder === 2 ? reverseBitOrderBytes(chunk) : chunk;
-  if (compression === 2) return decodeCcittGroup3(faxSrc, width, height, false, false);
-  if (compression === 3)
-    return decodeCcittGroup3(faxSrc, width, height, true, (t4Options & 1) !== 0);
-  if (compression === 4) return decodeCcittGroup4(faxSrc, width, height);
+  // Apply FillOrder 2 (LSB-to-MSB) bit reversal to all compressions, not just CCITT fax (#1143).
+  const src = fillOrder === 2 ? reverseBitOrderBytes(chunk) : chunk;
+  if (compression === 1) return src;
+  if (compression === 32773) return decodePackBits(src, expectedBytes);
+  if (compression === 5) return decodeTiffLzw(src, expectedBytes);
+  if (compression === 2) return decodeCcittGroup3(src, width, height, false, false);
+  if (compression === 3) return decodeCcittGroup3(src, width, height, true, (t4Options & 1) !== 0);
+  if (compression === 4) return decodeCcittGroup4(src, width, height);
   throw new VellumError(
     "UNSUPPORTED_FORMAT",
     `Compression ${compression} requires async decoding (use parseTiffIfdsAsync).`,
@@ -51,7 +51,8 @@ async function decodeChunkAsync(
   t4Options = 0,
 ): Promise<Uint8Array> {
   if (compression === 8 || compression === 32946) {
-    return inflateTiffDeflate(chunk, expectedBytes);
+    const src = fillOrder === 2 ? reverseBitOrderBytes(chunk) : chunk;
+    return inflateTiffDeflate(src, expectedBytes);
   }
   return decodeSyncChunk(chunk, compression, width, height, expectedBytes, fillOrder, t4Options);
 }
@@ -92,14 +93,29 @@ function finalizeDecodedRaw(
   height: number,
 ): Uint8ClampedArray {
   if (desc.predictor === 2 && (desc.bitsPerSample === 8 || desc.bitsPerSample === 16)) {
-    applyHorizontalPredictor(
-      raw,
-      width,
-      height,
-      desc.samplesPerPixel,
-      desc.bitsPerSample,
-      desc.littleEndian,
-    );
+    if (desc.planarConfiguration === 2 && desc.samplesPerPixel > 1) {
+      // Restore horizontal differencing per plane with 1 sample per pixel (#1142).
+      const planeLen = Math.floor(raw.byteLength / desc.samplesPerPixel);
+      for (let p = 0; p < desc.samplesPerPixel; p++) {
+        applyHorizontalPredictor(
+          raw.subarray(p * planeLen, (p + 1) * planeLen),
+          width,
+          height,
+          1,
+          desc.bitsPerSample,
+          desc.littleEndian,
+        );
+      }
+    } else {
+      applyHorizontalPredictor(
+        raw,
+        width,
+        height,
+        desc.samplesPerPixel,
+        desc.bitsPerSample,
+        desc.littleEndian,
+      );
+    }
   }
   return decodeTiffSamplesToRgba(raw, {
     width,
@@ -110,6 +126,7 @@ function finalizeDecodedRaw(
     planarConfiguration: desc.planarConfiguration,
     littleEndian: desc.littleEndian,
     ...(desc.colorMap ? { colorMap: desc.colorMap } : {}),
+    ...(desc.extraSamples ? { extraSamples: desc.extraSamples } : {}),
   });
 }
 
@@ -152,26 +169,62 @@ function mergeDecodedStrips(
   return merged;
 }
 
+function assemblePlanarTile(
+  planeChunks: readonly Uint8Array[],
+  planeExp: number,
+  samplesPerPixel: number,
+): Uint8Array {
+  const merged = new Uint8Array(planeExp * samplesPerPixel);
+  for (let p = 0; p < samplesPerPixel; p++) {
+    const src = planeChunks[p];
+    if (src) merged.set(src.subarray(0, planeExp), p * planeExp);
+  }
+  return merged;
+}
+
+function decodeSingleTileSync(
+  chunks: readonly Uint8Array[],
+  desc: TiffPageDescriptor,
+  tileIndex: number,
+  tilesPerPlane: number,
+  tw: number,
+  th: number,
+  tileExp: number,
+  planeExp: number,
+): Uint8Array | null {
+  if (desc.planarConfiguration === 2 && desc.samplesPerPixel > 1) {
+    const planes: Uint8Array[] = [];
+    for (let p = 0; p < desc.samplesPerPixel; p++) {
+      const ch = chunks[p * tilesPerPlane + tileIndex];
+      if (!ch) continue;
+      planes.push(
+        decodeSyncChunk(ch, desc.compression, tw, th, planeExp, desc.fillOrder, desc.t4Options),
+      );
+    }
+    return assemblePlanarTile(planes, planeExp, desc.samplesPerPixel);
+  }
+  const chunk = chunks[tileIndex];
+  return chunk
+    ? decodeSyncChunk(chunk, desc.compression, tw, th, tileExp, desc.fillOrder, desc.t4Options)
+    : null;
+}
+
 export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor): Uint8ClampedArray {
+  if (desc.unsupportedReason) {
+    throw new VellumError("UNSUPPORTED_FORMAT", desc.unsupportedReason);
+  }
   const chunks = sliceChunks(bytes, desc.offsets, desc.counts);
   if (desc.tileWidth && desc.tileLength) {
     const tw = desc.tileWidth;
     const th = desc.tileLength;
     const tilesAcross = Math.ceil(desc.width / tw);
+    const tilesPerPlane = tilesAcross * Math.ceil(desc.height / th);
     const tileExp = expectedBytesFor(desc, tw, th);
+    const planeExp = Math.ceil(tileExp / desc.samplesPerPixel);
     const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      if (!chunk) continue;
-      const raw = decodeSyncChunk(
-        chunk,
-        desc.compression,
-        tw,
-        th,
-        tileExp,
-        desc.fillOrder,
-        desc.t4Options,
-      );
+    for (let t = 0; t < tilesPerPlane; t++) {
+      const raw = decodeSingleTileSync(chunks, desc, t, tilesPerPlane, tw, th, tileExp, planeExp);
+      if (!raw) continue;
       const tileRgba = finalizeDecodedRaw(raw, desc, tw, th);
       blitTileRgba(
         pageRgba,
@@ -180,8 +233,8 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
         tileRgba,
         tw,
         th,
-        (i % tilesAcross) * tw,
-        Math.floor(i / tilesAcross) * th,
+        (t % tilesAcross) * tw,
+        Math.floor(t / tilesAcross) * th,
       );
     }
     return pageRgba;
@@ -192,6 +245,41 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
   return finalizeDecodedRaw(merged, desc, desc.width, desc.height);
 }
 
+async function decodeSingleTileAsync(
+  chunks: readonly Uint8Array[],
+  desc: TiffPageDescriptor,
+  tileIndex: number,
+  tilesPerPlane: number,
+  tw: number,
+  th: number,
+  tileExp: number,
+  planeExp: number,
+): Promise<Uint8Array | null> {
+  if (desc.planarConfiguration === 2 && desc.samplesPerPixel > 1) {
+    const planes: Uint8Array[] = [];
+    for (let p = 0; p < desc.samplesPerPixel; p++) {
+      const ch = chunks[p * tilesPerPlane + tileIndex];
+      if (!ch) continue;
+      planes.push(
+        await decodeChunkAsync(
+          ch,
+          desc.compression,
+          tw,
+          th,
+          planeExp,
+          desc.fillOrder,
+          desc.t4Options,
+        ),
+      );
+    }
+    return assemblePlanarTile(planes, planeExp, desc.samplesPerPixel);
+  }
+  const chunk = chunks[tileIndex];
+  return chunk
+    ? decodeChunkAsync(chunk, desc.compression, tw, th, tileExp, desc.fillOrder, desc.t4Options)
+    : null;
+}
+
 async function decodeDeflateTiles(
   chunks: readonly Uint8Array[],
   desc: TiffPageDescriptor,
@@ -199,12 +287,22 @@ async function decodeDeflateTiles(
   th: number,
 ): Promise<Uint8ClampedArray> {
   const tilesAcross = Math.ceil(desc.width / tw);
+  const tilesPerPlane = tilesAcross * Math.ceil(desc.height / th);
   const tileExp = expectedBytesFor(desc, tw, th);
+  const planeExp = Math.ceil(tileExp / desc.samplesPerPixel);
   const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i];
-    if (!chunk) continue;
-    const raw = await decodeChunkAsync(chunk, desc.compression, tw, th, tileExp);
+  for (let t = 0; t < tilesPerPlane; t++) {
+    const raw = await decodeSingleTileAsync(
+      chunks,
+      desc,
+      t,
+      tilesPerPlane,
+      tw,
+      th,
+      tileExp,
+      planeExp,
+    );
+    if (!raw) continue;
     const tileRgba = finalizeDecodedRaw(raw, desc, tw, th);
     blitTileRgba(
       pageRgba,
@@ -213,8 +311,8 @@ async function decodeDeflateTiles(
       tileRgba,
       tw,
       th,
-      (i % tilesAcross) * tw,
-      Math.floor(i / tilesAcross) * th,
+      (t % tilesAcross) * tw,
+      Math.floor(t / tilesAcross) * th,
     );
   }
   return pageRgba;
@@ -244,6 +342,8 @@ async function decodeDeflateStrips(
       desc.width,
       stripH,
       Math.min(remaining, stripExp),
+      desc.fillOrder,
+      desc.t4Options,
     );
     const copyLen = Math.min(decoded.byteLength, remaining);
     merged.set(decoded.subarray(0, copyLen), cursor);
