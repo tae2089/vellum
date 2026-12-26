@@ -8,7 +8,7 @@ import type {
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import { expandDegenerateRect } from "./pdfium-search-rects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const FPDF_MATCHCASE = 0x00000001;
 const UTF16LE_DECODER = new TextDecoder("utf-16le");
@@ -33,17 +33,6 @@ export function normalizePdfRect(
     width: Math.max(0, maxX - minX) / safeW,
     height: Math.max(0, maxY - minY) / safeH,
   };
-}
-
-function allocUtf16LeString(pdfium: PdfiumModule, value: string): number {
-  const byteLen = (value.length + 1) * 2;
-  const ptr = checkedMalloc(pdfium, byteLen, "search utf16 query");
-  const view = new DataView(pdfium.HEAPU8.buffer, pdfium.HEAPU8.byteOffset + ptr, byteLen);
-  for (let i = 0; i < value.length; i++) {
-    view.setUint16(i * 2, value.charCodeAt(i), true);
-  }
-  view.setUint16(value.length * 2, 0, true);
-  return ptr;
 }
 
 export function mergeAdjacentLineRects(rects: NormalizedRect[]): NormalizedRect[] {
@@ -221,24 +210,37 @@ export function readTextPageBulkString(pdfium: PdfiumModule, textPage: number): 
   return out;
 }
 
+function withTextPage<T>(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+  run: (page: number, textPage: number) => T,
+): T | undefined {
+  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
+  if (!page) return;
+  try {
+    const textPage = pdfium._FPDFText_LoadPage(page);
+    if (!textPage) return;
+    try {
+      return run(page, textPage);
+    } finally {
+      pdfium._FPDFText_ClosePage(textPage);
+    }
+  } finally {
+    pdfium._FPDF_ClosePage(page);
+  }
+}
+
 export function readPageTextString(
   pdfium: PdfiumModule,
   docHandle: number,
   pageIndex: number,
 ): string {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
-  if (!page) return "";
-  const textPage = pdfium._FPDFText_LoadPage(page);
-  if (!textPage) {
-    pdfium._FPDF_ClosePage(page);
-    return "";
-  }
-  try {
-    return readTextPageBulkString(pdfium, textPage);
-  } finally {
-    pdfium._FPDFText_ClosePage(textPage);
-    pdfium._FPDF_ClosePage(page);
-  }
+  return (
+    withTextPage(pdfium, docHandle, pageIndex, (_, textPage) =>
+      readTextPageBulkString(pdfium, textPage),
+    ) ?? ""
+  );
 }
 
 export interface PageTextRange {
@@ -266,36 +268,39 @@ function searchSinglePage(
   rectPtr: number,
   crossLineRegex: RegExp,
 ): SearchMatch[] {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
-  if (!page) return [];
-  const textPage = pdfium._FPDFText_LoadPage(page);
-  if (!textPage) {
-    pdfium._FPDF_ClosePage(page);
-    return [];
-  }
-  const findHandle = pdfium._FPDFText_FindStart(textPage, queryPtr, flags, 0);
-  const matches: SearchMatch[] = [];
-  const ranges: PageTextRange[] = [];
-  try {
-    while (findHandle && pdfium._FPDFText_FindNext(findHandle)) {
-      const startIndex = pdfium._FPDFText_GetSchResultIndex(findHandle);
-      const count = pdfium._FPDFText_GetSchCount(findHandle);
-      if (count > 0) ranges.push({ startIndex, count });
-    }
-    const raw = readTextPageBulkString(pdfium, textPage);
-    for (const { start, length } of findCrossLineRanges(raw, crossLineRegex)) {
-      ranges.push({ startIndex: start, count: length });
-    }
-    for (const { startIndex, count } of orderPageRanges(ranges)) {
-      const rects = collectMatchRects(pdfium, page, textPage, startIndex, count, rectPtr, pageInfo);
-      if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
-    }
-  } finally {
-    if (findHandle) pdfium._FPDFText_FindClose(findHandle);
-    pdfium._FPDFText_ClosePage(textPage);
-    pdfium._FPDF_ClosePage(page);
-  }
-  return matches;
+  return (
+    withTextPage(pdfium, docHandle, pageInfo.pageIndex, (page, textPage) => {
+      const matches: SearchMatch[] = [];
+      const ranges: PageTextRange[] = [];
+      const findHandle = pdfium._FPDFText_FindStart(textPage, queryPtr, flags, 0);
+      try {
+        while (findHandle && pdfium._FPDFText_FindNext(findHandle)) {
+          const startIndex = pdfium._FPDFText_GetSchResultIndex(findHandle);
+          const count = pdfium._FPDFText_GetSchCount(findHandle);
+          if (count > 0) ranges.push({ startIndex, count });
+        }
+      } finally {
+        if (findHandle) pdfium._FPDFText_FindClose(findHandle);
+      }
+      const raw = readTextPageBulkString(pdfium, textPage);
+      for (const { start, length } of findCrossLineRanges(raw, crossLineRegex)) {
+        ranges.push({ startIndex: start, count: length });
+      }
+      for (const { startIndex, count } of orderPageRanges(ranges)) {
+        const rects = collectMatchRects(
+          pdfium,
+          page,
+          textPage,
+          startIndex,
+          count,
+          rectPtr,
+          pageInfo,
+        );
+        if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
+      }
+      return matches;
+    }) ?? []
+  );
 }
 
 /**
@@ -310,24 +315,25 @@ export function collectCharRangesRectsForPage(
   check?: () => void,
 ): NormalizedRect[][] {
   if (ranges.length === 0) return [];
-  const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
-  if (!page) return ranges.map(() => []);
-  const textPage = pdfium._FPDFText_LoadPage(page);
-  if (!textPage) {
-    pdfium._FPDF_ClosePage(page);
-    return ranges.map(() => []);
-  }
-  const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
-  try {
-    return ranges.map((r, index) => {
-      if (index % 64 === 0) check?.();
-      return collectMatchRects(pdfium, page, textPage, r.startIndex, r.count, rectPtr, pageInfo);
-    });
-  } finally {
-    pdfium._free(rectPtr);
-    pdfium._FPDFText_ClosePage(textPage);
-    pdfium._FPDF_ClosePage(page);
-  }
+  return (
+    withTextPage(pdfium, docHandle, pageInfo.pageIndex, (page, textPage) =>
+      withWasmBuffers(pdfium, ({ malloc }) => {
+        const rectPtr = malloc(32, "search match rect");
+        return ranges.map((r, index) => {
+          if (index % 64 === 0) check?.();
+          return collectMatchRects(
+            pdfium,
+            page,
+            textPage,
+            r.startIndex,
+            r.count,
+            rectPtr,
+            pageInfo,
+          );
+        });
+      }),
+    ) ?? ranges.map(() => [])
+  );
 }
 
 export function collectCharRangeRects(
@@ -357,20 +363,15 @@ export function searchDocument(
   const flags = options?.caseSensitive ? FPDF_MATCHCASE : 0;
   const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const crossLineRegex = new RegExp(escaped, options?.caseSensitive ? "g" : "gi");
-  const queryPtr = allocUtf16LeString(pdfium, trimmed);
-  const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
-  const matches: SearchMatch[] = [];
-
-  try {
+  return withWasmBuffers(pdfium, ({ utf16, malloc }) => {
+    const queryPtr = utf16(trimmed, "search utf16 query");
+    const rectPtr = malloc(32, "search match rect");
+    const matches: SearchMatch[] = [];
     for (const pageInfo of pages) {
       matches.push(
         ...searchSinglePage(pdfium, docHandle, pageInfo, queryPtr, flags, rectPtr, crossLineRegex),
       );
     }
-  } finally {
-    pdfium._free(rectPtr);
-    pdfium._free(queryPtr);
-  }
-
-  return { query: trimmed, matches };
+    return { query: trimmed, matches };
+  });
 }

@@ -7,7 +7,7 @@ import {
   isNonAsciiText,
 } from "./pdfium-annot-appearance.js";
 import type { PdfBox } from "./pdfium-redaction.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 export interface VisualAnnotPdfiumModule extends AppearancePdfiumModule {
@@ -25,16 +25,27 @@ export interface VisualAnnotPdfiumModule extends AppearancePdfiumModule {
 }
 // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
 
-function allocUtf16Local(pdfium: VisualAnnotPdfiumModule, value: string): number {
-  const ptr = checkedMalloc(pdfium, (value.length + 1) * 2, "annot utf16");
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
-    pdfium.HEAPU8[ptr + i * 2 + 1] = (code >> 8) & 0xff;
-  }
-  pdfium.HEAPU8[ptr + value.length * 2] = 0;
-  pdfium.HEAPU8[ptr + value.length * 2 + 1] = 0;
-  return ptr;
+export function createAnnotTextObject(
+  pdfium: VisualAnnotPdfiumModule,
+  docHandle: number,
+  font: string,
+  fontSize: number,
+  text: string,
+): number {
+  return withWasmBuffers(pdfium, ({ utf8, utf16 }) => {
+    if (
+      !docHandle ||
+      !text.trim() ||
+      typeof pdfium._FPDFPageObj_NewTextObj !== "function" ||
+      typeof pdfium._FPDFText_SetText !== "function"
+    )
+      return 0;
+    const fontPtr = utf8(font, "annot font");
+    const textPtr = utf16(text, "annot utf16");
+    const textObj = pdfium._FPDFPageObj_NewTextObj(docHandle, fontPtr, fontSize);
+    if (textObj) pdfium._FPDFText_SetText(textObj, textPtr);
+    return textObj;
+  });
 }
 
 function strokePolyline(
@@ -214,31 +225,16 @@ export function buildWatermarkObjects(
     return obj ? [obj] : [];
   }
 
-  if (
-    !docHandle ||
-    typeof pdfium._FPDFPageObj_NewTextObj !== "function" ||
-    typeof pdfium._FPDFText_SetText !== "function"
-  ) {
-    return [];
-  }
-  const fontPtr = allocUtf8Checked(pdfium, "Helvetica-Bold", "watermark font");
-  const textPtr = allocUtf16Local(pdfium, kind.text);
-  try {
-    const textObj = pdfium._FPDFPageObj_NewTextObj(docHandle, fontPtr, fontSize);
-    if (!textObj) return [];
-    pdfium._FPDFText_SetText(textObj, textPtr);
-    pdfium._FPDFPageObj_SetFillColor(textObj, color.r, color.g, color.b, alpha);
-    const rad = (-kind.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const halfW = (kind.text.length * fontSize * 0.56) / 2;
-    const halfH = (fontSize * 0.72) / 2;
-    const tx = cx - (cos * halfW - sin * halfH);
-    const ty = cy - (sin * halfW + cos * halfH);
-    pdfium._FPDFPageObj_Transform?.(textObj, cos, sin, -sin, cos, tx, ty);
-    return [textObj];
-  } finally {
-    pdfium._free(fontPtr);
-    pdfium._free(textPtr);
-  }
+  const textObj = createAnnotTextObject(pdfium, docHandle, "Helvetica-Bold", fontSize, kind.text);
+  if (!textObj) return [];
+  pdfium._FPDFPageObj_SetFillColor(textObj, color.r, color.g, color.b, alpha);
+  const rad = (-kind.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const halfW = (kind.text.length * fontSize * 0.56) / 2;
+  const halfH = (fontSize * 0.72) / 2;
+  const tx = cx - (cos * halfW - sin * halfH);
+  const ty = cy - (sin * halfW + cos * halfH);
+  pdfium._FPDFPageObj_Transform?.(textObj, cos, sin, -sin, cos, tx, ty);
+  return [textObj];
 }

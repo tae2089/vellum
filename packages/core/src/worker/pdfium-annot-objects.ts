@@ -2,7 +2,6 @@ import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-
 import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
 import {
-  type AppearancePdfiumModule,
   buildArrowObjects,
   buildCloudRectObjects,
   createImageObjFromRgba,
@@ -14,43 +13,21 @@ import {
   buildCalloutLeaderObjects,
   buildNoteIconObjects,
   buildWatermarkObjects,
+  createAnnotTextObject,
+  type VisualAnnotPdfiumModule,
 } from "./pdfium-annot-visuals.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_FILLMODE_WINDING = 2;
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
-export interface ExtendedAnnotPdfiumModule extends AppearancePdfiumModule {
+export interface ExtendedAnnotPdfiumModule extends VisualAnnotPdfiumModule {
   _FPDFAnnot_AppendAttachmentPoints?: (annot: number, quadPointsPtr: number) => number;
   _FPDFAnnot_AppendObject?: (annot: number, pageObj: number) => number;
-  _FPDFPageObj_NewTextObj?: (doc: number, fontPtr: number, fontSize: number) => number;
-  _FPDFText_SetText?: (textObj: number, textPtr: number) => number;
-  _FPDFPageObj_Transform?: (
-    obj: number,
-    a: number,
-    b: number,
-    c: number,
-    d: number,
-    e: number,
-    f: number,
-  ) => void;
 }
 // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
-
-export function allocUtf16(pdfium: PdfiumModule, value: string): number {
-  const ptr = checkedMalloc(pdfium, (value.length + 1) * 2, "annot utf16");
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
-    pdfium.HEAPU8[ptr + i * 2 + 1] = (code >> 8) & 0xff;
-  }
-  pdfium.HEAPU8[ptr + value.length * 2] = 0;
-  pdfium.HEAPU8[ptr + value.length * 2 + 1] = 0;
-  return ptr;
-}
 
 export function toPdfBox(
   pdfium: PdfiumModule,
@@ -149,29 +126,25 @@ function createTextPageObj(
   fontSize: number,
   alpha: number,
 ): number {
-  if (
-    !docHandle ||
-    !text.trim() ||
-    typeof pdfium._FPDFPageObj_NewTextObj !== "function" ||
-    typeof pdfium._FPDFText_SetText !== "function"
-  ) {
-    return 0;
-  }
-  const fontPtr = allocUtf8Checked(pdfium, "Helvetica", "annot font");
-  const textPtr = allocUtf16(pdfium, text);
+  const safeSize = Math.max(6, Math.min(72, fontSize));
+  const textObj = createAnnotTextObject(pdfium, docHandle, "Helvetica", safeSize, text);
+  if (!textObj) return 0;
+  pdfium._FPDFPageObj_SetFillColor(textObj, color.r, color.g, color.b, alpha);
+  const x = box.left + 2;
+  const y = Math.max(box.bottom + 2, box.top - safeSize - 2);
+  pdfium._FPDFPageObj_Transform?.(textObj, 1, 0, 0, 1, x, y);
+  return textObj;
+}
+
+// PDFium takes ownership only when the caller attaches these objects to a page or annotation.
+function collectPageObjects(pdfium: PdfiumModule, collect: (objects: number[]) => void): number[] {
+  const objects: number[] = [];
   try {
-    const safeSize = Math.max(6, Math.min(72, fontSize));
-    const textObj = pdfium._FPDFPageObj_NewTextObj(docHandle, fontPtr, safeSize);
-    if (!textObj) return 0;
-    pdfium._FPDFText_SetText(textObj, textPtr);
-    pdfium._FPDFPageObj_SetFillColor(textObj, color.r, color.g, color.b, alpha);
-    const x = box.left + 2;
-    const y = Math.max(box.bottom + 2, box.top - safeSize - 2);
-    pdfium._FPDFPageObj_Transform?.(textObj, 1, 0, 0, 1, x, y);
-    return textObj;
-  } finally {
-    pdfium._free(fontPtr);
-    pdfium._free(textPtr);
+    collect(objects);
+    return objects;
+  } catch (error) {
+    for (const object of objects) pdfium._FPDFPageObj_Destroy?.(object);
+    throw error;
   }
 }
 
@@ -186,22 +159,26 @@ function createMarkupPageObjects(
     return [];
   }
   const quads = kind.quads.length > 0 ? kind.quads : [annotation.rect];
-  const objs: number[] = [];
-  for (const q of quads) {
-    const box = toPdfBox(pdfium, page, q, pageInfo);
-    const height = Math.max(1, box.top - box.bottom);
-    const lineH = Math.max(1.5, height * 0.12);
-    const targetBox =
-      kind.type === "highlight"
-        ? box
-        : kind.type === "underline"
-          ? { ...box, top: box.bottom + lineH }
-          : { ...box, bottom: box.bottom + height * 0.45, top: box.bottom + height * 0.45 + lineH };
-    const alpha = kind.type === "highlight" ? Math.min(color.a, 128) : color.a;
-    const obj = createFilledRectObj(pdfium, targetBox, color, alpha);
-    if (obj) objs.push(obj);
-  }
-  return objs;
+  return collectPageObjects(pdfium, (objs) => {
+    for (const q of quads) {
+      const box = toPdfBox(pdfium, page, q, pageInfo);
+      const height = Math.max(1, box.top - box.bottom);
+      const lineH = Math.max(1.5, height * 0.12);
+      const targetBox =
+        kind.type === "highlight"
+          ? box
+          : kind.type === "underline"
+            ? { ...box, top: box.bottom + lineH }
+            : {
+                ...box,
+                bottom: box.bottom + height * 0.45,
+                top: box.bottom + height * 0.45 + lineH,
+              };
+      const alpha = kind.type === "highlight" ? Math.min(color.a, 128) : color.a;
+      const obj = createFilledRectObj(pdfium, targetBox, color, alpha);
+      if (obj) objs.push(obj);
+    }
+  });
 }
 
 function createInkPageObjects(
@@ -210,20 +187,21 @@ function createInkPageObjects(
   pageInfo: PageInfo,
   annotation: Annotation,
 ): number[] {
-  if (annotation.kind.type !== "ink") return [];
-  const objs: number[] = [];
-  for (const stroke of annotation.kind.strokes) {
-    const pts = stroke.map((pt) => toPdfPoint(pdfium, page, pt, pageInfo));
-    const path = createStrokedPathObj(
-      pdfium,
-      pts,
-      annotation.color,
-      resolveStrokeWidthPt(annotation.kind.strokeWidth, pageInfo.width),
-      false,
-    );
-    if (path) objs.push(path);
-  }
-  return objs;
+  const { kind } = annotation;
+  if (kind.type !== "ink") return [];
+  return collectPageObjects(pdfium, (objs) => {
+    for (const stroke of kind.strokes) {
+      const pts = stroke.map((pt) => toPdfPoint(pdfium, page, pt, pageInfo));
+      const path = createStrokedPathObj(
+        pdfium,
+        pts,
+        annotation.color,
+        resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
+        false,
+      );
+      if (path) objs.push(path);
+    }
+  });
 }
 
 function createRectangleObjects(
@@ -344,23 +322,23 @@ function createTextAnnotationObjects(
     const imgObj = createImageObjFromRgba(pdfium, docHandle, box, decoded);
     if (imgObj) return [imgObj];
   }
-  const objs: number[] = [];
-  if (kind.type === "callout") {
-    objs.push(
-      ...buildCalloutLeaderObjects(
-        pdfium,
-        box,
-        toPdfPoint(pdfium, page, kind.anchor, pageInfo),
-        toPdfPoint(pdfium, page, kind.knee, pageInfo),
-        color,
-      ),
-    );
-  }
-  const border = createStrokedRectObj(pdfium, box, color, 1);
-  if (border) objs.push(border);
-  const label = getAnnotationContents(annotation);
-  if (label) appendTextLabelObject(pdfium, docHandle, box, annotation, label, objs);
-  return objs;
+  return collectPageObjects(pdfium, (objs) => {
+    if (kind.type === "callout") {
+      objs.push(
+        ...buildCalloutLeaderObjects(
+          pdfium,
+          box,
+          toPdfPoint(pdfium, page, kind.anchor, pageInfo),
+          toPdfPoint(pdfium, page, kind.knee, pageInfo),
+          color,
+        ),
+      );
+    }
+    const border = createStrokedRectObj(pdfium, box, color, 1);
+    if (border) objs.push(border);
+    const label = getAnnotationContents(annotation);
+    if (label) appendTextLabelObject(pdfium, docHandle, box, annotation, label, objs);
+  });
 }
 
 import { rasterizeUnicodeAnnotText } from "./pdfium-annot-text-raster.js";

@@ -16,7 +16,7 @@ import {
   serializeAnnotationsToPdfXfdf,
 } from "./annotation-store-xfdf.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
-import { allocUtf8Checked } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 // biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
 type RustAnnotationKind =
@@ -155,10 +155,6 @@ function fromRustAnnotation(annotation: RustAnnotation): Annotation {
   return { ...annotation, kind: fromRustKind(annotation.kind) };
 }
 
-function allocCoreUtf8(core: VellumCoreModule, value: string): number {
-  return allocUtf8Checked(core, value, "annotation store payload");
-}
-
 function readAndFreeString(core: VellumCoreModule, ptr: number): string {
   if (!ptr) {
     return "";
@@ -175,16 +171,14 @@ export function addStoreAnnotation(
   storeHandle: number,
   annotation: Annotation,
 ): string {
-  const jsonPtr = allocCoreUtf8(core, JSON.stringify(toRustAnnotation(annotation)));
-  try {
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const jsonPtr = utf8(JSON.stringify(toRustAnnotation(annotation)), "annotation store payload");
     const idPtr = core._vellum_rs_store_add_json(storeHandle, jsonPtr);
     if (!idPtr) {
       throw new VellumError("ANNOTATION_FAILED", "Rust annotation store rejected annotation JSON.");
     }
     return readAndFreeString(core, idPtr);
-  } finally {
-    core._free(jsonPtr);
-  }
+  });
 }
 
 export function removeStoreAnnotation(
@@ -192,12 +186,10 @@ export function removeStoreAnnotation(
   storeHandle: number,
   id: string,
 ): boolean {
-  const idPtr = allocCoreUtf8(core, id);
-  try {
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const idPtr = utf8(id, "annotation store payload");
     return core._vellum_rs_store_remove(storeHandle, idPtr) === 1;
-  } finally {
-    core._free(idPtr);
-  }
+  });
 }
 
 export function updateStoreAnnotation(
@@ -205,12 +197,10 @@ export function updateStoreAnnotation(
   storeHandle: number,
   annotation: Annotation,
 ): boolean {
-  const jsonPtr = allocCoreUtf8(core, JSON.stringify(toRustAnnotation(annotation)));
-  try {
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const jsonPtr = utf8(JSON.stringify(toRustAnnotation(annotation)), "annotation store payload");
     return core._vellum_rs_store_update_json(storeHandle, jsonPtr) === 1;
-  } finally {
-    core._free(jsonPtr);
-  }
+  });
 }
 
 export function clearStoreAnnotations(core: VellumCoreModule, storeHandle: number): boolean {
@@ -252,17 +242,16 @@ export function exportStoreXfdf(
   storeHandle: number,
   pages: PageInfo[] = [],
 ): string {
-  if (
-    !hasCustomPageGeometry(pages) &&
-    typeof core._vellum_rs_store_export_xfdf_with_page_sizes === "function"
-  ) {
-    const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
-    try {
-      const ptr = core._vellum_rs_store_export_xfdf_with_page_sizes(storeHandle, sizesPtr);
+  const exportWithSizes = core._vellum_rs_store_export_xfdf_with_page_sizes;
+  if (!hasCustomPageGeometry(pages) && typeof exportWithSizes === "function") {
+    return withWasmBuffers(core, ({ utf8 }) => {
+      const sizesPtr = utf8(
+        JSON.stringify(pages.map((p) => [p.width, p.height])),
+        "annotation page sizes",
+      );
+      const ptr = exportWithSizes.call(core, storeHandle, sizesPtr);
       return readAndFreeString(core, ptr);
-    } finally {
-      core._free(sizesPtr);
-    }
+    });
   }
   return serializeAnnotationsToPdfXfdf(listStoreAnnotations(core, storeHandle), pages);
 }
@@ -275,33 +264,26 @@ export function importStoreXfdf(
   options?: ImportXfdfOptions,
 ): number {
   const replace = options?.mode === "replace" ? 1 : 0;
-  if (
-    !hasCustomPageGeometry(pages) &&
-    typeof core._vellum_rs_store_import_xfdf_with_page_sizes === "function"
-  ) {
-    const xfdfPtr = allocCoreUtf8(core, xfdf);
-    const sizesPtr = allocCoreUtf8(core, JSON.stringify(pages.map((p) => [p.width, p.height])));
-    try {
-      const count = core._vellum_rs_store_import_xfdf_with_page_sizes(
-        storeHandle,
-        xfdfPtr,
-        sizesPtr,
-        replace,
+  const importWithSizes = core._vellum_rs_store_import_xfdf_with_page_sizes;
+  if (!hasCustomPageGeometry(pages) && typeof importWithSizes === "function") {
+    return withWasmBuffers(core, ({ utf8 }) => {
+      const xfdfPtr = utf8(xfdf, "annotation store payload");
+      const sizesPtr = utf8(
+        JSON.stringify(pages.map((p) => [p.width, p.height])),
+        "annotation page sizes",
       );
+      const count = importWithSizes.call(core, storeHandle, xfdfPtr, sizesPtr, replace);
       if (count < 0) {
         throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
       }
       return count;
-    } finally {
-      core._free(xfdfPtr);
-      core._free(sizesPtr);
-    }
+    });
   }
   // Prebuilt WASM fallback (#516, #517): normalize PDF coords per page and merge by default.
   const existing = replace ? [] : listStoreAnnotations(core, storeHandle);
   const normalizedXfdf = normalizeXfdfBodyForPageSizes(xfdf, pages);
-  const xfdfPtr = allocCoreUtf8(core, normalizedXfdf);
-  try {
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const xfdfPtr = utf8(normalizedXfdf, "annotation store payload");
     const count = core._vellum_rs_store_import_xfdf(storeHandle, xfdfPtr);
     if (count < 0) {
       throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
@@ -317,9 +299,7 @@ export function importStoreXfdf(
       replaceStoreAnnotationsCleanly(core, storeHandle, merged);
     }
     return count;
-  } finally {
-    core._free(xfdfPtr);
-  }
+  });
 }
 
 export function remapStoreAnnotationsForRotatePage(

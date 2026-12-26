@@ -1,23 +1,20 @@
 import type { Annotation, AnnotationStatus } from "../annotation-types.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
-import { allocUtf16, type ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
+import type { ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
-const utf8Encoder = new TextEncoder();
-
-function setAnnotString(pdfium: PdfiumModule, annot: number, key: string, value: string): void {
-  const keyBytes = utf8Encoder.encode(key);
-  const keyPtr = checkedMalloc(pdfium, keyBytes.byteLength + 1, `annot key ${key}`);
-  pdfium.HEAPU8.set(keyBytes, keyPtr);
-  pdfium.HEAPU8[keyPtr + keyBytes.byteLength] = 0;
-  const valPtr = allocUtf16(pdfium, value);
-  try {
+export function setAnnotString(
+  pdfium: PdfiumModule,
+  annot: number,
+  key: string,
+  value: string,
+): void {
+  withWasmBuffers(pdfium, ({ utf8, utf16 }) => {
+    const keyPtr = utf8(key, `annot key ${key}`);
+    const valPtr = utf16(value, "annot utf16");
     pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, valPtr);
-  } finally {
-    pdfium._free(keyPtr);
-    pdfium._free(valPtr);
-  }
+  });
 }
 
 export function toPdfDateString(input: string): string {

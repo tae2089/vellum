@@ -1,4 +1,9 @@
-import { allocUtf8Checked, checkedMalloc, type WasmHeapModule } from "./wasm-memory.js";
+import {
+  allocUtf8Checked,
+  checkedMalloc,
+  type WasmHeapModule,
+  withWasmBuffers,
+} from "./wasm-memory.js";
 
 /** Default byte threshold above which binary ops route to `vellum_core.wasm`. */
 export const DEFAULT_BINARY_WASM_THRESHOLD_BYTES = 32 * 1024;
@@ -204,23 +209,14 @@ export function diffRgbaWithWasm(
   threshold = 16,
   mod: BinaryWasmExports | null = registeredBinaryModule,
 ): WasmVisualDiffSummary | null {
-  if (!mod?._vellum_rs_diff_rgba_json || before.byteLength !== after.byteLength) return null;
-  const beforePtr = writeBytes(mod, before, "diff-before");
-  const afterPtr = writeBytes(mod, after, "diff-after");
-  try {
-    const outPtr = mod._vellum_rs_diff_rgba_json(
-      beforePtr,
-      afterPtr,
-      before.byteLength,
-      width,
-      height,
-      threshold,
-    );
+  const diff = mod?._vellum_rs_diff_rgba_json;
+  if (!mod || !diff || before.byteLength !== after.byteLength) return null;
+  return withWasmBuffers(mod, ({ bytes }) => {
+    const beforePtr = bytes(before, "diff-before");
+    const afterPtr = bytes(after, "diff-after");
+    const outPtr = diff.call(mod, beforePtr, afterPtr, before.byteLength, width, height, threshold);
     return readAndFreeJson<WasmVisualDiffSummary>(mod, outPtr);
-  } finally {
-    mod._free(afterPtr);
-    mod._free(beforePtr);
-  }
+  });
 }
 
 export function diffTextLinesWithWasm(
@@ -228,16 +224,14 @@ export function diffTextLinesWithWasm(
   after: string,
   mod: BinaryWasmExports | null = registeredBinaryModule,
 ): WasmTextDiffReport | null {
-  if (!mod?._vellum_rs_diff_text_lines_json) return null;
-  const beforePtr = allocUtf8Checked(mod, before, "diff-text-before");
-  const afterPtr = allocUtf8Checked(mod, after, "diff-text-after");
-  try {
-    const outPtr = mod._vellum_rs_diff_text_lines_json(beforePtr, afterPtr);
+  const diff = mod?._vellum_rs_diff_text_lines_json;
+  if (!mod || !diff) return null;
+  return withWasmBuffers(mod, ({ utf8 }) => {
+    const beforePtr = utf8(before, "diff-text-before");
+    const afterPtr = utf8(after, "diff-text-after");
+    const outPtr = diff.call(mod, beforePtr, afterPtr);
     return readAndFreeJson<WasmTextDiffReport>(mod, outPtr);
-  } finally {
-    mod._free(afterPtr);
-    mod._free(beforePtr);
-  }
+  });
 }
 
 export function decodeTiffPageWithWasm(

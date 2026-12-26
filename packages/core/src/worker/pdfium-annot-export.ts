@@ -2,9 +2,12 @@ import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-
 import { VellumError } from "../errors.js";
 import type { PageInfo, SaveDocumentOptions } from "../types.js";
 import type { DecodedRasterImage } from "./pdfium-annot-appearance.js";
-import { linkReplyAnnotationsInPdf, writeAnnotationMetadata } from "./pdfium-annot-metadata.js";
 import {
-  allocUtf16,
+  linkReplyAnnotationsInPdf,
+  setAnnotString,
+  writeAnnotationMetadata,
+} from "./pdfium-annot-metadata.js";
+import {
   createAnnotationPageObjects,
   type ExtendedAnnotPdfiumModule,
   getAnnotationContents,
@@ -13,11 +16,10 @@ import {
 } from "./pdfium-annot-objects.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const FLAT_NORMALDISPLAY = 0;
 const FPDFANNOT_COLORTYPE_COLOR = 0;
-const utf8Encoder = new TextEncoder();
 
 const SUBTYPE_MAP: Partial<Record<Annotation["kind"]["type"], number>> = {
   note: 1,
@@ -35,13 +37,6 @@ const SUBTYPE_MAP: Partial<Record<Annotation["kind"]["type"], number>> = {
   signature: 13,
   ink: 15,
 };
-
-function allocBytes(pdfium: PdfiumModule, bytes: Uint8Array): number {
-  const ptr = checkedMalloc(pdfium, bytes.byteLength + 1, "annot bytes");
-  pdfium.HEAPU8.set(bytes, ptr);
-  pdfium.HEAPU8[ptr + bytes.byteLength] = 0;
-  return ptr;
-}
 
 function mapSubtype(kindType: Annotation["kind"]["type"]): number {
   const subtype = SUBTYPE_MAP[kindType];
@@ -119,25 +114,20 @@ function writeAnnotationOnPage(
     );
   }
 
-  const rectPtr = checkedMalloc(pdfium, 16, "annot rect");
   try {
-    const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
-    pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
-    pdfium._FPDFAnnot_SetRect(annot, rectPtr);
+    withWasmBuffers(pdfium, ({ malloc }) => {
+      const rectPtr = malloc(16, "annot rect");
+      const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
+      pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
+      pdfium._FPDFAnnot_SetRect(annot, rectPtr);
+    });
     if (annotation.kind.type === "freeText") {
       // FreeText `/C` paints an opaque background box in PDFium; use `/DA` for colored text on transparent bg (#395).
       const r = (annotation.color.r / 255).toFixed(3);
       const g = (annotation.color.g / 255).toFixed(3);
       const b = (annotation.color.b / 255).toFixed(3);
       const da = `/Helv ${Math.max(6, Math.min(72, annotation.kind.fontSize))} Tf ${r} ${g} ${b} rg`;
-      const daKeyPtr = allocBytes(pdfium, utf8Encoder.encode("DA"));
-      const daValPtr = allocUtf16(pdfium, da);
-      try {
-        pdfium._FPDFAnnot_SetStringValue(annot, daKeyPtr, daValPtr);
-      } finally {
-        pdfium._free(daKeyPtr);
-        pdfium._free(daValPtr);
-      }
+      setAnnotString(pdfium, annot, "DA", da);
     } else {
       pdfium._FPDFAnnot_SetColor(
         annot,
@@ -152,14 +142,7 @@ function writeAnnotationOnPage(
     const contents = getAnnotationContents(annotation);
     writeAnnotationMetadata(pdfium, annot, annotation);
     if (contents !== null) {
-      const keyPtr = allocBytes(pdfium, utf8Encoder.encode("Contents"));
-      const valPtr = allocUtf16(pdfium, contents);
-      try {
-        pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, valPtr);
-      } finally {
-        pdfium._free(keyPtr);
-        pdfium._free(valPtr);
-      }
+      setAnnotString(pdfium, annot, "Contents", contents);
     } else if (
       annotation.kind.type === "highlight" ||
       annotation.kind.type === "underline" ||
@@ -189,7 +172,6 @@ function writeAnnotationOnPage(
       }
     }
   } finally {
-    pdfium._free(rectPtr);
     pdfium._FPDFPage_CloseAnnot(annot);
   }
 }
@@ -258,46 +240,41 @@ export function bakeAnnotationsAndSave(
   }
 
   const baseBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const bufPtr = checkedMalloc(pdfium, baseBytes.byteLength, "temp export PDF");
-  let passPtr = 0;
-  let tempDoc = 0;
-  try {
-    pdfium.HEAPU8.set(baseBytes, bufPtr);
-    if (password) {
-      passPtr = allocUtf8Checked(pdfium, password, "temp export PDF password");
-    }
-    tempDoc = pdfium._FPDF_LoadMemDocument(bufPtr, baseBytes.byteLength, passPtr);
+  return withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
+    const bufPtr = bytes(baseBytes, "temp export PDF");
+    const passPtr = password ? utf8(password, "temp export PDF password") : 0;
+    const tempDoc = pdfium._FPDF_LoadMemDocument(bufPtr, baseBytes.byteLength, passPtr);
     if (!tempDoc) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
         "Failed to create temporary PDF document for annotation export.",
       );
     }
-    for (const pageInfo of pages) {
-      const pageAnnots = options.includeAnnotations
-        ? annotations.filter((a) => a.pageIndex === pageInfo.pageIndex)
-        : [];
-      applyPageExport(
-        pdfium,
-        tempDoc,
-        pageInfo,
-        pageAnnots,
-        Boolean(options.flatten),
-        decodedImages,
-      );
+    try {
+      for (const pageInfo of pages) {
+        const pageAnnots = options.includeAnnotations
+          ? annotations.filter((a) => a.pageIndex === pageInfo.pageIndex)
+          : [];
+        applyPageExport(
+          pdfium,
+          tempDoc,
+          pageInfo,
+          pageAnnots,
+          Boolean(options.flatten),
+          decodedImages,
+        );
+      }
+      const saved = savePdfDocument(pdfium, tempDoc);
+      if (!options.flatten && options.includeAnnotations && annotations.some((a) => a.inReplyTo)) {
+        const linked = linkReplyAnnotationsInPdf(new Uint8Array(saved), annotations);
+        return linked.buffer.slice(
+          linked.byteOffset,
+          linked.byteOffset + linked.byteLength,
+        ) as ArrayBuffer;
+      }
+      return saved;
+    } finally {
+      pdfium._FPDF_CloseDocument(tempDoc);
     }
-    const saved = savePdfDocument(pdfium, tempDoc);
-    if (!options.flatten && options.includeAnnotations && annotations.some((a) => a.inReplyTo)) {
-      const linked = linkReplyAnnotationsInPdf(new Uint8Array(saved), annotations);
-      return linked.buffer.slice(
-        linked.byteOffset,
-        linked.byteOffset + linked.byteLength,
-      ) as ArrayBuffer;
-    }
-    return saved;
-  } finally {
-    if (tempDoc) pdfium._FPDF_CloseDocument(tempDoc);
-    if (passPtr) pdfium._free(passPtr);
-    pdfium._free(bufPtr);
-  }
+  });
 }
