@@ -89,14 +89,14 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onFileInputChange: (event: Event) => void;
   onMergePdfClick: () => void;
   onMergePdfFile: (event: Event) => void;
-  onSavePdf: (trigger: HTMLButtonElement, includeAnnotations?: boolean) => void;
-  onFlattenPdf: (trigger: HTMLButtonElement) => void;
+  onSavePdf: (trigger: HTMLButtonElement, include?: boolean, generic?: boolean) => void;
+  onFlattenPdf: (trigger: HTMLButtonElement, generic?: boolean) => void;
   onDropFile: (file: File) => void;
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
   onDeletePage: (pageIndex: number, trigger: HTMLButtonElement) => void;
-  onExtractPage: (pageIndex: number, trigger: HTMLButtonElement) => void;
+  onExtractPage: (index: number, trigger: HTMLButtonElement, generic?: boolean) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
   onFitPage: () => void;

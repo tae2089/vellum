@@ -25,6 +25,7 @@ export function renderWorkspaceViewer(
       .trustedTypesPolicy=${host.trustedTypesPolicy}
       .trustedRootFingerprints=${host.trustedRootFingerprints}
       .hideAddressHeaders=${host.hideAddressHeaders}
+      .genericDownloadNames=${host.genericDownloadNames}
       .disabledElements=${host.disabledElements}
       .disableForms=${host.disableForms}
       .disableTextSelection=${host.disableTextSelection}

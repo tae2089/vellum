@@ -2,7 +2,7 @@ import { type DocumentInfo, enMessages } from "@vellum/core";
 import { nothing } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import { renderViewerSidebar } from "../src/components/viewer-sidebar.js";
-import { buildSavedFileName } from "../src/controllers/document-io.js";
+import { buildSavedFileName, runPdfSave } from "../src/controllers/document-io.js";
 
 function unwrapDirective(value: unknown): unknown[] | null {
   if (value && typeof value === "object" && "values" in value && !("strings" in value)) {
@@ -67,6 +67,33 @@ function findDisabledFlags(
 }
 
 describe("document-io helpers", () => {
+  it.each([true, false])(
+    "keeps the generic suggestion across a policy change from %s",
+    async (enabled) => {
+      const anchor = { download: "", click: vi.fn() };
+      vi.stubGlobal("document", { createElement: () => anchor });
+      try {
+        const host = Object.assign(new EventTarget(), { genericDownloadNames: enabled });
+        const getViewerState = vi.fn(() => ({ document: { title: "Review.pdf" } }));
+        const bytes = new Uint8Array([10, 20]);
+        const onError = vi.fn();
+        const saved = vi.fn((event: Event) => {
+          host.genericDownloadNames = !enabled;
+          expect((event as CustomEvent).detail).toEqual({ bytes });
+        });
+        host.addEventListener("vellum-pdf-save", saved);
+        await runPdfSave({ host, getViewerState }, async () => bytes, { pageIndex: 42 }, onError);
+        expect(getViewerState).toHaveBeenCalledTimes(enabled ? 0 : 1);
+        expect(onError).not.toHaveBeenCalled();
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(anchor.download).toBe("extracted.pdf");
+        expect(anchor.click).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("builds edited PDF file names cleanly", () => {
     expect(buildSavedFileName("contract.pdf")).toBe("contract-edited.pdf");
     expect(buildSavedFileName("REPORT.PDF")).toBe("REPORT-edited.pdf");

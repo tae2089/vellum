@@ -22,14 +22,27 @@ export abstract class ViewerOptionsElement extends LitElement {
   @property({ attribute: "allowed-adapters", converter: readOptionList })
   allowedAdapters?: readonly string[];
   private linkDomains?: readonly string[];
-  protected onLinkDomainsChange?(): void;
+  private genericNames = false;
+  protected syncViewerOption?(update: (viewer: ViewerOptionsElement) => void): void;
   @property({ attribute: "allowed-link-domains", converter: readOptionList })
   get allowedLinkDomains(): readonly string[] | undefined {
     return this.linkDomains;
   }
   set allowedLinkDomains(value: readonly string[] | undefined) {
     this.linkDomains = value;
-    this.onLinkDomainsChange?.();
+    this.syncViewerOption?.((viewer) => {
+      viewer.allowedLinkDomains = value;
+    });
+  }
+  @property({ type: Boolean, attribute: "generic-download-names" })
+  get genericDownloadNames(): boolean {
+    return this.genericNames;
+  }
+  set genericDownloadNames(value: boolean) {
+    this.genericNames = value;
+    this.syncViewerOption?.((viewer) => {
+      viewer.genericDownloadNames = value;
+    });
   }
   @property({ attribute: "disabled-elements", converter: (value) => readOptionList(value) ?? [] })
   disabledElements: string[] = [];

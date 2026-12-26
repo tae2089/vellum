@@ -11,6 +11,7 @@ export interface ViewerOptions {
   disabledElements?: readonly string[];
   restrictToOwnAuthor?: boolean;
   hideAddressHeaders?: boolean;
+  genericDownloadNames?: boolean;
   readOnly?: boolean;
   respectPermissions?: boolean;
   currentUser?: string;
@@ -37,6 +38,7 @@ export function viewerAttributes(props: ViewerOptions) {
     "disabled-elements": props.disabledElements?.join(","),
     "restrict-to-own-author": props.restrictToOwnAuthor ? "" : undefined,
     "hide-address-headers": props.hideAddressHeaders ? "" : undefined,
+    "generic-download-names": props.genericDownloadNames ? "" : undefined,
     "respect-permissions": props.respectPermissions ? "" : undefined,
     "read-only": props.readOnly ? "" : undefined,
     "current-user": props.currentUser,

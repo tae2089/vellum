@@ -91,6 +91,26 @@ automatically run them on redaction or save.
   limitations (#1154, #1161). It may leave metadata or invalidate document
   structure. Do not rely on it for publication or sensitive documents.
 
+### Generic PDF download names
+
+Enable `generic-download-names` on `<vellum-viewer>` or `<vellum-workspace>`
+to omit the source title, path and page number from the suggested filename.
+Use the Boolean property `genericDownloadNames` in JavaScript, React or Vue.
+A generic name is used if enabled when the action starts or immediately
+before the viewer triggers the download.
+
+| Viewer action        | Default for `report.pdf` | With the option |
+| -------------------- | ------------------------ | --------------- |
+| Save PDF             | `report-edited.pdf`      | `edited.pdf`    |
+| Flatten PDF          | `report-edited.pdf`      | `flattened.pdf` |
+| Save with encryption | `report-edited.pdf`      | `encrypted.pdf` |
+| Extract page 2       | `report-p2-edited.pdf`   | `extracted.pdf` |
+
+The option changes only the suggested name. It leaves the original title,
+viewer display, PDF content and internal metadata unchanged. Hosts that save
+bytes from `saveDocument()`, `extractPages()` or `vellum-pdf-save` choose their
+own filenames. Attachment and XFDF downloads are independent.
+
 ### Integration checks
 
 Run `tests/e2e/pdf-asset-integrity.spec.ts`, `hwp-asset-integrity.spec.ts` and

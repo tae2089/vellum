@@ -53,22 +53,24 @@ export class ViewerExports implements ReactiveController {
     const run = (
       action: PendingRedactionExportKind,
       trigger: HTMLButtonElement,
-      send: (include: boolean) => void,
+      send: (include: boolean, generic: boolean) => void,
     ) => {
-      void this.check(props, action, trigger, send).catch((error) =>
+      const generic = this.host.genericDownloadNames;
+      void this.check(props, action, trigger, (include) => send(include, generic)).catch((error) =>
         dispatchOperationError(this.host, error),
       );
     };
     return {
-      onSavePdf: (b) => run("save", b, (include) => props.onSavePdf(b, include)),
+      onSavePdf: (b) => run("save", b, (include, generic) => props.onSavePdf(b, include, generic)),
       onEncryptSave: (opts, b) => {
         // Report invalid input synchronously, before offering irreversible changes.
         if (!opts.userPassword && !opts.ownerPassword) return props.onEncryptSave?.(opts, b);
-        run("save", b, (include) => props.onEncryptSave?.(opts, b, include));
+        run("save", b, (include, generic) => props.onEncryptSave?.(opts, b, include, generic));
       },
-      onFlattenPdf: (b) => run("flatten", b, () => props.onFlattenPdf(b)),
+      onFlattenPdf: (b) => run("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
       onPrint: (b) => run("print", b, () => props.onPrint(b)),
-      onExtractPage: (page, b) => run("extract", b, () => props.onExtractPage(page, b)),
+      onExtractPage: (page, b) =>
+        run("extract", b, (_, generic) => props.onExtractPage(page, b, generic)),
       onExportXfdf: (b) => run("xfdf", b, () => props.onExportXfdf(b)),
     };
   }

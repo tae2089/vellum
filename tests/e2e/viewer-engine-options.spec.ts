@@ -11,6 +11,7 @@ interface Options {
   allowedAssetOrigins?: readonly string[];
   trustedRootFingerprints?: readonly string[];
   hideAddressHeaders?: boolean;
+  genericDownloadNames?: boolean;
   currentUser?: string;
   readOnly?: boolean;
   restrictToOwnAuthor?: boolean;
@@ -173,6 +174,27 @@ for (const [framework, url] of [
   ["React", "/"],
   ["Vue", "http://localhost:5174/"],
 ] as const) {
+  test(`${framework} updates generic download names and restores the default on omission (#1170)`, async ({
+    page,
+  }) => {
+    const { viewer, update, close } = await mount(page, url, {});
+    try {
+      await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
+      await update({ genericDownloadNames: true });
+      await expect(viewer).toHaveAttribute("generic-download-names", "");
+      await expect(viewer).toHaveJSProperty("genericDownloadNames", true);
+      await update({ genericDownloadNames: false });
+      await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
+      await update({ genericDownloadNames: true });
+      await expect(viewer).toHaveJSProperty("genericDownloadNames", true);
+      await update({});
+      await expect(viewer).not.toHaveAttribute("generic-download-names");
+      await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
+    } finally {
+      await close();
+    }
+  });
+
   test(`${framework} applies address filtering and the adapter allowlist at document open (#1637)`, async ({
     page,
   }) => {
