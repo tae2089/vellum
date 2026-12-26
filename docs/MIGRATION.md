@@ -43,6 +43,12 @@ The Tools Hub asks for confirmation before downloading attachments. The standalo
 
 The DOCX review bar asks for confirmation before accepting or rejecting all pending changes. When reusing the bar and the same change list across documents, change its `documentId` property to invalidate any outstanding decision.
 
+### Keyboard access to encrypted save
+
+Opening `<vellum-encryption-dialog>` focuses the user password field. Tab and Shift+Tab cycle through the form. Escape and Cancel clear the inputs, set `open` to `false` and emit `vellum-encrypt-cancel` without submitting. Reopen it from the Security tab or set `open` to `true` on a standalone dialog.
+
+The Tools Hub restores focus to the button that opened the form. Standalone hosts can set the `returnFocus` property to an `HTMLElement` when the opener does not receive focus automatically. A valid submission clears the inputs and emits one `vellum-encrypt-save` event. Keep its detail out of application logs.
+
 ## 3. React & Vue Example
 
 ```tsx

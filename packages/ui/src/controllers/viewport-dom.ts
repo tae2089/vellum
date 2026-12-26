@@ -1,3 +1,5 @@
+import { focusedElement } from "./a11y-controller.js";
+
 export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
   const viewport = root.querySelector<HTMLElement>(".viewport");
   const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageNumber - 1}"]`);
@@ -55,12 +57,6 @@ export function computeFitZoom(
 
 const searchOrigins = new WeakMap<HTMLInputElement, HTMLElement>();
 const pendingSearch = new WeakMap<ParentNode, symbol>();
-
-function focusedElement(root: ParentNode): Element | null | undefined {
-  let current = root.ownerDocument?.activeElement;
-  while (current?.shadowRoot?.activeElement) current = current.shadowRoot.activeElement;
-  return current;
-}
 
 export async function openViewerSearch(
   root: ParentNode,

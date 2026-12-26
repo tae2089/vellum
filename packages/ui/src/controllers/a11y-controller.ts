@@ -7,6 +7,13 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
+/** Follow focus through open shadow roots, including a nested host's toolbar. */
+export function focusedElement(root: ParentNode): Element | null | undefined {
+  let current = root.ownerDocument?.activeElement;
+  while (current?.shadowRoot?.activeElement) current = current.shadowRoot.activeElement;
+  return current;
+}
+
 function isVisibleFocusable(el: HTMLElement): boolean {
   if (el.hidden) return false;
   if ("type" in el && (el as HTMLInputElement).type === "hidden") return false;
