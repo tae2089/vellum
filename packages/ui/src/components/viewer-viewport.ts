@@ -16,6 +16,7 @@ import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
+import { markupClick, markupPress } from "./markup-selection.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
 import type { ViewMode } from "./viewer-toolbar.js";
@@ -275,7 +276,10 @@ export function renderViewerViewport(
       viewMode,
     );
     const renderSlot = (page: PageInfo) => html`
-        <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}>
+        <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}
+          @pointerdown=${markupPress}
+          @click=${markupClick(props.annotationHandlers.onSelectAnnotation)}
+          @auxclick=${markupClick(props.annotationHandlers.onSelectAnnotation)}>
           <canvas width="0" height="0"></canvas>
           ${renderSearchHighlightLayer(
             search.getMatchesForPage(page.pageIndex),
