@@ -7,6 +7,7 @@ pub mod content_stream;
 pub mod document;
 pub mod dxf_stream;
 pub mod history;
+pub mod image_ops;
 pub mod image_url;
 mod mini_regex;
 mod mini_regex_parse;

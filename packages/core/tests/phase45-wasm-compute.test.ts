@@ -1,0 +1,91 @@
+// biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bilinearDownsample } from "../src/pdf-image-optimize.js";
+import { unfilterPngRows } from "../src/pdf-png-predictor.js";
+import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
+
+function createMockHeap(initialBytes = 2 * 1024 * 1024) {
+  const heap = new Uint8Array(initialBytes);
+  let cursor = 16;
+  const freed: Array<{ ptr: number; len: number }> = [];
+  const malloc = (size: number): number => {
+    const ptr = Math.ceil(cursor / 8) * 8;
+    cursor = ptr + Math.max(1, size);
+    return ptr;
+  };
+  const writeBytesAt = (lenPtr: number, bytes: Uint8Array): number => {
+    const outPtr = malloc(bytes.byteLength);
+    heap.set(bytes, outPtr);
+    new DataView(heap.buffer).setUint32(lenPtr, bytes.byteLength, true);
+    return outPtr;
+  };
+  return {
+    HEAPU8: heap,
+    freed,
+    _malloc: malloc,
+    _free: () => {},
+    UTF8ToString: () => "",
+    stringToUTF8: () => {},
+    _vellum_rs_free_string: () => {},
+    _vellum_rs_free_bytes: (ptr: number, len: number) => {
+      freed.push({ ptr, len });
+    },
+    writeBytesAt,
+  };
+}
+
+afterEach(() => {
+  setBinaryWasmModule(null);
+});
+
+describe("Phase 45 compute WASM bridges", () => {
+  it("routes large bilinearDownsample calls to vellum_rs_bilinear_downsample", () => {
+    const heap = createMockHeap(2 * 1024 * 1024);
+    const dsFn = vi.fn(
+      (
+        _ptr: number,
+        _len: number,
+        srcW: number,
+        srcH: number,
+        dstW: number,
+        dstH: number,
+        ch: number,
+        lenPtr: number,
+      ) => {
+        expect([srcW, srcH, dstW, dstH, ch]).toEqual([128, 128, 64, 64, 3]);
+        return heap.writeBytesAt(lenPtr, new Uint8Array(64 * 64 * 3).fill(77));
+      },
+    );
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_bilinear_downsample: dsFn,
+    } as unknown as BinaryWasmExports);
+
+    const out = bilinearDownsample(new Uint8Array(128 * 128 * 3), 128, 128, 64, 64, 3);
+    expect(dsFn).toHaveBeenCalledTimes(1);
+    expect(out.byteLength).toBe(64 * 64 * 3);
+    expect(out[0]).toBe(77);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large unfilterPngRows calls to vellum_rs_unfilter_png_rows", () => {
+    const heap = createMockHeap(2 * 1024 * 1024);
+    const ufFn = vi.fn(
+      (_ptr: number, _len: number, w: number, h: number, ch: number, lenPtr: number) => {
+        expect([w, h, ch]).toEqual([128, 100, 3]);
+        return heap.writeBytesAt(lenPtr, new Uint8Array(128 * 100 * 3).fill(91));
+      },
+    );
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_unfilter_png_rows: ufFn,
+    } as unknown as BinaryWasmExports);
+
+    const raw = new Uint8Array((128 * 3 + 1) * 100);
+    const out = unfilterPngRows(raw, 128, 100, 3);
+    expect(ufFn).toHaveBeenCalledTimes(1);
+    expect(out?.byteLength).toBe(128 * 100 * 3);
+    expect(out?.[0]).toBe(91);
+    expect(heap.freed.length).toBe(1);
+  });
+});
