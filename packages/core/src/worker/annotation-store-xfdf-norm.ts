@@ -150,7 +150,7 @@ export function normalizeXfdfForPageSizes(xfdf: string, pages: PageInfo[]): stri
           return `coords=${q}${normNums(val, geom, true)}${q}`;
         })
         .replace(
-          /\b(start|end|callout)\s*=\s*(["'])([^"']+)\2/,
+          /\b(start|end|callout)\s*=\s*(["'])([^"']+)\2/g,
           (_m, name: string, q: string, val: string) => {
             const nums = val.split(",").map((s) => Number.parseFloat(s.trim()));
             if (nums.length < 2 || !nums.some((v) => v > 2)) return `${name}=${q}${val}${q}`;

@@ -1,5 +1,6 @@
 import type { Annotation, AnnotationStatus, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { repeat } from "lit/directives/repeat.js";
 
 export interface AnnotationReviewPanelProps {
   annotations: Annotation[];
@@ -11,6 +12,9 @@ export interface AnnotationReviewPanelProps {
   /** When true, masks author names with stable session aliases for screen sharing (#935). */
   maskAuthors?: boolean;
   messages: VellumUiMessages;
+  /** Per-annotation unsent reply drafts preserved across filtering and tab switches (#1513). */
+  replyDrafts?: ReadonlyMap<string, string>;
+  onReplyDraftChange?: (parentId: string, value: string) => void;
   onFilterTypeChange: (value: string) => void;
   onFilterStatusChange: (value: string) => void;
   onFilterAuthorChange: (value: string) => void;
@@ -158,14 +162,20 @@ function renderReviewItem(
           const value = input?.value.trim() ?? "";
           if (!value) return;
           props.onSubmitReply(annot.id, value);
+          props.onReplyDraftChange?.(annot.id, "");
           if (input) input.value = "";
         }}
       >
         <input
           type="text"
           class="reply-input"
+          data-reply-for=${annot.id}
           placeholder=${messages.replyPlaceholder}
           aria-label=${messages.replyPlaceholder}
+          .value=${props.replyDrafts?.get(annot.id) ?? ""}
+          @input=${(e: Event) => {
+            props.onReplyDraftChange?.(annot.id, (e.target as HTMLInputElement).value);
+          }}
         />
         <button type="submit" class="tool-btn" data-action="submit-reply">
           ${messages.addReply}
@@ -221,13 +231,16 @@ export function renderAnnotationReviewPanel(props: AnnotationReviewPanelProps): 
           ? html`<p class="review-empty">${messages.noAnnotations}</p>`
           : html`
               <div class="review-list">
-                ${annotations.map((annot) =>
-                  renderReviewItem(
-                    annot,
-                    props.repliesByParent.get(annot.id) ?? [],
-                    props,
-                    aliases,
-                  ),
+                ${repeat(
+                  annotations,
+                  (annot) => annot.id,
+                  (annot) =>
+                    renderReviewItem(
+                      annot,
+                      props.repliesByParent.get(annot.id) ?? [],
+                      props,
+                      aliases,
+                    ),
                 )}
               </div>
             `

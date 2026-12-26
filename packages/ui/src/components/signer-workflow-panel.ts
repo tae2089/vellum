@@ -274,13 +274,16 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
         }
         ${snap.signers.map((signer) => {
           const fields = snap.fields.filter((f) => f.signerId === signer.id);
-          const allDone =
-            fields.length > 0 &&
-            (fields.some((f) => f.required)
-              ? fields.filter((f) => f.required).every((f) => Boolean(f.signedAt))
-              : fields.every((f) => Boolean(f.signedAt)));
+          const requiredDone = fields.filter((f) => f.required).every((f) => Boolean(f.signedAt));
+          const hasUnsignedOptional = fields.some((f) => !f.required && !f.signedAt);
+          const allDone = this.controller
+            ? this.controller.isSignerCompleted(signer.id)
+            : fields.length > 0 && fields.every((f) => Boolean(f.signedAt));
           const isActive = snap.activeSignerId === signer.id;
           const canAct = !snap.sequential || isActive;
+          const canSkipOptional = Boolean(
+            this.controller && canAct && !allDone && requiredDone && hasUnsignedOptional,
+          );
           const status = allDone ? "done" : isActive ? "active" : "waiting";
           return html`
             <div class="signer-card" data-signer-id=${signer.id} data-status=${status}>
@@ -291,6 +294,20 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
                 </span>
               </div>
               ${fields.map((field) => this.renderField(signer, field, canAct))}
+              ${
+                canSkipOptional
+                  ? html`
+                      <button
+                        type="button"
+                        class="sign-btn skip-optional-btn"
+                        data-action="skip-optional"
+                        @click=${() => this.controller?.skipOptionalFields(signer.id)}
+                      >
+                        Skip Optional
+                      </button>
+                    `
+                  : nothing
+              }
             </div>
           `;
         })}

@@ -50,7 +50,9 @@ export const enMessages: VellumMessages = {
     outline: "Outline",
     noOutline: "No outline",
     loadingDocument: "Loading document...",
-    emptyHint: "Drop a PDF or image (PNG / JPG / WebP) here, or click Open File.",
+    emptyHint:
+      "Drop a PDF, DOCX, XLSX, PPTX, HWP, or image (PNG / JPG / WebP) here, or click Open File.",
+    openFileFailed: "Failed to open file",
     search: "Search",
     searchPlaceholder: "Search in document...",
     noResults: "No results",

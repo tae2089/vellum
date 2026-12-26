@@ -112,8 +112,6 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       options.allowedAssetOrigins,
     );
 
-    this.loaded = false;
-    this.invalidateTiles();
     const loadTask = (async () => {
       await this.workerClient.init(wasmBaseUrl);
       const docInfo = await this.workerClient.open(
@@ -139,8 +137,6 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     url: string,
     options: ProgressiveAdapterLoadOptions,
   ): Promise<DocumentInfo> {
-    this.loaded = false;
-    this.invalidateTiles();
     const task = runPdfWasmProgressiveLoad(this.workerClient, url, options, (p) =>
       resolveSafeWasmBaseUrl(p, options.allowedAssetOrigins),
     ).then((docInfo) => {

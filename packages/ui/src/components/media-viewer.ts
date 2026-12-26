@@ -123,9 +123,21 @@ export class VellumMediaViewerElement extends LitElement {
     super.disconnectedCallback();
   }
 
+  private readonly draftNotesBySrc = new Map<string, string>();
+
   override willUpdate(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("src") && changed.get("src") !== undefined) {
-      this.stopPlayback();
+    if (changed.has("src")) {
+      const prevSrc = changed.get("src");
+      if (prevSrc !== undefined) {
+        if (typeof prevSrc === "string") {
+          this.draftNotesBySrc.set(prevSrc, this.draftNote);
+        }
+        this.stopPlayback();
+        // Reset clock/duration and isolate unsent note drafts per media source (#1308).
+        this.currentTime = 0;
+        this.duration = 0;
+        this.draftNote = this.draftNotesBySrc.get(this.src) ?? "";
+      }
     }
   }
 

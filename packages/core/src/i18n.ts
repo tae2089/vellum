@@ -39,6 +39,7 @@ export interface VellumUiMessages {
   noOutline: string;
   loadingDocument: string;
   emptyHint: string;
+  openFileFailed: string;
   search: string;
   searchPlaceholder: string;
   noResults: string;

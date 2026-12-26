@@ -98,6 +98,8 @@ export class VellumViewerElement extends LitElement {
   /** @internal */ @state() encryptError = "";
   /** @internal */ @state() passwordModalOpen = false;
   /** @internal */ @state() passwordError = "";
+  /** @internal */ @state() loadErrorNotice: string | null = null;
+  /** @internal */ readonly replyDrafts = new Map<string, string>();
   /** @internal */ @state() warningsExpanded = false;
   /** @internal */ @state() warningsDismissed = false;
   /** @internal */ @state() redacting = false;
@@ -244,6 +246,10 @@ export class VellumViewerElement extends LitElement {
       (err) => this.emitError(err),
     );
   }
+  /**
+   * Loads a document into the viewer. Keeps the currently open document if loading fails;
+   * subscribe to the `viewer-error` event (or call `engine.load()`) to observe failures (#1345).
+   */
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
     this.mountRt.hasNonStringRequest = typeof source !== "string";
@@ -282,6 +288,7 @@ export class VellumViewerElement extends LitElement {
     this.emit("viewer-error", { message: err instanceof Error ? err.message : String(err) });
   }
   private resetCaches(): void {
+    this.replyDrafts.clear();
     resetViewerCaches(this.renderer, this.search, this.annotations, this.patch);
   }
   private setupObserver(forceRerender: boolean): void {
