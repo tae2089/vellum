@@ -44,7 +44,7 @@ function getMeasureCtx(): CanvasRenderingContext2D | null {
 export function measureTextWidthPx(text: string, fontSizePx: number): number {
   const ctx = getMeasureCtx();
   if (!ctx || !text) return 0;
-  ctx.font = `${fontSizePx.toFixed(2)}px sans-serif`;
+  ctx.font = `${fontSizePx.toFixed(2)}px system-ui, sans-serif`;
   return ctx.measureText(text).width;
 }
 
@@ -74,20 +74,19 @@ export function renderTextLayer(
             : span.fontSize * zoom;
         const fontSize = Math.max(1, baseFontPx);
         const measured = measureTextWidthPx(span.text, fontSize);
-        const scaleX =
-          measured > 0 && textExtentW > 0
-            ? Math.min(4, Math.max(0.25, textExtentW / measured))
-            : null;
+        // Compress long runs fully, but avoid stretching a single digit across a wide cell.
+        const scaleX = measured > 0 && textExtentW > 0 ? Math.min(4, textExtentW / measured) : 1;
+        // The transform scales both glyphs and the hit box. Keep its final width at the target.
         const parts = [
           `left:${(rect.left * 100).toFixed(4)}%`,
           `top:${(rect.top * 100).toFixed(4)}%`,
-          `width:${(rect.width * 100).toFixed(4)}%`,
+          `width:${((rect.width * 100) / scaleX).toFixed(6)}%`,
           `height:${(rect.height * 100).toFixed(4)}%`,
           `font-size:${fontSize.toFixed(2)}px`,
           "white-space:pre",
         ];
-        if (scaleX !== null && Math.abs(scaleX - 1) > 0.01) {
-          parts.push(`transform:scaleX(${scaleX.toFixed(4)})`, "transform-origin:0 0");
+        if (scaleX !== 1) {
+          parts.push(`transform:scaleX(${scaleX})`, "transform-origin:0 0");
         }
         return html`<span style=${parts.join(";")}>${span.text}</span>`;
       })}

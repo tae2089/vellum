@@ -225,7 +225,7 @@ export const viewerStyles = css`
     position: absolute;
     inset: 0;
     overflow: hidden;
-    line-height: 1;
+    font: 1em/1 system-ui, sans-serif; /* Match the canvas font in measureTextWidthPx. */
     user-select: var(--vellum-text-select, text);
     -webkit-user-select: var(--vellum-text-select, text);
     pointer-events: auto;

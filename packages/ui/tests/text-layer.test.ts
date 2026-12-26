@@ -1,6 +1,7 @@
-import type { NormalizedRect } from "@vellum/core";
-import { describe, expect, it } from "vitest";
-import { transformNormalizedRect } from "../src/components/text-layer.js";
+import type { NormalizedRect, PageTextContent } from "@vellum/core";
+import type { TemplateResult } from "lit";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { renderTextLayer, transformNormalizedRect } from "../src/components/text-layer.js";
 
 describe("transformNormalizedRect", () => {
   const sample: NormalizedRect = { left: 0.1, top: 0.2, width: 0.3, height: 0.1 };
@@ -40,5 +41,51 @@ describe("transformNormalizedRect", () => {
     expect(rect.top).toBeCloseTo(sample.top);
     expect(rect.width).toBeCloseTo(sample.width);
     expect(rect.height).toBeCloseTo(sample.height);
+  });
+});
+
+describe("text selection box width (#1716)", () => {
+  const text = "마지막 단어";
+  const rect = { left: 0.1, top: 0.2, width: 0.25, height: 0.025 };
+  const content: PageTextContent = {
+    pageIndex: 0,
+    pageWidth: 600,
+    pageHeight: 800,
+    fullText: text,
+    spans: [{ text, rect, fontSize: 16, charStart: 0, charEnd: text.length }],
+  };
+  const measureText = vi.fn();
+  beforeAll(() => {
+    // The layer caches its canvas context across renders.
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ measureText }) }) });
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { measured: 300, zoom: 1, expectedScale: 0.5 },
+    { measured: 75, zoom: 1, expectedScale: 2 },
+    { measured: 550, zoom: 1, expectedScale: 150 / 550 },
+    { measured: 1200, zoom: 1, expectedScale: 0.125 },
+    { measured: 10, zoom: 1, expectedScale: 4 },
+    { measured: 450, zoom: 1.5, expectedScale: 0.5 },
+    { measured: 149, zoom: 1, expectedScale: 150 / 149 },
+    { measured: 150, zoom: 1, expectedScale: 1 },
+    { measured: 0, zoom: 1, expectedScale: 1 },
+  ])("keeps the target width for $measured px at zoom $zoom", (sample) => {
+    const { measured, zoom, expectedScale } = sample;
+    measureText.mockReturnValue({ width: measured });
+    const layer = renderTextLayer(content, zoom, 0);
+    if (typeof layer === "symbol") throw new Error("Missing text layer");
+    const [span] = layer.values.find(Array.isArray) as TemplateResult[];
+    const css = span.values[0] as string;
+    const width = css.match(/\bwidth:\s*([\d.]+)(%|px)/);
+    if (!width) throw new Error("Missing text span width");
+    const pageWidth = content.pageWidth * zoom;
+    const layoutWidth = Number(width[1]) * (width[2] === "%" ? pageWidth / 100 : 1);
+    const scale = Number(css.match(/scaleX\(([^)]+)\)/)?.[1] ?? 1);
+    expect(scale).toBeCloseTo(expectedScale, 3);
+    expect(layoutWidth * scale).toBeCloseTo(rect.width * pageWidth, 2);
   });
 });
