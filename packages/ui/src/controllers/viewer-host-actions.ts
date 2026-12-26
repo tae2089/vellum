@@ -250,7 +250,7 @@ export function wireViewerElement(
     emitMutation(p: Promise<unknown>): void;
   },
 ): ViewerShellActions {
-  bindDocumentSelection(el, get.renderer.pageTexts);
+  bindDocumentSelection(el, get.renderer.pageTexts, get.renderer.interruption);
   return createHostShellActions({
     el,
     getEngine: get.engine,

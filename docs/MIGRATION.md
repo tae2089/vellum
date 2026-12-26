@@ -70,6 +70,25 @@ for asynchronous visual comparison accepts up to 4,194,304 pixels. Exceeding a
 limit raises `OFFICE_FALLBACK_LIMIT`. These limits apply to SDK tasks that would
 otherwise run on the Office Worker.
 
+### HWP deadlines and reopening a document
+
+The HWP Worker has 45 seconds to initialize, 30 seconds per document request
+and one second to close. The deadline starts when the SDK sends a request.
+On timeout the SDK terminates the Worker and rejects its pending requests with
+`HWP_INIT_TIMEOUT` or `HWP_REQUEST_TIMEOUT`. The error details include the
+operation and its deadline in milliseconds.
+
+If processing stops, show the localized error and let the user reopen the original
+file. Later operations on an interrupted document return `HWP_REOPEN_REQUIRED`.
+Unsaved edits may be lost. Check the last saved copy before making new edits.
+The SDK cannot confirm the result of an interrupted edit or export and does not
+replay it. Opening the document again creates a fresh Worker.
+
+The HWP renderer supports up to 10,000 pages. An invalid or excessive page count
+raises `HWP_PAGE_LIMIT`. A rejected replacement preserves the previous document.
+If an in-place edit exceeds the limit, the modified handle is closed and the user
+must reopen the original file.
+
 ### Regular expression search
 
 PDF and Office searches with `regex: true` accept up to 256 Unicode code points and 12 nested groups. Each search shares a two-second deadline and a budget of 200,000 match attempts across all pages, including empty matches and PDF line-break handling. JavaScript engines do not expose their internal backtracking count. A separate Worker lets the caller stop a slow match without closing the document. Synchronous page extraction and geometry work check the deadline at processing boundaries.

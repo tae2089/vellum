@@ -8,7 +8,13 @@ import type {
   HwpWorkerSuccessResponse,
 } from "./hwp-protocol.js";
 
+const INIT_TIMEOUT_MS = 45_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const CLOSE_TIMEOUT_MS = 1_000;
+
 interface PendingRequest {
+  type: RequestPayload["type"];
+  timer: ReturnType<typeof setTimeout>;
   resolve: (value: HwpWorkerSuccessResponse) => void;
   reject: (reason: unknown) => void;
 }
@@ -28,34 +34,42 @@ export class HwpWorkerClient {
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
 
-  private ensureWorker(): Worker {
-    if (this.worker) {
-      return this.worker;
+  private createWorker(): Worker {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./hwp-worker.js", import.meta.url), { type: "module" });
+    } catch (cause) {
+      throw new VellumError("WASM_LOAD_FAILED", "Could not start the HWP Worker.", { cause });
     }
-    const worker = new Worker(new URL("./hwp-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (event: MessageEvent<HwpWorkerResponse>) => {
+      if (worker !== this.worker) return;
       const response = event.data;
       const entry = this.pending.get(response.id);
-      if (!entry) {
-        return;
-      }
+      if (!entry) return;
       this.pending.delete(response.id);
+      clearTimeout(entry.timer);
       if (response.ok) {
         entry.resolve(response);
-      } else {
-        entry.reject(new VellumError(response.code, response.message));
+        return;
+      }
+      const error = new VellumError(response.code, response.message);
+      entry.reject(error);
+      // An over-limit edit invalidates the live handle. A rejected open only
+      // discards a candidate, leaving the previously opened document intact.
+      if (entry.type === "edit" && response.code === "HWP_PAGE_LIMIT") {
+        this.stop(worker, new VellumError("HWP_REOPEN_REQUIRED", "Reopen the HWP document."));
       }
     };
-    worker.onerror = (event) => {
-      if (this.worker === worker) {
-        this.worker = null;
-      }
-      worker.terminate?.();
-      const error = new VellumError(
-        "WASM_LOAD_FAILED",
-        event.message || "HWP worker encountered an unhandled error.",
+    worker.onerror = worker.onmessageerror = () => {
+      if (this.worker !== worker) return;
+      const initializing = Array.from(this.pending.values()).some((entry) => entry.type === "init");
+      this.stop(
+        worker,
+        new VellumError(
+          initializing ? "WASM_LOAD_FAILED" : "HWP_REOPEN_REQUIRED",
+          "HWP Worker stopped.",
+        ),
       );
-      this.rejectAll(error);
     };
     this.worker = worker;
     return worker;
@@ -65,12 +79,40 @@ export class HwpWorkerClient {
     payload: RequestPayload,
     transfer: Transferable[] = [],
   ): Promise<HwpWorkerSuccessResponse> {
-    const worker = this.ensureWorker();
+    // Only init may create a Worker. An edit or export has no safe replay point.
+    const worker = this.worker ?? (payload.type === "init" ? this.createWorker() : null);
+    if (!worker) throw new VellumError("HWP_REOPEN_REQUIRED", "Reopen the HWP document.");
     const id = this.nextId++;
     const message = { ...payload, id } as HwpWorkerRequest;
+    const { type } = payload;
+    const timeoutMs =
+      type === "init" ? INIT_TIMEOUT_MS : type === "close" ? CLOSE_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     return new Promise<HwpWorkerSuccessResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      worker.postMessage(message, transfer);
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.stop(
+          worker,
+          new VellumError(
+            type === "init" ? "HWP_INIT_TIMEOUT" : "HWP_REQUEST_TIMEOUT",
+            `HWP ${type} timed out after ${timeoutMs}ms.`,
+            { details: { operation: type, timeoutMs } },
+          ),
+        );
+      }, timeoutMs);
+      this.pending.set(id, { type, timer, resolve, reject });
+      try {
+        worker.postMessage(message, transfer);
+      } catch (cause) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(
+          new VellumError(
+            type === "init" ? "WASM_LOAD_FAILED" : "PAGE_OPERATION_FAILED",
+            "HWP request could not be sent.",
+            { cause },
+          ),
+        );
+      }
     });
   }
 
@@ -140,14 +182,17 @@ export class HwpWorkerClient {
 
   dispose(): void {
     if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
+      this.stop(this.worker, new VellumError("DOCUMENT_NOT_LOADED", "HWP Worker was terminated."));
     }
-    this.rejectAll(new VellumError("DOCUMENT_NOT_LOADED", "HWP worker was terminated."));
   }
 
-  private rejectAll(error: Error): void {
+  private stop(worker: Worker, error: VellumError): void {
+    if (worker !== this.worker) return;
+    this.worker = null;
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    worker.terminate();
     for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
       entry.reject(error);
     }
     this.pending.clear();

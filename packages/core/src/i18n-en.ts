@@ -18,6 +18,13 @@ export const enMessages: VellumMessages = {
       "The Office Worker stopped while processing the document. Please reopen it.",
     OFFICE_FALLBACK_LIMIT:
       "This task exceeds the processing limit for this browser. Use a smaller document or image.",
+    HWP_INIT_TIMEOUT: "HWP initialization timed out. Reopen the document.",
+    HWP_REQUEST_TIMEOUT:
+      "The HWP request timed out. Unsaved edits may be lost. Reopen the document.",
+    HWP_REOPEN_REQUIRED:
+      "The HWP operation stopped. Unsaved edits may be lost. Reopen the document.",
+    HWP_PAGE_LIMIT:
+      "HWP documents support up to 10,000 pages. If an edit exceeds the limit, unsaved edits may be lost. Reopen the original document.",
     DOCUMENT_NOT_LOADED: "No document loaded.",
     INVALID_PAGE_INDEX: "Invalid page index.",
     RENDER_FAILED: "Failed to render page.",

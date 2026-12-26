@@ -11,7 +11,6 @@ import {
   abortAllTracked,
   abortTracked,
   attachTiledScrollListener,
-  computeThumbCenterPage,
   computeTileBoundsKey,
   createThumbObserver,
   fetchAndStorePageMetadata,
@@ -22,14 +21,16 @@ import {
   pruneThumbMap,
   renderSlotWithEngine,
   scrollThumbListToPage,
+  shiftedThumbCenter,
   syncSiblingFormFieldsInMap,
   thumbnailScale,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
 
+import { type RenderHost, ViewportInterruption } from "./viewport-interruption.js";
+
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
 const THUMB_ESTIMATED_HEIGHT_PX = 160;
-const THUMB_SHIFT_THRESHOLD = 5;
 
 export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
@@ -52,6 +53,11 @@ export class ViewportRenderController {
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
+
+  readonly interruption: ViewportInterruption;
+  constructor(host?: RenderHost) {
+    this.interruption = new ViewportInterruption(host);
+  }
 
   get cacheRevision(): number {
     return this.renderEpoch;
@@ -96,17 +102,14 @@ export class ViewportRenderController {
 
   setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
     if (totalPages <= 0 || Date.now() < this.ignoreThumbScrollUntil) return false;
-    const center = computeThumbCenterPage(
+    const center = shiftedThumbCenter(
       scrollTop,
       clientHeight,
       totalPages,
       THUMB_ESTIMATED_HEIGHT_PX,
+      this.thumbCenterPage,
     );
-    if (
-      this.thumbCenterPage !== null &&
-      Math.abs(center - this.thumbCenterPage) < THUMB_SHIFT_THRESHOLD
-    )
-      return false;
+    if (center === null) return false;
     this.thumbCenterPage = center;
     return true;
   }
@@ -126,6 +129,7 @@ export class ViewportRenderController {
   }
 
   reset(): void {
+    this.interruption.reset();
     this.thumbCenterPage = null;
     this.clearPageCache();
     this.clearTexts();
@@ -225,16 +229,6 @@ export class ViewportRenderController {
     return true;
   }
 
-  private shouldSkipInflight(
-    pageIndex: number,
-    canvas: HTMLCanvasElement,
-    useTiles: boolean,
-    boundsKey: string | null,
-  ): boolean {
-    if (this.inflightPages.get(pageIndex) !== canvas) return false;
-    return !useTiles || this.inflightTileBounds.get(pageIndex) === boundsKey;
-  }
-
   private async renderVisiblePage(
     pageIndex: number,
     slot: HTMLElement,
@@ -245,8 +239,10 @@ export class ViewportRenderController {
     const canvas = slot.querySelector<HTMLCanvasElement>("canvas");
     if (!canvas || this.isSlotCached(pageIndex, slot, useTiles)) return;
     const boundsKey = useTiles ? computeTileBoundsKey(slot) : null;
-    if (this.shouldSkipInflight(pageIndex, canvas, useTiles, boundsKey)) return;
+    const sameTarget = this.inflightPages.get(pageIndex) === canvas;
+    if (sameTarget && (!useTiles || this.inflightTileBounds.get(pageIndex) === boundsKey)) return;
     const epoch = this.renderEpoch;
+    const report = this.interruption.forDocument(engine);
     abortTracked(this.pageAbortControllers, pageIndex);
     const controller = new AbortController();
     this.pageAbortControllers.set(pageIndex, controller);
@@ -260,7 +256,7 @@ export class ViewportRenderController {
       else this.renderedTileBounds.delete(pageIndex);
       this.pageCache.markRendered(pageIndex, canvas, this.visiblePages);
       void this.loadPageText(pageIndex, engine, onTextLoaded);
-    } catch {
+    } catch (error) {
       if (
         !controller.signal.aborted &&
         epoch === this.renderEpoch &&
@@ -268,6 +264,7 @@ export class ViewportRenderController {
       ) {
         this.pageCache.remove(pageIndex);
         this.renderedTileBounds.delete(pageIndex);
+        report(error);
       }
     } finally {
       this.cleanupInflightPage(pageIndex, controller, canvas, epoch);
@@ -304,6 +301,7 @@ export class ViewportRenderController {
         this,
         this.visiblePages,
         () => epoch === this.textEpoch,
+        this.interruption.forDocument(engine),
       );
       if (loaded) onTextLoaded();
     } finally {
@@ -343,6 +341,7 @@ export class ViewportRenderController {
       return;
     }
     const epoch = this.renderEpoch;
+    const report = this.interruption.forDocument(engine);
     abortTracked(this.thumbAbortControllers, idx);
     const controller = new AbortController();
     this.thumbAbortControllers.set(idx, controller);
@@ -360,8 +359,8 @@ export class ViewportRenderController {
         this.renderedThumbs.set(idx, canvas);
         pruneThumbMap(this.renderedThumbs, MAX_CACHED_THUMBS);
       }
-    } catch {
-      // Ignore individual thumbnail failures
+    } catch (error) {
+      if (!controller.signal.aborted && epoch === this.renderEpoch) report(error);
     } finally {
       if (this.thumbAbortControllers.get(idx) === controller) {
         this.thumbAbortControllers.delete(idx);

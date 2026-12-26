@@ -339,7 +339,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         .finally(() => ctx.patch({ redacting: false }));
     },
     runSearch: (startAt) =>
-      ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch, startAt, (code) => {
+      ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch, startAt, (code, error) => {
+        if (error && ctx.renderer.interruption.report(ctx.getEngine(), error, false)) return;
         // A parser exception can contain the entire search query.
         ctx.emitError(new VellumError(code, formatErrorMessage(code, ctx.host.locale)));
       }),

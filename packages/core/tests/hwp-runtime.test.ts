@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { VellumError } from "../src/errors.js";
+import { applyHwpEditOperation } from "../src/worker/hwp-edit-ops.js";
 import {
   HwpRuntime,
   parseRhwpPageText,
@@ -135,5 +136,145 @@ describe("HwpRuntime", () => {
       expect(err).toBeInstanceOf(VellumError);
       expect((err as VellumError).code).toBe("INVALID_PASSWORD");
     }
+  });
+});
+
+async function pageCountFixture(...counts: number[]) {
+  const handles: MockDocument[] = [];
+  class MockDocument implements RhwpDocumentInstance {
+    private count = counts[handles.length];
+    constructor() {
+      handles.push(this);
+    }
+    pageCount = vi.fn(() => this.count);
+    getPageInfo = vi.fn(() => "{}");
+    getOutlineNavigation = vi.fn(() => "{}");
+    getPageText = vi.fn(() => "text");
+    getPageTextLayout = () => "{}";
+    renderPageSvg = (index: number) => `<svg data-page="${index}"/>`;
+    insertParagraph = vi.fn(() => {
+      this.count++;
+    });
+    insertText = vi.fn();
+    clearRenderCaches = vi.fn();
+    free = vi.fn();
+  }
+
+  const runtime = new HwpRuntime(async () => ({
+    default: async () => undefined,
+    // biome-ignore lint/style/useNamingConvention: External @rhwp/core exported class name
+    HwpDocument: MockDocument,
+  }));
+  await runtime.init("/mock");
+  const open = () => runtime.open(new Uint8Array(), "fixture.hwp");
+  return { runtime, open, handles };
+}
+
+describe("HWP page limit (#1346)", () => {
+  const insert = { op: "insertParagraph", sectionIndex: 0, paraIndex: 0, text: "" } as const;
+  const limitError = { name: "VellumError", code: "HWP_PAGE_LIMIT" };
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5])(
+    "rejects an invalid page count (%s) before reading metadata",
+    async (count) => {
+      const { open, handles } = await pageCountFixture(count);
+      expect(open).toThrowError(expect.objectContaining(limitError));
+      expect(handles[0].getPageInfo).not.toHaveBeenCalled();
+      expect(handles[0].free).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("accepts 10,000 pages both on open and after an edit", async () => {
+    const { runtime, open, handles } = await pageCountFixture(10_000, 9_999);
+    expect(open().pages).toHaveLength(10_000);
+    expect(open().pages).toHaveLength(9_999);
+    const result = runtime.applyEdit(insert);
+    expect(result.pageCount).toBe(10_000);
+    expect(result.pages?.at(-1)?.pageIndex).toBe(9_999);
+    expect(handles[1].insertParagraph).toHaveBeenCalledOnce();
+    runtime.close();
+  });
+
+  it("rejects only the over-limit candidate before visiting pages and keeps the previous document", async () => {
+    const { runtime, open, handles } = await pageCountFixture(2, 10_001, 1);
+    open();
+    expect(open).toThrowError(expect.objectContaining(limitError));
+    const [previous, rejected] = handles;
+    expect(rejected.getPageInfo).not.toHaveBeenCalled();
+    expect(rejected.getOutlineNavigation).not.toHaveBeenCalled();
+    expect(rejected.getPageText).not.toHaveBeenCalled();
+    expect(rejected.free).toHaveBeenCalledOnce();
+    expect(previous.free).not.toHaveBeenCalled();
+    expect(runtime.renderPageSvg(1)).toContain('data-page="1"');
+    expect(runtime.getPageText(1).fullText).toBe("text");
+    expect(open().pageCount).toBe(1);
+    expect(previous.free).toHaveBeenCalledOnce();
+    runtime.close();
+    expect(rejected.free).toHaveBeenCalledOnce();
+  });
+
+  it("releases a mutated handle once, without rebuilding metadata or replaying the edit", async () => {
+    const { runtime, open, handles } = await pageCountFixture(10_000, 1);
+    open();
+    const doc = handles[0];
+    doc.getPageInfo.mockClear();
+    expect(() => runtime.applyEdit(insert)).toThrowError(expect.objectContaining(limitError));
+    expect(doc.getPageInfo).not.toHaveBeenCalled();
+    expect(doc.free).toHaveBeenCalledOnce();
+    const closed = expect.objectContaining({ code: "DOCUMENT_NOT_LOADED" });
+    expect(() => runtime.applyEdit(insert)).toThrowError(closed);
+    expect(() => runtime.search("text")).toThrowError(closed);
+    expect(() => runtime.exportDocument({ format: "hwp" })).toThrowError(closed);
+    expect(doc.getPageText).not.toHaveBeenCalled();
+    expect(doc.insertParagraph).toHaveBeenCalledOnce();
+    expect(open().pageCount).toBe(1);
+    expect(handles[1].insertParagraph).not.toHaveBeenCalled();
+    expect(runtime.applyEdit(insert).pageCount).toBe(2);
+    runtime.close();
+    expect(doc.free).toHaveBeenCalledOnce();
+  });
+
+  it.each([9_999, 10_000])(
+    "checks the page count after a partially completed insert starting at %i pages",
+    async (count) => {
+      const { runtime, open, handles } = await pageCountFixture(count);
+      open();
+      const doc = handles[0];
+      doc.getPageInfo.mockClear();
+      doc.pageCount.mockClear();
+      const failure = new VellumError("PAGE_OPERATION_FAILED", "Text insertion failed.");
+      doc.insertText.mockImplementationOnce(() => {
+        throw failure;
+      });
+      const edit = () => runtime.applyEdit({ ...insert, text: "추가" });
+      if (count === 10_000) {
+        expect(edit).toThrowError(expect.objectContaining(limitError));
+        expect(doc.free).toHaveBeenCalledOnce();
+        expect(edit).toThrowError(expect.objectContaining({ code: "DOCUMENT_NOT_LOADED" }));
+      } else {
+        expect(edit).toThrowError(failure);
+        expect(doc.free).not.toHaveBeenCalled();
+        expect(runtime.renderPageSvg(0)).toContain('data-page="0"');
+      }
+      expect(doc.insertParagraph).toHaveBeenCalledOnce();
+      expect(doc.insertText).toHaveBeenCalledOnce();
+      expect(doc.pageCount).toHaveBeenCalledOnce();
+      expect(doc.pageCount).toHaveReturnedWith(count + 1);
+      expect(doc.getPageInfo).not.toHaveBeenCalled();
+      runtime.close();
+      expect(doc.free).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("checks the count in the edit helper without taking ownership of the caller's handle", async () => {
+    const { runtime, open, handles } = await pageCountFixture(10_000);
+    open();
+    const doc = handles[0];
+    expect(() => applyHwpEditOperation(doc, insert)).toThrowError(
+      expect.objectContaining(limitError),
+    );
+    expect(doc.insertParagraph).toHaveBeenCalledOnce();
+    expect(doc.free).not.toHaveBeenCalled();
+    runtime.close();
   });
 });

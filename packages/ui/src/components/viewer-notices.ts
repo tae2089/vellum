@@ -47,11 +47,16 @@ export function resolveEmptyHint(
 export function renderLoadErrorBanner({
   viewerState,
   loadErrorNotice,
+  renderInterruption,
   messages,
   onDismissLoadError: onDismiss,
-}: Pick<ViewerShellProps, "viewerState" | "loadErrorNotice" | "messages" | "onDismissLoadError">):
-  | TemplateResult
-  | typeof nothing {
+}: Pick<
+  ViewerShellProps,
+  "viewerState" | "loadErrorNotice" | "renderInterruption" | "messages" | "onDismissLoadError"
+>): TemplateResult | typeof nothing {
+  if (viewerState?.loaded && !viewerState.loading && !loadErrorNotice && renderInterruption) {
+    return html`<div role="alert" class="error-banner" data-testid="worker-interruption">${renderInterruption}</div>`;
+  }
   if (!viewerState?.loaded || !loadErrorNotice) return nothing;
   const closeLabel = messages.close;
   return html`

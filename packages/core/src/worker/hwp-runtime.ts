@@ -10,7 +10,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../types.js";
-
+import { alignSpansToFullText, checkedHwpPageCount } from "./hwp-edit-helpers.js";
 import {
   applyHwpEditOperation,
   type HwpEditOperation,
@@ -72,21 +72,13 @@ interface RawRhwpOutlineItem {
 
 function installMeasureTextWidth(): void {
   const scope = globalThis as { measureTextWidth?: (font: string, text: string) => number };
-  if (typeof scope.measureTextWidth === "function") {
-    return;
-  }
+  if (typeof scope.measureTextWidth === "function") return;
   let ctx: OffscreenCanvasRenderingContext2D | null = null;
   let lastFont = "";
   scope.measureTextWidth = (font: string, text: string): number => {
-    if (typeof OffscreenCanvas === "undefined") {
-      return text.length * 8;
-    }
-    if (!ctx) {
-      ctx = new OffscreenCanvas(1, 1).getContext("2d");
-    }
-    if (!ctx) {
-      return text.length * 8;
-    }
+    if (typeof OffscreenCanvas === "undefined") return text.length * 8;
+    ctx ??= new OffscreenCanvas(1, 1).getContext("2d");
+    if (!ctx) return text.length * 8;
     if (font !== lastFont) {
       ctx.font = font;
       lastFont = font;
@@ -97,9 +89,7 @@ function installMeasureTextWidth(): void {
 
 export function parseRhwpPageText(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) {
-    return "";
-  }
+  if (!trimmed) return "";
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     return typeof parsed === "string" ? parsed : trimmed;
@@ -123,8 +113,26 @@ function resolveHwpMimeType(fileName: string): string {
   return "application/x-hwp";
 }
 
+function freeRejectedDocument(doc: RhwpDocumentInstance): void {
+  try {
+    doc.free();
+  } catch {
+    // Preserve the original failure if the rejected WASM handle cannot be released.
+  }
+}
+
+function pageLimitAfterEdit(doc: RhwpDocumentInstance, error: unknown): VellumError | undefined {
+  if (error instanceof VellumError && error.code === "HWP_PAGE_LIMIT") return error;
+  // A multi-step command can fail after inserting a paragraph, before the normal count check.
+  try {
+    checkedHwpPageCount(doc.pageCount());
+  } catch (cause) {
+    if (cause instanceof VellumError && cause.code === "HWP_PAGE_LIMIT") return cause;
+  }
+}
+
 function readPageInfos(doc: RhwpDocumentInstance): PageInfo[] {
-  const count = Math.max(0, doc.pageCount());
+  const count = checkedHwpPageCount(doc.pageCount());
   const pages: PageInfo[] = [];
   for (let i = 0; i < count; i++) {
     let width = DEFAULT_PAGE_WIDTH;
@@ -179,8 +187,6 @@ export function parseRhwpTextLayout(
   }
   return spans;
 }
-
-import { alignSpansToFullText } from "./hwp-edit-helpers.js";
 
 export { alignSpansToFullText };
 
@@ -276,11 +282,7 @@ export class HwpRuntime {
       nextPages = readPageInfos(doc);
       outline = parseRhwpOutline(doc.getOutlineNavigation?.());
     } catch (err) {
-      try {
-        doc.free?.();
-      } catch {
-        // Ignore cleanup failure for rejected candidate handle.
-      }
+      freeRejectedDocument(doc);
       throw err;
     }
     // Close the prior document only after the new HWP opens and validates cleanly (#923).
@@ -350,9 +352,19 @@ export class HwpRuntime {
 
   applyEdit(command: HwpEditOperation): HwpEditResult {
     const doc = this.requireDoc();
-    const res = applyHwpEditOperation(doc as unknown as RhwpEditableDocument, command);
-    this.pages = readPageInfos(doc);
-    return { ...res, pageCount: this.pages.length, pages: [...this.pages] };
+    try {
+      const res = applyHwpEditOperation(doc as unknown as RhwpEditableDocument, command);
+      this.pages = readPageInfos(doc);
+      return { ...res, pageCount: this.pages.length, pages: [...this.pages] };
+    } catch (error) {
+      const limit = pageLimitAfterEdit(doc, error);
+      if (!limit) throw error;
+      // RHWP already edited this handle in place. Never reuse it with stale page metadata.
+      this.doc = null;
+      this.pages = [];
+      freeRejectedDocument(doc);
+      throw limit;
+    }
   }
 
   exportDocument(options: HwpExportOptions): HwpExportResult {
