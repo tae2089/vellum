@@ -24,6 +24,7 @@ const THUMB_WINDOW_RADIUS = 30;
 const THUMB_ESTIMATED_HEIGHT_PX = 160;
 
 export interface ViewerSidebarProps {
+  permissions?: import("@vellum/core").EffectiveUiPermissions;
   document: DocumentInfo | null;
   messages: VellumUiMessages;
   currentPage: number;
@@ -39,7 +40,7 @@ export interface ViewerSidebarProps {
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
   onDeletePage: (pageIndex: number, trigger: HTMLButtonElement) => void;
-  onExtractPage: (pageIndex: number) => void;
+  onExtractPage: (pageIndex: number, trigger: HTMLButtonElement) => void;
 }
 
 export type { Annotation, AnnotationStatus };
@@ -106,6 +107,9 @@ function renderThumbnailButton(page: PageInfo, total: number, props: ViewerSideb
 export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const { document: doc, messages, currentPage, activeTab, onSelectTab, onGoToPage } = props;
   const isPdf = doc?.mimeType === "application/pdf";
+  const locked = props.permissions?.canModify === false;
+  const canMoveTo = (index: number) => !locked && index >= 0 && index < (doc?.pageCount ?? 0);
+  const canDelete = !locked && (doc?.pageCount ?? 0) > 1;
 
   const tabs = [
     { id: "thumbnails", label: messages.pages },
@@ -196,7 +200,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                                 data-page-action="move-up"
                                 title=${messages.movePageUp}
                                 aria-label=${messages.movePageUp}
-                                ?disabled=${page.pageIndex === 0}
+                                ?disabled=${!canMoveTo(page.pageIndex - 1)}
                                 @click=${() => props.onMovePage(page.pageIndex, page.pageIndex - 1)}
                               >
                                 ↑
@@ -206,7 +210,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                                 data-page-action="move-down"
                                 title=${messages.movePageDown}
                                 aria-label=${messages.movePageDown}
-                                ?disabled=${page.pageIndex >= doc.pageCount - 1}
+                                ?disabled=${!canMoveTo(page.pageIndex + 1)}
                                 @click=${() => props.onMovePage(page.pageIndex, page.pageIndex + 1)}
                               >
                                 ↓
@@ -214,6 +218,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                               <button
                                 class="thumb-action-btn"
                                 data-page-action="rotate"
+                                ?disabled=${locked}
                                 title=${messages.rotatePage}
                                 aria-label=${messages.rotatePage}
                                 @click=${() => props.onRotatePage(page.pageIndex)}
@@ -223,9 +228,10 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                               <button
                                 class="thumb-action-btn"
                                 data-page-action="extract"
+                                ?disabled=${props.permissions?.canCopy === false}
                                 title=${messages.extractPage}
                                 aria-label=${messages.extractPage}
-                                @click=${() => props.onExtractPage(page.pageIndex)}
+                                @click=${(event: MouseEvent) => props.onExtractPage(page.pageIndex, event.currentTarget as HTMLButtonElement)}
                               >
                                 ⤓
                               </button>
@@ -234,7 +240,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                                 data-page-action="delete"
                                 title=${messages.deletePage}
                                 aria-label=${messages.deletePage}
-                                ?disabled=${doc.pageCount <= 1}
+                                ?disabled=${!canDelete}
                                 @click=${(event: MouseEvent) => props.onDeletePage(page.pageIndex, event.currentTarget as HTMLButtonElement)}
                               >
                                 ×
@@ -250,9 +256,10 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                               <button
                                 class="thumb-action-btn"
                                 data-page-action="extract"
+                                ?disabled=${props.permissions?.canCopy === false}
                                 title=${messages.extractPage}
                                 aria-label=${messages.extractPage}
-                                @click=${() => props.onExtractPage(page.pageIndex)}
+                                @click=${(event: MouseEvent) => props.onExtractPage(page.pageIndex, event.currentTarget as HTMLButtonElement)}
                               >⤓</button>
                             </div>
                           `

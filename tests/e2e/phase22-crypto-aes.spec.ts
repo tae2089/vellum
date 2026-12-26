@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { loadDemoComponents } from "./load-demo-components";
 
 const KOREAN_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -10,7 +11,7 @@ test("supports Phase 22 AES-256 dialog selector, PDFium AES-256 round-trip, and 
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-encryption-dialog")));
+  await loadDemoComponents(page, "vellum-encryption-dialog");
   const viewer = page.locator("vellum-viewer");
   await expect(viewer).toBeVisible();
 

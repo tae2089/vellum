@@ -5,17 +5,26 @@ import {
   getMessages,
   type VellumLocale,
 } from "@vellum/core";
-import { css, html, LitElement, type TemplateResult } from "lit";
+import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
+import {
+  type DocxBulkReviewAction,
+  DocxBulkReviewConfirmation,
+} from "../controllers/confirmation-guards.js";
+import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
+import { requestActionConfirmation } from "./action-confirmation.js";
 
 export class VellumDocxReviewBarElement extends LitElement {
   static properties = {
     changes: { attribute: false },
+    documentId: { attribute: "document-id" },
     comments: { attribute: false },
     locale: { type: String },
     draftComment: { state: true },
   };
 
-  static styles = css`
+  static styles = [
+    actionConfirmationStyles,
+    css`
     :host {
       display: block;
       font-family: system-ui, -apple-system, sans-serif;
@@ -44,7 +53,7 @@ export class VellumDocxReviewBarElement extends LitElement {
       display: flex;
       gap: 6px;
     }
-    button {
+    .bulk-actions button, .actions button, .comment-form button {
       border: 1px solid #475569;
       background: #0f172a;
       color: #e2e8f0;
@@ -52,6 +61,10 @@ export class VellumDocxReviewBarElement extends LitElement {
       padding: 4px 8px;
       font-size: 11px;
       cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
     button.accept {
       border-color: #16a34a;
@@ -137,12 +150,28 @@ export class VellumDocxReviewBarElement extends LitElement {
       padding: 6px 8px;
       font-size: 11px;
     }
-  `;
+  `,
+  ];
 
   changes: DocxTrackedChange[] = [];
+  /** Set when reusing the same change list across documents. */
+  documentId = "";
   comments: DocxComment[] = [];
   locale: VellumLocale = "en";
   private draftComment = "";
+  private pendingReview?: { controller: AbortController; isCurrent: () => boolean };
+
+  protected override willUpdate(changed: PropertyValues): void {
+    const pending = this.pendingReview;
+    if (pending && (changed.has("changes") || changed.has("documentId") || !pending.isCurrent())) {
+      pending.controller.abort();
+    }
+  }
+
+  override disconnectedCallback(): void {
+    this.pendingReview?.controller.abort();
+    super.disconnectedCallback();
+  }
 
   private emitDecision(id: string, decision: DocxChangeDecision): void {
     this.dispatchEvent(
@@ -154,8 +183,69 @@ export class VellumDocxReviewBarElement extends LitElement {
     );
   }
 
-  private emitBulk(name: "vellum-accept-all" | "vellum-reject-all"): void {
-    this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true }));
+  private async requestBulk(action: DocxBulkReviewAction, event: Event): Promise<void> {
+    const root = this.shadowRoot;
+    if (!root || !this.isConnected || this.pendingReview || this.isUpdatePending) return;
+    const { changes, documentId, locale } = this;
+    const review = new DocxBulkReviewConfirmation();
+    const summary = review.request(
+      action,
+      changes.map((change) => change.id),
+    );
+    if (!summary) return;
+
+    // IDs are local to a document. Also guard against an in-place edit with the same ID.
+    const snapshot = changes.map((change) => ({ item: change, ...change }));
+    const isCurrent = () =>
+      this.documentId === documentId &&
+      this.locale === locale &&
+      this.changes === changes &&
+      changes.length === snapshot.length &&
+      snapshot.every((before, index) => {
+        const now = changes[index];
+        return (
+          now === before.item &&
+          now.id === before.id &&
+          now.status === before.status &&
+          now.type === before.type &&
+          now.text === before.text &&
+          now.author === before.author &&
+          now.date === before.date
+        );
+      });
+    const controller = new AbortController();
+    this.pendingReview = { controller, isCurrent };
+    const ui = getMessages(locale).ui;
+    const accept = action === "accept-all";
+    const message = accept
+      ? ui.bulkAcceptChangesConfirmMessage
+      : ui.bulkRejectChangesConfirmMessage;
+    try {
+      const approved = await requestActionConfirmation(root, {
+        title: ui.bulkReviewConfirmTitle,
+        message: message.replace("{count}", String(summary.count)),
+        action: accept ? ui.acceptAllChanges : ui.rejectAllChanges,
+        cancel: ui.cancel,
+        escapeHint: ui.a11yDialogEscapeHint,
+        trigger: event.currentTarget as HTMLElement,
+        signal: controller.signal,
+      });
+      if (!approved || controller.signal.aborted) return review.cancel();
+      if (this.isUpdatePending || !isCurrent()) {
+        this.requestUpdate();
+        return review.cancel();
+      }
+      review.confirm(
+        changes.map((change) => change.id),
+        (decision) => {
+          this.dispatchEvent(
+            new CustomEvent(`vellum-${decision}`, { bubbles: true, composed: true }),
+          );
+        },
+      );
+    } finally {
+      this.pendingReview = undefined;
+    }
   }
 
   private handleAddComment(e: Event): void {
@@ -178,10 +268,20 @@ export class VellumDocxReviewBarElement extends LitElement {
       <div class="header">
         <span class="title">${ui.trackChanges} (${this.changes.length})</span>
         <div class="bulk-actions">
-          <button type="button" class="accept" @click=${() => this.emitBulk("vellum-accept-all")}>
+          <button
+            type="button"
+            class="accept"
+            ?disabled=${!this.changes.length}
+            @click=${(event: Event) => this.requestBulk("accept-all", event)}
+          >
             ${ui.acceptAllChanges}
           </button>
-          <button type="button" class="reject" @click=${() => this.emitBulk("vellum-reject-all")}>
+          <button
+            type="button"
+            class="reject"
+            ?disabled=${!this.changes.length}
+            @click=${(event: Event) => this.requestBulk("reject-all", event)}
+          >
             ${ui.rejectAllChanges}
           </button>
         </div>

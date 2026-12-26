@@ -44,7 +44,7 @@ export interface ViewerShellHost {
   onLayerToggle: (id: string, visible: boolean) => void;
   onLayerShowAll: () => void;
   onLayerHideAll: () => void;
-  onEncryptSave: (options: PdfEncryptionOptions) => void;
+  onEncryptSave: (options: PdfEncryptionOptions, include?: boolean) => void;
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
@@ -81,7 +81,7 @@ export interface ViewerShellHost {
   pickFile: (selector: string) => void;
   loadDocument: (source: DocumentSource) => Promise<void>;
   mergeDocument: (source: DocumentSource) => Promise<void>;
-  savePdf: () => void;
+  savePdf: (include?: boolean) => void;
   flattenPdf: () => void;
   goToPage: (pageNumber: number) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
@@ -136,7 +136,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onLayerToggle: host.onLayerToggle,
     onLayerShowAll: host.onLayerShowAll,
     onLayerHideAll: host.onLayerHideAll,
-    onEncryptSave: host.onEncryptSave,
+    onEncryptSave: (opts, _, include) => host.onEncryptSave(opts, include),
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     loadErrorNotice: host.loadErrorNotice,
@@ -175,7 +175,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       const file = takeSelectedFile(e);
       if (file) void host.mergeDocument(file);
     },
-    onSavePdf: host.savePdf,
+    onSavePdf: (_, include) => host.savePdf(include),
     onFlattenPdf: host.flattenPdf,
     onDropFile: (file) => void host.loadDocument(file),
     onGoToPage: host.goToPage,

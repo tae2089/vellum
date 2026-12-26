@@ -238,6 +238,15 @@ export const koMessages: VellumMessages = {
     signatureWeakKey: "약한 서명 키",
     signatureRevocationNotChecked: "폐기 여부 미확인",
     signatureRevocationUnknown: "폐기 여부 확인 실패",
+    pendingRedactionTitle: "적용하지 않은 영구 삭제 표시 {count}건",
+    pendingRedactionMessage:
+      "원문이 아직 PDF에 남아 있습니다. 영구 삭제를 적용하면 되돌릴 수 없습니다.",
+    pendingRedactionContinue: "적용하지 않고 계속",
+    pendingRedactionApply: "영구 삭제 후 계속",
+    pendingRedactionKeep: "원문이 PDF에 남아 있습니다. 영구 삭제를 적용하지 않고 계속하시겠습니까?",
+    redactionExportStopped:
+      "내보내기를 중단했습니다. 일부 내용은 이미 영구 삭제되었을 수 있습니다. 문서와 남은 표시를 확인하세요.",
+    confirmAttachmentDownload: "첨부파일을 다운로드하시겠습니까?",
     unsavedRedactionsWarning:
       "적용되지 않은 영구 삭제 표시가 있습니다. 지금 저장/내보내기하면 표시가 빠지고 원문이 그대로 남습니다.",
     confirmPasswordLabel: "열기 비밀번호 확인",
@@ -246,6 +255,8 @@ export const koMessages: VellumMessages = {
     deletePageConfirmTitle: "페이지 삭제 확인",
     deletePageConfirmMessage: "{page}쪽을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     bulkReviewConfirmTitle: "변경 사항 일괄 처리 확인",
+    bulkAcceptChangesConfirmMessage: "변경 사항 {count}건을 모두 수락하시겠습니까?",
+    bulkRejectChangesConfirmMessage: "변경 사항 {count}건을 모두 거절하시겠습니까?",
     bulkRedactionConfirmTitle: "검색 결과 일괄 영구 삭제 확인",
     bulkRedactionConfirmMessage:
       "총 {pages}쪽에 있는 검색 결과 {count}건을 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",

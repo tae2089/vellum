@@ -54,8 +54,8 @@ import {
   triggerViewerRerender,
 } from "./controllers/viewer-lifecycle.js";
 import { runHostLoadDocument } from "./controllers/viewer-load-helper.js";
+import { updateViewerAccess, viewerAccess } from "./controllers/viewer-permissions.js";
 import {
-  applySaasViewerHostStyles,
   bindViewerSaasContextMenu,
   runViewerUpdatedHooks,
   shouldKeepToolAfterAction,
@@ -123,7 +123,10 @@ export class VellumViewerElement extends ViewerOptionsElement {
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
   private readonly search = new SearchController();
-  private readonly annotations = new AnnotationController(viewerAnnotationPermissions(this));
+  private readonly annotations = new AnnotationController(
+    viewerAnnotationPermissions(this),
+    () => viewerAccess(this).permissions.canModify,
+  );
   private readonly uiCustomization = new UiCustomizationRegistry();
   /** @internal */ readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   /** @internal */ readonly onActivateHost = () => setActiveViewerHost(this);
@@ -159,7 +162,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   }
   protected willUpdate(): void {
     this.annotations.keepSelectedTool = shouldKeepToolAfterAction(this);
-    applySaasViewerHostStyles(this, this);
+    updateViewerAccess(this, this.annotations);
   }
   protected updated(changed: Map<string, unknown>): void {
     runViewerUpdatedHooks(this, changed, {
@@ -385,7 +388,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
       ...props,
       ...this.confirmations.actions(props),
       linkOptions: this.linkOptions,
-      disableForms: this.disableForms,
+      ...viewerAccess(this),
     });
   }
 }

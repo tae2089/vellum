@@ -8,6 +8,9 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { createAttachmentDownloadGuard } from "../controllers/attachment-download-guard.js";
+import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
+import { requestActionConfirmation } from "./action-confirmation.js";
 
 export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
   if (typeof document === "undefined" || typeof URL === "undefined") return false;
@@ -30,6 +33,14 @@ export function renderAttachmentList(
   attachments: PdfAttachment[],
   onDownload: (attachment: PdfAttachment) => void,
   messages: VellumUiMessages = enMessages.ui,
+) {
+  return renderAttachmentRows(attachments, (attachment) => onDownload(attachment), messages);
+}
+
+function renderAttachmentRows(
+  attachments: PdfAttachment[],
+  onDownload: (attachment: PdfAttachment, trigger: HTMLButtonElement) => void,
+  messages: VellumUiMessages,
 ) {
   if (attachments.length === 0) {
     return html`<div class="empty">${messages.noAttachments}</div>`;
@@ -57,7 +68,7 @@ export function renderAttachmentList(
               data-action="download"
               ?disabled=${Boolean(att.skippedReason)}
               aria-label="${messages.download} ${nameParts.fullName}"
-              @click=${() => onDownload(att)}
+              @click=${(event: Event) => onDownload(att, event.currentTarget as HTMLButtonElement)}
             >
               ${messages.download}
             </button>
@@ -70,7 +81,9 @@ export function renderAttachmentList(
 
 @customElement("vellum-attachment-panel")
 export class VellumAttachmentPanelElement extends LitElement {
-  static styles = css`
+  static styles = [
+    actionConfirmationStyles,
+    css`
     :host {
       display: flex;
       flex-direction: column;
@@ -148,20 +161,86 @@ export class VellumAttachmentPanelElement extends LitElement {
       border-color: #2563eb;
       color: #2563eb;
     }
-  `;
+  `,
+  ];
 
   @property({ type: Array }) attachments: PdfAttachment[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
+  /** @internal Only the Tools Hub opts into viewer-managed confirmation. */
+  @property({ attribute: false }) getDownloadToken?: (items: PdfAttachment[]) => string | null;
+  private pendingDownload?: { controller: AbortController; current: () => boolean };
 
-  private handleDownload(attachment: PdfAttachment): void {
+  protected override willUpdate(): void {
+    if (this.pendingDownload && !this.pendingDownload.current()) {
+      this.pendingDownload.controller.abort();
+    }
+  }
+
+  override disconnectedCallback(): void {
+    this.pendingDownload?.controller.abort();
+    super.disconnectedCallback();
+  }
+
+  private async handleDownload(
+    attachment: PdfAttachment,
+    trigger: HTMLButtonElement,
+  ): Promise<void> {
+    if (this.pendingDownload || trigger.disabled || attachment.skippedReason) return;
     const event = new CustomEvent("attachment-download", {
       detail: { attachment },
       bubbles: true,
       composed: true,
       cancelable: true,
     });
-    if (this.dispatchEvent(event)) {
-      triggerAttachmentDownload(attachment);
+    const { getDownloadToken, attachments, messages, shadowRoot } = this;
+    if (!getDownloadToken) {
+      if (this.dispatchEvent(event)) triggerAttachmentDownload(attachment);
+      return;
+    }
+    if (!shadowRoot) return;
+    const token = getDownloadToken(attachments);
+    if (token === null) return;
+    const { id, fileName, data, mimeType } = attachment;
+    const controller = new AbortController();
+    const current = () =>
+      !controller.signal.aborted &&
+      this.isConnected &&
+      shadowRoot.contains(trigger) &&
+      !trigger.disabled &&
+      this.getDownloadToken === getDownloadToken &&
+      this.messages === messages &&
+      this.attachments === attachments &&
+      attachments.includes(attachment) &&
+      event.detail.attachment === attachment &&
+      !attachment.skippedReason &&
+      attachment.id === id &&
+      attachment.fileName === fileName &&
+      attachment.mimeType === mimeType &&
+      attachment.data === data &&
+      getDownloadToken(attachments) === token;
+    this.pendingDownload = { controller, current };
+    try {
+      // A host can take over the cancelable event, including at the viewer boundary.
+      if (!current() || !this.dispatchEvent(event) || !current()) return;
+      const guard = createAttachmentDownloadGuard({
+        getDocumentToken: () => (current() ? token : ""),
+        confirm: () =>
+          requestActionConfirmation(shadowRoot, {
+            title: messages.attachmentsTitle,
+            message: messages.confirmAttachmentDownload,
+            action: messages.download,
+            cancel: messages.cancel,
+            escapeHint: messages.a11yDialogEscapeHint,
+            trigger,
+            signal: controller.signal,
+          }),
+        save: (selected) => {
+          triggerAttachmentDownload(selected);
+        },
+      });
+      await guard(event);
+    } finally {
+      this.pendingDownload = undefined;
     }
   }
 
@@ -172,7 +251,7 @@ export class VellumAttachmentPanelElement extends LitElement {
         <span class="count">${this.attachments.length}</span>
       </div>
       <div class="content">
-        ${renderAttachmentList(this.attachments, (att) => this.handleDownload(att), this.messages)}
+        ${renderAttachmentRows(this.attachments, (att, trigger) => this.handleDownload(att, trigger), this.messages)}
       </div>
     `;
   }

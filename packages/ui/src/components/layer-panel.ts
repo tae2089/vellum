@@ -6,6 +6,7 @@ export function renderLayerList(
   layers: PdfLayer[],
   onToggle: (id: string) => void,
   messages: VellumUiMessages = enMessages.ui,
+  readOnly = false,
 ) {
   if (layers.length === 0) {
     return html`<div class="empty">${messages.noLayers}</div>`;
@@ -24,6 +25,7 @@ export function renderLayerList(
           <label class="layer-item" role="listitem" data-layer-id=${layer.id}>
             <input
               type="checkbox"
+              ?disabled=${readOnly}
               .checked=${layer.visible}
               @change=${() => onToggle(layer.id)}
             />
@@ -125,6 +127,7 @@ export class VellumLayerPanelElement extends LitElement {
     }
   `;
 
+  @property({ type: Boolean }) readOnly = false;
   @property({ type: Array }) layers: PdfLayer[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
 
@@ -160,10 +163,10 @@ export class VellumLayerPanelElement extends LitElement {
           this.layers.length > 0
             ? html`
                 <div class="actions">
-                  <button type="button" data-action="show-all" @click=${this.handleShowAll}>
+                  <button type="button" data-action="show-all" ?disabled=${this.readOnly} @click=${this.handleShowAll}>
                     ${this.messages.showAll}
                   </button>
-                  <button type="button" data-action="hide-all" @click=${this.handleHideAll}>
+                  <button type="button" data-action="hide-all" ?disabled=${this.readOnly} @click=${this.handleHideAll}>
                     ${this.messages.hideAll}
                   </button>
                 </div>
@@ -172,7 +175,7 @@ export class VellumLayerPanelElement extends LitElement {
         }
       </div>
       <div class="content">
-        ${renderLayerList(this.layers, (id) => this.handleToggle(id), this.messages)}
+        ${renderLayerList(this.layers, (id) => this.handleToggle(id), this.messages, this.readOnly)}
       </div>
     `;
   }

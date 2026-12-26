@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { loadDemoComponents } from "./load-demo-components";
 
 test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workflow, X.509, and OCR UI", async ({
   page,
@@ -7,11 +8,7 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.goto("/");
-  await page.waitForFunction(
-    () =>
-      Boolean(customElements.get("vellum-encryption-dialog")) &&
-      Boolean(customElements.get("vellum-signer-workflow-panel")),
-  );
+  await loadDemoComponents(page, "vellum-encryption-dialog", "vellum-signer-workflow-panel");
 
   await page.evaluate(() => {
     const root = document.getElementById("root");
@@ -107,6 +104,11 @@ test("renders and interacts with Phase 21 Encryption Dialog, Multi-Signer Workfl
     };
     const controller = {
       getSnapshot: makeSnapshot,
+      isSignerCompleted(signerId: string) {
+        return fields
+          .filter((field) => field.signerId === signerId)
+          .every((f) => Boolean(f.signedAt));
+      },
       subscribe(fn: (snap: unknown) => void) {
         listeners.add(fn);
         return () => listeners.delete(fn);

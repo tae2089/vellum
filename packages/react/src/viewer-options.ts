@@ -11,6 +11,7 @@ export interface ViewerOptions {
   restrictToOwnAuthor?: boolean;
   hideAddressHeaders?: boolean;
   readOnly?: boolean;
+  respectPermissions?: boolean;
   currentUser?: string;
   memoryBudgetBytes?: number;
   theme?: ViewerTheme;
@@ -35,6 +36,7 @@ export function viewerAttributes(props: ViewerOptions) {
     "disabled-elements": props.disabledElements?.join(","),
     "restrict-to-own-author": props.restrictToOwnAuthor ? "" : undefined,
     "hide-address-headers": props.hideAddressHeaders ? "" : undefined,
+    "respect-permissions": props.respectPermissions ? "" : undefined,
     "read-only": props.readOnly ? "" : undefined,
     "current-user": props.currentUser,
     "memory-budget-bytes": props.memoryBudgetBytes?.toString(),

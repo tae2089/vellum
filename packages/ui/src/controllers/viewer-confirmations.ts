@@ -3,6 +3,8 @@ import { requestActionConfirmation } from "../components/action-confirmation.js"
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { BulkRedactionConfirmation, PageDeleteConfirmation } from "./confirmation-guards.js";
+import { type ExportActions, ViewerExports } from "./viewer-exports.js";
+import { viewerPermissions } from "./viewer-permissions.js";
 
 type Prompt = Pick<Parameters<typeof requestActionConfirmation>[1], "title" | "message" | "action">;
 
@@ -10,7 +12,10 @@ type Prompt = Pick<Parameters<typeof requestActionConfirmation>[1], "title" | "m
 export class ViewerConfirmations implements ReactiveController {
   private pending?: { controller: AbortController; valid: () => boolean };
 
+  private readonly exports: ViewerExports;
+
   constructor(private readonly host: VellumViewerElement) {
+    this.exports = new ViewerExports(host);
     host.addController(this);
   }
 
@@ -22,9 +27,12 @@ export class ViewerConfirmations implements ReactiveController {
     if (this.pending && !this.pending.valid()) this.pending.controller.abort();
   }
 
-  actions(props: ViewerShellProps): Pick<ViewerShellProps, "onDeletePage" | "onRedactMatches"> {
+  actions(
+    props: ViewerShellProps,
+  ): ExportActions & Pick<ViewerShellProps, "onDeletePage" | "onRedactMatches"> {
     const ui = props.messages;
     return {
+      ...this.exports.actions(props),
       onDeletePage: (index, trigger) => {
         const count = props.viewerState.document?.pageCount ?? 0;
         if (count <= 1 || index < 0 || index >= count) return;
@@ -71,7 +79,11 @@ export class ViewerConfirmations implements ReactiveController {
             guard.confirm(String(this.host.getLoadEpoch()), signature(), search.matches, () =>
               props.onRedactMatches(trigger),
             ),
-          () => search.matches === matches && search.hasSearched && !search.errorCode,
+          () =>
+            !props.annotations.permissions.readOnly &&
+            search.matches === matches &&
+            search.hasSearched &&
+            !search.errorCode,
         );
       },
     };
@@ -96,7 +108,7 @@ export class ViewerConfirmations implements ReactiveController {
       host.isConnected &&
       !host.inert &&
       !host.readOnly &&
-      !props.annotations.permissions.readOnly &&
+      viewerPermissions(host).canModify &&
       !trigger.disabled &&
       root.contains(trigger) &&
       host.getLoadEpoch() === epoch &&

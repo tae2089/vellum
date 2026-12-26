@@ -36,6 +36,7 @@ export abstract class ViewerOptionsElement extends LitElement {
   @property({ type: Number, attribute: "memory-budget-bytes" }) memoryBudgetBytes?: number;
   @property({ type: Number, attribute: "max-document-bytes" }) maxDocumentBytes?: number;
   @property({ type: String, attribute: "current-user" }) currentUser = "";
+  @property({ type: Boolean, attribute: "respect-permissions" }) respectPermissions = false;
   @property({ type: Boolean, attribute: "read-only" }) readOnly = false;
   @property({ type: Boolean, attribute: "disable-forms" }) disableForms = false;
   @property({ type: Boolean, attribute: "disable-text-selection" }) disableTextSelection = false;

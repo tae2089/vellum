@@ -7,6 +7,7 @@ import {
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import type { VellumViewerElement } from "../vellum-viewer.js";
 
 export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
 
@@ -61,6 +62,7 @@ export class VellumToolsHubElement extends LitElement {
     enabledTools: { attribute: false },
     messages: { attribute: false },
     layers: { attribute: false },
+    layersReadOnly: { type: Boolean },
     attachments: { attribute: false },
     measurements: { attribute: false },
     diffResult: { attribute: false },
@@ -182,6 +184,7 @@ export class VellumToolsHubElement extends LitElement {
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
   messages: VellumUiMessages = enMessages.ui;
   layers: PdfLayer[] = [];
+  layersReadOnly = false;
   attachments: PdfAttachment[] = [];
   measurements: MeasurementItem[] = [];
   diffResult: PageTextDiffResult | null = null;
@@ -220,13 +223,28 @@ export class VellumToolsHubElement extends LitElement {
     this.dispatchEvent(new CustomEvent("vellum-tools-close", { bubbles: true, composed: true }));
   }
 
+  private readonly getDownloadToken = (items: PdfAttachment[]): string | null => {
+    if (!this.open || this.attachments !== items || !this.isConnected) return null;
+    const tabs = this.getVisibleTabs();
+    if ((tabs.includes(this.activeTab) ? this.activeTab : tabs[0]) !== "attachments") return null;
+    // Check the viewer directly as its load epoch can advance before Lit propagates a new list.
+    const viewer = (this.getRootNode() as ShadowRoot).host as VellumViewerElement | undefined;
+    if (viewer?.localName !== "vellum-viewer") return "tools-hub";
+    if (viewer.pdfAttachments !== items || viewer.getEngine().getState().loading) return null;
+    return String(viewer.getLoadEpoch());
+  };
+
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
     ensureTabPanelLoaded(tab);
     switch (tab) {
       case "layers":
-        return html`<vellum-layer-panel .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
+        return html`<vellum-layer-panel .readOnly=${this.layersReadOnly} .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
       case "attachments":
-        return html`<vellum-attachment-panel .attachments=${this.attachments} .messages=${this.messages}></vellum-attachment-panel>`;
+        return html`<vellum-attachment-panel
+          .attachments=${this.attachments}
+          .messages=${this.messages}
+          .getDownloadToken=${this.getDownloadToken}
+        ></vellum-attachment-panel>`;
       case "measurements":
         return html`
           ${

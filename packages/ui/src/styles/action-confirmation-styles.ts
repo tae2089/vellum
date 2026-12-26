@@ -5,7 +5,7 @@ export const actionConfirmationStyles = css`
     --confirm-danger: #b42318;
     --confirm-on-danger: #ffffff;
     --confirm-hint: #4b5563;
-    --confirm-focus: var(--vellum-accent);
+    --confirm-focus: var(--vellum-accent, #2563eb);
     box-sizing: border-box;
     inline-size: min(440px, calc(100vw - 32px));
     max-block-size: calc(100vh - 32px);
@@ -13,10 +13,10 @@ export const actionConfirmationStyles = css`
     overflow: auto;
     margin: auto;
     padding: clamp(16px, 5vw, 24px);
-    border: 1px solid var(--vellum-border);
+    border: 1px solid var(--vellum-border, #d8dee9);
     border-radius: 14px;
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
+    background: var(--vellum-surface, #fff);
+    color: var(--vellum-text, #1f2937);
     box-shadow: 0 22px 60px rgba(0, 0, 0, 0.26);
     font-family: inherit;
     font-size: 14px;
@@ -76,8 +76,11 @@ export const actionConfirmationStyles = css`
     font: inherit;
     font-weight: 600;
     white-space: normal;
-    color: var(--vellum-text);
-    border-color: var(--confirm-hint);
+    color: var(--vellum-text, #1f2937);
+    background: var(--vellum-surface, #fff);
+    border: 1px solid var(--confirm-hint);
+    border-radius: 6px;
+    cursor: pointer;
   }
 
   .action-confirmation button[data-action="confirm"],

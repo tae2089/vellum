@@ -4,7 +4,7 @@ import type { Annotation } from "./annotation-types.js";
 export function countPendingRedactions(annotations: readonly Annotation[]): number {
   let count = 0;
   for (const a of annotations) {
-    if (a.kind.type === "redact") count += 1;
+    if (a.kind.type === "redact" && !a.kind.applied) count += 1;
   }
   return count;
 }

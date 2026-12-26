@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
+import { hasPdfByteToken } from "../pdf-object-parser.js";
 import type {
   DocumentInfo,
   PageInfo,
@@ -32,6 +34,24 @@ import { checkedMalloc } from "./wasm-memory.js";
 const FORM_INFO_BYTES = 160;
 const PDFIUM_BUILD_TAG = "chromium/8230";
 
+type PermissionInfo = Pick<DocumentInfo, "permissions" | "openedWithOwnerPassword">;
+
+function readPermissionInfo(bytes: Uint8Array, password?: string): PermissionInfo | undefined {
+  // Skip full inspection for ordinary PDFs without allocating a decoded copy.
+  if (!hasPdfByteToken(bytes, "/Encrypt")) return;
+  try {
+    const summary = getDocumentPermissionSummary(bytes, password);
+    if (!summary) return;
+    return {
+      permissions: summary.permissions,
+      openedWithOwnerPassword: summary.openedWithOwnerPassword,
+    };
+  } catch {
+    // Advisory metadata may be unavailable even when PDFium can open the document.
+    return;
+  }
+}
+
 export class PdfiumRuntime {
   private pdfium: PdfiumModule | null = null;
   private core: VellumCoreModule | null = null;
@@ -39,6 +59,7 @@ export class PdfiumRuntime {
   private docBytesPtr = 0;
   private docBytesLength = 0;
   private docPassword: string | undefined;
+  private permissionInfo: PermissionInfo | undefined;
   private storeHandle = 0;
   private formHandle = 0;
   private formInfoPtr = 0;
@@ -89,6 +110,7 @@ export class PdfiumRuntime {
     this.docBytesPtr = dataPtr;
     this.docBytesLength = bytes.byteLength;
     this.docPassword = password;
+    this.permissionInfo = readPermissionInfo(bytes, password);
     this.storeHandle = core._vellum_rs_store_create();
     enableSecurityBytesCache(core);
     this.searchIndexHandle = createSearchIndex(core);
@@ -114,6 +136,7 @@ export class PdfiumRuntime {
       pageCount: pages.length,
       pages,
       outline,
+      ...this.permissionInfo,
     };
   }
 
@@ -268,6 +291,7 @@ export class PdfiumRuntime {
       this.searchIndexHandle = 0;
     }
     this.docPassword = undefined;
+    this.permissionInfo = undefined;
     this.dirty = false;
     this.corrupted = false;
     this.indexedPages.clear();
