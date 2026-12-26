@@ -6,6 +6,7 @@ describe("pdf-attachments", () => {
     const payload = "hello-vellum-attachment";
     const pdfText = [
       "%PDF-1.7",
+      "1 0 obj << /Type /Catalog /Names << /EmbeddedFiles << /Names [(report.txt) 10 0 R] >> >> >> endobj",
       "10 0 obj",
       "<< /Type /Filespec /F (report.txt) /UF <FEFF007200650070006F00720074002E007400780074> /Desc (Sample attachment) /EF << /F 11 0 R >> >>",
       "endobj",
@@ -15,6 +16,7 @@ describe("pdf-attachments", () => {
       payload,
       "endstream",
       "endobj",
+      "trailer << /Root 1 0 R >>",
     ].join("\n");
 
     const attachments = await extractPdfAttachments(new TextEncoder().encode(pdfText));
@@ -41,7 +43,12 @@ describe("pdf-attachments", () => {
     ]);
 
     const part1 = new TextEncoder().encode(
-      ["%PDF-1.7", "10 0 obj", "<< /Type /Filespec /F (fallback.pdf) /UF ("].join("\n"),
+      [
+        "%PDF-1.7",
+        "1 0 obj << /Type /Catalog /Names << /EmbeddedFiles << /Names [(a) 10 0 R (b) 12 0 R] >> >> >> endobj",
+        "10 0 obj",
+        "<< /Type /Filespec /F (fallback.pdf) /UF (",
+      ].join("\n"),
     );
     const part2 = new TextEncoder().encode(
       [
@@ -62,6 +69,7 @@ describe("pdf-attachments", () => {
         "abc",
         "endstream",
         "endobj",
+        "trailer << /Root 1 0 R >>",
       ].join("\n"),
     );
 
