@@ -341,3 +341,9 @@ Handle `PDF_STRUCTURE_LIMIT_EXCEEDED` on direct calls or the viewer's `viewer-er
 When embedding an Identity-H fallback font, `embedUnembeddedFonts` and `convertToPdfA2b` with `embedFontBytes` accept source codes from 0 to 65,535. Existing embedded descendant fonts retain their font programs. The SDK maps individual UTF-16BE scalars in `/ToUnicode` to TrueType glyphs. It preserves the original text mapping and does not shape multi-character sequences.
 
 Each call accepts 65,536 `bfrange` rows and 1,048,576 total entries after expanding ranges and counting individual `bfchar` entries. This counts repeated rows and rereads of shared streams across fonts. Decoded mapping streams are limited to 16 MiB each and 64 MiB in total. If a limit is exceeded the SDK throws `PDF_FONT_MAPPING_LIMIT_EXCEEDED` with `details.kind` (`cid`, `ranges`, `entries` or `bytes`) and `details.limit`. Keep the original bytes and retry with a document within the supported range. No partial file is returned.
+
+### Rewriting PDF object streams (#1149)
+
+Both optimizers, PDF/A conversions, color conversion and transparency flattening resolve the active cross-reference entries before writing ordinary objects. The result can be larger than the compressed original. PDF/UA tagging and font embedding append updates and keep the original revision. Unsupported stream filters, incomplete indexes or an unresolved catalog stop the operation with `PAGE_OPERATION_FAILED`. Existing size and object number limits still apply.
+
+XFA field conversion requires ordinary objects. A document with no readable XFA fields keeps its original bytes and returns a warning. When fields are present and a compressed rewrite would be required, conversion stops. The existing restrictions on editing, signing, sanitizing and encrypting compressed PDFs are unchanged.

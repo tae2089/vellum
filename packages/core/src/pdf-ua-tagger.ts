@@ -1,18 +1,15 @@
 import { VellumError } from "./errors.js";
+import { formatClassicXref, readPdfForRewrite } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import {
+  type ClassicTrailerRef,
   type EmbedUnembeddedFontsResult,
   embedUnembeddedFontsImpl,
   type IncrementalPdfObject,
 } from "./pdf-font-embed.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
-import {
-  decodeLatin1Fast,
-  decodeTrailerTail,
-  encodePdfTextString,
-  encodeRawLatin1,
-} from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, encodePdfTextString, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export type { EmbedUnembeddedFontsResult };
 
@@ -83,36 +80,24 @@ export function auditPdfTransparency(pdfBytes: Uint8Array): PdfTransparencyFindi
   return findings;
 }
 
-interface ClassicTrailer {
-  size: number;
-  rootRef: string;
-  rootNum: number;
-  prevXref: number;
+interface ClassicTrailer extends ClassicTrailerRef {
+  objects: ReturnType<typeof parseIndirectObjects>;
 }
 
 function readClassicTrailer(pdfBytes: Uint8Array): ClassicTrailer {
   assertUnencryptedPdf(pdfBytes, "PDF/UA tag/embed font");
-  const tail = decodeTrailerTail(pdfBytes);
-  let prevXref = -1;
-  const re = /startxref\s+(\d+)/g;
-  let m = re.exec(tail);
-  while (m) {
-    prevXref = Number.parseInt(m[1] ?? "-1", 10);
-    m = re.exec(tail);
-  }
-  const tIdx = tail.lastIndexOf("trailer");
-  const slice = tIdx >= 0 ? tail.slice(tIdx) : tail;
-  const size = Number.parseInt(/\/Size\s+(\d+)/.exec(slice)?.[1] ?? "0", 10);
-  const rootRef = /\/Root\s+(\d+\s+\d+\s+R)/.exec(slice)?.[1] ?? "1 0 R";
+  const { objects, fields, prevXref } = readPdfForRewrite(pdfBytes);
+  const size = Number(fields.get("Size") ?? 0);
+  const rootRef = fields.get("Root") ?? "1 0 R";
   const rootNum = Number.parseInt(rootRef, 10);
-  return { size, rootRef, rootNum, prevXref };
+  return { size, rootRef, rootNum, prevXref, objects };
 }
 
 function appendIncrementalObjects(
   original: Uint8Array,
   newObjects: IncrementalPdfObject[],
   nextSize: number,
-  trailer: ClassicTrailer,
+  trailer: ClassicTrailerRef,
 ): Uint8Array {
   if (newObjects.length === 0) return original;
   const chunks: Uint8Array[] = [original];
@@ -123,27 +108,15 @@ function appendIncrementalObjects(
   };
   if (original[original.length - 1] !== 0x0a) push(ASCII_ENC.encode("\n"));
 
-  const entries = newObjects.map((o) => {
-    const off = offset;
-    push(o.bytes);
-    return { id: o.id, off, generation: o.generation ?? 0 };
-  });
-  entries.sort((a, b) => a.id - b.id);
-
-  const xrefOffset = offset;
-  let xref = "xref\n";
-  let i = 0;
-  while (i < entries.length) {
-    const startId = entries[i]?.id ?? 0;
-    let j = i + 1;
-    while (j < entries.length && entries[j]?.id === (entries[j - 1]?.id ?? 0) + 1) j += 1;
-    xref += `${startId} ${j - i}\n`;
-    for (let k = i; k < j; k++) {
-      const { off, generation } = entries[k];
-      xref += `${String(off).padStart(10, "0")} ${String(generation).padStart(5, "0")} n \n`;
-    }
-    i = j;
+  const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
+  for (const obj of newObjects) {
+    offsets.set(obj.id, offset);
+    generations.set(obj.id, obj.generation ?? 0);
+    push(obj.bytes);
   }
+  const xrefOffset = offset;
+  let xref = formatClassicXref(offsets, generations);
   const prevLine = trailer.prevXref >= 0 ? ` /Prev ${trailer.prevXref}` : "";
   xref += `trailer\n<< /Size ${nextSize} /Root ${trailer.rootRef}${prevLine} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   push(ASCII_ENC.encode(xref));
@@ -157,8 +130,8 @@ function appendIncrementalObjects(
   return out;
 }
 
-function makeObjBytes(id: number, body: string): Uint8Array {
-  return encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`);
+function makeObjBytes(id: number, body: string, generation = 0): Uint8Array {
+  return encodeRawLatin1(`${id} ${generation} obj\n${body}\nendobj\n`);
 }
 
 function makeStreamBytes(id: number, dict: string, data: Uint8Array): Uint8Array {
@@ -175,11 +148,13 @@ export function embedUnembeddedFonts(
   pdfBytes: Uint8Array,
   fontBytes: Uint8Array,
 ): EmbedUnembeddedFontsResult {
+  const trailer = readClassicTrailer(pdfBytes);
   return embedUnembeddedFontsImpl(
     pdfBytes,
     fontBytes,
-    readClassicTrailer(pdfBytes),
+    trailer,
     appendIncrementalObjects,
+    trailer.objects,
   );
 }
 
@@ -208,13 +183,15 @@ function buildPdfUaXmp(
   return ASCII_ENC.encode(xml);
 }
 
-function scanUaContext(pdfBytes: Uint8Array, rootNum: number, initialMaxId: number) {
+function scanUaContext({ objects, rootNum, size }: ClassicTrailer) {
+  const generations = new Map<number, number>();
   const objMap = new Map<number, string>();
-  let maxId = initialMaxId;
+  let maxId = size - 1;
   let catalogDict = "<< /Type /Catalog >>";
   let existingXmp = "";
   let firstPageNum = 0;
-  for (const o of parseIndirectObjects(pdfBytes)) {
+  for (const o of objects) {
+    generations.set(o.objectNumber, o.generationNumber);
     maxId = Math.max(maxId, o.objectNumber);
     const sp = splitObjectStream(o.bodyBytes);
     const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes).trim();
@@ -225,7 +202,7 @@ function scanUaContext(pdfBytes: Uint8Array, rootNum: number, initialMaxId: numb
       existingXmp = decodeLatin1Fast(o.bodyBytes.subarray(sp.dataStart, sp.dataEnd));
     }
   }
-  return { objMap, maxId, catalogDict, existingXmp, firstPageNum };
+  return { objMap, maxId, catalogDict, existingXmp, firstPageNum, generations };
 }
 
 function stripCatalogUaKeys(catalogDict: string): string {
@@ -243,7 +220,7 @@ function stripCatalogUaKeys(catalogDict: string): string {
  */
 export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = {}): Uint8Array {
   const trailer = readClassicTrailer(pdfBytes);
-  const ctx = scanUaContext(pdfBytes, trailer.rootNum, trailer.size - 1);
+  const ctx = scanUaContext(trailer);
   if (/\/StructTreeRoot\b/.test(ctx.catalogDict) && options.overwriteExisting !== true) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -259,9 +236,10 @@ export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = 
   let nextId = ctx.maxId + 1;
   const structRootId = nextId++;
   const docElemId = nextId++;
-  const newObjects: { id: number; bytes: Uint8Array }[] = [];
+  const newObjects: IncrementalPdfObject[] = [];
   const childIds: number[] = [];
-  const pgEntry = ctx.firstPageNum > 0 ? ` /Pg ${ctx.firstPageNum} 0 R` : "";
+  const pageGen = ctx.generations.get(ctx.firstPageNum) ?? 0;
+  const pgEntry = ctx.firstPageNum > 0 ? ` /Pg ${ctx.firstPageNum} ${pageGen} R` : "";
 
   for (const text of options.paragraphs ?? [title]) {
     const pId = nextId++;
@@ -307,7 +285,11 @@ export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = 
       />>\s*$/,
       " /StructParents 0 >>",
     );
-    newObjects.push({ id: ctx.firstPageNum, bytes: makeObjBytes(ctx.firstPageNum, patchedPage) });
+    newObjects.push({
+      id: ctx.firstPageNum,
+      generation: pageGen,
+      bytes: makeObjBytes(ctx.firstPageNum, patchedPage, pageGen),
+    });
   }
   const metaId = nextId++;
   const xmpBytes = buildPdfUaXmp(title, preservePdfA);
@@ -323,6 +305,11 @@ export function tagPdfForPdfUa(pdfBytes: Uint8Array, options: PdfUaTagOptions = 
     />>\s*$/,
     ` /StructTreeRoot ${structRootId} 0 R /MarkInfo << /Marked true >> /Lang (${escapePdfStr(lang)}) /ViewerPreferences << /DisplayDocTitle true >> /Metadata ${metaId} 0 R >>`,
   );
-  newObjects.push({ id: trailer.rootNum, bytes: makeObjBytes(trailer.rootNum, nextCat) });
+  const generation = ctx.generations.get(trailer.rootNum) ?? 0;
+  newObjects.push({
+    id: trailer.rootNum,
+    generation,
+    bytes: makeObjBytes(trailer.rootNum, nextCat, generation),
+  });
   return appendIncrementalObjects(pdfBytes, newObjects, nextId, trailer);
 }

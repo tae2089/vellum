@@ -20,6 +20,15 @@ function pointer(value?: string) {
   return value && /^\d{1,10}$/.test(value) ? Number(value) : undefined;
 }
 
+/** Rewrite callers need the latest trailer values, including fields inherited from /Prev. */
+function retainTrailer(target: Map<string, string> | undefined, dict: Fields | undefined) {
+  if (!target || !dict) return;
+  for (const key of ["Size", "Root", "Info", "ID", "Encrypt"]) {
+    const value = dict.get(key);
+    if (value !== undefined && !target.has(key)) target.set(key, value);
+  }
+}
+
 function subsection(first: number, count: number, token: () => string | undefined, emit: Emit) {
   for (let i = 0; i < count; i++) {
     const location = pointer(token());
@@ -63,6 +72,7 @@ export function currentXref(
   bytes: Uint8Array,
   byOffset: ReadonlyMap<number, ParsedIndirectObject>,
   budget: PdfDataBudget,
+  rewriteTrailer?: Map<string, string>,
 ): ReadonlyMap<number, Entry> | undefined {
   const tail = decodeTrailerTail(bytes);
   const start = tail.lastIndexOf("startxref");
@@ -75,7 +85,7 @@ export function currentXref(
 
   function unresolved(): undefined {
     // A known stream revision must never fall back to an obsolete object.
-    if (hasStream)
+    if (hasStream || rewriteTrailer)
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
         "Unable to read the active PDF cross-reference chain.",
@@ -96,10 +106,15 @@ export function currentXref(
     const sp = splitObjectStream(obj.bodyBytes);
     if (!sp) return;
     const dict = fields(obj.bodyBytes.subarray(0, sp.dictEnd));
-    const raw = obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd);
     if (dict.get("Type") !== "/XRef") return;
     hasStream = true;
+    const bounds = rewriteTrailer
+      ? splitObjectStream(obj.bodyBytes, Number(dict.get("Length")))
+      : sp;
+    if (!bounds) return unresolved();
+    const raw = obj.bodyBytes.subarray(bounds.dataStart, bounds.dataEnd);
     if (!readXrefStream(dict, raw, budget, emit)) return unresolved();
+    retainTrailer(rewriteTrailer, dict);
     return dict;
   }
 
@@ -108,8 +123,10 @@ export function currentXref(
       return stream(offset, emit);
     }
     const dict = classic(bytes, offset, emit);
+    retainTrailer(rewriteTrailer, dict);
     // A hybrid supplement overrides placeholder free rows in the same revision.
     const hybrid = pointer(dict?.get("XRefStm"));
+    if (rewriteTrailer && dict?.has("XRefStm") && !hybrid) return unresolved();
     if (hybrid) {
       hasStream = true;
       if (!visit(hybrid) || !stream(hybrid, emit)) return unresolved();
@@ -128,6 +145,7 @@ export function currentXref(
     if (!dict) return unresolved();
     for (const [id, entry] of revision) rows.set(id, entry);
     pos = pointer(dict.get("Prev"));
+    if (rewriteTrailer && dict.has("Prev") && pos === undefined) return unresolved();
   }
   // Older, table-only fixtures may carry compressed objects without type-2 rows.
   return hasStream ? rows : undefined;

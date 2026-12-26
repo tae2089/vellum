@@ -1,10 +1,10 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { VellumError } from "./errors.js";
-import { assertPdfObjectNumber, parseRewriteObjects } from "./pdf-classic-xref.js";
+import { assertPdfObjectNumber, readPdfForRewrite } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, splitObjectStream } from "./pdf-object-parser.js";
-import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import {
   auditPdfTransparency,
@@ -147,7 +147,7 @@ function buildIndirectStreamObject(
 
 function detectRootObjectNumber(
   pdfText: string,
-  objects: ReturnType<typeof parseRewriteObjects>,
+  objects: ReturnType<typeof readPdfForRewrite>["objects"],
 ): number {
   const rootMatch = [...pdfText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)].pop();
   if (rootMatch?.[1]) return Number.parseInt(rootMatch[1], 10);
@@ -181,7 +181,7 @@ function rewriteBodyWithSanitization(
 }
 
 function serializeSourceObjects(
-  objects: ReturnType<typeof parseRewriteObjects>,
+  objects: ReturnType<typeof readPdfForRewrite>["objects"],
   rootObjNum: number,
   catalogEntries: string[],
   pushObj: (objNum: number, raw: Uint8Array, genNum?: number) => void,
@@ -230,10 +230,10 @@ export function convertToPdfA2b(
     );
   }
 
-  const trailerTail = decodeTrailerTail(pdfBytes);
-  const objects = parseRewriteObjects(pdfBytes);
+  const { objects, fields } = readPdfForRewrite(pdfBytes);
+  const trailerTail = `/Root ${fields.get("Root") ?? ""} /Info ${fields.get("Info") ?? ""}`;
   const hasEncrypt =
-    /\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(trailerTail) ||
+    fields.has("Encrypt") ||
     objects.some((o) => {
       const sp = splitObjectStream(o.bodyBytes);
       const dict = decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
