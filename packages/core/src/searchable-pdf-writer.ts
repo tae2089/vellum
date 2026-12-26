@@ -1,7 +1,8 @@
 import { VellumError } from "./errors.js";
 import type { OcrPageResult } from "./ocr.js";
+import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
+import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
@@ -16,14 +17,6 @@ export { buildIdentityToUnicodeCmap };
 
 export function decodeLatin1Bytes(bytes: Uint8Array): string {
   return decodeRawLatin1(bytes);
-}
-
-function parseLatestObjectMap(pdfBytes: Uint8Array): Map<number, string> {
-  const map = new Map<number, string>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
-    map.set(obj.objectNumber, decodeLatin1Bytes(obj.bodyBytes));
-  }
-  return map;
 }
 
 function parsePdfBox(
@@ -296,33 +289,6 @@ function hasUsableOcrWords(page: OcrPageResult, minConfidence: number): boolean 
   );
 }
 
-function buildIncrementalTrailer(
-  entries: readonly { objNum: number; offset: number }[],
-  totalSize: number,
-  rootObjNum: number,
-  prevXref: number,
-  xrefOffset: number,
-  idEntry?: string | null,
-): Uint8Array {
-  const xrefLines = ["xref"];
-  for (const entry of entries) {
-    xrefLines.push(`${entry.objNum} 1`, `${String(entry.offset).padStart(10, "0")} 00000 n `);
-  }
-  const idPart = idEntry ? ` /ID ${idEntry}` : "";
-  xrefLines.push(
-    "trailer",
-    `<< /Size ${totalSize} /Root ${rootObjNum} 0 R /Prev ${prevXref}${idPart} >>`,
-    "startxref",
-    String(xrefOffset),
-    "%%EOF\n",
-  );
-  return encodeRawLatin1(xrefLines.join("\n"));
-}
-
-/**
- * Burns invisible Unicode-searchable OCR text (`3 Tr`, Type0 Identity-H + `/ToUnicode`)
- * in true page-tree order while preserving indirect `/Resources` and rejecting unresolvable ObjStm pages (#399).
- */
 export function writeSearchablePdfIncremental(
   pdfBytes: Uint8Array,
   ocrPages: readonly OcrPageResult[],
@@ -341,11 +307,10 @@ export function writeSearchablePdfIncremental(
       "exportSearchablePdf cannot incrementally update an encrypted PDF; decrypt the document first.",
     );
   }
-  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
-  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(latin1)?.[1] ?? "1", 10) || 1;
-  const prevXref =
-    Number.parseInt([...latin1.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1] ?? "0", 10) || 0;
-  const objMap = parseLatestObjectMap(pdfBytes);
+  const { objects, rootObjNum, generations, size, trailer } = readIncrementalSource(pdfBytes);
+  const objMap = new Map(
+    objects.map((obj) => [obj.objectNumber, decodeLatin1Bytes(obj.bodyBytes)]),
+  );
   const pageMetas = resolveOrderedPages(rootObjNum, objMap);
   if (pageMetas.length === 0 && /\/ObjStm\b/.test(latin1)) {
     throw new VellumError(
@@ -354,18 +319,18 @@ export function writeSearchablePdfIncremental(
     );
   }
 
-  let nextObjNum = Math.max(rootObjNum, ...objMap.keys()) + 1;
+  let nextObjNum = size;
   const allocObjNum = () => nextObjNum++;
   const chunks: Uint8Array[] = [pdfBytes];
   let cursor = pdfBytes.byteLength;
-  const entries: Array<{ objNum: number; offset: number }> = [];
+  const offsets = new Map<number, number>();
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
     chunks.push(encodeRawLatin1("\n"));
     cursor += 1;
   }
   const pushObj = (objNum: number, body: string): void => {
-    const raw = encodeRawLatin1(`${objNum} 0 obj\n${body}\nendobj\n`);
-    entries.push({ objNum, offset: cursor });
+    const raw = encodeRawLatin1(`${objNum} ${generations.get(objNum) ?? 0} obj\n${body}\nendobj\n`);
+    offsets.set(objNum, cursor);
     chunks.push(raw);
     cursor += raw.byteLength;
   };
@@ -383,6 +348,6 @@ export function writeSearchablePdfIncremental(
   );
   if (attached === 0) return pdfBytes;
 
-  chunks.push(buildIncrementalTrailer(entries, nextObjNum, rootObjNum, prevXref, cursor, idEntry));
+  chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
   return concatBytes(chunks);
 }

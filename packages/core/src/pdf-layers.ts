@@ -1,10 +1,11 @@
+import { readIncrementalSource } from "./pdf-classic-xref.js";
 import { readPdfLayers, resolveOcContext } from "./pdf-layer-reader.js";
 import {
   appendIncrementalObjectUpdate,
   rewriteLayerDefaultDict,
   rewriteOcPropertiesDict,
 } from "./pdf-layer-writer.js";
-import { indexPdfObjects, PdfToolObjects } from "./pdf-tool-objects.js";
+import { PdfToolObjects } from "./pdf-tool-objects.js";
 
 export interface PdfLayer {
   id: string;
@@ -80,20 +81,15 @@ export function extractPdfLayers(
  * and object offsets remain exact (#500) and indirect `/D` is never duplicated (#501).
  */
 export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number[]): Uint8Array {
-  const objMap = indexPdfObjects(bytes);
+  const source = readIncrementalSource(bytes);
+  const { objects } = source;
+  const objMap = new Map(objects.map((obj) => [obj.objectNumber, obj]));
   const ctx = resolveOcContext(bytes, objMap);
   if (!ctx) return new Uint8Array(bytes);
 
   if (ctx.dObjNum !== null) {
     const updatedDDict = rewriteLayerDefaultDict(ctx.dDict, hiddenObjNums, objMap);
-    return appendIncrementalObjectUpdate(
-      bytes,
-      ctx.dObjNum,
-      ctx.dObjGen,
-      updatedDDict,
-      ctx.rootObjNum,
-      objMap.get(ctx.rootObjNum)?.generationNumber,
-    );
+    return appendIncrementalObjectUpdate(bytes, ctx.dObjNum, ctx.dObjGen, updatedDDict, source);
   }
 
   const updatedOc = rewriteOcPropertiesDict(ctx.ocDict, hiddenObjNums, objMap);
@@ -103,7 +99,6 @@ export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number
     ctx.ocTargetObjNum,
     ctx.ocTargetGen,
     updatedBody,
-    ctx.rootObjNum,
-    objMap.get(ctx.rootObjNum)?.generationNumber,
+    source,
   );
 }

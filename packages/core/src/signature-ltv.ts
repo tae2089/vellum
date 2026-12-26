@@ -1,6 +1,7 @@
 import { VellumError } from "./errors.js";
+import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
+import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import {
   evaluateCertificateKeyStrength,
@@ -107,41 +108,6 @@ export interface PadesLtvDssPayload {
 
 const ASCII_ENCODER = new TextEncoder();
 
-function findRootObjectNumber(latin1: string): number {
-  const match = latin1.match(/\/Root\s+(\d+)\s+\d+\s+R/);
-  return match?.[1] ? Number.parseInt(match[1], 10) : 1;
-}
-
-function findPrevStartXref(latin1: string): number {
-  const matches = [...latin1.matchAll(/startxref\s+(\d+)/g)];
-  const last = matches.at(-1);
-  return last?.[1] ? Number.parseInt(last[1], 10) : 0;
-}
-
-function findMaxObjectNumber(pdfBytes: Uint8Array, latin1: string): number {
-  const objects = parseIndirectObjects(pdfBytes);
-  let max = 0;
-  for (const obj of objects) {
-    if (obj.objectNumber > max) {
-      max = obj.objectNumber;
-    }
-  }
-  if (max === 0) {
-    for (const match of latin1.matchAll(/(\d+)\s+\d+\s+obj\b/g)) {
-      const n = Number.parseInt(match[1] ?? "0", 10);
-      if (n > max) {
-        max = n;
-      }
-    }
-  }
-  return max;
-}
-
-interface AppendedObject {
-  objNum: number;
-  offset: number;
-}
-
 function pushStreamObjects(
   blobs: Uint8Array[] | undefined,
   allocObj: () => number,
@@ -173,31 +139,6 @@ function buildDssDictionary(certRefs: number[], ocspRefs: number[], crlRefs: num
   return `<< ${parts.join(" ")} >>`;
 }
 
-function buildIncrementalXref(
-  entries: AppendedObject[],
-  maxObjNum: number,
-  prevXref: number,
-  rootObjNum: number,
-  xrefOffset: number,
-  idEntry?: string | null,
-): Uint8Array {
-  const lines: string[] = ["xref"];
-  for (const entry of entries) {
-    const off = String(entry.offset).padStart(10, "0");
-    lines.push(`${entry.objNum} 1`, `${off} 00000 n `);
-  }
-  const size = maxObjNum + 1;
-  const idPart = idEntry ? ` /ID ${idEntry}` : "";
-  lines.push(
-    "trailer",
-    `<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref}${idPart} >>`,
-    "startxref",
-    String(xrefOffset),
-    "%%EOF\n",
-  );
-  return ASCII_ENCODER.encode(lines.join("\n"));
-}
-
 /**
  * Appends an incremental PDF update containing a `/DSS` (Document Security Store)
  * dictionary with embedded certificates, OCSP/CRL responses, and optional `/DocTimeStamp`.
@@ -213,10 +154,13 @@ export function appendPadesLtvDssIncrement(
       "appendPadesLtvDssIncrement cannot incrementally update an encrypted PDF; decrypt the document first.",
     );
   }
-  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
-  const rootObjNum = findRootObjectNumber(latin1);
-  const prevXref = findPrevStartXref(latin1);
-  const existingObjects = parseIndirectObjects(pdfBytes);
+  const {
+    objects: existingObjects,
+    rootObjNum,
+    generations,
+    size,
+    trailer,
+  } = readIncrementalSource(pdfBytes);
   // Fail closed when catalog resides inside a compressed /ObjStm (#466).
   const existingCatalog = existingObjects.find((o) => o.objectNumber === rootObjNum);
   if (!existingCatalog) {
@@ -225,12 +169,12 @@ export function appendPadesLtvDssIncrement(
       "Cannot append LTV /DSS: catalog object is not directly accessible (compressed /ObjStm).",
     );
   }
-  let nextObjNum = Math.max(findMaxObjectNumber(pdfBytes, latin1), rootObjNum) + 1;
+  let nextObjNum = size;
   const allocObj = (): number => nextObjNum++;
 
   const chunks: Uint8Array[] = [pdfBytes];
   let cursor = pdfBytes.byteLength;
-  const entries: AppendedObject[] = [];
+  const offsets = new Map<number, number>();
 
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
     const nl = encodeRawLatin1("\n");
@@ -240,11 +184,11 @@ export function appendPadesLtvDssIncrement(
 
   const pushObject = (objNum: number, body: Uint8Array): number => {
     const offset = cursor;
-    const head = encodeRawLatin1(`${objNum} 0 obj\n`);
+    const head = encodeRawLatin1(`${objNum} ${generations.get(objNum) ?? 0} obj\n`);
     const tail = encodeRawLatin1("\nendobj\n");
     chunks.push(head, body, tail);
     cursor += head.byteLength + body.byteLength + tail.byteLength;
-    entries.push({ objNum, offset });
+    offsets.set(objNum, offset);
     return offset;
   };
 
@@ -284,16 +228,7 @@ export function appendPadesLtvDssIncrement(
       : `${withoutOldDss} /DSS ${dssObjNum} 0 R`;
   pushObject(rootObjNum, encodeRawLatin1(nextCatalogText));
 
-  const xrefOffset = cursor;
-  const xrefBytes = buildIncrementalXref(
-    entries,
-    nextObjNum - 1,
-    prevXref,
-    rootObjNum,
-    xrefOffset,
-    idEntry,
-  );
-  chunks.push(xrefBytes);
+  chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
 
   const out = concatBytes(chunks);
   if (tsPatch) {

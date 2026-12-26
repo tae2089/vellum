@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import {
   checkPdfDataLimit,
   MAX_XFA_BYTES,
@@ -16,10 +17,8 @@ import {
   extractBalancedArrayInner,
   extractFirstTrailerIdHex,
   generateFreshPdfIdHex,
-  mergeTrailerMeta,
-  type TrailerMeta,
 } from "./pdf-page-tree-parse.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferencePairs } from "./pdf-reference-scan.js";
 import {
   assertValidXmlText,
@@ -170,9 +169,9 @@ function findXfaReferences(objects: Iterable<ParsedIndirectObject>) {
   return { datasetsObj: null, allObjs: [] };
 }
 
-function openXfaPackets(pdfBytes: Uint8Array) {
+function openXfaPackets(pdfBytes: Uint8Array, parsed = parseIndirectObjects(pdfBytes)) {
   const objects = new Map<number, ParsedIndirectObject>();
-  for (const obj of parseIndirectObjects(pdfBytes)) objects.set(obj.objectNumber, obj);
+  for (const obj of parsed) objects.set(obj.objectNumber, obj);
   const refs = findXfaReferences(objects.values());
   const budget = new PdfDataBudget("xfa-bytes", MAX_XFA_BYTES);
   function readBytes(targetNum: number): Uint8Array | null {
@@ -225,23 +224,11 @@ function appendUpdatedXfaStream(
   pdfBytes: Uint8Array,
   objNum: number,
   xmlBytes: Uint8Array,
+  source: ReturnType<typeof readIncrementalSource>,
 ): Uint8Array {
-  const tail = decodeTrailerTail(pdfBytes);
-  let prevXref = -1;
-  const re = /startxref\s+(\d+)/g;
-  let m = re.exec(tail);
-  while (m) {
-    prevXref = Number.parseInt(m[1] ?? "-1", 10);
-    m = re.exec(tail);
-  }
-  const tIdx = tail.lastIndexOf("trailer");
-  const slice = tIdx >= 0 ? tail.slice(tIdx) : tail;
-  const meta: TrailerMeta = {};
-  mergeTrailerMeta(meta, slice);
-  const idFirstHex = meta.idFirstHex ?? extractFirstTrailerIdHex(slice);
-  const size = Math.max(objNum + 1, meta.size ?? 0);
-  const rootRef = meta.rootRef ?? "1 0 R";
-
+  const { size, generations, trailer } = source;
+  const idFirstHex = trailer.idArray && extractFirstTrailerIdHex(`/ID ${trailer.idArray}`);
+  const idArray = idFirstHex ? `[<${idFirstHex}> <${generateFreshPdfIdHex()}>]` : trailer.idArray;
   const chunks: Uint8Array[] = [pdfBytes];
   let offset = pdfBytes.byteLength;
   const push = (b: Uint8Array) => {
@@ -251,16 +238,21 @@ function appendUpdatedXfaStream(
   if (pdfBytes[pdfBytes.length - 1] !== 0x0a) push(utf8Enc.encode("\n"));
 
   const objOffset = offset;
-  push(encodeRawLatin1(`${objNum} 0 obj\n<< /Length ${xmlBytes.byteLength} >>\nstream\n`));
+  push(
+    encodeRawLatin1(
+      `${objNum} ${generations.get(objNum) ?? 0} obj\n<< /Length ${xmlBytes.byteLength} >>\nstream\n`,
+    ),
+  );
   push(xmlBytes);
   push(encodeRawLatin1("\nendstream\nendobj\n"));
 
-  const xrefOff = offset;
-  const prevPart = prevXref >= 0 ? ` /Prev ${prevXref}` : "";
-  const infoPart = meta.infoRef ? ` /Info ${meta.infoRef}` : "";
-  const idPart = idFirstHex ? ` /ID [<${idFirstHex}> <${generateFreshPdfIdHex()}>]` : "";
-  const trailer = `xref\n${objNum} 1\n${String(objOffset).padStart(10, "0")} 00000 n \ntrailer\n<< /Size ${size} /Root ${rootRef}${prevPart}${infoPart}${idPart} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
-  push(utf8Enc.encode(trailer));
+  push(
+    buildClassicTrailer(new Map([[objNum, objOffset]]), generations, offset, {
+      ...trailer,
+      size,
+      ...(idArray ? { idArray } : {}),
+    }),
+  );
 
   const out = new Uint8Array(offset);
   let p = 0;
@@ -281,7 +273,8 @@ export function saveXfaValuesToPdf(
   values: Record<string, string>,
 ): SaveXfaValuesResult {
   assertUnencryptedPdf(pdfBytes, "save XFA values");
-  const { datasetsObj, allObjs, read, readBytes } = openXfaPackets(pdfBytes);
+  const source = readIncrementalSource(pdfBytes);
+  const { datasetsObj, allObjs, read, readBytes } = openXfaPackets(pdfBytes, source.objects);
   if (datasetsObj === null) {
     throw new VellumError("PAGE_OPERATION_FAILED", "No /XFA datasets stream found in PDF.");
   }
@@ -299,6 +292,6 @@ export function saveXfaValuesToPdf(
   const xmlBytes = utf8Enc.encode(updatedXml);
   checkPdfDataLimit("xfa-bytes", otherBytes + xmlBytes.byteLength, MAX_XFA_BYTES);
   assertWellFormedXml(updatedXml);
-  const bytes = appendUpdatedXfaStream(pdfBytes, datasetsObj, xmlBytes);
+  const bytes = appendUpdatedXfaStream(pdfBytes, datasetsObj, xmlBytes, source);
   return { bytes, updatedXml, updatedObjectNumber: datasetsObj };
 }

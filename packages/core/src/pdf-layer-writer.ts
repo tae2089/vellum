@@ -1,3 +1,5 @@
+import { buildClassicTrailer, type readIncrementalSource } from "./pdf-classic-xref.js";
+import { concatBytes } from "./pdf-crypto.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { scanPdfReferences } from "./pdf-reference-scan.js";
 
@@ -95,24 +97,6 @@ export function rewriteOcPropertiesDict(
   return ocDict.replace(/>>\s*$/, ` /D << ${newOffStr} >> >>`);
 }
 
-function findPrevStartXref(text: string): number | null {
-  const matches = [...text.matchAll(/startxref\s+(\d+)/g)];
-  const last = matches.at(-1)?.[1];
-  if (!last) return null;
-  const parsed = Number.parseInt(last, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function findTrailerSize(text: string, minSize: number): number {
-  const matches = [...text.matchAll(/\/Size\s+(\d+)/g)];
-  let maxSize = minSize;
-  for (const m of matches) {
-    const val = Number.parseInt(m[1] ?? "0", 10);
-    if (Number.isFinite(val) && val > maxSize) maxSize = val;
-  }
-  return maxSize;
-}
-
 /**
  * Appends a valid PDF incremental update for a single modified object so original
  * byte offsets, `startxref`, and `/Prev` remain exact (#500, #501).
@@ -122,14 +106,11 @@ export function appendIncrementalObjectUpdate(
   objNum: number,
   generationNum: number,
   updatedBody: string,
-  rootObjNum: number,
-  rootGeneration = 0,
+  { trailer, size, generations }: ReturnType<typeof readIncrementalSource>,
 ): Uint8Array {
-  const text = decodeRawLatin1(originalBytes);
-  const prevXref = findPrevStartXref(text);
   const trimmedBody = updatedBody.trim();
-
-  if (prevXref === null) {
+  if (trailer.prevXref < 0) {
+    const text = decodeRawLatin1(originalBytes);
     // Fallback for headerless synthetic PDF snippets without xref/startxref (e.g. unit fixtures).
     const objRegex = new RegExp(
       `((?:^|\\r|\\n)${objNum}\\s+${generationNum}\\s+obj\\b)[\\s\\S]*?(endobj)`,
@@ -155,18 +136,9 @@ export function appendIncrementalObjectUpdate(
   const objOffset = originalBytes.byteLength + sep.length;
   const objBlock = `${sep}${objNum} ${generationNum} obj\n${trimmedBody}\nendobj\n`;
   const xrefOffset = originalBytes.byteLength + objBlock.length;
-  const size = findTrailerSize(text, objNum + 1);
-  const offStr = String(objOffset).padStart(10, "0");
-  const genStr = String(generationNum).padStart(5, "0");
-  const xref =
-    objNum === 0
-      ? `xref\n0 1\n${offStr} ${genStr} n \n`
-      : `xref\n0 1\n0000000000 65535 f \n${objNum} 1\n${offStr} ${genStr} n \n`;
-  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} ${rootGeneration} R /Prev ${prevXref} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  const suffix = encodeRawLatin1(objBlock + xref + trailer);
-
-  const out = new Uint8Array(originalBytes.byteLength + suffix.byteLength);
-  out.set(originalBytes, 0);
-  out.set(suffix, originalBytes.byteLength);
-  return out;
+  const xref = buildClassicTrailer(new Map([[objNum, objOffset]]), generations, xrefOffset, {
+    ...trailer,
+    size,
+  });
+  return concatBytes([originalBytes, encodeRawLatin1(objBlock), xref]);
 }

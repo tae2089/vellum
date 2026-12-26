@@ -2,12 +2,17 @@ import { VellumError } from "./errors.js";
 import type { FormBuilderFieldType, FormFieldDraft } from "./form-builder.js";
 import { resolveOrderedPageObjNums, resolvePageGeometry } from "./form-pdf-geometry.js";
 import { appendAcroFormFieldsToPdf } from "./form-pdf-writer.js";
-import { assertPdfObjectNumber, readPdfForRewrite, xrefReference } from "./pdf-classic-xref.js";
+import {
+  assertPdfObjectNumber,
+  buildClassicTrailer,
+  conversionMetadata,
+  readPdfForRewrite,
+  xrefReference,
+} from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import { parseXfaXml, type XfaFieldItem, type XfaFieldType } from "./xfa-parser.js";
 import { extractAllXfaXmlFromPdf } from "./xfa-writer.js";
 
@@ -53,7 +58,7 @@ function readXfaSource(pdfBytes: Uint8Array) {
       decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
     );
   }
-  return { objects, rootObjNum, objMap };
+  return { objects, rootObjNum, objMap, metadata: conversionMetadata(fields, objects) };
 }
 
 function readExistingPageSizes({
@@ -102,7 +107,7 @@ function writeRewrittenObj(
 }
 
 function stripXfaAndAppendPages(
-  { rootObjNum, objMap, objects }: ReturnType<typeof readXfaSource>,
+  { rootObjNum, objMap, objects, metadata }: ReturnType<typeof readXfaSource>,
   extraPages: number,
   extraSize: PageSize,
 ): Uint8Array {
@@ -140,7 +145,13 @@ function stripXfaAndAppendPages(
     cursor += buf.byteLength;
   }
 
-  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, 0, offsets, cursor, generations));
+  chunks.push(
+    buildClassicTrailer(offsets, generations, cursor, {
+      size: maxId + 1,
+      rootRef: xrefReference(rootObjNum, generations),
+      ...metadata,
+    }),
+  );
   return concatBytes(chunks);
 }
 
