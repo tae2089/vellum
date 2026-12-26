@@ -302,6 +302,8 @@ export interface EngineOptions {
   assetsPath?: string;
   /** Base URL/path containing fonts.json and webfont files for on-demand substitution. */
   customFontUrl?: string;
+  /** Optional host allowlist of fonts.json entry IDs and expected SHA-256 hex digests. */
+  fontIntegrity?: Readonly<Record<string, string>>;
   /** Disable generic browser/system font fallback when custom fonts are configured. */
   disableBrowserFontSubstitution?: boolean;
   /** Optional password for encrypted PDFs. */

@@ -168,6 +168,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.wasmBaseUrl,
           request.assetIntegrity,
           request.customFontUrl,
+          request.fontIntegrity,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "init", engineVersion });
         return;

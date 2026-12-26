@@ -1,4 +1,5 @@
 import type { Annotation } from "../../annotation-types.js";
+import { appendFontWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -165,15 +166,19 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
+    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
     const wb = await parseXlsxOffThread(source.bytes, source.fileName, options);
     check();
     let nextFont: string | undefined;
+    let fontWarnings: string[] | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
+        ...(integrity ? [integrity] : []),
       );
       check();
+      fontWarnings = loaded.warnings;
       nextFont = loaded.familyMap.get("sans-serif");
     }
 
@@ -201,6 +206,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       outline,
       ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
     };
+    appendFontWarnings(info, fontWarnings);
     check.commit(() => {
       this.searchPolicy = options.trustedTypesPolicy;
       this.bitmapCache.dispose();

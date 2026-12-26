@@ -236,6 +236,10 @@ export const koMessages: VellumMessages = {
     signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
     noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
     documentWarningMessages: {
+      [documentWarnings.fontIntegrity]:
+        "일부 사용자 지정 글꼴을 검증하지 못해 건너뛰었습니다. 대체 글꼴이 사용되거나 일부 글자가 표시되지 않을 수 있습니다.",
+      [documentWarnings.fontIntegrityFallback]:
+        "일부 사용자 지정 글꼴을 검증하지 못해 검증된 대체 글꼴을 선택했습니다.",
       [documentWarnings.pdfMissingFont]:
         "PDF 글꼴 “{font}”의 대체 글꼴을 찾지 못해 일부 글자가 표시되지 않을 수 있습니다.",
       [documentWarnings.ifcEntity]: "IFC 항목을 끝까지 읽지 못해 모델 일부가 누락될 수 있습니다.",

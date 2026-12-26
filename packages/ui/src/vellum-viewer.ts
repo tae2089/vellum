@@ -87,6 +87,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     DEFAULT_MAX_CACHED_PAGES;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
   @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
+  @property({ attribute: false }) fontIntegrity?: Readonly<Record<string, string>>;
   @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
   disableBrowserFontSubstitution = false;
   @property({ type: String, attribute: "file-accept" }) fileAccept = "";

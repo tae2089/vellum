@@ -1,30 +1,47 @@
-import { missingPdfFontWarning } from "../document-warnings.js";
+import { documentWarnings, missingPdfFontWarning } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import { type PdfFace, readPdfFace } from "./pdfium-font-data.js";
 import { isKoreanFamily, loadPdfiumFonts, type PdfiumFontSet } from "./pdfium-fonts.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const utf8 = new TextDecoder();
-const missingByModule = new WeakMap<PdfiumModule, Set<string>>();
+interface FontDiagnostics {
+  missing: Set<string>;
+  integrityWarning: boolean;
+  usedSubstitution: boolean;
+}
+const diagnosticsByModule = new WeakMap<PdfiumModule, FontDiagnostics>();
 
 /** Keep the previous document's diagnostics when preparing its replacement fails. */
 export function withFontWarnings<T>(pdfium: PdfiumModule, open: () => T): T {
-  const missing = missingByModule.get(pdfium);
-  if (!missing) return open();
-  const previous = Array.from(missing);
-  missing.clear();
+  const diagnostics = diagnosticsByModule.get(pdfium);
+  if (!diagnostics) return open();
+  const { missing, usedSubstitution } = diagnostics;
+  diagnostics.missing = new Set();
+  diagnostics.usedSubstitution = false;
   try {
     return open();
   } catch (error) {
-    missing.clear();
-    for (const name of previous) missing.add(name);
+    diagnostics.missing = missing;
+    diagnostics.usedSubstitution = usedSubstitution;
     throw error;
   }
 }
 
 export function pdfFontWarnings(pdfium: PdfiumModule): string[] {
-  return Array.from(missingByModule.get(pdfium) ?? [], missingPdfFontWarning);
+  const diagnostics = diagnosticsByModule.get(pdfium);
+  if (!diagnostics) return [];
+  const warnings = Array.from(diagnostics.missing, missingPdfFontWarning);
+  if (diagnostics.integrityWarning) {
+    warnings.push(
+      diagnostics.usedSubstitution
+        ? documentWarnings.fontIntegrityFallback
+        : documentWarnings.fontIntegrity,
+    );
+  }
+  return warnings;
 }
 
 function requestedName(pdfium: PdfiumModule, ptr: number) {
@@ -58,14 +75,18 @@ const hangulCharset = 129;
 function bindMapper(
   pdfium: PdfiumModule,
   catalog: PdfiumFontSet | undefined,
-  missing: Set<string>,
+  diagnostics: FontDiagnostics,
   faces: PdfFace[],
 ) {
+  const onSubstitution = () => {
+    diagnostics.usedSubstitution = true;
+  };
   const lookup = (facePtr: number, charset: number) => {
     const name = requestedName(pdfium, facePtr);
     const isKorean = charset === hangulCharset || charset === 130 || isKoreanFamily(name);
-    const font = catalog?.match(name, isKorean);
+    const font = catalog?.match(name, isKorean, onSubstitution);
     const handle = font ? faces.findIndex((f) => f.font === font) + 1 : 0;
+    const { missing } = diagnostics;
     if (!handle && isKorean && name && missing.size < 32) missing.add(name);
     return handle;
   };
@@ -143,9 +164,12 @@ function bindMapper(
   }
 }
 
-export async function installPdfFonts(pdfium: PdfiumModule, url?: string) {
+export async function installPdfFonts(
+  pdfium: PdfiumModule,
+  url?: string,
+  fontIntegrity?: FontIntegrity,
+) {
   if (!pdfium._FPDF_SetSystemFontInfo || !pdfium.addFunction || !pdfium.removeFunction) return;
-  const missing = new Set<string>();
   const faces: PdfFace[] = [];
   let catalog: PdfiumFontSet | undefined;
   if (url) {
@@ -163,15 +187,21 @@ export async function installPdfFonts(pdfium: PdfiumModule, url?: string) {
           return true;
         },
         (font) => faces.some((face) => face.font === font && face.hangul),
+        fontIntegrity,
       );
     } finally {
       clearTimeout(timer);
     }
   }
-  const unregister = bindMapper(pdfium, catalog, missing, faces);
-  missingByModule.set(pdfium, missing);
+  const diagnostics: FontDiagnostics = {
+    missing: new Set(),
+    integrityWarning: catalog?.hasIntegrityWarning ?? (!!fontIntegrity && url === ""),
+    usedSubstitution: false,
+  };
+  const unregister = bindMapper(pdfium, catalog, diagnostics, faces);
+  diagnosticsByModule.set(pdfium, diagnostics);
   return () => {
     unregister();
-    if (missingByModule.get(pdfium) === missing) missingByModule.delete(pdfium);
+    if (diagnosticsByModule.get(pdfium) === diagnostics) diagnosticsByModule.delete(pdfium);
   };
 }

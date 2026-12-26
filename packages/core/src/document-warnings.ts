@@ -1,8 +1,13 @@
 import { sanitizeDisplayName } from "./display-name-policy.js";
 import type { VellumUiMessages } from "./i18n.js";
+import type { DocumentInfo } from "./types.js";
 
 /** Stable SDK messages for partial imports. Keep document contents out of warnings. */
 export const documentWarnings = {
+  fontIntegrity:
+    "Some custom fonts could not be verified and were skipped. A substitute may be used or text may be missing.",
+  fontIntegrityFallback:
+    "Some custom fonts could not be verified. A verified substitute was selected.",
   pdfMissingFont: "No substitute is available for the PDF font “{font}”. Some text may be missing.",
   dicomMetadata: "Some DICOM metadata could not be read.",
   dicomFrameCount: "The number of DICOM frames differs from the declared count.",
@@ -16,6 +21,21 @@ export const documentWarnings = {
   gltfGeometry: "Some glTF geometry was skipped because the mesh data is incomplete.",
   gltfImages: "The glTF model references external images that are unavailable.",
 } as const;
+
+/** Keep loader diagnostics private. A new array signals newly discovered HWP warnings. */
+export function appendFontWarnings(info: DocumentInfo, warnings?: readonly string[]): void {
+  if (!warnings?.length) return;
+  const additions = new Set<string>();
+  for (const warning of warnings) {
+    if (
+      warning !== documentWarnings.fontIntegrity &&
+      warning !== documentWarnings.fontIntegrityFallback
+    )
+      continue;
+    if (!info.warnings?.includes(warning)) additions.add(warning);
+  }
+  if (additions.size) info.warnings = [...(info.warnings ?? []), ...additions];
+}
 
 const [fontPrefix, fontSuffix] = documentWarnings.pdfMissingFont.split("{font}");
 

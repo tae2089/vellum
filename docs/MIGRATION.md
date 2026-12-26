@@ -78,6 +78,45 @@ encountered since opening the PDF, as of the last document information update.
 Check later pages separately when using progressive loading. Reopen a saved PDF
 to refresh the list after deleting pages.
 
+### Checking custom font files before registration
+
+For a controlled deployment, calculate SHA-256 on each approved file, for
+example with `shasum -a 256 korean.ttf`. Keep those 64 hexadecimal digits in
+the host application's reviewed release configuration. Key them by the exact
+case-sensitive `id` in `fonts.json`. Include separate IDs for every weight,
+style and fallback you want to allow. The SDK ignores hashes supplied by the
+downloaded manifest.
+
+```ts
+import "@vellum/ui/viewer";
+import { approvedKoreanSha256 } from "./release-config.js";
+
+const viewer = document.querySelector("vellum-viewer")!;
+viewer.customFontUrl = "/fonts/2026-12";
+viewer.fontIntegrity = { korean: approvedKoreanSha256 };
+await viewer.loadDocument("/sample.pdf");
+```
+
+Pass the same options to `VellumEngine`, or pass `fontIntegrity` to
+`new WebFontLoader({ fontIntegrity })`. The viewer accepts a JavaScript property.
+Omit the map to keep the previous behavior. An empty map allows no custom files.
+A supplied map requires a matching digest for each selected file. The check
+runs on cached bytes too. It uses [Web Crypto](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/digest)
+and skips files when verification is unavailable, including in insecure contexts.
+
+The PDF Worker and the DOCX, XLSX, PPTX and HWP adapters skip rejected bytes.
+Check `DocumentInfo.warnings` or the viewer's warning banner to see whether a
+verified substitute was selected. Otherwise expect a generic browser font
+or missing text. HWP can report a warning on its first render. Verified web
+fonts use distinct CSS names. Use the returned `familyMap` for custom rendering.
+Existing host and browser registrations remain under their original names.
+
+When replacing a font, review the new bytes, update the digest and publish the
+manifest and files under a new versioned directory. Switch the map and URL
+together before reopening the document. A change to the map alone rechecks
+the existing cache and can reject the old file. It does not refresh the
+manifest, force an HTTP download or alter an already open document.
+
 ### Shared Office Worker lifetime
 
 Call `setOfficeWorkerIdleTimeout(30_000)` from `@vellum/core` to release the shared

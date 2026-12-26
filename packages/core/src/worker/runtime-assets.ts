@@ -1,5 +1,6 @@
 import { type AssetIntegrityMap, verifiedAsset } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import { workerScriptUrl } from "./script-approval.js";
 
@@ -24,6 +25,10 @@ export async function importRuntime<T>(
   }
 }
 
+function sortedDigests(integrity: AssetIntegrityMap) {
+  return Object.entries(integrity).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /** One initialization per Worker. Never reuse a module under a different asset policy. */
 export class RuntimeInit {
   private current?: { key: string; promise: Promise<string> };
@@ -33,11 +38,14 @@ export class RuntimeInit {
     integrity: AssetIntegrityMap | undefined,
     load: () => Promise<string>,
     customFontUrl?: string,
+    fontIntegrity?: FontIntegrity,
   ): Promise<string> {
     const key = JSON.stringify([
       base,
       customFontUrl,
-      Object.entries(integrity ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      sortedDigests(integrity ?? {}),
+      // An empty font allowlist excludes every entry. Omission keeps legacy behavior.
+      fontIntegrity && sortedDigests(fontIntegrity),
     ]);
     if (this.current) {
       if (key === this.current.key) return this.current.promise;

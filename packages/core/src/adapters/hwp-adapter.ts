@@ -1,3 +1,4 @@
+import { appendFontWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import {
   defaultWebFontLoader,
@@ -113,6 +114,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   private pages: PageInfo[] = [];
   private loaded = false;
   private customFontUrl: string | null = null;
+  private fontIntegrity?: EngineOptions["fontIntegrity"];
+  private documentInfo?: DocumentInfo;
   private disableBrowserFontSubstitution = false;
 
   constructor(
@@ -150,6 +153,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
+    const fontUrl = options.customFontUrl ?? null;
     return this.requests.open(
       options,
       this.workerClient,
@@ -165,7 +170,9 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
       (worker, info) => {
         this.workerClient = worker;
         this.pages = info.pages;
-        this.customFontUrl = options.customFontUrl ?? null;
+        this.documentInfo = info;
+        this.customFontUrl = fontUrl;
+        this.fontIntegrity = integrity;
         this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
         this.loaded = true;
       },
@@ -193,9 +200,14 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     if (!current()) return;
     if (this.customFontUrl) {
       const families = extractSvgFontFamilies(svg);
-      const loadedFonts = await this.fontLoader.loadFontsForDocument(families, this.customFontUrl);
+      const loadedFonts = await this.fontLoader.loadFontsForDocument(
+        families,
+        this.customFontUrl,
+        ...(this.fontIntegrity ? [this.fontIntegrity] : []),
+      );
       if (!current()) return;
-      if (loadedFonts.loadedAssets.length > 0) {
+      if (this.documentInfo) appendFontWarnings(this.documentInfo, loadedFonts.warnings);
+      if (loadedFonts.loadedAssets.length || loadedFonts.familyMap.size) {
         svg = rewriteSvgWithWebFonts(
           svg,
           loadedFonts.familyMap,
@@ -264,6 +276,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     this.loaded = false;
     this.pages = [];
     this.customFontUrl = null;
+    this.fontIntegrity = undefined;
+    this.documentInfo = undefined;
     this.disableBrowserFontSubstitution = false;
     this.requests.dispose(this.workerClient);
   }

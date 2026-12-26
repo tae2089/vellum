@@ -7,6 +7,7 @@ interface RuntimeClient {
     policy?: EngineOptions["trustedTypesPolicy"],
     integrity?: EngineOptions["assetIntegrity"],
     customFontUrl?: string,
+    fontIntegrity?: EngineOptions["fontIntegrity"],
   ): Promise<string>;
 }
 
@@ -21,19 +22,27 @@ export function initDocumentWorker(worker: RuntimeClient, base: string, options:
 /** A relative font directory belongs to the app URL, not the Worker chunk. */
 export function initPdfWorker(worker: RuntimeClient, base: string, options: EngineOptions) {
   const url = options.customFontUrl?.trim();
-  if (!url) return initDocumentWorker(worker, base, options);
-  let directory: string;
+  const { fontIntegrity } = options;
+  if (!url && !fontIntegrity) return initDocumentWorker(worker, base, options);
+  let directory: string | undefined;
   try {
-    directory = new URL(url, typeof location === "undefined" ? "http://localhost/" : location.href)
-      .href;
+    if (url) {
+      directory = new URL(
+        url,
+        typeof location === "undefined" ? "http://localhost/" : location.href,
+      ).href;
+    }
   } catch {
-    return initDocumentWorker(worker, base, options);
+    if (!fontIntegrity) return initDocumentWorker(worker, base, options);
+    // Distinguish a failed manifest URL from a host that did not request custom fonts.
+    directory = "";
   }
   return worker.init(
     base,
     options.trustedTypesPolicy,
     options.assetIntegrity && { ...options.assetIntegrity },
     directory,
+    ...(fontIntegrity ? [{ ...fontIntegrity }] : []),
   );
 }
 

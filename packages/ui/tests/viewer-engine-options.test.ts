@@ -13,6 +13,37 @@ const email = new File(
 );
 
 describe("Viewer policies (#1637)", () => {
+  it("takes font digests only from the viewer property at the start of each load (#1146)", async () => {
+    const viewer = new VellumViewerElement();
+    expect(VellumViewerElement.observedAttributes).not.toContain("font-integrity");
+    expect(VellumViewerElement.observedAttributes).not.toContain("fontintegrity");
+    viewer.customFontUrl = "/fonts";
+    const engine = createViewerEngine(viewer);
+    const adapter = new EmailDocumentAdapter();
+    const capture = vi.spyOn(adapter, "load");
+    engine.registerAdapter(adapter);
+    try {
+      const digest = "a".repeat(64);
+      const map = { "sample.ttf": digest };
+      viewer.fontIntegrity = map;
+      const first = engine.load(email);
+      map["sample.ttf"] = "b".repeat(64);
+      viewer.fontIntegrity = {};
+      await first;
+      await engine.load(email);
+      viewer.fontIntegrity = undefined;
+      await engine.load(email);
+      expect(capture.mock.calls.map(([, options]) => options.fontIntegrity)).toEqual([
+        { "sample.ttf": digest },
+        {},
+        undefined,
+      ]);
+      expect(capture.mock.calls[0][1].customFontUrl).toBe("/fonts");
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it("honors author restriction even before the next render", async () => {
     const viewer = new VellumViewerElement();
     viewer.initEngine();
