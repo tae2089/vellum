@@ -122,7 +122,9 @@ function start(thread: Worker, source: Source, deferred: boolean, signal?: Abort
       else if (data?.kind === "listed" && deferred) finish(data.value);
       else if (
         data?.kind === "error" &&
-        (data.code === "PDF_DATA_LIMIT_EXCEEDED" || data.code === "PDF_ATTACHMENT_LIMIT_EXCEEDED")
+        (data.code === "PDF_STRUCTURE_LIMIT_EXCEEDED" ||
+          data.code === "PDF_DATA_LIMIT_EXCEEDED" ||
+          data.code === "PDF_ATTACHMENT_LIMIT_EXCEEDED")
       ) {
         finish(
           new VellumError(data.code, "PDF data exceeds the processing limit.", {

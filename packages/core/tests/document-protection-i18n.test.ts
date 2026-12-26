@@ -127,6 +127,15 @@ describe("Document protection messages (#1103)", () => {
     expect(enMessages.errors.PDF_METADATA_FAILED).toMatch(/layers.*attachments.*still view/);
   });
 
+  it("explains that deep PDF structures stop processing without altering the file (#1332)", () => {
+    expect(koMessages.errors.PDF_STRUCTURE_LIMIT_EXCEEDED).toMatch(
+      /PDF 구조.*깊어.*원본 파일.*변경되지/,
+    );
+    expect(enMessages.errors.PDF_STRUCTURE_LIMIT_EXCEEDED).toMatch(
+      /PDF structure.*deeply nested.*original file.*unchanged/,
+    );
+  });
+
   it("explains why a PDF object or XFA form data limit stops the operation (#1324)", () => {
     const ko = koMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
     const en = enMessages.errors.PDF_DATA_LIMIT_EXCEEDED;

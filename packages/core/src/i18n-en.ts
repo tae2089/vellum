@@ -41,6 +41,8 @@ export const enMessages: VellumMessages = {
       "The attachment list is unavailable because this PDF contains more than 256 files.",
     PDF_METADATA_FAILED:
       "PDF layers and attachments could not be read. You can still view the document.",
+    PDF_STRUCTURE_LIMIT_EXCEEDED:
+      "The operation stopped because the PDF structure is too deeply nested. The original file is unchanged.",
     PDF_DATA_LIMIT_EXCEEDED:
       "The operation stopped because PDF objects or XFA form data exceeded the processing limit.",
     HWP_PAGE_LIMIT:

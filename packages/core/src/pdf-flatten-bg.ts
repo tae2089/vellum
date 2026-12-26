@@ -2,6 +2,7 @@ import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfResourceReferences, scanPdfReferences } from "./pdf-reference-scan.js";
+import { PdfTraversal } from "./pdf-traversal.js";
 
 export type ImageBackdrop =
   { kind: "solid"; rgb: readonly [number, number, number] } | { kind: "unknown"; reason: string };
@@ -22,23 +23,31 @@ function getInflatedStreamText(obj: ParsedIndirectObject): string | null {
   return buf ? decodeRawLatin1(buf) : null;
 }
 
-function addContentRefsFromVal(
-  val: string,
+function addPageContents(
+  page: string,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
   out: Set<number>,
-  visited: Set<number>,
+  traversal: PdfTraversal,
 ): void {
-  for (const { objectNumber: id } of scanPdfReferences(val)) {
-    if (visited.has(id)) continue;
-    visited.add(id);
+  const value =
+    /\/Contents\s*\[([\s\S]*?)\]/.exec(page)?.[1] ||
+    /\/Contents\s+(\d+\s+\d+\s+R)\b/.exec(page)?.[1];
+  if (!value) return;
+  // Keep painting order across indirect arrays. The first /Contents reference
+  // is depth one, and siblings resume the same iterator at the same depth.
+  const stack = [scanPdfReferences(value)];
+  while (stack.length) {
+    const ref = stack[stack.length - 1].next();
+    if (ref.done) {
+      stack.pop();
+      continue;
+    }
+    const id = ref.value.objectNumber;
+    if (!traversal.enter(id, stack.length)) continue;
     const target = objMap.get(id);
     if (!target) continue;
-    const sp = splitObjectStream(target.bodyBytes);
-    if (sp) {
-      out.add(id);
-    } else {
-      addContentRefsFromVal(decodeRawLatin1(target.bodyBytes), objMap, out, visited);
-    }
+    if (splitObjectStream(target.bodyBytes)) out.add(id);
+    else stack.push(scanPdfReferences(decodeRawLatin1(target.bodyBytes)));
   }
 }
 
@@ -50,7 +59,7 @@ export function collectContentStreamIds(
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
 ): Set<number> {
   const out = new Set<number>();
-  const visited = new Set<number>();
+  const traversal = new PdfTraversal();
   for (const [id, obj] of objMap.entries()) {
     const dict = getObjDict(obj);
     if (/\/Subtype\s*\/Form\b/.test(dict) && splitObjectStream(obj.bodyBytes)) {
@@ -58,13 +67,7 @@ export function collectContentStreamIds(
       continue;
     }
     if (!/\/Type\s*\/Page\b/.test(dict) || /\/Type\s*\/Pages\b/.test(dict)) continue;
-    const arr = /\/Contents\s*\[([\s\S]*?)\]/.exec(dict)?.[1];
-    if (arr) {
-      addContentRefsFromVal(arr, objMap, out, visited);
-      continue;
-    }
-    const single = /\/Contents\s+(\d+\s+\d+\s+R)\b/.exec(dict)?.[1];
-    if (single) addContentRefsFromVal(single, objMap, out, visited);
+    addPageContents(dict, objMap, out, traversal);
   }
   return out;
 }
@@ -143,13 +146,7 @@ function readPageContentText(
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
 ): string | null {
   const ids = new Set<number>();
-  const visited = new Set<number>();
-  const arr = /\/Contents\s*\[([\s\S]*?)\]/.exec(pageDict)?.[1];
-  if (arr) addContentRefsFromVal(arr, objMap, ids, visited);
-  else {
-    const single = /\/Contents\s+(\d+\s+\d+\s+R)\b/.exec(pageDict)?.[1];
-    if (single) addContentRefsFromVal(single, objMap, ids, visited);
-  }
+  addPageContents(pageDict, objMap, ids, new PdfTraversal());
   const parts: string[] = [];
   for (const id of ids) {
     const obj = objMap.get(id);

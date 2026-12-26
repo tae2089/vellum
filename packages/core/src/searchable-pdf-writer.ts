@@ -4,6 +4,7 @@ import { concatBytes } from "./pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
 import {
   buildIdentityToUnicodeCmap,
   buildInvisibleOcrTextStream,
@@ -63,11 +64,11 @@ function walkPageTree(
   objNum: number,
   objMap: ReadonlyMap<number, string>,
   out: OrderedPageMeta[],
-  visited: Set<number>,
+  visited: PdfTraversal,
+  depth: number,
   inherited: InheritedPageGeom,
 ): void {
-  if (visited.has(objNum)) return;
-  visited.add(objNum);
+  if (!visited.enter(objNum, depth)) return;
   const body = objMap.get(objNum);
   if (!body) return;
   const next: InheritedPageGeom = {
@@ -76,9 +77,10 @@ function walkPageTree(
     rotation: parsePdfRotate(body) ?? inherited.rotation,
   };
   if (/\/Type\s*\/Pages\b/.test(body)) {
-    const kids = /\/Kids\s*\[([\s\S]*?)\]/.exec(body)?.[1];
+    const kids = resolveKidsArrayBody(body, objMap);
     if (!kids) return;
-    for (const child of pdfReferenceNumbers(kids)) walkPageTree(child, objMap, out, visited, next);
+    for (const child of pdfReferenceNumbers(kids))
+      walkPageTree(child, objMap, out, visited, depth + 1, next);
     return;
   }
   if (/\/Type\s*\/Page\b(?!s)/.test(body)) {
@@ -96,8 +98,8 @@ export function resolveOrderedPages(
 ): OrderedPageMeta[] {
   const pages: OrderedPageMeta[] = [];
   const rootBody = objMap.get(rootObjNum) ?? "";
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R/.exec(rootBody)?.[1];
-  if (pagesRef) walkPageTree(Number.parseInt(pagesRef, 10), objMap, pages, new Set(), {});
+  const pagesRef = resolvePagesRoot(rootBody);
+  if (pagesRef) walkPageTree(pagesRef, objMap, pages, new PdfTraversal(), 1, {});
   if (pages.length === 0) {
     for (const [objNum, body] of objMap) {
       if (/\/Type\s*\/Page\b(?!s)/.test(body)) {
