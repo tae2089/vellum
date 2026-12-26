@@ -1,4 +1,12 @@
+import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import {
+  type GltfAccessorLike,
+  type GltfBufferViewLike,
+  readGltfIndices,
+  readGltfPositions,
+  validateGltfExtensions,
+} from "./model3d-gltf-accessors.js";
 import {
   assert3dLimits,
   buildMeshBounds,
@@ -35,21 +43,6 @@ interface GltfBuffer {
   byteLength?: number;
 }
 
-interface GltfBufferView {
-  buffer: number;
-  byteOffset?: number;
-  byteLength: number;
-  byteStride?: number;
-}
-
-interface GltfAccessor {
-  bufferView: number;
-  byteOffset?: number;
-  componentType: number;
-  count: number;
-  type: string;
-}
-
 interface GltfPrimitive {
   attributes?: Record<string, number>;
   indices?: number;
@@ -57,9 +50,10 @@ interface GltfPrimitive {
 
 interface GltfDocument {
   asset?: { version?: string };
+  extensionsRequired?: string[];
   buffers?: GltfBuffer[];
-  bufferViews?: GltfBufferView[];
-  accessors?: GltfAccessor[];
+  bufferViews?: GltfBufferViewLike[];
+  accessors?: GltfAccessorLike[];
   meshes?: Array<{ primitives?: GltfPrimitive[] }>;
   nodes?: GltfNode[];
   scene?: number;
@@ -95,57 +89,18 @@ function resolveGltfBuffers(
       resolved.push(inline);
       continue;
     }
-    resolved.push(externalBuffers?.[buf.uri] ?? binChunk ?? new Uint8Array(0));
+    const ext = externalBuffers?.[buf.uri];
+    if (ext) {
+      resolved.push(ext);
+      continue;
+    }
+    if (binChunk) {
+      resolved.push(binChunk);
+      continue;
+    }
+    throw new VellumError("DOCUMENT_OPEN_FAILED", `Missing external glTF buffer: "${buf.uri}".`);
   }
   return resolved;
-}
-
-function readPositions(
-  accessor: GltfAccessor,
-  views: readonly GltfBufferView[],
-  buffers: readonly Uint8Array[],
-): Vec3[] {
-  const view = views[accessor.bufferView];
-  if (!view) return [];
-  const raw = buffers[view.buffer];
-  if (!raw) return [];
-  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  const stride = view.byteStride && view.byteStride >= 12 ? view.byteStride : 12;
-  const base = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-  const out: Vec3[] = [];
-  for (let i = 0; i < accessor.count; i++) {
-    const off = base + i * stride;
-    if (off + 12 > raw.byteLength) break;
-    out.push([
-      dv.getFloat32(off, true),
-      dv.getFloat32(off + 4, true),
-      dv.getFloat32(off + 8, true),
-    ]);
-  }
-  return out;
-}
-
-function readIndices(
-  accessor: GltfAccessor,
-  views: readonly GltfBufferView[],
-  buffers: readonly Uint8Array[],
-): number[] {
-  const view = views[accessor.bufferView];
-  if (!view) return [];
-  const raw = buffers[view.buffer];
-  if (!raw) return [];
-  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  const base = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-  const compSize = accessor.componentType === 5125 ? 4 : accessor.componentType === 5123 ? 2 : 1;
-  const indices: number[] = [];
-  for (let i = 0; i < accessor.count; i++) {
-    const off = base + i * compSize;
-    if (off + compSize > raw.byteLength) break;
-    if (compSize === 4) indices.push(dv.getUint32(off, true));
-    else if (compSize === 2) indices.push(dv.getUint16(off, true));
-    else indices.push(dv.getUint8(off));
-  }
-  return indices;
 }
 
 function appendPrimitive(
@@ -163,7 +118,7 @@ function appendPrimitive(
   const posAcc = accessors[posIdx];
   if (!posAcc) return;
   const baseVertex = vertices.length;
-  const pts = readPositions(posAcc, views, buffers);
+  const pts = readGltfPositions(posAcc, views, buffers);
   // Push iteratively to avoid call-stack overflow on large meshes (300k+ verts, #805).
   for (const pt of pts) {
     vertices.push(worldMatrix === IDENTITY_MAT4 ? pt : transformVec3(pt, worldMatrix));
@@ -172,7 +127,7 @@ function appendPrimitive(
 
   if (prim.indices !== undefined) {
     const idxAcc = accessors[prim.indices];
-    const indices = idxAcc ? readIndices(idxAcc, views, buffers) : [];
+    const indices = idxAcc ? readGltfIndices(idxAcc, views, buffers) : [];
     for (let i = 0; i + 2 < indices.length; i += 3) {
       faces.push([
         baseVertex + (indices[i] ?? 0),
@@ -227,6 +182,7 @@ function buildMeshFromGltf(
   binChunk: Uint8Array | null,
   externalBuffers?: Record<string, Uint8Array>,
 ): Mesh3d {
+  validateGltfExtensions(doc.extensionsRequired);
   const buffers = resolveGltfBuffers(doc, binChunk, externalBuffers);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
