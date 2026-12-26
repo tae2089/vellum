@@ -132,6 +132,13 @@
 - 기본 메시지 번들(`ko` / `en`)은 [i18n.ts](../packages/core/src/i18n.ts)에서 제공하며, 호스트 앱은 `getMessages(locale, overrides)`로 문구를 확장·오버라이드할 수 있습니다.
 - UI 및 에러 안내 문구를 새로 추가할 때는 `koMessages`와 `enMessages` 양쪽에 함께 추가합니다.
 
+### 문서 보호 경고와 확인·취소 문구 검토 (#1103)
+
+1. 새 경고와 관련 동작의 키를 `VellumUiMessages`, [한국어 번들](../packages/core/src/i18n-ko.ts), [영어 번들](../packages/core/src/i18n-en.ts)에 추가합니다. [번들 검사](../packages/core/tests/document-protection-i18n.test.ts)의 `PROTECTION_KEYS`에도 같은 키를 등록합니다. 키를 바꾸거나 제거할 때도 이 목록을 함께 갱신합니다.
+2. `pnpm exec vitest run packages/core/tests/document-protection-i18n.test.ts`로 누락과 공백을 검사합니다. `{count}` 같은 치환 변수는 언어에 따라 순서를 바꿀 수 있지만 이름과 등장 횟수는 같아야 합니다. 실패하면 `ko.signedSaveConfirm`처럼 표시된 언어와 키로 해당 번들을 찾습니다. 테스트에는 기본 번들과 합성 문구만 사용하며 실제 문서나 사용자 입력은 넣지 않습니다.
+3. 두 언어를 나란히 읽고 확인 시 바뀌는 대상과 범위, 되돌릴 수 있는지, 확인하지 못한 사항이 같은 의미인지 검토합니다. 서명된 문서 저장 시 기존 서명이 무효가 되는 점과 미적용 마스킹을 둔 채 저장하면 원문이 남는 점을 각각 명확히 안내해야 합니다.
+4. 확인과 취소의 의미를 버튼 문구와 함께 검토합니다. 일괄 변경을 거절하면 변경 사항이 처리되지만, 확인 창에서 취소하면 이번 작업을 실행하지 않고 기존 편집 상태를 유지한다는 차이가 두 언어에서 분명해야 합니다.
+
 ---
 
 ## 10. 커밋 컨벤션 (Conventional Commits)
