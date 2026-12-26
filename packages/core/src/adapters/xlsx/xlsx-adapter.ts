@@ -19,7 +19,6 @@ import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.j
 import { isZipBuffer } from "../office-zip.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
 import {
-  bucketXlsxCellsByPage,
   buildXlsxPageSpans,
   computeXlsxGridLayout,
   renderXlsxSheetToCanvas,
@@ -42,6 +41,54 @@ interface SheetPageState {
   spans: TextSpan[] | null;
   links: PageLink[] | null;
   fullText: string | null;
+}
+
+function computeSheetPageRanges(sheet: XlsxSheet): Array<[number, number]> {
+  const totalRows = Math.max(1, sheet.rows);
+  const areaStartRow = sheet.printArea ? Math.max(0, sheet.printArea.startRow) : 0;
+  const areaEndRow = sheet.printArea ? Math.min(totalRows, sheet.printArea.endRow + 1) : totalRows;
+  // Split sheets with print settings into readable ~40-row pages while preserving 400-row pagination for plain large sheets (#213, #1711).
+  const hasPrintSettings = Boolean(sheet.printArea || sheet.manualRowBreaks?.length);
+  const rowsPerPage = hasPrintSettings ? 40 : XLSX_MAX_ROWS_PER_PAGE;
+  const breakSet = new Set(
+    (sheet.manualRowBreaks ?? []).filter((b) => b > areaStartRow && b < areaEndRow),
+  );
+  const pageRanges: Array<[number, number]> = [];
+  let cursor = areaStartRow;
+  while (cursor < areaEndRow) {
+    const autoEnd = Math.min(areaEndRow, cursor + rowsPerPage);
+    let nextBreak = autoEnd;
+    for (const brk of breakSet) {
+      if (brk > cursor && brk < nextBreak) nextBreak = brk;
+    }
+    const end = Math.max(cursor + 1, nextBreak);
+    pageRanges.push([cursor, end]);
+    cursor = end;
+  }
+  return pageRanges.length > 0 ? pageRanges : [[0, totalRows]];
+}
+
+function buildSheetPages(sheet: XlsxSheet): SheetPageState[] {
+  const pages: SheetPageState[] = [];
+  for (const [rowStart, rowEnd] of computeSheetPageRanges(sheet)) {
+    const bucketCells = [...sheet.cells.values()]
+      .filter((c) => c.row >= rowStart && c.row < rowEnd)
+      .sort((a, b) => a.row - b.row || a.col - b.col);
+    const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
+    pages.push({
+      sheet,
+      rowStart,
+      rowEnd,
+      bucketCells,
+      width: layout.width,
+      height: layout.height,
+      layout,
+      spans: null,
+      links: null,
+      fullText: null,
+    });
+  }
+  return pages;
 }
 
 export class XlsxDocumentAdapter implements DocumentAdapter {
@@ -141,27 +188,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       if (!sheet) continue;
       nextSheetStartPages.set(sIdx, nextPages.length);
       outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-      const totalRows = Math.max(1, sheet.rows);
-      const cellBuckets = bucketXlsxCellsByPage(sheet, XLSX_MAX_ROWS_PER_PAGE);
-      let sheetPageIdx = 0;
-      for (let rowStart = 0; rowStart < totalRows; rowStart += XLSX_MAX_ROWS_PER_PAGE) {
-        const rowEnd = Math.min(totalRows, rowStart + XLSX_MAX_ROWS_PER_PAGE);
-        const bucketCells = cellBuckets.get(sheetPageIdx) ?? [];
-        const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
-        nextPages.push({
-          sheet,
-          rowStart,
-          rowEnd,
-          bucketCells,
-          width: layout.width,
-          height: layout.height,
-          layout,
-          spans: null,
-          links: null,
-          fullText: null,
-        });
-        sheetPageIdx += 1;
-      }
+      nextPages.push(...buildSheetPages(sheet));
     }
 
     for (const bmp of this.bitmapCache.values()) bmp?.close();

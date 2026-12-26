@@ -1,5 +1,6 @@
 import type { DocxRun, DocxRunStyle } from "./docx-types.js";
-import { decodeXmlEntities, getXmlAttr } from "./docx-xml.js";
+import { getXmlAttr } from "./docx-xml.js";
+import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 export type ParagraphSegment = { kind: "runs"; runs: DocxRun[] } | { kind: "pageBreak" };
 
@@ -44,7 +45,7 @@ function handleInlineRunMatch(
   getCurrentRuns: () => DocxRun[],
   segments: ParagraphSegment[],
 ): void {
-  if (tag === "t") textParts.push(decodeXmlEntities(body ?? ""));
+  if (tag === "t") textParts.push(decodeXmlTextWithCdata(body ?? ""));
   else if (tag === "tab") textParts.push("\t");
   else if (tag === "noBreakHyphen") textParts.push("-");
   else if (tag === "cr") textParts.push("\n");

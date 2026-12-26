@@ -89,18 +89,6 @@ async function collectDrawingAnchors(
     : new Map<string, string>();
   const drawXml = await readZipEntryText(bytes, drawingEntry, { budget });
   const anchors: Array<{ body: string; isAbsolute: boolean }> = [
-    ...matchTagBlocks(drawXml, "xdr:twoCellAnchor").map((a) => ({
-      body: a.body,
-      isAbsolute: false,
-    })),
-    ...matchTagBlocks(drawXml, "xdr:oneCellAnchor").map((a) => ({
-      body: a.body,
-      isAbsolute: false,
-    })),
-    ...matchTagBlocks(drawXml, "xdr:absoluteAnchor").map((a) => ({
-      body: a.body,
-      isAbsolute: true,
-    })),
     ...matchTagBlocks(drawXml, "twoCellAnchor").map((a) => ({ body: a.body, isAbsolute: false })),
     ...matchTagBlocks(drawXml, "oneCellAnchor").map((a) => ({ body: a.body, isAbsolute: false })),
     ...matchTagBlocks(drawXml, "absoluteAnchor").map((a) => ({ body: a.body, isAbsolute: true })),

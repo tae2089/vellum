@@ -235,8 +235,8 @@ export function extractAnchorPicsAndShapes(
 ): void {
   const grp = firstTag(anchorBody, ["xdr:grpSp", "grpSp"]);
   const scope = grp ? grp.body : anchorBody;
-  const picBlocks = [...matchTagBlocks(scope, "xdr:pic"), ...matchTagBlocks(scope, "pic")];
-  const spBlocks = [...matchTagBlocks(scope, "xdr:sp"), ...matchTagBlocks(scope, "sp")];
+  const picBlocks = matchTagBlocks(scope, "pic");
+  const spBlocks = matchTagBlocks(scope, "sp");
   const grpXf = grp ? readGroupTransform(grp.body) : { chOffX: 0, chOffY: 0, chExtX: 0, chExtY: 0 };
   const totalCount = picBlocks.length + spBlocks.length;
 

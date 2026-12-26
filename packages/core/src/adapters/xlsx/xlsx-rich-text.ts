@@ -1,4 +1,5 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { resolveColorTag } from "./xlsx-colors.js";
 import {
   colIndexToLetters,
@@ -63,7 +64,7 @@ export function parseXlsxRichRuns(
   const runs: XlsxTextRun[] = [];
   for (const r of rBlocks) {
     const tText = matchTagBlocks(r.body, "t")
-      .map((t) => unescapeOoxmlHex(decodeXmlEntities(t.body.replace(/<[^>]+>/g, ""))))
+      .map((t) => unescapeOoxmlHex(decodeXmlTextWithCdata(t.body)))
       .join("");
     if (!tText) continue;
     const rPr = matchTagBlocks(r.body, "rPr")[0];

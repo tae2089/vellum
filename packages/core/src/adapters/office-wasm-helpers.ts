@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
   getOfficeWasmModule,
@@ -75,7 +76,12 @@ function mapWasmXlsxCells(
   let maxCol = 0;
   let usedCells = 0;
   for (const rc of rawCells) {
-    if (rc.row >= XLSX_MAX_ROWS || rc.col >= XLSX_MAX_COLS) continue;
+    if (rc.row >= XLSX_MAX_ROWS || rc.col >= XLSX_MAX_COLS) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `XLSX cell "${rc.ref}" exceeds Excel row/column limits.`,
+      );
+    }
     const style = rc.styleIndex !== undefined ? styles.xfs[rc.styleIndex] : undefined;
     const rawNumeric = rc.rawType === "n" && rc.value ? Number(rc.value) : Number.NaN;
     const value =
@@ -273,6 +279,9 @@ export function tryParseDocxStreamWithWasm(
     () => null,
   );
   if (routed.source !== "wasm" || !routed.data) return null;
+  if (routed.data.truncated) {
+    throw new VellumError("DOCUMENT_OPEN_FAILED", "DOCX blocks exceed 50000.");
+  }
   return routed.data.blocks.flatMap((b) => mapWasmDocxBlock(b, rels));
 }
 

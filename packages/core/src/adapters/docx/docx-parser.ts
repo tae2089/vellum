@@ -25,7 +25,11 @@ import {
   stripBalancedXmlTags,
   stripHiddenRevisionBlocks,
 } from "./docx-run-parser.js";
-import { parseBodySections, readDocxMediaAndCharts } from "./docx-sections.js";
+import {
+  parseBodySections,
+  readDocxMediaAndCharts,
+  resolveDocxMainPartPath,
+} from "./docx-sections.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
@@ -300,13 +304,18 @@ export async function parseDocxArchive(
   const entries = listZipEntries(bytes);
   const budget = createZipReadBudget();
   const byName = new Map(entries.map((e) => [e.name.toLowerCase(), e]));
-  const docXml = await readOptionalText(bytes, byName, "word/document.xml", budget);
+  const { docPath, relsPath } = await resolveDocxMainPartPath(bytes, byName, budget);
+  const docXml =
+    (await readOptionalText(bytes, byName, docPath, budget)) ||
+    (docPath !== "word/document.xml"
+      ? await readOptionalText(bytes, byName, "word/document.xml", budget)
+      : "");
   if (!docXml)
-    throw new VellumError("DOCUMENT_OPEN_FAILED", "Missing word/document.xml inside DOCX archive.");
+    throw new VellumError("DOCUMENT_OPEN_FAILED", `Missing ${docPath} inside DOCX archive.`);
   const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml, settingsXml] =
     await Promise.all(
       [
-        "word/_rels/document.xml.rels",
+        relsPath,
         "word/styles.xml",
         "word/numbering.xml",
         "word/comments.xml",
@@ -355,27 +364,11 @@ export async function parseDocxArchive(
   await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
   const imagePaths = collectDocxImagePaths(blocks);
   const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];
+  const loadHf = (tag: "w:headerReference" | "w:footerReference") =>
+    readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, tag, budget);
   const [fallbackH, fallbackF] = await Promise.all([
-    sections[0]?.pageSetup.headers ??
-      readDocxHeaderFooterSet(
-        bytes,
-        byName,
-        bodyXml,
-        settingsXml,
-        rels,
-        "w:headerReference",
-        budget,
-      ),
-    sections[0]?.pageSetup.footers ??
-      readDocxHeaderFooterSet(
-        bytes,
-        byName,
-        bodyXml,
-        settingsXml,
-        rels,
-        "w:footerReference",
-        budget,
-      ),
+    sections[0]?.pageSetup.headers ?? loadHf("w:headerReference"),
+    sections[0]?.pageSetup.footers ?? loadHf("w:footerReference"),
   ]);
   return {
     title: fileName || "DOCX Document",

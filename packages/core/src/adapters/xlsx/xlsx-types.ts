@@ -198,6 +198,8 @@ export interface XlsxSheet {
   shapes?: XlsxSheetShape[];
   sparklines?: XlsxSparkline[];
   controls?: XlsxFormControl[];
+  printArea?: XlsxMergeRange;
+  manualRowBreaks?: number[];
   truncatedCells?: boolean;
   omittedCellCount?: number;
   warnings?: string[];
