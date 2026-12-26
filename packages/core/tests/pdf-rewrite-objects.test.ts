@@ -135,6 +135,23 @@ describe("current objects for full PDF rewrites (#1149)", () => {
     expect(trailer).toContain("/Size 4");
   });
 
+  it("reads a PDFium-style classic table with an unused xref stream (#1442)", () => {
+    const header = "%PDF-1.7\n";
+    const catalog = `${header}1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`;
+    const pages = `${catalog}2 0 obj\n<< /Type /Pages /Count 0 /Kids [] >>\nendobj\n`;
+    const old = stream("/Type /XRef /Size 1 /W [1 1 2]", "\x00\x00\xff\xff");
+    const body = `${pages}3 0 obj\n${old}\nendobj\n`;
+    const rows = [header.length, catalog.length, pages.length]
+      .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+      .join("");
+    const pdf = encodeRawLatin1(
+      `${body}xref\n0 4\n0000000000 65535 f \n${rows}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`,
+    );
+    const { objects, trailer } = rewrite(pdf);
+    expect(objects.map((obj) => obj.objectNumber)).toEqual([1, 2]);
+    expect(trailer).toContain("/Root 1 0 R");
+  });
+
   it("prefers hybrid stream positions and the primary table's trailer fields", () => {
     const { text, start } = revision();
     const prefix = text.slice(0, text.indexOf("startxref"));

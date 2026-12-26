@@ -46,3 +46,9 @@ The legacy `isPdfaCompliant`, `isPdfuaCompliant`, `issues` and measurements rema
 The tag scanner reads each outer dictionary once, including nested arrays and dictionaries. Each dictionary may occupy up to 1,048,576 bytes including its delimiters. The outer dictionary counts as level 1, and the maximum nesting level is 64. Exceeding either limit discards the partial results. All eight checks are `unknown`, both legacy compliance flags are false and the issue list is empty.
 
 Rebuild and deploy the matching `vellum_core.mjs` and `vellum_core.wasm` together to use the native checker in the dedicated Worker. Older builds without the export use the TypeScript implementation. The Worker also uses TypeScript for inputs containing `/Prev`, `/ObjStm` or `/XRef` because the native scanner reads physical object definitions, including earlier revisions. Use the SDK for these documents. The native Rust function alone does not resolve revisions.
+
+## Tagged PDF object streams
+
+For indexed PDF object streams, the SDK checks the current objects selected by the cross-reference entries. It supports unfiltered and Flate-compressed object streams under the same decoding limits as PDF conversion. An unsupported encoding, an incomplete index or a decoding limit leaves all eight checks unknown. The SDK does not infer that there are zero figures from a missing object. A separate filter on the XML metadata stream can still leave the two XMP checks unknown.
+
+Within a figure, a marked-content reference dictionary (`/K`) or an attribute dictionary (`/A`) can precede the figure's own `/Alt` entry. Only an entry belonging to that figure counts. For a readable figure with no such entry the result is `fail`.

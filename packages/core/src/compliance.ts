@@ -1,7 +1,9 @@
 import { unavailableChecks, unavailableComplianceReport } from "./compliance-coverage.js";
 import type { PdfComplianceCheckCode } from "./compliance-summary.js";
 import { scanComplianceTags } from "./compliance-tags.js";
+import { VellumError } from "./errors.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { resolveRewriteObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export {
@@ -144,6 +146,7 @@ function checkFontObject(
 function collectComplianceSections(
   pdfBytes: Uint8Array,
   objects: ReturnType<typeof parseIndirectObjects>,
+  allowInlineXmp: boolean,
 ): {
   dictText: string;
   xmpText: string;
@@ -166,7 +169,7 @@ function collectComplianceSections(
       xmpParts.push(decodeRawLatin1(obj.bodyBytes.subarray(split.dataStart, split.dataEnd)));
     }
   }
-  if (xmpParts.length === 0) {
+  if (allowInlineXmp && xmpParts.length === 0) {
     // Support inline XMP outside indirect objects without decoding binary streams (#447).
     const xmpPos = findBytesIndex(pdfBytes, XMP_OPEN_TOKEN, 0);
     if (xmpPos >= 0) {
@@ -219,8 +222,21 @@ function checkFontEmbeddingFromMap(
  * environments where `vellum_core.wasm` is not initialized.
  */
 export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport {
-  const objects = parseIndirectObjects(pdfBytes);
-  const { dictText: text, xmpText, objMap } = collectComplianceSections(pdfBytes, objects);
+  // Use the strict resolver for indexed streams. A best-effort expansion can
+  // silently omit a figure or combine a current catalog with an obsolete tag.
+  let resolved: ReturnType<typeof resolveRewriteObjects>;
+  try {
+    resolved = resolveRewriteObjects(pdfBytes);
+  } catch (error) {
+    if (error instanceof VellumError) return unavailableComplianceReport();
+    throw error;
+  }
+  const objects = resolved?.objects ?? parseIndirectObjects(pdfBytes);
+  const {
+    dictText: text,
+    xmpText,
+    objMap,
+  } = collectComplianceSections(pdfBytes, objects, !resolved);
   const { limited, isMarked, figureCount, figureMissingAltCount } = scanComplianceTags(text);
   if (limited) return unavailableComplianceReport();
   const xmlSource = xmpText || text;

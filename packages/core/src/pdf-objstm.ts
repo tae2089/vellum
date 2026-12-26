@@ -290,7 +290,11 @@ export function resolveRewriteObjects(
 
   const fields = new Map<string, string>();
   const budget = new ObjectStreamBudget();
-  const rows = currentXref(pdfBytes, offsets, budget.bytes, fields);
+  // PDFium can expand every compressed object, write a classic table and
+  // retain the old /XRef as an ordinary stream outside the index chain.
+  // Only accept a table-only chain if there are no /ObjStm slots to locate.
+  const hasObjectStreams = [...containers.values()].some((dict) => dict.get("Type") === "/ObjStm");
+  const rows = currentXref(pdfBytes, offsets, budget.bytes, fields, !hasObjectStreams);
   if (!rows) invalidLayout();
   const objects = resolveCurrentObjects(rows, offsets, budget, containers).filter(
     (obj) => !containers.has(obj),
