@@ -18,6 +18,7 @@ import {
 } from "./pdfium-annot-visuals.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import type { PdfBox } from "./pdfium-redaction.js";
+import { appendFlattenedStamp } from "./pdfium-stamp.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 
 const FPDF_FILLMODE_WINDING = 2;
@@ -352,9 +353,22 @@ export function createAnnotationPageObjects(
   pageInfo: PageInfo,
   annotation: Annotation,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
+  target: "page" | "annotation" = "page",
 ): number[] {
   // Replies never render directly on page content when flattened (#558).
   if (annotation.inReplyTo) return [];
+  const { kind } = annotation;
+  if (
+    target === "page" &&
+    kind.type === "stamp" &&
+    !kind.imageDataUrl &&
+    kind.label.trim() &&
+    !isNonAsciiText(kind.label)
+  ) {
+    return collectPageObjects(pdfium, (objects) =>
+      appendFlattenedStamp(pdfium, docHandle, page, pageInfo, annotation, objects),
+    );
+  }
   const markup = createMarkupPageObjects(pdfium, page, pageInfo, annotation);
   if (markup.length > 0) return markup;
   const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);

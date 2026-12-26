@@ -108,6 +108,11 @@ function makeFakePdfium(opts?: {
     _FPDFPageObj_SetStrokeWidth: () => 1,
     _FPDFPath_SetDrawMode: (_obj: number, fill: number, stroke: number) => {
       opts?.drawModes?.push({ fill, stroke });
+      return 1;
+    },
+    _FPDFPageObj_GetBounds: (_obj: number, ptr: number) => {
+      new Float32Array(mem.buffer).set([0, 0, 73, 10], ptr >> 2);
+      return 1;
     },
     _FPDFPageObj_NewTextObj: () => 402,
     _FPDFText_SetText: (_obj: number, textPtr: number) => {

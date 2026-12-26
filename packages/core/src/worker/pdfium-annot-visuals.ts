@@ -1,4 +1,5 @@
 import type { Annotation } from "../annotation-types.js";
+import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
 import {
   type AppearancePdfiumModule,
@@ -43,8 +44,16 @@ export function createAnnotTextObject(
     const fontPtr = utf8(font, "annot font");
     const textPtr = utf16(text, "annot utf16");
     const textObj = pdfium._FPDFPageObj_NewTextObj(docHandle, fontPtr, fontSize);
-    if (textObj) pdfium._FPDFText_SetText(textObj, textPtr);
-    return textObj;
+    if (!textObj) return 0;
+    try {
+      if (!pdfium._FPDFText_SetText(textObj, textPtr)) {
+        throw new VellumError("PAGE_OPERATION_FAILED", "Failed to set PDF annotation text.");
+      }
+      return textObj;
+    } catch (error) {
+      pdfium._FPDFPageObj_Destroy(textObj);
+      throw error;
+    }
   });
 }
 

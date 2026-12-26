@@ -168,6 +168,7 @@ function writeAnnotationOnPage(
         pageInfo,
         annotation,
         decodedImages,
+        "annotation",
       )) {
         pdfium._FPDFAnnot_AppendObject(annot, obj);
       }
