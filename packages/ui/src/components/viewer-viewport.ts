@@ -282,7 +282,7 @@ export function renderViewerViewport(
             search.activeIndex,
             st.rotation,
           )}
-          ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
+          ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation, page)}
           ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage, props.linkOptions)}
           ${renderFormLayer(
             pageFormFields.get(page.pageIndex),
