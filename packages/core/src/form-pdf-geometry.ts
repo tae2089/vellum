@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import type { NormalizedRect } from "./types.js";
 
 export interface PdfBoxRect {
@@ -11,12 +12,6 @@ export interface PdfBoxRect {
 export interface PageGeometry {
   box: PdfBoxRect;
   rotate: 0 | 90 | 180 | 270;
-}
-
-function parseRefList(raw: string): number[] {
-  return [...raw.matchAll(/(\d+)\s+\d+\s+R/g)]
-    .map((m) => Number.parseInt(m[1] ?? "0", 10))
-    .filter((n) => n > 0);
 }
 
 function resolveKidsArrayBody(
@@ -46,7 +41,7 @@ function walkPageTree(
   if (/\/Type\s*\/Pages\b/.test(body)) {
     const kidsRaw = resolveKidsArrayBody(body, objMap);
     if (!kidsRaw) return;
-    for (const child of parseRefList(kidsRaw)) {
+    for (const child of pdfReferenceNumbers(kidsRaw)) {
       walkPageTree(child, objMap, out, visited);
     }
     return;

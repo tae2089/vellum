@@ -11,6 +11,7 @@ import {
 } from "./pdf-object-parser.js";
 import { findCatalogObjNumAcrossXref, hasObjStmToken, parseAllPdfObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 
 export interface PdfLayer {
   id: string;
@@ -128,13 +129,6 @@ function decodeHexPdfString(hexRaw: string): string {
     return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   }
   return decodeRawLatin1(bytes);
-}
-
-function parseRefNumbers(text: string): number[] {
-  const refs = text.match(/\b(\d+)\s+\d+\s+R\b/g) ?? [];
-  return refs
-    .map((ref) => Number.parseInt(ref.split(/\s+/)[0] ?? "0", 10))
-    .filter((n) => Number.isFinite(n) && n > 0);
 }
 
 interface ResolvedOcContext {
@@ -290,14 +284,14 @@ export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
   if (!ctx) return [];
 
   const ocgsMatch = /\/OCGs\s*\[([^\]]*)\]/s.exec(ctx.ocDict);
-  const ocgNums = ocgsMatch?.[1] ? parseRefNumbers(ocgsMatch[1]) : [];
+  const ocgNums = ocgsMatch?.[1] ? pdfReferenceNumbers(ocgsMatch[1]) : [];
   if (ocgNums.length === 0) return [];
 
   const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(ctx.dDict)?.[1] ?? "ON";
   const offMatch = /\/OFF\s*\[([^\]]*)\]/s.exec(ctx.dDict);
-  const offSet = new Set(offMatch?.[1] ? parseRefNumbers(offMatch[1]) : []);
+  const offSet = new Set(offMatch?.[1] ? pdfReferenceNumbers(offMatch[1]) : []);
   const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(ctx.dDict);
-  const onSet = new Set(onMatch?.[1] ? parseRefNumbers(onMatch[1]) : []);
+  const onSet = new Set(onMatch?.[1] ? pdfReferenceNumbers(onMatch[1]) : []);
 
   const layers: PdfLayer[] = [];
   for (const objNum of ocgNums) {

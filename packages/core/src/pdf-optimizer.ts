@@ -24,6 +24,7 @@ import {
   decodeTrailerTail,
   encodeRawLatin1,
 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import type { PdfOptimizeOptions, PdfOptimizeResult } from "./types.js";
 
 interface TrailerRefs {
@@ -56,18 +57,7 @@ function parseTrailerRefs(pdfText: string): TrailerRefs {
 function collectObjectRefs(bodyBytes: Uint8Array): number[] {
   const stream = splitObjectStream(bodyBytes);
   const searchable = stream ? bodyBytes.subarray(0, stream.dictEnd) : bodyBytes;
-  const text = decodeRawLatin1(searchable);
-  const refs: number[] = [];
-  const regex = /(\d+)\s+\d+\s+R\b/g;
-  let match = regex.exec(text);
-  while (match !== null) {
-    const objNum = Number.parseInt(match[1] ?? "", 10);
-    if (Number.isFinite(objNum) && objNum > 0) {
-      refs.push(objNum);
-    }
-    match = regex.exec(text);
-  }
-  return refs;
+  return pdfReferenceNumbers(decodeRawLatin1(searchable));
 }
 
 function findReachableObjects(

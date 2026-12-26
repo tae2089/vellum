@@ -4,6 +4,7 @@ import { zlibDeflateSync, zlibInflateAsync } from "./pdf-flate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfResourceReferences } from "./pdf-reference-scan.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
 import { bilinearDownsampleWithWasm } from "./worker/compute-wasm-bridge.js";
 
@@ -140,9 +141,9 @@ function mapXObjectNames(objects: readonly ParsedIndirectObject[]): Map<number, 
     const dict = decodeRawLatin1(obj.bodyBytes);
     const xobjMatch = /\/XObject\s*<<([\s\S]*?)>>/.exec(dict);
     if (!xobjMatch?.[1]) continue;
-    for (const m of xobjMatch[1].matchAll(/\/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R/g)) {
-      const num = Number.parseInt(m[2] ?? "", 10);
-      if (Number.isFinite(num) && m[1]) out.set(num, m[1]);
+    for (const { name, objectNumber } of pdfResourceReferences(xobjMatch[1])) {
+      // Use the same name subset as the placement reader in collectPlacedImageSizes.
+      if (/^[A-Za-z0-9_.-]+$/.test(name)) out.set(objectNumber, name);
     }
   }
   return out;
@@ -191,9 +192,8 @@ function collectExcludedMaskObjects(objects: readonly ParsedIndirectObject[]): S
     const stream = splitObjectStream(obj.bodyBytes);
     if (!stream) continue;
     const dict = decodeRawLatin1(obj.bodyBytes.subarray(0, stream.dictEnd));
-    for (const m of dict.matchAll(/\/(?:SMask|Mask)\s+(\d+)\s+\d+\s+R/g)) {
-      const n = Number.parseInt(m[1] ?? "", 10);
-      if (Number.isFinite(n) && n > 0) excluded.add(n);
+    for (const { name, objectNumber } of pdfResourceReferences(dict)) {
+      if (name === "SMask" || name === "Mask") excluded.add(objectNumber);
     }
   }
   return excluded;

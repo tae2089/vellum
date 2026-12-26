@@ -2,7 +2,9 @@ import { concatBytes } from "../pdf-crypto.js";
 import { findBalancedDictRange } from "../pdf-dict-strip.js";
 import { readPdfStringEntryBytes } from "../pdf-encryption-inspect.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
+import { extractBalancedArrayInner } from "../pdf-page-tree-parse.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
 import type { OutlineItem } from "../types.js";
 
 /** Shifts all outline destination page indices by `pageDelta` for document merging (#579). */
@@ -224,26 +226,21 @@ function collectFieldRootNums(byNum: Map<number, string>, modified: Set<number>)
 }
 
 function mergeMissingFieldRefs(dictBody: string, fieldRootNums: readonly number[]): string | null {
-  const fieldsMatch = /\/Fields\s*\[([\s\S]*?)\]/.exec(dictBody);
+  const fieldsMatch = /\/Fields\s*\[/.exec(dictBody);
   if (!fieldsMatch) {
     const closeIdx = dictBody.lastIndexOf(">>");
     if (closeIdx < 0) return null;
     const refs = fieldRootNums.map((n) => `${n} 0 R`).join(" ");
     return `${dictBody.slice(0, closeIdx)}/Fields [${refs}] ${dictBody.slice(closeIdx)}`;
   }
-  const existingNums = new Set<number>();
-  for (const m of (fieldsMatch[1] ?? "").matchAll(/(\d+)\s+\d+\s+R/g)) {
-    existingNums.add(Number.parseInt(m[1] ?? "0", 10));
-  }
+  const fields = extractBalancedArrayInner(dictBody, fieldsMatch.index + fieldsMatch[0].length - 1);
+  if (!fields) return null;
+  const existingNums = new Set(pdfReferenceNumbers(fields.inner));
   const missing = fieldRootNums.filter((n) => !existingNums.has(n));
   if (missing.length === 0) return null;
-  const existingTrimmed = (fieldsMatch[1] ?? "").trim();
-  const nextInner = [existingTrimmed, ...missing.map((n) => `${n} 0 R`)].filter(Boolean).join(" ");
-  return (
-    dictBody.slice(0, fieldsMatch.index) +
-    `/Fields [${nextInner}]` +
-    dictBody.slice(fieldsMatch.index + fieldsMatch[0].length)
-  );
+  // Preserve the line ending of any comment before the closing bracket.
+  const nextInner = [fields.inner, ...missing.map((n) => `${n} 0 R`)].filter(Boolean).join(" ");
+  return `${dictBody.slice(0, fieldsMatch.index)}/Fields [${nextInner}]${dictBody.slice(fields.end)}`;
 }
 
 function applyAcroFormCatalogUpdate(

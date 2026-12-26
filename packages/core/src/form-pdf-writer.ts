@@ -9,6 +9,7 @@ import { appendRadioGroup } from "./form-pdf-radio.js";
 import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceStrings } from "./pdf-reference-scan.js";
 
 function concatBytes(chunks: Uint8Array[]): Uint8Array {
   const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -153,7 +154,7 @@ function mergePageAnnots(
   if (indirectMatch?.[1]) {
     const arrObjNum = Number.parseInt(indirectMatch[1], 10);
     const arrBody = objMap.get(arrObjNum) ?? "[]";
-    const existingRefs = [...arrBody.matchAll(/\d+\s+\d+\s+R/g)].map((m) => m[0]);
+    const existingRefs = pdfReferenceStrings(arrBody);
     const inlineArr = `/Annots [${[...existingRefs, ...newWidgetRefs].join(" ")}]`;
     pushObj(pageObjNum, pageBody.replace(/\/Annots\s+\d+\s+\d+\s+R/, inlineArr));
     return;

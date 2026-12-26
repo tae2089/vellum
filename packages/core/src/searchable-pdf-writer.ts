@@ -3,6 +3,7 @@ import type { OcrPageResult } from "./ocr.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import {
   buildIdentityToUnicodeCmap,
   buildInvisibleOcrTextStream,
@@ -22,12 +23,6 @@ function parseLatestObjectMap(pdfBytes: Uint8Array): Map<number, string> {
     map.set(obj.objectNumber, decodeLatin1Bytes(obj.bodyBytes));
   }
   return map;
-}
-
-function parseRefList(raw: string): number[] {
-  return [...raw.matchAll(/(\d+)\s+\d+\s+R/g)]
-    .map((m) => Number.parseInt(m[1] ?? "0", 10))
-    .filter((n) => n > 0);
 }
 
 function parsePdfBox(
@@ -83,7 +78,7 @@ function walkPageTree(
   if (/\/Type\s*\/Pages\b/.test(body)) {
     const kids = /\/Kids\s*\[([\s\S]*?)\]/.exec(body)?.[1];
     if (!kids) return;
-    for (const child of parseRefList(kids)) walkPageTree(child, objMap, out, visited, next);
+    for (const child of pdfReferenceNumbers(kids)) walkPageTree(child, objMap, out, visited, next);
     return;
   }
   if (/\/Type\s*\/Page\b(?!s)/.test(body)) {

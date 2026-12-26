@@ -1,6 +1,7 @@
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfResourceReferences, scanPdfReferences } from "./pdf-reference-scan.js";
 
 export type ImageBackdrop =
   { kind: "solid"; rgb: readonly [number, number, number] } | { kind: "unknown"; reason: string };
@@ -27,9 +28,8 @@ function addContentRefsFromVal(
   out: Set<number>,
   visited: Set<number>,
 ): void {
-  for (const m of val.matchAll(/(\d+)\s+\d+\s+R\b/g)) {
-    const id = Number.parseInt(m[1] ?? "0", 10);
-    if (id <= 0 || visited.has(id)) continue;
+  for (const { objectNumber: id } of scanPdfReferences(val)) {
+    if (visited.has(id)) continue;
     visited.add(id);
     const target = objMap.get(id);
     if (!target) continue;
@@ -84,9 +84,8 @@ function findXObjectNamesForImage(
     const m = /\/XObject\s*<<([\s\S]*?)>>/.exec(resDict);
     xobjText = m?.[1] ?? "";
   }
-  const re = new RegExp(`/([A-Za-z0-9._+-]+)\\s+${imageObjNum}\\s+\\d+\\s+R\\b`, "g");
-  for (const m of xobjText.matchAll(re)) {
-    if (m[1]) names.push(m[1]);
+  for (const { name, objectNumber } of pdfResourceReferences(xobjText)) {
+    if (objectNumber === imageObjNum) names.push(name);
   }
   return names;
 }

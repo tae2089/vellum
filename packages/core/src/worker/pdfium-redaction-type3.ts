@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { scanPdfReferences } from "../pdf-reference-scan.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { PageInfo } from "../types.js";
 import type { PdfBox } from "./pdfium-redaction.js";
@@ -67,8 +68,8 @@ function dictReferencesType3Font(dictBody: string, objMap: ReadonlyMap<number, s
   let fontText = resourcesText;
   const fontRef = /\/Font\s+(\d+)\s+\d+\s+R/.exec(fontText)?.[1];
   if (fontRef) fontText = objMap.get(Number.parseInt(fontRef, 10)) ?? fontText;
-  for (const m of fontText.matchAll(/(\d+)\s+\d+\s+R/g)) {
-    const body = objMap.get(Number.parseInt(m[1] ?? "0", 10)) ?? "";
+  for (const { objectNumber } of scanPdfReferences(fontText)) {
+    const body = objMap.get(objectNumber) ?? "";
     if (/\/Subtype\s*\/Type3\b/.test(body)) return true;
   }
   return false;

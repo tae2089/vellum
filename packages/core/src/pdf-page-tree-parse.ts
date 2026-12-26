@@ -196,15 +196,6 @@ export function intersectBoxes(a: PdfBoxTuple, b: PdfBoxTuple): PdfBoxTuple {
   return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : a;
 }
 
-export function parseRefList(text: string): string[] {
-  const clean = stripPdfComments(text);
-  const refs: string[] = [];
-  for (const m of clean.matchAll(/(\d+\s+\d+\s+R)\b/g)) {
-    if (m[1]) refs.push(m[1]);
-  }
-  return refs;
-}
-
 export function resolveArrayInner(
   dict: string,
   key: string,

@@ -9,6 +9,7 @@ import {
   encodeRawLatin1,
   hasNonAsciiText,
 } from "./pdf-raw-latin1.js";
+import { pdfReferencePairs, pdfReferenceStrings, scanPdfReferences } from "./pdf-reference-scan.js";
 
 const UTF8_ENC = new TextEncoder();
 
@@ -47,14 +48,13 @@ function collectNameTreePairs(
   const arr = /\/Names\s*\[([\s\S]*?)\]/.exec(nodeDict)?.[1]?.trim() ?? "";
   if (arr) {
     pairs.push(arr);
-    for (const m of arr.matchAll(/(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>)\s+\d+\s+\d+\s+R/g)) {
-      if (m[1]) keys.add(m[1].trim());
+    for (const { key } of pdfReferencePairs(arr)) {
+      if (key.startsWith("(") || key.startsWith("<")) keys.add(key);
     }
   }
   const kidsBody = /\/Kids\s*\[([\s\S]*?)\]/.exec(nodeDict)?.[1] ?? "";
-  for (const m of kidsBody.matchAll(/(\d+)\s+\d+\s+R/g)) {
-    const kidId = Number.parseInt(m[1] ?? "0", 10);
-    if (kidId <= 0 || visited.has(kidId)) continue;
+  for (const { objectNumber: kidId } of scanPdfReferences(kidsBody)) {
+    if (visited.has(kidId)) continue;
     visited.add(kidId);
     const kidObj = objMap.get(kidId);
     if (!kidObj) continue;
@@ -86,7 +86,7 @@ function readExistingEmbeddedPairs(
 
 function readExistingAfRefs(rawCat: string): string[] {
   const m = /\/AF\s*\[([^\]]*)\]/.exec(rawCat)?.[1] ?? "";
-  return [...m.matchAll(/(\d+\s+\d+\s+R)/g)].map((x) => x[1] ?? "").filter(Boolean);
+  return pdfReferenceStrings(m);
 }
 
 function formatIncrementalXref(
