@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { attachmentFields, attachmentReference, attachmentValue } from "./pdf-attachment-values.js";
 import { currentXref } from "./pdf-current-xref.js";
 import {
   checkPdfDataLimit,
@@ -9,15 +10,16 @@ import {
   MAX_TOTAL_STREAM_OBJECTS,
   PdfDataBudget,
 } from "./pdf-data-limits.js";
-import { isPdfWhitespace, skipSpaceOrComments } from "./pdf-object-bounds.js";
+import { findDictionaryEnd, isPdfWhitespace, skipSpaceOrComments } from "./pdf-object-bounds.js";
 import {
   hasPdfByteToken,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
+  startsWithToken,
 } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
-import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast, decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 // Allow 32 bytes per pair at the existing maximum of 8,192 entries.
 const MAX_HEADER_BYTES = 256 * 1024;
@@ -133,33 +135,170 @@ function extractObjStmInnerObjects(
   return parseObjStmEntries(inflated, count, first, budget);
 }
 
-function resolveCurrentObjects(
-  rows: NonNullable<ReturnType<typeof currentXref>>,
-  offsets: ReadonlyMap<number, ParsedIndirectObject>,
-  budget: ObjectStreamBudget,
-) {
+type Rows = NonNullable<ReturnType<typeof currentXref>>;
+type Containers = ReadonlyMap<ParsedIndirectObject, ReadonlyMap<string, string>>;
+
+function directObjects(rows: Rows, offsets: ReadonlyMap<number, ParsedIndirectObject>) {
   const active = new Map<number, ParsedIndirectObject>();
   for (const [id, row] of rows) {
     if (row.type !== 1) continue;
     const obj = offsets.get(row.position);
     if (obj?.objectNumber === id && obj.generationNumber === row.index) active.set(id, obj);
   }
+  return active;
+}
+
+function requireComplete(rows: Rows, active: ReadonlyMap<number, ParsedIndirectObject>) {
+  for (const [id, row] of rows) {
+    if (row.type !== 0 && !active.has(id)) invalidLayout();
+  }
+}
+
+function resolveCurrentObjects(
+  rows: Rows,
+  offsets: ReadonlyMap<number, ParsedIndirectObject>,
+  budget: ObjectStreamBudget,
+  rewrite?: Containers,
+) {
+  const active = directObjects(rows, offsets);
   // Type 2 points to a specific slot in the current version of the stream.
   // Do not use another definition just because its bytes appear later.
-  const expanded = new Map<number, ParsedIndirectObject[]>();
+  const expanded = rewrite
+    ? rewriteStreams(active, rows, rewrite, budget)
+    : new Map<number, ParsedIndirectObject[]>();
   for (const [id, row] of rows) {
     if (row.type !== 2) continue;
     const container = active.get(row.position);
     if (!container || rows.get(row.position)?.type !== 1) continue;
     let entries = expanded.get(row.position);
     if (!entries) {
+      if (rewrite) invalidLayout();
       entries = extractObjStmInnerObjects(container, budget);
       expanded.set(row.position, entries);
     }
     const inner = entries[row.index];
     if (inner?.objectNumber === id) active.set(id, inner);
   }
+  if (rewrite) requireComplete(rows, active);
   return [...active.values()].sort((a, b) => a.objectNumber - b.objectNumber);
+}
+
+const STREAM = new TextEncoder().encode("stream");
+
+/** Inspect the outer stream dictionary only. Names inside strings, nested
+ * dictionaries or the contents of a stream do not change the rewrite path. */
+function containersAt(offsets: ReadonlyMap<number, ParsedIndirectObject>): Containers {
+  const found = new Map<ParsedIndirectObject, ReadonlyMap<string, string>>();
+  for (const obj of offsets.values()) {
+    const bytes = obj.bodyBytes;
+    const end = findDictionaryEnd(bytes, 0);
+    if (end < 0 || !startsWithToken(bytes, skipSpaceOrComments(bytes, end), STREAM)) continue;
+    const header = bytes.subarray(0, end);
+    if (!hasPdfByteToken(header, "/ObjStm") && !hasPdfByteToken(header, "/XRef")) continue;
+    const fields = attachmentFields(stripPdfComments(decodeRawLatin1(header)).trim());
+    const type = fields.get("Type");
+    if (type === "/ObjStm" || type === "/XRef") found.set(obj, fields);
+  }
+  return found;
+}
+
+function integer(value: string | undefined): number {
+  if (!value || !/^\+?\d+$/.test(value)) invalidLayout();
+  return Number(value);
+}
+
+function single(value: string | undefined) {
+  return value?.startsWith("[") && value.endsWith("]") ? value.slice(1, -1).trim() : value;
+}
+
+function unpackForRewrite(
+  obj: ParsedIndirectObject,
+  dict: ReadonlyMap<string, string>,
+  active: ReadonlyMap<number, ParsedIndirectObject>,
+  budget: ObjectStreamBudget,
+) {
+  const count = integer(dict.get("N"));
+  budget.begin(count);
+  const first = integer(dict.get("First"));
+  checkPdfDataLimit("object-stream-header-bytes", first, MAX_HEADER_BYTES);
+  const length = integer(attachmentValue(dict.get("Length"), active));
+  const sp = splitObjectStream(obj.bodyBytes, length);
+  if (!sp || !count) invalidLayout();
+  const filter = single(dict.get("Filter"));
+  const flate = filter === "/FlateDecode" || filter === "/Fl";
+  if (!flate && filter !== undefined && filter !== "null") invalidLayout();
+  const params = single(dict.get("DecodeParms"));
+  if (params && params !== "null") {
+    if (!params.startsWith("<<") || !params.endsWith(">>")) invalidLayout();
+    if (integer(attachmentFields(params).get("Predictor") ?? "1") !== 1) invalidLayout();
+  }
+  const bytes = budget.bytes.decode(
+    obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd),
+    flate,
+    MAX_OBJECT_STREAM_BYTES,
+  );
+  if (!bytes) invalidLayout();
+  return parseObjStmEntries(bytes, count, first, budget);
+}
+
+function rewriteStreams(
+  active: ReadonlyMap<number, ParsedIndirectObject>,
+  rows: Rows,
+  containers: Containers,
+  budget: ObjectStreamBudget,
+) {
+  const expanded = new Map<number, ParsedIndirectObject[]>();
+  for (const [id, obj] of active) {
+    const dict = containers.get(obj);
+    if (dict?.get("Type") !== "/ObjStm") continue;
+    const entries = unpackForRewrite(obj, dict, active, budget);
+    // Every slot needs a row. A newer definition or explicit free is valid,
+    // but a missing row would make a full rewrite silently discard an object.
+    for (const entry of entries) {
+      if (!rows.has(entry.objectNumber)) invalidLayout();
+    }
+    expanded.set(id, entries);
+  }
+  return expanded;
+}
+
+function rewriteTrailer(
+  fields: ReadonlyMap<string, string>,
+  objects: ParsedIndirectObject[],
+  rows: Rows,
+) {
+  const size = integer(fields.get("Size"));
+  if (!Number.isSafeInteger(size)) invalidLayout();
+  for (const id of rows.keys()) if (id >= size) invalidLayout();
+  const active = new Map(objects.map((obj) => [obj.objectNumber, obj]));
+  if (!attachmentReference(fields.get("Root"), active)) invalidLayout();
+  const info = fields.get("Info");
+  if (info && info !== "null" && !attachmentReference(info, active)) invalidLayout();
+  return `<< ${Array.from(fields, ([key, value]) => `/${key} ${value}`).join(" ")} >>`;
+}
+
+/** Resolve every indexed object for a classic rewrite. Unlike metadata reads,
+ * never recover unindexed objects by guessing from their physical order. */
+export function resolveRewriteObjects(
+  pdfBytes: Uint8Array,
+): { objects: ParsedIndirectObject[]; trailer: string } | null {
+  if (!hasPdfByteToken(pdfBytes, "/ObjStm") && !hasPdfByteToken(pdfBytes, "/XRef")) return null;
+  const offsets = new Map<number, ParsedIndirectObject>();
+  parseIndirectObjects(pdfBytes, undefined, offsets);
+  const containers = containersAt(offsets);
+  if (!containers.size) return null;
+
+  const fields = new Map<string, string>();
+  const budget = new ObjectStreamBudget();
+  const rows = currentXref(pdfBytes, offsets, budget.bytes, fields);
+  if (!rows) invalidLayout();
+  const objects = resolveCurrentObjects(rows, offsets, budget, containers).filter(
+    (obj) => !containers.has(obj),
+  );
+  for (const { bodyBytes } of objects) {
+    if (skipSpaceOrComments(bodyBytes, 0) === bodyBytes.length) invalidLayout();
+  }
+  return { objects, trailer: rewriteTrailer(fields, objects, rows) };
 }
 
 /**

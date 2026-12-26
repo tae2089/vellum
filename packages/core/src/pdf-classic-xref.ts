@@ -1,5 +1,11 @@
 import { VellumError } from "./errors.js";
+import { attachmentFields, attachmentReference } from "./pdf-attachment-values.js";
+import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
+import { resolveRewriteObjects } from "./pdf-objstm.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
+import { decodeRawLatin1, decodeTrailerTail } from "./pdf-raw-latin1.js";
+import { resolveRewriteLengths } from "./pdf-rewrite-length.js";
 
 // Match PDFium's CPDF_Parser::kMaxObjectNumber. Object zero is reserved for
 // the free list and /Size may be one greater than the largest in-use number.
@@ -16,10 +22,61 @@ export function assertPdfObjectNumber(value: number): void {
 }
 
 /** Validate original objects before removing unused entries or allocating new ones. */
-export function parseRewriteObjects(bytes: Uint8Array): ParsedIndirectObject[] {
-  const objects = parseIndirectObjects(bytes);
+export function parseRewriteObjects(
+  bytes: Uint8Array,
+  onSection?: (section: Uint8Array) => void,
+): ParsedIndirectObject[] {
+  const objects = parseIndirectObjects(bytes, onSection);
   for (const obj of objects) assertPdfObjectNumber(obj.objectNumber);
   return objects;
+}
+
+/** Full writers emit ordinary objects. Incremental writers keep the original
+ * stream revision and append only their updates, pointing /Prev at its xref. */
+export function readPdfForRewrite(bytes: Uint8Array) {
+  const current = resolveRewriteObjects(bytes);
+  if (!current) {
+    const fields = new Map<string, string>();
+    const reader = new PdfEditTrailerReader((dictionary) => {
+      const entries = attachmentFields(stripPdfComments(decodeRawLatin1(dictionary)).trim());
+      for (const key of ["Size", "Root", "Info", "ID", "Encrypt"]) {
+        const value = entries.get(key);
+        if (value !== undefined) fields.set(key, value);
+      }
+    });
+    const objects = parseRewriteObjects(bytes, (section) => reader.read(section));
+    return {
+      objects: fields.has("Encrypt") ? objects : resolveRewriteLengths(objects),
+      fields,
+      prevXref: reader.prevXref,
+      compressed: false,
+    };
+  }
+  const byId = new Map<number, ParsedIndirectObject>();
+  for (const obj of current.objects) {
+    assertPdfObjectNumber(obj.objectNumber);
+    byId.set(obj.objectNumber, obj);
+  }
+  const fields = attachmentFields(current.trailer);
+  const root = attachmentReference(fields.get("Root"), byId);
+  const catalog =
+    root && attachmentFields(stripPdfComments(decodeRawLatin1(root.bodyBytes)).trim());
+  if (fields.has("Encrypt") || !catalog || !attachmentReference(catalog.get("Pages"), byId)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot rewrite encrypted PDF streams or a PDF without a complete page tree root.",
+    );
+  }
+  const tail = decodeTrailerTail(bytes);
+  const start = tail.lastIndexOf("startxref");
+  const prevXref = Number(/startxref\s+(\d+)/.exec(tail.slice(start))?.[1]);
+  if (!Number.isSafeInteger(prevXref)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Missing cross-reference offset for PDF rewrite.",
+    );
+  }
+  return { objects: resolveRewriteLengths(current.objects), fields, prevXref, compressed: true };
 }
 
 export function xrefReference(number: number, generations?: ReadonlyMap<number, number>): string {

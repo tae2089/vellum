@@ -274,3 +274,15 @@ async function openFile(file: File) {
 - **공유용 벤치마크 요약 (`#992`)**: `node scripts/format-bench-share.mjs report.json` (시나리오·메트릭·단위·수치·상태만 포함).
 - **로컬 E2E 산출물 정리 (`#993`)**: 기본은 dry-run(`node scripts/cleanup-e2e-artifacts.mjs`), 삭제 시에만 `--confirm`을 명시합니다.
 - **Strict CSP / Trusted Types (`#1001`)**: [CSP.md](./CSP.md) 참고.
+
+### 압축 객체를 쓴 PDF의 변환 결과 확인 (#1149)
+
+`tests/fixtures/rewrite-streams.pdf`는 문서 카탈로그와 쪽 사전이 객체 스트림에 들어 있는 두 쪽짜리 합성 문서입니다. 저장소 루트에서 SDK를 빌드한 뒤 두 검사를 실행합니다. 독립 해석기 검사에는 Node.js 24와 Python 패키지를 실행할 수 있는 `uv`가 필요합니다.
+
+```sh
+pnpm build
+uv run --with pikepdf==10.19.0 node scripts/check-pdf-rewrites.mjs
+pnpm exec playwright test tests/e2e/pdf-rewrite-streams.spec.ts
+```
+
+첫 검사는 원본과 SDK의 8개 저장본을 [pikepdf](https://pikepdf.readthedocs.io/en/latest/api/main.html#pikepdf.Pdf.open)에서 `attempt_recovery=False`로 읽습니다. 각 문서의 쪽 수, 제목 순서, 크기, 글꼴 참조와 구문을 검사하며 한 건이라도 실패하면 종료 코드가 0이 아닙니다. 브라우저 검사는 PDFium Worker에서 같은 자료를 다시 열어 텍스트와 표시 결과를 비교합니다. 흑백 변환은 색 변경을 확인하고, 글꼴 포함은 합성 글꼴에 없는 문자의 윤곽 비교를 제외합니다. 이 검사는 PDF/A 또는 PDF/UA 인증을 제공하지 않습니다.

@@ -2,7 +2,7 @@ import { VellumError } from "./errors.js";
 import {
   assertPdfObjectNumber,
   formatClassicXref,
-  parseRewriteObjects,
+  readPdfForRewrite,
   xrefReference,
 } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
@@ -23,7 +23,6 @@ import {
   compactPdfDictPreservingStrings,
   decodeLatin1Fast,
   decodeRawLatin1,
-  decodeTrailerTail,
   encodeRawLatin1,
 } from "./pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
@@ -34,25 +33,19 @@ interface TrailerRefs {
   infoRef: number | null;
   encryptRef: number | null;
   idArrayRaw: string | null;
-  rawTrailer: string;
 }
 
-function parseTrailerRefs(pdfText: string): TrailerRefs {
-  const trailerIdx = pdfText.lastIndexOf("trailer");
-  const rawTrailer = trailerIdx >= 0 ? pdfText.slice(trailerIdx) : pdfText.slice(-1024);
-  const parseRef = (key: string): number | null => {
-    const match = new RegExp(`/${key}\\s+(\\d+)\\s+\\d+\\s+R`).exec(rawTrailer);
-    if (!match?.[1]) return null;
-    const val = Number.parseInt(match[1], 10);
-    return Number.isFinite(val) ? val : null;
-  };
-  const idMatch = /\/ID\s*(\[[^\]]*\])/.exec(rawTrailer);
+function parseTrailerRefs(fields: ReadonlyMap<string, string>): TrailerRefs {
+  function reference(key: string) {
+    const match = /^(\d+)\s+\d+\s+R$/.exec(fields.get(key) ?? "");
+    return match ? Number(match[1]) : null;
+  }
+  const ids = fields.get("ID");
   return {
-    rootRef: parseRef("Root"),
-    infoRef: parseRef("Info"),
-    encryptRef: parseRef("Encrypt"),
-    idArrayRaw: idMatch?.[1] ?? null,
-    rawTrailer,
+    rootRef: reference("Root"),
+    infoRef: reference("Info"),
+    encryptRef: reference("Encrypt"),
+    idArrayRaw: ids?.startsWith("[") && ids.endsWith("]") ? ids : null,
   };
 }
 
@@ -203,6 +196,12 @@ function assembleOptimizedPdf(
   return concatBytes(chunks);
 }
 
+function analyzeClassic(input: Uint8Array, count: number, removeUnused: boolean, dedup: boolean) {
+  if (!removeUnused && !dedup) return null;
+  const analysis = tryAnalyzePdfGcWithWasm(input);
+  return analysis?.totalObjects === count ? analysis : null;
+}
+
 function pruneUnreachableObjects(
   parsed: ParsedIndirectObject[],
   objectMap: Map<number, ParsedIndirectObject>,
@@ -242,7 +241,8 @@ export function optimizePdfBytes(
   }
 
   const headerText = decodeLatin1Fast(pdfBytes.subarray(0, 64));
-  const trailerRefs = parseTrailerRefs(decodeTrailerTail(pdfBytes));
+  const { objects: parsed, fields, compressed } = readPdfForRewrite(pdfBytes);
+  const trailerRefs = parseTrailerRefs(fields);
   const isEncrypted = trailerRefs.encryptRef !== null;
   if (isEncrypted && trailerRefs.idArrayRaw === null) {
     throw new VellumError(
@@ -250,7 +250,6 @@ export function optimizePdfBytes(
       "Cannot safely optimize encrypted PDF without trailer /ID.",
     );
   }
-  const parsed = parseRewriteObjects(pdfBytes);
   if (parsed.length === 0 || trailerRefs.rootRef === null) {
     return {
       bytes: pdfBytes,
@@ -268,8 +267,10 @@ export function optimizePdfBytes(
 
   const removeUnused = options?.removeUnusedObjects !== false;
   const shouldDedup = !isEncrypted && options?.deduplicateStreams !== false;
-  const rawWasmGc = removeUnused || shouldDedup ? tryAnalyzePdfGcWithWasm(pdfBytes) : null;
-  const wasmGc = rawWasmGc && rawWasmGc.totalObjects === parsed.length ? rawWasmGc : null;
+  // The WASM analysis only sees physical objects in the source byte stream.
+  const wasmGc = compressed
+    ? null
+    : analyzeClassic(pdfBytes, parsed.length, removeUnused, shouldDedup);
   let kept = removeUnused
     ? pruneUnreachableObjects(parsed, objectMap, trailerRefs, wasmGc)
     : parsed;
@@ -317,13 +318,12 @@ export async function optimizePdfBytesAsync(
   options?: PdfOptimizeOptions,
 ): Promise<PdfOptimizeResult> {
   const originalSize = pdfBytes.byteLength;
-  if (originalSize === 0) return optimizePdfBytes(pdfBytes, options);
-  const trailerRefs = parseTrailerRefs(decodeTrailerTail(pdfBytes));
-  const isEncrypted = trailerRefs.encryptRef !== null;
-  if (isEncrypted || !options?.downsampleDpi || options.downsampleDpi <= 0) {
+  if (originalSize === 0 || !options?.downsampleDpi || options.downsampleDpi <= 0) {
     return optimizePdfBytes(pdfBytes, options);
   }
-  const parsed = parseRewriteObjects(pdfBytes);
+  const { objects: parsed, fields } = readPdfForRewrite(pdfBytes);
+  const trailerRefs = parseTrailerRefs(fields);
+  if (trailerRefs.encryptRef !== null) return optimizePdfBytes(pdfBytes, options);
   if (parsed.length === 0 || trailerRefs.rootRef === null) {
     return optimizePdfBytes(pdfBytes, options);
   }

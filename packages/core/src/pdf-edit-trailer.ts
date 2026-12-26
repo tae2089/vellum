@@ -22,6 +22,8 @@ export class PdfEditTrailerReader {
   prevXref = -1;
   private count = 0;
 
+  constructor(private readonly onTrailer?: (dict: Uint8Array) => void) {}
+
   read(section: Uint8Array): void {
     let i = 0;
     while (i < section.length) {
@@ -52,6 +54,7 @@ export class PdfEditTrailerReader {
     }
     // Later revisions override only the keys they supply. Linearized files can
     // have /Root in their first trailer and just /Size and /ID in the last one.
+    this.onTrailer?.(window.subarray(0, length));
     const current: TrailerMeta = {};
     mergeTrailerMeta(current, decodeLatin1Fast(window.subarray(0, length)));
     Object.assign(this.meta, current);

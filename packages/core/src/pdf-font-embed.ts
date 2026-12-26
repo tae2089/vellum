@@ -229,13 +229,14 @@ export function embedUnembeddedFontsImpl(
     nextSize: number,
     tr: ClassicTrailerRef,
   ) => Uint8Array,
+  objects = parseRewriteObjects(pdfBytes),
 ): EmbedUnembeddedFontsResult {
   assertPdfObjectNumber(trailer.rootNum);
   const objMap = new Map<number, string>();
   const generations = new Map<number, number>();
   const rawStreamMap = new Map<number, Uint8Array>();
   let maxId = trailer.size - 1;
-  for (const o of parseRewriteObjects(pdfBytes)) {
+  for (const o of objects) {
     maxId = Math.max(maxId, o.objectNumber);
     if (o.generationNumber !== 0) generations.set(o.objectNumber, o.generationNumber);
     const sp = splitObjectStream(o.bodyBytes);

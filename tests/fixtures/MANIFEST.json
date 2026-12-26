@@ -58,6 +58,13 @@
       "piiReview": "approved-synthetic"
     },
     {
+      "file": "rewrite-streams.pdf",
+      "purpose": "Reopen converted two-page PDFs with PDFium and pikepdf without recovery (#1149)",
+      "source": "Original synthetic Vellum project cards saved by pikepdf 10.19.0 with ObjectStreamMode.generate",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
       "file": "rich-korean-sample.docx",
       "purpose": "DOCX rich layout, tables & Korean text E2E",
       "source": "Synthetic Korean DOCX sample",

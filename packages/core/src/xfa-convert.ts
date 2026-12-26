@@ -1,11 +1,12 @@
+import { VellumError } from "./errors.js";
 import type { FormBuilderFieldType, FormFieldDraft } from "./form-builder.js";
 import { resolveOrderedPageObjNums, resolvePageGeometry } from "./form-pdf-geometry.js";
 import { appendAcroFormFieldsToPdf } from "./form-pdf-writer.js";
-import { assertPdfObjectNumber, parseRewriteObjects, xrefReference } from "./pdf-classic-xref.js";
+import { assertPdfObjectNumber, readPdfForRewrite, xrefReference } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { splitObjectStream } from "./pdf-object-parser.js";
-import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import { parseXfaXml, type XfaFieldItem, type XfaFieldType } from "./xfa-parser.js";
 import { extractAllXfaXmlFromPdf } from "./xfa-writer.js";
@@ -33,35 +34,46 @@ function mapXfaType(xfaType: XfaFieldType): FormBuilderFieldType {
   return "text";
 }
 
-function buildObjectDictMap(pdfBytes: Uint8Array): Map<number, string> {
-  const map = new Map<number, string>();
-  for (const obj of parseRewriteObjects(pdfBytes)) {
+function readXfaSource(pdfBytes: Uint8Array) {
+  const { objects, fields, compressed } = readPdfForRewrite(pdfBytes);
+  // Packet discovery only inspects ordinary objects. It cannot guarantee that
+  // the fields it found belong to the active revision of a compressed PDF.
+  if (compressed) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "XFA conversion does not support PDF object streams or cross-reference streams.",
+    );
+  }
+  const rootObjNum = Number.parseInt(fields.get("Root") ?? "1", 10);
+  const objMap = new Map<number, string>();
+  for (const obj of objects) {
     const sp = splitObjectStream(obj.bodyBytes);
-    map.set(
+    objMap.set(
       obj.objectNumber,
       decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
     );
   }
-  return map;
+  return { objects, rootObjNum, objMap };
 }
 
-function readExistingPageSizes(pdfBytes: Uint8Array): PageSize[] {
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const objMap = buildObjectDictMap(pdfBytes);
+function readExistingPageSizes({
+  rootObjNum,
+  objMap,
+}: ReturnType<typeof readXfaSource>): PageSize[] {
   try {
     const pageNums = resolveOrderedPageObjNums(rootObjNum, objMap);
     return pageNums.map((num) => {
       const box = resolvePageGeometry(num, objMap, { width: 612, height: 792 }).box;
       return { width: box.width, height: box.height };
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof VellumError && error.code === "PDF_STRUCTURE_LIMIT_EXCEEDED") throw error;
     return [{ width: 612, height: 792 }];
   }
 }
 
 function writeRewrittenObj(
-  obj: ReturnType<typeof parseRewriteObjects>[number],
+  obj: ParsedIndirectObject,
   pagesObjNum: number,
   newPageIds: readonly number[],
   chunks: Uint8Array[],
@@ -90,22 +102,18 @@ function writeRewrittenObj(
 }
 
 function stripXfaAndAppendPages(
-  pdfBytes: Uint8Array,
+  { rootObjNum, objMap, objects }: ReturnType<typeof readXfaSource>,
   extraPages: number,
   extraSize: PageSize,
 ): Uint8Array {
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const objects = parseRewriteObjects(pdfBytes);
   const chunks: Uint8Array[] = [PDF_HEADER];
   const offsets = new Map<number, number>();
   const generations = new Map<number, number>();
   let cursor = PDF_HEADER.byteLength;
   let maxId = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), rootObjNum);
 
-  const dictMap = buildObjectDictMap(pdfBytes);
   const pagesObjNum = Number.parseInt(
-    /\/Pages\s+(\d+)\s+\d+\s+R/.exec(dictMap.get(rootObjNum) ?? "")?.[1] ?? "0",
+    /\/Pages\s+(\d+)\s+\d+\s+R/.exec(objMap.get(rootObjNum) ?? "")?.[1] ?? "0",
     10,
   );
   const newPageIds: number[] = [];
@@ -219,7 +227,8 @@ export function convertXfaToAcroFormPdf(
   }
 
   const warnings: string[] = [];
-  const baseSizes = readExistingPageSizes(pdfBytes);
+  const source = readXfaSource(pdfBytes);
+  const baseSizes = readExistingPageSizes(source);
   const lastSize = baseSizes.at(-1) ?? { width: 612, height: 792 };
   let fallbackCount = 0;
   let maxPageIdx = baseSizes.length - 1;
@@ -255,7 +264,7 @@ export function convertXfaToAcroFormPdf(
   const pageSizes = [...baseSizes];
   for (let i = 0; i < extraPages; i++) pageSizes.push({ ...lastSize });
 
-  const stripped = stripXfaAndAppendPages(pdfBytes, extraPages, lastSize);
+  const stripped = stripXfaAndAppendPages(source, extraPages, lastSize);
   const bytes = appendAcroFormFieldsToPdf(stripped, drafts, pageSizes);
   return { bytes, convertedCount: drafts.length, warnings };
 }
