@@ -2,6 +2,7 @@ import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS } from "../office-limits.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
+import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
 import type {
   XlsxCell,
   XlsxCellRawType,
@@ -110,7 +111,7 @@ export function resolveCellValue(
   body: string,
   sharedStrings: string[],
 ): string {
-  if (rawType === "inlineStr") return extractTagText(body, "t");
+  if (rawType === "inlineStr") return unescapeOoxmlHex(extractTagText(body, "t"));
   const v = extractTagText(body, "v");
   if (rawType === "s") {
     const idx = Number.parseInt(v, 10);

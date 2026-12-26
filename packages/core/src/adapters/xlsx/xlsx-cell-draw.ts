@@ -3,6 +3,7 @@ import {
   resolveContrastingTextColor,
   type XlsxConditionalStyle,
 } from "./xlsx-overlays.js";
+import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
 import type {
   XlsxBorderSide,
   XlsxCell,
@@ -181,7 +182,21 @@ function drawLineDecoration(
   ctx.restore();
 }
 
-/** Draws styled (bold/italic/underline/strike) multi-line text inside a clipped XLSX cell rect (#670). */
+function formatNumericOverflowHashes(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cellW: number,
+  fontSize: number,
+): string {
+  const availW = Math.max(0, cellW - 8);
+  const measure = (s: string) =>
+    typeof ctx.measureText === "function" ? ctx.measureText(s).width : s.length * fontSize * 0.6;
+  if (measure(text) <= availW) return text;
+  const hashW = Math.max(1, measure("#"));
+  return "#".repeat(Math.max(1, Math.floor(availW / hashW)));
+}
+
+/** Draws styled (bold/italic/underline/strike) multi-line text inside a clipped XLSX cell rect (#670, #1460). */
 export function drawStyledXlsxCellLines(
   ctx: CanvasRenderingContext2D,
   cell: XlsxCell,
@@ -195,12 +210,17 @@ export function drawStyledXlsxCellLines(
 ): void {
   const tx =
     align === "center" ? rect.x + rect.w / 2 : align === "right" ? rect.x + rect.w - 8 : rect.x + 8;
-  const lines = wrapXlsxCellLines(cell.value, clipW, fontSize, Boolean(cell.wrapText), bold);
+  ctx.fillStyle = color;
+  ctx.font = `${cell.italic ? "italic " : ""}${bold ? "700" : "400"} ${fontSize}px ${fontStack}`;
+  const isNumericOrDate = cell.rawType === "n" || cell.rawType === "d";
+  const displayValue =
+    isNumericOrDate && !cell.wrapText
+      ? formatNumericOverflowHashes(ctx, cell.value, rect.w, fontSize)
+      : cell.value;
+  const lines = wrapXlsxCellLines(displayValue, clipW, fontSize, Boolean(cell.wrapText), bold);
   const lineH = Math.ceil(fontSize * 1.32);
   const startY = rect.y + Math.max(lineH / 2 + 2, (rect.h - lines.length * lineH) / 2 + lineH / 2);
 
-  ctx.fillStyle = color;
-  ctx.font = `${cell.italic ? "italic " : ""}${bold ? "700" : "400"} ${fontSize}px ${fontStack}`;
   ctx.textAlign = align;
   ctx.save();
   ctx.beginPath();
@@ -288,18 +308,27 @@ function drawSingleCellFg(
     align === "left" && !merge && !cell.wrapText
       ? overflowFn(sheet, layout as never, r, c, rect.w, defaultColW)
       : rect.w;
-  const color = resolveContrastingTextColor(cf?.textColor ?? cell.color, cf?.bgColor ?? cell.fill);
-  drawStyledXlsxCellLines(
-    ctx,
-    cell,
-    rect,
-    clipW,
-    align,
-    cell.fontSize ?? 12,
-    color,
-    fontStack,
-    Boolean(cell.bold || cf?.bold),
-  );
+  const bg = cf?.bgColor ?? cell.fill;
+  const color = resolveContrastingTextColor(cf?.textColor ?? cell.color, bg);
+  const bold = Boolean(cell.bold || cf?.bold);
+  const fontSize = cell.fontSize ?? 12;
+  if (cell.runs && cell.runs.length > 0) {
+    drawRichXlsxCellRuns(
+      ctx,
+      cell,
+      cell.runs,
+      rect,
+      clipW,
+      align,
+      fontSize,
+      color,
+      bg,
+      fontStack,
+      bold,
+    );
+    return;
+  }
+  drawStyledXlsxCellLines(ctx, cell, rect, clipW, align, fontSize, color, fontStack, bold);
 }
 
 /** Draws cell backgrounds, data bars, borders, and multi-line styled text across a sheet grid (#670). */
