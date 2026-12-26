@@ -309,3 +309,9 @@ The viewer reads layers and attachments together in a separate module Worker. Al
 The first page and zoom controls can be ready before either list is populated. Replacing or closing the document cancels a pending read. The viewer reports processing limits via `viewer-error` with `PDF_DATA_LIMIT_EXCEEDED`. A failed metadata read or 15-second Worker timeout reports `PDF_METADATA_FAILED` without closing the PDF. The synchronous layer and standalone attachment APIs remain available.
 
 Each object stream's offset table is limited to 256 KiB. Offsets must start at zero, increase strictly, and stay inside the object body. Across all streams the parser accepts up to 48 MiB of object bodies per read, including superseded entries. This is separate from the combined 64 MiB limit on decoded headers and bodies.
+
+### Incremental PDF layers and attachments
+
+For PDFs with cross-reference streams, the SDK follows the active revision and inherits unchanged entries through `/Prev`. A normal row selects an offset and generation. A compressed row selects an object stream and an index in that stream. A free row removes the old entry. This also applies when classic tables and streams alternate or a table has a supplementary `/XRefStm`.
+
+The metadata reader accepts raw and Flate cross-reference streams, including 8-bit PNG predictors. It limits a read to 1,024 sections, 1 MiB per dictionary and 1,048,576 rows. Cross-reference stream data shares the 64 MiB object stream allowance. When an identified cross-reference stream cannot be decoded, direct reads report `PAGE_OPERATION_FAILED` and automatic viewing reports `PDF_METADATA_FAILED`. Table-only files and fragments without a stream index retain their previous extraction behavior.

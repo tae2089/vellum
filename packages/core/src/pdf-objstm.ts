@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { currentXref } from "./pdf-current-xref.js";
 import {
   checkPdfDataLimit,
   MAX_OBJECT_STREAM_BYTES,
@@ -132,16 +133,55 @@ function extractObjStmInnerObjects(
   return parseObjStmEntries(inflated, count, first, budget);
 }
 
+function resolveCurrentObjects(
+  rows: NonNullable<ReturnType<typeof currentXref>>,
+  offsets: ReadonlyMap<number, ParsedIndirectObject>,
+  budget: ObjectStreamBudget,
+) {
+  const active = new Map<number, ParsedIndirectObject>();
+  for (const [id, row] of rows) {
+    if (row.type !== 1) continue;
+    const obj = offsets.get(row.position);
+    if (obj?.objectNumber === id && obj.generationNumber === row.index) active.set(id, obj);
+  }
+  // Type 2 points to a specific slot in the current version of the stream.
+  // Do not use another definition just because its bytes appear later.
+  const expanded = new Map<number, ParsedIndirectObject[]>();
+  for (const [id, row] of rows) {
+    if (row.type !== 2) continue;
+    const container = active.get(row.position);
+    if (!container || rows.get(row.position)?.type !== 1) continue;
+    let entries = expanded.get(row.position);
+    if (!entries) {
+      entries = extractObjStmInnerObjects(container, budget);
+      expanded.set(row.position, entries);
+    }
+    const inner = entries[row.index];
+    if (inner?.objectNumber === id) active.set(id, inner);
+  }
+  return [...active.values()].sort((a, b) => a.objectNumber - b.objectNumber);
+}
+
 /**
  * Expands top-level PDF indirect objects plus any compressed `/Type /ObjStm` streams
  * (with safe inflation caps) so metadata readers work identically on PDF 1.5+ files (#887).
  */
 export function parseAllPdfObjects(pdfBytes: Uint8Array): ParsedIndirectObject[] {
-  const topLevel = parseIndirectObjects(pdfBytes);
+  const budget = new ObjectStreamBudget();
+  const offsets = hasPdfByteToken(pdfBytes, "/XRef")
+    ? new Map<number, ParsedIndirectObject>()
+    : undefined;
+  const topLevel = parseIndirectObjects(pdfBytes, undefined, offsets);
+  if (offsets) {
+    const xref = currentXref(pdfBytes, offsets, budget.bytes);
+    if (xref) return resolveCurrentObjects(xref, offsets, budget);
+  }
+
   if (!hasPdfByteToken(pdfBytes, "/ObjStm")) return topLevel;
+
+  // Preserve best-effort extraction from table-only PDFs and partial byte fragments (#887).
   const merged = new Map<number, ParsedIndirectObject>();
   for (const obj of topLevel) merged.set(obj.objectNumber, obj);
-  const budget = new ObjectStreamBudget();
   for (const obj of topLevel) {
     for (const inner of extractObjStmInnerObjects(obj, budget)) {
       if (!merged.has(inner.objectNumber)) merged.set(inner.objectNumber, inner);
