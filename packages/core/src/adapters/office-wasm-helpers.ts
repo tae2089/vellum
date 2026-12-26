@@ -32,7 +32,7 @@ import type { XlsxCell, XlsxColHiddenRange, XlsxMergeRange, XlsxSheet } from "./
 
 const HIDDEN_ROW_RE = /<row\b[^>]*\bhidden\s*=\s*["'](?:1|true)["']/i;
 const DOCX_RICH_FEATURE_RE = /<(?:w:pict|w:footnoteReference|w:endnoteReference)\b/i;
-const PPTX_COMPLEX_FEATURE_RE = /<(?:p:grpSp|a:blip|c:chart|p:cxnSp)\b/i;
+const PPTX_COMPLEX_FEATURE_RE = /<c:chart\b/i;
 
 export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
   return runOoxmlWithWasmFallback(
@@ -264,24 +264,24 @@ export function tryParseDocxStreamWithWasm(
 }
 
 /**
- * Routes large simple PPTX slide XML through `vellum_core.wasm` when loaded.
- * Returns `null` when complex shapes, images, connectors, or charts require the full TS parser.
+ * Routes PPTX slide XML (including groups, cropped images, and connectors) through
+ * `vellum_core.wasm` when loaded. Uses deck-level routing when `forceWasm` is true.
  */
 export function tryParsePptxSlideWithWasm(
   slideIndex: number,
   slideXml: string,
   backgroundColor: string,
+  rels?: ReadonlyMap<string, string>,
+  forceWasm = false,
 ): PptxSlide | null {
-  if (!getOfficeWasmModule() || slideXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
-    return null;
-  }
-  if (PPTX_COMPLEX_FEATURE_RE.test(slideXml)) {
-    return null;
-  }
+  if (!getOfficeWasmModule()) return null;
+  if (!forceWasm && slideXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
+  if (PPTX_COMPLEX_FEATURE_RE.test(slideXml)) return null;
   const routed = runOoxmlWithWasmFallback(
     slideXml,
     (mod) => parsePptxSlideWithWasm(slideIndex, slideXml, mod),
     () => null,
+    forceWasm ? { thresholdBytes: 0 } : undefined,
   );
   if (routed.source !== "wasm" || !routed.data) return null;
   const textBoxes: PptxTextBox[] = routed.data.textBoxes.map((tb) => ({
@@ -304,13 +304,36 @@ export function tryParsePptxSlideWithWasm(
     height: tbl.height,
     rows: tbl.rows,
   }));
+  const images = routed.data.images.flatMap((img) => {
+    const mediaPath = rels?.get(img.embedId);
+    if (!mediaPath) return [];
+    return [
+      {
+        x: img.x,
+        y: img.y,
+        width: img.width,
+        height: img.height,
+        mediaPath,
+        ...(img.srcRect ? { srcRect: img.srcRect } : {}),
+      },
+    ];
+  });
+  const connectors = (routed.data.connectors ?? []).map((c) => ({
+    x: c.x,
+    y: c.y,
+    width: c.width,
+    height: c.height,
+    strokeColor: c.strokeColor,
+    strokeWidth: c.strokeWidth,
+  }));
   const title = textBoxes[0]?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
   return {
     slideIndex,
     title,
     backgroundColor,
     textBoxes,
-    images: [],
+    images,
     tables,
+    ...(connectors.length > 0 ? { connectors } : {}),
   };
 }

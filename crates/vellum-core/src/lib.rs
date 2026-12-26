@@ -15,6 +15,7 @@ pub mod ooxml_stream;
 pub mod pdf_crypto;
 pub mod pdf_gc;
 pub mod pptx_stream;
+mod pptx_stream_types;
 pub mod search;
 mod search_collapse;
 pub mod search_index;

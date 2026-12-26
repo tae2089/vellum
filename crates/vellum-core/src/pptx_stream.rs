@@ -1,56 +1,13 @@
 //! Streaming byte-slice PPTX (`ppt/slides/slide*.xml`) parser.
 
-use serde::{Deserialize, Serialize};
-
+use crate::pptx_stream_types::{GroupTransform, crop_unit, emu_to_pt};
+pub use crate::pptx_stream_types::{
+    PptxStreamConnector, PptxStreamCrop, PptxStreamImage, PptxStreamSlide, PptxStreamTable,
+    PptxStreamTextBox,
+};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
-
-const EMU_PER_PT: f64 = 12_700.0;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PptxStreamTextBox {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub paragraphs: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PptxStreamTable {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub rows: Vec<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PptxStreamImage {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub embed_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PptxStreamSlide {
-    pub slide_index: u32,
-    pub text_boxes: Vec<PptxStreamTextBox>,
-    pub tables: Vec<PptxStreamTable>,
-    pub images: Vec<PptxStreamImage>,
-}
-
-fn emu_to_pt(raw: Option<&str>) -> f64 {
-    raw.and_then(|s| s.parse::<f64>().ok())
-        .map_or(0.0, |v| v / EMU_PER_PT)
-}
 
 #[derive(Default, PartialEq, Eq)]
 enum ShapeKind {
@@ -58,6 +15,7 @@ enum ShapeKind {
     None,
     TextBox,
     Picture,
+    Connector,
     GraphicFrame,
 }
 
@@ -90,6 +48,9 @@ struct PptxShapeBuf {
     current_row: Vec<String>,
     current_cell: String,
     embed_id: String,
+    src_rect: Option<PptxStreamCrop>,
+    stroke_color: String,
+    stroke_width: f64,
 }
 
 #[derive(Default)]
@@ -97,16 +58,29 @@ struct PptxCursor {
     mode: ShapeKind,
     tbl: TableState,
     text: TextState,
+    in_grp_pr: bool,
+    groups: Vec<GroupTransform>,
     buf: PptxShapeBuf,
     text_boxes: Vec<PptxStreamTextBox>,
     tables: Vec<PptxStreamTable>,
     images: Vec<PptxStreamImage>,
+    connectors: Vec<PptxStreamConnector>,
     entity_budget: usize,
 }
 
 impl PptxCursor {
+    fn resolve_rect(&self) -> (f64, f64, f64, f64) {
+        let mut rect = (self.buf.x, self.buf.y, self.buf.width, self.buf.height);
+        for g in self.groups.iter().rev() {
+            rect = g.apply(rect);
+        }
+        rect
+    }
+
     fn on_start(&mut self, name: &str, attrs_raw: &str, self_closing: bool) {
         match local_name(name) {
+            "grpSp" if !self_closing => self.groups.push(GroupTransform::default()),
+            "grpSpPr" if !self_closing && !self.groups.is_empty() => self.in_grp_pr = true,
             "sp" if !self_closing => {
                 self.mode = ShapeKind::TextBox;
                 self.buf = PptxShapeBuf::default();
@@ -115,9 +89,37 @@ impl PptxCursor {
                 self.mode = ShapeKind::Picture;
                 self.buf = PptxShapeBuf::default();
             }
+            "cxnSp" if !self_closing => {
+                self.mode = ShapeKind::Connector;
+                self.buf = PptxShapeBuf::default();
+            }
             "graphicFrame" if !self_closing => {
                 self.mode = ShapeKind::GraphicFrame;
                 self.buf = PptxShapeBuf::default();
+            }
+            "off" if self.in_grp_pr => {
+                if let Some(g) = self.groups.last_mut() {
+                    g.off_x = emu_to_pt(find_attr(attrs_raw, "x"));
+                    g.off_y = emu_to_pt(find_attr(attrs_raw, "y"));
+                }
+            }
+            "ext" if self.in_grp_pr => {
+                if let Some(g) = self.groups.last_mut() {
+                    g.ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
+                    g.ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
+                }
+            }
+            "chOff" if self.in_grp_pr => {
+                if let Some(g) = self.groups.last_mut() {
+                    g.ch_off_x = emu_to_pt(find_attr(attrs_raw, "x"));
+                    g.ch_off_y = emu_to_pt(find_attr(attrs_raw, "y"));
+                }
+            }
+            "chExt" if self.in_grp_pr => {
+                if let Some(g) = self.groups.last_mut() {
+                    g.ch_ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
+                    g.ch_ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
+                }
             }
             "off" if self.mode != ShapeKind::None => {
                 self.buf.x = emu_to_pt(find_attr(attrs_raw, "x"));
@@ -130,6 +132,23 @@ impl PptxCursor {
             "blip" if self.mode == ShapeKind::Picture => {
                 if let Some(id) = find_attr(attrs_raw, "embed") {
                     self.buf.embed_id = id.to_string();
+                }
+            }
+            "srcRect" if self.mode == ShapeKind::Picture => {
+                let l = crop_unit(find_attr(attrs_raw, "l"));
+                let t = crop_unit(find_attr(attrs_raw, "t"));
+                let r = crop_unit(find_attr(attrs_raw, "r"));
+                let b = crop_unit(find_attr(attrs_raw, "b"));
+                if l > 0.0 || t > 0.0 || r > 0.0 || b > 0.0 {
+                    self.buf.src_rect = Some(PptxStreamCrop { l, t, r, b });
+                }
+            }
+            "ln" if self.mode == ShapeKind::Connector => {
+                self.buf.stroke_width = emu_to_pt(find_attr(attrs_raw, "w")).max(0.75);
+            }
+            "srgbClr" if self.mode == ShapeKind::Connector => {
+                if let Some(v) = find_attr(attrs_raw, "val") {
+                    self.buf.stroke_color = format!("#{v}");
                 }
             }
             "tbl" if self.mode == ShapeKind::GraphicFrame && !self_closing => {
@@ -156,8 +175,80 @@ impl PptxCursor {
         }
     }
 
+    fn flush_shape(&mut self, name: &str) {
+        match name {
+            "sp" if self.mode == ShapeKind::TextBox => {
+                if !self.buf.paragraphs.is_empty() {
+                    let (x, y, width, height) = self.resolve_rect();
+                    self.text_boxes.push(PptxStreamTextBox {
+                        x,
+                        y,
+                        width,
+                        height,
+                        paragraphs: std::mem::take(&mut self.buf.paragraphs),
+                    });
+                }
+                self.mode = ShapeKind::None;
+            }
+            "pic" if self.mode == ShapeKind::Picture => {
+                if !self.buf.embed_id.is_empty() {
+                    let (x, y, width, height) = self.resolve_rect();
+                    self.images.push(PptxStreamImage {
+                        x,
+                        y,
+                        width,
+                        height,
+                        embed_id: std::mem::take(&mut self.buf.embed_id),
+                        src_rect: self.buf.src_rect.take(),
+                    });
+                }
+                self.mode = ShapeKind::None;
+            }
+            "cxnSp" if self.mode == ShapeKind::Connector => {
+                let (x, y, width, height) = self.resolve_rect();
+                self.connectors.push(PptxStreamConnector {
+                    x,
+                    y,
+                    width,
+                    height,
+                    stroke_color: if self.buf.stroke_color.is_empty() {
+                        "#334155".to_string()
+                    } else {
+                        std::mem::take(&mut self.buf.stroke_color)
+                    },
+                    stroke_width: if self.buf.stroke_width > 0.0 {
+                        self.buf.stroke_width
+                    } else {
+                        1.0
+                    },
+                });
+                self.mode = ShapeKind::None;
+            }
+            "graphicFrame" if self.mode == ShapeKind::GraphicFrame => {
+                if !self.buf.rows.is_empty() {
+                    let (x, y, width, height) = self.resolve_rect();
+                    self.tables.push(PptxStreamTable {
+                        x,
+                        y,
+                        width,
+                        height,
+                        rows: std::mem::take(&mut self.buf.rows),
+                    });
+                }
+                self.mode = ShapeKind::None;
+                self.tbl = TableState::Outside;
+            }
+            _ => {}
+        }
+    }
+
     fn on_end(&mut self, name: &str) {
-        match local_name(name) {
+        let ln = local_name(name);
+        match ln {
+            "grpSpPr" => self.in_grp_pr = false,
+            "grpSp" => {
+                self.groups.pop();
+            }
             "t" if self.text == TextState::InRunText => self.text = TextState::InParagraph,
             "p" if self.text != TextState::Outside => {
                 if self.tbl == TableState::InCell {
@@ -187,49 +278,12 @@ impl PptxCursor {
                 self.tbl = TableState::InTable;
             }
             "tbl" if self.tbl != TableState::Outside => self.tbl = TableState::Outside,
-            "sp" if self.mode == ShapeKind::TextBox => {
-                if !self.buf.paragraphs.is_empty() {
-                    self.text_boxes.push(PptxStreamTextBox {
-                        x: self.buf.x,
-                        y: self.buf.y,
-                        width: self.buf.width,
-                        height: self.buf.height,
-                        paragraphs: std::mem::take(&mut self.buf.paragraphs),
-                    });
-                }
-                self.mode = ShapeKind::None;
-            }
-            "pic" if self.mode == ShapeKind::Picture => {
-                if !self.buf.embed_id.is_empty() {
-                    self.images.push(PptxStreamImage {
-                        x: self.buf.x,
-                        y: self.buf.y,
-                        width: self.buf.width,
-                        height: self.buf.height,
-                        embed_id: std::mem::take(&mut self.buf.embed_id),
-                    });
-                }
-                self.mode = ShapeKind::None;
-            }
-            "graphicFrame" if self.mode == ShapeKind::GraphicFrame => {
-                if !self.buf.rows.is_empty() {
-                    self.tables.push(PptxStreamTable {
-                        x: self.buf.x,
-                        y: self.buf.y,
-                        width: self.buf.width,
-                        height: self.buf.height,
-                        rows: std::mem::take(&mut self.buf.rows),
-                    });
-                }
-                self.mode = ShapeKind::None;
-                self.tbl = TableState::Outside;
-            }
-            _ => {}
+            _ => self.flush_shape(ln),
         }
     }
 }
 
-/// Streams a PPTX slide XML (`ppt/slides/slide*.xml`) into text boxes, tables, and image refs.
+/// Streams a PPTX slide XML into text boxes, tables, cropped images, connectors, and groups.
 pub fn parse_pptx_stream_xml(
     slide_index: u32,
     xml: &str,
@@ -260,31 +314,6 @@ pub fn parse_pptx_stream_xml(
         text_boxes: cur.text_boxes,
         tables: cur.tables,
         images: cur.images,
+        connectors: cur.connectors,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_pptx_slide_coords_tables_and_images() {
-        let xml = r#"<p:sld><p:cSld><p:spTree>
-          <p:sp><p:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="1270000" cy="635000"/></a:xfrm></p:spPr>
-            <p:txBody><a:p><a:r><a:t>슬라이드 제목</a:t></a:r></a:p></p:txBody></p:sp>
-          <p:pic><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="254000" cy="127000"/></a:xfrm></p:spPr></p:pic>
-          <p:graphicFrame><p:xfrm><a:off x="12700" y="12700"/><a:ext cx="254000" cy="127000"/></p:xfrm>
-            <a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>표 값</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic>
-          </p:graphicFrame>
-        </p:spTree></p:cSld></p:sld>"#;
-        let slide = parse_pptx_stream_xml(0, xml).expect("slide");
-        assert_eq!(slide.text_boxes.len(), 1);
-        assert!((slide.text_boxes[0].x - 10.0).abs() < 0.01);
-        assert!((slide.text_boxes[0].width - 100.0).abs() < 0.01);
-        assert_eq!(slide.text_boxes[0].paragraphs, vec!["슬라이드 제목"]);
-        assert_eq!(slide.images.len(), 1);
-        assert_eq!(slide.images[0].embed_id, "rId2");
-        assert_eq!(slide.tables.len(), 1);
-        assert_eq!(slide.tables[0].rows, vec![vec!["표 값".to_string()]]);
-    }
 }

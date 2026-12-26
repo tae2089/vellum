@@ -76,7 +76,22 @@ export interface WasmPptxStreamSlide {
   slideIndex: number;
   textBoxes: Array<{ x: number; y: number; width: number; height: number; paragraphs: string[] }>;
   tables: Array<{ x: number; y: number; width: number; height: number; rows: string[][] }>;
-  images: Array<{ x: number; y: number; width: number; height: number; embedId: string }>;
+  images: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    embedId: string;
+    srcRect?: { l: number; t: number; r: number; b: number };
+  }>;
+  connectors?: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    strokeColor: string;
+    strokeWidth: number;
+  }>;
 }
 
 export type OoxmlEngineSource = "wasm" | "ts-fallback";
