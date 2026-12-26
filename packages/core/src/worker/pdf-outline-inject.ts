@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
@@ -152,6 +153,7 @@ export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem
 
   const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = 0;
   const push = (chunk: Uint8Array) => {
     chunks.push(chunk);
@@ -160,24 +162,19 @@ export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem
   push(ASCII_ENCODER.encode("%PDF-1.4\n"));
   for (const entry of allEntries) {
     offsets.set(entry.num, cursor);
+    generations.set(entry.num, entry.gen);
     push(ASCII_ENCODER.encode(`${entry.num} ${entry.gen} obj`));
     push(entry.body);
     push(ASCII_ENCODER.encode("endobj\n"));
   }
   const xrefOffset = cursor;
   const totalSize = counter + 1;
-  const xref = [`xref\n0 ${totalSize}\n0000000000 65535 f \n`];
-  for (let n = 1; n < totalSize; n++) {
-    const off = offsets.get(n);
-    xref.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
+  const rootRef = xrefReference(rootObjNum, generations);
   const infoPart = infoMatch?.[1] ? `/Info ${infoMatch[1]} ` : "";
-  push(ASCII_ENCODER.encode(xref.join("")));
+  push(ASCII_ENCODER.encode(formatClassicXref(offsets, generations)));
   push(
     ASCII_ENCODER.encode(
-      `trailer\n<< /Size ${totalSize} /Root ${rootObjNum} 0 R ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+      `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
     ),
   );
   return concatBytes(chunks);

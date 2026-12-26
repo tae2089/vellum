@@ -1,7 +1,8 @@
 import { VellumError } from "./errors.js";
+import { assertPdfObjectNumber, parseRewriteObjects } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { findBalancedDictRange, stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
+import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import {
   decodeRawLatin1,
   decodeTrailerTail,
@@ -89,10 +90,17 @@ function readExistingAfRefs(rawCat: string): string[] {
   return pdfReferenceStrings(m);
 }
 
+interface XrefEntry {
+  id: number;
+  off: number;
+  generation: number;
+}
+
 function formatIncrementalXref(
-  entries: { id: number; off: number }[],
+  entries: XrefEntry[],
   nextId: number,
-  rootNum: number,
+  rootRef: string,
+  infoRef: string | undefined,
   prevXref: number,
   xrefOff: number,
 ): Uint8Array {
@@ -104,12 +112,15 @@ function formatIncrementalXref(
     while (j < entries.length && entries[j]?.id === (entries[j - 1]?.id ?? 0) + 1) j += 1;
     xref += `${startId} ${j - i}\n`;
     for (let k = i; k < j; k++) {
-      xref += `${String(entries[k]?.off ?? 0).padStart(10, "0")} 00000 n \n`;
+      const entry = entries[k];
+      const gen = String(entry.generation).padStart(5, "0");
+      xref += `${String(entry.off).padStart(10, "0")} ${gen} n \n`;
     }
     i = j;
   }
   const prev = prevXref >= 0 ? ` /Prev ${prevXref}` : "";
-  xref += `trailer\n<< /Size ${nextId} /Root ${rootNum} 0 R${prev} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
+  const info = infoRef ? ` /Info ${infoRef}` : "";
+  xref += `trailer\n<< /Size ${nextId} /Root ${rootRef}${prev}${info} >>\nstartxref\n${xrefOff}\n%%EOF\n`;
   return UTF8_ENC.encode(xref);
 }
 
@@ -122,14 +133,20 @@ export function appendPdfA3Attachments(
   attachments: readonly PdfA3AttachmentInput[],
 ): Uint8Array {
   const tail = decodeTrailerTail(upgraded);
-  const rootNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const objects = parseIndirectObjects(upgraded);
+  const trailer = tail.slice(Math.max(0, tail.lastIndexOf("trailer")));
+  const rootNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(trailer)?.[1] ?? "1", 10);
+  assertPdfObjectNumber(rootNum);
+  const objects = parseRewriteObjects(upgraded);
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const o of objects) objMap.set(o.objectNumber, o);
   const maxExisting = objects.reduce((acc, o) => Math.max(acc, o.objectNumber), rootNum);
+  // One stream and Filespec per attachment plus the new Names dictionary.
+  assertPdfObjectNumber(maxExisting + attachments.length * 2 + 1);
   const prevXref = Number.parseInt([...tail.matchAll(/startxref\s+(\d+)/g)].pop()?.[1] ?? "-1", 10);
 
   const rootObj = objMap.get(rootNum);
+  const info = objMap.get(Number(/\/Info\s+(\d+)\s+\d+\s+R/.exec(trailer)?.[1]));
+  const infoRef = info ? `${info.objectNumber} ${info.generationNumber} R` : undefined;
   const rawCat = rootObj ? decodeRawLatin1(rootObj.bodyBytes).trim() : "<< /Type /Catalog >>";
   const prevNamesDict = readExistingNamesDict(rawCat, objMap);
   const { existingPairs, existingKeys } = readExistingEmbeddedPairs(prevNamesDict, objMap);
@@ -145,13 +162,13 @@ export function appendPdfA3Attachments(
   };
   if (upgraded[upgraded.length - 1] !== 0x0a) push(UTF8_ENC.encode("\n"));
 
-  const entries: { id: number; off: number }[] = [];
-  const addObj = (id: number, body: string) => {
-    entries.push({ id, off: offset });
-    push(encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`));
+  const entries: XrefEntry[] = [];
+  const addObj = (id: number, body: string, generation = 0) => {
+    entries.push({ id, off: offset, generation });
+    push(encodeRawLatin1(`${id} ${generation} obj\n${body}\nendobj\n`));
   };
   const addStream = (id: number, dict: string, data: Uint8Array) => {
-    entries.push({ id, off: offset });
+    entries.push({ id, off: offset, generation: 0 });
     push(encodeRawLatin1(`${id} 0 obj\n${dict}\nstream\n`));
     push(data);
     push(encodeRawLatin1("\nendstream\nendobj\n"));
@@ -196,7 +213,9 @@ export function appendPdfA3Attachments(
     stripBalancedPdfDictEntry(rawCat, "/Names").text,
     "/AF",
   ).text.replace(/>>\s*$/, ` /Names ${namesId} 0 R /AF [${afRefs.join(" ")}] >>`);
-  addObj(rootNum, nextCat);
-  chunks.push(formatIncrementalXref(entries, nextId, rootNum, prevXref, offset));
+  const rootGeneration = rootObj?.generationNumber ?? 0;
+  addObj(rootNum, nextCat, rootGeneration);
+  const rootRef = `${rootNum} ${rootGeneration} R`;
+  chunks.push(formatIncrementalXref(entries, nextId, rootRef, infoRef, prevXref, offset));
   return concatBytes(chunks);
 }

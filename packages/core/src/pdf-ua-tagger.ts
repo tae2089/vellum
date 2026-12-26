@@ -1,6 +1,10 @@
 import { VellumError } from "./errors.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { type EmbedUnembeddedFontsResult, embedUnembeddedFontsImpl } from "./pdf-font-embed.js";
+import {
+  type EmbedUnembeddedFontsResult,
+  embedUnembeddedFontsImpl,
+  type IncrementalPdfObject,
+} from "./pdf-font-embed.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import {
@@ -106,7 +110,7 @@ function readClassicTrailer(pdfBytes: Uint8Array): ClassicTrailer {
 
 function appendIncrementalObjects(
   original: Uint8Array,
-  newObjects: { id: number; bytes: Uint8Array }[],
+  newObjects: IncrementalPdfObject[],
   nextSize: number,
   trailer: ClassicTrailer,
 ): Uint8Array {
@@ -122,7 +126,7 @@ function appendIncrementalObjects(
   const entries = newObjects.map((o) => {
     const off = offset;
     push(o.bytes);
-    return { id: o.id, off };
+    return { id: o.id, off, generation: o.generation ?? 0 };
   });
   entries.sort((a, b) => a.id - b.id);
 
@@ -135,7 +139,8 @@ function appendIncrementalObjects(
     while (j < entries.length && entries[j]?.id === (entries[j - 1]?.id ?? 0) + 1) j += 1;
     xref += `${startId} ${j - i}\n`;
     for (let k = i; k < j; k++) {
-      xref += `${String(entries[k]?.off ?? 0).padStart(10, "0")} 00000 n \n`;
+      const { off, generation } = entries[k];
+      xref += `${String(off).padStart(10, "0")} ${String(generation).padStart(5, "0")} n \n`;
     }
     i = j;
   }

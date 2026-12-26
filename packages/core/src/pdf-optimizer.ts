@@ -1,4 +1,10 @@
 import { VellumError } from "./errors.js";
+import {
+  assertPdfObjectNumber,
+  formatClassicXref,
+  parseRewriteObjects,
+  xrefReference,
+} from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import {
   DEFAULT_MAX_IMAGE_INFLATE_BYTES,
@@ -7,11 +13,7 @@ import {
   downsampleImageXObjects,
   downsampleImageXObjectsAsync,
 } from "./pdf-image-optimize.js";
-import {
-  type ParsedIndirectObject,
-  parseIndirectObjects,
-  splitObjectStream,
-} from "./pdf-object-parser.js";
+import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import {
   applyWasmStreamDedup,
   deduplicatePdfStreams,
@@ -104,17 +106,18 @@ function extractHeader(pdfText: string): string {
   return match?.[1] ?? "%PDF-1.7";
 }
 
-function formatXrefEntry(offset: number, generation: number, inUse: boolean): string {
-  const offStr = String(offset).padStart(10, "0");
-  const genStr = String(generation).padStart(5, "0");
-  return `${offStr} ${genStr} ${inUse ? "n" : "f"} \n`;
-}
-
-function buildTrailerDict(size: number, trailerRefs: TrailerRefs): string {
+function buildTrailerDict(
+  size: number,
+  trailerRefs: TrailerRefs,
+  generations: ReadonlyMap<number, number>,
+): string {
   const entries = [`/Size ${size}`];
-  if (trailerRefs.rootRef !== null) entries.push(`/Root ${trailerRefs.rootRef} 0 R`);
-  if (trailerRefs.infoRef !== null) entries.push(`/Info ${trailerRefs.infoRef} 0 R`);
-  if (trailerRefs.encryptRef !== null) entries.push(`/Encrypt ${trailerRefs.encryptRef} 0 R`);
+  if (trailerRefs.rootRef !== null)
+    entries.push(`/Root ${xrefReference(trailerRefs.rootRef, generations)}`);
+  if (trailerRefs.infoRef !== null)
+    entries.push(`/Info ${xrefReference(trailerRefs.infoRef, generations)}`);
+  if (trailerRefs.encryptRef !== null)
+    entries.push(`/Encrypt ${xrefReference(trailerRefs.encryptRef, generations)}`);
   if (trailerRefs.idArrayRaw !== null) entries.push(`/ID ${trailerRefs.idArrayRaw}`);
   return `trailer\n<< ${entries.join(" ")} >>\n`;
 }
@@ -155,7 +158,8 @@ function assembleOptimizedPdf(
   const chunks: Uint8Array[] = [encodeRawLatin1(`${header}\n%\xE2\xE3\xCF\xD3\n`)];
   let offset = chunks[0]?.byteLength ?? 0;
 
-  const offsets = new Map<number, { offset: number; gen: number }>();
+  const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   const maxObjNum = kept.reduce((max, o) => Math.max(max, o.objectNumber), 0);
 
   let linObjNum: number | null = null;
@@ -164,11 +168,12 @@ function assembleOptimizedPdf(
   const pageCount = linearize ? detectPageCount(kept) : 1;
   if (linearize) {
     linObjNum = maxObjNum + 1;
+    assertPdfObjectNumber(linObjNum);
     linOffset = offset;
     linChunkIndex = chunks.length;
     const linChunk = buildLinearizedHeader(linObjNum, 0, pageCount, 0);
     chunks.push(linChunk);
-    offsets.set(linObjNum, { offset, gen: 0 });
+    offsets.set(linObjNum, offset);
     offset += linChunk.byteLength;
   }
 
@@ -176,21 +181,16 @@ function assembleOptimizedPdf(
     const compacted = compactObjectBody(obj.bodyBytes, preserveBodyRaw);
     const prefix = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
     const suffix = encodeRawLatin1("\nendobj\n");
-    offsets.set(obj.objectNumber, { offset, gen: obj.generationNumber });
+    offsets.set(obj.objectNumber, offset);
+    generations.set(obj.objectNumber, obj.generationNumber);
     chunks.push(prefix, compacted, suffix);
     offset += prefix.byteLength + compacted.byteLength + suffix.byteLength;
   }
 
   const totalSize = (linObjNum ?? maxObjNum) + 1;
   const xrefOffset = offset;
-  let xref = `xref\n0 ${totalSize}\n${formatXrefEntry(0, 65535, false)}`;
-  for (let i = 1; i < totalSize; i++) {
-    const entry = offsets.get(i);
-    xref += entry
-      ? formatXrefEntry(entry.offset, entry.gen, true)
-      : formatXrefEntry(0, 65535, false);
-  }
-  const trailer = buildTrailerDict(totalSize, trailerRefs);
+  const xref = formatClassicXref(offsets, generations);
+  const trailer = buildTrailerDict(totalSize, trailerRefs, generations);
   const eof = `${xref}${trailer}startxref\n${xrefOffset}\n%%EOF\n`;
   const eofChunk = encodeRawLatin1(eof);
   chunks.push(eofChunk);
@@ -250,7 +250,7 @@ export function optimizePdfBytes(
       "Cannot safely optimize encrypted PDF without trailer /ID.",
     );
   }
-  const parsed = parseIndirectObjects(pdfBytes);
+  const parsed = parseRewriteObjects(pdfBytes);
   if (parsed.length === 0 || trailerRefs.rootRef === null) {
     return {
       bytes: pdfBytes,
@@ -323,7 +323,7 @@ export async function optimizePdfBytesAsync(
   if (isEncrypted || !options?.downsampleDpi || options.downsampleDpi <= 0) {
     return optimizePdfBytes(pdfBytes, options);
   }
-  const parsed = parseIndirectObjects(pdfBytes);
+  const parsed = parseRewriteObjects(pdfBytes);
   if (parsed.length === 0 || trailerRefs.rootRef === null) {
     return optimizePdfBytes(pdfBytes, options);
   }

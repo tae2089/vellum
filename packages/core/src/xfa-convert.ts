@@ -1,10 +1,12 @@
 import type { FormBuilderFieldType, FormFieldDraft } from "./form-builder.js";
 import { resolveOrderedPageObjNums, resolvePageGeometry } from "./form-pdf-geometry.js";
 import { appendAcroFormFieldsToPdf } from "./form-pdf-writer.js";
+import { assertPdfObjectNumber, parseRewriteObjects, xrefReference } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import { parseXfaXml, type XfaFieldItem, type XfaFieldType } from "./xfa-parser.js";
 import { extractAllXfaXmlFromPdf } from "./xfa-writer.js";
 
@@ -33,7 +35,7 @@ function mapXfaType(xfaType: XfaFieldType): FormBuilderFieldType {
 
 function buildObjectDictMap(pdfBytes: Uint8Array): Map<number, string> {
   const map = new Map<number, string>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
+  for (const obj of parseRewriteObjects(pdfBytes)) {
     const sp = splitObjectStream(obj.bodyBytes);
     map.set(
       obj.objectNumber,
@@ -59,7 +61,7 @@ function readExistingPageSizes(pdfBytes: Uint8Array): PageSize[] {
 }
 
 function writeRewrittenObj(
-  obj: ReturnType<typeof parseIndirectObjects>[number],
+  obj: ReturnType<typeof parseRewriteObjects>[number],
   pagesObjNum: number,
   newPageIds: readonly number[],
   chunks: Uint8Array[],
@@ -94,11 +96,12 @@ function stripXfaAndAppendPages(
 ): Uint8Array {
   const tail = decodeTrailerTail(pdfBytes);
   const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const objects = parseIndirectObjects(pdfBytes);
+  const objects = parseRewriteObjects(pdfBytes);
   const chunks: Uint8Array[] = [PDF_HEADER];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = PDF_HEADER.byteLength;
-  let maxId = Math.max(rootObjNum, ...objects.map((o) => o.objectNumber));
+  let maxId = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), rootObjNum);
 
   const dictMap = buildObjectDictMap(pdfBytes);
   const pagesObjNum = Number.parseInt(
@@ -107,6 +110,7 @@ function stripXfaAndAppendPages(
   );
   const newPageIds: number[] = [];
   if (extraPages > 0 && pagesObjNum > 0) {
+    assertPdfObjectNumber(maxId + extraPages);
     for (let i = 0; i < extraPages; i++) {
       maxId += 1;
       newPageIds.push(maxId);
@@ -115,28 +119,20 @@ function stripXfaAndAppendPages(
 
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
+    generations.set(obj.objectNumber, obj.generationNumber);
     cursor += writeRewrittenObj(obj, pagesObjNum, newPageIds, chunks);
   }
 
   for (const newId of newPageIds) {
     offsets.set(newId, cursor);
     const buf = encodeRawLatin1(
-      `${newId} 0 obj\n<< /Type /Page /Parent ${pagesObjNum} 0 R /MediaBox [0 0 ${extraSize.width} ${extraSize.height}] >>\nendobj\n`,
+      `${newId} 0 obj\n<< /Type /Page /Parent ${xrefReference(pagesObjNum, generations)} /MediaBox [0 0 ${extraSize.width} ${extraSize.height}] >>\nendobj\n`,
     );
     chunks.push(buf);
     cursor += buf.byteLength;
   }
 
-  const size = Math.max(maxId, ...offsets.keys()) + 1;
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
-  lines.push(`trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R >>\nstartxref\n${cursor}\n%%EOF\n`);
-  chunks.push(encodeRawLatin1(lines.join("")));
+  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, 0, offsets, cursor, generations));
   return concatBytes(chunks);
 }
 

@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { formatClassicXref } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
@@ -74,6 +75,7 @@ function rebuildPdfWithObjects(
 ): Uint8Array {
   const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = 0;
   let maxObj = 0;
   const push = (chunk: Uint8Array) => {
@@ -83,6 +85,7 @@ function rebuildPdfWithObjects(
   push(encodeRawLatin1("%PDF-1.4\n"));
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
+    generations.set(obj.objectNumber, obj.generationNumber);
     if (obj.objectNumber > maxObj) maxObj = obj.objectNumber;
     push(encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj`));
     push(obj.bodyBytes);
@@ -90,15 +93,8 @@ function rebuildPdfWithObjects(
   }
   const xrefOffset = cursor;
   const totalSize = maxObj + 1;
-  const xref = [`xref\n0 ${totalSize}\n0000000000 65535 f \n`];
-  for (let n = 1; n < totalSize; n++) {
-    const off = offsets.get(n);
-    xref.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
   const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  push(encodeRawLatin1(xref.join("")));
+  push(encodeRawLatin1(formatClassicXref(offsets, generations)));
   push(
     encodeRawLatin1(
       `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,

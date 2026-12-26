@@ -1,6 +1,7 @@
 import { VellumError } from "./errors.js";
 import type { FormFieldDraft } from "./form-builder.js";
 import { normalizedRectToPdfRect, resolvePageGeometry } from "./form-pdf-geometry.js";
+import { xrefReference } from "./pdf-classic-xref.js";
 import { encodePdfUnicodeString } from "./pdf-dict-strip.js";
 
 const UTF8_ENC = new TextEncoder();
@@ -137,6 +138,7 @@ export function appendRadioGroup(
     push: (n: number, b: string) => void,
   ) => { onObj: number; offObj: number },
   annotsByPage: Map<number, string[]>,
+  generations: ReadonlyMap<number, number>,
 ): string {
   const parentObjNum = allocObjNum();
   const kidRefs: string[] = [];
@@ -168,7 +170,7 @@ export function appendRadioGroup(
     const kidObjNum = allocObjNum();
     pushObj(
       kidObjNum,
-      `<< /Type /Annot /Subtype /Widget /Parent ${parentObjNum} 0 R /Rect [${x1} ${y1} ${x2} ${y2}] /P ${pageObjNum} 0 R /F 4 /AS ${state} /AP << /N << /${exportName} ${onObj} 0 R /Off ${offObj} 0 R >> >> >>`,
+      `<< /Type /Annot /Subtype /Widget /Parent ${parentObjNum} 0 R /Rect [${x1} ${y1} ${x2} ${y2}] /P ${xrefReference(pageObjNum, generations)} /F 4 /AS ${state} /AP << /N << /${exportName} ${onObj} 0 R /Off ${offObj} 0 R >> >> >>`,
     );
     const ref = `${kidObjNum} 0 R`;
     kidRefs.push(ref);

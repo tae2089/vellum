@@ -1,3 +1,4 @@
+import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { findBalancedDictRange } from "../pdf-dict-strip.js";
 import { readPdfStringEntryBytes } from "../pdf-encryption-inspect.js";
@@ -147,6 +148,7 @@ export function rebuildWithUpdates(
 ): Uint8Array {
   const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = 0;
   let maxObj = 0;
   const push = (chunk: Uint8Array) => {
@@ -156,6 +158,7 @@ export function rebuildWithUpdates(
   push(encodeRawLatin1("%PDF-1.4\n"));
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
+    generations.set(obj.objectNumber, obj.generationNumber);
     if (obj.objectNumber > maxObj) maxObj = obj.objectNumber;
     push(encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj`));
     const body = modifiedNums.has(obj.objectNumber)
@@ -166,18 +169,12 @@ export function rebuildWithUpdates(
   }
   const xrefOffset = cursor;
   const totalSize = maxObj + 1;
-  const xref = [`xref\n0 ${totalSize}\n0000000000 65535 f \n`];
-  for (let n = 1; n < totalSize; n++) {
-    const off = offsets.get(n);
-    xref.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
+  const rootRef = xrefReference(rootObjNum, generations);
   const infoPart = infoRef ? `/Info ${infoRef} ` : "";
-  push(encodeRawLatin1(xref.join("")));
+  push(encodeRawLatin1(formatClassicXref(offsets, generations)));
   push(
     encodeRawLatin1(
-      `trailer\n<< /Size ${totalSize} /Root ${rootObjNum} 0 R ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+      `trailer\n<< /Size ${totalSize} /Root ${rootRef} ${infoPart}>>\nstartxref\n${xrefOffset}\n%%EOF\n`,
     ),
   );
   return concatBytes(chunks);

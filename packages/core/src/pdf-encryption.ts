@@ -6,6 +6,11 @@ import {
   randomBytes,
 } from "./pdf-aes-crypto.js";
 import {
+  assertPdfObjectNumber,
+  formatClassicXref,
+  parseRewriteObjects,
+} from "./pdf-classic-xref.js";
+import {
   bytesToHex,
   computeFileEncryptionKey,
   computeOwnerEntry,
@@ -18,7 +23,6 @@ import {
 import {
   hasCompressedObjectOrXrefStream,
   hasTrailerEncryptEntry,
-  parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -296,7 +300,7 @@ export function encryptPdfBytes(
       "Input bytes do not start with a valid %PDF- header.",
     );
   }
-  const objects = parseIndirectObjects(pdfBytes);
+  const objects = parseRewriteObjects(pdfBytes);
   if (objects.length === 0) {
     throw new VellumError("UNSUPPORTED_FORMAT", "No indirect PDF objects found to encrypt.");
   }
@@ -323,7 +327,9 @@ export function encryptPdfBytes(
 
   const encryptObjNum = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), 0) + 1;
   const chunks: Uint8Array[] = [];
+  assertPdfObjectNumber(encryptObjNum);
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = 0;
   const pushBytes = (chunk: Uint8Array): void => {
     chunks.push(chunk);
@@ -333,6 +339,7 @@ export function encryptPdfBytes(
   pushBytes(encodeLatin1(plan.pdfHeader));
   for (const obj of objects) {
     offsets.set(obj.objectNumber, cursor);
+    generations.set(obj.objectNumber, obj.generationNumber);
     const objKey = plan.objectKey(obj.objectNumber, obj.generationNumber);
     const encryptedBody = encryptObjectBody(obj.bodyBytes, objKey, plan.cipher, plan.isAes);
     pushBytes(ASCII_ENCODER.encode(`${obj.objectNumber} ${obj.generationNumber} obj`));
@@ -345,14 +352,7 @@ export function encryptPdfBytes(
 
   const xrefOffset = cursor;
   const totalSize = encryptObjNum + 1;
-  const xrefLines = [`xref\n0 ${totalSize}\n0000000000 65535 f \n`];
-  for (let n = 1; n < totalSize; n++) {
-    const off = offsets.get(n);
-    xrefLines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
-  pushBytes(ASCII_ENCODER.encode(xrefLines.join("")));
+  pushBytes(ASCII_ENCODER.encode(formatClassicXref(offsets, generations)));
   const infoPart = infoRef ? `/Info ${infoRef} ` : "";
   pushBytes(
     ASCII_ENCODER.encode(

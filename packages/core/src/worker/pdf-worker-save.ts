@@ -162,7 +162,9 @@ export function runWorkerSaveDocument(
     // and preserve original algorithm + permission flags (#656).
     try {
       return finalizeSaveBytes(pdfium, docHandle, scrubFn(rawBytes), options, optimizeFn, pwd);
-    } catch {
+    } catch (error) {
+      if (error instanceof VellumError && error.code === "PDF_OBJECT_NUMBER_OUT_OF_RANGE")
+        throw error;
       const reEncryptOpts = resolveScrubReEncryptOptions(rawBytes, pwd, options);
       const plainBytes = scrubFn(decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd));
       return finalizeSaveBytes(
