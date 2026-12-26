@@ -10,6 +10,7 @@ import {
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
 import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
+import { drawPptxBoxTextLines, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type {
   PptxConnector,
   PptxLayerElement,
@@ -57,29 +58,6 @@ function drawShapeBackground(
   ctx.restore();
 }
 
-function drawBoxTextLines(
-  ctx: CanvasRenderingContext2D,
-  box: PptxTextBox,
-  fontStack: string,
-): void {
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  for (const line of layoutPptxTextBoxLines(box)) {
-    if (line.listMarker && line.markerX !== undefined) {
-      ctx.font = `400 ${line.runs[0]?.fontSize ?? 14}px ${fontStack}`;
-      ctx.fillStyle = line.runs[0]?.color ?? "#0f172a";
-      ctx.fillText(line.listMarker, line.markerX, line.y);
-    }
-    let runX = line.x;
-    for (const run of line.runs) {
-      ctx.font = `${run.italic ? "italic " : ""}${run.bold ? "700" : "400"} ${run.fontSize}px ${fontStack}`;
-      ctx.fillStyle = run.color;
-      ctx.fillText(run.text, runX, line.y);
-      runX += typeof ctx.measureText === "function" ? ctx.measureText(run.text).width : run.width;
-    }
-  }
-}
-
 function drawTextBox(
   ctx: CanvasRenderingContext2D,
   box: PptxTextBox,
@@ -90,7 +68,7 @@ function drawTextBox(
   withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath));
   if (box.paragraphs.length === 0) return;
   withBoxTransform(ctx, { ...box, flipH: false, flipV: false }, () =>
-    drawBoxTextLines(ctx, box, fontStack),
+    drawPptxBoxTextLines(ctx, box, fontStack),
   );
 }
 
@@ -136,9 +114,11 @@ export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
   slideH: number,
+  fontFamily?: string,
 ): { spans: TextSpan[]; fullText: string } {
   const spans: TextSpan[] = [];
   let fullText = "";
+  const measurer = getPptxSpanMeasurer(fontFamily);
 
   const pushSpan = (
     text: string,
@@ -164,7 +144,7 @@ export function buildPptxSlideSpans(
   };
 
   for (const box of slide.textBoxes) {
-    for (const line of layoutPptxTextBoxLines(box)) {
+    for (const line of layoutPptxTextBoxLines(box, measurer)) {
       const r = transformLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
       pushSpan(
         line.text,

@@ -177,15 +177,17 @@ describe("Batch D — DOCX & PPTX fidelity (#718, #719, #726, #728)", () => {
     expect(rParse("romanUcPeriod")).toBe("IV.");
 
     const circCounters = new Map<string, number>();
-    const cParse = (type: string) =>
+    const cParse = (type: string, startAt?: number) =>
       parsePptxParagraph(
-        `<a:p><a:pPr lvl="0"><a:buAutoNum type="${type}"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>`,
+        `<a:p><a:pPr lvl="0"><a:buAutoNum type="${type}"${startAt ? ` startAt="${startAt}"` : ""}/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>`,
         TEST_THEME,
         1,
         circCounters,
       )?.listMarker;
     expect(cParse("circleNumDbPlain")).toBe("①");
+    // Format change resets numbering per PowerPoint spec (#1474); verify each format with startAt.
+    expect(cParse("alphaLcParenR")).toBe("a)");
     expect(cParse("alphaLcParenR")).toBe("b)");
-    expect(cParse("romanLcParenBoth")).toBe("(iii)");
+    expect(cParse("romanLcParenBoth", 3)).toBe("(iii)");
   });
 });

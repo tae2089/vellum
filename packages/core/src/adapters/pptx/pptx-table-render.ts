@@ -1,5 +1,41 @@
 import type { PptxTable, PptxTableCell } from "./pptx-types.js";
-import { estimatePptxTextWidth, resolvePptxTableGeometry, wrapPptxCellText } from "./pptx-wrap.js";
+import { estimatePptxTextWidth, wrapPptxCellText } from "./pptx-wrap.js";
+
+function scaleAxisSizes(raw: number[] | undefined, count: number, total: number): number[] {
+  if (raw && raw.length >= count) {
+    const slice = raw.slice(0, count).map((v) => Math.max(0, v));
+    const sum = slice.reduce((a, b) => a + b, 0);
+    if (sum > 0) return slice.map((v) => (v / sum) * total);
+  }
+  const even = total / Math.max(1, count);
+  return Array.from({ length: Math.max(1, count) }, () => even);
+}
+
+/** Computes exact column X/width and row Y/height coordinates respecting `a:gridCol` and `a:tr/@h`. */
+export function resolvePptxTableGeometry(table: PptxTable): {
+  colXs: number[];
+  colWs: number[];
+  rowYs: number[];
+  rowHs: number[];
+} {
+  const rowCount = Math.max(1, table.rows.length);
+  const colCount = Math.max(1, ...table.rows.map((r) => r.length), table.colWidths?.length ?? 0);
+  const colWs = scaleAxisSizes(table.colWidths, colCount, table.width);
+  const rowHs = scaleAxisSizes(table.rowHeights, rowCount, table.height);
+  const colXs: number[] = [];
+  let cx = table.x;
+  for (const w of colWs) {
+    colXs.push(cx);
+    cx += w;
+  }
+  const rowYs: number[] = [];
+  let ry = table.y;
+  for (const h of rowHs) {
+    rowYs.push(ry);
+    ry += h;
+  }
+  return { colXs, colWs, rowYs, rowHs };
+}
 
 function sumSpan(sizes: number[], start: number, span: number, fallback: number): number {
   const count = Math.max(1, span);

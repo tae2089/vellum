@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { emuToPt } from "./pptx-helpers.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type { PptxBoxInsets, PptxParagraph } from "./pptx-types.js";
+import type { PptxBoxInsets, PptxParagraph, PptxTextBox } from "./pptx-types.js";
 
 export interface PptxLevelStyle {
   fontSize?: number;
@@ -37,6 +37,7 @@ function parseAlignAttr(val: string | null): PptxParagraph["align"] | undefined 
   if (val === "ctr") return "center";
   if (val === "r") return "right";
   if (val === "l") return "left";
+  if (val === "just" || val === "justLow") return "justify";
   return undefined;
 }
 
@@ -108,11 +109,14 @@ function mergeLevelMaps(base: PptxLevelStyleMap, override: PptxLevelStyleMap): P
   return out;
 }
 
-/** Parses `<a:bodyPr>` anchor, `wrap="none"`, and text box insets (`lIns`/`tIns`/`rIns`/`bIns`). (#669, #972) */
+/** Parses `<a:bodyPr>` anchor, `wrap="none"`, `vert`, `numCol`, `normAutofit/@fontScale`, and insets. (#669, #972, #1474, #1574, #1588) */
 export function parseBodyPr(txBodyXml: string): {
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
   noWrap?: boolean;
+  vert?: string;
+  numCol?: number;
+  fontScale?: number;
 } {
   const bodyPr = matchTagBlocks(txBodyXml, "a:bodyPr")[0];
   if (!bodyPr) return {};
@@ -120,6 +124,16 @@ export function parseBodyPr(txBodyXml: string): {
   const anchor =
     rawAnchor === "ctr" || rawAnchor === "b" || rawAnchor === "t" ? rawAnchor : undefined;
   const noWrap = getXmlAttr(bodyPr.header, "wrap")?.toLowerCase() === "none";
+  const rawVert = getXmlAttr(bodyPr.header, "vert");
+  const vert = rawVert && rawVert !== "horz" ? rawVert : undefined;
+  const colRaw = Number.parseInt(getXmlAttr(bodyPr.header, "numCol") ?? "", 10);
+  const numCol = Number.isFinite(colRaw) && colRaw > 1 ? colRaw : undefined;
+  const autofit = matchTagBlocks(bodyPr.body, "a:normAutofit")[0];
+  const scaleRaw = autofit
+    ? Number.parseInt(getXmlAttr(autofit.header, "fontScale") ?? "", 10)
+    : Number.NaN;
+  const fontScale =
+    Number.isFinite(scaleRaw) && scaleRaw > 0 && scaleRaw < 100000 ? scaleRaw / 100000 : undefined;
   const readIns = (attr: string, fallback: number) => {
     const raw = getXmlAttr(bodyPr.header, attr);
     if (raw === null) return fallback;
@@ -132,6 +146,9 @@ export function parseBodyPr(txBodyXml: string): {
   return {
     ...(anchor ? { anchor } : {}),
     ...(noWrap ? { noWrap: true } : {}),
+    ...(vert ? { vert } : {}),
+    ...(numCol ? { numCol } : {}),
+    ...(fontScale !== undefined ? { fontScale } : {}),
     ...(hasAny
       ? {
           insets: {
@@ -227,4 +244,55 @@ export function resolveInheritedLevelStyle(
   }
   if (!merged.color && fontRefColor) merged.color = fontRefColor;
   return merged;
+}
+
+export function isVerticalTextBox(vert: string | undefined): boolean {
+  return vert === "vert" || vert === "eaVert" || vert === "vert270" || vert === "mongolianVert";
+}
+
+export function resolveTextBoxFrame(box: PptxTextBox) {
+  const ins = box.insets ?? { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 };
+  const isVert = isVerticalTextBox(box.vert);
+  const layW = isVert ? box.height : box.width;
+  const layH = isVert ? box.width : box.height;
+  const originX = isVert ? box.x + (box.width - layW) / 2 : box.x;
+  const originY = isVert ? box.y + (box.height - layH) / 2 : box.y;
+  const innerX = originX + ins.left;
+  const innerW = Math.max(24, layW - ins.left - ins.right);
+  const innerH = Math.max(12, layH - ins.top - ins.bottom);
+  const cols = Math.max(1, box.numCol ?? 1);
+  const colGap = cols > 1 ? 12 : 0;
+  const colW = cols > 1 ? Math.max(24, (innerW - colGap * (cols - 1)) / cols) : innerW;
+  return { innerX, startY: originY + ins.top, innerH, cols, colGap, colW };
+}
+
+export function computeAlignedLineX(
+  textLeft: number,
+  availW: number,
+  visualW: number,
+  align: PptxTextBox["paragraphs"][number]["align"],
+  noWrap: boolean,
+): number {
+  if (noWrap) return textLeft;
+  if (align === "center") return textLeft + Math.max(0, (availW - visualW) / 2);
+  if (align === "right") return textLeft + Math.max(0, availW - visualW);
+  return textLeft;
+}
+
+export function distributeLinesIntoColumns<
+  T extends { x: number; y: number; height: number; markerX?: number },
+>(lines: T[], startY: number, innerH: number, colW: number, colGap: number, cols: number): void {
+  let colIdx = 0;
+  let colY = startY;
+  for (const line of lines) {
+    if (colY + line.height > startY + innerH && colIdx < cols - 1) {
+      colIdx += 1;
+      colY = startY;
+    }
+    const dx = colIdx * (colW + colGap);
+    line.x += dx;
+    if (line.markerX !== undefined) line.markerX += dx;
+    line.y = colY;
+    colY += line.height;
+  }
 }

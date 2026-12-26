@@ -5,6 +5,10 @@ export interface PptxRun {
   fontSize: number;
   bold: boolean;
   italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  baseline?: number;
+  highlightColor?: string;
   color: string;
 }
 
@@ -13,11 +17,15 @@ export interface PptxParagraph {
   fontSize: number;
   bold: boolean;
   color: string;
-  align: "left" | "center" | "right";
+  align: "left" | "center" | "right" | "justify";
   runs?: PptxRun[];
   listMarker?: string;
   marginLeft?: number;
   indent?: number;
+  lineSpacingPct?: number;
+  lineSpacingPts?: number;
+  spaceBefore?: number;
+  spaceAfter?: number;
 }
 
 export interface PptxBoxInsets {
@@ -56,6 +64,10 @@ export interface PptxTextBox {
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
   noWrap?: boolean;
+  vert?: string;
+  numCol?: number;
+  fontScale?: number;
+  isTitle?: boolean;
 }
 
 export interface PptxConnector {

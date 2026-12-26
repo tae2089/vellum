@@ -4,31 +4,77 @@ import type { PptxLevelStyle } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type { PptxParagraph, PptxRun } from "./pptx-types.js";
 
+function parseRunFlags(header: string, fallbackBold: boolean, fallbackItalic: boolean) {
+  const bAttr = getXmlAttr(header, "b");
+  const bold = bAttr === "1" ? true : bAttr === "0" ? false : fallbackBold;
+  const iAttr = getXmlAttr(header, "i");
+  const italic = iAttr === "1" ? true : iAttr === "0" ? false : fallbackItalic;
+  const uAttr = getXmlAttr(header, "u");
+  const sAttr = getXmlAttr(header, "strike");
+  const blRaw = Number.parseInt(getXmlAttr(header, "baseline") ?? "", 10);
+  return {
+    bold,
+    italic,
+    underline: Boolean(uAttr && uAttr !== "none"),
+    strike: Boolean(sAttr && sAttr !== "noStrike"),
+    baseline: Number.isFinite(blRaw) && blRaw !== 0 ? blRaw : undefined,
+    capAll: getXmlAttr(header, "cap")?.toLowerCase() === "all",
+  };
+}
+
+function resolveRunColorNoHighlight(
+  body: string,
+  theme: PptxThemeColors,
+): { color: string | null; highlightColor?: string } {
+  // Parse <a:highlight> separately so highlight color never overrides text color (#1574).
+  const hlBlock = matchTagBlocks(body, "a:highlight")[0];
+  const highlightColor = hlBlock
+    ? (resolveDrawingColor(hlBlock.body, theme) ?? undefined)
+    : undefined;
+  const bodyNoHl = hlBlock ? `${body.slice(0, hlBlock.start)}${body.slice(hlBlock.end)}` : body;
+  const solidFill = matchTagBlocks(bodyNoHl, "a:solidFill")[0];
+  const color = solidFill
+    ? resolveDrawingColor(solidFill.body, theme)
+    : resolveDrawingColor(bodyNoHl, theme);
+  return { color, ...(highlightColor ? { highlightColor } : {}) };
+}
+
 function parseRunStyle(
   runBody: string,
   theme: PptxThemeColors,
   fallback: PptxLevelStyle,
-): Omit<PptxRun, "text"> {
-  let fontSize = fallback.fontSize ?? 16;
-  let bold = Boolean(fallback.bold);
-  let italic = Boolean(fallback.italic);
-  let color = fallback.color ?? "#0f172a";
+  fontScale = 1,
+): { style: Omit<PptxRun, "text">; capAll: boolean } {
+  const baseFont = (fallback.fontSize ?? 16) * fontScale;
   const rPr = matchTagBlocks(runBody, "a:rPr")[0];
-  if (!rPr) return { fontSize, bold, ...(italic ? { italic: true } : {}), color };
+  if (!rPr) {
+    return {
+      style: {
+        fontSize: baseFont,
+        bold: Boolean(fallback.bold),
+        ...(fallback.italic ? { italic: true } : {}),
+        color: fallback.color ?? "#0f172a",
+      },
+      capAll: false,
+    };
+  }
   const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
-  if (sz > 0) fontSize = sz / 100;
-  const bAttr = getXmlAttr(rPr.header, "b");
-  if (bAttr === "1") bold = true;
-  else if (bAttr === "0") bold = false;
-  const iAttr = getXmlAttr(rPr.header, "i");
-  if (iAttr === "1") italic = true;
-  else if (iAttr === "0") italic = false;
-  const solidFill = matchTagBlocks(rPr.body, "a:solidFill")[0];
-  const resolved = solidFill
-    ? resolveDrawingColor(solidFill.body, theme)
-    : resolveDrawingColor(rPr.body, theme);
-  if (resolved) color = resolved;
-  return { fontSize, bold, ...(italic ? { italic: true } : {}), color };
+  const fontSize = sz > 0 ? (sz / 100) * fontScale : baseFont;
+  const flags = parseRunFlags(rPr.header, Boolean(fallback.bold), Boolean(fallback.italic));
+  const colors = resolveRunColorNoHighlight(rPr.body, theme);
+  return {
+    style: {
+      fontSize,
+      bold: flags.bold,
+      ...(flags.italic ? { italic: true } : {}),
+      ...(flags.underline ? { underline: true } : {}),
+      ...(flags.strike ? { strike: true } : {}),
+      ...(flags.baseline !== undefined ? { baseline: flags.baseline } : {}),
+      ...(colors.highlightColor ? { highlightColor: colors.highlightColor } : {}),
+      color: colors.color ?? fallback.color ?? "#0f172a",
+    },
+    capAll: flags.capAll,
+  };
 }
 
 const HANGUL_GANADA = [
@@ -118,13 +164,17 @@ function nextAutoNum(
   autoType: string,
   buAuto: { header: string } | undefined,
   autoCounters: Map<string, number>,
+  autoTypes: Map<string, string>,
 ): string {
   resetDeeperCounters(autoCounters, lvl);
   const startAt = buAuto ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10) : 1;
   const base = Number.isFinite(startAt) && startAt > 0 ? startAt : 1;
   const key = `lvl:${lvl}`;
-  const num = autoCounters.has(key) ? (autoCounters.get(key) ?? base) + 1 : base;
+  // Reset numbering when bullet format changes (e.g. 1. -> a)) (#1474).
+  const sameType = autoTypes.get(key) === autoType;
+  const num = sameType && autoCounters.has(key) ? (autoCounters.get(key) ?? base) + 1 : base;
   autoCounters.set(key, num);
+  autoTypes.set(key, autoType);
   return formatAutoNumber(num, autoType);
 }
 
@@ -133,14 +183,19 @@ function parseBulletMarker(
   lvl: number,
   autoCounters: Map<string, number>,
   fallback: PptxLevelStyle,
+  autoTypes: Map<string, string>,
 ): string | undefined {
   if (matchTagBlocks(pPrBody, "a:buNone").length > 0) {
     resetDeeperCounters(autoCounters, lvl - 1);
+    autoCounters.delete(`lvl:${lvl}`);
+    autoTypes.delete(`lvl:${lvl}`);
     return undefined;
   }
   const buChar = matchTagBlocks(pPrBody, "a:buChar")[0];
   if (buChar) {
     resetDeeperCounters(autoCounters, lvl - 1);
+    autoCounters.delete(`lvl:${lvl}`);
+    autoTypes.delete(`lvl:${lvl}`);
     const ch = getXmlAttr(buChar.header, "char");
     const code = ch ? (ch.codePointAt(0) ?? 0) : 0;
     return ch && (code < 0xe000 || code > 0xf8ff) ? ch : "•";
@@ -151,8 +206,10 @@ function parseBulletMarker(
     : fallback.buNone
       ? undefined
       : fallback.buAutoNum;
-  if (autoType) return nextAutoNum(lvl, autoType, buAuto, autoCounters);
+  if (autoType) return nextAutoNum(lvl, autoType, buAuto, autoCounters, autoTypes);
   resetDeeperCounters(autoCounters, lvl - 1);
+  autoCounters.delete(`lvl:${lvl}`);
+  autoTypes.delete(`lvl:${lvl}`);
   return fallback.buNone ? undefined : fallback.listMarker;
 }
 
@@ -175,27 +232,64 @@ function resolveFieldOrRunText(
   return fldType === "slidenum" ? String(slideNumber) : raw;
 }
 
+function parseSpacingValue(
+  pPrBody: string,
+  tag: string,
+  refFontSize: number,
+): { pts?: number; pct?: number } {
+  const blk = matchTagBlocks(pPrBody, tag)[0];
+  if (!blk) return {};
+  const ptsBlk = matchTagBlocks(blk.body, "a:spcPts")[0];
+  if (ptsBlk) {
+    const val = Number.parseInt(getXmlAttr(ptsBlk.header, "val") ?? "", 10);
+    if (Number.isFinite(val)) return { pts: val / 100 };
+  }
+  const pctBlk = matchTagBlocks(blk.body, "a:spcPct")[0];
+  if (pctBlk) {
+    const val = Number.parseInt(getXmlAttr(pctBlk.header, "val") ?? "", 10);
+    if (Number.isFinite(val)) return { pct: val / 100000, pts: (val / 100000) * refFontSize };
+  }
+  return {};
+}
+
+function parseParaAlign(
+  pPr: { header: string } | undefined,
+  fallback: PptxParagraph["align"] | undefined,
+): PptxParagraph["align"] {
+  const algn = pPr ? getXmlAttr(pPr.header, "algn") : null;
+  if (algn === "ctr") return "center";
+  if (algn === "r") return "right";
+  if (algn === "just" || algn === "justLow") return "justify";
+  if (algn === "l") return "left";
+  return fallback ?? "left";
+}
+
+function parseIntAttrOrUndefined(header: string | undefined, attr: string): number | undefined {
+  if (!header) return undefined;
+  const n = Number.parseInt(getXmlAttr(header, attr) ?? "", 10);
+  return Number.isFinite(n) ? n / 12700 : undefined;
+}
+
 function resolveParaLayoutProps(
   pPr: { header: string; body: string } | undefined,
   lvl: number,
   inherited: PptxLevelStyle,
+  refFontSize: number,
 ) {
-  const algn = pPr ? getXmlAttr(pPr.header, "algn") : null;
-  const align: PptxParagraph["align"] =
-    algn === "ctr"
-      ? "center"
-      : algn === "r"
-        ? "right"
-        : algn === "l"
-          ? "left"
-          : (inherited.align ?? "left");
-  const marLNum = pPr ? Number.parseInt(getXmlAttr(pPr.header, "marL") ?? "", 10) : Number.NaN;
-  const marginLeft = Number.isFinite(marLNum)
-    ? marLNum / 12700
-    : (inherited.marginLeft ?? (lvl > 0 ? lvl * 18 : 0));
-  const indNum = pPr ? Number.parseInt(getXmlAttr(pPr.header, "indent") ?? "", 10) : Number.NaN;
-  const indent = Number.isFinite(indNum) ? indNum / 12700 : inherited.indent;
-  return { align, marginLeft, indent };
+  const lnSpc = pPr ? parseSpacingValue(pPr.body, "a:lnSpc", refFontSize) : {};
+  const spcBef = pPr ? parseSpacingValue(pPr.body, "a:spcBef", refFontSize) : {};
+  const spcAft = pPr ? parseSpacingValue(pPr.body, "a:spcAft", refFontSize) : {};
+  return {
+    align: parseParaAlign(pPr, inherited.align),
+    marginLeft: parseIntAttrOrUndefined(pPr?.header, "marL") ?? inherited.marginLeft ?? lvl * 18,
+    indent: parseIntAttrOrUndefined(pPr?.header, "indent") ?? inherited.indent,
+    spacing: {
+      ...(lnSpc.pct !== undefined ? { lineSpacingPct: lnSpc.pct } : {}),
+      ...(lnSpc.pct === undefined && lnSpc.pts !== undefined ? { lineSpacingPts: lnSpc.pts } : {}),
+      ...(spcBef.pts !== undefined ? { spaceBefore: spcBef.pts } : {}),
+      ...(spcAft.pts !== undefined ? { spaceAfter: spcAft.pts } : {}),
+    },
+  };
 }
 
 function collectParagraphRuns(
@@ -203,10 +297,11 @@ function collectParagraphRuns(
   theme: PptxThemeColors,
   slideNumber: number,
   inherited: PptxLevelStyle,
+  fontScale = 1,
 ): { runs: PptxRun[]; lastColor: string } {
   const runs: PptxRun[] = [];
   let lastStyle: Omit<PptxRun, "text"> = {
-    fontSize: inherited.fontSize ?? 16,
+    fontSize: (inherited.fontSize ?? 16) * fontScale,
     bold: Boolean(inherited.bold),
     ...(inherited.italic ? { italic: true } : {}),
     color: inherited.color ?? "#0f172a",
@@ -216,8 +311,10 @@ function collectParagraphRuns(
       runs.push({ text: "\n", ...lastStyle });
       continue;
     }
-    lastStyle = parseRunStyle(node.body, theme, inherited);
-    const text = resolveFieldOrRunText(node.tag, node.full, node.body, slideNumber);
+    const parsed = parseRunStyle(node.body, theme, inherited, fontScale);
+    lastStyle = parsed.style;
+    const rawText = resolveFieldOrRunText(node.tag, node.full, node.body, slideNumber);
+    const text = parsed.capAll ? rawText.toUpperCase() : rawText;
     if (text) runs.push({ text, ...lastStyle });
   }
   return { runs, lastColor: lastStyle.color };
@@ -243,33 +340,53 @@ function buildEmptyParagraph(
   };
 }
 
-/** Parses a PPTX `<a:p>` preserving inherited styles, per-run styles, `<a:br/>`, empty lines, and bullets (#669). */
+const AUTO_TYPE_REGISTRY = new WeakMap<Map<string, number>, Map<string, string>>();
+
+function getAutoTypesMap(autoCounters: Map<string, number>): Map<string, string> {
+  let types = AUTO_TYPE_REGISTRY.get(autoCounters);
+  if (!types) {
+    types = new Map<string, string>();
+    AUTO_TYPE_REGISTRY.set(autoCounters, types);
+  }
+  return types;
+}
+
+/** Parses a PPTX `<a:p>` preserving inherited styles, per-run styles, `<a:br/>`, spacing, and bullets (#669, #1474, #1574, #1588). */
 export function parsePptxParagraph(
   xml: string,
   theme: PptxThemeColors,
   slideNumber: number,
   autoCounters: Map<string, number>,
   getInheritedStyle?: (lvl: number) => PptxLevelStyle,
+  fontScale = 1,
+  autoTypes: Map<string, string> = getAutoTypesMap(autoCounters),
 ): PptxParagraph | null {
   const pPr = matchTagBlocks(xml, "a:pPr")[0];
   const lvlRaw = pPr ? Number.parseInt(getXmlAttr(pPr.header, "lvl") ?? "0", 10) : 0;
   const lvl = Number.isFinite(lvlRaw) && lvlRaw >= 0 ? lvlRaw : 0;
   const inherited = getInheritedStyle?.(lvl) ?? {};
-  const { align, marginLeft, indent } = resolveParaLayoutProps(pPr, lvl, inherited);
-  const listMarker = parseBulletMarker(pPr?.body ?? "", lvl, autoCounters, inherited);
-  const { runs, lastColor } = collectParagraphRuns(xml, theme, slideNumber, inherited);
+  const listMarker = parseBulletMarker(pPr?.body ?? "", lvl, autoCounters, inherited, autoTypes);
+  const { runs, lastColor } = collectParagraphRuns(xml, theme, slideNumber, inherited, fontScale);
+  const refFontSize = runs[0]?.fontSize ?? (inherited.fontSize ?? 16) * fontScale;
+  const layout = resolveParaLayoutProps(pPr, lvl, inherited, refFontSize);
   const combined = runs.map((r) => r.text).join("");
-  if (!combined.trim()) return buildEmptyParagraph(xml, inherited, lastColor, align, marginLeft);
+  if (!combined.trim()) {
+    return {
+      ...buildEmptyParagraph(xml, inherited, lastColor, layout.align, layout.marginLeft),
+      ...layout.spacing,
+    };
+  }
   const first = runs[0];
   return {
     text: combined,
-    fontSize: first?.fontSize ?? inherited.fontSize ?? 16,
+    fontSize: first?.fontSize ?? refFontSize,
     bold: first?.bold ?? Boolean(inherited.bold),
     color: first?.color ?? lastColor,
-    align,
+    align: layout.align,
     runs,
     ...(listMarker ? { listMarker } : {}),
-    ...(marginLeft > 0 ? { marginLeft } : {}),
-    ...(indent !== undefined ? { indent } : {}),
+    ...(layout.marginLeft > 0 ? { marginLeft: layout.marginLeft } : {}),
+    ...(layout.indent !== undefined ? { indent: layout.indent } : {}),
+    ...layout.spacing,
   };
 }

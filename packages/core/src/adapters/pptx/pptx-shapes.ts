@@ -149,10 +149,9 @@ function parseShapeBox(
   const shapeLstStyleXml = txBody ? (matchTagBlocks(txBody.body, "a:lstStyle")[0]?.body ?? "") : "";
   const layoutPh = lookupLayoutPlaceholderStyle(ctx.styleCascade, phRef);
   const ownBodyPr = txBody ? parseBodyPr(txBody.body) : {};
-  const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
-  const insets = ownBodyPr.insets ?? layoutPh?.insets;
-  const noWrap = ownBodyPr.noWrap;
   const autoCounters = new Map<string, number>();
+  const autoTypes = new Map<string, string>();
+  const fontScale = ownBodyPr.fontScale ?? 1;
   const getStyle = (lvl: number) =>
     resolveInheritedLevelStyle(
       ctx.styleCascade,
@@ -164,7 +163,17 @@ function parseShapeBox(
     );
   const paragraphs = txBody
     ? matchTagBlocks(txBody.body, "a:p")
-        .map((p) => parsePptxParagraph(p.body, ctx.theme, ctx.slideNumber, autoCounters, getStyle))
+        .map((p) =>
+          parsePptxParagraph(
+            p.body,
+            ctx.theme,
+            ctx.slideNumber,
+            autoCounters,
+            getStyle,
+            fontScale,
+            autoTypes,
+          ),
+        )
         .filter((p): p is PptxParagraph => p !== null)
     : [];
   const hasVisibleText = paragraphs.some((p) => p.text.trim().length > 0);
@@ -176,9 +185,26 @@ function parseShapeBox(
     paragraphs: hasVisibleText ? paragraphs : [],
     ...style,
     ...meta,
+    ...pickBoxLayoutMeta(ownBodyPr, layoutPh, phRef),
+  };
+}
+
+function pickBoxLayoutMeta(
+  ownBodyPr: ReturnType<typeof parseBodyPr>,
+  layoutPh: ReturnType<typeof lookupLayoutPlaceholderStyle>,
+  phRef: { type: string | null; idx: string | null } | null,
+) {
+  const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
+  const insets = ownBodyPr.insets ?? layoutPh?.insets;
+  const isTitle = phRef?.type === "title" || phRef?.type === "ctrTitle";
+  return {
     ...(anchor ? { anchor } : {}),
     ...(insets ? { insets } : {}),
-    ...(noWrap ? { noWrap: true } : {}),
+    ...(ownBodyPr.noWrap ? { noWrap: true } : {}),
+    ...(ownBodyPr.vert ? { vert: ownBodyPr.vert } : {}),
+    ...(ownBodyPr.numCol ? { numCol: ownBodyPr.numCol } : {}),
+    ...(ownBodyPr.fontScale !== undefined ? { fontScale: ownBodyPr.fontScale } : {}),
+    ...(isTitle ? { isTitle: true } : {}),
   };
 }
 
