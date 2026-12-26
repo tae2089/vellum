@@ -1,5 +1,5 @@
 import { VellumError } from "./errors.js";
-import { attachmentFields } from "./pdf-attachment-values.js";
+import { findPdfEntry } from "./pdf-attachment-values.js";
 import { conversionMetadata, readClassicSource } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 
@@ -29,9 +29,9 @@ import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-trav
 export type { PdfBoxTuple };
 export type PdfPageRotation = 0 | 90 | 180 | 270;
 
-export interface InheritedResources {
-  indirectObjNum: number | null;
-  inlineDict: string | null;
+export interface PageResources {
+  id: number | null;
+  dict: string;
 }
 
 export interface EditablePageEntry {
@@ -39,7 +39,9 @@ export interface EditablePageEntry {
   mediaBox: PdfBoxTuple;
   cropBox: PdfBoxTuple;
   rotate: PdfPageRotation;
-  inheritedResources: InheritedResources;
+  resources: PageResources;
+  inherited: boolean;
+  resourceKey: string;
 }
 
 export interface EditablePdfContext {
@@ -65,23 +67,22 @@ function normalizeRotation(raw: number): PdfPageRotation {
 }
 
 /** A null /Resources entry, including indirect null, inherits its parent's resources. */
-export function pageResourceValue(dict: string, objects: ReadonlyMap<number, string>) {
-  const value = attachmentFields(stripPdfComments(dict).trim()).get("Resources");
-  if (!value || value === "null") return;
-  const ref = /^(\d+)\s+\d+\s+R$/.exec(value);
-  if (ref && stripPdfComments(objects.get(Number(ref[1])) ?? "").trim() === "null") return;
-  return value;
-}
-
-function extractResourcesDescriptor(
-  dict: string,
+function resolveResources(
+  value: string | undefined,
   objects: ReadonlyMap<number, string>,
-): InheritedResources | null {
-  const value = pageResourceValue(dict, objects);
-  if (!value) return null;
+  cache: Map<number, PageResources | null>,
+): PageResources | null {
+  if (!value || value === "null") return null;
   const ref = /^(\d+)\s+\d+\s+R$/.exec(value);
-  if (ref) return { indirectObjNum: Number(ref[1]), inlineDict: null };
-  return value.startsWith("<<") ? { indirectObjNum: null, inlineDict: value } : null;
+  if (!ref) return { id: null, dict: value };
+  const id = Number(ref[1]);
+  const cached = cache.get(id);
+  if (cached !== undefined) return cached;
+  const raw = objects.get(id) ?? "";
+  const text = raw.includes("%") ? stripPdfComments(raw).trim() : raw.trim();
+  const result = text === "null" ? null : { id, dict: text };
+  cache.set(id, result);
+  return result;
 }
 
 function parseTrailerHeader(reader: PdfEditTrailerReader, operation: string) {
@@ -130,7 +131,7 @@ interface InheritedTreeState {
   mediaBox: PdfBoxTuple;
   rawCropBox: PdfBoxTuple | null;
   rotate: PdfPageRotation;
-  inheritedResources: InheritedResources;
+  resources: PageResources;
 }
 
 function walkPageTree(
@@ -138,6 +139,7 @@ function walkPageTree(
   pagesRootNum: number,
 ): EditablePageEntry[] {
   const pages: EditablePageEntry[] = [];
+  const resourceCache = new Map<number, PageResources | null>();
   const seen = new PdfTraversal();
 
   const walk = (objNum: number, inherited: InheritedTreeState, depth = 1) => {
@@ -148,14 +150,18 @@ function walkPageTree(
     const rawCropBox = parseBoxEntry(dict, "CropBox", objMap) ?? inherited.rawCropBox;
     const cropBox = rawCropBox ? intersectBoxes(mediaBox, rawCropBox) : mediaBox;
     const rotate = parseRotateEntry(dict) ?? inherited.rotate;
-    const resources = extractResourcesDescriptor(dict, objMap) ?? inherited.inheritedResources;
+    const field = findPdfEntry(stripPdfComments(dict).trim(), "Resources");
+    const local = resolveResources(field?.value, objMap, resourceCache);
+    const resources = local ?? inherited.resources;
     if (/\/Type\s*\/Page(?!s)\b/.test(dict)) {
       pages.push({
         objNum,
         mediaBox,
         cropBox,
         rotate,
-        inheritedResources: inherited.inheritedResources,
+        resources,
+        inherited: !local,
+        resourceKey: field?.name ?? "Resources",
       });
       return;
     }
@@ -163,7 +169,7 @@ function walkPageTree(
       mediaBox,
       rawCropBox,
       rotate,
-      inheritedResources: resources,
+      resources,
     };
     for (const id of pdfReferenceNumbers(resolveKidsArrayBody(dict, objMap) ?? "")) {
       walk(id, nextInherited, depth + 1);
@@ -174,7 +180,7 @@ function walkPageTree(
     mediaBox: DEFAULT_MEDIA_BOX,
     rawCropBox: null,
     rotate: 0,
-    inheritedResources: { indirectObjNum: null, inlineDict: null },
+    resources: { id: null, dict: "<< >>" },
   });
   return pages;
 }
