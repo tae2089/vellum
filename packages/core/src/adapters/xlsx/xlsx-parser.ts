@@ -34,9 +34,8 @@ import {
   resolveXlsxColWidth,
   toBandStyle,
 } from "./xlsx-cols.js";
-import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
-import { applyWorkbookSheetTables } from "./xlsx-tables.js";
+import { applyWorkbookSheetExtras } from "./xlsx-objects.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
@@ -216,6 +215,26 @@ function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | unde
   return entries.find((e) => e.name.toLowerCase() === lower);
 }
 
+function attachDrawnObjects(
+  sheet: XlsxSheet,
+  drawn: Awaited<ReturnType<typeof parseXlsxSheetCharts>>,
+  warnings: string[],
+): void {
+  if (drawn.charts.length > 0) {
+    sheet.charts = drawn.charts;
+    expandSheetBoundsForAnchors(sheet, drawn.charts);
+  }
+  if (drawn.images.length > 0) {
+    sheet.images = drawn.images;
+    expandSheetBoundsForAnchors(sheet, drawn.images);
+  }
+  if (drawn.shapes.length > 0) {
+    sheet.shapes = drawn.shapes;
+    expandSheetBoundsForAnchors(sheet, drawn.shapes);
+  }
+  warnings.push(...drawn.warnings);
+}
+
 async function loadWorkbookSheets(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
@@ -279,20 +298,13 @@ async function loadWorkbookSheets(
       parsed.sheet.cells,
       budget,
     );
-    await applyWorkbookSheetTables(
+    await applyWorkbookSheetExtras(
       bytes,
       entries,
       sheetEntry.name,
       xml,
       parsed.sheet,
       styles.themeSlots ?? [],
-      budget,
-    );
-    await applyWorkbookSheetComments(
-      bytes,
-      entries,
-      sheetEntry.name,
-      parsed.sheet,
       warnings,
       budget,
     );
@@ -302,20 +314,8 @@ async function loadWorkbookSheets(
         `Sheet "${name}" truncated: omitted ${parsed.omittedCells} cell(s) beyond display limit.`,
       );
     }
-    const {
-      charts,
-      images,
-      warnings: chartWarnings,
-    } = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget);
-    if (charts.length > 0) {
-      parsed.sheet.charts = charts;
-      expandSheetBoundsForAnchors(parsed.sheet, charts);
-    }
-    if (images.length > 0) {
-      parsed.sheet.images = images;
-      expandSheetBoundsForAnchors(parsed.sheet, images);
-    }
-    warnings.push(...chartWarnings);
+    const drawn = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget);
+    attachDrawnObjects(parsed.sheet, drawn, warnings);
     sheets.push(parsed.sheet);
   }
   resolveWorkbookHyperlinkTargets(sheets);

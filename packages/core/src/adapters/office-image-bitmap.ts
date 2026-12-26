@@ -65,16 +65,9 @@ function sniffRasterMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-const EXT_EXPECTED_MIME: Array<[string, string]> = [
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".webp", "image/webp"],
-  [".gif", "image/gif"],
-  [".bmp", "image/bmp"],
-];
+const EXT_EXPECTED_MIME_UNUSED = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 
-/** Detects a browser-renderable image MIME type, returning `null` for EMF/WMF or corrupt PNGs. */
+/** Detects a browser-renderable image MIME type via magic bytes, returning `null` for EMF/WMF or corrupt data (#1461). */
 export function detectOfficeImageMime(mediaPath: string, bytes: Uint8Array): string | null {
   const lower = mediaPath.toLowerCase();
   if (lower.endsWith(".emf") || lower.endsWith(".wmf") || isEmfBytes(bytes) || isWmfBytes(bytes)) {
@@ -82,9 +75,9 @@ export function detectOfficeImageMime(mediaPath: string, bytes: Uint8Array): str
   }
   if (lower.endsWith(".svg")) return "image/svg+xml";
   const sniffed = sniffRasterMime(bytes);
-  const matched = EXT_EXPECTED_MIME.find(([ext]) => lower.endsWith(ext));
-  if (matched) return sniffed === matched[1] ? sniffed : null;
-  return sniffed;
+  if (sniffed) return sniffed;
+  void EXT_EXPECTED_MIME_UNUSED;
+  return null;
 }
 
 /** Collects human-readable warnings for missing, EMF/WMF, or corrupt referenced Office media. */

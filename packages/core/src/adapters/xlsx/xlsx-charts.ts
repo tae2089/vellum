@@ -1,11 +1,8 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import type { XlsxSheetChart, XlsxSheetImage } from "./xlsx-types.js";
-
-const EMU_PER_PX = 9525;
-const DEFAULT_COL_PX = 104;
-const DEFAULT_ROW_PX = 26;
+import { extractAnchorPicsAndShapes, parseAnchorGeometry } from "./xlsx-drawings.js";
+import type { XlsxSheetChart, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 function normalizeZipPath(base: string, target: string): string {
   if (target.startsWith("/")) return target.slice(1);
@@ -28,39 +25,6 @@ function parseRelsMap(xml: string, baseDir: string): Map<string, string> {
   return rels;
 }
 
-function firstTag(xml: string, names: readonly string[]) {
-  for (const name of names) {
-    const hit = matchTagBlocks(xml, name)[0];
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
-function readAnchorCoord(
-  xml: string,
-  tagNames: readonly string[],
-): { col: number; row: number } | null {
-  const block = firstTag(xml, tagNames);
-  if (!block) return null;
-  const colRaw = firstTag(block.body, ["xdr:col", "col"])?.body ?? "0";
-  const rowRaw = firstTag(block.body, ["xdr:row", "row"])?.body ?? "0";
-  const col = Math.max(0, Number.parseInt(colRaw.trim(), 10) || 0);
-  const row = Math.max(0, Number.parseInt(rowRaw.trim(), 10) || 0);
-  return { col, row };
-}
-
-function readAnchorExtPx(xml: string): { widthPx: number; heightPx: number } | null {
-  const ext = firstTag(xml, ["xdr:ext", "ext"]);
-  if (!ext) return null;
-  const cx = Number.parseFloat(getXmlAttr(ext.header, "cx") ?? "0");
-  const cy = Number.parseFloat(getXmlAttr(ext.header, "cy") ?? "0");
-  if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx <= 0 || cy <= 0) return null;
-  return {
-    widthPx: Math.max(16, Math.round(cx / EMU_PER_PX)),
-    heightPx: Math.max(16, Math.round(cy / EMU_PER_PX)),
-  };
-}
-
 function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | undefined {
   const lower = target.toLowerCase();
   return entries.find((e) => e.name.toLowerCase() === lower);
@@ -70,21 +34,16 @@ async function parseSingleChartAnchor(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
   anchorBody: string,
+  geom: ReturnType<typeof parseAnchorGeometry>,
   drawRels: Map<string, string>,
   budget: ZipReadBudget,
 ): Promise<{ chart?: XlsxSheetChart; warning?: string }> {
   const chartTag = /<(?:c:)?chart\b[^>]*>/.exec(anchorBody);
   if (!chartTag) return {};
-  const from = readAnchorCoord(anchorBody, ["xdr:from", "from"]) ?? { col: 0, row: 0 };
-  const to = readAnchorCoord(anchorBody, ["xdr:to", "to"]) ?? {
-    col: from.col + 6,
-    row: from.row + 12,
-  };
   const base = {
-    fromCol: from.col,
-    fromRow: from.row,
-    toCol: Math.max(from.col + 2, to.col),
-    toRow: Math.max(from.row + 4, to.row),
+    ...geom,
+    toCol: Math.max(geom.fromCol + 2, geom.toCol),
+    toRow: Math.max(geom.fromRow + 4, geom.toRow),
   };
   const rId = getXmlAttr(chartTag[0], "r:id");
   const chartPath = rId ? drawRels.get(rId) : undefined;
@@ -105,51 +64,21 @@ async function parseSingleChartAnchor(
   return { chart: { ...base, chart: parsed } };
 }
 
-function parseSingleImageAnchor(
-  anchorBody: string,
-  drawRels: Map<string, string>,
-  entries: ZipEntryMeta[],
-): { image?: XlsxSheetImage; warning?: string } {
-  const blip = firstTag(anchorBody, ["a:blip", "blip"]);
-  const hasPic = Boolean(firstTag(anchorBody, ["xdr:pic", "pic"]));
-  const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
-  if (!rId) {
-    return hasPic ? { warning: "Embedded worksheet image is missing relationship ID." } : {};
-  }
-  const mediaPath = drawRels.get(rId);
-  if (!mediaPath || !findEntry(entries, mediaPath)) {
-    return { warning: `Embedded worksheet image missing: ${mediaPath ?? rId}` };
-  }
-  const from = readAnchorCoord(anchorBody, ["xdr:from", "from"]) ?? { col: 0, row: 0 };
-  const explicitTo = readAnchorCoord(anchorBody, ["xdr:to", "to"]);
-  const extPx = readAnchorExtPx(anchorBody);
-  const toCol = explicitTo
-    ? Math.max(from.col, explicitTo.col)
-    : from.col + Math.max(0, Math.ceil((extPx?.widthPx ?? 160) / DEFAULT_COL_PX) - 1);
-  const toRow = explicitTo
-    ? Math.max(from.row, explicitTo.row)
-    : from.row + Math.max(0, Math.ceil((extPx?.heightPx ?? 120) / DEFAULT_ROW_PX) - 1);
-  return {
-    image: {
-      fromCol: from.col,
-      fromRow: from.row,
-      toCol,
-      toRow,
-      mediaPath,
-      ...(!explicitTo && extPx ? extPx : {}),
-    },
-  };
-}
-
 async function collectDrawingAnchors(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
   drawingPath: string,
   drawingEntry: ZipEntryMeta,
   budget: ZipReadBudget,
-): Promise<{ charts: XlsxSheetChart[]; images: XlsxSheetImage[]; warnings: string[] }> {
+): Promise<{
+  charts: XlsxSheetChart[];
+  images: XlsxSheetImage[];
+  shapes: XlsxSheetShape[];
+  warnings: string[];
+}> {
   const charts: XlsxSheetChart[] = [];
   const images: XlsxSheetImage[] = [];
+  const shapes: XlsxSheetShape[] = [];
   const warnings: string[] = [];
   const drawParts = drawingPath.split("/");
   const drawFile = drawParts.pop() ?? "";
@@ -159,26 +88,44 @@ async function collectDrawingAnchors(
     ? parseRelsMap(await readZipEntryText(bytes, drawRelsEntry, { budget }), drawDir)
     : new Map<string, string>();
   const drawXml = await readZipEntryText(bytes, drawingEntry, { budget });
-  const anchors = [
-    ...matchTagBlocks(drawXml, "xdr:twoCellAnchor"),
-    ...matchTagBlocks(drawXml, "xdr:oneCellAnchor"),
-    ...matchTagBlocks(drawXml, "twoCellAnchor"),
-    ...matchTagBlocks(drawXml, "oneCellAnchor"),
+  const anchors: Array<{ body: string; isAbsolute: boolean }> = [
+    ...matchTagBlocks(drawXml, "xdr:twoCellAnchor").map((a) => ({
+      body: a.body,
+      isAbsolute: false,
+    })),
+    ...matchTagBlocks(drawXml, "xdr:oneCellAnchor").map((a) => ({
+      body: a.body,
+      isAbsolute: false,
+    })),
+    ...matchTagBlocks(drawXml, "xdr:absoluteAnchor").map((a) => ({
+      body: a.body,
+      isAbsolute: true,
+    })),
+    ...matchTagBlocks(drawXml, "twoCellAnchor").map((a) => ({ body: a.body, isAbsolute: false })),
+    ...matchTagBlocks(drawXml, "oneCellAnchor").map((a) => ({ body: a.body, isAbsolute: false })),
+    ...matchTagBlocks(drawXml, "absoluteAnchor").map((a) => ({ body: a.body, isAbsolute: true })),
   ];
   for (const anchor of anchors) {
-    const res = await parseSingleChartAnchor(bytes, entries, anchor.body, drawRels, budget);
+    const geom = parseAnchorGeometry(anchor.body, anchor.isAbsolute);
+    const res = await parseSingleChartAnchor(bytes, entries, anchor.body, geom, drawRels, budget);
     if (res.chart) charts.push(res.chart);
     if (res.warning) warnings.push(res.warning);
-    const imgRes = parseSingleImageAnchor(anchor.body, drawRels, entries);
-    if (imgRes.image) images.push(imgRes.image);
-    if (imgRes.warning) warnings.push(imgRes.warning);
+    extractAnchorPicsAndShapes(
+      anchor.body,
+      geom,
+      drawRels,
+      (p) => Boolean(findEntry(entries, p)),
+      images,
+      shapes,
+      warnings,
+    );
   }
-  return { charts, images, warnings };
+  return { charts, images, shapes, warnings };
 }
 
 /**
- * Parses embedded XLSX drawing anchors (both `xdr:`-prefixed and unprefixed openpyxl XML),
- * linked OOXML chart XML files, and worksheet images with EMU sizing (#522, #670, #709).
+ * Parses embedded XLSX drawing anchors (`twoCellAnchor`, `oneCellAnchor`, `absoluteAnchor`),
+ * linked OOXML chart XML, group/single images, and shapes/textboxes (#522, #670, #709, #1461, #1691, #1692).
  */
 export async function parseXlsxSheetCharts(
   bytes: Uint8Array,
@@ -186,16 +133,21 @@ export async function parseXlsxSheetCharts(
   sheetPath: string,
   sheetXml: string,
   budget: ZipReadBudget,
-): Promise<{ charts: XlsxSheetChart[]; images: XlsxSheetImage[]; warnings: string[] }> {
+): Promise<{
+  charts: XlsxSheetChart[];
+  images: XlsxSheetImage[];
+  shapes: XlsxSheetShape[];
+  warnings: string[];
+}> {
   const drawingTag = matchTagBlocks(sheetXml, "drawing")[0];
   const drawingRId = drawingTag ? getXmlAttr(drawingTag.header, "r:id") : null;
-  if (!drawingRId) return { charts: [], images: [], warnings: [] };
+  if (!drawingRId) return { charts: [], images: [], shapes: [], warnings: [] };
 
   const sheetParts = sheetPath.split("/");
   const sheetFile = sheetParts.pop() ?? "";
   const sheetDir = sheetParts.join("/");
   const sheetRelsEntry = findEntry(entries, `${sheetDir}/_rels/${sheetFile}.rels`);
-  if (!sheetRelsEntry) return { charts: [], images: [], warnings: [] };
+  if (!sheetRelsEntry) return { charts: [], images: [], shapes: [], warnings: [] };
   const sheetRels = parseRelsMap(
     await readZipEntryText(bytes, sheetRelsEntry, { budget }),
     sheetDir,
@@ -206,6 +158,7 @@ export async function parseXlsxSheetCharts(
     return {
       charts: [],
       images: [],
+      shapes: [],
       warnings: [`Drawing XML missing: ${drawingPath ?? drawingRId}`],
     };
   }

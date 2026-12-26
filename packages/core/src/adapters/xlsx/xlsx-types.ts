@@ -97,6 +97,14 @@ export interface XlsxSheetChart {
   fromRow: number;
   toCol: number;
   toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  widthPx?: number;
+  heightPx?: number;
+  absX?: number;
+  absY?: number;
   chart: OoxmlChart | null;
   fallbackLabel?: string;
 }
@@ -106,9 +114,54 @@ export interface XlsxSheetImage {
   fromRow: number;
   toCol: number;
   toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  absX?: number;
+  absY?: number;
   mediaPath: string;
   widthPx?: number;
   heightPx?: number;
+}
+
+export interface XlsxSheetShape {
+  fromCol: number;
+  fromRow: number;
+  toCol: number;
+  toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  widthPx?: number;
+  heightPx?: number;
+  absX?: number;
+  absY?: number;
+  text: string;
+  fill?: string;
+  stroke?: string;
+  textColor?: string;
+  prstGeom?: string;
+}
+
+export interface XlsxSparkline {
+  row: number;
+  col: number;
+  type: "line" | "column" | "stacked";
+  values: number[];
+  color: string;
+  negativeColor?: string;
+}
+
+export interface XlsxFormControl {
+  kind: "checkbox" | "radio";
+  label: string;
+  checked: boolean;
+  fromCol: number;
+  fromRow: number;
+  toCol: number;
+  toRow: number;
 }
 
 export interface XlsxDxfStyle {
@@ -142,6 +195,9 @@ export interface XlsxSheet {
   dxfs?: XlsxDxfStyle[];
   charts?: XlsxSheetChart[];
   images?: XlsxSheetImage[];
+  shapes?: XlsxSheetShape[];
+  sparklines?: XlsxSparkline[];
+  controls?: XlsxFormControl[];
   truncatedCells?: boolean;
   omittedCellCount?: number;
   warnings?: string[];
