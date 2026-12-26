@@ -1,8 +1,10 @@
 import { getMessages, type VellumLocale } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
+import { WorkspaceReset, type WorkspaceResetOptions } from "../controllers/workspace-reset.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
 import type {
   WorkspaceProblem,
@@ -71,6 +73,43 @@ export class VellumWorkspaceElement extends LitElement {
   });
 
   @state() private closingSplit = false;
+  @state() private session = 0;
+  private readonly reset = new WorkspaceReset(
+    this.ws,
+    { primary: this.primary, secondary: this.secondary },
+    (name) => this.getViewerElement(name),
+    this.tabSources,
+  );
+
+  disconnectedCallback(): void {
+    this.primary.preserveOnDisconnect();
+    this.secondary.preserveOnDisconnect();
+    super.disconnectedCallback();
+  }
+
+  hasUnsavedChanges(): boolean {
+    return this.reset.hasUnsavedChanges();
+  }
+
+  /** Start a fresh workspace. Unconfirmed edits block the reset. See #1189. */
+  async resetWorkspace(options: WorkspaceResetOptions = {}): Promise<boolean> {
+    const cleared = await this.reset.run(options, () => {
+      this.session++;
+      this.ws.reset();
+      this.primary.reset(this.ws.activeTabId);
+      this.secondary.reset("");
+      this.tabSources.clear();
+      this.maskedSlots.clear();
+      this.nextMaskedSlot = 1;
+      this.notices = [];
+      this.closingSplit = false;
+      this.getViewerElement("primary")?.clearDocument();
+      this.getViewerElement("secondary")?.clearDocument();
+      this.requestUpdate("splitMode", true);
+    });
+    if (cleared && this.isConnected) await this.updateComplete;
+    return cleared;
+  }
 
   private readonly edits = new WorkspaceEdits(
     this.ws,
@@ -86,7 +125,9 @@ export class VellumWorkspaceElement extends LitElement {
   );
 
   private async afterSecondaryCapture(capture: Promise<string | null> | null): Promise<void> {
+    const session = this.session;
     const shared = capture ? await capture : await this.secondary.saving?.then(() => null);
+    if (session !== this.session) return;
     if (shared && this.ws.activeTabId === shared) this.syncPrimaryAfterTabSwitch(shared);
     this.closingSplit = false;
   }
@@ -201,6 +242,7 @@ export class VellumWorkspaceElement extends LitElement {
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
+    this.tabSources.delete(this.ws.activeTabId);
     this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
     // The split can be mounted before the first File is selected.
@@ -225,6 +267,7 @@ export class VellumWorkspaceElement extends LitElement {
   }
 
   render() {
+    const session = this.session;
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
     const isSplit = this.splitMode || this.closingSplit;
@@ -283,7 +326,10 @@ export class VellumWorkspaceElement extends LitElement {
           this.notices = this.notices.filter((other) => other !== item);
         });
       })}
-      <div class="panes ${isSplit ? "split" : ""}">
+      ${repeat(
+        [session],
+        (id) => id,
+        () => html`<div class="panes ${isSplit ? "split" : ""}">
         <div class="pane" data-pane-wrap="primary">
           ${
             isSplit
@@ -295,7 +341,9 @@ export class VellumWorkspaceElement extends LitElement {
             theme=${this.theme}
             locale=${this.locale}
             assets-path=${this.assetsPath}
-            @document-load=${this.onPrimaryLoad}
+            @document-load=${(event: Event) => {
+              if (session === this.session) this.onPrimaryLoad(event);
+            }}
           ></vellum-viewer>
         </div>
 
@@ -325,7 +373,7 @@ export class VellumWorkspaceElement extends LitElement {
                     locale=${this.locale}
                     assets-path=${this.assetsPath}
                     @document-load=${(event: Event) => {
-                      if (secondaryTab)
+                      if (session === this.session && secondaryTab)
                         this.secondary.onLoad(
                           event.currentTarget as VellumViewerElement,
                           secondaryTab.id,
@@ -336,7 +384,8 @@ export class VellumWorkspaceElement extends LitElement {
               `
             : nothing
         }
-      </div>
+      </div>`,
+      )}
     `;
   }
 }

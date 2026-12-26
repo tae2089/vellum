@@ -1,6 +1,6 @@
 import { type Annotation, getMessages, type ViewerState } from "@vellum/core";
 import type { ViewerMountHost, ViewerMountRuntime } from "./viewer-connect.js";
-import { restoreTabViewport } from "./workspace-tab-snapshot.js";
+import { inheritRecoveryFlag, restoreTabViewport } from "./workspace-tab-snapshot.js";
 
 export interface ReconnectSnapshot extends Pick<ViewerState, "currentPage" | "zoom" | "rotation"> {
   src: string;
@@ -29,7 +29,10 @@ export async function captureReconnect(
       }
       const bytes = await engine.saveDocument();
       const name = source instanceof File ? source.name : "document.pdf";
-      saved.file = new File([new Uint8Array(bytes)], name, { type: "application/pdf" });
+      saved.file = inheritRecoveryFlag(
+        new File([new Uint8Array(bytes)], name, { type: "application/pdf" }),
+        source,
+      );
     };
     const captureAnnotations = async () => {
       if ((await engine.getHistoryState()).canUndo)
