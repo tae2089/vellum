@@ -160,6 +160,7 @@ function decodeDynamicTables(br: BitReader): { lit: HuffmanTable; dist: HuffmanT
 class OutputBuf {
   buf: Uint8Array;
   len = 0;
+  exceeded = false;
   constructor(
     initialCap: number,
     readonly maxBytes: number,
@@ -168,7 +169,10 @@ class OutputBuf {
   }
   ensure(extra: number): boolean {
     const needed = this.len + extra;
-    if (needed > this.maxBytes) return false;
+    if (needed > this.maxBytes) {
+      this.exceeded = true;
+      return false;
+    }
     if (needed <= this.buf.length) return true;
     let next = this.buf.length * 2;
     while (next < needed) next *= 2;
@@ -282,7 +286,11 @@ export function isSafeImageDimensions(
  * Pure-TS synchronous zlib/Deflate decoder (RFC 1950/1951) with strict `maxBytes` cap.
  * Returns `null` on invalid streams, unsupported headers, or decompression limit exceeded.
  */
-export function zlibInflateSync(data: Uint8Array, maxBytes = 16 * 1024 * 1024): Uint8Array | null {
+export function zlibInflateSync(
+  data: Uint8Array,
+  maxBytes = 16 * 1024 * 1024,
+  onFailure?: (decoded: number, exceeded: boolean) => void,
+): Uint8Array | null {
   if (data.length < 6) return null;
   const cmf = data[0] ?? 0;
   const flg = data[1] ?? 0;
@@ -303,7 +311,10 @@ export function zlibInflateSync(data: Uint8Array, maxBytes = 16 * 1024 * 1024): 
   while (bfinal === 0) {
     bfinal = br.read(1);
     const btype = br.read(2);
-    if (bfinal < 0 || !inflateOneBlock(br, out, btype)) return null;
+    if (bfinal < 0 || !inflateOneBlock(br, out, btype)) {
+      onFailure?.(out.len, out.exceeded);
+      return null;
+    }
   }
   return out.buf.slice(0, out.len);
 }

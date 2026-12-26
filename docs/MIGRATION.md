@@ -293,3 +293,11 @@ Editing outlines, page labels, links, barcodes or Bates stamps checks the source
 ### PDF rewrites and sparse object numbers
 
 Full rewrites group consecutive object numbers into classic cross-reference subsections. Read each subsection's first number and count. The trailer's `/Size` can be larger than the number of entries. Object zero remains the free entry. Vellum accepts in-use numbers from 1 to 25,165,824, following [PDFium's object number limit](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/core/fpdfapi/parser/cpdf_parser.h). A rewrite that requires a higher number for a new object also raises `PDF_OBJECT_NUMBER_OUT_OF_RANGE`. Keep the original bytes when a rewrite fails.
+
+### Object streams and XFA packets
+
+Each SDK read can expand up to 256 PDF object streams, 16 MiB and 8,192 declared objects per stream, and 64 MiB and 65,536 declared objects in total. Raw and Flate streams share the same limits. Object counts include repeated object numbers.
+
+XFA reads check up to 256 packet references including repeats. `extractAllXfaXmlFromPdf` joins each referenced packet once, in first-reference order. The 32 MiB allowance applies to the total bytes read before UTF-8 decoding. Reading just the primary packet counts its bytes alone. XFA updates check all packets both before and after replacing the datasets XML.
+
+Catch `PDF_DATA_LIMIT_EXCEEDED` to report the localized error. The SDK stops the operation at the limit and returns no partial list or XML. Keep the input bytes for retry or use a smaller document.

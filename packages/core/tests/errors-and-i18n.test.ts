@@ -28,6 +28,7 @@ const ALL_ERROR_CODES: VellumErrorCode[] = [
   "PDF_WORKER_ABORTED_UNSAVED",
   "PDF_TRAILER_LIMIT_EXCEEDED",
   "PDF_OBJECT_NUMBER_OUT_OF_RANGE",
+  "PDF_DATA_LIMIT_EXCEEDED",
   "HWP_PAGE_LIMIT",
   "DOCUMENT_NOT_LOADED",
   "INVALID_PAGE_INDEX",
@@ -77,7 +78,10 @@ describe("VellumError and i18n", () => {
       expect(enMessages.errors[code].length).toBeGreaterThan(0);
       expect(formatErrorMessage(code, "ko")).toBe(koMessages.errors[code]);
       expect(formatErrorMessage(code, "en")).toBe(enMessages.errors[code]);
-      const error = new VellumError(code, "internal diagnostic");
+      const error = new VellumError(code, "internal diagnostic", {
+        cause: new Error("internal cause"),
+        details: { field: "placeholder" },
+      });
       for (const locale of ["ko", "en"] as const) {
         expect(formatDiagnosticSummary(error, locale, formatErrorMessage)).toEqual({
           code,
