@@ -188,9 +188,6 @@ export class VellumViewerElement extends LitElement {
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
-  /** @internal */ hasEdits(): boolean {
-    return this.engine.isDocumentDirty() || this.annotations.history.canUndo;
-  }
   getLastLoadedSource(): DocumentSource | null {
     return this.mountRt.lastLoaded?.source ?? null;
   }

@@ -52,6 +52,13 @@ export class WorkspaceState {
     return tab;
   }
 
+  /** Append an independent edit without taking focus away from either pane. */
+  addCopy(title: string): WorkspaceTab {
+    const tab = this.createTab(title);
+    this.tabs = [...this.tabs, tab];
+    return tab;
+  }
+
   selectTab(id: string): boolean {
     if (!this.tabs.some((t) => t.id === id)) return false;
     this.activeTabId = id;

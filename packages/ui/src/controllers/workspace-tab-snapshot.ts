@@ -97,6 +97,32 @@ export async function captureTabSnapshot(
   return { source, annotations, password, ...viewport, ...(incomplete && { incomplete }) };
 }
 
+/** A split can be closed while a worker edit or another input is still in flight. */
+export async function captureStableSnapshot(
+  viewer: VellumViewerElement,
+  fallback: DocumentSource | null,
+  title: string,
+  report?: ReportProblem,
+): Promise<WorkspaceTabSnapshot> {
+  const engine = viewer.getEngine();
+  const request = viewer.getLoadEpoch?.();
+  const current = () => viewer.getLoadEpoch?.() === request && viewer.getEngine() === engine;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pending = engine.getPendingEdits?.();
+    if (pending) {
+      await pending;
+      if (!current()) return { source: null, annotations: [], incomplete: true };
+    }
+    const before = engine.getEditRevision?.();
+    const snapshot = await captureTabSnapshot(viewer, fallback, title, report);
+    if (snapshot.incomplete || !current()) return snapshot;
+    if (before === engine.getEditRevision?.() && !engine.getPendingEdits?.()) return snapshot;
+  }
+  // Preserve the live viewer if edits continue during the retry.
+  report?.("save");
+  return { source: null, annotations: [], incomplete: true };
+}
+
 /** Restores zoom, rotation, and current page onto the viewer after switching back to a tab. (#533) */
 export function restoreTabViewport(
   viewer: Pick<VellumViewerElement, "getEngine" | "goToPage">,
@@ -152,7 +178,7 @@ export async function restorePaneDocument(
   let saved: WorkspaceTabSnapshot | undefined;
   if (mirrored) {
     const fallback = primary.getLastLoadedSource?.() ?? (tab.src || null);
-    if (fallback) saved = await captureTabSnapshot(primary, fallback, tab.title, report);
+    if (fallback) saved = await captureStableSnapshot(primary, fallback, tab.title, report);
   } else {
     saved = await tabSources.get(tab.id);
   }

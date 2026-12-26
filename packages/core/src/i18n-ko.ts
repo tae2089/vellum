@@ -261,6 +261,7 @@ export const koMessages: VellumMessages = {
     workspaceSplitView: "분할 보기",
     workspacePrimary: "기본",
     workspaceSecondary: "보조",
+    workspaceSecondaryEdits: "보조 창 편집본",
     workspaceTabsLabel: "작업공간 탭",
     workspaceSecondaryTabLabel: "보조 창 탭",
     workspaceDefaultTab: "문서",

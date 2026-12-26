@@ -1,6 +1,7 @@
 import { getMessages, type VellumLocale } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { WorkspaceEdits } from "../controllers/workspace-edits.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
 import type {
@@ -71,35 +72,34 @@ export class VellumWorkspaceElement extends LitElement {
 
   @state() private closingSplit = false;
 
-  private async afterSecondaryCapture(previous?: string): Promise<void> {
-    const saved = await this.secondary.saving;
-    if (saved && this.ws.activeTabId === previous) this.syncPrimaryAfterTabSwitch(previous);
+  private readonly edits = new WorkspaceEdits(
+    this.ws,
+    this.primary,
+    this.secondary,
+    this.tabSources,
+    (tab, snapshot) => {
+      const title = `${this.getDisplayTitle(tab)} (${getMessages(this.locale).ui.workspaceSecondaryEdits})`;
+      const copy = this.ws.addCopy(title);
+      this.tabSources.set(copy.id, snapshot);
+      this.requestUpdate();
+    },
+  );
+
+  private async afterSecondaryCapture(capture: Promise<string | null> | null): Promise<void> {
+    const shared = capture ? await capture : await this.secondary.saving?.then(() => null);
+    if (shared && this.ws.activeTabId === shared) this.syncPrimaryAfterTabSwitch(shared);
     this.closingSplit = false;
   }
 
-  private captureSecondarySource(): boolean {
-    return (
-      this.splitMode &&
-      this.secondary.capture(
-        this.getViewerElement("secondary"),
-        this.ws.getTab(this.ws.secondaryTabId),
-        this.tabSources,
-        this.ws.activeTabId,
-      )
-    );
-  }
-
-  private capturePrimarySource(): void {
-    this.primary.capture(
-      this.getViewerElement("primary"),
-      this.ws.getTab(this.ws.activeTabId),
-      this.tabSources,
-    );
-  }
-
-  private syncPrimaryAfterTabSwitch(nextTabId: string): void {
+  private syncPrimaryAfterTabSwitch(nextTabId: string, previous?: string): void {
+    const joining = this.edits.joinSecondary(this.getViewerElement("secondary"), nextTabId);
     const current = this.primary.select(nextTabId, this.getViewerElement("primary"));
     void this.updateComplete.then(async () => {
+      if (joining && !(await joining) && current() && previous && this.ws.selectTab(previous)) {
+        this.requestUpdate();
+        this.syncPrimaryAfterTabSwitch(previous);
+        return;
+      }
       const tab = this.ws.getTab(nextTabId);
       const viewer = this.getViewerElement("primary");
       if (!tab || !viewer || !current()) return;
@@ -108,7 +108,7 @@ export class VellumWorkspaceElement extends LitElement {
   }
 
   addTab(title?: string, src = ""): WorkspaceTab {
-    this.capturePrimarySource();
+    this.edits.leavePrimary(this.getViewerElement("primary"));
     const tab = this.ws.addTab(title, src);
     this.requestUpdate();
     this.syncPrimaryAfterTabSwitch(tab.id);
@@ -118,11 +118,11 @@ export class VellumWorkspaceElement extends LitElement {
   selectTab(id: string): boolean {
     const prevId = this.ws.activeTabId;
     if (!this.ws.getTab(id)) return false;
-    if (prevId !== id) this.capturePrimarySource();
+    if (prevId !== id) this.edits.leavePrimary(this.getViewerElement("primary"));
     const changed = this.ws.selectTab(id);
     if (changed) {
       this.requestUpdate();
-      if (prevId !== id) this.syncPrimaryAfterTabSwitch(id);
+      if (prevId !== id) this.syncPrimaryAfterTabSwitch(id, prevId);
     }
     return changed;
   }
@@ -138,7 +138,7 @@ export class VellumWorkspaceElement extends LitElement {
       const primary = this.getViewerElement("primary");
       await this.secondary.restore(
         viewer,
-        () => (primary && this.primary.owns(primary, targetId) ? primary : null),
+        () => this.edits.mirrorPrimary(primary, targetId),
         tab,
         this.ws.activeTabId,
         this.tabSources,
@@ -152,11 +152,11 @@ export class VellumWorkspaceElement extends LitElement {
     if (!this.ws.getTab(id)) return false;
     const previous = this.ws.secondaryTabId;
     if (previous === id) return true;
-    const captured = this.captureSecondarySource();
+    const captured = this.edits.leaveSecondary(this.getViewerElement("secondary"));
     this.ws.selectSecondaryTab(id);
     this.requestUpdate();
     this.syncSecondaryPane(true);
-    if (captured) void this.afterSecondaryCapture(previous);
+    if (captured) void this.afterSecondaryCapture(captured);
     return true;
   }
 
@@ -181,8 +181,7 @@ export class VellumWorkspaceElement extends LitElement {
 
   set splitMode(enabled: boolean) {
     if (enabled === this.ws.splitMode) return;
-    const previous = this.ws.secondaryTabId;
-    const captured = !enabled && this.captureSecondarySource();
+    const captured = enabled ? null : this.edits.leaveSecondary(this.getViewerElement("secondary"));
     if (!enabled) this.secondary.select("", null);
     this.ws.setSplitMode(enabled);
     this.requestUpdate();
@@ -190,7 +189,7 @@ export class VellumWorkspaceElement extends LitElement {
     else if (captured || this.secondary.saving) {
       // Don't disconnect the worker before knowing whether the edits can be saved.
       this.closingSplit = true;
-      void this.afterSecondaryCapture(captured ? previous : undefined);
+      void this.afterSecondaryCapture(captured);
     }
   }
 
@@ -202,6 +201,7 @@ export class VellumWorkspaceElement extends LitElement {
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
+    this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
     // The split can be mounted before the first File is selected.
     const state = this.getViewerElement("secondary")?.getEngine()?.getState();

@@ -242,6 +242,7 @@ export interface VellumUiMessages {
   workspaceSplitView: string;
   workspacePrimary: string;
   workspaceSecondary: string;
+  workspaceSecondaryEdits: string;
   workspaceTabsLabel: string;
   workspaceSecondaryTabLabel: string;
   workspaceDefaultTab: string;
