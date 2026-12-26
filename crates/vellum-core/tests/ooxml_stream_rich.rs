@@ -127,3 +127,25 @@ fn preserves_tabs_breaks_hyphens_empty_paras_indents_spacing_and_txbx_outer_text
         other => panic!("expected outer para, got {other:?}"),
     }
 }
+
+#[test]
+fn captures_drawing_extent_dimensions_per_image() {
+    let xml = r#"<w:document><w:body>
+      <w:p>
+        <w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="1270000"/><a:blip r:embed="rId1"/></wp:inline></w:drawing></w:r>
+        <w:r><w:drawing><wp:inline><a:blip r:embed="rId2"/></wp:inline></w:drawing></w:r>
+      </w:p>
+    </w:body></w:document>"#;
+    let doc = parse_docx_stream_xml("imgs.docx", xml).expect("imgs");
+    match &doc.blocks[0] {
+        DocxStreamBlock::Paragraph {
+            image_refs,
+            image_sizes,
+            ..
+        } => {
+            assert_eq!(image_refs, &vec!["rId1".to_string(), "rId2".to_string()]);
+            assert_eq!(image_sizes, &vec![(100.0, 100.0), (360.0, 220.0)]);
+        }
+        other => panic!("expected para, got {other:?}"),
+    }
+}

@@ -38,7 +38,21 @@ import type {
 } from "./xlsx/xlsx-types.js";
 
 const DOCX_RICH_FEATURE_RE =
-  /<(?:w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox)\b/i;
+  /<(?:w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:tblStyle|w:tblPr|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
+
+function hasRichTableContent(xml: string): boolean {
+  let cursor = 0;
+  while (cursor < xml.length) {
+    const start = xml.indexOf("<w:tbl", cursor);
+    if (start < 0) return false;
+    const end = xml.indexOf("</w:tbl>", start);
+    const slice = xml.slice(start, end < 0 ? xml.length : end + 8);
+    if (/<(?:w:drawing|w:hyperlink|w:pPr|w:rPr)\b/i.test(slice)) return true;
+    if (end < 0) return false;
+    cursor = end + 8;
+  }
+  return false;
+}
 // Route slides using features unsupported by the minimal streaming WASM parser
 // straight to the full TS parser so <64KB and >=64KB render identically (#1179, #1546, #1562-#1566).
 const PPTX_COMPLEX_FEATURE_RE =
@@ -202,6 +216,12 @@ function mapWasmDocxRun(
   };
 }
 
+function resolveWasmImageSize(size: [number, number] | undefined): [number, number] {
+  const w = size && Number.isFinite(size[0]) && size[0] > 0 ? size[0] : 360;
+  const h = size && Number.isFinite(size[1]) && size[1] > 0 ? size[1] : 220;
+  return [w, h];
+}
+
 function mapWasmDocxParagraph(
   block: Extract<WasmDocxStreamBlock, { kind: "paragraph" }>,
   rels?: ReadonlyMap<string, DocxRelationship>,
@@ -221,11 +241,13 @@ function mapWasmDocxParagraph(
     };
     out.push(para);
   }
-  for (const rid of block.imageRefs) {
-    const target = rels?.get(rid)?.target;
+  for (let i = 0; i < block.imageRefs.length; i++) {
+    const rid = block.imageRefs[i];
+    const target = rid ? rels?.get(rid)?.target : undefined;
     if (!target) continue;
     const mediaPath = target.startsWith("word/") ? target : `word/${target.replace(/^\/+/, "")}`;
-    const img: DocxImageBlock = { kind: "image", mediaPath, widthPt: 360, heightPt: 220 };
+    const [widthPt, heightPt] = resolveWasmImageSize(block.imageSizes?.[i]);
+    const img: DocxImageBlock = { kind: "image", mediaPath, widthPt, heightPt };
     out.push(img);
   }
   return out;
@@ -278,6 +300,7 @@ export function tryParseDocxStreamWithWasm(
   }
   if (
     DOCX_RICH_FEATURE_RE.test(bodyXml) ||
+    hasRichTableContent(bodyXml) ||
     (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml))
   ) {
     return null;
