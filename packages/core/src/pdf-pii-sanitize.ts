@@ -1,4 +1,3 @@
-import { parseRewriteObjects } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -261,7 +260,7 @@ export function sanitizePdfDocument(
   options: SanitizePdfOptions = {},
 ): SanitizePdfResult {
   assertUnencryptedPdf(pdfBytes, "sanitize PDF");
-  const { rootObjNum, infoObjNum } = assertClassicXrefPdf(pdfBytes, "sanitize PDF");
+  const { rootObjNum, infoObjNum, objects } = assertClassicXrefPdf(pdfBytes, "sanitize PDF");
   const categories = new Set<SanitizeCategory>(options.categories ?? DEFAULT_SANITIZE_CATEGORIES);
   const removedSet = new Set<SanitizeCategory>();
   let removedCount = 0;
@@ -273,7 +272,7 @@ export function sanitizePdfDocument(
   }
 
   const sanitizedEntries: SanitizedObjectEntry[] = [];
-  for (const obj of parseRewriteObjects(pdfBytes)) {
+  for (const obj of objects) {
     if (stripInfo && obj.objectNumber === infoObjNum) continue;
     const next = processSanitizedPdfObject(obj.bodyBytes, categories, removedSet);
     removedCount += next.count;
@@ -311,7 +310,7 @@ export function sanitizePdfDocument(
     buildSanitizedXrefTrailer(maxId + 1, rootObjNum, keptInfoNum, offsets, cursor, generations),
   );
   const outputBytes = concatBytes(chunks);
-  verifySanitizedOutput(outputBytes, [...removedSet], rootObjNum);
+  verifySanitizedOutput(outputBytes, [...categories], rootObjNum);
   const warnings: string[] = [];
   if (
     categories.has("annotations") &&

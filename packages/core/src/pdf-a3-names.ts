@@ -1,14 +1,14 @@
 import { VellumError } from "./errors.js";
 import { attachmentArrayItems } from "./pdf-attachment-paths.js";
-import { attachmentFields, attachmentReference, attachmentValue } from "./pdf-attachment-values.js";
+import { attachmentReference, attachmentValue } from "./pdf-attachment-values.js";
 import {
   assertPdfObjectNumber,
   buildClassicTrailer,
   conversionMetadata,
   readPdfForRewrite,
 } from "./pdf-classic-xref.js";
-import { updateDictionary } from "./pdf-edit-array.js";
 import { joinPdfEdit, PdfEditBudget } from "./pdf-edit-budget.js";
+import { namedPdfFields, rewritePdfEntries } from "./pdf-name-entries.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import {
@@ -41,11 +41,20 @@ function invalidTree(): never {
   );
 }
 
+function updateArchiveDictionary(text: string, updates: ReadonlyMap<string, string>) {
+  const append = Array.from(updates, ([key, value]) => `/${key} ${value}`).join(" ");
+  return rewritePdfEntries(
+    text,
+    ({ depth, key }) => (depth === 1 && updates.has(key) ? "" : undefined),
+    append,
+  );
+}
+
 function readExistingNamesDict(
   rawCat: string,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
 ): string {
-  const catalog = attachmentFields(rawCat);
+  const catalog = namedPdfFields(rawCat);
   const names = attachmentValue(catalog.get("Names"), objMap);
   if (!names || names === "null") return "<< >>";
   if (!names.startsWith("<<")) invalidTree();
@@ -72,7 +81,7 @@ function* nameArrays(root: string, objMap: ReadonlyMap<number, ParsedIndirectObj
     }
     const dictionary = value(raw);
     if (!dictionary.startsWith("<<")) invalidTree();
-    const node = attachmentFields(dictionary);
+    const node = namedPdfFields(dictionary);
     if (node.has("Names")) yield value(node.get("Names"));
     if (node.has("Kids")) {
       const kids = value(node.get("Kids"));
@@ -89,7 +98,7 @@ function readExistingEmbeddedPairs(
 ): { existingPairs: string; existingKeys: Set<string> } {
   const pairs: string[] = [];
   const existingKeys = new Set<string>();
-  const root = attachmentFields(namesDict).get("EmbeddedFiles") ?? "";
+  const root = namedPdfFields(namesDict).get("EmbeddedFiles") ?? "";
   if (!root || root === "null") return { existingPairs: "", existingKeys };
   for (const names of nameArrays(root, objMap)) {
     if (!names.startsWith("[") || !names.endsWith("]")) invalidTree();
@@ -125,7 +134,7 @@ export function appendPdfA3Attachments(
   const prevNamesDict = readExistingNamesDict(rawCat, objMap);
   const budget = new PdfEditBudget(upgraded.length, attachments.length);
   const { existingPairs, existingKeys } = readExistingEmbeddedPairs(prevNamesDict, objMap, budget);
-  const af = attachmentValue(attachmentFields(rawCat).get("AF"), objMap);
+  const af = attachmentValue(namedPdfFields(rawCat).get("AF"), objMap);
   if (af && af !== "null" && (!af.startsWith("[") || !af.endsWith("]"))) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Cannot preserve the associated file array.");
   }
@@ -186,13 +195,13 @@ export function appendPdfA3Attachments(
   const combinedPairs = [existingPairs, ...newPairs].filter(Boolean).join(" ");
   const namesId = nextId++;
   // The embedded-file pairs were accounted for as the tree was visited.
-  budget.retain(updateDictionary(prevNamesDict, new Map([["EmbeddedFiles", "<<>>"]])));
-  const nextNames = updateDictionary(
+  budget.retain(updateArchiveDictionary(prevNamesDict, new Map([["EmbeddedFiles", "<<>>"]])));
+  const nextNames = updateArchiveDictionary(
     prevNamesDict,
     new Map([["EmbeddedFiles", `<< /Names [${combinedPairs}] >>`]]),
   );
   addObj(namesId, nextNames);
-  const nextCat = updateDictionary(
+  const nextCat = updateArchiveDictionary(
     rawCat,
     new Map([
       ["Names", `${namesId} 0 R`],

@@ -1,15 +1,15 @@
 import { VellumError } from "./errors.js";
-import { buildClassicTrailer, xrefReference } from "./pdf-classic-xref.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { buildClassicTrailer, readClassicSource, xrefReference } from "./pdf-classic-xref.js";
+import { rewritePdfEntries, updateStreamLength } from "./pdf-name-entries.js";
 import {
-  hasCompressedObjectOrXrefStream,
-  hasPdfByteToken,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { resolveRewriteLengths } from "./pdf-rewrite-length.js";
+import { removalCategory } from "./pdf-sanitize-dict.js";
 
 export type SanitizeCategoryLike =
   "metadata" | "javascript" | "attachments" | "annotations" | "actions" | "forms";
@@ -21,42 +21,23 @@ export interface SanitizedObjectEntry {
   streamData: Uint8Array | null;
 }
 
-/** Fails closed if `pdfBytes` contains compressed `/ObjStm` or `/XRef` streams (#861). */
-export function assertClassicXrefPdf(
-  pdfBytes: Uint8Array,
-  operation: string,
-): {
-  rootObjNum: number;
-  infoObjNum: number;
-} {
-  const mayHaveCompressed =
-    hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef");
-  if (mayHaveCompressed && hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))) {
+/** Validate the trailer. sanitizeObjectDict rejects compressed object and
+ * xref streams by their dictionary type, not by text in the page content. */
+export function assertClassicXrefPdf(pdfBytes: Uint8Array, operation: string) {
+  const { objects, fields, prevXref } = readClassicSource(pdfBytes);
+  const root = /^(\d+)\s+\d+\s+R$/.exec(fields.get("Root") ?? "");
+  if (!root || prevXref < 0)
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      `Cannot ${operation}: PDF uses compressed object streams (/ObjStm) or xref streams (/XRef).`,
+      `Cannot ${operation}: PDF trailer is missing /Root or startxref.`,
     );
-  }
-  const tail = decodeTrailerTail(pdfBytes);
-  const tIdx = tail.lastIndexOf("trailer");
-  if (tIdx < 0 || !tail.includes("startxref")) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Cannot ${operation}: PDF does not have a classic trailer/startxref.`,
-    );
-  }
-  const slice = tail.slice(tIdx);
-  const rootMatch = /\/Root\s+(\d+)\s+\d+\s+R\b/.exec(slice);
-  if (!rootMatch?.[1]) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Cannot ${operation}: PDF trailer is missing /Root.`,
-    );
-  }
-  const infoMatch = /\/Info\s+(\d+)\s+\d+\s+R\b/.exec(slice);
+  if (fields.has("Encrypt"))
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot sanitize an encrypted PDF.");
+  const info = /^(\d+)\s+\d+\s+R$/.exec(fields.get("Info") ?? "");
   return {
-    rootObjNum: Number.parseInt(rootMatch[1], 10),
-    infoObjNum: infoMatch?.[1] ? Number.parseInt(infoMatch[1], 10) : 0,
+    objects: resolveRewriteLengths(objects),
+    rootObjNum: Number(root[1]),
+    infoObjNum: info ? Number(info[1]) : 0,
   };
 }
 
@@ -82,76 +63,16 @@ export function filterReachableSanitizedObjects(
   return entries.filter((e) => visited.has(e.objectNumber));
 }
 
-const FORBIDDEN_PATTERNS: Record<SanitizeCategoryLike, readonly RegExp[]> = {
-  metadata: [/\/Metadata\b/, /\/PieceInfo\b/, /\/Type\s*\/Metadata\b/],
-  javascript: [/\/JS\b/, /\/JavaScript\b/],
-  attachments: [/\/EmbeddedFiles\b/, /\/AF\b/, /\/EF\b/],
-  annotations: [/\/Annots\b/],
-  actions: [/\/OpenAction\b/, /\/AA\b/],
-  forms: [/\/AcroForm\b/, /\/XFA\b/],
-};
-
-function skipPdfParenLiteral(text: string, openIdx: number): number {
-  let depth = 1;
-  let i = openIdx + 1;
-  while (i < text.length && depth > 0) {
-    const ch = text[i];
-    if (ch === "\\" && i + 1 < text.length) {
-      i += 2;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    i += 1;
-  }
-  return i;
-}
-
-/**
- * Strips PDF literal `(...)` strings, single-angle `<...>` hex strings, and `%` comments so
- * residual dictionary-key verification never triggers on bookmark titles or URLs (#959).
- */
-function stripPdfStringsAndComments(dict: string): string {
-  let out = "";
-  let i = 0;
-  while (i < dict.length) {
-    const ch = dict[i] ?? "";
-    if (ch === "%") {
-      while (i < dict.length && dict[i] !== "\n" && dict[i] !== "\r") i += 1;
-      out += " ";
-      continue;
-    }
-    if (ch === "(") {
-      i = skipPdfParenLiteral(dict, i);
-      out += " () ";
-      continue;
-    }
-    if (ch === "<" && dict[i + 1] === "<") {
-      out += "<<";
-      i += 2;
-      continue;
-    }
-    if (ch === "<") {
-      const end = dict.indexOf(">", i + 1);
-      i = end >= 0 ? end + 1 : dict.length;
-      out += " <> ";
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-function findForbiddenKey(obj: ParsedIndirectObject, rules: readonly RegExp[]): string | null {
+function findResidual(obj: ParsedIndirectObject, categories: ReadonlySet<SanitizeCategoryLike>) {
   const sp = splitObjectStream(obj.bodyBytes);
-  const rawDict = decodeLatin1Fast(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
-  const cleanDict = stripPdfStringsAndComments(rawDict);
-  for (const re of rules) {
-    const m = re.exec(cleanDict);
-    if (m?.[0]) return m[0];
-  }
-  return null;
+  const dict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+  let found: SanitizeCategoryLike | undefined;
+  rewritePdfEntries(dict, ({ key, valueName }) => {
+    const category = removalCategory(key, valueName);
+    if (category && categories.has(category)) found = category;
+    return undefined;
+  });
+  return found;
 }
 
 /** Appends a single indirect object dict (and optional stream with exact `/Length`) to `chunks`. */
@@ -162,13 +83,7 @@ export function appendSanitizedObjectChunk(
   dict: string,
   streamData: Uint8Array | null,
 ): number {
-  const finalDict =
-    streamData !== null
-      ? stripBalancedPdfDictEntry(dict, "/Length").text.replace(
-          />>\s*$/,
-          ` /Length ${streamData.byteLength} >>`,
-        )
-      : dict;
+  const finalDict = streamData !== null ? updateStreamLength(dict, streamData.byteLength) : dict;
   const head = encodeRawLatin1(`${objNum} ${genNum} obj\n${finalDict}`);
   chunks.push(head);
   if (streamData === null) {
@@ -200,8 +115,9 @@ export function buildSanitizedXrefTrailer(
 
 /** Returns true when any indirect object dict contains `/AcroForm` or `/XFA` (#964). */
 export function hasResidualFormEntries(pdfBytes: Uint8Array): boolean {
+  const forms = new Set<SanitizeCategoryLike>(["forms"]);
   for (const obj of parseIndirectObjects(pdfBytes)) {
-    if (findForbiddenKey(obj, FORBIDDEN_PATTERNS.forms)) return true;
+    if (findResidual(obj, forms)) return true;
   }
   return false;
 }
@@ -212,30 +128,26 @@ export function verifySanitizedOutput(
   removedCategories: readonly SanitizeCategoryLike[],
   rootObjNum: number,
 ): void {
-  const objects = parseIndirectObjects(outputBytes);
+  const { objects, fields } = readClassicSource(outputBytes);
   if (!objects.some((o) => o.objectNumber === rootObjNum)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Sanitize verification failed: catalog object ${rootObjNum} missing in output.`,
     );
   }
-  const tail = decodeTrailerTail(outputBytes);
-  if (removedCategories.includes("metadata") && /\/Info\s+\d+\s+\d+\s+R\b/.test(tail)) {
+  const requested = new Set(removedCategories);
+  if (requested.has("metadata") && fields.has("Info")) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Sanitize verification failed: trailer /Info still present.",
     );
   }
-  for (const cat of removedCategories) {
-    const rules = FORBIDDEN_PATTERNS[cat];
-    for (const obj of objects) {
-      const hitKey = findForbiddenKey(obj, rules);
-      if (hitKey) {
-        throw new VellumError(
-          "PAGE_OPERATION_FAILED",
-          `Sanitize verification failed: residual ${cat} entry (${hitKey}) found in object ${obj.objectNumber}.`,
-        );
-      }
-    }
+  for (const obj of objects) {
+    const hit = findResidual(obj, requested);
+    if (hit)
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Sanitize verification failed: residual ${hit} entry found in object ${obj.objectNumber}.`,
+      );
   }
 }

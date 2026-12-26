@@ -22,11 +22,13 @@ import {
   type ImageDecodeBudget,
   tryFlattenImageSmaskBounded,
 } from "./pdf-flatten-image.js";
+import { updateStreamLength } from "./pdf-name-entries.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { auditPdfTransparency } from "./pdf-ua-tagger.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "./pdfa-converter.js";
+import { verifyArchiveEntries } from "./pdfa-entries.js";
 
 const PDF_HEADER_17 = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
@@ -72,10 +74,7 @@ function rebuildPdfWithTransform(
     const next = transform(obj.objectNumber, rawDict, rawData, objMap);
     const nextDict =
       next.streamData !== null
-        ? stripBalancedPdfDictEntry(next.dict, "/Length").text.replace(
-            />>\s*$/,
-            ` /Length ${next.streamData.byteLength} >>`,
-          )
+        ? updateStreamLength(next.dict, next.streamData.byteLength)
         : next.dict;
     offsets.set(obj.objectNumber, cursor);
     generations.set(obj.objectNumber, obj.generationNumber);
@@ -303,6 +302,7 @@ export function convertToPdfA3b(
     return { dict, streamData };
   });
   const bytes = attachments.length > 0 ? appendPdfA3Attachments(upgraded, attachments) : upgraded;
+  verifyArchiveEntries(bytes, base.metadataObjectNumber, base.outputIntentObjectNumber);
   return {
     bytes,
     part: "3",
