@@ -8,30 +8,96 @@ import {
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 
-const MATERIALIZE_OPS = new Set<WorkerRequest["type"]>([
-  "search",
-  "extractPages",
-  "getPageLinks",
-  "getTextObjects",
-  "replaceTextObject",
-  "setLayerVisibility",
-  "deletePage",
-  "rotatePage",
-  "movePage",
-  "mergeDocument",
-  "saveDocument",
-  "applyRedactions",
-  "verifySignatures",
-  "validateCompliance",
-  "optimizeDocument",
-  "convertToPdfA2b",
-  "getFormFields",
-  "setFormFieldValue",
-]);
+// Classification is exhaustive so new PDF edits must choose when the full file is needed.
+// The annotation store is independent of PDFium and survives a full reload.
+const requirements = {
+  init: "lifecycle",
+  open: "lifecycle",
+  openProgressive: "lifecycle",
+  getProgressiveStats: "lifecycle",
+  close: "lifecycle",
+  render: "page",
+  renderTile: "page",
+  getPageText: "page",
+  addAnnotation: "store",
+  removeAnnotation: "store",
+  updateAnnotation: "store",
+  clearAnnotations: "store",
+  listAnnotations: "store",
+  undo: "store",
+  redo: "store",
+  getHistoryState: "store",
+  exportXfdf: "store",
+  importXfdf: "store",
+  exportAnnotationsJson: "store",
+  search: "full",
+  extractPages: "full",
+  getPageLinks: "full",
+  getTextObjects: "full",
+  replaceTextObject: "full",
+  setLayerVisibility: "full",
+  deletePage: "full",
+  rotatePage: "full",
+  movePage: "full",
+  mergeDocument: "full",
+  saveDocument: "full",
+  applyRedactions: "full",
+  verifySignatures: "full",
+  validateCompliance: "full",
+  optimizeDocument: "full",
+  convertToPdfA2b: "full",
+  getFormFields: "full",
+  setFormFieldValue: "full",
+  createFormField: "full",
+} satisfies Record<WorkerRequest["type"], "lifecycle" | "page" | "store" | "full">;
+
+function changedDocument() {
+  return new VellumError("DOCUMENT_NOT_LOADED", "The requested PDF was closed or replaced.");
+}
 
 export class WorkerProgressiveController {
   private session: ProgressivePdfSession | null = null;
   private openEpoch = 0;
+  private documentEpoch = 0;
+  private materializing?: Promise<void>;
+  private readonly waiters = new Set<() => void>();
+
+  /** Failed opens keep the current document. Only a committed replacement invalidates requests. */
+  guardRequest(type?: WorkerRequest["type"]) {
+    const epoch = this.documentEpoch;
+    return () => {
+      if (epoch !== this.documentEpoch && (!type || requirements[type] !== "lifecycle"))
+        throw changedDocument();
+    };
+  }
+
+  // A page read may still be waiting for the network. Wake it immediately when
+  // full bytes replace the session, or reject it if the document itself changed.
+  private async duringSession<T>(read: Promise<T>) {
+    const session = this.session;
+    let notify!: () => void;
+    const transitioned = new Promise<undefined>((resolve) => {
+      notify = () => resolve(undefined);
+    });
+    this.waiters.add(notify);
+    try {
+      return await Promise.race([read, transitioned]);
+    } catch (error) {
+      if (this.session === session) throw error;
+    } finally {
+      this.waiters.delete(notify);
+    }
+  }
+
+  private commit(next: ProgressivePdfSession | null, sameDocument = false) {
+    const previous = this.session;
+    if (!sameDocument) this.documentEpoch++;
+    this.session = next;
+    this.materializing = undefined;
+    for (const notify of this.waiters) notify();
+    this.waiters.clear();
+    previous?.destroy();
+  }
 
   getStats(): ProgressivePdfStats | null {
     return this.session ? this.session.getStats() : null;
@@ -47,15 +113,18 @@ export class WorkerProgressiveController {
   }
 
   async maybeMaterialize(runtime: PdfiumRuntime, type: WorkerRequest["type"]): Promise<void> {
-    if (this.session && MATERIALIZE_OPS.has(type)) {
+    if (this.session && requirements[type] === "full") {
       await this.materializeIntoRuntime(runtime);
     }
   }
 
   async ensurePageAvail(pageIndex: number): Promise<void> {
-    if (!this.session) return;
-    const ready = await this.session.ensurePageAvail(pageIndex);
-    if (!ready) {
+    const session = this.session;
+    if (!session) return;
+    const current = this.guardRequest();
+    const ready = await this.duringSession(session.ensurePageAvail(pageIndex));
+    current();
+    if (session === this.session && !ready) {
       throw new VellumError(
         "RENDER_FAILED",
         `Progressive PDF failed to fetch data for page ${pageIndex + 1}.`,
@@ -66,13 +135,32 @@ export class WorkerProgressiveController {
 
   async materializeIntoRuntime(runtime: PdfiumRuntime): Promise<void> {
     if (!this.session || runtime.hasFullDocBytes()) return;
-    const prev = this.session;
-    const fullBytes = await prev.materializeFullBytes();
-    if (this.session !== prev) return;
-    // Reload full bytes (which closes the old PDFium docHandle) BEFORE destroying avail callbacks (#876).
-    runtime.reloadPdfBytesPreservingState(fullBytes);
-    this.session = null;
-    prev.destroy();
+    const current = this.guardRequest();
+    this.materializing ??= this.loadFullDocument(runtime, this.session);
+    const task = this.materializing;
+    try {
+      await task;
+      current();
+    } finally {
+      if (this.materializing === task) this.materializing = undefined;
+    }
+  }
+
+  private async loadFullDocument(runtime: PdfiumRuntime, session: ProgressivePdfSession) {
+    const expected = session.getStats().totalBytes;
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = await this.duringSession(session.materializeFullBytes());
+    } catch (error) {
+      if (error instanceof VellumError) throw error;
+      throw new VellumError("FETCH_FAILED", "Could not load the complete PDF.", { cause: error });
+    }
+    if (session !== this.session) throw changedDocument();
+    if (!bytes?.byteLength || bytes.byteLength !== expected)
+      throw new VellumError("FETCH_FAILED", "Incomplete PDF download.");
+    // Close the old PDFium document before disposing its availability callbacks (#876).
+    runtime.reloadPdfBytesPreservingState(bytes);
+    this.commit(null, true);
   }
 
   private async openProgressiveCommitted(
@@ -100,15 +188,20 @@ export class WorkerProgressiveController {
       }
       throw new VellumError("DOCUMENT_OPEN_FAILED", "Progressive document load was superseded.");
     }
-    const prevSession = this.session;
     if (result.ok) {
-      const document = runtime.openExternalDocHandle(
-        result.docHandle,
-        request.fileName,
-        request.password,
-      );
-      this.session = result.session;
-      prevSession?.destroy();
+      let document: ReturnType<PdfiumRuntime["openExternalDocHandle"]>;
+      try {
+        document = runtime.openExternalDocHandle(
+          result.docHandle,
+          request.fileName,
+          request.password,
+        );
+      } catch (error) {
+        // Runtime releases the rejected handle before its availability callbacks go away.
+        result.session.destroy();
+        throw error;
+      }
+      this.commit(result.session);
       onOpened();
       return {
         id: request.id,
@@ -130,8 +223,7 @@ export class WorkerProgressiveController {
     }
     // Open fallback bytes (closing old PDFium doc) BEFORE destroying prior avail callbacks (#876).
     const document = runtime.open(bytes, request.fileName, request.password);
-    this.session = null;
-    prevSession?.destroy();
+    this.commit(null);
     onOpened();
     return {
       id: request.id,
@@ -166,10 +258,7 @@ export class WorkerProgressiveController {
 
   close(): void {
     this.bumpOpenEpoch();
-    if (this.session) {
-      this.session.destroy();
-      this.session = null;
-    }
+    this.commit(null);
   }
 }
 

@@ -12,6 +12,7 @@ const components = {
   "vellum-attachment-panel": "attachment-panel",
   "vellum-measurement-layer": "measurement-layer",
   "vellum-form-builder": "form-builder",
+  "vellum-content-edit-overlay": "content-edit-overlay",
   "vellum-docx-editor-overlay": "docx-editor-overlay",
   "vellum-docx-review-bar": "docx-review-bar",
   "vellum-hwp-editor": "hwp-editor",

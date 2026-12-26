@@ -3,7 +3,7 @@ import type { PageInfo, Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const FPDF_BITMAP_BGRA = 4;
 const FPDF_ANNOT = 0x01;
@@ -119,10 +119,10 @@ export function readPdfPagesInfo(pdfium: PdfiumModule, docHandle: number): PageI
       `PDF page count (${count}) exceeds maximum allowed (${MAX_PDF_PAGE_COUNT}).`,
     );
   }
-  const pages: PageInfo[] = [];
-  const sizePtr = checkedMalloc(pdfium, 16, "page size");
-  const boxPtr = checkedMalloc(pdfium, 16, "page box");
-  try {
+  return withWasmBuffers(pdfium, ({ malloc }) => {
+    const pages: PageInfo[] = [];
+    const sizePtr = malloc(16, "page size");
+    const boxPtr = malloc(16, "page box");
     for (let i = 0; i < count; i++) {
       const ok = pdfium._FPDF_GetPageSizeByIndex(docHandle, i, sizePtr, sizePtr + 8);
       const width = ok ? pdfium.HEAPF64[sizePtr >> 3] : 612;
@@ -136,9 +136,6 @@ export function readPdfPagesInfo(pdfium: PdfiumModule, docHandle: number): PageI
         ...(geom.cropBox ? { cropBox: geom.cropBox } : {}),
       });
     }
-  } finally {
-    pdfium._free(boxPtr);
-    pdfium._free(sizePtr);
-  }
-  return pages;
+    return pages;
+  });
 }

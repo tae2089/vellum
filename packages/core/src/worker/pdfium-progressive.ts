@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-loader.js";
 import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -60,8 +61,9 @@ export class ProgressivePdfSession {
   private readonly loader: ProgressivePdfLoader;
   private readonly avail: PdfiumAvailSession;
   private readonly chunkSize: number;
-  private totalBytes: number;
+  private readonly totalBytes: number;
   private destroyed = false;
+  private requestsAtClose = 0;
 
   private constructor(
     loader: ProgressivePdfLoader,
@@ -96,34 +98,45 @@ export class ProgressivePdfSession {
       credentials: params.credentials,
       fetchImpl: params.fetchImpl,
     });
-    const initState = await loader.init();
-    if (!initState.rangeSupported || initState.totalBytes <= 0) {
-      return { ok: false, fallbackBytes: loader.getFullFallbackBytes() };
-    }
-    const avail = createPdfiumAvailSession(pdfium, {
-      fileLength: initState.totalBytes,
-      isRangeAvailable: (off, sz) => loader.isRangeAvailable(off, sz),
-      readCachedSlice: (off, sz) => loader.readCachedSlice(off, sz),
-    });
-    if (!avail) {
-      return { ok: false, fallbackBytes: await loader.materializeAll() };
-    }
-    const session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
-    const ready = await session.fetchUntilReady(() => avail.checkDocAvail());
-    if (!ready || loader.getState().fallbackToFullGet) {
-      const fb = loader.getFullFallbackBytes() ?? (await loader.materializeAll());
-      session.destroy();
-      return { ok: false, fallbackBytes: fb };
-    }
-    const pwdPtr = params.password ? allocUtf8Checked(pdfium, params.password, "avail pwd") : 0;
+    let session: ProgressivePdfSession | undefined;
+    let opened = false;
     try {
-      const docHandle = avail.getDocument(pwdPtr);
-      if (!docHandle) {
-        const fb = await loader.materializeAll();
-        session.destroy();
-        return { ok: false, fallbackBytes: fb };
+      const initState = await loader.init();
+      if (!initState.rangeSupported || initState.totalBytes <= 0) {
+        return { ok: false, fallbackBytes: loader.getFullFallbackBytes() };
       }
-      return { ok: true, session, docHandle };
+      const avail = createPdfiumAvailSession(pdfium, {
+        fileLength: initState.totalBytes,
+        isRangeAvailable: (off, sz) => loader.isRangeAvailable(off, sz),
+        readCachedSlice: (off, sz) => loader.readCachedSlice(off, sz),
+      });
+      if (!avail) {
+        return { ok: false, fallbackBytes: await loader.materializeAll() };
+      }
+      session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
+      const ready = await session.fetchUntilReady(() => avail.checkDocAvail());
+      if (ready && !loader.getState().fallbackToFullGet) {
+        const docHandle = session.getDocument(pdfium, params.password);
+        if (docHandle) {
+          opened = true;
+          return { ok: true, session, docHandle };
+        }
+      }
+      const fallbackBytes = loader.getFullFallbackBytes() ?? (await loader.materializeAll());
+      return { ok: false, fallbackBytes };
+    } finally {
+      // Only an opened document takes ownership of the availability callbacks.
+      if (!opened) {
+        if (session) session.destroy();
+        else loader.clear();
+      }
+    }
+  }
+
+  private getDocument(pdfium: PdfiumModule, password?: string): number {
+    const pwdPtr = password ? allocUtf8Checked(pdfium, password, "avail pwd") : 0;
+    try {
+      return this.avail.getDocument(pwdPtr);
     } finally {
       if (pwdPtr) pdfium._free(pwdPtr);
     }
@@ -152,35 +165,67 @@ export class ProgressivePdfSession {
       // Detect cache thrashing on large linearized PDFs and fall back to a single full fetch (#875).
       if (ProgressivePdfSession.recordOrDetectThrash(requestedChunks, merged)) {
         await this.loader.materializeAll();
-        return checkReady();
+        return !this.destroyed && checkReady();
       }
       let fetchedAny = false;
       await Promise.all(
         merged.map(async (seg) => {
+          if (this.destroyed) return;
           const slice = await this.loader.fetchRange(seg.start, seg.end - seg.start);
           if (slice.byteLength > 0) fetchedAny = true;
         }),
       );
+      if (this.destroyed) return false;
       if (this.loader.getState().fallbackToFullGet) return checkReady();
       if (!fetchedAny) return false;
     }
-    return checkReady();
+    return !this.destroyed && checkReady();
   }
 
   async ensurePageAvail(pageIndex: number): Promise<boolean> {
     if (this.destroyed) return false;
-    return this.fetchUntilReady(() => this.avail.checkPageAvail(pageIndex));
+    try {
+      const ready = await this.fetchUntilReady(() => this.avail.checkPageAvail(pageIndex));
+      return !this.destroyed && ready;
+    } catch (error) {
+      if (this.destroyed) return false;
+      throw error;
+    }
+  }
+
+  private assertActive(): void {
+    if (this.destroyed) {
+      throw new VellumError("DOCUMENT_NOT_LOADED", "Progressive PDF session was closed.");
+    }
   }
 
   async materializeFullBytes(): Promise<Uint8Array> {
-    return this.loader.materializeAll();
+    this.assertActive();
+    try {
+      return await this.loader.materializeAll();
+    } finally {
+      // A cleared loader may reject or complete with stale bytes.
+      this.assertActive();
+    }
   }
 
   getStats(): ProgressivePdfStats {
+    if (this.destroyed) {
+      return {
+        active: false,
+        linearized: false,
+        totalBytes: 0,
+        loadedBytes: 0,
+        requestCount: this.requestsAtClose,
+        rangeSupported: false,
+        fallbackToFullGet: false,
+        firstPageReady: false,
+      };
+    }
     const ls = this.loader.getState();
     const rs = this.loader.getStats();
     return {
-      active: !this.destroyed,
+      active: true,
       linearized: ls.linearized || this.avail.isLinearized(),
       totalBytes: ls.totalBytes,
       loadedBytes: ls.loadedBytes,
@@ -193,8 +238,12 @@ export class ProgressivePdfSession {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.requestsAtClose = this.loader.getStats().requestCount;
     this.destroyed = true;
-    this.avail.destroy();
-    this.loader.clear();
+    try {
+      this.avail.destroy();
+    } finally {
+      this.loader.clear();
+    }
   }
 }

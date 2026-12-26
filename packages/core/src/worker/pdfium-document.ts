@@ -1,0 +1,69 @@
+import { VellumError } from "../errors.js";
+import type { DocumentInfo, PageInfo } from "../types.js";
+import { collectOutline } from "./pdfium-outline.js";
+import { readPdfPagesInfo } from "./pdfium-runtime-pages.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
+import { createSearchIndex } from "./search-index-bridge.js";
+
+export interface PdfDocumentHandle {
+  docHandle: number;
+  dataPtr: number;
+}
+
+export type PermissionInfo = Pick<DocumentInfo, "permissions" | "openedWithOwnerPassword">;
+
+export function readPdfDocumentInfo(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: PageInfo[],
+  title: string,
+  permissions?: PermissionInfo,
+): DocumentInfo {
+  const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
+  const outline = firstBookmark ? collectOutline(pdfium, docHandle, firstBookmark) : [];
+  return {
+    title,
+    mimeType: "application/pdf",
+    pageCount: pages.length,
+    pages,
+    outline,
+    ...permissions,
+  };
+}
+
+/** Only new documents need a store and index. A reload retains the current ones. */
+export function preparePdfDocument(
+  pdfium: PdfiumModule,
+  { docHandle, dataPtr }: PdfDocumentHandle,
+  title: string,
+  permissions: PermissionInfo | undefined,
+  newStoreCore?: VellumCoreModule,
+) {
+  let storeHandle = 0;
+  try {
+    if (!docHandle) throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
+    const pages = readPdfPagesInfo(pdfium, docHandle);
+    const info = readPdfDocumentInfo(pdfium, docHandle, pages, title, permissions);
+    if (newStoreCore) {
+      storeHandle = newStoreCore._vellum_rs_store_create();
+      if (!storeHandle) {
+        throw new VellumError("DOCUMENT_OPEN_FAILED", "Could not create PDF annotation store.");
+      }
+    }
+    const searchIndexHandle = newStoreCore ? createSearchIndex(newStoreCore) : 0;
+    return { info, storeHandle, searchIndexHandle };
+  } catch (error) {
+    // Close the candidate before releasing its backing bytes. For an external
+    // handle the controller releases the availability callbacks after this throws.
+    try {
+      if (storeHandle) newStoreCore?._vellum_rs_store_destroy(storeHandle);
+    } finally {
+      try {
+        if (docHandle) pdfium._FPDF_CloseDocument(docHandle);
+      } finally {
+        if (dataPtr) pdfium._free(dataPtr);
+      }
+    }
+    throw error;
+  }
+}

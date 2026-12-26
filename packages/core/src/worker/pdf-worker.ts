@@ -131,8 +131,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
   if (!workerSelf.begin(request.id)) return;
   try {
     // Materialize progressive full bytes BEFORE running sub-handlers like forms/text/layers (#879).
+    const current = progressive.guardRequest(request.type);
     await progressive.maybeMaterialize(runtime, request.type);
+    current();
     const subRes = await dispatchSubHandlers(request);
+    current();
     if (subRes) {
       workerSelf.postMessage(subRes);
       return;
@@ -159,6 +162,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "render": {
         await progressive.ensurePageAvail(request.pageIndex);
+        current();
         const pixels = runtime.renderPage(
           request.pageIndex,
           request.pixelWidth,
@@ -180,6 +184,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "renderTile": {
         await progressive.ensurePageAvail(request.pageIndex);
+        current();
         const { pdfium, docHandle } = runtime.requireDoc();
         const tile = renderPdfPageTile(pdfium, docHandle, request);
         workerSelf.postMessage(
@@ -197,6 +202,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "getPageText": {
         await progressive.ensurePageAvail(request.pageIndex);
+        current();
         const content = runtime.getPageText(request.pageIndex);
         workerSelf.postMessage({ id: request.id, ok: true, type: "getPageText", content });
         return;
@@ -261,6 +267,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
             ? listStoreAnnotations(runtime.requireStore().core, runtime.requireStore().storeHandle)
             : [];
         const imgs = await prepareAnnotationImages(annotations);
+        current();
+        if (runtime.requireDoc().docHandle !== docHandle)
+          throw new VellumError("DOCUMENT_NOT_LOADED", "PDF was reloaded while preparing images.");
         const pdfBytes = runWorkerSaveDocument(
           runtime,
           request.options,
@@ -329,9 +338,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "close": {
+        runtime.close();
         progressive.close();
         redactedFieldNames.clear();
-        runtime.close();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
         return;
       }

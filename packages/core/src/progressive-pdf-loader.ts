@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import {
   RangeChunkReader,
   type RangeChunkReaderOptions,
@@ -114,28 +115,48 @@ export class ProgressivePdfLoader {
     return this.reader.readCachedSlice(offset, size);
   }
   async materializeAll(concurrency = 4): Promise<Uint8Array> {
+    const generation = this.generation;
+    const check = () => {
+      if (generation !== this.generation)
+        throw new VellumError("DOCUMENT_NOT_LOADED", "Progressive PDF loader was cleared.");
+    };
     if (!this.initialized) await this.init();
+    check();
     const full = this.reader.getFullFallbackBytes();
     if (full) return full;
     if (this.totalBytes <= 0) return new Uint8Array(0);
     const out = new Uint8Array(this.totalBytes);
-    const offsets: number[] = [];
-    for (let o = 0; o < this.totalBytes; o += this.chunkSize) offsets.push(o);
-    let idx = 0;
+    let offset = 0;
     const worker = async () => {
-      while (idx < offsets.length) {
-        const start = offsets[idx++];
-        if (start === undefined) break;
-        const slice = await this.fetchRange(
-          start,
-          Math.min(this.chunkSize, this.totalBytes - start),
-        );
+      while (offset < out.length) {
+        const start = offset;
+        offset += this.chunkSize;
+        const length = Math.min(this.chunkSize, out.length - start);
+        const slice = await this.fetchRange(start, length);
+        check();
         if (this.fallbackToFullGet) return;
+        if (slice.byteLength !== length)
+          throw new VellumError("FETCH_FAILED", "Incomplete PDF range.");
         out.set(slice, start);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(concurrency, offsets.length) }, worker));
-    return this.reader.getFullFallbackBytes() ?? out;
+    // Validate each range before using the preallocated destination. Its length
+    // alone cannot distinguish missing bytes from a valid run of zero bytes.
+    const count = Math.min(
+      Math.max(1, Math.floor(concurrency) || 1),
+      Math.ceil(out.length / this.chunkSize),
+    );
+    try {
+      await Promise.all(Array.from({ length: count }, worker));
+      check();
+      const bytes = this.reader.getFullFallbackBytes() ?? out;
+      if (bytes.length !== out.length)
+        throw new VellumError("FETCH_FAILED", "Incomplete PDF download.");
+      return bytes;
+    } finally {
+      // If one read failed, other readers must not start another range.
+      offset = out.length;
+    }
   }
 
   async fetchRange(offset: number, length: number): Promise<Uint8Array> {

@@ -16,6 +16,72 @@ function makeLinearizedPdfBytes(size: number): Uint8Array {
 }
 
 describe("ProgressivePdfLoader & pdfium-avail", () => {
+  it("does not return a zero-filled document after an incomplete range or a clear (#1590, #1591)", async () => {
+    const full = makeLinearizedPdfBytes(4096);
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, {
+          headers: { "accept-ranges": "bytes", "content-length": String(full.length) },
+        });
+      }
+      return new Response(full.slice(0, 1024), {
+        status: 206,
+        headers: { "content-range": "bytes 0-1023/4096" },
+      });
+    });
+    const loader = new ProgressivePdfLoader({
+      url: "https://example.test/ranges.pdf",
+      chunkSize: 1024,
+      fetchImpl,
+    });
+    await loader.init();
+    const range = vi.spyOn(loader, "fetchRange");
+    range.mockResolvedValueOnce(new Uint8Array(320));
+    await expect(loader.materializeAll(1)).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    range.mockImplementationOnce(async () => {
+      loader.clear();
+      return full.slice(0, 1024);
+    });
+    await expect(loader.materializeAll(1)).rejects.toMatchObject({ code: "DOCUMENT_NOT_LOADED" });
+    expect(range).toHaveBeenCalledTimes(2);
+    expect(loader.getState().totalBytes).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the original ranges on a short full response and can retry (#1591)", async () => {
+    const full = makeLinearizedPdfBytes(4096);
+    full[4095] = 93;
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          headers: { "accept-ranges": "bytes", "content-length": String(full.length) },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(full.slice(0, 1024), {
+          status: 206,
+          headers: { "content-range": "bytes 0-1023/4096" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(full.slice(0, 2048)))
+      .mockResolvedValueOnce(new Response(full));
+    const loader = new ProgressivePdfLoader({
+      url: "https://example.test/retry.pdf",
+      chunkSize: 1024,
+      fetchImpl,
+    });
+    await loader.init();
+    await expect(loader.materializeAll(1)).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    expect(loader.getFullFallbackBytes()).toBeNull();
+    expect(loader.getState()).toMatchObject({
+      totalBytes: 4096,
+      loadedBytes: 1024,
+      rangeSupported: true,
+    });
+    await expect(loader.materializeAll(0)).resolves.toEqual(full);
+  });
+
   it("loads linearized PDF progressively over HTTP 206 and coalesces available ranges", async () => {
     const full = makeLinearizedPdfBytes(8192);
     const states: ProgressiveAvailabilityState[] = [];

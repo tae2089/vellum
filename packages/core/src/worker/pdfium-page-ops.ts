@@ -259,13 +259,13 @@ export function loadPdfBytesHandle(
     reloadOnly ? "PDF reload" : "PDF document",
   );
   let passPtr = 0;
+  let docHandle = 0;
   try {
     pdfium.HEAPU8.set(bytes, dataPtr);
     if (password) passPtr = allocUtf8Checked(pdfium, password, "PDF password");
-    const docHandle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
+    docHandle = pdfium._FPDF_LoadMemDocument(dataPtr, bytes.byteLength, passPtr);
     if (!docHandle) {
       const lastErr = pdfium._FPDF_GetLastError();
-      pdfium._free(dataPtr);
       if (reloadOnly) {
         throw new VellumError("PAGE_OPERATION_FAILED", "Failed to reload updated PDF bytes.");
       }
@@ -280,5 +280,6 @@ export function loadPdfBytesHandle(
     return { docHandle, dataPtr };
   } finally {
     if (passPtr) pdfium._free(passPtr);
+    if (!docHandle) pdfium._free(dataPtr);
   }
 }

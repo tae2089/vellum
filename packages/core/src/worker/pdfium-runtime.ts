@@ -11,8 +11,13 @@ import type {
   SearchResult,
 } from "../types.js";
 import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
+import {
+  type PdfDocumentHandle,
+  type PermissionInfo,
+  preparePdfDocument,
+  readPdfDocumentInfo,
+} from "./pdfium-document.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
-import { collectOutline } from "./pdfium-outline.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
 import { readPdfPagesInfo, renderPageBitmapToRgba } from "./pdfium-runtime-pages.js";
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
@@ -20,7 +25,6 @@ import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import {
   clearSearchIndex,
-  createSearchIndex,
   destroySearchIndex,
   searchWithRustIndex,
   setSearchIndexPage,
@@ -34,8 +38,6 @@ import { checkedMalloc } from "./wasm-memory.js";
 
 const FORM_INFO_BYTES = 160;
 const PDFIUM_BUILD_TAG = "chromium/8230";
-
-type PermissionInfo = Pick<DocumentInfo, "permissions" | "openedWithOwnerPassword">;
 
 function readPermissionInfo(bytes: Uint8Array, password?: string): PermissionInfo | undefined {
   // Skip full inspection for ordinary PDFs without allocating a decoded copy.
@@ -107,42 +109,50 @@ export class PdfiumRuntime {
   }
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
+    const { pdfium } = this.requireModules();
+    const candidate = loadPdfBytesHandle(pdfium, bytes, password, false);
+    return this.activateDocument(candidate, fileName, password, bytes);
+  }
+
+  openExternalDocHandle(docHandle: number, fileName: string, password?: string): DocumentInfo {
+    return this.activateDocument({ docHandle, dataPtr: 0 }, fileName, password);
+  }
+
+  private activateDocument(
+    candidate: PdfDocumentHandle,
+    fileName: string,
+    password?: string,
+    bytes?: Uint8Array,
+  ): DocumentInfo {
     const { pdfium, core } = this.requireModules();
-    // Open & validate before closing the current document so failed/cancelled opens preserve it (#608).
-    const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, password, false);
+    const permissions = bytes ? readPermissionInfo(bytes, password) : undefined;
+    const { info, storeHandle, searchIndexHandle } = preparePdfDocument(
+      pdfium,
+      candidate,
+      fileName || "PDF Document",
+      permissions,
+      core,
+    );
     this.close();
-    this.docHandle = docHandle;
-    this.docBytesPtr = dataPtr;
-    this.docBytesLength = bytes.byteLength;
+    this.docHandle = candidate.docHandle;
+    this.docBytesPtr = candidate.dataPtr;
+    this.docBytesLength = bytes?.byteLength ?? 0;
     this.docPassword = password;
-    this.permissionInfo = readPermissionInfo(bytes, password);
-    this.storeHandle = core._vellum_rs_store_create();
+    this.permissionInfo = permissions;
+    this.storeHandle = storeHandle;
     enableSecurityBytesCache(core);
-    this.searchIndexHandle = createSearchIndex(core);
-    this.indexedPages.clear();
-    this.rotationLoaded.clear();
-    this.title = fileName || "PDF Document";
-    this.dirty = false;
-    return this.refreshDocumentInfo();
+    this.searchIndexHandle = searchIndexHandle;
+    this.title = info.title;
+    this.pages = info.pages;
+    return info;
   }
 
   refreshDocumentInfo(): DocumentInfo {
     const { pdfium, docHandle } = this.requireDoc();
+    // The active document was already edited, even if reading its outline fails.
     this.rotationLoaded.clear();
-    const pages = readPdfPagesInfo(pdfium, docHandle);
-    this.pages = pages;
-
-    const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
-    const outline = firstBookmark ? collectOutline(pdfium, docHandle, firstBookmark) : [];
-
-    return {
-      title: this.title,
-      mimeType: "application/pdf",
-      pageCount: pages.length,
-      pages,
-      outline,
-      ...this.permissionInfo,
-    };
+    this.pages = readPdfPagesInfo(pdfium, docHandle);
+    return readPdfDocumentInfo(pdfium, docHandle, this.pages, this.title, this.permissionInfo);
   }
 
   requireDoc(): { pdfium: PdfiumModule; docHandle: number; pageCount: number; pages: PageInfo[] } {
@@ -312,19 +322,21 @@ export class PdfiumRuntime {
   /** Reloads PDF bytes in PDFium while keeping annotation store, undo history, title & password (#471). */
   reloadPdfBytesPreservingState(bytes: Uint8Array): DocumentInfo {
     const { pdfium } = this.requireModules();
-    const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
+    const candidate = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
+    const { info } = preparePdfDocument(pdfium, candidate, this.title, this.permissionInfo);
     this.destroyFormHandle();
     releaseCachedSecurityBytes(this.core);
     enableSecurityBytesCache(this.core);
     if (this.docHandle) pdfium._FPDF_CloseDocument(this.docHandle);
     if (this.docBytesPtr) pdfium._free(this.docBytesPtr);
-    this.docHandle = docHandle;
-    this.docBytesPtr = dataPtr;
+    this.docHandle = candidate.docHandle;
+    this.docBytesPtr = candidate.dataPtr;
     this.docBytesLength = bytes.byteLength;
     this.corrupted = false;
     this.indexedPages.clear();
     this.rotationLoaded.clear();
-    return this.refreshDocumentInfo();
+    this.pages = info.pages;
+    return info;
   }
   markCorrupted(): void {
     this.corrupted = true;
@@ -339,22 +351,6 @@ export class PdfiumRuntime {
         `Cannot ${operation}: document state could not be restored after an error. Please reopen the document.`,
       );
     }
-  }
-  openExternalDocHandle(docHandle: number, fileName: string, password?: string): DocumentInfo {
-    const { core } = this.requireModules();
-    this.close();
-    this.docHandle = docHandle;
-    this.docBytesPtr = 0;
-    this.docBytesLength = 0;
-    this.docPassword = password;
-    this.storeHandle = core._vellum_rs_store_create();
-    enableSecurityBytesCache(core);
-    this.searchIndexHandle = createSearchIndex(core);
-    this.indexedPages.clear();
-    this.rotationLoaded.clear();
-    this.title = fileName || "PDF Document";
-    this.dirty = false;
-    return this.refreshDocumentInfo();
   }
   requirePdfiumModule(): PdfiumModule {
     return this.requireModules().pdfium;

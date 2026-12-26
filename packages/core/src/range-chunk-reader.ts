@@ -179,7 +179,9 @@ export class RangeChunkReader {
   }
 
   async readSlice(offset: number, length: number): Promise<Uint8Array> {
+    const gen = this.generation;
     if (!this.initialized) await this.init();
+    this.assertGeneration(gen);
     const start = Math.max(0, Math.floor(offset));
     const requested = Math.max(0, Math.floor(length));
     if (start >= this.totalSize || requested === 0) return new Uint8Array(0);
@@ -193,7 +195,8 @@ export class RangeChunkReader {
       const cursor = start + written;
       const chunkIndex = Math.floor(cursor / this.chunkSize);
       const chunk = await this.fetchChunk(chunkIndex);
-      const fallback = this.getFullBuffer();
+      this.assertGeneration(gen);
+      const fallback = this.getFullFallbackBytes();
       if (fallback) return fallback.slice(start, end);
       const chunkOffset = cursor - chunkIndex * this.chunkSize;
       const available = chunk.byteLength - chunkOffset;
@@ -229,10 +232,6 @@ export class RangeChunkReader {
     this.totalSize = 0;
     this.rangeSupported = false;
     this.linearized = false;
-  }
-
-  private getFullBuffer(): Uint8Array | null {
-    return this.fullBuffer;
   }
 
   private assertGeneration(gen: number): void {
@@ -323,13 +322,7 @@ export class RangeChunkReader {
     this.assertGeneration(gen);
 
     if (res.status === 200) {
-      this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
-      const rawLen = Number(res.headers.get("content-length") ?? "0");
-      if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      this.assertGeneration(gen);
-      this.assertWithinSizeLimit(bytes.byteLength);
-      this.applyFullFallback(bytes);
+      const bytes = await this.readFullFallback(res, gen);
       return bytes.subarray(start, Math.min(end + 1, bytes.byteLength));
     }
 
@@ -369,22 +362,28 @@ export class RangeChunkReader {
         { details: { status: res.status, url: safeUrl } },
       );
     }
-    this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
+    await this.readFullFallback(res, gen);
+  }
+
+  private async readFullFallback(res: Response, gen: number) {
     const rawLen = Number(res.headers.get("content-length") ?? "0");
     if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
     const bytes = new Uint8Array(await res.arrayBuffer());
     this.assertGeneration(gen);
     this.assertWithinSizeLimit(bytes.byteLength);
-    this.applyFullFallback(bytes);
-  }
-
-  private applyFullFallback(bytes: Uint8Array): void {
+    if (this.initialized && bytes.byteLength !== this.totalSize)
+      throw new VellumError(
+        "FETCH_FAILED",
+        "Full response does not match the open document length.",
+      );
+    this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
     this.fullBuffer = bytes;
     this.totalSize = bytes.byteLength;
     this.rangeSupported = false;
     this.bytesFetched += bytes.byteLength;
     this.linearized = isLinearizedPdfHeader(bytes);
     this.cache.clear();
+    return bytes;
   }
 
   private putCache(chunkIndex: number, chunk: Uint8Array): void {
