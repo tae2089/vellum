@@ -104,12 +104,23 @@ export class DwgPreviewDocumentAdapter implements DocumentAdapter {
     const info = this.inspection;
     if (!info) return;
     const dpr = options.devicePixelRatio ?? 1;
-    canvas.width = Math.max(1, Math.round(VIEW_W * options.scale * dpr));
-    canvas.height = Math.max(1, Math.round(VIEW_H * options.scale * dpr));
+    const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const cssW = Math.max(1, Math.round((swap ? VIEW_H : VIEW_W) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? VIEW_W : VIEW_H) * options.scale));
+    if (canvas.style) {
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+    }
+    canvas.width = Math.max(1, Math.round(cssW * dpr));
+    canvas.height = Math.max(1, Math.round(cssH * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
+    ctx.translate(-VIEW_W / 2, -VIEW_H / 2);
     ctx.fillStyle = "#0f172a";
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     ctx.fillStyle = info.valid ? "#38bdf8" : "#f87171";

@@ -1,6 +1,7 @@
 import type { MeasurementItem } from "@vellum/core";
 import { describe, expect, it } from "vitest";
 import {
+  clientPointToSvgViewBox,
   renderMeasurementShapes,
   renderSnapIndicator,
 } from "../src/components/measurement-layer.js";
@@ -65,5 +66,15 @@ describe("measurement-layer", () => {
     );
     expect(intEn).toContain("data-snap-kind=intersection");
     expect(intEn).toContain("Intersection");
+  });
+
+  it("#1367 maps pointer coordinates through SVG meet letterboxing in wide and tall viewports", () => {
+    // Wide: 1000x400 displaying 600x400 viewBox -> 200px horizontal letterbox each side
+    const wideRect = { left: 0, top: 0, width: 1000, height: 400 };
+    expect(clientPointToSvgViewBox(300, 200, wideRect, 600, 400)).toEqual({ x: 100, y: 200 });
+    expect(clientPointToSvgViewBox(200, 0, wideRect, 600, 400)).toEqual({ x: 0, y: 0 });
+    // Tall: 600x800 displaying 600x400 viewBox -> 200px vertical letterbox top/bottom
+    const tallRect = { left: 10, top: 20, width: 600, height: 800 };
+    expect(clientPointToSvgViewBox(110, 420, tallRect, 600, 400)).toEqual({ x: 100, y: 200 });
   });
 });

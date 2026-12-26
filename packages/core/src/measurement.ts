@@ -61,12 +61,15 @@ export function measurePolygonArea(
   scale: MeasurementScale = DEFAULT_SCALE,
 ): number {
   if (points.length < 3) return 0;
+  const origin = points[0];
+  if (!origin) return 0;
   let sum = 0;
   for (let i = 0; i < points.length; i++) {
     const curr = points[i];
     const next = points[(i + 1) % points.length];
     if (curr && next) {
-      sum += curr.x * next.y - next.x * curr.y;
+      // Shift relative to points[0] to prevent catastrophic cancellation far from origin (#1352).
+      sum += (curr.x - origin.x) * (next.y - origin.y) - (next.x - origin.x) * (curr.y - origin.y);
     }
   }
   const pxArea = Math.abs(sum) / 2;

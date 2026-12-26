@@ -24,9 +24,12 @@ export function measureAngleDeg(
   const ay = rayA.y - vertex.y;
   const bx = rayB.x - vertex.x;
   const by = rayB.y - vertex.y;
-  const denom = Math.hypot(ax, ay) * Math.hypot(bx, by);
-  if (denom < 1e-12) return { degrees: 0, radians: 0, reflexDegrees: 360 };
-  const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / denom));
+  const lenA = Math.hypot(ax, ay);
+  const lenB = Math.hypot(bx, by);
+  if (!(lenA > 0 && lenB > 0) || !Number.isFinite(lenA) || !Number.isFinite(lenB)) {
+    return { degrees: 0, radians: 0, reflexDegrees: 360 };
+  }
+  const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (lenA * lenB)));
   const radians = Math.acos(cos);
   const degrees = (radians * 180) / Math.PI;
   return { degrees, radians, reflexDegrees: 360 - degrees };
@@ -46,11 +49,12 @@ export function measureArcRadius(
   const uy = p2.y - p1.y;
   const vx = p3.x - p1.x;
   const vy = p3.y - p1.y;
-  const d = 2 * (ux * vy - uy * vx);
-  if (Math.abs(d) < 1e-9) return null;
-
   const uSq = ux * ux + uy * uy;
   const vSq = vx * vx + vy * vy;
+  const scaleSq = Math.max(uSq, vSq);
+  const d = 2 * (ux * vy - uy * vx);
+  // Scale-invariant collinearity check so micro-unit drawings still resolve circumcircles (#1353).
+  if (!(scaleSq > 0) || Math.abs(d) <= scaleSq * 1e-9) return null;
   const ocx = (vy * uSq - uy * vSq) / d;
   const ocy = (ux * vSq - vx * uSq) / d;
   const cx = p1.x + ocx;

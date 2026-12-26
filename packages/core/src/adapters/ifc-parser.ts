@@ -1,4 +1,11 @@
 import { VellumError } from "../errors.js";
+import {
+  type IfcPlacementMaps,
+  ingestPlacementLine,
+  parseIfcLengthUnit,
+  parseStepRefs,
+  resolvePlacementCoord,
+} from "./ifc-placement.js";
 
 export const MAX_IFC_BYTES = 20 * 1024 * 1024;
 export const MAX_IFC_ENTITIES = 200_000;
@@ -26,6 +33,7 @@ export interface IfcDocument {
   schema: string;
   description: string;
   fileName: string;
+  lengthUnit?: string;
   entities: IfcEntity[];
   relations: IfcRelation[];
   properties: IfcProperty[];
@@ -49,14 +57,48 @@ const BIM_TYPES = new Set([
 
 function decodeStepString(raw: string): string {
   const unescaped = raw.replaceAll("''", "'");
-  return unescaped.replace(/\\X2\\([0-9A-Fa-f]+)\\X0\\/g, (_m, hex: string) => {
-    let out = "";
-    for (let i = 0; i + 3 < hex.length; i += 4) {
-      const code = Number.parseInt(hex.slice(i, i + 4), 16);
-      if (Number.isFinite(code)) out += String.fromCharCode(code);
-    }
-    return out;
-  });
+  return unescaped
+    .replace(/\\X2\\([0-9A-Fa-f]+)\\X0\\/g, (_m, hex: string) => {
+      let out = "";
+      for (let i = 0; i + 3 < hex.length; i += 4) {
+        const code = Number.parseInt(hex.slice(i, i + 4), 16);
+        if (Number.isFinite(code)) out += String.fromCharCode(code);
+      }
+      return out;
+    })
+    .replace(/\\X\\([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+}
+
+function findMatchingParenQuoteAware(text: string, openIdx: number): number {
+  let j = openIdx + 1;
+  let depth = 1;
+  let inQuote = false;
+  while (j < text.length && depth > 0) {
+    const ch = text[j];
+    if (inQuote) {
+      if (ch === "'" && text[j + 1] === "'") j += 1;
+      else if (ch === "'") inQuote = false;
+    } else if (ch === "'") inQuote = true;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    j += 1;
+  }
+  return depth === 0 ? j : -1;
+}
+
+function extractPropertySingleValue(rawArgs: string): string {
+  const match = /IFC[A-Z0-9_]+\s*\(/.exec(rawArgs);
+  if (!match) return "";
+  const openIdx = match.index + match[0].length - 1;
+  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx);
+  if (endIdx < 0) return "";
+  const inner = rawArgs.slice(openIdx + 1, endIdx - 1).trim();
+  if (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2) {
+    return decodeStepString(inner.slice(1, -1));
+  }
+  return decodeStepString(inner);
 }
 
 function extractStepStrings(rawArgs: string): string[] {
@@ -90,19 +132,6 @@ function extractHeaderValue(text: string, key: string): string {
   return extractStepStrings(raw)[0] ?? raw.trim();
 }
 
-function parseStepRefs(arg: string): number[] {
-  return [...arg.matchAll(/#(\d+)/g)].map((m) => Number.parseInt(m[1] ?? "0", 10));
-}
-
-function parseCartesianPoint(rawArgs: string): readonly [number, number] | undefined {
-  const inner = /\(([-\d.eE+\s,]+)\)/.exec(rawArgs)?.[1];
-  if (!inner) return undefined;
-  const nums = inner.split(",").map((s) => Number.parseFloat(s.trim()));
-  return nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])
-    ? [nums[0] ?? 0, nums[1] ?? 0]
-    : undefined;
-}
-
 function readEntityName(rawArgs: string): string {
   const strings = extractStepStrings(rawArgs);
   return strings[1] ?? strings[0] ?? "";
@@ -128,13 +157,6 @@ function parseRelationArgs(type: string, rawArgs: string): IfcRelation | null {
   return null;
 }
 
-interface IfcPlacementMaps {
-  points: Map<number, readonly [number, number]>;
-  axisPlacements: Map<number, number>;
-  localPlacements: Map<number, { parentId: number | null; axisId: number | null }>;
-  unsupportedCounts: Map<string, number>;
-}
-
 const PLACEMENT_SKIP_TYPES = new Set([
   "IFCCARTESIANPOINT",
   "IFCAXIS2PLACEMENT2D",
@@ -146,58 +168,9 @@ const PLACEMENT_SKIP_TYPES = new Set([
   "IFCDIRECTION",
   "IFCPRODUCTDEFINITIONSHAPE",
   "IFCSHAPEREPRESENTATION",
+  "IFCSIUNIT",
+  "IFCUNITASSIGNMENT",
 ]);
-
-function resolvePlacementCoord(
-  id: number,
-  maps: IfcPlacementMaps,
-  visited = new Set<number>(),
-): readonly [number, number] | undefined {
-  if (visited.has(id)) return undefined;
-  visited.add(id);
-  const directPt = maps.points.get(id);
-  if (directPt) return directPt;
-  const axisPt = maps.axisPlacements.get(id);
-  if (axisPt !== undefined) return maps.points.get(axisPt);
-  const local = maps.localPlacements.get(id);
-  if (!local) return undefined;
-  const own =
-    local.axisId !== null ? (resolvePlacementCoord(local.axisId, maps, visited) ?? [0, 0]) : [0, 0];
-  const parent =
-    local.parentId !== null
-      ? (resolvePlacementCoord(local.parentId, maps, visited) ?? [0, 0])
-      : [0, 0];
-  return [parent[0] + own[0], parent[1] + own[1]];
-}
-
-function ingestPlacementLine(
-  id: number,
-  type: string,
-  rawArgs: string,
-  maps: IfcPlacementMaps,
-): boolean {
-  if (type === "IFCCARTESIANPOINT") {
-    const pt = parseCartesianPoint(rawArgs);
-    if (pt) maps.points.set(id, pt);
-    return true;
-  }
-  if (type === "IFCAXIS2PLACEMENT3D" || type === "IFCAXIS2PLACEMENT2D") {
-    const ref = parseStepRefs(rawArgs)[0];
-    if (ref !== undefined) maps.axisPlacements.set(id, ref);
-    return true;
-  }
-  if (type === "IFCLOCALPLACEMENT") {
-    const args = rawArgs.split(",");
-    const pRef = /#(\d+)/.exec(args[0] ?? "")?.[1];
-    const aRef = /#(\d+)/.exec(args[1] ?? "")?.[1];
-    maps.localPlacements.set(id, {
-      parentId: pRef ? Number.parseInt(pRef, 10) : null,
-      axisId: aRef ? Number.parseInt(aRef, 10) : null,
-    });
-    return true;
-  }
-  return false;
-}
 
 function ingestIfcLine(
   id: number,
@@ -207,9 +180,14 @@ function ingestIfcLine(
   maps: IfcPlacementMaps,
 ): void {
   if (ingestPlacementLine(id, type, rawArgs, maps)) return;
+  if (type === "IFCSIUNIT") {
+    const unit = parseIfcLengthUnit(rawArgs);
+    if (unit) doc.lengthUnit = unit;
+    return;
+  }
   if (type === "IFCPROPERTYSINGLEVALUE") {
     const name = extractStepStrings(rawArgs)[0] ?? `prop_${id}`;
-    const value = (/IFC[A-Z]+\(([^)]+)\)/.exec(rawArgs)?.[1] ?? "").replaceAll("'", "").trim();
+    const value = extractPropertySingleValue(rawArgs);
     doc.properties.push({ name, value });
   } else if (type === "IFCRELAGGREGATES" || type === "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
     const rel = parseRelationArgs(type, rawArgs);
@@ -317,6 +295,7 @@ export function parseIfcStepDocument(text: string): IfcDocument {
   };
   const maps: IfcPlacementMaps = {
     points: new Map(),
+    directions: new Map(),
     axisPlacements: new Map(),
     localPlacements: new Map(),
     unsupportedCounts: new Map(),

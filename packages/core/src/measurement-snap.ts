@@ -37,8 +37,12 @@ export function computeSegmentIntersection(
   const dy1 = s1.b.y - s1.a.y;
   const dx2 = s2.b.x - s2.a.x;
   const dy2 = s2.b.y - s2.a.y;
+  const len1Sq = dx1 * dx1 + dy1 * dy1;
+  const len2Sq = dx2 * dx2 + dy2 * dy2;
+  const scale = Math.sqrt(len1Sq * len2Sq);
   const denom = dx1 * dy2 - dy1 * dx2;
-  if (Math.abs(denom) < EPS) return null;
+  // Scale-invariant parallelism check so micro-unit intersections resolve (#1353).
+  if (!(scale > 0) || Math.abs(denom) <= scale * EPS) return null;
   const rx = s2.a.x - s1.a.x;
   const ry = s2.a.y - s1.a.y;
   const t = (rx * dy2 - ry * dx2) / denom;
