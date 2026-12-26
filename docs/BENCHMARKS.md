@@ -26,20 +26,21 @@ Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILE
 | **webkit**   |  **142** (←359) | **3 / 7** |                          n/a |  **438 / 80 / 425 / 886 / 447** (←540/114/488/1010/518) |
 | **firefox**  |  **252** (←487) | **4 / 5** |                          n/a | **575 / 195 / 602 / 927 / 526** (←976/211/841/1181/671) |
 
-### Office Benchmarks (`pnpm bench:office` & Real Rust `vellum_core.wasm` Deflate Stress Suite)
+### Office Benchmarks (`pnpm bench:office` & Phase 43 Real Rust `vellum_core.wasm` Deflate Stress Suite)
 
 - `pnpm bench:office` (TS fallback): XLSX (20k cells, 775 KB) **`42 ms`** (← `62 ms`), DOCX (69 KB) **`8 ms`** (← `27 ms`), PPTX (47 KB) **`5 ms`** (← `9 ms`).
-- **Deflate-compressed ZIP (`method = 8`, `zlib.deflateRawSync`) — Pure TS vs real Rust `vellum_core.wasm` (`512 MiB` max heap, warm runs, `node --expose-gc`, `vellum_core.wasm` heap `32 MB`)**:
+- **Deflate-compressed ZIP (`method = 8`, `zlib.deflateRawSync`) — Pure TS vs real Rust `vellum_core.wasm` (`896 KB`, only `+7 KB` over pre-Phase 43 `889 KB`; `512 MiB` max heap, warm runs, `node --expose-gc`, WASM heap `32 MB`)**:
+- **Phase 43 (`#1204`–`#1207`) Result**: **5/5 Office stress cases run on Rust WASM** (`counts = { xlsx: 1, docx: 2, pptx: 170 }`).
 
-| Case                                                 | Compressed / Uncompressed (MB) |                      TS Time (ms) |                       Rust WASM Time (ms) |                   Speedup | TS → WASM JS Heap Delta (MB) | WASM Calls / Parity                                |
-| ---------------------------------------------------- | -----------------------------: | --------------------------------: | ----------------------------------------: | ------------------------: | ---------------------------: | -------------------------------------------------- |
-| **XLSX 120k** (20k × 6 cells)                        |                    0.41 / 3.84 |                             203.5 |                                 **103.1** |                 **1.97×** |          +45.18 → **+41.33** | `1` (`120,000` cells exact match)                  |
-| **DOCX-A** (5,000 paras + 100 tables)                |                    0.04 / 1.28 | 62.1 _(parse 33.2 / layout 28.9)_ | **45.7** _(parse **13.0** / layout 32.7)_ | **parse 2.55×** _(1.36×)_ |          +36.12 → **+27.01** | `1` (`5,100` blocks, **`282p === 282p`**)          |
-| **DOCX-B** (1,000 paras + links + 20×1MB PNG)        |                  20.01 / 20.13 |  20.7 _(parse 17.9 / layout 2.8)_ |                      21.7 _(TS fallback)_ |                         — | +8.01 / +23.29 _(GC timing)_ | `0` (rich elements → TS fallback, `31p`, 20 media) |
-| **PPTX-A** (150 slides + 20×1.5MB PNG)               |                  30.11 / 30.39 |                              50.7 |                      48.1 _(TS fallback)_ |                         — | +5.58 / +16.08 _(GC timing)_ | `0` (master/layout → TS fallback, `1,200` boxes)   |
-| **PPTX-B** (20 slides, 77 KB/slide, 4,600 textBoxes) |                    0.06 / 1.50 |                              43.2 |                                  **12.0** |                 **3.60×** |           +12.83 → **+6.57** | `20` (`4,600` boxes exact match)                   |
+| Case                                                 | Compressed / Uncompressed (MB) |                      TS Time (ms) |                       Rust WASM Time (ms) |                   Speedup | TS → WASM JS Heap Delta (MB) | WASM Calls / Parity                               |
+| ---------------------------------------------------- | -----------------------------: | --------------------------------: | ----------------------------------------: | ------------------------: | ---------------------------: | ------------------------------------------------- |
+| **XLSX 120k** (20k × 6 cells)                        |                    0.41 / 3.84 |                             219.6 |                                 **108.5** |                 **2.02×** |              +39.24 → +41.32 | `1` (`120,000` cells exact match)                 |
+| **DOCX-A** (5,000 paras + 100 tables)                |                    0.04 / 1.28 | 70.9 _(parse 38.0 / layout 32.9)_ | **45.3** _(parse **14.9** / layout 30.4)_ | **parse 2.55×** _(1.57×)_ |          +37.00 → **+25.96** | `1` (`5,100` blocks, **`282p === 282p`**)         |
+| **DOCX-B** (1,000 paras + links + 20×1MB PNG)        |                  20.01 / 20.13 |  23.7 _(parse 21.0 / layout 2.7)_ |  **18.6** _(parse **14.9** / layout 3.7)_ | **parse 1.41×** _(1.27×)_ |          +18.17 → **+11.90** | `1` (`1,000` blocks, **`31p === 31p`**, 20 media) |
+| **PPTX-A** (150 slides + 20×1.5MB PNG)               |                  30.11 / 30.39 |                              56.3 |                                  **39.2** |                 **1.44×** | +6.58 / +16.34 _(GC timing)_ | `150` (`1,200` boxes, 20 media exact match)       |
+| **PPTX-B** (20 slides, 77 KB/slide, 4,600 textBoxes) |                    0.06 / 1.50 |                              50.0 |                                  **12.1** |                 **4.13×** |           +12.80 → **+6.62** | `20` (`4,600` boxes exact match)                  |
 
-> Note: `DOCX-B` and `PPTX-A` use incompressible deterministic pseudo-random PNG payloads so Deflate keeps real-world ~20 MB / ~30 MB compressed sizes. Both execute the TS fallback path (`WASM Calls = 0`); their JS heap delta spread reflects V8 `ArrayBuffer` external-memory GC timing rather than WASM overhead (RSS delta stays within `-0.08` to `+0.06 MB`).
+> Note: `DOCX-B` and `PPTX-A` use incompressible deterministic pseudo-random PNG payloads so Deflate keeps real-world ~20 MB / ~30 MB compressed sizes. RSS deltas remained `0.02–0.31 MB` on DOCX/PPTX.
 
 ## Prior Summary (`2026-12-25`, After Phase 31 Batches 21–23)
 

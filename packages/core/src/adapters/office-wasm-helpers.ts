@@ -28,9 +28,14 @@ import {
   pickCellStyleProps,
 } from "./xlsx/xlsx-cols.js";
 import { formatXlsxNumber, type XlsxParsedStyles } from "./xlsx/xlsx-format.js";
-import type { XlsxCell, XlsxColHiddenRange, XlsxMergeRange, XlsxSheet } from "./xlsx/xlsx-types.js";
+import type {
+  XlsxCell,
+  XlsxColHiddenRange,
+  XlsxHiddenSummary,
+  XlsxMergeRange,
+  XlsxSheet,
+} from "./xlsx/xlsx-types.js";
 
-const HIDDEN_ROW_RE = /<row\b[^>]*\bhidden\s*=\s*["'](?:1|true)["']/i;
 const DOCX_RICH_FEATURE_RE = /<(?:w:pict|w:footnoteReference|w:endnoteReference)\b/i;
 const PPTX_COMPLEX_FEATURE_RE = /<c:chart\b/i;
 
@@ -109,9 +114,9 @@ export function tryParseXlsxSheetWithWasm(
     hiddenCols: Set<number>;
     hiddenRanges: XlsxColHiddenRange[];
   },
+  hiddenSummary?: XlsxHiddenSummary,
 ): WasmXlsxSheetResult | null {
   if (!getOfficeWasmModule() || xml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
-  if (HIDDEN_ROW_RE.test(xml)) return null;
   const routed = runOoxmlWithWasmFallback(
     xml,
     (mod) => parseXlsxSheetWithWasm(xml, sharedStrings, sheetCap, mod),
@@ -132,6 +137,9 @@ export function tryParseXlsxSheetWithWasm(
     maxRow = Math.max(maxRow, m.endRow);
     maxCol = Math.max(maxCol, m.endCol);
   }
+  const hiddenRows = raw.hiddenRows?.length ? new Set(raw.hiddenRows) : null;
+  if (hiddenRows && hiddenSummary) hiddenSummary.hiddenRowCount += hiddenRows.size;
+  const rowHeights = raw.rowHeights?.length ? new Map(raw.rowHeights) : null;
   const conditionalRules = parseConditionalFormatting(xml);
   return {
     usedCells: mapped.usedCells,
@@ -145,6 +153,8 @@ export function tryParseXlsxSheetWithWasm(
       ...(mapped.hiddenCells.size > 0 ? { hiddenCells: mapped.hiddenCells } : {}),
       merges,
       colWidths: colMeta.widths,
+      ...(rowHeights ? { rowHeights } : {}),
+      ...(hiddenRows ? { hiddenRows } : {}),
       ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
       ...(colMeta.widthRanges?.length ? { colWidthRanges: colMeta.widthRanges } : {}),
       ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
