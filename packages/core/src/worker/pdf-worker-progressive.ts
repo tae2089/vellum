@@ -118,13 +118,15 @@ export class WorkerProgressiveController {
     }
   }
 
-  async ensurePageAvail(pageIndex: number): Promise<void> {
+  async ensurePageAvail(pageIndex: number, runtime: PdfiumRuntime): Promise<void> {
     const session = this.session;
     if (!session) return;
     const current = this.guardRequest();
-    const ready = await this.duringSession(session.ensurePageAvail(pageIndex));
+    const ready = await this.duringSession(session.pageAvailability(pageIndex));
     current();
-    if (session === this.session && !ready) {
+    if (session !== this.session) return;
+    if (ready === "reload") return this.materializeIntoRuntime(runtime);
+    if (!ready) {
       throw new VellumError(
         "RENDER_FAILED",
         `Progressive PDF failed to fetch data for page ${pageIndex + 1}.`,

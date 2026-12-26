@@ -181,7 +181,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "render": {
-        await progressive.ensurePageAvail(request.pageIndex);
+        await progressive.ensurePageAvail(request.pageIndex, runtime);
         current();
         const pixels = runtime.renderPage(
           request.pageIndex,
@@ -203,7 +203,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "renderTile": {
-        await progressive.ensurePageAvail(request.pageIndex);
+        await progressive.ensurePageAvail(request.pageIndex, runtime);
         current();
         const { pdfium, docHandle } = runtime.requireDoc();
         const tile = renderPdfPageTile(pdfium, docHandle, request);
@@ -221,7 +221,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "getPageText": {
-        await progressive.ensurePageAvail(request.pageIndex);
+        await progressive.ensurePageAvail(request.pageIndex, runtime);
         current();
         const content = runtime.getPageText(request.pageIndex);
         workerSelf.postMessage({ id: request.id, ok: true, type: "getPageText", content });

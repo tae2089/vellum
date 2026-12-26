@@ -21,8 +21,9 @@ function deferred<T>() {
 }
 
 function sessionFixture() {
-  const page = deferred<boolean>();
+  const page = deferred<boolean | "reload">();
   const full = deferred<Uint8Array>();
+  const materializing = deferred<void>();
   const stats: ProgressivePdfStats = {
     active: true,
     linearized: true,
@@ -34,12 +35,15 @@ function sessionFixture() {
     firstPageReady: true,
   };
   const session = {
-    ensurePageAvail: vi.fn((_pageIndex: number) => page.promise),
-    materializeFullBytes: vi.fn(() => full.promise),
+    pageAvailability: vi.fn((_pageIndex: number) => page.promise),
+    materializeFullBytes: vi.fn(() => {
+      materializing.resolve();
+      return full.promise;
+    }),
     getStats: () => stats,
     destroy: vi.fn(),
   };
-  return { page, full, session };
+  return { page, full, materializing: materializing.promise, session };
 }
 
 async function setup() {
@@ -102,13 +106,89 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("progressive page fallback (#1151)", () => {
+  it("resumes concurrent pages after a single cache fallback", async () => {
+    const { ctrl, runtime, reload, first } = await setup();
+    const current = ctrl.guardRequest("render");
+    const pages = Promise.all(
+      [1, 2, 3].map(async (page) => {
+        await ctrl.ensurePageAvail(page, runtime);
+        expect(runtime.hasFullDocBytes()).toBe(true);
+      }),
+    );
+    expect(first.session.materializeFullBytes).not.toHaveBeenCalled();
+    first.page.resolve("reload");
+    await Promise.race([first.materializing, pages]);
+    expect(reload).not.toHaveBeenCalled();
+    expect(first.session.destroy).not.toHaveBeenCalled();
+    const search = ctrl.maybeMaterialize(runtime, "search");
+    first.full.resolve(firstBytes);
+    await Promise.all([pages, search]);
+    expect(current).not.toThrow();
+    await ctrl.ensurePageAvail(4, runtime);
+    expect(first.session.pageAvailability).toHaveBeenCalledTimes(3);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledExactlyOnceWith(firstBytes);
+    expect(first.session.destroy).toHaveBeenCalledOnce();
+    expect(ctrl.hasActiveSession()).toBe(false);
+  });
+
+  it.each(["download", "reload"])("allows retry after a failed %s", async (stage) => {
+    const { ctrl, runtime, reload, first } = await setup();
+    const error = new VellumError("DOCUMENT_OPEN_FAILED", "Reload unavailable");
+    if (stage === "reload") {
+      reload.mockImplementationOnce(() => {
+        throw error;
+      });
+    }
+    const requests = Promise.allSettled([1, 2].map((i) => ctrl.ensurePageAvail(i, runtime)));
+    first.page.resolve("reload");
+    await Promise.race([first.materializing, requests]);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
+    if (stage === "download") first.full.reject(new Error("Interrupted"));
+    else first.full.resolve(firstBytes);
+    const code = stage === "download" ? "FETCH_FAILED" : error.code;
+    for (const result of await requests) expectFailure(result, code);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
+    expect(first.session.destroy).not.toHaveBeenCalled();
+    expect(ctrl.hasActiveSession()).toBe(true);
+    expect(runtime.hasFullDocBytes()).toBe(false);
+    first.session.pageAvailability.mockResolvedValueOnce(true);
+    await ctrl.ensurePageAvail(0, runtime);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
+    first.session.materializeFullBytes.mockResolvedValueOnce(firstBytes);
+    await ctrl.ensurePageAvail(2, runtime);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledTimes(2);
+    expect(runtime.hasFullDocBytes()).toBe(true);
+    expect(first.session.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("never reloads the old page bytes over a replacement", async () => {
+    const { ctrl, runtime, reload, open, first } = await setup();
+    const stale = Promise.allSettled([ctrl.ensurePageAvail(1, runtime)]);
+    first.page.resolve("reload");
+    await Promise.race([first.materializing, stale]);
+    expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
+    const next = await open();
+    expectFailure((await stale)[0], "DOCUMENT_NOT_LOADED");
+    first.full.resolve(firstBytes);
+    next.page.resolve(true);
+    await ctrl.ensurePageAvail(1, runtime);
+    expect(next.session.pageAvailability).toHaveBeenCalledExactlyOnceWith(1);
+    expect(next.session.materializeFullBytes).not.toHaveBeenCalled();
+    expect(next.session.destroy).not.toHaveBeenCalled();
+    expect(first.session.destroy).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
 describe("progressive PDF worker transitions (#1590, #1591)", () => {
   it.each(["unavailable", "rejected"])(
     "resumes a pending page after createFormField loads the same document (%s range)",
     async (outcome) => {
       const { ctrl, runtime, reload, first } = await setup();
-      const page = ctrl.ensurePageAvail(1);
-      expect(first.session.ensurePageAvail).toHaveBeenCalledWith(1);
+      const page = ctrl.ensurePageAvail(1, runtime);
+      expect(first.session.pageAvailability).toHaveBeenCalledWith(1);
       const creating = ctrl.maybeMaterialize(runtime, "createFormField");
       first.full.resolve(firstBytes);
       await creating;
@@ -122,8 +202,8 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
       await expect(page).resolves.toBeUndefined();
       if (outcome === "rejected") first.page.reject(new Error("Range closed"));
       else first.page.resolve(false);
-      await ctrl.ensurePageAvail(2);
-      expect(first.session.ensurePageAvail).toHaveBeenCalledTimes(1);
+      await ctrl.ensurePageAvail(2, runtime);
+      expect(first.session.pageAvailability).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -155,18 +235,18 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
   it("still reports an unavailable page while the original session is active", async () => {
     const { ctrl, runtime, first } = await setup();
     await ctrl.maybeMaterialize(runtime, "getPageText");
-    expect(first.session.materializeFullBytes).not.toHaveBeenCalled();
-    const pending = Promise.allSettled([ctrl.ensurePageAvail(1)]);
+    const pending = Promise.allSettled([ctrl.ensurePageAvail(1, runtime)]);
     first.page.resolve(false);
     expectFailure((await pending)[0], "RENDER_FAILED");
+    expect(first.session.materializeFullBytes).not.toHaveBeenCalled();
     expect(ctrl.hasActiveSession()).toBe(true);
   });
 
   it.each(["close", "new session", "full fallback"])(
     "rejects late page readiness after %s",
     async (change) => {
-      const { ctrl, first, open } = await setup();
-      const pending = Promise.allSettled([ctrl.ensurePageAvail(1)]);
+      const { ctrl, runtime, first, open } = await setup();
+      const pending = Promise.allSettled([ctrl.ensurePageAvail(1, runtime)]);
       if (change === "close") ctrl.close();
       else await open(change === "full fallback");
       expectFailure((await pending)[0], "DOCUMENT_NOT_LOADED");
@@ -177,7 +257,7 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
 
   it("releases a rejected external session and leaves previous page requests active", async () => {
     const { ctrl, runtime, first, openSession } = await setup();
-    const pending = ctrl.ensurePageAvail(1);
+    const pending = ctrl.ensurePageAvail(1, runtime);
     const next = sessionFixture();
     openSession.mockResolvedValueOnce({
       ok: true,
@@ -203,7 +283,7 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
   it("checks document identity before using a ready page even after a full reload", async () => {
     const { ctrl, runtime, first } = await setup();
     const current = ctrl.guardRequest("render");
-    const page = ctrl.ensurePageAvail(1);
+    const page = ctrl.ensurePageAvail(1, runtime);
     first.full.resolve(firstBytes);
     await ctrl.maybeMaterialize(runtime, "createFormField");
     await page;
@@ -216,7 +296,7 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
   it("keeps pending reads and edits valid when the replacement fails to open", async () => {
     const { ctrl, runtime, first, openSession, reload } = await setup();
     const current = ctrl.guardRequest("createFormField");
-    const page = ctrl.ensurePageAvail(1);
+    const page = ctrl.ensurePageAvail(1, runtime);
     const editing = ctrl.maybeMaterialize(runtime, "createFormField");
     const failure = new VellumError("DOCUMENT_OPEN_FAILED", "Replacement unavailable");
     openSession.mockRejectedValueOnce(failure);
@@ -243,7 +323,7 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
     async (outcome) => {
       const { ctrl, runtime, reload, first, open } = await setup();
       const stale = Promise.allSettled([
-        ctrl.ensurePageAvail(1),
+        ctrl.ensurePageAvail(1, runtime),
         ctrl.maybeMaterialize(runtime, "saveDocument"),
         ctrl.maybeMaterialize(runtime, "createFormField"),
       ]);
@@ -301,6 +381,9 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
       expect(reload).not.toHaveBeenCalled();
       expect(first.session.destroy).not.toHaveBeenCalled();
       expect(ctrl.hasActiveSession()).toBe(true);
+      first.session.pageAvailability.mockResolvedValueOnce(true);
+      await ctrl.ensurePageAvail(0, runtime);
+      expect(first.session.materializeFullBytes).toHaveBeenCalledOnce();
       first.session.materializeFullBytes.mockResolvedValueOnce(firstBytes);
       await ctrl.maybeMaterialize(runtime, "createFormField");
       expect(first.session.materializeFullBytes).toHaveBeenCalledTimes(2);
