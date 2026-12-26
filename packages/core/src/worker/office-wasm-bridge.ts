@@ -1,4 +1,4 @@
-import { allocUtf8Checked, type WasmHeapModule } from "./wasm-memory.js";
+import { allocUtf8Checked, type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
 
 /** Default XML byte threshold above which Office Worker routes parsing to `vellum_core.wasm`. */
 export const DEFAULT_OOXML_WASM_THRESHOLD_BYTES = 64 * 1024;
@@ -159,16 +159,14 @@ export function parseXlsxSheetWithWasm(
   maxCells = 200_000,
   mod: OoxmlWasmExports | null = registeredModule,
 ): WasmXlsxStreamSheet | null {
-  if (!mod?._vellum_rs_parse_xlsx_sheet_xml) return null;
-  const xmlPtr = allocUtf8Checked(mod, xml, "xlsx-sheet");
-  const ssPtr = allocUtf8Checked(mod, JSON.stringify(sharedStrings), "xlsx-shared-strings-json");
-  try {
-    const outPtr = mod._vellum_rs_parse_xlsx_sheet_xml(xmlPtr, ssPtr, maxCells);
+  const parse = mod?._vellum_rs_parse_xlsx_sheet_xml;
+  if (!mod || !parse) return null;
+  return withWasmBuffers(mod, ({ utf8 }) => {
+    const xmlPtr = utf8(xml, "xlsx-sheet");
+    const ssPtr = utf8(JSON.stringify(sharedStrings), "xlsx-shared-strings-json");
+    const outPtr = parse.call(mod, xmlPtr, ssPtr, maxCells);
     return readAndFreeJson<WasmXlsxStreamSheet>(mod, outPtr);
-  } finally {
-    mod._free(ssPtr);
-    mod._free(xmlPtr);
-  }
+  });
 }
 
 export function parseDocxStreamWithWasm(
@@ -176,16 +174,14 @@ export function parseDocxStreamWithWasm(
   xml: string,
   mod: OoxmlWasmExports | null = registeredModule,
 ): WasmDocxStreamDocument | null {
-  if (!mod?._vellum_rs_parse_docx_stream_xml) return null;
-  const titlePtr = allocUtf8Checked(mod, title, "docx-title");
-  const xmlPtr = allocUtf8Checked(mod, xml, "docx-xml");
-  try {
-    const outPtr = mod._vellum_rs_parse_docx_stream_xml(titlePtr, xmlPtr);
+  const parse = mod?._vellum_rs_parse_docx_stream_xml;
+  if (!mod || !parse) return null;
+  return withWasmBuffers(mod, ({ utf8 }) => {
+    const titlePtr = utf8(title, "docx-title");
+    const xmlPtr = utf8(xml, "docx-xml");
+    const outPtr = parse.call(mod, titlePtr, xmlPtr);
     return readAndFreeJson<WasmDocxStreamDocument>(mod, outPtr);
-  } finally {
-    mod._free(xmlPtr);
-    mod._free(titlePtr);
-  }
+  });
 }
 
 export function parsePptxSlideWithWasm(

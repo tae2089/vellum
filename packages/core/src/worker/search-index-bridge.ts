@@ -10,7 +10,7 @@ import {
   readPageTextString,
 } from "./pdfium-search.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
-import { allocUtf8Checked } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 export interface RustTextMatchRange {
   pageIndex: number;
@@ -42,12 +42,10 @@ export function setSearchIndexPage(
   text: string,
 ): boolean {
   if (!handle || typeof core._vellum_rs_index_set_page !== "function") return false;
-  const ptr = allocUtf8Checked(core, text, "search index page text");
-  try {
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const ptr = utf8(text, "search index page text");
     return core._vellum_rs_index_set_page(handle, pageIndex, ptr) === 1;
-  } finally {
-    core._free(ptr);
-  }
+  });
 }
 
 export function querySearchIndex(
@@ -63,19 +61,20 @@ export function querySearchIndex(
     wholeWord: Boolean(options?.wholeWord),
     regex: Boolean(options?.regex),
   });
-  const qPtr = allocUtf8Checked(core, payload, "search index query");
-  let outPtr = 0;
-  try {
-    outPtr = core._vellum_rs_index_search_json(handle, qPtr);
-    if (!outPtr) return [];
-    const json = core.UTF8ToString(outPtr);
-    return JSON.parse(json) as RustTextMatchRange[];
-  } catch {
-    return [];
-  } finally {
-    core._free(qPtr);
-    if (outPtr) core._vellum_rs_free_string(outPtr);
-  }
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const qPtr = utf8(payload, "search index query");
+    let outPtr = 0;
+    try {
+      outPtr = core._vellum_rs_index_search_json(handle, qPtr);
+      if (!outPtr) return [];
+      const json = core.UTF8ToString(outPtr);
+      return JSON.parse(json) as RustTextMatchRange[];
+    } catch {
+      return [];
+    } finally {
+      if (outPtr) core._vellum_rs_free_string(outPtr);
+    }
+  });
 }
 
 async function regexPageRanges(session: RegexSession, raw: string) {

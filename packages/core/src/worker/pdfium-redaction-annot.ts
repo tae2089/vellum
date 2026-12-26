@@ -2,7 +2,7 @@ import { VellumError } from "../errors.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { pdfBoxesIntersect } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 const FPDF_ANNOT_WIDGET = 20;
 const FORM_INFO_BYTES = 160;
@@ -34,21 +34,13 @@ function readAnnotBox(pdfium: PdfiumModule, annot: number, rectPtr: number): Pdf
 
 function clearAnnotTextFields(pdfium: PdfiumModule, annot: number): void {
   if (typeof pdfium._FPDFAnnot_SetStringValue !== "function") return;
-  const emptyPtr = checkedMalloc(pdfium, 2, "empty utf16 string");
-  pdfium.HEAPU8[emptyPtr] = 0;
-  pdfium.HEAPU8[emptyPtr + 1] = 0;
-  try {
+  withWasmBuffers(pdfium, ({ utf8, utf16 }) => {
+    const emptyPtr = utf16("", "empty utf16 string");
     for (const key of ["Contents", "T", "V", "DV", "AS", "TU", "RV"]) {
-      const keyPtr = allocUtf8Checked(pdfium, key, "annot field key");
-      try {
-        pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, emptyPtr);
-      } finally {
-        pdfium._free(keyPtr);
-      }
+      const keyPtr = utf8(key, "annot field key");
+      pdfium._FPDFAnnot_SetStringValue(annot, keyPtr, emptyPtr);
     }
-  } finally {
-    pdfium._free(emptyPtr);
-  }
+  });
 }
 
 function clearWidgetValueViaFormEnv(
@@ -57,40 +49,38 @@ function clearWidgetValueViaFormEnv(
   page: number,
   annot: number,
 ): void {
-  if (
-    !docHandle ||
-    typeof pdfium._FPDFAnnot_GetSubtype !== "function" ||
-    pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET ||
-    typeof pdfium._FORM_SetFocusedAnnot !== "function" ||
-    typeof pdfium._FORM_SelectAllText !== "function" ||
-    typeof pdfium._FORM_ReplaceSelection !== "function" ||
-    typeof pdfium._FORM_ForceToKillFocus !== "function"
-  ) {
-    return;
-  }
-  const infoPtr = checkedMalloc(pdfium, FORM_INFO_BYTES, "redact form info");
-  pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
-  pdfium.HEAP32[infoPtr >> 2] = 1;
-  const emptyPtr = checkedMalloc(pdfium, 2, "redact empty utf16");
-  pdfium.HEAPU8[emptyPtr] = 0;
-  pdfium.HEAPU8[emptyPtr + 1] = 0;
-  const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
-  try {
-    if (!formHandle) return;
-    pdfium._FORM_OnAfterLoadPage(page, formHandle);
-    try {
-      pdfium._FORM_SetFocusedAnnot(formHandle, annot);
-      pdfium._FORM_SelectAllText(formHandle, page);
-      pdfium._FORM_ReplaceSelection(formHandle, page, emptyPtr);
-      pdfium._FORM_ForceToKillFocus(formHandle);
-    } finally {
-      pdfium._FORM_OnBeforeClosePage(page, formHandle);
+  withWasmBuffers(pdfium, ({ malloc, utf16 }) => {
+    if (
+      !docHandle ||
+      typeof pdfium._FPDFAnnot_GetSubtype !== "function" ||
+      pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET ||
+      typeof pdfium._FORM_SetFocusedAnnot !== "function" ||
+      typeof pdfium._FORM_SelectAllText !== "function" ||
+      typeof pdfium._FORM_ReplaceSelection !== "function" ||
+      typeof pdfium._FORM_ForceToKillFocus !== "function"
+    ) {
+      return;
     }
-  } finally {
-    if (formHandle) pdfium._FPDFDOC_ExitFormFillEnvironment(formHandle);
-    pdfium._free(emptyPtr);
-    pdfium._free(infoPtr);
-  }
+    const infoPtr = malloc(FORM_INFO_BYTES, "redact form info");
+    pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
+    pdfium.HEAP32[infoPtr >> 2] = 1;
+    const emptyPtr = utf16("", "redact empty utf16");
+    const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
+    try {
+      if (!formHandle) return;
+      pdfium._FORM_OnAfterLoadPage(page, formHandle);
+      try {
+        pdfium._FORM_SetFocusedAnnot(formHandle, annot);
+        pdfium._FORM_SelectAllText(formHandle, page);
+        pdfium._FORM_ReplaceSelection(formHandle, page, emptyPtr);
+        pdfium._FORM_ForceToKillFocus(formHandle);
+      } finally {
+        pdfium._FORM_OnBeforeClosePage(page, formHandle);
+      }
+    } finally {
+      if (formHandle) pdfium._FPDFDOC_ExitFormFillEnvironment(formHandle);
+    }
+  });
 }
 
 function readAnnotFieldName(
@@ -107,30 +97,27 @@ function readAnnotFieldName(
   ) {
     return null;
   }
-  const infoPtr = checkedMalloc(pdfium, FORM_INFO_BYTES, "redact name info");
-  pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
-  pdfium.HEAP32[infoPtr >> 2] = 1;
-  const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
-  try {
-    if (!formHandle) return null;
-    pdfium._FORM_OnAfterLoadPage(page, formHandle);
+  return withWasmBuffers(pdfium, ({ malloc }) => {
+    const infoPtr = malloc(FORM_INFO_BYTES, "redact name info");
+    pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
+    pdfium.HEAP32[infoPtr >> 2] = 1;
+    const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
     try {
-      const len = pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, 0, 0);
-      if (len <= 2) return null;
-      const bufPtr = checkedMalloc(pdfium, len, "redact field name");
+      if (!formHandle) return null;
+      pdfium._FORM_OnAfterLoadPage(page, formHandle);
       try {
+        const len = pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, 0, 0);
+        if (len <= 2) return null;
+        const bufPtr = malloc(len, "redact field name");
         pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, bufPtr, len);
         return new TextDecoder("utf-16le").decode(pdfium.HEAPU8.subarray(bufPtr, bufPtr + len - 2));
       } finally {
-        pdfium._free(bufPtr);
+        pdfium._FORM_OnBeforeClosePage(page, formHandle);
       }
     } finally {
-      pdfium._FORM_OnBeforeClosePage(page, formHandle);
+      if (formHandle) pdfium._FPDFDOC_ExitFormFillEnvironment(formHandle);
     }
-  } finally {
-    if (formHandle) pdfium._FPDFDOC_ExitFormFillEnvironment(formHandle);
-    pdfium._free(infoPtr);
-  }
+  });
 }
 
 function redactSingleAnnot(

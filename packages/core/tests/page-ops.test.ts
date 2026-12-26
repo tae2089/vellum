@@ -3,6 +3,7 @@ import { VellumEngine } from "../src/engine.js";
 import type { DocumentAdapter, DocumentInfo } from "../src/types.js";
 import {
   deletePdfPage,
+  extractPdfPages,
   mergePdfDocument,
   movePdfPage,
   rotatePdfPage,
@@ -142,6 +143,33 @@ describe("pdfium-page-ops", () => {
     expect(pdfium._FPDF_ImportPages).toHaveBeenCalledWith(1, 77, 0, 2);
     expect(pdfium._FPDF_CloseDocument).toHaveBeenCalledWith(77);
     expect(freed.length).toBe(1);
+  });
+
+  it("closes the temporary document if the page index allocation fails (#1406)", () => {
+    const { pdfium, freed } = createMockPdfium();
+    pdfium._FPDF_CreateNewDocument = () => 42;
+    pdfium._FPDF_ImportPagesByIndex = () => 1;
+    vi.spyOn(pdfium, "_malloc").mockReturnValueOnce(0);
+    const extract = () => extractPdfPages(pdfium, 1, [0], 2, new Uint8Array());
+    expect(extract).toThrowError(expect.objectContaining({ code: "RENDER_FAILED" }));
+    expect(pdfium._FPDF_CloseDocument).toHaveBeenCalledWith(42);
+    expect(freed).toEqual([]);
+    expect(new TextDecoder().decode(extract())).toBe("%PDF-1.7\n%%EOF");
+    expect(pdfium._FPDF_CloseDocument).toHaveBeenCalledTimes(2);
+    expect(freed).toHaveLength(2);
+  });
+
+  it("removes the writer when its struct allocation fails and can save again (#1406)", () => {
+    const { pdfium, freed, removedFns } = createMockPdfium();
+    vi.spyOn(pdfium, "_malloc").mockReturnValueOnce(0);
+    expect(() => savePdfDocument(pdfium, 1)).toThrowError(
+      expect.objectContaining({ code: "RENDER_FAILED" }),
+    );
+    expect(removedFns).toEqual([10]);
+    expect(freed).toEqual([]);
+    expect(new TextDecoder().decode(savePdfDocument(pdfium, 1))).toBe("%PDF-1.7\n%%EOF");
+    expect(removedFns).toEqual([10, 11]);
+    expect(freed).toHaveLength(1);
   });
 
   it("saves PDF copy via FPDF_FILEWRITE callback and cleans up function table", () => {

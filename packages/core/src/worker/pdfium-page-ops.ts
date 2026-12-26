@@ -182,8 +182,9 @@ export function extractPdfPages(
   if (!destDoc) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Failed to create target PDF for extraction.");
   }
-  const idxPtr = checkedMalloc(pdfium, pageIndices.length * 4, "extract page indices");
+  let idxPtr = 0;
   try {
+    idxPtr = checkedMalloc(pdfium, pageIndices.length * 4, "extract page indices");
     const base = idxPtr >> 2;
     for (let i = 0; i < pageIndices.length; i++) {
       pdfium.HEAP32[base + i] = pageIndices[i];
@@ -200,7 +201,7 @@ export function extractPdfPages(
     if (remapped.length > 0) bytes = injectOutlinesIntoPdf(bytes, remapped);
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   } finally {
-    pdfium._free(idxPtr);
+    if (idxPtr) pdfium._free(idxPtr);
     pdfium._FPDF_CloseDocument(destDoc);
   }
 }
@@ -227,9 +228,9 @@ export function savePdfDocument(
     }
     return 1;
   }, "iiii");
-  const structPtr = checkedMalloc(pdfium, 8, "PDF file write struct");
-
+  let structPtr = 0;
   try {
+    structPtr = checkedMalloc(pdfium, 8, "PDF file write struct");
     const base = structPtr >> 2;
     pdfium.HEAP32[base] = 1;
     pdfium.HEAP32[base + 1] = cbPtr;
@@ -238,7 +239,7 @@ export function savePdfDocument(
       throw new VellumError("PAGE_OPERATION_FAILED", "PDFium failed to save document copy.");
     }
   } finally {
-    pdfium._free(structPtr);
+    if (structPtr) pdfium._free(structPtr);
     pdfium.removeFunction(cbPtr);
   }
 

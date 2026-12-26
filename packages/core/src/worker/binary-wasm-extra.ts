@@ -1,6 +1,6 @@
 import type { VisualDiffResult } from "../document-diff.js";
 import { type BinaryWasmExports, getBinaryWasmModule } from "./binary-wasm-bridge.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 export interface BinaryWasmExtraExports extends BinaryWasmExports {
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
@@ -69,24 +69,19 @@ export function diffRgbaHeatmapWithWasm(
   threshold = 16,
   mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
 ): VisualDiffResult | null {
-  if (
-    !mod?._vellum_rs_diff_rgba_heatmap ||
-    !mod._vellum_rs_free_bytes ||
-    before.byteLength !== after.byteLength
-  ) {
-    return null;
-  }
-  const bView = new Uint8Array(before.buffer, before.byteOffset, before.byteLength);
-  const aView = new Uint8Array(after.buffer, after.byteOffset, after.byteLength);
-  const beforePtr = writeRawBytes(mod, bView, "diff-hm-before");
-  const afterPtr = writeRawBytes(mod, aView, "diff-hm-after");
-  const outChangedPtr = checkedMalloc(mod, 4, "diff-hm-changed");
-  const outLenPtr = checkedMalloc(mod, 4, "diff-hm-len");
-  try {
-    const outPtr = mod._vellum_rs_diff_rgba_heatmap(
+  const diff = mod?._vellum_rs_diff_rgba_heatmap;
+  const freeBytes = mod?._vellum_rs_free_bytes;
+  if (!mod || !diff || !freeBytes || before.byteLength !== after.byteLength) return null;
+  return withWasmBuffers(mod, ({ bytes, malloc }) => {
+    const beforePtr = bytes(before, "diff-hm-before");
+    const afterPtr = bytes(after, "diff-hm-after");
+    const outChangedPtr = malloc(4, "diff-hm-changed");
+    const outLenPtr = malloc(4, "diff-hm-len");
+    const outPtr = diff.call(
+      mod,
       beforePtr,
       afterPtr,
-      bView.byteLength,
+      before.byteLength,
       width,
       height,
       threshold,
@@ -95,8 +90,8 @@ export function diffRgbaHeatmapWithWasm(
     );
     if (!outPtr) return null;
     const outLen = readU32Le(mod, outLenPtr);
-    const changedPixels = readU32Le(mod, outChangedPtr);
     try {
+      const changedPixels = readU32Le(mod, outChangedPtr);
       const copied = mod.HEAPU8.slice(outPtr, outPtr + outLen);
       const totalPixels = width * height;
       return {
@@ -108,14 +103,9 @@ export function diffRgbaHeatmapWithWasm(
         heatmap: new Uint8ClampedArray(copied.buffer, copied.byteOffset, copied.byteLength),
       };
     } finally {
-      mod._vellum_rs_free_bytes(outPtr, outLen);
+      freeBytes.call(mod, outPtr, outLen);
     }
-  } finally {
-    mod._free(outLenPtr);
-    mod._free(outChangedPtr);
-    mod._free(afterPtr);
-    mod._free(beforePtr);
-  }
+  });
 }
 
 export interface WasmDecodedTiffRgba {
@@ -178,25 +168,23 @@ function runInflateWithWasm(
   mod: BinaryWasmExtraExports | null,
 ): Uint8Array | null {
   const fn = kind === "raw" ? mod?._vellum_rs_inflate_raw : mod?._vellum_rs_inflate_zlib;
-  if (!mod || !fn || !mod._vellum_rs_free_bytes || data.byteLength === 0 || maxBytes <= 0) {
+  const freeBytes = mod?._vellum_rs_free_bytes;
+  if (!mod || !fn || !freeBytes || data.byteLength === 0 || maxBytes <= 0) {
     return null;
   }
   const cap = Math.min(Math.floor(maxBytes), 0x7fff_ffff);
-  const dataPtr = writeRawBytes(mod, data, `inflate-${kind}-in`);
-  const outLenPtr = checkedMalloc(mod, 4, `inflate-${kind}-len`);
-  try {
+  return withWasmBuffers(mod, ({ bytes, malloc }) => {
+    const dataPtr = bytes(data, `inflate-${kind}-in`);
+    const outLenPtr = malloc(4, `inflate-${kind}-len`);
     const outPtr = fn.call(mod, dataPtr, data.byteLength, cap, outLenPtr);
     if (!outPtr) return null;
     const outLen = readU32Le(mod, outLenPtr);
     try {
       return new Uint8Array(mod.HEAPU8.slice(outPtr, outPtr + outLen));
     } finally {
-      mod._vellum_rs_free_bytes(outPtr, outLen);
+      freeBytes.call(mod, outPtr, outLen);
     }
-  } finally {
-    mod._free(outLenPtr);
-    mod._free(dataPtr);
-  }
+  });
 }
 
 /** Decompresses a raw RFC 1951 DEFLATE stream via `vellum_core.wasm` with bounded output. */
