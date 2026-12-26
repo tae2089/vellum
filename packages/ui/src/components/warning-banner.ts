@@ -15,6 +15,7 @@ export function renderDocumentWarningsBanner(
   props: WarningBannerProps,
 ): TemplateResult | typeof nothing {
   const warnings = props.warnings;
+  const messages = props.messages.documentWarningMessages;
   if (!warnings || warnings.length === 0 || props.dismissed) return nothing;
   return html`
     <div
@@ -52,7 +53,7 @@ export function renderDocumentWarningsBanner(
         props.expanded
           ? html`
               <ul class="doc-warnings-list" data-testid="document-warnings-list">
-                ${warnings.map((w) => html`<li>${w}</li>`)}
+                ${warnings.map((w) => html`<li>${messages && Object.hasOwn(messages, w) ? messages[w] : w}</li>`)}
               </ul>
             `
           : nothing

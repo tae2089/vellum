@@ -1,3 +1,4 @@
+import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 
 const regexLimitExceeded =
@@ -13,6 +14,8 @@ export const enMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "Unsupported document format.",
     INVALID_PASSWORD: "Invalid document password.",
     DOCUMENT_OPEN_FAILED: "Failed to open document (corrupted file or invalid password).",
+    GLTF_RESOURCE_MISSING:
+      "A required external glTF file is missing. Open a GLB file with the data embedded.",
     OFFICE_WORKER_TIMEOUT: "The Office operation timed out. Try opening a smaller document.",
     OFFICE_WORKER_FAILED:
       "The Office Worker stopped while processing the document. Please reopen it.",
@@ -82,6 +85,8 @@ export const enMessages: VellumMessages = {
       "Drop a PDF, DOCX, XLSX, PPTX, HWP, or image (PNG / JPG / WebP) here, or click Open File.",
     openFileFailed: "Failed to open file",
     errorPrefix: "Error:",
+    incompleteDicomPixels:
+      "The DICOM image has incomplete pixel data. Open a complete copy of the file.",
     emptyFile: "The file is empty.",
     fileReadCancelled: "File reading was cancelled.",
     fileTooLarge: "The file exceeds the size limit.",
@@ -227,6 +232,7 @@ export const enMessages: VellumMessages = {
     documentToolbar: "Document toolbar",
     signerNotConfigured: "Signing workflow is not configured in this viewer.",
     noSignerWorkflow: "No signing workflow configured.",
+    documentWarningMessages: Object.fromEntries(Object.values(documentWarnings).map((w) => [w, w])),
     documentWarningsTitle: "Document warnings",
     documentWarningsShow: "Show details",
     documentWarningsHide: "Hide details",

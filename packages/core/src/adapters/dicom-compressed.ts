@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { incompleteDicomPixels } from "./dicom-pixel-error.js";
 
 export type DicomCompressedCodec =
   "jpeg-baseline" | "jpeg-extended" | "jpeg-lossless" | "jpeg2000-lossless" | "jpeg2000";
@@ -140,9 +141,7 @@ export async function decodeCompressedDicomFrame(
   codec: DicomCompressedCodec,
   customDecoder?: DicomFrameDecoderFn,
 ): Promise<DecodedDicomFrame> {
-  if (customDecoder) {
-    return customDecoder(frameBytes, codec);
-  }
+  if (customDecoder) return customDecoder(frameBytes, codec);
   const isBrowserJpeg =
     (codec === "jpeg-baseline" || codec === "jpeg-extended") &&
     typeof createImageBitmap === "function" &&
@@ -180,18 +179,20 @@ export async function decodeAllCompressedDicomFrames(
   customDecoder?: DicomFrameDecoderFn,
 ): Promise<{ width: number; height: number; rgbaFrames: Uint8ClampedArray[] }> {
   if (frames.length === 0) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `Compressed DICOM (${codec}) contains no frames.`,
-    );
+    throw incompleteDicomPixels(`Compressed DICOM (${codec}) contains no frames.`);
   }
   const rgbaFrames: Uint8ClampedArray[] = [];
-  let width = 1;
-  let height = 1;
+  let width = 0;
+  let height = 0;
   for (const frame of frames) {
     const decoded = await decodeCompressedDicomFrame(frame, codec, customDecoder);
-    width = decoded.width;
-    height = decoded.height;
+    width ||= decoded.width;
+    height ||= decoded.height;
+    const sameSize =
+      width > 0 && height > 0 && decoded.width === width && decoded.height === height;
+    if (!sameSize || decoded.rgba.length !== width * height * 4) {
+      throw incompleteDicomPixels();
+    }
     rgbaFrames.push(decoded.rgba);
   }
   return { width, height, rgbaFrames };

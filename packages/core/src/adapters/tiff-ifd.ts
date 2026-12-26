@@ -110,6 +110,27 @@ function readTiffLayout(
   return { rowsPerStrip, tileWidth, tileLength, offsets, counts };
 }
 
+/** Inspect tile metadata only. Pixel decoding and its normal failures remain lazy. */
+function hasIncompleteTiles(page: TiffPageDescriptor, byteLength: number): boolean {
+  const { tileWidth, tileLength, samplesPerPixel, offsets, counts } = page;
+  if (!tileWidth || !tileLength) return false;
+  const tilesPerPlane = Math.ceil(page.width / tileWidth) * Math.ceil(page.height / tileLength);
+  const planar = page.planarConfiguration === 2;
+  const expected = tilesPerPlane * (planar ? samplesPerPixel : 1);
+  if (offsets.length < expected || counts.length < expected) return true;
+
+  // Raw tile scanlines are byte-aligned, including padded edge tiles. Compressed
+  // tiles have variable lengths and can only be checked against the file bounds.
+  const rowBits = tileWidth * page.bitsPerSample * (planar ? 1 : samplesPerPixel);
+  const minimum = page.compression === 1 ? Math.ceil(rowBits / 8) * tileLength : 1;
+  for (let i = 0; i < expected; i++) {
+    const offset = offsets[i] ?? 0;
+    const count = counts[i] ?? 0;
+    if (!offset || count < minimum || offset + count > byteLength) return true;
+  }
+  return false;
+}
+
 function assertTiffDimensions(
   width: number,
   height: number,
@@ -219,7 +240,11 @@ export function isTiffMagic(bytes: Uint8Array): boolean {
 
 /** Parses TIFF IFD metadata descriptors without eagerly decoding pixel strips (#411). */
 export function parseTiffIfdDescriptors(bytes: Uint8Array): TiffPageDescriptor[] {
-  if (!isTiffMagic(bytes)) {
+  return readTiffDirectory(bytes).descriptors;
+}
+
+export function readTiffDirectory(bytes: Uint8Array) {
+  if (bytes.length < 8 || !isTiffMagic(bytes)) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid TIFF magic header.");
   }
   const littleEndian = bytes[0] === 0x49;
@@ -252,10 +277,17 @@ export function parseTiffIfdDescriptors(bytes: Uint8Array): TiffPageDescriptor[]
     if ((subfileType & 1) === 0) {
       descriptors.push(buildIfdDescriptor(view, bytes, entries, littleEndian, cumulativePixels));
     }
-    ifdOffset = cursor + 4 <= bytes.length ? view.getUint32(cursor, littleEndian) : 0;
+    // A partial entry is not a next-IFD pointer. Only an explicit zero link
+    // after the complete directory confirms that all pages were visited.
+    if (cursor !== ifdOffset + 2 + entryCount * 12 || cursor + 4 > bytes.length) break;
+    ifdOffset = view.getUint32(cursor, littleEndian);
   }
   if (descriptors.length === 0) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "TIFF document contains no readable pages.");
   }
-  return descriptors;
+  return {
+    descriptors,
+    incomplete: ifdOffset !== 0,
+    incompleteTiles: descriptors.some((page) => hasIncompleteTiles(page, bytes.length)),
+  };
 }

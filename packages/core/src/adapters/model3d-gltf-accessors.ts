@@ -98,12 +98,14 @@ export function readGltfPositions(
   const vecSize = compSize * 3;
   const stride = view.byteStride && view.byteStride >= vecSize ? view.byteStride : vecSize;
   const base = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  const end = Math.min(raw.byteLength, (view.byteOffset ?? 0) + view.byteLength);
+  if (base < 0 || base < (view.byteOffset ?? 0)) return [];
   const normalized = Boolean(accessor.normalized);
   const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const out: Vec3[] = [];
   for (let i = 0; i < accessor.count; i++) {
     const off = base + i * stride;
-    if (off + vecSize > raw.byteLength) break;
+    if (off + vecSize > end) break;
     out.push([
       readScalar(dv, off, accessor.componentType, normalized),
       readScalar(dv, off + compSize, accessor.componentType, normalized),
@@ -124,11 +126,13 @@ export function readGltfIndices(
   if (!raw) return [];
   const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const base = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  const end = Math.min(raw.byteLength, (view.byteOffset ?? 0) + view.byteLength);
+  if (base < 0 || base < (view.byteOffset ?? 0)) return [];
   const compSize = componentByteSize(accessor.componentType);
   const indices: number[] = [];
   for (let i = 0; i < accessor.count; i++) {
     const off = base + i * compSize;
-    if (off + compSize > raw.byteLength) break;
+    if (off + compSize > end) break;
     if (compSize === 4) indices.push(dv.getUint32(off, true));
     else if (compSize === 2) indices.push(dv.getUint16(off, true));
     else indices.push(dv.getUint8(off));

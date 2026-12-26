@@ -31,6 +31,8 @@ export interface DicomState {
   rescaleIntercept: number;
   pixelDataFound: boolean;
   pixelData: Uint8Array;
+  partialMetadata?: boolean;
+  extraFrames?: boolean;
   palette: DicomPaletteLut;
   allowCompressed?: boolean;
   compressedCodec?: DicomCompressedCodec;
@@ -42,15 +44,17 @@ export function parseDicomTagLength(
   bytes: Uint8Array,
   cursor: number,
   implicitVr: boolean,
-): { vr: string; length: number; dataStart: number } {
-  if (implicitVr) {
-    return { vr: "UN", length: view.getUint32(cursor + 4, true), dataStart: cursor + 8 };
-  }
-  const vr = asciiDecoder.decode(bytes.subarray(cursor + 4, cursor + 6));
-  if (LONG_VR_SET.has(vr)) {
-    return { vr, length: view.getUint32(cursor + 8, true), dataStart: cursor + 12 };
-  }
-  return { vr, length: view.getUint16(cursor + 6, true), dataStart: cursor + 8 };
+): { vr: string; length: number; dataStart: number } | null {
+  const vr = implicitVr ? "UN" : asciiDecoder.decode(bytes.subarray(cursor + 4, cursor + 6));
+  const longVr = !implicitVr && LONG_VR_SET.has(vr);
+  const dataStart = cursor + (longVr ? 12 : 8);
+  if (dataStart > bytes.length) return null;
+  const length =
+    implicitVr || longVr
+      ? view.getUint32(dataStart - 4, true)
+      : view.getUint16(dataStart - 2, true);
+  if (length !== 0xffffffff && dataStart + length > bytes.length) return null;
+  return { vr, length, dataStart };
 }
 
 export function skipUndefinedSequence(
@@ -58,27 +62,28 @@ export function skipUndefinedSequence(
   bytes: Uint8Array,
   start: number,
   implicitVr: boolean,
-): number {
+): number | null {
   let depth = 1;
   let cursor = start;
   while (cursor + 8 <= bytes.length && depth > 0) {
-    const group = view.getUint16(cursor, true);
-    const elem = view.getUint16(cursor + 2, true);
-    if (group === 0xfffe && elem === 0xe0dd) {
+    const tag = view.getUint32(cursor, true);
+    if (tag === 0xe0ddfffe) {
       depth -= 1;
       cursor += 8;
       continue;
     }
-    if (group === 0xfffe && (elem === 0xe000 || elem === 0xe00d)) {
+    if (tag === 0xe000fffe || tag === 0xe00dfffe) {
       const len = view.getUint32(cursor + 4, true);
       cursor += len === 0xffffffff ? 8 : 8 + len;
       continue;
     }
-    const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicitVr);
+    const header = parseDicomTagLength(view, bytes, cursor, implicitVr);
+    if (!header) return null;
+    const { length, dataStart } = header;
     cursor = length === 0xffffffff ? dataStart : dataStart + length;
     if (length === 0xffffffff) depth += 1;
   }
-  return cursor;
+  return depth === 0 ? cursor : null;
 }
 
 function parseDicomDecimal(raw: Uint8Array, fallback: number, allowZero = false): number {
@@ -138,7 +143,7 @@ export function applyDicomTag(
   ds: number,
   len: number,
   sl: Uint8Array,
-): boolean {
+): void {
   if (tag === 0x00020010) {
     s.transferSyntax = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
     const allowed =
@@ -157,9 +162,7 @@ export function applyDicomTag(
   } else if (tag === 0x7fe00010) {
     s.pixelDataFound = true;
     s.pixelData = sl;
-    return true;
-  } else if (applyPaletteTag(s, v, tag, ds, len, sl)) return false;
+  } else if (applyPaletteTag(s, v, tag, ds, len, sl)) return;
   else if (tag >= 0x00281050 && tag <= 0x00281053) applyDicomDecimalTag(s, tag, sl);
   else if (len >= 2) applyDicomUint16Tag(s, tag, v.getUint16(ds, true));
-  return false;
 }

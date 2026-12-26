@@ -1,3 +1,4 @@
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import {
   type DicomFrameDecoderFn,
@@ -15,6 +16,7 @@ import {
   renderDicomFrameRgba,
   validateDicomPixelFormat,
 } from "./dicom-pixel.js";
+import { incompleteDicomPixels } from "./dicom-pixel-error.js";
 import { DICOM_RLE_TS, extractEncapsulatedRlePixels } from "./dicom-rle.js";
 import {
   applyDicomTag,
@@ -120,26 +122,74 @@ function handleEncapsulatedPixelData(
   );
 }
 
+// Validate item lengths before a decoder can accept a partial fragment.
+function pixelSequenceEnd(view: DataView, start: number, s: DicomState): number | null {
+  let cursor = start;
+  let fragments = 0;
+  while (cursor + 8 <= view.byteLength) {
+    const group = view.getUint16(cursor, true);
+    const element = view.getUint16(cursor + 2, true);
+    const length = view.getUint32(cursor + 4, true);
+    if (group === 0xfffe && element === 0xe0dd) return cursor + 8;
+    if (group !== 0xfffe || element !== 0xe000) return null;
+    if (cursor + 8 + length > view.byteLength) {
+      throw incompleteDicomPixels();
+    }
+    // RLE stores one frame per non-empty item after the Basic Offset Table.
+    if (cursor !== start && length > 0) fragments++;
+    if (s.transferSyntax === DICOM_RLE_TS && fragments > s.numberOfFrames) s.extraFrames = true;
+    cursor += 8 + length;
+  }
+  return null;
+}
+
+function scanSequence(
+  bytes: Uint8Array,
+  view: DataView,
+  s: DicomState,
+  tag: number,
+  start: number,
+  implicitVr: boolean,
+): number | null {
+  if (tag !== 0x7fe00010 || s.pixelDataFound) {
+    return skipUndefinedSequence(view, bytes, start, implicitVr);
+  }
+  const end = pixelSequenceEnd(view, start, s);
+  handleEncapsulatedPixelData(bytes, view, s, start);
+  return end;
+}
+
 function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
   let cursor = 132;
   while (cursor + 8 <= bytes.length) {
     const group = view.getUint16(cursor, true);
     const tag = (group << 16) | view.getUint16(cursor + 2, true);
     const implicitVr = group > 0x0002 && s.transferSyntax === IMPLICIT_VR_LE;
-    const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicitVr);
+    const header = parseDicomTagLength(view, bytes, cursor, implicitVr);
+    if (!header) break;
+    const { length, dataStart } = header;
     if (length === 0xffffffff) {
-      if (tag === 0x7fe00010) {
-        handleEncapsulatedPixelData(bytes, view, s, dataStart);
-        break;
-      }
-      cursor = skipUndefinedSequence(view, bytes, dataStart, implicitVr);
+      const end = scanSequence(bytes, view, s, tag, dataStart, implicitVr);
+      if (end === null) break;
+      cursor = end;
       continue;
     }
-    if (dataStart + length > bytes.length) break;
-    const sl = bytes.subarray(dataStart, dataStart + length);
-    if (applyDicomTag(s, view, tag, dataStart, length, sl)) break;
+    // After Pixel Data, check structure only. Later tags must not change decoding.
+    if (!s.pixelDataFound) {
+      const sl = bytes.subarray(dataStart, dataStart + length);
+      applyDicomTag(s, view, tag, dataStart, length, sl);
+    }
     cursor = dataStart + length;
   }
+  s.partialMetadata = cursor !== bytes.length;
+}
+
+function dicomWarnings(s: DicomState, count: number): string[] {
+  const warnings: string[] = [];
+  if (s.extraFrames || count !== s.numberOfFrames) warnings.push(documentWarnings.dicomFrameCount);
+  else if (count > 1) warnings.push(`DICOM contains ${count} frames (all exposed as pages).`);
+  if (s.partialMetadata) warnings.push(documentWarnings.dicomMetadata);
+  return warnings;
 }
 
 function initDicomState(allowCompressed = false): DicomState {
@@ -185,6 +235,11 @@ function finalizeDicomState(s: DicomState): DicomImageData {
     palette: s.palette,
   };
   const frames = extractDicomFrames(s.pixelData, s.pixelDataFound, pixelMeta, s.numberOfFrames);
+  const frameBytes = s.rows * s.columns * s.samplesPerPixel * (s.bitsAllocated / 8);
+  const expectedBytes = frameBytes * s.numberOfFrames;
+  const extraBytes = s.pixelData.length - expectedBytes;
+  const padded = expectedBytes % 2 === 1 && extraBytes === 1;
+  if (!padded && extraBytes >= frameBytes) s.extraFrames = true;
   const rawPixels = frames[0] ?? new Uint8Array(0);
   const autoWin =
     s.windowCenter === null || s.windowWidth === null
@@ -192,10 +247,6 @@ function finalizeDicomState(s: DicomState): DicomImageData {
       : { center: s.windowCenter, width: s.windowWidth };
   const windowCenter = s.windowCenter ?? autoWin.center;
   const windowWidth = s.windowWidth ?? autoWin.width;
-  const warnings =
-    s.numberOfFrames > 1
-      ? [`DICOM contains ${s.numberOfFrames} frames (all exposed as pages).`]
-      : [];
   return {
     ...pixelMeta,
     numberOfFrames: s.numberOfFrames,
@@ -204,7 +255,7 @@ function finalizeDicomState(s: DicomState): DicomImageData {
     rawPixels,
     frames,
     rgba: renderDicomFrameRgba(rawPixels, pixelMeta, windowCenter, windowWidth),
-    warnings,
+    warnings: dicomWarnings(s, frames.length),
   };
 }
 
@@ -237,6 +288,9 @@ export async function parseDicomPart10Async(
     customDecoder,
   );
   const count = decoded.rgbaFrames.length;
+  if (decoded.width < s.columns || decoded.height < s.rows) {
+    throw incompleteDicomPixels();
+  }
   return {
     rows: decoded.height,
     columns: decoded.width,
@@ -256,6 +310,6 @@ export async function parseDicomPart10Async(
     frames: [],
     rgba: decoded.rgbaFrames[0] ?? new Uint8ClampedArray(0),
     decodedRgbaFrames: decoded.rgbaFrames,
-    warnings: count > 1 ? [`DICOM contains ${count} frames (all exposed as pages).`] : [],
+    warnings: dicomWarnings(s, count),
   };
 }
