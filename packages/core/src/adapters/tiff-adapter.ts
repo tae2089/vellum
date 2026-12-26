@@ -1,3 +1,4 @@
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentAdapter,
@@ -8,7 +9,12 @@ import type {
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
 import { decodeTiffPageWithFallback } from "./binary-wasm-helpers.js";
-import { isTiffMagic, parseTiffIfdDescriptors, type TiffPageDescriptor } from "./tiff-ifd.js";
+import {
+  isTiffMagic,
+  parseTiffIfdDescriptors,
+  readTiffDirectory,
+  type TiffPageDescriptor,
+} from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 import { decodeTiffRgbaAsync, decodeTiffRgbaSync } from "./tiff-tiles.js";
 
@@ -82,10 +88,18 @@ export class TiffDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    const descriptors = parseTiffIfdDescriptors(source.bytes);
-    const warnings = descriptors.flatMap((p, idx) =>
-      p.unsupportedReason ? [`Page ${idx + 1}: ${p.unsupportedReason}`] : [],
-    );
+    const { descriptors, incomplete, incompleteTiles } = readTiffDirectory(source.bytes);
+    const warnings = new Set<string>();
+    if (incomplete) warnings.add(documentWarnings.tiffPages);
+    if (incompleteTiles) warnings.add(documentWarnings.tiffTiles);
+    for (const { compression, unsupportedReason } of descriptors) {
+      if (!unsupportedReason) continue;
+      warnings.add(
+        compression === 6 || compression === 7
+          ? documentWarnings.tiffJpeg
+          : documentWarnings.tiffCompression,
+      );
+    }
     const info: DocumentInfo = {
       title: source.fileName || "TIFF Document",
       mimeType: source.mimeType || "image/tiff",
@@ -100,7 +114,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
         };
       }),
       outline: [],
-      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(warnings.size > 0 ? { warnings: [...warnings] } : {}),
     };
     // Commit only after IFD parsing succeeds so failed loads preserve the active TIFF (#923).
     check.commit(() => {

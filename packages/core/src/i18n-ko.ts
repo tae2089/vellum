@@ -1,3 +1,4 @@
+import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 
 const regexLimitExceeded =
@@ -13,6 +14,8 @@ export const koMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "지원하지 않는 문서 형식입니다.",
     INVALID_PASSWORD: "문서 비밀번호가 올바르지 않습니다.",
     DOCUMENT_OPEN_FAILED: "문서를 열지 못했습니다. 파일이 손상되었거나 비밀번호를 확인하세요.",
+    GLTF_RESOURCE_MISSING:
+      "glTF 모델에 필요한 외부 파일이 없습니다. 데이터를 포함한 GLB 파일로 다시 열어 주세요.",
     OFFICE_WORKER_TIMEOUT:
       "Office 문서 처리 시간이 초과되었습니다. 더 작은 문서로 다시 시도해 주세요.",
     OFFICE_WORKER_FAILED:
@@ -82,6 +85,8 @@ export const koMessages: VellumMessages = {
       "PDF, Word(DOCX), Excel(XLSX), PowerPoint(PPTX), 한글(HWP) 또는 이미지(PNG / JPG / WebP)를 여기에 놓거나 파일 열기를 클릭하세요.",
     openFileFailed: "파일을 열지 못했습니다",
     errorPrefix: "오류:",
+    incompleteDicomPixels:
+      "DICOM 영상에 필요한 픽셀 데이터가 부족합니다. 온전한 파일로 다시 열어 주세요.",
     emptyFile: "파일이 비어 있습니다.",
     fileReadCancelled: "파일 읽기를 취소했습니다.",
     fileTooLarge: "파일이 허용된 크기를 초과했습니다.",
@@ -226,6 +231,21 @@ export const koMessages: VellumMessages = {
     documentToolbar: "문서 도구 모음",
     signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
     noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
+    documentWarningMessages: {
+      [documentWarnings.ifcEntity]: "IFC 항목을 끝까지 읽지 못해 모델 일부가 누락될 수 있습니다.",
+      [documentWarnings.dicomMetadata]: "DICOM 메타데이터 일부를 읽지 못했습니다.",
+      [documentWarnings.dicomFrameCount]: "실제 DICOM 프레임 수가 파일에 기록된 수와 다릅니다.",
+      [documentWarnings.emailDepth]: "이메일의 중첩 단계가 한도를 넘어 일부 내용을 건너뛰었습니다.",
+      [documentWarnings.emailIncomplete]:
+        "이메일의 구분선이 누락되어 일부 내용이나 첨부 파일이 빠졌을 수 있습니다.",
+      [documentWarnings.tiffTiles]: "일부 TIFF 타일이 누락되었거나 불완전합니다.",
+      [documentWarnings.tiffPages]: "TIFF 페이지 목록이 불완전해 일부 페이지가 누락될 수 있습니다.",
+      [documentWarnings.tiffJpeg]: "일부 TIFF 페이지가 지원하지 않는 JPEG 압축을 사용합니다.",
+      [documentWarnings.tiffCompression]:
+        "일부 TIFF 페이지가 지원하지 않는 압축 방식을 사용합니다.",
+      [documentWarnings.gltfGeometry]: "glTF 메시 데이터가 불완전해 일부 형상을 건너뛰었습니다.",
+      [documentWarnings.gltfImages]: "glTF 모델이 참조하는 외부 이미지를 불러올 수 없습니다.",
+    },
     documentWarningsTitle: "문서 변환 경고",
     documentWarningsShow: "자세히 보기",
     documentWarningsHide: "접기",

@@ -1,3 +1,4 @@
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import {
   type IfcPlacementMaps,
@@ -172,6 +173,21 @@ const PLACEMENT_SKIP_TYPES = new Set([
   "IFCUNITASSIGNMENT",
 ]);
 
+// Keep useful counts for known schema names without echoing arbitrary STEP identifiers.
+const DIAGNOSTIC_TYPES = new Set([
+  "IFCROOF",
+  "IFCSTAIR",
+  "IFCSTAIRFLIGHT",
+  "IFCRAILING",
+  "IFCRAMP",
+  "IFCRAMPFLIGHT",
+  "IFCCURTAINWALL",
+  "IFCFURNISHINGELEMENT",
+  "IFCBUILDINGELEMENTPROXY",
+  "IFCFOOTING",
+  "IFCPILE",
+]);
+
 function ingestIfcLine(
   id: number,
   type: string,
@@ -195,7 +211,8 @@ function ingestIfcLine(
   } else if (BIM_TYPES.has(type)) {
     doc.entities.push({ id, type, name: readEntityName(rawArgs) || `${type}#${id}`, rawArgs });
   } else if (!PLACEMENT_SKIP_TYPES.has(type)) {
-    maps.unsupportedCounts.set(type, (maps.unsupportedCounts.get(type) ?? 0) + 1);
+    const label = DIAGNOSTIC_TYPES.has(type) ? type : "";
+    maps.unsupportedCounts.set(label, (maps.unsupportedCounts.get(label) ?? 0) + 1);
   }
 }
 
@@ -208,7 +225,7 @@ function skipWs(text: string, idx: number): number {
 function readStepHeader(
   text: string,
   hashIdx: number,
-): { id: number; type: string; argsStart: number } | null {
+): { id: number; type: string; argsStart: number } | "incomplete" | null {
   const len = text.length;
   let i = hashIdx + 1;
   let id = 0;
@@ -224,43 +241,29 @@ function readStepHeader(
   while (i < len && /[A-Za-z0-9_]/.test(text[i] ?? "")) i += 1;
   const type = text.slice(typeStart, i).toUpperCase();
   i = skipWs(text, i);
-  if (!type || text[i] !== "(") return null;
+  if (i === len || (type && text[i] !== "(")) return "incomplete";
+  if (!type) return null;
   return { id, type, argsStart: i + 1 };
-}
-
-function findBalancedParenEnd(text: string, argsStart: number): number {
-  let j = argsStart;
-  let depth = 1;
-  let inQuote = false;
-  while (j < text.length && depth > 0) {
-    const ch = text[j];
-    if (inQuote) {
-      if (ch === "'" && text[j + 1] === "'") j += 1;
-      else if (ch === "'") inQuote = false;
-    } else if (ch === "'") inQuote = true;
-    else if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    j += 1;
-  }
-  return depth === 0 ? j : -1;
 }
 
 function scanIfcStatements(
   text: string,
   onStatement: (id: number, type: string, rawArgs: string) => void,
-): void {
+): boolean {
   let pos = 0;
   let count = 0;
+  let complete = true;
   while (pos < text.length) {
     const hashIdx = text.indexOf("#", pos);
     if (hashIdx < 0) break;
     const header = readStepHeader(text, hashIdx);
-    if (!header) {
+    if (!header || header === "incomplete") {
+      if (header === "incomplete") complete = false;
       pos = hashIdx + 1;
       continue;
     }
-    const end = findBalancedParenEnd(text, header.argsStart);
-    if (end < 0) break;
+    const end = findMatchingParenQuoteAware(text, header.argsStart - 1);
+    if (end < 0) return false;
     count += 1;
     if (count > MAX_IFC_ENTITIES) {
       throw new VellumError(
@@ -275,6 +278,7 @@ function scanIfcStatements(
     );
     pos = end;
   }
+  return complete;
 }
 
 /** Parses an IFC STEP (`ISO-10303-21`) text document in linear time with size/entity limits (#830, #864). */
@@ -300,7 +304,7 @@ export function parseIfcStepDocument(text: string): IfcDocument {
     localPlacements: new Map(),
     unsupportedCounts: new Map(),
   };
-  scanIfcStatements(text, (id, type, rawArgs) => {
+  const complete = scanIfcStatements(text, (id, type, rawArgs) => {
     ingestIfcLine(id, type, rawArgs, doc, maps);
   });
   for (const ent of doc.entities) {
@@ -309,10 +313,12 @@ export function parseIfcStepDocument(text: string): IfcDocument {
       .find((p) => p !== undefined);
     if (hit) ent.point = hit;
   }
-  if (maps.unsupportedCounts.size > 0) {
-    doc.warnings = [...maps.unsupportedCounts.entries()].map(
-      ([t, c]) => `Unsupported IFC entity ${t}: ${c}`,
+  const warnings: string[] = complete ? [] : [documentWarnings.ifcEntity];
+  for (const [type, count] of maps.unsupportedCounts) {
+    warnings.push(
+      type ? `Unsupported IFC entity ${type}: ${count}` : `Unsupported IFC entity: ${count}`,
     );
   }
+  if (warnings.length) doc.warnings = warnings;
   return doc;
 }

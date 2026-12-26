@@ -15,6 +15,7 @@ export interface LoadFailure {
   name: string;
   empty: boolean;
   tooLarge?: boolean;
+  incompleteDicomPixels?: boolean;
   cancelled?: boolean;
   code: VellumErrorCode;
 }
@@ -44,10 +45,14 @@ export function describeLoadSource(source: DocumentSource): Pick<LoadFailure, "n
   return { name: sanitizeDisplayName(fileLabel(source)), empty };
 }
 
-export function loadFailureReason(err: unknown): Pick<LoadFailure, "code" | "tooLarge"> {
+export function loadFailureReason(
+  err: unknown,
+): Pick<LoadFailure, "code" | "tooLarge" | "incompleteDicomPixels"> {
   const { code, details } = toVellumError(err);
   return {
     code,
+    incompleteDicomPixels:
+      code === "DOCUMENT_OPEN_FAILED" && details?.reason === "DICOM_PIXELS_INCOMPLETE",
     tooLarge: code === "FETCH_FAILED" && typeof details?.maxDocumentBytes === "number",
   };
 }
@@ -93,6 +98,7 @@ export function formatLoadErrorNotice(
   const code = failure.code === "UNKNOWN" ? "DOCUMENT_OPEN_FAILED" : failure.code;
   const ui = getMessages(locale).ui;
   let reason = formatErrorMessage(code, locale);
+  if (failure.incompleteDicomPixels) reason = ui.incompleteDicomPixels ?? reason;
   if (failure.tooLarge) reason = ui.fileTooLarge;
   if (failure.empty) reason = ui.emptyFile;
   if (failure.cancelled) reason = ui.fileReadCancelled;

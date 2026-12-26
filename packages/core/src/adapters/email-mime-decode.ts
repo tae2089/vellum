@@ -263,6 +263,19 @@ function latin1Bytes(raw: string): Uint8Array {
   return out;
 }
 
+export function decodePartBody(body: string, transferEncoding: string): Uint8Array {
+  const enc = transferEncoding.toLowerCase();
+  if (enc.includes("base64")) {
+    try {
+      return decodeBase64Bytes(body);
+    } catch {
+      return latin1Bytes(body);
+    }
+  }
+  if (enc.includes("quoted-printable")) return decodeQuotedPrintableBytes(body);
+  return latin1Bytes(body);
+}
+
 /**
  * Decodes raw header bytes as UTF-8 when valid, falling back to the message's `Content-Type`
  * charset (e.g. `euc-kr`) when unencoded non-UTF-8 bytes are present (#1480).
@@ -288,7 +301,10 @@ export function decodeHeaderValueWithCharset(rawVal: string, fallbackCharset?: s
  * Splits a multipart MIME body strictly on standalone boundary lines so inline occurrences
  * such as `A--PartB` are preserved intact (#1223).
  */
-export function splitMultipartBody(rawBody: string, boundary: string): string[] {
+export function splitMultipartBody(
+  rawBody: string,
+  boundary: string,
+): { chunks: string[]; complete: boolean } {
   const escaped = boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`(?:^|\\r?\\n)--${escaped}(--)?[ \\t]*(?=\\r?\\n|$)`, "g");
   const chunks: string[] = [];
@@ -297,9 +313,9 @@ export function splitMultipartBody(rawBody: string, boundary: string): string[] 
     const matchStart = m.index ?? 0;
     const isClosing = m[1] === "--";
     if (partStart >= 0) chunks.push(rawBody.slice(partStart, matchStart));
-    if (isClosing) return chunks;
+    if (isClosing) return { chunks, complete: partStart >= 0 };
     partStart = matchStart + m[0].length;
   }
   if (partStart >= 0) chunks.push(rawBody.slice(partStart));
-  return chunks;
+  return { chunks, complete: false };
 }

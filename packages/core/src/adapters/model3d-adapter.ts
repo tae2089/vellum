@@ -25,6 +25,7 @@ export interface Mesh3d {
   center: Vec3;
   radius: number;
   positions?: Float32Array;
+  warnings?: string[];
 }
 
 function finalizeMesh(vertices: Vec3[], faces: TriFace[]): Mesh3d {
@@ -351,6 +352,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
       pageCount: 1,
       pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
       outline: [],
+      ...(parsed.warnings?.length ? { warnings: [...parsed.warnings] } : {}),
     };
   }
 

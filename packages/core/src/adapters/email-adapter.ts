@@ -94,6 +94,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         rotation: 0,
       })),
       outline: [],
+      ...(email.warnings ? { warnings: email.warnings } : {}),
     };
     check.commit(() => {
       this.pageLines = lines;

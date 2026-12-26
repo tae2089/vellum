@@ -116,6 +116,10 @@ describe("Phase 45 compute WASM bridges", () => {
     new DataView(frame.buffer).setUint32(0, 2, true);
     new DataView(frame.buffer).setUint32(4, 64, true);
     new DataView(frame.buffer).setUint32(8, 320, true);
+    // Each of the two segments must supply 128 rows of 128 samples.
+    expect(() => decodeDicomRleFrame(frame, 128, 128, 16, 1)).toThrow(/truncated/);
+    expect(rleFn).not.toHaveBeenCalled();
+    for (let offset = 64; offset < frame.length; offset += 2) frame.set([129, 5], offset);
     const out = decodeDicomRleFrame(frame, 128, 128, 16, 1);
     expect(rleFn).toHaveBeenCalledTimes(1);
     expect(out.byteLength).toBe(128 * 128 * 2);

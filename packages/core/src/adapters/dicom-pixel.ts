@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { renderMonochromeLutRgba } from "./dicom-lut.js";
+import { incompleteDicomPixels } from "./dicom-pixel-error.js";
 
 export type DicomPixelArray = Uint8Array | Uint16Array | Int16Array | Uint32Array | Int32Array;
 
@@ -145,8 +146,7 @@ export function extractDicomFrames(
   const frameBytes = countPerFrame * bytesPerSample;
   const totalBytes = frameBytes * numberOfFrames;
   if (!pixelDataFound || pixelData.byteLength < totalBytes) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
+    throw incompleteDicomPixels(
       `DICOM pixel data is missing or truncated (${pixelData.byteLength} < ${totalBytes} bytes).`,
     );
   }

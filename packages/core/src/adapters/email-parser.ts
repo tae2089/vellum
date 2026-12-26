@@ -1,11 +1,11 @@
+import { documentWarnings } from "../document-warnings.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
 import { stripHtmlToText } from "./email-html.js";
 import {
-  decodeBase64Bytes,
   decodeBytesWithCharset,
   decodeHeaderValueWithCharset,
-  decodeQuotedPrintableBytes,
+  decodePartBody,
   decodeRfc2047Word,
   extractRfc2231Param,
   splitMultipartBody,
@@ -31,9 +31,15 @@ export interface ParsedEmail {
   date: string;
   bodyText: string;
   attachments: ParsedEmailAttachment[];
+  warnings?: string[];
 }
 
 const MAX_MIME_DEPTH = 10;
+
+interface MimeContext {
+  attachments: ParsedEmailAttachment[];
+  warnings: Set<string>;
+}
 
 function trimAsciiWhitespace(raw: string): string {
   // Never use String.trim() on raw latin1-decoded UTF-8 bytes: 0xA0 is the trailing byte of '토' (#526).
@@ -69,35 +75,14 @@ function splitHeaderAndBody(raw: string): [string, string] {
   return [raw, ""];
 }
 
-function decodePartBody(body: string, transferEncoding: string): Uint8Array {
-  const enc = transferEncoding.toLowerCase();
-  if (enc.includes("base64")) {
-    try {
-      return decodeBase64Bytes(body);
-    } catch {
-      return latin1ToBytes(body);
-    }
-  }
-  if (enc.includes("quoted-printable")) {
-    return decodeQuotedPrintableBytes(body);
-  }
-  return latin1ToBytes(body);
-}
-
-function latin1ToBytes(raw: string): Uint8Array {
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i) & 0xff;
-  return out;
-}
-
 function extractCharset(contentType: string): string | undefined {
   const match = /charset="?([^";\s]+)"?/i.exec(contentType);
   return match?.[1]?.trim();
 }
 
 function extractBoundary(contentType: string): string | undefined {
-  const match = /boundary="?([^";\s]+)"?/i.exec(contentType);
-  return match?.[1]?.trim();
+  const match = /;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
+  return match?.[1] ?? match?.[2];
 }
 
 function extractFilename(headers: Map<string, string>): string | undefined {
@@ -131,7 +116,7 @@ function extractNestedSubjectFilename(rawBody: string): string {
 
 function collectAlternativeBody(
   chunks: readonly string[],
-  attachments: ParsedEmailAttachment[],
+  context: MimeContext,
   depth: number,
 ): string | null {
   const altPlain: string[] = [];
@@ -143,7 +128,7 @@ function collectAlternativeBody(
     const subHeaders = parseHeaders(subRawHeaders);
     const subCt = (subHeaders.get("content-type") ?? "text/plain").toLowerCase();
     const bucket: string[] = [];
-    parseMimeNode(subHeaders, subRawBody.replace(/\r?\n$/, ""), attachments, bucket, depth + 1);
+    parseMimeNode(subHeaders, subRawBody.replace(/\r?\n$/, ""), context, bucket, depth + 1);
     const nonEmpty = bucket.filter((s) => s.trim().length > 0);
     if (nonEmpty.length === 0) continue;
     const isHtmlPart = subCt.startsWith("text/html") || /text\/html/i.test(subRawBody);
@@ -158,13 +143,14 @@ function handleMultipartNode(
   lowerCt: string,
   boundary: string,
   rawBody: string,
-  attachments: ParsedEmailAttachment[],
+  context: MimeContext,
   bodyParts: string[],
   depth: number,
 ): void {
-  const chunks = splitMultipartBody(rawBody, boundary);
+  const { chunks, complete } = splitMultipartBody(rawBody, boundary);
+  if (!complete) context.warnings.add(documentWarnings.emailIncomplete);
   if (lowerCt.startsWith("multipart/alternative")) {
-    const chosen = collectAlternativeBody(chunks, attachments, depth);
+    const chosen = collectAlternativeBody(chunks, context, depth);
     if (chosen) bodyParts.push(chosen);
     return;
   }
@@ -173,7 +159,7 @@ function handleMultipartNode(
     parseMimeNode(
       parseHeaders(subRawHeaders),
       subRawBody.replace(/\r?\n$/, ""),
-      attachments,
+      context,
       bodyParts,
       depth + 1,
     );
@@ -222,17 +208,23 @@ function pushBodyOrAttachment(
 function parseMimeNode(
   headers: Map<string, string>,
   rawBody: string,
-  attachments: ParsedEmailAttachment[],
+  context: MimeContext,
   bodyParts: string[],
   depth: number,
 ): void {
-  if (depth > MAX_MIME_DEPTH) return;
+  if (depth > MAX_MIME_DEPTH) {
+    context.warnings.add(documentWarnings.emailDepth);
+    return;
+  }
   const ct = headers.get("content-type") ?? "text/plain";
   const lowerCt = ct.toLowerCase();
-  const boundary = extractBoundary(ct);
-  if (lowerCt.startsWith("multipart/") && boundary) {
-    handleMultipartNode(lowerCt, boundary, rawBody, attachments, bodyParts, depth);
-    return;
+  if (lowerCt.startsWith("multipart/")) {
+    const boundary = extractBoundary(ct);
+    if (boundary) {
+      handleMultipartNode(lowerCt, boundary, rawBody, context, bodyParts, depth);
+      return;
+    }
+    context.warnings.add(documentWarnings.emailIncomplete);
   }
   const te = headers.get("content-transfer-encoding") ?? "";
   const disp = (headers.get("content-disposition") ?? "").toLowerCase();
@@ -243,7 +235,7 @@ function parseMimeNode(
     disp,
     extractFilename(headers),
     decodedBytes,
-    attachments,
+    context.attachments,
     bodyParts,
   );
 }
@@ -261,9 +253,9 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
   const rawLatin1 = decodeRawLatin1(bytes);
   const [headerBlock, bodyBlock] = splitHeaderAndBody(rawLatin1);
   const headers = parseHeaders(headerBlock);
-  const attachments: ParsedEmailAttachment[] = [];
+  const context: MimeContext = { attachments: [], warnings: new Set() };
   const bodyParts: string[] = [];
-  parseMimeNode(headers, bodyBlock, attachments, bodyParts, 0);
+  parseMimeNode(headers, bodyBlock, context, bodyParts, 0);
   const bodyText = bodyParts.join("\n\n").trim();
 
   const cc = headers.get("cc") ?? "";
@@ -279,7 +271,8 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
     ...(replyTo ? { replyTo } : {}),
     date: headers.get("date") ?? "",
     bodyText,
-    attachments,
+    attachments: context.attachments,
+    ...(context.warnings.size ? { warnings: [...context.warnings] } : {}),
   };
 }
 

@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
 import { decodeDicomRleFrameWithWasm } from "../worker/compute-wasm-bridge.js";
 import { assertDicomPixelBounds } from "./dicom-pixel.js";
+import { incompleteDicomPixels } from "./dicom-pixel-error.js";
 import { IMPLICIT_VR_LE, parseDicomTagLength, skipUndefinedSequence } from "./dicom-tags.js";
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 
@@ -46,23 +47,42 @@ export function decodeDicomRleSegment(
   expectedLen: number,
 ): Uint8Array {
   const out = new Uint8Array(expectedLen);
+  readRleSegment(bytes, start, end, expectedLen, out);
+  return out;
+}
+
+function incompleteRle(): VellumError {
+  return incompleteDicomPixels("DICOM RLE pixel data is missing or truncated.");
+}
+
+function readRleSegment(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  expectedLen: number,
+  out?: Uint8Array,
+): void {
+  if (end > bytes.length) throw incompleteRle();
   let src = start;
   let dst = 0;
   while (src < end && dst < expectedLen) {
     const raw = bytes[src++] ?? 0;
     const n = raw > 127 ? raw - 256 : raw;
     if (n >= 0) {
-      const count = Math.min(n + 1, end - src, expectedLen - dst);
-      out.set(bytes.subarray(src, src + count), dst);
+      const count = n + 1;
+      if (src + count > end) throw incompleteRle();
+      out?.set(bytes.subarray(src, src + Math.min(count, expectedLen - dst)), dst);
       src += count;
       dst += count;
     } else if (n > -128) {
-      const count = Math.min(1 - n, expectedLen - dst);
-      out.fill(bytes[src++] ?? 0, dst, dst + count);
+      if (src >= end) throw incompleteRle();
+      const count = 1 - n;
+      out?.fill(bytes[src] ?? 0, dst, dst + count);
+      src++;
       dst += count;
     }
   }
-  return out;
+  if (dst < expectedLen) throw incompleteRle();
 }
 
 function packRleSegments(
@@ -102,16 +122,13 @@ export function decodeDicomRleFrame(
   bitsAllocated: number,
   samplesPerPixel: number,
 ): Uint8Array {
-  if (rleBytes.byteLength < 64) {
-    throw new Error("Invalid DICOM RLE frame: header shorter than 64 bytes.");
-  }
+  if (rleBytes.byteLength < 64) throw incompleteRle();
   assertDicomPixelBounds(height, width, samplesPerPixel, 1);
   const view = new DataView(rleBytes.buffer, rleBytes.byteOffset, rleBytes.byteLength);
   const numSegments = Math.min(15, view.getUint32(0, true));
   const bytesPerSample = Math.max(1, bitsAllocated >> 3);
   const pixelCount = width * height;
   const expectedTotal = pixelCount * bytesPerSample * samplesPerPixel;
-  if (numSegments === 0) return new Uint8Array(expectedTotal);
   const payloadBytes = Math.max(0, rleBytes.byteLength - 64);
   // PackBits expands at most 128 output bytes per 2 input bytes (64x per segment payload).
   if (expectedTotal > payloadBytes * 128 + 128) {
@@ -120,8 +137,11 @@ export function decodeDicomRleFrame(
       `DICOM RLE frame declares ${expectedTotal} bytes exceeding safe expansion ratio for ${payloadBytes}-byte payload.`,
     );
   }
+  if (numSegments < bytesPerSample * samplesPerPixel) throw incompleteRle();
 
   if (expectedTotal >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    // The WASM decoder may return a fixed-size buffer even for a short segment.
+    readRleSegments(rleBytes, pixelCount, true);
     try {
       const wasmOut = decodeDicomRleFrameWithWasm(
         rleBytes,
@@ -130,23 +150,33 @@ export function decodeDicomRleFrame(
         bitsAllocated,
         samplesPerPixel,
       );
-      if (wasmOut !== null) return wasmOut;
+      if (wasmOut?.length === expectedTotal) return wasmOut;
     } catch {
       // Fall back to pure-TS PackBits RLE decode below.
     }
   }
 
-  const offsets: number[] = [];
-  for (let i = 0; i < numSegments; i++) offsets.push(view.getUint32(4 + i * 4, true));
-  const segments: Uint8Array[] = [];
-  for (let i = 0; i < numSegments; i++) {
-    const start = offsets[i] ?? rleBytes.byteLength;
-    const end = i + 1 < numSegments ? (offsets[i + 1] ?? rleBytes.byteLength) : rleBytes.byteLength;
-    segments.push(
-      decodeDicomRleSegment(rleBytes, start, Math.min(end, rleBytes.byteLength), pixelCount),
-    );
-  }
+  const segments = readRleSegments(rleBytes, pixelCount, false);
   return packRleSegments(segments, expectedTotal, pixelCount, bytesPerSample, samplesPerPixel);
+}
+
+function readRleSegments(
+  frame: Uint8Array,
+  pixelCount: number,
+  validateOnly: boolean,
+): Uint8Array[] {
+  if (frame.length < 64) throw incompleteRle();
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const count = Math.min(15, view.getUint32(0, true));
+  const segments: Uint8Array[] = [];
+  for (let i = 1; i <= count; i++) {
+    const start = view.getUint32(i * 4, true);
+    const end = i < count ? view.getUint32((i + 1) * 4, true) : frame.length;
+    if (start < 64) throw incompleteRle();
+    if (validateOnly) readRleSegment(frame, start, end, pixelCount);
+    else segments.push(decodeDicomRleSegment(frame, start, end, pixelCount));
+  }
+  return segments;
 }
 
 /** Reads encapsulated RLE item fragments following `7FE0,0010` and decodes all frames (#741). */
@@ -263,12 +293,13 @@ export function extractDicomMetadataTags(bytes: Uint8Array): DicomTagEntry[] {
     if (tag === 0x7fe00010) break;
     const implicit = group > 0x0002 && transferSyntax === IMPLICIT_VR_LE;
     const vr = resolveDicomTagVr(bytes, cursor, tag, implicit);
-    const { length, dataStart } = parseDicomTagLength(view, bytes, cursor, implicit);
+    const header = parseDicomTagLength(view, bytes, cursor, implicit);
+    if (!header) break;
+    const { length, dataStart } = header;
     if (length === 0xffffffff) {
-      cursor = skipUndefinedSequence(view, bytes, dataStart, implicit);
+      cursor = skipUndefinedSequence(view, bytes, dataStart, implicit) ?? bytes.length;
       continue;
     }
-    if (dataStart + length > bytes.length) break;
     const slice = bytes.subarray(dataStart, dataStart + length);
     const value = formatTagValue(vr, view, slice, tag === 0x00080005 ? "utf-8" : charset);
     if (tag === 0x00020010) transferSyntax = value;

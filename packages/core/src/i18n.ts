@@ -45,6 +45,7 @@ export interface VellumUiMessages {
   emptyHint: string;
   openFileFailed: string;
   errorPrefix: string;
+  incompleteDicomPixels?: string;
   emptyFile: string;
   fileReadCancelled: string;
   fileTooLarge: string;
@@ -187,6 +188,8 @@ export interface VellumUiMessages {
   documentToolbar: string;
   signerNotConfigured: string;
   noSignerWorkflow: string;
+  /** Map canonical SDK warnings to localized display text. */
+  documentWarningMessages?: Readonly<Record<string, string>>;
   documentWarningsTitle: string;
   documentWarningsShow: string;
   documentWarningsHide: string;
