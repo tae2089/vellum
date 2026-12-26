@@ -24,6 +24,13 @@ function installIsolation(server: Pick<ViteDevServer, "middlewares">) {
 
 export const workerIsolation: Plugin = {
   name: "vellum-worker-isolation",
+  // The demos use the viewer-only entry. Scan the optional sandbox too so
+  // opening its first frame cannot trigger a dependency reload in other tabs.
+  config: () => ({
+    optimizeDeps: {
+      entries: ["index.html", "../../packages/ui/dist/components/sandboxed-viewer.js"],
+    },
+  }),
   configureServer: installIsolation,
   configurePreviewServer: installIsolation,
 };
