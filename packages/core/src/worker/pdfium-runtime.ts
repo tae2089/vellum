@@ -184,7 +184,8 @@ export class PdfiumRuntime {
     const { pdfium, core } = this.requireModules();
     if (!this.docHandle)
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    if ((options?.regex || options?.wholeWord) && this.searchIndexHandle) {
+    // The JS regex path also works when the optional Rust search index is unavailable.
+    if (options?.regex || (options?.wholeWord && this.searchIndexHandle)) {
       return searchWithRustIndex(
         pdfium,
         this.docHandle,

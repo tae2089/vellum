@@ -1,6 +1,7 @@
 import {
   type AnnotationPoint,
   type DocumentSource,
+  formatErrorMessage,
   getMessages,
   type PdfLayer,
   type SaveDocumentOptions,
@@ -300,7 +301,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ),
     redactMatches: () => {
       if (ctx.annotations.permissions?.readOnly) return;
-      if (!ctx.search.hasSearched || ctx.search.matches.length === 0) return;
+      if (ctx.search.errorCode || !ctx.search.hasSearched || !ctx.search.matches.length) return;
       const regions = ctx.search.matches.flatMap((m) =>
         m.rects.map((r) => ({
           pageIndex: m.pageIndex,
@@ -324,7 +325,10 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         .finally(() => ctx.patch({ redacting: false }));
     },
     runSearch: (startAt) =>
-      ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch, startAt),
+      ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch, startAt, (code) => {
+        // A parser exception can contain the entire search query.
+        ctx.emitError(new VellumError(code, formatErrorMessage(code, ctx.host.locale)));
+      }),
     focusSearchMatch: focusMatch,
     closeSearch: () => {
       restoreSearchFocus(ctx.renderRoot());

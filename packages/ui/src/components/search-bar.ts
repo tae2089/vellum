@@ -1,7 +1,15 @@
-import type { VellumUiMessages } from "@vellum/core";
+import { formatErrorMessage, type VellumLocale, type VellumUiMessages } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
+import type { SearchController, SearchErrorCode } from "../controllers/search-controller.js";
+
+export function searchBarState(search: SearchController, locale?: VellumLocale) {
+  const { query, activeIndex, total, hasSearched, wholeWord, regex, errorCode } = search;
+  return { query, activeIndex, total, hasSearched, wholeWord, regex, errorCode, locale };
+}
 
 export interface SearchBarProps {
+  errorCode?: SearchErrorCode | null;
+  locale?: VellumLocale;
   query: string;
   activeIndex: number;
   total: number;
@@ -22,8 +30,13 @@ export interface SearchBarProps {
 
 export function renderSearchBar(props: SearchBarProps): TemplateResult {
   const { query, activeIndex, total, hasSearched, messages } = props;
-  const countText =
-    total > 0 ? `${activeIndex + 1} / ${total}` : hasSearched ? messages.noResults : "";
+  const countText = props.errorCode
+    ? formatErrorMessage(props.errorCode, props.locale)
+    : total > 0
+      ? `${activeIndex + 1} / ${total}`
+      : hasSearched
+        ? messages.noResults
+        : "";
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -51,6 +64,8 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
         <input
           class="search-input"
           type="text"
+          aria-invalid=${props.errorCode === "INVALID_REGEX" ? "true" : "false"}
+          aria-describedby="search-status"
           .value=${query}
           placeholder=${messages.searchPlaceholder}
           aria-label=${messages.searchPlaceholder}
@@ -76,13 +91,13 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
         <button @click=${props.onSubmitSearch}>${messages.search}</button>
       </div>
       <div class="search-actions">
-        <span class="search-count" role="status" aria-live="polite">${countText}</span>
+        <span id="search-status" class="search-count" role="status" aria-live="polite">${countText}</span>
         <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
         <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
         <button
           class="danger-btn"
           data-action="redact-matches"
-          ?disabled=${total === 0 || Boolean(props.readOnly)}
+          ?disabled=${total === 0 || Boolean(props.errorCode) || Boolean(props.readOnly)}
           @click=${props.onRedactMatches}
         >
           ${messages.redactAllMatches}

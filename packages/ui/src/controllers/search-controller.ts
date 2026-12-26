@@ -1,4 +1,6 @@
-import type { SearchMatch, SearchResult, VellumEngine } from "@vellum/core";
+import { type SearchMatch, type SearchResult, type VellumEngine, VellumError } from "@vellum/core";
+
+export type SearchErrorCode = "INVALID_REGEX" | "SEARCH_FAILED";
 
 export interface IndexedSearchMatch extends SearchMatch {
   globalIndex: number;
@@ -10,6 +12,7 @@ export class SearchController {
   activeIndex = -1;
   searching = false;
   hasSearched = false;
+  errorCode: SearchErrorCode | null = null;
   wholeWord = false;
   regex = false;
   private searchEpoch = 0;
@@ -23,24 +26,29 @@ export class SearchController {
     return this.activeIndex >= 0 ? (this.matches[this.activeIndex] ?? null) : null;
   }
 
+  private resetResults(): void {
+    this.searchEpoch += 1;
+    this.matches = [];
+    this.matchesByPage.clear();
+    this.activeIndex = -1;
+    this.searching = false;
+    this.hasSearched = false;
+    this.errorCode = null;
+  }
+
   setQuery(query: string): void {
-    if (query !== this.query) {
-      this.searchEpoch += 1;
-      this.matches = [];
-      this.matchesByPage.clear();
-      this.activeIndex = -1;
-      this.searching = false;
-      this.hasSearched = false;
-    }
+    if (query !== this.query) this.resetResults();
     this.query = query;
   }
 
   setSearching(query: string): void {
+    this.resetResults();
     this.query = query;
     this.searching = true;
   }
 
   setResult(result: SearchResult, startAt: "first" | "last" = "first"): SearchMatch | null {
+    this.errorCode = null;
     this.query = result.query;
     this.matches = result.matches;
     this.rebuildPageIndex();
@@ -86,23 +94,13 @@ export class SearchController {
 
   toggleWholeWord(): boolean {
     this.wholeWord = !this.wholeWord;
-    this.searchEpoch += 1;
-    this.matches = [];
-    this.matchesByPage.clear();
-    this.activeIndex = -1;
-    this.searching = false;
-    this.hasSearched = false;
+    this.resetResults();
     return this.wholeWord;
   }
 
   toggleRegex(): boolean {
     this.regex = !this.regex;
-    this.searchEpoch += 1;
-    this.matches = [];
-    this.matchesByPage.clear();
-    this.activeIndex = -1;
-    this.searching = false;
-    this.hasSearched = false;
+    this.resetResults();
     return this.regex;
   }
 
@@ -111,42 +109,41 @@ export class SearchController {
     onUpdate: () => void,
     onMatch: (match: SearchMatch | null) => void,
     startAt: "first" | "last" = "first",
+    onError?: (code: SearchErrorCode) => void,
   ): Promise<void> {
     const query = this.query.trim();
     if (!query) {
       this.clear();
       return onUpdate();
     }
-    this.searchEpoch += 1;
-    const epoch = this.searchEpoch;
     this.setSearching(query);
+    const epoch = this.searchEpoch;
     onUpdate();
+    let result: SearchResult;
     try {
       const options =
         this.wholeWord || this.regex ? { wholeWord: this.wholeWord, regex: this.regex } : undefined;
-      const result = await engine.search(query, options);
-      if (epoch !== this.searchEpoch) {
-        return;
-      }
-      const active = this.setResult(result, startAt);
+      result = await engine.search(query, options);
+    } catch (err) {
+      if (epoch !== this.searchEpoch) return;
+      this.searching = false;
+      const code =
+        err instanceof VellumError && err.code === "INVALID_REGEX"
+          ? "INVALID_REGEX"
+          : "SEARCH_FAILED";
+      this.errorCode = code;
       onUpdate();
-      onMatch(active);
-    } catch {
-      if (epoch !== this.searchEpoch) {
-        return;
-      }
-      this.setResult({ query, matches: [] });
-      onUpdate();
+      onError?.(code);
+      return;
     }
+    if (epoch !== this.searchEpoch) return;
+    const active = this.setResult(result, startAt);
+    onUpdate();
+    onMatch(active);
   }
 
   clear(): void {
-    this.searchEpoch += 1;
+    this.resetResults();
     this.query = "";
-    this.matches = [];
-    this.matchesByPage.clear();
-    this.activeIndex = -1;
-    this.searching = false;
-    this.hasSearched = false;
   }
 }

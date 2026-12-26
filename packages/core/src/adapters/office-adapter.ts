@@ -143,7 +143,9 @@ export function buildOfficeSearchRegex(query: string, options?: SearchOptions): 
     return new RegExp(pattern, flags);
   } catch (err) {
     if (options?.regex) {
-      throw new VellumError("UNKNOWN", `Invalid regex "${query}": ${String(err)}`, { cause: err });
+      throw new VellumError("INVALID_REGEX", `Invalid regex "${query}": ${String(err)}`, {
+        cause: err,
+      });
     }
     if (!options?.wholeWord) {
       try {
