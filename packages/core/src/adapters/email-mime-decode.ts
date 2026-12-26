@@ -254,3 +254,52 @@ export function extractRfc2231Param(headerValue: string, paramName: string): str
   }
   return parts.length > 0 ? decodeRfc2231Parts(parts) : undefined;
 }
+
+const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true });
+
+function latin1Bytes(raw: string): Uint8Array {
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i) & 0xff;
+  return out;
+}
+
+/**
+ * Decodes raw header bytes as UTF-8 when valid, falling back to the message's `Content-Type`
+ * charset (e.g. `euc-kr`) when unencoded non-UTF-8 bytes are present (#1480).
+ */
+export function decodeHeaderValueWithCharset(rawVal: string, fallbackCharset?: string): string {
+  let hasHigh = false;
+  for (let i = 0; i < rawVal.length; i++) {
+    if (rawVal.charCodeAt(i) >= 0x80) {
+      hasHigh = true;
+      break;
+    }
+  }
+  if (!hasHigh) return decodeRfc2047Word(rawVal);
+  const bytes = latin1Bytes(rawVal);
+  try {
+    return decodeRfc2047Word(UTF8_STRICT.decode(bytes));
+  } catch {
+    return decodeRfc2047Word(decodeBytesWithCharset(bytes, fallbackCharset ?? "utf-8"));
+  }
+}
+
+/**
+ * Splits a multipart MIME body strictly on standalone boundary lines so inline occurrences
+ * such as `A--PartB` are preserved intact (#1223).
+ */
+export function splitMultipartBody(rawBody: string, boundary: string): string[] {
+  const escaped = boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?:^|\\r?\\n)--${escaped}(--)?[ \\t]*(?=\\r?\\n|$)`, "g");
+  const chunks: string[] = [];
+  let partStart = -1;
+  for (const m of rawBody.matchAll(re)) {
+    const matchStart = m.index ?? 0;
+    const isClosing = m[1] === "--";
+    if (partStart >= 0) chunks.push(rawBody.slice(partStart, matchStart));
+    if (isClosing) return chunks;
+    partStart = matchStart + m[0].length;
+  }
+  if (partStart >= 0) chunks.push(rawBody.slice(partStart));
+  return chunks;
+}

@@ -127,6 +127,27 @@ interface AttachmentState {
   filename: string;
   contentType: string;
   size: number;
+  hasEmbeddedMsg: boolean;
+  embeddedSubject: string;
+  embeddedSize: number;
+}
+
+function applyEmbeddedMsgProp(
+  state: AttachmentState,
+  doc: CfbfDocument,
+  entry: CfbfDirEntry,
+  ansiCharset: string,
+): void {
+  state.hasEmbeddedMsg = true;
+  state.embeddedSize += entry.size;
+  const m = SUBSTG_RE.exec(entry.name);
+  if (!m?.[1] || !m[2]) return;
+  const propId = m[1].toUpperCase();
+  const typeCode = m[2].toUpperCase();
+  if (propId === "0037" && (typeCode === "001F" || typeCode === "001E")) {
+    const val = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
+    if (val && (!state.embeddedSubject || typeCode === "001F")) state.embeddedSubject = val;
+  }
 }
 
 function applyAttachmentProp(
@@ -135,6 +156,10 @@ function applyAttachmentProp(
   entry: CfbfDirEntry,
   ansiCharset: string,
 ): void {
+  if (entry.path.toLowerCase().includes("__substg1.0_3701000d/")) {
+    applyEmbeddedMsgProp(state, doc, entry, ansiCharset);
+    return;
+  }
   const m = SUBSTG_RE.exec(entry.name);
   if (!m?.[1] || !m[2]) return;
   const propId = m[1].toUpperCase();
@@ -159,13 +184,24 @@ function parseAttachmentGroup(
     filename: "",
     contentType: "application/octet-stream",
     size: 0,
+    hasEmbeddedMsg: false,
+    embeddedSubject: "",
+    embeddedSize: 0,
   };
   for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset);
+  if (state.hasEmbeddedMsg && !state.filename) {
+    const subj = state.embeddedSubject || "attached-message";
+    return {
+      filename: subj.toLowerCase().endsWith(".msg") ? subj : `${subj}.msg`,
+      contentType: "message/rfc822",
+      size: state.embeddedSize,
+    };
+  }
   return state.filename || state.size > 0
     ? {
         filename: state.filename || "attachment.bin",
-        contentType: state.contentType,
-        size: state.size,
+        contentType: state.hasEmbeddedMsg ? "message/rfc822" : state.contentType,
+        size: state.size || state.embeddedSize,
       }
     : null;
 }
@@ -209,7 +245,20 @@ function resolveMsgBodyText(
   return "";
 }
 
-/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804). */
+function resolveMsgSender(props: ReadonlyMap<string, string>): string {
+  const senderName = props.get("0C1A") ?? "";
+  const addrType = (props.get("0C1E") ?? props.get("0064") ?? "").toUpperCase();
+  const candidates = [props.get("5D01") ?? "", props.get("0C1F") ?? "", props.get("0065") ?? ""];
+  const smtpEmail = candidates.find((c) => c.includes("@") && !c.startsWith("/")) ?? "";
+  const rawEmail = smtpEmail || (addrType === "EX" ? "" : (candidates.find(Boolean) ?? ""));
+  const senderEmail = rawEmail.startsWith("/O=") || rawEmail.startsWith("/o=") ? "" : rawEmail;
+  if (senderName && senderEmail && !senderName.includes(senderEmail)) {
+    return `${senderName} <${senderEmail}>`;
+  }
+  return senderName || senderEmail;
+}
+
+/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804, #1483). */
 export function parseMsgBytes(
   bytes: Uint8Array,
   fileName: string,
@@ -220,12 +269,7 @@ export function parseMsgBytes(
     const ansiCharset = readCodepage(doc);
     const top = readTopLevelProps(doc, ansiCharset);
     const { props } = top;
-    const senderName = props.get("0C1A") ?? "";
-    const senderEmail = props.get("0C1F") ?? props.get("0065") ?? props.get("5D01") ?? "";
-    const from =
-      senderName && senderEmail && !senderName.includes(senderEmail)
-        ? `${senderName} <${senderEmail}>`
-        : senderName || senderEmail;
+    const from = resolveMsgSender(props);
     const cc = props.get("0E03") ?? "";
     const bcc = props.get("0E02") ?? "";
     return {

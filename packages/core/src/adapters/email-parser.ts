@@ -4,15 +4,15 @@ import { stripHtmlToText } from "./email-html.js";
 import {
   decodeBase64Bytes,
   decodeBytesWithCharset,
+  decodeHeaderValueWithCharset,
   decodeQuotedPrintableBytes,
   decodeRfc2047Word,
   extractRfc2231Param,
+  splitMultipartBody,
 } from "./email-mime-decode.js";
 import { parseMsgBytes } from "./msg-parser.js";
 
 export { decodeBytesWithCharset, stripHtmlToText };
-
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
 export interface ParsedEmailAttachment {
   filename: string;
@@ -42,27 +42,26 @@ function trimAsciiWhitespace(raw: string): string {
 
 function parseHeaders(headerBlock: string): Map<string, string> {
   const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, " ");
-  const map = new Map<string, string>();
+  const rawEntries: Array<[string, string]> = [];
+  let ctCharset: string | undefined;
   for (const line of unfolded.split(/\r?\n/)) {
     const sep = line.indexOf(":");
     if (sep <= 0) continue;
     const key = trimAsciiWhitespace(line.slice(0, sep)).toLowerCase();
     const rawVal = trimAsciiWhitespace(line.slice(sep + 1));
-    const decodedUtf8 = hasHighByte(rawVal) ? utf8Decoder.decode(latin1ToBytes(rawVal)) : rawVal;
-    const val = decodeRfc2047Word(decodedUtf8);
-    map.set(key, val);
+    rawEntries.push([key, rawVal]);
+    if (key === "content-type") ctCharset = extractCharset(rawVal);
+  }
+  const map = new Map<string, string>();
+  for (const [key, rawVal] of rawEntries) {
+    map.set(key, decodeHeaderValueWithCharset(rawVal, ctCharset));
   }
   return map;
 }
 
-function hasHighByte(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) >= 0x80) return true;
-  }
-  return false;
-}
-
 function splitHeaderAndBody(raw: string): [string, string] {
+  if (raw.startsWith("\r\n")) return ["", raw.slice(2)];
+  if (raw.startsWith("\n")) return ["", raw.slice(1)];
   const crlfIdx = raw.indexOf("\r\n\r\n");
   if (crlfIdx >= 0) return [raw.slice(0, crlfIdx), raw.slice(crlfIdx + 4)];
   const lfIdx = raw.indexOf("\n\n");
@@ -108,9 +107,10 @@ function extractFilename(headers: Map<string, string>): string | undefined {
   if (ext) return ext;
   const match =
     /filename="([^"]+)"/i.exec(disp) ??
-    /filename=([^\s;]+)/i.exec(disp) ??
-    /name="([^"]+)"/i.exec(ct);
-  return match?.[1] ? decodeRfc2047Word(match[1]) : undefined;
+    /filename=([^;\r\n]+)/i.exec(disp) ??
+    /name="([^"]+)"/i.exec(ct) ??
+    /name=([^;\r\n]+)/i.exec(ct);
+  return match?.[1] ? decodeRfc2047Word(match[1].trim()) : undefined;
 }
 
 function detectHtmlMetaCharset(bytes: Uint8Array): string | undefined {
@@ -162,14 +162,13 @@ function handleMultipartNode(
   bodyParts: string[],
   depth: number,
 ): void {
-  const chunks = rawBody.split(`--${boundary}`).slice(1);
+  const chunks = splitMultipartBody(rawBody, boundary);
   if (lowerCt.startsWith("multipart/alternative")) {
     const chosen = collectAlternativeBody(chunks, attachments, depth);
     if (chosen) bodyParts.push(chosen);
     return;
   }
   for (const chunk of chunks) {
-    if (chunk.startsWith("--")) break;
     const [subRawHeaders, subRawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
     parseMimeNode(
       parseHeaders(subRawHeaders),
@@ -200,15 +199,16 @@ function pushBodyOrAttachment(
   }
   const isRenderableText = lowerCt.startsWith("text/plain") || lowerCt.startsWith("text/html");
   if (
+    filename ||
     disp.includes("attachment") ||
-    (!isRenderableText && (filename || decodedBytes.byteLength > 0))
+    (!isRenderableText && decodedBytes.byteLength > 0)
   ) {
     attachments.push({
       filename: filename ?? "attachment.bin",
       contentType: ct.split(";")[0]?.trim() || "application/octet-stream",
       size: decodedBytes.byteLength,
     });
-    return;
+    if (!isRenderableText || disp.includes("attachment")) return;
   }
   const charset = extractCharset(ct);
   if (lowerCt.startsWith("text/plain")) {
