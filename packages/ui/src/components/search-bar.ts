@@ -59,7 +59,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
   };
 
   return html`
-    <div class="search-bar" part="search-bar" role="search" aria-label=${messages.search}>
+    <div id="document-search" class="search-bar" part="search-bar" role="search" aria-label=${messages.search}>
       <div class="search-query">
         <input
           class="search-input"

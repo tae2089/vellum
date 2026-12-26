@@ -54,17 +54,38 @@ export function computeFitZoom(
 }
 
 const searchOrigins = new WeakMap<HTMLInputElement, HTMLElement>();
+const pendingSearch = new WeakMap<ParentNode, symbol>();
 
-export function focusSearchInput(root: ParentNode, fromToolbar = false): void {
+function focusedElement(root: ParentNode): Element | null | undefined {
+  let current = root.ownerDocument?.activeElement;
+  while (current?.shadowRoot?.activeElement) current = current.shadowRoot.activeElement;
+  return current;
+}
+
+export async function openViewerSearch(
+  root: ParentNode,
+  open: () => Promise<boolean> | undefined,
+  fromToolbar = false,
+): Promise<void> {
+  const before = focusedElement(root);
+  const origin = fromToolbar ? null : root.querySelector<HTMLElement>(":focus");
+  const request = Symbol();
+  pendingSearch.set(root, request);
+  // Read the new updateComplete promise after opening, even when Lit defers a frame.
+  await open();
+  if (pendingSearch.get(root) !== request) return;
+  pendingSearch.delete(root);
+  if (!root.isConnected || focusedElement(root) !== before) return;
   const input = root.querySelector<HTMLInputElement>(".search-input");
   if (!input) return;
-  const origin = fromToolbar ? null : root.querySelector<HTMLElement>(":focus");
+  if (fromToolbar) searchOrigins.delete(input);
   if (origin && !origin.closest(".search-bar")) searchOrigins.set(input, origin);
   input.focus();
   input.select();
 }
 
 export function restoreSearchFocus(root: ParentNode): void {
+  pendingSearch.delete(root);
   const input = root.querySelector<HTMLInputElement>(".search-input");
   const origin = input && searchOrigins.get(input);
   const toggle = root.querySelector<HTMLButtonElement>('[data-action="toggle-search"]');

@@ -22,7 +22,6 @@ import {
   setActiveViewerHost,
 } from "./keyboard-controller.js";
 import { describeLoadSource, loadFailureReason } from "./load-failure.js";
-import { focusViewerSearch } from "./viewer-actions.js";
 import {
   bindViewerHostListeners,
   closeViewerSignatureModal,
@@ -33,7 +32,7 @@ import {
 } from "./viewer-annot-lifecycle.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
 import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
-import { alignFittedPage, scrollToPageSlot } from "./viewport-dom.js";
+import { alignFittedPage, openViewerSearch, scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
 
@@ -123,23 +122,19 @@ export interface ViewerShortcutContext {
   annotations: AnnotationController;
   signatureModalOpen: boolean;
   searchOpen: boolean;
-  updateComplete: Promise<boolean>;
   emitMutation: (p: Promise<unknown>) => void;
   onCloseSignatureModal: () => void;
   onCloseSearch: () => void;
-  onOpenSearch: () => void;
+  onOpenSearch: () => Promise<boolean>;
   requestUpdate: () => void;
 }
 
 export function handleViewerHostKeyDown(ctx: ViewerShortcutContext): void {
-  if (!isActiveViewerForShortcut(ctx.host, ctx.event)) return;
+  if (ctx.event.defaultPrevented || !isActiveViewerForShortcut(ctx.host, ctx.event)) return;
   dispatchViewerShortcut(
     ctx.event,
     createViewerKeyArgs(ctx.hasDocument, ctx.annotations, ctx.signatureModalOpen, ctx.searchOpen, {
-      onOpenSearch: () => {
-        ctx.onOpenSearch();
-        void ctx.updateComplete.then(() => focusViewerSearch(ctx.renderRoot));
-      },
+      onOpenSearch: () => void openViewerSearch(ctx.renderRoot, ctx.onOpenSearch),
       onUndo: () => ctx.emitMutation(ctx.annotations.undo(ctx.engine)),
       onRedo: () => ctx.emitMutation(ctx.annotations.redo(ctx.engine)),
       onDeleteSelected: () => ctx.emitMutation(ctx.annotations.removeSelected(ctx.engine)),
