@@ -28,12 +28,13 @@ export function pickFormatSection(
     for (const sec of sections) {
       const matched = matchCondition(sec, num);
       if (matched === true) {
-        return { section: sec, negativeHandledBySection: true, matchedCondition: true };
+        const hasExplicitNeg = /^\s*(?:\[[^\]]*\]\s*)*(?:-|\()/.test(sec);
+        return { section: sec, negativeHandledBySection: hasExplicitNeg, matchedCondition: true };
       }
     }
     const fallback = sections.find((s) => !COND_RE.test(s));
     if (fallback !== undefined) {
-      return { section: fallback, negativeHandledBySection: num < 0, matchedCondition: false };
+      return { section: fallback, negativeHandledBySection: false, matchedCondition: false };
     }
     return { section: "", negativeHandledBySection: true, matchedCondition: false };
   }

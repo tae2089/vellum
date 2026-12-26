@@ -40,6 +40,7 @@ import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from ".
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
 import { formatXlsxNumber, parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
+import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
 import type {
   XlsxCell,
   XlsxCellRawType,
@@ -62,16 +63,27 @@ function parseCellBlock(
   const { row, col } = parseCellRef(refAttr);
   const tAttr = getXmlAttr(header, "t");
   const rawType: XlsxCellRawType =
-    tAttr === "s" || tAttr === "b" || tAttr === "str" || tAttr === "inlineStr" ? tAttr : "n";
+    tAttr === "s" || tAttr === "b" || tAttr === "str" || tAttr === "inlineStr" || tAttr === "d"
+      ? tAttr
+      : "n";
   const sAttr = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
   const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
   const formulaBlock = matchTagBlocks(body, "f")[0];
   const rawValue = resolveCellValue(rawType, body, sharedStrings);
-  const rawNumeric = rawType === "n" && rawValue ? Number(rawValue) : Number.NaN;
+  const dateSerial = rawType === "d" ? parseIsoDateToSerial(rawValue, date1904) : null;
+  const rawNumeric =
+    rawType === "n" && rawValue ? Number(rawValue) : dateSerial !== null ? dateSerial : Number.NaN;
   const value =
     rawType === "n"
       ? formatXlsxNumber(rawValue, style?.numFmtId, styles.customFormats, date1904)
-      : rawValue;
+      : dateSerial !== null
+        ? formatXlsxNumber(
+            String(dateSerial),
+            style?.numFmtId ?? 14,
+            styles.customFormats,
+            date1904,
+          )
+        : rawValue;
   return {
     row,
     col,

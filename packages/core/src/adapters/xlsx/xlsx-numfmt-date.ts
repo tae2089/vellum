@@ -57,7 +57,7 @@ function readQuotedOrEscaped(section: string, i: number): { text: string; next: 
 
 function readDateWordToken(section: string, i: number): { token: DateToken; next: number } {
   const slice = section.slice(i);
-  const ampm = /^(?:AM\/PM|am\/pm|A\/P|a\/p)/.exec(slice);
+  const ampm = /^(?:오전\/오후|AM\/PM|am\/pm|A\/P|a\/p)/.exec(slice);
   if (ampm?.[0]) {
     return {
       token: { kind: "code", raw: ampm[0], lower: ampm[0].toLowerCase() },
@@ -82,7 +82,7 @@ function readDateWordToken(section: string, i: number): { token: DateToken; next
   return { token: { kind: "lit", text: ch }, next: i + 1 };
 }
 
-function tokenizeDateFormat(section: string): DateToken[] {
+function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
   const tokens: DateToken[] = [];
   let i = 0;
   while (i < section.length) {
@@ -90,6 +90,11 @@ function tokenizeDateFormat(section: string): DateToken[] {
     if (ch === "[") {
       const end = section.indexOf("]", i + 1);
       if (end >= 0) {
+        const raw = section.slice(i, end + 1);
+        const lower = raw.toLowerCase();
+        if (keepElapsed && /^\[(?:h+|m+|s+)\]$/.test(lower)) {
+          tokens.push({ kind: "code", raw, lower });
+        }
         i = end + 1;
         continue;
       }
@@ -132,13 +137,15 @@ function formatMonthOrMinute(
   min: number,
 ): string {
   if (isMinute) return tok.length >= 2 ? pad2(min) : String(min);
-  if (tok.length >= 4) return MONTH_LONG[monthIdx] ?? "";
+  if (tok.length >= 5) return (MONTH_LONG[monthIdx] ?? "").slice(0, 1);
+  if (tok.length === 4) return MONTH_LONG[monthIdx] ?? "";
   if (tok.length === 3) return MONTH_SHORT[monthIdx] ?? "";
   if (tok.length === 2) return pad2(monthIdx + 1);
   return String(monthIdx + 1);
 }
 
 function formatAmPm(raw: string, lower: string, hour24: number): string | null {
+  if (lower === "오전/오후") return hour24 < 12 ? "오전" : "오후";
   if (lower !== "am/pm" && lower !== "a/p") return null;
   const label = lower === "am/pm" ? (hour24 < 12 ? "AM" : "PM") : hour24 < 12 ? "A" : "P";
   return raw === lower ? label.toLowerCase() : label;
@@ -186,21 +193,96 @@ function formatSingleDateToken(
   return formatDayOrAmPm(tok, dt) ?? raw;
 }
 
-function formatElapsedTime(serial: number, lowerSection: string): string {
-  const totalSec = Math.round(Math.abs(serial) * 86_400);
-  const sign = serial < 0 ? "-" : "";
-  const totalHours = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (/\[h+\]/.test(lowerSection)) {
-    return lowerSection.includes(":ss")
-      ? `${sign}${totalHours}:${pad2(mins)}:${pad2(secs)}`
-      : `${sign}${totalHours}:${pad2(mins)}`;
+function computeElapsedParts(
+  absSec: number,
+  tokens: DateToken[],
+): { wholeSec: number; fracVal: number; fracDigits: number } {
+  const fracTok = tokens.find((t) => t.kind === "code" && t.lower.startsWith(".0"));
+  if (fracTok?.kind === "code") {
+    const fracDigits = Math.max(1, Math.min(3, fracTok.lower.length - 1));
+    const scale = 10 ** fracDigits;
+    const total = Math.round(absSec * scale);
+    return { wholeSec: Math.floor(total / scale), fracVal: total % scale, fracDigits };
   }
-  if (/\[m+\]/.test(lowerSection)) {
-    return `${sign}${Math.floor(totalSec / 60)}:${pad2(secs)}`;
+  const hasSec = tokens.some(
+    (t) => t.kind === "code" && (t.lower.startsWith("s") || t.lower.startsWith("[s")),
+  );
+  if (hasSec) return { wholeSec: Math.round(absSec), fracVal: 0, fracDigits: 0 };
+  const hasMin = tokens.some(
+    (t) => t.kind === "code" && (t.lower.startsWith("m") || t.lower.startsWith("[m")),
+  );
+  if (hasMin) return { wholeSec: Math.round(absSec / 60) * 60, fracVal: 0, fracDigits: 0 };
+  return { wholeSec: Math.round(absSec / 3600) * 3600, fracVal: 0, fracDigits: 0 };
+}
+
+function formatElapsedToken(
+  lower: string,
+  wholeSec: number,
+  fracVal: number,
+  fracDigits: number,
+  hasBracketH: boolean,
+): string {
+  if (lower.startsWith(".0")) {
+    return `.${String(fracVal).padStart(fracDigits, "0")}`;
   }
-  return `${sign}${totalSec}`;
+  if (/^\[h+\]$/.test(lower)) {
+    return String(Math.floor(wholeSec / 3600)).padStart(lower.length - 2, "0");
+  }
+  if (/^\[m+\]$/.test(lower)) {
+    return String(Math.floor(wholeSec / 60)).padStart(lower.length - 2, "0");
+  }
+  if (/^\[s+\]$/.test(lower)) {
+    return String(wholeSec).padStart(lower.length - 2, "0");
+  }
+  if (lower.startsWith("h")) {
+    const val = Math.floor(wholeSec / 3600) % 24;
+    return lower.length >= 2 ? pad2(val) : String(val);
+  }
+  if (lower.startsWith("m")) {
+    const val = hasBracketH ? Math.floor((wholeSec % 3600) / 60) : Math.floor(wholeSec / 60) % 60;
+    return lower.length >= 2 ? pad2(val) : String(val);
+  }
+  if (lower.startsWith("s")) {
+    const val = wholeSec % 60;
+    return lower.length >= 2 ? pad2(val) : String(val);
+  }
+  return lower;
+}
+
+function formatElapsedTime(serial: number, code: string): string {
+  const tokens = tokenizeDateFormat(code, true);
+  const { wholeSec, fracVal, fracDigits } = computeElapsedParts(Math.abs(serial) * 86_400, tokens);
+  const hasBracketH = tokens.some((t) => t.kind === "code" && /^\[h+\]$/.test(t.lower));
+  const body = tokens
+    .map((tok) =>
+      tok.kind === "lit"
+        ? tok.text
+        : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits, hasBracketH),
+    )
+    .join("");
+  return serial < 0 ? `-${body}` : body;
+}
+
+/** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
+export function parseIsoDateToSerial(rawValue: string, date1904: boolean): number | null {
+  const m =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z)?)?$/i.exec(
+      rawValue.trim(),
+    );
+  if (!m) return null;
+  const ms = m[7] ? Number.parseInt(m[7].padEnd(3, "0").slice(0, 3), 10) : 0;
+  const utcMs = Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4] ?? "0"),
+    Number(m[5] ?? "0"),
+    Number(m[6] ?? "0"),
+    ms,
+  );
+  if (date1904) return (utcMs - Date.UTC(1904, 0, 1)) / 86_400_000;
+  const days = (utcMs - Date.UTC(1900, 0, 1)) / 86_400_000 + 1;
+  return days >= 60 ? days + 1 : days;
 }
 
 /**
@@ -210,7 +292,7 @@ function formatElapsedTime(serial: number, lowerSection: string): string {
 export function formatExcelDate(serial: number, code: string, date1904: boolean): string {
   const lowerBracket = code.toLowerCase();
   if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
-    return formatElapsedTime(serial, lowerBracket);
+    return formatElapsedTime(serial, code);
   }
   const epochMs = date1904
     ? Date.UTC(1904, 0, 1) + Math.round(serial * 86_400_000)
@@ -218,7 +300,8 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
   const dt = new Date(epochMs);
   const tokens = tokenizeDateFormat(code);
   const hasAmPm = tokens.some(
-    (t) => t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p"),
+    (t) =>
+      t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p" || t.lower === "오전/오후"),
   );
   return tokens
     .map((tok, idx) =>

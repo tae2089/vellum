@@ -1,6 +1,6 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 
-export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr";
+export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d";
 
 export interface XlsxBorderSide {
   style: string;
