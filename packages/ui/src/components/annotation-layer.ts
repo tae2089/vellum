@@ -75,6 +75,7 @@ function renderAnnotationItem(
         return html`
           <div
             class="annot-item annot-highlight ${selectedClass}"
+            tabindex="-1"
             data-annot-id=${annot.id}
             data-annot-type="highlight"
             style="${rectCss(display)};background:${toRgba(annot.color)};"
@@ -93,6 +94,7 @@ function renderAnnotationItem(
         return html`
           <div
             class="annot-item ${cls} ${selectedClass}"
+            tabindex="-1"
             data-annot-id=${annot.id}
             data-annot-type=${type}
             style="${rectCss(display)};color:${toRgba(annot.color)};"

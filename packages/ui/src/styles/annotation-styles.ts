@@ -55,6 +55,8 @@ export const annotationStyles = css`
     outline: 2px dashed var(--vellum-accent);
     outline-offset: 2px;
   }
+  .text-layer ~ .annotation-layer[data-tool="select"]
+    :is(.annot-highlight, .annot-underline, .annot-strikeout) { pointer-events: none; }
 
   .annot-highlight {
     border-radius: 2px;
