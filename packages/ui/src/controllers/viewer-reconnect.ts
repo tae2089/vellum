@@ -1,4 +1,5 @@
-import { type Annotation, getMessages, type ViewerState } from "@vellum/core";
+import { type Annotation, getMessages, VellumError, type ViewerState } from "@vellum/core";
+import { dispatchViewerError } from "./load-failure.js";
 import type { ViewerMountHost, ViewerMountRuntime } from "./viewer-connect.js";
 import { inheritRecoveryFlag, restoreTabViewport } from "./workspace-tab-snapshot.js";
 
@@ -47,15 +48,10 @@ export async function captureReconnect(
 }
 
 function reportLostEdits(host: ViewerMountHost): void {
-  host.dispatchEvent(
-    new CustomEvent("viewer-error", {
-      bubbles: true,
-      composed: true,
-      detail: {
-        code: "PAGE_OPERATION_FAILED",
-        message: getMessages(host.locale).ui.reconnectEditsLost,
-      },
-    }),
+  dispatchViewerError(
+    host,
+    host.locale,
+    new VellumError("PAGE_OPERATION_FAILED", getMessages(host.locale).ui.reconnectEditsLost),
   );
 }
 

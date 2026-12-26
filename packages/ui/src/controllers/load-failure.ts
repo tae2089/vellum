@@ -1,5 +1,6 @@
 import {
   type DocumentSource,
+  formatDiagnosticSummary,
   formatErrorMessage,
   getMessages,
   sanitizeDisplayName,
@@ -52,6 +53,19 @@ export function loadFailureReason(err: unknown): Pick<LoadFailure, "code" | "too
 export function viewerErrorDetail(err: unknown) {
   const { message, code } = toVellumError(err);
   return { message, code };
+}
+
+/** Keep a diagnostic on the originating element. Only the legacy event carries raw text. */
+export function dispatchViewerError(host: EventTarget, locale: VellumLocale, error: unknown): void {
+  const summary = formatDiagnosticSummary(error, locale === "ko" ? "ko" : "en", formatErrorMessage);
+  host.dispatchEvent(new CustomEvent("viewer-diagnostic", { detail: Object.freeze(summary) }));
+  host.dispatchEvent(
+    new CustomEvent("viewer-error", {
+      detail: viewerErrorDetail(error),
+      bubbles: true,
+      composed: true,
+    }),
+  );
 }
 
 /** Recompute the visible reason on locale changes without storing the original source or error. */

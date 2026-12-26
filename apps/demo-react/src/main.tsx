@@ -1,6 +1,7 @@
 import { VellumViewer } from "@vellum/react";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { Diagnostics } from "./diagnostics";
 
 function App() {
   return (
@@ -20,10 +21,9 @@ function App() {
 }
 
 const rootEl = document.getElementById("root");
+const showDiagnostics = new URLSearchParams(location.search).get("diagnostics") === "1";
 if (rootEl) {
   createRoot(rootEl).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
+    <React.StrictMode>{showDiagnostics ? <Diagnostics /> : <App />}</React.StrictMode>,
   );
 }
