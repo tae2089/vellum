@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { toVellumError, VellumError, type VellumErrorCode } from "../src/errors.js";
+import {
+  formatDiagnosticSummary,
+  toVellumError,
+  VellumError,
+  type VellumErrorCode,
+} from "../src/errors.js";
 import { enMessages, formatErrorMessage, getMessages, koMessages } from "../src/i18n.js";
 
 const ALL_ERROR_CODES: VellumErrorCode[] = [
@@ -13,6 +18,7 @@ const ALL_ERROR_CODES: VellumErrorCode[] = [
   "INVALID_PAGE_INDEX",
   "RENDER_FAILED",
   "INVALID_REGEX",
+  "REGEX_LIMIT_EXCEEDED",
   "SEARCH_FAILED",
   "ANNOTATION_FAILED",
   "XFDF_IMPORT_FAILED",
@@ -57,6 +63,26 @@ describe("VellumError and i18n", () => {
       expect(formatErrorMessage(code, "en")).toBe(enMessages.errors[code]);
     }
   });
+
+  it.each(["ko", "en"] as const)(
+    "uses the safe %s search limit message for SDK diagnostics (#1484)",
+    (locale) => {
+      const code = "REGEX_LIMIT_EXCEEDED";
+      const error = new VellumError(code, "internal search diagnostic", {
+        cause: new Error("internal cause"),
+        details: { query: "placeholder" },
+      });
+      const { ui, errors } = getMessages(locale);
+      expect(errors[code]).toBe(ui.regexLimitExceeded);
+      expect(errors[code]).not.toBe(errors.INVALID_REGEX);
+      expect(errors[code]).not.toBe(errors.SEARCH_FAILED);
+      expect(formatDiagnosticSummary(error, locale, formatErrorMessage)).toEqual({
+        code,
+        locale,
+        message: ui.regexLimitExceeded,
+      });
+    },
+  );
 
   it("explains when edits could not be restored after reconnecting (#1264)", () => {
     expect(getMessages("ko").ui.reconnectEditsLost).toBe(

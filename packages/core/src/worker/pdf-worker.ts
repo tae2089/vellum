@@ -200,7 +200,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "search": {
-        const result = runtime.search(request.query, request.options);
+        const result = await runtime.search(request.query, request.options);
         workerSelf.postMessage({ id: request.id, ok: true, type: "search", result });
         return;
       }

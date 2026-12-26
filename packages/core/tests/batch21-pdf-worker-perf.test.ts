@@ -287,7 +287,7 @@ describe("Phase 31 Batch 21 — Core PDF Worker, Rendering & Streaming Perf", ()
     expect(transferred).toBe(callerBuf.buffer);
   });
 
-  it("#392: reads page text in bulk and groups Rust index hits by page to avoid duplicate page loads", () => {
+  it("#392: reads page text in bulk and groups Rust index hits by page to avoid duplicate page loads", async () => {
     const { pdfium, loadPageCalls } = makeFakePdfium({ pageCount: 2 });
     const bulk = readTextPageBulkString(pdfium, 1200);
     expect(bulk).toBe("한글ABC");
@@ -308,7 +308,7 @@ describe("Phase 31 Batch 21 — Core PDF Worker, Rendering & Streaming Perf", ()
     } as unknown as VellumCoreModule;
 
     loadPageCalls.length = 0;
-    const res = searchWithRustIndex(
+    const res = await searchWithRustIndex(
       pdfium,
       101,
       core,

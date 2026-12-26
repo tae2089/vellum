@@ -155,10 +155,19 @@ function createSearchRuntimeHarness() {
 }
 
 describe("PdfiumRuntime search index invalidation (#171, #172)", () => {
-  it("re-indexes pages after invalidation on page delete/move (#171)", () => {
+  it("discards stale regex ranges before accessing PDFium after an edit (#1484)", async () => {
+    const { runtime } = createSearchRuntimeHarness();
+    const pending = runtime.search("beta", { regex: true });
+    runtime.invalidateSearchIndex([1]);
+    await expect(pending).rejects.toMatchObject({ code: "SEARCH_FAILED" });
+    const retry = await runtime.search("beta", { regex: true });
+    expect(retry.matches.map((m) => m.pageIndex)).toEqual([1]);
+  });
+
+  it("re-indexes pages after invalidation on page delete/move (#171)", async () => {
     const { runtime, core, setPageTexts } = createSearchRuntimeHarness();
 
-    const before = runtime.search("beta", { wholeWord: true });
+    const before = await runtime.search("beta", { wholeWord: true });
     expect(before.matches.map((m) => m.pageIndex)).toEqual([1]);
 
     // Simulate deleting page 0 ("alpha unique") -> "beta second" moves to page 0
@@ -167,27 +176,27 @@ describe("PdfiumRuntime search index invalidation (#171, #172)", () => {
     runtime.refreshDocumentInfo();
 
     expect(core._vellum_rs_index_clear).toHaveBeenCalledTimes(1);
-    const afterWhole = runtime.search("beta", { wholeWord: true });
+    const afterWhole = await runtime.search("beta", { wholeWord: true });
     expect(afterWhole.matches.map((m) => m.pageIndex)).toEqual([0]);
 
-    const afterRegex = runtime.search("beta\\s+second", { regex: true });
+    const afterRegex = await runtime.search("beta\\s+second", { regex: true });
     expect(afterRegex.matches.map((m) => m.pageIndex)).toEqual([0]);
-    expect(runtime.search("alpha", { wholeWord: true }).matches).toEqual([]);
+    expect((await runtime.search("alpha", { wholeWord: true })).matches).toEqual([]);
   });
 
-  it("clears stale page index after redaction so redacted words are not matched (#172)", () => {
+  it("clears stale page index after redaction so redacted words are not matched (#172)", async () => {
     const { runtime, setPageTexts } = createSearchRuntimeHarness();
 
-    expect(runtime.search("unique", { wholeWord: true }).matches).toHaveLength(1);
+    expect((await runtime.search("unique", { wholeWord: true })).matches).toHaveLength(1);
 
     // Simulate redaction removing "unique" from page 0 while keeping "alpha"
     setPageTexts(["alpha       ", "beta second"]);
     runtime.invalidateSearchIndex([0]);
 
-    expect(runtime.search("unique", { wholeWord: true }).matches).toEqual([]);
-    expect(runtime.search("unique", { regex: true }).matches).toEqual([]);
-    expect(runtime.search("alpha", { wholeWord: true }).matches.map((m) => m.pageIndex)).toEqual([
-      0,
-    ]);
+    expect((await runtime.search("unique", { wholeWord: true })).matches).toEqual([]);
+    expect((await runtime.search("unique", { regex: true })).matches).toEqual([]);
+    expect(
+      (await runtime.search("alpha", { wholeWord: true })).matches.map((m) => m.pageIndex),
+    ).toEqual([0]);
   });
 });

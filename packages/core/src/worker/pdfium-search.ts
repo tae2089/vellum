@@ -317,6 +317,7 @@ export function collectCharRangesRectsForPage(
   docHandle: number,
   pageInfo: PageInfo,
   ranges: Array<{ startIndex: number; count: number }>,
+  check?: () => void,
 ): NormalizedRect[][] {
   if (ranges.length === 0) return [];
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
@@ -328,9 +329,10 @@ export function collectCharRangesRectsForPage(
   }
   const rectPtr = checkedMalloc(pdfium, 32, "search match rect");
   try {
-    return ranges.map((r) =>
-      collectMatchRects(pdfium, page, textPage, r.startIndex, r.count, rectPtr, pageInfo),
-    );
+    return ranges.map((r, index) => {
+      if (index % 64 === 0) check?.();
+      return collectMatchRects(pdfium, page, textPage, r.startIndex, r.count, rectPtr, pageInfo);
+    });
   } finally {
     pdfium._free(rectPtr);
     pdfium._FPDFText_ClosePage(textPage);

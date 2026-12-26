@@ -8,15 +8,14 @@ import type {
   PageLink,
   PageTextContent,
   RenderOptions,
-  SearchMatch,
   SearchOptions,
   SearchResult,
   TextSpan,
 } from "../../types.js";
 import { initOfficeWasmOffThread, parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
-import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildPptxSlideLinks } from "./pptx-links.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
@@ -141,15 +140,12 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildOfficeSearchRegex(query, options);
-    if (!regex) return { query, matches: [] };
-    const matches: SearchMatch[] = [];
-    for (let i = 0; i < this.slideTexts.length; i++) {
-      const state = this.slideTexts[i];
-      if (!state) continue;
-      matches.push(...findPageTextMatches(i, state.fullText, state.spans, regex));
-    }
-    return { query, matches };
+    return searchOfficePages(
+      query,
+      options,
+      () => this.slideTexts,
+      (page) => page,
+    );
   }
 
   dispose(): void {

@@ -1,5 +1,8 @@
 import type { VellumMessages } from "./i18n.js";
 
+const regexLimitExceeded =
+  "Regex search exceeded safety limits. Simplify the pattern and try again.";
+
 export const enMessages: VellumMessages = {
   // biome-ignore-start lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE
   errors: {
@@ -14,6 +17,7 @@ export const enMessages: VellumMessages = {
     INVALID_PAGE_INDEX: "Invalid page index.",
     RENDER_FAILED: "Failed to render page.",
     INVALID_REGEX: "Invalid regular expression.",
+    REGEX_LIMIT_EXCEEDED: regexLimitExceeded,
     SEARCH_FAILED: "Search failed.",
     ANNOTATION_FAILED: "Failed to process annotation operation.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
@@ -235,7 +239,7 @@ export const enMessages: VellumMessages = {
     keyboardShortcuts: "Keyboard Shortcuts",
     addTimecodeNote: "Add Note at Timecode",
     mediaPlay: "Play",
-    regexLimitExceeded: "Regex search exceeded safety limits. Simplify the pattern and try again.",
+    regexLimitExceeded,
     signatureWeakKey: "Weak signing key",
     signatureRevocationNotChecked: "Revocation not checked",
     signatureRevocationUnknown: "Revocation status unknown",

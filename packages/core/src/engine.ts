@@ -25,6 +25,7 @@ import {
 import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
+import { validateRegexPattern } from "./regex-limits.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -215,6 +216,7 @@ export class VellumEngine {
   }
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    if (options?.regex) validateRegexPattern(query);
     if (!query.trim() || !this.activeAdapter.search) return { query, matches: [] };
     return this.activeAdapter.search(query, options);
   }

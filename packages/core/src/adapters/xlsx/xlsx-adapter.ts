@@ -9,15 +9,14 @@ import type {
   PageLink,
   PageTextContent,
   RenderOptions,
-  SearchMatch,
   SearchOptions,
   SearchResult,
   TextSpan,
 } from "../../types.js";
 import { initOfficeWasmOffThread, parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
-import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
 import {
@@ -294,16 +293,12 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    const regex = buildOfficeSearchRegex(query, options);
-    if (!regex) return { query, matches: [] };
-    const matches: SearchMatch[] = [];
-    for (let i = 0; i < this.pages.length; i++) {
-      const page = this.pages[i];
-      if (!page) continue;
-      const { fullText, spans } = this.ensurePageBuilt(page, i);
-      matches.push(...findPageTextMatches(i, fullText, spans, regex));
-    }
-    return { query, matches };
+    return searchOfficePages(
+      query,
+      options,
+      () => this.pages,
+      (page, i) => this.ensurePageBuilt(page, i),
+    );
   }
 
   dispose(): void {
