@@ -22,7 +22,7 @@ describe("SearchController race safety (#283)", () => {
     const onMatch = vi.fn();
 
     controller.setQuery("first");
-    const run = controller.execute(engine, onUpdate, onMatch);
+    const run = controller.execute(engine, onUpdate, onMatch, "last");
 
     controller.setQuery("second");
     resolveFirst({ query: "first", matches: [{ pageIndex: 0, rects: [] }] });
@@ -41,5 +41,20 @@ describe("SearchController race safety (#283)", () => {
     expect(controller.query).toBe("second");
     expect(controller.matches).toHaveLength(1);
     expect(onMatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates only once to the last match when searching backwards (#1243)", async () => {
+    const matches = [
+      { pageIndex: 0, rects: [] },
+      { pageIndex: 2, rects: [] },
+    ];
+    const engine = { search: vi.fn().mockResolvedValue({ query: "page", matches }) };
+    const controller = new SearchController();
+    const onMatch = vi.fn();
+    controller.setQuery("page");
+    await controller.execute(engine as unknown as VellumEngine, vi.fn(), onMatch, "last");
+    expect(onMatch.mock.calls).toEqual([[matches[1]]]);
+    expect(controller.activeIndex).toBe(1);
+    expect(controller.nextMatch()).toBe(matches[0]);
   });
 });

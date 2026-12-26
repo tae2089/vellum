@@ -29,6 +29,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       props.onClose();
       return;
     }
@@ -46,44 +47,48 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
 
   return html`
     <div class="search-bar" part="search-bar" role="search" aria-label=${messages.search}>
-      <input
-        class="search-input"
-        type="text"
-        .value=${query}
-        placeholder=${messages.searchPlaceholder}
-        aria-label=${messages.searchPlaceholder}
-        @input=${(e: Event) => props.onQueryChange((e.target as HTMLInputElement).value)}
-        @keydown=${handleKeyDown}
-      />
-      <button
-        class=${props.wholeWord ? "active-toggle" : ""}
-        data-action="toggle-whole-word"
-        aria-pressed=${props.wholeWord ? "true" : "false"}
-        @click=${props.onToggleWholeWord}
-      >
-        ${messages.wholeWord}
-      </button>
-      <button
-        class=${props.regex ? "active-toggle" : ""}
-        data-action="toggle-regex"
-        aria-pressed=${props.regex ? "true" : "false"}
-        @click=${props.onToggleRegex}
-      >
-        ${messages.regex}
-      </button>
-      <button @click=${props.onSubmitSearch}>${messages.search}</button>
-      <span class="search-count" role="status" aria-live="polite">${countText}</span>
-      <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
-      <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
-      <button
-        class="danger-btn"
-        data-action="redact-matches"
-        ?disabled=${total === 0 || Boolean(props.readOnly)}
-        @click=${props.onRedactMatches}
-      >
-        ${messages.redactAllMatches}
-      </button>
-      <button @click=${props.onClose}>${messages.close}</button>
+      <div class="search-query">
+        <input
+          class="search-input"
+          type="text"
+          .value=${query}
+          placeholder=${messages.searchPlaceholder}
+          aria-label=${messages.searchPlaceholder}
+          @input=${(e: Event) => props.onQueryChange((e.target as HTMLInputElement).value)}
+          @keydown=${handleKeyDown}
+        />
+        <button
+          class=${props.wholeWord ? "active-toggle" : ""}
+          data-action="toggle-whole-word"
+          aria-pressed=${props.wholeWord ? "true" : "false"}
+          @click=${props.onToggleWholeWord}
+        >
+          ${messages.wholeWord}
+        </button>
+        <button
+          class=${props.regex ? "active-toggle" : ""}
+          data-action="toggle-regex"
+          aria-pressed=${props.regex ? "true" : "false"}
+          @click=${props.onToggleRegex}
+        >
+          ${messages.regex}
+        </button>
+        <button @click=${props.onSubmitSearch}>${messages.search}</button>
+      </div>
+      <div class="search-actions">
+        <span class="search-count" role="status" aria-live="polite">${countText}</span>
+        <button ?disabled=${total === 0} @click=${props.onPrev}>${messages.prev}</button>
+        <button ?disabled=${total === 0} @click=${props.onNext}>${messages.next}</button>
+        <button
+          class="danger-btn"
+          data-action="redact-matches"
+          ?disabled=${total === 0 || Boolean(props.readOnly)}
+          @click=${props.onRedactMatches}
+        >
+          ${messages.redactAllMatches}
+        </button>
+        <button @click=${props.onClose}>${messages.close}</button>
+      </div>
     </div>
   `;
 }

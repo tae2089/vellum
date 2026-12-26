@@ -89,7 +89,7 @@ export interface ViewerShellHost {
   extractPage: (pageIndex: number) => void;
   onZoomChange?: (delta: number) => void;
   redactMatches: () => void;
-  runSearch: () => Promise<void>;
+  runSearch: (startAt?: "first" | "last") => Promise<void>;
   focusSearchMatch: (match: SearchMatch | null) => void;
   closeSearch: () => void;
   openSignatureModal: () => void;
@@ -210,6 +210,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.requestUpdate();
     },
     onSearchPrev: () => {
+      if (!host.search.total) return void host.runSearch("last");
       host.focusSearchMatch(host.search.prevMatch());
       host.requestUpdate();
     },

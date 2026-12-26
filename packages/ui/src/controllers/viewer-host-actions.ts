@@ -19,6 +19,7 @@ import type { UiCustomizationRegistry } from "./ui-customization.js";
 import { createViewerShellActions, type ViewerShellActions } from "./viewer-actions.js";
 import { closeViewerSignatureModal, createViewerAnnotHandlers } from "./viewer-annot-lifecycle.js";
 import { buildViewerPropsFromState } from "./viewer-shell-props.js";
+import { restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
 export interface ViewerRenderSnapshot {
@@ -166,6 +167,7 @@ export function buildKeyDownContext(
     onOpenSearch: () => patch({ searchOpen: true }),
     onCloseSignatureModal: () => closeViewerSignatureModal(annotations, patch, requestUpdate),
     onCloseSearch: () => {
+      if (event.composedPath().includes(host)) restoreSearchFocus(renderRoot);
       patch({ searchOpen: false });
       search.clear();
     },

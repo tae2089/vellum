@@ -46,11 +46,23 @@ export function computeFitZoom(
     : computeFitWidthZoom(root, page, rotation);
 }
 
-export function focusSearchInput(root: ParentNode): void {
+const searchOrigins = new WeakMap<HTMLInputElement, HTMLElement>();
+
+export function focusSearchInput(root: ParentNode, fromToolbar = false): void {
   const input = root.querySelector<HTMLInputElement>(".search-input");
   if (!input) return;
+  const origin = fromToolbar ? null : root.querySelector<HTMLElement>(":focus");
+  if (origin && !origin.closest(".search-bar")) searchOrigins.set(input, origin);
   input.focus();
   input.select();
+}
+
+export function restoreSearchFocus(root: ParentNode): void {
+  const input = root.querySelector<HTMLInputElement>(".search-input");
+  const origin = input && searchOrigins.get(input);
+  const toggle = root.querySelector<HTMLButtonElement>('[data-action="toggle-search"]');
+  if (origin?.isConnected && !origin.matches(":disabled")) origin.focus();
+  else toggle?.focus();
 }
 
 /**

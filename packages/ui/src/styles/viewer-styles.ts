@@ -238,7 +238,9 @@ export const viewerStyles = css`
   }
 
   .search-bar {
+    container: search / inline-size;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     padding: 6px 12px;
@@ -247,8 +249,17 @@ export const viewerStyles = css`
     flex-shrink: 0;
   }
 
+  .search-query, .search-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: inherit;
+    min-width: 0;
+  }
+
   .search-input {
     width: 220px;
+    min-width: 0;
     height: 28px;
     padding: 0 8px;
     border-radius: 6px;
@@ -260,6 +271,7 @@ export const viewerStyles = css`
 
   .search-count {
     min-width: 56px;
+    white-space: nowrap;
     font-size: 12px;
     color: var(--vellum-text-muted);
     text-align: center;
