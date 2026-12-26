@@ -265,6 +265,12 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
     }
   }
 
+  // Publish the new capacity before a caller awaiting enqueue() can submit more work.
+  private releaseSlot(slot: WorkerSlot<TWorker>): void {
+    slot.busy = false;
+    this.pump();
+  }
+
   private runSlot(slot: WorkerSlot<TWorker>, task: QueuedTask<TWorker>): void {
     slot.busy = true;
     Promise.resolve()
@@ -272,15 +278,13 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
       .then(
         (result) => {
           this.completedCount += 1;
+          this.releaseSlot(slot);
           task.resolve(result);
         },
         (err) => {
+          this.releaseSlot(slot);
           task.reject(err);
         },
-      )
-      .finally(() => {
-        slot.busy = false;
-        this.pump();
-      });
+      );
   }
 }
