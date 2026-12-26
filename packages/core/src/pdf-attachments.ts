@@ -1,3 +1,10 @@
+import {
+  attachmentDictionary,
+  attachmentFields,
+  attachmentReference,
+  attachmentValue,
+  type PdfObjectMap,
+} from "./pdf-attachment-values.js";
 import { zlibInflateAsync } from "./pdf-flate.js";
 import {
   hasPdfByteToken,
@@ -82,20 +89,16 @@ function parsePdfLiteralBytes(dict: string, openParenIdx: number): Uint8Array {
   return new Uint8Array(out);
 }
 
-function readPdfStringField(dict: string, key: string): string {
-  const keyMatch = new RegExp(`/${key}\\s*([(<])`).exec(dict);
-  if (!keyMatch?.[1]) return "";
-  const tokenIdx = keyMatch.index + keyMatch[0].length - 1;
-  if (keyMatch[1] === "(") {
-    const bytes = parsePdfLiteralBytes(dict, tokenIdx);
-    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+function readPdfString(value: string): string {
+  if (value.startsWith("(") && value.endsWith(")")) {
+    const bytes = parsePdfLiteralBytes(value, 0);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
       return new TextDecoder("utf-16be").decode(bytes.subarray(2));
     }
     return decodeRawLatin1(bytes);
   }
-  const closeIdx = dict.indexOf(">", tokenIdx + 1);
-  if (closeIdx === -1) return "";
-  return decodeHexString(dict.slice(tokenIdx + 1, closeIdx));
+  if (/^<[0-9a-fA-F\s]*>$/.test(value)) return decodeHexString(value.slice(1, -1));
+  return "";
 }
 
 function decodePdfName(raw: string): string {
@@ -145,44 +148,60 @@ async function decodeAttachmentStream(
   return { data: rawBytes, compressed: true };
 }
 
-async function parseSingleAttachment(
+interface AttachmentSource {
+  meta: PdfAttachmentMeta;
+  header: string;
+  payload: Uint8Array;
+}
+
+function attachmentSource(
   obj: ParsedIndirectObject,
-  objMap: ReadonlyMap<number, ParsedIndirectObject>,
-  maxBytes: number,
-): Promise<PdfAttachment | null> {
+  objects: PdfObjectMap,
+): AttachmentSource | null {
   if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
-  const body = decodeRawLatin1(obj.bodyBytes);
-  if (!body.includes("/Filespec") && !body.includes("/EF")) return null;
-  const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
-  if (!efMatch?.[1]) return null;
-  const streamObjNum = Number.parseInt(efMatch[1], 10);
-  const streamObj = objMap.get(streamObjNum);
-  const split = streamObj ? splitObjectStream(streamObj.bodyBytes) : null;
-  if (!streamObj || !split) return null;
-  const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
-  const rawBytes = streamObj.bodyBytes.slice(split.dataStart, split.dataEnd);
-  const fileName =
-    readPdfStringField(body, "UF") ||
-    readPdfStringField(body, "F") ||
-    `attachment-${streamObjNum}.bin`;
-  const description = readPdfStringField(body, "Desc");
-  const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
-  const mimeType = subtypeMatch?.[1] ? decodePdfName(subtypeMatch[1]) : "application/octet-stream";
-  const { data, compressed, skippedReason } = await decodeAttachmentStream(
-    header,
-    rawBytes,
-    maxBytes,
-  );
+  const spec = attachmentFields(attachmentDictionary(obj));
+  const embedded = attachmentFields(attachmentValue(spec.get("EF"), objects));
+  const stream =
+    attachmentReference(embedded.get("UF"), objects) ??
+    attachmentReference(embedded.get("F"), objects);
+  if (!stream) return null;
+  const header = attachmentDictionary(stream);
+  const fields = attachmentFields(header);
+  const length = attachmentValue(fields.get("Length"), objects);
+  // Never offer a prefix as a successful extraction when the declared length
+  // is missing or unreadable. The encoded length includes any payload EOL.
+  if (!/^\+?\d{1,10}$/.test(length)) return null;
+  const split = splitObjectStream(stream.bodyBytes, Number(length));
+  if (!split) return null;
+  const text = (key: string) => readPdfString(attachmentValue(spec.get(key), objects));
+  const subtype = fields.get("Subtype");
+  const payload = stream.bodyBytes.subarray(split.dataStart, split.dataEnd);
   return {
-    id: `att-${streamObjNum}`,
-    fileName,
-    mimeType,
-    size: data.byteLength,
-    description,
-    data,
-    compressed,
-    ...(skippedReason ? { skippedReason } : {}),
+    meta: {
+      id: `att-${stream.objectNumber}`,
+      fileName: text("UF") || text("F") || `attachment-${stream.objectNumber}.bin`,
+      description: text("Desc"),
+      mimeType: subtype?.startsWith("/")
+        ? decodePdfName(subtype.slice(1))
+        : "application/octet-stream",
+      compressedSize: payload.byteLength,
+      compressed: parseStreamFilters(header).length > 0,
+    },
+    header,
+    payload,
   };
+}
+
+function* attachmentSources(bytes: Uint8Array): Generator<AttachmentSource> {
+  if (hasTrailerEncryptBytes(bytes)) return;
+  // The Filespec may be inside a compressed object stream (#887).
+  if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return;
+  const objects = new Map<number, ParsedIndirectObject>();
+  for (const obj of parseAllPdfObjects(bytes)) objects.set(obj.objectNumber, obj);
+  for (const obj of objects.values()) {
+    const source = attachmentSource(obj, objects);
+    if (source) yield source;
+  }
 }
 
 /**
@@ -194,24 +213,21 @@ export async function extractPdfAttachments(
   bytes: Uint8Array,
   options?: { maxAttachmentBytes?: number; maxTotalBytes?: number },
 ): Promise<PdfAttachment[]> {
-  // Never emit garbled ciphertext attachment names/data from encrypted raw bytes (#534).
-  if (hasTrailerEncryptBytes(bytes)) return [];
-  // Do not bail out early when /ObjStm is present: /EF may live inside a compressed object stream (#887).
-  if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return [];
   const maxFile = options?.maxAttachmentBytes ?? MAX_ATTACHMENT_BYTES;
   const maxTotal = options?.maxTotalBytes ?? MAX_TOTAL_ATTACHMENTS_BYTES;
-  const objMap = new Map<number, ParsedIndirectObject>();
-  for (const obj of parseAllPdfObjects(bytes)) {
-    objMap.set(obj.objectNumber, obj);
-  }
   const attachments: PdfAttachment[] = [];
   let totalDecoded = 0;
-  for (const obj of objMap.values()) {
+  for (const { meta, header, payload } of attachmentSources(bytes)) {
     const remaining = Math.max(0, maxTotal - totalDecoded);
-    const att = await parseSingleAttachment(obj, objMap, Math.min(maxFile, remaining));
-    if (!att) continue;
-    totalDecoded += att.data.byteLength;
-    attachments.push(att);
+    const decoded = await decodeAttachmentStream(
+      header,
+      payload.slice(),
+      Math.min(maxFile, remaining),
+    );
+    const { id, fileName, mimeType, description } = meta;
+    const size = decoded.data.byteLength;
+    totalDecoded += size;
+    attachments.push({ id, fileName, mimeType, description, size, ...decoded });
   }
   return attachments;
 }
@@ -225,49 +241,9 @@ export interface PdfAttachmentMeta {
   compressed: boolean;
 }
 
-function parseAttachmentMetaEntry(
-  obj: ParsedIndirectObject,
-  objMap: ReadonlyMap<number, ParsedIndirectObject>,
-): PdfAttachmentMeta | null {
-  if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
-  const body = decodeRawLatin1(obj.bodyBytes);
-  if (!body.includes("/Filespec") && !body.includes("/EF")) return null;
-  const efMatch = /\/EF\s*<<[\s\S]*?\/(?:UF|F)\s+(\d+)\s+\d+\s+R/.exec(body);
-  if (!efMatch?.[1]) return null;
-  const streamObjNum = Number.parseInt(efMatch[1], 10);
-  const streamObj = objMap.get(streamObjNum);
-  const split = streamObj ? splitObjectStream(streamObj.bodyBytes) : null;
-  if (!streamObj || !split) return null;
-  const header = decodeRawLatin1(streamObj.bodyBytes.subarray(0, split.dictEnd));
-  const filters = parseStreamFilters(header);
-  const subtypeMatch = /\/Subtype\s*\/([^\s/<>[\]()]+)/.exec(header);
-  return {
-    id: `att-${streamObjNum}`,
-    fileName:
-      readPdfStringField(body, "UF") ||
-      readPdfStringField(body, "F") ||
-      `attachment-${streamObjNum}.bin`,
-    mimeType: subtypeMatch?.[1] ? decodePdfName(subtypeMatch[1]) : "application/octet-stream",
-    compressedSize: split.dataEnd - split.dataStart,
-    description: readPdfStringField(body, "Desc"),
-    compressed: filters.length > 0,
-  };
-}
-
-/**
- * Lists embedded PDF attachment metadata without decompressing stream payloads (#989).
- */
+/** Lists embedded attachment metadata without decompressing stream payloads (#989). */
 export function listPdfAttachments(bytes: Uint8Array): PdfAttachmentMeta[] {
-  if (hasTrailerEncryptBytes(bytes)) return [];
-  if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return [];
-  const objMap = new Map<number, ParsedIndirectObject>();
-  for (const obj of parseAllPdfObjects(bytes)) objMap.set(obj.objectNumber, obj);
-  const items: PdfAttachmentMeta[] = [];
-  for (const obj of objMap.values()) {
-    const meta = parseAttachmentMetaEntry(obj, objMap);
-    if (meta) items.push(meta);
-  }
-  return items;
+  return Array.from(attachmentSources(bytes), (source) => source.meta);
 }
 
 export function formatAttachmentSize(sizeBytes: number): string {

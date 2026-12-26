@@ -79,6 +79,14 @@ function skipPdfLiteral(bytes: Uint8Array, openIdx: number): number {
   return i;
 }
 
+function skipDictionaryValue(bytes: Uint8Array, start: number) {
+  if (bytes[start] === 0x25) return skipPdfComment(bytes, start);
+  if (bytes[start] === 0x28) return skipPdfLiteral(bytes, start);
+  if (bytes[start] !== 0x3c) return start + 1;
+  const end = bytes.indexOf(0x3e, start + 1);
+  return end < 0 ? bytes.length : end + 1;
+}
+
 function skipPdfComment(bytes: Uint8Array, startIdx: number): number {
   let i = startIdx + 1;
   while (i < bytes.length && bytes[i] !== 0x0a && bytes[i] !== 0x0d) {
@@ -93,22 +101,13 @@ function skipPdfComment(bytes: Uint8Array, startIdx: number): number {
  * Returns `-1` if no top-level dictionary is present at the next non-whitespace token.
  */
 export function findDictionaryEnd(bytes: Uint8Array, startIdx: number): number {
-  let i = startIdx;
-  while (i < bytes.length && isPdfWhitespace(bytes[i])) i += 1;
+  let i = skipSpaceOrComments(bytes, startIdx);
   if (bytes[i] !== 0x3c || bytes[i + 1] !== 0x3c) return -1;
 
   let depth = 1;
   i += 2;
   while (i < bytes.length && depth > 0) {
     const b = bytes[i];
-    if (b === 0x25) {
-      i = skipPdfComment(bytes, i);
-      continue;
-    }
-    if (b === 0x28) {
-      i = skipPdfLiteral(bytes, i);
-      continue;
-    }
     if (b === 0x3c && bytes[i + 1] === 0x3c) {
       depth += 1;
       i += 2;
@@ -119,7 +118,7 @@ export function findDictionaryEnd(bytes: Uint8Array, startIdx: number): number {
       i += 2;
       continue;
     }
-    i += 1;
+    i = skipDictionaryValue(bytes, i);
   }
   return depth === 0 ? i : -1;
 }
@@ -141,29 +140,46 @@ function startsWithToken(bytes: Uint8Array, offset: number, token: Uint8Array): 
   return true;
 }
 
+function skipSpaceOrComments(bytes: Uint8Array, offset: number): number {
+  let i = offset;
+  while (i < bytes.length) {
+    if (bytes[i] === 0x25) i = skipPdfComment(bytes, i);
+    else if (isPdfWhitespace(bytes[i])) i++;
+    else break;
+  }
+  return i;
+}
+
 function findEndstreamWithLength(
   bytes: Uint8Array,
   dataStart: number,
   directLen: number | null,
+  exact = false,
 ): number {
   if (directLen !== null) {
+    if (exact && (!Number.isSafeInteger(directLen) || directLen < 0)) return -1;
     let cursor = dataStart + directLen;
     while (cursor < bytes.length && isPdfWhitespace(bytes[cursor])) cursor += 1;
-    if (startsWithToken(bytes, cursor, ENDSTREAM_TOKEN)) return cursor;
+    if (startsWithToken(bytes, cursor, ENDSTREAM_TOKEN)) {
+      if (exact && skipSpaceOrComments(bytes, cursor + ENDSTREAM_TOKEN.length) < bytes.length)
+        return -1;
+      return cursor;
+    }
+    if (exact) return -1;
   }
   return findBytesIndex(bytes, ENDSTREAM_TOKEN, dataStart);
 }
 
 /**
  * Splits a PDF object body into dictionary + exact stream byte bounds using PDF grammar
- * (`>>` followed by `stream\r?\n`) and direct `/Length` when available.
+ * (`>>` followed by `stream\r?\n`). When a resolved byte count is supplied
+ * it must match the actual end marker, even if the payload contains another one.
  */
-export function splitObjectStream(bodyBytes: Uint8Array): StreamSplit | null {
+export function splitObjectStream(bodyBytes: Uint8Array, exactLength?: number): StreamSplit | null {
   const dictEnd = findDictionaryEnd(bodyBytes, 0);
   if (dictEnd === -1) return null;
 
-  let cursor = dictEnd;
-  while (cursor < bodyBytes.length && isPdfWhitespace(bodyBytes[cursor])) cursor += 1;
+  const cursor = skipSpaceOrComments(bodyBytes, dictEnd);
   if (!startsWithToken(bodyBytes, cursor, STREAM_TOKEN)) return null;
 
   const streamTokenStart = cursor;
@@ -176,8 +192,13 @@ export function splitObjectStream(bodyBytes: Uint8Array): StreamSplit | null {
     return null;
   }
 
-  const directLen = readDirectStreamLength(bodyBytes.subarray(0, dictEnd));
-  const endIdx = findEndstreamWithLength(bodyBytes, dataStart, directLen);
+  const directLen = exactLength ?? readDirectStreamLength(bodyBytes.subarray(0, dictEnd));
+  const endIdx = findEndstreamWithLength(
+    bodyBytes,
+    dataStart,
+    directLen,
+    exactLength !== undefined,
+  );
   if (endIdx === -1) return null;
 
   const dataEnd =
@@ -208,7 +229,28 @@ function trimTrailingEol(bytes: Uint8Array, start: number, end: number): number 
  * stream payloads so embedded `endobj` sequences inside attachments do not split objects.
  */
 export function parseIndirectObjects(pdfBytes: Uint8Array): ParsedIndirectObject[] {
+  const first = scanObjects(pdfBytes);
+  // A length object can follow its stream. Skip embedded endstream/endobj pairs
+  // on the second pass using the now indexed integer objects.
+  const objects = first.hasIndirectLength
+    ? scanObjects(pdfBytes, first.objects).objects
+    : first.objects;
+  return Array.from(objects.values()).sort((a, b) => a.objectNumber - b.objectNumber);
+}
+
+function scanObjects(pdfBytes: Uint8Array, previous?: ReadonlyMap<number, ParsedIndirectObject>) {
   const objects = new Map<number, ParsedIndirectObject>();
+  let hasIndirectLength = false;
+  function resolveLength(number: number, generation: number): number | null {
+    hasIndirectLength = true;
+    const length = previous?.get(number);
+    if (!length || length.generationNumber !== generation) return null;
+    const bytes = length.bodyBytes;
+    const start = skipSpaceOrComments(bytes, 0);
+    const count = /^\+?\d{1,10}/.exec(decodeLatin1Fast(bytes.subarray(start, start + 11)))?.[0];
+    if (!count || skipSpaceOrComments(bytes, start + count.length) !== bytes.length) return null;
+    return Number(count);
+  }
   const len = pdfBytes.length;
   let cursor = 0;
 
@@ -217,7 +259,7 @@ export function parseIndirectObjects(pdfBytes: Uint8Array): ParsedIndirectObject
     const objPos = findNextObjStart(pdfBytes, cursor);
     if (!objPos) break;
     const { objectNumber, generationNumber, bodyStart } = objPos;
-    const afterStream = skipStreamPayload(pdfBytes, bodyStart);
+    const afterStream = skipStreamPayload(pdfBytes, bodyStart, resolveLength);
     const endObjIdx = findBytesIndex(pdfBytes, ENDOBJ_TOKEN, afterStream);
     if (endObjIdx === -1) break;
     objects.set(objectNumber, {
@@ -227,14 +269,20 @@ export function parseIndirectObjects(pdfBytes: Uint8Array): ParsedIndirectObject
     });
     cursor = endObjIdx + ENDOBJ_TOKEN.length;
   }
-  return Array.from(objects.values()).sort((a, b) => a.objectNumber - b.objectNumber);
+  return { objects, hasIndirectLength };
 }
 
-function skipStreamPayload(pdfBytes: Uint8Array, bodyStart: number): number {
+function skipStreamPayload(
+  pdfBytes: Uint8Array,
+  bodyStart: number,
+  resolveLength: (number: number, generation: number) => number | null,
+): number {
   const dictEnd = findDictionaryEnd(pdfBytes, bodyStart);
-  if (dictEnd === -1) return bodyStart;
-  let cursor = dictEnd;
-  while (cursor < pdfBytes.length && isPdfWhitespace(pdfBytes[cursor])) cursor += 1;
+  if (dictEnd === -1) {
+    const i = skipSpaceOrComments(pdfBytes, bodyStart);
+    return pdfBytes[i] === 0x28 ? skipPdfLiteral(pdfBytes, i) : bodyStart;
+  }
+  const cursor = skipSpaceOrComments(pdfBytes, dictEnd);
   if (!startsWithToken(pdfBytes, cursor, STREAM_TOKEN)) return dictEnd;
 
   let dataStart = cursor + STREAM_TOKEN.length;
@@ -242,8 +290,13 @@ function skipStreamPayload(pdfBytes: Uint8Array, bodyStart: number): number {
   else if (pdfBytes[dataStart] === 0x0a || pdfBytes[dataStart] === 0x0d) dataStart += 1;
   else return dictEnd;
 
-  const directLen = readDirectStreamLength(pdfBytes.subarray(bodyStart, dictEnd));
-  const endIdx = findEndstreamWithLength(pdfBytes, dataStart, directLen);
+  const header = pdfBytes.subarray(bodyStart, dictEnd);
+  let length = readDirectStreamLength(header);
+  if (length === null) {
+    const ref = /\/Length\s+(\d{1,10})\s+(\d{1,5})\s+R\b/.exec(decodeLatin1Fast(header));
+    if (ref) length = resolveLength(Number(ref[1]), Number(ref[2]));
+  }
+  const endIdx = findEndstreamWithLength(pdfBytes, dataStart, length);
   return endIdx === -1 ? dictEnd : endIdx + ENDSTREAM_TOKEN.length;
 }
 
