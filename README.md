@@ -54,6 +54,25 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 ></vellum-viewer>
 ```
 
+### Resetting a workspace on account change
+
+Call `await workspace.resetWorkspace()` before changing accounts. A result of `true` means both viewers, all tabs and in-memory restoration data have been replaced with one blank tab. Reacquire viewer references with `workspace.getViewerElement()`. Files and host storage stay intact.
+
+When `workspace.hasUnsavedChanges()` is true, the default reset returns `false`. Ask the user whether to save, discard or cancel. Only change accounts after a successful reset.
+
+```ts
+const cleared = await workspace.resetWorkspace({
+  async save(changes) {
+    // Persist each source and its annotations together. Two panes can share a tab ID.
+    await host.saveAll(changes);
+    return true;
+  },
+});
+if (cleared) host.switchAccount();
+```
+
+The host receives `WorkspaceChange` entries with `tabId`, `title`, `pane` (primary, secondary or inactive), `source` and `annotations`. Keep both pane versions when they diverge. A declined or failed save, a pending edit, or a change during saving leaves the workspace open and returns `false`. Retry after pending work settles. Use `await workspace.resetWorkspace({ discardChanges: true })` only after explicit confirmation. Cancellation requires no call.
+
 ### React (`@vellum/react`)
 
 ```tsx

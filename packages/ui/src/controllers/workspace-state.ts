@@ -42,6 +42,15 @@ export class WorkspaceState {
     };
   }
 
+  /** Keep ids unique across account changes so an old handle cannot select a new tab. */
+  reset(): void {
+    const blank = this.createTab("Document 1");
+    this.tabs = [blank];
+    this.activeTabId = blank.id;
+    this.secondaryTabId = blank.id;
+    this.splitMode = false;
+  }
+
   addTab(title?: string, src = ""): WorkspaceTab {
     const tab = this.createTab(title, src);
     this.tabs = [...this.tabs, tab];

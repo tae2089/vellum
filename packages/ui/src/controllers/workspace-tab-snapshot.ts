@@ -7,12 +7,39 @@ type ReportProblem = (reason: WorkspaceProblem) => void;
 export interface WorkspaceTabSnapshot {
   source: DocumentSource | null;
   annotations: Annotation[];
+  /** Includes edits retained in an earlier in-memory copy of this tab. */
+  modified?: boolean;
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
   password?: string;
   currentPage?: number;
   zoom?: number;
   rotation?: Rotation;
+}
+
+// While the worker saves, reset must be able to check a tab without awaiting its bytes.
+// Replace the live probe with a boolean when the capture settles so no viewer is retained.
+const changes = new WeakMap<Promise<WorkspaceTabSnapshot>, boolean | (() => boolean)>();
+
+export function isModifiedSnapshot(
+  value: WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>,
+): boolean {
+  if (!(value instanceof Promise)) return value.modified === true;
+  const check = changes.get(value);
+  return typeof check === "function" ? check() : check === true;
+}
+
+// Signed PDF recovery copies (#655) are only for restoring a tab. They are not
+// host exports, even after a later tab switch or viewer reconnect.
+const recoveryFiles = new WeakSet<File>();
+
+export function recoveryOnly(source: DocumentSource | null | undefined): boolean {
+  return typeof File !== "undefined" && source instanceof File && recoveryFiles.has(source);
+}
+
+export function inheritRecoveryFlag(file: File, source: DocumentSource | null | undefined): File {
+  if (recoveryOnly(source)) recoveryFiles.add(file);
+  return file;
 }
 
 function cloneAnnotation(annot: Annotation): Annotation {
@@ -35,6 +62,7 @@ async function saveTabBytesIfDirty(
   ) {
     return null;
   }
+  let internal = false;
   let bytes: Uint8Array;
   try {
     bytes = await viewer.saveDocument();
@@ -43,10 +71,13 @@ async function saveTabBytesIfDirty(
     if (!msg.includes("allowBreakingSignatures")) throw err;
     // Preserve dirty signed-PDF edits/merges in the in-memory tab snapshot across tab switches (#655).
     bytes = await viewer.saveDocument({ allowBreakingSignatures: true });
+    internal = true;
   }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  return new File([copy], fallbackName, { type: "application/pdf" });
+  const file = new File([copy], fallbackName, { type: "application/pdf" });
+  if (internal) recoveryFiles.add(file);
+  return inheritRecoveryFlag(file, fallback);
 }
 
 async function cloneFallbackSource(
@@ -55,7 +86,7 @@ async function cloneFallbackSource(
   if (typeof File === "undefined" || !(fallback instanceof File)) return fallback;
   try {
     const buf = await fallback.arrayBuffer();
-    return new File([buf], fallback.name, { type: fallback.type });
+    return inheritRecoveryFlag(new File([buf], fallback.name, { type: fallback.type }), fallback);
   } catch {
     return null;
   }
@@ -97,16 +128,42 @@ export async function captureTabSnapshot(
   return { source, annotations, password, ...viewport, ...(incomplete && { incomplete }) };
 }
 
-/** A split can be closed while a worker edit or another input is still in flight. */
-export async function captureStableSnapshot(
+export function captureStableSnapshot(
   viewer: VellumViewerElement,
   fallback: DocumentSource | null,
   title: string,
   report?: ReportProblem,
+  modified = false,
 ): Promise<WorkspaceTabSnapshot> {
   const engine = viewer.getEngine();
   const request = viewer.getLoadEpoch?.();
+  const initial = engine.getEditRevision?.();
   const current = () => viewer.getLoadEpoch?.() === request && viewer.getEngine() === engine;
+  const changed = () => modified || (current() && initial !== engine.getEditRevision?.());
+  const result: Promise<WorkspaceTabSnapshot> = readStableSnapshot(
+    viewer,
+    fallback,
+    title,
+    current,
+    report,
+  ).then((snapshot) => {
+    if (changed()) snapshot.modified = true;
+    changes.set(result, !!snapshot.modified);
+    return snapshot;
+  });
+  changes.set(result, () => changed() || (current() && !!engine.getPendingEdits?.()));
+  return result;
+}
+
+/** A split can be closed while a worker edit or another input is still in flight. */
+async function readStableSnapshot(
+  viewer: VellumViewerElement,
+  fallback: DocumentSource | null,
+  title: string,
+  current: () => boolean,
+  report?: ReportProblem,
+): Promise<WorkspaceTabSnapshot> {
+  const engine = viewer.getEngine();
   for (let attempt = 0; attempt < 2; attempt++) {
     const pending = engine.getPendingEdits?.();
     if (pending) {
@@ -169,7 +226,7 @@ export async function restorePaneDocument(
   activeId: string,
   tabSources: Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>,
   isCurrent: () => boolean = () => true,
-  onStart?: (source: DocumentSource, mirrored: boolean) => void,
+  onStart?: (source: DocumentSource, mirrored: boolean, modified: boolean) => void,
   report?: ReportProblem,
 ): Promise<boolean> {
   if (!viewer || !tab || !isCurrent() || paneState(viewer)?.loading) return false;
@@ -188,7 +245,7 @@ export async function restorePaneDocument(
     if (paneState(viewer)?.loaded) viewer.clearDocument?.();
     return false;
   }
-  onStart?.(source, mirrored);
+  onStart?.(source, mirrored, !mirrored && !!saved?.modified);
   return loadPaneSource(viewer, source, saved, isCurrent, report);
 }
 

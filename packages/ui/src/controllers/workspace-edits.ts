@@ -52,6 +52,7 @@ export class WorkspaceEdits {
     return (async () => {
       if (!(await pending) || !capture || !this.ws.getTab(id)) return null;
       const snapshot = await capture;
+      if (this.ws.getTab(id) !== tab) return null;
       if (conflict || this.primary.edited(id) || this.sources.get(id) !== capture) {
         if (this.sources.get(id) === capture) {
           if (previous) this.sources.set(id, previous);

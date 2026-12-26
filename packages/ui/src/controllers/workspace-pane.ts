@@ -3,6 +3,7 @@ import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { WorkspaceTab } from "./workspace-state.js";
 import {
   captureStableSnapshot,
+  isModifiedSnapshot,
   restorePaneDocument,
   type WorkspaceProblem,
   type WorkspaceTabSnapshot,
@@ -15,6 +16,7 @@ type Binding = {
   source: DocumentSource;
   mirrored: boolean;
   revision: number;
+  modified: boolean;
   primaryChanged: boolean;
   direct: boolean;
 };
@@ -26,7 +28,10 @@ function revision(viewer: VellumViewerElement): number {
 /** Selection changes immediately. Ownership follows once the document and annotations are ready. */
 export class WorkspacePane {
   private owner: Binding | null = null;
-  private pending: Promise<boolean> | null = null;
+  private pending: {
+    snapshot: Promise<WorkspaceTabSnapshot>;
+    saved: Promise<boolean>;
+  } | null = null;
   private readonly blocked = new WeakSet<VellumViewerElement>();
 
   private generation = 0;
@@ -35,7 +40,7 @@ export class WorkspacePane {
   private changedDuringRestore = false;
 
   get saving(): Promise<boolean> | null {
-    return this.pending;
+    return this.pending?.saved ?? null;
   }
 
   private allowEditing(viewer: VellumViewerElement): void {
@@ -47,6 +52,25 @@ export class WorkspacePane {
     private readonly report?: (tabId: string, problem: WorkspaceProblem) => void,
     private readonly stay?: (tabId: string) => boolean,
   ) {}
+
+  reset(target: string): void {
+    this.pending = null;
+    this.select(target, null);
+  }
+
+  preserveOnDisconnect(): void {
+    const owner = this.owner;
+    if (owner && this.hasUnsavedChanges()) owner.modified = true;
+  }
+
+  hasUnsavedChanges(): boolean {
+    if (this.pending && isModifiedSnapshot(this.pending.snapshot)) return true;
+    const owner = this.owner;
+    if (!owner || owner.source !== owner.viewer.getLastLoadedSource()) return false;
+    return (
+      owner.modified || (owner.viewer.getEngine().getState().loaded && this.edited(owner.tabId))
+    );
+  }
 
   select(tabId: string, viewer: VellumViewerElement | null): () => boolean {
     this.target = tabId;
@@ -72,12 +96,22 @@ export class WorkspacePane {
       return false;
     this.generation++;
     this.allowEditing(viewer);
+    if (
+      viewer.isRestoringSnapshot?.() &&
+      this.owner?.viewer === viewer &&
+      this.owner.tabId === tabId
+    ) {
+      this.owner.source = source;
+      this.owner.revision = revision(viewer);
+      return false;
+    }
     this.owner = {
       viewer,
       tabId,
       source,
       mirrored: false,
       revision: revision(viewer),
+      modified: false,
       primaryChanged: false,
       direct: true,
     };
@@ -107,6 +141,8 @@ export class WorkspacePane {
     const before = revision(owner.viewer);
     const commit = (saved: boolean) => {
       if (!saved || this.owner !== owner) return;
+      // Copying edits between panes only moves the conflict baseline, not the user's save point.
+      owner.modified ||= owner.revision !== before;
       owner.revision = before;
       owner.direct = false;
     };
@@ -149,18 +185,22 @@ export class WorkspacePane {
       return false;
     const owner = this.owner;
     const request = viewer.getLoadEpoch();
+    const modified = !!owner && (owner.modified || owner.revision !== revision(viewer));
     const snap = captureStableSnapshot(
       viewer,
       viewer.getLastLoadedSource(),
       tab.title,
       (problem) => {
-        if (sources.get(tab.id) === snap) this.report?.(tab.id, problem);
+        if (this.pending?.snapshot === snap && sources.get(tab.id) === snap)
+          this.report?.(tab.id, problem);
       },
+      modified,
     );
     sources.set(tab.id, snap);
-    const pending = snap.then((saved) => {
-      if (this.pending === pending) this.pending = null;
-      if (!saved.incomplete) return true;
+    const saved = snap.then((snapshot) => {
+      if (this.pending?.snapshot !== snap) return false;
+      this.pending = null;
+      if (!snapshot.incomplete) return true;
       // Leave the live worker intact on failure. A later direct load takes priority.
       if (
         sources.get(tab.id) === snap &&
@@ -172,14 +212,14 @@ export class WorkspacePane {
       }
       return false;
     });
-    this.pending = pending;
+    this.pending = { snapshot: snap, saved };
     return true;
   }
 
   private bindRestored(
     viewer: VellumViewerElement,
     tabId: string,
-    binding: Pick<Binding, "source" | "mirrored">,
+    binding: Pick<Binding, "source" | "mirrored" | "modified">,
   ): void {
     this.owner = {
       ...binding,
@@ -201,14 +241,14 @@ export class WorkspacePane {
     clear: boolean,
   ): Promise<void> {
     // Only wait for this pane's worker. A different pane can be saved in parallel.
-    if (this.pending) await this.pending;
+    if (this.pending) await this.pending.saved;
     if (!current()) return;
     if (clear) {
       if (viewer.getLoadEpoch() !== this.previousRequest) return;
       this.allowEditing(viewer);
       viewer.clearDocument();
     }
-    let binding: Pick<Binding, "source" | "mirrored"> | null = null;
+    let binding: Pick<Binding, "source" | "mirrored" | "modified"> | null = null;
     try {
       const restored = await restorePaneDocument(
         viewer,
@@ -217,9 +257,9 @@ export class WorkspacePane {
         activeId,
         sources,
         current,
-        (source, mirrored) => {
+        (source, mirrored, modified) => {
           this.automaticRequest = viewer.getLoadEpoch() + 1;
-          binding = { source, mirrored };
+          binding = { source, mirrored, modified };
         },
         (problem) => {
           if (!current()) return;

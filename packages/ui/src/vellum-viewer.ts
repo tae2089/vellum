@@ -111,6 +111,8 @@ export class VellumViewerElement extends LitElement {
     null;
   private unsubscribe: (() => void) | null = null;
   private loadEpoch = 0;
+  /** @internal */ readonly isRestoringSnapshot = () =>
+    !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
