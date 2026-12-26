@@ -18,19 +18,20 @@ export function viewerAccess(host: VellumViewerElement) {
   return {
     permissions,
     supportsRedaction: host.getEngine()?.supportsRedaction() ?? false,
+    disableTextSelection: host.disableTextSelection || !permissions.canCopy,
     readOnly: host.readOnly,
     disableForms: host.disableForms || !permissions.canModify,
   };
 }
 
 export function updateViewerAccess(host: VellumViewerElement, annotations: AnnotationController) {
-  const { permissions, disableForms } = viewerAccess(host);
+  const { permissions, disableForms, disableTextSelection } = viewerAccess(host);
   if (!permissions.canAnnotate || (!permissions.canModify && annotations.tool === "redact")) {
     annotations.setTool("select");
   }
   applySaasViewerHostStyles(host, {
     disableForms,
-    disableTextSelection: host.disableTextSelection || !permissions.canCopy,
+    disableTextSelection,
     redactionFillColor: host.redactionFillColor,
     redactionOutlineColor: host.redactionOutlineColor,
   });

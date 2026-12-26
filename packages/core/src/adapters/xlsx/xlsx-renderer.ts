@@ -255,6 +255,7 @@ export function buildXlsxPageSpans(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   pageCells?: XlsxCell[],
+  sheetIndex = 0,
 ): { spans: TextSpan[]; fullText: string } {
   const spans: TextSpan[] = [];
   let fullText = sheet.name;
@@ -283,6 +284,7 @@ export function buildXlsxPageSpans(
     fullText += ` ${cell.value}`;
     spans.push({
       text: cell.value,
+      cell: { sheetIndex, row: cell.row, column: cell.col },
       rect: {
         left: rect.x / layout.width,
         top: rect.y / layout.height,
