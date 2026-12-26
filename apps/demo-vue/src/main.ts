@@ -10,11 +10,11 @@ const App = {
       h(VellumViewer, {
         assetsPath: "/vellum-assets",
         theme: "light",
-        onDocumentLoad: (doc: { title: string; pageCount: number }) => {
-          console.info("[demo-vue] Document loaded:", doc.title, `${doc.pageCount} pages`);
+        onDocumentLoad: () => {
+          console.info("[demo-vue] Document loaded");
         },
-        onError: (msg: string) => {
-          console.error("[demo-vue] Viewer error:", msg);
+        onError: () => {
+          console.error("[demo-vue] Viewer error");
         },
       }),
     );

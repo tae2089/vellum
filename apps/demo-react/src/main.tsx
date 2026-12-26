@@ -9,11 +9,11 @@ function App() {
       <VellumViewer
         assetsPath="/vellum-assets"
         theme="light"
-        onDocumentLoad={(doc) => {
-          console.info("[demo-react] Document loaded:", doc.title, `${doc.pageCount} pages`);
+        onDocumentLoad={() => {
+          console.info("[demo-react] Document loaded");
         }}
-        onError={(msg) => {
-          console.error("[demo-react] Viewer error:", msg);
+        onError={() => {
+          console.error("[demo-react] Viewer error");
         }}
       />
     </div>
