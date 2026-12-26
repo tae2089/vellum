@@ -51,6 +51,25 @@ Office load after shutdown creates a Worker and initializes the configured asset
 again. Open documents remain usable. This option has no effect on the SDK's JavaScript
 fallback on WebKit or the dedicated PDF and HWP Workers.
 
+### Office processing and recovery
+
+The shared Worker accepts one document or visual comparison at a time. Its 15-second
+task deadline starts at dispatch. Waiting in the queue does not count toward this
+deadline. Optional WASM initialization can run alongside parsing.
+
+If the Worker stops during processing, the active request fails with
+`OFFICE_WORKER_FAILED`. A task that exceeds its deadline fails with
+`OFFICE_WORKER_TIMEOUT`. In both cases a fresh Worker handles queued requests.
+The SDK never retries the failed task on the main thread. A normal document error
+keeps the Worker available for the next request.
+
+If the module cannot start within 15 seconds or the browser uses the built-in
+JavaScript fallback, Office parsing is limited to a 16 MiB input, 4,096 ZIP entries,
+32 MiB of declared uncompressed data and 32 MiB of cumulative reads. The fallback
+for asynchronous visual comparison accepts up to 4,194,304 pixels. Exceeding a
+limit raises `OFFICE_FALLBACK_LIMIT`. These limits apply to SDK tasks that would
+otherwise run on the Office Worker.
+
 ### Regular expression search
 
 PDF and Office searches with `regex: true` accept up to 256 Unicode code points and 12 nested groups. Each search shares a two-second deadline and a budget of 200,000 match attempts across all pages, including empty matches and PDF line-break handling. JavaScript engines do not expose their internal backtracking count. A separate Worker lets the caller stop a slow match without closing the document. Synchronous page extraction and geometry work check the deadline at processing boundaries.

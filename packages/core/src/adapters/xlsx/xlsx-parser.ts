@@ -8,13 +8,12 @@ import {
   XLSX_MAX_SHEETS,
   XLSX_MAX_TOTAL_CELLS,
 } from "../office-limits.js";
+import { openOfficeArchive } from "../office-parse-limits.js";
 import {
   parseXlsxSharedStringsWithFallback,
   tryParseXlsxSheetWithWasm,
 } from "../office-wasm-helpers.js";
 import {
-  createZipReadBudget,
-  listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
   type ZipEntryMeta,
@@ -327,9 +326,9 @@ async function loadWorkbookSheets(
 export async function parseXlsxArchive(
   bytes: Uint8Array,
   fileName: string,
+  useFallbackLimits = false,
 ): Promise<XlsxParsedWorkbook> {
-  const entries = listZipEntries(bytes);
-  const budget = createZipReadBudget();
+  const { entries, budget } = openOfficeArchive(bytes, useFallbackLimits);
   const title = fileName.replace(/\.xlsx$/i, "") || "Workbook";
   const media = new Map<string, Uint8Array>();
   for (const entry of entries) {

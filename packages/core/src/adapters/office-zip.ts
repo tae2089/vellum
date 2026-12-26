@@ -13,6 +13,7 @@ export const ZIP_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 
 export interface ZipReadBudget {
   remainingBytes: number;
+  useFallbackLimits?: boolean;
 }
 
 /** Creates a shared total-decompression byte budget across all entries in a single ZIP archive. (#521) */
@@ -51,10 +52,16 @@ export function isZipBuffer(bytes: Uint8Array): boolean {
   );
 }
 
-export function listZipEntries(bytes: Uint8Array): ZipEntryMeta[] {
+export function listZipEntries(bytes: Uint8Array, maxEntries?: number): ZipEntryMeta[] {
   const eocdOffset = findEocdOffset(bytes);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const entryCount = view.getUint16(eocdOffset + 10, true);
+  if (maxEntries !== undefined && entryCount > maxEntries) {
+    throw new VellumError(
+      "OFFICE_FALLBACK_LIMIT",
+      `Office fallback exceeds ${maxEntries} entries.`,
+    );
+  }
   let cursor = view.getUint32(eocdOffset + 16, true);
   const entries: ZipEntryMeta[] = [];
 
@@ -77,22 +84,52 @@ export function listZipEntries(bytes: Uint8Array): ZipEntryMeta[] {
   return entries;
 }
 
-function tryInflateRawWithWasm(
-  compressed: Uint8Array,
-  limit: number,
-  budget?: ZipReadBudget,
-): Uint8Array | null {
+function entryLimitError(limit: number, budget?: ZipReadBudget) {
+  return new VellumError(
+    budget?.useFallbackLimits ? "OFFICE_FALLBACK_LIMIT" : "DOCUMENT_OPEN_FAILED",
+    `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
+  );
+}
+
+function tryInflateRawWithWasm(compressed: Uint8Array, limit: number): Uint8Array | null {
   if (compressed.byteLength < DEFAULT_BINARY_WASM_THRESHOLD_BYTES || limit <= 0) {
     return null;
   }
   try {
-    const wasmOut = inflateRawWithWasm(compressed, limit);
-    if (wasmOut === null) return null;
-    if (budget) budget.remainingBytes -= wasmOut.byteLength;
-    return wasmOut;
+    return inflateRawWithWasm(compressed, limit);
   } catch {
     return null;
   }
+}
+
+async function collectInflatedBytes(
+  readable: ReadableStream<Uint8Array>,
+  limit: number,
+  budget?: ZipReadBudget,
+): Promise<Uint8Array> {
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    // Concurrent DOCX/XLSX reads must charge the shared fallback budget as chunks arrive.
+    if (total > limit || (budget?.useFallbackLimits && value.byteLength > budget.remainingBytes)) {
+      await reader.cancel().catch(() => {});
+      throw entryLimitError(limit, budget);
+    }
+    if (budget?.useFallbackLimits) budget.remainingBytes -= value.byteLength;
+    chunks.push(value);
+  }
+  if (budget && !budget.useFallbackLimits) budget.remainingBytes -= total;
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
 }
 
 async function inflateRaw(
@@ -101,8 +138,13 @@ async function inflateRaw(
   budget?: ZipReadBudget,
 ): Promise<Uint8Array> {
   const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
-  const wasmOut = tryInflateRawWithWasm(compressed, limit, budget);
-  if (wasmOut !== null) return wasmOut;
+  const wasmOut = tryInflateRawWithWasm(compressed, limit);
+  if (wasmOut !== null) {
+    if (budget?.useFallbackLimits && wasmOut.byteLength > limit)
+      throw entryLimitError(limit, budget);
+    if (budget) budget.remainingBytes -= wasmOut.byteLength;
+    return wasmOut;
+  }
   if (typeof DecompressionStream === "undefined") {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
@@ -128,30 +170,7 @@ async function inflateRaw(
       },
     }).pipeThrough(stream);
 
-    const reader = readable.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => {});
-        throw new VellumError(
-          "DOCUMENT_OPEN_FAILED",
-          `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
-        );
-      }
-      chunks.push(value);
-    }
-    if (budget) budget.remainingBytes -= total;
-    const output = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      output.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return output;
+    return await collectInflatedBytes(readable, limit, budget);
   } catch (error) {
     if (error instanceof VellumError) throw error;
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Corrupt deflate stream in ZIP entry.", {
@@ -180,10 +199,7 @@ export async function readZipEntryBytes(
   if (entry.method === METHOD_STORED) {
     const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
     if (raw.byteLength > limit) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
-      );
+      throw entryLimitError(limit, budget);
     }
     if (budget) budget.remainingBytes -= raw.byteLength;
     return raw;

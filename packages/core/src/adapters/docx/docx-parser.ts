@@ -1,15 +1,10 @@
 import { VellumError } from "../../errors.js";
 import { formatOmmlToPlainText, type OoxmlChart, parseOmmlMath } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
+import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import {
-  createZipReadBudget,
-  listZipEntries,
-  readZipEntryText,
-  type ZipEntryMeta,
-  type ZipReadBudget,
-} from "../office-zip.js";
+import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import {
   extractChartFromRun,
@@ -299,9 +294,9 @@ async function readOptionalText(
 export async function parseDocxArchive(
   bytes: Uint8Array,
   fileName: string,
+  useFallbackLimits = false,
 ): Promise<DocxParsedDocument> {
-  const entries = listZipEntries(bytes);
-  const budget = createZipReadBudget();
+  const { entries, budget } = openOfficeArchive(bytes, useFallbackLimits);
   const byName = new Map(entries.map((e) => [e.name.toLowerCase(), e]));
   const { docPath, relsPath } = await resolveDocxMainPartPath(bytes, byName, budget);
   const docXml =
