@@ -263,7 +263,7 @@ export const koMessages: VellumMessages = {
     snapMidpoint: "중점",
     snapIntersection: "교점",
     batesNumbering: "Bates 번호",
-    reflowPreviewLines: "리플로우 줄 수",
+    reflowPreviewLines: "예상 줄 수",
     xfaSaveDatasets: "XFA 데이터 저장",
     xfaEditableNotice: "XFA datasets XML 양방향 편집 모드가 활성화되었습니다.",
     activeCollaborators: "접속 중인 협업자",
@@ -342,5 +342,7 @@ export const koMessages: VellumMessages = {
     contentEditOverlayLabel: "내용 편집 오버레이",
     contentEditTextLabel: "텍스트 내용 편집",
     contentEditApplyText: "텍스트 적용",
+    contentEditSingleLineNotice:
+      "텍스트 객체 하나를 교체하면 미리보기의 줄바꿈이 적용되지 않습니다. 한 줄로 저장되어 쪽 밖으로 나간 글자가 잘릴 수 있습니다. 여러 줄 배치는 호스트 앱에서 처리해야 합니다.",
   },
 };

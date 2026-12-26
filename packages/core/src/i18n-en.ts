@@ -244,7 +244,7 @@ export const enMessages: VellumMessages = {
     snapMidpoint: "Midpoint",
     snapIntersection: "Intersection",
     batesNumbering: "Bates Numbering",
-    reflowPreviewLines: "Reflow lines",
+    reflowPreviewLines: "Estimated line count",
     xfaSaveDatasets: "Save XFA Data",
     xfaEditableNotice: "Bidirectional XFA datasets XML editing is enabled.",
     activeCollaborators: "Active Collaborators",
@@ -324,5 +324,7 @@ export const enMessages: VellumMessages = {
     contentEditOverlayLabel: "Content Edit Overlay",
     contentEditTextLabel: "Edit text content",
     contentEditApplyText: "Apply Text",
+    contentEditSingleLineNotice:
+      "Replacing one text object ignores the line breaks in the preview. Text is saved on one line and may be clipped at the page edge. The host app must lay out multiple lines.",
   },
 };

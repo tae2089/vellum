@@ -213,6 +213,7 @@ pnpm sync:rhwp
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — System architecture, Dual-WASM boundaries, v1 status & post-v1 roadmap
 - [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) — 500-page & 20.6 MB PDF performance baseline (`pnpm bench:pdf`)
 - [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) — Development workflow, layer boundaries, mechanical verification & DoD
+- [Editing PDF text](./docs/CONTENT_EDITING.md) — Single-line replacement, preview wrapping, and host responsibilities
 
 ## License & Third-Party Attribution
 

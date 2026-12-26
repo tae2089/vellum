@@ -87,6 +87,19 @@ export class VellumContentEditOverlayElement extends LitElement {
       grid-template-columns: repeat(4, 1fr);
       gap: 6px;
     }
+    [data-reflow-notice] {
+      margin: 0;
+      padding: 9px 12px;
+      border-inline-start: 3px solid #b45309;
+      background: #fffbeb;
+      color: #78350f;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+    }
+    [data-editor="text"] input {
+      flex: 1 1 150px;
+      min-width: 0;
+    }
     input {
       padding: 4px 6px;
       border: 1px solid #cbd5e1;
@@ -296,16 +309,18 @@ export class VellumContentEditOverlayElement extends LitElement {
         ${
           selected?.kind === "text"
             ? html`
+                <p role="status" id="reflow-notice" data-reflow-notice>${ui.contentEditSingleLineNotice}</p>
                 <div class="row" data-editor="text">
                   <input
                     type="text"
                     aria-label=${ui.contentEditTextLabel}
+                    aria-describedby="reflow-notice"
                     .value=${this.draftText}
                     @input=${(e: Event) => {
                       this.draftText = (e.target as HTMLInputElement).value;
                     }}
                   />
-                  <button type="button" class="primary" data-action="apply-text" @click=${this.applyTextEdit}>${ui.contentEditApplyText}</button>
+                  <button type="button" class="primary" data-action="apply-text" aria-describedby="reflow-notice" @click=${this.applyTextEdit}>${ui.contentEditApplyText}</button>
                 </div>
                 ${renderReflowPreview(this.draftText, this.reflowMaxWidthPts, this.locale)}
               `
