@@ -66,13 +66,7 @@ export {
 } from "./collaboration.js";
 export * from "./collaboration-crdt.js";
 export * from "./collaboration-presence.js";
-export {
-  type ComplianceProfile,
-  type ComplianceSeverity,
-  type PdfComplianceIssue,
-  type PdfComplianceReport,
-  validatePdfCompliance,
-} from "./compliance.js";
+export * from "./compliance.js";
 export {
   type ContentEditCommand,
   ContentEditHistory,
