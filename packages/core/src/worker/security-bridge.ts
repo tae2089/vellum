@@ -1,4 +1,6 @@
 import type { PdfComplianceReport } from "../compliance.js";
+import { unavailableChecks } from "../compliance-coverage.js";
+import { checkCodes } from "../compliance-summary.js";
 import type { PdfSignatureReport, SignatureVerifyOptions } from "../types.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
@@ -124,6 +126,7 @@ export function verifyPdfSignaturesViaRust(
 }
 
 const EMPTY_COMPLIANCE_REPORT: PdfComplianceReport = {
+  unavailableChecks: checkCodes,
   isPdfaCompliant: false,
   isPdfuaCompliant: false,
   hasXmpMetadata: false,
@@ -153,7 +156,14 @@ export function validatePdfComplianceViaRust(
       return EMPTY_COMPLIANCE_REPORT;
     }
     const raw = core.UTF8ToString(outPtr);
-    return JSON.parse(raw) as PdfComplianceReport;
+    const report = JSON.parse(raw) as PdfComplianceReport;
+    const unavailable = unavailableChecks(pdfBytes);
+    if (unavailable.length) {
+      report.unavailableChecks = [
+        ...new Set([...(report.unavailableChecks ?? []), ...unavailable]),
+      ];
+    }
+    return report;
   } finally {
     if (outPtr) {
       core._vellum_rs_free_string(outPtr);

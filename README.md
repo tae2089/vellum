@@ -214,6 +214,7 @@ pnpm sync:rhwp
 - [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) — 500-page & 20.6 MB PDF performance baseline (`pnpm bench:pdf`)
 - [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) — Development workflow, layer boundaries, mechanical verification & DoD
 - [Editing PDF text](./docs/CONTENT_EDITING.md) — Single-line replacement, preview wrapping, and host responsibilities
+- [PDF/A and PDF/UA checks](./docs/PDF_COMPLIANCE.md) — Coverage, partial results and sharing check statuses
 
 ## License & Third-Party Attribution
 

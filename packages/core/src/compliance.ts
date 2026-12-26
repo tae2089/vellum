@@ -1,5 +1,15 @@
+import { unavailableChecks } from "./compliance-coverage.js";
+import type { PdfComplianceCheckCode } from "./compliance-summary.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+
+export {
+  type PdfComplianceCheck,
+  type PdfComplianceCheckCode,
+  type PdfComplianceStatus,
+  type PdfComplianceSummary,
+  summarizePdfCompliance,
+} from "./compliance-summary.js";
 
 const XMP_OPEN_TOKEN = new TextEncoder().encode("xmpmeta");
 const XMP_CLOSE_TOKEN = new TextEncoder().encode("xmpmeta>");
@@ -30,6 +40,8 @@ export interface PdfComplianceReport {
   figureCount: number;
   figureMissingAltCount: number;
   issues: PdfComplianceIssue[];
+  /** Checks without enough evidence, including unsupported document encodings. */
+  unavailableChecks?: readonly PdfComplianceCheckCode[];
 }
 
 function isTokenBoundary(ch: string | undefined): boolean {
@@ -134,7 +146,10 @@ function checkFontObject(
   return { isEmbedded: false };
 }
 
-function collectComplianceSections(pdfBytes: Uint8Array): {
+function collectComplianceSections(
+  pdfBytes: Uint8Array,
+  objects: ReturnType<typeof parseIndirectObjects>,
+): {
   dictText: string;
   xmpText: string;
   objMap: Map<number, string>;
@@ -142,7 +157,6 @@ function collectComplianceSections(pdfBytes: Uint8Array): {
   const dictParts: string[] = [];
   const xmpParts: string[] = [];
   const objMap = new Map<number, string>();
-  const objects = parseIndirectObjects(pdfBytes);
   if (objects.length === 0) {
     const raw = decodeRawLatin1(pdfBytes);
     return { dictText: raw, xmpText: raw, objMap };
@@ -254,7 +268,8 @@ function checkFigures(text: string, issues: PdfComplianceIssue[]): [number, numb
  * environments where `vellum_core.wasm` is not initialized.
  */
 export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport {
-  const { dictText: text, xmpText, objMap } = collectComplianceSections(pdfBytes);
+  const objects = parseIndirectObjects(pdfBytes);
+  const { dictText: text, xmpText, objMap } = collectComplianceSections(pdfBytes, objects);
   const xmlSource = xmpText || text;
   const issues: PdfComplianceIssue[] = [];
 
@@ -321,8 +336,10 @@ export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport
   const [figureCount, figureMissingAltCount] = checkFigures(text, issues);
   const isPdfaCompliant = !issues.some((i) => i.profile === "pdf-a" && i.severity === "error");
   const isPdfuaCompliant = !issues.some((i) => i.profile === "pdf-ua" && i.severity === "error");
+  const unavailable = unavailableChecks(pdfBytes, objects);
 
   return {
+    ...(unavailable.length ? { unavailableChecks: unavailable } : {}),
     isPdfaCompliant,
     isPdfuaCompliant,
     ...(pdfaPart ? { pdfaPart } : {}),
