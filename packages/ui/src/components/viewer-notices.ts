@@ -1,5 +1,6 @@
 import type { VellumLocale, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import type { ViewerShellProps } from "./viewer-shell.js";
 
 const FORMAT_LABELS: ReadonlyArray<[pattern: RegExp, label: string]> = [
   [/\.pdf\b|application\/pdf/i, "PDF"],
@@ -43,12 +44,16 @@ export function resolveEmptyHint(
  * Renders a dismissible alert banner when opening another file fails while a document
  * is already open (#1345).
  */
-export function renderLoadErrorBanner(
-  notice: string | null | undefined,
-  closeLabel: string,
-  onDismiss?: () => void,
-): TemplateResult | typeof nothing {
-  if (!notice) return nothing;
+export function renderLoadErrorBanner({
+  viewerState,
+  loadErrorNotice,
+  messages,
+  onDismissLoadError: onDismiss,
+}: Pick<ViewerShellProps, "viewerState" | "loadErrorNotice" | "messages" | "onDismissLoadError">):
+  | TemplateResult
+  | typeof nothing {
+  if (!viewerState?.loaded || !loadErrorNotice) return nothing;
+  const closeLabel = messages.close;
   return html`
     <div
       class="load-error-banner"
@@ -57,7 +62,7 @@ export function renderLoadErrorBanner(
       data-testid="load-error-banner"
       style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#fef2f2;color:#991b1b;border-bottom:1px solid #fecaca;font-size:13px;"
     >
-      <span>${notice}</span>
+      <span style="overflow-wrap:anywhere">${messages.openFileFailed}: ${loadErrorNotice}</span>
       ${
         onDismiss
           ? html`

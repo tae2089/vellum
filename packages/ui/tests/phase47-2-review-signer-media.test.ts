@@ -4,7 +4,7 @@ import { renderAnnotationReviewPanel } from "../src/components/annotation-review
 import { VellumMediaViewerElement } from "../src/components/media-viewer.js";
 import { VellumSignerWorkflowPanelElement } from "../src/components/signer-workflow-panel.js";
 import { renderLoadErrorBanner, resolveEmptyHint } from "../src/components/viewer-notices.js";
-import { formatLoadErrorNotice } from "../src/controllers/viewer-load-helper.js";
+import { formatLoadErrorNotice } from "../src/controllers/load-failure.js";
 
 function collectMarkupText(value: unknown): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -107,14 +107,21 @@ describe("Phase 47-2 UI fixes", () => {
     expect(resolveEmptyHint(koMessages.ui, ".pdf,.hwp", "ko")).toBe(
       "PDF / HWP 파일을 여기에 놓거나 파일 열기를 클릭하세요.",
     );
-    const notice = formatLoadErrorNotice(
-      "ko",
-      { fileName: "photo.xyz", mimeType: "application/octet-stream", bytes: new Uint8Array() },
-      new Error("Unsupported document format"),
-    );
+    const notice = formatLoadErrorNotice("ko", {
+      name: "photo.xyz",
+      code: "UNSUPPORTED_FORMAT",
+      empty: false,
+    });
     expect(notice).toContain("photo.xyz");
-    expect(notice).toContain("Unsupported document format");
-    const banner = collectMarkupText(renderLoadErrorBanner(notice, "닫기", vi.fn()));
+    expect(notice).toContain(koMessages.errors.UNSUPPORTED_FORMAT);
+    const banner = collectMarkupText(
+      renderLoadErrorBanner({
+        viewerState: { loaded: true } as import("@vellum/core").ViewerState,
+        loadErrorNotice: notice,
+        messages: koMessages.ui,
+        onDismissLoadError: vi.fn(),
+      }),
+    );
     expect(banner).toContain('role="alert"');
     expect(banner).toContain("photo.xyz");
   });

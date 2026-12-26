@@ -17,6 +17,7 @@ import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
 import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
+import { type LoadFailure, viewerErrorDetail } from "./controllers/load-failure.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
@@ -25,6 +26,7 @@ import {
   type CustomPanelDefinition,
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
+import type { EncryptNotice } from "./controllers/viewer-actions.js";
 import {
   bindViewerElementMount,
   handleViewerConnected,
@@ -94,11 +96,10 @@ export class VellumViewerElement extends LitElement {
   /** @internal */ @state() signaturePanelOpen = false;
   /** @internal */ @state() pdfLayers: PdfLayer[] = [];
   /** @internal */ @state() pdfAttachments: PdfAttachment[] = [];
-  /** @internal */ @state() encryptStatus = "";
-  /** @internal */ @state() encryptError = "";
+  /** @internal */ @state() encryptNotice: EncryptNotice = null;
   /** @internal */ @state() passwordModalOpen = false;
   /** @internal */ @state() passwordError = "";
-  /** @internal */ @state() loadErrorNotice: string | null = null;
+  /** @internal */ @state() loadFailure: LoadFailure | null = null;
   /** @internal */ readonly replyDrafts = new Map<string, string>();
   /** @internal */ @state() warningsExpanded = false;
   /** @internal */ @state() warningsDismissed = false;
@@ -179,6 +180,7 @@ export class VellumViewerElement extends LitElement {
   }
   clearDocument(): void {
     this.loadEpoch += 1;
+    this.loadFailure = null;
     this.mountRt.lastLoaded = null;
     this.mountRt.hasNonStringRequest = false;
     this.resetCaches();
@@ -246,10 +248,7 @@ export class VellumViewerElement extends LitElement {
       (err) => this.emitError(err),
     );
   }
-  /**
-   * Loads a document into the viewer. Keeps the currently open document if loading fails;
-   * subscribe to the `viewer-error` event (or call `engine.load()`) to observe failures (#1345).
-   */
+  /** Keeps the open document on failure. Subscribe to `viewer-error` for details (#1345). */
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
     this.mountRt.hasNonStringRequest = typeof source !== "string";
@@ -285,7 +284,7 @@ export class VellumViewerElement extends LitElement {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }
   private emitError(err: unknown): void {
-    this.emit("viewer-error", { message: err instanceof Error ? err.message : String(err) });
+    this.emit("viewer-error", viewerErrorDetail(err));
   }
   private resetCaches(): void {
     this.replyDrafts.clear();

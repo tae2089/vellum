@@ -6,6 +6,7 @@ import {
   type SaveDocumentOptions,
   type SearchMatch,
   type VellumEngine,
+  VellumError,
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
@@ -19,6 +20,9 @@ import type { ViewerShellHost } from "./viewer-shell-props.js";
 import { computeFitZoom, focusSearchInput, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
+export type EncryptNotice =
+  "encryptSaveSuccess" | "encryptPasswordRequired" | "encryptSaveFailed" | null;
+
 export type ViewerUiPatch = Partial<{
   sidebarOpen: boolean;
   sidebarTab: SidebarTab;
@@ -27,8 +31,7 @@ export type ViewerUiPatch = Partial<{
   signaturePanelOpen: boolean;
   passwordModalOpen: boolean;
   passwordError: string;
-  encryptStatus: string;
-  encryptError: string;
+  encryptNotice: EncryptNotice;
   pdfLayers: PdfLayer[];
   redacting: boolean;
   viewMode: ViewMode;
@@ -36,7 +39,7 @@ export type ViewerUiPatch = Partial<{
 }>;
 
 export interface ViewerActionContext {
-  host: EventTarget;
+  host: EventTarget & { locale?: VellumLocale };
   renderRoot: () => DocumentFragment | HTMLElement;
   getEngine: () => VellumEngine;
   getViewerState: () => ViewerState;
@@ -117,8 +120,7 @@ async function saveWithSignaturePrompt(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.includes("allowBreakingSignatures")) throw err;
-    const locale = (ctx.host as { locale?: VellumLocale }).locale ?? "en";
-    const confirmMsg = getMessages(locale).ui.signedSaveConfirm;
+    const confirmMsg = getMessages(ctx.host.locale).ui.signedSaveConfirm;
     if (typeof window !== "undefined" && typeof window.confirm === "function") {
       if (window.confirm(confirmMsg)) {
         return ctx.saveDocument({ ...opts, allowBreakingSignatures: true });
@@ -129,6 +131,7 @@ async function saveWithSignaturePrompt(
 }
 
 export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellActions {
+  const ui = () => getMessages(ctx.host.locale).ui;
   const focusMatch = (m: SearchMatch | null) => {
     if (m) ctx.goToPage(m.pageIndex + 1);
   };
@@ -257,12 +260,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     },
     onEncryptSave: (opts) => {
       if (!opts.userPassword && !opts.ownerPassword) {
-        const msg = "Enter a user or owner password to encrypt.";
-        ctx.patch({ encryptStatus: "", encryptError: msg });
-        ctx.emitError(new Error(msg));
+        ctx.patch({ encryptNotice: "encryptPasswordRequired" });
+        ctx.emitError(new VellumError("INVALID_PASSWORD", ui().encryptPasswordRequired));
         return;
       }
-      ctx.patch({ encryptStatus: "", encryptError: "" });
+      ctx.patch({ encryptNotice: null });
       void runPdfSave(
         ctx.host,
         async () => {
@@ -270,15 +272,12 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
             encryption: opts,
             ...(ctx.annotations.annotations?.length > 0 ? { includeAnnotations: true } : {}),
           });
-          ctx.patch({ encryptStatus: "Encrypted PDF saved.", encryptError: "" });
+          ctx.patch({ encryptNotice: "encryptSaveSuccess" });
           return bytes;
         },
         ctx.getViewerState()?.document?.title,
         (err) => {
-          ctx.patch({
-            encryptStatus: "",
-            encryptError: err instanceof Error ? err.message : String(err),
-          });
+          ctx.patch({ encryptNotice: "encryptSaveFailed" });
           ctx.emitError(err);
         },
       );
@@ -313,7 +312,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         .applyRedactions(regions)
         .then((result) => {
           if (result && result.appliedRegions === 0 && result.removedObjects === 0) {
-            ctx.emitError(new Error("No matching items were redacted."));
+            ctx.emitError(new VellumError("ANNOTATION_FAILED", ui().noMatchesRedacted));
             return;
           }
           ctx.search.clear();

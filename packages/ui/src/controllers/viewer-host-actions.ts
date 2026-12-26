@@ -14,9 +14,14 @@ import {
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import { formatLoadErrorNotice, type LoadFailure } from "./load-failure.js";
 import type { SearchController } from "./search-controller.js";
 import type { UiCustomizationRegistry } from "./ui-customization.js";
-import { createViewerShellActions, type ViewerShellActions } from "./viewer-actions.js";
+import {
+  createViewerShellActions,
+  type EncryptNotice,
+  type ViewerShellActions,
+} from "./viewer-actions.js";
 import { closeViewerSignatureModal, createViewerAnnotHandlers } from "./viewer-annot-lifecycle.js";
 import { buildViewerPropsFromState } from "./viewer-shell-props.js";
 import { restoreSearchFocus } from "./viewport-dom.js";
@@ -55,22 +60,19 @@ export interface ViewerRenderSnapshot {
   requestUpdate: () => void;
 }
 
-/** Reads typed reactive fields off a `VellumViewerElement` instance to keep it under 400 lines. */
 export function buildViewerSnapshotFromElement(
-  el: object,
-  deps: {
-    renderer: ViewportRenderController;
-    search: SearchController;
-    annotations: AnnotationController;
-    engine: VellumEngine;
-    uiCustomization: UiCustomizationRegistry;
-    requestUpdate: () => void;
-  },
+  el: { locale: VellumLocale; encryptNotice: EncryptNotice },
+  deps: Pick<
+    ViewerRenderSnapshot,
+    "renderer" | "search" | "annotations" | "engine" | "uiCustomization" | "requestUpdate"
+  >,
 ): ViewerRenderSnapshot {
   const v = el as Record<string, unknown>;
+  const { locale, encryptNotice: key } = el;
+  const ui = getMessages(locale).ui;
   return {
     viewerState: v.viewerState as ViewerState,
-    locale: v.locale as VellumLocale,
+    locale,
     sidebarOpen: v.sidebarOpen as boolean,
     sidebarTab: v.sidebarTab as SidebarTab,
     searchOpen: v.searchOpen as boolean,
@@ -79,13 +81,13 @@ export function buildViewerSnapshotFromElement(
     signaturePanelOpen: v.signaturePanelOpen as boolean,
     pdfLayers: v.pdfLayers as PdfLayer[],
     pdfAttachments: v.pdfAttachments as PdfAttachment[],
-    encryptStatus: v.encryptStatus as string,
-    encryptError: v.encryptError as string,
+    encryptStatus: key === "encryptSaveSuccess" ? ui[key] : "",
+    encryptError: key && key !== "encryptSaveSuccess" ? ui[key] : "",
     passwordModalOpen: v.passwordModalOpen as boolean,
     passwordError: v.passwordError as string,
-    loadErrorNotice: (v.loadErrorNotice as string | null) ?? null,
+    loadErrorNotice: formatLoadErrorNotice(locale, v.loadFailure as LoadFailure | null),
     clearLoadError: () => {
-      v.loadErrorNotice = null;
+      v.loadFailure = null;
       deps.requestUpdate();
     },
     replyDrafts: v.replyDrafts as Map<string, string>,
