@@ -8,6 +8,7 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { dispatchLocalDetail } from "../controllers/local-detail.js";
 
 export interface HwpExportEventDetail extends HwpExportOptions {
   requestId: number;
@@ -63,7 +64,6 @@ export class VellumHwpEditorElement extends LitElement {
     this.reportState = contentLoss ? "reported" : "unavailable";
   }
 
-  @state() private password = "";
   @state() private draftText = "";
   @state() private dirty = false;
   @state() private unsavedWarning = false;
@@ -72,6 +72,21 @@ export class VellumHwpEditorElement extends LitElement {
     if (changed.has("paragraphText") && !this.dirty) {
       this.draftText = this.paragraphText;
     }
+  }
+
+  // Keep the input as the only source of the password, outside Lit's reactive state.
+  private get passwordInput() {
+    return this.shadowRoot?.querySelector<HTMLInputElement>('input[type="password"]');
+  }
+
+  private clearPassword(): void {
+    const input = this.passwordInput;
+    if (input) input.value = "";
+  }
+
+  override disconnectedCallback(): void {
+    this.clearPassword();
+    super.disconnectedCallback();
   }
 
   private emitEdit(command: HwpEditOperation): void {
@@ -98,22 +113,19 @@ export class VellumHwpEditorElement extends LitElement {
     if (this.dirty) {
       this.unsavedWarning = true;
     }
-    this.dispatchEvent(
-      new CustomEvent<HwpExportEventDetail>("hwp-export", {
-        detail: {
-          requestId: this.pendingExport,
-          format,
-          password: this.password || undefined,
-          includeReport: true,
-          hasUnappliedChanges: this.dirty,
-        },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    const detail: HwpExportEventDetail = {
+      requestId: this.pendingExport,
+      format,
+      password: this.passwordInput?.value || undefined,
+      includeReport: true,
+      hasUnappliedChanges: this.dirty,
+    };
+    this.clearPassword();
+    dispatchLocalDetail<HwpExportEventDetail>(this, "hwp-export", detail);
   }
 
   private emitPdfExport(): void {
+    this.clearPassword();
     this.contentLossWarnings = [];
     if (this.dirty) {
       this.unsavedWarning = true;
@@ -178,10 +190,6 @@ export class VellumHwpEditorElement extends LitElement {
           type="password"
           autocomplete="new-password"
           placeholder=${ui.hwpPasswordPlaceholder ?? "Password"}
-          .value=${this.password}
-          @input=${(e: Event) => {
-            this.password = (e.target as HTMLInputElement).value;
-          }}
         />
         <button type="button" @click=${() => this.emitExport("hwp")}>${ui.hwpExportHwp ?? "HWP"}</button>
         <button type="button" @click=${() => this.emitExport("hwpx")}>${ui.hwpExportHwpx ?? "HWPX"}</button>

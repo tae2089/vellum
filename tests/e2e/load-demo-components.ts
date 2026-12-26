@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 // their individual built modules without eagerly registering them in either demo.
 const components = {
   "vellum-encryption-dialog": "encryption-dialog",
+  "vellum-password-modal": "password-modal",
   "vellum-signer-workflow-panel": "signer-workflow-panel",
   "vellum-workspace": "vellum-workspace",
   "vellum-diff-viewer": "vellum-diff-viewer",

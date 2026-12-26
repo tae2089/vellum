@@ -7,6 +7,7 @@ import {
 } from "@vellum/core";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { focusedElement, trapFocusInContainer } from "../controllers/a11y-controller.js";
+import { dispatchLocalDetail } from "../controllers/local-detail.js";
 import { encryptionDialogStyles } from "../styles/encryption-dialog-styles.js";
 
 type PasswordValidationKey = "passwordTooShortError" | "passwordMismatchError";
@@ -157,13 +158,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     }
     const detail = this.getOptions();
     this.clearPasswords();
-    this.dispatchEvent(
-      new CustomEvent<PdfEncryptionOptions>("vellum-encrypt-save", {
-        detail,
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    dispatchLocalDetail(this, "vellum-encrypt-save", detail);
   }
 
   protected render(): TemplateResult {

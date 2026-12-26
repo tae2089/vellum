@@ -122,6 +122,23 @@ Opening `<vellum-encryption-dialog>` focuses the user password field. Tab and Sh
 
 The Tools Hub restores focus to the button that opened the form. Standalone hosts can set the `returnFocus` property to an `HTMLElement` when the opener does not receive focus automatically. A valid submission clears the inputs and emits one `vellum-encrypt-save` event. Keep its detail out of application logs.
 
+### Password event listeners
+
+Listen directly on the component that collects the value. The viewer handles
+`password-submit` inside its shadow root and Tools Hub handles
+`vellum-encrypt-save` on its dialog. Neither event reaches the host page
+through the viewer. Use `vellum-pdf-save` to observe a completed save.
+
+For standalone `<vellum-password-modal>`, `<vellum-encryption-dialog>` and
+`<vellum-hwp-editor>`, move delegated listeners for `password-submit`,
+`vellum-encrypt-save` and `hwp-export` to the component itself. These events
+neither bubble nor cross a shadow boundary. A capture listener on a light DOM
+ancestor can observe the event type with a null detail. Read `event.detail`
+in the direct listener **before** any `await`. After dispatch, the event
+returns null. Avoid retaining or logging the values. This limits routine event
+propagation. Scripts with access to the component can still install a direct
+listener. See [HWP export](HWP_LIMITATIONS.md) for the host integration.
+
 ## 3. React & Vue Example
 
 ```tsx

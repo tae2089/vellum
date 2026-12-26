@@ -8,22 +8,28 @@ import { replaceDocument } from "./replace-document";
 type Locale = "ko" | "en";
 const pdf = path.resolve("tests/fixtures/korean-sample.pdf");
 
-async function observeSaves(page: Page) {
+async function observeSaves(page: Page, dialog: Locator) {
   const downloads: Download[] = [];
   page.on("download", (download) => downloads.push(download));
-  const counts = await page.evaluateHandle(() => {
-    const events = { requested: 0, saved: 0 };
-    document.addEventListener("vellum-encrypt-save", () => events.requested++);
+  const counts = await dialog.evaluateHandle((el) => {
+    const events = { requested: 0, saved: 0, outside: 0 };
+    // Count requests even after the hub replaces its dialog on tab changes.
+    const root = el.getRootNode();
+    const target = root instanceof ShadowRoot ? root : el;
+    target.addEventListener("vellum-encrypt-save", () => events.requested++, true);
+    document.addEventListener("vellum-encrypt-save", () => events.outside++);
     document.addEventListener("vellum-pdf-save", () => events.saved++);
     return events;
   });
   return async (expected: 0 | 1) => {
-    await expect.poll(() => counts.jsonValue()).toEqual({ requested: expected, saved: expected });
+    await expect
+      .poll(() => counts.jsonValue())
+      .toEqual({ requested: expected, saved: expected, outside: 0 });
     await expect.poll(() => downloads.length).toBe(expected);
     if (expected === 1) {
       expect(await downloads[0].failure()).toBeNull();
       expect(downloads).toHaveLength(1);
-      expect(await counts.jsonValue()).toEqual({ requested: 1, saved: 1 });
+      expect(await counts.jsonValue()).toEqual({ requested: 1, saved: 1, outside: 0 });
     }
   };
 }
@@ -113,7 +119,6 @@ function encryptionForm(dialog: Locator, locale: Locale) {
 async function openSecurity(page: Page, locale: Locale) {
   const ui = getMessages(locale).ui;
   await page.goto("/");
-  const expectSaves = await observeSaves(page);
   const viewer = page.locator("vellum-viewer");
   await viewer.evaluate((el, language) => el.setAttribute("locale", language), locale);
   await replaceDocument(viewer, pdf);
@@ -129,6 +134,7 @@ async function openSecurity(page: Page, locale: Locale) {
   await page.keyboard.press("Enter");
   await expect(security).toHaveAttribute("aria-selected", "true");
   await dialog.expectFresh();
+  const expectSaves = await observeSaves(page, hub.locator("vellum-encryption-dialog"));
   return { ...dialog, expectSaves, security, hub, toggle };
 }
 
@@ -249,7 +255,6 @@ test("a standalone encryption form returns focus to its external opener on Escap
 }) => {
   await page.goto("/");
   await loadDemoComponents(page, "vellum-encryption-dialog");
-  const expectSaves = await observeSaves(page);
   await page.evaluate(() => {
     const opener = document.createElement("button");
     opener.id = "open-encryption";
@@ -265,6 +270,7 @@ test("a standalone encryption form returns focus to its external opener on Escap
   });
   const opener = page.locator("#open-encryption");
   const element = page.locator("body > vellum-encryption-dialog");
+  const expectSaves = await observeSaves(page, element);
   const dialog = encryptionForm(element, "en");
   await expect(element).toHaveJSProperty("open", false);
   await opener.focus();

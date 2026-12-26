@@ -212,8 +212,8 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
                 props.onLayerToggle?.(e.detail.id, e.detail.visible)}
               @layer-show-all=${() => props.onLayerShowAll?.()}
               @layer-hide-all=${() => props.onLayerHideAll?.()}
-              @vellum-encrypt-save=${(e: CustomEvent<PdfEncryptionOptions>) => {
-                const source = e.composedPath()[0] as HTMLElement;
+              .onEncryptionRequest=${(e: CustomEvent<PdfEncryptionOptions>) => {
+                const source = e.currentTarget as HTMLElement;
                 const trigger =
                   source.shadowRoot?.querySelector<HTMLButtonElement>('button[type="submit"]');
                 if (trigger) props.onEncryptSave?.(e.detail, trigger);
