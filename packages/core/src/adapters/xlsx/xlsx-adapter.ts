@@ -15,8 +15,8 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
-import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
@@ -108,7 +108,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     hiddenRowCount: 0,
     hiddenColCount: 0,
   };
-  private readonly loads = new AdapterLoad();
+  private readonly loads = new OfficeDocumentLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   getHiddenContentSummary(): XlsxHiddenSummary {
@@ -165,59 +165,65 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const check = this.loads.begin(options);
-    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-    const wb = await parseXlsxOffThread(source.bytes, source.fileName, options);
-    check();
-    let nextFont: string | undefined;
-    let fontWarnings: string[] | undefined;
-    if (options.customFontUrl) {
-      const loaded = await this.fontLoader.loadFontsForDocument(
-        ["sans-serif"],
-        options.customFontUrl,
-        ...(integrity ? [integrity] : []),
-      );
+    const { check, commit, discard, scope } = this.loads.begin(options);
+    try {
+      const integrity = options.fontIntegrity && { ...options.fontIntegrity };
+      const wb = await parseXlsxOffThread(source.bytes, source.fileName, options);
       check();
-      fontWarnings = loaded.warnings;
-      nextFont = loaded.familyMap.get("sans-serif");
-    }
+      let nextFont: string | undefined;
+      let fontWarnings: string[] | undefined;
+      if (options.customFontUrl) {
+        const loaded = await this.fontLoader.loadFontsForDocument(
+          ["sans-serif"],
+          options.customFontUrl,
+          integrity,
+          scope,
+        );
+        check();
+        fontWarnings = loaded.warnings;
+        nextFont = loaded.familyMap.get("sans-serif");
+      }
 
-    const outline: DocumentInfo["outline"] = [];
-    const nextPages: SheetPageState[] = [];
-    const nextSheetStartPages = new Map<number, number>();
-    for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
-      const sheet = wb.sheets[sIdx];
-      if (!sheet) continue;
-      nextSheetStartPages.set(sIdx, nextPages.length);
-      outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-      nextPages.push(...buildSheetPages(sheet, sIdx));
-    }
+      const outline: DocumentInfo["outline"] = [];
+      const nextPages: SheetPageState[] = [];
+      const nextSheetStartPages = new Map<number, number>();
+      for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
+        const sheet = wb.sheets[sIdx];
+        if (!sheet) continue;
+        nextSheetStartPages.set(sIdx, nextPages.length);
+        outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
+        nextPages.push(...buildSheetPages(sheet, sIdx));
+      }
 
-    const info: DocumentInfo = {
-      title: wb.title,
-      mimeType: XLSX_MIME,
-      pageCount: nextPages.length,
-      pages: nextPages.map((p, pageIndex) => ({
-        pageIndex,
-        width: p.width,
-        height: p.height,
-        rotation: 0,
-      })),
-      outline,
-      ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
-    };
-    appendFontWarnings(info, fontWarnings);
-    check.commit(() => {
-      this.searchPolicy = options.trustedTypesPolicy;
-      this.bitmapCache.dispose();
-      this.bitmapCache = new OfficeBitmapCache();
-      this.mappedFont = nextFont;
-      this.pages = nextPages;
-      this.sheetStartPages = nextSheetStartPages;
-      this.media = wb.media;
-      this.hiddenSummary = wb.hiddenSummary;
-    });
-    return info;
+      const info: DocumentInfo = {
+        title: wb.title,
+        mimeType: XLSX_MIME,
+        pageCount: nextPages.length,
+        pages: nextPages.map((p, pageIndex) => ({
+          pageIndex,
+          width: p.width,
+          height: p.height,
+          rotation: 0,
+        })),
+        outline,
+        ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
+      };
+      appendFontWarnings(info, fontWarnings);
+      commit(() => {
+        this.searchPolicy = options.trustedTypesPolicy;
+        this.bitmapCache.dispose();
+        this.bitmapCache = new OfficeBitmapCache();
+        this.mappedFont = nextFont;
+        this.pages = nextPages;
+        this.sheetStartPages = nextSheetStartPages;
+        this.media = wb.media;
+        this.hiddenSummary = wb.hiddenSummary;
+      });
+      return info;
+    } catch (error) {
+      discard();
+      throw error;
+    }
   }
 
   async renderPage(

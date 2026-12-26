@@ -1,4 +1,4 @@
-import { checkRequest, finishLoad, guardLoad } from "./adapters/adapter-load.js";
+import { checkRequest, EngineLoads, finishLoad } from "./adapters/adapter-load.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import type {
   Annotation,
@@ -54,7 +54,7 @@ export class VellumEngine {
   private pendingPasswordAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
-  private loadRequestId = 0;
+  private readonly loads = new EngineLoads();
   private disposed = false;
   private readonly edits = new EngineEdits();
 
@@ -87,7 +87,7 @@ export class VellumEngine {
     for (const listener of this.listeners) listener(this.state);
   }
   private isStaleRequest(reqId: number): boolean {
-    return reqId !== this.loadRequestId || this.disposed;
+    return reqId !== this.loads.id || this.disposed;
   }
   private activateAdapter(adapter: DocumentAdapter): void {
     if (this.pendingPasswordAdapter && this.pendingPasswordAdapter !== adapter) {
@@ -113,23 +113,18 @@ export class VellumEngine {
   }
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
     if (this.disposed) throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
-    const { options, adapters, roots } = snapshotEngineLoad(
-      this.options,
-      this.adapters,
-      loadOptions?.password,
-    );
-    const reqId = ++this.loadRequestId;
+    const {
+      options: opts,
+      adapters,
+      roots,
+    } = snapshotEngineLoad(this.options, this.adapters, loadOptions?.password);
+    const reqId = this.loads.begin(opts, (id) => {
+      if (this.edits.active === id) this.setState({ errorCode: this.edits.pdfAborted() });
+    });
     const prevAdapter = this.activeAdapter;
     const prevLoaded = this.state.loaded;
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
-    const opts = guardLoad(
-      options,
-      () => !this.isStaleRequest(reqId),
-      () => {
-        if (this.edits.active === reqId) this.setState({ errorCode: this.edits.pdfAborted() });
-      },
-    );
     try {
       const prog = await tryLoadProgressiveViaAdapter(adapters, source, opts, loadOptions);
       let docInfo: DocumentInfo;
@@ -264,7 +259,7 @@ export class VellumEngine {
 
   private makeDocGuard(): (msg: string) => void {
     // Cancel on a newer request, or on commit of a replacement already in flight.
-    const reqId = this.loadRequestId;
+    const reqId = this.loads.id;
     const target = this.edits.active;
     return (message) => {
       if (this.isStaleRequest(reqId) || this.edits.active !== target)
@@ -380,7 +375,7 @@ export class VellumEngine {
   }
   /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {
-    this.loadRequestId += 1;
+    this.loads.clear();
     this.edits.resetDocument();
     const pending = this.pendingPasswordAdapter;
     this.pendingPasswordAdapter = null;

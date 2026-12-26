@@ -14,8 +14,8 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { parsePptxOffThread } from "../../worker/office-worker-client.js";
-import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildPptxSlideLinks } from "./pptx-links.js";
@@ -37,7 +37,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private slideLinks: PageLink[][] = [];
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
-  private readonly loads = new AdapterLoad();
+  private readonly loads = new OfficeDocumentLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
@@ -51,56 +51,62 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const check = this.loads.begin(options);
-    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-    const pres = await parsePptxOffThread(source.bytes, source.fileName, options);
-    check();
-    let mappedFont: string | undefined;
-    let fontWarnings: string[] | undefined;
-    if (options.customFontUrl) {
-      const loaded = await this.fontLoader.loadFontsForDocument(
-        ["sans-serif"],
-        options.customFontUrl,
-        ...(integrity ? [integrity] : []),
-      );
+    const { check, commit, discard, scope } = this.loads.begin(options);
+    try {
+      const integrity = options.fontIntegrity && { ...options.fontIntegrity };
+      const pres = await parsePptxOffThread(source.bytes, source.fileName, options);
       check();
-      fontWarnings = loaded.warnings;
-      mappedFont = loaded.familyMap.get("sans-serif");
+      let mappedFont: string | undefined;
+      let fontWarnings: string[] | undefined;
+      if (options.customFontUrl) {
+        const loaded = await this.fontLoader.loadFontsForDocument(
+          ["sans-serif"],
+          options.customFontUrl,
+          integrity,
+          scope,
+        );
+        check();
+        fontWarnings = loaded.warnings;
+        mappedFont = loaded.familyMap.get("sans-serif");
+      }
+      const slideTexts = pres.slides.map((slide) =>
+        buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
+      );
+      const slideLinks = pres.slides.map((slide) =>
+        buildPptxSlideLinks(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
+      );
+      const info: DocumentInfo = {
+        title: pres.title,
+        mimeType: PPTX_MIME,
+        pageCount: pres.slides.length,
+        pages: pres.slides.map((_, pageIndex) => ({
+          pageIndex,
+          width: pres.slideWidthPt,
+          height: pres.slideHeightPt,
+          rotation: 0,
+        })),
+        outline: pres.slides.map((slide, pageIndex) => ({
+          title: slide.title,
+          pageIndex,
+          children: [],
+        })),
+        ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
+      };
+      appendFontWarnings(info, fontWarnings);
+      commit(() => {
+        this.searchPolicy = options.trustedTypesPolicy;
+        this.bitmapCache.dispose();
+        this.bitmapCache = new OfficeBitmapCache();
+        this.pres = pres;
+        this.slideTexts = slideTexts;
+        this.slideLinks = slideLinks;
+        this.mappedFont = mappedFont;
+      });
+      return info;
+    } catch (error) {
+      discard();
+      throw error;
     }
-    const slideTexts = pres.slides.map((slide) =>
-      buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
-    );
-    const slideLinks = pres.slides.map((slide) =>
-      buildPptxSlideLinks(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
-    );
-    const info: DocumentInfo = {
-      title: pres.title,
-      mimeType: PPTX_MIME,
-      pageCount: pres.slides.length,
-      pages: pres.slides.map((_, pageIndex) => ({
-        pageIndex,
-        width: pres.slideWidthPt,
-        height: pres.slideHeightPt,
-        rotation: 0,
-      })),
-      outline: pres.slides.map((slide, pageIndex) => ({
-        title: slide.title,
-        pageIndex,
-        children: [],
-      })),
-      ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
-    };
-    appendFontWarnings(info, fontWarnings);
-    check.commit(() => {
-      this.searchPolicy = options.trustedTypesPolicy;
-      this.bitmapCache.dispose();
-      this.bitmapCache = new OfficeBitmapCache();
-      this.pres = pres;
-      this.slideTexts = slideTexts;
-      this.slideLinks = slideLinks;
-      this.mappedFont = mappedFont;
-    });
-    return info;
   }
 
   async renderPage(
