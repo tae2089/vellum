@@ -2,12 +2,14 @@ import {
   enMessages,
   formatAttachmentSize,
   type PdfAttachment,
+  type PdfAttachmentRow,
   sanitizeDisplayName,
   splitFileNameExtension,
+  VellumError,
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { createAttachmentDownloadGuard } from "../controllers/attachment-download-guard.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { requestActionConfirmation } from "./action-confirmation.js";
@@ -37,11 +39,24 @@ export function renderAttachmentList(
   return renderAttachmentRows(attachments, (attachment) => onDownload(attachment), messages);
 }
 
-function renderAttachmentRows(
-  attachments: PdfAttachment[],
-  onDownload: (attachment: PdfAttachment, trigger: HTMLButtonElement) => void,
+function countExceeded(attachments: PdfAttachmentRow[]) {
+  return (
+    attachments.length === 1 &&
+    attachments[0].id === "" &&
+    attachments[0].skippedReason === "PDF_ATTACHMENT_LIMIT_EXCEEDED"
+  );
+}
+
+function renderAttachmentRows<T extends PdfAttachmentRow>(
+  attachments: T[],
+  onDownload: (attachment: T, trigger: HTMLButtonElement) => void,
   messages: VellumUiMessages,
+  failed?: { row: T; stopped: boolean },
+  reading?: T,
 ) {
+  if (countExceeded(attachments)) {
+    return html`<div class="empty" role="status">${messages.attachmentCountLimit}</div>`;
+  }
   if (attachments.length === 0) {
     return html`<div class="empty">${messages.noAttachments}</div>`;
   }
@@ -60,15 +75,18 @@ function renderAttachmentRows(
                 <span class="att-base">${baseName}</span>${badge}
               </div>
               <div class="att-sub">
+                ${att.compressed ? messages.attachmentStoredSize : nothing}
                 ${formatAttachmentSize(att.size)} · ${att.mimeType}
               </div>
               ${att.description ? html`<div class="att-desc">${sanitizeDisplayName(att.description)}</div>` : nothing}
               ${att.skippedReason ? html`<div class="att-desc">${att.skippedReason}</div>` : nothing}
+              ${failed?.row === att ? html`<div class="att-desc" role="status">${failed.stopped ? messages.attachmentReaderStopped : messages.attachmentReadFailed}</div>` : nothing}
             </div>
             <button
               type="button"
               class="dl-btn"
               data-action="download"
+              aria-busy=${reading === att ? "true" : "false"}
               ?disabled=${Boolean(att.skippedReason)}
               aria-label="${messages.download} ${fullName}"
               @click=${(event: Event) => onDownload(att, event.currentTarget as HTMLButtonElement)}
@@ -80,6 +98,26 @@ function renderAttachmentRows(
       })}
     </div>
   `;
+}
+
+function unchanged(row: PdfAttachmentRow) {
+  const { id, fileName, mimeType } = row;
+  const source = "data" in row ? row.data : row.read;
+  return () =>
+    !row.skippedReason &&
+    row.id === id &&
+    row.fileName === fileName &&
+    row.mimeType === mimeType &&
+    ("data" in row ? row.data : row.read) === source;
+}
+
+function downloadEvent(attachment: PdfAttachment) {
+  return new CustomEvent("attachment-download", {
+    detail: { attachment },
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
 }
 
 @customElement("vellum-attachment-panel")
@@ -175,43 +213,66 @@ export class VellumAttachmentPanelElement extends LitElement {
   `,
   ];
 
-  @property({ type: Array }) attachments: PdfAttachment[] = [];
+  @property({ type: Array }) attachments: PdfAttachmentRow[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
   /** @internal Only the Tools Hub opts into viewer-managed confirmation. */
-  @property({ attribute: false }) getDownloadToken?: (items: PdfAttachment[]) => string | null;
+  @property({ attribute: false }) getDownloadToken?: (items: PdfAttachmentRow[]) => string | null;
+  @state() private failed?: { row: PdfAttachmentRow; stopped: boolean };
+  @state() private reading?: PdfAttachmentRow;
   private pendingDownload?: { controller: AbortController; current: () => boolean };
 
+  private cancelPending(): void {
+    const pending = this.pendingDownload;
+    this.pendingDownload = undefined;
+    this.reading = undefined;
+    pending?.controller.abort();
+  }
+
   protected override willUpdate(): void {
-    if (this.pendingDownload && !this.pendingDownload.current()) {
-      this.pendingDownload.controller.abort();
-    }
+    if (this.failed && !this.attachments.includes(this.failed.row)) this.failed = undefined;
+    if (this.pendingDownload && !this.pendingDownload.current()) this.cancelPending();
   }
 
   override disconnectedCallback(): void {
-    this.pendingDownload?.controller.abort();
+    this.cancelPending();
     super.disconnectedCallback();
   }
 
-  private async handleDownload(
-    attachment: PdfAttachment,
-    trigger: HTMLButtonElement,
-  ): Promise<void> {
-    if (this.pendingDownload || trigger.disabled || attachment.skippedReason) return;
-    const event = new CustomEvent("attachment-download", {
-      detail: { attachment },
-      bubbles: true,
-      composed: true,
-      cancelable: true,
-    });
+  private async readAttachment(
+    row: Exclude<PdfAttachmentRow, PdfAttachment>,
+    current: () => boolean,
+  ): Promise<PdfAttachment | undefined> {
+    this.reading = row;
+    let stopped = false;
+    try {
+      const result = await row.read();
+      if (!current()) return;
+      if (
+        result &&
+        !result.skippedReason &&
+        result.id === row.id &&
+        result.fileName === row.fileName &&
+        result.mimeType === row.mimeType
+      )
+        return result;
+    } catch (error) {
+      stopped = error instanceof VellumError && error.code === "PDF_METADATA_FAILED";
+    }
+    if (current()) this.failed = { row, stopped };
+  }
+
+  private async handleDownload(row: PdfAttachmentRow, trigger: HTMLButtonElement): Promise<void> {
+    if (this.pendingDownload || trigger.disabled || row.skippedReason) return;
     const { getDownloadToken, attachments, messages, shadowRoot } = this;
-    if (!getDownloadToken) {
-      if (this.dispatchEvent(event)) triggerAttachmentDownload(attachment);
+    this.failed = undefined;
+    if (!getDownloadToken && "data" in row) {
+      if (this.dispatchEvent(downloadEvent(row))) triggerAttachmentDownload(row);
       return;
     }
     if (!shadowRoot) return;
-    const token = getDownloadToken(attachments);
+    const token = getDownloadToken ? getDownloadToken(attachments) : "standalone";
     if (token === null) return;
-    const { id, fileName, data, mimeType } = attachment;
+    const sameRow = unchanged(row);
     const controller = new AbortController();
     const current = () =>
       !controller.signal.aborted &&
@@ -221,20 +282,27 @@ export class VellumAttachmentPanelElement extends LitElement {
       this.getDownloadToken === getDownloadToken &&
       this.messages === messages &&
       this.attachments === attachments &&
-      attachments.includes(attachment) &&
-      event.detail.attachment === attachment &&
-      !attachment.skippedReason &&
-      attachment.id === id &&
-      attachment.fileName === fileName &&
-      attachment.mimeType === mimeType &&
-      attachment.data === data &&
-      getDownloadToken(attachments) === token;
-    this.pendingDownload = { controller, current };
+      attachments.includes(row) &&
+      sameRow() &&
+      (!getDownloadToken || getDownloadToken(attachments) === token);
+    const pending = { controller, current };
+    this.pendingDownload = pending;
     try {
+      if (!current()) return;
+      const attachment = "data" in row ? row : await this.readAttachment(row, current);
+      if (!attachment || !current()) return;
+      this.reading = undefined;
+      const event = downloadEvent(attachment);
+      const sameFile = unchanged(attachment);
+      pending.current = () => current() && event.detail.attachment === attachment && sameFile();
       // A host can take over the cancelable event, including at the viewer boundary.
-      if (!current() || !this.dispatchEvent(event) || !current()) return;
+      if (!this.dispatchEvent(event) || !pending.current()) return;
+      if (!getDownloadToken) {
+        triggerAttachmentDownload(attachment);
+        return;
+      }
       const guard = createAttachmentDownloadGuard({
-        getDocumentToken: () => (current() ? token : ""),
+        getDocumentToken: () => (pending.current() ? token : ""),
         confirm: () =>
           requestActionConfirmation(shadowRoot, {
             title: messages.attachmentsTitle,
@@ -251,7 +319,10 @@ export class VellumAttachmentPanelElement extends LitElement {
       });
       await guard(event);
     } finally {
-      this.pendingDownload = undefined;
+      if (this.pendingDownload === pending) {
+        this.pendingDownload = undefined;
+        this.reading = undefined;
+      }
     }
   }
 
@@ -259,10 +330,10 @@ export class VellumAttachmentPanelElement extends LitElement {
     return html`
       <div class="header">
         <span>${this.messages.attachmentsTitle}</span>
-        <span class="count">${this.attachments.length}</span>
+        ${countExceeded(this.attachments) ? nothing : html`<span class="count">${this.attachments.length}</span>`}
       </div>
       <div class="content">
-        ${renderAttachmentRows(this.attachments, (att, trigger) => this.handleDownload(att, trigger), this.messages)}
+        ${renderAttachmentRows(this.attachments, (att, trigger) => this.handleDownload(att, trigger), this.messages, this.failed, this.reading)}
       </div>
     `;
   }

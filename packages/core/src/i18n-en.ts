@@ -37,6 +37,8 @@ export const enMessages: VellumMessages = {
       "Editing stopped because the PDF document information exceeded the processing limit. The original file is unchanged.",
     PDF_OBJECT_NUMBER_OUT_OF_RANGE:
       "A PDF object number is outside the supported range. The document cannot be rewritten.",
+    PDF_ATTACHMENT_LIMIT_EXCEEDED:
+      "The attachment list is unavailable because this PDF contains more than 256 files.",
     PDF_METADATA_FAILED:
       "PDF layers and attachments could not be read. You can still view the document.",
     PDF_DATA_LIMIT_EXCEEDED:
@@ -218,6 +220,12 @@ export const enMessages: VellumMessages = {
     showAll: "Show All",
     hideAll: "Hide All",
     attachmentsTitle: "Attachments",
+    attachmentCountLimit:
+      "The attachment list is unavailable because this PDF contains more than 256 files.",
+    attachmentReadFailed:
+      "Could not read this attachment. Check its format and the processing limits.",
+    attachmentReaderStopped: "Attachment reading stopped. Reopen the document to try again.",
+    attachmentStoredSize: "Stored size",
     noAttachments: "No embedded files found in this document.",
     download: "Download",
     encryptTitle: "Encrypt & Save PDF",

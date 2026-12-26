@@ -1,4 +1,4 @@
-import { type DocumentSource, readPdfMetadataInWorker, type VellumEngine } from "@vellum/core";
+import { type DocumentSource, openPdfMetadataInWorker, type VellumEngine } from "@vellum/core";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import {
   computeAnchoredZoomScrollTop,
@@ -30,20 +30,18 @@ export async function extractPdfToolsMetadata(
   try {
     const input =
       typeof source === "string" || source instanceof URL ? await engine.saveDocument() : source;
-    let result = await readPdfMetadataInWorker(input, options);
+    let result = await openPdfMetadataInWorker(input, options);
     if (result === "encrypted" && !reader.signal.aborted) {
       // Only the document engine can supply an unlocked snapshot (#534).
       const snapshot = await engine.saveDocument({
         removeSecurity: true,
         allowBreakingSignatures: true,
       });
-      result = await readPdfMetadataInWorker(snapshot, options);
+      result = await openPdfMetadataInWorker(snapshot, options);
     }
     if (result && result !== "encrypted" && !reader.signal.aborted) patch(result);
   } catch (error) {
     if (!reader.signal.aborted) report(error);
-  } finally {
-    if (readers.get(renderer) === reader) readers.delete(renderer);
   }
 }
 

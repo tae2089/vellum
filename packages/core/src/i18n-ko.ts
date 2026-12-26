@@ -38,6 +38,7 @@ export const koMessages: VellumMessages = {
       "PDF 문서 정보가 처리 한도를 넘어 편집을 중단했습니다. 원본 파일은 변경되지 않았습니다.",
     PDF_OBJECT_NUMBER_OUT_OF_RANGE:
       "PDF 객체 번호가 지원 범위를 벗어나 문서를 다시 쓸 수 없습니다.",
+    PDF_ATTACHMENT_LIMIT_EXCEEDED: "첨부파일이 256개를 초과해 목록을 표시할 수 없습니다.",
     PDF_METADATA_FAILED:
       "PDF 레이어와 첨부 파일을 읽을 수 없습니다. 문서 본문은 계속 볼 수 있습니다.",
     PDF_DATA_LIMIT_EXCEEDED:
@@ -218,6 +219,10 @@ export const koMessages: VellumMessages = {
     showAll: "모두 표시",
     hideAll: "모두 숨기기",
     attachmentsTitle: "첨부파일",
+    attachmentCountLimit: "첨부파일이 256개를 초과해 목록을 표시할 수 없습니다.",
+    attachmentReadFailed: "첨부파일을 읽을 수 없습니다. 파일 형식이나 처리 한도를 확인하세요.",
+    attachmentReaderStopped: "첨부파일 읽기가 중단되었습니다. 다시 시도하려면 문서를 다시 여세요.",
+    attachmentStoredSize: "저장 크기",
     noAttachments: "이 문서에 첨부된 파일이 없습니다.",
     download: "다운로드",
     encryptTitle: "PDF 암호화 및 저장",

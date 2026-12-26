@@ -18,6 +18,10 @@ const PROTECTION_KEYS = [
   "pendingRedactionApply",
   "pendingRedactionKeep",
   "redactionExportStopped",
+  "attachmentCountLimit",
+  "attachmentReadFailed",
+  "attachmentReaderStopped",
+  "attachmentStoredSize",
   "confirmAttachmentDownload",
   "unsavedRedactionsWarning",
   "hiddenLayersNotice",
@@ -107,6 +111,13 @@ describe("Document protection messages (#1103)", () => {
     for (const message of [ko, en]) {
       expect(placeholders(message)).toBe("");
       expect(message).not.toMatch(/\d/);
+    }
+  });
+
+  it("explains the attachment limit consistently in the panel and API (#1486)", () => {
+    for (const messages of [koMessages, enMessages]) {
+      expect(messages.ui.attachmentCountLimit).toContain("256");
+      expect(messages.ui.attachmentCountLimit).toBe(messages.errors.PDF_ATTACHMENT_LIMIT_EXCEEDED);
     }
   });
 

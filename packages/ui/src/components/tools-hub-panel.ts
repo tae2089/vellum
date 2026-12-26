@@ -2,7 +2,7 @@ import {
   enMessages,
   type MeasurementItem,
   type PageTextDiffResult,
-  type PdfAttachment,
+  type PdfAttachmentRow,
   type PdfEncryptionOptions,
   type PdfLayer,
   type VellumUiMessages,
@@ -173,7 +173,7 @@ export class VellumToolsHubElement extends LitElement {
   messages: VellumUiMessages = enMessages.ui;
   layers: PdfLayer[] = [];
   layersReadOnly = false;
-  attachments: PdfAttachment[] = [];
+  attachments: PdfAttachmentRow[] = [];
   measurements: MeasurementItem[] = [];
   diffResult: PageTextDiffResult | null = null;
   measurementsConnected = false;
@@ -246,7 +246,7 @@ export class VellumToolsHubElement extends LitElement {
     this.dispatchEvent(new CustomEvent("vellum-tools-close", { bubbles: true, composed: true }));
   }
 
-  private readonly getDownloadToken = (items: PdfAttachment[]): string | null => {
+  private readonly getDownloadToken = (items: PdfAttachmentRow[]): string | null => {
     if (!this.open || this.attachments !== items || !this.isConnected) return null;
     const tabs = this.getVisibleTabs();
     if ((tabs.includes(this.activeTab) ? this.activeTab : tabs[0]) !== "attachments") return null;

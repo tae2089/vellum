@@ -170,6 +170,7 @@ async function selectInPanel(page: Page, source: string, result: Result) {
       const button = row.locator('[data-action="download"]');
       await expect(button).toHaveAccessibleName(`Download ${fileName}`);
       await button.click();
+      await expect.poll(() => selected.evaluate((events) => events.length)).toBe(1);
       expect(await selected.evaluate((events) => events.splice(0))).toEqual([
         { id, fileName, data: result.reference[i].content },
       ]);

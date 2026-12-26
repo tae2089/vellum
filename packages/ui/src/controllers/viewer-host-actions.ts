@@ -2,7 +2,7 @@ import {
   type DocumentSource,
   getMessages,
   type LoadDocumentOptions,
-  type PdfAttachment,
+  type PdfAttachmentRow,
   type PdfLayer,
   type PdfSignatureReport,
   type RedactionResult,
@@ -39,7 +39,7 @@ export interface ViewerRenderSnapshot {
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   pdfLayers: PdfLayer[];
-  pdfAttachments: PdfAttachment[];
+  pdfAttachments: PdfAttachmentRow[];
   encryptStatus: string;
   encryptError: string;
   passwordModalOpen: boolean;
@@ -82,7 +82,7 @@ export function buildViewerSnapshotFromElement(
     signatureReport: v.signatureReport as PdfSignatureReport | null,
     signaturePanelOpen: v.signaturePanelOpen as boolean,
     pdfLayers: v.pdfLayers as PdfLayer[],
-    pdfAttachments: v.pdfAttachments as PdfAttachment[],
+    pdfAttachments: v.pdfAttachments as PdfAttachmentRow[],
     encryptStatus: key === "encryptSaveSuccess" ? ui[key] : "",
     encryptError: key && key !== "encryptSaveSuccess" ? ui[key] : "",
     passwordModalOpen: v.passwordModalOpen as boolean,
