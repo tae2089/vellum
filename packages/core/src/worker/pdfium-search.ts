@@ -241,25 +241,20 @@ export function readPageTextString(
   }
 }
 
-function appendCrossLineMatches(
-  pdfium: PdfiumModule,
-  page: number,
-  textPage: number,
-  pageInfo: PageInfo,
-  rectPtr: number,
-  crossLineRegex: RegExp,
-  seen: Set<string>,
-  matches: SearchMatch[],
-): void {
-  const raw = readTextPageBulkString(pdfium, textPage);
-  if (!raw) return;
-  for (const r of findCrossLineRanges(raw, crossLineRegex, true)) {
-    const key = `${r.start}:${r.length}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const rects = collectMatchRects(pdfium, page, textPage, r.start, r.length, rectPtr, pageInfo);
-    if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
-  }
+export interface PageTextRange {
+  startIndex: number;
+  count: number;
+}
+
+/** Merge hits from separate passes in source order before calculating any rectangles. */
+export function orderPageRanges(ranges: PageTextRange[]): PageTextRange[] {
+  ranges.sort((a, b) => a.startIndex - b.startIndex || a.count - b.count);
+  return ranges.filter(
+    ({ startIndex, count }, index) =>
+      index === 0 ||
+      startIndex !== ranges[index - 1].startIndex ||
+      count !== ranges[index - 1].count,
+  );
 }
 
 function searchSinglePage(
@@ -280,26 +275,21 @@ function searchSinglePage(
   }
   const findHandle = pdfium._FPDFText_FindStart(textPage, queryPtr, flags, 0);
   const matches: SearchMatch[] = [];
-  const seen = new Set<string>();
+  const ranges: PageTextRange[] = [];
   try {
     while (findHandle && pdfium._FPDFText_FindNext(findHandle)) {
       const startIndex = pdfium._FPDFText_GetSchResultIndex(findHandle);
       const count = pdfium._FPDFText_GetSchCount(findHandle);
-      if (count <= 0) continue;
-      seen.add(`${startIndex}:${count}`);
+      if (count > 0) ranges.push({ startIndex, count });
+    }
+    const raw = readTextPageBulkString(pdfium, textPage);
+    for (const { start, length } of findCrossLineRanges(raw, crossLineRegex)) {
+      ranges.push({ startIndex: start, count: length });
+    }
+    for (const { startIndex, count } of orderPageRanges(ranges)) {
       const rects = collectMatchRects(pdfium, page, textPage, startIndex, count, rectPtr, pageInfo);
       if (rects.length > 0) matches.push({ pageIndex: pageInfo.pageIndex, rects });
     }
-    appendCrossLineMatches(
-      pdfium,
-      page,
-      textPage,
-      pageInfo,
-      rectPtr,
-      crossLineRegex,
-      seen,
-      matches,
-    );
   } finally {
     if (findHandle) pdfium._FPDFText_FindClose(findHandle);
     pdfium._FPDFText_ClosePage(textPage);
@@ -316,7 +306,7 @@ export function collectCharRangesRectsForPage(
   pdfium: PdfiumModule,
   docHandle: number,
   pageInfo: PageInfo,
-  ranges: Array<{ startIndex: number; count: number }>,
+  ranges: PageTextRange[],
   check?: () => void,
 ): NormalizedRect[][] {
   if (ranges.length === 0) return [];

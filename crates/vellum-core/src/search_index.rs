@@ -148,6 +148,7 @@ impl SearchIndex {
                 let Some(text) = self.pages.get(&page_index) else {
                     continue;
                 };
+                let page_start = results.len();
                 let chars: Vec<char> = text.chars().collect();
                 let utf16 = build_utf16_offsets(&chars);
                 for (start, len) in re.try_find_all(&chars)? {
@@ -167,6 +168,7 @@ impl SearchIndex {
                             results.push(make_range(page_index, &chars, &utf16, os, oe));
                         }
                     }
+                    results[page_start..].sort_by_key(|hit| hit.start_char);
                 }
             }
             return Ok(results);
@@ -182,6 +184,7 @@ impl SearchIndex {
             let Some(text) = self.pages.get(&page_index) else {
                 continue;
             };
+            let page_start = results.len();
             let orig: Vec<char> = text.chars().collect();
             let utf16 = build_utf16_offsets(&orig);
             search_literal_in_view(
@@ -208,6 +211,7 @@ impl SearchIndex {
                     true,
                     &mut results,
                 );
+                results[page_start..].sort_by_key(|hit| hit.start_char);
             }
         }
         Ok(results)
@@ -217,6 +221,32 @@ impl SearchIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orders_wrapped_and_single_line_hits_by_page_and_utf16_start() {
+        let mut index = SearchIndex::new();
+        index.set_page(8, "cooperate coop\nerate".to_string());
+        index.set_page(2, "😀 coop\nerate cooperate".to_string());
+
+        for (regex, whole_word) in [(false, false), (false, true), (true, false), (true, true)] {
+            let query = IndexedSearchQuery {
+                query: if regex { "co[o]perate" } else { "cooperate" }.to_string(),
+                case_sensitive: false,
+                whole_word,
+                regex,
+            };
+            let hits = index.try_search(&query).expect("valid query");
+            let ranges: Vec<_> = hits
+                .iter()
+                .map(|hit| (hit.page_index, hit.start_char, hit.char_len))
+                .collect();
+            assert_eq!(
+                ranges,
+                [(2, 3, 10), (2, 14, 9), (8, 0, 9), (8, 10, 10)],
+                "{query:?}"
+            );
+        }
+    }
 
     #[test]
     fn returns_utf16_offsets_after_emoji_and_ext_b_kanji() {

@@ -5,6 +5,8 @@ import type { PageInfo, SearchOptions, SearchResult } from "../types.js";
 import {
   buildLineBreakCollapsed,
   collectCharRangesRectsForPage,
+  orderPageRanges,
+  type PageTextRange,
   readPageTextString,
 } from "./pdfium-search.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
@@ -84,17 +86,15 @@ async function regexPageRanges(session: RegexSession, raw: string) {
   if (/[\r\n]/.test(raw)) {
     const { text, map } = buildLineBreakCollapsed(raw);
     if (text.length !== raw.length) {
-      const seen = new Set(ranges.map(({ startIndex, count }) => `${startIndex}:${count}`));
       for (const { start, length } of await session.match(text)) {
         const startIndex = map[start];
         const count = map[start + length - 1] + 1 - startIndex;
         // Only a range spanning a removed line break can be a new hit.
-        if (count > length && !seen.has(`${startIndex}:${count}`))
-          ranges.push({ startIndex, count });
+        if (count > length) ranges.push({ startIndex, count });
       }
     }
   }
-  return ranges;
+  return orderPageRanges(ranges);
 }
 
 async function searchRegexWithJs(
@@ -152,7 +152,7 @@ export async function searchWithRustIndex(
     }
   }
   const hits = querySearchIndex(core, indexHandle, query, options);
-  const grouped = new Map<number, Array<{ startIndex: number; count: number }>>();
+  const grouped = new Map<number, PageTextRange[]>();
   for (const hit of hits) {
     let list = grouped.get(hit.pageIndex);
     if (!list) {
@@ -162,10 +162,17 @@ export async function searchWithRustIndex(
     list.push({ startIndex: hit.startChar, count: hit.charLen });
   }
   const matches: SearchResult["matches"] = [];
-  for (const [pageIndex, ranges] of grouped) {
-    const pageInfo = pages[pageIndex];
-    if (!pageInfo) continue;
-    const rectGroups = collectCharRangesRectsForPage(pdfium, docHandle, pageInfo, ranges);
+  // The host can supply a previously built WASM module that emits cross-line hits last.
+  for (const pageInfo of pages) {
+    const { pageIndex } = pageInfo;
+    const ranges = grouped.get(pageIndex);
+    if (!ranges) continue;
+    const rectGroups = collectCharRangesRectsForPage(
+      pdfium,
+      docHandle,
+      pageInfo,
+      orderPageRanges(ranges),
+    );
     for (const rects of rectGroups) {
       if (rects.length > 0) matches.push({ pageIndex, rects });
     }
