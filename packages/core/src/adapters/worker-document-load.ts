@@ -6,6 +6,7 @@ interface RuntimeClient {
     base: string,
     policy?: EngineOptions["trustedTypesPolicy"],
     integrity?: EngineOptions["assetIntegrity"],
+    customFontUrl?: string,
   ): Promise<string>;
 }
 
@@ -15,6 +16,25 @@ export function initDocumentWorker(worker: RuntimeClient, base: string, options:
     return worker.init(base, options.trustedTypesPolicy, { ...options.assetIntegrity });
   if (options.trustedTypesPolicy) return worker.init(base, options.trustedTypesPolicy);
   return worker.init(base);
+}
+
+/** A relative font directory belongs to the app URL, not the Worker chunk. */
+export function initPdfWorker(worker: RuntimeClient, base: string, options: EngineOptions) {
+  const url = options.customFontUrl?.trim();
+  if (!url) return initDocumentWorker(worker, base, options);
+  let directory: string;
+  try {
+    directory = new URL(url, typeof location === "undefined" ? "http://localhost/" : location.href)
+      .href;
+  } catch {
+    return initDocumentWorker(worker, base, options);
+  }
+  return worker.init(
+    base,
+    options.trustedTypesPolicy,
+    options.assetIntegrity && { ...options.assetIntegrity },
+    directory,
+  );
 }
 
 /** Keep an active worker intact until a replacement is ready, including on failed opens. */

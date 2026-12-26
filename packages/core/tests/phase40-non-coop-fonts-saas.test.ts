@@ -101,10 +101,12 @@ describe("Phase 40: Non-COOP/COEP default, Korean font fallback & preloadVellum"
           bytes: new Uint8Array([0x4f, 0x54, 0x54, 0x4f]),
         },
       ],
+      512,
     );
     expect(mountRes.mountedPaths).toEqual(["/vellum-fonts/NotoSansKR-Regular.otf"]);
     expect(mountRes.registeredCount).toBe(1);
     expect(addFontSpy).toHaveBeenCalledTimes(1);
+    expect(addFontSpy).toHaveBeenCalledWith(512, 64, 129);
     expect(written.has("/vellum-fonts/NotoSansKR-Regular.otf")).toBe(true);
 
     const fetched = await preloadCustomFontManifest("https://fonts.example.test", async (url) => {

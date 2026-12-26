@@ -31,7 +31,13 @@ import type { ProgressivePdfStats } from "./pdfium-progressive.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 
 export type WorkerRequest =
-  | { id: number; type: "init"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
+  | {
+      id: number;
+      type: "init";
+      wasmBaseUrl: string;
+      assetIntegrity?: AssetIntegrityMap;
+      customFontUrl?: string;
+    }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | {
       id: number;

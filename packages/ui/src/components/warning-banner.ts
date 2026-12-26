@@ -1,4 +1,4 @@
-import type { VellumUiMessages } from "@vellum/core";
+import { formatPdfFontWarning, type VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface WarningBannerProps {
@@ -10,12 +10,28 @@ export interface WarningBannerProps {
   onDismiss: () => void;
 }
 
+function warningText(warning: string, messages: VellumUiMessages): string {
+  const translations = messages.documentWarningMessages;
+  if (translations && Object.hasOwn(translations, warning)) return translations[warning];
+  return formatPdfFontWarning(warning, messages) ?? warning;
+}
+
+// A missing face can leave visible blanks. Surface the first affected face
+// immediately while keeping the full list behind the existing disclosure.
+function fontPreview(warnings: readonly string[], messages: VellumUiMessages) {
+  for (const warning of warnings) {
+    const text = formatPdfFontWarning(warning, messages);
+    if (text)
+      return html`<div class="doc-warnings-font" data-testid="pdf-font-warning">${text}</div>`;
+  }
+  return nothing;
+}
+
 /** Renders a compact expandable/dismissible banner for `DocumentInfo.warnings` (#677). */
 export function renderDocumentWarningsBanner(
   props: WarningBannerProps,
 ): TemplateResult | typeof nothing {
   const warnings = props.warnings;
-  const messages = props.messages.documentWarningMessages;
   if (!warnings || warnings.length === 0 || props.dismissed) return nothing;
   return html`
     <div
@@ -53,10 +69,10 @@ export function renderDocumentWarningsBanner(
         props.expanded
           ? html`
               <ul class="doc-warnings-list" data-testid="document-warnings-list">
-                ${warnings.map((w) => html`<li>${messages && Object.hasOwn(messages, w) ? messages[w] : w}</li>`)}
+                ${warnings.map((w) => html`<li>${warningText(w, props.messages)}</li>`)}
               </ul>
             `
-          : nothing
+          : fontPreview(warnings, props.messages)
       }
     </div>
   `;

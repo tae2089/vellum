@@ -93,6 +93,7 @@ export {
 } from "./document-diff.js";
 export { DEFAULT_MAX_DOCUMENT_BYTES, resolveDocumentSource } from "./document-loader.js";
 export * from "./document-resource-policy.js";
+export { formatPdfFontWarning } from "./document-warnings.js";
 export { VellumEngine } from "./engine.js";
 export {
   formatDiagnosticSummary,

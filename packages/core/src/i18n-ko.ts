@@ -236,6 +236,8 @@ export const koMessages: VellumMessages = {
     signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
     noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
     documentWarningMessages: {
+      [documentWarnings.pdfMissingFont]:
+        "PDF 글꼴 “{font}”의 대체 글꼴을 찾지 못해 일부 글자가 표시되지 않을 수 있습니다.",
       [documentWarnings.ifcEntity]: "IFC 항목을 끝까지 읽지 못해 모델 일부가 누락될 수 있습니다.",
       [documentWarnings.dicomMetadata]: "DICOM 메타데이터 일부를 읽지 못했습니다.",
       [documentWarnings.dicomFrameCount]: "실제 DICOM 프레임 수가 파일에 기록된 수와 다릅니다.",
