@@ -65,7 +65,8 @@ export function deduplicatePdfStreams(objects: ParsedIndirectObject[]): StreamDe
     const canonicalByKey = new Map<string, number>();
     for (const item of bucket) {
       // Hash payload directly without copying dict+payload; include normalized dictKey in map key (#446, #448).
-      const compositeKey = `${item.dictKey}\n${bytesToHex(sha256Bytes(item.payload))}`;
+      // Remapping replaces only the object number, never the generation.
+      const compositeKey = `${item.obj.generationNumber}\n${item.dictKey}\n${bytesToHex(sha256Bytes(item.payload))}`;
       const canonical = canonicalByKey.get(compositeKey);
       if (canonical !== undefined && canonical !== item.obj.objectNumber) {
         remap.set(item.obj.objectNumber, canonical);
@@ -108,13 +109,13 @@ export function applyWasmStreamDedup(
   objects: ParsedIndirectObject[],
   duplicateStreams: readonly { duplicateObj: number; canonicalObj: number }[],
 ): StreamDedupResult {
-  const present = new Set<number>(objects.map((o) => o.objectNumber));
+  const generations = new Map(objects.map((o) => [o.objectNumber, o.generationNumber]));
   const remap = new Map<number, number>();
   for (const entry of duplicateStreams) {
     if (
       entry.duplicateObj !== entry.canonicalObj &&
-      present.has(entry.duplicateObj) &&
-      present.has(entry.canonicalObj) &&
+      generations.has(entry.duplicateObj) &&
+      generations.get(entry.duplicateObj) === generations.get(entry.canonicalObj) &&
       !remap.has(entry.canonicalObj)
     ) {
       remap.set(entry.duplicateObj, entry.canonicalObj);

@@ -1,7 +1,8 @@
 import { parseTrueTypeMetrics } from "./adapters/docx/docx-pdf-font.js";
+import { assertPdfObjectNumber, parseRewriteObjects } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
-import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
+import { splitObjectStream } from "./pdf-object-parser.js";
 import { decodeLatin1Fast, decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 export interface EmbedUnembeddedFontsResult {
@@ -17,8 +18,14 @@ export interface ClassicTrailerRef {
   prevXref: number;
 }
 
-function makeObjBytes(id: number, body: string): Uint8Array {
-  return encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`);
+export interface IncrementalPdfObject {
+  id: number;
+  bytes: Uint8Array;
+  generation?: number;
+}
+
+function makeObjBytes(id: number, body: string, generation = 0): Uint8Array {
+  return encodeRawLatin1(`${id} ${generation} obj\n${body}\nendobj\n`);
 }
 
 function makeStreamBytes(id: number, dict: string, data: Uint8Array): Uint8Array {
@@ -141,6 +148,7 @@ function buildFontDescriptorObj(fdId: number, baseName: string, ffId: number) {
 
 interface FontAllocCtx {
   nextId: () => number;
+  rewriteFont: (id: number, body: string) => void;
   ensureFontFile: () => number;
   ensureTtf: () => ReturnType<typeof parseTrueTypeMetrics>;
   ensureUcs2CidMap: () => number | null;
@@ -153,7 +161,7 @@ function buildIdentityCidMapId(
   objMap: ReadonlyMap<number, string>,
   rawStreamMap: ReadonlyMap<number, Uint8Array>,
   alloc: FontAllocCtx,
-  newObjects: { id: number; bytes: Uint8Array }[],
+  newObjects: IncrementalPdfObject[],
 ): number | null {
   const cidToUni = parseToUnicodeMap(origDict, objMap, rawStreamMap);
   if (!cidToUni) return null;
@@ -177,7 +185,7 @@ function processType0Font(
   objMap: ReadonlyMap<number, string>,
   rawStreamMap: ReadonlyMap<number, Uint8Array>,
   alloc: FontAllocCtx,
-  newObjects: { id: number; bytes: Uint8Array }[],
+  newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
   const encKind = getType0Encoding(origDict);
@@ -202,7 +210,7 @@ function processType0Font(
     let nextType0 = stripBalancedPdfDictEntry(origDict.trim(), "/Encoding").text;
     const toUniPatch = toUniId > 0 ? ` /ToUnicode ${toUniId} 0 R` : "";
     nextType0 = nextType0.replace(/>>\s*$/, ` /Encoding /Identity-H${toUniPatch} >>`);
-    newObjects.push({ id: objNum, bytes: makeObjBytes(objNum, nextType0) });
+    alloc.rewriteFont(objNum, nextType0);
   } else {
     mapId = buildIdentityCidMapId(origDict, ttf.cmap, objMap, rawStreamMap, alloc, newObjects);
     if (mapId === null) {
@@ -219,7 +227,7 @@ function processType0Font(
   let patched = stripBalancedPdfDictEntry(cidDict.trim(), "/FontDescriptor").text;
   patched = stripBalancedPdfDictEntry(patched, "/CIDToGIDMap").text;
   patched = patched.replace(/>>\s*$/, ` /FontDescriptor ${fdId} 0 R /CIDToGIDMap ${mapId} 0 R >>`);
-  newObjects.push({ id: cidObjNum, bytes: makeObjBytes(cidObjNum, patched) });
+  alloc.rewriteFont(cidObjNum, patched);
   return 1;
 }
 
@@ -229,7 +237,7 @@ function processSingleFontEntry(
   objMap: ReadonlyMap<number, string>,
   rawStreamMap: ReadonlyMap<number, Uint8Array>,
   alloc: FontAllocCtx,
-  newObjects: { id: number; bytes: Uint8Array }[],
+  newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
   if (!isFontUnembedded(origDict)) return 0;
@@ -248,7 +256,7 @@ function processSingleFontEntry(
     />>\s*$/,
     ` /FontDescriptor ${fdId} 0 R >>`,
   );
-  newObjects.push({ id: objNum, bytes: makeObjBytes(objNum, patched) });
+  alloc.rewriteFont(objNum, patched);
   return 1;
 }
 
@@ -263,16 +271,19 @@ export function embedUnembeddedFontsImpl(
   trailer: ClassicTrailerRef,
   appendFn: (
     orig: Uint8Array,
-    objs: { id: number; bytes: Uint8Array }[],
+    objs: IncrementalPdfObject[],
     nextSize: number,
     tr: ClassicTrailerRef,
   ) => Uint8Array,
 ): EmbedUnembeddedFontsResult {
+  assertPdfObjectNumber(trailer.rootNum);
   const objMap = new Map<number, string>();
+  const generations = new Map<number, number>();
   const rawStreamMap = new Map<number, Uint8Array>();
   let maxId = trailer.size - 1;
-  for (const o of parseIndirectObjects(pdfBytes)) {
+  for (const o of parseRewriteObjects(pdfBytes)) {
     maxId = Math.max(maxId, o.objectNumber);
+    if (o.generationNumber !== 0) generations.set(o.objectNumber, o.generationNumber);
     const sp = splitObjectStream(o.bodyBytes);
     objMap.set(
       o.objectNumber,
@@ -288,7 +299,7 @@ export function embedUnembeddedFontsImpl(
   let ucs2CidMapId = 0;
   let identityToUniId = 0;
   const warnings: string[] = [];
-  const newObjects: { id: number; bytes: Uint8Array }[] = [];
+  const newObjects: IncrementalPdfObject[] = [];
   const ensureTtf = () => {
     if (!ttfParsed) {
       ttfParsed = true;
@@ -297,11 +308,18 @@ export function embedUnembeddedFontsImpl(
     return ttf;
   };
   const alloc: FontAllocCtx = {
-    nextId: () => nextId++,
+    nextId: () => {
+      assertPdfObjectNumber(nextId);
+      return nextId++;
+    },
+    rewriteFont: (id, body) => {
+      const generation = generations.get(id) ?? 0;
+      newObjects.push({ id, generation, bytes: makeObjBytes(id, body, generation) });
+    },
     ensureTtf,
     ensureFontFile: () => {
       if (!fontFileId) {
-        fontFileId = nextId++;
+        fontFileId = alloc.nextId();
         newObjects.push({
           id: fontFileId,
           bytes: makeStreamBytes(
@@ -318,7 +336,7 @@ export function embedUnembeddedFontsImpl(
       if (!parsed) return null;
       if (!ucs2CidMapId) {
         const mapBytes = buildCidToGidBytes(parsed.cmap);
-        ucs2CidMapId = nextId++;
+        ucs2CidMapId = alloc.nextId();
         newObjects.push({
           id: ucs2CidMapId,
           bytes: makeStreamBytes(ucs2CidMapId, `<< /Length ${mapBytes.byteLength} >>`, mapBytes),
@@ -329,7 +347,7 @@ export function embedUnembeddedFontsImpl(
     ensureIdentityToUnicode: () => {
       if (!identityToUniId) {
         const cmapBytes = buildIdentityUcs2ToUnicodeCMap();
-        identityToUniId = nextId++;
+        identityToUniId = alloc.nextId();
         newObjects.push({
           id: identityToUniId,
           bytes: makeStreamBytes(

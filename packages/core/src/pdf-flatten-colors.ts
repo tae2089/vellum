@@ -1,5 +1,6 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { appendPdfA3Attachments, type PdfA3AttachmentInput } from "./pdf-a3-names.js";
+import { parseRewriteObjects } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
@@ -16,11 +17,7 @@ import {
   type ImageDecodeBudget,
   tryFlattenImageSmaskBounded,
 } from "./pdf-flatten-image.js";
-import {
-  type ParsedIndirectObject,
-  parseIndirectObjects,
-  splitObjectStream,
-} from "./pdf-object-parser.js";
+import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
@@ -55,7 +52,7 @@ function rebuildPdfWithTransform(
   assertUnencryptedPdf(pdfBytes, "flatten/color-convert PDF");
   const tail = decodeTrailerTail(pdfBytes);
   const rootObjNum = Number.parseInt(/\/Root\s+(\d+)\s+\d+\s+R/.exec(tail)?.[1] ?? "1", 10);
-  const objects = parseIndirectObjects(pdfBytes);
+  const objects = parseRewriteObjects(pdfBytes);
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const obj of objects) objMap.set(obj.objectNumber, obj);
   const chunks: Uint8Array[] = [PDF_HEADER_17];

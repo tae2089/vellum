@@ -1,3 +1,4 @@
+import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { zlibDeflateSync } from "../pdf-flate.js";
@@ -196,11 +197,13 @@ function rebuildPdfFromEntries(
 ): Uint8Array {
   const chunks: Uint8Array[] = [PDF_HEADER];
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   let cursor = PDF_HEADER.byteLength;
   let maxId = rootObjNum;
   for (const entry of processed) {
     maxId = Math.max(maxId, entry.objectNumber);
     offsets.set(entry.objectNumber, cursor);
+    generations.set(entry.objectNumber, entry.generationNumber);
     cursor += appendObjectBytes(
       chunks,
       entry.objectNumber,
@@ -210,18 +213,11 @@ function rebuildPdfFromEntries(
     );
   }
   const size = maxId + 1;
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} 00000 n \n`,
-    );
-  }
-  const infoEntry = infoObjNum > 0 ? ` /Info ${infoObjNum} 0 R` : "";
-  lines.push(
-    `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R${infoEntry} >>\nstartxref\n${cursor}\n%%EOF\n`,
-  );
-  chunks.push(encodeRawLatin1(lines.join("")));
+  const xref = formatClassicXref(offsets, generations);
+  const rootRef = xrefReference(rootObjNum, generations);
+  const infoEntry = infoObjNum > 0 ? ` /Info ${xrefReference(infoObjNum, generations)}` : "";
+  const trailer = `trailer\n<< /Size ${size} /Root ${rootRef}${infoEntry} >>\nstartxref\n${cursor}\n%%EOF\n`;
+  chunks.push(encodeRawLatin1(xref + trailer));
   return concatBytes(chunks);
 }
 

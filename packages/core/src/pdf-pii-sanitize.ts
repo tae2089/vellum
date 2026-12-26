@@ -1,5 +1,5 @@
+import { parseRewriteObjects } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { processSanitizedPdfObject } from "./pdf-sanitize-dict.js";
@@ -273,7 +273,7 @@ export function sanitizePdfDocument(
   }
 
   const sanitizedEntries: SanitizedObjectEntry[] = [];
-  for (const obj of parseIndirectObjects(pdfBytes)) {
+  for (const obj of parseRewriteObjects(pdfBytes)) {
     if (stripInfo && obj.objectNumber === infoObjNum) continue;
     const next = processSanitizedPdfObject(obj.bodyBytes, categories, removedSet);
     removedCount += next.count;

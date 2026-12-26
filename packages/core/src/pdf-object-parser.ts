@@ -308,8 +308,11 @@ function readDigitsBackward(
   while (end >= 0 && (bytes[end] ?? 0) >= 0x30 && (bytes[end] ?? 0) <= 0x39) end -= 1;
   const digitStart = end + 1;
   if (digitStart === digitEnd) return null;
-  const text = String.fromCharCode(...bytes.subarray(digitStart, digitEnd));
-  return { start: digitStart, end: digitEnd, value: Number.parseInt(text, 10) };
+  let value = 0;
+  for (let i = digitStart; i < digitEnd && value <= Number.MAX_SAFE_INTEGER; i++) {
+    value = value * 10 + bytes[i] - 48;
+  }
+  return { start: digitStart, end: digitEnd, value };
 }
 
 function parseObjHeaderBefore(

@@ -99,6 +99,17 @@ describe("Document protection messages (#1103)", () => {
     }
   });
 
+  it("explains the PDF object number restriction without exposing a specific number (#1321)", () => {
+    const ko = koMessages.errors.PDF_OBJECT_NUMBER_OUT_OF_RANGE;
+    const en = enMessages.errors.PDF_OBJECT_NUMBER_OUT_OF_RANGE;
+    expect(ko).toMatch(/PDF 객체 번호.*지원 범위.*문서를 다시 쓸 수 없습니다/);
+    expect(en).toMatch(/PDF object number.*outside the supported range.*cannot be rewritten/);
+    for (const message of [ko, en]) {
+      expect(placeholders(message)).toBe("");
+      expect(message).not.toMatch(/\d/);
+    }
+  });
+
   it("names image coordinates and requires positive dimensions in both locales (#1631)", () => {
     const labels = (ui: VellumUiMessages) => [
       ui.contentEditImageLeft,

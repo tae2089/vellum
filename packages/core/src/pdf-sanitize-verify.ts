@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { assertPdfObjectNumber, formatClassicXref, xrefReference } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import {
   hasCompressedObjectOrXrefStream,
@@ -190,17 +191,11 @@ export function buildSanitizedXrefTrailer(
   xrefOff: number,
   generations?: ReadonlyMap<number, number>,
 ): Uint8Array {
-  const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
-  for (let i = 1; i < size; i++) {
-    const off = offsets.get(i);
-    const gen = String(generations?.get(i) ?? 0).padStart(5, "0");
-    lines.push(
-      off === undefined ? "0000000000 65535 f \n" : `${String(off).padStart(10, "0")} ${gen} n \n`,
-    );
-  }
-  const infoEntry = infoObjNum > 0 ? ` /Info ${infoObjNum} 0 R` : "";
+  assertPdfObjectNumber(size - 1);
+  const lines = [formatClassicXref(offsets, generations)];
+  const infoEntry = infoObjNum > 0 ? ` /Info ${xrefReference(infoObjNum, generations)}` : "";
   lines.push(
-    `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R${infoEntry} >>\nstartxref\n${xrefOff}\n%%EOF\n`,
+    `trailer\n<< /Size ${size} /Root ${xrefReference(rootObjNum, generations)}${infoEntry} >>\nstartxref\n${xrefOff}\n%%EOF\n`,
   );
   return encodeRawLatin1(lines.join(""));
 }
