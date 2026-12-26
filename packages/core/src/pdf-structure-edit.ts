@@ -1,9 +1,11 @@
 import { VellumError } from "./errors.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { PdfEditBudget } from "./pdf-edit-budget.js";
 import {
   appendIncrementalPdfUpdate,
   appendPageAnnots,
   type EditablePdfContext,
+  editedObject,
   loadEditablePdfContext,
 } from "./pdf-page-tree.js";
 import { encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -220,7 +222,7 @@ function patchCatalog(
   }
   const stripped = stripBalancedPdfDictEntry(raw, key).text;
   const body = stripped.replace(/>>\s*$/, ` ${entry} >>`);
-  return { id: ctx.rootNum, bytes: encodeRawLatin1(`${ctx.rootNum} 0 obj\n${body}\nendobj\n`) };
+  return editedObject(ctx, ctx.rootNum, body);
 }
 
 function buildOutlineNodeDict(
@@ -343,7 +345,7 @@ export function saveLinksToPdf(
     }
     const action = link.uri
       ? `/A << /S /URI /URI (${escapePdfUri(link.uri)}) >>`
-      : `/Dest [${destEntry.objNum} 0 R /Fit]`;
+      : `/Dest [${destEntry.objNum} ${ctx.generations.get(destEntry.objNum) ?? 0} R /Fit]`;
     const body = `<< /Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 1] /C [0.15 0.4 0.9] ${action} >>`;
     objects.push({ id: annotId, bytes: encodeRawLatin1(`${annotId} 0 obj\n${body}\nendobj\n`) });
     const list = pageRefs.get(pageNum) ?? [];
@@ -351,10 +353,12 @@ export function saveLinksToPdf(
     pageRefs.set(pageNum, list);
   }
 
+  const budget = new PdfEditBudget(pdfBytes.length, links.length);
   for (const [pageNum, newIds] of pageRefs.entries()) {
     const dict = ctx.objMap.get(pageNum) ?? "<< /Type /Page >>";
-    const updated = appendPageAnnots(dict, ctx.objMap, newIds);
-    objects.push({ id: pageNum, bytes: encodeRawLatin1(`${pageNum} 0 obj\n${updated}\nendobj\n`) });
+    const updated = appendPageAnnots(dict, ctx.objMap, newIds, ctx.generations);
+    budget.retain(updated);
+    objects.push(editedObject(ctx, pageNum, updated));
   }
   return appendIncrementalPdfUpdate(pdfBytes, objects, nextId, ctx, "save links");
 }

@@ -7,8 +7,8 @@ import {
   conversionMetadata,
   readPdfForRewrite,
 } from "./pdf-classic-xref.js";
-import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+import { updateDictionary } from "./pdf-edit-array.js";
+import { joinPdfEdit, PdfEditBudget } from "./pdf-edit-budget.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import {
@@ -17,7 +17,7 @@ import {
   encodeRawLatin1,
   hasNonAsciiText,
 } from "./pdf-raw-latin1.js";
-import { pdfReferencePairs, pdfReferenceStrings } from "./pdf-reference-scan.js";
+import { pdfReferencePairs } from "./pdf-reference-scan.js";
 import { checkPdfDepth, PdfTraversal } from "./pdf-traversal.js";
 
 const UTF8_ENC = new TextEncoder();
@@ -34,13 +34,22 @@ function escapeAsciiFallbackName(name: string): string {
   return `(${safe.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)")})`;
 }
 
+function invalidTree(): never {
+  throw new VellumError(
+    "PAGE_OPERATION_FAILED",
+    "Cannot preserve the existing PDF attachment name tree.",
+  );
+}
+
 function readExistingNamesDict(
   rawCat: string,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
 ): string {
   const catalog = attachmentFields(rawCat);
   const names = attachmentValue(catalog.get("Names"), objMap);
-  return names.startsWith("<<") ? names : "<< >>";
+  if (!names || names === "null") return "<< >>";
+  if (!names.startsWith("<<")) invalidTree();
+  return names;
 }
 
 /** Visit /Kids in name-tree order. An indirect array is storage, not another level. */
@@ -59,36 +68,39 @@ function* nameArrays(root: string, objMap: ReadonlyMap<number, ParsedIndirectObj
     if (ref) {
       if (!traversal.enter(ref.objectNumber, stack.length)) continue;
     } else {
-      if (!raw.startsWith("<<")) continue;
       checkPdfDepth(stack.length);
     }
-    const node = attachmentFields(value(raw));
+    const dictionary = value(raw);
+    if (!dictionary.startsWith("<<")) invalidTree();
+    const node = attachmentFields(dictionary);
     if (node.has("Names")) yield value(node.get("Names"));
-    if (node.has("Kids")) stack.push(attachmentArrayItems(value(node.get("Kids"))));
+    if (node.has("Kids")) {
+      const kids = value(node.get("Kids"));
+      if (!kids.startsWith("[") || !kids.endsWith("]")) invalidTree();
+      stack.push(attachmentArrayItems(kids));
+    }
   }
 }
 
 function readExistingEmbeddedPairs(
   namesDict: string,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
+  budget: PdfEditBudget,
 ): { existingPairs: string; existingKeys: Set<string> } {
   const pairs: string[] = [];
   const existingKeys = new Set<string>();
   const root = attachmentFields(namesDict).get("EmbeddedFiles") ?? "";
+  if (!root || root === "null") return { existingPairs: "", existingKeys };
   for (const names of nameArrays(root, objMap)) {
-    if (!names.startsWith("[") || !names.endsWith("]")) continue;
+    if (!names.startsWith("[") || !names.endsWith("]")) invalidTree();
     const entries = names.slice(1, -1).trim();
+    budget.retain(entries);
     if (entries) pairs.push(entries);
     for (const { key } of pdfReferencePairs(entries)) {
       if (key.startsWith("(") || key.startsWith("<")) existingKeys.add(key);
     }
   }
   return { existingPairs: pairs.join(" "), existingKeys };
-}
-
-function readExistingAfRefs(rawCat: string): string[] {
-  const m = /\/AF\s*\[([^\]]*)\]/.exec(rawCat)?.[1] ?? "";
-  return pdfReferenceStrings(m);
 }
 
 /**
@@ -108,12 +120,16 @@ export function appendPdfA3Attachments(
   // One stream and Filespec per attachment plus the new Names dictionary.
   assertPdfObjectNumber(maxExisting + attachments.length * 2 + 1);
   const rootObj = objMap.get(rootNum);
-  const rawCat = rootObj
-    ? stripPdfComments(decodeRawLatin1(rootObj.bodyBytes)).trim()
-    : "<< /Type /Catalog >>";
+  if (!rootObj) invalidTree();
+  const rawCat = stripPdfComments(decodeRawLatin1(rootObj.bodyBytes)).trim();
   const prevNamesDict = readExistingNamesDict(rawCat, objMap);
-  const { existingPairs, existingKeys } = readExistingEmbeddedPairs(prevNamesDict, objMap);
-  const afRefs = readExistingAfRefs(rawCat);
+  const budget = new PdfEditBudget(upgraded.length, attachments.length);
+  const { existingPairs, existingKeys } = readExistingEmbeddedPairs(prevNamesDict, objMap, budget);
+  const af = attachmentValue(attachmentFields(rawCat).get("AF"), objMap);
+  if (af && af !== "null" && (!af.startsWith("[") || !af.endsWith("]"))) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot preserve the associated file array.");
+  }
+  const afRefs = Array.from(attachmentArrayItems(af));
   const seenNames = new Set(existingKeys);
 
   let nextId = maxExisting + 1;
@@ -168,17 +184,23 @@ export function appendPdfA3Attachments(
   }
 
   const combinedPairs = [existingPairs, ...newPairs].filter(Boolean).join(" ");
-  const namesWithoutEf = stripBalancedPdfDictEntry(prevNamesDict, "/EmbeddedFiles").text;
   const namesId = nextId++;
-  addObj(
-    namesId,
-    namesWithoutEf.replace(/>>\s*$/, ` /EmbeddedFiles << /Names [${combinedPairs}] >> >>`),
+  // The embedded-file pairs were accounted for as the tree was visited.
+  budget.retain(updateDictionary(prevNamesDict, new Map([["EmbeddedFiles", "<<>>"]])));
+  const nextNames = updateDictionary(
+    prevNamesDict,
+    new Map([["EmbeddedFiles", `<< /Names [${combinedPairs}] >>`]]),
   );
-  const nextCat = stripBalancedPdfDictEntry(
-    stripBalancedPdfDictEntry(rawCat, "/Names").text,
-    "/AF",
-  ).text.replace(/>>\s*$/, ` /Names ${namesId} 0 R /AF [${afRefs.join(" ")}] >>`);
-  const rootGeneration = rootObj?.generationNumber ?? 0;
+  addObj(namesId, nextNames);
+  const nextCat = updateDictionary(
+    rawCat,
+    new Map([
+      ["Names", `${namesId} 0 R`],
+      ["AF", `[${afRefs.join(" ")}]`],
+    ]),
+  );
+  budget.retain(nextCat);
+  const rootGeneration = rootObj.generationNumber;
   addObj(rootNum, nextCat, rootGeneration);
   const rootRef = `${rootNum} ${rootGeneration} R`;
   chunks.push(
@@ -189,5 +211,5 @@ export function appendPdfA3Attachments(
       ...conversionMetadata(fields, objects),
     }),
   );
-  return concatBytes(chunks);
+  return joinPdfEdit(chunks);
 }

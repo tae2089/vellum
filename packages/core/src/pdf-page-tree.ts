@@ -1,6 +1,12 @@
 import { VellumError } from "./errors.js";
+import { attachmentFields } from "./pdf-attachment-values.js";
 import { conversionMetadata, readClassicSource } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
+
+export { wrapPageContentsWithOverlay } from "./pdf-edit-array.js";
+
+import { appendPdfArrayValues } from "./pdf-edit-array.js";
+import { joinPdfEdit } from "./pdf-edit-budget.js";
 import type { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import {
   hasCompressedObjectOrXrefStream,
@@ -10,16 +16,14 @@ import {
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import {
-  extractBalancedDictSpan,
   generateFreshPdfIdHex,
   intersectBoxes,
   type PdfBoxTuple,
   parseBoxEntry,
-  resolveArrayInner,
   stripPdfComments,
 } from "./pdf-page-tree-parse.js";
-import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { pdfReferenceNumbers, pdfReferenceStrings } from "./pdf-reference-scan.js";
+import { decodeLatin1Fast, decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
 
 export type { PdfBoxTuple };
@@ -47,6 +51,7 @@ export interface EditablePdfContext {
   idFirstHex?: string;
   objMap: Map<number, string>;
   pages: EditablePageEntry[];
+  generations: ReadonlyMap<number, number>;
   nextId: number;
 }
 
@@ -59,25 +64,24 @@ function normalizeRotation(raw: number): PdfPageRotation {
   return 0;
 }
 
-function extractResourcesDescriptor(dict: string): InheritedResources | null {
-  const ind = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(dict);
-  if (ind?.[1]) {
-    return { indirectObjNum: Number.parseInt(ind[1], 10), inlineDict: null };
-  }
-  const key = /\/Resources\s*/.exec(dict);
-  if (!key) return null;
-  const span = extractBalancedDictSpan(dict, key.index + key[0].length);
-  return span ? { indirectObjNum: null, inlineDict: span.text } : null;
+/** A null /Resources entry, including indirect null, inherits its parent's resources. */
+export function pageResourceValue(dict: string, objects: ReadonlyMap<number, string>) {
+  const value = attachmentFields(stripPdfComments(dict).trim()).get("Resources");
+  if (!value || value === "null") return;
+  const ref = /^(\d+)\s+\d+\s+R$/.exec(value);
+  if (ref && stripPdfComments(objects.get(Number(ref[1])) ?? "").trim() === "null") return;
+  return value;
 }
 
-/** Resolves direct `/Key [a 0 R b 0 R]` or indirect `/Key N 0 R` ignoring PDF `%` comments (#911, #912). */
-export function resolveIndirectArrayRefs(
+function extractResourcesDescriptor(
   dict: string,
-  key: string,
-  objMap: ReadonlyMap<number, string>,
-): string[] | null {
-  const inner = resolveArrayInner(dict, key, objMap);
-  return inner === null ? null : pdfReferenceStrings(inner);
+  objects: ReadonlyMap<number, string>,
+): InheritedResources | null {
+  const value = pageResourceValue(dict, objects);
+  if (!value) return null;
+  const ref = /^(\d+)\s+\d+\s+R$/.exec(value);
+  if (ref) return { indirectObjNum: Number(ref[1]), inlineDict: null };
+  return value.startsWith("<<") ? { indirectObjNum: null, inlineDict: value } : null;
 }
 
 function parseTrailerHeader(reader: PdfEditTrailerReader, operation: string) {
@@ -111,7 +115,7 @@ function buildObjMap(objects: ParsedIndirectObject[], initialMaxId: number) {
     const sp = splitObjectStream(obj.bodyBytes);
     objMap.set(
       obj.objectNumber,
-      decodeLatin1Fast(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes).trim(),
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes).trim(),
     );
   }
   return { objMap, maxId };
@@ -144,7 +148,7 @@ function walkPageTree(
     const rawCropBox = parseBoxEntry(dict, "CropBox", objMap) ?? inherited.rawCropBox;
     const cropBox = rawCropBox ? intersectBoxes(mediaBox, rawCropBox) : mediaBox;
     const rotate = parseRotateEntry(dict) ?? inherited.rotate;
-    const resources = extractResourcesDescriptor(dict) ?? inherited.inheritedResources;
+    const resources = extractResourcesDescriptor(dict, objMap) ?? inherited.inheritedResources;
     if (/\/Type\s*\/Page(?!s)\b/.test(dict)) {
       pages.push({
         objNum,
@@ -221,24 +225,13 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: unable to resolve page tree entries.`,
     );
   }
-  return { ...trailer, objMap, pages, nextId: maxId + 1 };
-}
-
-/** Wraps existing page `/Contents` (direct array, indirect array, or single ref) in `q ... Q` before overlay. */
-export function wrapPageContentsWithOverlay(
-  pageDict: string,
-  objMap: ReadonlyMap<number, string>,
-  overlayStreamId: number,
-  qStreamId: number,
-  bigQStreamId: number,
-): string {
-  const existing = resolveIndirectArrayRefs(pageDict, "Contents", objMap) ?? [];
-  const stripped = stripBalancedPdfDictEntry(pageDict, "/Contents").text;
-  const refs =
-    existing.length > 0
-      ? [`${qStreamId} 0 R`, ...existing, `${bigQStreamId} 0 R`, `${overlayStreamId} 0 R`]
-      : [`${overlayStreamId} 0 R`];
-  return stripped.replace(/>>\s*$/, ` /Contents [${refs.join(" ")}] >>`);
+  return {
+    ...trailer,
+    objMap,
+    pages,
+    nextId: maxId + 1,
+    generations: new Map(objects.map((o) => [o.objectNumber, o.generationNumber])),
+  };
 }
 
 /** Appends annotation object IDs to `/Annots`, preserving inline dicts and indirect refs (#912, #926). */
@@ -246,13 +239,20 @@ export function appendPageAnnots(
   pageDict: string,
   objMap: ReadonlyMap<number, string>,
   newAnnotIds: readonly number[],
+  generations: ReadonlyMap<number, number>,
 ): string {
-  const rawInner = resolveArrayInner(pageDict, "Annots", objMap);
-  const existingClean = rawInner !== null ? stripPdfComments(rawInner).trim() : "";
-  const addedRefs = newAnnotIds.map((id) => `${id} 0 R`).join(" ");
-  const merged = existingClean ? `${existingClean} ${addedRefs}` : addedRefs;
-  const stripped = stripBalancedPdfDictEntry(pageDict, "/Annots").text;
-  return stripped.replace(/>>\s*$/, ` /Annots [${merged}] >>`);
+  return appendPdfArrayValues(
+    pageDict,
+    "Annots",
+    newAnnotIds.map((id) => `${id} 0 R`),
+    objMap,
+    generations,
+  );
+}
+
+export function editedObject(ctx: EditablePdfContext, id: number, body: string) {
+  const generation = ctx.generations.get(id) ?? 0;
+  return { id, generation, bytes: encodeRawLatin1(`${id} ${generation} obj\n${body}\nendobj\n`) };
 }
 
 /** Serializes a PDF stream indirect object with an accurate `/Length`. */
@@ -276,7 +276,7 @@ export function encodePdfStreamObject(id: number, dict: string, data: Uint8Array
  */
 export function appendIncrementalPdfUpdate(
   originalBytes: Uint8Array,
-  newObjects: readonly { id: number; bytes: Uint8Array }[],
+  newObjects: readonly { id: number; bytes: Uint8Array; generation?: number }[],
   nextSize: number,
   ctx: EditablePdfContext,
   operation: string,
@@ -289,9 +289,9 @@ export function appendIncrementalPdfUpdate(
   };
   if (originalBytes[originalBytes.length - 1] !== 0x0a) push(ASCII_ENC.encode("\n"));
 
-  const entries: { id: number; off: number }[] = [];
+  const entries: { id: number; off: number; generation: number }[] = [];
   for (const obj of newObjects) {
-    entries.push({ id: obj.id, off: offset });
+    entries.push({ id: obj.id, off: offset, generation: obj.generation ?? 0 });
     push(obj.bytes);
   }
   entries.sort((a, b) => a.id - b.id);
@@ -304,7 +304,7 @@ export function appendIncrementalPdfUpdate(
     while (j < entries.length && entries[j]?.id === (entries[j - 1]?.id ?? 0) + 1) j += 1;
     xref += `${startId} ${j - i}\n`;
     for (let k = i; k < j; k++) {
-      xref += `${String(entries[k]?.off ?? 0).padStart(10, "0")} 00000 n \n`;
+      xref += `${String(entries[k]?.off ?? 0).padStart(10, "0")} ${String(entries[k]?.generation ?? 0).padStart(5, "0")} n \n`;
     }
     i = j;
   }
@@ -313,12 +313,7 @@ export function appendIncrementalPdfUpdate(
   xref += `trailer\n<< /Size ${nextSize} /Root ${ctx.rootRef} /Prev ${ctx.prevXref}${infoEntry}${idEntry} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   push(ASCII_ENC.encode(xref));
 
-  const out = new Uint8Array(offset);
-  let p = 0;
-  for (const c of chunks) {
-    out.set(c, p);
-    p += c.byteLength;
-  }
+  const out = joinPdfEdit(chunks);
   const verifyCtx = loadEditablePdfContext(out, `verify ${operation}`);
   if (verifyCtx.pages.length !== ctx.pages.length) {
     throw new VellumError(
