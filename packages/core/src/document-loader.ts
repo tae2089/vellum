@@ -5,6 +5,7 @@ import {
   throwSizeLimitExceeded,
 } from "./document-response.js";
 import { VellumError } from "./errors.js";
+import { sniffImageMimeType } from "./image-mime.js";
 import {
   checkLocalRead,
   LOCAL_CHUNK_STREAM_THRESHOLD_BYTES,
@@ -77,10 +78,12 @@ export function extractFileName(urlStr: string, contentDisposition?: string | nu
 
 export function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
   const base = (rawMime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const imageType = sniffImageMimeType(bytes);
+  if (imageType && base.startsWith("image/")) return imageType;
   if (base && base !== "application/octet-stream" && base !== "binary/octet-stream") {
     return rawMime?.trim() || base;
   }
-  const sniffed = sniffOfficeMimeType(bytes);
+  const sniffed = imageType || sniffOfficeMimeType(bytes);
   if (sniffed) return sniffed;
   if (
     bytes.length >= 5 &&
@@ -286,7 +289,11 @@ async function resolveLocalDocumentSource(
   }
   const bytes = source instanceof Uint8Array ? source : new Uint8Array(source);
   if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
-  return { bytes, fileName: "document", mimeType: sniffOfficeMimeType(bytes) };
+  return {
+    bytes,
+    fileName: "document",
+    mimeType: sniffImageMimeType(bytes) || sniffOfficeMimeType(bytes),
+  };
 }
 
 export async function resolveDocumentSource(

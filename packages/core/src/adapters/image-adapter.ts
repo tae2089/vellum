@@ -1,3 +1,4 @@
+import { sniffImageMimeType } from "../image-mime.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -7,8 +8,22 @@ import type {
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
 
-const IMAGE_MIME_PREFIXES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
+const imageTypes = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"],
+  [".gif", "image/gif"],
+]);
+const supported = new Set(imageTypes.values());
+
+function imageMime(mimeType: string, fileName: string, bytes: Uint8Array): string {
+  const detected = sniffImageMimeType(bytes);
+  if (detected) return detected;
+  const declared = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (supported.has(declared)) return declared;
+  return imageTypes.get(fileName.slice(fileName.lastIndexOf(".")).toLowerCase()) ?? "";
+}
 
 export class ImageDocumentAdapter implements DocumentAdapter {
   readonly id = "image";
@@ -16,40 +31,17 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   private bitmap: ImageBitmap | null = null;
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
-    const lowerMime = mimeType.toLowerCase();
-    if (IMAGE_MIME_PREFIXES.some((prefix) => lowerMime.startsWith(prefix))) {
-      return true;
-    }
-    const lowerName = fileName.toLowerCase();
-    if (IMAGE_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
-      return true;
-    }
-    // PNG magic bytes: 89 50 4E 47
-    if (
-      bytes.length >= 4 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47
-    ) {
-      return true;
-    }
-    // JPEG magic bytes: FF D8 FF
-    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-      return true;
-    }
-    return false;
+    return Boolean(imageMime(mimeType, fileName, bytes));
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    const copy = new Uint8Array(source.bytes.byteLength);
-    copy.set(source.bytes);
-    const blob = new Blob([copy], { type: source.mimeType || "image/png" });
+    const mimeType = imageMime(source.mimeType, source.fileName, source.bytes);
+    const blob = new Blob([new Uint8Array(source.bytes)], { type: mimeType });
     const bitmap = await createImageBitmap(blob);
     const info: DocumentInfo = {
       title: source.fileName || "Image Document",
-      mimeType: source.mimeType || "image/png",
+      mimeType,
       pageCount: 1,
       pages: [
         {
