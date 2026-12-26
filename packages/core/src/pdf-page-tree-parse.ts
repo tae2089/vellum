@@ -1,5 +1,3 @@
-import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
-
 export type PdfBoxTuple = readonly [number, number, number, number];
 
 export interface TrailerMeta {
@@ -241,20 +239,5 @@ export function mergeTrailerMeta(target: TrailerMeta, dictText: string): void {
   if (!target.idFirstHex) {
     const idHex = extractFirstTrailerIdHex(dictText);
     if (idHex) target.idFirstHex = idHex;
-  }
-}
-
-export function scanTrailerDictsIntoMeta(pdfBytes: Uint8Array, meta: TrailerMeta): void {
-  const scanText =
-    pdfBytes.byteLength <= 4 * 1024 * 1024
-      ? decodeLatin1Fast(pdfBytes)
-      : decodeLatin1Fast(pdfBytes.subarray(0, 65536));
-  const matches = [...scanText.matchAll(/trailer\s*<</g)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const idx = matches[i]?.index;
-    if (idx === undefined) continue;
-    const startDict = scanText.indexOf("<<", idx);
-    const span = startDict >= 0 ? extractBalancedDictSpan(scanText, startDict) : null;
-    if (span) mergeTrailerMeta(meta, span.text);
   }
 }

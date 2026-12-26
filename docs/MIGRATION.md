@@ -285,3 +285,7 @@ export function Viewer() {
 An embedded PDF is one attachment. To list its own attachments, extract its bytes and pass them to `listPdfAttachments` separately. Set limits for each extraction and check `skippedReason` before using the returned bytes.
 
 Treat attachment IDs as opaque keys within a document revision. Separate file specifications sharing a stream now have distinct IDs, even with identical names. Unshared streams keep their existing IDs. Match list and extraction results by ID on the same PDF bytes and refresh the list after editing the document.
+
+### Classic PDF edits
+
+Editing outlines, page labels, links, barcodes or Bates stamps checks the source and the new revision. Each may contain up to 1,024 classic trailer dictionaries of up to 1 MiB each. An incremental edit adds one dictionary, so an input already at 1,024 cannot accept another revision. Catch `PDF_TRAILER_LIMIT_EXCEEDED` to keep the original open and display the localized error. Attached PDFs are separate documents and do not count toward the outer limits.

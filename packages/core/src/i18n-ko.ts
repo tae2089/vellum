@@ -34,6 +34,8 @@ export const koMessages: VellumMessages = {
     PDF_WORKER_ABORTED: "PDF 처리가 중단되었습니다. 문서를 다시 열어 주세요.",
     PDF_WORKER_ABORTED_UNSAVED:
       "PDF 처리가 중단되었습니다. 저장하지 않은 주석이 손실될 수 있습니다. 문서를 다시 열어 주세요.",
+    PDF_TRAILER_LIMIT_EXCEEDED:
+      "PDF 문서 정보가 처리 한도를 넘어 편집을 중단했습니다. 원본 파일은 변경되지 않았습니다.",
     HWP_PAGE_LIMIT:
       "HWP 문서는 최대 10,000쪽까지 지원합니다. 편집 중 한도를 넘으면 저장하지 않은 내용이 손실될 수 있습니다. 원본을 다시 열어 주세요.",
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",
