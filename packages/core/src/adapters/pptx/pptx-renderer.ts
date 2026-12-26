@@ -1,4 +1,5 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import {
@@ -337,6 +338,7 @@ export async function renderPptxSlideToCanvas(
       bitmapByPath.set(path, await getBitmap(path, pres, bitmapCache));
     }),
   );
+  if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
 
   ctx.save();

@@ -5,8 +5,9 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import { AdapterLoad } from "./adapter-load.js";
 import { applyDicomLut16WithFallback } from "./binary-wasm-helpers.js";
-import type { DicomFrameDecoderFn } from "./dicom-compressed.js";
+import { type DicomFrameDecoderFn, decodeCompressedDicomFrame } from "./dicom-compressed.js";
 import {
   type DicomImageData,
   isDicomPart10Magic,
@@ -116,6 +117,7 @@ function remapRgbaWindowLevel(
 
 export class DicomDocumentAdapter implements DocumentAdapter {
   readonly id = "dicom";
+  private readonly loads = new AdapterLoad();
   private image: DicomImageData | null = null;
   private sourceDecodedRgbaFrames: Uint8ClampedArray[] | null = null;
   private metadataTags: DicomTagEntry[] = [];
@@ -185,15 +187,24 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     return this.image ? readDicomHounsfieldUnit(this.image, x, y, frameIndex) : null;
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.image = await parseDicomPart10Async(source.bytes, this.customFrameDecoder);
-    this.sourceDecodedRgbaFrames = this.image.decodedRgbaFrames
-      ? this.image.decodedRgbaFrames.map((f) => new Uint8ClampedArray(f))
-      : null;
-    this.metadataTags = extractDicomMetadataTags(source.bytes);
-    const pageCount = Math.max(1, this.image.numberOfFrames);
-    const w = this.image.columns;
-    const h = this.image.rows;
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
+    const decode = this.customFrameDecoder ?? decodeCompressedDicomFrame;
+    const image = await parseDicomPart10Async(source.bytes, (frame, codec) => {
+      check();
+      return decode(frame, codec);
+    });
+    check();
+    const metadataTags = extractDicomMetadataTags(source.bytes);
+    check.commit(() => {
+      this.sourceDecodedRgbaFrames =
+        image.decodedRgbaFrames?.map((f) => new Uint8ClampedArray(f)) ?? null;
+      this.metadataTags = metadataTags;
+      this.image = image;
+    });
+    const pageCount = Math.max(1, image.numberOfFrames);
+    const w = image.columns;
+    const h = image.rows;
     return {
       title: source.fileName || "DICOM Study",
       mimeType: source.mimeType || "application/dicom",
@@ -205,7 +216,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
         rotation: 0 as const,
       })),
       outline: [],
-      ...(this.image.warnings.length > 0 ? { warnings: [...this.image.warnings] } : {}),
+      ...(image.warnings.length > 0 ? { warnings: [...image.warnings] } : {}),
     };
   }
 
@@ -256,6 +267,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loads.invalidate();
     this.image = null;
     this.sourceDecodedRgbaFrames = null;
     this.metadataTags = [];

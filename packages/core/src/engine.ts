@@ -1,3 +1,4 @@
+import { checkRequest, finishLoad, guardLoad } from "./adapters/adapter-load.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import type {
   Annotation,
@@ -111,18 +112,18 @@ export class VellumEngine {
     const prevLoaded = this.state.loaded;
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
+    const opts = guardLoad(
+      { ...this.options, password: loadOptions?.password ?? this.options.password },
+      () => !this.isStaleRequest(reqId),
+    );
     try {
-      const prog = await tryLoadProgressiveViaAdapter(
-        this.adapters,
-        source,
-        this.options,
-        loadOptions,
-      );
+      const prog = await tryLoadProgressiveViaAdapter(this.adapters, source, opts, loadOptions);
       let docInfo: DocumentInfo;
       if (prog) {
         candidate = prog.adapter;
         docInfo = prog.docInfo;
       } else {
+        checkRequest(opts);
         const resolved = await resolveDocumentSourceWithProgressive(
           source,
           loadOptions,
@@ -135,19 +136,12 @@ export class VellumEngine {
           },
         );
         checkLocalSource(source, loadOptions?.signal);
-        if (this.isStaleRequest(reqId))
-          throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
+        checkRequest(opts);
         candidate = findMatchingAdapter(this.adapters, resolved);
-        const opts =
-          loadOptions?.password !== undefined
-            ? { ...this.options, password: loadOptions.password }
-            : this.options;
         docInfo = await candidate.load(resolved, opts);
       }
-      if (this.isStaleRequest(reqId)) {
-        if (this.disposed && this.activeAdapter !== candidate) candidate.dispose();
-        return docInfo;
-      }
+      if (this.isStaleRequest(reqId)) return docInfo;
+      finishLoad(opts, true);
       this.activateAdapter(candidate);
       this.edits.resetDocument();
       this.setState({
@@ -169,6 +163,9 @@ export class VellumEngine {
         this.setState({ loading: false, loadProgress: null, error: null, errorCode: null });
       } else this.handleLoadFailure(vellumErr, candidate);
       throw vellumErr;
+    } finally {
+      finishLoad(opts, false);
+      if (this.disposed && this.activeAdapter !== candidate) candidate?.dispose();
     }
   }
 

@@ -19,6 +19,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import type { WorkerPdfAConvertResult } from "../worker/worker-client-ops.js";
+import { AdapterLoad, withLoadGuard } from "./adapter-load.js";
 
 export interface LazyDocumentAdapterConfig {
   readonly id: string;
@@ -37,6 +38,7 @@ export class LazyDocumentAdapter implements DocumentAdapter {
   private instance: DocumentAdapter | null = null;
   private pendingLoad: Promise<DocumentAdapter> | null = null;
   private loadEpoch = 0;
+  private readonly requests = new AdapterLoad();
 
   constructor(config: LazyDocumentAdapterConfig) {
     this.id = config.id;
@@ -77,8 +79,10 @@ export class LazyDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const adapter = await this.ensureAdapter();
-    return adapter.load(source, options);
+    const check = this.requests.begin(options);
+    const adapter = this.instance ?? (await this.ensureAdapter());
+    check();
+    return withLoadGuard(options, check, (guarded) => adapter.load(source, guarded));
   }
 
   async renderPage(
@@ -231,6 +235,7 @@ export class LazyDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.requests.invalidate();
     this.loadEpoch += 1;
     this.pendingLoad = null;
     const inst = this.instance;

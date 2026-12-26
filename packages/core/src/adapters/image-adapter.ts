@@ -5,14 +5,15 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import { AdapterLoad } from "./adapter-load.js";
 
 const IMAGE_MIME_PREFIXES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
 export class ImageDocumentAdapter implements DocumentAdapter {
   readonly id = "image";
+  private readonly loads = new AdapterLoad();
   private bitmap: ImageBitmap | null = null;
-  private info: DocumentInfo | null = null;
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -40,16 +41,13 @@ export class ImageDocumentAdapter implements DocumentAdapter {
     return false;
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
     const copy = new Uint8Array(source.bytes.byteLength);
     copy.set(source.bytes);
     const blob = new Blob([copy], { type: source.mimeType || "image/png" });
     const bitmap = await createImageBitmap(blob);
-    // Commit only after decoding succeeds so failed loads preserve the active image (#923).
-    this.dispose();
-    this.bitmap = bitmap;
-
-    this.info = {
+    const info: DocumentInfo = {
       title: source.fileName || "Image Document",
       mimeType: source.mimeType || "image/png",
       pageCount: 1,
@@ -63,7 +61,14 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       ],
       outline: [],
     };
-    return this.info;
+    check.commit(
+      () => {
+        this.bitmap?.close();
+        this.bitmap = bitmap;
+      },
+      () => bitmap.close(),
+    );
+    return info;
   }
 
   async renderPage(
@@ -108,10 +113,10 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loads.invalidate();
     if (this.bitmap) {
       this.bitmap.close();
       this.bitmap = null;
     }
-    this.info = null;
   }
 }

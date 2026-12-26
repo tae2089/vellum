@@ -156,14 +156,21 @@ export async function decodeCompressedDicomFrame(
   const copy = new Uint8Array(frameBytes.byteLength);
   copy.set(frameBytes);
   const bitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new VellumError("RENDER_FAILED", "Failed to acquire 2D context for DICOM frame decode.");
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new VellumError(
+        "RENDER_FAILED",
+        "Failed to acquire 2D context for DICOM frame decode.",
+      );
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    return { width: bitmap.width, height: bitmap.height, rgba: img.data };
+  } finally {
+    bitmap.close();
   }
-  ctx.drawImage(bitmap, 0, 0);
-  const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-  return { width: bitmap.width, height: bitmap.height, rgba: img.data };
 }
 
 /** Decodes all encapsulated compressed DICOM frames into RGBA buffers via `decodeCompressedDicomFrame` (#832). */

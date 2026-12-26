@@ -15,6 +15,7 @@ export async function runPdfWasmProgressiveLoad(
   url: string,
   options: ProgressiveAdapterLoadOptions,
   resolveWasmBaseUrl: (assetsPath: string) => string,
+  check?: () => void,
 ): Promise<DocumentInfo> {
   if (
     options.requireCrossOriginIsolated &&
@@ -27,6 +28,7 @@ export async function runPdfWasmProgressiveLoad(
     );
   }
   await workerClient.init(resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets"));
+  check?.();
   const { document: docInfo } = await workerClient.openProgressive({
     url,
     fileName: options.fileName ?? (url.split("/").pop() || "document.pdf"),

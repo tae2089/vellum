@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
 import type { RenderOptions, TextSpan } from "../../types.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
 import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
@@ -10,6 +11,7 @@ import {
   drawSheetCharts,
   drawSheetImages,
   drawSheetShapes,
+  prepareSheetImages,
 } from "./xlsx-overlays.js";
 
 const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
@@ -303,7 +305,7 @@ export async function renderXlsxSheetToCanvas(
   options: RenderOptions,
   fontFamily?: string,
   media?: Map<string, Uint8Array>,
-  bitmapCache?: Map<string, ImageBitmap | null>,
+  bitmapCache: Map<string, ImageBitmap | null> = new Map(),
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
@@ -330,6 +332,8 @@ export async function renderXlsxSheetToCanvas(
   if (!ctx) {
     throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
   }
+  const images = await prepareSheetImages(sheet, layout, media, bitmapCache);
+  if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
   const cfMap = getCachedConditionalFillMap(sheet);
 
@@ -354,7 +358,7 @@ export async function renderXlsxSheetToCanvas(
   );
   drawSheetSparklines(ctx, sheet, layout);
   drawSheetCharts(ctx, sheet, layout);
-  await drawSheetImages(ctx, sheet, layout, media, bitmapCache ?? new Map());
+  drawSheetImages(ctx, images);
   drawSheetShapes(ctx, sheet, layout, fontStack);
   drawSheetControls(ctx, sheet, layout, fontStack);
   ctx.restore();

@@ -13,6 +13,7 @@ import type {
   TextSpan,
 } from "../types.js";
 import { decodeXmlEntities } from "../xml-entities.js";
+import { AdapterLoad } from "./adapter-load.js";
 import {
   createZipReadBudget,
   isZipBuffer,
@@ -211,8 +212,8 @@ export function findPageTextMatches(
 
 export class OfficeDocumentAdapter implements DocumentAdapter {
   readonly id = "office";
+  private readonly loads = new AdapterLoad();
   private pages: OfficePageModel[] = [];
-  private info: DocumentInfo | null = null;
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -225,8 +226,8 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
     return (matchesExt || matchesMime) && isZipBuffer(bytes);
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
     const lowerName = source.fileName.toLowerCase();
     const isHwpx =
       lowerName.endsWith(".hwpx") ||
@@ -250,15 +251,16 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
     const budget = createZipReadBudget();
     for (const entry of targetEntries) {
       const xml = await readZipEntryText(source.bytes, entry, { budget });
+      check();
       blocks.push(...parseXmlBlocks(xml, isHwpx ? "hwpx" : "docx"));
     }
 
-    this.pages = paginateBlocks(blocks);
-    this.info = {
+    const pages = paginateBlocks(blocks);
+    const info: DocumentInfo = {
       title: source.fileName || (isHwpx ? "HWPX Document" : "DOCX Document"),
       mimeType: isHwpx ? HWPX_MIME : DOCX_MIME,
-      pageCount: this.pages.length,
-      pages: this.pages.map((p) => ({
+      pageCount: pages.length,
+      pages: pages.map((p) => ({
         pageIndex: p.pageIndex,
         width: PAGE_WIDTH,
         height: PAGE_HEIGHT,
@@ -266,7 +268,10 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
       })),
       outline: [],
     };
-    return this.info;
+    check.commit(() => {
+      this.pages = pages;
+    });
+    return info;
   }
 
   async renderPage(
@@ -380,7 +385,7 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loads.invalidate();
     this.pages = [];
-    this.info = null;
   }
 }

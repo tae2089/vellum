@@ -159,7 +159,7 @@ describe("Batch 19: PPTX wrap, groups, fill/stroke, tables, per-run styles, them
     await new Promise((r) => setTimeout(r, 15));
     await engine.load(new File([beta], "BETA.pptx", { type: PPTX_MIME }));
     releaseAlpha();
-    await pAlpha;
+    await expect(pAlpha).rejects.toMatchObject({ code: "DOCUMENT_OPEN_FAILED" });
     expect(engine.getState().document?.title).toBe("BETA");
     expect((await engine.getPageText(0)).fullText).toContain("BETA");
     expect((await engine.search("ALPHA")).matches).toHaveLength(0);

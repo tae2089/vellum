@@ -15,7 +15,9 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { initOfficeWasmOffThread, parseXlsxOffThread } from "../../worker/office-worker-client.js";
+import { AdapterLoad } from "../adapter-load.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
 import {
@@ -97,14 +99,14 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   private pages: SheetPageState[] = [];
   private sheetStartPages = new Map<number, number>();
   private media: Map<string, Uint8Array> | undefined;
-  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
+  private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
   private hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
     hiddenRowCount: 0,
     hiddenColCount: 0,
   };
-  private loadEpoch = 0;
+  private readonly loads = new AdapterLoad();
 
   getHiddenContentSummary(): XlsxHiddenSummary {
     return {
@@ -160,23 +162,19 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const epoch = ++this.loadEpoch;
+    const check = this.loads.begin(options);
     if (options.assetsPath) {
       void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
     }
     const wb = await parseXlsxOffThread(source.bytes, source.fileName);
-    if (epoch !== this.loadEpoch) {
-      throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");
-    }
+    check();
     let nextFont: string | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
       );
-      if (epoch !== this.loadEpoch) {
-        throw new VellumError("DOCUMENT_OPEN_FAILED", "XLSX load was superseded.");
-      }
+      check();
       nextFont = loaded.familyMap.get("sans-serif");
     }
 
@@ -191,14 +189,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       nextPages.push(...buildSheetPages(sheet));
     }
 
-    for (const bmp of this.bitmapCache.values()) bmp?.close();
-    this.bitmapCache.clear();
-    this.mappedFont = nextFont;
-    this.pages = nextPages;
-    this.sheetStartPages = nextSheetStartPages;
-    this.media = wb.media;
-    this.hiddenSummary = wb.hiddenSummary;
-    return {
+    const info: DocumentInfo = {
       title: wb.title,
       mimeType: XLSX_MIME,
       pageCount: nextPages.length,
@@ -211,6 +202,16 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       outline,
       ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
     };
+    check.commit(() => {
+      this.bitmapCache.dispose();
+      this.bitmapCache = new OfficeBitmapCache();
+      this.mappedFont = nextFont;
+      this.pages = nextPages;
+      this.sheetStartPages = nextSheetStartPages;
+      this.media = wb.media;
+      this.hiddenSummary = wb.hiddenSummary;
+    });
+    return info;
   }
 
   async renderPage(
@@ -306,9 +307,9 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
-    this.loadEpoch += 1;
-    for (const bmp of this.bitmapCache.values()) bmp?.close();
-    this.bitmapCache.clear();
+    this.loads.invalidate();
+    this.bitmapCache.dispose();
+    this.bitmapCache = new OfficeBitmapCache();
     this.media = undefined;
     this.pages = [];
     this.sheetStartPages.clear();

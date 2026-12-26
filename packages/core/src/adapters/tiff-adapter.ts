@@ -6,7 +6,7 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
-
+import { AdapterLoad } from "./adapter-load.js";
 import { decodeTiffPageWithFallback } from "./binary-wasm-helpers.js";
 import { isTiffMagic, parseTiffIfdDescriptors, type TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
@@ -60,6 +60,8 @@ export async function parseTiffIfdsAsync(bytes: Uint8Array): Promise<TiffPageDat
 
 export class TiffDocumentAdapter implements DocumentAdapter {
   readonly id = "tiff";
+  private readonly loads = new AdapterLoad();
+  private readonly renders = new WeakMap<HTMLCanvasElement, symbol>();
   private sourceBytes: Uint8Array | null = null;
   private descriptors: TiffPageDescriptor[] = [];
   private readonly pageCache = new Map<number, Uint8ClampedArray>();
@@ -78,16 +80,13 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     return isTiffMagic(bytes);
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
     const descriptors = parseTiffIfdDescriptors(source.bytes);
-    // Commit only after IFD parsing succeeds so failed loads preserve the active TIFF (#923).
-    this.dispose();
-    this.sourceBytes = source.bytes;
-    this.descriptors = descriptors;
     const warnings = descriptors.flatMap((p, idx) =>
       p.unsupportedReason ? [`Page ${idx + 1}: ${p.unsupportedReason}`] : [],
     );
-    this.info = {
+    const info: DocumentInfo = {
       title: source.fileName || "TIFF Document",
       mimeType: source.mimeType || "image/tiff",
       pageCount: descriptors.length,
@@ -103,7 +102,14 @@ export class TiffDocumentAdapter implements DocumentAdapter {
       outline: [],
       ...(warnings.length > 0 ? { warnings } : {}),
     };
-    return this.info;
+    // Commit only after IFD parsing succeeds so failed loads preserve the active TIFF (#923).
+    check.commit(() => {
+      this.pageCache.clear();
+      this.sourceBytes = source.bytes;
+      this.descriptors = descriptors;
+      this.info = info;
+    });
+    return info;
   }
 
   private async getOrDecodePageRgba(pageIndex: number): Promise<{
@@ -112,19 +118,18 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     rgba: Uint8ClampedArray;
   }> {
     const desc = this.descriptors[pageIndex];
-    if (!desc || !this.sourceBytes) {
+    const page = this.info?.pages[pageIndex];
+    if (!desc || !this.sourceBytes || !page) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", `Invalid TIFF page index: ${pageIndex}`);
     }
-    const swap = desc.orientation >= 5 && desc.orientation <= 8;
-    const orientedW = swap ? desc.height : desc.width;
-    const orientedH = swap ? desc.width : desc.height;
     const cached = this.pageCache.get(pageIndex);
     if (cached) {
       this.pageCache.delete(pageIndex);
       this.pageCache.set(pageIndex, cached);
-      return { width: orientedW, height: orientedH, rgba: cached };
+      return { width: page.width, height: page.height, rgba: cached };
     }
     const decoded = await decodeTiffPageDescriptorAsync(this.sourceBytes, desc);
+    if (desc !== this.descriptors[pageIndex]) return decoded;
     this.pageCache.set(pageIndex, decoded.rgba);
     if (this.pageCache.size > MAX_TIFF_CACHE_PAGES) {
       const oldest = this.pageCache.keys().next().value;
@@ -139,6 +144,8 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     options: RenderOptions,
   ): Promise<void> {
     const desc = this.descriptors[pageIndex];
+    const render = Symbol();
+    this.renders.set(canvas, render);
     if (desc?.unsupportedReason) {
       const dpr =
         options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
@@ -164,6 +171,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
       return;
     }
     const page = await this.getOrDecodePageRgba(pageIndex);
+    if (desc !== this.descriptors[pageIndex] || this.renders.get(canvas) !== render) return;
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
@@ -196,6 +204,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loads.invalidate();
     this.pageCache.clear();
     this.descriptors = [];
     this.sourceBytes = null;
