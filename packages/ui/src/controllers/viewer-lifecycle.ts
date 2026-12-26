@@ -84,14 +84,20 @@ export async function loadViewerDocument(
       ctx.engine,
       ctx.getViewerState()?.rotation ?? 0,
     );
-    void ctx.annotations.syncFromEngine(ctx.engine).then(() => ctx.requestUpdate());
+    const onMetadataError = (error: unknown) => {
+      if (ctx.isCurrentEpoch(epoch) && !ctx.renderer.interruption?.report(ctx.engine, error))
+        ctx.emitError(error);
+    };
+    void ctx.annotations
+      .syncFromEngine(ctx.engine)
+      .then(() => ctx.requestUpdate(), onMetadataError);
     if (doc.mimeType === "application/pdf") {
       void ctx.engine.verifySignatures().then((report: PdfSignatureReport) => {
         if (ctx.isCurrentEpoch(epoch)) ctx.patch({ signatureReport: report });
-      });
+      }, onMetadataError);
       void extractPdfToolsMetadata(source, ctx.engine).then((meta) => {
         if (ctx.isCurrentEpoch(epoch)) ctx.patch(meta);
-      });
+      }, onMetadataError);
     }
     return true;
   } catch (err) {

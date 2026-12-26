@@ -25,12 +25,12 @@ import type {
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
+import { workerAbortHandler } from "./adapter-load.js";
 import {
   type ProgressiveAdapterLoadOptions,
   renderPdfWasmPageTiles,
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
-
 import { WorkerDocumentLoad } from "./worker-document-load.js";
 
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
@@ -147,6 +147,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     read: (worker: PdfWorkerClient, check: () => void) => Promise<DocumentInfo>,
   ) {
     const task = this.requests.open(options, this.workerClient, read, (worker, info) => {
+      worker.onAbort = workerAbortHandler(options);
       this.workerClient = worker;
       this.invalidateTiles();
       this.pages = info.pages;

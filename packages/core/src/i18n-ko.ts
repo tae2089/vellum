@@ -24,6 +24,9 @@ export const koMessages: VellumMessages = {
       "HWP 요청 시간이 초과되었습니다. 저장하지 않은 편집 내용이 손실될 수 있습니다. 문서를 다시 열어 주세요.",
     HWP_REOPEN_REQUIRED:
       "HWP 작업이 중단되었습니다. 저장하지 않은 편집 내용이 손실될 수 있습니다. 문서를 다시 열어 주세요.",
+    PDF_WORKER_ABORTED: "PDF 처리가 중단되었습니다. 문서를 다시 열어 주세요.",
+    PDF_WORKER_ABORTED_UNSAVED:
+      "PDF 처리가 중단되었습니다. 저장하지 않은 주석이 손실될 수 있습니다. 문서를 다시 열어 주세요.",
     HWP_PAGE_LIMIT:
       "HWP 문서는 최대 10,000쪽까지 지원합니다. 편집 중 한도를 넘으면 저장하지 않은 내용이 손실될 수 있습니다. 원본을 다시 열어 주세요.",
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",

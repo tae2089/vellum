@@ -5,6 +5,8 @@ import {
   getMessages,
   sanitizeDisplayName,
   toVellumError,
+  type VellumEngine,
+  VellumError,
   type VellumErrorCode,
   type VellumLocale,
 } from "@vellum/core";
@@ -53,6 +55,20 @@ export function loadFailureReason(err: unknown): Pick<LoadFailure, "code" | "too
 export function viewerErrorDetail(err: unknown) {
   const { message, code } = toVellumError(err);
   return { message, code };
+}
+
+/** The active document already published its interruption before pending operations rejected.
+ * Candidate document load failures are independent and call dispatchViewerError directly.
+ */
+export function dispatchOperationError(
+  host: EventTarget & { locale: VellumLocale; getEngine(): VellumEngine },
+  error: unknown,
+): void {
+  if (error instanceof VellumError && error.code === "PDF_WORKER_ABORTED") {
+    const code = host.getEngine().getState().errorCode;
+    if (code === "PDF_WORKER_ABORTED" || code === "PDF_WORKER_ABORTED_UNSAVED") return;
+  }
+  dispatchViewerError(host, host.locale, error);
 }
 
 /** Keep a diagnostic on the originating element. Only the legacy event carries raw text. */

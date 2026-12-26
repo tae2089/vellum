@@ -3,6 +3,7 @@ import {
   formatErrorMessage,
   type VellumEngine,
   VellumError,
+  type VellumErrorCode,
   type VellumLocale,
 } from "@vellum/core";
 import { dispatchViewerError } from "./load-failure.js";
@@ -16,7 +17,7 @@ export interface RenderHost extends EventTarget {
 /** One failed Worker can interrupt many visible slots and thumbnails at once. */
 export class ViewportInterruption {
   private readonly reported = new WeakSet<VellumError>();
-  private failure?: { doc: DocumentInfo; code: "HWP_REQUEST_TIMEOUT" | "HWP_REOPEN_REQUIRED" };
+  private failure?: { doc: DocumentInfo; code: VellumErrorCode };
 
   constructor(private readonly host?: RenderHost) {}
 
@@ -27,12 +28,24 @@ export class ViewportInterruption {
     };
   }
 
+  reportState(engine: VellumEngine, code: VellumErrorCode) {
+    if (code === "PDF_WORKER_ABORTED" || code === "PDF_WORKER_ABORTED_UNSAVED")
+      this.report(engine, new VellumError(code, formatErrorMessage(code, this.host?.locale)));
+  }
+
   report(engine: VellumEngine, error: unknown, showBanner = true): boolean {
     if (!this.host?.isConnected || !(error instanceof VellumError)) return false;
     const { code } = error;
-    if (code !== "HWP_REQUEST_TIMEOUT" && code !== "HWP_REOPEN_REQUIRED") return false;
+    if (
+      code !== "HWP_REQUEST_TIMEOUT" &&
+      code !== "HWP_REOPEN_REQUIRED" &&
+      code !== "PDF_WORKER_ABORTED" &&
+      code !== "PDF_WORKER_ABORTED_UNSAVED"
+    )
+      return false;
     const { document: doc, loading } = engine.getState();
     if (!doc || loading) return true;
+    if (this.failure?.doc === doc && code === "PDF_WORKER_ABORTED") return true;
     if (showBanner) {
       if (this.failure?.doc === doc) return true;
       this.failure = { doc, code };

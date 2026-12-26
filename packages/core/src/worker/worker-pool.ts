@@ -172,7 +172,7 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
     });
   }
 
-  cancelPending(tag?: string): number {
+  cancelPending(tag?: string, reason?: Error): number {
     let removed = 0;
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const task = this.queue[i];
@@ -182,7 +182,9 @@ export class PdfWorkerPool<TWorker extends PoolWorkerLike = PoolWorkerLike> {
       this.detachAbortListener(task);
       this.cancelledCount += 1;
       removed += 1;
-      task.reject(createAbortError(tag ? `Cancelled tasks tagged "${tag}"` : "Task cancelled"));
+      task.reject(
+        reason ?? createAbortError(tag ? `Cancelled tasks tagged "${tag}"` : "Task cancelled"),
+      );
     }
     return removed;
   }

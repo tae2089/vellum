@@ -13,6 +13,42 @@ class PendingEdits {
 /** The revision spans the engine's lifetime. Only PDF edits require serializing its bytes. */
 export class EngineEdits {
   revision = 0;
+  active?: number;
+  private annotations = { revision: 0, saved: 0, pending: 0 };
+  interruption: "PDF_WORKER_ABORTED_UNSAVED" | "PDF_WORKER_ABORTED" | null = null;
+
+  pdfAborted() {
+    const { revision, saved, pending } = this.annotations;
+    this.interruption =
+      pending || saved !== revision ? "PDF_WORKER_ABORTED_UNSAVED" : "PDF_WORKER_ABORTED";
+    return this.interruption;
+  }
+
+  async save(request: Promise<Uint8Array>, includeAnnotations?: boolean) {
+    const document = this.annotations;
+    const { revision, pending } = document;
+    const result = await request;
+    if (includeAnnotations && !pending && revision === document.revision) document.saved = revision;
+    return result;
+  }
+
+  private async trackAnnotations<T>(edit: () => Promise<T>, changed: (result: T) => boolean) {
+    const document = this.annotations;
+    document.pending++;
+    return this.track(async (current) => {
+      try {
+        const result = await edit();
+        if (current() && changed(result)) {
+          document.revision++;
+          this.revision++;
+        }
+        return result;
+      } finally {
+        document.pending--;
+      }
+    });
+  }
+
   documentDirty = false;
   private pending: PendingEdits | null = null;
 
@@ -36,9 +72,12 @@ export class EngineEdits {
   }
 
   /** A reused adapter may still complete work from the document it previously held. */
-  resetDocument(): void {
+  resetDocument(request?: number): void {
+    this.active = request;
     this.pending = null;
     this.documentDirty = false;
+    this.annotations = { revision: 0, saved: 0, pending: 0 };
+    this.interruption = null;
   }
 
   documentChanged(): void {
@@ -49,11 +88,7 @@ export class EngineEdits {
   async annotation<T extends string | boolean>(request: Promise<T> | undefined): Promise<T> {
     if (!request)
       throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");
-    return this.track(async (current) => {
-      const result = await request;
-      if (result && current()) this.revision++;
-      return result;
-    });
+    return this.trackAnnotations(() => request, Boolean);
   }
 
   async importXfdf(
@@ -61,20 +96,27 @@ export class EngineEdits {
     xfdf: string,
     options?: ImportXfdfOptions,
   ): Promise<number> {
-    return this.track(async (current) => {
-      if (!adapter.importXfdf)
-        throw new VellumError("XFDF_IMPORT_FAILED", "Active adapter does not support XFDF import.");
-      // A zero-count replacement can remove previous annotations. Queue the read before the import.
-      const existing =
-        options?.mode === "replace" &&
-        adapter.listAnnotations?.().then(
-          (annotations) => annotations.length > 0,
-          () => false,
-        );
-      const count = await adapter.importXfdf(xfdf, options);
-      if ((count > 0 || (await existing)) && current()) this.revision++;
-      return count;
-    });
+    let replaced = false;
+    return this.trackAnnotations(
+      async () => {
+        if (!adapter.importXfdf)
+          throw new VellumError(
+            "XFDF_IMPORT_FAILED",
+            "Active adapter does not support XFDF import.",
+          );
+        // A zero-count replacement can remove previous annotations. Queue the read before the import.
+        const existing =
+          options?.mode === "replace" &&
+          adapter.listAnnotations?.().then(
+            (annotations) => annotations.length > 0,
+            () => false,
+          );
+        const count = await adapter.importXfdf(xfdf, options);
+        if (!count && existing) replaced = await existing;
+        return count;
+      },
+      (count) => count > 0 || replaced,
+    );
   }
 
   async form(request: Promise<boolean> | undefined): Promise<boolean> {

@@ -18,13 +18,18 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import {
+  type PdfWorkerClientOptions,
+  PdfWorkerTransport,
+  type RequestPayload,
+} from "./pdf-worker-transport.js";
 import type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,
   ReplaceTextObjectResult,
 } from "./pdfium-content-edit.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
-import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
+import type { WorkerSuccessResponse } from "./protocol.js";
 import * as ops from "./worker-client-ops.js";
 import {
   createWorkerAbortError,
@@ -33,35 +38,20 @@ import {
 } from "./worker-client-queue.js";
 import { PdfWorkerPool, type PoolWorkerLike, type WorkerPoolStats } from "./worker-pool.js";
 
-interface PendingRequest {
-  resolve: (value: WorkerSuccessResponse) => void;
-  reject: (reason: unknown) => void;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-export interface PdfWorkerClientOptions {
-  requestTimeoutMs?: number;
-  initTimeoutMs?: number;
-  poolSize?: number;
-}
-
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-type RequestPayload = DistributiveOmit<WorkerRequest, "id">;
-
+export type { PdfWorkerClientOptions } from "./pdf-worker-transport.js";
 export class PdfWorkerClient {
-  private worker: Worker | null = null;
+  private readonly transport: PdfWorkerTransport;
   private pool: PdfWorkerPool<PoolWorkerLike> | null = null;
-  private nextId = 1;
-  private pending = new Map<number, PendingRequest>();
-  private readonly requestTimeoutMs: number;
-  private readonly initTimeoutMs: number;
   private readonly poolSize: number;
-  private requiresReopen = false;
   private docEpoch = 0;
+  /** @internal Bound when the document becomes active. */
+  onAbort?: () => void;
 
   constructor(options: PdfWorkerClientOptions = {}) {
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
-    this.initTimeoutMs = options.initTimeoutMs ?? options.requestTimeoutMs ?? 120_000;
+    this.transport = new PdfWorkerTransport(options, (failure) => {
+      this.pool?.cancelPending(undefined, failure);
+      this.onAbort?.();
+    });
     this.poolSize = Math.max(1, Math.floor(options.poolSize ?? 1));
   }
 
@@ -100,8 +90,11 @@ export class PdfWorkerClient {
     if (options?.signal?.aborted) {
       return Promise.reject(createWorkerAbortError());
     }
+    const session = this.transport.session;
+    if (session.failure) return Promise.reject(session.failure);
     return this.getPool().enqueue(
       () => {
+        if (session.failure) return Promise.reject(session.failure);
         if (options?.signal?.aborted) {
           return Promise.reject(createWorkerAbortError());
         }
@@ -115,73 +108,8 @@ export class PdfWorkerClient {
     );
   }
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
-    const worker = new Worker(new URL("./pdf-worker.js", import.meta.url), { type: "module" });
-    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-      const response = event.data;
-      const entry = this.pending.get(response.id);
-      if (!entry) return;
-      if (entry.timer !== null) clearTimeout(entry.timer);
-      this.pending.delete(response.id);
-      if (response.ok) entry.resolve(response);
-      else entry.reject(new VellumError(response.code, response.message));
-    };
-    worker.onerror = (event) => {
-      if (this.worker === worker) this.worker = null;
-      worker.terminate?.();
-      this.rejectAll(
-        new VellumError(
-          "WASM_LOAD_FAILED",
-          event.message || "PDF worker encountered an unhandled error.",
-        ),
-      );
-    };
-    this.worker = worker;
-    return worker;
-  }
-
-  private send(
-    payload: RequestPayload,
-    transfer: Transferable[] = [],
-  ): Promise<WorkerSuccessResponse> {
-    if (payload.type === "init" || payload.type === "open") {
-      this.requiresReopen = false;
-    } else if (this.requiresReopen) {
-      return Promise.reject(
-        new VellumError(
-          "DOCUMENT_NOT_LOADED",
-          "PDF worker timed out and was restarted. Please reopen the document to continue.",
-        ),
-      );
-    }
-    const worker = this.ensureWorker();
-    const id = this.nextId++;
-    const message = { ...payload, id } as WorkerRequest;
-    const timeoutMs =
-      payload.type === "init" || payload.type === "open" || payload.type === "openProgressive"
-        ? Math.max(this.initTimeoutMs, this.requestTimeoutMs)
-        : this.requestTimeoutMs;
-    return new Promise<WorkerSuccessResponse>((resolve, reject) => {
-      const timer =
-        timeoutMs > 0
-          ? setTimeout(() => {
-              if (this.worker === worker) {
-                this.worker = null;
-              }
-              this.requiresReopen = payload.type !== "init";
-              worker.terminate?.();
-              this.rejectAll(
-                new VellumError(
-                  "RENDER_FAILED",
-                  `PDF worker request "${payload.type}" timed out after ${timeoutMs}ms. Please reopen the document to continue.`,
-                ),
-              );
-            }, timeoutMs)
-          : null;
-      this.pending.set(id, { resolve, reject, timer });
-      worker.postMessage(message, transfer);
-    });
+  private send(payload: RequestPayload, transfer?: Transferable[]) {
+    return this.transport.send(payload, transfer);
   }
 
   async init(wasmBaseUrl: string): Promise<string> {
@@ -368,29 +296,13 @@ export class PdfWorkerClient {
     return ops.sendConvertToPdfA2b((p) => this.send(p), options);
   }
 
-  async close(): Promise<void> {
-    if (!this.worker) {
-      return;
-    }
-    await this.send({ type: "close" });
+  close(): Promise<void> {
+    return this.transport.close();
   }
 
   dispose(): void {
     this.pool?.cancelPending();
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
-    this.rejectAll(new VellumError("DOCUMENT_NOT_LOADED", "PDF worker was terminated."));
-  }
-
-  private rejectAll(error: Error): void {
-    for (const entry of this.pending.values()) {
-      if (entry.timer !== null) {
-        clearTimeout(entry.timer);
-      }
-      entry.reject(error);
-    }
-    this.pending.clear();
+    this.onAbort = undefined;
+    this.transport.dispose();
   }
 }

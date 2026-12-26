@@ -2,14 +2,22 @@ import { VellumError } from "../errors.js";
 import type { EngineOptions } from "../types.js";
 
 type Action = () => void;
-type Request = { current: () => boolean; publish?: Action; discard?: Action };
+type Request = { onAbort?: Action; current: () => boolean; publish?: Action; discard?: Action };
 
 // Don't serialize callbacks into Worker messages or expose them to host adapters.
 const requests = new WeakMap<EngineOptions, Request>();
 
-export function guardLoad<T extends EngineOptions>(options: T, current: () => boolean): T {
-  requests.set(options, { current });
+export function guardLoad<T extends EngineOptions>(
+  options: T,
+  current: () => boolean,
+  onAbort?: Action,
+): T {
+  requests.set(options, { current, onAbort });
   return options;
+}
+
+export function workerAbortHandler(options: EngineOptions) {
+  return requests.get(options)?.onAbort;
 }
 
 export async function withLoadGuard<T>(

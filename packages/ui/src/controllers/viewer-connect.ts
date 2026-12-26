@@ -12,6 +12,7 @@ import {
   restoreReconnect,
   scheduleViewerDisconnectDispose,
 } from "./viewer-reconnect.js";
+import type { ViewportInterruption } from "./viewport-interruption.js";
 
 export interface ViewerMountHost extends HTMLElement {
   src: string;
@@ -28,13 +29,16 @@ export interface ViewerMountHost extends HTMLElement {
 /** Refresh SDK and workspace transforms once, leaving anchored zoom and fit to their handlers. */
 export function subscribeViewerState(
   host: Pick<ViewerMountHost, "getEngine" | "viewerState" | "isConnected">,
-  renderer: { readonly cacheRevision: number },
+  renderer: { readonly cacheRevision: number; readonly interruption?: ViewportInterruption },
   refresh: () => void,
 ): () => void {
   let request = 0;
   const unsubscribe = host.getEngine().subscribe((next) => {
     const previous = host.viewerState;
     host.viewerState = next;
+    if (next.document && !next.loading && next.errorCode) {
+      renderer.interruption?.reportState(host.getEngine(), next.errorCode);
+    }
     if (!next.document || previous?.document !== next.document) {
       request++;
       return;

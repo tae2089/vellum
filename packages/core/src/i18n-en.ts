@@ -23,6 +23,9 @@ export const enMessages: VellumMessages = {
       "The HWP request timed out. Unsaved edits may be lost. Reopen the document.",
     HWP_REOPEN_REQUIRED:
       "The HWP operation stopped. Unsaved edits may be lost. Reopen the document.",
+    PDF_WORKER_ABORTED: "PDF processing stopped. Reopen the document to continue.",
+    PDF_WORKER_ABORTED_UNSAVED:
+      "PDF processing stopped. Unsaved annotations may be lost. Reopen the document to continue.",
     HWP_PAGE_LIMIT:
       "HWP documents support up to 10,000 pages. If an edit exceeds the limit, unsaved edits may be lost. Reopen the original document.",
     DOCUMENT_NOT_LOADED: "No document loaded.",

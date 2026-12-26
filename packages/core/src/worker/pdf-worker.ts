@@ -1,4 +1,4 @@
-import { toVellumError, VellumError } from "../errors.js";
+import { VellumError } from "../errors.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import {
   listStoreAnnotations,
@@ -7,6 +7,7 @@ import {
 } from "./annotation-store-bridge.js";
 import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
+import { isWasmTrap, PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
 import { executeWorkerDeletePage, executeWorkerMergeDocument } from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
@@ -28,9 +29,9 @@ interface WorkerScope {
   postMessage(message: WorkerResponse, transfer?: Transferable[]): void;
 }
 
-const workerSelf = self as unknown as WorkerScope;
-
-const runtime = new PdfiumRuntime();
+const scope = self as unknown as WorkerScope;
+const workerSelf = new PdfWorkerGuard((message, transfer) => scope.postMessage(message, transfer));
+const runtime = new PdfiumRuntime(workerSelf);
 const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
 
@@ -127,6 +128,7 @@ function executeWorkerRedactions(
 }
 
 async function handleRequest(request: WorkerRequest): Promise<void> {
+  if (!workerSelf.begin(request.id)) return;
   try {
     // Materialize progressive full bytes BEFORE running sub-handlers like forms/text/layers (#879).
     await progressive.maybeMaterialize(runtime, request.type);
@@ -335,16 +337,19 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
     }
   } catch (err) {
-    const vellumErr = toVellumError(err);
-    workerSelf.postMessage({
-      id: request.id,
-      ok: false,
-      code: vellumErr.code,
-      message: vellumErr.message,
-    });
+    workerSelf.reportError(request.id, err);
+  } finally {
+    workerSelf.end(request.id);
   }
 }
 
-workerSelf.onmessage = (event) => {
+scope.onmessage = (event) => {
   void handleRequest(event.data);
 };
+
+// PDFium starts asynchronous instantiation without returning its promise to the loader.
+self.addEventListener("unhandledrejection", (event) => {
+  if (!isWasmTrap(event.reason)) return;
+  event.preventDefault();
+  workerSelf.onAbort();
+});

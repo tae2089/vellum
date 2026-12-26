@@ -4,6 +4,7 @@ export type SearchErrorCode =
   | "INVALID_REGEX"
   | "REGEX_LIMIT_EXCEEDED"
   | "SEARCH_FAILED"
+  | "PDF_WORKER_ABORTED"
   | "HWP_REOPEN_REQUIRED"
   | "HWP_REQUEST_TIMEOUT";
 
@@ -138,13 +139,19 @@ export class SearchController {
         err instanceof VellumError &&
         (err.code === "INVALID_REGEX" ||
           err.code === "REGEX_LIMIT_EXCEEDED" ||
+          err.code === "PDF_WORKER_ABORTED" ||
           err.code === "HWP_REOPEN_REQUIRED" ||
           err.code === "HWP_REQUEST_TIMEOUT")
           ? err.code
           : "SEARCH_FAILED";
       this.errorCode = code;
       onUpdate();
-      if (code === "HWP_REQUEST_TIMEOUT" || code === "HWP_REOPEN_REQUIRED") onError?.(code, err);
+      if (
+        code === "PDF_WORKER_ABORTED" ||
+        code === "HWP_REQUEST_TIMEOUT" ||
+        code === "HWP_REOPEN_REQUIRED"
+      )
+        onError?.(code, err);
       else onError?.(code);
       return;
     }
