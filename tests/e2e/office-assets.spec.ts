@@ -7,18 +7,31 @@ import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { expectOfficeWasm, observeOfficeWasm } from "./office-worker-probe";
 
 const deniedOrigin = "https://office-assets.invalid";
-const samples = [
+const samples: {
+  file: string;
+  heading: string;
+  query: string;
+  includeModuleHash?: boolean;
+  rejected: Record<string, string>;
+}[] = [
   {
     file: "rich-korean-sample.docx",
     heading: "Vellum DOCX 기술 보고서",
     query: "2026-12-24",
     includeModuleHash: true,
+    rejected: { "vellum_core.mjs": "0".repeat(64) },
   },
-  { file: "korean-sample.pptx", heading: "Vellum PPTX 발표 자료", query: "완료 2026-12" },
+  {
+    file: "korean-sample.pptx",
+    heading: "Vellum PPTX 발표 자료",
+    query: "완료 2026-12",
+    rejected: { "vellum_core.wasm": "0".repeat(64) },
+  },
   {
     file: "korean-sample.xlsx",
     heading: "2026년 Vellum 매출 요약표",
     query: "상세 검증 코드 2026-12",
+    rejected: { "vellum_core.wasm": "" },
   },
 ];
 
@@ -67,7 +80,7 @@ async function observeRequests(page: Page) {
 }
 
 for (const sample of samples) {
-  test(`${sample.file} enforces the Office asset origin before loading and forwards integrity to its Worker (#1182)`, async ({
+  test(`${sample.file} checks the Office asset origin and requires successful integrity verification (#1182, #1159)`, async ({
     page,
     browserName,
   }) => {
@@ -80,7 +93,7 @@ for (const sample of samples) {
     if (sample.includeModuleHash)
       assetIntegrity["vellum_core.mjs"] = await assetHash("vellum_core.mjs");
 
-    const open = (assetsPath: string) =>
+    const open = (assetsPath: string | undefined, integrity = assetIntegrity) =>
       viewer.evaluate(
         async (el, { assetsPath, assetIntegrity, name, bytes, query }) => {
           // Instantiate the same public engine as the demo with independent per-load options.
@@ -126,7 +139,7 @@ for (const sample of samples) {
         },
         {
           assetsPath,
-          assetIntegrity,
+          assetIntegrity: integrity,
           name: sample.file,
           bytes: data.toString("base64"),
           query: sample.query,
@@ -151,9 +164,27 @@ for (const sample of samples) {
         matches: [1],
       });
       await expectOfficeWasm(page);
+      const wasmBaseUrl = new URL("/vellum-assets/wasm", page.url()).href;
       if (browserName !== "webkit") {
-        const wasmBaseUrl = new URL("/vellum-assets/wasm", page.url()).href;
         expect((await messages.jsonValue()).init).toEqual([{ wasmBaseUrl, assetIntegrity }]);
+      } else {
+        for (const file of Object.keys(assetIntegrity)) {
+          expect(assets).toContain(`/vellum-assets/wasm/${file}`);
+        }
+      }
+
+      // A verified session cannot satisfy another load with a different digest.
+      // Omitting assetsPath here must still require the default runtime assets.
+      const before = (await messages.jsonValue()).tasks.length;
+      expect(await open(undefined, sample.rejected)).toEqual({
+        code: "WASM_LOAD_FAILED",
+        errorCode: "WASM_LOAD_FAILED",
+        loaded: false,
+      });
+      const { tasks, init } = await messages.jsonValue();
+      expect(tasks.slice(before)).toEqual(browserName === "webkit" ? [] : ["init-wasm"]);
+      if (browserName !== "webkit") {
+        expect(init.at(-1)).toEqual({ wasmBaseUrl, assetIntegrity: sample.rejected });
       }
       expect(denied).toEqual([]);
     } finally {

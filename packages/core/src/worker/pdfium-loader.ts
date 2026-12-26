@@ -1,10 +1,10 @@
-import { VellumError } from "../errors.js";
-import { bytesToHex } from "../pdf-crypto.js";
-import { sha256Bytes } from "../pdf-sha.js";
+import { type AssetIntegrityMap, verifiedAsset } from "../asset-integrity.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
-import { workerScriptUrl } from "./script-approval.js";
+import { importRuntime } from "./runtime-assets.js";
+
+export { type AssetIntegrityMap, verifyAssetSha256 } from "../asset-integrity.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -14,35 +14,6 @@ type VellumCoreFactory = (opts?: {
     receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
   ) => void;
 }) => Promise<VellumCoreModule>;
-
-export type AssetIntegrityMap = Readonly<Record<string, string | undefined>>;
-
-function normalizeSha256Hex(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^sha256[-:]/, "");
-}
-
-/**
- * Verifies a fetched runtime asset's SHA-256 digest before executing or instantiating it (#901).
- * Throws `VellumError("WASM_LOAD_FAILED")` on mismatch.
- */
-export function verifyAssetSha256(
-  bytes: Uint8Array,
-  expectedHash: string | undefined,
-  assetName: string,
-): void {
-  if (!expectedHash) return;
-  const expected = normalizeSha256Hex(expectedHash);
-  const actual = bytesToHex(sha256Bytes(bytes)).toLowerCase();
-  if (actual !== expected) {
-    throw new VellumError(
-      "WASM_LOAD_FAILED",
-      `Integrity mismatch for ${assetName} (expected sha256:${expected.slice(0, 12)}..., got sha256:${actual.slice(0, 12)}...).`,
-    );
-  }
-}
 
 export type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 
@@ -54,24 +25,21 @@ export async function loadPdfiumModule(
   trustedTypesPolicy?: TrustedTypesPolicyLike,
   guard?: PdfWorkerGuard,
 ): Promise<PdfiumModule> {
-  const rawUrl = `${wasmBaseUrl}/pdfium.mjs`;
-  const expectedDigest = assetIntegrity?.["pdfium.mjs"] ?? assetIntegrity?.["pdfium.js"];
-  if (expectedDigest) {
-    const res = await fetch(rawUrl);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} while fetching ${rawUrl}`);
-    }
-    verifyAssetSha256(new Uint8Array(await res.arrayBuffer()), expectedDigest, "pdfium.mjs");
-  }
-  const moduleUrl = await workerScriptUrl(rawUrl, trustedTypesPolicy);
-  const imported = (await import(/* @vite-ignore */ moduleUrl)) as {
-    default: PdfiumEsmFactory;
-  };
+  const digest = assetIntegrity?.["pdfium.wasm"];
+  const wasmBinary =
+    digest !== undefined ? await verifiedAsset(wasmBaseUrl, "pdfium.wasm", digest) : undefined;
+  const imported = await importRuntime<{ default: PdfiumEsmFactory }>(
+    wasmBaseUrl,
+    "pdfium.mjs",
+    assetIntegrity?.["pdfium.mjs"] ?? assetIntegrity?.["pdfium.js"],
+    trustedTypesPolicy,
+  );
 
   guard?.assertActive();
   return new Promise<PdfiumModule>((resolve, reject) => {
     let moduleRef: PdfiumModuleConfig | null = null;
     const config: PdfiumModuleConfig = {
+      ...(wasmBinary && { wasmBinary }),
       locateFile: (file: string) => `${wasmBaseUrl}/${file}`,
       onRuntimeInitialized: () => {
         try {
@@ -97,16 +65,6 @@ export async function loadPdfiumModule(
   });
 }
 
-async function verifiedCoreAsset(base: string, name: string, digest: string) {
-  const response = await fetch(`${base}/${name}`);
-  if (!response.ok) {
-    throw new VellumError("WASM_LOAD_FAILED", `HTTP ${response.status} while fetching ${name}.`);
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  verifyAssetSha256(bytes, digest, name);
-  return bytes;
-}
-
 export async function loadVellumCoreModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
@@ -114,34 +72,26 @@ export async function loadVellumCoreModule(
 ): Promise<VellumCoreModule> {
   const expectedWasm = assetIntegrity?.["vellum_core.wasm"];
   const expectedEntry = assetIntegrity?.["vellum_core.mjs"];
-  const compiled = expectedWasm
-    ? await WebAssembly.compile(
-        await verifiedCoreAsset(wasmBaseUrl, "vellum_core.wasm", expectedWasm),
-      )
-    : undefined;
-  const entry = expectedEntry
-    ? await verifiedCoreAsset(wasmBaseUrl, "vellum_core.mjs", expectedEntry)
-    : undefined;
-  const entryUrl = entry
-    ? URL.createObjectURL(new Blob([entry], { type: "text/javascript" }))
-    : `${wasmBaseUrl}/vellum_core.mjs`;
-  try {
-    const approvedUrl = await workerScriptUrl(entryUrl);
-    const imported = (await import(/* @vite-ignore */ approvedUrl)) as {
-      default: VellumCoreFactory;
-    };
-    guard?.assertActive();
-    const core = await imported.default({
-      locateFile: (file) => `${wasmBaseUrl}/${file}`,
-      ...(guard && { onAbort: guard.onAbort }),
-      // The deployed Emscripten factory supports instantiateWasm, not wasmBinary.
-      // Pass the checked module itself so initialization never fetches it twice.
-      instantiateWasm: compiled
-        ? (imports, receive) => receive(new WebAssembly.Instance(compiled, imports), compiled)
-        : undefined,
-    });
-    return guard?.protect(core) ?? core;
-  } finally {
-    if (entry) URL.revokeObjectURL(entryUrl);
-  }
+  const compiled =
+    expectedWasm !== undefined
+      ? await WebAssembly.compile(
+          await verifiedAsset(wasmBaseUrl, "vellum_core.wasm", expectedWasm),
+        )
+      : undefined;
+  const imported = await importRuntime<{ default: VellumCoreFactory }>(
+    wasmBaseUrl,
+    "vellum_core.mjs",
+    expectedEntry,
+  );
+  guard?.assertActive();
+  const core = await imported.default({
+    locateFile: (file) => `${wasmBaseUrl}/${file}`,
+    ...(guard && { onAbort: guard.onAbort }),
+    // The deployed Emscripten factory supports instantiateWasm, not wasmBinary.
+    // Pass the checked module itself so initialization never fetches it twice.
+    instantiateWasm: compiled
+      ? (imports, receive) => receive(new WebAssembly.Instance(compiled, imports), compiled)
+      : undefined,
+  });
+  return guard?.protect(core) ?? core;
 }

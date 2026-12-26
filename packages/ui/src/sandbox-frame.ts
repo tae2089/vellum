@@ -159,6 +159,14 @@ export function installSandboxFrame(viewer: VellumViewerElement, hostOrigin: str
   }
 
   async function exportDocument(request: ExportRequest) {
+    // Old v1 hosts can still send the removed option. Reject true with a
+    // correlated error instead of returning untouched bytes or timing out.
+    if (
+      request.type === "save-document" &&
+      "scrubMetadata" in request &&
+      request.scrubMetadata === true
+    )
+      throw failure(viewer);
     const target = active;
     if (!target) throw failure(viewer);
     const { engine } = target;
@@ -170,10 +178,9 @@ export function installSandboxFrame(viewer: VellumViewerElement, hostOrigin: str
       if (!(await printDocumentHighDpi(engine))) throw failure(viewer);
       return; // v1 has no print acknowledgement.
     }
-    const saved = await viewer.saveDocument({
-      scrubMetadata: request.scrubMetadata ?? true,
-      ...(includeAnnotations ? { includeAnnotations: true } : {}),
-    });
+    const saved = includeAnnotations
+      ? await viewer.saveDocument({ includeAnnotations: true })
+      : await viewer.saveDocument();
     check();
     // Do not detach the engine's buffer or expose bytes outside a returned subarray.
     const bytes = new Uint8Array(saved).buffer;

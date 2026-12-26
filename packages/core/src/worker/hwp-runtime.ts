@@ -1,4 +1,5 @@
 import { buildOfficeSearchRegex, findPageTextMatches } from "../adapters/office-adapter.js";
+import { type AssetIntegrityMap, verifiedAsset } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
 import type {
   DocumentInfo,
@@ -23,7 +24,7 @@ import {
   type HwpExportResult,
   type RhwpExportableDocument,
 } from "./hwp-export-ops.js";
-import { workerScriptUrl } from "./script-approval.js";
+import { importRuntime, RuntimeInit } from "./runtime-assets.js";
 
 const DEFAULT_PAGE_WIDTH = 595;
 const DEFAULT_PAGE_HEIGHT = 842;
@@ -219,41 +220,33 @@ function isPasswordError(err: unknown): boolean {
   return msg.includes("비밀번호") || msg.toLowerCase().includes("password");
 }
 
-async function defaultLoadRhwpModule(wasmBaseUrl: string): Promise<RhwpModule> {
-  const base = wasmBaseUrl.replace(/\/+$/, "");
-  const entryUrl = await workerScriptUrl(`${base}/rhwp.js`);
-  return (await import(/* @vite-ignore */ entryUrl)) as RhwpModule;
+function defaultLoadRhwpModule(base: string, digest?: string) {
+  return importRuntime<RhwpModule>(base, "rhwp.js", digest);
 }
 
 export class HwpRuntime {
-  private readonly moduleLoader: (wasmBaseUrl: string) => Promise<RhwpModule>;
+  private readonly initialization = new RuntimeInit();
   private rhwp: RhwpModule | null = null;
   private doc: RhwpDocumentInstance | null = null;
   private pages: PageInfo[] = [];
 
-  constructor(moduleLoader: (wasmBaseUrl: string) => Promise<RhwpModule> = defaultLoadRhwpModule) {
-    this.moduleLoader = moduleLoader;
-  }
+  constructor(private readonly moduleLoader = defaultLoadRhwpModule) {}
 
-  async init(wasmBaseUrl: string): Promise<string> {
-    if (this.rhwp) {
-      return "rhwp-wasm";
-    }
+  async init(wasmBaseUrl: string, integrity?: AssetIntegrityMap): Promise<string> {
     const base = wasmBaseUrl.replace(/\/+$/, "");
-    installMeasureTextWidth();
-    try {
-      const mod = await this.moduleLoader(base);
+    return this.initialization.start(base, integrity, async () => {
+      installMeasureTextWidth();
+      const digest = integrity?.["rhwp_bg.wasm"];
+      const source =
+        digest === undefined
+          ? `${base}/rhwp_bg.wasm`
+          : await verifiedAsset(base, "rhwp_bg.wasm", digest);
+      const mod = await this.moduleLoader(base, integrity?.["rhwp.js"]);
       // biome-ignore lint/style/useNamingConvention: External @rhwp/core init option key
-      await mod.default({ module_or_path: `${base}/rhwp_bg.wasm` });
+      await mod.default({ module_or_path: source });
       this.rhwp = mod;
       return "rhwp-wasm";
-    } catch (err) {
-      throw new VellumError(
-        "WASM_LOAD_FAILED",
-        `Failed to load @rhwp/core WASM from "${base}": ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err, details: { wasmBaseUrl: base } },
-      );
-    }
+    });
   }
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {

@@ -1,10 +1,11 @@
+import type { AssetIntegrityMap } from "../asset-integrity.js";
 import type { VellumErrorCode } from "../errors.js";
 import type { DocumentInfo, PageTextContent, SearchOptions, SearchResult } from "../types.js";
 import type { HwpEditOperation, HwpEditResult } from "./hwp-edit-ops.js";
 import type { HwpExportOptions, HwpExportResult } from "./hwp-export-ops.js";
 
 export type HwpWorkerRequest =
-  | { id: number; type: "init"; wasmBaseUrl: string }
+  | { id: number; type: "init"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | { id: number; type: "renderSvg"; pageIndex: number }
   | { id: number; type: "getPageText"; pageIndex: number }

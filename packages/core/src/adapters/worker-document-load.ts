@@ -1,6 +1,22 @@
 import type { DocumentInfo, EngineOptions } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
 
+interface RuntimeClient {
+  init(
+    base: string,
+    policy?: EngineOptions["trustedTypesPolicy"],
+    integrity?: EngineOptions["assetIntegrity"],
+  ): Promise<string>;
+}
+
+/** Pass only cloneable digests to the init message. Keep host policy functions local. */
+export function initDocumentWorker(worker: RuntimeClient, base: string, options: EngineOptions) {
+  if (options.assetIntegrity)
+    return worker.init(base, options.trustedTypesPolicy, { ...options.assetIntegrity });
+  if (options.trustedTypesPolicy) return worker.init(base, options.trustedTypesPolicy);
+  return worker.init(base);
+}
+
 /** Keep an active worker intact until a replacement is ready, including on failed opens. */
 export class WorkerDocumentLoad<T extends { dispose(): void }> {
   private readonly requests = new AdapterLoad();

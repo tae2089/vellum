@@ -19,7 +19,6 @@ export type SandboxHostToFrameMessage =
       channel: "vellum-sandbox";
       type: "save-document";
       requestId: string;
-      scrubMetadata?: boolean;
     }
   | {
       version: typeof SANDBOX_PROTOCOL_VERSION;
@@ -111,6 +110,8 @@ const hostPayloads = {
   },
   "save-document": {
     required: { requestId },
+    // Receive legacy v1 booleans only so the frame can reply to old hosts.
+    // A true request must fail without saving. A false request is an ordinary save.
     optional: { scrubMetadata: (value) => typeof value === "boolean" },
   },
   "print-request": { required: { requestId } },

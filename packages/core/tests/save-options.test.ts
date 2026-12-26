@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PdfWasmDocumentAdapter } from "../src/adapters/pdf-wasm-adapter.js";
+import { VellumEngine } from "../src/engine.js";
+import { VellumError } from "../src/errors.js";
+import type { DocumentAdapter, DocumentInfo } from "../src/types.js";
+import { PdfWorkerTransport } from "../src/worker/pdf-worker-transport.js";
+import { PdfWorkerClient } from "../src/worker/worker-client.js";
+
+const document: DocumentInfo = {
+  title: "example.pdf",
+  mimeType: "application/pdf",
+  pageCount: 1,
+  pages: [{ pageIndex: 0, width: 10, height: 10, rotation: 0 }],
+  outline: [],
+};
+const bytes = new Uint8Array([1, 2, 3]);
+const unsupported = Object.freeze({ includeAnnotations: true, scrubMetadata: true });
+const ordinary = Object.freeze({ includeAnnotations: true, scrubMetadata: false });
+
+afterEach(() => vi.restoreAllMocks());
+
+async function expectUnsupported(request: Promise<Uint8Array>) {
+  await expect(request).rejects.toBeInstanceOf(VellumError);
+  await expect(request).rejects.toMatchObject({
+    code: "PAGE_OPERATION_FAILED",
+    message: expect.stringMatching(/metadata removal/i),
+  });
+}
+
+describe("legacy save options (#1159)", () => {
+  it("rejects unsupported metadata removal before delegating to any adapter", async () => {
+    const saveDocument = vi.fn(async () => bytes);
+    const adapter: DocumentAdapter = {
+      id: "fixture",
+      canHandle: () => true,
+      load: async () => document,
+      renderPage: async () => {},
+      saveDocument,
+      dispose: vi.fn(),
+    };
+    const engine = new VellumEngine({ adapters: [adapter] });
+    await engine.load(bytes);
+    await expectUnsupported(engine.saveDocument(unsupported));
+    expect(saveDocument).not.toHaveBeenCalled();
+    await expect(engine.saveDocument(ordinary)).resolves.toBe(bytes);
+    expect(saveDocument).toHaveBeenCalledExactlyOnceWith({ includeAnnotations: true });
+    await expect(engine.saveDocument()).resolves.toBe(bytes);
+    expect(saveDocument).toHaveBeenLastCalledWith(undefined);
+    engine.dispose();
+  });
+
+  it.each(["pdf adapter", "worker client"])(
+    "checks direct %s saves before transport",
+    async (path) => {
+      const send = vi
+        .spyOn(PdfWorkerTransport.prototype, "send")
+        .mockImplementation(async (request) => {
+          const { type } = request;
+          if (type === "init") return { type, id: 1, ok: true, engineVersion: "test" };
+          if (type === "open") return { type, id: 2, ok: true, document };
+          if (type === "saveDocument") return { type, id: 3, ok: true, pdfBytes: bytes.buffer };
+          throw new Error("Unexpected worker request");
+        });
+      const target = path === "pdf adapter" ? new PdfWasmDocumentAdapter() : new PdfWorkerClient();
+      if (target instanceof PdfWasmDocumentAdapter) {
+        await target.load({ fileName: document.title, mimeType: document.mimeType, bytes }, {});
+      } else {
+        await target.init("/assets");
+        await target.open(bytes, document.title);
+      }
+      send.mockClear();
+      await expectUnsupported(target.saveDocument(unsupported));
+      expect(send).not.toHaveBeenCalled();
+      await expect(target.saveDocument(ordinary)).resolves.toEqual(bytes);
+      await expect(target.saveDocument()).resolves.toEqual(bytes);
+      expect(send.mock.calls.map(([request]) => request)).toEqual([
+        { type: "saveDocument", options: { includeAnnotations: true } },
+        { type: "saveDocument", options: undefined },
+      ]);
+      target.dispose();
+    },
+  );
+});

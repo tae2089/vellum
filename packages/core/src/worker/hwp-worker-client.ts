@@ -1,3 +1,4 @@
+import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
 import { scriptWorker } from "../script-worker.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
@@ -22,7 +23,7 @@ interface PendingRequest {
 }
 
 type RequestPayload =
-  | { type: "init"; wasmBaseUrl: string }
+  | { type: "init"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
   | { type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | { type: "renderSvg"; pageIndex: number }
   | { type: "getPageText"; pageIndex: number }
@@ -120,11 +121,19 @@ export class HwpWorkerClient {
     });
   }
 
-  async init(wasmBaseUrl: string, policy?: TrustedTypesPolicyLike): Promise<string> {
+  async init(
+    wasmBaseUrl: string,
+    policy?: TrustedTypesPolicyLike,
+    assetIntegrity?: AssetIntegrityMap,
+  ): Promise<string> {
     if (this.worker && this.policy !== policy)
       throw new VellumError("WASM_LOAD_FAILED", "The Worker script policy has changed.");
     this.policy = policy;
-    const res = await this.send({ type: "init", wasmBaseUrl });
+    const res = await this.send({
+      type: "init",
+      wasmBaseUrl,
+      ...(assetIntegrity && { assetIntegrity }),
+    });
     return res.type === "init" ? res.engineVersion : "unknown";
   }
 

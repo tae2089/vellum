@@ -32,7 +32,7 @@ import {
   renderPdfWasmPageTiles,
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
-import { WorkerDocumentLoad } from "./worker-document-load.js";
+import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
 
 type PdfEdit<T> = (worker: PdfWorkerClient) => Promise<T>;
 
@@ -119,8 +119,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
         options.allowedAssetOrigins,
       );
 
-      if (options.trustedTypesPolicy) await worker.init(wasmBaseUrl, options.trustedTypesPolicy);
-      else await worker.init(wasmBaseUrl);
+      await initDocumentWorker(worker, wasmBaseUrl, options);
       check();
       return worker.open(
         source.bytes,

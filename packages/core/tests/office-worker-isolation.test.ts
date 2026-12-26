@@ -139,10 +139,11 @@ describe("Office Worker task isolation (#1536)", () => {
     expect(worker.pending[0]).toMatchObject({
       assetIntegrity: { "vellum_core.wasm": "a".repeat(64) },
     });
-    const file = worker.pending[1];
+    expect(worker.pending).toHaveLength(1);
+    worker.reply("init-wasm");
+    const file = worker.pending[0];
     if (file.kind !== "docx") throw new Error("Expected a document");
     expect(new Uint8Array(file.bytes)).toEqual(docx);
-    worker.reply("init-wasm");
     worker.reply("docx");
     await open;
     const compare = worker.pending[0];
@@ -152,6 +153,88 @@ describe("Office Worker task isolation (#1536)", () => {
     expect(new Uint8Array(compare.after)[0]).toBe(21);
     worker.reply("diff-rgba");
     await diff;
+  });
+
+  it.each([
+    "before ready",
+    "init crash",
+    "init timeout",
+    "post failure",
+    "failed verification",
+    "not loaded",
+  ])("keeps queued documents local on %s with required Office assets (#1159)", async (stage) => {
+    const options = { assetIntegrity: { "vellum_core.mjs": "a".repeat(64) } };
+    const first = client.parseDocxOffThread(docx, "first.docx", options);
+    const second = client.parseDocxOffThread(docx, "second.docx", options);
+    const expected = { name: "VellumError", code: "WASM_LOAD_FAILED" };
+    const failures = Promise.all([
+      expect(first).rejects.toMatchObject(expected),
+      expect(second).rejects.toMatchObject(expected),
+    ]);
+    const [worker] = workers;
+    if (stage === "before ready") worker.crash();
+    else if (stage === "post failure") {
+      vi.spyOn(worker, "postMessage").mockImplementationOnce(() => {
+        throw new Error("Could not send init");
+      });
+      worker.ready();
+    } else {
+      worker.ready();
+      expect(worker.pending).toMatchObject([
+        { kind: "init-wasm", wasmBaseUrl: "https://viewer.invalid/vellum-assets/wasm" },
+      ]);
+      if (stage === "init crash") worker.crash();
+      if (stage === "init timeout") await vi.advanceTimersByTimeAsync(15_000);
+      if (stage === "failed verification") worker.reply("init-wasm", false);
+      if (stage === "not loaded") {
+        const { id } = worker.pending[0];
+        worker.onmessage?.({ data: { id, kind: "init-wasm", ok: true, loaded: false } });
+      }
+    }
+    await failures;
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(worker.pending.some((req) => "bytes" in req)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const retry = client.parseDocxOffThread(docx, "next.docx", options);
+    const next = workers[1];
+    next.ready();
+    expect(next.pending).toHaveLength(1);
+    next.reply("init-wasm");
+    next.reply("docx");
+    await expect(retry).resolves.toMatchObject({ title: "next.docx" });
+    const reused = client.parseDocxOffThread(docx, "again.docx", options);
+    next.reply("docx");
+    await expect(reused).resolves.toMatchObject({ title: "again.docx" });
+    expect(workers).toHaveLength(2);
+  });
+
+  it("keeps optional initialization independent of document parsing (#1159)", async () => {
+    const open = client.parseDocxOffThread(docx, "fixture.docx", {
+      ...assets,
+      assetIntegrity: { "pdfium.mjs": "a".repeat(64) },
+    });
+    const [worker] = workers;
+    worker.ready();
+    expect(worker.pending.map((req) => req.kind)).toEqual(["init-wasm", "docx"]);
+    worker.reply("init-wasm", false);
+    worker.reply("docx");
+    await expect(open).resolves.toMatchObject({ title: "fixture.docx" });
+  });
+
+  it("can compare independent pixels after a required document check fails (#1159)", async () => {
+    const open = client.parseDocxOffThread(docx, "sample.docx", {
+      assetIntegrity: { "vellum_core.wasm": "" },
+    });
+    const diff = compare();
+    const [worker] = workers;
+    worker.ready();
+    expect(worker.pending).toMatchObject([
+      { kind: "init-wasm", assetIntegrity: { "vellum_core.wasm": "" } },
+    ]);
+    worker.reply("init-wasm", false);
+    await expect(open).rejects.toMatchObject({ code: "WASM_LOAD_FAILED" });
+    await expect(diff).resolves.toMatchObject({ changedPixels: 0 });
   });
 
   it("restarts after a delayed warm-up without cancelling an active task", async () => {

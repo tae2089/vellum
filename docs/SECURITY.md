@@ -10,18 +10,41 @@ See the [tested same-origin PDF headers and host policy](./CSP.md) for
 `style-src 'self'`, Trusted Types, Worker responses and optional-feature limits.
 Set the viewer or engine policy before loading the first document.
 
-### Office runtime assets
+### Runtime asset integrity (#1159)
 
-DOCX, PPTX and XLSX check `assetsPath` against the same origin policy as PDF, HWP and
-`preloadVellum()`. A disallowed origin fails the load with `WASM_LOAD_FAILED` before
-Worker initialization. Use `allowedAssetOrigins` to allow a specific HTTPS origin.
+Pass `assetIntegrity` to `new VellumEngine(...)`. The engine snapshots the map
+when opening a document. Keys are **filenames** and values are SHA-256 hex
+digests (64 characters, optionally prefixed with `sha256-` or `sha256:`).
+Use a trusted release manifest from `scripts/generate-asset-manifest.mjs` for
+the exact bytes served by the deployment. Remove the manifest's `wasm/`
+prefix from each key. A new build requires new digests.
 
-For Office, `VellumEngine` accepts optional SHA-256 hex digests in `assetIntegrity`
-under `vellum_core.wasm` and `vellum_core.mjs`. Only files with configured digests
-are checked. The Office Worker compiles the verified binary and imports a verified
-module from a temporary blob URL when the module digest is set. If the Worker CSP
-disallows that import, or a check fails, Office keeps its built-in JavaScript parser.
-The JavaScript parser also handles requests during warm-up and on WebKit.
+| Load path                             | Recognized files                                                   |
+| ------------------------------------- | ------------------------------------------------------------------ |
+| PDF, including progressive streaming  | `pdfium.mjs`, `pdfium.wasm`, `vellum_core.mjs`, `vellum_core.wasm` |
+| HWP Worker                            | `rhwp.js`, `rhwp_bg.wasm`                                          |
+| Office Worker for DOCX, PPTX and XLSX | `vellum_core.mjs`, `vellum_core.wasm`                              |
+
+Only specified files for the selected runtime are checked. Other keys have no
+effect. Prefer `pdfium.mjs`. The legacy `pdfium.js` key, if supplied alone, is
+checked against the deployed **module**. Omit that legacy key when using a
+manifest with both entries. These checks do not cover the SDK bundle, Worker
+entry scripts, fonts, document data or third-party adapters.
+
+The Worker imports checked scripts through temporary blob URLs and initializes
+WASM from the verified bytes or a compiled module. See the
+[deployment requirements](./CSP.md) and the
+[Emscripten module API](https://emscripten.org/docs/api_reference/module.html).
+A missing response, failed HTTP status, invalid digest or mismatch for a
+configured file fails the open with `WASM_LOAD_FAILED`. Opening a replacement
+does not discard the active document on failure.
+
+Office waits for required verification before dispatching the first document.
+On WebKit or a host without Workers, the bounded JavaScript parser checks the
+requested files without instantiating WASM. With no Office digest configured,
+optional warm-up and JavaScript fallback remain available. Use
+`allowedAssetOrigins` to permit a specific HTTPS asset origin. Preloading only
+warms the cache. A successful preload does not verify a later document load.
 
 ## 2. Document resource and action helpers
 
@@ -49,10 +72,33 @@ only its input. It does not intercept requests from every adapter or host.
 `scripts/check-boundaries.mjs` Rule 9 rejects `eval()`, `new Function()`,
 `unsafeHTML` and `.innerHTML =` in package sources.
 
-## 3. Redaction Integrity & Metadata Scrubbing
+## 3. Saving and manual post-save checks
 
-- The frame forwards `scrubMetadata` to `saveDocument`. The current PDF writer does not apply this flag (#1159). A successful save provides no guarantee of metadata removal. The standalone byte helper has known limitations (#1154, #1161).
-- Run `verifyRedactionIntegrity(savedBytes, redactedTerms)` after save to detect leaked plaintext terms or incremental `%%EOF` updates.
+An ordinary save, including a sandbox frame save, **can retain document
+metadata**. Metadata removal is unsupported. The former save option and the
+argument to `requestSaveDocument()` have been removed. A legacy JavaScript
+caller explicitly requesting removal receives `PAGE_OPERATION_FAILED` without
+a saved document. A legacy false value is treated as an ordinary save.
+Update the host and frame together.
+
+The following exported helpers require an explicit call. The engine does not
+automatically run them on redaction or save.
+
+- `verifyRedactionIntegrity(bytes, terms)` is a diagnostic for literal strings
+  and multiple end markers. It does not inspect all compressed or encoded
+  content. A clean result does not certify a redaction.
+- `scrubPdfMetadataBytes(bytes)` is a legacy byte-level helper with known
+  limitations (#1154, #1161). It may leave metadata or invalidate document
+  structure. Do not rely on it for publication or sensitive documents.
+
+### Integration checks
+
+Run `tests/e2e/pdf-asset-integrity.spec.ts`, `hwp-asset-integrity.spec.ts` and
+`office-assets.spec.ts` for the engine-to-loader path. The separate CSP suite
+checks host approvals in production. The save and sandbox tests exercise the
+public save contract and frame protocol. The document allowlist tests call
+the resource helpers directly. They do not demonstrate automatic enforcement
+inside every adapter.
 
 ## 4. Optional Separate-Origin Iframe Isolation (`<vellum-sandboxed-viewer>`)
 

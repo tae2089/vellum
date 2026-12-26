@@ -15,6 +15,7 @@ interface OfficeAssets {
 
 interface Task {
   build: BuildRequest;
+  requireIntegrity: boolean;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   fallback: () => Promise<unknown>;
@@ -43,6 +44,10 @@ class OfficeSession {
   private queue: Task[] = [];
 
   constructor(readonly assets: OfficeAssets) {}
+
+  private get awaitingVerification() {
+    return this.warmup !== undefined && this.assets.assetIntegrity !== undefined;
+  }
 
   matches({ wasmBaseUrl, assetIntegrity, trustedTypesPolicy }: OfficeAssets) {
     return (
@@ -85,7 +90,7 @@ class OfficeSession {
     };
     worker.onerror = worker.onmessageerror = () => {
       if (worker !== this.worker) return;
-      if (this.startup !== undefined) return this.startupFailed();
+      if (this.startup !== undefined || this.awaitingVerification) return this.startupFailed();
       this.interrupt(
         new VellumError("OFFICE_WORKER_FAILED", "Office Worker stopped during processing."),
       );
@@ -93,11 +98,16 @@ class OfficeSession {
   }
 
   private startupFailed() {
-    // The module has never signalled readiness and has received no document.
+    // No document is transferred until required initialization has succeeded.
     const tasks = this.queue.splice(0);
     this.stop();
     for (const task of tasks) {
-      Promise.resolve().then(task.fallback).then(task.resolve, task.reject);
+      if (task.requireIntegrity) {
+        task.reject(new VellumError("WASM_LOAD_FAILED", "Office asset verification failed."));
+      } else {
+        // An independent comparison may have joined a document's startup queue.
+        Promise.resolve().then(task.fallback).then(task.resolve, task.reject);
+      }
     }
   }
 
@@ -125,11 +135,15 @@ class OfficeSession {
 
   private warmUp(worker: Worker) {
     const { wasmBaseUrl, assetIntegrity } = this.assets;
-    if (!wasmBaseUrl) return;
+    if (!wasmBaseUrl) {
+      if (assetIntegrity) this.startupFailed();
+      return;
+    }
     const id = nextId++;
     const timer = setTimeout(() => {
       // A late optional WASM load cannot interrupt a running JS parse.
       if (this.warmup?.id !== id) return;
+      if (this.awaitingVerification) return this.startupFailed();
       this.warmup = undefined;
       if (this.active) this.retireAfterTask = true;
       else this.stop();
@@ -138,6 +152,7 @@ class OfficeSession {
     try {
       worker.postMessage({ id, kind: "init-wasm", wasmBaseUrl, assetIntegrity });
     } catch {
+      if (this.awaitingVerification) return this.startupFailed();
       clearTimeout(timer);
       this.warmup = undefined;
     }
@@ -153,9 +168,12 @@ class OfficeSession {
       return;
     }
     if (res.id === this.warmup?.id) {
+      if (this.awaitingVerification && (!res.ok || res.kind !== "init-wasm" || !res.loaded)) {
+        return this.startupFailed();
+      }
       clearTimeout(this.warmup.timer);
       this.warmup = undefined;
-      this.scheduleIdleShutdown();
+      this.pump();
       return;
     }
     if (this.active?.id !== res.id) return;
@@ -169,7 +187,7 @@ class OfficeSession {
   }
 
   private pump() {
-    if (this.active || this.startup !== undefined) return;
+    if (this.active || this.startup !== undefined || this.awaitingVerification) return;
     if (this.retireAfterTask) this.stop();
     if (!this.queue.length) return this.scheduleIdleShutdown();
     if (!this.worker) return this.start();
@@ -210,6 +228,12 @@ export function dispatchOfficeTask<T>(
   }
   const session = shared;
   return new Promise<T>((resolve, reject) => {
-    session.enqueue({ build, resolve: resolve as Task["resolve"], reject, fallback });
+    session.enqueue({
+      build,
+      requireIntegrity: assets?.assetIntegrity !== undefined,
+      resolve: resolve as Task["resolve"],
+      reject,
+      fallback,
+    });
   });
 }

@@ -27,6 +27,7 @@ import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import { validateRegexPattern } from "./regex-limits.js";
+import { checkedSaveOptions } from "./save-options.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -318,8 +319,8 @@ export class VellumEngine {
       return this.applyDocumentUpdate(merged);
     });
   }
-
-  async saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array> {
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    const o = checkedSaveOptions(options);
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   }
@@ -390,7 +391,6 @@ export class VellumEngine {
     this.activeRoots = undefined;
     this.setState(createUnloadedStatePatch());
   }
-
   dispose(): void {
     this.disposed = true;
     this.clear();

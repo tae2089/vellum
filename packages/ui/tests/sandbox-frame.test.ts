@@ -148,14 +148,29 @@ describe("v1 sandbox frame (#1155, #1166)", () => {
       "document-saved",
       "document-saved",
     ]);
-    expect(viewer.saveDocument).toHaveBeenNthCalledWith(1, { scrubMetadata: true });
-    expect(viewer.saveDocument).toHaveBeenNthCalledWith(2, { scrubMetadata: false });
+    expect(viewer.saveDocument.mock.calls).toEqual([[], []]);
     expect(printDocument).toHaveBeenCalledExactlyOnceWith(engine);
     const saved = replies[2];
     if (saved.type !== "document-saved") throw new Error("Expected a save response");
     expect(saved.requestId).toBe("save");
     expect([...new Uint8Array(saved.bytes)]).toEqual([11, 22]);
     expect([...bytes]).toEqual([0, 11, 22, 33]);
+    dispose();
+  });
+
+  it("rejects a legacy request for metadata removal without saving, then accepts a normal save", async () => {
+    const { install, send, viewer, engine, replies, wait } = fixture();
+    const dispose = install();
+    send(load("first"));
+    send({ ...save, scrubMetadata: true });
+    await wait(3);
+    expect(replies[2]).toEqual(error("save"));
+    expect(engine.listAnnotations).not.toHaveBeenCalled();
+    expect(viewer.saveDocument).not.toHaveBeenCalled();
+    send({ ...save, requestId: "retry" });
+    await wait(4);
+    expect(replies[3]).toMatchObject({ type: "document-saved", requestId: "retry" });
+    expect(viewer.saveDocument).toHaveBeenCalledExactlyOnceWith();
     dispose();
   });
 
@@ -196,10 +211,7 @@ describe("v1 sandbox frame (#1155, #1166)", () => {
     await wait(4);
     expect(replies[2]).toEqual(error("save"));
     expect(replies[3]).toMatchObject({ type: "document-saved", requestId: "retry" });
-    expect(viewer.saveDocument).toHaveBeenCalledWith({
-      scrubMetadata: true,
-      includeAnnotations: true,
-    });
+    expect(viewer.saveDocument).toHaveBeenCalledWith({ includeAnnotations: true });
     dispose();
   });
 

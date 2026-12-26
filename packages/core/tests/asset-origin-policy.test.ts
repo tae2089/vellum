@@ -169,10 +169,12 @@ it("keeps concurrent Office parses on their original asset settings", async () =
   await Promise.resolve();
   expect(workers).toHaveLength(2);
   const [old, current] = workers;
-  expect(current.requests.map(({ kind }) => kind)).toEqual(["init-wasm", "xlsx"]);
+  expect(current.requests.map(({ kind }) => kind)).toEqual(["init-wasm"]);
   expect(current.requests[0]).toMatchObject({
     assetIntegrity: { "vellum_core.wasm": "a".repeat(64) },
   });
+  current.complete("verified");
+  expect(current.requests.map(({ kind }) => kind)).toEqual(["xlsx"]);
   current.complete("second");
   await expect(pinned).resolves.toEqual({ title: "second" });
   expect(current.requests.map(({ kind }) => kind)).toEqual(["xlsx"]);
@@ -186,6 +188,7 @@ it("keeps concurrent Office parses on their original asset settings", async () =
   const changed = open("b".repeat(64));
   expect(current.terminate).toHaveBeenCalledTimes(1);
   await Promise.resolve();
+  workers[2].complete("verified");
   workers[2].complete("changed");
   await expect(changed).resolves.toEqual({ title: "changed" });
 });

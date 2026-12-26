@@ -7,7 +7,7 @@ import {
   type VisualDiffOptions,
   type VisualDiffResult,
 } from "../document-diff.js";
-import { toVellumError, type VellumErrorCode } from "../errors.js";
+import { toVellumError, VellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
@@ -65,6 +65,9 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
       } catch {
         setOfficeWasmModule(null);
         setBinaryWasmModule(null);
+        if (req.assetIntegrity) {
+          throw new VellumError("WASM_LOAD_FAILED", "Office asset verification failed.");
+        }
         workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: false });
       }
       return;

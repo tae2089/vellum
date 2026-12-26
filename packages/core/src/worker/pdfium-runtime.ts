@@ -1,3 +1,4 @@
+import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
 import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
 import { hasPdfByteToken } from "../pdf-object-parser.js";
@@ -23,6 +24,7 @@ import { readPdfPagesInfo, renderPageBitmapToRgba } from "./pdfium-runtime-pages
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
+import { RuntimeInit } from "./runtime-assets.js";
 import {
   clearSearchIndex,
   destroySearchIndex,
@@ -77,25 +79,19 @@ export class PdfiumRuntime {
 
   constructor(private readonly guard?: PdfWorkerGuard) {}
 
-  async init(wasmBaseUrl: string): Promise<string> {
+  private readonly initialization = new RuntimeInit();
+  async init(wasmBaseUrl: string, integrity?: AssetIntegrityMap): Promise<string> {
     this.guard?.assertActive();
-    if (this.pdfium && this.core) return this.readEngineVersion(this.core);
     const base = wasmBaseUrl.replace(/\/+$/, "");
-    try {
+    return this.initialization.start(base, integrity, async () => {
       const [pdfium, core] = await Promise.all([
-        loadPdfiumModule(base, undefined, undefined, this.guard),
-        loadVellumCoreModule(base, undefined, this.guard),
+        loadPdfiumModule(base, integrity, undefined, this.guard),
+        loadVellumCoreModule(base, integrity, this.guard),
       ]);
       this.pdfium = pdfium;
       this.core = core;
       return this.readEngineVersion(core);
-    } catch (err) {
-      throw new VellumError(
-        "WASM_LOAD_FAILED",
-        `Failed to load dual-WASM modules from "${base}": ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err, details: { wasmBaseUrl: base } },
-      );
-    }
+    });
   }
 
   private readEngineVersion(core: VellumCoreModule): string {
