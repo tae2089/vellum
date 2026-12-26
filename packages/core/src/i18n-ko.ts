@@ -213,6 +213,8 @@ export const koMessages: VellumMessages = {
     a11yStatusRegion: "문서 상태 알림",
     a11yDialogEscapeHint: "Escape 키로 닫기",
     layersTitle: "레이어 (OCG)",
+    layerCountLimit:
+      "레이어가 256개를 초과해 목록을 표시할 수 없습니다. 문서의 표시 상태는 유지됩니다.",
     hiddenLayersNotice:
       "레이어를 숨기면 표시 설정만 바뀝니다. 저장해도 숨긴 내용은 PDF에서 삭제되지 않습니다.",
     noLayers: "이 문서에 레이어가 없습니다.",

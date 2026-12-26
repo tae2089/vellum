@@ -13,6 +13,11 @@ export interface PdfLayer {
   objNum: number;
 }
 
+export interface PdfLayerWarning {
+  code: "PDF_LAYER_LIMIT_EXCEEDED";
+  limit: number;
+}
+
 export interface PdfLayerState {
   layers: PdfLayer[];
 }
@@ -63,8 +68,11 @@ export class PdfLayerController {
  * Extracts OCG layers from the latest incremental Catalog/OCProperties/D/OCG objects,
  * resolving indirect `/D` (#501) and full escaped/long `/Name` strings (#502, #508).
  */
-export function extractPdfLayers(bytes: Uint8Array): PdfLayer[] {
-  return readPdfLayers(new PdfToolObjects(bytes));
+export function extractPdfLayers(
+  bytes: Uint8Array,
+  options?: { onWarning?: (warning: PdfLayerWarning) => void },
+): PdfLayer[] {
+  return readPdfLayers(new PdfToolObjects(bytes), options?.onWarning);
 }
 
 /**
@@ -77,17 +85,18 @@ export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number
   if (!ctx) return new Uint8Array(bytes);
 
   if (ctx.dObjNum !== null) {
-    const updatedDDict = rewriteLayerDefaultDict(ctx.dDict, hiddenObjNums);
+    const updatedDDict = rewriteLayerDefaultDict(ctx.dDict, hiddenObjNums, objMap);
     return appendIncrementalObjectUpdate(
       bytes,
       ctx.dObjNum,
       ctx.dObjGen,
       updatedDDict,
       ctx.rootObjNum,
+      objMap.get(ctx.rootObjNum)?.generationNumber,
     );
   }
 
-  const updatedOc = rewriteOcPropertiesDict(ctx.ocDict, hiddenObjNums);
+  const updatedOc = rewriteOcPropertiesDict(ctx.ocDict, hiddenObjNums, objMap);
   const updatedBody = `${ctx.ocTargetBody.slice(0, ctx.ocDictRange.start)}${updatedOc}${ctx.ocTargetBody.slice(ctx.ocDictRange.end)}`;
   return appendIncrementalObjectUpdate(
     bytes,
@@ -95,5 +104,6 @@ export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number
     ctx.ocTargetGen,
     updatedBody,
     ctx.rootObjNum,
+    objMap.get(ctx.rootObjNum)?.generationNumber,
   );
 }

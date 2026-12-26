@@ -12,7 +12,7 @@ import {
   type ViewerState,
 } from "@vellum/core";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
-import type { ViewMode } from "../components/viewer-toolbar.js";
+import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { dispatchXfdfExport, pickViewerFile, runExtractPage, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
@@ -47,6 +47,7 @@ export interface ViewerActionContext {
     respectPermissions?: boolean;
     viewerState?: ViewerState;
     readOnly?: boolean;
+    pdfLayerLimitExceeded?: boolean;
     readonly updateComplete?: Promise<boolean>;
   };
   renderRoot: () => DocumentFragment | HTMLElement;
@@ -99,10 +100,7 @@ export type ViewerShellActions = Omit<
   | "signatureModalOpen"
   | "signatureReport"
   | "signaturePanelOpen"
-  | "pdfLayers"
-  | "pdfAttachments"
-  | "encryptStatus"
-  | "encryptError"
+  | keyof ViewerToolsState
   | "passwordModalOpen"
   | "passwordError"
   | "redacting"
@@ -182,8 +180,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     );
   // Every change publishes a new array. A later failure must skip rejected optimistic states.
   const rejectedLayers = new WeakMap<PdfLayer[], PdfLayer[]>();
+  const layerEditBlocked = () => ctx.host.pdfLayerLimitExceeded || editBlocked();
   const applyLayers = async (nextLayers: PdfLayer[]) => {
-    if (editBlocked()) return;
+    if (layerEditBlocked()) return;
     const engine = ctx.getEngine();
     const generation = engine.getDocumentGeneration();
     const current = () =>

@@ -1,5 +1,5 @@
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { scanPdfReferences } from "./pdf-reference-scan.js";
 
 function skipLiteralParen(text: string, openIdx: number): number {
   let i = openIdx + 1;
@@ -40,10 +40,20 @@ export function findBalancedDictRange(
   return null;
 }
 
+type LayerObjects = ReadonlyMap<number, { generationNumber: number }>;
+
+function hiddenReferences(hidden: Set<number>, objects: LayerObjects) {
+  return Array.from(hidden, (n) => `${n} ${objects.get(n)?.generationNumber ?? 0} R`).join(" ");
+}
+
 /** Rewrites `/OFF` (and normalizes `/BaseState` / `/ON`) inside an OCG `/D` dictionary. */
-export function rewriteLayerDefaultDict(dDict: string, hiddenObjNums: number[]): string {
+export function rewriteLayerDefaultDict(
+  dDict: string,
+  hiddenObjNums: number[],
+  objects: LayerObjects,
+): string {
   const hiddenSet = new Set(hiddenObjNums);
-  const newOffStr = `/OFF [${hiddenObjNums.map((n) => `${n} 0 R`).join(" ")}]`;
+  const newOffStr = `/OFF [${hiddenReferences(hiddenSet, objects)}]`;
   let next = dDict;
   if (/\/OFF\s*\[[^\]]*\]/s.test(next)) {
     next = next.replace(/\/OFF\s*\[[^\]]*\]/s, newOffStr);
@@ -53,14 +63,21 @@ export function rewriteLayerDefaultDict(dDict: string, hiddenObjNums: number[]):
   next = next.replace(/\/BaseState\s*\/OFF\b/, "/BaseState /ON");
   const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(next);
   if (onMatch?.[1] !== undefined) {
-    const keptOn = pdfReferenceNumbers(onMatch[1]).filter((n) => !hiddenSet.has(n));
-    const newOnStr = `/ON [${keptOn.map((n) => `${n} 0 R`).join(" ")}]`;
+    const keptOn = new Set<string>();
+    for (const { objectNumber, generationNumber } of scanPdfReferences(onMatch[1])) {
+      if (!hiddenSet.has(objectNumber)) keptOn.add(`${objectNumber} ${generationNumber} R`);
+    }
+    const newOnStr = `/ON [${[...keptOn].join(" ")}]`;
     next = next.replace(/\/ON\s*\[[^\]]*\]/s, newOnStr);
   }
   return next;
 }
 
-export function rewriteOcPropertiesDict(ocDict: string, hiddenObjNums: number[]): string {
+export function rewriteOcPropertiesDict(
+  ocDict: string,
+  hiddenObjNums: number[],
+  objects: LayerObjects,
+): string {
   const dMatch = /\/D\s*<</.exec(ocDict);
   if (dMatch) {
     const openIdx = ocDict.indexOf("<<", dMatch.index);
@@ -69,11 +86,12 @@ export function rewriteOcPropertiesDict(ocDict: string, hiddenObjNums: number[])
       const updatedD = rewriteLayerDefaultDict(
         ocDict.slice(dRange.start, dRange.end),
         hiddenObjNums,
+        objects,
       );
       return `${ocDict.slice(0, dRange.start)}${updatedD}${ocDict.slice(dRange.end)}`;
     }
   }
-  const newOffStr = `/OFF [${hiddenObjNums.map((n) => `${n} 0 R`).join(" ")}]`;
+  const newOffStr = `/OFF [${hiddenReferences(new Set(hiddenObjNums), objects)}]`;
   return ocDict.replace(/>>\s*$/, ` /D << ${newOffStr} >> >>`);
 }
 
@@ -105,6 +123,7 @@ export function appendIncrementalObjectUpdate(
   generationNum: number,
   updatedBody: string,
   rootObjNum: number,
+  rootGeneration = 0,
 ): Uint8Array {
   const text = decodeRawLatin1(originalBytes);
   const prevXref = findPrevStartXref(text);
@@ -143,7 +162,7 @@ export function appendIncrementalObjectUpdate(
     objNum === 0
       ? `xref\n0 1\n${offStr} ${genStr} n \n`
       : `xref\n0 1\n0000000000 65535 f \n${objNum} 1\n${offStr} ${genStr} n \n`;
-  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} 0 R /Prev ${prevXref} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const trailer = `trailer\n<< /Size ${size} /Root ${rootObjNum} ${rootGeneration} R /Prev ${prevXref} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   const suffix = encodeRawLatin1(objBlock + xref + trailer);
 
   const out = new Uint8Array(originalBytes.byteLength + suffix.byteLength);

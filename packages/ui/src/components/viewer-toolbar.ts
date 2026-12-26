@@ -31,7 +31,15 @@ export function mergeFileAccept(extra?: string): string {
   return out.join(",");
 }
 
-export interface ViewerToolbarProps extends ViewerModuleOptions {
+export interface ViewerToolsState {
+  pdfLayers?: PdfLayer[];
+  pdfLayerLimitExceeded?: boolean;
+  pdfAttachments?: PdfAttachmentRow[];
+  encryptStatus?: string;
+  encryptError?: string;
+}
+
+export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsState {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
   viewerState: ViewerState;
   messages: VellumUiMessages;
@@ -45,10 +53,6 @@ export interface ViewerToolbarProps extends ViewerModuleOptions {
   customHeaderItems?: CustomHeaderItem[];
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
-  pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachmentRow[];
-  encryptStatus?: string;
-  encryptError?: string;
   onLayerToggle?: (id: string, visible: boolean) => void;
   onLayerShowAll?: () => void;
   onLayerHideAll?: () => void;
@@ -207,6 +211,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
               .onModuleError=${props.onModuleError}
               .messages=${messages}
               .layers=${props.pdfLayers ?? []}
+              .layerLimitExceeded=${props.pdfLayerLimitExceeded ?? false}
               .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}
               .attachments=${props.pdfAttachments ?? []}
               .encryptStatus=${props.encryptStatus ?? ""}

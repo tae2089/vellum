@@ -39,6 +39,7 @@ export interface ViewerRenderSnapshot {
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   pdfLayers: PdfLayer[];
+  pdfLayerLimitExceeded: boolean;
   pdfAttachments: PdfAttachmentRow[];
   encryptStatus: string;
   encryptError: string;
@@ -82,6 +83,7 @@ export function buildViewerSnapshotFromElement(
     signatureReport: v.signatureReport as PdfSignatureReport | null,
     signaturePanelOpen: v.signaturePanelOpen as boolean,
     pdfLayers: v.pdfLayers as PdfLayer[],
+    pdfLayerLimitExceeded: Boolean(v.pdfLayerLimitExceeded),
     pdfAttachments: v.pdfAttachments as PdfAttachmentRow[],
     encryptStatus: key === "encryptSaveSuccess" ? ui[key] : "",
     encryptError: key && key !== "encryptSaveSuccess" ? ui[key] : "",
@@ -192,6 +194,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       signatureReport: s.signatureReport,
       signaturePanelOpen: s.signaturePanelOpen,
       pdfLayers: s.pdfLayers,
+      pdfLayerLimitExceeded: s.pdfLayerLimitExceeded,
       pdfAttachments: s.pdfAttachments,
       encryptStatus: s.encryptStatus,
       encryptError: s.encryptError,

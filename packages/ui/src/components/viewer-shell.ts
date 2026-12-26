@@ -6,8 +6,6 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
-  PdfAttachmentRow,
-  PdfLayer,
   PdfSignatureReport,
   VellumUiMessages,
   ViewerState,
@@ -28,10 +26,15 @@ import { renderSignaturePopover } from "./signature-status.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
-import { renderViewerToolbar, type ViewerToolbarProps, type ViewMode } from "./viewer-toolbar.js";
+import {
+  renderViewerToolbar,
+  type ViewerToolbarProps,
+  type ViewerToolsState,
+  type ViewMode,
+} from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 import { renderDocumentWarningsBanner } from "./warning-banner.js";
-export interface ViewerShellProps extends ViewerModuleOptions {
+export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -43,10 +46,6 @@ export interface ViewerShellProps extends ViewerModuleOptions {
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
-  pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachmentRow[];
-  encryptStatus?: string;
-  encryptError?: string;
   onLayerToggle?: (id: string, visible: boolean) => void;
   onLayerShowAll?: () => void;
   onLayerHideAll?: () => void;
@@ -173,6 +172,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       signatureReport: props.signatureReport,
       signaturePanelOpen: props.signaturePanelOpen,
       pdfLayers: props.pdfLayers,
+      pdfLayerLimitExceeded: props.pdfLayerLimitExceeded,
       pdfAttachments: props.pdfAttachments,
       encryptStatus: props.encryptStatus,
       encryptError: props.encryptError,
