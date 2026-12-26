@@ -1,5 +1,6 @@
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
-import type { DocxAlign, DocxRun, DocxRunStyle } from "./docx-types.js";
+import { computeDocxLineHeight } from "./docx-style-props.js";
+import type { DocxAlign, DocxLineSpacing, DocxRun, DocxRunStyle } from "./docx-types.js";
 
 export { estimateTextWidth };
 
@@ -61,6 +62,7 @@ interface WrapLineState {
   firstMax: number;
   restMax: number;
   curJoinBefore: "\n" | " " | "";
+  lineSpacing?: DocxLineSpacing;
 }
 
 function currentSafeMax(st: WrapLineState): number {
@@ -72,7 +74,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
   st.lines.push({
     runs: st.curRuns,
     width: st.curX,
-    height: st.curMaxFont * 1.45,
+    height: computeDocxLineHeight(st.curMaxFont, st.lineSpacing),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
   });
@@ -161,6 +163,7 @@ export function wrapRuns(
   runs: DocxRun[],
   maxWidth: number,
   firstLineMaxWidth = maxWidth,
+  lineSpacing?: DocxLineSpacing,
 ): {
   runs: PositionedRun[];
   width: number;
@@ -176,6 +179,7 @@ export function wrapRuns(
     firstMax: Math.max(40, firstLineMaxWidth),
     restMax: Math.max(40, maxWidth),
     curJoinBefore: "\n",
+    ...(lineSpacing ? { lineSpacing } : {}),
   };
 
   for (const run of runs) {
