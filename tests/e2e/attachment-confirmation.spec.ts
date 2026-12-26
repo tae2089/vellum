@@ -96,7 +96,7 @@ for (const locale of ["ko", "en"] as const) {
     });
     await button.click();
     await expect(dialog).toHaveCount(0);
-    expect(await downloads.events()).toEqual([request]);
+    await expect.poll(downloads.events).toEqual([request]);
 
     await button.click();
     await expect(dialog).toHaveAccessibleName(ui.attachmentsTitle);
@@ -107,6 +107,7 @@ for (const locale of ["ko", "en"] as const) {
     await cancel.click();
     await expect(button).toBeFocused();
     await button.click();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     expect(await downloads.events()).toEqual([request, request, request]);

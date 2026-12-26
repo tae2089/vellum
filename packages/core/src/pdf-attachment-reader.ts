@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import { linkedFileSpecs } from "./pdf-attachment-paths.js";
 import {
   attachmentDictionary,
@@ -13,6 +14,7 @@ import type { PdfToolObjects } from "./pdf-tool-objects.js";
 
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const MAX_TOTAL_ATTACHMENTS_BYTES = 150 * 1024 * 1024;
+const MAX_ATTACHMENTS = 256;
 
 export interface PdfAttachment {
   /** Opaque ID for this file specification in the current document revision. */
@@ -114,41 +116,40 @@ function parseStreamFilters(header: string): string[] {
   return singleMatch?.[1] ? [decodePdfName(singleMatch[1])] : [];
 }
 
-async function decodeAttachmentStream(
-  header: string,
-  rawBytes: Uint8Array,
-  maxBytes: number,
-): Promise<{ data: Uint8Array; compressed: boolean; skippedReason?: string }> {
-  const filters = parseStreamFilters(header);
-  if (filters.length === 0) {
-    if (rawBytes.byteLength > maxBytes) {
-      return {
-        data: new Uint8Array(0),
-        compressed: false,
-        skippedReason: `Attachment exceeds size limit (${maxBytes} bytes).`,
-      };
-    }
-    return { data: rawBytes, compressed: false };
-  }
-  if (filters.length === 1 && filters[0] === "FlateDecode") {
-    const inflated = await zlibInflateAsync(rawBytes, maxBytes);
-    if (!inflated) {
-      return {
-        data: new Uint8Array(0),
-        compressed: true,
-        skippedReason: `FlateDecode attachment failed or exceeded size limit (${maxBytes} bytes).`,
-      };
-    }
-    return { data: inflated, compressed: false };
-  }
-  // Never mark streams with unsupported or multi-stage filters as decompressed (#499).
-  return { data: rawBytes, compressed: true };
-}
-
 interface AttachmentSource {
   meta: PdfAttachmentMeta;
-  header: string;
+  streamNumber: number;
+  flate: boolean;
   payload: Uint8Array;
+}
+
+type Decoded = Pick<PdfAttachment, "data" | "compressed" | "skippedReason">;
+
+function skipped(compressed: boolean, limit: number): Decoded {
+  return {
+    data: new Uint8Array(0),
+    compressed,
+    skippedReason: `Attachment exceeds size limit (${limit} bytes).`,
+  };
+}
+
+async function decodeAttachmentStream(source: AttachmentSource, limit: number): Promise<Decoded> {
+  const { payload, meta } = source;
+  if (!source.flate) {
+    // Unsupported filter chains are returned as encoded bytes, subject to the same limits.
+    if (payload.byteLength > limit) return skipped(meta.compressed, limit);
+    return { data: payload, compressed: meta.compressed };
+  }
+  if (!limit) return skipped(true, limit);
+  const data = await zlibInflateAsync(payload, limit).catch(() => null);
+  if (!data) {
+    return {
+      data: new Uint8Array(0),
+      compressed: true,
+      skippedReason: `FlateDecode attachment failed or exceeded size limit (${limit} bytes).`,
+    };
+  }
+  return { data, compressed: false };
 }
 
 function attachmentSource(dictionary: string, objects: PdfObjectMap): AttachmentSource | null {
@@ -169,6 +170,7 @@ function attachmentSource(dictionary: string, objects: PdfObjectMap): Attachment
   const text = (key: string) => readPdfString(attachmentValue(spec.get(key), objects));
   const subtype = fields.get("Subtype");
   const payload = stream.bodyBytes.subarray(split.dataStart, split.dataEnd);
+  const filters = parseStreamFilters(header);
   return {
     meta: {
       id: `att-${stream.objectNumber}`,
@@ -178,9 +180,10 @@ function attachmentSource(dictionary: string, objects: PdfObjectMap): Attachment
         ? decodePdfName(subtype.slice(1))
         : "application/octet-stream",
       compressedSize: payload.byteLength,
-      compressed: parseStreamFilters(header).length > 0,
+      compressed: filters.length > 0,
     },
-    header,
+    streamNumber: stream.objectNumber,
+    flate: filters.length === 1 && filters[0] === "FlateDecode",
     payload,
   };
 }
@@ -196,6 +199,11 @@ function* attachmentSources(input: PdfToolObjects): Generator<AttachmentSource> 
   for (const { dictionary, key } of linkedFileSpecs(input.bytes, objects)) {
     const source = attachmentSource(dictionary, objects);
     if (!source) continue;
+    if (sources.length === MAX_ATTACHMENTS) {
+      throw new VellumError("PDF_ATTACHMENT_LIMIT_EXCEEDED", "Too many PDF attachments.", {
+        details: { limit: MAX_ATTACHMENTS },
+      });
+    }
     const { id } = source.meta;
     if (seen.has(id)) shared.add(id);
     seen.add(id);
@@ -205,29 +213,6 @@ function* attachmentSources(input: PdfToolObjects): Generator<AttachmentSource> 
     if (shared.has(source.meta.id)) source.meta.id += `-${key}`;
     yield source;
   }
-}
-
-export async function readPdfAttachments(
-  input: PdfToolObjects,
-  options?: { maxAttachmentBytes?: number; maxTotalBytes?: number },
-): Promise<PdfAttachment[]> {
-  const maxFile = options?.maxAttachmentBytes ?? MAX_ATTACHMENT_BYTES;
-  const maxTotal = options?.maxTotalBytes ?? MAX_TOTAL_ATTACHMENTS_BYTES;
-  const attachments: PdfAttachment[] = [];
-  let totalDecoded = 0;
-  for (const { meta, header, payload } of attachmentSources(input)) {
-    const remaining = Math.max(0, maxTotal - totalDecoded);
-    const decoded = await decodeAttachmentStream(
-      header,
-      payload.slice(),
-      Math.min(maxFile, remaining),
-    );
-    const { id, fileName, mimeType, description } = meta;
-    const size = decoded.data.byteLength;
-    totalDecoded += size;
-    attachments.push({ id, fileName, mimeType, description, size, ...decoded });
-  }
-  return attachments;
 }
 
 export interface PdfAttachmentMeta {
@@ -240,6 +225,83 @@ export interface PdfAttachmentMeta {
   compressed: boolean;
 }
 
+interface AttachmentOptions {
+  maxAttachmentBytes?: number;
+  maxTotalBytes?: number;
+}
+
+function byteLimit(value: number | undefined, fallback: number) {
+  return value === undefined || !Number.isFinite(value) ? fallback : Math.max(0, Math.floor(value));
+}
+
+/** Build a metadata-only index. Payloads remain views until their IDs are requested. */
+export function openAttachmentReader(input: PdfToolObjects, options?: AttachmentOptions) {
+  const maxFile = byteLimit(options?.maxAttachmentBytes, MAX_ATTACHMENT_BYTES);
+  const maxTotal = byteLimit(options?.maxTotalBytes, MAX_TOTAL_ATTACHMENTS_BYTES);
+  const sources = new Map<string, AttachmentSource>();
+  const list: PdfAttachmentMeta[] = [];
+  for (const source of attachmentSources(input)) {
+    sources.set(source.meta.id, source);
+    list.push({ ...source.meta });
+  }
+
+  // One stream can back several distinct Filespecs. Charge work once per
+  // stream, but reserve output space for each ID in the extraction result.
+  const streams = new Map<number, Decoded>();
+  const returned = new Set<string>();
+  let processedBytes = 0;
+  let returnedBytes = 0;
+  async function extract(source: AttachmentSource): Promise<PdfAttachment> {
+    const { streamNumber, meta } = source;
+    const { id, fileName, mimeType, description } = meta;
+    const remaining = maxTotal - returnedBytes;
+    let decoded = streams.get(streamNumber);
+    if (!decoded) {
+      const allowance = Math.min(maxFile, remaining, maxTotal - processedBytes);
+      decoded = await decodeAttachmentStream(source, allowance);
+      // Reserve the entire attempted allowance on failure, including raw size skips.
+      processedBytes += decoded.skippedReason ? allowance : decoded.data.byteLength;
+      streams.set(streamNumber, decoded);
+    }
+    if (!returned.has(id)) {
+      if (decoded.data.byteLength > remaining) decoded = skipped(meta.compressed, remaining);
+      else {
+        returned.add(id);
+        returnedBytes += decoded.data.byteLength;
+      }
+    }
+    // Neither source views (including Node Buffers) nor decoded cache entries
+    // may be mutated or detached by a consumer transferring the returned data.
+    const data = new Uint8Array(decoded.data);
+    return { id, fileName, mimeType, description, ...decoded, data, size: data.byteLength };
+  }
+
+  // Serialize reservations as well as inflation, including overlapping reads of different IDs.
+  let pending = Promise.resolve();
+  function read(id: string): Promise<PdfAttachment> {
+    const source = sources.get(id);
+    if (!source)
+      return Promise.reject(new VellumError("PDF_METADATA_FAILED", "Unknown attachment."));
+    const result = pending.then(() => extract(source));
+    pending = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  return { list, read };
+}
+
+export async function readPdfAttachments(
+  input: PdfToolObjects,
+  options?: AttachmentOptions,
+): Promise<PdfAttachment[]> {
+  const reader = openAttachmentReader(input, options);
+  const attachments: PdfAttachment[] = [];
+  for (const { id } of reader.list) attachments.push(await reader.read(id));
+  return attachments;
+}
+
 export function readPdfAttachmentList(input: PdfToolObjects): PdfAttachmentMeta[] {
-  return Array.from(attachmentSources(input), (source) => source.meta);
+  return openAttachmentReader(input).list;
 }

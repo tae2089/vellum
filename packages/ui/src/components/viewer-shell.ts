@@ -6,7 +6,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
-  PdfAttachment,
+  PdfAttachmentRow,
   PdfLayer,
   PdfSignatureReport,
   VellumUiMessages,
@@ -44,7 +44,7 @@ export interface ViewerShellProps extends ViewerModuleOptions {
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachment[];
+  pdfAttachments?: PdfAttachmentRow[];
   encryptStatus?: string;
   encryptError?: string;
   onLayerToggle?: (id: string, visible: boolean) => void;

@@ -97,11 +97,22 @@ async function checkViewer(viewer: Locator, { pdf, name, visible, fileName, cont
   await expect(attachments.locator(".att-name")).toHaveAttribute("title", fileName);
   await expect(attachments.locator(".att-sub")).toContainText(`${content.length} B`);
   await expect(attachments.locator('[data-action="download"]')).toBeEnabled();
-  const bytes = await attachments.evaluate((node) => {
-    const panel = node as unknown as { attachments: FileData[] };
-    return Array.from(panel.attachments[0].data);
+  const selected = await attachments.evaluateHandle((node) => {
+    const received: number[][] = [];
+    node.addEventListener(
+      "attachment-download",
+      (event) => {
+        event.preventDefault();
+        const file = (event as CustomEvent<{ attachment: FileData }>).detail.attachment;
+        received.push(Array.from(file.data));
+      },
+      { once: true },
+    );
+    return received;
   });
-  expect(bytes).toEqual(Array.from(Buffer.from(content)));
+  await attachments.locator('[data-action="download"]').click();
+  await expect.poll(() => selected.jsonValue()).toEqual([Array.from(Buffer.from(content))]);
+  await selected.dispose();
   await tools.locator('[data-action="close-tools-hub"]').click();
 }
 

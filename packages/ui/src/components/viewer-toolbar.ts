@@ -1,5 +1,5 @@
 import type {
-  PdfAttachment,
+  PdfAttachmentRow,
   PdfEncryptionOptions,
   PdfLayer,
   PdfSignatureReport,
@@ -46,7 +46,7 @@ export interface ViewerToolbarProps extends ViewerModuleOptions {
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachment[];
+  pdfAttachments?: PdfAttachmentRow[];
   encryptStatus?: string;
   encryptError?: string;
   onLayerToggle?: (id: string, visible: boolean) => void;

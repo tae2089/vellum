@@ -231,7 +231,7 @@ export {
   PdfLayerController,
   type PdfLayerState,
 } from "./pdf-layers.js";
-export { readPdfMetadataInWorker } from "./pdf-metadata-client.js";
+export * from "./pdf-metadata-client.js";
 export { hasPdfByteToken, hasTrailerEncryptBytes } from "./pdf-object-parser.js";
 export { optimizePdfBytes, optimizePdfBytesAsync } from "./pdf-optimizer.js";
 export * from "./pdf-pii-sanitize.js";

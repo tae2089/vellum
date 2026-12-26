@@ -6,7 +6,7 @@ import type {
   FormField,
   PageLink,
   PageTextContent,
-  PdfAttachment,
+  PdfAttachmentRow,
   PdfEncryptionOptions,
   PdfLayer,
   PdfSignatureReport,
@@ -38,7 +38,7 @@ export interface ViewerShellHost {
   signatureReport: PdfSignatureReport | null;
   signaturePanelOpen: boolean;
   pdfLayers?: PdfLayer[];
-  pdfAttachments?: PdfAttachment[];
+  pdfAttachments?: PdfAttachmentRow[];
   encryptStatus?: string;
   encryptError?: string;
   onLayerToggle: (id: string, visible: boolean) => void;
@@ -325,7 +325,7 @@ export function buildViewerPropsFromState(
     signatureReport: PdfSignatureReport | null;
     signaturePanelOpen: boolean;
     pdfLayers?: PdfLayer[];
-    pdfAttachments?: PdfAttachment[];
+    pdfAttachments?: PdfAttachmentRow[];
     encryptStatus?: string;
     encryptError?: string;
     passwordModalOpen: boolean;

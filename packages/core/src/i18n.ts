@@ -163,6 +163,10 @@ export interface VellumUiMessages {
   showAll: string;
   hideAll: string;
   attachmentsTitle: string;
+  attachmentCountLimit: string;
+  attachmentReadFailed: string;
+  attachmentReaderStopped: string;
+  attachmentStoredSize: string;
   noAttachments: string;
   download: string;
   encryptTitle: string;
