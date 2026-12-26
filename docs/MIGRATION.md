@@ -13,7 +13,7 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 | Commercial Viewer Concept             | Vellum Option / API                               | Notes                                                                                                           |
 | ------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Background asset preload              | `preloadVellum({ assetsPath })`                   | Shares requests and retries missing files on the next call for the same base URL.                               |
-| Korean font fallback                  | `customFontUrl` + `fonts.json`                    | Matches `DEFAULT_KOREAN_FONT_PATTERNS` (`Malgun*`, `Gulim*`, `Batang*`, etc.)                                   |
+| Korean font fallback                  | `customFontUrl` + `fonts.json`                    | [Configure PDF font substitution](#korean-fonts-in-pdfs) before opening a document.                             |
 | Disable interactive forms             | `disableForms` / `disable-forms`                  | Hides the form layer and removes its controls from keyboard navigation. Ignores changes from inactive controls. |
 | Disable text selection                | `disableTextSelection` / `disable-text-selection` | Disables selection in the page text layer. Search and SDK text extraction remain available.                     |
 | Keep annotation/redaction tool active | `keepSelectedTool` / `keep-selected-tool`         | Defaults to false. A completed placement returns to Select. Set to true for repeated placements.                |
@@ -36,6 +36,47 @@ to the same WASM directory share one batch. Different directories have independe
 - `resetPreloadVellumCache()` clears SDK records for all paths. The next call starts a fresh
   batch. Earlier requests still resolve for their callers and cannot update the new records.
   The browser HTTP cache remains intact, so a fresh SDK request may reuse a cached response.
+
+### Korean fonts in PDFs
+
+For PDFs with unembedded Korean fonts, set `customFontUrl` before loading the
+document. Start with a mounted `<vellum-viewer>` without a `src` attribute.
+
+```ts
+import "@vellum/ui/viewer";
+
+const viewer = document.querySelector("vellum-viewer")!;
+viewer.customFontUrl = "/pdf-fonts";
+await viewer.loadDocument("/sample.pdf");
+```
+
+Serve `/pdf-fonts/fonts.json` and a Korean font you have permission to distribute
+from the same origin. Use a single-face TTF or OTF file. This example maps
+`HYSMyeongJo*` to the supplied face and uses it for other unmatched Korean requests.
+
+```json
+{
+  "fontList": [{ "id": "korean", "family": "Example Korean", "file": "korean.ttf" }],
+  "matchPatterns": [{ "match": "HYSMyeongJo*", "type": "wildcard", "target": "korean" }],
+  "fallback": "korean"
+}
+```
+
+If `fallback` is omitted, the Worker can use the first recognized Korean family
+(such as `AppleGothic` or `Noto Sans KR`) for unmatched Korean requests.
+For Korean requests, a candidate must map at least one Hangul syllable in
+Unicode cmap format 4 or 12. A subset may still lack individual characters.
+The PDF Worker preloads eligible fonts from the first 256 manifest entries.
+It accepts up to 20 MiB per file and caches up to 64 MiB. After 10 seconds it
+cancels pending font requests and uses the files already loaded. The faces live in
+that Worker. Browser CSS and `FontFace` registration serve other rendering paths.
+Reopen the PDF after changing the font directory or fixing a missing file.
+
+If substitution fails, some text may appear blank. The warning banner and
+`DocumentInfo.warnings` report up to 32 distinct missing Korean font names
+encountered since opening the PDF, as of the last document information update.
+Check later pages separately when using progressive loading. Reopen a saved PDF
+to refresh the list after deleting pages.
 
 ### Shared Office Worker lifetime
 

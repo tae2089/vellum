@@ -1,7 +1,5 @@
 import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
-import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
-import { hasPdfByteToken } from "../pdf-object-parser.js";
 import type {
   DocumentInfo,
   PageInfo,
@@ -17,11 +15,13 @@ import {
   type PermissionInfo,
   preparePdfDocument,
   readPdfDocumentInfo,
+  readPermissionInfo,
 } from "./pdfium-document.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
 import { readPdfPagesInfo, renderPageBitmapToRgba } from "./pdfium-runtime-pages.js";
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
+import { installPdfFonts, withFontWarnings } from "./pdfium-system-fonts.js";
 import { extractPageText } from "./pdfium-text.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { RuntimeInit } from "./runtime-assets.js";
@@ -40,22 +40,6 @@ import { checkedMalloc } from "./wasm-memory.js";
 
 const FORM_INFO_BYTES = 160;
 const PDFIUM_BUILD_TAG = "chromium/8230";
-
-function readPermissionInfo(bytes: Uint8Array, password?: string): PermissionInfo | undefined {
-  // Skip full inspection for ordinary PDFs without allocating a decoded copy.
-  if (!hasPdfByteToken(bytes, "/Encrypt")) return;
-  try {
-    const summary = getDocumentPermissionSummary(bytes, password);
-    if (!summary) return;
-    return {
-      permissions: summary.permissions,
-      openedWithOwnerPassword: summary.openedWithOwnerPassword,
-    };
-  } catch {
-    // Advisory metadata may be unavailable even when PDFium can open the document.
-    return;
-  }
-}
 
 export class PdfiumRuntime {
   private pdfium: PdfiumModule | null = null;
@@ -77,41 +61,45 @@ export class PdfiumRuntime {
   private dirty = false;
   private corrupted = false;
 
+  private readonly initialization = new RuntimeInit();
   constructor(private readonly guard?: PdfWorkerGuard) {}
 
-  private readonly initialization = new RuntimeInit();
-  async init(wasmBaseUrl: string, integrity?: AssetIntegrityMap): Promise<string> {
+  async init(
+    wasmBaseUrl: string,
+    integrity?: AssetIntegrityMap,
+    customFontUrl?: string,
+  ): Promise<string> {
     this.guard?.assertActive();
     const base = wasmBaseUrl.replace(/\/+$/, "");
-    return this.initialization.start(base, integrity, async () => {
-      const [pdfium, core] = await Promise.all([
-        loadPdfiumModule(base, integrity, undefined, this.guard),
-        loadVellumCoreModule(base, integrity, this.guard),
-      ]);
-      this.pdfium = pdfium;
-      this.core = core;
-      return this.readEngineVersion(core);
-    });
-  }
-
-  private readEngineVersion(core: VellumCoreModule): string {
-    const ptr = core._vellum_rs_version();
-    if (!ptr) return "unknown";
-    try {
-      return `${core.UTF8ToString(ptr)}+pdfium-wasm(${PDFIUM_BUILD_TAG})`;
-    } finally {
-      core._vellum_rs_free_string(ptr);
-    }
+    return this.initialization.start(
+      base,
+      integrity,
+      async () => {
+        const [pdfium, core] = await Promise.all([
+          loadPdfiumModule(base, integrity, undefined, this.guard),
+          loadVellumCoreModule(base, integrity, this.guard),
+        ]);
+        await installPdfFonts(pdfium, customFontUrl);
+        this.pdfium = pdfium;
+        this.core = core;
+        return readEngineVersion(core);
+      },
+      customFontUrl,
+    );
   }
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
     const { pdfium } = this.requireModules();
-    const candidate = loadPdfBytesHandle(pdfium, bytes, password, false);
-    return this.activateDocument(candidate, fileName, password, bytes);
+    return withFontWarnings(pdfium, () => {
+      const candidate = loadPdfBytesHandle(pdfium, bytes, password, false);
+      return this.activateDocument(candidate, fileName, password, bytes);
+    });
   }
 
   openExternalDocHandle(docHandle: number, fileName: string, password?: string): DocumentInfo {
-    return this.activateDocument({ docHandle, dataPtr: 0 }, fileName, password);
+    return withFontWarnings(this.requireModules().pdfium, () =>
+      this.activateDocument({ docHandle, dataPtr: 0 }, fileName, password),
+    );
   }
 
   private activateDocument(
@@ -390,5 +378,15 @@ export class PdfiumRuntime {
     if (!this.pdfium || !this.core)
       throw new VellumError("WASM_LOAD_FAILED", "Dual-WASM runtime is not initialized.");
     return { pdfium: this.pdfium, core: this.core };
+  }
+}
+
+function readEngineVersion(core: VellumCoreModule): string {
+  const ptr = core._vellum_rs_version();
+  if (!ptr) return "unknown";
+  try {
+    return `${core.UTF8ToString(ptr)}+pdfium-wasm(${PDFIUM_BUILD_TAG})`;
+  } finally {
+    core._vellum_rs_free_string(ptr);
   }
 }

@@ -1,3 +1,4 @@
+import { parseCmapTable } from "../../fonts/sfnt-cmap.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import type { DocxRunStyle } from "./docx-types.js";
 
@@ -49,95 +50,6 @@ function parseSfntTables(view: DataView, bytes: Uint8Array): Map<string, SfntTab
     if (offset + length <= bytes.byteLength) tables.set(tag, { offset, length });
   }
   return tables;
-}
-
-function resolveFormat4Gid(
-  view: DataView,
-  cp: number,
-  startCode: number,
-  idDelta: number,
-  rangeOff: number,
-  rangePtr: number,
-): number {
-  if (rangeOff === 0) return (cp + idDelta) & 0xffff;
-  const ptr = rangePtr + rangeOff + (cp - startCode) * 2;
-  if (ptr + 2 > view.byteLength) return 0;
-  const raw = view.getUint16(ptr, false);
-  return raw === 0 ? 0 : (raw + idDelta) & 0xffff;
-}
-
-function parseCmapFormat4(view: DataView, base: number, map: Map<number, number>): void {
-  const length = view.getUint16(base + 2, false);
-  if (base + length > view.byteLength || length < 16) return;
-  const segCountX2 = view.getUint16(base + 6, false);
-  const segCount = segCountX2 >> 1;
-  const endCodesOff = base + 14;
-  const startCodesOff = endCodesOff + segCountX2 + 2;
-  const idDeltasOff = startCodesOff + segCountX2;
-  const idRangeOffsOff = idDeltasOff + segCountX2;
-  if (idRangeOffsOff + segCountX2 > view.byteLength) return;
-
-  for (let s = 0; s < segCount; s++) {
-    const endCode = view.getUint16(endCodesOff + s * 2, false);
-    const startCode = view.getUint16(startCodesOff + s * 2, false);
-    const idDelta = view.getInt16(idDeltasOff + s * 2, false);
-    const rangePtr = idRangeOffsOff + s * 2;
-    const rangeOff = view.getUint16(rangePtr, false);
-    if (startCode === 0xffff) break;
-    for (let cp = startCode; cp <= endCode; cp++) {
-      const gid = resolveFormat4Gid(view, cp, startCode, idDelta, rangeOff, rangePtr);
-      if (gid > 0) map.set(cp, gid);
-    }
-  }
-}
-
-function parseCmapFormat12(view: DataView, base: number, map: Map<number, number>): void {
-  if (base + 16 > view.byteLength) return;
-  const nGroups = view.getUint32(base + 12, false);
-  const maxGroups = Math.min(nGroups, 65536);
-  for (let i = 0; i < maxGroups; i++) {
-    const rec = base + 16 + i * 12;
-    if (rec + 12 > view.byteLength) break;
-    const startChar = view.getUint32(rec, false);
-    const endChar = view.getUint32(rec + 4, false);
-    const startGid = view.getUint32(rec + 8, false);
-    const limit = Math.min(endChar, startChar + 65535);
-    for (let cp = startChar; cp <= limit; cp++) {
-      const gid = startGid + (cp - startChar);
-      if (gid > 0 && gid <= 0xffff) map.set(cp, gid);
-    }
-  }
-}
-
-function cmapEncodingRank(platformId: number, encodingId: number): number {
-  if (platformId === 3 && encodingId === 10) return 4;
-  if (platformId === 0 && encodingId === 4) return 3;
-  if (platformId === 3 && encodingId === 1) return 2;
-  if (platformId === 0 && encodingId === 3) return 1;
-  return -1;
-}
-
-function parseCmapTable(view: DataView, table: SfntTable): Map<number, number> {
-  const map = new Map<number, number>();
-  if (table.offset + 4 > view.byteLength) return map;
-  const numSub = view.getUint16(table.offset + 2, false);
-  let bestOff = -1;
-  let bestRank = -1;
-  for (let i = 0; i < numSub; i++) {
-    const rec = table.offset + 4 + i * 8;
-    if (rec + 8 > view.byteLength) break;
-    const rank = cmapEncodingRank(view.getUint16(rec, false), view.getUint16(rec + 2, false));
-    const subOff = table.offset + view.getUint32(rec + 4, false);
-    if (rank > bestRank && subOff + 4 <= view.byteLength) {
-      bestRank = rank;
-      bestOff = subOff;
-    }
-  }
-  if (bestOff < 0) return map;
-  const fmt = view.getUint16(bestOff, false);
-  if (fmt === 12) parseCmapFormat12(view, bestOff, map);
-  else if (fmt === 4) parseCmapFormat4(view, bestOff, map);
-  return map;
 }
 
 /** Parses TrueType (`sfnt`) metrics and Unicode cmap for `/FontFile2` PDF embedding (#645). */

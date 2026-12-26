@@ -3,6 +3,8 @@ export interface PdfiumModule {
   _malloc(size: number): number;
   _free(ptr: number): void;
   _FPDF_InitLibrary(): void;
+  _FPDF_SetSystemFontInfo?(ptr: number): void;
+  _FPDF_AddInstalledFont?(mapper: number, face: number, charset: number): void;
   _FPDF_LoadMemDocument(dataPtr: number, length: number, passwordPtr: number): number;
   _FPDF_GetLastError(): number;
   _FPDF_CloseDocument(doc: number): void;

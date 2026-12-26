@@ -1,7 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { DocumentInfo, EngineOptions, PageInfo, RenderOptions } from "../types.js";
 import type { PdfWorkerClient } from "../worker/worker-client.js";
-import { initDocumentWorker } from "./worker-document-load.js";
+import { initPdfWorker } from "./worker-document-load.js";
 
 export type ProgressiveAdapterLoadOptions = EngineOptions & {
   fileName?: string;
@@ -29,7 +29,7 @@ export async function runPdfWasmProgressiveLoad(
     );
   }
   const base = resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets");
-  await initDocumentWorker(workerClient, base, options);
+  await initPdfWorker(workerClient, base, options);
   check?.();
   const { document: docInfo } = await workerClient.openProgressive({
     url,

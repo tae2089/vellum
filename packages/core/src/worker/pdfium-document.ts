@@ -1,7 +1,10 @@
 import { VellumError } from "../errors.js";
+import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
+import { hasPdfByteToken } from "../pdf-object-parser.js";
 import type { DocumentInfo, PageInfo } from "../types.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { readPdfPagesInfo } from "./pdfium-runtime-pages.js";
+import { pdfFontWarnings } from "./pdfium-system-fonts.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { createSearchIndex } from "./search-index-bridge.js";
 
@@ -12,6 +15,25 @@ export interface PdfDocumentHandle {
 
 export type PermissionInfo = Pick<DocumentInfo, "permissions" | "openedWithOwnerPassword">;
 
+export function readPermissionInfo(
+  bytes: Uint8Array,
+  password?: string,
+): PermissionInfo | undefined {
+  // Skip full inspection for ordinary PDFs without allocating a decoded copy.
+  if (!hasPdfByteToken(bytes, "/Encrypt")) return;
+  try {
+    const summary = getDocumentPermissionSummary(bytes, password);
+    if (!summary) return;
+    return {
+      permissions: summary.permissions,
+      openedWithOwnerPassword: summary.openedWithOwnerPassword,
+    };
+  } catch {
+    // Advisory metadata may be unavailable even when PDFium can open the document.
+    return;
+  }
+}
+
 export function readPdfDocumentInfo(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -21,8 +43,10 @@ export function readPdfDocumentInfo(
 ): DocumentInfo {
   const firstBookmark = pdfium._FPDFBookmark_GetFirstChild(docHandle, 0);
   const outline = firstBookmark ? collectOutline(pdfium, docHandle, firstBookmark) : [];
+  const warnings = pdfFontWarnings(pdfium);
   return {
     title,
+    ...(warnings.length && { warnings }),
     mimeType: "application/pdf",
     pageCount: pages.length,
     pages,

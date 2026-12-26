@@ -32,9 +32,11 @@ export class RuntimeInit {
     base: string,
     integrity: AssetIntegrityMap | undefined,
     load: () => Promise<string>,
+    customFontUrl?: string,
   ): Promise<string> {
     const key = JSON.stringify([
       base,
+      customFontUrl,
       Object.entries(integrity ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     ]);
     if (this.current) {

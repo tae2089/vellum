@@ -139,4 +139,12 @@ export const responsiveStyles = css`
     overflow-y: auto;
     line-height: 1.4;
   }
+  .doc-warnings-font {
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  .doc-warnings-font,
+  .doc-warnings-list {
+    overflow-wrap: anywhere;
+  }
 `;

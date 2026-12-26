@@ -119,12 +119,14 @@ export class PdfWorkerClient {
     wasmBaseUrl: string,
     policy?: TrustedTypesPolicyLike,
     assetIntegrity?: AssetIntegrityMap,
+    customFontUrl?: string,
   ): Promise<string> {
     this.transport.setScriptPolicy(policy);
     const res = await this.send({
       type: "init",
       wasmBaseUrl,
       ...(assetIntegrity && { assetIntegrity }),
+      ...(customFontUrl && { customFontUrl }),
     });
     return res.type === "init" ? res.engineVersion : "unknown";
   }

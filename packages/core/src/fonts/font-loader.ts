@@ -35,6 +35,8 @@ export interface WebFontLoaderOptions {
   maxTotalCacheBytes?: number;
 }
 
+export const DEFAULT_MAX_FONT_FILE_BYTES = 20 * 1024 * 1024;
+
 const GENERIC_FONT_FAMILIES = new Set([
   "serif",
   "sans-serif",
@@ -197,7 +199,7 @@ export class WebFontLoader {
       options.fetchImpl ?? (typeof fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
     this.allowCrossOrigin = options.allowCrossOrigin ?? false;
     this.maxFontEntries = options.maxFontEntries ?? 256;
-    this.maxFontFileBytes = options.maxFontFileBytes ?? 20 * 1024 * 1024;
+    this.maxFontFileBytes = options.maxFontFileBytes ?? DEFAULT_MAX_FONT_FILE_BYTES;
     this.maxTotalCacheBytes = options.maxTotalCacheBytes ?? 64 * 1024 * 1024;
   }
 
@@ -325,6 +327,20 @@ export class WebFontLoader {
     return { familyMap, loadedAssets, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
+  /** @internal Fetch an entry under the same limits for Canvas and PDFium, without a FontFace. */
+  async loadFontAsset(baseUrl: string, entry: FontManifestEntry, warnings: string[] = []) {
+    const url = resolveAssetUrl(baseUrl, entry.file);
+    if (!this.isAllowedFontOrigin(baseUrl, url)) {
+      warnings.push(`Cross-origin font blocked: ${entry.family}`);
+      return null;
+    }
+    const bytes = await this.fetchFontBytes(url, warnings);
+    if (!bytes) return null;
+    const format = entry.format ?? inferFontFormat(entry.file);
+    const asset: LoadedFontAsset = { entry, bytes, mimeType: fontFormatToMimeType(format), format };
+    return { url, asset };
+  }
+
   private async loadEntries(
     entries: FontManifestEntry[],
     baseUrl: string,
@@ -334,20 +350,9 @@ export class WebFontLoader {
   ): Promise<LoadedFontAsset[]> {
     const result: LoadedFontAsset[] = [];
     for (const entry of entries) {
-      const url = resolveAssetUrl(baseUrl, entry.file);
-      if (!this.isAllowedFontOrigin(baseUrl, url)) {
-        warnings.push(`Cross-origin font blocked: ${entry.family}`);
-        continue;
-      }
-      const bytes = await this.fetchFontBytes(url, warnings);
-      if (!bytes) continue;
-      const format = entry.format ?? inferFontFormat(entry.file);
-      const asset: LoadedFontAsset = {
-        entry,
-        bytes,
-        mimeType: fontFormatToMimeType(format),
-        format,
-      };
+      const loaded = await this.loadFontAsset(baseUrl, entry, warnings);
+      if (!loaded) continue;
+      const { url, asset } = loaded;
       await this.registerFontFace(asset);
       result.push(asset);
       if (!seenAssets.has(url)) {
