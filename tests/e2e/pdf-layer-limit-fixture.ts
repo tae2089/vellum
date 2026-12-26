@@ -40,6 +40,20 @@ function floorPlan(count: number) {
 }
 
 export function layerLimitPdf(count: number, repeat = 1): Buffer {
+  return buildPlan(count, repeat);
+}
+
+type ArrayStorage = "direct" | "indirect" | "ocgs" | "on" | "off";
+
+export function layerArrayPdf(storage: ArrayStorage, base: "ON" | "OFF" = "ON"): Buffer {
+  return buildPlan(3, 1, { storage, base });
+}
+
+function buildPlan(
+  count: number,
+  repeat: number,
+  arrays?: { storage: ArrayStorage; base: "ON" | "OFF" },
+): Buffer {
   // The first encounter order deliberately differs from physical object order,
   // alphabetic order and the final occurrence order when each reference is repeated.
   const names = ["Workstations", "Lighting", "Garden"];
@@ -52,14 +66,25 @@ export function layerLimitPdf(count: number, repeat = 1): Buffer {
     i % 2 ? refs.slice().reverse() : refs,
   ).flat();
   const properties = refs.slice(0, 3).map((ref, i) => `/L${i} ${ref}`);
+  const arrayObjects: string[] = [];
+  function layerArray(key: "ocgs" | "on" | "off", items: string[]) {
+    const value = `[${items.join(" ")}]`;
+    if (arrays?.storage !== "indirect" && arrays?.storage !== key) return value;
+    const number = 5 + count + arrayObjects.push(value);
+    return `${number} 0 R`;
+  }
+  const groups = layerArray("ocgs", ocgs);
+  const on = arrays ? ` /ON ${layerArray("on", [refs[0], refs[2]])}` : "";
+  const off = layerArray("off", refs.slice(1, 2));
   const content = floorPlan(count);
   const objects = [
-    `<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [${ocgs.join(" ")}] /D << /BaseState /ON /OFF [${refs[1] ?? ""}] /Order [${refs.join(" ")}] >> >> >>`,
+    `<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs ${groups} /D << /BaseState /${arrays?.base ?? "ON"}${on} /OFF ${off} /Order [${refs.join(" ")}] >> >> >>`,
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> /Properties << ${properties.join(" ")} >> >> /Contents 5 0 R >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     ...layers.sort((a, b) => a.id - b.id).map(({ name }) => `<< /Type /OCG /Name (${name}) >>`),
+    ...arrayObjects,
   ];
   let pdf = "%PDF-1.7\n";
   const offsets = objects.map((body, index) => {

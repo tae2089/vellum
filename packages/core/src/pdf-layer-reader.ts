@@ -1,7 +1,14 @@
-import { findBalancedDictRange } from "./pdf-layer-writer.js";
+import {
+  attachmentFields,
+  attachmentReference,
+  attachmentValue,
+  type PdfObjectMap,
+} from "./pdf-attachment-values.js";
 import type { PdfLayer, PdfLayerWarning } from "./pdf-layers.js";
+import { findDictionaryEnd, skipSpaceOrComments } from "./pdf-object-bounds.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { findCatalogObjNumAcrossXref } from "./pdf-objstm.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { scanPdfReferences } from "./pdf-reference-scan.js";
 import type { PdfToolObjects } from "./pdf-tool-objects.js";
@@ -71,18 +78,6 @@ function decodeHexPdfString(hexRaw: string): string {
   return decodeRawLatin1(bytes);
 }
 
-interface ResolvedOcContext {
-  rootObjNum: number;
-  ocTargetObjNum: number;
-  ocTargetGen: number;
-  ocTargetBody: string;
-  ocDictRange: { start: number; end: number };
-  ocDict: string;
-  dObjNum: number | null;
-  dObjGen: number;
-  dDict: string;
-}
-
 function resolveRootObj(
   bytes: Uint8Array,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
@@ -110,83 +105,46 @@ function findOcHostObj(
   return found;
 }
 
-function resolveOcTarget(
-  hostObj: ParsedIndirectObject,
-  objMap: ReadonlyMap<number, ParsedIndirectObject>,
-): Pick<
-  ResolvedOcContext,
-  "ocTargetObjNum" | "ocTargetGen" | "ocTargetBody" | "ocDictRange" | "ocDict"
-> | null {
-  const hostText = decodeRawLatin1(hostObj.bodyBytes);
-  const marker = /\/OCProperties\s*/.exec(hostText);
-  if (!marker) return null;
-  const valStart = marker.index + marker[0].length;
-  if (hostText.startsWith("<<", valStart)) {
-    const ocDictRange = findBalancedDictRange(hostText, valStart);
-    if (!ocDictRange) return null;
-    return {
-      ocTargetObjNum: hostObj.objectNumber,
-      ocTargetGen: hostObj.generationNumber,
-      ocTargetBody: hostText,
-      ocDictRange,
-      ocDict: hostText.slice(ocDictRange.start, ocDictRange.end),
-    };
-  }
-  const refMatch = /^(\d+)\s+\d+\s+R\b/.exec(hostText.slice(valStart));
-  if (!refMatch?.[1]) return null;
-  const ocObj = objMap.get(Number.parseInt(refMatch[1], 10));
-  if (!ocObj) return null;
-  const ocTargetBody = decodeRawLatin1(ocObj.bodyBytes);
-  const openIdx = ocTargetBody.indexOf("<<");
-  const ocDictRange = openIdx === -1 ? null : findBalancedDictRange(ocTargetBody, openIdx);
-  if (!ocDictRange) return null;
-  return {
-    ocTargetObjNum: ocObj.objectNumber,
-    ocTargetGen: ocObj.generationNumber,
-    ocTargetBody,
-    ocDictRange,
-    ocDict: ocTargetBody.slice(ocDictRange.start, ocDictRange.end),
-  };
+// Resolve a single array object only. A stale generation or a reference to
+// another kind of value must not supply layer references.
+export function layerArray(value: string | undefined, objects: PdfObjectMap): string {
+  const array = attachmentValue(value, objects);
+  return array.startsWith("[") && array.endsWith("]") ? array : "";
 }
 
-function resolveDefaultDict(
-  ocDict: string,
-  objMap: ReadonlyMap<number, ParsedIndirectObject>,
-): Pick<ResolvedOcContext, "dObjNum" | "dObjGen" | "dDict"> {
-  const dMatch = /\/D\s*/.exec(ocDict);
-  if (!dMatch) return { dObjNum: null, dObjGen: 0, dDict: ocDict };
-  const dStart = dMatch.index + dMatch[0].length;
-  if (ocDict.startsWith("<<", dStart)) {
-    const range = findBalancedDictRange(ocDict, dStart);
-    return {
-      dObjNum: null,
-      dObjGen: 0,
-      dDict: range ? ocDict.slice(range.start, range.end) : ocDict,
-    };
-  }
-  const dRef = /^(\d+)\s+\d+\s+R\b/.exec(ocDict.slice(dStart));
-  const dObj = dRef?.[1] ? objMap.get(Number.parseInt(dRef[1], 10)) : undefined;
-  if (!dObj) return { dObjNum: null, dObjGen: 0, dDict: ocDict };
-  return {
-    dObjNum: dObj.objectNumber,
-    dObjGen: dObj.generationNumber,
-    dDict: decodeRawLatin1(dObj.bodyBytes).trim(),
-  };
+// Only stand-alone dictionaries may be rewritten. An unrelated stream
+// referenced from a malformed /D must keep its payload and object number.
+function layerDictionary(obj: ParsedIndirectObject, expectedType: string): string | undefined {
+  const bytes = obj.bodyBytes;
+  const end = findDictionaryEnd(bytes, 0);
+  if (end < 0 || skipSpaceOrComments(bytes, end) !== bytes.length) return;
+  const dict = stripPdfComments(decodeRawLatin1(bytes.subarray(0, end))).trim();
+  const type = attachmentFields(dict).get("Type");
+  return type && type !== expectedType ? undefined : dict;
 }
 
-export function resolveOcContext(
-  bytes: Uint8Array,
-  objMap: ReadonlyMap<number, ParsedIndirectObject>,
-): ResolvedOcContext | null {
-  const root = resolveRootObj(bytes, objMap);
-  const hostObj = findOcHostObj(root, objMap);
-  if (!hostObj) return null;
-  const target = resolveOcTarget(hostObj, objMap);
-  if (!target) return null;
+export function resolveOcContext(bytes: Uint8Array, objects: PdfObjectMap) {
+  const host = findOcHostObj(resolveRootObj(bytes, objects), objects);
+  if (!host) return null;
+  const hostDict = layerDictionary(host, "/Catalog");
+  if (!hostDict) return null;
+  const properties = attachmentFields(hostDict).get("OCProperties");
+  const ocObject = attachmentReference(properties, objects);
+  const ocDict = ocObject ? layerDictionary(ocObject, "/OCProperties") : properties;
+  if (!ocDict?.startsWith("<<")) return null;
+  const fields = attachmentFields(ocDict);
+  const groups = fields.get("OCGs");
+  if (!groups) return null;
+  const config = fields.get("D");
+  const defaultRef = attachmentReference(config, objects);
+  const dDict = defaultRef ? layerDictionary(defaultRef, "/OCConfig") : config;
+  const dObject = dDict?.startsWith("<<") ? defaultRef : undefined;
   return {
-    rootObjNum: root?.objectNumber ?? 1,
-    ...target,
-    ...resolveDefaultDict(target.ocDict, objMap),
+    target: dObject ?? ocObject ?? host,
+    hostDict: ocObject ? undefined : hostDict,
+    ocDict: dObject ? undefined : ocDict,
+    dDict: dDict?.startsWith("<<") ? dDict : "<<>>",
+    groups,
   };
 }
 
@@ -225,9 +183,10 @@ export function readPdfLayers(
   const ctx = resolveOcContext(input.bytes, objMap);
   if (!ctx) return [];
 
-  const refs = /\/OCGs\s*\[([^\]]*)\]/s.exec(ctx.ocDict)?.[1];
+  const refs = layerArray(ctx.groups, objMap);
   if (!refs) return [];
-  const baseState = /\/BaseState\s*\/(ON|OFF|Unchanged)\b/.exec(ctx.dDict)?.[1];
+  const defaults = attachmentFields(ctx.dDict);
+  const baseState = defaults.get("BaseState");
   const layers = new Map<number, LayerEntry>();
   const visited = new Set<number>();
   // Stream references instead of materializing one entry per occurrence.
@@ -246,18 +205,18 @@ export function readPdfLayers(
     const layer = {
       id: `ocg-${objNum}`,
       name: extractOcgName(body, objNum),
-      visible: baseState !== "OFF",
+      visible: baseState !== "/OFF",
       objNum,
     };
     layers.set(objNum, { layer, generation: generationNumber });
   }
 
   // Resolve ON and OFF only against the accepted entries, retaining OFF precedence.
-  if (baseState === "OFF") {
-    const on = /\/ON\s*\[([^\]]*)\]/s.exec(ctx.dDict)?.[1];
+  if (baseState === "/OFF") {
+    const on = layerArray(defaults.get("ON"), objMap);
     if (on) setVisibility(layers, on, true);
   }
-  const off = /\/OFF\s*\[([^\]]*)\]/s.exec(ctx.dDict)?.[1];
+  const off = layerArray(defaults.get("OFF"), objMap);
   if (off) setVisibility(layers, off, false);
   return Array.from(layers.values(), (entry) => entry.layer);
 }

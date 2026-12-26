@@ -1,10 +1,6 @@
 import { readIncrementalSource } from "./pdf-classic-xref.js";
 import { readPdfLayers, resolveOcContext } from "./pdf-layer-reader.js";
-import {
-  appendIncrementalObjectUpdate,
-  rewriteLayerDefaultDict,
-  rewriteOcPropertiesDict,
-} from "./pdf-layer-writer.js";
+import { appendIncrementalObjectUpdate, rewriteLayerVisibility } from "./pdf-layer-writer.js";
 import { PdfToolObjects } from "./pdf-tool-objects.js";
 
 export interface PdfLayer {
@@ -87,18 +83,11 @@ export function applyPdfLayerVisibility(bytes: Uint8Array, hiddenObjNums: number
   const ctx = resolveOcContext(bytes, objMap);
   if (!ctx) return new Uint8Array(bytes);
 
-  if (ctx.dObjNum !== null) {
-    const updatedDDict = rewriteLayerDefaultDict(ctx.dDict, hiddenObjNums, objMap);
-    return appendIncrementalObjectUpdate(bytes, ctx.dObjNum, ctx.dObjGen, updatedDDict, source);
-  }
-
-  const updatedOc = rewriteOcPropertiesDict(ctx.ocDict, hiddenObjNums, objMap);
-  const updatedBody = `${ctx.ocTargetBody.slice(0, ctx.ocDictRange.start)}${updatedOc}${ctx.ocTargetBody.slice(ctx.ocDictRange.end)}`;
   return appendIncrementalObjectUpdate(
     bytes,
-    ctx.ocTargetObjNum,
-    ctx.ocTargetGen,
-    updatedBody,
+    ctx.target.objectNumber,
+    ctx.target.generationNumber,
+    rewriteLayerVisibility(ctx, hiddenObjNums, objMap),
     source,
   );
 }

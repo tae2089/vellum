@@ -1,7 +1,8 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
-import { layerLimitPdf } from "./pdf-layer-limit-fixture";
+import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { layerArrayPdf, layerLimitPdf } from "./pdf-layer-limit-fixture";
 import { replaceDocument } from "./replace-document";
 
 const apiUrl = `/@fs/${path.resolve("packages/core/dist/index.js").replaceAll(path.sep, "/")}`;
@@ -14,8 +15,7 @@ async function openViewer(page: Page, locale: "ko" | "en") {
   return viewer;
 }
 
-async function loadPlan(viewer: Locator, count: number, repeat = 1) {
-  const buffer = layerLimitPdf(count, repeat);
+async function loadPlan(viewer: Locator, count: number, buffer = layerLimitPdf(count)) {
   await replaceDocument(viewer, { name: "studio.pdf", mimeType: "application/pdf", buffer });
   const slot = viewer.locator('.page-slot[data-page="0"]');
   await expect(slot.locator(".text-layer")).toContainText("Studio floor plan");
@@ -71,33 +71,70 @@ async function expectPlan(viewer: Locator, desks: boolean, lights: boolean, gard
     .toEqual([desks ? "desk" : "empty", lights ? "light" : "empty", garden ? "plant" : "empty"]);
 }
 
-test("repeated OCG references appear once in first-seen order and toggle independently (#1487)", async ({
-  page,
-}) => {
-  const viewer = await openViewer(page, "en");
-  const { layers, warnings } = await loadPlan(viewer, 3, 2);
+async function togglePlan(viewer: Locator, buffer: Buffer) {
+  const { layers, warnings } = await loadPlan(viewer, 3, buffer);
   expect(warnings).toEqual([]);
   expect(layers.map(({ name }) => name)).toEqual(names);
+  expect(layers.map(({ objNum }) => objNum)).toEqual([8, 6, 7]);
   expect(layers.map(({ visible }) => visible)).toEqual([true, false, true]);
   const panel = await openPanel(viewer);
-  await expect(panel.locator(".layer-name")).toHaveText(names);
   const [desks, lights, garden] = names.map((name) =>
     panel.getByRole("checkbox", { name, exact: true }),
   );
-  await expect(desks).toBeChecked();
-  await expect(lights).not.toBeChecked();
-  await expect(garden).toBeChecked();
-  await expectPlan(viewer, true, false, true);
+  const expectState = async (showDesks: boolean, showLights: boolean) => {
+    await expect(panel.locator(".layer-name")).toHaveText(names);
+    await expect(panel.getByRole("checkbox")).toHaveCount(3);
+    await expect(desks).toBeChecked({ checked: showDesks });
+    await expect(lights).toBeChecked({ checked: showLights });
+    await expect(garden).toBeChecked();
+    await expectPlan(viewer, showDesks, showLights, true);
+  };
+  await expectState(true, false);
   await lights.check();
-  await expectPlan(viewer, true, true, true);
+  await expectState(true, true);
   await expect(panel.getByRole("status")).toHaveCount(0);
   await desks.uncheck();
-  await expectPlan(viewer, false, true, true);
-  await expect(panel.locator(".layer-name")).toHaveText(names);
-  await expect(desks).not.toBeChecked();
-  await expect(lights).toBeChecked();
-  await expect(garden).toBeChecked();
+  await expectState(false, true);
+  return { desks, expectState };
+}
+
+test("repeated OCG references appear once in first-seen order and toggle independently (#1487)", async ({
+  page,
+}) => {
+  await togglePlan(await openViewer(page, "en"), layerLimitPdf(3, 2));
 });
+
+// ON makes /OFF decisive and OFF makes /ON decisive. Exercise each array in
+// isolation as well as the all-direct and all-indirect plans.
+for (const [storage, base] of [
+  ["direct", "ON"],
+  ["indirect", "ON"],
+  ["ocgs", "ON"],
+  ["off", "ON"],
+  ["direct", "OFF"],
+  ["indirect", "OFF"],
+  ["on", "OFF"],
+] as const) {
+  test(`layer arrays ${storage} with base ${base} preserve visibility after save and reopen (#1440)`, async ({
+    page,
+  }) => {
+    const viewer = await openViewer(page, "en");
+    const { desks, expectState } = await togglePlan(viewer, layerArrayPdf(storage, base));
+    const saved = await viewer.evaluate(async (el) =>
+      Array.from(await (el as VellumViewerElement).saveDocument()),
+    );
+    // Leave the live document in a different state to catch stale controls or pixels.
+    await desks.check();
+    await expectState(true, true);
+    await viewer.locator('[data-action="close-tools-hub"]').click();
+    const { layers, warnings } = await loadPlan(viewer, 3, Buffer.from(saved));
+    expect(warnings).toEqual([]);
+    expect(layers.map(({ name }) => name)).toEqual(names);
+    expect(layers.map(({ visible }) => visible)).toEqual([false, true, true]);
+    await openPanel(viewer);
+    await expectState(false, true);
+  });
+}
 
 for (const locale of ["ko", "en"] as const) {
   test(`the ${locale} panel accepts 256 unique layers, reports 257 and recovers on replacement (#1487)`, async ({
@@ -106,7 +143,7 @@ for (const locale of ["ko", "en"] as const) {
     const ui = getMessages(locale).ui;
     const viewer = await openViewer(page, locale);
     // 512 references still describe just 256 distinct layers.
-    const accepted = await loadPlan(viewer, 256, 2);
+    const accepted = await loadPlan(viewer, 256, layerLimitPdf(256, 2));
     expect(accepted.warnings).toEqual([]);
     expect(accepted.layers).toHaveLength(256);
     expect(new Set(accepted.layers.map(({ id }) => id)).size).toBe(256);
