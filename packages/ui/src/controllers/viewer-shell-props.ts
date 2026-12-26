@@ -188,10 +188,12 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.engine.rotateClockwise();
       host.triggerRerender();
     },
-    onPrint: () =>
-      void printDocumentHighDpi(host.engine, { rotation: host.viewerState.rotation }).catch((err) =>
-        host.emitError(err),
-      ),
+    onPrint: (_, genericPrintTitle) =>
+      void printDocumentHighDpi(host.engine, {
+        rotation: host.viewerState.rotation,
+        genericPrintTitle,
+        locale: host.locale,
+      }).catch((err) => host.emitError(err)),
     onToggleTheme: host.toggleTheme,
     onSearchQueryChange: (q) => {
       host.search.setQuery(q);

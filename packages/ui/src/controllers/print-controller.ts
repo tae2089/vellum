@@ -1,4 +1,4 @@
-import type { Rotation, VellumEngine } from "@vellum/core";
+import { getMessages, type Rotation, type VellumEngine, type VellumLocale } from "@vellum/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 
 export const DEFAULT_PRINT_SCALE = 2;
@@ -97,6 +97,9 @@ function resolvePrintPageIndices(pageCount: number, selectedPages?: readonly num
 export async function printDocumentHighDpi(
   engine: VellumEngine,
   options?: {
+    /** Use a localized title only for the temporary print document. */
+    genericPrintTitle?: boolean;
+    locale?: VellumLocale;
     scale?: number;
     rotation?: Rotation;
     includeAnnotations?: boolean;
@@ -106,6 +109,9 @@ export async function printDocumentHighDpi(
 ): Promise<number> {
   const doc = engine.getState().document;
   if (!doc || doc.pageCount === 0) return 0;
+  const title = options?.genericPrintTitle
+    ? getMessages(options.locale).ui.genericPrintTitle
+    : doc.title;
   const pageIndices = resolvePrintPageIndices(doc.pageCount, options?.pageIndices);
   const isSameDoc = () => engine.getState().loaded && engine.getState().document === doc;
   const rendered = await renderPrintPages(
@@ -134,7 +140,7 @@ export async function printDocumentHighDpi(
   }
 
   frameDoc.open();
-  frameDoc.write(buildPrintDocumentHtml(rendered.images, doc.title, rendered.orientations));
+  frameDoc.write(buildPrintDocumentHtml(rendered.images, title, rendered.orientations));
   frameDoc.close();
 
   await new Promise<void>((resolve) => {

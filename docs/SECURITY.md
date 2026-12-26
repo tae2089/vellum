@@ -111,6 +111,20 @@ viewer display, PDF content and internal metadata unchanged. Hosts that save
 bytes from `saveDocument()`, `extractPages()` or `vellum-pdf-save` choose their
 own filenames. Attachment and XFDF downloads are independent.
 
+### Generic print title
+
+Enable `generic-print-title` on `<vellum-viewer>` or `<vellum-workspace>`,
+or set `genericPrintTitle` to `true` in JavaScript, React or Vue. Vellum
+sets the temporary print HTML title to `문서` for Korean or `Document` for
+English. By default the print frame uses the original title, falling back
+to `Document` for an empty title. Set the option on the viewer **inside**
+a sandbox frame to apply it to `requestPrint()` as well.
+
+The option is independent of download names and workspace tab labels. It
+leaves the viewer title, original PDF metadata, printed page images, page
+selection and annotation settings unchanged. The browser and operating
+system choose the final print job name.
+
 ### Integration checks
 
 Run `tests/e2e/pdf-asset-integrity.spec.ts`, `hwp-asset-integrity.spec.ts` and

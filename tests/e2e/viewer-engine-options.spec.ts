@@ -12,6 +12,7 @@ interface Options {
   trustedRootFingerprints?: readonly string[];
   hideAddressHeaders?: boolean;
   genericDownloadNames?: boolean;
+  genericPrintTitle?: boolean;
   currentUser?: string;
   readOnly?: boolean;
   restrictToOwnAuthor?: boolean;
@@ -174,22 +175,31 @@ for (const [framework, url] of [
   ["React", "/"],
   ["Vue", "http://localhost:5174/"],
 ] as const) {
-  test(`${framework} updates generic download names and restores the default on omission (#1170)`, async ({
+  test(`${framework} updates generic download names and print titles independently (#1170 #1228)`, async ({
     page,
   }) => {
     const { viewer, update, close } = await mount(page, url, {});
     try {
       await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", false);
       await update({ genericDownloadNames: true });
       await expect(viewer).toHaveAttribute("generic-download-names", "");
       await expect(viewer).toHaveJSProperty("genericDownloadNames", true);
-      await update({ genericDownloadNames: false });
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", false);
+      await update({ genericDownloadNames: false, genericPrintTitle: true });
+      await expect(viewer).toHaveAttribute("generic-print-title", "");
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", true);
       await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
-      await update({ genericDownloadNames: true });
+      await update({ genericPrintTitle: false });
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", false);
+      await update({ genericDownloadNames: true, genericPrintTitle: true });
       await expect(viewer).toHaveJSProperty("genericDownloadNames", true);
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", true);
       await update({});
       await expect(viewer).not.toHaveAttribute("generic-download-names");
       await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
+      await expect(viewer).not.toHaveAttribute("generic-print-title");
+      await expect(viewer).toHaveJSProperty("genericPrintTitle", false);
     } finally {
       await close();
     }

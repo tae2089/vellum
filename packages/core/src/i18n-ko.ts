@@ -91,6 +91,7 @@ export const koMessages: VellumMessages = {
     fitWidth: "너비 맞춤",
     rotate: "회전",
     print: "인쇄",
+    genericPrintTitle: "문서",
     dark: "다크",
     light: "라이트",
     page: "페이지",
