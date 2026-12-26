@@ -1,6 +1,6 @@
 import path from "node:path";
-import { deflateSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
+import { objectStreamPdf } from "./pdf-metadata-fixture";
 
 const apiUrl = `/@fs/${path.resolve("packages/core/dist/index.js").replaceAll(path.sep, "/")}`;
 const pages = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
@@ -10,47 +10,8 @@ const template =
 const datasets =
   '<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><edition>2</edition></xfa:data></xfa:datasets>';
 
-// Binary pieces use Latin-1 so one string position equals one byte in the PDF.
-function stream(body: string, entries = "") {
-  return `<< ${entries} /Length ${body.length} >>\nstream\n${body}\nendstream`;
-}
-
-function objectStreamPdf() {
-  const layer = "<< /Type /OCG /Name (Annotations) >>\n";
-  const file = "<< /Type /Filespec /F (notes.txt) /EF << /F 4 0 R >> >>";
-  const header = `5 0 6 ${layer.length} `;
-  const packed = deflateSync(header + layer + file).toString("latin1");
-  const catalog = [
-    "<< /Type /Catalog /Pages 2 0 R",
-    "/Names << /EmbeddedFiles << /Names [(notes.txt) 6 0 R] >> >>",
-    "/OCProperties << /OCGs [5 0 R] /D << /BaseState /ON /Order [5 0 R] >> >> >>",
-  ].join(" ");
-  let pdf = "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
-  // /W [1 4 2] records the object type, offset or stream ID, and generation or index.
-  const xref = Buffer.alloc(9 * 7);
-  function entry(id: number, type: number, location: number, index: number) {
-    xref[id * 7] = type;
-    xref.writeUInt32BE(location, id * 7 + 1);
-    xref.writeUInt16BE(index, id * 7 + 5);
-  }
-  function add(id: number, body: string) {
-    entry(id, 1, pdf.length, 0);
-    pdf += `${id} 0 obj\n${body}\nendobj\n`;
-  }
-  entry(0, 0, 0, 65535);
-  add(1, catalog);
-  add(2, pages);
-  add(3, sheet);
-  add(4, stream("ABC", "/Type /EmbeddedFile /Subtype /text#2Fplain"));
-  entry(5, 2, 7, 0);
-  entry(6, 2, 7, 1);
-  add(7, stream(packed, `/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode`));
-  const start = pdf.length;
-  entry(8, 1, start, 0);
-  const table = stream(xref.toString("latin1"), "/Type /XRef /Size 9 /Root 1 0 R /W [1 4 2]");
-  return Array.from(
-    Buffer.from(`${pdf}8 0 obj\n${table}\nendobj\nstartxref\n${start}\n%%EOF\n`, "latin1"),
-  );
+function stream(body: string) {
+  return `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
 
 function xfaPdf(count: number) {
@@ -95,7 +56,7 @@ test("one compressed object stream exposes its layer and file specification (#13
         unchanged: bytes.every((byte, i) => byte === source[i]),
       };
     },
-    { apiUrl, source: objectStreamPdf() },
+    { apiUrl, source: Array.from(objectStreamPdf()) },
   );
   expect(result).toEqual({
     layers: [{ name: "Annotations", visible: true }],

@@ -37,6 +37,8 @@ export const enMessages: VellumMessages = {
       "Editing stopped because the PDF document information exceeded the processing limit. The original file is unchanged.",
     PDF_OBJECT_NUMBER_OUT_OF_RANGE:
       "A PDF object number is outside the supported range. The document cannot be rewritten.",
+    PDF_METADATA_FAILED:
+      "PDF layers and attachments could not be read. You can still view the document.",
     PDF_DATA_LIMIT_EXCEEDED:
       "The operation stopped because PDF objects or XFA form data exceeded the processing limit.",
     HWP_PAGE_LIMIT:

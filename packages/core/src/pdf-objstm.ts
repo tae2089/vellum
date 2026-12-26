@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import {
   checkPdfDataLimit,
   MAX_OBJECT_STREAM_BYTES,
@@ -7,17 +8,24 @@ import {
   MAX_TOTAL_STREAM_OBJECTS,
   PdfDataBudget,
 } from "./pdf-data-limits.js";
+import { isPdfWhitespace, skipSpaceOrComments } from "./pdf-object-bounds.js";
 import {
   hasPdfByteToken,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
+
+// Allow 32 bytes per pair at the existing maximum of 8,192 entries.
+const MAX_HEADER_BYTES = 256 * 1024;
+const MAX_TOTAL_BODY_BYTES = 48 * 1024 * 1024;
 
 class ObjectStreamBudget {
   private streams = 0;
   private objects = 0;
+  private bodyBytes = 0;
   readonly bytes = new PdfDataBudget("object-stream-bytes", MAX_TOTAL_OBJECT_STREAM_BYTES);
 
   begin(count: number) {
@@ -25,6 +33,11 @@ class ObjectStreamBudget {
     checkPdfDataLimit("objects-per-stream", count, MAX_OBJECTS_PER_STREAM);
     this.objects += count;
     checkPdfDataLimit("stream-objects", this.objects, MAX_TOTAL_STREAM_OBJECTS);
+  }
+
+  reserveBodies(length: number) {
+    this.bodyBytes += length;
+    checkPdfDataLimit("object-stream-body-bytes", this.bodyBytes, MAX_TOTAL_BODY_BYTES);
   }
 }
 
@@ -38,21 +51,40 @@ function hasFlateOnlyFilter(dictText: string): boolean {
   return !single?.[1] || single[1] === "/FlateDecode";
 }
 
-function readObjStmPairs(
-  headerText: string,
-  count: number,
-): Array<{ objNum: number; offset: number }> {
-  const nums = headerText.trim().split(/\s+/).filter(Boolean);
-  if (nums.length < count * 2) return [];
+function invalidLayout(): never {
+  throw new VellumError("PAGE_OPERATION_FAILED", "Invalid PDF object stream layout.");
+}
+
+/** Parse exactly /N pairs, without splitting or decoding the entire header. */
+function readObjStmPairs(header: Uint8Array, count: number, bodyLength: number) {
+  let cursor = 0;
+  function integer(): number {
+    cursor = skipSpaceOrComments(header, cursor);
+    if (header[cursor] === 0x2b) cursor++;
+    const start = cursor;
+    let value = 0;
+    while (cursor < header.length && header[cursor] >= 48 && header[cursor] <= 57) {
+      value = value * 10 + header[cursor++] - 48;
+    }
+    if (start === cursor || !Number.isSafeInteger(value)) invalidLayout();
+    if (cursor < header.length && !isPdfWhitespace(header[cursor]) && header[cursor] !== 0x25) {
+      invalidLayout();
+    }
+    return value;
+  }
+
   const pairs: Array<{ objNum: number; offset: number }> = [];
+  let previous = -1;
   for (let i = 0; i < count; i++) {
-    const objNum = Number.parseInt(nums[i * 2] ?? "", 10);
-    const offset = Number.parseInt(nums[i * 2 + 1] ?? "", 10);
-    if (!Number.isFinite(objNum) || objNum <= 0 || !Number.isFinite(offset) || offset < 0) {
-      return [];
+    const objNum = integer();
+    const offset = integer();
+    if (objNum === 0 || (i === 0 && offset !== 0) || offset <= previous || offset >= bodyLength) {
+      invalidLayout();
     }
     pairs.push({ objNum, offset });
+    previous = offset;
   }
+  if (skipSpaceOrComments(header, cursor) !== header.length) invalidLayout();
   return pairs;
 }
 
@@ -60,26 +92,19 @@ function parseObjStmEntries(
   inflated: Uint8Array,
   count: number,
   first: number,
+  budget: ObjectStreamBudget,
 ): ParsedIndirectObject[] {
-  if (count <= 0) return [];
-  if (first < 0 || first > inflated.byteLength) return [];
-  const pairs = readObjStmPairs(decodeLatin1Fast(inflated.subarray(0, first)), count);
-  const out: ParsedIndirectObject[] = [];
-  for (let i = 0; i < pairs.length; i++) {
-    const cur = pairs[i];
-    if (!cur) continue;
-    const start = first + cur.offset;
-    const nextOff =
-      i + 1 < pairs.length ? (pairs[i + 1]?.offset ?? 0) : inflated.byteLength - first;
-    const end = Math.min(inflated.byteLength, first + nextOff);
-    if (start < first || end < start) continue;
-    out.push({
-      objectNumber: cur.objNum,
-      generationNumber: 0,
-      bodyBytes: inflated.subarray(start, end),
-    });
-  }
-  return out;
+  if (first >= inflated.byteLength) invalidLayout();
+  const body = inflated.subarray(first);
+  const pairs = readObjStmPairs(inflated.subarray(0, first), count, body.length);
+  // Zero-based, strictly increasing offsets partition the body exactly once.
+  // Charge all entries, even those superseded by a newer indirect object.
+  budget.reserveBodies(body.length);
+  return pairs.map(({ objNum, offset }, i) => ({
+    objectNumber: objNum,
+    generationNumber: 0,
+    bodyBytes: body.subarray(offset, pairs[i + 1]?.offset ?? body.length),
+  }));
 }
 
 function extractObjStmInnerObjects(
@@ -88,20 +113,23 @@ function extractObjStmInnerObjects(
 ): ParsedIndirectObject[] {
   const sp = splitObjectStream(obj.bodyBytes);
   if (!sp) return [];
-  const dictText = decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd));
+  const dictText = stripPdfComments(decodeLatin1Fast(obj.bodyBytes.subarray(0, sp.dictEnd)));
   if (!/\/Type\s*\/ObjStm\b/.test(dictText)) return [];
-  const nMatch = /\/N\s+(\d+)/.exec(dictText);
+  const nMatch = /\/N\s+\+?(\d+)/.exec(dictText);
   const count = Number(nMatch?.[1] ?? 0);
   budget.begin(count);
-  const firstMatch = /\/First\s+(\d+)/.exec(dictText);
-  if (!count || !firstMatch?.[1] || !hasFlateOnlyFilter(dictText)) return [];
+  if (!count || !hasFlateOnlyFilter(dictText)) return [];
+  const firstMatch = /\/First\s+\+?(\d+)(?=[\s/>])/.exec(dictText);
+  if (!firstMatch) invalidLayout();
+  const first = Number(firstMatch[1]);
+  checkPdfDataLimit("object-stream-header-bytes", first, MAX_HEADER_BYTES);
   const inflated = budget.bytes.decode(
     obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd),
     /\/Filter\b/.test(dictText),
     MAX_OBJECT_STREAM_BYTES,
   );
   if (!inflated) return [];
-  return parseObjStmEntries(inflated, count, Number(firstMatch[1]));
+  return parseObjStmEntries(inflated, count, first, budget);
 }
 
 /**

@@ -1,3 +1,4 @@
+import metadataWorker from "../../packages/core/dist/worker/pdf-metadata-worker.js?worker&url";
 import pdfWorker from "../../packages/core/dist/worker/pdf-worker.js?worker&url";
 import regexWorker from "../../packages/core/dist/worker/regex-worker.js?worker&url";
 
@@ -18,7 +19,7 @@ const report = {
   regex: 0,
   pdfium: 0,
   core: 0,
-  modules: 0,
+  metadata: 0,
   rejected: 0,
   violations: 0,
   styleViolations: 0,
@@ -34,13 +35,12 @@ document.addEventListener("securitypolicyviolation", (event) => {
 });
 
 // Vite supplies the exact worker filenames from this build, including their hashes.
-const allowed = new Map<string, "worker" | "regex" | "pdfium" | "core" | "modules">([
+const allowed = new Map<string, "worker" | "regex" | "pdfium" | "core" | "metadata">([
   [pdfWorker, "worker"],
   [regexWorker, "regex"],
   ["/vellum-assets/wasm/pdfium.mjs", "pdfium"],
   ["/vellum-assets/wasm/vellum_core.mjs", "core"],
-  ["/assets/layers.js", "modules"],
-  ["/assets/attachments.js", "modules"],
+  [metadataWorker, "metadata"],
 ]);
 
 function createScriptURL(input: string) {
