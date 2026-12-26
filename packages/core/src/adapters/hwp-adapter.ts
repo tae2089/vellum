@@ -194,7 +194,17 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     if (!this.workerClient.applyEdit) {
       throw new VellumError("PAGE_OPERATION_FAILED", "HWP worker does not support editing.");
     }
-    return this.workerClient.applyEdit(command);
+    const res = await this.workerClient.applyEdit(command);
+    // Sync adapter's page table with worker runtime after edits grow/shrink page count (#1121).
+    if (res.pages && res.pages.length > 0) {
+      this.pages = res.pages;
+    } else if (res.pageCount > 0 && res.pageCount !== this.pages.length) {
+      const ref = this.pages.at(-1) ?? { width: 595, height: 842, rotation: 0 as const };
+      this.pages = Array.from({ length: res.pageCount }, (_, i) => {
+        return this.pages[i] ?? { pageIndex: i, width: ref.width, height: ref.height, rotation: 0 };
+      });
+    }
+    return res;
   }
 
   async exportDocument(options: HwpExportOptions): Promise<HwpExportResult> {

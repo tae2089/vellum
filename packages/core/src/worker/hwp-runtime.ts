@@ -180,6 +180,10 @@ export function parseRhwpTextLayout(
   return spans;
 }
 
+import { alignSpansToFullText } from "./hwp-edit-helpers.js";
+
+export { alignSpansToFullText };
+
 function parseOutlineItems(items: RawRhwpOutlineItem[]): OutlineItem[] {
   return items.map((item) => ({
     title: item.title ?? item.text ?? "",
@@ -311,13 +315,14 @@ export class HwpRuntime {
         details: { pageIndex },
       });
     }
-    const spans = parseRhwpTextLayout(
+    const rawSpans = parseRhwpTextLayout(
       doc.getPageTextLayout(pageIndex),
       pageInfo.width,
       pageInfo.height,
     );
     const rawText = parseRhwpPageText(doc.getPageText(pageIndex));
-    const fullText = rawText || spans.map((s) => s.text).join("\n");
+    const fullText = rawText || rawSpans.map((s) => s.text).join("\n");
+    const spans = rawText ? alignSpansToFullText(rawSpans, fullText) : rawSpans;
     return {
       pageIndex,
       pageWidth: pageInfo.width,
@@ -336,27 +341,9 @@ export class HwpRuntime {
     const matches: SearchMatch[] = [];
     for (const page of this.pages) {
       const content = this.getPageText(page.pageIndex);
-      if (content.spans.length === 0) continue;
-      // Align span offsets into a single joined string without inserting fake newlines
-      // between same-line runs so cross-span terms like "홍길" + "동" match accurately (#555).
-      let joined = "";
-      const aligned: TextSpan[] = [];
-      for (let i = 0; i < content.spans.length; i++) {
-        const span = content.spans[i];
-        if (!span) continue;
-        if (i > 0) {
-          const prev = content.spans[i - 1];
-          const sameLine =
-            prev &&
-            Math.abs(span.rect.top - prev.rect.top) <=
-              Math.max(span.rect.height, prev.rect.height) * 0.5;
-          if (!sameLine) joined += "\n";
-        }
-        const charStart = joined.length;
-        joined += span.text;
-        aligned.push({ ...span, charStart, charEnd: joined.length });
-      }
-      matches.push(...findPageTextMatches(page.pageIndex, joined, aligned, regex));
+      if (content.spans.length === 0 || !content.fullText) continue;
+      // Match directly against logical fullText so soft-wrapped words across lines stay searchable (#1126, #555).
+      matches.push(...findPageTextMatches(page.pageIndex, content.fullText, content.spans, regex));
     }
     return { query, matches };
   }
@@ -365,7 +352,7 @@ export class HwpRuntime {
     const doc = this.requireDoc();
     const res = applyHwpEditOperation(doc as unknown as RhwpEditableDocument, command);
     this.pages = readPageInfos(doc);
-    return res;
+    return { ...res, pageCount: this.pages.length, pages: [...this.pages] };
   }
 
   exportDocument(options: HwpExportOptions): HwpExportResult {
