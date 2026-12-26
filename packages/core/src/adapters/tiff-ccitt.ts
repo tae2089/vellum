@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { decodeTiffCcittWithWasm } from "../worker/compute-wasm-bridge.js";
 
 // Standard CCITT T.4 Modified Huffman codes: [bits, length, runValue]
 // biome-ignore format: compact table keeps file under 400 lines
@@ -187,6 +188,15 @@ export function decodeCcittGroup3(
   hasEol: boolean,
   is2d = false,
 ): Uint8Array {
+  if (width * height >= 32 * 1024) {
+    const flags = (hasEol ? 2 : 0) | (is2d ? 4 : 0);
+    try {
+      const wasmOut = decodeTiffCcittWithWasm(src, width, height, flags, 1);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS Group 3 decoder below.
+    }
+  }
   const rowBytes = Math.ceil(width / 8);
   const out = new Uint8Array(rowBytes * height);
   const r: BitReader = { src, pos: 0, end: src.byteLength * 8 };
@@ -256,6 +266,14 @@ function decodeG4Row(r: BitReader, ref: Uint8Array, cur: Uint8Array, width: numb
 
 /** Decodes CCITT Group 4 2D MMR (compression 4) into packed 1-bit bilevel bytes (0=white, 1=black). */
 export function decodeCcittGroup4(src: Uint8Array, width: number, height: number): Uint8Array {
+  if (width * height >= 32 * 1024) {
+    try {
+      const wasmOut = decodeTiffCcittWithWasm(src, width, height, 1, 1);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS Group 4 decoder below.
+    }
+  }
   const rowBytes = Math.ceil(width / 8);
   const out = new Uint8Array(rowBytes * height);
   const r: BitReader = { src, pos: 0, end: src.byteLength * 8 };

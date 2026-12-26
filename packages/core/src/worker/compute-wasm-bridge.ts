@@ -43,6 +43,23 @@ export interface ComputeWasmExports extends BinaryWasmExports {
     uLen: number,
     outLenPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_decode_tiff_lzw?(
+    srcPtr: number,
+    srcLen: number,
+    maxLen: number,
+    outLenPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_decode_tiff_ccitt?(
+    srcPtr: number,
+    srcLen: number,
+    width: number,
+    height: number,
+    flags: number,
+    fillOrder: number,
+    outLenPtr: number,
+  ): number;
 }
 
 function writeInput(mod: BinaryWasmExports, data: Uint8Array, label: string): number {
@@ -196,5 +213,73 @@ export function computeHash2BWithWasm(
     if (uPtr) mod._free(uPtr);
     mod._free(saltPtr);
     if (pwdPtr) mod._free(pwdPtr);
+  }
+}
+
+/** Decodes a TIFF 6.0 MSB-first LZW byte stream via `vellum_core.wasm`. */
+export function decodeTiffLzwWithWasm(
+  src: Uint8Array,
+  maxLen: number,
+  mod: ComputeWasmExports | null = getBinaryWasmModule() as ComputeWasmExports | null,
+): Uint8Array | null {
+  if (
+    !mod?._vellum_rs_decode_tiff_lzw ||
+    !mod._vellum_rs_free_bytes ||
+    src.byteLength === 0 ||
+    maxLen <= 0
+  ) {
+    return null;
+  }
+  const cap = Math.min(Math.floor(maxLen), 0x7fff_ffff);
+  const srcPtr = writeInput(mod, src, "tiff-lzw-in");
+  const outLenPtr = checkedMalloc(mod, 4, "tiff-lzw-len");
+  try {
+    const outPtr = mod._vellum_rs_decode_tiff_lzw(srcPtr, src.byteLength, cap, outLenPtr);
+    if (!outPtr) return null;
+    return copyAndFree(mod, outPtr, readU32Le(mod, outLenPtr));
+  } finally {
+    mod._free(outLenPtr);
+    mod._free(srcPtr);
+  }
+}
+
+/**
+ * Decodes a CCITT Group 3/4 bilevel fax stream via `vellum_core.wasm`.
+ * `flags`: bit 0 = `group4`, bit 1 = `hasEol`, bit 2 = `is2d`.
+ */
+export function decodeTiffCcittWithWasm(
+  src: Uint8Array,
+  width: number,
+  height: number,
+  flags: number,
+  fillOrder = 1,
+  mod: ComputeWasmExports | null = getBinaryWasmModule() as ComputeWasmExports | null,
+): Uint8Array | null {
+  if (
+    !mod?._vellum_rs_decode_tiff_ccitt ||
+    !mod._vellum_rs_free_bytes ||
+    src.byteLength === 0 ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null;
+  }
+  const srcPtr = writeInput(mod, src, "tiff-ccitt-in");
+  const outLenPtr = checkedMalloc(mod, 4, "tiff-ccitt-len");
+  try {
+    const outPtr = mod._vellum_rs_decode_tiff_ccitt(
+      srcPtr,
+      src.byteLength,
+      width,
+      height,
+      flags,
+      fillOrder,
+      outLenPtr,
+    );
+    if (!outPtr) return null;
+    return copyAndFree(mod, outPtr, readU32Le(mod, outLenPtr));
+  } finally {
+    mod._free(outLenPtr);
+    mod._free(srcPtr);
   }
 }

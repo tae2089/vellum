@@ -92,6 +92,18 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 46 — PDF 2.0 `computeHash2B` & TIFF LZW/CCITT/Deflate (`#1508`–`#1510`)
+
+Measured on `2026-12-26` (Node.js, warm medians, real `vellum_core.wasm` **`1,001.0 KB`** / `1,025,011 bytes`, only **`+14.2 KB`** over Phase 45 `986.8 KB`; all parity assertions passed):
+
+| Workload                                                | TS / DS Baseline (ms) | Rust WASM (ms) |    Speedup | Notes                                                                      |
+| ------------------------------------------------------- | --------------------: | -------------: | ---------: | -------------------------------------------------------------------------- |
+| **`computeHash2B`** (5 calls, PDF 2.0 AES-256)          |                580.17 |      **17.65** | **32.87×** | ISO 32000-2 Algorithm 2.B (`sha2` + AES-128 + full buffer zeroize).        |
+| **TIFF LZW** (`1024×1024` RGB, `1,499.3 KB → 3.15 MB`)  |                 11.53 |       **7.56** |  **1.53×** | Exact byte parity, MSB-first early-change (`vellum_rs_decode_tiff_lzw`).   |
+| **CCITT Group 4** (`1728×2200` 1-bpp)                   |                  3.88 |       **2.45** |  **1.58×** | Exact byte parity, 2D MMR trie decoder (`vellum_rs_decode_tiff_ccitt`).    |
+| **CCITT Group 3** (`1728×200` 1-bpp)                    |                  0.61 |       **0.26** |  **2.36×** | Exact byte parity, T.4 1D/2D (`flags` bitmask + `FillOrder = 2` reversal). |
+| **TIFF Deflate** (`1024×1024` RGB, `26.4 KB → 3.15 MB`) |           3.13 _(DS)_ |       **2.94** |  **1.06×** | Reuses `vellum_rs_inflate_zlib` / `inflate_raw` synchronously before `DS`. |
+
 ## Phase 45 — Image Resampling, DICOM RLE, PDF GC Bucketing & DXF Full Parser (`#1409`–`#1413`)
 
 Measured on `2026-12-26` (Node.js, warm medians, real `vellum_core.wasm` **`986.8 KB`** / `1,010,482 bytes`, `+67.6 KB` over Phase 44 `919.2 KB`, still `< 1 MiB`; all parity assertions passed):

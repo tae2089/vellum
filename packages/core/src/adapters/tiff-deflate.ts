@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
+import { inflateRawWithWasm, inflateZlibWithWasm } from "../worker/binary-wasm-extra.js";
 
 async function runDecompress(
   compressed: Uint8Array,
@@ -47,6 +49,14 @@ async function runDecompress(
 
 /** Decompresses a TIFF Deflate/ZIP (compression 8 or 32946) chunk in browsers and Node 20+. */
 export async function inflateTiffDeflate(chunk: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  if (maxBytes >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    try {
+      const wasmOut = inflateZlibWithWasm(chunk, maxBytes) ?? inflateRawWithWasm(chunk, maxBytes);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to DecompressionStream below on WASM trap or error.
+    }
+  }
   try {
     return await runDecompress(chunk, "deflate", maxBytes);
   } catch (err) {

@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
+import { decodeTiffLzwWithWasm } from "../worker/compute-wasm-bridge.js";
 
 const CLEAR_CODE = 256;
 const EOI_CODE = 257;
@@ -83,6 +85,14 @@ function decodeLzwCode(
  * early code-size increment per TIFF specification).
  */
 export function decodeTiffLzw(src: Uint8Array, maxLen: number): Uint8Array {
+  if (maxLen >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    try {
+      const wasmOut = decodeTiffLzwWithWasm(src, maxLen);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS LZW decode below.
+    }
+  }
   const out = new Uint8Array(maxLen);
   const prefix = new Int16Array(MAX_DICT_SIZE).fill(-1);
   const suffix = new Uint8Array(MAX_DICT_SIZE);
