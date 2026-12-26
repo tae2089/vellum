@@ -14,6 +14,10 @@ const ALL_ERROR_CODES: VellumErrorCode[] = [
   "UNSUPPORTED_FORMAT",
   "INVALID_PASSWORD",
   "DOCUMENT_OPEN_FAILED",
+  "SANDBOX_CONFIGURATION",
+  "SANDBOX_DISCONNECTED",
+  "SANDBOX_TIMEOUT",
+  "SANDBOX_REQUEST_FAILED",
   "OFFICE_WORKER_TIMEOUT",
   "OFFICE_WORKER_FAILED",
   "OFFICE_FALLBACK_LIMIT",
@@ -71,6 +75,14 @@ describe("VellumError and i18n", () => {
       expect(enMessages.errors[code].length).toBeGreaterThan(0);
       expect(formatErrorMessage(code, "ko")).toBe(koMessages.errors[code]);
       expect(formatErrorMessage(code, "en")).toBe(enMessages.errors[code]);
+      const error = new VellumError(code, "internal diagnostic");
+      for (const locale of ["ko", "en"] as const) {
+        expect(formatDiagnosticSummary(error, locale, formatErrorMessage)).toEqual({
+          code,
+          locale,
+          message: getMessages(locale).errors[code],
+        });
+      }
     }
   });
 

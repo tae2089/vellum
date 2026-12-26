@@ -25,7 +25,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "embed.html"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
