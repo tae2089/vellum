@@ -10,6 +10,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
@@ -72,13 +73,16 @@ export class PdfiumRuntime {
   private dirty = false;
   private corrupted = false;
 
+  constructor(private readonly guard?: PdfWorkerGuard) {}
+
   async init(wasmBaseUrl: string): Promise<string> {
+    this.guard?.assertActive();
     if (this.pdfium && this.core) return this.readEngineVersion(this.core);
     const base = wasmBaseUrl.replace(/\/+$/, "");
     try {
       const [pdfium, core] = await Promise.all([
-        loadPdfiumModule(base),
-        loadVellumCoreModule(base),
+        loadPdfiumModule(base, undefined, undefined, this.guard),
+        loadVellumCoreModule(base, undefined, this.guard),
       ]);
       this.pdfium = pdfium;
       this.core = core;

@@ -19,7 +19,11 @@ import type { ViewMode } from "./components/viewer-toolbar.js";
 import { viewerAnnotationPermissions } from "./controllers/annotation-access.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
 import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
-import { dispatchViewerError, type LoadFailure } from "./controllers/load-failure.js";
+import {
+  dispatchOperationError,
+  dispatchViewerError,
+  type LoadFailure,
+} from "./controllers/load-failure.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
@@ -117,6 +121,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly confirmations = new ViewerConfirmations(this);
+  private emitError = (err: unknown) => dispatchOperationError(this, err);
   private readonly renderer = new ViewportRenderController(this);
   private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
@@ -147,7 +152,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     runPageMutation: (op) => this.runPageMutation(op),
     refreshAfterChange: () => this.refreshAfterDocumentChange(),
     triggerRerender: (align) => this.triggerRerender(align),
-    emitError: (e) => this.emitError(e),
+    emitError: this.emitError,
     emitMutation: (p) => this.emitMutation(p),
   });
   connectedCallback(): void {
@@ -246,7 +251,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
         this.redacting = v;
       },
       () => this.refreshAfterDocumentChange(),
-      (err) => this.emitError(err),
+      this.emitError,
     );
   }
   /** Keeps the open document on failure. Subscribe to `viewer-error` for details (#1345). */
@@ -265,7 +270,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
         this.mountRt.lastLoaded = { source, options, boundSrc: this.src };
         this.emit("document-load", doc);
       },
-      emitError: (err) => this.emitError(err),
+      emitError: (err) => dispatchViewerError(this, this.locale, err),
     });
   }
   goToPage(pageNumber: number): void {
@@ -284,9 +289,6 @@ export class VellumViewerElement extends ViewerOptionsElement {
   }
   private emit(name: string, detail: unknown): void {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
-  }
-  private emitError(err: unknown): void {
-    dispatchViewerError(this, this.locale, err);
   }
   private resetCaches(): void {
     this.replyDrafts.clear();
@@ -332,11 +334,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     void this.annotations.syncFromEngine(this.engine).finally(() => this.requestUpdate());
   }
   private async runPageMutation(op: () => Promise<unknown>): Promise<void> {
-    await runViewerPageMutation(
-      op,
-      () => this.refreshAfterDocumentChange(),
-      (err) => this.emitError(err),
-    );
+    await runViewerPageMutation(op, () => this.refreshAfterDocumentChange(), this.emitError);
   }
   private triggerRerender(align?: "fit"): void {
     triggerViewerRerender(
@@ -369,7 +367,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     handleViewerHostKeyDown(ctx);
   }
   private emitMutation(promise: Promise<unknown>): void {
-    void promise.catch((err) => this.emitError(err)).finally(() => this.requestUpdate());
+    void promise.catch(this.emitError).finally(() => this.requestUpdate());
   }
   render() {
     const props = buildHostShellProps(

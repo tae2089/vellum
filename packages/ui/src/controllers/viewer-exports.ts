@@ -10,7 +10,7 @@ import { requestActionConfirmation } from "../components/action-confirmation.js"
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { canApplyRedactions, redactionSnapshot } from "./annotation-access.js";
-import { dispatchViewerError } from "./load-failure.js";
+import { dispatchOperationError } from "./load-failure.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
 export type ExportActions = Pick<
@@ -56,7 +56,7 @@ export class ViewerExports implements ReactiveController {
       send: (include: boolean) => void,
     ) => {
       void this.check(props, action, trigger, send).catch((error) =>
-        dispatchViewerError(this.host, this.host.locale, error),
+        dispatchOperationError(this.host, error),
       );
     };
     return {

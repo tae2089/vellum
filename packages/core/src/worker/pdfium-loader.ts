@@ -1,10 +1,12 @@
 import { VellumError } from "../errors.js";
 import { bytesToHex } from "../pdf-crypto.js";
 import { sha256Bytes } from "../pdf-sha.js";
+import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
+  onAbort?: (reason: unknown) => void;
   instantiateWasm?: (
     imports: WebAssembly.Imports,
     receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
@@ -45,12 +47,13 @@ export interface TrustedTypesPolicyLike {
   createScriptURL?(input: string): string;
 }
 
-type PdfiumEsmFactory = (config: PdfiumModuleConfig) => PdfiumModuleConfig | void;
+type PdfiumEsmFactory = (config: PdfiumModuleConfig) => unknown;
 
 export async function loadPdfiumModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
   trustedTypesPolicy?: TrustedTypesPolicyLike,
+  guard?: PdfWorkerGuard,
 ): Promise<PdfiumModule> {
   const rawUrl = `${wasmBaseUrl}/pdfium.mjs`;
   const expectedDigest = assetIntegrity?.["pdfium.mjs"] ?? assetIntegrity?.["pdfium.js"];
@@ -68,22 +71,29 @@ export async function loadPdfiumModule(
     default: PdfiumEsmFactory;
   };
 
+  guard?.assertActive();
   return new Promise<PdfiumModule>((resolve, reject) => {
     let moduleRef: PdfiumModuleConfig | null = null;
     const config: PdfiumModuleConfig = {
       locateFile: (file: string) => `${wasmBaseUrl}/${file}`,
       onRuntimeInitialized: () => {
-        const initialized = moduleRef as unknown as PdfiumModule;
-        initialized._FPDF_InitLibrary();
-        resolve(initialized);
+        try {
+          const raw = moduleRef as unknown as PdfiumModule;
+          const initialized = guard?.protect(raw) ?? raw;
+          initialized._FPDF_InitLibrary();
+          resolve(initialized);
+        } catch (error) {
+          reject(error);
+        }
       },
       onAbort: (reason: unknown) => {
+        guard?.onAbort();
         reject(new Error(`PDFium WASM aborted: ${String(reason)}`));
       },
     };
     moduleRef = config;
     try {
-      imported.default(config);
+      Promise.resolve(imported.default(config)).catch(reject);
     } catch (err) {
       reject(err);
     }
@@ -103,6 +113,7 @@ async function verifiedCoreAsset(base: string, name: string, digest: string) {
 export async function loadVellumCoreModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
+  guard?: PdfWorkerGuard,
 ): Promise<VellumCoreModule> {
   const expectedWasm = assetIntegrity?.["vellum_core.wasm"];
   const expectedEntry = assetIntegrity?.["vellum_core.mjs"];
@@ -119,14 +130,17 @@ export async function loadVellumCoreModule(
     : `${wasmBaseUrl}/vellum_core.mjs`;
   try {
     const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
-    return await imported.default({
+    guard?.assertActive();
+    const core = await imported.default({
       locateFile: (file) => `${wasmBaseUrl}/${file}`,
+      ...(guard && { onAbort: guard.onAbort }),
       // The deployed Emscripten factory supports instantiateWasm, not wasmBinary.
       // Pass the checked module itself so initialization never fetches it twice.
       instantiateWasm: compiled
         ? (imports, receive) => receive(new WebAssembly.Instance(compiled, imports), compiled)
         : undefined,
     });
+    return guard?.protect(core) ?? core;
   } finally {
     if (entry) URL.revokeObjectURL(entryUrl);
   }

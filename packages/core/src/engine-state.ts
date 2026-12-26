@@ -2,6 +2,7 @@ import type { RedactionRegion } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
 import type {
   DocumentAdapter,
+  DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
   SearchResult,
@@ -55,6 +56,10 @@ export function createInitialViewerState(): ViewerState {
     rotation: 0,
     crossOriginIsolated: typeof self !== "undefined" ? Boolean(self.crossOriginIsolated) : false,
   };
+}
+
+export function loadedState(document: DocumentInfo): Partial<ViewerState> {
+  return { ...createUnloadedStatePatch(), loaded: true, document };
 }
 
 export function createUnloadedStatePatch(

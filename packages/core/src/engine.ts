@@ -20,6 +20,7 @@ import {
   createInitialViewerState,
   createUnloadedStatePatch,
   findMatchingAdapter,
+  loadedState,
   snapshotEngineLoad,
 } from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
@@ -117,7 +118,13 @@ export class VellumEngine {
     const prevLoaded = this.state.loaded;
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
-    const opts = guardLoad(options, () => !this.isStaleRequest(reqId));
+    const opts = guardLoad(
+      options,
+      () => !this.isStaleRequest(reqId),
+      () => {
+        if (this.edits.active === reqId) this.setState({ errorCode: this.edits.pdfAborted() });
+      },
+    );
     try {
       const prog = await tryLoadProgressiveViaAdapter(adapters, source, opts, loadOptions);
       let docInfo: DocumentInfo;
@@ -146,24 +153,15 @@ export class VellumEngine {
       finishLoad(opts, true);
       this.activateAdapter(candidate);
       this.activeRoots = roots;
-      this.edits.resetDocument();
-      this.setState({
-        loaded: true,
-        loading: false,
-        loadProgress: null,
-        error: null,
-        errorCode: null,
-        document: docInfo,
-        currentPage: 1,
-        rotation: 0,
-      });
+      this.edits.resetDocument(reqId);
+      this.setState(loadedState(docInfo));
       return docInfo;
     } catch (err) {
       const vellumErr = toVellumError(err);
       if (this.isStaleRequest(reqId)) throw vellumErr;
       if (prevLoaded && prevAdapter) {
         this.activeAdapter = prevAdapter;
-        this.setState({ loading: false, loadProgress: null, error: null, errorCode: null });
+        this.setState({ loading: false, loadProgress: null, errorCode: this.edits.interruption });
       } else this.handleLoadFailure(vellumErr, candidate);
       throw vellumErr;
     } finally {
@@ -321,7 +319,8 @@ export class VellumEngine {
   }
 
   async saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array> {
-    return this.requirePageOp("saveDocument", "document saving").fn.call(this.requireAdapter(), o);
+    const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
+    return this.edits.save(fn.call(adapter, o), o?.includeAnnotations);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     const { signPdfBytes } = await import("./pdf-signing.js");
