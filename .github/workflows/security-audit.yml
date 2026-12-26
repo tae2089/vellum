@@ -29,11 +29,11 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # This job reads the lockfile without installing packages, so no pnpm store exists to cache.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
 
       - name: Run npm dependency audit (high+)
         run: pnpm audit --audit-level=high || true
