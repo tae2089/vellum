@@ -1,4 +1,9 @@
 import { isZipBuffer, listZipEntries } from "./adapters/office-zip.js";
+import {
+  readDocumentResponse,
+  resolveMaxDocumentBytes,
+  throwSizeLimitExceeded,
+} from "./document-response.js";
 import { VellumError } from "./errors.js";
 import {
   checkLocalRead,
@@ -17,26 +22,16 @@ import {
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 import { redactUrlForError } from "./url-policy.js";
 
+export {
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  resolveMaxDocumentBytes,
+  throwSizeLimitExceeded,
+} from "./document-response.js";
+
 const DEFAULT_RANGE_CHUNK_SIZE = 512 * 1024;
 const DEFAULT_RANGE_CONCURRENCY = 4;
-export const DEFAULT_MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-export function resolveMaxDocumentBytes(options?: LoadDocumentOptions): number {
-  const raw = options?.maxDocumentBytes;
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-    return Math.floor(raw);
-  }
-  return DEFAULT_MAX_DOCUMENT_BYTES;
-}
-
-export function throwSizeLimitExceeded(actualOrDeclared: number, maxBytes: number): never {
-  throw new VellumError(
-    "FETCH_FAILED",
-    `Document size (${actualOrDeclared} bytes) exceeds maximum allowed (${maxBytes} bytes).`,
-    { details: { sizeBytes: actualOrDeclared, maxDocumentBytes: maxBytes } },
-  );
-}
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
@@ -119,11 +114,11 @@ async function probeRangeHead(
   version: RangeVersion;
 } | null> {
   const head = await probeRange(fetch, urlStr, buildRequestInit(options));
-  if (!head || head.totalSize <= chunkSize) return null;
+  if (!head) return null;
   const { totalSize: total, version } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
   if (total > maxBytes) throwSizeLimitExceeded(total, maxBytes);
-  if (!version) return null;
+  if (!version || total <= chunkSize) return null;
   return {
     total,
     version,
@@ -148,14 +143,6 @@ function createLinkedAbort(callerSignal?: AbortSignal): {
   };
 }
 
-function buildRangeChunks(total: number, chunkSize: number): Array<{ start: number; end: number }> {
-  const chunks: Array<{ start: number; end: number }> = [];
-  for (let start = 0; start < total; start += chunkSize) {
-    chunks.push({ start, end: Math.min(start + chunkSize - 1, total - 1) });
-  }
-  return chunks;
-}
-
 async function fetchSingleRangeChunk(
   urlStr: string,
   options: LoadDocumentOptions | undefined,
@@ -175,7 +162,9 @@ async function fetchSingleRangeChunk(
     void rangeRes.body?.cancel().catch(() => {});
     return null;
   }
-  const data = new Uint8Array(await rangeRes.arrayBuffer());
+  const data = await readDocumentResponse(rangeRes, maxBytes, {
+    maxRangeBytes: chunk.end - chunk.start + 1,
+  });
   if (
     !matchesContentRange(
       rangeRes.headers.get("content-range"),
@@ -187,9 +176,6 @@ async function fetchSingleRangeChunk(
   ) {
     return null;
   }
-  if (chunk.start + data.byteLength > maxBytes) {
-    throwSizeLimitExceeded(chunk.start + data.byteLength, maxBytes);
-  }
   return data;
 }
 
@@ -198,15 +184,15 @@ async function tryRangeDownload(
   options: LoadDocumentOptions | undefined,
 ): Promise<LoadedDocumentSource | null> {
   if (options?.enableRangeStreaming === false) return null;
-  const chunkSize = options?.rangeChunkSize ?? DEFAULT_RANGE_CHUNK_SIZE;
-  if (chunkSize <= 0) return null;
+  const chunkSize = Math.floor(options?.rangeChunkSize ?? DEFAULT_RANGE_CHUNK_SIZE);
+  if (!Number.isFinite(chunkSize) || chunkSize <= 0) return null;
 
   const head = await probeRangeHead(urlStr, options, chunkSize);
   if (!head) return null;
   const { total, mimeType, contentDisposition, version } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
   const buffer = new Uint8Array(total);
-  const chunks = buildRangeChunks(total, chunkSize);
+  const chunkCount = Math.ceil(total / chunkSize);
   const concurrency = Math.max(
     1,
     Math.min(8, Math.floor(options?.rangeConcurrency ?? DEFAULT_RANGE_CONCURRENCY)),
@@ -225,9 +211,9 @@ async function tryRangeDownload(
   };
 
   const worker = async () => {
-    while (cursor < chunks.length && !controller.signal.aborted) {
-      const chunk = chunks[cursor++];
-      if (!chunk) break;
+    while (cursor < chunkCount && !controller.signal.aborted) {
+      const start = cursor++ * chunkSize;
+      const chunk = { start, end: Math.min(start + chunkSize, total) - 1 };
       try {
         const data = await fetchSingleRangeChunk(
           urlStr,
@@ -259,7 +245,7 @@ async function tryRangeDownload(
   };
 
   try {
-    await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(concurrency, chunkCount) }, worker));
   } finally {
     cleanup();
   }
@@ -275,54 +261,6 @@ async function tryRangeDownload(
     mimeType: resolveMimeType(mimeType, buffer),
     transferable: true,
   };
-}
-
-async function readChunksWithLimit(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  total: number | null,
-  maxBytes: number,
-  onProgress?: LoadDocumentOptions["onProgress"],
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    loaded += value.byteLength;
-    if (loaded > maxBytes) {
-      await reader.cancel?.().catch(() => undefined);
-      throwSizeLimitExceeded(loaded, maxBytes);
-    }
-    chunks.push(value);
-    onProgress?.({ loaded, total, ratio: total ? Math.min(loaded / total, 1) : null });
-  }
-  const combined = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return combined;
-}
-
-async function readStreamWithProgress(
-  res: Response,
-  options?: LoadDocumentOptions,
-): Promise<Uint8Array> {
-  const maxBytes = resolveMaxDocumentBytes(options);
-  const rawLen = Number(res.headers.get("content-length") ?? "0");
-  const total = Number.isFinite(rawLen) && rawLen > 0 ? Math.floor(rawLen) : null;
-  if (total !== null && total > maxBytes) {
-    throwSizeLimitExceeded(total, maxBytes);
-  }
-  if (!res.body || typeof res.body.getReader !== "function") {
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
-    options?.onProgress?.({ loaded: bytes.byteLength, total: total ?? bytes.byteLength, ratio: 1 });
-    return bytes;
-  }
-  return readChunksWithLimit(res.body.getReader(), total, maxBytes, options?.onProgress);
 }
 
 async function resolveLocalDocumentSource(
@@ -369,7 +307,9 @@ export async function resolveDocumentSource(
         { details: { status: res.status, url: safeUrl } },
       );
     }
-    const bytes = await readStreamWithProgress(res, options);
+    const bytes = await readDocumentResponse(res, resolveMaxDocumentBytes(options), {
+      onProgress: options?.onProgress,
+    });
     return {
       bytes,
       fileName: extractFileName(urlStr, res.headers.get("content-disposition")),

@@ -213,16 +213,8 @@ export class WorkerProgressiveController {
         stats: result.session.getStats(),
       };
     }
-    const bytes =
-      result.fallbackBytes ??
-      new Uint8Array(
-        await (
-          await fetch(request.url, { headers: request.headers, credentials: request.credentials })
-        ).arrayBuffer(),
-      );
-    if (epoch !== this.openEpoch) {
-      throw new VellumError("DOCUMENT_OPEN_FAILED", "Progressive document load was superseded.");
-    }
+    // Only open bytes obtained through the bounded progressive reader.
+    const bytes = result.fallbackBytes;
     // Open fallback bytes (closing old PDFium doc) BEFORE destroying prior avail callbacks (#876).
     const document = runtime.open(bytes, request.fileName, request.password);
     this.commit(null);

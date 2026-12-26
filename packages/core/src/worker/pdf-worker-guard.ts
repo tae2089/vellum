@@ -42,7 +42,25 @@ export class PdfWorkerGuard {
       this.abort(id);
       return;
     }
-    const { code, message } = toVellumError(error);
+    const { code, message, details } = toVellumError(error);
+    if (code === "FETCH_FAILED" && typeof details?.sizeBytes === "number") {
+      // Only send size counters. Other diagnostics may contain document information.
+      const { sizeBytes, maxDocumentBytes, maxRangeBytes } = details;
+      if (typeof maxDocumentBytes === "number") {
+        this.postMessage({
+          id,
+          ok: false,
+          code,
+          message,
+          details: { sizeBytes, maxDocumentBytes },
+        });
+        return;
+      }
+      if (typeof maxRangeBytes === "number") {
+        this.postMessage({ id, ok: false, code, message, details: { sizeBytes, maxRangeBytes } });
+        return;
+      }
+    }
     this.postMessage({ id, ok: false, code, message });
   }
 

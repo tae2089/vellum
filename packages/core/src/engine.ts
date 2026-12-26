@@ -310,7 +310,7 @@ export class VellumEngine {
       const guard = this.makeDocGuard();
       const merged = await pdfOps.runGuardedMergeDocument(
         this.requireAdapter(),
-        () => resolveDocumentSource(source),
+        () => resolveDocumentSource(source, { maxDocumentBytes: this.options.maxDocumentBytes }),
         guard,
       );
       guard("Merge result discarded because the active document changed.");

@@ -1,4 +1,8 @@
-import { throwSizeLimitExceeded } from "./document-loader.js";
+import {
+  readDocumentResponse,
+  resolveMaxDocumentBytes,
+  throwSizeLimitExceeded,
+} from "./document-response.js";
 import { VellumError } from "./errors.js";
 import {
   computeCachedByteRanges,
@@ -57,7 +61,7 @@ export class RangeChunkReader {
   private readonly url: string;
   private readonly chunkSize: number;
   private readonly maxCachedChunks: number;
-  private readonly maxDocumentBytes: number | null;
+  private readonly maxDocumentBytes: number;
   private readonly headers?: Record<string, string>;
   private readonly credentials?: RequestCredentials;
   private readonly signal?: AbortSignal;
@@ -86,12 +90,7 @@ export class RangeChunkReader {
       2,
       Math.floor(options.maxCachedChunks ?? DEFAULT_MAX_CACHED_CHUNKS),
     );
-    this.maxDocumentBytes =
-      typeof options.maxDocumentBytes === "number" &&
-      Number.isFinite(options.maxDocumentBytes) &&
-      options.maxDocumentBytes > 0
-        ? Math.floor(options.maxDocumentBytes)
-        : null;
+    this.maxDocumentBytes = resolveMaxDocumentBytes(options);
     this.headers = downloadHeaders(options.headers);
     this.credentials = options.credentials;
     this.signal = options.signal;
@@ -255,7 +254,7 @@ export class RangeChunkReader {
   }
 
   private assertWithinSizeLimit(sizeBytes: number): void {
-    if (this.maxDocumentBytes !== null && sizeBytes > this.maxDocumentBytes) {
+    if (sizeBytes > this.maxDocumentBytes) {
       throwSizeLimitExceeded(sizeBytes, this.maxDocumentBytes);
     }
   }
@@ -317,7 +316,9 @@ export class RangeChunkReader {
         details: { status: res.status, start, end, url: safeUrl },
       });
     }
-    const chunk = new Uint8Array(await res.arrayBuffer());
+    const chunk = await readDocumentResponse(res, this.maxDocumentBytes, {
+      maxRangeBytes: end - start + 1,
+    });
     this.assertGeneration(gen);
     const full = this.getFullFallbackBytes();
     if (full) return full.subarray(start, end + 1);
@@ -353,11 +354,9 @@ export class RangeChunkReader {
 
   private async readFullFallback(res: Response, gen: number) {
     const rawLen = Number(res.headers.get("content-length") ?? "0");
-    if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bytes = await readDocumentResponse(res, this.maxDocumentBytes);
     this.assertGeneration(gen);
     if (this.fullBuffer) return this.fullBuffer;
-    this.assertWithinSizeLimit(bytes.byteLength);
     const lengthChanged = bytes.byteLength !== this.totalSize;
     const encoding = res.headers.get("content-encoding")?.toLowerCase();
     const inconsistentLength =
