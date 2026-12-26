@@ -1,11 +1,22 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { parseIndexedColors, parseXlsxThemeSlots, resolveColorTag } from "./xlsx-colors.js";
+import {
+  parseIndexedColors,
+  parseXlsxGradientFill,
+  parseXlsxThemeSlots,
+  resolveColorTag,
+  resolvePatternFillColor,
+} from "./xlsx-colors.js";
 import {
   formatXlsxNumber as formatXlsxNumberImpl,
   formatXlsxNumberWithColor as formatXlsxNumberWithColorImpl,
   formatXlsxText as formatXlsxTextImpl,
 } from "./xlsx-numfmt.js";
-import type { XlsxBorderSide, XlsxCellBorders, XlsxDxfStyle } from "./xlsx-types.js";
+import type {
+  XlsxBorderSide,
+  XlsxCellBorders,
+  XlsxDxfStyle,
+  XlsxGradientFill,
+} from "./xlsx-types.js";
 
 export interface XlsxStyleInfo {
   bold?: boolean;
@@ -14,6 +25,7 @@ export interface XlsxStyleInfo {
   strike?: boolean;
   wrapText?: boolean;
   fill?: string;
+  gradientFill?: XlsxGradientFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
@@ -159,21 +171,33 @@ function parseFontEntry(body: string, themeSlots: string[], indexedColors: reado
   };
 }
 
+interface ParsedFillEntry {
+  fill?: string;
+  gradientFill?: XlsxGradientFill;
+}
+
 function parseFillEntry(
   body: string,
   themeSlots: string[],
   indexedColors: readonly string[],
-): string | undefined {
+): ParsedFillEntry {
   const pat = matchTagBlocks(body, "patternFill")[0];
-  if (!pat) return undefined;
-  const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
-  if (patType === "none" || (patType && patType !== "solid")) return undefined;
-  const fg = matchTagBlocks(pat.body, "fgColor")[0];
-  const bg = matchTagBlocks(pat.body, "bgColor")[0];
-  return (
-    resolveColorTag(fg?.header, themeSlots, indexedColors) ??
-    (patType === "solid" ? resolveColorTag(bg?.header, themeSlots, indexedColors) : undefined)
-  );
+  if (pat) {
+    const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
+    const fg = resolveColorTag(
+      matchTagBlocks(pat.body, "fgColor")[0]?.header,
+      themeSlots,
+      indexedColors,
+    );
+    const bg = resolveColorTag(
+      matchTagBlocks(pat.body, "bgColor")[0]?.header,
+      themeSlots,
+      indexedColors,
+    );
+    const color = resolvePatternFillColor(patType, fg, bg);
+    return color ? { fill: color } : {};
+  }
+  return parseXlsxGradientFill(body, themeSlots, indexedColors) ?? {};
 }
 
 function parseBorderSide(
@@ -229,7 +253,9 @@ function parseDxfs(
     const fontBlock = matchTagBlocks(dxf.body, "font")[0];
     const fillBlock = matchTagBlocks(dxf.body, "fill")[0];
     const font = fontBlock ? parseFontEntry(fontBlock.body, themeSlots, indexedColors) : undefined;
-    const fill = fillBlock ? parseFillEntry(fillBlock.body, themeSlots, indexedColors) : undefined;
+    const fill = fillBlock
+      ? parseFillEntry(fillBlock.body, themeSlots, indexedColors).fill
+      : undefined;
     const pat = fillBlock ? matchTagBlocks(fillBlock.body, "patternFill")[0] : undefined;
     const dxfBg = pat
       ? resolveColorTag(matchTagBlocks(pat.body, "bgColor")[0]?.header, themeSlots, indexedColors)
@@ -279,17 +305,18 @@ function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
 function buildXfStyle(
   xf: { header: string; body: string },
   fonts: ReturnType<typeof parseFontEntry>[],
-  fills: Array<string | undefined>,
+  fills: ParsedFillEntry[],
   borders: Array<XlsxCellBorders | undefined>,
 ): XlsxStyleInfo {
   const font = fonts[Number.parseInt(getXmlAttr(xf.header, "fontId") ?? "0", 10)];
-  const fill = fills[Number.parseInt(getXmlAttr(xf.header, "fillId") ?? "0", 10)];
+  const fillEntry = fills[Number.parseInt(getXmlAttr(xf.header, "fillId") ?? "0", 10)];
   const border = borders[Number.parseInt(getXmlAttr(xf.header, "borderId") ?? "0", 10)];
   const numFmtId = Number.parseInt(getXmlAttr(xf.header, "numFmtId") ?? "0", 10);
   return {
     ...buildFontFlags(font),
     ...parseXfAlignment(xf.body),
-    ...(fill ? { fill } : {}),
+    ...(fillEntry?.fill ? { fill: fillEntry.fill } : {}),
+    ...(fillEntry?.gradientFill ? { gradientFill: fillEntry.gradientFill } : {}),
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
   };

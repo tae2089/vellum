@@ -30,12 +30,13 @@ import {
   parseCellRef,
   parseColMeta,
   parseSheetMerges,
-  parseSheetViewFlags,
   parseWorkbookRels,
   resolveXlsxColWidth,
   toBandStyle,
 } from "./xlsx-cols.js";
+import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
+import { applyWorkbookSheetTables } from "./xlsx-tables.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
@@ -43,6 +44,7 @@ import { parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
 import {
   attachXlsxBandAndViewFlags,
   parseSharedStringRuns,
+  parseSheetViewFlags,
   parseXlsxCellBlock,
   recordXlsxRowMeta,
   unescapeOoxmlHex,
@@ -117,12 +119,6 @@ function parseWorksheetCells(
   return { rowIdx, maxRow, maxCol };
 }
 
-function resolveRowIndex(header: string, fallback: number): number {
-  const rAttr = getXmlAttr(header, "r");
-  const parsedR = rAttr ? Number.parseInt(rAttr, 10) : Number.NaN;
-  return Number.isFinite(parsedR) && parsedR > 0 ? parsedR - 1 : fallback;
-}
-
 function parseWorksheet(
   name: string,
   xml: string,
@@ -159,7 +155,8 @@ function parseWorksheet(
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
   let nextRow = 0;
   for (const rowBlock of matchTagBlocks(xml, "row")) {
-    const rowIdx = resolveRowIndex(rowBlock.header, nextRow);
+    const parsedR = Number.parseInt(getXmlAttr(rowBlock.header, "r") ?? "", 10);
+    const rowIdx = Number.isFinite(parsedR) && parsedR > 0 ? parsedR - 1 : nextRow;
     if (isTruthyXmlAttr(getXmlAttr(rowBlock.header, "hidden"))) {
       hiddenSummary.hiddenRowCount += 1;
       hiddenRows.add(rowIdx);
@@ -280,6 +277,23 @@ async function loadWorkbookSheets(
       sheetEntry.name,
       xml,
       parsed.sheet.cells,
+      budget,
+    );
+    await applyWorkbookSheetTables(
+      bytes,
+      entries,
+      sheetEntry.name,
+      xml,
+      parsed.sheet,
+      styles.themeSlots ?? [],
+      budget,
+    );
+    await applyWorkbookSheetComments(
+      bytes,
+      entries,
+      sheetEntry.name,
+      parsed.sheet,
+      warnings,
       budget,
     );
     warnings.push(...parsed.warnings);

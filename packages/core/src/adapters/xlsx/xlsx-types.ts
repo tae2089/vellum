@@ -17,8 +17,19 @@ export interface XlsxCellBorders {
   diagonalDown?: boolean;
 }
 
+export interface XlsxGradientFill {
+  degree: number;
+  stops: Array<{ position: number; color: string }>;
+}
+
+export interface XlsxCellComment {
+  author: string;
+  text: string;
+}
+
 export interface XlsxBandStyle {
   fill?: string;
+  gradientFill?: XlsxGradientFill;
   borders?: XlsxCellBorders;
 }
 
@@ -46,6 +57,7 @@ export interface XlsxCell {
   strike?: boolean;
   wrapText?: boolean;
   fill?: string;
+  gradientFill?: XlsxGradientFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
@@ -56,6 +68,7 @@ export interface XlsxCell {
   fontVertAlign?: "superscript" | "subscript";
   borders?: XlsxCellBorders;
   runs?: XlsxTextRun[];
+  comment?: XlsxCellComment;
   hyperlink?: string;
   hyperlinkLocation?: string;
   hyperlinkSheetIndex?: number;
@@ -120,6 +133,8 @@ export interface XlsxSheet {
   showGridLines?: boolean;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
+  defaultColWidth?: number;
+  defaultRowHeight?: number;
   rowStyles?: Map<number, XlsxBandStyle>;
   colStyles?: Map<number, XlsxBandStyle>;
   colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
