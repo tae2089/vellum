@@ -15,7 +15,7 @@ import {
   extractChartFromRun,
   extractImageFromRun,
   extractShapeFromRun,
-  parseFootnotesXml,
+  extractVmlImageFromRun,
 } from "./docx-notes.js";
 import {
   type DocxNumberingMap,
@@ -24,6 +24,7 @@ import {
   resolveDocxListMarker,
 } from "./docx-numbering.js";
 import {
+  type ParagraphFieldFrame,
   type ParagraphSegment,
   parseSingleRunBody,
   stripAlternateContentFallbacks,
@@ -31,9 +32,13 @@ import {
   stripHiddenRevisionBlocks,
 } from "./docx-run-parser.js";
 import {
+  buildOptionalDocxParts,
+  collectDocxImagePaths,
+  expandDocxAltChunks,
   parseBodySections,
   readDocxMediaAndCharts,
   resolveDocxMainPartPath,
+  resolvePageBackground,
 } from "./docx-sections.js";
 import {
   createParagraphFromMeta,
@@ -80,7 +85,8 @@ interface ParseContext {
 }
 
 function pushRunMediaAndShape(body: string, ctx: ParseContext, target: DocxBlock[]): boolean {
-  const img = extractImageFromRun(body, ctx.rels);
+  const img =
+    extractImageFromRun(body, ctx.rels) ?? extractVmlImageFromRun(body, ctx.rels, ctx.warnings);
   if (img) target.push(img);
   const chart = extractChartFromRun(body, ctx.rels, ctx.charts);
   if (chart) target.push(chart);
@@ -97,6 +103,7 @@ function parseRunItems(
   segments: ParagraphSegment[],
   preBreakExtras: DocxBlock[],
   postBreakExtras: DocxBlock[],
+  fieldState: ParagraphFieldFrame[],
 ): void {
   const getCurrentRuns = (): DocxRun[] => {
     const last = segments.at(-1);
@@ -119,7 +126,7 @@ function parseRunItems(
     const runBodyForText = hasShape
       ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
       : node.body;
-    parseSingleRunBody(runBodyForText, style, hyperlink, getCurrentRuns, segments);
+    parseSingleRunBody(runBodyForText, style, hyperlink, getCurrentRuns, segments, fieldState);
   }
 }
 
@@ -127,14 +134,26 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
   const segments: ParagraphSegment[] = [];
   const preBreakExtras: DocxBlock[] = [];
   const postBreakExtras: DocxBlock[] = [];
+  const fieldState: ParagraphFieldFrame[] = [];
   const cleanP = stripHiddenRevisionBlocks(stripAlternateContentFallbacks(pXml));
   const parseSlice = (slice: string, href?: string) =>
-    parseRunItems(slice, ctx, styleDef, href, segments, preBreakExtras, postBreakExtras);
+    parseRunItems(
+      slice,
+      ctx,
+      styleDef,
+      href,
+      segments,
+      preBreakExtras,
+      postBreakExtras,
+      fieldState,
+    );
   let cursor = 0;
   for (const link of matchTagBlocks(cleanP, "w:hyperlink")) {
     if (link.start > cursor) parseSlice(cleanP.slice(cursor, link.start));
     const rId = getXmlAttr(link.header, "r:id");
-    parseSlice(link.body, rId ? ctx.rels.get(rId)?.target : undefined);
+    const anchor = getXmlAttr(link.header, "w:anchor");
+    const href = rId ? ctx.rels.get(rId)?.target : anchor ? `#${anchor}` : undefined;
+    parseSlice(link.body, href);
     cursor = link.end;
   }
   if (cursor < cleanP.length) parseSlice(cleanP.slice(cursor));
@@ -277,26 +296,6 @@ async function readOptionalText(
   return entry ? readZipEntryText(bytes, entry, { budget }) : "";
 }
 
-function collectDocxImagePaths(blocks: DocxBlock[]): string[] {
-  return blocks.flatMap((blk) => {
-    if (blk.kind === "image") return [blk.mediaPath];
-    if (blk.kind !== "table") return [];
-    return blk.rows.flatMap((row) =>
-      row.flatMap((cell) =>
-        (cell.media ?? []).filter((m) => m.kind === "image").map((m) => m.mediaPath),
-      ),
-    );
-  });
-}
-
-function resolvePageBackground(docXml: string, settingsXml: string): string | undefined {
-  const bgColorRaw = getXmlAttr(matchTagBlocks(docXml, "w:background")[0]?.header ?? "", "w:color");
-  const showBg = settingsXml
-    ? resolveToggle(settingsXml, "w:displayBackgroundShape", false)
-    : false;
-  return showBg && bgColorRaw && /^[0-9a-fA-F]{6}$/.test(bgColorRaw) ? `#${bgColorRaw}` : undefined;
-}
-
 export async function parseDocxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -340,7 +339,8 @@ export async function parseDocxArchive(
     charts,
     warnings: [],
   };
-  const bodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
+  const rawBodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
+  const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const hasMultipleSections = matchTagBlocks(bodyXml, "w:sectPr").length > 1;
@@ -385,13 +385,5 @@ export async function parseDocxArchive(
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
     ...buildOptionalDocxParts(footnotesXml, endnotesXml, warnings),
-  };
-}
-
-function buildOptionalDocxParts(footnotesXml: string, endnotesXml: string, warnings: string[]) {
-  return {
-    ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
-    ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
-    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

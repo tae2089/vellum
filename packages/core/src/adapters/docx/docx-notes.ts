@@ -43,6 +43,51 @@ export function extractImageFromRun(
   };
 }
 
+function parseVmlStyleDimPt(style: string, prop: "width" | "height", fallback: number): number {
+  const m = new RegExp(`\\b${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)\\s*(pt|px|in|cm|mm)?`, "i").exec(
+    style,
+  );
+  if (!m?.[1]) return fallback;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return fallback;
+  const unit = (m[2] ?? "pt").toLowerCase();
+  if (unit === "in") return val * 72;
+  if (unit === "cm") return (val * 72) / 2.54;
+  if (unit === "mm") return (val * 72) / 25.4;
+  if (unit === "px") return val * 0.75;
+  return val;
+}
+
+/** Extracts legacy VML `<w:pict>` `<v:imagedata>` images or emits a warning (#1468). */
+export function extractVmlImageFromRun(
+  runXml: string,
+  rels: Map<string, DocxRelationship>,
+  warnings?: string[],
+): DocxImageBlock | null {
+  for (const pict of matchTagBlocks(runXml, "w:pict")) {
+    const imgTag = /<v:imagedata\b[^>]*>/i.exec(pict.body)?.[0];
+    if (imgTag) {
+      const rId = getXmlAttr(imgTag, "r:id") ?? getXmlAttr(imgTag, "o:relid");
+      const rel = rId ? rels.get(rId) : undefined;
+      if (rel) {
+        const shapeHeader = matchTagBlocks(pict.body, "v:shape")[0]?.header ?? "";
+        const style = getXmlAttr(shapeHeader, "style") ?? "";
+        return {
+          kind: "image",
+          mediaPath: resolveWordPath(rel.target),
+          widthPt: parseVmlStyleDimPt(style, "width", 180),
+          heightPt: parseVmlStyleDimPt(style, "height", 120),
+        };
+      }
+      warnings?.push("Unsupported legacy VML picture omitted.");
+      continue;
+    }
+    const hasTextbox = /<(?:v:textbox|w:txbxContent)\b/i.test(pict.body);
+    if (!hasTextbox) warnings?.push("Unsupported legacy VML picture omitted.");
+  }
+  return null;
+}
+
 export function extractChartFromRun(
   runXml: string,
   rels: Map<string, DocxRelationship>,

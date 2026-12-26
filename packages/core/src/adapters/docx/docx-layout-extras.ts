@@ -13,6 +13,7 @@ import type {
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
 
 function isSafeExternalUrl(url: string): boolean {
+  if (url.startsWith("#") && url.length > 1) return true;
   try {
     const parsed = new URL(url);
     return (
