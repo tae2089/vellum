@@ -1,5 +1,6 @@
-import { unavailableChecks } from "./compliance-coverage.js";
+import { unavailableChecks, unavailableComplianceReport } from "./compliance-coverage.js";
 import type { PdfComplianceCheckCode } from "./compliance-summary.js";
+import { scanComplianceTags } from "./compliance-tags.js";
 import { findBytesIndex, parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 
@@ -77,15 +78,6 @@ function hasEmbeddedFontStream(dictText: string): boolean {
   );
 }
 
-function extractDictWindow(text: string, keyPos: number): string {
-  const start = text.lastIndexOf("<<", keyPos);
-  const safeStart = start >= 0 ? start : Math.max(0, keyPos - 256);
-  const endLimit = Math.min(text.length, keyPos + 1024);
-  const closePos = text.indexOf(">>", keyPos);
-  const safeEnd = closePos >= 0 ? Math.min(endLimit, closePos + 2) : endLimit;
-  return text.slice(safeStart, safeEnd);
-}
-
 function extractXmlTagOrAttr(text: string, name: string): string | undefined {
   const attrPattern = `${name}="`;
   const attrIdx = text.indexOf(attrPattern);
@@ -123,7 +115,7 @@ function isType0WithResolvedDescendant(
 function checkFontObject(
   dictText: string,
   objMap: ReadonlyMap<number, string>,
-  visitedDescriptors: Set<number>,
+  visitedDescriptors: Map<number, boolean>,
 ): { isEmbedded: boolean } | null {
   if (!hasTypeName(dictText, "Font") || hasSubtypeName(dictText, "Type3")) return null;
   if (isType0WithResolvedDescendant(dictText, objMap)) return null;
@@ -131,9 +123,12 @@ function checkFontObject(
   const descRef = /\/FontDescriptor\s+(\d+)\s+\d+\s+R(?=$|[\s/<>[\]()])/.exec(dictText)?.[1];
   if (descRef) {
     const descNum = Number.parseInt(descRef, 10);
-    visitedDescriptors.add(descNum);
-    const descDict = objMap.get(descNum) ?? "";
-    return { isEmbedded: hasEmbeddedFontStream(descDict) };
+    let isEmbedded = visitedDescriptors.get(descNum);
+    if (isEmbedded === undefined) {
+      isEmbedded = hasEmbeddedFontStream(objMap.get(descNum) ?? "");
+      visitedDescriptors.set(descNum, isEmbedded);
+    }
+    return { isEmbedded };
   }
   const inlinePos = dictText.search(/\/FontDescriptor\s*<</);
   if (inlinePos >= 0) {
@@ -191,7 +186,7 @@ function checkFontEmbeddingFromMap(
   objMap: ReadonlyMap<number, string>,
   issues: PdfComplianceIssue[],
 ): [number, number] {
-  const visitedDescriptors = new Set<number>();
+  const visitedDescriptors = new Map<number, boolean>();
   let total = 0;
   let embedded = 0;
 
@@ -219,50 +214,6 @@ function checkFontEmbeddingFromMap(
   return [total, embedded];
 }
 
-function checkMarkInfo(text: string): boolean {
-  let from = 0;
-  const key = "/MarkInfo";
-  while (from < text.length) {
-    const pos = text.indexOf(key, from);
-    if (pos < 0) return false;
-    const win = extractDictWindow(text, pos);
-    const mpos = win.indexOf("/Marked");
-    if (mpos >= 0) {
-      const rest = win.slice(mpos + "/Marked".length).trimStart();
-      if (rest.startsWith("true")) return true;
-    }
-    from = pos + key.length;
-  }
-  return false;
-}
-
-function checkFigures(text: string, issues: PdfComplianceIssue[]): [number, number] {
-  let count = 0;
-  let missingAlt = 0;
-  let from = 0;
-  while (from < text.length) {
-    const pos = text.indexOf("/S", from);
-    if (pos < 0) break;
-    const rest = text.slice(pos + 2).trimStart();
-    if (rest.startsWith("/Figure") && isTokenBoundary(rest["/Figure".length])) {
-      count += 1;
-      if (!containsPdfName(extractDictWindow(text, pos), "/Alt")) {
-        missingAlt += 1;
-      }
-    }
-    from = pos + 2;
-  }
-  if (missingAlt > 0) {
-    issues.push({
-      profile: "pdf-ua",
-      severity: "error",
-      code: "PDFUA_FIGURE_MISSING_ALT",
-      message: `${missingAlt} of ${count} /Figure tag(s) lack /Alt text`,
-    });
-  }
-  return [count, missingAlt];
-}
-
 /**
  * Pure-TS fallback mirroring Rust `vellum_core::validate_pdf_compliance` for
  * environments where `vellum_core.wasm` is not initialized.
@@ -270,6 +221,8 @@ function checkFigures(text: string, issues: PdfComplianceIssue[]): [number, numb
 export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport {
   const objects = parseIndirectObjects(pdfBytes);
   const { dictText: text, xmpText, objMap } = collectComplianceSections(pdfBytes, objects);
+  const { limited, isMarked, figureCount, figureMissingAltCount } = scanComplianceTags(text);
+  if (limited) return unavailableComplianceReport();
   const xmlSource = xmpText || text;
   const issues: PdfComplianceIssue[] = [];
 
@@ -305,7 +258,6 @@ export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport
 
   const [fontDescriptorCount, embeddedFontCount] = checkFontEmbeddingFromMap(objMap, issues);
   const hasStructTreeRoot = containsPdfName(text, "/StructTreeRoot");
-  const isMarked = checkMarkInfo(text);
   const hasDocumentLang = containsPdfName(text, "/Lang");
 
   if (!hasStructTreeRoot) {
@@ -333,7 +285,14 @@ export function validatePdfCompliance(pdfBytes: Uint8Array): PdfComplianceReport
     });
   }
 
-  const [figureCount, figureMissingAltCount] = checkFigures(text, issues);
+  if (figureMissingAltCount > 0) {
+    issues.push({
+      profile: "pdf-ua",
+      severity: "error",
+      code: "PDFUA_FIGURE_MISSING_ALT",
+      message: `${figureMissingAltCount} of ${figureCount} /Figure tag(s) lack /Alt text`,
+    });
+  }
   const isPdfaCompliant = !issues.some((i) => i.profile === "pdf-a" && i.severity === "error");
   const isPdfuaCompliant = !issues.some((i) => i.profile === "pdf-ua" && i.severity === "error");
   const unavailable = unavailableChecks(pdfBytes, objects);

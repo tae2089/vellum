@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 mod compliance_fonts;
 #[path = "compliance_stream.rs"]
 mod compliance_stream;
+#[path = "compliance_tags.rs"]
+mod compliance_tags;
 
 use compliance_stream::{extract_dict_and_xmp_bytes, find_subslice};
 
@@ -31,7 +33,9 @@ pub struct ComplianceIssue {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Use struct update syntax with `..PdfComplianceReport::default()` to leave
+/// optional fields and collections empty when constructing reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PdfComplianceReport {
@@ -51,6 +55,9 @@ pub struct PdfComplianceReport {
     pub figure_count: usize,
     pub figure_missing_alt_count: usize,
     pub issues: Vec<ComplianceIssue>,
+    /// Checks for which the scanner could not obtain complete evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_checks: Vec<String>,
 }
 
 fn count_token(haystack: &[u8], needle: &[u8]) -> usize {
@@ -88,16 +95,6 @@ fn extract_xml_tag_or_attr(text: &str, name: &str) -> Option<String> {
     None
 }
 
-fn extract_dict_window(pdf: &[u8], key_pos: usize) -> &[u8] {
-    let start = pdf[..key_pos]
-        .windows(2)
-        .rposition(|w| w == b"<<")
-        .unwrap_or(key_pos.saturating_sub(256));
-    let end_limit = (key_pos + 1024).min(pdf.len());
-    let end = find_subslice(pdf, b">>", key_pos).map_or(end_limit, |pos| (pos + 2).min(end_limit));
-    &pdf[start..end]
-}
-
 fn is_token_boundary(byte: Option<u8>) -> bool {
     byte.is_none_or(|b| {
         b.is_ascii_whitespace() || matches!(b, b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')')
@@ -113,54 +110,6 @@ fn contains_pdf_name(slice: &[u8], name: &[u8]) -> bool {
         from = pos + name.len();
     }
     false
-}
-
-fn check_mark_info(pdf: &[u8]) -> bool {
-    let mut from = 0;
-    while let Some(pos) = find_subslice(pdf, b"/MarkInfo", from) {
-        let window = extract_dict_window(pdf, pos);
-        if let Some(mpos) = find_subslice(window, b"/Marked", 0) {
-            let rest = &window[mpos + b"/Marked".len()..];
-            let trimmed = rest.iter().copied().skip_while(u8::is_ascii_whitespace);
-            let word: Vec<u8> = trimmed.take(4).collect();
-            if word == b"true" {
-                return true;
-            }
-        }
-        from = pos + b"/MarkInfo".len();
-    }
-    false
-}
-
-fn check_figures(pdf: &[u8], issues: &mut Vec<ComplianceIssue>) -> (usize, usize) {
-    let mut figure_count = 0;
-    let mut missing_alt = 0;
-    let mut from = 0;
-    while let Some(pos) = find_subslice(pdf, b"/S", from) {
-        let mut cursor = pos + b"/S".len();
-        while cursor < pdf.len() && pdf[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if pdf[cursor..].starts_with(b"/Figure")
-            && is_token_boundary(pdf.get(cursor + b"/Figure".len()).copied())
-        {
-            figure_count += 1;
-            let window = extract_dict_window(pdf, pos);
-            if !contains_pdf_name(window, b"/Alt") {
-                missing_alt += 1;
-            }
-        }
-        from = pos + b"/S".len();
-    }
-    if missing_alt > 0 {
-        issues.push(ComplianceIssue {
-            profile: ComplianceProfile::PdfUa,
-            severity: ComplianceSeverity::Error,
-            code: "PDFUA_FIGURE_MISSING_ALT".to_string(),
-            message: format!("{missing_alt} of {figure_count} /Figure tag(s) lack /Alt text"),
-        });
-    }
-    (figure_count, missing_alt)
 }
 
 fn check_pdfa_metadata(
@@ -209,10 +158,15 @@ fn check_pdfa_metadata(
 
 fn check_pdfua_structure(
     pdf: &[u8],
+    tags: compliance_tags::Tags,
     issues: &mut Vec<ComplianceIssue>,
 ) -> (bool, bool, bool, usize, usize) {
     let has_struct_tree_root = contains_pdf_name(pdf, b"/StructTreeRoot");
-    let is_marked = check_mark_info(pdf);
+    let compliance_tags::Tags {
+        is_marked,
+        figure_count,
+        figure_missing_alt_count,
+    } = tags;
     let has_document_lang = contains_pdf_name(pdf, b"/Lang");
 
     if !has_struct_tree_root {
@@ -239,7 +193,16 @@ fn check_pdfua_structure(
             message: "Document catalog lacks /Lang natural language specification".to_string(),
         });
     }
-    let (figure_count, figure_missing_alt_count) = check_figures(pdf, issues);
+    if figure_missing_alt_count > 0 {
+        issues.push(ComplianceIssue {
+            profile: ComplianceProfile::PdfUa,
+            severity: ComplianceSeverity::Error,
+            code: "PDFUA_FIGURE_MISSING_ALT".to_string(),
+            message: format!(
+                "{figure_missing_alt_count} of {figure_count} /Figure tag(s) lack /Alt text"
+            ),
+        });
+    }
     (
         has_struct_tree_root,
         is_marked,
@@ -251,8 +214,26 @@ fn check_pdfua_structure(
 
 #[must_use]
 pub fn validate_pdf_compliance(pdf_bytes: &[u8]) -> PdfComplianceReport {
-    let mut issues = Vec::new();
     let (dict_bytes, xmp_bytes) = extract_dict_and_xmp_bytes(pdf_bytes);
+    let Some(tags) = compliance_tags::scan(&dict_bytes) else {
+        return PdfComplianceReport {
+            unavailable_checks: [
+                "PDFA_XMP",
+                "PDFA_ID",
+                "PDFA_OUTPUT_INTENTS",
+                "PDFA_FONT_EMBEDDING",
+                "PDFUA_STRUCTURE",
+                "PDFUA_MARKED",
+                "PDFUA_LANGUAGE",
+                "PDFUA_FIGURE_ALT",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            ..PdfComplianceReport::default()
+        };
+    };
+    let mut issues = Vec::new();
     let xml_slice = if xmp_bytes.is_empty() {
         dict_bytes.as_slice()
     } else {
@@ -270,7 +251,7 @@ pub fn validate_pdf_compliance(pdf_bytes: &[u8]) -> PdfComplianceReport {
         has_document_lang,
         figure_count,
         figure_missing_alt_count,
-    ) = check_pdfua_structure(&dict_bytes, &mut issues);
+    ) = check_pdfua_structure(&dict_bytes, tags, &mut issues);
 
     let archival_ok = !issues
         .iter()
@@ -294,5 +275,6 @@ pub fn validate_pdf_compliance(pdf_bytes: &[u8]) -> PdfComplianceReport {
         figure_count,
         figure_missing_alt_count,
         issues,
+        unavailable_checks: Vec::new(),
     }
 }

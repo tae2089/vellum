@@ -1,6 +1,6 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "../compliance.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
@@ -33,7 +33,15 @@ export function runWorkerValidateCompliance(
   core: VellumCoreModule | null,
   pdfBytes: Uint8Array,
 ): PdfComplianceReport {
-  if (core && typeof core._vellum_rs_validate_pdf_compliance === "function") {
+  // The native scanner reads physical definitions in file order. Delegate
+  // revisions and object streams to the SDK's object resolver instead.
+  if (
+    core &&
+    typeof core._vellum_rs_validate_pdf_compliance === "function" &&
+    !hasPdfByteToken(pdfBytes, "/Prev") &&
+    !hasPdfByteToken(pdfBytes, "/ObjStm") &&
+    !hasPdfByteToken(pdfBytes, "/XRef")
+  ) {
     return validatePdfComplianceViaRust(core, pdfBytes);
   }
   return validatePdfCompliance(pdfBytes);

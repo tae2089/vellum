@@ -357,3 +357,7 @@ Transparency flattening, color conversion, PDF/A-2b and PDF/A-3b conversion, tag
 Adding form fields, signing, appending DSS data, exporting searchable text, saving layer visibility, editing XFA data and converting XFA fields preserve the original title and author through a valid `/Info` reference in the final trailer. The reference can come from an earlier revision. Page labels and XFA data edits still refresh the second document ID. Check the document information before sharing edited copies.
 
 Incremental form, signature, DSS and OCR writers can now address objects from supported cross-reference and object streams. The original revision stays in the file. Incomplete stream indexes stop the edit. Page label edits and XFA conversion still require ordinary objects.
+
+## Rust compliance reports
+
+When constructing `vellum_core`'s `PdfComplianceReport` with a Rust struct literal, initialize the new `unavailable_checks` field with `Vec::new()` or use `..PdfComplianceReport::default()`. The JSON field `unavailableChecks` is omitted when empty. Reports without that field still deserialize. See the [scanner limits and Worker selection](PDF_COMPLIANCE.md#dictionary-limits-and-scanner-selection) for details.

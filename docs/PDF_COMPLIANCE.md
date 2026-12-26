@@ -40,3 +40,9 @@ Run this on the result of `await engine.validateCompliance()` or `validatePdfCom
 `counts` counts checks by status, once per check. `pdfa` and `pdfua` summarize their respective checks. `overall` combines both profiles. A failure takes precedence over an unknown. An unknown prevents a pass. Nonapplicable checks do not block a pass. For example, missing language evidence leaves the accessibility result unknown even when all other applicable checks pass.
 
 The legacy `isPdfaCompliant`, `isPdfuaCompliant`, `issues` and measurements remain available. The original booleans can be true when evidence is incomplete. Use the new summary for decisions involving partial reports. If your integration omitted a check but supplied a placeholder value, include its code in `unavailableChecks`. Old reports without this information cannot reliably distinguish a placeholder from a measurement.
+
+## Dictionary limits and scanner selection
+
+The tag scanner reads each outer dictionary once, including nested arrays and dictionaries. Each dictionary may occupy up to 1,048,576 bytes including its delimiters. The outer dictionary counts as level 1, and the maximum nesting level is 64. Exceeding either limit discards the partial results. All eight checks are `unknown`, both legacy compliance flags are false and the issue list is empty.
+
+Rebuild and deploy the matching `vellum_core.mjs` and `vellum_core.wasm` together to use the native checker in the dedicated Worker. Older builds without the export use the TypeScript implementation. The Worker also uses TypeScript for inputs containing `/Prev`, `/ObjStm` or `/XRef` because the native scanner reads physical object definitions, including earlier revisions. Use the SDK for these documents. The native Rust function alone does not resolve revisions.
