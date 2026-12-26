@@ -10,21 +10,21 @@ Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchma
 2. **Phase 38/39 Rust WASM Hot Paths Wired**: Connected `office-wasm-helpers.ts` and `binary-wasm-helpers.ts` into `xlsx`, `docx`, `pptx`, `document-diff`, `tiff`, `dicom`, `dxf`, and `pdf-crypto` with seamless TS fallback; `office-worker.ts` now registers both Office and Binary WASM bridges lazily via cached `initOfficeWasmOffThread()`.
 3. **100 MB+ Support & Memory Headroom**: Raised `-sMAXIMUM_MEMORY` in `native/build-wasm.sh` from `256 MiB` to **`512 MiB`**, added chunked `File.slice()` reader (`readBlobInChunks`, 4 MiB slices > 8 MiB), freed `ProgressivePdfLoader` chunk cache immediately after assembly, and exposed `maxDocumentBytes` across `EngineOptions`, `<vellum-viewer>` (`max-document-bytes`), React, and Vue.
 
-| Browser      | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU | Plain / Regex (ms) | 500p / 20.6 MB Heap (MB) | Local / Range TTFP (ms) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
-| ------------ | -------------: | ------------------: | --: | -----------------: | -----------------------: | ----------------------: | -----------------------------------------------------: |
-| **chromium** | **99** (←107)  | **7 / 10** (←8/10)  |   2 |              9 / 5 |       **22.03** / 37.77 | **83 / 88** (←116/106)  | **154 / 12 / 86 / 123 / 91** (←163/13/101/133/113)     |
-| **webkit**   | **111** (←162) | **15 / 23** (←21/31)|   2 |            19 / 16 |                n/a / n/a | **98 / 97** (←116/130)  | **114 / 17 / 82 / 178 / 80** (←139/20/98/213/94)       |
-| **firefox**  | **138** (←303) | **12 / 16** (←24/31)|   2 |              9 / 7 |                n/a / n/a | **119 / 119** (←149/195)| **147 / 16 / 93 / 180 / 112** (←167/20/130/199/129)    |
+| Browser      | 500p TTFP (ms) |  Jump Avg / P95 (ms) | LRU | Plain / Regex (ms) | 500p / 20.6 MB Heap (MB) |  Local / Range TTFP (ms) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
+| ------------ | -------------: | -------------------: | --: | -----------------: | -----------------------: | -----------------------: | -----------------------------------------------------: |
+| **chromium** |  **99** (←107) |   **7 / 10** (←8/10) |   2 |              9 / 5 |        **22.03** / 37.77 |   **83 / 88** (←116/106) |     **154 / 12 / 86 / 123 / 91** (←163/13/101/133/113) |
+| **webkit**   | **111** (←162) | **15 / 23** (←21/31) |   2 |            19 / 16 |                n/a / n/a |   **98 / 97** (←116/130) |       **114 / 17 / 82 / 178 / 80** (←139/20/98/213/94) |
+| **firefox**  | **138** (←303) | **12 / 16** (←24/31) |   2 |              9 / 7 |                n/a / n/a | **119 / 119** (←149/195) |    **147 / 16 / 93 / 180 / 112** (←167/20/130/199/129) |
 
 ### 109.88 MB High-Res PDF Stress Benchmark (HTTP 206 Range, `maxDocumentBytes: 256 MiB`)
 
 Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILED")`. With `maxDocumentBytes: 256 MiB`:
 
-| Browser      | Range TTFP (ms) | Jump (ms) | Heap Open / After Ops (MB) | `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
-| ------------ | --------------: | --------: | -------------------------: | -----------------------------------------------------: |
-| **chromium** | **142** (←263)  | **2 / 2** | **132.56 / 132.56** (0 leak)| **465 / 185 / 432 / 615 / 434** (←818/218/582/704/484) |
-| **webkit**   | **142** (←359)  | **3 / 7** |                        n/a | **438 / 80 / 425 / 886 / 447** (←540/114/488/1010/518) |
-| **firefox**  | **252** (←487)  | **4 / 5** |                        n/a | **575 / 195 / 602 / 927 / 526** (←976/211/841/1181/671)|
+| Browser      | Range TTFP (ms) | Jump (ms) |   Heap Open / After Ops (MB) |  `save` / `verify` / `compliance` / `opt` / `pdfa` (ms) |
+| ------------ | --------------: | --------: | ---------------------------: | ------------------------------------------------------: |
+| **chromium** |  **142** (←263) | **2 / 2** | **132.56 / 132.56** (0 leak) |  **465 / 185 / 432 / 615 / 434** (←818/218/582/704/484) |
+| **webkit**   |  **142** (←359) | **3 / 7** |                          n/a |  **438 / 80 / 425 / 886 / 447** (←540/114/488/1010/518) |
+| **firefox**  |  **252** (←487) | **4 / 5** |                          n/a | **575 / 195 / 602 / 927 / 526** (←976/211/841/1181/671) |
 
 ### Office Benchmarks (`pnpm bench:office` & 120k-cell XLSX)
 
