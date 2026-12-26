@@ -20,7 +20,7 @@ export interface ProgressivePdfStats {
 
 export interface ProgressiveOpenParams {
   url: string;
-  fileName: string;
+  fileName?: string;
   password?: string;
   chunkSize?: number;
   maxDocumentBytes?: number;
@@ -95,8 +95,8 @@ export class ProgressivePdfSession {
     pdfium: PdfiumModule,
     params: ProgressiveOpenParams,
   ): Promise<
-    | { ok: true; session: ProgressivePdfSession; docHandle: number }
-    | { ok: false; fallbackBytes: Uint8Array }
+    | { ok: true; session: ProgressivePdfSession; docHandle: number; contentDisposition?: string }
+    | { ok: false; fallbackBytes: Uint8Array; contentDisposition?: string }
   > {
     const chunkSize = Math.max(4096, Math.floor(params.chunkSize ?? 256 * 1024));
     const loader = new ProgressivePdfLoader({
@@ -107,12 +107,18 @@ export class ProgressivePdfSession {
       credentials: params.credentials,
       fetchImpl: params.fetchImpl,
     });
+    const disposition = () => loader.getResponseMeta().contentDisposition ?? undefined;
+    const fallback = async () => ({
+      ok: false as const,
+      fallbackBytes: await loader.materializeAll(),
+      contentDisposition: disposition(),
+    });
     let session: ProgressivePdfSession | undefined;
     let opened = false;
     try {
       const initState = await loader.init();
       if (!initState.rangeSupported || initState.totalBytes <= 0) {
-        return { ok: false, fallbackBytes: await loader.materializeAll() };
+        return await fallback();
       }
       const avail = createPdfiumAvailSession(pdfium, {
         fileLength: initState.totalBytes,
@@ -120,7 +126,7 @@ export class ProgressivePdfSession {
         readCachedSlice: (off, sz) => loader.readCachedSlice(off, sz),
       });
       if (!avail) {
-        return { ok: false, fallbackBytes: await loader.materializeAll() };
+        return await fallback();
       }
       session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
       const ready = await session.fetchUntilReady(
@@ -131,11 +137,10 @@ export class ProgressivePdfSession {
         if (docHandle) {
           loader.pinVersion();
           opened = true;
-          return { ok: true, session, docHandle };
+          return { ok: true, session, docHandle, contentDisposition: disposition() };
         }
       }
-      const fallbackBytes = loader.getFullFallbackBytes() ?? (await loader.materializeAll());
-      return { ok: false, fallbackBytes };
+      return await fallback();
     } finally {
       // Only an opened document takes ownership of the availability callbacks.
       if (!opened) {

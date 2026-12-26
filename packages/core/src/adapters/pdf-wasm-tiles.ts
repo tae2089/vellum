@@ -31,7 +31,7 @@ export async function runPdfWasmProgressiveLoad(
   check?.();
   const { document: docInfo } = await workerClient.openProgressive({
     url,
-    fileName: options.fileName ?? (url.split("/").pop() || "document.pdf"),
+    fileName: options.fileName,
     password: options.password,
     chunkSize: options.chunkSize,
     maxDocumentBytes: options.maxDocumentBytes,

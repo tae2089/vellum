@@ -36,7 +36,7 @@ export type WorkerRequest =
       id: number;
       type: "openProgressive";
       url: string;
-      fileName: string;
+      fileName?: string;
       password?: string;
       chunkSize?: number;
       maxDocumentBytes?: number;

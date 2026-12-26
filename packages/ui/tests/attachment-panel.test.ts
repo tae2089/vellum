@@ -1,6 +1,9 @@
 import type { PdfAttachment } from "@vellum/core";
-import { describe, expect, it } from "vitest";
-import { renderAttachmentList } from "../src/components/attachment-panel.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  renderAttachmentList,
+  triggerAttachmentDownload,
+} from "../src/components/attachment-panel.js";
 
 function renderToString(tpl: unknown): string {
   if (!tpl || typeof tpl !== "object" || !("strings" in tpl) || !("values" in tpl)) return "";
@@ -40,5 +43,45 @@ describe("attachment-panel", () => {
     expect(html).toContain("2.0 KB");
     expect(html).toContain("Q4 numbers");
     expect(html).toContain("Download");
+  });
+
+  it("keeps PDF and CSV names distinct in the list and in the download attribute (#1372)", () => {
+    const items: PdfAttachment[] = [".pdf", ".csv"].map((suffix, i) => ({
+      id: `att-${i}`,
+      fileName: `${"a".repeat(121)}\u202E${suffix}`,
+      mimeType: i === 0 ? "application/pdf" : "text/csv",
+      size: 1,
+      description: "",
+      data: new Uint8Array([1]),
+      compressed: false,
+    }));
+    const html = renderToString(renderAttachmentList(items, () => undefined));
+    const names: string[] = [];
+    vi.useFakeTimers();
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        style: {},
+        download: "",
+        click() {
+          names.push(this.download);
+        },
+      }),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+    });
+    try {
+      for (const item of items) expect(triggerAttachmentDownload(item)).toBe(true);
+      const base = `${"a".repeat(115)}…`;
+      expect(names).toEqual([`${base}.pdf`, `${base}.csv`]);
+      expect(html).not.toContain("\u202E");
+      for (const name of names) {
+        expect(html).toContain(`title=${name}`);
+        expect(html).toContain(`aria-label="Download ${name}"`);
+        expect(html).toContain(`data-ext=${name.slice(-4)}`);
+      }
+    } finally {
+      vi.runAllTimers();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
