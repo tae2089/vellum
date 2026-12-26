@@ -1,18 +1,7 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
 import type { DxfBlockDef, RawDxfItem } from "./dxf-parser.js";
 import type { EntityFields } from "./dxf-scanner.js";
-
-function cleanMtext(raw: string): string {
-  return raw
-    .replace(/\\p[^;]*;/g, "")
-    .replace(/\\P/g, " ")
-    .replace(/\\[A-Za-z][^;]*;/g, "")
-    .replace(/[{}]/g, "")
-    .replace(/%%d/gi, "°")
-    .replace(/%%c/gi, "Ø")
-    .replace(/%%p/gi, "±")
-    .trim();
-}
+import { cleanDxfText, cleanMtext, resolveMtextAttachment } from "./dxf-text.js";
 
 function buildTextProps(f: EntityFields, text: string) {
   const isMtext = f.kind === "MTEXT";
@@ -20,7 +9,9 @@ function buildTextProps(f: EntityFields, text: string) {
     isMtext && f.hasPt2 && (Math.abs(f.x2) > 1e-6 || Math.abs(f.y2) > 1e-6)
       ? (Math.atan2(f.y2, f.x2) * 180) / Math.PI
       : f.startDeg;
-  const hasAlignPt = !isMtext && f.hasPt2 && (f.hAlign !== 0 || f.vAlign !== 0);
+  // MTEXT code 71 is attachment point (1..9); code 72 is drawing direction, not alignment (#1492).
+  const align = isMtext ? resolveMtextAttachment(f.rows) : { hAlign: f.hAlign, vAlign: f.vAlign };
+  const hasAlignPt = !isMtext && f.hasPt2 && (align.hAlign !== 0 || align.vAlign !== 0);
   return {
     kind: "text" as const,
     x: hasAlignPt ? f.x2 : f.x1,
@@ -28,8 +19,8 @@ function buildTextProps(f: EntityFields, text: string) {
     height: f.hasR && f.r > 0 ? f.r : 12,
     text,
     ...(Math.abs(rotationDeg) > 1e-6 ? { rotationDeg } : {}),
-    ...(f.hAlign !== 0 ? { hAlign: f.hAlign } : {}),
-    ...(f.vAlign !== 0 ? { vAlign: f.vAlign } : {}),
+    ...(align.hAlign !== 0 ? { hAlign: align.hAlign } : {}),
+    ...(align.vAlign !== 0 ? { vAlign: align.vAlign } : {}),
     ...(f.hasColor ? { colorIndex: f.colorIndex } : {}),
   };
 }
@@ -75,7 +66,8 @@ export function buildDimensionItems(
   blocks: ReadonlyMap<string, DxfBlockDef>,
   withMeta: <T extends object>(base: T) => T,
 ): RawDxfItem[] {
-  if (f.name && blocks.has(f.name)) {
+  const blockKey = f.name ? f.name.toUpperCase() : "";
+  if (f.name && (blocks.has(blockKey) || blocks.has(f.name))) {
     return [
       withMeta({
         kind: "insert" as const,
@@ -100,7 +92,7 @@ export function buildDimensionItems(
   items.push(withMeta({ kind: "line" as const, x1: p1x, y1: p1y, x2: p1x, y2: dimY }));
   items.push(withMeta({ kind: "line" as const, x1: p2x, y1: p2y, x2: p2x, y2: dimY }));
   items.push(withMeta({ kind: "line" as const, x1: p1x, y1: dimY, x2: p2x, y2: dimY }));
-  const label = f.text && f.text !== "<>" ? f.text : dist.toFixed(dist < 10 ? 2 : 1);
+  const label = f.text && f.text !== "<>" ? cleanMtext(f.text) : dist.toFixed(dist < 10 ? 2 : 1);
   const tx = f.hasPt2 ? f.x2 : (p1x + p2x) / 2;
   const ty = f.hasPt2 ? f.y2 : dimY;
   items.push(
@@ -155,7 +147,7 @@ export function buildEntityFromFields(f: EntityFields): RawDxfItem | null {
       });
     }
     case "TEXT":
-      return withMeta(buildTextProps(f, f.text));
+      return withMeta(buildTextProps(f, cleanDxfText(f.text)));
     case "MTEXT":
       return withMeta(buildTextProps(f, cleanMtext(f.textChunks.join(""))));
     case "INSERT":
@@ -172,9 +164,17 @@ export function applyDxfNumericCode(
   intVal: number,
 ): void {
   if (Number.isFinite(intVal)) {
+    if (code === 60) {
+      f.isInvisible = intVal !== 0;
+      return;
+    }
     if (code === 62) {
       f.colorIndex = intVal;
       f.hasColor = true;
+      return;
+    }
+    if (code === 67) {
+      f.inPaperSpace = intVal !== 0;
       return;
     }
     if (code === 70) {

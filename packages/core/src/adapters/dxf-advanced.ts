@@ -116,6 +116,14 @@ function applyCommonMetaCode(header: EntityFields, code: number, raw: string): b
     }
     return true;
   }
+  if (code === 60) {
+    header.isInvisible = Number.parseInt(raw.trim(), 10) !== 0;
+    return true;
+  }
+  if (code === 67) {
+    header.inPaperSpace = Number.parseInt(raw.trim(), 10) !== 0;
+    return true;
+  }
   return false;
 }
 
