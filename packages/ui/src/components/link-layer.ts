@@ -23,6 +23,17 @@ export interface LinkLayerOptions {
   onExternalLinkClick?: (detail: ExternalLinkClickDetail, event: Event) => boolean | undefined;
 }
 
+/** Retain a live policy for clicks that occur between a property change and Lit's next render. */
+export function viewerLinkOptions(host: {
+  allowedLinkDomains?: readonly string[];
+}): LinkLayerOptions {
+  return {
+    get allowedDomains() {
+      return host.allowedLinkDomains;
+    },
+  };
+}
+
 function linkStyle(link: PageLink, rotation: Rotation): string {
   const { left, top, width, height } = rotateNormalizedRect(link.rect, rotation);
   return [
@@ -54,7 +65,11 @@ function handleExternalClick(link: PageLink, event: Event, options?: LinkLayerOp
       return;
     }
   }
-  if (options?.onExternalLinkClick?.(detail, event) === false) {
+  // A host can also change the policy while handling the cancelable event.
+  if (
+    options?.onExternalLinkClick?.(detail, event) === false ||
+    !isAllowedExternalDomain(uri, options?.allowedDomains)
+  ) {
     event.preventDefault();
   }
 }
@@ -97,6 +112,9 @@ export function renderLinkLayer(
               aria-label=${link.uri}
               style=${linkStyle(link, rotation)}
               @click=${(e: Event) => handleExternalClick(link, e, options)}
+              @auxclick=${(e: MouseEvent) => {
+                if (e.button === 1) handleExternalClick(link, e, options);
+              }}
             ></a>
           `;
         }

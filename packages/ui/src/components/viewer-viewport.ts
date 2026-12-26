@@ -15,7 +15,7 @@ import type { AnnotationController } from "../controllers/annotation-controller.
 import type { SearchController } from "../controllers/search-controller.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
-import { renderLinkLayer } from "./link-layer.js";
+import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
 import type { ViewMode } from "./viewer-toolbar.js";
@@ -36,6 +36,7 @@ export interface ViewerViewportProps {
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   pageLinks: Map<number, PageLink[]>;
+  linkOptions?: LinkLayerOptions;
   viewMode: ViewMode;
   onGoToPage: (pageNumber: number) => void;
   onFormFieldChange: FormFieldChangeHandler;
@@ -281,7 +282,7 @@ export function renderViewerViewport(
             st.rotation,
           )}
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation)}
-          ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage)}
+          ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage, props.linkOptions)}
           ${renderFormLayer(
             pageFormFields.get(page.pageIndex),
             st.rotation,

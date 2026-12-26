@@ -19,6 +19,7 @@ import type { SearchController } from "../controllers/search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
+import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
 import { renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
@@ -69,6 +70,7 @@ export interface ViewerShellProps {
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   pageLinks: Map<number, PageLink[]>;
+  linkOptions?: LinkLayerOptions;
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
@@ -318,6 +320,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           pageTexts: props.pageTexts,
           pageFormFields: props.pageFormFields,
           pageLinks: props.pageLinks,
+          linkOptions: props.linkOptions,
           viewMode: props.viewMode,
           onGoToPage: props.onGoToPage,
           onFormFieldChange: props.onFormFieldChange,

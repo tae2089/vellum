@@ -74,7 +74,15 @@ document.body.append(workspace);
 workspace.addTab("Report", "/sample.pdf");
 ```
 
-Use `disabledElements` (`disabled-elements` in HTML) to hide toolbar actions. The host still controls file access and authorization. The workspace forwards `allowedLinkDomains` (`allowed-link-domains`) to both viewers. Link navigation behavior is tracked in [#1624](https://github.com/tae2089/vellum/issues/1624).
+Use `disabledElements` (`disabled-elements` in HTML) to hide toolbar actions. The host still controls file access and authorization.
+
+### External PDF links
+
+Set `allowedLinkDomains` on a viewer or workspace, including the React and Vue wrappers. Use hostnames such as `["example.com", "docs.example.org"]`, or `allowed-link-domains="example.com,docs.example.org"` in HTML. The workspace applies the list to both panes. Replace it to update links on the open document without reloading.
+
+- Omitting the option, passing `[]` or setting an empty attribute leaves the domain filter off. The scheme check still applies.
+- A nonempty list limits HTTP and HTTPS links to those hosts and their subdomains, ignoring case. The viewer removes disallowed clickable areas. The underlying PDF text stays visible. Links inside the document and `mailto:` or `tel:` links are unaffected.
+- Listen for `vellum-external-link` and call `event.preventDefault()` to cancel an allowed external navigation. The event includes the original URI and zero-based page index. The filter governs the viewer's link controls. The PDF and the original links returned by the SDK remain unchanged.
 
 ### Resetting a workspace on account change
 
