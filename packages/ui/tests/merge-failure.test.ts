@@ -1,0 +1,77 @@
+import { type DocumentAdapter, type DocumentInfo, VellumError } from "@vellum/core";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { VellumViewerElement } from "../src/vellum-viewer.js";
+
+function documentInfo(pageCount: number): DocumentInfo {
+  return {
+    title: "sample.pdf",
+    mimeType: "application/pdf",
+    pageCount,
+    pages: Array.from({ length: pageCount }, (_, pageIndex) => ({
+      pageIndex,
+      width: 600,
+      height: 800,
+      rotation: 0,
+    })),
+    outline: [],
+  };
+}
+
+async function openViewer() {
+  const viewer = new VellumViewerElement();
+  viewer.initEngine();
+  const engine = viewer.getEngine();
+  onTestFinished(() => engine.dispose());
+
+  // Keep the real viewer, engine subscription and mutation handling active.
+  const original = documentInfo(1);
+  const mergeDocument = vi.fn<NonNullable<DocumentAdapter["mergeDocument"]>>();
+  const listAnnotations = vi.fn(async () => []);
+  engine.registerAdapter({
+    id: "merge-test",
+    canHandle: () => true,
+    load: async () => original,
+    renderPage: async () => {},
+    mergeDocument,
+    listAnnotations,
+    dispose: () => {},
+  });
+  await engine.load(new Uint8Array([1]));
+  const onError = vi.fn<(event: Event) => void>();
+  viewer.addEventListener("viewer-error", onError);
+  return { viewer, original, mergeDocument, listAnnotations, onError };
+}
+
+describe("viewer.mergeDocument (#1262)", () => {
+  it.each([
+    {
+      code: "PAGE_OPERATION_FAILED",
+      error: new VellumError("PAGE_OPERATION_FAILED", "Merge failed"),
+    },
+    { code: "UNKNOWN", error: new Error("Adapter failed") },
+  ])("rejects with the original error and emits one $code event", async ({ code, error }) => {
+    const { viewer, original, mergeDocument, listAnnotations, onError } = await openViewer();
+    mergeDocument.mockRejectedValueOnce(error);
+
+    await expect(viewer.mergeDocument(new Uint8Array([2]))).rejects.toBe(error);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0]).toMatchObject({ detail: { code, message: error.message } });
+    expect(viewer.viewerState.document).toBe(original);
+    expect(viewer.getEngine().isDocumentDirty()).toBe(false);
+    expect(listAnnotations).not.toHaveBeenCalled();
+  });
+
+  it("resolves after updating the document and starting one annotation refresh", async () => {
+    const { viewer, mergeDocument, listAnnotations, onError } = await openViewer();
+    const merged = documentInfo(2);
+    mergeDocument.mockResolvedValueOnce(merged);
+
+    await expect(viewer.mergeDocument(new Uint8Array([2]))).resolves.toBeUndefined();
+
+    expect(viewer.viewerState.document).toBe(merged);
+    expect(viewer.getEngine().isDocumentDirty()).toBe(true);
+    expect(listAnnotations).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

@@ -234,6 +234,7 @@ export class VellumViewerElement extends LitElement {
   async extractPages(pageIndices: number[]): Promise<Uint8Array> {
     return this.engine.extractPages(pageIndices);
   }
+  /** On failure, emits viewer-error once and rejects with the original error. */
   async mergeDocument(source: DocumentSource): Promise<void> {
     await this.runPageMutation(() => this.engine.mergeDocument(source));
   }
