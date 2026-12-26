@@ -3,6 +3,7 @@
 use std::os::raw::c_char;
 
 use vellum_core::analyze_pdf_gc;
+use vellum_core::dicom_rle::decode_dicom_rle_frame;
 use vellum_core::image_ops::{bilinear_downsample, unfilter_png_rows};
 use vellum_core::zlib_inflate::{inflate_raw, zlib_inflate};
 
@@ -116,6 +117,30 @@ pub unsafe extern "C" fn vellum_rs_unfilter_png_rows(
     }
     let raw = unsafe { std::slice::from_raw_parts(raw_ptr, raw_len) };
     match unfilter_png_rows(raw, width, height, channels) {
+        Ok(out) => alloc_out_bytes(out, out_len),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Decodes an encapsulated DICOM RLE Lossless (`1.2.840.10008.1.2.5`) frame in Rust WASM.
+///
+/// # Safety
+/// `rle_ptr` must be valid for `rle_len` bytes; `out_len` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_decode_dicom_rle_frame(
+    rle_ptr: *const u8,
+    rle_len: usize,
+    width: usize,
+    height: usize,
+    bits_allocated: usize,
+    samples_per_pixel: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if rle_ptr.is_null() || out_len.is_null() || rle_len < 64 {
+        return std::ptr::null_mut();
+    }
+    let rle = unsafe { std::slice::from_raw_parts(rle_ptr, rle_len) };
+    match decode_dicom_rle_frame(rle, width, height, bits_allocated, samples_per_pixel) {
         Ok(out) => alloc_out_bytes(out, out_len),
         Err(_) => std::ptr::null_mut(),
     }

@@ -4,6 +4,7 @@ mod cms_parse;
 pub mod cms_verify;
 pub mod compliance;
 pub mod content_stream;
+pub mod dicom_rle;
 pub mod document;
 pub mod dxf_stream;
 pub mod history;
