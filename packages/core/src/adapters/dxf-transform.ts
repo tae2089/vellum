@@ -33,13 +33,20 @@ function tessellateArcAffine(
   return pts;
 }
 
+function ellipseSpan(startParam: number, endParam: number): number {
+  let span = endParam - startParam;
+  if (Math.abs(span) >= Math.PI * 2 - 1e-3) return Math.PI * 2;
+  while (span <= 0) span += Math.PI * 2;
+  return span;
+}
+
 function tessellateEllipseAffine(
   e: Extract<DxfEntity, { kind: "ellipse" }>,
   m: Affine2D,
 ): DxfPoint[] {
   const minorX = -e.majorY * e.ratio;
   const minorY = e.majorX * e.ratio;
-  const span = e.endParam > e.startParam ? e.endParam - e.startParam : Math.PI * 2;
+  const span = ellipseSpan(e.startParam, e.endParam);
   const closed = Math.abs(span - Math.PI * 2) < 1e-3;
   const steps = Math.max(16, Math.min(64, Math.ceil((span / (Math.PI * 2)) * 36)));
   const limit = closed ? steps : steps + 1;
@@ -67,14 +74,15 @@ function transformTextEntity(
   withMeta: <T extends object>(base: T) => T,
 ): DxfEntity {
   const pt = applyAffine(m, e.x, e.y);
-  const nextRot = e.rotationDeg !== undefined ? transformAngle(e.rotationDeg, m) : undefined;
+  // Always transform angle (including omitted 0°) so rotated INSERT matches direct placement (#1196).
+  const nextRot = transformAngle(e.rotationDeg ?? 0, m);
   return withMeta({
     kind: "text" as const,
     x: pt.x,
     y: pt.y,
     height: e.height * syMag,
     text: e.text,
-    ...(nextRot !== undefined ? { rotationDeg: nextRot } : {}),
+    ...(Math.abs(nextRot) > 1e-6 && Math.abs(nextRot - 360) > 1e-6 ? { rotationDeg: nextRot } : {}),
     ...(e.hAlign !== undefined ? { hAlign: e.hAlign } : {}),
     ...(e.vAlign !== undefined ? { vAlign: e.vAlign } : {}),
   });
@@ -97,7 +105,7 @@ function transformCurveEntity(
       Math.abs(m.tx) < 1e-9 &&
       Math.abs(m.ty) < 1e-9;
     if (isIdentity) return withMeta({ ...e });
-    const span = e.endParam > e.startParam ? e.endParam - e.startParam : Math.PI * 2;
+    const span = ellipseSpan(e.startParam, e.endParam);
     return withMeta({
       kind: "lwpolyline" as const,
       points: tessellateEllipseAffine(e, m),
@@ -164,14 +172,11 @@ function transformEntity(
     });
   }
   if (e.kind === "text") return transformTextEntity(e, m, syMag, withMeta);
-  return transformCurveEntity(
-    e,
-    m,
-    sxMag,
-    Math.abs(sxMag - syMag) <= 1e-3,
-    m.a * m.d - m.b * m.c,
-    withMeta,
-  );
+  // Require both orthogonal columns and relative scale equality (#1193, #1194).
+  const dot = Math.abs(m.a * m.c + m.b * m.d);
+  const isOrthogonal = dot <= sxMag * syMag * 1e-4;
+  const uniform = isOrthogonal && Math.abs(sxMag - syMag) <= Math.max(sxMag, syMag, 1e-12) * 1e-4;
+  return transformCurveEntity(e, m, sxMag, uniform, m.a * m.d - m.b * m.c, withMeta);
 }
 
 function expandArrayInsert(
