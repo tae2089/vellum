@@ -99,6 +99,9 @@ try {
 - Requests made before `sandbox-ready` wait in order. The frame serializes open,
   save and print. Listen for `sandbox-document-loaded` or `sandbox-error` and
   compare `event.detail.requestId` with the ID returned by `loadDocumentBytes`.
+  Treat IDs as opaque values. Each viewer has its own sequence, which continues
+  across frame replacements. A viewer accepts events only from its current frame,
+  including when another viewer uses the same origin and URL.
   Printing has no completion response. A print request cannot confirm physical output.
 - Save returns a `Promise<Uint8Array>`. A matching frame error, removing the host
   element or changing the frame URL rejects it immediately. If only the receiver

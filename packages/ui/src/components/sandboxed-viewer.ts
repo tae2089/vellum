@@ -14,10 +14,18 @@ import {
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { createRef, type Ref, ref } from "lit/directives/ref.js";
 
 const HEADER = { channel: "vellum-sandbox", version: SANDBOX_PROTOCOL_VERSION } as const;
 const DEFAULT_TIMEOUT = 30_000;
 const MAX_PENDING = 64;
+let nextViewerId = 1;
+
+interface FrameTarget {
+  src: string;
+  origin: string;
+  frame: Ref<HTMLIFrameElement>;
+}
 
 interface SaveResult {
   resolve: (bytes: Uint8Array) => void;
@@ -63,11 +71,16 @@ export class VellumSandboxedViewerElement extends LitElement {
   @property({ type: Number, attribute: "save-timeout-ms" }) saveTimeoutMs = DEFAULT_TIMEOUT;
   @property({ type: String }) locale: VellumLocale = "en";
 
-  private target: { src: string; origin: string } | null = null;
+  private target: FrameTarget | null = null;
   private ready = false;
   private disconnected = false;
+  private readonly viewerId = nextViewerId++;
   private reqCounter = 1;
   private readonly pending = new Map<string, Pending>();
+
+  private nextId(kind: "req" | "save" | "print"): string {
+    return `${kind}-${this.viewerId}-${this.reqCounter++}`;
+  }
 
   private failure(code: VellumErrorCode): VellumError {
     return new VellumError(code, formatErrorMessage(code, this.locale));
@@ -110,7 +123,8 @@ export class VellumSandboxedViewerElement extends LitElement {
     const src = frameUrl(this.sandboxSrc, this.sandboxOrigin);
     if (this.target?.src === src) return;
     this.resetFrame();
-    if (src) this.target = { src, origin: new URL(src).origin };
+    // A new target must never refer to the previous iframe, even before Lit commits.
+    if (src) this.target = { src, origin: new URL(src).origin, frame: createRef() };
   }
 
   protected override willUpdate(): void {
@@ -136,7 +150,14 @@ export class VellumSandboxedViewerElement extends LitElement {
   }
 
   private get frameWindow(): Window | null {
-    return this.renderRoot.querySelector("iframe")?.contentWindow ?? null;
+    const frame = this.target?.frame.value;
+    if (
+      !frame?.isConnected ||
+      frame.getRootNode() !== this.renderRoot ||
+      frame.src !== this.target?.src
+    )
+      return null;
+    return frame.contentWindow;
   }
 
   private readonly onMessage = (event: MessageEvent): void => {
@@ -220,7 +241,7 @@ export class VellumSandboxedViewerElement extends LitElement {
     password?: string,
   ): string {
     if (bytes.byteLength > DEFAULT_MAX_DOCUMENT_BYTES) throw this.failure("SANDBOX_REQUEST_FAILED");
-    const requestId = `req-${this.reqCounter++}`;
+    const requestId = this.nextId("req");
     this.enqueue({
       ...HEADER,
       type: "load-document",
@@ -239,7 +260,7 @@ export class VellumSandboxedViewerElement extends LitElement {
         {
           ...HEADER,
           type: "save-document",
-          requestId: `save-${this.reqCounter++}`,
+          requestId: this.nextId("save"),
           scrubMetadata,
         },
         { resolve, reject },
@@ -248,7 +269,7 @@ export class VellumSandboxedViewerElement extends LitElement {
   }
 
   requestPrint(): void {
-    this.enqueue({ ...HEADER, type: "print-request", requestId: `print-${this.reqCounter++}` });
+    this.enqueue({ ...HEADER, type: "print-request", requestId: this.nextId("print") });
   }
 
   override render(): unknown {
@@ -256,6 +277,7 @@ export class VellumSandboxedViewerElement extends LitElement {
     return keyed(
       this.target,
       html`<iframe
+      ${ref(this.target.frame)}
       title="Vellum Sandboxed Document Viewer"
       sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
       allow="cross-origin-isolated"
