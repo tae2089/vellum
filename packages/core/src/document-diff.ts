@@ -29,7 +29,10 @@ export interface VisualDiffResult {
   heatmap: Uint8ClampedArray;
 }
 
-import { diffTextLinesWithFallback } from "./adapters/binary-wasm-helpers.js";
+import {
+  diffRgbaBuffersWithFallback,
+  diffTextLinesWithFallback,
+} from "./adapters/binary-wasm-helpers.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
 
 const MAX_LCS_CELLS = 250_000;
@@ -284,38 +287,40 @@ export function diffRgbaBuffers(
   const safeH = Math.max(0, Math.floor(height));
   const totalPixels = safeW * safeH;
   const threshold = Math.max(0, Math.min(255, Math.floor(options.threshold ?? 16)));
-  const heatmap = new Uint8ClampedArray(totalPixels * 4);
-  let changedPixels = 0;
+  return diffRgbaBuffersWithFallback(before, after, safeW, safeH, threshold, () => {
+    const heatmap = new Uint8ClampedArray(totalPixels * 4);
+    let changedPixels = 0;
 
-  for (let p = 0; p < totalPixels; p++) {
-    const idx = p * 4;
-    if (isPixelChanged(before, after, idx, threshold)) {
-      changedPixels += 1;
-      heatmap[idx] = 220;
-      heatmap[idx + 1] = 38;
-      heatmap[idx + 2] = 38;
-      heatmap[idx + 3] = 220;
-    } else {
-      const r = after[idx] ?? 255;
-      const g = after[idx + 1] ?? 255;
-      const b = after[idx + 2] ?? 255;
-      const lum = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
-      const muted = Math.round(lum + (255 - lum) * 0.55);
-      heatmap[idx] = muted;
-      heatmap[idx + 1] = muted;
-      heatmap[idx + 2] = muted;
-      heatmap[idx + 3] = 255;
+    for (let p = 0; p < totalPixels; p++) {
+      const idx = p * 4;
+      if (isPixelChanged(before, after, idx, threshold)) {
+        changedPixels += 1;
+        heatmap[idx] = 220;
+        heatmap[idx + 1] = 38;
+        heatmap[idx + 2] = 38;
+        heatmap[idx + 3] = 220;
+      } else {
+        const r = after[idx] ?? 255;
+        const g = after[idx + 1] ?? 255;
+        const b = after[idx + 2] ?? 255;
+        const lum = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
+        const muted = Math.round(lum + (255 - lum) * 0.55);
+        heatmap[idx] = muted;
+        heatmap[idx + 1] = muted;
+        heatmap[idx + 2] = muted;
+        heatmap[idx + 3] = 255;
+      }
     }
-  }
 
-  return {
-    width: safeW,
-    height: safeH,
-    changedPixels,
-    totalPixels,
-    changeRatio: totalPixels === 0 ? 0 : changedPixels / totalPixels,
-    heatmap,
-  };
+    return {
+      width: safeW,
+      height: safeH,
+      changedPixels,
+      totalPixels,
+      changeRatio: totalPixels === 0 ? 0 : changedPixels / totalPixels,
+      heatmap,
+    };
+  });
 }
 
 export interface TextDiffSummary {

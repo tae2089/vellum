@@ -113,6 +113,38 @@ pub unsafe extern "C" fn vellum_rs_diff_rgba_json(
     }
 }
 
+/// Computes RGBA visual diff and returns the raw RGBA heatmap buffer directly.
+/// Writes changed pixel count (`u32`) to `out_changed` and byte length to `out_len`.
+///
+/// # Safety
+/// `before_ptr` and `after_ptr` must point to `width * height * 4` bytes; out pointers writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_diff_rgba_heatmap(
+    before_ptr: *const u8,
+    after_ptr: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    threshold: u8,
+    out_changed: *mut u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if before_ptr.is_null() || after_ptr.is_null() || out_changed.is_null() || out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let before = unsafe { std::slice::from_raw_parts(before_ptr, len) };
+    let after = unsafe { std::slice::from_raw_parts(after_ptr, len) };
+    match diff_rgba_buffers(before, after, width, height, threshold) {
+        Ok(d) => {
+            unsafe {
+                *out_changed = u32::try_from(d.summary.changed_pixels).unwrap_or(u32::MAX);
+            }
+            alloc_out_bytes(d.heatmap, out_len)
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Runs linear-space Hirschberg LCS text diff and returns JSON `TextDiffReport`.
 ///
 /// # Safety
