@@ -10,17 +10,6 @@ import type {
   SignatureVerifyOptions,
 } from "./types.js";
 
-export function assertEngineDocCurrent(
-  isStale: () => boolean,
-  getActiveAdapter: () => DocumentAdapter | null,
-  expectedAdapter: DocumentAdapter | null,
-  message: string,
-): void {
-  if (isStale() || getActiveAdapter() !== expectedAdapter) {
-    throw new VellumError("PAGE_OPERATION_FAILED", message);
-  }
-}
-
 export async function runGuardedEnginePageOp<K extends "deletePage" | "rotatePage" | "movePage">(
   adapter: DocumentAdapter,
   key: K,

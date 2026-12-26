@@ -1,4 +1,9 @@
-import { sanitizeDisplayName } from "@vellum/core";
+import {
+  type DocumentInfo,
+  sanitizeDisplayName,
+  type VellumEngine,
+  VellumError,
+} from "@vellum/core";
 
 export function buildSavedFileName(title?: string): string {
   const cleaned = title ? sanitizeDisplayName(title) : "";
@@ -63,15 +68,59 @@ export async function runExtractPage(
   await runPdfSave(host, () => extract([pageIndex]), `${base}-p${pageIndex + 1}.pdf`, onError);
 }
 
+// A native file chooser can outlive a document replacement and a Lit rerender.
+const targets = new WeakMap<HTMLInputElement, WeakRef<DocumentInfo>>();
+
+export function pickViewerFile(
+  root: DocumentFragment | HTMLElement,
+  selector: string,
+  engine: VellumEngine,
+) {
+  const input = root.querySelector<HTMLInputElement>(selector);
+  if (!input) return;
+  if (selector !== "#file-picker") {
+    const { document, loading } = engine.getState();
+    if (!document || loading) return;
+    targets.set(input, new WeakRef(document));
+  }
+  input.click();
+}
+
+interface EditTarget {
+  engine: VellumEngine;
+  emitError(error: unknown): void;
+}
+
+function currentTarget(host: EditTarget, target: DocumentInfo | null | undefined) {
+  const state = host.engine.getState();
+  if (target && state.loaded && state.document === target) return !state.loading;
+  host.emitError(
+    new VellumError("PAGE_OPERATION_FAILED", "File discarded: active document changed."),
+  );
+  return false;
+}
+
+export function takeEditFile(event: Event, host: EditTarget) {
+  const input = event.target as HTMLInputElement;
+  const target = targets.get(input);
+  targets.delete(input);
+  const file = takeSelectedFile(event);
+  if (!file || (target && !currentTarget(host, target.deref()))) return null;
+  return file;
+}
+
 export function readSelectedTextFile(
   event: Event,
+  host: EditTarget,
   onText: (text: string) => unknown,
-  onError: (err: unknown) => void,
 ): void {
-  const file = takeSelectedFile(event);
+  const file = takeEditFile(event, host);
   if (!file) return;
+  const target = host.engine.getState().document;
   void file
     .text()
-    .then((text) => onText(text))
-    .catch(onError);
+    .then((text) => {
+      if (currentTarget(host, target)) return onText(text);
+    })
+    .catch((error) => host.emitError(error));
 }

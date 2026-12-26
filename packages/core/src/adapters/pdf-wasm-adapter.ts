@@ -4,6 +4,7 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
+import { runDocumentEdit } from "../document-edit.js";
 import { VellumError } from "../errors.js";
 import { TileLruCache, type TileScheduleOptions, type ViewportBounds } from "../tile-scheduler.js";
 import type {
@@ -32,6 +33,8 @@ import {
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
 import { WorkerDocumentLoad } from "./worker-document-load.js";
+
+type PdfEdit<T> = (worker: PdfWorkerClient) => Promise<T>;
 
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "pdf-wasm";
@@ -232,33 +235,40 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.search(query, options);
   }
 
-  async addAnnotation(annotation: Annotation): Promise<string> {
+  private async edit<T>(run: PdfEdit<T>, publish?: (result: T) => void) {
     this.ensureLoaded();
-    return this.workerClient.addAnnotation(annotation);
+    const generation = this.requests.generation;
+    return runDocumentEdit(
+      () => generation === this.requests.generation,
+      async (current) => {
+        const result = await run(this.workerClient);
+        if (current()) publish?.(result);
+        return result;
+      },
+    );
+  }
+
+  async addAnnotation(annotation: Annotation): Promise<string> {
+    return this.edit((worker) => worker.addAnnotation(annotation));
   }
   async removeAnnotation(id: string): Promise<boolean> {
-    this.ensureLoaded();
-    return this.workerClient.removeAnnotation(id);
+    return this.edit((worker) => worker.removeAnnotation(id));
   }
   async updateAnnotation(annotation: Annotation): Promise<boolean> {
-    this.ensureLoaded();
-    return this.workerClient.updateAnnotation(annotation);
+    return this.edit((worker) => worker.updateAnnotation(annotation));
   }
   async clearAnnotations(): Promise<boolean> {
-    this.ensureLoaded();
-    return this.workerClient.clearAnnotations();
+    return this.edit((worker) => worker.clearAnnotations());
   }
   async listAnnotations(): Promise<Annotation[]> {
     this.ensureLoaded();
     return this.workerClient.listAnnotations();
   }
   async undo(): Promise<boolean> {
-    this.ensureLoaded();
-    return this.workerClient.undo();
+    return this.edit((worker) => worker.undo());
   }
   async redo(): Promise<boolean> {
-    this.ensureLoaded();
-    return this.workerClient.redo();
+    return this.edit((worker) => worker.redo());
   }
   async getHistoryState(): Promise<AnnotationHistoryState> {
     this.ensureLoaded();
@@ -269,25 +279,18 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.exportXfdf();
   }
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
-    this.ensureLoaded();
-    return this.workerClient.importXfdf(xfdf, options);
+    return this.edit((worker) => worker.importXfdf(xfdf, options));
   }
   async exportAnnotationsJson(): Promise<string> {
     this.ensureLoaded();
     return this.workerClient.exportAnnotationsJson();
   }
 
-  private async editPages(
-    edit: (worker: PdfWorkerClient) => Promise<DocumentInfo>,
-  ): Promise<DocumentInfo> {
-    this.ensureLoaded();
-    const generation = this.requests.generation;
-    const docInfo = await edit(this.workerClient);
-    if (generation === this.requests.generation) {
+  private editPages(edit: PdfEdit<DocumentInfo>) {
+    return this.edit(edit, (docInfo) => {
       this.pages = docInfo.pages;
       this.invalidateTiles();
-    }
-    return docInfo;
+    });
   }
 
   deletePage(pageIndex: number) {
@@ -325,10 +328,12 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     annotIndex: number,
     value: string | boolean,
   ): Promise<boolean> {
-    this.ensureLoaded();
-    const ok = await this.workerClient.setFormFieldValue(pageIndex, annotIndex, value);
-    if (ok) this.invalidateTiles();
-    return ok;
+    return this.edit(
+      (worker) => worker.setFormFieldValue(pageIndex, annotIndex, value),
+      (ok) => {
+        if (ok) this.invalidateTiles();
+      },
+    );
   }
 
   async getPageLinks(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]> {
@@ -345,17 +350,18 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.extractPages(pageIndices);
   }
 
-  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
-    this.ensureLoaded();
-    await this.workerClient.setLayerVisibility(hiddenObjNums);
-    this.invalidateTiles();
+  setLayerVisibility(hidden: number[]) {
+    return this.edit(
+      (worker) => worker.setLayerVisibility(hidden),
+      () => this.invalidateTiles(),
+    );
   }
 
-  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    this.ensureLoaded();
-    const result = await this.workerClient.applyRedactions(regions);
-    this.invalidateTiles();
-    return result;
+  applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+    return this.edit(
+      (worker) => worker.applyRedactions(regions),
+      () => this.invalidateTiles(),
+    );
   }
 
   async verifySignatures(

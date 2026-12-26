@@ -32,6 +32,7 @@ export function handleViewerAnnotStart(
   requestUpdate: () => void,
   pressure?: number,
 ): void {
+  if (viewerState?.loading || annotations.permissions.readOnly) return;
   const note = annotations.startDraft(
     pageIndex,
     point,

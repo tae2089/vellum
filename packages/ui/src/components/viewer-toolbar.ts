@@ -82,6 +82,7 @@ function makeShowCheck(rule?: ReadonlySet<string> | ((id: string) => boolean)) {
 function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolean) {
   const { viewerState, messages, sidebarOpen } = props;
   const isPdf = viewerState?.document?.mimeType === "application/pdf";
+  const editDisabled = !isPdf || props.permissions?.canModify === false;
   return html`
     <div class="toolbar-group">
       ${
@@ -100,7 +101,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       />
       ${
         show("merge") && !props.readOnly
-          ? html`<button data-action="merge-pdf" ?disabled=${!isPdf || props.permissions?.canModify === false} @click=${props.onMergePdfClick}>
+          ? html`<button data-action="merge-pdf" ?disabled=${editDisabled} @click=${props.onMergePdfClick}>
               ${messages.mergePdf}
             </button>`
           : nothing
@@ -108,6 +109,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       <input
         id="merge-picker"
         type="file"
+        ?disabled=${editDisabled || props.readOnly}
         accept=".pdf,application/pdf"
         @change=${props.onMergePdfFile}
       />
@@ -120,7 +122,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       }
       ${
         show("flatten") && !props.readOnly
-          ? html`<button data-action="flatten-pdf" ?disabled=${!isPdf || props.permissions?.canModify === false} @click=${(event: MouseEvent) => props.onFlattenPdf(event.currentTarget as HTMLButtonElement)}>
+          ? html`<button data-action="flatten-pdf" ?disabled=${editDisabled} @click=${(event: MouseEvent) => props.onFlattenPdf(event.currentTarget as HTMLButtonElement)}>
               ${messages.flattenPdf}
             </button>`
           : nothing
@@ -202,7 +204,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
           ? html`<vellum-tools-hub
               .messages=${messages}
               .layers=${props.pdfLayers ?? []}
-              .layersReadOnly=${props.permissions?.canModify === false}
+              .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}
               .attachments=${props.pdfAttachments ?? []}
               .encryptStatus=${props.encryptStatus ?? ""}
               .encryptError=${props.encryptError ?? ""}

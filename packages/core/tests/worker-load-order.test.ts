@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HwpWasmDocumentAdapter } from "../src/adapters/hwp-adapter.js";
 import { PdfWasmDocumentAdapter } from "../src/adapters/pdf-wasm-adapter.js";
+import { VellumError } from "../src/errors.js";
 import type { DocumentInfo } from "../src/types.js";
 import { HwpWorkerClient } from "../src/worker/hwp-worker-client.js";
 import { PdfWorkerClient } from "../src/worker/worker-client.js";
@@ -173,3 +174,76 @@ it("discards a delayed HWP SVG before it resizes the new document canvas", async
   expect(canvas.width).toBe(450);
   expect(canvas.getContext).not.toHaveBeenCalled();
 });
+
+it.each(["success", "failure"])(
+  "rejects late PDF edit responses (%s) without invalidating the replacement's tiles (#1714)",
+  async (outcome) => {
+    const { adapter, open, assertCurrent } = fixture("pdf");
+    if (!(adapter instanceof PdfWasmDocumentAdapter)) throw new Error("expected PDF");
+    const replacement = deferred<DocumentInfo>();
+    open.mockResolvedValueOnce(old).mockReturnValueOnce(replacement.promise);
+    await adapter.load(source("first.pdf"), {});
+    const opening = adapter.load(source("second.pdf"), {});
+
+    const gate = deferred<void>();
+    const response = gate.promise.then(() => {
+      if (outcome === "failure") throw new VellumError("DOCUMENT_NOT_LOADED", "Worker disposed");
+    });
+    const client = PdfWorkerClient.prototype;
+    const remove = vi.spyOn(client, "removeAnnotation").mockReturnValue(response.then(() => true));
+    const rotate = vi.spyOn(client, "rotatePage").mockReturnValue(response.then(() => old));
+    const form = vi
+      .spyOn(client, "setFormFieldValue")
+      .mockResolvedValue(true)
+      .mockReturnValueOnce(response.then(() => true));
+    const layers = vi.spyOn(client, "setLayerVisibility").mockReturnValue(response);
+    const redact = vi
+      .spyOn(client, "applyRedactions")
+      .mockReturnValue(
+        response.then(() => ({ pagesModified: 1, removedObjects: 1, appliedRegions: 1 })),
+      );
+    const pending = Promise.allSettled([
+      adapter.removeAnnotation("fixture"),
+      adapter.rotatePage(0, 90),
+      adapter.setFormFieldValue(0, 0, true),
+      adapter.setLayerVisibility([1]),
+      adapter.applyRedactions([{ pageIndex: 0, rect: { x: 0, y: 0, width: 0.1, height: 0.1 } }]),
+    ]);
+    for (const edit of [remove, rotate, form, layers, redact]) {
+      expect(edit.mock.contexts[0]).toBe(open.mock.contexts[0]);
+    }
+    replacement.resolve(current);
+    await opening;
+
+    const tile = vi.spyOn(client, "renderTile").mockResolvedValue({
+      width: 64,
+      height: 64,
+      pixels: new Uint8ClampedArray(64 * 64 * 4),
+    });
+    const canvas = { style: {}, getContext: () => null } as unknown as HTMLCanvasElement;
+    const paint = () =>
+      adapter.renderPageTiles(
+        0,
+        canvas,
+        { scrollLeft: 0, scrollTop: 0, width: 64, height: 64 },
+        { scale: 3, devicePixelRatio: 1, overscan: 0, tileSize: 64 },
+      );
+    await paint();
+    expect(adapter.tileCacheSize).toBe(1);
+    expect(tile.mock.contexts[0]).toBe(open.mock.contexts[1]);
+    gate.resolve();
+    for (const result of await pending) {
+      if (result.status !== "rejected") throw new Error("Obsolete edit succeeded");
+      expect(result.reason).toBeInstanceOf(VellumError);
+      expect(result.reason.code).toBe("PAGE_OPERATION_FAILED");
+    }
+    await assertCurrent(open.mock.contexts[1]);
+    expect(adapter.tileCacheSize).toBe(1);
+    await paint();
+    expect(tile).toHaveBeenCalledTimes(1);
+    await expect(adapter.setFormFieldValue(0, 0, true)).resolves.toBe(true);
+    expect(form.mock.contexts[1]).toBe(open.mock.contexts[1]);
+    expect(adapter.tileCacheSize).toBe(0);
+    adapter.dispose();
+  },
+);

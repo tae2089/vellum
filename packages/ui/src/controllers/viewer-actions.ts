@@ -14,7 +14,7 @@ import {
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
-import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js";
+import { dispatchXfdfExport, pickViewerFile, runExtractPage, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
 import { viewerPermissions } from "./viewer-permissions.js";
@@ -180,24 +180,32 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.getViewerState()?.document?.title,
       ctx.emitError,
     );
-  const applyLayers = (nextLayers: PdfLayer[]) => {
-    if (!viewerPermissions(ctx.host).canModify) return;
-    const prevLayers = ctx.getPdfLayers?.() ?? [];
+  // Every change publishes a new array. A later failure must skip rejected optimistic states.
+  const rejectedLayers = new WeakMap<PdfLayer[], PdfLayer[]>();
+  const applyLayers = async (nextLayers: PdfLayer[]) => {
+    if (editBlocked()) return;
+    const engine = ctx.getEngine();
+    const generation = engine.getDocumentGeneration();
+    const current = () =>
+      ctx.getEngine() === engine && engine.getDocumentGeneration() === generation;
+    let prevLayers = ctx.getPdfLayers?.() ?? [];
     ctx.patch({ pdfLayers: nextLayers });
     ctx.requestUpdate();
     const hiddenObjNums = nextLayers.filter((l) => !l.visible).map((l) => l.objNum);
-    void ctx
-      .getEngine()
-      .setLayerVisibility(hiddenObjNums)
-      .then(() => {
-        ctx.renderer.clearPageCache();
-        ctx.triggerRerender();
-      })
-      .catch((err) => {
-        ctx.patch({ pdfLayers: prevLayers });
-        ctx.requestUpdate();
-        ctx.emitError(err);
-      });
+    try {
+      await engine.setLayerVisibility(hiddenObjNums);
+      if (!current()) return;
+      ctx.renderer.clearPageCache();
+      ctx.triggerRerender();
+    } catch (err) {
+      if (!current()) return;
+      rejectedLayers.set(nextLayers, prevLayers);
+      if (ctx.getPdfLayers && ctx.getPdfLayers() !== nextLayers) return;
+      while (rejectedLayers.has(prevLayers)) prevLayers = rejectedLayers.get(prevLayers) ?? [];
+      ctx.patch({ pdfLayers: prevLayers });
+      ctx.requestUpdate();
+      ctx.emitError(err);
+    }
   };
 
   return {
@@ -254,7 +262,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       );
     },
     toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
-    pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
+    pickFile: (s) => pickViewerFile(ctx.renderRoot(), s, ctx.getEngine()),
     loadDocument: (s) => ctx.loadDocument(s),
     mergeDocument: (s) => runToolbarMutation(() => ctx.mergeDocument(s)),
     savePdf: (include = !!ctx.annotations.annotations?.length) =>
@@ -266,13 +274,13 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     onZoomChange: (d) => applyZoom(ctx.getViewerState().zoom + d),
     onLayerToggle: (id, visible) => {
       const next = (ctx.getPdfLayers?.() ?? []).map((l) => (l.id === id ? { ...l, visible } : l));
-      applyLayers(next);
+      void applyLayers(next);
     },
     onLayerShowAll: () => {
-      applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: true })));
+      void applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: true })));
     },
     onLayerHideAll: () => {
-      applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })));
+      void applyLayers((ctx.getPdfLayers?.() ?? []).map((l) => ({ ...l, visible: false })));
     },
     onEncryptSave: (opts, include = !!ctx.annotations.annotations?.length) => {
       if (!opts.userPassword && !opts.ownerPassword) {
@@ -353,6 +361,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     openSignatureModal: () => ctx.patch({ signatureModalOpen: true }),
     applySignature: (dataUrl) => {
       ctx.patch({ signatureModalOpen: false });
+      if (ctx.annotations.permissions?.readOnly) return;
       ctx.annotations.setSignatureDataUrl(dataUrl);
       ctx.requestUpdate();
     },
