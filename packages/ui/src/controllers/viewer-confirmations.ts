@@ -80,6 +80,7 @@ export class ViewerConfirmations implements ReactiveController {
               props.onRedactMatches(trigger),
             ),
           () =>
+            this.host.getEngine().supportsRedaction() &&
             !props.annotations.permissions.readOnly &&
             search.matches === matches &&
             search.hasSearched &&

@@ -74,9 +74,7 @@ export class VellumEngine {
   subscribe(listener: StateListener): () => void {
     this.listeners.add(listener);
     listener(this.state);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return () => void this.listeners.delete(listener);
   }
   private setState(patch: Partial<ViewerState>): void {
     this.state = { ...this.state, ...patch };
@@ -179,9 +177,7 @@ export class VellumEngine {
     canvas: HTMLCanvasElement,
     overrides?: Partial<RenderOptions>,
   ): Promise<void> {
-    if (!this.activeAdapter) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    }
+    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
     await this.activeAdapter.renderPage(pageIndex, canvas, {
       scale: overrides?.scale ?? this.state.zoom,
       rotation: overrides?.rotation ?? this.state.rotation,
@@ -350,6 +346,10 @@ export class VellumEngine {
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     return this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
+  }
+  supportsRedaction(): boolean {
+    if (!this.activeAdapter || !this.state.loaded || this.state.loading) return false;
+    return typeof this.requireAdapter().applyRedactions === "function";
   }
   redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
     const request = pdfOps.runGuardedRedactMatches(
