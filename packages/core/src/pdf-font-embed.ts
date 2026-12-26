@@ -1,5 +1,9 @@
 import { parseTrueTypeMetrics } from "./adapters/docx/docx-pdf-font.js";
-import { assertPdfObjectNumber, parseRewriteObjects } from "./pdf-classic-xref.js";
+import {
+  assertPdfObjectNumber,
+  type PdfTrailerMetadata,
+  parseRewriteObjects,
+} from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { PdfFontMappings } from "./pdf-font-mappings.js";
 import { splitObjectStream } from "./pdf-object-parser.js";
@@ -11,7 +15,7 @@ export interface EmbedUnembeddedFontsResult {
   warnings: string[];
 }
 
-export interface ClassicTrailerRef {
+export interface ClassicTrailerRef extends PdfTrailerMetadata {
   size: number;
   rootRef: string;
   rootNum: number;

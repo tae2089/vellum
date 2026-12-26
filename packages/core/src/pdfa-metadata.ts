@@ -48,10 +48,12 @@ export function readDictTextFieldResolved(
   const start = match.index + match[0].length;
   const direct = decodePdfStringAt(dictText, start);
   if (direct !== undefined) return direct;
-  const refMatch = /^(\d+)\s+\d+\s+R\b/.exec(dictText.slice(start));
+  const refMatch = /^(\d+)\s+(\d+)\s+R\b/.exec(dictText.slice(start));
   if (!refMatch?.[1]) return undefined;
   const targetNum = Number.parseInt(refMatch[1], 10);
-  const targetObj = objects.find((o) => o.objectNumber === targetNum);
+  const targetObj = objects.find(
+    (o) => o.objectNumber === targetNum && o.generationNumber === Number(refMatch[2]),
+  );
   if (!targetObj) return undefined;
   return decodePdfStringAt(decodeRawLatin1(targetObj.bodyBytes).trim(), 0);
 }
@@ -70,9 +72,11 @@ function extractCatalogXmpMetadata(
   catalogText: string,
   objects: ReturnType<typeof parseIndirectObjects>,
 ): { title?: string; author?: string } {
-  const metaRef = /\/Metadata\s+(\d+)\s+\d+\s+R\b/.exec(catalogText)?.[1];
+  const metaRef = /\/Metadata\s+(\d+)\s+(\d+)\s+R\b/.exec(catalogText);
   if (!metaRef) return {};
-  const metaObj = objects.find((o) => o.objectNumber === Number.parseInt(metaRef, 10));
+  const metaObj = objects.find(
+    (o) => o.objectNumber === Number(metaRef[1]) && o.generationNumber === Number(metaRef[2]),
+  );
   if (!metaObj) return {};
   const split = splitObjectStream(metaObj.bodyBytes);
   const rawBytes = split
@@ -138,7 +142,11 @@ export function extractPdfASourceMetadata(
   const infoRefMatch = [...pdfText.matchAll(/\/Info\s+(\d+)\s+(\d+)\s+R/g)].pop();
   const infoRef = infoRefMatch ? `${infoRefMatch[1]} ${infoRefMatch[2]} R` : undefined;
   const infoObj = infoRefMatch?.[1]
-    ? objects.find((o) => o.objectNumber === Number.parseInt(infoRefMatch[1] ?? "0", 10))
+    ? objects.find(
+        (o) =>
+          o.objectNumber === Number(infoRefMatch[1]) &&
+          o.generationNumber === Number(infoRefMatch[2]),
+      )
     : undefined;
   const infoText = infoObj ? decodeRawLatin1(infoObj.bodyBytes) : "";
   const infoTitle = readDictTextFieldResolved(infoText, "/Title", objects);

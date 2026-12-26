@@ -1,5 +1,5 @@
 import { VellumError } from "./errors.js";
-import { assertPdfObjectNumber, formatClassicXref, xrefReference } from "./pdf-classic-xref.js";
+import { buildClassicTrailer, xrefReference } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import {
   hasCompressedObjectOrXrefStream,
@@ -191,13 +191,11 @@ export function buildSanitizedXrefTrailer(
   xrefOff: number,
   generations?: ReadonlyMap<number, number>,
 ): Uint8Array {
-  assertPdfObjectNumber(size - 1);
-  const lines = [formatClassicXref(offsets, generations)];
-  const infoEntry = infoObjNum > 0 ? ` /Info ${xrefReference(infoObjNum, generations)}` : "";
-  lines.push(
-    `trailer\n<< /Size ${size} /Root ${xrefReference(rootObjNum, generations)}${infoEntry} >>\nstartxref\n${xrefOff}\n%%EOF\n`,
-  );
-  return encodeRawLatin1(lines.join(""));
+  return buildClassicTrailer(offsets, generations, xrefOff, {
+    size,
+    rootRef: xrefReference(rootObjNum, generations),
+    infoRef: infoObjNum > 0 ? xrefReference(infoObjNum, generations) : undefined,
+  });
 }
 
 /** Returns true when any indirect object dict contains `/AcroForm` or `/XFA` (#964). */

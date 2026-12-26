@@ -1,11 +1,16 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { VellumError } from "./errors.js";
-import { assertPdfObjectNumber, readPdfForRewrite } from "./pdf-classic-xref.js";
+import {
+  assertPdfObjectNumber,
+  buildClassicTrailer,
+  conversionMetadata,
+  readPdfForRewrite,
+  xrefReference,
+} from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { findBytesIndex, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import {
   auditPdfTransparency,
   embedUnembeddedFonts,
@@ -231,7 +236,8 @@ export function convertToPdfA2b(
   }
 
   const { objects, fields } = readPdfForRewrite(pdfBytes);
-  const trailerTail = `/Root ${fields.get("Root") ?? ""} /Info ${fields.get("Info") ?? ""}`;
+  const metadata = conversionMetadata(fields, objects);
+  const trailerTail = `/Root ${fields.get("Root") ?? ""} /Info ${metadata.infoRef ?? ""}`;
   const hasEncrypt =
     fields.has("Encrypt") ||
     objects.some((o) => {
@@ -315,9 +321,12 @@ export function convertToPdfA2b(
       encodeRawLatin1(`${structTreeObjectNumber} 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n`),
     );
   }
-  const infoNum = srcMeta.infoRef ? Number.parseInt(srcMeta.infoRef, 10) : 0;
   chunks.push(
-    buildSanitizedXrefTrailer(maxObj + 1, rootObjNum, infoNum, offsets, cursor, generations),
+    buildClassicTrailer(offsets, generations, cursor, {
+      size: maxObj + 1,
+      rootRef: xrefReference(rootObjNum, generations),
+      ...metadata,
+    }),
   );
 
   let bytes = concatBytes(chunks);

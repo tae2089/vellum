@@ -9,14 +9,21 @@ const input = new Uint8Array(
 const options = { language: "en-US" };
 const outputs = {
   original: input,
-  optimizePdfBytes: sdk.optimizePdfBytes(input).bytes,
-  optimizePdfBytesAsync: (await sdk.optimizePdfBytesAsync(input, { downsampleDpi: 144 })).bytes,
-  convertToPdfA2b: sdk.convertToPdfA2b(input, options).bytes,
-  convertToPdfA3b: sdk.convertToPdfA3b(input, options).bytes,
-  flattenPdfTransparency: sdk.flattenPdfTransparency(input).bytes,
-  convertPdfColorSpace: sdk.convertPdfColorSpace(input, "grayscale").bytes,
-  tagPdfForPdfUa: sdk.tagPdfForPdfUa(input, { title: "Project review", lang: "en-US" }),
-  embedUnembeddedFonts: sdk.embedUnembeddedFonts(input, buildLatinTestFont()).bytes,
+  optimizePdfBytes: sdk.optimizePdfBytes(input.slice()).bytes,
+  optimizePdfBytesAsync: (await sdk.optimizePdfBytesAsync(input.slice(), { downsampleDpi: 144 }))
+    .bytes,
+  convertToPdfA2b: sdk.convertToPdfA2b(input.slice(), options).bytes,
+  convertToPdfA3b: sdk.convertToPdfA3b(input.slice(), options).bytes,
+  convertToPdfA3bWithAttachment: sdk.convertToPdfA3b(input.slice(), {
+    ...options,
+    attachments: [
+      { fileName: "note.txt", mimeType: "text/plain", bytes: new TextEncoder().encode("Review") },
+    ],
+  }).bytes,
+  flattenPdfTransparency: sdk.flattenPdfTransparency(input.slice()).bytes,
+  convertPdfColorSpace: sdk.convertPdfColorSpace(input.slice(), "grayscale").bytes,
+  tagPdfForPdfUa: sdk.tagPdfForPdfUa(input.slice(), { title: "Project review", lang: "en-US" }),
+  embedUnembeddedFonts: sdk.embedUnembeddedFonts(input.slice(), buildLatinTestFont()).bytes,
 };
 
 const result = spawnSync("python", ["scripts/check_pdf_rewrites.py"], {

@@ -275,14 +275,16 @@ async function openFile(file: File) {
 - **로컬 E2E 산출물 정리 (`#993`)**: 기본은 dry-run(`node scripts/cleanup-e2e-artifacts.mjs`), 삭제 시에만 `--confirm`을 명시합니다.
 - **Strict CSP / Trusted Types (`#1001`)**: [CSP.md](./CSP.md) 참고.
 
-### 압축 객체를 쓴 PDF의 변환 결과 확인 (#1149)
+### 압축 객체를 쓴 PDF의 변환 결과 확인 (#1149, #1163)
 
 `tests/fixtures/rewrite-streams.pdf`는 문서 카탈로그와 쪽 사전이 객체 스트림에 들어 있는 두 쪽짜리 합성 문서입니다. 저장소 루트에서 SDK를 빌드한 뒤 두 검사를 실행합니다. 독립 해석기 검사에는 Node.js 24와 Python 패키지를 실행할 수 있는 `uv`가 필요합니다.
 
 ```sh
 pnpm build
 uv run --with pikepdf==10.19.0 node scripts/check-pdf-rewrites.mjs
-pnpm exec playwright test tests/e2e/pdf-rewrite-streams.spec.ts
+pnpm exec playwright test tests/e2e/pdf-rewrite-streams.spec.ts tests/e2e/pdf-conversion-metadata.spec.ts
 ```
 
-첫 검사는 원본과 SDK의 8개 저장본을 [pikepdf](https://pikepdf.readthedocs.io/en/latest/api/main.html#pikepdf.Pdf.open)에서 `attempt_recovery=False`로 읽습니다. 각 문서의 쪽 수, 제목 순서, 크기, 글꼴 참조와 구문을 검사하며 한 건이라도 실패하면 종료 코드가 0이 아닙니다. 브라우저 검사는 PDFium Worker에서 같은 자료를 다시 열어 텍스트와 표시 결과를 비교합니다. 흑백 변환은 색 변경을 확인하고, 글꼴 포함은 합성 글꼴에 없는 문자의 윤곽 비교를 제외합니다. 이 검사는 PDF/A 또는 PDF/UA 인증을 제공하지 않습니다.
+첫 검사는 원본과 SDK의 9개 저장본을 [pikepdf](https://pikepdf.readthedocs.io/en/latest/api/main.html#pikepdf.Pdf.open)에서 `attempt_recovery=False`로 읽습니다. 각 문서의 쪽 수, 제목 순서, 크기, 글꼴 참조, 구문, 제목, 작성자, 문서 정보 참조와 식별자 두 개를 검사하며 한 건이라도 실패하면 종료 코드가 0이 아닙니다. 브라우저 검사는 PDFium Worker에서 같은 자료를 다시 열어 텍스트와 표시 결과를 비교합니다. 흑백 변환은 색 변경을 확인하고, 글꼴 포함은 합성 글꼴에 없는 문자의 윤곽 비교를 제외합니다. 이 검사는 PDF/A 또는 PDF/UA 인증을 제공하지 않습니다.
+
+문서 정보 검사는 합성 문서의 제목과 작성자, 식별자를 출력합니다. 실제 업무 문서를 사용하지 마세요. 첨부 파일이 있는 PDF/A-3b 결과는 첨부 바이트까지 대조합니다. 브라우저에서는 저장본을 PDFium으로 열고 마지막 트레일러를 검사합니다. 두 식별자가 다른 합성 사본도 사용해 두 번째 값을 첫 번째 값으로 잘못 복제하는 경우를 구분합니다.

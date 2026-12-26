@@ -1,6 +1,11 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { appendPdfA3Attachments, type PdfA3AttachmentInput } from "./pdf-a3-names.js";
-import { readPdfForRewrite } from "./pdf-classic-xref.js";
+import {
+  buildClassicTrailer,
+  conversionMetadata,
+  readPdfForRewrite,
+  xrefReference,
+} from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
@@ -20,7 +25,6 @@ import {
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { buildSanitizedXrefTrailer } from "./pdf-sanitize-verify.js";
 import { auditPdfTransparency } from "./pdf-ua-tagger.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "./pdfa-converter.js";
 
@@ -90,7 +94,13 @@ function rebuildPdfWithTransform(
     }
   }
 
-  chunks.push(buildSanitizedXrefTrailer(maxId + 1, rootObjNum, 0, offsets, cursor, generations));
+  chunks.push(
+    buildClassicTrailer(offsets, generations, cursor, {
+      size: maxId + 1,
+      rootRef: xrefReference(rootObjNum, generations),
+      ...conversionMetadata(fields, objects),
+    }),
+  );
   return concatBytes(chunks);
 }
 
