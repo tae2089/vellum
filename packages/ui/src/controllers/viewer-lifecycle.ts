@@ -332,6 +332,7 @@ export async function runViewerPageMutation(
     onSuccess();
   } catch (err) {
     onError(err);
+    throw err;
   }
 }
 

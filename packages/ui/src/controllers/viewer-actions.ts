@@ -132,6 +132,14 @@ async function saveWithSignaturePrompt(
 
 export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellActions {
   const ui = () => getMessages(ctx.host.locale).ui;
+  const runToolbarMutation = async (mutate: () => Promise<void>) => {
+    if (ctx.annotations.permissions?.readOnly) return;
+    try {
+      await mutate();
+    } catch {
+      // The viewer already emitted viewer-error. Toolbar clicks have no awaiting caller.
+    }
+  };
   const focusMatch = (m: SearchMatch | null) => {
     if (m) ctx.goToPage(m.pageIndex + 1);
   };
@@ -223,10 +231,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
     pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
     loadDocument: (s) => ctx.loadDocument(s),
-    mergeDocument: (s) => {
-      if (ctx.annotations.permissions?.readOnly) return Promise.resolve();
-      return ctx.mergeDocument(s);
-    },
+    mergeDocument: (s) => runToolbarMutation(() => ctx.mergeDocument(s)),
     savePdf: () => {
       void (async () => {
         let hasEngineAnnots = (ctx.annotations.annotations?.length ?? 0) > 0;
@@ -242,10 +247,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     },
     flattenPdf: () => save({ includeAnnotations: true, flatten: true }),
     goToPage: (p) => ctx.goToPage(p),
-    runPageMutation: (op) => {
-      if (ctx.annotations.permissions?.readOnly) return Promise.resolve();
-      return ctx.runPageMutation(op);
-    },
+    runPageMutation: (op) => runToolbarMutation(() => ctx.runPageMutation(op)),
     triggerRerender: () => ctx.triggerRerender(),
     onZoomChange: (d) => applyZoom(ctx.getViewerState().zoom + d),
     onLayerToggle: (id, visible) => {
