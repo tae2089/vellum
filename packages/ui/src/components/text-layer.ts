@@ -1,4 +1,4 @@
-import type { NormalizedRect, PageTextContent, Rotation } from "@vellum/core";
+import type { NormalizedRect, PageInfo, PageTextContent, Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export function transformNormalizedRect(rect: NormalizedRect, rotation: Rotation): NormalizedRect {
@@ -52,22 +52,30 @@ export function renderTextLayer(
   content: PageTextContent | undefined,
   zoom: number,
   rotation: Rotation,
+  page?: PageInfo,
 ): TemplateResult | typeof nothing {
   if (!content || content.spans.length === 0) {
     return nothing;
   }
-  const swapped = rotation === 90 || rotation === 270;
-  const pageWPx = (swapped ? content.pageHeight : content.pageWidth) * zoom;
-  const pageHPx = (swapped ? content.pageWidth : content.pageHeight) * zoom;
+  // Lay out text in reading order. Rotate the entire page so native selection and
+  // glyph orientation follow the same transform as the bitmap, including partial runs.
+  const pageWPx = (page?.width ?? content.pageWidth) * zoom;
+  const pageHPx = (page?.height ?? content.pageHeight) * zoom;
+  const layerStyle = rotation
+    ? [
+        `width:${Math.round(pageWPx)}px`,
+        `height:${Math.round(pageHPx)}px`,
+        "inset:50% auto auto 50%",
+        `transform:translate(-50%, -50%) rotate(${rotation}deg)`,
+      ].join(";")
+    : nothing;
 
   return html`
-    <div class="text-layer" part="text-layer" data-rotation=${rotation}>
+    <div class="text-layer" part="text-layer" data-rotation=${rotation} style=${layerStyle}>
       ${content.spans.map((span) => {
-        const rect = transformNormalizedRect(span.rect, rotation);
-        const targetW = rect.width * pageWPx;
-        const targetH = rect.height * pageHPx;
-        const textExtentH = swapped ? targetW : targetH;
-        const textExtentW = swapped ? targetH : targetW;
+        const { rect } = span;
+        const textExtentH = rect.height * pageHPx;
+        const textExtentW = rect.width * pageWPx;
         const baseFontPx =
           textExtentH > 0
             ? Math.max(span.fontSize * zoom, textExtentH * 0.85)
