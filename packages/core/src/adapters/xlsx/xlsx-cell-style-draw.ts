@@ -246,3 +246,45 @@ export function drawXlsxSheetHeaders(
   }
   ctx.textAlign = "left";
 }
+
+/** Fills a cell background with a linear gradient (`gradientFill`) or solid/blended color (#1695, #1733). */
+export function fillXlsxCellBackground(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; w: number; h: number },
+  bg: string | undefined,
+  gradient: XlsxCell["gradientFill"] | undefined,
+): void {
+  if (gradient && gradient.stops.length >= 2 && typeof ctx.createLinearGradient === "function") {
+    const rad = ((gradient.degree ?? 0) * Math.PI) / 180;
+    const dx = Math.cos(rad) * rect.w;
+    const dy = Math.sin(rad) * rect.h;
+    const cx = rect.x + rect.w / 2;
+    const cy = rect.y + rect.h / 2;
+    const lg = ctx.createLinearGradient(cx - dx / 2, cy - dy / 2, cx + dx / 2, cy + dy / 2);
+    for (const stop of gradient.stops) lg.addColorStop(stop.position, stop.color);
+    ctx.fillStyle = lg;
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    return;
+  }
+  if (bg) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  }
+}
+
+/** Draws a red corner indicator triangle on cells containing legacy comments (#1603). */
+export function drawXlsxCommentIndicator(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; w: number; h: number },
+): void {
+  const s = Math.min(7, Math.max(4, Math.min(rect.w, rect.h) * 0.25));
+  ctx.save();
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.moveTo(rect.x + rect.w - s, rect.y);
+  ctx.lineTo(rect.x + rect.w, rect.y);
+  ctx.lineTo(rect.x + rect.w, rect.y + s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}

@@ -1,3 +1,4 @@
+import type { Annotation } from "../../annotation-types.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -227,6 +228,39 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     const page = this.pages[pageIndex];
     if (!page) return [];
     return this.ensurePageBuilt(page, pageIndex).links;
+  }
+
+  async listAnnotations(): Promise<Annotation[]> {
+    const out: Annotation[] = [];
+    for (let i = 0; i < this.pages.length; i++) {
+      const page = this.pages[i];
+      if (!page) continue;
+      const { layout } = this.ensurePageBuilt(page, i);
+      for (const cell of page.bucketCells) {
+        if (!cell.comment) continue;
+        const rect = resolveXlsxCellRect(
+          layout,
+          cell.row,
+          cell.col,
+          layout.mergeByOrigin.get(`${cell.row}:${cell.col}`),
+        );
+        out.push({
+          id: `xlsx-comment-${i}-${cell.ref}`,
+          pageIndex: i,
+          rect: {
+            x: rect.x / layout.width,
+            y: rect.y / layout.height,
+            width: Math.max(0.01, rect.w / layout.width),
+            height: Math.max(0.01, rect.h / layout.height),
+          },
+          color: { r: 220, g: 38, b: 38, a: 255 },
+          author: cell.comment.author,
+          createdAt: null,
+          kind: { type: "note", contents: cell.comment.text },
+        });
+      }
+    }
+    return out;
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {

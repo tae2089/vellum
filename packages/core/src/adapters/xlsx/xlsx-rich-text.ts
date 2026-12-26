@@ -331,9 +331,46 @@ export function recordXlsxRowMeta(
   }
 }
 
+export function parseSheetViewFlags(xml: string): {
+  showGridLines?: boolean;
+  showRowColHeaders?: boolean;
+  rightToLeft?: boolean;
+  defaultColWidth?: number;
+  defaultRowHeight?: number;
+} {
+  const view = matchTagBlocks(xml, "sheetView")[0];
+  const gl = view ? getXmlAttr(view.header, "showGridLines")?.toLowerCase() : undefined;
+  const hdr = view ? getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase() : undefined;
+  const rtl = view ? getXmlAttr(view.header, "rightToLeft")?.toLowerCase() : undefined;
+  const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
+  const dcw = fmtPr
+    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
+    : Number.NaN;
+  const drh = fmtPr
+    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
+    : Number.NaN;
+  return {
+    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
+    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
+    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
+    ...(Number.isFinite(dcw) && dcw > 0
+      ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
+      : {}),
+    ...(Number.isFinite(drh) && drh > 0
+      ? { defaultRowHeight: Math.max(16, Math.round(drh * 1.333)) }
+      : {}),
+  };
+}
+
 export function attachXlsxBandAndViewFlags(
   sheet: import("./xlsx-types.js").XlsxSheet,
-  viewFlags: { showGridLines?: boolean; showRowColHeaders?: boolean; rightToLeft?: boolean },
+  viewFlags: {
+    showGridLines?: boolean;
+    showRowColHeaders?: boolean;
+    rightToLeft?: boolean;
+    defaultColWidth?: number;
+    defaultRowHeight?: number;
+  },
   colMeta: {
     colStyles: Map<number, import("./xlsx-types.js").XlsxBandStyle>;
     colStyleRanges: Array<{

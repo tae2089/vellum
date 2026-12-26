@@ -193,6 +193,86 @@ function resolveBracketColor(
   return n >= 1 && n <= 56 ? indexedColors[n + 7] : undefined;
 }
 
+export function blendHexColors(fg: string, bg: string, fgWeight: number): string {
+  const w = Math.max(0, Math.min(1, fgWeight));
+  const rf = Number.parseInt(fg.slice(1, 3), 16);
+  const gf = Number.parseInt(fg.slice(3, 5), 16);
+  const bf = Number.parseInt(fg.slice(5, 7), 16);
+  const rb = Number.parseInt(bg.slice(1, 3), 16);
+  const gb = Number.parseInt(bg.slice(3, 5), 16);
+  const bb = Number.parseInt(bg.slice(5, 7), 16);
+  const mix = (a: number, b: number) =>
+    Math.max(0, Math.min(255, Math.round(a * w + b * (1 - w))))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${mix(rf, rb)}${mix(gf, gb)}${mix(bf, bb)}`;
+}
+
+const PATTERN_WEIGHTS: Readonly<Record<string, number>> = {
+  darkgray: 0.75,
+  mediumgray: 0.5,
+  darkgrid: 0.5,
+  darkhorizontal: 0.45,
+  darkvertical: 0.45,
+  darkdown: 0.45,
+  darkup: 0.45,
+  darktrellis: 0.45,
+  lightgray: 0.25,
+  lighthorizontal: 0.22,
+  lightvertical: 0.22,
+  lightdown: 0.22,
+  lightup: 0.22,
+  lightgrid: 0.22,
+  lighttrellis: 0.22,
+  gray125: 0.125,
+  gray0625: 0.0625,
+};
+
+/** Resolves solid or patterned XLSX fill to a hex color while keeping uncolored default `gray125` transparent (#1695, #1733). */
+export function resolvePatternFillColor(
+  patType: string,
+  fg: string | undefined,
+  bg: string | undefined,
+): string | undefined {
+  if (patType === "none") return undefined;
+  if (!patType || patType === "solid") return fg ?? (patType === "solid" ? bg : undefined);
+  // Excel's built-in fill #1 is <patternFill patternType="gray125"/> with no colors — keep transparent.
+  if (!fg && !bg) return undefined;
+  const weight = PATTERN_WEIGHTS[patType] ?? 0.35;
+  return blendHexColors(fg ?? "#000000", bg ?? "#ffffff", weight);
+}
+
+/** Parses OOXML `<gradientFill>` into representative fill color and stop list (#1695, #1733). */
+export function parseXlsxGradientFill(
+  body: string,
+  themeSlots: string[],
+  indexedColors: readonly string[],
+): { fill?: string; gradientFill?: import("./xlsx-types.js").XlsxGradientFill } | undefined {
+  const grad = matchTagBlocks(body, "gradientFill")[0];
+  if (!grad) return undefined;
+  const degreeRaw = Number.parseFloat(getXmlAttr(grad.header, "degree") ?? "0");
+  const degree = Number.isFinite(degreeRaw) ? degreeRaw : 0;
+  const stops: Array<{ position: number; color: string }> = [];
+  for (const stop of matchTagBlocks(grad.body, "stop")) {
+    const posRaw = Number.parseFloat(getXmlAttr(stop.header, "position") ?? "0");
+    const colorTag = matchTagBlocks(stop.body, "color")[0];
+    const color = resolveColorTag(colorTag?.header, themeSlots, indexedColors);
+    if (color) {
+      stops.push({
+        position: Number.isFinite(posRaw) ? Math.max(0, Math.min(1, posRaw)) : 0,
+        color,
+      });
+    }
+  }
+  if (stops.length === 0) return undefined;
+  stops.sort((a, b) => a.position - b.position);
+  const firstColor = stops[0]?.color;
+  return {
+    ...(firstColor ? { fill: firstColor } : {}),
+    ...(stops.length >= 2 ? { gradientFill: { degree, stops } } : {}),
+  };
+}
+
 /** Extracts `[Red]`, `[Blue]`, `[ColorN]`, etc. from a selected Excel format section (#1593). */
 export function extractNumFmtColor(
   section: string,

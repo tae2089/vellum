@@ -148,6 +148,7 @@ export function pickCellStyleProps(
         strike?: boolean;
         wrapText?: boolean;
         fill?: string;
+        gradientFill?: XlsxCell["gradientFill"];
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
@@ -168,6 +169,7 @@ export function pickCellStyleProps(
     ...(style.strike ? { strike: true } : {}),
     ...(style.wrapText ? { wrapText: true } : {}),
     ...(style.fill ? { fill: style.fill } : {}),
+    ...(style.gradientFill ? { gradientFill: style.gradientFill } : {}),
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
     ...(style.align ? { align: style.align } : {}),
@@ -264,10 +266,16 @@ function recordHiddenColRange(
 }
 
 export function toBandStyle(
-  xf: { fill?: string; borders?: XlsxCell["borders"] } | undefined,
+  xf:
+    | { fill?: string; gradientFill?: XlsxCell["gradientFill"]; borders?: XlsxCell["borders"] }
+    | undefined,
 ): XlsxBandStyle | undefined {
-  if (!xf?.fill && !xf?.borders) return undefined;
-  return { ...(xf.fill ? { fill: xf.fill } : {}), ...(xf.borders ? { borders: xf.borders } : {}) };
+  if (!xf?.fill && !xf?.gradientFill && !xf?.borders) return undefined;
+  return {
+    ...(xf.fill ? { fill: xf.fill } : {}),
+    ...(xf.gradientFill ? { gradientFill: xf.gradientFill } : {}),
+    ...(xf.borders ? { borders: xf.borders } : {}),
+  };
 }
 
 /** Resolves row-over-column band style (fill/borders) for missing cells (#1730). */
@@ -347,23 +355,6 @@ export function parseColMeta(
     hiddenColCount,
     colStyles,
     colStyleRanges,
-  };
-}
-
-export function parseSheetViewFlags(xml: string): {
-  showGridLines?: boolean;
-  showRowColHeaders?: boolean;
-  rightToLeft?: boolean;
-} {
-  const view = matchTagBlocks(xml, "sheetView")[0];
-  if (!view) return {};
-  const gl = getXmlAttr(view.header, "showGridLines")?.toLowerCase();
-  const hdr = getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase();
-  const rtl = getXmlAttr(view.header, "rightToLeft")?.toLowerCase();
-  return {
-    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
-    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
-    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
   };
 }
 

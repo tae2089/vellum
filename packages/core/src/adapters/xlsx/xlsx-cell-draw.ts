@@ -4,6 +4,8 @@ import {
   drawBorderSideSegment,
   drawDiagonalBorders,
   drawRotatedXlsxText,
+  drawXlsxCommentIndicator,
+  fillXlsxCellBackground,
 } from "./xlsx-cell-style-draw.js";
 import { resolveXlsxBandStyle } from "./xlsx-cols.js";
 import {
@@ -286,11 +288,11 @@ function drawSingleCellBg(
   const rect = getRect(r, c, layout.mergeByOrigin.get(key));
   if (rect.w <= 0 || rect.h <= 0) return;
   const cf = cfMap.get(key);
-  const bg = cf?.bgColor ?? sheet.cells.get(key)?.fill ?? resolveXlsxBandStyle(sheet, r, c)?.fill;
-  if (bg) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-  }
+  const cell = sheet.cells.get(key);
+  const band = resolveXlsxBandStyle(sheet, r, c);
+  const bg = cf?.bgColor ?? cell?.fill ?? band?.fill;
+  const grad = cf?.bgColor ? undefined : (cell?.gradientFill ?? band?.gradientFill);
+  fillXlsxCellBackground(ctx, rect, bg, grad);
   if (cf?.dataBar && cf.dataBar.ratio > 0) {
     ctx.fillStyle = cf.dataBar.color;
     ctx.fillRect(rect.x + 2, rect.y + 3, (rect.w - 4) * cf.dataBar.ratio, Math.max(4, rect.h - 6));
@@ -319,6 +321,7 @@ function drawSingleCellFg(
   const rect = getRect(r, c, merge);
   if (rect.w <= 0 || rect.h <= 0) return;
   drawXlsxCellBorders(ctx, cell?.borders ?? band?.borders, rect.x, rect.y, rect.w, rect.h);
+  if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
   if (!cell?.value) return;
   const cf = cfMap.get(key);
   const align = resolveCellTextAlign(cell);

@@ -83,14 +83,16 @@ function computeRowHeightMap(
   safeStart: number,
   safeEnd: number,
   colWidths: number[],
+  defaultColW: number,
+  defaultRowH: number,
 ): Map<number, number> {
   const heightByRow = new Map<number, number>();
   for (const cell of sheet.cells.values()) {
     if (cell.row < safeStart || cell.row >= safeEnd) continue;
     const fSize = cell.fontSize ?? 12;
     const explicitH = sheet.rowHeights?.get(cell.row);
-    const base = explicitH ?? Math.max(ROW_H, Math.ceil(fSize * 1.45) + 6);
-    const cw = colWidths[cell.col] ?? DEFAULT_COL_W;
+    const base = explicitH ?? Math.max(defaultRowH, Math.ceil(fSize * 1.45) + 6);
+    const cw = colWidths[cell.col] ?? defaultColW;
     const lineCount =
       cell.wrapText || cell.value.includes("\n")
         ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText), Boolean(cell.bold))
@@ -110,6 +112,8 @@ export function computeXlsxGridLayout(
   const colCount = Math.max(1, sheet.cols);
   const safeStart = Math.max(0, rowStart);
   const safeEnd = Math.max(safeStart + 1, rowEnd);
+  const defaultColW = sheet.defaultColWidth ?? DEFAULT_COL_W;
+  const defaultRowH = sheet.defaultRowHeight ?? ROW_H;
   const showHeaders = sheet.showRowColHeaders !== false;
   const rowHeaderW = showHeaders ? ROW_HEADER_W : 0;
   const colHeaderH = showHeaders ? COL_HEADER_H : 0;
@@ -119,7 +123,7 @@ export function computeXlsxGridLayout(
   let truncatedCols = false;
 
   for (let c = 0; c < colCount; c++) {
-    const w = isHiddenColumn(sheet, c) ? 0 : resolveXlsxColWidth(sheet, c, DEFAULT_COL_W);
+    const w = isHiddenColumn(sheet, c) ? 0 : resolveXlsxColWidth(sheet, c, defaultColW);
     if (c > 0 && rowHeaderW + contentW + w + 16 > MAX_XLSX_CANVAS_DIM) {
       truncatedCols = true;
       break;
@@ -135,14 +139,21 @@ export function computeXlsxGridLayout(
     sheet.rightToLeft ? rowHeaderX - (off + (colWidths[idx] ?? 0)) : rowHeaderW + off,
   );
 
-  const heightByRow = computeRowHeightMap(sheet, safeStart, safeEnd, colWidths);
+  const heightByRow = computeRowHeightMap(
+    sheet,
+    safeStart,
+    safeEnd,
+    colWidths,
+    defaultColW,
+    defaultRowH,
+  );
   const rowYs: number[] = [];
   const rowHeights: number[] = [];
   let cursorY = BANNER_H + colHeaderH;
   for (let r = safeStart; r < safeEnd; r++) {
     const rh = sheet.hiddenRows?.has(r)
       ? 0
-      : (heightByRow.get(r) ?? sheet.rowHeights?.get(r) ?? ROW_H);
+      : (heightByRow.get(r) ?? sheet.rowHeights?.get(r) ?? defaultRowH);
     rowYs.push(cursorY);
     rowHeights.push(rh);
     cursorY += rh;
@@ -328,7 +339,7 @@ export async function renderXlsxSheetToCanvas(
     fontStack,
     cfMap,
     (r, c, m) => cellRect(layout, r, c, m),
-    DEFAULT_COL_W,
+    sheet.defaultColWidth ?? DEFAULT_COL_W,
     computeXlsxOverflowWidth,
   );
   drawSheetCharts(ctx, sheet, layout);
