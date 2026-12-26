@@ -1,4 +1,4 @@
-import type { DocxStyleDef } from "./docx-types.js";
+import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
   matchTagBlocks,
@@ -124,13 +124,88 @@ function parseSingleStyleBlock(
   };
 }
 
+function readBorderEdge(
+  bordersXml: string,
+  tag: string,
+): { borderColor?: string; borderSizePt?: number } | null {
+  const edge = matchTagBlocks(bordersXml, tag)[0];
+  if (!edge) return null;
+  const val = getXmlAttr(edge.header, "w:val")?.toLowerCase();
+  if (val === "none" || val === "nil") return null;
+  const color = normalizeHexColor(getXmlAttr(edge.header, "w:color")) ?? undefined;
+  const szEighths = Number.parseInt(getXmlAttr(edge.header, "w:sz") ?? "", 10);
+  const borderSizePt =
+    Number.isFinite(szEighths) && szEighths > 0 ? Math.max(0.5, szEighths / 8) : undefined;
+  if (!color && borderSizePt === undefined) return null;
+  return {
+    ...(color ? { borderColor: color } : {}),
+    ...(borderSizePt !== undefined ? { borderSizePt } : {}),
+  };
+}
+
+/** Reads first visible border edge color/width from `w:tblBorders` or `w:tcBorders` (#1596). */
+export function parseTableBorderEdge(bordersXml: string): {
+  borderColor?: string;
+  borderSizePt?: number;
+} {
+  if (!bordersXml) return {};
+  for (const tag of ["w:top", "w:bottom", "w:left", "w:right", "w:insideH", "w:insideV"]) {
+    const found = readBorderEdge(bordersXml, tag);
+    if (found) return found;
+  }
+  return {};
+}
+
+function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
+  const tcPr = matchTagBlocks(xml, "w:tcPr")[0]?.body ?? "";
+  const shd = matchTagBlocks(tcPr, "w:shd")[0];
+  const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
+  const tcBorders = matchTagBlocks(tcPr, "w:tcBorders")[0]?.body ?? "";
+  const tblBorders = matchTagBlocks(xml, "w:tblBorders")[0]?.body ?? "";
+  const border = parseTableBorderEdge(tcBorders || tblBorders);
+  const rPr = matchTagBlocks(xml, "w:rPr")[0]?.body ?? "";
+  const runProps = rPr ? parseRunStyleProps(rPr) : {};
+  return {
+    ...(shading ? { shading } : {}),
+    ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
+    ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
+    ...(runProps.color ? { color: runProps.color } : {}),
+    ...(runProps.fontSize !== undefined ? { fontSize: runProps.fontSize } : {}),
+    ...border,
+  };
+}
+
+function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
+  const id = getXmlAttr(block.header, "w:styleId");
+  if (!id) return null;
+  const tblPr = matchTagBlocks(block.body, "w:tblPr")[0]?.body ?? "";
+  const shd = matchTagBlocks(tblPr, "w:shd")[0];
+  const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
+  const border = parseTableBorderEdge(matchTagBlocks(tblPr, "w:tblBorders")[0]?.body ?? "");
+  let firstRow: DocxTableStyleRegion | undefined;
+  let band1H: DocxTableStyleRegion | undefined;
+  for (const pr of matchTagBlocks(block.body, "w:tblStylePr")) {
+    const type = getXmlAttr(pr.header, "w:type")?.toLowerCase();
+    if (type === "firstrow") firstRow = parseTableStyleRegion(pr.body);
+    else if (type === "band1h") band1H = parseTableStyleRegion(pr.body);
+  }
+  return {
+    id,
+    ...(shading ? { shading } : {}),
+    ...border,
+    ...(firstRow ? { firstRow } : {}),
+    ...(band1H ? { band1H } : {}),
+  };
+}
+
 export interface DocxParsedStyles {
   styles: Map<string, DocxStyleDef>;
+  tableStyles: Map<string, DocxTableStyleDef>;
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
 }
 
-/** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, and `w:basedOn` inheritance. */
+/** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, `w:basedOn`, and `w:type="table"` styles (#1596). */
 export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
   const defaultsBlock = matchTagBlocks(xml, "w:docDefaults")[0]?.body ?? "";
   const rDef = matchTagBlocks(defaultsBlock, "w:rPrDefault")[0]?.body ?? "";
@@ -142,8 +217,15 @@ export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
   };
 
   const raw = new Map<string, DocxStyleDef>();
+  const tableStyles = new Map<string, DocxTableStyleDef>();
   let defaultParagraphStyleId: string | undefined;
   for (const block of matchTagBlocks(xml, "w:style")) {
+    const styleType = getXmlAttr(block.header, "w:type")?.toLowerCase();
+    if (styleType === "table") {
+      const tblDef = parseTableStyleBlock(block);
+      if (tblDef) tableStyles.set(tblDef.id, tblDef);
+      continue;
+    }
     const parsed = parseSingleStyleBlock(block);
     if (!parsed) continue;
     if (parsed.isDefaultPara) defaultParagraphStyleId = parsed.id;
@@ -169,6 +251,7 @@ export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
   for (const id of raw.keys()) resolveOne(id, new Set());
   return {
     styles: resolved,
+    tableStyles,
     docDefaults,
     ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
   };

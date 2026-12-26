@@ -3,35 +3,32 @@ import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import {
-  getEffectiveFontSize,
-  getRunDisplayText,
-  getVertAlignCanvasOffset,
-} from "./docx-metrics.js";
+import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
 function drawRunDecoration(
   ctx: CanvasRenderingContext2D,
   rx: number,
-  y: number,
+  baselineY: number,
   width: number,
   style: LayoutLine["runs"][number]["style"],
   isLink: boolean,
 ): void {
+  const effSize = getEffectiveFontSize(style);
   if (style.underline || isLink) {
     ctx.strokeStyle = isLink ? "#2563eb" : style.color;
-    ctx.lineWidth = Math.max(0.75, style.fontSize / 16);
+    ctx.lineWidth = Math.max(0.75, effSize / 16);
     ctx.beginPath();
-    ctx.moveTo(rx, y + style.fontSize * 1.08);
-    ctx.lineTo(rx + width, y + style.fontSize * 1.08);
+    ctx.moveTo(rx, baselineY + Math.max(1.2, effSize * 0.14));
+    ctx.lineTo(rx + width, baselineY + Math.max(1.2, effSize * 0.14));
     ctx.stroke();
   }
   if (style.strike) {
     ctx.strokeStyle = style.color;
-    ctx.lineWidth = Math.max(0.75, style.fontSize / 16);
+    ctx.lineWidth = Math.max(0.75, effSize / 16);
     ctx.beginPath();
-    ctx.moveTo(rx, y + style.fontSize * 0.56);
-    ctx.lineTo(rx + width, y + style.fontSize * 0.56);
+    ctx.moveTo(rx, baselineY - effSize * 0.28);
+    ctx.lineTo(rx + width, baselineY - effSize * 0.28);
     ctx.stroke();
   }
 }
@@ -62,25 +59,37 @@ function drawStyledLine(
   line: LayoutLine,
   fontOptions?: DocxFontRenderOptions,
 ): void {
+  // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
+  const maxFont = Math.max(1, ...line.runs.map((r) => r.style.fontSize));
+  const baselineY = line.y + maxFont * 0.85;
+  ctx.save();
+  ctx.textBaseline = "alphabetic";
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
     ctx.fillStyle = "#111827";
-    ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), line.y);
+    ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), baselineY);
   }
   for (const run of line.runs) {
     const rx = line.x + run.x;
     const { style } = run;
-    const ry = line.y + getVertAlignCanvasOffset(style);
+    const effSize = getEffectiveFontSize(style);
+    const ry =
+      style.vertAlign === "superscript"
+        ? baselineY - style.fontSize * 0.35
+        : style.vertAlign === "subscript"
+          ? baselineY + style.fontSize * 0.2
+          : baselineY;
     if (style.highlight) {
       ctx.fillStyle = style.highlight;
-      ctx.fillRect(rx, line.y, run.width, style.fontSize * 1.2);
+      ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
     }
     ctx.font = formatCanvasFont(style, fontOptions);
     ctx.fillStyle = run.hyperlink ? "#2563eb" : style.color;
     ctx.fillText(getRunDisplayText(run.text, style), rx, ry);
-    drawRunDecoration(ctx, rx, line.y, run.width, style, Boolean(run.hyperlink));
+    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
   }
+  ctx.restore();
 }
 
 function drawHeaderFooter(
@@ -174,8 +183,8 @@ function drawPageLayers(
       ctx.fillStyle = cell.shading;
       ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
     }
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = cell.borderColor ?? "#cbd5e1";
+    ctx.lineWidth = cell.borderSizePt ?? 0.75;
     ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
     for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
   }

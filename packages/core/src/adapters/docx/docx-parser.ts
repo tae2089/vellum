@@ -36,6 +36,7 @@ import type {
   DocxRun,
   DocxStyleDef,
   DocxTable,
+  DocxTableStyleDef,
 } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
@@ -54,6 +55,7 @@ import {
 interface ParseContext {
   rels: Map<string, DocxRelationship>;
   styles: Map<string, DocxStyleDef>;
+  tableStyles: Map<string, DocxTableStyleDef>;
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
   numbering: DocxNumberingMap;
@@ -232,12 +234,21 @@ function buildParagraphMeta(
   };
 }
 
-function parseParagraphBlocks(pXml: string, ctx: ParseContext) {
+function parseParagraphBlocks(
+  pXml: string,
+  ctx: ParseContext,
+  cellStyleOverride?: Partial<DocxStyleDef>,
+) {
   const pPr = matchTagBlocks(pXml, "w:pPr")[0]?.body ?? "";
   const sectBlock = matchTagBlocks(pPr, "w:sectPr")[0];
   const sectPr = sectBlock ? parseSectPrElement(sectBlock.body) : undefined;
   const { meta, styleDef } = buildParagraphMeta(pPr, ctx);
-  const { segments, preBreakExtras, postBreakExtras } = collectParagraphRuns(pXml, ctx, styleDef);
+  const mergedStyle = cellStyleOverride ? { ...styleDef, ...cellStyleOverride } : styleDef;
+  const { segments, preBreakExtras, postBreakExtras } = collectParagraphRuns(
+    pXml,
+    ctx,
+    mergedStyle,
+  );
   const blocks = buildParagraphBlocksFromSegments(
     segments,
     meta,
@@ -256,7 +267,8 @@ function parseParagraphBlocks(pXml: string, ctx: ParseContext) {
 }
 
 function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
-  return parseDocxTable(tblXml, (pXml) => parseParagraphBlocks(pXml, ctx).blocks);
+  const cb = (pXml: string, o?: Partial<DocxStyleDef>) => parseParagraphBlocks(pXml, ctx, o).blocks;
+  return parseDocxTable(tblXml, cb, ctx.tableStyles);
 }
 
 async function readOptionalText(
@@ -305,12 +317,13 @@ export async function parseDocxArchive(
     );
   const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget);
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
-  const ps = stylesXml
+  const ps: ReturnType<typeof parseStylesWithDefaults> = stylesXml
     ? parseStylesWithDefaults(stylesXml)
-    : { styles: new Map<string, DocxStyleDef>(), docDefaults: { headingLevel: null } };
+    : { styles: new Map(), tableStyles: new Map(), docDefaults: { headingLevel: null } };
   const ctx: ParseContext = {
     rels,
     styles: ps.styles,
+    tableStyles: ps.tableStyles,
     docDefaults: ps.docDefaults,
     defaultParagraphStyleId: ps.defaultParagraphStyleId,
     numbering: numberingXml ? parseNumbering(numberingXml) : new Map(),

@@ -5,6 +5,7 @@ import type {
   DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
+  PageLink,
   PageTextContent,
   RenderOptions,
   SearchMatch,
@@ -15,6 +16,7 @@ import type {
 import { initOfficeWasmOffThread, parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
+import { buildPptxSlideLinks } from "./pptx-links.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
 import type { PptxParsedPresentation } from "./pptx-types.js";
 
@@ -30,6 +32,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private readonly fontLoader: WebFontLoader;
   private pres: PptxParsedPresentation | null = null;
   private slideTexts: SlideTextState[] = [];
+  private slideLinks: PageLink[][] = [];
   private readonly bitmapCache = new Map<string, ImageBitmap | null>();
   private mappedFont: string | undefined;
   private loadEpoch = 0;
@@ -61,6 +64,9 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     const slideTexts = pres.slides.map((slide) =>
       buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
     );
+    const slideLinks = pres.slides.map((slide) =>
+      buildPptxSlideLinks(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
+    );
     const info: DocumentInfo = {
       title: pres.title,
       mimeType: PPTX_MIME,
@@ -85,6 +91,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache.clear();
     this.pres = pres;
     this.slideTexts = slideTexts;
+    this.slideLinks = slideLinks;
     this.mappedFont = mappedFont;
     return info;
   }
@@ -126,6 +133,10 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     };
   }
 
+  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+    return this.slideLinks[pageIndex] ?? [];
+  }
+
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     const regex = buildOfficeSearchRegex(query, options);
     if (!regex) return { query, matches: [] };
@@ -144,6 +155,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache.clear();
     this.pres = null;
     this.slideTexts = [];
+    this.slideLinks = [];
     this.mappedFont = undefined;
   }
 }

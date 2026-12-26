@@ -24,6 +24,9 @@ export interface PptxPositionedRun {
   baseline?: number;
   highlightColor?: string;
   color: string;
+  hyperlink?: string;
+  destSlidePath?: string;
+  destSlideIndex?: number;
 }
 
 export interface PptxLaidOutLine {
@@ -126,11 +129,9 @@ function flushParaLine(st: ParaWrapState): void {
   st.curDroppedSpace = false;
 }
 
-function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxRun): void {
-  if (!text) return;
-  const last = st.curRuns.at(-1);
-  if (
-    last &&
+function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is PptxPositionedRun {
+  if (!last) return false;
+  return (
     last.fontSize === run.fontSize &&
     last.bold === run.bold &&
     last.italic === run.italic &&
@@ -138,24 +139,45 @@ function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxR
     last.strike === run.strike &&
     last.baseline === run.baseline &&
     last.highlightColor === run.highlightColor &&
+    last.hyperlink === run.hyperlink &&
+    last.destSlidePath === run.destSlidePath &&
+    last.destSlideIndex === run.destSlideIndex &&
     last.color === run.color
-  ) {
+  );
+}
+
+function buildPositionedRun(
+  text: string,
+  x: number,
+  width: number,
+  run: PptxRun,
+): PptxPositionedRun {
+  return {
+    text,
+    x,
+    width,
+    fontSize: run.fontSize,
+    bold: run.bold,
+    ...(run.italic ? { italic: true } : {}),
+    ...(run.underline ? { underline: true } : {}),
+    ...(run.strike ? { strike: true } : {}),
+    ...(run.baseline !== undefined ? { baseline: run.baseline } : {}),
+    ...(run.highlightColor ? { highlightColor: run.highlightColor } : {}),
+    ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+    ...(run.destSlidePath ? { destSlidePath: run.destSlidePath } : {}),
+    ...(run.destSlideIndex !== undefined ? { destSlideIndex: run.destSlideIndex } : {}),
+    color: run.color,
+  };
+}
+
+function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxRun): void {
+  if (!text) return;
+  const last = st.curRuns.at(-1);
+  if (canMergeRun(last, run)) {
     last.text += text;
     last.width += width;
   } else {
-    st.curRuns.push({
-      text,
-      x: st.curX,
-      width,
-      fontSize: run.fontSize,
-      bold: run.bold,
-      ...(run.italic ? { italic: true } : {}),
-      ...(run.underline ? { underline: true } : {}),
-      ...(run.strike ? { strike: true } : {}),
-      ...(run.baseline !== undefined ? { baseline: run.baseline } : {}),
-      ...(run.highlightColor ? { highlightColor: run.highlightColor } : {}),
-      color: run.color,
-    });
+    st.curRuns.push(buildPositionedRun(text, st.curX, width, run));
   }
   st.curX += width;
   st.maxFont = Math.max(st.maxFont, run.fontSize);

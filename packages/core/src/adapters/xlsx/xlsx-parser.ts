@@ -4,7 +4,6 @@ import { parseConditionalFormatting } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
   XLSX_MAX_COLS,
-  XLSX_MAX_MERGES_PER_SHEET,
   XLSX_MAX_ROWS,
   XLSX_MAX_SHEETS,
   XLSX_MAX_TOTAL_CELLS,
@@ -30,12 +29,13 @@ import {
   isTruthyXmlAttr,
   parseCellRef,
   parseColMeta,
-  parseMergeRange,
+  parseSheetMerges,
   parseWorkbookRels,
   pickCellStyleProps,
   resolveCellValue,
   resolveXlsxColWidth,
 } from "./xlsx-cols.js";
+import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
@@ -45,7 +45,6 @@ import type {
   XlsxCellRawType,
   XlsxColHiddenRange,
   XlsxHiddenSummary,
-  XlsxMergeRange,
   XlsxParsedWorkbook,
   XlsxSheet,
 } from "./xlsx-types.js";
@@ -133,31 +132,6 @@ function parseWorksheetCells(
     maxCol = Math.max(maxCol, cell.col);
   }
   return { rowIdx, maxRow, maxCol };
-}
-
-function parseSheetMerges(
-  xml: string,
-  name: string,
-): { merges: XlsxMergeRange[]; maxRow: number; maxCol: number } {
-  const mergeBlocks = matchTagBlocks(xml, "mergeCell");
-  if (mergeBlocks.length > XLSX_MAX_MERGES_PER_SHEET) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `XLSX sheet "${name}" merge count exceeds limit (${XLSX_MAX_MERGES_PER_SHEET}).`,
-    );
-  }
-  const merges: XlsxMergeRange[] = [];
-  let maxRow = 0;
-  let maxCol = 0;
-  for (const mc of mergeBlocks) {
-    const ref = getXmlAttr(mc.header, "ref");
-    const parsed = ref ? parseMergeRange(ref) : null;
-    if (!parsed) continue;
-    merges.push(parsed);
-    maxRow = Math.max(maxRow, parsed.endRow);
-    maxCol = Math.max(maxCol, parsed.endCol);
-  }
-  return { merges, maxRow, maxCol };
 }
 
 function resolveRowIndex(header: string, fallback: number): number {
@@ -307,6 +281,14 @@ async function loadWorkbookSheets(
       hiddenSummary,
     );
     remainingTotal = Math.max(0, remainingTotal - parsed.usedCells);
+    await applyWorkbookSheetHyperlinks(
+      bytes,
+      entries,
+      sheetEntry.name,
+      xml,
+      parsed.sheet.cells,
+      budget,
+    );
     warnings.push(...parsed.warnings);
     if (parsed.omittedCells > 0) {
       warnings.push(
@@ -329,6 +311,7 @@ async function loadWorkbookSheets(
     warnings.push(...chartWarnings);
     sheets.push(parsed.sheet);
   }
+  resolveWorkbookHyperlinkTargets(sheets);
   return sheets;
 }
 
@@ -350,27 +333,31 @@ export async function parseXlsxArchive(
   const themeEntry = findEntry(entries, "xl/theme/theme1.xml");
   const relsEntry = findEntry(entries, "xl/_rels/workbook.xml.rels");
   const wbEntry = findEntry(entries, "xl/workbook.xml");
-  const sharedStrings = sharedEntry
-    ? parseXlsxSharedStringsWithFallback(await readZipEntryText(bytes, sharedEntry, { budget }))
-    : [];
-  const themeXml = themeEntry ? await readZipEntryText(bytes, themeEntry, { budget }) : undefined;
-  const styles: XlsxParsedStyles = stylesEntry
-    ? parseXlsxStyles(await readZipEntryText(bytes, stylesEntry, { budget }), themeXml)
+  const readEntry = (e: ZipEntryMeta | undefined) =>
+    e ? readZipEntryText(bytes, e, { budget }) : Promise.resolve("");
+  const [sharedXml, stylesXml, themeXml, relsXml, wbXml] = await Promise.all([
+    readEntry(sharedEntry),
+    readEntry(stylesEntry),
+    readEntry(themeEntry),
+    readEntry(relsEntry),
+    readEntry(wbEntry),
+  ]);
+  const sharedStrings = sharedXml ? parseXlsxSharedStringsWithFallback(sharedXml) : [];
+  const styles: XlsxParsedStyles = stylesXml
+    ? parseXlsxStyles(stylesXml, themeXml || undefined)
     : { xfs: [], customFormats: new Map() };
-  const rels = relsEntry
-    ? parseWorkbookRels(await readZipEntryText(bytes, relsEntry, { budget }))
-    : new Map();
+  const rels = relsXml ? parseWorkbookRels(relsXml) : new Map();
   const hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
     hiddenRowCount: 0,
     hiddenColCount: 0,
   };
   const warnings: string[] = [];
-  const sheets = wbEntry
+  const sheets = wbXml
     ? await loadWorkbookSheets(
         bytes,
         entries,
-        await readZipEntryText(bytes, wbEntry, { budget }),
+        wbXml,
         rels,
         sharedStrings,
         styles,

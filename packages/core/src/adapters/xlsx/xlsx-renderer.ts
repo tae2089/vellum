@@ -157,6 +157,15 @@ export function computeXlsxGridLayout(
   };
 }
 
+export function resolveXlsxCellRect(
+  layout: XlsxGridLayout,
+  row: number,
+  col: number,
+  merge?: XlsxMergeRange,
+): { x: number; y: number; w: number; h: number } {
+  return cellRect(layout, row, col, merge);
+}
+
 function cellRect(
   layout: XlsxGridLayout,
   row: number,
