@@ -88,7 +88,8 @@ function stepCompactChar(
     const end = scanLiteralString(text, i);
     return { next: end, chunk: text.slice(i, end), isSpace: false };
   }
-  if (ch === "<" && text[i + 1] !== "<") {
+  if (ch === "<" && text[i + 1] === "<") return { next: i + 2, chunk: "<<", isSpace: false };
+  if (ch === "<") {
     const end = scanHexString(text, i);
     return { next: end, chunk: text.slice(i, end), isSpace: false };
   }
