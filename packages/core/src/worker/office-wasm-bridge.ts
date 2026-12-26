@@ -64,6 +64,7 @@ export type WasmDocxStreamBlock =
       headingLevel: number | null;
       align: string;
       imageRefs: string[];
+      imageSizes?: Array<[number, number]>;
       indentLeft?: number;
       firstLineIndent?: number;
       spaceBefore?: number;

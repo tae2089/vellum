@@ -39,6 +39,8 @@ pub enum DocxStreamBlock {
         heading_level: Option<u8>,
         align: String,
         image_refs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        image_sizes: Vec<(f64, f64)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         indent_left: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,4 +92,11 @@ pub(crate) fn parse_twips_pt(attrs_raw: &str, name: &str) -> Option<f64> {
         .and_then(|v| v.parse::<f64>().ok())
         .filter(|v| v.is_finite())
         .map(|tw| tw / 20.0)
+}
+
+pub(crate) fn parse_emu_pt(attrs_raw: &str, name: &str) -> Option<f64> {
+    find_attr(attrs_raw, name)
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|emu| (emu / 12_700.0 * 100.0).round() / 100.0)
 }

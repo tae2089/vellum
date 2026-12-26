@@ -3,7 +3,7 @@
 pub use crate::ooxml_stream_types::{
     DocxStreamBlock, DocxStreamDocument, StreamRun, StreamRunStyle,
 };
-use crate::ooxml_stream_types::{is_toggle_on, parse_docx_heading, parse_twips_pt};
+use crate::ooxml_stream_types::{is_toggle_on, parse_docx_heading, parse_emu_pt, parse_twips_pt};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
@@ -47,6 +47,8 @@ struct DocxState {
     run_text: String,
     run_style: StreamRunStyle,
     image_refs: Vec<String>,
+    image_sizes: Vec<(f64, f64)>,
+    last_extent: Option<(f64, f64)>,
     table_rows: Vec<Vec<String>>,
     current_row: Vec<String>,
     cell_text: String,
@@ -68,6 +70,8 @@ impl DocxState {
         self.space_after = None;
         self.runs.clear();
         self.image_refs.clear();
+        self.image_sizes.clear();
+        self.last_extent = None;
     }
 
     fn flush_run(&mut self) {
@@ -96,6 +100,7 @@ impl DocxState {
             heading_level: None,
             align: "left".to_string(),
             image_refs: Vec::new(),
+            image_sizes: Vec::new(),
             indent_left: None,
             first_line_indent: None,
             space_before: None,
@@ -121,6 +126,7 @@ impl DocxState {
             *truncated = true;
             self.runs.clear();
             self.image_refs.clear();
+            self.image_sizes.clear();
             return;
         }
         blocks.push(DocxStreamBlock::Paragraph {
@@ -132,6 +138,7 @@ impl DocxState {
                 std::mem::take(&mut self.align)
             },
             image_refs: std::mem::take(&mut self.image_refs),
+            image_sizes: std::mem::take(&mut self.image_sizes),
             indent_left: self.indent_left.take(),
             first_line_indent: self.first_line_indent.take(),
             space_before: self.space_before.take(),
@@ -181,9 +188,18 @@ impl DocxState {
                     self.run_style.color = Some(format!("#{c}"));
                 }
             }
+            "extent" => {
+                if let (Some(cx), Some(cy)) =
+                    (parse_emu_pt(attrs_raw, "cx"), parse_emu_pt(attrs_raw, "cy"))
+                {
+                    self.last_extent = Some((cx, cy));
+                }
+            }
             "blip" => {
                 if let Some(rid) = find_attr(attrs_raw, "embed") {
                     self.image_refs.push(rid.to_string());
+                    self.image_sizes
+                        .push(self.last_extent.unwrap_or((360.0, 220.0)));
                 }
             }
             _ => {}
@@ -302,6 +318,7 @@ impl DocxState {
                 }
             }
             "hyperlink" => self.active_hyperlink = None,
+            "drawing" | "inline" | "anchor" => self.last_extent = None,
             "t" if self.text_pos == TextPos::InText => self.text_pos = TextPos::InRun,
             "r" if self.in_run() => {
                 self.flush_run();
