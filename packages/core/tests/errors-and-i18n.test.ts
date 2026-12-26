@@ -58,6 +58,15 @@ describe("VellumError and i18n", () => {
     }
   });
 
+  it("explains when edits could not be restored after reconnecting (#1264)", () => {
+    expect(getMessages("ko").ui.reconnectEditsLost).toBe(
+      "분리된 뷰어의 편집 내용을 복원하지 못했습니다.",
+    );
+    expect(getMessages("en").ui.reconnectEditsLost).toBe(
+      "Could not restore edits after the viewer was disconnected.",
+    );
+  });
+
   it("merges overrides cleanly in getMessages", () => {
     const merged = getMessages("ko", {
       ui: { openFile: "문서 선택" },

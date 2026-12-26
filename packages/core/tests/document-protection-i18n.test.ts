@@ -4,6 +4,7 @@ import { enMessages, koMessages, type VellumUiMessages } from "../src/i18n.js";
 const PROTECTION_KEYS = [
   "signedSaveConfirm",
   "savePdf",
+  "reconnectEditsLost",
   "signatureWeakKey",
   "signatureRevocationNotChecked",
   "signatureRevocationUnknown",

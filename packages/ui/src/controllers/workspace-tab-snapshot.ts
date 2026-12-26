@@ -92,7 +92,10 @@ export async function captureTabSnapshot(
 }
 
 /** Restores zoom, rotation, and current page onto the viewer after switching back to a tab. (#533) */
-export function restoreTabViewport(viewer: VellumViewerElement, saved: WorkspaceTabSnapshot): void {
+export function restoreTabViewport(
+  viewer: Pick<VellumViewerElement, "getEngine" | "goToPage">,
+  saved: Pick<WorkspaceTabSnapshot, "zoom" | "rotation" | "currentPage">,
+): void {
   const engine = viewer.getEngine?.();
   if (engine && saved.zoom !== undefined) engine.setZoom(saved.zoom);
   if (engine && saved.rotation) {

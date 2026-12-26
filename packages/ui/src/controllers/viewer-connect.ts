@@ -1,12 +1,24 @@
-import type { DocumentSource, LoadDocumentOptions, VellumEngine, ViewerState } from "@vellum/core";
+import type {
+  DocumentSource,
+  LoadDocumentOptions,
+  VellumEngine,
+  VellumLocale,
+  ViewerState,
+} from "@vellum/core";
+import { bindViewerHostListeners, unbindViewerHostListeners } from "./viewer-lifecycle.js";
 import {
-  bindViewerHostListeners,
+  captureReconnect,
+  type ReconnectSnapshot,
+  restoreReconnect,
   scheduleViewerDisconnectDispose,
-  unbindViewerHostListeners,
-} from "./viewer-lifecycle.js";
+} from "./viewer-reconnect.js";
 
 export interface ViewerMountHost extends HTMLElement {
   src: string;
+  clearDocument(): void;
+  locale: VellumLocale;
+  goToPage(page: number): void;
+  syncAnnotations(): Promise<void>;
   maxCachedPages: number;
   viewerState: ViewerState;
   getEngine(): VellumEngine;
@@ -46,9 +58,14 @@ export function subscribeViewerState(
 export interface ViewerMountRuntime {
   pendingDisconnectDispose: boolean;
   disposedWithDoc: boolean;
+  disconnectEpoch?: number;
+  restoringEpoch?: number;
+  detachedSrc?: string;
+  getLoadEpoch?(): number;
+  reconnect?: ReconnectSnapshot;
   initialSrcLoadedInConnect: string | null;
   hasNonStringRequest?: boolean;
-  lastLoaded: { source: DocumentSource; options?: LoadDocumentOptions } | null;
+  lastLoaded: { source: DocumentSource; options?: LoadDocumentOptions; boundSrc?: string } | null;
   setLimit(limit: number): void;
   initEngine(): void;
   setupObserver(force: boolean): void;
@@ -76,6 +93,7 @@ export function createViewerMountRuntime(
 
 export function bindViewerElementMount(
   el: EventTarget & {
+    loadEpoch: number;
     resetCaches(): void;
     initEngine(): void;
     setupObserver(f: boolean): void;
@@ -93,6 +111,7 @@ export function bindViewerElementMount(
     disposedWithDoc: false,
     initialSrcLoadedInConnect: null,
     lastLoaded: null,
+    getLoadEpoch: () => el.loadEpoch,
     setLimit: (l) => el.renderer.setLimit(l),
     initEngine: () => el.initEngine(),
     setupObserver: (f) => el.setupObserver(f),
@@ -102,6 +121,7 @@ export function bindViewerElementMount(
       el.renderer.disconnect();
     },
     disposeRuntime: () => {
+      el.loadEpoch += 1;
       el.resetCaches();
       rt.initialSrcLoadedInConnect = null;
       el.unsubscribe?.();
@@ -121,30 +141,64 @@ export function bindViewerElementMount(
   return rt;
 }
 
+function openConnectedSource(host: ViewerMountHost, rt: ViewerMountRuntime): void {
+  if (host.src) {
+    rt.initialSrcLoadedInConnect = host.src;
+    void host.loadDocument(host.src);
+  } else if (rt.detachedSrc && !rt.hasNonStringRequest) {
+    host.clearDocument();
+  }
+}
+
 export function handleViewerConnected(host: ViewerMountHost, rt: ViewerMountRuntime): void {
+  bindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
   if (rt.pendingDisconnectDispose) {
     rt.pendingDisconnectDispose = false;
-    bindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
+    if (host.src !== rt.detachedSrc) openConnectedSource(host, rt);
     rt.setupObserver(true);
     return;
   }
   rt.setLimit(host.maxCachedPages);
   rt.initEngine();
-  bindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
-  if (host.src) {
-    rt.initialSrcLoadedInConnect = host.src;
-    void host.loadDocument(host.src);
-  } else if (rt.disposedWithDoc && rt.lastLoaded) {
-    rt.disposedWithDoc = false;
+  const saved = rt.reconnect;
+  const reopen = rt.disposedWithDoc;
+  rt.disposedWithDoc = false;
+  if (saved && (host.src === saved.src || (!host.src && rt.hasNonStringRequest))) {
+    saved.src = host.src;
+    rt.initialSrcLoadedInConnect = host.src || null;
+    const engine = host.getEngine();
+    // Keep the snapshot available if the host disconnects again during the load.
+    void restoreReconnect(host, rt, saved).finally(() => {
+      if (host.isConnected && host.getEngine() === engine && rt.reconnect === saved) {
+        rt.reconnect = undefined;
+      }
+    });
+    return;
+  }
+  rt.reconnect = undefined;
+  if (reopen && !saved && !host.src && rt.lastLoaded) {
     void host.loadDocument(rt.lastLoaded.source, rt.lastLoaded.options);
+  } else {
+    openConnectedSource(host, rt);
   }
 }
 
 export function handleViewerDisconnected(host: ViewerMountHost, rt: ViewerMountRuntime): void {
   unbindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
   rt.detachAll();
+  const src = rt.lastLoaded?.boundSrc ?? host.src;
+  rt.detachedSrc = src;
+  const epoch = (rt.disconnectEpoch ?? 0) + 1;
+  rt.disconnectEpoch = epoch;
+  const cancelled = () => host.isConnected || rt.disconnectEpoch !== epoch;
   scheduleViewerDisconnectDispose({
-    isConnected: () => host.isConnected,
+    isConnected: cancelled,
+    beforeDispose: async () => {
+      // A document-load listener may detach us before the viewport or annotations return.
+      if (rt.reconnect && rt.getLoadEpoch?.() === rt.restoringEpoch) return;
+      const snapshot = await captureReconnect(host, rt, src);
+      if (!cancelled() && host.viewerState.document) rt.reconnect = snapshot;
+    },
     hasDocument: () => Boolean(host.viewerState?.document),
     onDispose: () => rt.disposeRuntime(),
     onDocumentClosed: () => rt.emitClosed(),

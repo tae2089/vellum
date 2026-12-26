@@ -64,6 +64,7 @@ export const enMessages: VellumMessages = {
     errorPrefix: "Error:",
     emptyFile: "The file is empty.",
     fileTooLarge: "The file exceeds the size limit.",
+    reconnectEditsLost: "Could not restore edits after the viewer was disconnected.",
     search: "Search",
     searchPlaceholder: "Search in document...",
     noResults: "No results",
