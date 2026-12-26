@@ -60,6 +60,7 @@ fn parses_docx_stream_formatting_tables_and_images() {
             heading_level,
             align,
             image_refs,
+            ..
         } => {
             assert_eq!(*heading_level, Some(1));
             assert_eq!(align, "center");
@@ -77,4 +78,52 @@ fn parses_docx_stream_formatting_tables_and_images() {
             rows: vec![vec!["셀A".to_string(), "셀B".to_string()]]
         }
     );
+}
+
+#[test]
+fn preserves_tabs_breaks_hyphens_empty_paras_indents_spacing_and_txbx_outer_text() {
+    let xml = r#"<w:document><w:body>
+      <w:p><w:pPr><w:ind w:left="1440"/><w:spacing w:before="360" w:after="240"/></w:pPr><w:r><w:t>10</w:t><w:tab/><w:t>20</w:t><w:br/><w:t>30</w:t></w:r></w:p>
+      <w:p><w:r><w:t>A</w:t><w:noBreakHyphen/><w:t>B</w:t></w:r></w:p>
+      <w:p></w:p>
+      <w:p/>
+      <w:p><w:r><w:t>FIRST</w:t><w:br w:type="page"/><w:t>SECOND</w:t></w:r></w:p>
+      <w:p><w:r><w:t>BEFORE </w:t></w:r><w:txbxContent><w:p><w:r><w:t>BOXTEXT</w:t></w:r></w:p></w:txbxContent><w:r><w:t> AFTER</w:t></w:r></w:p>
+    </w:body></w:document>"#;
+    let doc = parse_docx_stream_xml("parity.docx", xml).expect("parity");
+    match &doc.blocks[0] {
+        DocxStreamBlock::Paragraph {
+            runs,
+            indent_left,
+            space_before,
+            space_after,
+            ..
+        } => {
+            assert_eq!(runs[0].text, "10\t20\n30");
+            assert_eq!(*indent_left, Some(72.0));
+            assert_eq!(*space_before, Some(18.0));
+            assert_eq!(*space_after, Some(12.0));
+        }
+        other => panic!("expected para 0, got {other:?}"),
+    }
+    match &doc.blocks[1] {
+        DocxStreamBlock::Paragraph { runs, .. } => assert_eq!(runs[0].text, "A-B"),
+        other => panic!("expected para 1, got {other:?}"),
+    }
+    assert!(matches!(&doc.blocks[2], DocxStreamBlock::Paragraph { runs, .. } if runs.is_empty()));
+    assert!(matches!(&doc.blocks[3], DocxStreamBlock::Paragraph { runs, .. } if runs.is_empty()));
+    assert!(
+        matches!(&doc.blocks[4], DocxStreamBlock::Paragraph { runs, .. } if runs[0].text == "FIRST")
+    );
+    assert_eq!(doc.blocks[5], DocxStreamBlock::PageBreak);
+    assert!(
+        matches!(&doc.blocks[6], DocxStreamBlock::Paragraph { runs, .. } if runs[0].text == "SECOND")
+    );
+    match &doc.blocks[7] {
+        DocxStreamBlock::Paragraph { runs, .. } => {
+            let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(joined, "BEFORE  AFTER");
+        }
+        other => panic!("expected outer para, got {other:?}"),
+    }
 }

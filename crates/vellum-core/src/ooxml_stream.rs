@@ -1,85 +1,14 @@
 //! Streaming byte-slice DOCX (`word/document.xml`) parser.
 
-use serde::{Deserialize, Serialize};
-
+pub use crate::ooxml_stream_types::{
+    DocxStreamBlock, DocxStreamDocument, StreamRun, StreamRunStyle,
+};
+use crate::ooxml_stream_types::{is_toggle_on, parse_docx_heading, parse_twips_pt};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
 
 const MAX_BLOCKS: usize = 50_000;
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(clippy::struct_excessive_bools)]
-pub struct StreamRunStyle {
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strike: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub font_size: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamRun {
-    pub text: String,
-    pub style: StreamRunStyle,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hyperlink_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum DocxStreamBlock {
-    Paragraph {
-        runs: Vec<StreamRun>,
-        heading_level: Option<u8>,
-        align: String,
-        image_refs: Vec<String>,
-    },
-    Table {
-        rows: Vec<Vec<String>>,
-    },
-    PageBreak,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxStreamDocument {
-    pub title: String,
-    pub blocks: Vec<DocxStreamBlock>,
-    pub truncated: bool,
-}
-
-fn parse_docx_heading(val: &str) -> Option<u8> {
-    let lower = val.trim().to_ascii_lowercase();
-    if lower == "title" {
-        return Some(1);
-    }
-    if lower == "subtitle" {
-        return Some(2);
-    }
-    lower
-        .strip_prefix("heading")
-        .and_then(|s| s.trim().parse::<u8>().ok())
-        .map(|d| d.clamp(1, 6))
-}
-
-fn is_toggle_on(attrs_raw: &str) -> bool {
-    !matches!(
-        find_attr(attrs_raw, "val")
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("0" | "false" | "none")
-    )
-}
 
 #[derive(Default, PartialEq, Eq)]
 enum TextPos {
@@ -103,11 +32,17 @@ struct DocxState {
     text_pos: TextPos,
     table_pos: TablePos,
     tbl_depth: usize,
+    txbx_depth: usize,
     skip_depth: usize,
     omath_depth: usize,
+    para_had_page_break: bool,
     active_hyperlink: Option<String>,
     heading_level: Option<u8>,
     align: String,
+    indent_left: Option<f64>,
+    first_line_indent: Option<f64>,
+    space_before: Option<f64>,
+    space_after: Option<f64>,
     runs: Vec<StreamRun>,
     run_text: String,
     run_style: StreamRunStyle,
@@ -121,6 +56,18 @@ struct DocxState {
 impl DocxState {
     fn in_run(&self) -> bool {
         matches!(self.text_pos, TextPos::InRun | TextPos::InText)
+    }
+
+    fn reset_para(&mut self) {
+        self.para_had_page_break = false;
+        self.heading_level = None;
+        self.align.clear();
+        self.indent_left = None;
+        self.first_line_indent = None;
+        self.space_before = None;
+        self.space_after = None;
+        self.runs.clear();
+        self.image_refs.clear();
     }
 
     fn flush_run(&mut self) {
@@ -139,11 +86,35 @@ impl DocxState {
         self.run_text.clear();
     }
 
-    fn flush_paragraph(&mut self, blocks: &mut Vec<DocxStreamBlock>, truncated: &mut bool) {
+    fn push_empty_para(blocks: &mut Vec<DocxStreamBlock>, truncated: &mut bool) {
+        if blocks.len() >= MAX_BLOCKS {
+            *truncated = true;
+            return;
+        }
+        blocks.push(DocxStreamBlock::Paragraph {
+            runs: Vec::new(),
+            heading_level: None,
+            align: "left".to_string(),
+            image_refs: Vec::new(),
+            indent_left: None,
+            first_line_indent: None,
+            space_before: None,
+            space_after: None,
+        });
+    }
+
+    fn flush_paragraph(
+        &mut self,
+        blocks: &mut Vec<DocxStreamBlock>,
+        truncated: &mut bool,
+        allow_empty: bool,
+    ) {
         self.flush_run();
-        if (self.tbl_depth > 0 && self.table_pos == TablePos::InCell)
-            || (self.runs.is_empty() && self.image_refs.is_empty())
-        {
+        if self.tbl_depth > 0 && self.table_pos == TablePos::InCell {
+            return;
+        }
+        let is_empty = self.runs.is_empty() && self.image_refs.is_empty();
+        if is_empty && (!allow_empty || self.para_had_page_break) {
             return;
         }
         if blocks.len() >= MAX_BLOCKS {
@@ -161,71 +132,15 @@ impl DocxState {
                 std::mem::take(&mut self.align)
             },
             image_refs: std::mem::take(&mut self.image_refs),
+            indent_left: self.indent_left.take(),
+            first_line_indent: self.first_line_indent.take(),
+            space_before: self.space_before.take(),
+            space_after: self.space_after.take(),
         });
     }
 
-    fn on_start(
-        &mut self,
-        name: &str,
-        attrs_raw: &str,
-        self_closing: bool,
-        blocks: &mut Vec<DocxStreamBlock>,
-        truncated: &mut bool,
-    ) {
-        let ln = local_name(name);
-        if self.skip_depth > 0 {
-            if matches!(ln, "del" | "moveFrom") && !self_closing {
-                self.skip_depth += 1;
-            }
-            return;
-        }
+    fn apply_para_or_run_prop(&mut self, ln: &str, attrs_raw: &str) {
         match ln {
-            "del" | "moveFrom" if !self_closing => self.skip_depth = 1,
-            "oMath" if !self_closing => {
-                self.omath_depth += 1;
-                if self.text_pos == TextPos::InParagraph {
-                    self.run_style = StreamRunStyle {
-                        italic: true,
-                        ..StreamRunStyle::default()
-                    };
-                    self.text_pos = TextPos::InRun;
-                }
-            }
-            "hyperlink" if self.text_pos != TextPos::Outside && !self_closing => {
-                self.active_hyperlink = find_attr(attrs_raw, "id").map(str::to_string);
-            }
-            "br" if find_attr(attrs_raw, "type") == Some("page")
-                && self.tbl_depth == 0
-                && self.text_pos != TextPos::Outside =>
-            {
-                self.flush_paragraph(blocks, truncated);
-                if blocks.len() < MAX_BLOCKS {
-                    blocks.push(DocxStreamBlock::PageBreak);
-                } else {
-                    *truncated = true;
-                }
-            }
-            "tbl" if !self_closing => {
-                self.tbl_depth += 1;
-                if self.tbl_depth == 1 {
-                    self.table_rows.clear();
-                }
-            }
-            "tr" if self.tbl_depth == 1 && !self_closing => {
-                self.table_pos = TablePos::InRow;
-                self.current_row.clear();
-            }
-            "tc" if self.tbl_depth == 1 && self.table_pos == TablePos::InRow && !self_closing => {
-                self.table_pos = TablePos::InCell;
-                self.cell_text.clear();
-            }
-            "p" if !self_closing => {
-                self.text_pos = TextPos::InParagraph;
-                self.heading_level = None;
-                self.align.clear();
-                self.runs.clear();
-                self.image_refs.clear();
-            }
             "pStyle" if self.text_pos != TextPos::Outside => {
                 self.heading_level = find_attr(attrs_raw, "val").and_then(parse_docx_heading);
             }
@@ -238,13 +153,19 @@ impl DocxState {
                     };
                 }
             }
-            "r" if self.text_pos != TextPos::Outside && !self_closing => {
-                self.text_pos = TextPos::InRun;
-                self.run_text.clear();
-                self.run_style = StreamRunStyle {
-                    italic: self.omath_depth > 0,
-                    ..StreamRunStyle::default()
-                };
+            "ind" if self.text_pos != TextPos::Outside => {
+                self.indent_left = parse_twips_pt(attrs_raw, "left")
+                    .or_else(|| parse_twips_pt(attrs_raw, "start"));
+                self.first_line_indent = parse_twips_pt(attrs_raw, "firstLine")
+                    .or_else(|| parse_twips_pt(attrs_raw, "hanging").map(|v| -v));
+            }
+            "spacing" if self.text_pos != TextPos::Outside => {
+                if let Some(b) = parse_twips_pt(attrs_raw, "before") {
+                    self.space_before = Some(b);
+                }
+                if let Some(a) = parse_twips_pt(attrs_raw, "after") {
+                    self.space_after = Some(a);
+                }
             }
             "b" if self.in_run() => self.run_style.bold = is_toggle_on(attrs_raw),
             "i" if self.in_run() => self.run_style.italic = is_toggle_on(attrs_raw),
@@ -265,10 +186,95 @@ impl DocxState {
                     self.image_refs.push(rid.to_string());
                 }
             }
+            _ => {}
+        }
+    }
+
+    fn on_start(
+        &mut self,
+        name: &str,
+        attrs_raw: &str,
+        self_closing: bool,
+        blocks: &mut Vec<DocxStreamBlock>,
+        truncated: &mut bool,
+    ) {
+        let ln = local_name(name);
+        if self.skip_depth > 0 {
+            if matches!(ln, "del" | "moveFrom") && !self_closing {
+                self.skip_depth += 1;
+            }
+            return;
+        }
+        if matches!(ln, "txbxContent" | "textbox") {
+            if !self_closing {
+                self.txbx_depth += 1;
+            }
+            return;
+        }
+        if self.txbx_depth > 0 {
+            return;
+        }
+        match ln {
+            "del" | "moveFrom" if !self_closing => self.skip_depth = 1,
+            "oMath" if !self_closing => {
+                self.omath_depth += 1;
+                if self.text_pos == TextPos::InParagraph {
+                    self.run_style = StreamRunStyle {
+                        italic: true,
+                        ..StreamRunStyle::default()
+                    };
+                    self.text_pos = TextPos::InRun;
+                }
+            }
+            "hyperlink" if self.text_pos != TextPos::Outside && !self_closing => {
+                self.active_hyperlink = find_attr(attrs_raw, "id").map(str::to_string);
+            }
+            "tab" if self.in_run() => self.run_text.push('\t'),
+            "noBreakHyphen" if self.in_run() => self.run_text.push('-'),
+            "br" if find_attr(attrs_raw, "type") == Some("page")
+                && self.tbl_depth == 0
+                && self.text_pos != TextPos::Outside =>
+            {
+                self.flush_paragraph(blocks, truncated, false);
+                self.para_had_page_break = true;
+                if blocks.len() < MAX_BLOCKS {
+                    blocks.push(DocxStreamBlock::PageBreak);
+                } else {
+                    *truncated = true;
+                }
+            }
+            "cr" | "br" if self.in_run() => self.run_text.push('\n'),
+            "tbl" if !self_closing => {
+                self.tbl_depth += 1;
+                if self.tbl_depth == 1 {
+                    self.table_rows.clear();
+                }
+            }
+            "tr" if self.tbl_depth == 1 && !self_closing => {
+                self.table_pos = TablePos::InRow;
+                self.current_row.clear();
+            }
+            "tc" if self.tbl_depth == 1 && self.table_pos == TablePos::InRow && !self_closing => {
+                self.table_pos = TablePos::InCell;
+                self.cell_text.clear();
+            }
+            "p" if self_closing && self.tbl_depth == 0 => Self::push_empty_para(blocks, truncated),
+            "p" if !self_closing => {
+                self.text_pos = TextPos::InParagraph;
+                self.reset_para();
+            }
+            "r" if self.text_pos != TextPos::Outside && !self_closing => {
+                self.text_pos = TextPos::InRun;
+                self.run_text.clear();
+                self.run_style = StreamRunStyle {
+                    italic: self.omath_depth > 0,
+                    ..StreamRunStyle::default()
+                };
+            }
             "t" if self.text_pos == TextPos::InRun && !self_closing => {
                 self.text_pos = TextPos::InText;
             }
-            _ => {}
+            _ => self.apply_para_or_run_prop(ln, attrs_raw),
         }
     }
 
@@ -278,6 +284,13 @@ impl DocxState {
             if matches!(ln, "del" | "moveFrom") {
                 self.skip_depth -= 1;
             }
+            return;
+        }
+        if matches!(ln, "txbxContent" | "textbox") && self.txbx_depth > 0 {
+            self.txbx_depth -= 1;
+            return;
+        }
+        if self.txbx_depth > 0 {
             return;
         }
         match ln {
@@ -295,7 +308,7 @@ impl DocxState {
                 self.text_pos = TextPos::InParagraph;
             }
             "p" if self.text_pos != TextPos::Outside => {
-                self.flush_paragraph(blocks, truncated);
+                self.flush_paragraph(blocks, truncated, true);
                 self.text_pos = TextPos::Outside;
             }
             "tc" if self.tbl_depth == 1 && self.table_pos == TablePos::InCell => {

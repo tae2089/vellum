@@ -344,9 +344,10 @@ export async function parseDocxArchive(
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const hasMultipleSections = matchTagBlocks(bodyXml, "w:sectPr").length > 1;
+  const hasStyles = Boolean(stylesXml && /<w:style\b/i.test(stylesXml));
   const wasmBlocks = hasMultipleSections
     ? null
-    : tryParseDocxStreamWithWasm(fileName, bodyXml, rels);
+    : tryParseDocxStreamWithWasm(fileName, bodyXml, rels, hasStyles);
   const parsedBody = wasmBlocks
     ? {
         blocks: wasmBlocks,
