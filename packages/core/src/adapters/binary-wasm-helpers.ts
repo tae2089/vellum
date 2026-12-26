@@ -1,4 +1,4 @@
-import type { PageTextDiffResult } from "../document-diff.js";
+import type { PageTextDiffResult, VisualDiffResult } from "../document-diff.js";
 import {
   applyDicomLut16WithWasm,
   decodeTiffPageWithWasm,
@@ -8,11 +8,30 @@ import {
   parseDxfStreamWithWasm,
   runBinaryWithWasmFallback,
 } from "../worker/binary-wasm-bridge.js";
+import { diffRgbaHeatmapWithWasm } from "../worker/binary-wasm-extra.js";
 import type { DxfEntity } from "./dxf-parser.js";
 import type { TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 
 const DXF_COMPLEX_RE = /\b(?:BLOCKS|INSERT|DIMENSION|SPLINE|HATCH|LEADER|POLYLINE|ELLIPSE)\b/;
+
+export function diffRgbaBuffersWithFallback(
+  before: Uint8ClampedArray | Uint8Array,
+  after: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  threshold: number,
+  tsFallback: () => VisualDiffResult,
+): VisualDiffResult {
+  if (!getBinaryWasmModule() || before.byteLength !== after.byteLength) {
+    return tsFallback();
+  }
+  return runBinaryWithWasmFallback(
+    before.byteLength,
+    (mod) => diffRgbaHeatmapWithWasm(before, after, width, height, threshold, mod),
+    tsFallback,
+  ).data;
+}
 
 export function diffTextLinesWithFallback(
   beforeText: string,
