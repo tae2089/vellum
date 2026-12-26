@@ -15,7 +15,7 @@ import type { AnnotationController } from "./annotation-controller.js";
 import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js";
 import type { SearchController } from "./search-controller.js";
 import type { ViewerShellHost } from "./viewer-shell-props.js";
-import { computeFitZoom, focusSearchInput } from "./viewport-dom.js";
+import { computeFitZoom, focusSearchInput, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
 export type ViewerUiPatch = Partial<{
@@ -198,7 +198,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     toggleSearch: () => {
       const next = !ctx.getUi().searchOpen;
       ctx.patch({ searchOpen: next });
-      if (!next) ctx.search.clear();
+      if (next) queueMicrotask(() => focusSearchInput(ctx.renderRoot(), true));
+      else ctx.search.clear();
     },
     toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
     pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
@@ -305,9 +306,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         .catch(ctx.emitError)
         .finally(() => ctx.patch({ redacting: false }));
     },
-    runSearch: () => ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch),
+    runSearch: (startAt) =>
+      ctx.search.execute(ctx.getEngine(), ctx.requestUpdate, focusMatch, startAt),
     focusSearchMatch: focusMatch,
     closeSearch: () => {
+      restoreSearchFocus(ctx.renderRoot());
       ctx.patch({ searchOpen: false });
       ctx.search.clear();
     },

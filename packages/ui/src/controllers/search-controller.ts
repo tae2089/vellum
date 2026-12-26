@@ -40,11 +40,11 @@ export class SearchController {
     this.searching = true;
   }
 
-  setResult(result: SearchResult): SearchMatch | null {
+  setResult(result: SearchResult, startAt: "first" | "last" = "first"): SearchMatch | null {
     this.query = result.query;
     this.matches = result.matches;
     this.rebuildPageIndex();
-    this.activeIndex = result.matches.length > 0 ? 0 : -1;
+    this.activeIndex = this.total === 0 ? -1 : startAt === "last" ? this.total - 1 : 0;
     this.searching = false;
     this.hasSearched = result.query.trim().length > 0;
     return this.activeMatch;
@@ -110,6 +110,7 @@ export class SearchController {
     engine: VellumEngine,
     onUpdate: () => void,
     onMatch: (match: SearchMatch | null) => void,
+    startAt: "first" | "last" = "first",
   ): Promise<void> {
     const query = this.query.trim();
     if (!query) {
@@ -127,7 +128,7 @@ export class SearchController {
       if (epoch !== this.searchEpoch) {
         return;
       }
-      const active = this.setResult(result);
+      const active = this.setResult(result, startAt);
       onUpdate();
       onMatch(active);
     } catch {

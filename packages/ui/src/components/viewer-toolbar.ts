@@ -172,6 +172,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
       ${
         show("search")
           ? html`<button
+              data-action="toggle-search"
               ?disabled=${!doc}
               aria-pressed=${props.searchOpen ? "true" : "false"}
               @click=${props.onToggleSearch}

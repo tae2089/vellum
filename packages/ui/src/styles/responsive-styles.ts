@@ -36,9 +36,49 @@ export const responsiveStyles = css`
       padding: 12px;
       touch-action: pan-x pan-y;
     }
+  }
+
+  /* A viewer in a split pane can be narrow even on a desktop. */
+  @container search (max-width: 768px) {
+    .search-query, .search-actions {
+      flex-basis: 100%;
+    }
+
+    .search-bar button, .search-input {
+      box-sizing: border-box;
+      min-height: 40px;
+      min-width: 44px;
+    }
 
     .search-input {
-      width: 140px;
+      flex: 1 1 0;
+    }
+
+    .search-actions .danger-btn {
+      margin-inline-start: auto;
+    }
+  }
+
+  @container search (max-width: 340px) {
+    .search-query, .search-actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .search-input {
+      grid-column: 1 / -1;
+      width: 100%;
+    }
+
+    .search-actions .danger-btn {
+      grid-column: span 2;
+      margin-inline-start: 0;
+    }
+
+    .search-bar button, .search-count {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      min-width: 0;
+      height: auto;
     }
   }
 
