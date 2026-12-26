@@ -22,18 +22,26 @@ function* arrayItems(array: string): Generator<string> {
 
 type Branch = "names" | "pages" | "annotation" | "structure" | "xobject";
 type Fields = ReadonlyMap<string, string>;
+interface LinkedFileSpec {
+  dictionary: string;
+  key: string;
+}
 
 /**
  * Resolve only the current catalog's attachment paths. Never treat a Filespec
  * left behind by an edit or a dictionary inside an embedded file as a link.
  */
-export function* linkedFileSpecs(bytes: Uint8Array, objects: PdfObjectMap): Generator<string> {
+export function* linkedFileSpecs(
+  bytes: Uint8Array,
+  objects: PdfObjectMap,
+): Generator<LinkedFileSpec> {
   const fields = attachmentCatalog(bytes, objects);
   if (!fields) return;
 
   const queue: Array<{ branch: Branch; raw: string }> = [];
   const visited = new Set<string>();
   const files = new Set<number>();
+  let inlineIndex = 0;
   const value = (raw?: string) => attachmentValue(raw, objects);
   const items = (raw?: string) => arrayItems(value(raw));
 
@@ -58,8 +66,10 @@ export function* linkedFileSpecs(bytes: Uint8Array, objects: PdfObjectMap): Gene
       if (files.has(ref.objectNumber)) return;
       files.add(ref.objectNumber);
     }
-    const spec = value(raw);
-    if (spec.startsWith("<<")) yield spec;
+    const dictionary = value(raw);
+    if (!dictionary.startsWith("<<")) return;
+    const key = ref ? `fs-${ref.objectNumber}-${ref.generationNumber}` : `inline-${++inlineIndex}`;
+    yield { dictionary, key };
   }
 
   function* associated(dict: Fields) {

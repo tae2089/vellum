@@ -1,27 +1,39 @@
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import type { PdfAttachment } from "../../packages/core/src/index.js";
+import { replaceDocument } from "./replace-document";
 
 const apiUrl = `/@fs/${path.resolve("packages/core/dist/index.js").replaceAll(path.sep, "/")}`;
 const workerUrl = `/@fs/${path.resolve("tests/e2e/pdf-attachment-worker.ts").replaceAll(path.sep, "/")}`;
 
-type Variant = "string" | "unlisted" | "both";
-type Fixture = { kind: "portfolio"; hasFile: boolean } | { kind: "shared"; source: string };
+type Variant = "string" | "unlisted" | "both" | "separate";
+type Fixture = { kind: "portfolio"; hasFile: boolean } | { kind: "names"; source: string };
 type Reference = {
   count: number;
   attachments: { fileName: string; size: number; data: Uint8Array }[];
 };
 
-function sharedStreamPdf(variant: Variant) {
-  const names = variant === "both" ? "(x.txt) 4 0 R (y.txt) 5 0 R" : "(x.txt) 4 0 R";
-  const file = (name: string) => `<< /Type /Filespec /F (${name}) /EF << /F 6 0 R >> >>`;
+function nameTreePdf(variant: Variant) {
+  const pair = variant === "both" || variant === "separate";
+  const names = pair ? "(x.txt) 4 0 R (y.txt) 5 0 R" : "(x.txt) 4 0 R";
+  const file = (name: string, stream: number) =>
+    `<< /Type /Filespec /F (${name}) /EF << /F ${stream} 0 R >> >>`;
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [${names}] >> >> >>`,
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
-    file("x.txt"),
-    variant === "string" ? "(y.txt)" : file("y.txt"),
+    file("x.txt", 6),
+    variant === "string" ? "(y.txt)" : file("y.txt", variant === "separate" ? 10 : 6),
     "<< /Type /EmbeddedFile /Length 3 >>\nstream\nABC\nendstream",
   ];
+  if (variant === "separate") {
+    objects.push(
+      "null",
+      "null",
+      "null",
+      "<< /Type /EmbeddedFile /Length 4 >>\nstream\nWXYZ\nendstream",
+    );
+  }
   let pdf = "%PDF-1.7\n";
   const offsets = objects.map((object, index) => {
     const offset = pdf.length;
@@ -63,7 +75,7 @@ async function inspect(page: Page, fixture: Fixture) {
           fixture.kind === "portfolio" ? createPdfPortfolio(fixture.hasFile ? [file] : []) : null;
         const payload = inner ?? abc;
         const source =
-          fixture.kind === "shared"
+          fixture.kind === "names"
             ? new TextEncoder().encode(fixture.source)
             : createPdfPortfolio([
                 { fileName: "inner.pdf", mimeType: "application/pdf", bytes: payload },
@@ -81,8 +93,10 @@ async function inspect(page: Page, fixture: Fixture) {
         const compare = ({ fileName, size, data }: Reference["attachments"][number]) => ({
           fileName,
           size,
-          identical:
-            data.length === original.length && data.every((byte, i) => byte === original[i]),
+          // Keep the full comparison in the browser for the nested PDF.
+          content: inner
+            ? data.length === original.length && data.every((byte, i) => byte === original[i])
+            : Array.from(data),
         });
         return {
           originalSize: original.length,
@@ -92,11 +106,12 @@ async function inspect(page: Page, fixture: Fixture) {
           })),
           count: reference.count,
           reference: reference.attachments.map(compare),
-          listed: listed.map(({ fileName, compressedSize }) => ({
+          listed: listed.map(({ id, fileName, compressedSize }) => ({
+            id,
             fileName,
             size: compressedSize,
           })),
-          extracted: extracted.map(compare),
+          extracted: extracted.map((item) => ({ id: item.id, ...compare(item) })),
           skipped: extracted.filter((item) => item.skippedReason !== undefined).length,
         };
       } finally {
@@ -107,13 +122,61 @@ async function inspect(page: Page, fixture: Fixture) {
   );
 }
 
-function expectFiles(result: Awaited<ReturnType<typeof inspect>>, names: string[]) {
-  const metadata = names.map((fileName) => ({ fileName, size: result.originalSize }));
-  expect(result.count).toBe(names.length);
-  expect(result.reference).toEqual(metadata.map((item) => ({ ...item, identical: true })));
-  expect(result.listed).toEqual(metadata);
-  expect(result.extracted).toEqual(result.reference);
+type Result = Awaited<ReturnType<typeof inspect>>;
+
+function expectFiles(result: Result, expected: Result["reference"]) {
+  expect(result.count).toBe(expected.length);
+  expect(result.reference).toEqual(expected);
+  expect(result.listed.map(({ fileName, size }) => ({ fileName, size }))).toEqual(
+    expected.map(({ fileName, size }) => ({ fileName, size })),
+  );
+  const ids = result.listed.map((item) => item.id);
+  expect(new Set(ids).size).toBe(expected.length);
+  expect(result.extracted).toHaveLength(expected.length);
+  const byId = new Map(result.extracted.map(({ id, ...file }) => [id, file]));
+  expect(byId.size).toBe(expected.length);
+  expect(ids.map((id) => byId.get(id))).toEqual(result.reference);
   expect(result.skipped).toBe(0);
+}
+
+async function selectInPanel(page: Page, source: string, result: Result) {
+  const viewer = page.locator("vellum-viewer");
+  await replaceDocument(viewer, {
+    name: "attachments.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(source, "ascii"),
+  });
+  const tools = viewer.locator("vellum-tools-hub");
+  await tools.locator('[data-action="toggle-tools-hub"]').click();
+  await tools.locator('[data-tool-tab="attachments"]').click();
+  const panel = tools.locator("vellum-attachment-panel");
+  await expect(panel.getByRole("listitem")).toHaveCount(2);
+  const selected = await panel.evaluateHandle((host) => {
+    const events: { id: string; fileName: string; data: number[] }[] = [];
+    host.addEventListener("attachment-download", (event) => {
+      event.preventDefault();
+      const { id, fileName, data } = (event as CustomEvent<{ attachment: PdfAttachment }>).detail
+        .attachment;
+      events.push({ id, fileName, data: Array.from(data) });
+    });
+    return events;
+  });
+  try {
+    // Select in reverse order, using only the metadata ID supplied to a host.
+    for (const i of [1, 0]) {
+      const { id, fileName } = result.listed[i];
+      const row = panel.locator(`[data-attachment-id="${id}"]`);
+      await expect(row).toHaveCount(1);
+      const button = row.locator('[data-action="download"]');
+      await expect(button).toHaveAccessibleName(`Download ${fileName}`);
+      await button.click();
+      expect(await selected.evaluate((events) => events.splice(0))).toEqual([
+        { id, fileName, data: result.reference[i].content },
+      ]);
+    }
+  } finally {
+    await selected.dispose();
+  }
 }
 
 for (const hasFile of [false, true]) {
@@ -122,15 +185,29 @@ for (const hasFile of [false, true]) {
   }) => {
     const result = await inspect(page, { kind: "portfolio", hasFile });
     expect(result.inner).toEqual(hasFile ? [{ fileName: "x.txt", data: [65, 66, 67] }] : []);
-    expectFiles(result, ["inner.pdf"]);
+    expectFiles(result, [{ fileName: "inner.pdf", size: result.originalSize, content: true }]);
   });
 }
 
-for (const variant of ["string", "unlisted", "both"] as const) {
-  test(`shared attachment stream follows the catalog name tree (${variant}) (#1135)`, async ({
+for (const variant of ["string", "unlisted", "both", "separate"] as const) {
+  test(`attachment IDs follow the catalog name tree (${variant}) (#1135, #1136)`, async ({
     page,
   }) => {
-    const result = await inspect(page, { kind: "shared", source: sharedStreamPdf(variant) });
-    expectFiles(result, variant === "both" ? ["x.txt", "y.txt"] : ["x.txt"]);
+    const source = nameTreePdf(variant);
+    const result = await inspect(page, { kind: "names", source });
+    const first = { fileName: "x.txt", size: 3, content: [65, 66, 67] };
+    if (variant === "string" || variant === "unlisted") {
+      expectFiles(result, [first]);
+      return;
+    }
+    const second =
+      variant === "both"
+        ? { ...first, fileName: "y.txt" }
+        : { fileName: "y.txt", size: 4, content: [87, 88, 89, 90] };
+    expectFiles(result, [first, second]);
+    if (variant === "separate") {
+      expect(result.listed.map((item) => item.id)).toEqual(["att-6", "att-10"]);
+    }
+    await selectInPanel(page, source, result);
   });
 }
