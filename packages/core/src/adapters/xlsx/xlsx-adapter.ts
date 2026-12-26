@@ -47,8 +47,9 @@ function computeSheetPageRanges(sheet: XlsxSheet): Array<[number, number]> {
   const totalRows = Math.max(1, sheet.rows);
   const areaStartRow = sheet.printArea ? Math.max(0, sheet.printArea.startRow) : 0;
   const areaEndRow = sheet.printArea ? Math.min(totalRows, sheet.printArea.endRow + 1) : totalRows;
-  // Split long sheets into readable ~40-row pages while honoring manual row breaks (#1711).
-  const rowsPerPage = totalRows > 60 ? 40 : XLSX_MAX_ROWS_PER_PAGE;
+  // Split sheets with print settings into readable ~40-row pages while preserving 400-row pagination for plain large sheets (#213, #1711).
+  const hasPrintSettings = Boolean(sheet.printArea || sheet.manualRowBreaks?.length);
+  const rowsPerPage = hasPrintSettings ? 40 : XLSX_MAX_ROWS_PER_PAGE;
   const breakSet = new Set(
     (sheet.manualRowBreaks ?? []).filter((b) => b > areaStartRow && b < areaEndRow),
   );
