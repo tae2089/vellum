@@ -175,6 +175,8 @@ export const enMessages: VellumMessages = {
     a11yStatusRegion: "Document status announcements",
     a11yDialogEscapeHint: "Press Escape to close",
     layersTitle: "Layers (OCG)",
+    hiddenLayersNotice:
+      "Hiding layers only changes what you see. Saving the PDF does not remove the hidden content.",
     noLayers: "No layers found in this document.",
     showAll: "Show All",
     hideAll: "Hide All",
