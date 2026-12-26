@@ -204,7 +204,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
           ? html`<vellum-tools-hub
               .messages=${messages}
               .layers=${props.pdfLayers ?? []}
-              .layersReadOnly=${props.permissions?.canModify === false}
+              .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}
               .attachments=${props.pdfAttachments ?? []}
               .encryptStatus=${props.encryptStatus ?? ""}
               .encryptError=${props.encryptError ?? ""}

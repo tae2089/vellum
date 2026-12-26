@@ -183,10 +183,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   // Every change publishes a new array. A later failure must skip rejected optimistic states.
   const rejectedLayers = new WeakMap<PdfLayer[], PdfLayer[]>();
   const applyLayers = async (nextLayers: PdfLayer[]) => {
-    if (!viewerPermissions(ctx.host).canModify) return;
+    if (editBlocked()) return;
     const engine = ctx.getEngine();
-    const doc = engine.getState().document;
-    const current = () => ctx.getEngine() === engine && engine.getState().document === doc;
+    const generation = engine.getDocumentGeneration();
+    const current = () =>
+      ctx.getEngine() === engine && engine.getDocumentGeneration() === generation;
     let prevLayers = ctx.getPdfLayers?.() ?? [];
     ctx.patch({ pdfLayers: nextLayers });
     ctx.requestUpdate();

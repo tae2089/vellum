@@ -17,12 +17,14 @@ import type { VellumViewerElement } from "../src/vellum-viewer.js";
 
 function setup() {
   const state = {
+    generation: 1,
     loaded: true,
     loading: false,
     document: { mimeType: "application/pdf", permissions: { modify: false, annotate: false } },
   };
   const engine = {
     getState: () => state,
+    getDocumentGeneration: () => state.generation,
     supportsRedaction: () => true,
     addAnnotation: vi.fn(),
     listAnnotations: vi.fn(),
@@ -46,7 +48,7 @@ function setup() {
 }
 
 function layerSetup() {
-  const { host, state, engine } = setup();
+  const { host, state, engine, annotations } = setup();
   const initial = [
     { id: "a", name: "A", visible: true, objNum: 1 },
     { id: "b", name: "B", visible: false, objNum: 2 },
@@ -57,6 +59,7 @@ function layerSetup() {
   const actions = createViewerShellActions({
     host,
     getEngine: host.getEngine,
+    annotations,
     getPdfLayers: () => panel.pdfLayers,
     renderer: { clearPageCache: vi.fn() },
     requestUpdate: vi.fn(),
@@ -76,7 +79,17 @@ function layerSetup() {
     vi.mocked(engine.setLayerVisibility).mockReturnValueOnce(wait);
     return { resolve, reject };
   }
-  return { state, actions, initial, panel, emitError, triggerRerender, delayNextChange };
+  return {
+    host,
+    engine,
+    state,
+    actions,
+    initial,
+    panel,
+    emitError,
+    triggerRerender,
+    delayNextChange,
+  };
 }
 
 describe("edits during document replacement (#1714)", () => {
@@ -86,6 +99,7 @@ describe("edits during document replacement (#1714)", () => {
     actions.onLayerHideAll();
     const last = delayNextChange();
     actions.onLayerShowAll();
+    state.generation++;
     state.document = { ...state.document };
     first.resolve();
     last.reject(new Error("old layers"));
@@ -93,6 +107,28 @@ describe("edits during document replacement (#1714)", () => {
     expect(triggerRerender).not.toHaveBeenCalled();
     expect(emitError).not.toHaveBeenCalled();
     expect(panel.pdfLayers.map((layer) => layer.visible)).toEqual([true, true]);
+  });
+
+  it("restores layers after a page edit changes metadata on the same document", async () => {
+    const { state, actions, initial, panel, emitError, delayNextChange } = layerSetup();
+    const layer = delayNextChange();
+    actions.onLayerHideAll();
+    state.document = { ...state.document };
+    const error = new Error("failed on original document");
+    layer.reject(error);
+    await Promise.resolve();
+    expect(emitError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(panel.pdfLayers).toBe(initial);
+  });
+
+  it("blocks layer edits in a read-only viewer", () => {
+    const { host, engine, actions, initial, panel } = layerSetup();
+    host.readOnly = true;
+    actions.onLayerToggle("a", false);
+    actions.onLayerHideAll();
+    actions.onLayerShowAll();
+    expect(panel.pdfLayers).toBe(initial);
+    expect(engine.setLayerVisibility).not.toHaveBeenCalled();
   });
 
   it("keeps the latest layer change when an earlier request fails", async () => {

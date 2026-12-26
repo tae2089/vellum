@@ -280,6 +280,7 @@ describe("edits dispatched on A while opening B with the same adapter (#1714)", 
 
   it("allows immediate edits on the visible document without carrying its changes into B", async () => {
     const { engine, commit, writes } = await loadingReplacement();
+    const generation = engine.getDocumentGeneration();
     await expect(engine.addAnnotation(note)).resolves.toBe(note.id);
     await expect(engine.setFormFieldValue(0, 0, true)).resolves.toBe(true);
     await expect(engine.deletePage(0)).resolves.toMatchObject({ title: "A", pageCount: 2 });
@@ -290,7 +291,9 @@ describe("edits dispatched on A while opening B with the same adapter (#1714)", 
     });
     expect(engine.isDocumentDirty()).toBe(true);
     expect(writes.a).toEqual(["add", "form", "delete", "redact"]);
+    expect(engine.getDocumentGeneration()).toBe(generation);
     const checkB = await commit();
+    expect(engine.getDocumentGeneration()).not.toBe(generation);
     checkB();
     engine.dispose();
   });

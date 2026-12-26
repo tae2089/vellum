@@ -70,6 +70,8 @@ export class VellumEngine {
 
   getState = (): ViewerState => this.state;
   isDocumentDirty = (): boolean => this.edits.documentDirty;
+  /** @internal Stable across page edits, changes when a document is committed or cleared. */
+  getDocumentGeneration = (): number | undefined => this.edits.active;
   /** @internal */ getEditRevision = (): number => this.edits.revision;
   /** @internal */ getPendingEdits = (): Promise<void> | null => this.edits.getPending();
   subscribe(listener: StateListener): () => void {
