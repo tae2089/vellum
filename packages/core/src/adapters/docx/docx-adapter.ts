@@ -14,8 +14,8 @@ import type {
   SearchResult,
 } from "../../types.js";
 import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
-import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
@@ -51,7 +51,7 @@ function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
 
 export class DocxDocumentAdapter implements DocumentAdapter {
   readonly id = "docx";
-  private readonly loads = new AdapterLoad();
+  private readonly loads = new OfficeDocumentLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
   private readonly fontLoader: WebFontLoader;
   private parsed: DocxParsedDocument | null = null;
@@ -73,67 +73,73 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const check = this.loads.begin(options);
-    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-    const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
-      source.bytes,
-      source.fileName,
-      options,
-    );
-    check();
-    let nextFontMap = new Map<string, string>();
-    let nextEmbeddedFont: Uint8Array | undefined;
-    let fontWarnings: string[] | undefined;
-    if (options.customFontUrl) {
-      const families = collectDocxFontFamilies(parsed);
-      const loaded = await this.fontLoader.loadFontsForDocument(
-        families,
-        options.customFontUrl,
-        ...(integrity ? [integrity] : []),
+    const { check, commit, discard, scope } = this.loads.begin(options);
+    try {
+      const integrity = options.fontIntegrity && { ...options.fontIntegrity };
+      const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
+        source.bytes,
+        source.fileName,
+        options,
       );
       check();
-      fontWarnings = loaded.warnings;
-      nextFontMap = loaded.familyMap;
-      nextEmbeddedFont = loaded.loadedAssets.find(
-        (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
-      )?.bytes;
-    }
-    const comments: Annotation[] = parsed.comments.map((comment, idx) => ({
-      id: `docx-comment-${comment.id}`,
-      pageIndex: 0,
-      rect: { x: 0.92, y: 0.08 + idx * 0.06, width: 0.04, height: 0.035 },
-      color: { r: 245, g: 158, b: 11, a: 255 },
-      author: comment.author,
-      createdAt: null,
-      kind: { type: "note", contents: comment.text },
-    }));
+      let nextFontMap = new Map<string, string>();
+      let nextEmbeddedFont: Uint8Array | undefined;
+      let fontWarnings: string[] | undefined;
+      if (options.customFontUrl) {
+        const families = collectDocxFontFamilies(parsed);
+        const loaded = await this.fontLoader.loadFontsForDocument(
+          families,
+          options.customFontUrl,
+          integrity,
+          scope,
+        );
+        check();
+        fontWarnings = loaded.warnings;
+        nextFontMap = loaded.familyMap;
+        nextEmbeddedFont = loaded.loadedAssets.find(
+          (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
+        )?.bytes;
+      }
+      const comments: Annotation[] = parsed.comments.map((comment, idx) => ({
+        id: `docx-comment-${comment.id}`,
+        pageIndex: 0,
+        rect: { x: 0.92, y: 0.08 + idx * 0.06, width: 0.04, height: 0.035 },
+        color: { r: 245, g: 158, b: 11, a: 255 },
+        author: comment.author,
+        createdAt: null,
+        kind: { type: "note", contents: comment.text },
+      }));
 
-    const info: DocumentInfo = {
-      title: parsed.title,
-      mimeType: DOCX_MIME,
-      pageCount: pages.length,
-      pages: pages.map((p) => ({
-        pageIndex: p.pageIndex,
-        width: p.width,
-        height: p.height,
-        rotation: 0,
-      })),
-      outline,
-      ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
-    };
-    appendFontWarnings(info, fontWarnings);
-    // Keep the current document usable until the replacement is fully prepared.
-    check.commit(() => {
-      this.clearDocument();
-      this.searchPolicy = options.trustedTypesPolicy;
-      this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
-      this.fontFamilyMap = nextFontMap;
-      this.embeddedPdfFontBytes = nextEmbeddedFont;
-      this.parsed = parsed;
-      this.pages = pages;
-      this.commentAnnotations = comments;
-    });
-    return info;
+      const info: DocumentInfo = {
+        title: parsed.title,
+        mimeType: DOCX_MIME,
+        pageCount: pages.length,
+        pages: pages.map((p) => ({
+          pageIndex: p.pageIndex,
+          width: p.width,
+          height: p.height,
+          rotation: 0,
+        })),
+        outline,
+        ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
+      };
+      appendFontWarnings(info, fontWarnings);
+      // Keep the current document usable until the replacement is fully prepared.
+      commit(() => {
+        this.clearDocument();
+        this.searchPolicy = options.trustedTypesPolicy;
+        this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+        this.fontFamilyMap = nextFontMap;
+        this.embeddedPdfFontBytes = nextEmbeddedFont;
+        this.parsed = parsed;
+        this.pages = pages;
+        this.commentAnnotations = comments;
+      });
+      return info;
+    } catch (error) {
+      discard();
+      throw error;
+    }
   }
 
   async renderPage(

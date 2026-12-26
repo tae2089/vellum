@@ -5,6 +5,7 @@ import {
   fontDigest,
   verifiedFamilyNames,
 } from "./font-integrity.js";
+import { FontLoad, type FontScope } from "./font-scope.js";
 
 export {
   buildSvgFontFaceCss,
@@ -36,6 +37,8 @@ export interface WebFontLoadResult {
   familyMap: Map<string, string>;
   loadedAssets: LoadedFontAsset[];
   warnings?: string[];
+  /** Release this direct caller's browser faces without clearing the loader cache. */
+  release?(): void;
 }
 
 export interface WebFontLoaderOptions {
@@ -105,7 +108,17 @@ export class WebFontLoader {
   private readonly manifestCache = new Map<string, FontManifest | null>();
   private readonly assetCache = new Map<string, Uint8Array | null>();
   private readonly fontIntegrity?: FontIntegrity;
-  private readonly registeredKeys = new Set<string>();
+  private readonly loads = new Set<FontLoad>();
+  private generation = 0;
+
+  /** Drop direct uses and cached downloads. Already open viewers own their registrations. */
+  reset(): void {
+    this.generation++;
+    this.cachedBytesTotal = 0;
+    this.assetCache.clear();
+    this.manifestCache.clear();
+    for (const load of Array.from(this.loads)) load.release();
+  }
 
   constructor(options: WebFontLoaderOptions = {}) {
     this.fontIntegrity = options.fontIntegrity;
@@ -129,6 +142,7 @@ export class WebFontLoader {
   }
 
   async loadManifest(baseUrl: string): Promise<FontManifest | null> {
+    const generation = this.generation;
     const normalized = normalizeBaseUrl(baseUrl);
     if (!normalized || !this.fetchImpl) return null;
     if (this.manifestCache.has(normalized)) {
@@ -136,6 +150,7 @@ export class WebFontLoader {
     }
     try {
       const res = await this.fetchImpl(`${normalized}/fonts.json`);
+      if (generation !== this.generation) return null;
       if (!res.ok) {
         // Cache only permanent not-found responses; retry on transient 5xx/429/network errors (#581).
         if (res.status === 404 || res.status === 410) {
@@ -144,6 +159,7 @@ export class WebFontLoader {
         return null;
       }
       const rawManifest = parseFontManifest(await res.json());
+      if (generation !== this.generation) return null;
       const manifest: FontManifest =
         rawManifest.fontList.length > this.maxFontEntries
           ? { ...rawManifest, fontList: rawManifest.fontList.slice(0, this.maxFontEntries) }
@@ -159,7 +175,9 @@ export class WebFontLoader {
     if (!this.fetchImpl) return null;
     if (this.assetCache.has(url)) return this.assetCache.get(url) ?? null;
     try {
+      const generation = this.generation;
       const res = await this.fetchImpl(url);
+      if (generation !== this.generation) return null;
       if (!res.ok) {
         if (res.status === 404 || res.status === 410) {
           this.assetCache.set(url, null);
@@ -172,6 +190,9 @@ export class WebFontLoader {
         return null;
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
+      if (generation !== this.generation) return null;
+      const existing = this.assetCache.get(url);
+      if (existing) return existing;
       if (bytes.byteLength > this.maxFontFileBytes) {
         warnings.push(`Font skipped (exceeds maxFontFileBytes): ${redactUrlForError(url)}`);
         return null;
@@ -188,41 +209,46 @@ export class WebFontLoader {
     }
   }
 
-  private async registerFontFace(asset: LoadedFontAsset): Promise<void> {
-    if (typeof FontFace === "undefined" || typeof document === "undefined" || !document.fonts) {
-      return;
-    }
-    const weight = asset.entry.weight ?? "400";
-    const style = asset.entry.style ?? "normal";
-    const key = `${asset.entry.family}|${weight}|${style}`;
-    if (this.registeredKeys.has(key)) return;
-    this.registeredKeys.add(key);
-    try {
-      const bufferCopy = new Uint8Array(asset.bytes.byteLength);
-      bufferCopy.set(asset.bytes);
-      const face = new FontFace(asset.entry.family, bufferCopy.buffer, { weight, style });
-      const loaded = await face.load();
-      document.fonts.add(loaded);
-    } catch {
-      this.registeredKeys.delete(key);
-      // Graceful degradation: browser rejects invalid/unsupported font binaries without breaking render
-    }
-  }
-
   async loadFontsForDocument(
     requestedFamilies: Iterable<string>,
     baseUrl: string,
     fontIntegrity: FontIntegrity | undefined = this.fontIntegrity,
+    scope?: FontScope,
+  ): Promise<WebFontLoadResult> {
+    const load = new FontLoad(this.loads, scope);
+    try {
+      if (!load.active) return { familyMap: new Map(), loadedAssets: [] };
+      const families = new Set(Array.from(requestedFamilies, normalizeFontFamilyName));
+      const result = await this.loadFamilies(families, baseUrl, fontIntegrity, load);
+      if (!load.active && scope && fontIntegrity !== undefined) {
+        // Reset may race a still-open adapter. Never fall back to a prior named registration.
+        return {
+          familyMap: new Map([...families].map((name) => [name, "sans-serif"])),
+          loadedAssets: [],
+          warnings: [documentWarnings.fontIntegrity],
+        };
+      }
+      return load.finish(result);
+    } catch (error) {
+      load.release();
+      throw error;
+    }
+  }
+
+  private async loadFamilies(
+    families: Set<string>,
+    baseUrl: string,
+    fontIntegrity: FontIntegrity | undefined,
+    load: FontLoad,
   ): Promise<WebFontLoadResult> {
     const policy = fontIntegrity === undefined ? undefined : { ...fontIntegrity };
     const familyMap = new Map<string, string>();
     const loadedAssets: LoadedFontAsset[] = [];
     const warnings: string[] = [];
-    const families = new Set(Array.from(requestedFamilies, normalizeFontFamilyName));
     // A rejected family may already be registered by the host or an earlier load.
     if (policy) for (const family of families) familyMap.set(family, "sans-serif");
     const manifest = await this.loadManifest(baseUrl);
-    if (!manifest) {
+    if (!manifest || !load.active) {
       return {
         familyMap,
         loadedAssets,
@@ -230,9 +256,9 @@ export class WebFontLoader {
       };
     }
 
-    const choose = this.entryLoader(baseUrl, policy, warnings, loadedAssets);
+    const choose = this.entryLoader(baseUrl, policy, warnings, loadedAssets, load);
     const chosen = await chooseFamilies(families, manifest, choose, policy, warnings);
-    if (policy) await this.registerVerifiedAssets(loadedAssets, policy);
+    if (policy) await this.registerVerifiedAssets(loadedAssets, policy, load);
     for (const [requested, asset] of chosen) familyMap.set(requested, asset.entry.family);
     return {
       familyMap,
@@ -241,13 +267,17 @@ export class WebFontLoader {
     };
   }
 
-  private async registerVerifiedAssets(loadedAssets: LoadedFontAsset[], policy: FontIntegrity) {
+  private async registerVerifiedAssets(
+    loadedAssets: LoadedFontAsset[],
+    policy: FontIntegrity,
+    load: FontLoad,
+  ) {
     const aliases = verifiedFamilyNames(loadedAssets, policy);
     for (const asset of loadedAssets) {
       const family = aliases.get(asset.entry.family);
       if (!family) continue;
       asset.entry = { ...asset.entry, family };
-      await this.registerFontFace(asset);
+      await load.registrations.add(asset);
     }
   }
 
@@ -256,13 +286,15 @@ export class WebFontLoader {
     policy: FontIntegrity | undefined,
     warnings: string[],
     loadedAssets: LoadedFontAsset[],
+    load: FontLoad,
   ) {
     const checked = new Map<FontManifestEntry, LoadedFontAsset | null>();
     const seen = new Set<string>();
     const prepare = async (entry: FontManifestEntry) => {
+      if (!load.active) return null;
       const item = await this.loadFontAsset(baseUrl, entry, policy ? [] : warnings, policy);
-      if (!item) return null;
-      if (!policy) await this.registerFontFace(item.asset);
+      if (!item || !load.active) return null;
+      if (!policy) await load.registrations.add(item.asset);
       if (policy || !seen.has(item.url)) {
         seen.add(item.url);
         loadedAssets.push(item.asset);
@@ -298,10 +330,11 @@ export class WebFontLoader {
       warnings.push(`Cross-origin font blocked: ${entry.family}`);
       return reject();
     }
+    const generation = this.generation;
     const cached = await this.fetchFontBytes(url, warnings);
     if (!cached) return reject();
     const bytes = digest ? await checkedFontBytes(cached, digest) : cached;
-    if (!bytes) return reject();
+    if (!bytes || generation !== this.generation) return reject();
     const format = entry.format ?? inferFontFormat(entry.file);
     const asset: LoadedFontAsset = { entry, bytes, mimeType: fontFormatToMimeType(format), format };
     return { url, asset };

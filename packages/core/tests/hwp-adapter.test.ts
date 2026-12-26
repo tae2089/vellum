@@ -3,6 +3,7 @@ import { HwpWasmDocumentAdapter, type HwpWorkerClientLike } from "../src/adapter
 import { documentWarnings } from "../src/document-warnings.js";
 import { VellumEngine } from "../src/engine.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
+import { FontScope } from "../src/fonts/font-scope.js";
 import { getMessages } from "../src/i18n.js";
 import type { DocumentInfo } from "../src/types.js";
 
@@ -97,7 +98,8 @@ describe("HwpWasmDocumentAdapter", () => {
     const [families, baseUrl] = loadSpy.mock.calls[0] ?? [];
     expect([...(families ?? [])]).toEqual(["함초롬바탕"]);
     expect(baseUrl).toBe("/custom-fonts");
-    expect(loadSpy.mock.calls[0]).toHaveLength(2);
+    expect(loadSpy.mock.calls[0]?.[2]).toBeUndefined();
+    expect(loadSpy.mock.calls[0]?.[3]).toBeInstanceOf(FontScope);
     adapter.dispose();
   });
 });
@@ -125,7 +127,7 @@ describe("HWP font verification during rendering (#1146)", () => {
     client.renderPageSvg = async () => '<svg><text font-family="Sample">A</text></svg>';
     const loader = new WebFontLoader();
     const load = vi.spyOn(loader, "loadFontsForDocument").mockResolvedValue(result);
-    return { load, adapter: new HwpWasmDocumentAdapter(client, loader) };
+    return { client, load, adapter: new HwpWasmDocumentAdapter(client, loader) };
   }
 
   it("adds a warning once to the active document and notifies engine subscribers", async () => {
@@ -144,6 +146,7 @@ describe("HWP font verification during rendering (#1146)", () => {
       new Set(["Sample"]),
       "/fonts",
       options.fontIntegrity,
+      expect.any(FontScope),
     );
     const first = info.warnings;
     expect(first).toEqual(["Original warning", missing]);
@@ -157,6 +160,37 @@ describe("HWP font verification during rendering (#1146)", () => {
     expect(updated).toHaveBeenCalledTimes(2);
     unsubscribe();
     engine.dispose();
+  });
+
+  it("shares a single scope across pages and preserves it until a new HWP commits (#1250)", async () => {
+    const { client, load, adapter } = fixture();
+    const open = client.open;
+    client.open = async (...args) => {
+      const info = await open(...args);
+      return { ...info, pageCount: 2, pages: [...info.pages, { ...info.pages[0], pageIndex: 1 }] };
+    };
+    await adapter.load(source, options);
+    await adapter.renderPage(0, canvas, { scale: 1 });
+    const scope = load.mock.calls[0][3];
+    if (!scope) throw new Error("Missing initial font scope");
+    const release = vi.spyOn(scope, "release");
+    await adapter.renderPage(1, canvas, { scale: 1 });
+    expect(load.mock.calls[1][3]).toBe(scope);
+    vi.spyOn(client, "open").mockRejectedValueOnce(new Error("Load failed"));
+    await expect(adapter.load(source, options)).rejects.toThrow("Load failed");
+    expect(release).not.toHaveBeenCalled();
+    await adapter.renderPage(0, canvas, { scale: 1 });
+    expect(load.mock.calls[2][3]).toBe(scope);
+    await adapter.load(source, options);
+    expect(release).toHaveBeenCalledOnce();
+    await adapter.renderPage(0, canvas, { scale: 1 });
+    const next = load.mock.calls[3][3];
+    if (!next) throw new Error("Missing replacement font scope");
+    expect(next).not.toBe(scope);
+    const releaseNext = vi.spyOn(next, "release");
+    await adapter.load(source, {});
+    expect(releaseNext).toHaveBeenCalledOnce();
+    adapter.dispose();
   });
 
   it.each(["replace", "dispose", "cancel"])(
@@ -175,14 +209,19 @@ describe("HWP font verification during rendering (#1146)", () => {
       const controller = new AbortController();
       const pending = adapter.renderPage(0, canvas, { scale: 1, signal: controller.signal });
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      const scope = load.mock.calls[0][3];
+      if (!scope) throw new Error("Missing page font scope");
+      const releaseScope = vi.spyOn(scope, "release");
       const next = action === "replace" ? await adapter.load(source, {}) : undefined;
       if (action === "dispose") adapter.dispose();
       if (action === "cancel") controller.abort();
+      expect(releaseScope).toHaveBeenCalledTimes(action === "cancel" ? 0 : 1);
       release();
       await pending;
       expect(first.warnings).toEqual(["Original warning"]);
       if (next) expect(next.warnings).toEqual(["Original warning"]);
       adapter.dispose();
+      expect(releaseScope).toHaveBeenCalledOnce();
     },
   );
 

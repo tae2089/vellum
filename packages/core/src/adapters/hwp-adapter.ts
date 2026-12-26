@@ -6,6 +6,7 @@ import {
   rewriteSvgWithWebFonts,
   type WebFontLoader,
 } from "../fonts/font-loader.js";
+import { FontScope } from "../fonts/font-scope.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -115,6 +116,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   private loaded = false;
   private customFontUrl: string | null = null;
   private fontIntegrity?: EngineOptions["fontIntegrity"];
+  private fontScope?: FontScope;
   private documentInfo?: DocumentInfo;
   private disableBrowserFontSubstitution = false;
 
@@ -168,6 +170,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         return worker.open(source.bytes, source.fileName, options.password);
       },
       (worker, info) => {
+        this.fontScope?.release();
+        this.fontScope = new FontScope();
         this.workerClient = worker;
         this.pages = info.pages;
         this.documentInfo = info;
@@ -203,7 +207,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
       const loadedFonts = await this.fontLoader.loadFontsForDocument(
         families,
         this.customFontUrl,
-        ...(this.fontIntegrity ? [this.fontIntegrity] : []),
+        this.fontIntegrity,
+        this.fontScope,
       );
       if (!current()) return;
       if (this.documentInfo) appendFontWarnings(this.documentInfo, loadedFonts.warnings);
@@ -276,6 +281,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     this.loaded = false;
     this.pages = [];
     this.customFontUrl = null;
+    this.fontScope?.release();
+    this.fontScope = undefined;
     this.fontIntegrity = undefined;
     this.documentInfo = undefined;
     this.disableBrowserFontSubstitution = false;

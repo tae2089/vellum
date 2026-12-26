@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { guardLoad } from "../src/adapters/adapter-load.js";
+import { finishLoad, guardLoad } from "../src/adapters/adapter-load.js";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import * as docx from "../src/adapters/docx/docx-renderer.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
@@ -12,11 +12,17 @@ import * as xlsx from "../src/adapters/xlsx/xlsx-renderer.js";
 import { documentWarnings } from "../src/document-warnings.js";
 import { VellumError } from "../src/errors.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
+import { FontScope } from "../src/fonts/font-scope.js";
 import type { LoadedDocumentSource } from "../src/types.js";
 import * as worker from "../src/worker/office-worker-client.js";
 
 const formats = ["docx", "xlsx", "pptx", "hwpx"] as const;
 type Format = (typeof formats)[number];
+
+function watchRelease(scope?: FontScope) {
+  if (!scope) throw new Error("Missing document font scope");
+  return vi.spyOn(scope, "release");
+}
 
 function adapterFor(format: Format, fonts: WebFontLoader) {
   switch (format) {
@@ -198,15 +204,80 @@ describe.each(["docx", "xlsx", "pptx"] as const)("%s font loading (#1287)", (for
     const loading = adapter.load(input, { customFontUrl: "/fonts", fontIntegrity });
     fontIntegrity["sample.ttf"] = "b".repeat(64);
     const info = await loading;
-    expect(load).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/fonts", {
-      "sample.ttf": digest,
-    });
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "/fonts",
+      {
+        "sample.ttf": digest,
+      },
+      expect.any(FontScope),
+    );
     expect(info.warnings).toEqual([failed, fallback]);
     const retry = await adapter.load(input, { customFontUrl: "/fonts" });
-    expect(load.mock.calls[1]).toHaveLength(2);
+    expect(load.mock.calls[1]).toEqual([
+      expect.anything(),
+      "/fonts",
+      undefined,
+      expect.any(FontScope),
+    ]);
     expect(retry.warnings).toBeUndefined();
     expect(info.warnings).toEqual([failed, fallback]);
     adapter.dispose();
+  });
+
+  it("retains the active scope through discard and releases it at the next commit (#1250)", async () => {
+    const fonts = new WebFontLoader();
+    const load = vi.spyOn(fonts, "loadFontsForDocument").mockResolvedValue({
+      familyMap: new Map(),
+      loadedAssets: [],
+    });
+    const adapter = adapterFor(format, fonts);
+    const options = { customFontUrl: "/fonts" };
+    await adapter.load(source(format, "Active"), options);
+    const active = watchRelease(load.mock.calls[0][3]);
+    const dropped = guardLoad({ ...options }, () => true);
+    await adapter.load(source(format, "Discard"), dropped);
+    const discarded = watchRelease(load.mock.calls[1][3]);
+    expect(active).not.toHaveBeenCalled();
+    finishLoad(dropped, false);
+    expect(discarded).toHaveBeenCalledOnce();
+    expect(active).not.toHaveBeenCalled();
+    const replacement = guardLoad({ ...options }, () => true);
+    await adapter.load(source(format, "Next"), replacement);
+    const next = watchRelease(load.mock.calls[2][3]);
+    expect(active).not.toHaveBeenCalled();
+    finishLoad(replacement, true);
+    expect(active).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+    await adapter.load(source(format, "NoFonts"), {});
+    expect(next).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledTimes(3);
+    adapter.dispose();
+  });
+
+  it("releases both the active and pending scope immediately on disposal (#1250)", async () => {
+    const fonts = new WebFontLoader();
+    const result = { familyMap: new Map(), loadedAssets: [] };
+    const gate = holdResult();
+    const load = vi
+      .spyOn(fonts, "loadFontsForDocument")
+      .mockResolvedValueOnce(result)
+      .mockImplementationOnce(gate.hold(async () => result));
+    const adapter = adapterFor(format, fonts);
+    const options = { customFontUrl: "/fonts" };
+    await adapter.load(source(format, "Active"), options);
+    const older = adapter.load(source(format, "Waiting"), options);
+    await Promise.race([gate.reached, older]);
+    const active = watchRelease(load.mock.calls[0][3]);
+    const waiting = watchRelease(load.mock.calls[1][3]);
+    adapter.dispose();
+    expect(active).toHaveBeenCalledOnce();
+    expect(waiting).toHaveBeenCalledOnce();
+    gate.release();
+    await expect(older).rejects.toMatchObject(stale);
+    adapter.dispose();
+    expect(active).toHaveBeenCalledOnce();
+    expect(waiting).toHaveBeenCalledOnce();
   });
 
   it("keeps the new font and body when an older font arrives late or a replacement fails", async () => {
@@ -228,12 +299,21 @@ describe.each(["docx", "xlsx", "pptx"] as const)("%s font loading (#1287)", (for
     const options = { customFontUrl: "/fonts" };
     const older = adapter.load(source(format, "Older"), options);
     await Promise.race([gate.reached, older]);
-    await adapter.load(source(format, "Newer"), options);
+    const oldScope = watchRelease(loadFonts.mock.calls[0][3]);
+    const replacement = adapter.load(source(format, "Newer"), options);
+    expect(oldScope).toHaveBeenCalledOnce();
+    await replacement;
+    const active = watchRelease(loadFonts.mock.calls[1][3]);
     gate.release();
     await expect(older).rejects.toMatchObject(stale);
+    expect(oldScope).toHaveBeenCalledOnce();
     const failure = new VellumError("DOCUMENT_OPEN_FAILED", "Failed font load");
+    const release = vi.spyOn(FontScope.prototype, "release");
     loadFonts.mockRejectedValueOnce(failure);
     await expect(adapter.load(source(format, "Failed"), options)).rejects.toBe(failure);
+    expect(release).toHaveBeenCalledOnce();
+    expect(release.mock.contexts[0]).toBe(loadFonts.mock.calls[2][3]);
+    expect(active).not.toHaveBeenCalled();
     expect((await adapter.getPageText(0)).fullText).toContain("Newer");
 
     const drawDoc = vi.spyOn(docx, "renderDocxPageToCanvas").mockResolvedValue(undefined);
@@ -247,5 +327,7 @@ describe.each(["docx", "xlsx", "pptx"] as const)("%s font loading (#1287)", (for
     } else {
       expect(drawSlide.mock.calls[0]?.[5]).toBe("NewerFont");
     }
+    adapter.dispose();
+    expect(active).toHaveBeenCalledOnce();
   });
 });

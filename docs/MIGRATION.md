@@ -117,6 +117,41 @@ together before reopening the document. A change to the map alone rechecks
 the existing cache and can reject the old file. It does not refresh the
 manifest, force an HTTP download or alter an already open document.
 
+### Releasing browser fonts and refreshing the SDK cache
+
+A document keeps its SDK-installed web fonts while it is open. Two viewers
+can share one registration in the same browser document when the family,
+weight, style and bytes match. Closing one keeps the other usable. A failed
+replacement preserves the displayed document's fonts. Use `viewer.clearDocument()`
+when closing a document permanently. Removing the last user removes only the
+SDK's own `FontFace` objects. Host-installed faces with the same name are kept.
+
+Direct users of `WebFontLoader` can release one result at a time. Use the
+returned family names while the result is held.
+
+```ts
+import { WebFontLoader } from "@vellum/core";
+
+const fonts = new WebFontLoader();
+const first = await fonts.loadFontsForDocument(["Example Korean"], "/pdf-fonts");
+const second = await fonts.loadFontsForDocument(["Example Korean"], "/pdf-fonts");
+first.release?.(); // The second result still holds its faces.
+second.release?.(); // A later load can reuse the cached bytes.
+fonts.reset(); // Drop this loader's manifest and file caches.
+```
+
+`reset()` also releases the loader's remaining direct results and invalidates
+unfinished loads. Late downloads and browser font parsing cannot register a
+released face or refill cleared caches. A superseded direct load returns empty
+mappings and assets. An interrupted viewer using font checksums gets a generic
+font and a warning instead of a previously registered family. Calling `reset()` or a result's `release()` repeatedly is safe.
+
+Use `defaultWebFontLoader.reset()` for the shared DOCX, XLSX, PPTX and HWP
+loader. Faces held by open documents or other loaders remain registered.
+Close documents before switching a shared configuration, then reopen them.
+The browser's HTTP cache is separate. Use a versioned URL for changed files.
+PDFium's custom faces live inside the PDF Worker and end with that Worker.
+
 ### Shared Office Worker lifetime
 
 Call `setOfficeWorkerIdleTimeout(30_000)` from `@vellum/core` to release the shared
