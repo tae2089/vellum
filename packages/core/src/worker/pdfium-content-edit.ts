@@ -2,8 +2,9 @@ import { VellumError } from "../errors.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { NormalizedRect } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { copyTextStyle, type PdfiumTextStyleBindings } from "./pdfium-text-style.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const FPDF_PAGEOBJ_TEXT = 1;
 const UTF16_DECODER = new TextDecoder("utf-16le");
@@ -30,7 +31,10 @@ function hasNonAscii(text: string): boolean {
 }
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
-export interface PdfiumTextEditBindings extends PdfiumModule {
+export interface PdfiumTextEditBindings extends PdfiumModule, PdfiumTextStyleBindings {
+  _FPDFTextObj_GetFont?: (textObj: number) => number;
+  _FPDFFont_GetGlyphWidth?: (font: number, unicode: number, size: number, width: number) => number;
+  _FPDFFont_GetGlyphPath?: (font: number, unicode: number, size: number) => number;
   _FPDFTextObj_GetText?: (
     textObj: number,
     textPage: number,
@@ -62,21 +66,10 @@ export interface ReplaceTextObjectOptions {
 }
 
 export interface ReplaceTextObjectResult {
+  /** False if the complete input could not be represented. Check before updating host state. */
   replaced: boolean;
   usedFallbackFont: boolean;
   newObjectIndex: number;
-}
-
-function allocUtf16(pdfium: PdfiumModule, value: string): number {
-  const ptr = checkedMalloc(pdfium, (value.length + 1) * 2, "content edit utf16");
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
-    pdfium.HEAPU8[ptr + i * 2 + 1] = (code >> 8) & 0xff;
-  }
-  pdfium.HEAPU8[ptr + value.length * 2] = 0;
-  pdfium.HEAPU8[ptr + value.length * 2 + 1] = 0;
-  return ptr;
 }
 
 function readTextObjString(
@@ -184,6 +177,28 @@ export function extractPageTextObjects(
   }
 }
 
+function unchanged(): ReplaceTextObjectResult {
+  return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
+}
+
+// SetText silently skips unencodable characters. Glyph width uses the same Unicode
+// mapping, but reports failure per character. Check before mutating either object.
+function coversText(pdfium: PdfiumTextEditBindings, obj: number, text: string): boolean {
+  const font = pdfium._FPDFTextObj_GetFont?.(obj);
+  if (!font || !text) return false;
+  return withWasmBuffers(pdfium, ({ malloc }) => {
+    const width = malloc(4, "glyph width");
+    for (const char of new Set(text)) {
+      const code = char.charCodeAt(0);
+      // The prebuilt WASM setter consumes NUL-terminated UTF-16 code units.
+      if (code < 32 || (code >= 0xd800 && code <= 0xdfff)) return false;
+      if (!pdfium._FPDFFont_GetGlyphWidth?.(font, code, 12, width)) return false;
+      if (!/\s/u.test(char) && !pdfium._FPDFFont_GetGlyphPath?.(font, code, 12)) return false;
+    }
+    return true;
+  });
+}
+
 function replaceWithFallbackTextObj(
   pdfium: PdfiumTextEditBindings,
   docHandle: number,
@@ -193,48 +208,56 @@ function replaceWithFallbackTextObj(
   newText: string,
   fontName: string,
 ): ReplaceTextObjectResult {
-  if (!pdfium._FPDFPageObj_NewTextObj || !pdfium._FPDFText_SetText) {
-    return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
-  }
-  // Standard Type1 fonts cannot encode CJK/non-ASCII glyphs; preserve original object (#400).
-  if (hasNonAscii(newText) && ASCII_TYPE1_FONTS.has(fontName.toLowerCase())) {
-    return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
-  }
-  const sizePtr = checkedMalloc(pdfium, 4, "fallback font size");
-  const matrixPtr = checkedMalloc(pdfium, 24, "fallback matrix");
-  const fontPtr = allocUtf8Checked(pdfium, fontName, "fallback font name");
-  try {
-    const fontSize = pdfium._FPDFTextObj_GetFontSize?.(oldObj, sizePtr)
-      ? Math.max(1, pdfium.HEAPF32[sizePtr >> 2] ?? 12)
-      : 12;
-    const matrix = readMatrix(pdfium, oldObj, matrixPtr);
-    const replacement = pdfium._FPDFPageObj_NewTextObj(docHandle, fontPtr, fontSize);
-    if (!replacement) {
-      return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
+  // Standard Type1 fallbacks cannot reliably encode non-ASCII glyphs (#400).
+  if (hasNonAscii(newText) && ASCII_TYPE1_FONTS.has(fontName.toLowerCase())) return unchanged();
+  return withWasmBuffers(pdfium, ({ malloc, utf8 }) => {
+    const sizePtr = malloc(4, "fallback font size");
+    const matrixPtr = malloc(24, "fallback matrix");
+    const fontPtr = utf8(fontName, "fallback font name");
+    if (
+      !pdfium._FPDFTextObj_GetFontSize?.(oldObj, sizePtr) ||
+      !pdfium._FPDFPageObj_GetMatrix?.(oldObj, matrixPtr)
+    )
+      return unchanged();
+    const fontSize = pdfium.HEAPF32[sizePtr >> 2];
+    if (!fontSize || !Number.isFinite(fontSize) || fontSize < 0) return unchanged();
+    const replacement = pdfium._FPDFPageObj_NewTextObj?.(docHandle, fontPtr, fontSize);
+    if (!replacement) return unchanged();
+    let detached = true;
+    try {
+      if (
+        !coversText(pdfium, replacement, newText) ||
+        !pdfium._FPDFPageObj_SetMatrix?.(replacement, matrixPtr) ||
+        !copyTextStyle(pdfium, oldObj, replacement) ||
+        !pdfium._FPDFText_SetText?.(replacement, textPtr)
+      )
+        return unchanged();
+      // Insert transfers ownership, even on failure. Keep the original until the new
+      // object is on the page. This build has no return value for InsertObject.
+      const count = pdfium._FPDFPage_CountObjects(page);
+      pdfium._FPDFPage_InsertObject(page, replacement);
+      detached = false;
+      if (pdfium._FPDFPage_CountObjects(page) !== count + 1) return unchanged();
+      if (!pdfium._FPDFPage_RemoveObject(page, oldObj)) {
+        detached = !!pdfium._FPDFPage_RemoveObject(page, replacement);
+        return unchanged();
+      }
+      pdfium._FPDFPageObj_Destroy(oldObj);
+      return generateContent(pdfium, page, count - 1, true);
+    } finally {
+      if (detached) pdfium._FPDFPageObj_Destroy(replacement);
     }
-    const base = matrixPtr >> 2;
-    for (let i = 0; i < 6; i++) {
-      pdfium.HEAPF32[base + i] = matrix[i] ?? 0;
-    }
-    pdfium._FPDFPageObj_SetMatrix?.(replacement, matrixPtr);
-    if (!pdfium._FPDFText_SetText(replacement, textPtr)) {
-      pdfium._FPDFPageObj_Destroy(replacement);
-      return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
-    }
-    pdfium._FPDFPage_InsertObject(page, replacement);
-    pdfium._FPDFPage_RemoveObject(page, oldObj);
-    pdfium._FPDFPageObj_Destroy(oldObj);
-    pdfium._FPDFPage_GenerateContent(page);
-    return {
-      replaced: true,
-      usedFallbackFont: true,
-      newObjectIndex: Math.max(0, pdfium._FPDFPage_CountObjects(page) - 1),
-    };
-  } finally {
-    pdfium._free(fontPtr);
-    pdfium._free(matrixPtr);
-    pdfium._free(sizePtr);
-  }
+  });
+}
+
+function generateContent(
+  pdfium: PdfiumTextEditBindings,
+  page: number,
+  newObjectIndex: number,
+  usedFallbackFont: boolean,
+): ReplaceTextObjectResult {
+  if (!pdfium._FPDFPage_GenerateContent(page)) return unchanged();
+  return { replaced: true, usedFallbackFont, newObjectIndex };
 }
 
 export function pdfBytesUseType3Font(pdfBytes?: Uint8Array): boolean {
@@ -264,28 +287,30 @@ export function replacePageTextObject(
     );
   }
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
-  if (!page) return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
-  const textPtr = allocUtf16(pdfium, newText);
+  if (!page) return unchanged();
   try {
     const obj = pdfium._FPDFPage_GetObject(page, objectIndex);
-    if (!obj || pdfium._FPDFPageObj_GetType(obj) !== FPDF_PAGEOBJ_TEXT) {
-      return { replaced: false, usedFallbackFont: false, newObjectIndex: -1 };
-    }
-    if (!options.forceFallbackFont && pdfium._FPDFText_SetText?.(obj, textPtr)) {
-      pdfium._FPDFPage_GenerateContent(page);
-      return { replaced: true, usedFallbackFont: false, newObjectIndex: objectIndex };
-    }
-    return replaceWithFallbackTextObj(
-      pdfium,
-      docHandle,
-      page,
-      obj,
-      textPtr,
-      newText,
-      options.fallbackFontName ?? "Helvetica",
-    );
+    if (!obj || pdfium._FPDFPageObj_GetType(obj) !== FPDF_PAGEOBJ_TEXT) return unchanged();
+    return withWasmBuffers(pdfium, ({ utf16 }) => {
+      const textPtr = utf16(newText, "content edit utf16");
+      if (
+        !options.forceFallbackFont &&
+        coversText(pdfium, obj, newText) &&
+        pdfium._FPDFText_SetText?.(obj, textPtr)
+      ) {
+        return generateContent(pdfium, page, objectIndex, false);
+      }
+      return replaceWithFallbackTextObj(
+        pdfium,
+        docHandle,
+        page,
+        obj,
+        textPtr,
+        newText,
+        options.fallbackFontName ?? "Helvetica",
+      );
+    });
   } finally {
-    pdfium._free(textPtr);
     pdfium._FPDF_ClosePage(page);
   }
 }
