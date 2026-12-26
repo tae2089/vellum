@@ -166,12 +166,15 @@ export class VellumFormBuilderElement extends LitElement {
               min="0"
               max="1"
               .value=${String(selected.rect.left)}
-              @change=${(e: Event) =>
-                this.controller.moveField(
+              @change=${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const next = this.controller.moveField(
                   selected.id,
-                  Number((e.target as HTMLInputElement).value),
+                  Number(input.value),
                   selected.rect.top,
-                )}
+                );
+                if (next) input.value = String(next.rect.left);
+              }}
             />
           </label>
           <label>
@@ -182,12 +185,15 @@ export class VellumFormBuilderElement extends LitElement {
               min="0"
               max="1"
               .value=${String(selected.rect.top)}
-              @change=${(e: Event) =>
-                this.controller.moveField(
+              @change=${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const next = this.controller.moveField(
                   selected.id,
                   selected.rect.left,
-                  Number((e.target as HTMLInputElement).value),
-                )}
+                  Number(input.value),
+                );
+                if (next) input.value = String(next.rect.top);
+              }}
             />
           </label>
           <label>
@@ -198,12 +204,15 @@ export class VellumFormBuilderElement extends LitElement {
               min="0.01"
               max="1"
               .value=${String(selected.rect.width)}
-              @change=${(e: Event) =>
-                this.controller.resizeField(
+              @change=${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const next = this.controller.resizeField(
                   selected.id,
-                  Number((e.target as HTMLInputElement).value),
+                  Number(input.value),
                   selected.rect.height,
-                )}
+                );
+                if (next) input.value = String(next.rect.width);
+              }}
             />
           </label>
           <label>
@@ -214,12 +223,15 @@ export class VellumFormBuilderElement extends LitElement {
               min="0.01"
               max="1"
               .value=${String(selected.rect.height)}
-              @change=${(e: Event) =>
-                this.controller.resizeField(
+              @change=${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const next = this.controller.resizeField(
                   selected.id,
                   selected.rect.width,
-                  Number((e.target as HTMLInputElement).value),
-                )}
+                  Number(input.value),
+                );
+                if (next) input.value = String(next.rect.height);
+              }}
             />
           </label>
         </div>

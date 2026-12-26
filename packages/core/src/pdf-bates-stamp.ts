@@ -44,28 +44,16 @@ export interface BatesStampResult {
   warnings: string[];
 }
 
+import {
+  formatBatesNumber,
+  hasBatesTemplateToken,
+  interpolateStampTokens,
+  resolveBatesPosition,
+} from "./pdf-bates-helpers.js";
+
+export { formatBatesNumber, interpolateStampTokens };
+
 const ASCII_ENC = new TextEncoder();
-
-/** Formats a zero-padded Bates number label for a 0-based page offset (#737). */
-export function formatBatesNumber(pageOffset: number, options: BatesStampOptions = {}): string {
-  const start = options.startNumber ?? 1;
-  const digits = Math.max(1, Math.min(16, Math.trunc(options.digits ?? 6)));
-  const num = String(Math.max(0, Math.trunc(start + pageOffset))).padStart(digits, "0");
-  return `${options.prefix ?? ""}${num}${options.suffix ?? ""}`;
-}
-
-/** Replaces `{page}`, `{total}`, and `{bates}` tokens in header/footer text (#737). */
-export function interpolateStampTokens(
-  template: string,
-  pageNumber: number,
-  totalPages: number,
-  bates: string,
-): string {
-  return template
-    .replaceAll("{page}", String(pageNumber))
-    .replaceAll("{total}", String(totalPages))
-    .replaceAll("{bates}", bates);
-}
 
 function escapePdfLiteral(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
@@ -111,10 +99,8 @@ function buildPageDrawItems(
   pushAligned(fmt(options.footerCenter), "center", botY);
   pushAligned(fmt(options.footerRight), "right", botY);
   if (bates) {
-    const pos = options.position ?? "bottom-right";
-    const y = pos.startsWith("top") ? topY : botY;
-    const align = pos.endsWith("left") ? "left" : "right";
-    pushAligned(bates, align, y);
+    const resolved = resolveBatesPosition(options, topY, botY, fontSize);
+    if (resolved) pushAligned(bates, resolved.align, resolved.y);
   }
   return items;
 }
@@ -310,7 +296,13 @@ export function applyHeadersFootersAndBates(
   const updatedDicts = new Map<number, string>();
   const fontSize = options.fontSize ?? 9;
   const colorRgb = options.colorRgb ?? [0.15, 0.2, 0.3];
-  const hasBates = Boolean(options.prefix || options.suffix || options.startNumber !== undefined);
+  const hasBates = Boolean(
+    options.prefix ||
+      options.suffix ||
+      options.startNumber !== undefined ||
+      options.digits !== undefined ||
+      hasBatesTemplateToken(options),
+  );
 
   const allFontDicts = ctx.pages.flatMap((p) =>
     resolvePageFontDicts(ctx.objMap.get(p.objNum) ?? "", p.inheritedResources, ctx.objMap),
