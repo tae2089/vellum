@@ -20,6 +20,7 @@ import {
   type RangeVersion,
   rangeHeaders,
 } from "./range-version.js";
+import { extractFileName } from "./source-file-name.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 import { redactUrlForError } from "./url-policy.js";
 
@@ -28,6 +29,8 @@ export {
   resolveMaxDocumentBytes,
   throwSizeLimitExceeded,
 } from "./document-response.js";
+
+export { extractFileName };
 
 const DEFAULT_RANGE_CHUNK_SIZE = 512 * 1024;
 const DEFAULT_RANGE_CONCURRENCY = 4;
@@ -49,31 +52,6 @@ function sniffOfficeMimeType(bytes: Uint8Array): string {
     return "";
   }
   return "";
-}
-
-function safeDecodeSegment(raw: string): string {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function extractContentDispositionFilename(header?: string | null): string | null {
-  if (!header) return null;
-  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\s]+)/i.exec(header);
-  if (star?.[1]) return safeDecodeSegment(star[1].replace(/^["']|["']$/g, ""));
-  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(header);
-  if (quoted?.[1]) return safeDecodeSegment(quoted[1]);
-  const bare = /filename\s*=\s*([^;\s]+)/i.exec(header);
-  return bare?.[1] ? safeDecodeSegment(bare[1]) : null;
-}
-
-export function extractFileName(urlStr: string, contentDisposition?: string | null): string {
-  const fromHeader = extractContentDispositionFilename(contentDisposition);
-  if (fromHeader) return fromHeader;
-  const raw = urlStr.split("#")[0]?.split("?")[0]?.split("/").pop() || "document";
-  return safeDecodeSegment(raw);
 }
 
 export function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
@@ -154,7 +132,7 @@ async function fetchSingleRangeChunk(
   total: number,
   maxBytes: number,
   version: RangeVersion,
-): Promise<Uint8Array | null> {
+): Promise<{ data: Uint8Array; contentDisposition: string | null } | null> {
   const init = buildRequestInit(options);
   const rangeRes = await fetch(urlStr, {
     ...init,
@@ -179,7 +157,7 @@ async function fetchSingleRangeChunk(
   ) {
     return null;
   }
-  return data;
+  return { data, contentDisposition: rangeRes.headers.get("content-disposition") };
 }
 
 async function tryRangeDownload(
@@ -205,6 +183,7 @@ async function tryRangeDownload(
   let loaded = 0;
   let fallback = false;
   let fatalError: unknown = null;
+  let firstDisposition: string | null = null;
 
   const onError = (err: unknown) => {
     if (!controller.signal.aborted) {
@@ -218,7 +197,7 @@ async function tryRangeDownload(
       const start = cursor++ * chunkSize;
       const chunk = { start, end: Math.min(start + chunkSize, total) - 1 };
       try {
-        const data = await fetchSingleRangeChunk(
+        const part = await fetchSingleRangeChunk(
           urlStr,
           options,
           controller.signal,
@@ -227,12 +206,15 @@ async function tryRangeDownload(
           maxBytes,
           version,
         );
-        if (!data) {
+        if (!part) {
           fallback = true;
           controller.abort();
           return;
         }
         if (controller.signal.aborted) return;
+        // Some servers only send a filename on GET. Use byte order, not completion order.
+        if (chunk.start === 0) firstDisposition = part.contentDisposition;
+        const { data } = part;
         buffer.set(data, chunk.start);
         loaded += data.byteLength;
         options?.onProgress?.({
@@ -260,7 +242,7 @@ async function tryRangeDownload(
 
   return {
     bytes: buffer,
-    fileName: extractFileName(urlStr, contentDisposition),
+    fileName: extractFileName(urlStr, firstDisposition, contentDisposition),
     mimeType: resolveMimeType(mimeType, buffer),
     transferable: true,
   };

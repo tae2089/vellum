@@ -265,7 +265,7 @@ export async function sendOpenProgressive(
   send: WorkerSendFn,
   params: {
     url: string;
-    fileName: string;
+    fileName?: string;
     password?: string;
     chunkSize?: number;
     maxDocumentBytes?: number;

@@ -20,7 +20,7 @@ export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = sanitizeDisplayName(attachment.fileName);
+  link.download = splitFileNameExtension(attachment.fileName).fullName;
   link.style.display = "none";
   document.body.appendChild(link);
   link.click();
@@ -49,12 +49,15 @@ function renderAttachmentRows(
   return html`
     <div class="att-list" role="list">
       ${attachments.map((att) => {
-        const nameParts = splitFileNameExtension(att.fileName);
+        const { baseName, extension, fullName } = splitFileNameExtension(att.fileName);
+        const badge = extension
+          ? html`<span class="att-ext" data-ext=${extension}>${extension}</span>`
+          : nothing;
         return html`
           <div class="att-item" role="listitem" data-attachment-id=${att.id}>
             <div class="att-meta">
-              <div class="att-name" title=${nameParts.fullName}>
-                ${nameParts.baseName}${nameParts.extension ? html` <span class="att-ext" data-ext=${nameParts.extension}>${nameParts.extension}</span>` : nothing}
+              <div class="att-name" title=${fullName}>
+                <span class="att-base">${baseName}</span>${badge}
               </div>
               <div class="att-sub">
                 ${formatAttachmentSize(att.size)} · ${att.mimeType}
@@ -67,7 +70,7 @@ function renderAttachmentRows(
               class="dl-btn"
               data-action="download"
               ?disabled=${Boolean(att.skippedReason)}
-              aria-label="${messages.download} ${nameParts.fullName}"
+              aria-label="${messages.download} ${fullName}"
               @click=${(event: Event) => onDownload(att, event.currentTarget as HTMLButtonElement)}
             >
               ${messages.download}
@@ -136,11 +139,19 @@ export class VellumAttachmentPanelElement extends LitElement {
       flex: 1;
     }
     .att-name {
+      display: flex;
       font-size: 12px;
       font-weight: 600;
       white-space: nowrap;
       overflow: hidden;
+    }
+    .att-base {
+      min-width: 0;
+      overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .att-ext {
+      flex-shrink: 0;
     }
     .att-sub,
     .att-desc {

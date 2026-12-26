@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { extractFileName } from "../source-file-name.js";
 import { createPdfiumAvailSession } from "./pdfium-avail.js";
 import {
   type ProgressiveOpenParams,
@@ -190,14 +191,11 @@ export class WorkerProgressiveController {
       }
       throw new VellumError("DOCUMENT_OPEN_FAILED", "Progressive document load was superseded.");
     }
+    const fileName = request.fileName ?? extractFileName(request.url, result.contentDisposition);
     if (result.ok) {
       let document: ReturnType<PdfiumRuntime["openExternalDocHandle"]>;
       try {
-        document = runtime.openExternalDocHandle(
-          result.docHandle,
-          request.fileName,
-          request.password,
-        );
+        document = runtime.openExternalDocHandle(result.docHandle, fileName, request.password);
       } catch (error) {
         // Runtime releases the rejected handle before its availability callbacks go away.
         result.session.destroy();
@@ -216,7 +214,7 @@ export class WorkerProgressiveController {
     // Only open bytes obtained through the bounded progressive reader.
     const bytes = result.fallbackBytes;
     // Open fallback bytes (closing old PDFium doc) BEFORE destroying prior avail callbacks (#876).
-    const document = runtime.open(bytes, request.fileName, request.password);
+    const document = runtime.open(bytes, fileName, request.password);
     this.commit(null);
     onOpened();
     return {
