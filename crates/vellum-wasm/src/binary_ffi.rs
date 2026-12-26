@@ -172,6 +172,37 @@ pub unsafe extern "C" fn vellum_rs_diff_text_lines_json(
     }
 }
 
+/// Decodes a single TIFF page lazily and returns raw RGBA bytes directly (no JSON array bloat).
+/// Writes `[width, height, page_count]` as 3 little-endian `u32` values to `out_meta`.
+///
+/// # Safety
+/// `tiff_ptr` valid for `tiff_len`; `out_meta` writable for 3 `u32`s; `out_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_decode_tiff_page_rgba(
+    tiff_ptr: *const u8,
+    tiff_len: usize,
+    page_index: u32,
+    out_meta: *mut u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if tiff_ptr.is_null() || out_meta.is_null() || out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(tiff_ptr, tiff_len) };
+    match decode_tiff_page(bytes, page_index as usize) {
+        Ok(p) => {
+            let page_count = u32::try_from(p.page_count).unwrap_or(u32::MAX);
+            unsafe {
+                *out_meta = p.width;
+                *out_meta.add(1) = p.height;
+                *out_meta.add(2) = page_count;
+            }
+            alloc_out_bytes(p.rgba, out_len)
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Decodes a single TIFF page lazily and returns JSON metadata + RGBA byte array.
 ///
 /// # Safety

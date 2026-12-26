@@ -14,6 +14,14 @@ export interface BinaryWasmExtraExports extends BinaryWasmExports {
     outChangedPtr: number,
     outLenPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_decode_tiff_page_rgba?(
+    tiffPtr: number,
+    tiffLen: number,
+    pageIndex: number,
+    outMetaPtr: number,
+    outLenPtr: number,
+  ): number;
 }
 
 export function readU32Le(mod: BinaryWasmExports, ptr: number): number {
@@ -91,5 +99,58 @@ export function diffRgbaHeatmapWithWasm(
     mod._free(outChangedPtr);
     mod._free(afterPtr);
     mod._free(beforePtr);
+  }
+}
+
+export interface WasmDecodedTiffRgba {
+  pageIndex: number;
+  pageCount: number;
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+/**
+ * Decodes a TIFF page in `vellum_core.wasm` returning raw RGBA bytes directly
+ * (avoids 4x-5x JSON number-array memory bloat, #1203).
+ */
+export function decodeTiffPageRgbaWithWasm(
+  tiffBytes: Uint8Array,
+  pageIndex: number,
+  mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
+): WasmDecodedTiffRgba | null {
+  if (!mod?._vellum_rs_decode_tiff_page_rgba || !mod._vellum_rs_free_bytes) return null;
+  const tiffPtr = writeRawBytes(mod, tiffBytes, "tiff-raw-bytes");
+  const outMetaPtr = checkedMalloc(mod, 12, "tiff-raw-meta");
+  const outLenPtr = checkedMalloc(mod, 4, "tiff-raw-len");
+  try {
+    const outPtr = mod._vellum_rs_decode_tiff_page_rgba(
+      tiffPtr,
+      tiffBytes.byteLength,
+      pageIndex,
+      outMetaPtr,
+      outLenPtr,
+    );
+    if (!outPtr) return null;
+    const outLen = readU32Le(mod, outLenPtr);
+    const width = readU32Le(mod, outMetaPtr);
+    const height = readU32Le(mod, outMetaPtr + 4);
+    const pageCount = readU32Le(mod, outMetaPtr + 8);
+    try {
+      const copied = mod.HEAPU8.slice(outPtr, outPtr + outLen);
+      return {
+        pageIndex,
+        pageCount,
+        width,
+        height,
+        rgba: new Uint8ClampedArray(copied.buffer, copied.byteOffset, copied.byteLength),
+      };
+    } finally {
+      mod._vellum_rs_free_bytes(outPtr, outLen);
+    }
+  } finally {
+    mod._free(outLenPtr);
+    mod._free(outMetaPtr);
+    mod._free(tiffPtr);
   }
 }

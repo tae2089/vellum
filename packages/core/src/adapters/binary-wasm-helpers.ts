@@ -8,7 +8,10 @@ import {
   parseDxfStreamWithWasm,
   runBinaryWithWasmFallback,
 } from "../worker/binary-wasm-bridge.js";
-import { diffRgbaHeatmapWithWasm } from "../worker/binary-wasm-extra.js";
+import {
+  decodeTiffPageRgbaWithWasm,
+  diffRgbaHeatmapWithWasm,
+} from "../worker/binary-wasm-extra.js";
 import type { DxfEntity } from "./dxf-parser.js";
 import type { TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
@@ -75,6 +78,10 @@ export function decodeTiffPageWithFallback(
   return runBinaryWithWasmFallback(
     bytes.byteLength,
     (mod) => {
+      const raw = decodeTiffPageRgbaWithWasm(bytes, pageIndex, mod);
+      if (raw && raw.rgba.byteLength === raw.width * raw.height * 4) {
+        return applyTiffOrientationRgba(raw.rgba, raw.width, raw.height, desc.orientation);
+      }
       const decoded = decodeTiffPageWithWasm(bytes, pageIndex, mod);
       if (!decoded || decoded.rgba.length !== decoded.width * decoded.height * 4) return null;
       const rgba = new Uint8ClampedArray(decoded.rgba);
