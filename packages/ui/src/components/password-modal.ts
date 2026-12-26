@@ -2,6 +2,7 @@ import type { VellumUiMessages } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
+import { dispatchLocalDetail } from "../controllers/local-detail.js";
 
 @customElement("vellum-password-modal")
 export class VellumPasswordModalElement extends LitElement {
@@ -106,21 +107,26 @@ export class VellumPasswordModalElement extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.password = "";
+    this.clearInput();
     this.previousFocus?.focus?.();
   }
 
+  // Lit may not render between typing and submitting or removing the dialog.
+  private clearInput(): void {
+    const input = this.renderRoot.querySelector<HTMLInputElement>(".password-input");
+    if (input) input.value = "";
+  }
+
   private submit(): void {
-    this.dispatchEvent(
-      new CustomEvent("password-submit", {
-        detail: { password: this.password },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    const password = this.password;
+    this.password = "";
+    this.clearInput();
+    dispatchLocalDetail(this, "password-submit", { password });
   }
 
   private cancel(): void {
     this.password = "";
+    this.clearInput();
     this.dispatchEvent(new CustomEvent("password-cancel", { bubbles: true, composed: true }));
   }
 

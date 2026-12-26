@@ -3,6 +3,7 @@ import {
   type MeasurementItem,
   type PageTextDiffResult,
   type PdfAttachment,
+  type PdfEncryptionOptions,
   type PdfLayer,
   type VellumUiMessages,
 } from "@vellum/core";
@@ -71,6 +72,7 @@ export class VellumToolsHubElement extends LitElement {
     signerConfigured: { type: Boolean },
     encryptStatus: { type: String },
     encryptError: { type: String },
+    onEncryptionRequest: { attribute: false },
     encryptionOpen: { state: true },
     openedFromSecurityTab: { state: true },
   };
@@ -195,6 +197,7 @@ export class VellumToolsHubElement extends LitElement {
   signerConfigured = false;
   encryptStatus = "";
   encryptError = "";
+  onEncryptionRequest?: (event: CustomEvent<PdfEncryptionOptions>) => void;
   private encryptionOpen = true;
   private openedFromSecurityTab = false;
 
@@ -317,6 +320,7 @@ export class VellumToolsHubElement extends LitElement {
               .messages=${this.messages}
               .open=${this.encryptionOpen}
               .returnFocus=${this.encryptionTrigger}
+              @vellum-encrypt-save=${this.onEncryptionRequest}
               @vellum-encrypt-cancel=${this.cancelEncryption}
             ></vellum-encryption-dialog>
             ${

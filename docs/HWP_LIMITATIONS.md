@@ -37,20 +37,28 @@ Cross-Origin-Embedder-Policy: require-corp
 
 ## 3. Showing the export report
 
-The standalone `<vellum-hwp-editor>` emits `hwp-export` for HWP, HWPX and HML. Pass the report back to the same editor with the request ID from the event. For example, a host with a loaded HWP adapter can register this listener.
+The standalone `<vellum-hwp-editor>` emits `hwp-export` for HWP, HWPX and HML. Register the listener **directly on the editor** and read `event.detail` synchronously, before the first `await`. Pass the report back to the same editor using the request ID from the event.
 
 ```ts
 import type { HwpExportEventDetail } from "@vellum/ui";
 
 editor.addEventListener("hwp-export", async (event) => {
-  const { requestId, format, password, includeReport } = (
-    event as CustomEvent<HwpExportEventDetail>
-  ).detail;
+  const detail = (event as CustomEvent<HwpExportEventDetail | null>).detail;
+  if (!detail) return;
+  const { requestId, format, password, includeReport } = detail;
   const result = await adapter.exportDocument({ format, password, includeReport });
   editor.setExportReport(requestId, result.contentLoss);
   // Save result.bytes using the host application's normal download flow.
 });
 ```
+
+### Migrating delegated listeners (#1386)
+
+Move any `hwp-export` listener on a container, `document` or `window` to each editor instance. The event no longer bubbles or crosses a shadow boundary, even when the password field is empty. In light DOM, an ancestor's capture listener may still observe the event type with `detail === null`. After dispatch, reading `detail` from a retained event also returns `null`. Keep the event data and password out of logs, analytics and persistent state.
+
+The editor clears its password field before dispatching any export and when disconnected. Enter the password again for each attempt, including retries. The current HML writer does not apply passwords. The `hwp-export-pdf` event carries only `hasUnappliedChanges`. Both `hwp-export-pdf` and `hwp-edit` continue to bubble across shadow boundaries.
+
+### Interpreting the report
 
 Pass `null` through unchanged when the export succeeded without a report. An empty `items` list means the report flagged no warnings. Neither outcome guarantees that all formatting and objects survived conversion. Handle export failures separately in the host.
 
