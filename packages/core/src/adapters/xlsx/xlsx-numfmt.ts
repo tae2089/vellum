@@ -28,7 +28,7 @@ function countFractionDigitBounds(section: string): { minZeros: number; maxDigit
     if (ch === "0") {
       maxDigits += 1;
       minZeros = maxDigits;
-    } else if (ch === "#") {
+    } else if (ch === "#" || ch === "?") {
       maxDigits += 1;
     } else {
       break;
@@ -192,6 +192,51 @@ function formatGeneralOrAtSection(section: string, absText: string, leadingSign:
   return `${leadingSign}${parts.join("")}`;
 }
 
+function expandPlainDecimal(absVal: number): { intDigits: string; fracDigits: string } {
+  const raw = absVal
+    .toPrecision(15)
+    .replace(/(\.\d*?)0+(?=[eE]|$)/, "$1")
+    .replace(/\.(?=[eE]|$)/, "");
+  const expMatch = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(raw);
+  if (!expMatch) {
+    const [intPart = "0", fracPart = ""] = raw.split(".");
+    return { intDigits: intPart, fracDigits: fracPart };
+  }
+  const digits = `${expMatch[1] ?? "0"}${expMatch[2] ?? ""}`;
+  const shift = (expMatch[1] ?? "0").length + Number.parseInt(expMatch[3] ?? "0", 10);
+  if (shift <= 0) {
+    return { intDigits: "0", fracDigits: `${"0".repeat(-shift)}${digits}` };
+  }
+  if (shift >= digits.length) {
+    return { intDigits: `${digits}${"0".repeat(shift - digits.length)}`, fracDigits: "" };
+  }
+  return { intDigits: digits.slice(0, shift), fracDigits: digits.slice(shift) };
+}
+
+function roundDecimalHalfUp(absVal: number, maxDecimals: number): [string, string] {
+  if (absVal === 0) return ["0", maxDecimals > 0 ? "0".repeat(maxDecimals) : ""];
+  const { intDigits, fracDigits } = expandPlainDecimal(absVal);
+  const paddedFrac = fracDigits.padEnd(maxDecimals + 1, "0");
+  const all = (intDigits + paddedFrac.slice(0, maxDecimals)).split("");
+  const roundDigit = Number(paddedFrac[maxDecimals] ?? "0");
+  if (roundDigit >= 5) {
+    let carry = 1;
+    for (let i = all.length - 1; i >= 0 && carry > 0; i--) {
+      const sum = Number(all[i] ?? "0") + carry;
+      all[i] = String(sum % 10);
+      carry = sum >= 10 ? 1 : 0;
+    }
+    if (carry > 0) all.unshift("1");
+  }
+  const splitIdx = all.length - maxDecimals;
+  const outInt =
+    all
+      .slice(0, splitIdx)
+      .join("")
+      .replace(/^0+(?=\d)/, "") || "0";
+  return [outInt, maxDecimals > 0 ? all.slice(splitIdx).join("") : ""];
+}
+
 function formatWithCommasAndZeros(
   absVal: number,
   maxDecimals: number,
@@ -199,11 +244,10 @@ function formatWithCommasAndZeros(
   useCommas: boolean,
   minIntZeros: number,
 ): string {
-  const fixed = absVal.toFixed(maxDecimals);
-  const [rawInt = "0", rawFrac] = fixed.split(".");
+  const [rawInt, rawFrac] = roundDecimalHalfUp(absVal, maxDecimals);
   const paddedInt = rawInt.length < minIntZeros ? rawInt.padStart(minIntZeros, "0") : rawInt;
   const intOut = useCommas ? paddedInt.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : paddedInt;
-  if (rawFrac === undefined) return intOut;
+  if (maxDecimals === 0 || rawFrac === "") return intOut;
   let fracPart = rawFrac;
   while (fracPart.length > minFracZeros && fracPart.endsWith("0")) {
     fracPart = fracPart.slice(0, -1);
@@ -211,13 +255,17 @@ function formatWithCommasAndZeros(
   return fracPart.length > 0 ? `${intOut}.${fracPart}` : intOut;
 }
 
-const DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
+const DATE_FMT_IDS = new Set([
+  14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51,
+  52, 53, 54, 55, 56, 57, 58,
+]);
 
 function isDateOrTimeFormat(numFmtId: number, stripped: string, rawSection: string): boolean {
   if (DATE_FMT_IDS.has(numFmtId)) return true;
   if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
+  if (/aaa|오전\/오후/i.test(stripped)) return true;
   const noFracSec = stripped.replace(/\.0+/g, "");
-  return /[ymdh]/i.test(noFracSec) && !/[#0?%e]/i.test(noFracSec);
+  return /[ymdhs]/i.test(noFracSec) && !/[#0?%e]/i.test(noFracSec);
 }
 
 function formatNumericBody(
@@ -246,17 +294,27 @@ function formatNumericBody(
     );
     if (fracResult !== null) return fracResult;
   }
+  const useCommas = stripped.replace(/,+$/, "").includes(",");
+  const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
   if (stripped.includes("%")) {
-    const pct = `${(absVal * 100).toFixed(countFractionDigits(stripped))}%`;
-    return `${leadingSign}${prefix}${pct}${cleanSuffix.replace(/^%/, "")}`;
+    const pctBody = formatWithCommasAndZeros(
+      absVal * 100,
+      maxDigits,
+      minZeros,
+      useCommas,
+      countMinIntegerZeros(stripped),
+    );
+    return `${leadingSign}${prefix}${pctBody}%${cleanSuffix.replace(/^%/, "")}`;
   }
   const scaled = scaleCommas > 0 ? absVal / 1000 ** scaleCommas : absVal;
-  const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
+  if (scaled === 0 && !stripped.includes("0")) {
+    return `${leadingSign}${prefix}${cleanSuffix}`;
+  }
   const body = formatWithCommasAndZeros(
     scaled,
     maxDigits,
     minZeros,
-    stripped.replace(/,+$/, "").includes(","),
+    useCommas,
     countMinIntegerZeros(stripped),
   );
   return `${leadingSign}${prefix}${body}${cleanSuffix}`;
