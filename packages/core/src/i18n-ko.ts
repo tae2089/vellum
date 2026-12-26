@@ -344,5 +344,12 @@ export const koMessages: VellumMessages = {
     contentEditApplyText: "텍스트 적용",
     contentEditSingleLineNotice:
       "텍스트 객체 하나를 교체하면 미리보기의 줄바꿈이 적용되지 않습니다. 한 줄로 저장되어 쪽 밖으로 나간 글자가 잘릴 수 있습니다. 여러 줄 배치는 호스트 앱에서 처리해야 합니다.",
+    contentEditImageLeft: "왼쪽 위치",
+    contentEditImageTop: "위쪽 위치",
+    contentEditImageWidth: "너비",
+    contentEditImageHeight: "높이",
+    contentEditImageInvalid:
+      "위치와 크기에 유효한 숫자를 입력해 주세요. 너비와 높이는 0보다 커야 합니다.",
+    contentEditApplyImage: "이미지 적용",
   },
 };

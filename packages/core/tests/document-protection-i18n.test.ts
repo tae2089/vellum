@@ -23,6 +23,8 @@ const PROTECTION_KEYS = [
   "hiddenLayersNotice",
   "contentEditSingleLineNotice",
   "contentEditApplyText",
+  "contentEditImageInvalid",
+  "contentEditApplyImage",
   "applyRedactions",
   "bulkRedactionConfirmTitle",
   "bulkRedactionConfirmMessage",
@@ -82,6 +84,28 @@ function checkMessage(
 describe("Document protection messages (#1103)", () => {
   it.each(PROTECTION_KEYS)("checks ko/en presence and placeholders for %s", (key) => {
     expect(checkMessage(key, koMessages.ui, enMessages.ui)).toEqual([]);
+  });
+
+  it("names image coordinates and requires positive dimensions in both locales (#1631)", () => {
+    const labels = (ui: VellumUiMessages) => [
+      ui.contentEditImageLeft,
+      ui.contentEditImageTop,
+      ui.contentEditImageWidth,
+      ui.contentEditImageHeight,
+      ui.contentEditApplyImage,
+    ];
+    expect(labels(koMessages.ui)).toEqual([
+      "왼쪽 위치",
+      "위쪽 위치",
+      "너비",
+      "높이",
+      "이미지 적용",
+    ]);
+    expect(labels(enMessages.ui)).toEqual(["Left", "Top", "Width", "Height", "Apply Image"]);
+    expect(koMessages.ui.contentEditImageInvalid).toMatch(/유효한 숫자.*너비와 높이는 0보다 커야/);
+    expect(enMessages.ui.contentEditImageInvalid).toMatch(
+      /valid numbers.*width and height must be greater than 0/i,
+    );
   });
 
   it("explains that saving retains hidden content without inserting layer or document data (#1118)", () => {

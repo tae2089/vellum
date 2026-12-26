@@ -8,6 +8,7 @@ import {
   type VellumLocale,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import { renderImageEditor, validImageRect } from "./content-edit-image.js";
 import { renderReflowPreview } from "./content-edit-reflow.js";
 
 /** Direct assignments without a page are supported only for unambiguous objects. */
@@ -84,8 +85,26 @@ export class VellumContentEditOverlayElement extends LitElement {
     }
     .coords {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 88px), 1fr));
       gap: 6px;
+    }
+    .coords label {
+      display: grid;
+      gap: 4px;
+      font-weight: 600;
+      min-width: 0;
+    }
+    .coords input {
+      min-width: 0;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .coords input[aria-invalid="true"] {
+      border-color: #b91c1c;
+    }
+    #image-rect-error {
+      color: #991b1b;
+      font-weight: 600;
     }
     [data-reflow-notice] {
       margin: 0;
@@ -184,7 +203,7 @@ export class VellumContentEditOverlayElement extends LitElement {
 
   applyImageTransform(): void {
     const target = this.target;
-    if (target?.kind !== "image") return;
+    if (target?.kind !== "image" || !validImageRect(this.draftRect)) return;
     const obj = this.imageObjects.find((i) => matches(i, target));
     if (!obj) return;
     this.updateContent(
@@ -328,43 +347,14 @@ export class VellumContentEditOverlayElement extends LitElement {
         }
         ${
           selected?.kind === "image"
-            ? html`
-                <div class="coords" data-editor="image">
-                  <input type="number" step="0.01" .value=${String(this.draftRect.left)} @change=${(
-                    e: Event,
-                  ) => {
-                    this.draftRect = {
-                      ...this.draftRect,
-                      left: Number((e.target as HTMLInputElement).value),
-                    };
-                  }} />
-                  <input type="number" step="0.01" .value=${String(this.draftRect.top)} @change=${(
-                    e: Event,
-                  ) => {
-                    this.draftRect = {
-                      ...this.draftRect,
-                      top: Number((e.target as HTMLInputElement).value),
-                    };
-                  }} />
-                  <input type="number" step="0.01" .value=${String(this.draftRect.width)} @change=${(
-                    e: Event,
-                  ) => {
-                    this.draftRect = {
-                      ...this.draftRect,
-                      width: Number((e.target as HTMLInputElement).value),
-                    };
-                  }} />
-                  <input type="number" step="0.01" .value=${String(this.draftRect.height)} @change=${(
-                    e: Event,
-                  ) => {
-                    this.draftRect = {
-                      ...this.draftRect,
-                      height: Number((e.target as HTMLInputElement).value),
-                    };
-                  }} />
-                </div>
-                <button type="button" class="primary" data-action="apply-image" @click=${this.applyImageTransform}>Apply Image</button>
-              `
+            ? renderImageEditor(
+                this.draftRect,
+                ui,
+                (field, value) => {
+                  this.draftRect = { ...this.draftRect, [field]: value };
+                },
+                this.applyImageTransform,
+              )
             : nothing
         }
       </div>
