@@ -7,7 +7,7 @@ interface CopyOptions {
 }
 
 // A document selection may expose the shadow host instead of the selected glyphs.
-function selectionRange(viewport: Element): Range | undefined {
+export function selectionRange(viewport: Element, includeCaret = false): Range | undefined {
   const root = viewport.getRootNode() as ShadowRoot & { getSelection?: () => Selection | null };
   const selection = root.getSelection?.() ?? viewport.ownerDocument.getSelection();
   if (!selection?.rangeCount) return;
@@ -17,7 +17,7 @@ function selectionRange(viewport: Element): Range | undefined {
   const range = viewport.ownerDocument.createRange();
   range.setStart(source.startContainer, source.startOffset);
   range.setEnd(source.endContainer, source.endOffset);
-  if (!range.collapsed) return range;
+  if (!range.collapsed || includeCaret) return range;
 }
 
 function intersectText(range: Range, element: Element): string {

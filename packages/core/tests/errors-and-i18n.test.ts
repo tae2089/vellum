@@ -20,6 +20,7 @@ const ALL_ERROR_CODES: VellumErrorCode[] = [
   "INVALID_REGEX",
   "REGEX_LIMIT_EXCEEDED",
   "SEARCH_FAILED",
+  "COPY_FAILED",
   "ANNOTATION_FAILED",
   "XFDF_IMPORT_FAILED",
   "PAGE_OPERATION_FAILED",
@@ -80,6 +81,25 @@ describe("VellumError and i18n", () => {
         code,
         locale,
         message: ui.regexLimitExceeded,
+      });
+    },
+  );
+
+  it.each([
+    ["ko", "문서 전체의 텍스트를 복사하지 못했습니다. 다시 시도해 주세요."],
+    ["en", "Could not copy all the text in the document. Please try again."],
+  ] as const)(
+    "reports a safe %s retry message when copying a document fails (#1720)",
+    (locale, message) => {
+      const code = "COPY_FAILED";
+      const error = new VellumError(code, "internal clipboard diagnostic", {
+        cause: new Error("internal cause"),
+        details: { text: "placeholder" },
+      });
+      expect(formatDiagnosticSummary(error, locale, formatErrorMessage)).toEqual({
+        code,
+        locale,
+        message,
       });
     },
   );
