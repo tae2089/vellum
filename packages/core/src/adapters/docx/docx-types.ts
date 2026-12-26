@@ -54,17 +54,28 @@ export interface DocxRun {
   endnoteRefId?: string;
 }
 
+export interface DocxLineSpacing {
+  line: number;
+  rule: "auto" | "exact" | "atLeast";
+}
+
 export interface DocxParagraph {
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
   align: DocxAlign;
+  styleId?: string;
   indentLeft: number;
   indentRight?: number;
   firstLineIndent?: number;
   tabs?: DocxTabStop[];
   spaceBefore: number;
   spaceAfter: number;
+  lineSpacing?: DocxLineSpacing;
+  keepNext?: boolean;
+  keepLines?: boolean;
+  contextualSpacing?: boolean;
+  dropCap?: { lines: number };
   shading?: string;
   borders?: DocxParagraphBorders;
   listMarker?: string;
@@ -100,6 +111,7 @@ export interface DocxImageBlock {
   heightPt: number;
   alt?: string;
   floating?: boolean;
+  align?: DocxAlign;
 }
 
 export interface DocxShapeBlock {
@@ -196,6 +208,11 @@ export interface DocxStyleDef {
   firstLineIndent?: number;
   spaceBefore?: number;
   spaceAfter?: number;
+  lineSpacing?: DocxLineSpacing;
+  pageBreakBefore?: boolean;
+  keepNext?: boolean;
+  keepLines?: boolean;
+  contextualSpacing?: boolean;
   paraShading?: string;
   paraBorders?: DocxParagraphBorders;
   numId?: string;

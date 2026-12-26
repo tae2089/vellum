@@ -1,5 +1,6 @@
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
-import type { DocxRun, DocxTabStop } from "./docx-types.js";
+import { computeDocxLineHeight } from "./docx-style-props.js";
+import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
 function leaderCharFor(leader: DocxTabStop["leader"]): string {
@@ -69,6 +70,7 @@ interface TabWrapState {
   maxFont: number;
   firstWidth: number;
   restWidth: number;
+  lineSpacing?: DocxLineSpacing;
 }
 
 function activeMaxWidth(st: TabWrapState): number {
@@ -77,7 +79,11 @@ function activeMaxWidth(st: TabWrapState): number {
 
 function flushTabLine(st: TabWrapState): void {
   if (st.curRuns.length === 0) return;
-  st.lines.push({ runs: st.curRuns, width: st.cursorX, height: st.maxFont * 1.45 });
+  st.lines.push({
+    runs: st.curRuns,
+    width: st.cursorX,
+    height: computeDocxLineHeight(st.maxFont, st.lineSpacing),
+  });
   st.curRuns = [];
   st.cursorX = 0;
   st.maxFont = 11;
@@ -88,6 +94,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
   const last = st.curRuns.at(-1);
   if (
     last &&
+    Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
     last.style === run.style &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
@@ -175,6 +182,26 @@ function advanceTab(
  * Positions a paragraph containing `\t` according to explicit `w:tabs` stops and wraps
  * overflowing text onto continuation lines starting at the left/hanging indent (#688, #718).
  */
+function processTabbedRun(
+  st: TabWrapState,
+  runs: DocxRun[],
+  i: number,
+  tabs: DocxTabStop[],
+  firstIndent: number,
+  baseIndent: number,
+): void {
+  const run = runs[i];
+  if (!run) return;
+  const parts = run.text.split("\t");
+  for (let p = 0; p < parts.length; p++) {
+    appendWrappedText(st, parts[p] ?? "", run);
+    if (p >= parts.length - 1) continue;
+    const rest = parts.slice(p + 1).join("\t");
+    const remaining: DocxRun[] = [...(rest ? [{ ...run, text: rest }] : []), ...runs.slice(i + 1)];
+    advanceTab(st, st.lines.length === 0 ? firstIndent : baseIndent, tabs, run, remaining);
+  }
+}
+
 export function layoutTabbedParagraphLines(
   runs: DocxRun[],
   tabs: DocxTabStop[],
@@ -182,6 +209,7 @@ export function layoutTabbedParagraphLines(
   baseIndent: number,
   firstWidth: number,
   restWidth: number,
+  lineSpacing?: DocxLineSpacing,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
   if (!runs.some((r) => r.text.includes("\t")) || tabs.length === 0) return null;
   if (runs.some((r) => r.text.includes("\n"))) return null;
@@ -192,22 +220,10 @@ export function layoutTabbedParagraphLines(
     maxFont: 11,
     firstWidth: Math.max(40, firstWidth),
     restWidth: Math.max(40, restWidth),
+    ...(lineSpacing ? { lineSpacing } : {}),
   };
   for (let i = 0; i < runs.length; i++) {
-    const run = runs[i];
-    if (!run) continue;
-    const parts = run.text.split("\t");
-    for (let p = 0; p < parts.length; p++) {
-      appendWrappedText(st, parts[p] ?? "", run);
-      if (p >= parts.length - 1) continue;
-      const rest = parts.slice(p + 1).join("\t");
-      const remaining: DocxRun[] = [
-        ...(rest ? [{ ...run, text: rest }] : []),
-        ...runs.slice(i + 1),
-      ];
-      const lineOffset = st.lines.length === 0 ? firstIndent : baseIndent;
-      advanceTab(st, lineOffset, tabs, run, remaining);
-    }
+    processTabbedRun(st, runs, i, tabs, firstIndent, baseIndent);
   }
   flushTabLine(st);
   return st.lines;

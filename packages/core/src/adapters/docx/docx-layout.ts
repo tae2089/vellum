@@ -1,112 +1,38 @@
-import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
-import type { OoxmlChart } from "../office-charts-omml.js";
+import type { OutlineItem } from "../../types.js";
 import {
   createEmptyDocxPage,
   layoutParagraphIntoLines,
   pushDocxChartBlock,
   pushLineArtifacts,
   pushParagraphBox,
+  resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
+import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
-  DocxAlign,
   DocxChartBlock,
   DocxFootnote,
   DocxImageBlock,
   DocxPageSetup,
   DocxParagraph,
-  DocxParagraphBorders,
   DocxParsedDocument,
   DocxSectionBreak,
   DocxShapeBlock,
 } from "./docx-types.js";
-import { estimateTextWidth, type PositionedRun } from "./docx-wrap.js";
+import { estimateTextWidth, type PositionedRun, toAlignedOffset } from "./docx-wrap.js";
 
+export type {
+  DocxLayoutPage,
+  DocxLayoutResult,
+  LayoutCell,
+  LayoutChart,
+  LayoutImage,
+  LayoutLine,
+  LayoutParagraphBox,
+  LayoutShape,
+} from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
-
-export interface LayoutLine {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  align: DocxAlign;
-  runs: PositionedRun[];
-  listMarker?: string;
-  listMarkerOffset?: number;
-  /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
-  joinBefore?: "\n" | " " | "";
-}
-
-export interface LayoutCell {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  shading?: string;
-  borderColor?: string;
-  borderSizePt?: number;
-  lines: LayoutLine[];
-}
-
-export interface LayoutImage {
-  mediaPath: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface LayoutShape {
-  shapeType: "rect" | "roundRect" | "ellipse";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fill?: string;
-  stroke?: string;
-  text?: string;
-}
-
-export interface LayoutChart {
-  chart: OoxmlChart;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface LayoutParagraphBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  shading?: string;
-  borders?: DocxParagraphBorders;
-}
-
-export interface DocxLayoutPage {
-  pageIndex: number;
-  sectionPageNumber?: number;
-  width: number;
-  height: number;
-  pageSetup?: DocxPageSetup;
-  paraBoxes?: LayoutParagraphBox[];
-  lines: LayoutLine[];
-  cells: LayoutCell[];
-  images: LayoutImage[];
-  shapes: LayoutShape[];
-  charts?: LayoutChart[];
-  footnoteDividerY?: number;
-  spans: TextSpan[];
-  links: PageLink[];
-  fullText: string;
-}
-
-export interface DocxLayoutResult {
-  pages: DocxLayoutPage[];
-  outline: OutlineItem[];
-}
 
 interface LayoutState {
   pages: DocxLayoutPage[];
@@ -133,6 +59,8 @@ interface LayoutState {
   sectionPageNumber: number;
   floatBottomY: number;
   floatReserveWidth: number;
+  dropCapBottomY: number;
+  dropCapIndentX: number;
 }
 
 function columnLeft(st: LayoutState): number {
@@ -150,6 +78,8 @@ function advanceFlow(st: LayoutState): void {
     st.y = st.sectionTopY;
     st.floatBottomY = 0;
     st.floatReserveWidth = 0;
+    st.dropCapBottomY = 0;
+    st.dropCapIndentX = 0;
     return;
   }
   startNewPage(st);
@@ -169,6 +99,8 @@ function startNewPage(st: LayoutState, resetSectionPage = false): void {
   st.sectionMaxY = st.marginTop;
   st.floatBottomY = 0;
   st.floatReserveWidth = 0;
+  st.dropCapBottomY = 0;
+  st.dropCapIndentX = 0;
 }
 
 function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
@@ -177,7 +109,9 @@ function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
   const drawW = img.widthPt * scale;
   const drawH = img.heightPt * scale;
   if (st.y + drawH > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
-  const x = img.floating ? columnLeft(st) + st.columnWidth - drawW : columnLeft(st);
+  const x = img.floating
+    ? columnLeft(st) + st.columnWidth - drawW
+    : columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, drawW);
   st.current.images.push({ mediaPath: img.mediaPath, x, y: st.y, width: drawW, height: drawH });
   if (img.floating) {
     st.floatBottomY = st.y + drawH + 6;
@@ -221,23 +155,26 @@ function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
   st.y += drawH + 8;
 }
 
-function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
-  if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
-  st.y += block.spaceBefore;
-  if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+function applyDropCapBlock(st: LayoutState, block: DocxParagraph): void {
+  const dropX = columnLeft(st);
+  const first = layoutParagraphIntoLines(block, dropX, st.y, st.columnWidth).lines[0];
+  if (!first || !block.dropCap) return;
+  const pos: LayoutLine = { ...first, x: dropX, y: st.y };
+  st.current.lines.push(pos);
+  st.curTexts.push(pushLineArtifacts(st.current, pos, st.textCursor, st.linkCounter));
+  st.dropCapBottomY = st.y + Math.max(first.height, block.dropCap.lines * 16);
+  st.dropCapIndentX = Math.max(20, first.width + 6);
+}
 
-  const activeReserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
-  const effWidth = Math.max(80, st.columnWidth - activeReserve);
-  const origX = columnLeft(st);
-  const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
-
+function emitLaidLines(
+  st: LayoutState,
+  block: DocxParagraph,
+  lines: LayoutLine[],
+  origX: number,
+): void {
   let outlineRecorded = false;
-  const boxStartY = st.y;
-  const boxPage = st.current;
-  for (const line of laid.lines) {
-    if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) {
-      advanceFlow(st);
-    }
+  for (const line of lines) {
+    if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
     if (block.headingLevel !== null && !outlineRecorded) {
       st.outline.push({
         title: block.runs.map((r) => r.text).join(""),
@@ -246,19 +183,64 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph): void {
       });
       outlineRecorded = true;
     }
+    const lineDrop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
     const positioned: LayoutLine = {
       ...line,
-      x: columnLeft(st) + (line.x - origX),
+      x: columnLeft(st) + lineDrop + (line.x - origX),
       y: st.y,
     };
     st.current.lines.push(positioned);
     st.curTexts.push(pushLineArtifacts(st.current, positioned, st.textCursor, st.linkCounter));
     st.y += line.height;
   }
+}
+
+function layoutParagraphBlock(
+  st: LayoutState,
+  block: DocxParagraph,
+  prevBlock?: DocxParsedDocument["blocks"][number],
+  nextBlock?: DocxParsedDocument["blocks"][number],
+): void {
+  if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
+  if (st.dropCapBottomY > 0 && st.y >= st.dropCapBottomY) {
+    st.dropCapBottomY = 0;
+    st.dropCapIndentX = 0;
+  }
+  const dropActive = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
+  const activeReserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
+  const effWidth = Math.max(80, st.columnWidth - activeReserve - dropActive);
+  const origX = columnLeft(st) + dropActive;
+  const { effBefore, effAfter, needKeepHeight } = resolveParaFlowMetrics(
+    block,
+    prevBlock,
+    nextBlock,
+    origX,
+    st.y,
+    effWidth,
+  );
+  st.y += effBefore;
+  if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+  if (block.dropCap) {
+    applyDropCapBlock(st, block);
+    return;
+  }
+  const pageCap = st.bottomLimit - st.marginTop;
+  if (
+    needKeepHeight > 0 &&
+    needKeepHeight <= pageCap &&
+    st.y + needKeepHeight > st.bottomLimit &&
+    st.y > st.marginTop
+  ) {
+    advanceFlow(st);
+  }
+  const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
+  const boxStartY = st.y;
+  const boxPage = st.current;
+  emitLaidLines(st, block, laid.lines, origX);
   if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
     pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y);
   }
-  st.y += block.spaceAfter;
+  st.y += effAfter;
 }
 
 function appendNotes(st: LayoutState, footnotes: DocxFootnote[], endnotes: DocxFootnote[]): void {
@@ -304,13 +286,18 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   }
 }
 
-function dispatchDocxBlock(st: LayoutState, block: DocxParsedDocument["blocks"][number]): void {
+function dispatchDocxBlock(
+  st: LayoutState,
+  block: DocxParsedDocument["blocks"][number],
+  prevBlock?: DocxParsedDocument["blocks"][number],
+  nextBlock?: DocxParsedDocument["blocks"][number],
+): void {
   if (block.kind === "pageBreak") startNewPage(st);
   else if (block.kind === "sectionBreak") applySectionBreak(st, block);
   else if (block.kind === "image") layoutImageBlock(st, block);
   else if (block.kind === "shape") layoutShapeBlock(st, block);
   else if (block.kind === "chart") layoutChartBlock(st, block);
-  else if (block.kind === "paragraph") layoutParagraphBlock(st, block);
+  else if (block.kind === "paragraph") layoutParagraphBlock(st, block, prevBlock, nextBlock);
   else {
     layoutDocxTable(block, {
       startX: columnLeft(st),
@@ -375,9 +362,14 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     sectionPageNumber: 1,
     floatBottomY: 0,
     floatReserveWidth: 0,
+    dropCapBottomY: 0,
+    dropCapIndentX: 0,
   };
 
-  for (const block of doc.blocks) dispatchDocxBlock(st, block);
+  for (let i = 0; i < doc.blocks.length; i++) {
+    const blk = doc.blocks[i];
+    if (blk) dispatchDocxBlock(st, blk, doc.blocks[i - 1], doc.blocks[i + 1]);
+  }
 
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {

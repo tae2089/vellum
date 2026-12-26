@@ -1,4 +1,10 @@
-import { parseExtraRunProps, parseParagraphBorders, parseShadingFill } from "./docx-style-props.js";
+import {
+  parseExtraRunProps,
+  parseLineSpacing,
+  parseParaFlowFlags,
+  parseParagraphBorders,
+  parseShadingFill,
+} from "./docx-style-props.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -84,10 +90,13 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
   const ilvlNum = numPr ? parseIntAttr(numPr, "w:ilvl", "w:val") : Number.NaN;
   const paraShading = parseShadingFill(pPr);
   const paraBorders = parseParagraphBorders(pPr);
+  const lineSpacing = parseLineSpacing(pPr);
   return {
     ...(align ? { align } : {}),
     ...(Number.isFinite(beforeNum) ? { spaceBefore: beforeNum / 20 } : {}),
     ...(Number.isFinite(afterNum) ? { spaceAfter: afterNum / 20 } : {}),
+    ...(lineSpacing ? { lineSpacing } : {}),
+    ...parseParaFlowFlags(pPr),
     ...parseParaIndents(pPr),
     ...(paraShading ? { paraShading } : {}),
     ...(paraBorders ? { paraBorders } : {}),

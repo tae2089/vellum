@@ -30,12 +30,17 @@ import {
   readDocxMediaAndCharts,
   resolveDocxMainPartPath,
 } from "./docx-sections.js";
-import { mergeRunCharStyle, parseParagraphBoxProps } from "./docx-style-props.js";
+import {
+  createParagraphFromMeta,
+  mergeRunCharStyle,
+  type ParagraphMeta,
+  parseParaFlowFlags,
+  parseParagraphBoxProps,
+} from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
   DocxBlock,
-  DocxParagraph,
   DocxParsedDocument,
   DocxRelationship,
   DocxRun,
@@ -131,46 +136,6 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
   return { segments, preBreakExtras, postBreakExtras };
 }
 
-interface ParagraphMeta {
-  headingLevel: number | null;
-  align: DocxParagraph["align"];
-  indentLeft: number;
-  indentRight?: number;
-  firstLineIndent: number;
-  tabs?: DocxParagraph["tabs"];
-  spaceBefore: number;
-  spaceAfter: number;
-  shading?: string;
-  borders?: DocxParagraph["borders"];
-  pageBreakBefore: boolean;
-  defaultFontSize: number;
-  listMarker?: string;
-}
-
-function createParagraphFromMeta(
-  runs: DocxRun[],
-  meta: ParagraphMeta,
-  isFirst: boolean,
-): DocxParagraph {
-  return {
-    kind: "paragraph",
-    runs,
-    headingLevel: isFirst ? meta.headingLevel : null,
-    align: meta.align,
-    indentLeft: meta.indentLeft,
-    ...(meta.indentRight ? { indentRight: meta.indentRight } : {}),
-    ...(isFirst && meta.firstLineIndent !== 0 ? { firstLineIndent: meta.firstLineIndent } : {}),
-    ...(meta.tabs ? { tabs: meta.tabs } : {}),
-    spaceBefore: isFirst ? meta.spaceBefore : 0,
-    spaceAfter: meta.spaceAfter,
-    ...(meta.shading ? { shading: meta.shading } : {}),
-    ...(meta.borders ? { borders: meta.borders } : {}),
-    defaultFontSize: meta.defaultFontSize,
-    ...(isFirst && meta.listMarker ? { listMarker: meta.listMarker } : {}),
-    ...(isFirst && meta.pageBreakBefore ? { pageBreakBefore: true } : {}),
-  };
-}
-
 function buildParagraphBlocksFromSegments(
   segments: ParagraphSegment[],
   meta: ParagraphMeta,
@@ -225,14 +190,15 @@ function buildParagraphMeta(
   return {
     styleDef,
     meta: {
+      ...(styleId ? { styleId } : {}),
       headingLevel,
       align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
       ...parseParagraphBoxProps(pPr, styleDef),
+      ...parseParaFlowFlags(pPr, styleDef),
       firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
       ...(tabs ? { tabs } : {}),
-      pageBreakBefore: resolveToggle(pPr, "w:pageBreakBefore"),
       defaultFontSize: styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
       listMarker: resolveDocxListMarker(
         pPr,
@@ -265,11 +231,17 @@ function parseParagraphBlocks(
     meta,
     preBreakExtras.length > 0 || postBreakExtras.length > 0,
   );
+  const stampAlign = (arr: DocxBlock[]) =>
+    arr.map((b) =>
+      b.kind === "image" && !b.floating && meta.align !== "left" ? { ...b, align: meta.align } : b,
+    );
   const i = blocks.findIndex((b) => b.kind === "pageBreak");
+  const pre = stampAlign(preBreakExtras);
+  const post = stampAlign(postBreakExtras);
   const ordered =
     i === -1
-      ? [...blocks, ...preBreakExtras, ...postBreakExtras]
-      : [...blocks.slice(0, i), ...preBreakExtras, ...blocks.slice(i), ...postBreakExtras];
+      ? [...blocks, ...pre, ...post]
+      : [...blocks.slice(0, i), ...pre, ...blocks.slice(i), ...post];
   return {
     blocks: ordered,
     ...(sectPr ? { sectPr } : {}),

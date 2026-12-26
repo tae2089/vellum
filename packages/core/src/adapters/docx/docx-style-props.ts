@@ -1,6 +1,9 @@
 import type {
   DocxBorderEdge,
+  DocxLineSpacing,
+  DocxParagraph,
   DocxParagraphBorders,
+  DocxRun,
   DocxRunStyle,
   DocxStyleDef,
 } from "./docx-types.js";
@@ -181,7 +184,109 @@ export function mergeRunCharStyle(
   return { ...styleDef, ...rStyle, headingLevel: styleDef?.headingLevel ?? null };
 }
 
-/** Resolves paragraph left/start/right/end indent, shading, and borders with style inheritance (#1582). */
+/** Parses `<w:spacing w:line="..." w:lineRule="auto|exact|atLeast"/>` (#1216). */
+export function parseLineSpacing(pPrXml: string): DocxLineSpacing | undefined {
+  const sp = matchTagBlocks(pPrXml, "w:spacing")[0];
+  if (!sp) return undefined;
+  const lineRaw = Number.parseInt(getXmlAttr(sp.header, "w:line") ?? "", 10);
+  if (!Number.isFinite(lineRaw) || lineRaw <= 0) return undefined;
+  const ruleRaw = getXmlAttr(sp.header, "w:lineRule")?.toLowerCase();
+  const rule: DocxLineSpacing["rule"] =
+    ruleRaw === "exact" ? "exact" : ruleRaw === "atleast" ? "atLeast" : "auto";
+  return { line: lineRaw, rule };
+}
+
+/** Computes line height in points respecting `auto`, `exact`, and `atLeast` rules (#1216). */
+export function computeDocxLineHeight(maxFont: number, lineSpacing?: DocxLineSpacing): number {
+  const base = maxFont * 1.45;
+  if (!lineSpacing) return base;
+  if (lineSpacing.rule === "exact") return Math.max(6, lineSpacing.line / 20);
+  if (lineSpacing.rule === "atLeast") return Math.max(base, lineSpacing.line / 20);
+  return base * (lineSpacing.line / 240);
+}
+
+/** Parses `<w:framePr w:dropCap="drop|margin" w:lines="N"/>` (#1705). */
+export function parseDropCap(pPrXml: string): { lines: number } | undefined {
+  const fr = matchTagBlocks(pPrXml, "w:framePr")[0];
+  if (!fr) return undefined;
+  const dc = getXmlAttr(fr.header, "w:dropCap")?.toLowerCase();
+  if (dc !== "drop" && dc !== "margin") return undefined;
+  const linesRaw = Number.parseInt(getXmlAttr(fr.header, "w:lines") ?? "3", 10);
+  return { lines: Number.isFinite(linesRaw) && linesRaw > 0 ? linesRaw : 3 };
+}
+
+/** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
+export function parseParaFlowFlags(
+  pPrXml: string,
+  styleDef?: DocxStyleDef,
+): {
+  pageBreakBefore?: boolean;
+  keepNext?: boolean;
+  keepLines?: boolean;
+  contextualSpacing?: boolean;
+} {
+  const pb = parseFlag(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
+  const kn = parseFlag(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
+  const kl = parseFlag(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
+  const cs = parseFlag(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
+  return {
+    ...(pb ? { pageBreakBefore: true } : {}),
+    ...(kn ? { keepNext: true } : {}),
+    ...(kl ? { keepLines: true } : {}),
+    ...(cs ? { contextualSpacing: true } : {}),
+  };
+}
+
+export interface ParagraphMeta {
+  headingLevel: number | null;
+  align: DocxParagraph["align"];
+  styleId?: string;
+  indentLeft: number;
+  indentRight?: number;
+  firstLineIndent: number;
+  tabs?: DocxParagraph["tabs"];
+  spaceBefore: number;
+  spaceAfter: number;
+  lineSpacing?: DocxParagraph["lineSpacing"];
+  keepNext?: boolean;
+  keepLines?: boolean;
+  contextualSpacing?: boolean;
+  dropCap?: DocxParagraph["dropCap"];
+  shading?: string;
+  borders?: DocxParagraph["borders"];
+  pageBreakBefore?: boolean;
+  defaultFontSize: number;
+  listMarker?: string;
+}
+
+export function createParagraphFromMeta(
+  runs: DocxRun[],
+  meta: ParagraphMeta,
+  isFirst: boolean,
+): DocxParagraph {
+  const {
+    pageBreakBefore,
+    firstLineIndent,
+    listMarker,
+    dropCap,
+    spaceBefore,
+    headingLevel,
+    ...rest
+  } = meta;
+  return {
+    ...rest,
+    kind: "paragraph",
+    runs,
+    headingLevel: isFirst ? headingLevel : null,
+    spaceBefore: isFirst ? spaceBefore : 0,
+    ...(isFirst && firstLineIndent !== 0 ? { firstLineIndent } : {}),
+    ...(isFirst && listMarker ? { listMarker } : {}),
+    ...(isFirst && pageBreakBefore ? { pageBreakBefore: true } : {}),
+    ...(isFirst && dropCap ? { dropCap } : {}),
+  };
+}
+
+/** Resolves paragraph left/start/right/end indent, shading, borders, lineSpacing, and dropCap (#1216, #1582, #1705). */
 export function parseParagraphBoxProps(
   pPrXml: string,
   styleDef: DocxStyleDef,
@@ -190,6 +295,8 @@ export function parseParagraphBoxProps(
   indentRight?: number;
   shading?: string;
   borders?: DocxParagraphBorders;
+  lineSpacing?: DocxLineSpacing;
+  dropCap?: { lines: number };
 } {
   const lRaw = parseIntXml(pPrXml, "w:ind", "w:left");
   const sRaw = parseIntXml(pPrXml, "w:ind", "w:start");
@@ -207,10 +314,14 @@ export function parseParagraphBoxProps(
       : styleDef.indentRight;
   const shading = parseShadingFill(pPrXml) ?? styleDef.paraShading;
   const borders = parseParagraphBorders(pPrXml) ?? styleDef.paraBorders;
+  const lineSpacing = parseLineSpacing(pPrXml) ?? styleDef.lineSpacing;
+  const dropCap = parseDropCap(pPrXml);
   return {
     indentLeft,
     ...(indentRight && indentRight > 0 ? { indentRight } : {}),
     ...(shading ? { shading } : {}),
     ...(borders ? { borders } : {}),
+    ...(lineSpacing ? { lineSpacing } : {}),
+    ...(dropCap ? { dropCap } : {}),
   };
 }

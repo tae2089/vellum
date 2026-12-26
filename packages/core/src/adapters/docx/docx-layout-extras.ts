@@ -1,8 +1,15 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
+import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
-import type { DocxChartBlock, DocxFootnote, DocxPageSetup, DocxParagraph } from "./docx-types.js";
+import type {
+  DocxBlock,
+  DocxChartBlock,
+  DocxFootnote,
+  DocxPageSetup,
+  DocxParagraph,
+} from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
 
 function isSafeExternalUrl(url: string): boolean {
@@ -52,6 +59,40 @@ export function pushLineArtifacts(
     }
   }
   return `${sep}${parts.join("")}`;
+}
+
+/** Resolves contextual spacing suppression and keep-lines/keep-next overflow requirement (#1699, #1700). */
+export function resolveParaFlowMetrics(
+  block: DocxParagraph,
+  prevBlock: DocxBlock | undefined,
+  nextBlock: DocxBlock | undefined,
+  origX: number,
+  curY: number,
+  effWidth: number,
+): { effBefore: number; effAfter: number; needKeepHeight: number } {
+  const samePrev =
+    Boolean(block.contextualSpacing && block.styleId) &&
+    prevBlock?.kind === "paragraph" &&
+    prevBlock.styleId === block.styleId;
+  const sameNext =
+    Boolean(block.contextualSpacing && block.styleId) &&
+    nextBlock?.kind === "paragraph" &&
+    nextBlock.styleId === block.styleId;
+  const effBefore = samePrev ? 0 : block.spaceBefore;
+  const effAfter = sameNext ? 0 : block.spaceAfter;
+  const laid = layoutParagraphIntoLines(block, origX, curY, effWidth);
+  if (block.keepLines) return { effBefore, effAfter, needKeepHeight: laid.totalHeight };
+  if (block.keepNext && nextBlock?.kind === "paragraph") {
+    const nextFirst =
+      layoutParagraphIntoLines(nextBlock, origX, curY, effWidth).lines[0]?.height ?? 16;
+    const nextBefore = sameNext ? 0 : nextBlock.spaceBefore;
+    return {
+      effBefore,
+      effAfter,
+      needKeepHeight: laid.totalHeight + effAfter + nextBefore + nextFirst,
+    };
+  }
+  return { effBefore, effAfter, needKeepHeight: 0 };
 }
 
 export function pushParagraphBox(
@@ -154,7 +195,7 @@ export function layoutParagraphIntoLines(
   maxWidth: number,
 ): { lines: LayoutLine[]; totalHeight: number } {
   if (para.runs.length === 0 && !para.listMarker) {
-    const emptyHeight = (para.defaultFontSize ?? 11) * 1.45;
+    const emptyHeight = computeDocxLineHeight(para.defaultFontSize ?? 11, para.lineSpacing);
     return {
       lines: [{ x, y, width: 0, height: emptyHeight, align: para.align, runs: [] }],
       totalHeight: emptyHeight,
@@ -188,9 +229,10 @@ export function layoutParagraphIntoLines(
           baseIndent,
           firstWidth,
           restWidth,
+          para.lineSpacing,
         )
       : null;
-  const wrapped = tabbed ?? wrapRuns(para.runs, restWidth, firstWidth);
+  const wrapped = tabbed ?? wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing);
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
