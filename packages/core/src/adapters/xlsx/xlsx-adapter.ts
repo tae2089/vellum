@@ -5,6 +5,7 @@ import type {
   DocumentInfo,
   EngineOptions,
   LoadedDocumentSource,
+  PageLink,
   PageTextContent,
   RenderOptions,
   SearchMatch,
@@ -15,11 +16,13 @@ import type {
 import { initOfficeWasmOffThread, parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
+import { buildXlsxPageLinks } from "./xlsx-links.js";
 import {
   bucketXlsxCellsByPage,
   buildXlsxPageSpans,
   computeXlsxGridLayout,
   renderXlsxSheetToCanvas,
+  resolveXlsxCellRect,
   XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
@@ -36,6 +39,7 @@ interface SheetPageState {
   height: number;
   layout: XlsxGridLayout | null;
   spans: TextSpan[] | null;
+  links: PageLink[] | null;
   fullText: string | null;
 }
 
@@ -43,6 +47,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   readonly id = "xlsx";
   private readonly fontLoader: WebFontLoader;
   private pages: SheetPageState[] = [];
+  private sheetStartPages = new Map<number, number>();
   private media: Map<string, Uint8Array> | undefined;
   private readonly bitmapCache = new Map<string, ImageBitmap | null>();
   private mappedFont: string | undefined;
@@ -71,9 +76,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     return (lowerName.endsWith(".xlsx") || lowerMime.startsWith(XLSX_MIME)) && isZipBuffer(bytes);
   }
 
-  private ensurePageBuilt(page: SheetPageState): {
+  private ensurePageBuilt(
+    page: SheetPageState,
+    pageIndex: number,
+  ): {
     layout: XlsxGridLayout;
     spans: TextSpan[];
+    links: PageLink[];
     fullText: string;
   } {
     if (!page.layout) {
@@ -84,7 +93,22 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       page.spans = built.spans;
       page.fullText = built.fullText;
     }
-    return { layout: page.layout, spans: page.spans, fullText: page.fullText };
+    if (!page.links) {
+      const layout = page.layout;
+      page.links = buildXlsxPageLinks(
+        layout,
+        page.bucketCells,
+        pageIndex,
+        this.sheetStartPages,
+        (r, c, m) => resolveXlsxCellRect(layout, r, c, m),
+      );
+    }
+    return {
+      layout: page.layout,
+      spans: page.spans,
+      links: page.links,
+      fullText: page.fullText,
+    };
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
@@ -110,7 +134,11 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
     const outline: DocumentInfo["outline"] = [];
     const nextPages: SheetPageState[] = [];
-    for (const sheet of wb.sheets) {
+    const nextSheetStartPages = new Map<number, number>();
+    for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
+      const sheet = wb.sheets[sIdx];
+      if (!sheet) continue;
+      nextSheetStartPages.set(sIdx, nextPages.length);
       outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
       const totalRows = Math.max(1, sheet.rows);
       const cellBuckets = bucketXlsxCellsByPage(sheet, XLSX_MAX_ROWS_PER_PAGE);
@@ -128,6 +156,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
           height: layout.height,
           layout,
           spans: null,
+          links: null,
           fullText: null,
         });
         sheetPageIdx += 1;
@@ -136,6 +165,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
     this.mappedFont = nextFont;
     this.pages = nextPages;
+    this.sheetStartPages = nextSheetStartPages;
     this.media = wb.media;
     this.hiddenSummary = wb.hiddenSummary;
     return {
@@ -164,7 +194,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    const { layout } = this.ensurePageBuilt(page);
+    const { layout } = this.ensurePageBuilt(page, pageIndex);
     await renderXlsxSheetToCanvas(
       page.sheet,
       layout,
@@ -183,7 +213,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    const { layout, spans, fullText } = this.ensurePageBuilt(page);
+    const { layout, spans, fullText } = this.ensurePageBuilt(page, pageIndex);
     return {
       pageIndex,
       pageWidth: layout.width,
@@ -193,6 +223,12 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     };
   }
 
+  async getPageLinks(pageIndex: number): Promise<PageLink[]> {
+    const page = this.pages[pageIndex];
+    if (!page) return [];
+    return this.ensurePageBuilt(page, pageIndex).links;
+  }
+
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     const regex = buildOfficeSearchRegex(query, options);
     if (!regex) return { query, matches: [] };
@@ -200,7 +236,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     for (let i = 0; i < this.pages.length; i++) {
       const page = this.pages[i];
       if (!page) continue;
-      const { fullText, spans } = this.ensurePageBuilt(page);
+      const { fullText, spans } = this.ensurePageBuilt(page, i);
       matches.push(...findPageTextMatches(i, fullText, spans, regex));
     }
     return { query, matches };
@@ -212,6 +248,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache.clear();
     this.media = undefined;
     this.pages = [];
+    this.sheetStartPages.clear();
     this.mappedFont = undefined;
     this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
   }

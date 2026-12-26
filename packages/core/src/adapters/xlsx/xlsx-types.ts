@@ -32,6 +32,9 @@ export interface XlsxCell {
   fontSize?: number;
   align?: "left" | "center" | "right";
   borders?: XlsxCellBorders;
+  hyperlink?: string;
+  hyperlinkLocation?: string;
+  hyperlinkSheetIndex?: number;
 }
 
 export interface XlsxMergeRange {

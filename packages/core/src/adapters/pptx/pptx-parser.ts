@@ -13,21 +13,12 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
-import { collectSlidePaths, findEntry, normalizeZipPath, parseSlideSize } from "./pptx-helpers.js";
+import { collectSlidePaths, findEntry, parseSlideSize } from "./pptx-helpers.js";
+import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
 import { collectPlaceholderBoxes, type PlaceholderBoxMap, walkShapeTree } from "./pptx-shapes.js";
 import { buildPptxTextStyleCascade } from "./pptx-text-styles.js";
 import { type PptxThemeColors, parseSlideBackgroundRich, parseThemeColors } from "./pptx-theme.js";
 import type { PptxParsedPresentation, PptxSlide } from "./pptx-types.js";
-
-function parseRels(xml: string, baseDir: string): Map<string, string> {
-  const rels = new Map<string, string>();
-  for (const rel of matchTagBlocks(xml, "Relationship")) {
-    const id = getXmlAttr(rel.header, "Id");
-    const target = getXmlAttr(rel.header, "Target");
-    if (id && target) rels.set(id, normalizeZipPath(baseDir, target));
-  }
-  return rels;
-}
 
 interface SlideAncestors {
   layoutXml: string;
@@ -69,14 +60,14 @@ async function loadSlideAncestors(
   const layoutXml = await getXml(layoutPath);
   const layoutFile = layoutPath?.split("/").pop() ?? "";
   const layoutRelsXml = layoutFile ? await getXml(`ppt/slideLayouts/_rels/${layoutFile}.rels`) : "";
-  const layoutRels = layoutRelsXml ? parseRels(layoutRelsXml, "ppt/slideLayouts") : new Map();
+  const layoutRels = layoutRelsXml ? parsePptxRels(layoutRelsXml, "ppt/slideLayouts") : new Map();
   const masterPath = [...layoutRels.values()].find((v) =>
     /slidemasters\/slideMaster\d+\.xml$/i.test(v),
   );
   const masterXml = await getXml(masterPath);
   const masterFile = masterPath?.split("/").pop() ?? "";
   const masterRelsXml = masterFile ? await getXml(`ppt/slideMasters/_rels/${masterFile}.rels`) : "";
-  const masterRels = masterRelsXml ? parseRels(masterRelsXml, "ppt/slideMasters") : new Map();
+  const masterRels = masterRelsXml ? parsePptxRels(masterRelsXml, "ppt/slideMasters") : new Map();
   return {
     layoutXml,
     layoutRels,
@@ -342,11 +333,12 @@ export async function parsePptxArchive(
     "ppt/_rels/presentation.xml.rels",
     budget,
   );
-  const presRels = presRelsXml ? parseRels(presRelsXml, "ppt") : new Map<string, string>();
+  const presRels = presRelsXml ? parsePptxRels(presRelsXml, "ppt") : new Map<string, string>();
   const slidePaths = collectSlidePaths(presXml, presRels, entries);
 
   const xmlCache = new Map<string, string>();
   const slides: PptxSlide[] = [];
+  const visibleIndexByPath = new Map<string, number>();
   let hiddenCount = 0;
 
   const firstSlideNum = parseFirstSlideNum(presXml);
@@ -361,7 +353,7 @@ export async function parsePptxArchive(
     }
     const file = path.split("/").pop() ?? "";
     const relsXml = await loadOptionalXml(bytes, entries, `ppt/slides/_rels/${file}.rels`, budget);
-    const rels = relsXml ? parseRels(relsXml, "ppt/slides") : new Map<string, string>();
+    const rels = relsXml ? parsePptxRels(relsXml, "ppt/slides") : new Map<string, string>();
     const ancestors = await loadSlideAncestors(bytes, entries, rels, xmlCache, budget);
     const theme = await resolveThemeColors(
       bytes,
@@ -370,6 +362,7 @@ export async function parsePptxArchive(
       ancestors.masterRels,
       budget,
     );
+    visibleIndexByPath.set(path.replace(/^\/+/, "").toLowerCase(), slides.length);
     slides.push(
       buildSlideObject(
         slides.length,
@@ -384,6 +377,7 @@ export async function parsePptxArchive(
       ),
     );
   }
+  resolvePptxSlideJumpTargets(slides, visibleIndexByPath);
 
   // Decompress only media referenced by slides/backgrounds/shapes so oversized videos don't block opening (#1452).
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);

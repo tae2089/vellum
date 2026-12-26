@@ -56,12 +56,16 @@ export interface DocxTableCell {
   vMerge?: "restart" | "continue";
   shading?: string;
   borderColor?: string;
+  borderSizePt?: number;
 }
 
 export interface DocxTable {
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];
+  styleId?: string;
+  firstRow?: boolean;
+  bandRow?: boolean;
 }
 
 export interface DocxImageBlock {
@@ -157,6 +161,25 @@ export interface DocxStyleDef {
   ilvl?: number;
   basedOn?: string;
   isDefault?: boolean;
+}
+
+export interface DocxTableStyleRegion {
+  shading?: string;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string;
+  fontSize?: number;
+  borderColor?: string;
+  borderSizePt?: number;
+}
+
+export interface DocxTableStyleDef {
+  id: string;
+  shading?: string;
+  borderColor?: string;
+  borderSizePt?: number;
+  firstRow?: DocxTableStyleRegion;
+  band1H?: DocxTableStyleRegion;
 }
 
 export interface DocxParsedDocument {

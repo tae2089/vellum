@@ -10,6 +10,9 @@ export interface PptxRun {
   baseline?: number;
   highlightColor?: string;
   color: string;
+  hyperlink?: string;
+  destSlidePath?: string;
+  destSlideIndex?: number;
 }
 
 export interface PptxParagraph {
@@ -98,6 +101,18 @@ export interface PptxImage {
   srcRect?: { l: number; t: number; r: number; b: number };
 }
 
+export interface PptxTableBorderSide {
+  color: string;
+  width: number;
+}
+
+export interface PptxTableBorders {
+  left?: PptxTableBorderSide | null;
+  right?: PptxTableBorderSide | null;
+  top?: PptxTableBorderSide | null;
+  bottom?: PptxTableBorderSide | null;
+}
+
 export interface PptxTableCell {
   text: string;
   fontSize?: number;
@@ -105,9 +120,12 @@ export interface PptxTableCell {
   bold?: boolean;
   italic?: boolean;
   align?: "left" | "center" | "right";
+  anchor?: "t" | "ctr" | "b";
+  vert?: string;
   fillColor?: string;
   borderColor?: string;
   borderWidth?: number;
+  borders?: PptxTableBorders;
   colSpan?: number;
   rowSpan?: number;
   hMerge?: boolean;
@@ -123,6 +141,9 @@ export interface PptxTable {
   cells?: PptxTableCell[][];
   colWidths?: number[];
   rowHeights?: number[];
+  firstRow?: boolean;
+  bandRow?: boolean;
+  tableStyleId?: string;
 }
 
 export interface PptxChart {

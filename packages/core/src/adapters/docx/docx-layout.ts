@@ -42,6 +42,8 @@ export interface LayoutCell {
   width: number;
   height: number;
   shading?: string;
+  borderColor?: string;
+  borderSizePt?: number;
   lines: LayoutLine[];
 }
 

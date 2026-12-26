@@ -2,7 +2,12 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type { PptxTable, PptxTableCell } from "./pptx-types.js";
+import type {
+  PptxTable,
+  PptxTableBorderSide,
+  PptxTableBorders,
+  PptxTableCell,
+} from "./pptx-types.js";
 
 const EMU_PER_PT = 12700;
 const DEFAULT_SLIDE_W_PT = 720;
@@ -92,25 +97,36 @@ const FALLBACK_THEME: PptxThemeColors = new Map<string, string>([
   ["folHlink", "#7c3aed"],
 ]);
 
-function parseCellBorder(
+function parseOneCellBorder(
   tcPrBody: string,
-  theme?: PptxThemeColors,
-): { borderColor?: string; borderWidth?: number } {
+  tag: string,
+  palette: PptxThemeColors,
+): PptxTableBorderSide | null | undefined {
+  const ln = matchTagBlocks(tcPrBody, tag)[0];
+  if (!ln) return undefined;
+  if (matchTagBlocks(ln.body, "a:noFill").length > 0) return null;
+  const solid = matchTagBlocks(ln.body, "a:solidFill")[0];
+  const color = solid ? resolveDrawingColor(solid.body, palette) : null;
+  const w = emuToPt(getXmlAttr(ln.header, "w"), 0);
+  if (!color && w <= 0) return undefined;
+  return { color: color ?? "#cbd5e1", width: w > 0 ? Math.max(0.5, w) : 0.75 };
+}
+
+function parseCellBorders(tcPrBody: string, theme?: PptxThemeColors): PptxTableBorders | undefined {
   const palette = theme ?? FALLBACK_THEME;
-  for (const tag of ["a:lnL", "a:lnR", "a:lnT", "a:lnB"]) {
-    const ln = matchTagBlocks(tcPrBody, tag)[0];
-    if (!ln || matchTagBlocks(ln.body, "a:noFill").length > 0) continue;
-    const solid = matchTagBlocks(ln.body, "a:solidFill")[0];
-    const color = solid ? resolveDrawingColor(solid.body, palette) : null;
-    const w = emuToPt(getXmlAttr(ln.header, "w"), 0);
-    if (color || w > 0) {
-      return {
-        ...(color ? { borderColor: color } : {}),
-        ...(w > 0 ? { borderWidth: Math.max(0.5, w) } : {}),
-      };
-    }
+  const left = parseOneCellBorder(tcPrBody, "a:lnL", palette);
+  const right = parseOneCellBorder(tcPrBody, "a:lnR", palette);
+  const top = parseOneCellBorder(tcPrBody, "a:lnT", palette);
+  const bottom = parseOneCellBorder(tcPrBody, "a:lnB", palette);
+  if (left === undefined && right === undefined && top === undefined && bottom === undefined) {
+    return undefined;
   }
-  return {};
+  return {
+    ...(left !== undefined ? { left } : {}),
+    ...(right !== undefined ? { right } : {}),
+    ...(top !== undefined ? { top } : {}),
+    ...(bottom !== undefined ? { bottom } : {}),
+  };
 }
 
 function parseBoolFlag(raw: string | null): boolean | undefined {
@@ -148,13 +164,23 @@ function parseCellRunProps(
   };
 }
 
+function parseCellLayoutAttrs(tcPrHeader: string): Pick<PptxTableCell, "anchor" | "vert"> {
+  const rawAnchor = getXmlAttr(tcPrHeader, "anchor");
+  const anchor =
+    rawAnchor === "t" || rawAnchor === "ctr" || rawAnchor === "b" ? rawAnchor : undefined;
+  const rawVert = getXmlAttr(tcPrHeader, "vert");
+  const vert = rawVert && rawVert !== "horz" ? rawVert : undefined;
+  return { ...(anchor ? { anchor } : {}), ...(vert ? { vert } : {}) };
+}
+
 function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColors): PptxTableCell {
   const text = parseCellText(body);
   const gridSpan = Number.parseInt(getXmlAttr(header, "gridSpan") ?? "1", 10);
   const rowSpan = Number.parseInt(getXmlAttr(header, "rowSpan") ?? "1", 10);
   const hMerge = isBoolAttrTrue(header, "hMerge");
   const vMerge = isBoolAttrTrue(header, "vMerge");
-  const tcPr = matchTagBlocks(body, "a:tcPr")[0]?.body ?? "";
+  const tcPrBlock = matchTagBlocks(body, "a:tcPr")[0];
+  const tcPr = tcPrBlock?.body ?? "";
   const directNodes = matchBalancedTags(tcPr, [
     "a:lnL",
     "a:lnR",
@@ -166,13 +192,16 @@ function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColor
   ]);
   const fillBlock = directNodes.find((n) => n.tag === "a:solidFill");
   const fillColor = fillBlock && theme ? resolveDrawingColor(fillBlock.body, theme) : null;
-  const border = parseCellBorder(tcPr, theme);
-  const textStyle = parseCellRunProps(body, theme);
+  const borders = parseCellBorders(tcPr, theme);
+  const firstBorder =
+    borders?.left ?? borders?.right ?? borders?.top ?? borders?.bottom ?? undefined;
   return {
     text,
-    ...textStyle,
+    ...parseCellRunProps(body, theme),
+    ...parseCellLayoutAttrs(tcPrBlock?.header ?? ""),
     ...(fillColor ? { fillColor } : {}),
-    ...border,
+    ...(firstBorder ? { borderColor: firstBorder.color, borderWidth: firstBorder.width } : {}),
+    ...(borders ? { borders } : {}),
     ...(Number.isFinite(gridSpan) && gridSpan > 1 ? { colSpan: gridSpan } : {}),
     ...(Number.isFinite(rowSpan) && rowSpan > 1 ? { rowSpan } : {}),
     ...(hMerge ? { hMerge: true } : {}),
@@ -187,6 +216,11 @@ export function parseGraphicTable(
 ): PptxTable | null {
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
+  const tblPr = matchTagBlocks(tbl.body, "a:tblPr")[0];
+  const firstRow = tblPr ? isBoolAttrTrue(tblPr.header, "firstRow") : false;
+  const bandRow = tblPr ? isBoolAttrTrue(tblPr.header, "bandRow") : false;
+  const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
+  const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
   const colWidths = grid
     ? matchTagBlocks(grid.body, "a:gridCol").map((c) => emuToPt(getXmlAttr(c.header, "w"), 0))
@@ -209,6 +243,9 @@ export function parseGraphicTable(
     ...box,
     rows,
     cells: cellsMatrix,
+    ...(firstRow ? { firstRow: true } : {}),
+    ...(bandRow ? { bandRow: true } : {}),
+    ...(tableStyleId ? { tableStyleId } : {}),
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
   };

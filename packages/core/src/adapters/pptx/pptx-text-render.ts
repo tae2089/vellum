@@ -29,7 +29,10 @@ let cachedMeasureCtx: CanvasRenderingContext2D | null | undefined;
 function getSharedBrowserMeasurer(fontStack: string): PptxTextMeasurer {
   if (cachedMeasureCtx === undefined) {
     if (typeof document !== "undefined" && typeof document.createElement === "function") {
-      cachedMeasureCtx = document.createElement("canvas").getContext("2d");
+      const canvas = document.createElement("canvas");
+      // Mirror document lang so detached canvas metrics match attached canvases under <html lang="ko"> (#1597, #1612).
+      if (document.documentElement?.lang) canvas.lang = document.documentElement.lang;
+      cachedMeasureCtx = canvas.getContext("2d");
     } else {
       cachedMeasureCtx = null;
     }
@@ -47,17 +50,17 @@ function drawRunDecorations(
   ctx: CanvasRenderingContext2D,
   run: PptxPositionedRun,
   x: number,
-  y: number,
+  baselineY: number,
   w: number,
   sz: number,
 ): void {
   if (run.underline) {
     ctx.fillStyle = run.color;
-    ctx.fillRect(x, y + sz * 1.05, w, Math.max(0.75, sz * 0.06));
+    ctx.fillRect(x, baselineY + Math.max(1.2, sz * 0.14), w, Math.max(0.75, sz * 0.06));
   }
   if (run.strike) {
     ctx.fillStyle = run.color;
-    ctx.fillRect(x, y + sz * 0.52, w, Math.max(0.75, sz * 0.06));
+    ctx.fillRect(x, baselineY - sz * 0.28, w, Math.max(0.75, sz * 0.06));
   }
 }
 
@@ -65,21 +68,25 @@ function drawSingleRun(
   ctx: CanvasRenderingContext2D,
   run: PptxPositionedRun,
   x: number,
-  lineY: number,
+  lineBaselineY: number,
   fontStack: string,
   extraSpacePerGap = 0,
 ): number {
   const isSup = (run.baseline ?? 0) > 0;
   const isSub = (run.baseline ?? 0) < 0;
   const sz = isSup || isSub ? run.fontSize * 0.65 : run.fontSize;
-  const y = isSup ? lineY - run.fontSize * 0.12 : isSub ? lineY + run.fontSize * 0.36 : lineY;
+  const y = isSup
+    ? lineBaselineY - run.fontSize * 0.35
+    : isSub
+      ? lineBaselineY + run.fontSize * 0.2
+      : lineBaselineY;
   ctx.font = runFont(sz, run.bold, run.italic, fontStack);
   const measure = (s: string) =>
     typeof ctx.measureText === "function" ? ctx.measureText(s).width : run.width;
   const w = measure(run.text) + extraSpacePerGap * (run.text.match(/ /g)?.length ?? 0);
   if (run.highlightColor) {
     ctx.fillStyle = run.highlightColor;
-    ctx.fillRect(x, y, w, sz * 1.2);
+    ctx.fillRect(x, y - sz * 0.88, w, sz * 1.18);
   }
   ctx.fillStyle = run.color;
   if (extraSpacePerGap > 0 && run.text.includes(" ")) {
@@ -131,18 +138,20 @@ export function drawPptxBoxTextLines(
     ctx.rotate(vertAngle);
     ctx.translate(-cx, -cy);
   }
-  ctx.textBaseline = "top";
+  ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   for (const line of lines) {
+    const lineMaxFont = Math.max(1, ...line.runs.map((r) => r.fontSize));
+    const lineBaselineY = line.y + lineMaxFont * 0.85;
     if (line.listMarker && line.markerX !== undefined) {
       ctx.font = runFont(line.runs[0]?.fontSize ?? 14, false, false, fontStack);
       ctx.fillStyle = line.runs[0]?.color ?? "#0f172a";
-      ctx.fillText(line.listMarker, line.markerX, line.y);
+      ctx.fillText(line.listMarker, line.markerX, lineBaselineY);
     }
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;
     for (const run of line.runs) {
-      runX += drawSingleRun(ctx, run, runX, line.y, fontStack, extraPerGap);
+      runX += drawSingleRun(ctx, run, runX, lineBaselineY, fontStack, extraPerGap);
     }
   }
   ctx.restore();

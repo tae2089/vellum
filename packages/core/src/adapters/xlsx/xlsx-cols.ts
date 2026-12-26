@@ -1,6 +1,6 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
+import { XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS } from "../office-limits.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import type {
   XlsxCell,
@@ -279,4 +279,29 @@ export function parseColMeta(xml: string): {
     }
   }
   return { widths, widthRanges, hiddenCols, hiddenRanges, hiddenColCount };
+}
+
+export function parseSheetMerges(
+  xml: string,
+  name: string,
+): { merges: XlsxMergeRange[]; maxRow: number; maxCol: number } {
+  const mergeBlocks = matchTagBlocks(xml, "mergeCell");
+  if (mergeBlocks.length > XLSX_MAX_MERGES_PER_SHEET) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `XLSX sheet "${name}" merge count exceeds limit (${XLSX_MAX_MERGES_PER_SHEET}).`,
+    );
+  }
+  const merges: XlsxMergeRange[] = [];
+  let maxRow = 0;
+  let maxCol = 0;
+  for (const mc of mergeBlocks) {
+    const ref = getXmlAttr(mc.header, "ref");
+    const parsed = ref ? parseMergeRange(ref) : null;
+    if (!parsed) continue;
+    merges.push(parsed);
+    maxRow = Math.max(maxRow, parsed.endRow);
+    maxCol = Math.max(maxCol, parsed.endCol);
+  }
+  return { merges, maxRow, maxCol };
 }

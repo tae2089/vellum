@@ -172,6 +172,7 @@ function parseShapeBox(
             getStyle,
             fontScale,
             autoTypes,
+            ctx.rels,
           ),
         )
         .filter((p): p is PptxParagraph => p !== null)
