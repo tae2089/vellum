@@ -28,6 +28,8 @@ export const enMessages: VellumMessages = {
     hwpInsertTable: "+Table",
     hwpInsertMemo: "+Memo",
     hwpInsertParagraph: "+Para",
+    hwpApplyText: "Apply Text",
+    hwpUnsavedTextWarning: "You have unapplied text changes. Click 'Apply Text' before exporting.",
     hwpParagraphEditorLabel: "HWP paragraph editor",
     hwpExportHwp: "Export HWP",
     hwpExportHwpx: "Export HWPX",

@@ -16,6 +16,8 @@ export interface VellumUiMessages {
   hwpInsertTable?: string;
   hwpInsertMemo?: string;
   hwpInsertParagraph?: string;
+  hwpApplyText?: string;
+  hwpUnsavedTextWarning?: string;
   hwpParagraphEditorLabel?: string;
   hwpExportHwp?: string;
   hwpExportHwpx?: string;
