@@ -42,6 +42,7 @@ struct PptxShapeBuf {
     y: f64,
     width: f64,
     height: f64,
+    hidden: bool,
     paragraphs: Vec<String>,
     current_p: String,
     rows: Vec<Vec<String>>,
@@ -59,6 +60,7 @@ struct PptxCursor {
     tbl: TableState,
     text: TextState,
     in_grp_pr: bool,
+    in_xfrm: bool,
     groups: Vec<GroupTransform>,
     buf: PptxShapeBuf,
     text_boxes: Vec<PptxStreamTextBox>,
@@ -77,10 +79,52 @@ impl PptxCursor {
         rect
     }
 
+    fn on_xfrm_child(&mut self, ln: &str, attrs_raw: &str) {
+        if self.in_grp_pr
+            && let Some(g) = self.groups.last_mut()
+        {
+            match ln {
+                "off" => {
+                    g.off_x = emu_to_pt(find_attr(attrs_raw, "x"));
+                    g.off_y = emu_to_pt(find_attr(attrs_raw, "y"));
+                }
+                "ext" => {
+                    g.ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
+                    g.ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
+                }
+                "chOff" => {
+                    g.ch_off_x = emu_to_pt(find_attr(attrs_raw, "x"));
+                    g.ch_off_y = emu_to_pt(find_attr(attrs_raw, "y"));
+                }
+                "chExt" => {
+                    g.ch_ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
+                    g.ch_ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.mode != ShapeKind::None {
+            match ln {
+                "off" => {
+                    self.buf.x = emu_to_pt(find_attr(attrs_raw, "x"));
+                    self.buf.y = emu_to_pt(find_attr(attrs_raw, "y"));
+                }
+                "ext" => {
+                    self.buf.width = emu_to_pt(find_attr(attrs_raw, "cx"));
+                    self.buf.height = emu_to_pt(find_attr(attrs_raw, "cy"));
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn on_start(&mut self, name: &str, attrs_raw: &str, self_closing: bool) {
-        match local_name(name) {
+        let ln = local_name(name);
+        match ln {
             "grpSp" if !self_closing => self.groups.push(GroupTransform::default()),
             "grpSpPr" if !self_closing && !self.groups.is_empty() => self.in_grp_pr = true,
+            "xfrm" if !self_closing => self.in_xfrm = true,
             "sp" if !self_closing => {
                 self.mode = ShapeKind::TextBox;
                 self.buf = PptxShapeBuf::default();
@@ -97,37 +141,15 @@ impl PptxCursor {
                 self.mode = ShapeKind::GraphicFrame;
                 self.buf = PptxShapeBuf::default();
             }
-            "off" if self.in_grp_pr => {
-                if let Some(g) = self.groups.last_mut() {
-                    g.off_x = emu_to_pt(find_attr(attrs_raw, "x"));
-                    g.off_y = emu_to_pt(find_attr(attrs_raw, "y"));
+            "cNvPr" if self.mode != ShapeKind::None => {
+                if let Some(h) = find_attr(attrs_raw, "hidden")
+                    && (h == "1" || h.eq_ignore_ascii_case("true"))
+                {
+                    self.buf.hidden = true;
                 }
             }
-            "ext" if self.in_grp_pr => {
-                if let Some(g) = self.groups.last_mut() {
-                    g.ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
-                    g.ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
-                }
-            }
-            "chOff" if self.in_grp_pr => {
-                if let Some(g) = self.groups.last_mut() {
-                    g.ch_off_x = emu_to_pt(find_attr(attrs_raw, "x"));
-                    g.ch_off_y = emu_to_pt(find_attr(attrs_raw, "y"));
-                }
-            }
-            "chExt" if self.in_grp_pr => {
-                if let Some(g) = self.groups.last_mut() {
-                    g.ch_ext_w = emu_to_pt(find_attr(attrs_raw, "cx"));
-                    g.ch_ext_h = emu_to_pt(find_attr(attrs_raw, "cy"));
-                }
-            }
-            "off" if self.mode != ShapeKind::None => {
-                self.buf.x = emu_to_pt(find_attr(attrs_raw, "x"));
-                self.buf.y = emu_to_pt(find_attr(attrs_raw, "y"));
-            }
-            "ext" if self.mode != ShapeKind::None => {
-                self.buf.width = emu_to_pt(find_attr(attrs_raw, "cx"));
-                self.buf.height = emu_to_pt(find_attr(attrs_raw, "cy"));
+            "off" | "ext" | "chOff" | "chExt" if self.in_xfrm => {
+                self.on_xfrm_child(ln, attrs_raw);
             }
             "blip" if self.mode == ShapeKind::Picture => {
                 if let Some(id) = find_attr(attrs_raw, "embed") {
@@ -176,6 +198,19 @@ impl PptxCursor {
     }
 
     fn flush_shape(&mut self, name: &str) {
+        if self.buf.hidden
+            && matches!(
+                (name, &self.mode),
+                ("sp", ShapeKind::TextBox)
+                    | ("pic", ShapeKind::Picture)
+                    | ("cxnSp", ShapeKind::Connector)
+                    | ("graphicFrame", ShapeKind::GraphicFrame)
+            )
+        {
+            self.mode = ShapeKind::None;
+            self.tbl = TableState::Outside;
+            return;
+        }
         match name {
             "sp" if self.mode == ShapeKind::TextBox => {
                 if !self.buf.paragraphs.is_empty() {
@@ -245,6 +280,7 @@ impl PptxCursor {
     fn on_end(&mut self, name: &str) {
         let ln = local_name(name);
         match ln {
+            "xfrm" => self.in_xfrm = false,
             "grpSpPr" => self.in_grp_pr = false,
             "grpSp" => {
                 self.groups.pop();

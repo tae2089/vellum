@@ -37,7 +37,10 @@ import type {
 } from "./xlsx/xlsx-types.js";
 
 const DOCX_RICH_FEATURE_RE = /<(?:w:pict|w:footnoteReference|w:endnoteReference)\b/i;
-const PPTX_COMPLEX_FEATURE_RE = /<c:chart\b/i;
+// Route slides using features unsupported by the minimal streaming WASM parser
+// straight to the full TS parser so <64KB and >=64KB render identically (#1546, #1562-#1566).
+const PPTX_COMPLEX_FEATURE_RE =
+  /<(?:c:chart|p:ph|a:br|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\balgn\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
 
 export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
   return runOoxmlWithWasmFallback(
