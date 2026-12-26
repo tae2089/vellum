@@ -1,3 +1,6 @@
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
+import { unfilterPngRowsWithWasm } from "./worker/compute-wasm-bridge.js";
+
 /** Parses `/DecodeParms << /Predictor N ... >>`, returning `1` if absent or `null` if unsupported. */
 export function parseImagePredictor(dict: string): number | null {
   const parms = /\/DecodeParms\s*<<([\s\S]*?)>>/.exec(dict)?.[1];
@@ -62,6 +65,14 @@ export function unfilterPngRows(
 ): Uint8Array | null {
   const rowBytes = width * channels;
   if (raw.byteLength < (rowBytes + 1) * height) return null;
+  if (raw.byteLength >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    try {
+      const wasmOut = unfilterPngRowsWithWasm(raw, width, height, channels);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS row predictor reconstruction below.
+    }
+  }
   const out = new Uint8Array(rowBytes * height);
   for (let y = 0; y < height; y++) {
     if (!unfilterSingleRow(raw, out, y, rowBytes, channels)) return null;

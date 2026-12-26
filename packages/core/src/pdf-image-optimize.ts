@@ -4,6 +4,24 @@ import { zlibDeflateSync, zlibInflateAsync } from "./pdf-flate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
+import { bilinearDownsampleWithWasm } from "./worker/compute-wasm-bridge.js";
+
+function tryBilinearDownsampleWasm(
+  src: Uint8Array,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+  channels: number,
+): Uint8Array | null {
+  if (src.byteLength < DEFAULT_BINARY_WASM_THRESHOLD_BYTES) return null;
+  try {
+    return bilinearDownsampleWithWasm(src, srcW, srcH, dstW, dstH, channels);
+  } catch {
+    return null;
+  }
+}
 
 /** Bilinearly resamples interleaved 8-bit RGB or Grayscale image pixels. */
 export function bilinearDownsample(
@@ -14,6 +32,8 @@ export function bilinearDownsample(
   dstH: number,
   channels: number,
 ): Uint8Array {
+  const wasmOut = tryBilinearDownsampleWasm(src, srcW, srcH, dstW, dstH, channels);
+  if (wasmOut !== null) return wasmOut;
   const out = new Uint8Array(dstW * dstH * channels);
   const xRatio = srcW > 1 && dstW > 1 ? (srcW - 1) / (dstW - 1) : 0;
   const yRatio = srcH > 1 && dstH > 1 ? (srcH - 1) / (dstH - 1) : 0;

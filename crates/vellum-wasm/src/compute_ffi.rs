@@ -3,6 +3,7 @@
 use std::os::raw::c_char;
 
 use vellum_core::analyze_pdf_gc;
+use vellum_core::image_ops::{bilinear_downsample, unfilter_png_rows};
 use vellum_core::zlib_inflate::{inflate_raw, zlib_inflate};
 
 use crate::binary_ffi::alloc_out_bytes;
@@ -67,6 +68,55 @@ pub unsafe extern "C" fn vellum_rs_analyze_pdf_gc_json(
     let report = analyze_pdf_gc(pdf);
     match serde_json::to_string(&report) {
         Ok(json) => into_c_string(json),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Bilinearly resamples interleaved 8-bit image pixels in Rust WASM.
+///
+/// # Safety
+/// `src_ptr` must be valid for `src_len` bytes; `out_len` must be writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn vellum_rs_bilinear_downsample(
+    src_ptr: *const u8,
+    src_len: usize,
+    src_w: usize,
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+    channels: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if src_ptr.is_null() || out_len.is_null() || src_len == 0 {
+        return std::ptr::null_mut();
+    }
+    let src = unsafe { std::slice::from_raw_parts(src_ptr, src_len) };
+    match bilinear_downsample(src, src_w, src_h, dst_w, dst_h, channels) {
+        Ok(out) => alloc_out_bytes(out, out_len),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Reverses PNG row prediction filters (0..=4) for interleaved 8-bpc images in Rust WASM.
+///
+/// # Safety
+/// `raw_ptr` must be valid for `raw_len` bytes; `out_len` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_unfilter_png_rows(
+    raw_ptr: *const u8,
+    raw_len: usize,
+    width: usize,
+    height: usize,
+    channels: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if raw_ptr.is_null() || out_len.is_null() || raw_len == 0 {
+        return std::ptr::null_mut();
+    }
+    let raw = unsafe { std::slice::from_raw_parts(raw_ptr, raw_len) };
+    match unfilter_png_rows(raw, width, height, channels) {
+        Ok(out) => alloc_out_bytes(out, out_len),
         Err(_) => std::ptr::null_mut(),
     }
 }
