@@ -201,7 +201,8 @@ export const viewerStyles = css`
     padding: 24px;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    /* Oversized pages must start at the scroll origin, including a facing spread. */
+    align-items: safe center;
     gap: 20px;
   }
 
@@ -329,7 +330,7 @@ export const viewerStyles = css`
   .viewport.view-facing {
     display: grid;
     grid-template-columns: repeat(2, auto);
-    justify-content: center;
+    justify-content: safe center;
     align-content: start;
     gap: 20px;
   }

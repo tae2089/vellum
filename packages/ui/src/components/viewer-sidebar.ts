@@ -72,7 +72,7 @@ function renderOutlineTree(
 
 // Reserve the final CSS size so earlier thumbnails cannot push the scroll target out of view.
 function thumbnailStyle(page: PageInfo, rotation: Rotation = 0): string {
-  const scale = thumbnailScale(page.width);
+  const scale = thumbnailScale(page, rotation);
   const swapped = rotation === 90 || rotation === 270;
   const width = Math.max(1, Math.round((swapped ? page.height : page.width) * scale));
   const height = Math.max(1, Math.round((swapped ? page.width : page.height) * scale));

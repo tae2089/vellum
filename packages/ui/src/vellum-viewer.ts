@@ -134,7 +134,7 @@ export class VellumViewerElement extends LitElement {
     patch: this.patch,
     runPageMutation: (op) => this.runPageMutation(op),
     refreshAfterChange: () => this.refreshAfterDocumentChange(),
-    triggerRerender: () => this.triggerRerender(),
+    triggerRerender: (align) => this.triggerRerender(align),
     emitError: (e) => this.emitError(e),
     emitMutation: (p) => this.emitMutation(p),
   });
@@ -337,7 +337,7 @@ export class VellumViewerElement extends LitElement {
       (err) => this.emitError(err),
     );
   }
-  private triggerRerender(): void {
+  private triggerRerender(align?: "fit"): void {
     triggerViewerRerender(
       this.renderer,
       this.renderRoot,
@@ -346,6 +346,7 @@ export class VellumViewerElement extends LitElement {
       this.updateComplete,
       (f) => this.setupObserver(f),
       this.viewMode,
+      align,
     );
   }
   private handleKeyDown(event: KeyboardEvent): void {

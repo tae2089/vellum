@@ -81,7 +81,32 @@ test("renders Korean PDF via Dual-WASM Worker and supports zoom, rotate, and pag
   expect(pageErrors).toEqual([]);
 });
 
-test("page input reflects the current page after committing out-of-range values", async ({
+test("view rotation keeps the thumbnail bitmap and displayed proportions aligned (#1375)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  await viewer.locator("#file-picker").setInputFiles(FIXTURE_PDF);
+  const thumb = viewer.locator('.thumb-canvas[data-page="0"]');
+  await expect(thumb).toHaveAttribute("data-rendered-page", "0", { timeout: 15_000 });
+  const rotate = viewer.getByRole("button", { name: "Rotate", exact: true });
+
+  // The portrait fixture fits at 140 × 198. Its rotated width is capped at 160.
+  for (const angle of [0, 90, 180, 270]) {
+    if (angle !== 0) await rotate.click();
+    const expected = angle % 180 === 0 ? [140, 198] : [160, 113];
+    await expect
+      .poll(() =>
+        thumb.evaluate((el: HTMLCanvasElement) => {
+          const rect = el.getBoundingClientRect();
+          return { bitmap: [el.width, el.height], display: [rect.width, rect.height] };
+        }),
+      )
+      .toEqual({ bitmap: expected, display: expected });
+  }
+});
+
+test("page input restores invalid entries and clamps out-of-range integers (#1265, #1082)", async ({
   page,
 }) => {
   await page.goto("/");
@@ -90,10 +115,14 @@ test("page input reflects the current page after committing out-of-range values"
   await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
 
   const input = viewer.locator(".page-input");
-  async function commit(value: string, expected: string) {
+  async function commit(value: string, expected: string, key: "Enter" | "Tab" = "Tab") {
     await input.fill(value);
-    await input.press("Tab");
+    await input.press(key);
     await expect(input).toHaveValue(expected);
+    await expect(viewer.locator(".thumb-item.active")).toHaveAttribute(
+      "data-thumb-page",
+      String(Number(expected) - 1),
+    );
   }
 
   await commit("0", "1");
@@ -101,6 +130,12 @@ test("page input reflects the current page after committing out-of-range values"
   await commit("1.5", "1");
   await commit("2", "2");
   await expect(viewer.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  for (const key of ["Enter", "Tab"] as const) {
+    await commit("", "2", key);
+    await commit("1.5", "2", key);
+  }
+  await commit("0", "1", "Enter");
+  await commit("99", "2", "Enter");
   await commit("99", "2");
   await commit("1", "1");
   await expect(viewer.getByRole("button", { name: "Prev", exact: true })).toBeDisabled();

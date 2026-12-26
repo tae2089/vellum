@@ -1,9 +1,13 @@
+import type { PageInfo, Rotation } from "@vellum/core";
+
 export const MAX_CACHED_METADATA_PAGES = 64;
 export const MAX_CACHED_THUMBS = 48;
 export const TILED_RENDER_ZOOM_THRESHOLD = 2.5;
 
-export function thumbnailScale(pageWidth: number): number {
-  return Math.min(140 / pageWidth, 0.35);
+export function thumbnailScale(page: PageInfo, rotation: Rotation): number {
+  // Apply the sidebar's 160px width cap to both dimensions before rendering.
+  const viewWidth = rotation === 90 || rotation === 270 ? page.height : page.width;
+  return Math.min(140 / page.width, 160 / viewWidth, 0.35);
 }
 
 /** Moves an existing key to the most-recently-used position in a JS Map. */
