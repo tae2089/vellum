@@ -1,4 +1,5 @@
 import { skipPdfValue } from "./pdf-dict-strip.js";
+import { pdfNameBytes } from "./pdf-name-entries.js";
 import { findDictionaryEnd, type ParsedIndirectObject } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -26,6 +27,15 @@ export function* pdfDictionaryEntries(dict: string) {
     yield { name, start: i, keyEnd, end, value: dict.slice(keyEnd, end).trim() };
     i = end;
   }
+}
+
+/** Compare decoded keys but retain the original spelling for edits. */
+export function findPdfEntry(dict: string, key: string) {
+  let found: { name: string; value: string } | undefined;
+  for (const entry of pdfDictionaryEntries(dict)) {
+    if (pdfNameBytes(entry.name) === key) found = entry;
+  }
+  return found;
 }
 
 /** A Filespec's /F name and the /F stream inside its /EF are distinct entries. */
