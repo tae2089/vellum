@@ -49,6 +49,21 @@ describe("RangeChunkReader", () => {
     );
   });
 
+  it("stops between cached and missing chunks when a page request is cleared (#1590)", async () => {
+    const fetchImpl = makeRangeServer(makeLinearizedBytes(4096), true);
+    const reader = new RangeChunkReader({
+      url: "https://example.test/sample.pdf",
+      chunkSize: 1024,
+      fetchImpl,
+    });
+    await reader.init();
+    const pending = reader.readSlice(512, 1024);
+    reader.clear();
+    await expect(pending).rejects.toMatchObject({ code: "FETCH_FAILED" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(reader.getStats()).toMatchObject({ totalSize: 0, cachedChunks: 0 });
+  });
+
   it("streams sparse chunks via HTTP 206, deduplicates concurrent reads, and bounds LRU cache", async () => {
     const data = makeLinearizedBytes(4096);
     const fetchMock = makeRangeServer(data, true);

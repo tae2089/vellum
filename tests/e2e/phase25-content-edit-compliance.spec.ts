@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { validatePdfCompliance } from "../../packages/core/src/compliance.js";
 import { optimizePdfBytes } from "../../packages/core/src/pdf-optimizer.js";
+import { loadDemoComponents } from "./load-demo-components";
 
 function buildComplianceSamplePdf(options: { unusedObject?: boolean } = {}): Uint8Array {
   const unused = options.unusedObject ? `4 0 obj << /Unused (${"z".repeat(240)}) >> endobj\n` : "";
@@ -43,7 +44,7 @@ test("renders Phase 25 Content Edit overlay, validates PDF/A & PDF/UA, and optim
   expect(optimized.linearized).toBe(true);
 
   await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-content-edit-overlay")));
+  await loadDemoComponents(page, "vellum-content-edit-overlay");
   const viewer = page.locator("vellum-viewer");
   await expect(viewer).toBeVisible();
 
