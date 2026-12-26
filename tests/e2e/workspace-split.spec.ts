@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { mountWorkspace } from "./mount-workspace";
 
 const PDF_FIXTURE = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 const DOCX_FIXTURE = path.resolve(process.cwd(), "tests/fixtures/rich-korean-sample.docx");
@@ -17,7 +18,7 @@ async function countPaneNonWhitePixels(page: Page, pane: "primary" | "secondary"
     const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
     let count = 0;
     for (let i = 0; i < data.length; i += 16) {
-      if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) count++;
+      if (data[i + 3] && Math.min(data[i], data[i + 1], data[i + 2]) < 245) count++;
     }
     return count;
   }, pane);
@@ -29,22 +30,7 @@ test("mounts vellum-workspace, adds tabs, toggles Split View, and renders PDF + 
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
-  await page.goto("/");
-  await page.waitForFunction(() => Boolean(customElements.get("vellum-workspace")));
-
-  await page.evaluate(() => {
-    const root = document.getElementById("root");
-    if (root) {
-      root.innerHTML = "";
-      const ws = document.createElement("vellum-workspace");
-      ws.style.width = "100vw";
-      ws.style.height = "100vh";
-      ws.setAttribute("assets-path", "/vellum-assets");
-      root.appendChild(ws);
-    }
-  });
-
-  const ws = page.locator("vellum-workspace");
+  const ws = await mountWorkspace(page);
   await expect(ws).toBeVisible();
 
   await ws.locator('button[data-action="add-tab"]').click();
@@ -59,6 +45,10 @@ test("mounts vellum-workspace, adds tabs, toggles Split View, and renders PDF + 
   await primary.locator("#file-picker").setInputFiles(PDF_FIXTURE);
   await secondary.locator("#file-picker").setInputFiles(DOCX_FIXTURE);
 
+  // Empty transparent canvases can look non-white while the workers are still loading.
+  await expect(primary.locator(".text-layer").first()).toContainText("Vellum 한글");
+  await expect(secondary.locator(".text-layer").first()).toContainText("Vellum DOCX 기술 보고서");
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   await expect
     .poll(async () => countPaneNonWhitePixels(page, "primary"), { timeout: 15_000 })
     .toBeGreaterThan(50);
@@ -66,5 +56,18 @@ test("mounts vellum-workspace, adds tabs, toggles Split View, and renders PDF + 
     .poll(async () => countPaneNonWhitePixels(page, "secondary"), { timeout: 15_000 })
     .toBeGreaterThan(50);
 
+  // A changing page number alone cannot prove that the pane can scroll.
+  await secondary.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(secondary.locator(".page-input")).toHaveValue("2");
+  await expect(secondary.locator('.page-slot[data-page="1"] canvas')).toBeInViewport({
+    ratio: 0.25,
+  });
+  await expect(
+    secondary
+      .locator('.page-slot[data-page="1"] .text-layer')
+      .getByText("두 번째 페이지 상세 검증"),
+  ).toBeInViewport();
+  await expect(primary.locator(".page-input")).toHaveValue("1");
+  await expect(primary.locator('.page-slot[data-page="0"] canvas')).toBeInViewport();
   expect(pageErrors).toEqual([]);
 });

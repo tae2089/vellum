@@ -111,7 +111,6 @@ export const workspaceStyles = css`
   .pane vellum-viewer {
     flex: 1;
     min-height: 0;
-    display: block;
   }
   select {
     font-size: 11px;
