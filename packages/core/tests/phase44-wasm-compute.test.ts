@@ -251,7 +251,7 @@ describe("Phase 44 WASM compute bridges", () => {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
     const freedStrings: number[] = [];
-    const jsonText = JSON.stringify({
+    let jsonText = JSON.stringify({
       totalObjects: 5,
       reachableObjects: 4,
       unreachableObjectNumbers: [5],
@@ -296,5 +296,18 @@ describe("Phase 44 WASM compute bridges", () => {
     const outText = dec.decode(res.bytes);
     expect(outText).toContain("/Kids [3 0 R 3 0 R]");
     expect(outText).not.toContain("/Type /Orphan");
+
+    // Equal counts do not establish that both analyzers found the same objects.
+    jsonText = JSON.stringify({
+      totalObjects: 5,
+      reachableObjects: 4,
+      unreachableObjectNumbers: [3],
+      duplicateStreams: [],
+    });
+    const different = optimizePdfBytes(pdfBytes);
+    expect(gcFn).toHaveBeenCalledTimes(2);
+    expect(freedStrings.length).toBe(2);
+    expect(different.bytes).toBe(pdfBytes);
+    expect(different.removedObjectCount).toBe(0);
   });
 });

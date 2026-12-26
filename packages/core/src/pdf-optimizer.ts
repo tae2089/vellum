@@ -2,7 +2,7 @@ import { VellumError } from "./errors.js";
 import {
   assertPdfObjectNumber,
   formatClassicXref,
-  readPdfForRewrite,
+  readActiveSource,
   xrefReference,
 } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
@@ -13,19 +13,21 @@ import {
   downsampleImageXObjects,
   downsampleImageXObjectsAsync,
 } from "./pdf-image-optimize.js";
-import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { findDictionaryEnd, skipSpaceOrComments } from "./pdf-object-bounds.js";
+import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import {
   applyWasmStreamDedup,
   deduplicatePdfStreams,
-  tryAnalyzePdfGcWithWasm,
+  verifiedStreamSplit,
 } from "./pdf-optimizer-gc.js";
+import { planPdfOptimization } from "./pdf-optimizer-plan.js";
 import {
   compactPdfDictPreservingStrings,
   decodeLatin1Fast,
   decodeRawLatin1,
   encodeRawLatin1,
 } from "./pdf-raw-latin1.js";
-import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { resolveRewriteLengths } from "./pdf-rewrite-length.js";
 import type { PdfOptimizeOptions, PdfOptimizeResult } from "./types.js";
 
 interface TrailerRefs {
@@ -49,37 +51,18 @@ function parseTrailerRefs(fields: ReadonlyMap<string, string>): TrailerRefs {
   };
 }
 
-function collectObjectRefs(bodyBytes: Uint8Array): number[] {
-  const stream = splitObjectStream(bodyBytes);
-  const searchable = stream ? bodyBytes.subarray(0, stream.dictEnd) : bodyBytes;
-  return pdfReferenceNumbers(decodeRawLatin1(searchable));
-}
-
-function findReachableObjects(
-  objectMap: Map<number, ParsedIndirectObject>,
-  roots: number[],
-): Set<number> {
-  const visited = new Set<number>();
-  const queue: number[] = [...roots];
-  while (queue.length > 0) {
-    const current = queue.pop();
-    if (current === undefined || visited.has(current)) continue;
-    const entry = objectMap.get(current);
-    if (!entry) continue;
-    visited.add(current);
-    for (const ref of collectObjectRefs(entry.bodyBytes)) {
-      if (!visited.has(ref) && objectMap.has(ref)) {
-        queue.push(ref);
-      }
-    }
-  }
-  return visited;
-}
-
-function compactObjectBody(bodyBytes: Uint8Array, preserveBodyRaw: boolean): Uint8Array {
+function compactObjectBody(
+  obj: ParsedIndirectObject,
+  objects: ReadonlyMap<number, ParsedIndirectObject>,
+  preserveBodyRaw: boolean,
+): Uint8Array {
+  const { bodyBytes } = obj;
   if (preserveBodyRaw) return bodyBytes;
-  const stream = splitObjectStream(bodyBytes);
+  const stream = verifiedStreamSplit(obj, objects);
   if (!stream) {
+    // A retained but unreachable stream may not have a certain length.
+    const end = findDictionaryEnd(bodyBytes, 0);
+    if (end >= 0 && skipSpaceOrComments(bodyBytes, end) < bodyBytes.length) return bodyBytes;
     const compacted = compactPdfDictPreservingStrings(decodeRawLatin1(bodyBytes));
     return encodeRawLatin1(compacted);
   }
@@ -170,8 +153,9 @@ function assembleOptimizedPdf(
     offset += linChunk.byteLength;
   }
 
+  const objects = new Map(kept.map((obj) => [obj.objectNumber, obj]));
   for (const obj of kept) {
-    const compacted = compactObjectBody(obj.bodyBytes, preserveBodyRaw);
+    const compacted = compactObjectBody(obj, objects, preserveBodyRaw);
     const prefix = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
     const suffix = encodeRawLatin1("\nendobj\n");
     offsets.set(obj.objectNumber, offset);
@@ -196,28 +180,14 @@ function assembleOptimizedPdf(
   return concatBytes(chunks);
 }
 
-function analyzeClassic(input: Uint8Array, count: number, removeUnused: boolean, dedup: boolean) {
-  if (!removeUnused && !dedup) return null;
-  const analysis = tryAnalyzePdfGcWithWasm(input);
-  return analysis?.totalObjects === count ? analysis : null;
-}
-
-function pruneUnreachableObjects(
-  parsed: ParsedIndirectObject[],
-  objectMap: Map<number, ParsedIndirectObject>,
-  trailerRefs: TrailerRefs,
-  wasmGc: ReturnType<typeof tryAnalyzePdfGcWithWasm>,
-): ParsedIndirectObject[] {
-  if (wasmGc && wasmGc.reachableObjects > 0) {
-    const unreachable = new Set(wasmGc.unreachableObjectNumbers);
-    return parsed.filter((obj) => !unreachable.has(obj.objectNumber));
-  }
-  if (trailerRefs.rootRef === null) return parsed;
-  const roots = [trailerRefs.rootRef];
-  if (trailerRefs.infoRef !== null) roots.push(trailerRefs.infoRef);
-  if (trailerRefs.encryptRef !== null) roots.push(trailerRefs.encryptRef);
-  const reachable = findReachableObjects(objectMap, roots);
-  return reachable.size > 0 ? parsed.filter((obj) => reachable.has(obj.objectNumber)) : parsed;
+function unchanged(bytes: Uint8Array): PdfOptimizeResult {
+  return {
+    bytes,
+    originalSize: bytes.byteLength,
+    optimizedSize: bytes.byteLength,
+    removedObjectCount: 0,
+    linearized: false,
+  };
 }
 
 /**
@@ -230,18 +200,11 @@ export function optimizePdfBytes(
   options?: PdfOptimizeOptions,
 ): PdfOptimizeResult {
   const originalSize = pdfBytes.byteLength;
-  if (originalSize === 0) {
-    return {
-      bytes: pdfBytes,
-      originalSize: 0,
-      optimizedSize: 0,
-      removedObjectCount: 0,
-      linearized: false,
-    };
-  }
+  if (originalSize === 0) return unchanged(pdfBytes);
 
   const headerText = decodeLatin1Fast(pdfBytes.subarray(0, 64));
-  const { objects: parsed, fields, compressed } = readPdfForRewrite(pdfBytes);
+  const source = readActiveSource(pdfBytes);
+  const { objects: parsed, fields } = source;
   const trailerRefs = parseTrailerRefs(fields);
   const isEncrypted = trailerRefs.encryptRef !== null;
   if (isEncrypted && trailerRefs.idArrayRaw === null) {
@@ -250,36 +213,18 @@ export function optimizePdfBytes(
       "Cannot safely optimize encrypted PDF without trailer /ID.",
     );
   }
-  if (parsed.length === 0 || trailerRefs.rootRef === null) {
-    return {
-      bytes: pdfBytes,
-      originalSize,
-      optimizedSize: originalSize,
-      removedObjectCount: 0,
-      linearized: false,
-    };
-  }
-
-  const objectMap = new Map<number, ParsedIndirectObject>();
-  for (const obj of parsed) {
-    objectMap.set(obj.objectNumber, obj);
-  }
-
   const removeUnused = options?.removeUnusedObjects !== false;
   const shouldDedup = !isEncrypted && options?.deduplicateStreams !== false;
-  // The WASM analysis only sees physical objects in the source byte stream.
-  const wasmGc = compressed
-    ? null
-    : analyzeClassic(pdfBytes, parsed.length, removeUnused, shouldDedup);
-  let kept = removeUnused
-    ? pruneUnreachableObjects(parsed, objectMap, trailerRefs, wasmGc)
-    : parsed;
+  const plan = planPdfOptimization(pdfBytes, source, removeUnused, shouldDedup);
+  if (!plan) return unchanged(pdfBytes);
+  const wasmGc = plan.wasm;
+  let kept = plan.kept;
   const removedObjectCount = parsed.length - kept.length;
   let deduplicatedStreamCount = 0;
   let downsampledImageCount = 0;
   if (!isEncrypted && options?.downsampleDpi && options.downsampleDpi > 0) {
-    const imgOpt = downsampleImageXObjects(kept, options.downsampleDpi);
-    kept = imgOpt.objects;
+    const imgOpt = downsampleImageXObjects(resolveRewriteLengths(kept), options.downsampleDpi);
+    if (imgOpt.downsampledImageCount) kept = imgOpt.objects;
     downsampledImageCount = imgOpt.downsampledImageCount;
   }
   // Encrypted PDFs bind per-object keys to object numbers; skip stream dedup and keep bodies raw (#397).
@@ -295,7 +240,7 @@ export function optimizePdfBytes(
   const linearize = options?.linearize === true;
   const optimizedBytes = assembleOptimizedPdf(
     extractHeader(headerText),
-    kept,
+    isEncrypted ? kept : resolveRewriteLengths(kept),
     trailerRefs,
     linearize,
     isEncrypted,
@@ -321,21 +266,18 @@ export async function optimizePdfBytesAsync(
   if (originalSize === 0 || !options?.downsampleDpi || options.downsampleDpi <= 0) {
     return optimizePdfBytes(pdfBytes, options);
   }
-  const { objects: parsed, fields } = readPdfForRewrite(pdfBytes);
+  const source = readActiveSource(pdfBytes);
+  const { objects: parsed, fields } = source;
   const trailerRefs = parseTrailerRefs(fields);
   if (trailerRefs.encryptRef !== null) return optimizePdfBytes(pdfBytes, options);
-  if (parsed.length === 0 || trailerRefs.rootRef === null) {
-    return optimizePdfBytes(pdfBytes, options);
-  }
-  const objectMap = new Map<number, ParsedIndirectObject>();
-  for (const obj of parsed) objectMap.set(obj.objectNumber, obj);
-  let kept = parsed;
-  if (options.removeUnusedObjects !== false) {
-    const roots = [trailerRefs.rootRef];
-    if (trailerRefs.infoRef !== null) roots.push(trailerRefs.infoRef);
-    const reachable = findReachableObjects(objectMap, roots);
-    if (reachable.size > 0) kept = parsed.filter((obj) => reachable.has(obj.objectNumber));
-  }
+  const plan = planPdfOptimization(
+    pdfBytes,
+    source,
+    options.removeUnusedObjects !== false,
+    options.deduplicateStreams !== false,
+  );
+  if (!plan) return unchanged(pdfBytes);
+  let kept = plan.kept;
   const removedObjectCount = parsed.length - kept.length;
   // Scale cumulative budget proportionally with input size so multi-page color scans succeed (#958).
   const autoTotalCap = Math.min(
@@ -343,12 +285,12 @@ export async function optimizePdfBytesAsync(
     Math.max(DEFAULT_MAX_TOTAL_INFLATE_BYTES, pdfBytes.byteLength * 8),
   );
   const imgOpt = await downsampleImageXObjectsAsync(
-    kept,
+    resolveRewriteLengths(kept),
     options.downsampleDpi,
     options.maxTotalInflateBytes ?? autoTotalCap,
     options.maxImageInflateBytes ?? DEFAULT_MAX_IMAGE_INFLATE_BYTES,
   );
-  kept = imgOpt.objects;
+  if (imgOpt.downsampledImageCount) kept = imgOpt.objects;
   let deduplicatedStreamCount = 0;
   if (options.deduplicateStreams !== false) {
     const dedup = deduplicatePdfStreams(kept);
@@ -359,7 +301,7 @@ export async function optimizePdfBytesAsync(
   const headerText = decodeLatin1Fast(pdfBytes.subarray(0, 64));
   const bytes = assembleOptimizedPdf(
     extractHeader(headerText),
-    kept,
+    resolveRewriteLengths(kept),
     trailerRefs,
     linearize,
     false,

@@ -1,7 +1,12 @@
 import { VellumError } from "./errors.js";
-import { attachmentFields, attachmentReference } from "./pdf-attachment-values.js";
+import {
+  attachmentFields,
+  attachmentReference,
+  pdfDictionaryEntries,
+} from "./pdf-attachment-values.js";
 import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import { pdfNameBytes } from "./pdf-name-entries.js";
+import { skipSpaceOrComments } from "./pdf-object-bounds.js";
 import {
   hasPdfByteToken,
   type ParsedIndirectObject,
@@ -38,16 +43,32 @@ export function parseRewriteObjects(
 
 export function readClassicSource(bytes: Uint8Array) {
   const fields = new Map<string, string>();
+  let ambiguousStructure = false;
   const wanted = new Set(["Size", "Root", "Info", "ID", "Encrypt"]);
   const reader = new PdfEditTrailerReader((dictionary) => {
-    const entries = attachmentFields(stripPdfComments(decodeRawLatin1(dictionary)).trim());
-    for (const [raw, value] of entries) {
-      const key = pdfNameBytes(raw);
-      if (wanted.has(key)) fields.set(key, value);
+    const entries = pdfDictionaryEntries(stripPdfComments(decodeRawLatin1(dictionary)).trim());
+    const seen = new Set<string>();
+    for (const { name, value } of entries) {
+      const key = pdfNameBytes(name);
+      if (!wanted.has(key)) continue;
+      if (seen.has(key)) ambiguousStructure = true;
+      seen.add(key);
+      fields.set(key, value);
     }
   });
-  const objects = parseRewriteObjects(bytes, (section) => reader.read(section));
-  return { objects, fields, reader, prevXref: reader.prevXref };
+  const objects = parseRewriteObjects(bytes, (section) => {
+    // Unconsumed page data between physical objects can indicate a short
+    // declared length. Keep permissive readers, but do not optimize that file.
+    const first = skipSpaceOrComments(section, 0);
+    if (
+      first < section.length &&
+      !/^(?:xref|trailer|startxref)\b/.test(decodeRawLatin1(section.subarray(first, first + 10)))
+    ) {
+      ambiguousStructure = true;
+    }
+    reader.read(section);
+  });
+  return { objects, fields, reader, ambiguousStructure, prevXref: reader.prevXref };
 }
 
 /** Retain original revisions, IDs and the generation of /Info. Read the
@@ -77,7 +98,7 @@ export function readPdfForRewrite(bytes: Uint8Array) {
   return source;
 }
 
-function readActiveSource(bytes: Uint8Array) {
+export function readActiveSource(bytes: Uint8Array) {
   let current: ReturnType<typeof resolveRewriteObjects>;
   try {
     current = resolveRewriteObjects(bytes);
@@ -92,12 +113,13 @@ function readActiveSource(bytes: Uint8Array) {
     throw cause;
   }
   if (!current) {
-    const { objects, fields, prevXref } = readClassicSource(bytes);
+    const { objects, fields, prevXref, ambiguousStructure } = readClassicSource(bytes);
     return {
       objects,
       fields,
       prevXref,
       compressed: false,
+      ambiguousStructure,
     };
   }
   const byId = new Map<number, ParsedIndirectObject>();

@@ -221,6 +221,7 @@ describe("PR 7B — Redaction, /ObjStm, PII normalization, optimizer cap, saniti
         ]),
       };
     };
+    const drawing = "q 10 0 0 10 0 0 cm /Im1 Do Q q 10 0 0 10 20 0 cm /Im2 Do Q";
     const pdf = buildPdfWithBinaryObjs([
       { id: 1, bytes: encodeRawLatin1("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n") },
       {
@@ -238,7 +239,7 @@ describe("PR 7B — Redaction, /ObjStm, PII normalization, optimizer cap, saniti
       {
         id: 6,
         bytes: encodeRawLatin1(
-          "6 0 obj\n<< /Length 48 >>\nstream\nq 10 0 0 10 0 0 cm /Im1 Do Q q 10 0 0 10 20 0 cm /Im2 Do Q\nendstream\nendobj\n",
+          `6 0 obj\n<< /Length ${drawing.length} >>\nstream\n${drawing}\nendstream\nendobj\n`,
         ),
       },
     ]);
