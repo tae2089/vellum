@@ -23,14 +23,17 @@ export function sanitizePresenceColor(raw: unknown): string {
   return HEX_COLOR_RE.test(trimmed) ? trimmed : DEFAULT_PRESENCE_COLOR;
 }
 
-const MENTION_RE = /@([\p{L}\p{N}_.-]+)/gu;
+const MENTION_RE = /(^|[^A-Za-z0-9._%+-])@([\p{L}\p{N}_.-]+)/gu;
 
-/** Extracts unique `@mention` handles supporting Korean and ASCII identifiers (#743). */
+/**
+ * Extracts unique `@mention` handles supporting Korean and ASCII identifiers while skipping
+ * email addresses and stripping trailing sentence periods (#743, #1224).
+ */
 export function extractMentions(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const m of text.matchAll(MENTION_RE)) {
-    const handle = m[1]?.trim();
+    const handle = m[2]?.trim().replace(/\.+$/, "");
     if (handle && !seen.has(handle)) {
       seen.add(handle);
       out.push(handle);
