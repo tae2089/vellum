@@ -1,14 +1,9 @@
-import { type DocumentSource, getMessages, type VellumLocale } from "@vellum/core";
+import { getMessages, type VellumLocale } from "@vellum/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
-import {
-  captureTabSnapshot,
-  restoreTabAnnotations,
-  restoreTabViewport,
-  syncSecondaryPaneViewer,
-  type WorkspaceTabSnapshot,
-} from "../controllers/workspace-tab-snapshot.js";
+import type { WorkspaceTabSnapshot } from "../controllers/workspace-tab-snapshot.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 
@@ -45,109 +40,41 @@ export class VellumWorkspaceElement extends LitElement {
     string,
     WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>
   >();
-  private pendingCapture: Promise<unknown> | null = null;
-  private primaryManagedByController = false;
-  private loadedTabId: string | null = null;
-  private loadedSecondaryTabId: string | null = null;
-  private secondaryEpoch = 0;
-  private mirroredSource: DocumentSource | null = null;
+  private readonly primary = new WorkspacePane(this.ws.activeTabId);
+  private readonly secondary = new WorkspacePane();
 
   private captureSecondarySource(): boolean {
-    const tabId = this.loadedSecondaryTabId;
-    if (!this.splitMode || !tabId || tabId !== this.ws.secondaryTabId) return false;
-    const viewer = this.getViewerElement("secondary");
-    // An untouched copy must never replace edits or a newer File in the primary pane.
-    if (!viewer) return false;
-    const mirror = this.mirroredSource && viewer.getLastLoadedSource() === this.mirroredSource;
-    if ((mirror || tabId === this.ws.activeTabId) && !viewer.hasEdits()) return false;
-    return this.captureSource(tabId, viewer);
+    return (
+      this.splitMode &&
+      this.secondary.capture(
+        this.getViewerElement("secondary"),
+        this.ws.getTab(this.ws.secondaryTabId),
+        this.tabSources,
+        this.ws.activeTabId,
+      )
+    );
   }
 
-  private capturePrimarySource(tabId: string): void {
-    // Only associate a snapshot with the tab whose document is actually loaded (#523).
-    if (this.pendingCapture || (this.loadedTabId !== null && this.loadedTabId !== tabId)) return;
-    this.captureSource(tabId, this.getViewerElement("primary"));
-  }
-
-  private captureSource(tabId: string, viewer: VellumViewerElement | null): boolean {
-    const tab = this.ws.getTab(tabId);
-    if (!tab || !viewer) return false;
-    const loaded = viewer.getEngine?.().getState().loaded ?? false;
-    const last = viewer.getLastLoadedSource?.() ?? null;
-    if (!loaded && !last) return false;
-    const snap = captureTabSnapshot(viewer, last, tab.title);
-    this.tabSources.set(tabId, snap);
-    const pending = snap.finally(() => {
-      if (this.pendingCapture === pending) this.pendingCapture = null;
-    });
-    this.pendingCapture = pending;
-    return true;
-  }
-
-  private async restoreSnapshotIntoViewer(
-    viewer: VellumViewerElement,
-    nextTabId: string,
-    raw: WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot> | undefined,
-  ): Promise<void> {
-    const saved = raw instanceof Promise ? await raw : raw;
-    if (this.ws.activeTabId !== nextTabId) return;
-    if (!saved?.source) {
-      viewer.clearDocument?.();
-      this.loadedTabId = null;
-      return;
-    }
-    viewer.clearDocument?.();
-    const loadOpts = saved.password !== undefined ? { password: saved.password } : undefined;
-    try {
-      await viewer.loadDocument(saved.source, loadOpts);
-    } catch {
-      if (this.ws.activeTabId === nextTabId) this.loadedTabId = null;
-      return;
-    }
-    if (this.ws.activeTabId !== nextTabId) return;
-    const isLoaded = viewer.getEngine?.().getState().loaded ?? true;
-    if (!isLoaded) {
-      this.loadedTabId = null;
-      return;
-    }
-    restoreTabViewport(viewer, saved);
-    await restoreTabAnnotations(viewer, saved.annotations, () => this.ws.activeTabId === nextTabId);
-    if (this.ws.activeTabId === nextTabId) this.loadedTabId = nextTabId;
-  }
-
-  private async restorePrimaryTab(nextTabId: string): Promise<void> {
-    if (this.pendingCapture) await this.pendingCapture.catch(() => undefined);
-    if (this.ws.activeTabId !== nextTabId) return;
-    const tab = this.ws.getTab(nextTabId);
-    const viewer = this.getViewerElement("primary");
-    if (!tab || !viewer) return;
-    this.loadedTabId = null;
-    if (this.tabSources.has(nextTabId)) {
-      await this.restoreSnapshotIntoViewer(viewer, nextTabId, this.tabSources.get(nextTabId));
-      return;
-    }
-    viewer.clearDocument?.();
-    if (!tab.src) return;
-    try {
-      await viewer.loadDocument(tab.src);
-    } catch {
-      if (this.ws.activeTabId === nextTabId) this.loadedTabId = null;
-      return;
-    }
-    if (this.ws.activeTabId === nextTabId && (viewer.getEngine?.().getState().loaded ?? true)) {
-      this.loadedTabId = nextTabId;
-    }
+  private capturePrimarySource(): void {
+    this.primary.capture(
+      this.getViewerElement("primary"),
+      this.ws.getTab(this.ws.activeTabId),
+      this.tabSources,
+    );
   }
 
   private syncPrimaryAfterTabSwitch(nextTabId: string): void {
-    void this.updateComplete.then(() => this.restorePrimaryTab(nextTabId));
+    const current = this.primary.select(nextTabId, this.getViewerElement("primary"));
+    void this.updateComplete.then(async () => {
+      const tab = this.ws.getTab(nextTabId);
+      const viewer = this.getViewerElement("primary");
+      if (!tab || !viewer || !current()) return;
+      await this.primary.restore(viewer, null, tab, nextTabId, this.tabSources, current, true);
+    });
   }
 
   addTab(title?: string, src = ""): WorkspaceTab {
-    const prevId = this.ws.activeTabId;
-    this.capturePrimarySource(prevId);
-    this.loadedTabId = null;
-    this.primaryManagedByController = true;
+    this.capturePrimarySource();
     const tab = this.ws.addTab(title, src);
     this.requestUpdate();
     this.syncPrimaryAfterTabSwitch(tab.id);
@@ -156,11 +83,8 @@ export class VellumWorkspaceElement extends LitElement {
 
   selectTab(id: string): boolean {
     const prevId = this.ws.activeTabId;
-    if (prevId !== id) {
-      this.capturePrimarySource(prevId);
-      this.loadedTabId = null;
-      this.primaryManagedByController = true;
-    }
+    if (!this.ws.getTab(id)) return false;
+    if (prevId !== id) this.capturePrimarySource();
     const changed = this.ws.selectTab(id);
     if (changed) {
       this.requestUpdate();
@@ -172,25 +96,20 @@ export class VellumWorkspaceElement extends LitElement {
   private syncSecondaryPane(clearPrevious = false): void {
     if (!this.ws.splitMode) return;
     const targetId = this.ws.secondaryTabId;
-    const epoch = ++this.secondaryEpoch;
-    const isCurrent = () =>
-      epoch === this.secondaryEpoch && this.splitMode && this.ws.secondaryTabId === targetId;
+    const current = this.secondary.select(targetId, this.getViewerElement("secondary"));
     void this.updateComplete.then(async () => {
-      if (this.pendingCapture) await this.pendingCapture.catch(() => undefined);
-      if (!isCurrent() || this.loadedSecondaryTabId === targetId) return;
-      const secViewer = this.getViewerElement("secondary");
-      if (clearPrevious) secViewer?.clearDocument();
-      const secTab = this.ws.getTab(targetId);
-      await syncSecondaryPaneViewer(
-        secViewer,
-        this.getViewerElement("primary"),
-        secTab,
+      const viewer = this.getViewerElement("secondary");
+      const tab = this.ws.getTab(targetId);
+      if (!viewer || !tab || !current()) return;
+      const primary = this.getViewerElement("primary");
+      await this.secondary.restore(
+        viewer,
+        () => (primary && this.primary.owns(primary, targetId) ? primary : null),
+        tab,
         this.ws.activeTabId,
         this.tabSources,
-        isCurrent,
-        (source) => {
-          this.mirroredSource = source;
-        },
+        current,
+        clearPrevious,
       );
     });
   }
@@ -200,8 +119,6 @@ export class VellumWorkspaceElement extends LitElement {
     const previous = this.ws.secondaryTabId;
     if (previous === id) return true;
     const captured = this.captureSecondarySource();
-    this.loadedSecondaryTabId = null;
-    this.mirroredSource = null;
     this.ws.selectSecondaryTab(id);
     this.requestUpdate();
     this.syncSecondaryPane(true);
@@ -215,10 +132,6 @@ export class VellumWorkspaceElement extends LitElement {
     const changed = this.ws.closeTab(id);
     if (changed) {
       this.tabSources.delete(id);
-      if (wasSecondary) {
-        this.loadedSecondaryTabId = null;
-        this.mirroredSource = null;
-      }
       this.requestUpdate();
       if (wasActive) this.syncPrimaryAfterTabSwitch(this.ws.activeTabId);
       if (wasSecondary && this.ws.splitMode) this.syncSecondaryPane(true);
@@ -233,11 +146,9 @@ export class VellumWorkspaceElement extends LitElement {
 
   set splitMode(enabled: boolean) {
     if (enabled === this.ws.splitMode) return;
-    const previous = this.loadedSecondaryTabId;
+    const previous = this.ws.secondaryTabId;
     const captured = !enabled && this.captureSecondarySource();
-    this.secondaryEpoch += 1;
-    this.mirroredSource = null;
-    this.loadedSecondaryTabId = null;
+    if (!enabled) this.secondary.select("", null);
     this.ws.setSplitMode(enabled);
     this.requestUpdate();
     if (enabled) this.syncSecondaryPane();
@@ -249,7 +160,9 @@ export class VellumWorkspaceElement extends LitElement {
     return this.splitMode;
   }
 
-  private onPrimaryLoad(): void {
+  private onPrimaryLoad(event: Event): void {
+    if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
+      return;
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
     // The split can be mounted before the first File is selected.
     const state = this.getViewerElement("secondary")?.getEngine()?.getState();
@@ -276,13 +189,6 @@ export class VellumWorkspaceElement extends LitElement {
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
     const isSplit = this.splitMode;
-    const nextPrimarySrc =
-      this.primaryManagedByController || this.pendingCapture
-        ? ""
-        : primaryTab && this.tabSources.has(primaryTab.id)
-          ? ""
-          : (primaryTab?.src ?? "");
-
     const ui = getMessages(this.locale).ui;
     return html`
       <div class="tab-bar" role="tablist" aria-label=${ui.workspaceTabsLabel}>
@@ -345,7 +251,6 @@ export class VellumWorkspaceElement extends LitElement {
             locale=${this.locale}
             assets-path=${this.assetsPath}
             @document-load=${this.onPrimaryLoad}
-            .src=${nextPrimarySrc}
           ></vellum-viewer>
         </div>
 
@@ -374,8 +279,12 @@ export class VellumWorkspaceElement extends LitElement {
                     theme=${this.theme}
                     locale=${this.locale}
                     assets-path=${this.assetsPath}
-                    @document-load=${() => {
-                      this.loadedSecondaryTabId = secondaryTab?.id ?? null;
+                    @document-load=${(event: Event) => {
+                      if (secondaryTab)
+                        this.secondary.onLoad(
+                          event.currentTarget as VellumViewerElement,
+                          secondaryTab.id,
+                        );
                     }}
                   ></vellum-viewer>
                 </div>

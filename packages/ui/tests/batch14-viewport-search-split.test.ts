@@ -11,7 +11,7 @@ import {
 } from "../src/components/viewer-viewport.js";
 import { SearchController } from "../src/controllers/search-controller.js";
 import { triggerViewerRerender } from "../src/controllers/viewer-lifecycle.js";
-import { syncSecondaryPaneViewer } from "../src/controllers/workspace-tab-snapshot.js";
+import { restorePaneDocument } from "../src/controllers/workspace-tab-snapshot.js";
 import type { VellumViewerElement } from "../src/vellum-viewer.js";
 
 function makePages(count: number, height = 800): PageInfo[] {
@@ -206,7 +206,7 @@ describe("Batch 14 UI: zoom anchor, view mode page keep, search-redact, IME, spl
       clearDocument: vi.fn(),
     } as unknown as VellumViewerElement;
 
-    await syncSecondaryPaneViewer(
+    await restorePaneDocument(
       secViewer,
       primaryViewer,
       { id: "tab-1", title: "k.pdf", src: "" },

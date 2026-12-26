@@ -18,7 +18,9 @@ function createWorkspaceHarness(options: {
   let lastSource: unknown = options.initialFile ?? null;
   let loaded = true;
 
+  let request = 1;
   const mockViewer = {
+    getLoadEpoch: () => request,
     getEngine: () => ({
       getState: () => ({
         loaded,
@@ -28,11 +30,13 @@ function createWorkspaceHarness(options: {
     getLastLoadedSource: () => lastSource,
     saveDocument: vi.fn(options.saveImpl),
     loadDocument: vi.fn(async (src: unknown) => {
+      request++;
       loadedSources.push(src);
       lastSource = src;
       loaded = true;
     }),
     clearDocument: () => {
+      request++;
       cleared();
       loaded = false;
       lastSource = null;
@@ -47,6 +51,7 @@ function createWorkspaceHarness(options: {
     }),
   });
 
+  ws["onPrimaryLoad"]({ currentTarget: mockViewer } as unknown as Event);
   return { ws, mockViewer, loadedSources, cleared };
 }
 

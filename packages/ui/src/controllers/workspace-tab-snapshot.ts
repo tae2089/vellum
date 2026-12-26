@@ -107,20 +107,20 @@ export function restoreTabViewport(
   }
 }
 
-function secondaryState(viewer: VellumViewerElement) {
+function paneState(viewer: VellumViewerElement) {
   return viewer.getEngine?.()?.getState?.();
 }
 
 /** The same pane can receive a new file while a snapshot or annotations are pending. */
-function secondaryDocumentGuard(
+function paneDocumentGuard(
   viewer: VellumViewerElement,
   isCurrent: () => boolean,
   source = viewer.getLastLoadedSource?.(),
 ): () => boolean {
-  const document = secondaryState(viewer)?.document;
+  const document = paneState(viewer)?.document;
   return () => {
     if (!isCurrent()) return false;
-    const state = secondaryState(viewer);
+    const state = paneState(viewer);
     return (
       !state?.loading &&
       state?.document === document &&
@@ -129,57 +129,57 @@ function secondaryDocumentGuard(
   };
 }
 
-async function loadSnapshotIntoSecondary(
-  secViewer: VellumViewerElement,
-  saved: WorkspaceTabSnapshot,
-  isCurrent: () => boolean,
-): Promise<void> {
-  if (!saved.source) return;
-  const opts = saved.password !== undefined ? { password: saved.password } : undefined;
-  await secViewer.loadDocument(saved.source, opts);
-  if (!isCurrent()) return;
-  // A failed load can resolve while the previous document remains visible.
-  const state = secondaryState(secViewer);
-  if (state?.loaded === false || state?.error || state?.errorCode) return;
-  const canRestore = secondaryDocumentGuard(secViewer, isCurrent, saved.source);
-  if (!canRestore()) return;
-  restoreTabViewport(secViewer, saved);
-  await restoreTabAnnotations(secViewer, saved.annotations, canRestore);
-}
-
-/**
- * Loads a tab's File/edited snapshot (or active primary document) into the secondary
- * split-view pane so File-opened documents display side-by-side (#602).
- */
-export async function syncSecondaryPaneViewer(
-  secViewer: VellumViewerElement | null,
-  primaryViewer: VellumViewerElement | null,
-  secTab: { id: string; title: string; src: string } | undefined,
-  activeTabId: string,
+/** Restore a saved tab, or mirror a primary viewer known to own this tab. */
+export async function restorePaneDocument(
+  viewer: VellumViewerElement | null,
+  primary: VellumViewerElement | null,
+  tab: { id: string; title: string; src: string } | undefined,
+  activeId: string,
   tabSources: Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>,
   isCurrent: () => boolean = () => true,
-  onMirror?: (source: DocumentSource) => void,
-): Promise<void> {
-  if (!secViewer || !secTab || !isCurrent() || secondaryState(secViewer)?.loading) return;
-  const canLoad = secondaryDocumentGuard(secViewer, isCurrent);
-  if (secTab.id === activeTabId && primaryViewer) {
-    const fallback = primaryViewer.getLastLoadedSource?.() ?? (secTab.src || null);
-    if (!fallback) {
-      secViewer.clearDocument?.();
-      return;
-    }
-    const snap = await captureTabSnapshot(primaryViewer, fallback, secTab.title);
-    if (canLoad() && snap.source) {
-      onMirror?.(snap.source);
-      await loadSnapshotIntoSecondary(secViewer, snap, isCurrent);
-    }
-    return;
+  onStart?: (source: DocumentSource, mirrored: boolean) => void,
+): Promise<boolean> {
+  if (!viewer || !tab || !isCurrent() || paneState(viewer)?.loading) return false;
+  const canLoad = paneDocumentGuard(viewer, isCurrent);
+  const mirrored = tab.id === activeId && primary !== null;
+  let saved: WorkspaceTabSnapshot | undefined;
+  if (mirrored) {
+    const fallback = primary.getLastLoadedSource?.() ?? (tab.src || null);
+    if (fallback) saved = await captureTabSnapshot(primary, fallback, tab.title);
+  } else {
+    saved = await tabSources.get(tab.id);
   }
-  const saved = await tabSources.get(secTab.id);
-  if (!canLoad()) return;
-  if (saved?.source) await loadSnapshotIntoSecondary(secViewer, saved, isCurrent);
-  else if (secTab.src) await secViewer.loadDocument(secTab.src);
-  else secViewer.clearDocument?.();
+  if (!canLoad()) return false;
+  const source = saved?.source ?? tab.src;
+  if (!source) {
+    if (paneState(viewer)?.loaded) viewer.clearDocument?.();
+    return false;
+  }
+  onStart?.(source, mirrored);
+  return loadPaneSource(viewer, source, saved, isCurrent);
+}
+
+async function loadPaneSource(
+  viewer: VellumViewerElement,
+  source: DocumentSource,
+  saved: WorkspaceTabSnapshot | undefined,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  if (saved?.source) {
+    const opts = saved.password !== undefined ? { password: saved.password } : undefined;
+    await viewer.loadDocument(source, opts);
+  } else {
+    await viewer.loadDocument(source);
+  }
+  if (!isCurrent()) return false;
+  // Failed loads can resolve while the previous document remains visible.
+  const state = paneState(viewer);
+  if (state?.loaded === false || state?.error || state?.errorCode) return false;
+  const canRestore = paneDocumentGuard(viewer, isCurrent, source);
+  if (!canRestore()) return false;
+  if (!saved?.source) return true;
+  restoreTabViewport(viewer, saved);
+  return restoreTabAnnotations(viewer, saved.annotations, canRestore);
 }
 
 /** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
@@ -187,21 +187,23 @@ export async function restoreTabAnnotations(
   viewer: VellumViewerElement,
   annotations: readonly Annotation[],
   isStillActive: () => boolean,
-): Promise<void> {
-  if (annotations.length === 0 || !isStillActive()) return;
+): Promise<boolean> {
+  if (!isStillActive()) return false;
+  if (annotations.length === 0) return true;
   const engine = viewer.getEngine?.();
-  if (!engine) return;
+  if (!engine) return false;
   try {
     const existing = await engine.listAnnotations();
-    if (!isStillActive()) return;
+    if (!isStillActive()) return false;
     const existingIds = new Set(existing.map((a) => a.id));
     for (const annot of annotations) {
-      if (!isStillActive()) return;
+      if (!isStillActive()) return false;
       if (existingIds.has(annot.id)) continue;
       await engine.addAnnotation(cloneAnnotation(annot));
     }
     if (isStillActive()) await viewer.syncAnnotations?.();
+    return isStillActive();
   } catch {
-    // Ignore restore errors on non-annotatable adapters.
+    return false;
   }
 }

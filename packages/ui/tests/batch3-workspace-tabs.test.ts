@@ -30,13 +30,23 @@ describe("Batch 3: Workspace tab IDs & unsaved edits preservation", () => {
       type: "application/pdf",
     });
 
-    const loadDocument = vi.fn(async () => {});
-    const clearDocument = vi.fn();
+    const document = { mimeType: "application/pdf" };
+    let request = 1;
+    let source: unknown = originalFile;
+    const loadDocument = vi.fn(async (src: unknown) => {
+      request++;
+      source = src;
+    });
+    const clearDocument = vi.fn(() => {
+      request++;
+      source = null;
+    });
     const mockViewer = {
+      getLoadEpoch: () => request,
       getEngine: () => ({
-        getState: () => ({ loaded: true, document: { mimeType: "application/pdf" } }),
+        getState: () => ({ loaded: source !== null, document: source ? document : null }),
       }),
-      getLastLoadedSource: () => originalFile,
+      getLastLoadedSource: () => source,
       saveDocument: vi.fn(async () => editedBytes),
       loadDocument,
       clearDocument,
@@ -48,6 +58,7 @@ describe("Batch 3: Workspace tab IDs & unsaved edits preservation", () => {
 
     // 1) File-opened tab
     const firstId = el.getActiveTabId();
+    el["onPrimaryLoad"]({ currentTarget: mockViewer } as unknown as Event);
     const second = el.addTab("Tab 2");
     expect(mockViewer.saveDocument).toHaveBeenCalledTimes(1);
     el.selectTab(firstId);

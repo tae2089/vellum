@@ -111,6 +111,7 @@ export class VellumViewerElement extends LitElement {
     null;
   private unsubscribe: (() => void) | null = null;
   private loadEpoch = 0;
+  /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly renderer = new ViewportRenderController();
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
@@ -285,7 +286,6 @@ export class VellumViewerElement extends LitElement {
       () => this.setupObserver(false),
     );
   }
-
   private emit(name: string, detail: unknown): void {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }

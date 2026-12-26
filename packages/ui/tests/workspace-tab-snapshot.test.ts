@@ -1,7 +1,7 @@
 import type { Annotation, DocumentSource } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import {
-  syncSecondaryPaneViewer,
+  restorePaneDocument,
   type WorkspaceTabSnapshot,
 } from "../src/controllers/workspace-tab-snapshot.js";
 import type { VellumViewerElement } from "../src/vellum-viewer.js";
@@ -58,7 +58,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
     async (change) => {
       const primary = pane();
       const { viewer, host, state } = pane();
-      const pending = syncSecondaryPaneViewer(viewer, primary.viewer, tab, tab.id, new Map());
+      const pending = restorePaneDocument(viewer, primary.viewer, tab, tab.id, new Map());
       if (change === "source") state.source = new File(["sample"], "new.pdf");
       if (change === "document") state.document = {};
       if (change === "loading") state.loading = true;
@@ -71,7 +71,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
   it("leaves an in-progress secondary load untouched", async () => {
     const { viewer, host, state } = pane();
     state.loading = true;
-    await syncSecondaryPaneViewer(viewer, null, tab, "other", new Map());
+    await restorePaneDocument(viewer, null, tab, "other", new Map());
     expect(host.loadDocument).not.toHaveBeenCalled();
     expect(host.clearDocument).not.toHaveBeenCalled();
   });
@@ -79,7 +79,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
   it("ignores a saved snapshot when the user selects another tab before it resolves", async () => {
     const { viewer, host } = pane();
     let selected = tab.id;
-    const pending = syncSecondaryPaneViewer(
+    const pending = restorePaneDocument(
       viewer,
       null,
       tab,
@@ -104,7 +104,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
         if (outcome === "replaced") state.source = "/new.pdf";
         if (outcome === "deselected") selected = false;
       });
-      await syncSecondaryPaneViewer(
+      await restorePaneDocument(
         viewer,
         null,
         tab,
@@ -125,7 +125,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
       state.document = {};
       return [];
     });
-    await syncSecondaryPaneViewer(viewer, null, tab, "other", new Map([[tab.id, snapshot]]));
+    await restorePaneDocument(viewer, null, tab, "other", new Map([[tab.id, snapshot]]));
     expect(engine.listAnnotations).toHaveBeenCalledTimes(1);
     expect(engine.addAnnotation).not.toHaveBeenCalled();
     expect(host.syncAnnotations).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ describe("Secondary pane snapshot races (#1370)", () => {
 
   it("restores the viewport and annotations on the current document", async () => {
     const { viewer, host, engine } = pane();
-    await syncSecondaryPaneViewer(viewer, null, tab, "other", new Map([[tab.id, snapshot]]));
+    await restorePaneDocument(viewer, null, tab, "other", new Map([[tab.id, snapshot]]));
     expect(host.loadDocument).toHaveBeenCalledWith(snapshot.source, undefined);
     expect(engine.setZoom).toHaveBeenCalledWith(snapshot.zoom);
     expect(host.goToPage).toHaveBeenCalledWith(snapshot.currentPage);
