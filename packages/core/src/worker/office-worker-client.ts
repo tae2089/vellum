@@ -5,6 +5,7 @@ import { parsePptxArchive } from "../adapters/pptx/pptx-parser.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import { parseXlsxArchive } from "../adapters/xlsx/xlsx-parser.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
+import { verifiedAsset } from "../asset-integrity.js";
 import {
   diffRgbaBuffers,
   type VisualDiffOptions,
@@ -23,6 +24,26 @@ type OfficeAssets = Pick<
   "assetsPath" | "allowedAssetOrigins" | "assetIntegrity" | "trustedTypesPolicy"
 >;
 
+const officeAssetNames = ["vellum_core.wasm", "vellum_core.mjs"] as const;
+
+function officeIntegrity(map: OfficeAssets["assetIntegrity"]) {
+  if (!map) return undefined;
+  const digests: Record<string, string> = {};
+  for (const name of officeAssetNames) {
+    const digest = map[name];
+    if (digest !== undefined) digests[name] = digest;
+  }
+  return Object.keys(digests).length ? digests : undefined;
+}
+
+// WebKit and non-Worker hosts use the bounded JS parser. Verify the requested
+// bytes without ever importing a module or instantiating WASM on this thread.
+async function verifyForLocalParser(base: string, digests: Record<string, string>) {
+  for (const [name, digest] of Object.entries(digests)) {
+    await verifiedAsset(base, name, digest);
+  }
+}
+
 function copyBytesBuffer(bytes: Uint8Array | Uint8ClampedArray): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
@@ -36,13 +57,18 @@ function runInWorker<T>(
   options: OfficeAssets,
   fallback: (input: Uint8Array) => Promise<T>,
 ): Promise<T> {
-  const wasmBaseUrl = options.assetsPath
-    ? resolveSafeWasmBaseUrl(options.assetsPath, options.allowedAssetOrigins)
-    : undefined;
-  if (!canUseSeparateModuleWorker()) return fallback(bytes);
+  const assetIntegrity = officeIntegrity(options.assetIntegrity);
+  const wasmBaseUrl =
+    options.assetsPath || assetIntegrity
+      ? resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins)
+      : undefined;
+  if (!canUseSeparateModuleWorker()) {
+    if (!assetIntegrity || !wasmBaseUrl) return fallback(bytes);
+    const input = new Uint8Array(bytes);
+    return verifyForLocalParser(wasmBaseUrl, assetIntegrity).then(() => fallback(input));
+  }
   // The host may reuse its input before startup or an earlier parse completes.
   const buf = copyBytesBuffer(bytes);
-  const assetIntegrity = options.assetIntegrity && { ...options.assetIntegrity };
   return dispatchOfficeTask(
     { wasmBaseUrl, assetIntegrity, trustedTypesPolicy: options.trustedTypesPolicy },
     (id) => ({ req: { id, kind, bytes: buf, fileName }, transfer: [buf] }),

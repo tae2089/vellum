@@ -71,13 +71,18 @@ describe("sandbox version 1 messages (#1155, #1166)", () => {
 
   it("accepts optional fields only where defined", () => {
     expect(isSandboxHostMessage({ ...load, password: "example" })).toBe(true);
-    expect(isSandboxHostMessage({ ...save, scrubMetadata: false })).toBe(true);
     expect(isSandboxFrameMessage({ ...error, requestId })).toBe(true);
     expect(isSandboxHostMessage({ ...save, password: "example" })).toBe(false);
     expect(isSandboxHostMessage({ ...load, scrubMetadata: true })).toBe(false);
-    expect(isSandboxHostMessage({ ...save, scrubMetadata: 1 })).toBe(false);
     expect(isSandboxFrameMessage({ ...download, requestId })).toBe(false);
     expect(isSandboxFrameMessage({ ...error, requestId: undefined })).toBe(false);
+  });
+
+  it("recognizes legacy v1 save booleans so the frame can reply to obsolete requests", () => {
+    expect(isSandboxHostMessage({ ...save, scrubMetadata: false })).toBe(true);
+    expect(isSandboxHostMessage({ ...save, scrubMetadata: true })).toBe(true);
+    expect(isSandboxHostMessage({ ...save, scrubMetadata: 1 })).toBe(false);
+    expect(isSandboxHostMessage({ ...save, scrubMetadata: true, other: "" })).toBe(false);
   });
 
   it("checks request identifiers on requests, replies and optional error correlations", () => {

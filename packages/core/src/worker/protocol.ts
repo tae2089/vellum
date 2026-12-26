@@ -4,6 +4,7 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
+import type { AssetIntegrityMap } from "../asset-integrity.js";
 import type { PdfComplianceReport } from "../compliance.js";
 import type { VellumErrorCode } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
@@ -30,7 +31,7 @@ import type { ProgressivePdfStats } from "./pdfium-progressive.js";
 import type { TileRenderRequest } from "./pdfium-tile.js";
 
 export type WorkerRequest =
-  | { id: number; type: "init"; wasmBaseUrl: string }
+  | { id: number; type: "init"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | {
       id: number;

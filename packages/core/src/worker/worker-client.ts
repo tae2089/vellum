@@ -4,8 +4,10 @@ import type {
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
+import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
+import { checkedSaveOptions } from "../save-options.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type {
   DocumentInfo,
@@ -113,9 +115,17 @@ export class PdfWorkerClient {
     return this.transport.send(payload, transfer);
   }
 
-  async init(wasmBaseUrl: string, policy?: TrustedTypesPolicyLike): Promise<string> {
+  async init(
+    wasmBaseUrl: string,
+    policy?: TrustedTypesPolicyLike,
+    assetIntegrity?: AssetIntegrityMap,
+  ): Promise<string> {
     this.transport.setScriptPolicy(policy);
-    const res = await this.send({ type: "init", wasmBaseUrl });
+    const res = await this.send({
+      type: "init",
+      wasmBaseUrl,
+      ...(assetIntegrity && { assetIntegrity }),
+    });
     return res.type === "init" ? res.engineVersion : "unknown";
   }
 
@@ -244,8 +254,8 @@ export class PdfWorkerClient {
   mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
     return ops.sendMergeDocument((p, t) => this.send(p, t), bytes, fileName);
   }
-  saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    return ops.sendSaveDocument((p) => this.send(p), options);
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    return ops.sendSaveDocument((p) => this.send(p), checkedSaveOptions(options));
   }
   async getFormFields(pageIndex: number, options?: WorkerCallOptions): Promise<FormField[]> {
     const res = await this.enqueueRequest({ type: "getFormFields", pageIndex }, options);

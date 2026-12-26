@@ -25,12 +25,16 @@ import {
 } from "../worker/hwp-export-ops.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
 
-import { WorkerDocumentLoad } from "./worker-document-load.js";
+import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 export interface HwpWorkerClientLike {
-  init(wasmBaseUrl: string, policy?: EngineOptions["trustedTypesPolicy"]): Promise<string>;
+  init(
+    wasmBaseUrl: string,
+    policy?: EngineOptions["trustedTypesPolicy"],
+    assetIntegrity?: EngineOptions["assetIntegrity"],
+  ): Promise<string>;
   open(bytes: Uint8Array, fileName: string, password?: string): Promise<DocumentInfo>;
   renderPageSvg(pageIndex: number): Promise<string>;
   getPageText(pageIndex: number): Promise<PageTextContent>;
@@ -154,8 +158,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
           options.assetsPath ?? "/vellum-assets",
           options.allowedAssetOrigins,
         );
-        if (options.trustedTypesPolicy) await worker.init(wasmBaseUrl, options.trustedTypesPolicy);
-        else await worker.init(wasmBaseUrl);
+        await initDocumentWorker(worker, wasmBaseUrl, options);
         check();
         return worker.open(source.bytes, source.fileName, options.password);
       },

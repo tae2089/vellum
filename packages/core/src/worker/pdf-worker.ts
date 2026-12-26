@@ -164,7 +164,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
 
     switch (request.type) {
       case "init": {
-        const engineVersion = await runtime.init(request.wasmBaseUrl);
+        const engineVersion = await runtime.init(request.wasmBaseUrl, request.assetIntegrity);
         workerSelf.postMessage({ id: request.id, ok: true, type: "init", engineVersion });
         return;
       }

@@ -15,7 +15,7 @@ async function handleRequest(request: HwpWorkerRequest): Promise<void> {
   try {
     switch (request.type) {
       case "init": {
-        const engineVersion = await runtime.init(request.wasmBaseUrl);
+        const engineVersion = await runtime.init(request.wasmBaseUrl, request.assetIntegrity);
         workerSelf.postMessage({ id: request.id, ok: true, type: "init", engineVersion });
         return;
       }

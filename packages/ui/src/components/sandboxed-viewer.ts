@@ -254,14 +254,16 @@ export class VellumSandboxedViewerElement extends LitElement {
     return requestId;
   }
 
-  requestSaveDocument(scrubMetadata = true): Promise<Uint8Array> {
+  requestSaveDocument(): Promise<Uint8Array>;
+  requestSaveDocument(legacyFlag?: boolean): Promise<Uint8Array> {
+    // Keep old JavaScript callers from treating ordinary saved bytes as scrubbed.
+    if (legacyFlag === true) return Promise.reject(this.failure("PAGE_OPERATION_FAILED"));
     return new Promise<Uint8Array>((resolve, reject) => {
       this.enqueue(
         {
           ...HEADER,
           type: "save-document",
           requestId: this.nextId("save"),
-          scrubMetadata,
         },
         { resolve, reject },
       );

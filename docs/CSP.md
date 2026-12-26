@@ -72,10 +72,26 @@ without Trusted Types. The result must stringify to the same URL.
   bytes a bundler preloads. Keep the script CSP in place.
 - Include additional Worker and module URLs for other document types and
   optional dialogs. The standalone async visual diff accepts the same policy
-  in its options. If the Office Worker cannot start, its bounded JS fallback
-  remains available. With an integrity-checked Office module the temporary
-  blob URL also needs host approval and `blob:` in the Worker's `script-src`.
-  The same-origin example above excludes this mode.
+  in its options. With no Office digests, the bounded JS fallback remains
+  available when the Office Worker cannot start.
+
+## Optional asset digests
+
+See [runtime asset integrity](./SECURITY.md) for the supported filenames.
+When a digest is supplied for a **JavaScript module**, its Worker imports the
+checked bytes through a temporary blob URL. The Worker's `script-src` must
+also allow `blob:`, and a supplied host policy must approve that temporary
+URL. The same-origin example above intentionally excludes this mode. A
+blocked import fails required initialization. A digest for a **WASM binary**
+alone does not require blob script permission.
+
+## Helpers that require direct calls
+
+CSP does not invoke `isAllowedInlineDocumentResource`,
+`sanitizeDocumentSvgExternalRefs`, `isForbiddenPdfAction`,
+`verifyRedactionIntegrity` or `scrubPdfMetadataBytes`. These are separate
+helpers. See [their scope and limitations](./SECURITY.md) before using
+them. Saving a PDF does not guarantee metadata removal.
 
 ## Scope and verification
 

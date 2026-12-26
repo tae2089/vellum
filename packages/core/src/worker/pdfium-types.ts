@@ -253,6 +253,7 @@ export interface VellumCoreModule {
 }
 
 export interface PdfiumModuleConfig {
+  wasmBinary?: Uint8Array;
   locateFile: (file: string) => string;
   onRuntimeInitialized: () => void;
   onAbort: (reason: unknown) => void;
