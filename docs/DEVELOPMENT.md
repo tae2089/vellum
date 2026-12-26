@@ -292,3 +292,18 @@ pnpm exec playwright test tests/e2e/pdf-rewrite-streams.spec.ts tests/e2e/pdf-co
 ### PDF 편집 후 문서 정보 확인 (#1443)
 
 저장소 루트에서 `pnpm exec vitest run packages/core/tests/pdf-edit-metadata.test.ts`와 빌드 후 `pnpm exec playwright test tests/e2e/pdf-edit-metadata.spec.ts`를 실행합니다. PDFium은 이전 저장본의 제목을 읽을 수도 있으므로 마지막 트레일러의 `/Info` 번호와 세대를 별도로 검사합니다. 양식·서명·OCR·XFA 변환과 쪽 레이블 저장은 편집 결과까지 다시 읽습니다. 서명 필드는 모의 콜백으로 저장하며 인증서의 유효성을 검사하지 않습니다.
+
+### 무손실 PDF 최적화의 화면 회귀 검사 (#1147)
+
+빌드 후 저장소 루트에서 다음 두 검사를 실행합니다.
+
+```sh
+pnpm exec vitest run packages/core/tests/pdf-lossless-comparison.test.ts
+pnpm exec playwright test tests/e2e/pdf-lossless.spec.ts
+```
+
+브라우저별로 전용 Worker에서 합성 벡터 PDF를 만들고 미사용 객체와 중복 스트림을 제거합니다. 동기·비동기 최적화 결과가 각각 원본보다 작아졌는지 확인합니다. 손실 압축과 색 변환은 대상에서 제외합니다.
+
+각 비교에서 원본과 사본을 따로 다시 엽니다. 쪽 수와 각 위치의 너비·높이·회전을 확인하고 PDFium으로 72 dpi(1 pt당 1 px), 흰 배경, 추가 회전 0°로 렌더링합니다. PDF에 지정된 90°와 270° 회전은 PDFium이 적용합니다. 같은 브라우저 안에서 동일한 PDFium 빌드로 글꼴에 의존하지 않는 도형을 정수 크기로 그리므로 허용 오차는 0입니다. `diffRgbaBuffers`의 `threshold`를 0으로 두고 RGBA 채널 하나만 1만큼 달라도 해당 픽셀을 차이로 셉니다.
+
+크기와 회전이 같은 첫 두 쪽을 교환하면 해당 쪽만 달라져야 합니다. 크기·회전 차이, 쪽 누락, 모의 렌더링 실패, 잘린 픽셀 버퍼는 일치로 처리하지 않습니다. 비교 로그에는 쪽 번호와 변경 픽셀 수, 전체 픽셀 수, 판정만 남깁니다. 원본과 사본의 이미지 및 차이 이미지는 Worker 밖으로 전송하거나 게시하지 않습니다.
