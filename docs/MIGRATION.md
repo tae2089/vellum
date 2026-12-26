@@ -12,7 +12,7 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 
 | Commercial Viewer Concept             | Vellum Option / API                               | Notes                                                                                                           |
 | ------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Background asset preload              | `preloadVellum({ assetsPath })`                   | Prefetches `pdfium.mjs`, `pdfium.wasm`, `vellum_core.mjs` and `vellum_core.wasm` once per base URL              |
+| Background asset preload              | `preloadVellum({ assetsPath })`                   | Shares requests and retries missing files on the next call for the same base URL.                               |
 | Korean font fallback                  | `customFontUrl` + `fonts.json`                    | Matches `DEFAULT_KOREAN_FONT_PATTERNS` (`Malgun*`, `Gulim*`, `Batang*`, etc.)                                   |
 | Disable interactive forms             | `disableForms` / `disable-forms`                  | Hides the form layer and removes its controls from keyboard navigation. Ignores changes from inactive controls. |
 | Disable text selection                | `disableTextSelection` / `disable-text-selection` | Disables selection in the page text layer. Search and SDK text extraction remain available.                     |
@@ -21,6 +21,21 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 | Disable right-click save menu         | `disableContextMenu` / `disable-context-menu`     | Blocks browser `contextmenu` events inside `<vellum-viewer>`                                                    |
 
 These are viewer controls. A visible redaction mark still has underlying content until you apply redactions. The preview colors do not change the applied PDF. In HTML use `redaction-fill-color` and `redaction-outline-color`.
+
+### Background asset preload
+
+Call `preloadVellum({ assetsPath })` before mounting a viewer, and call it again after
+connectivity returns. The SDK checks the allowed origins on every call. Paths resolving
+to the same WASM directory share one batch. Different directories have independent results.
+
+- `prefetchedFiles` lists all successful files for that base in the order
+  `pdfium.mjs`, `pdfium.wasm`, `vellum_core.mjs`, `vellum_core.wasm`.
+- `cached` is true when joining a running batch or reusing a complete result.
+  The call that starts a batch returns false, including a retry. If one file failed,
+  the next call requests just that file. If all failed, the next call requests all four.
+- `resetPreloadVellumCache()` clears SDK records for all paths. The next call starts a fresh
+  batch. Earlier requests still resolve for their callers and cannot update the new records.
+  The browser HTTP cache remains intact, so a fresh SDK request may reuse a cached response.
 
 ### Regular expression search
 
