@@ -66,6 +66,7 @@ export interface TiffDecodeOptions {
   planarConfiguration: number;
   littleEndian: boolean;
   colorMap?: readonly number[];
+  extraSamples?: readonly number[];
 }
 
 export function validateTiffFormat(
@@ -215,14 +216,66 @@ function decodeCmykRgba(
   return rgba;
 }
 
-/** Converts decoded TIFF pixel bytes into RGBA supporting 1/8/16-bit, palette, CMYK, and planar RGB. (#477) */
+function unpackBilevelPaletteToRgba(
+  raw: Uint8Array,
+  width: number,
+  height: number,
+  colorMap: readonly number[],
+): Uint8ClampedArray {
+  const paletteSize = Math.floor(colorMap.length / 3);
+  const rowBytes = Math.ceil(width / 8);
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * rowBytes;
+    for (let x = 0; x < width; x++) {
+      const byte = raw[rowOff + (x >> 3)] ?? 0;
+      const idx = (byte >> (7 - (x & 7))) & 1;
+      const dst = (y * width + x) * 4;
+      if (idx < paletteSize) {
+        rgba[dst] = (colorMap[idx] ?? 0) >> 8;
+        rgba[dst + 1] = (colorMap[paletteSize + idx] ?? 0) >> 8;
+        rgba[dst + 2] = (colorMap[paletteSize * 2 + idx] ?? 0) >> 8;
+      }
+      rgba[dst + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+/** Converts associated (premultiplied) TIFF alpha to straight RGBA for Canvas 2D (#1145). */
+function unpremultiplyRgba(rgba: Uint8ClampedArray): Uint8ClampedArray {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3] ?? 255;
+    if (a === 255) continue;
+    if (a === 0) {
+      rgba[i] = 0;
+      rgba[i + 1] = 0;
+      rgba[i + 2] = 0;
+      continue;
+    }
+    rgba[i] = Math.min(255, Math.round(((rgba[i] ?? 0) * 255) / a));
+    rgba[i + 1] = Math.min(255, Math.round(((rgba[i + 1] ?? 0) * 255) / a));
+    rgba[i + 2] = Math.min(255, Math.round(((rgba[i + 2] ?? 0) * 255) / a));
+  }
+  return rgba;
+}
+
+function decodeBilevel(raw: Uint8Array, opts: TiffDecodeOptions): Uint8ClampedArray {
+  if (opts.photometric === 3) {
+    if (!opts.colorMap || opts.colorMap.length < 3) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Palette TIFF is missing ColorMap tag.");
+    }
+    return unpackBilevelPaletteToRgba(raw, opts.width, opts.height, opts.colorMap);
+  }
+  return unpackBilevelToRgba(raw, opts.width, opts.height, opts.photometric);
+}
+
+/** Converts decoded TIFF pixel bytes into RGBA supporting 1/8/16-bit, palette, CMYK, planar RGB, and ExtraSamples (#477, #1144, #1145). */
 export function decodeTiffSamplesToRgba(
   raw: Uint8Array,
   opts: TiffDecodeOptions,
 ): Uint8ClampedArray {
-  if (opts.bitsPerSample === 1) {
-    return unpackBilevelToRgba(raw, opts.width, opts.height, opts.photometric);
-  }
+  if (opts.bitsPerSample === 1) return decodeBilevel(raw, opts);
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   if (opts.photometric === 3) return decodePaletteRgba(raw, view, opts);
   if (opts.photometric === 5) return decodeCmykRgba(raw, view, opts);
@@ -257,5 +310,5 @@ export function decodeTiffSamplesToRgba(
       rgba[dst + 3] = opts.samplesPerPixel >= 2 ? readCh(i, 1) : 255;
     }
   }
-  return rgba;
+  return opts.extraSamples?.[0] === 1 ? unpremultiplyRgba(rgba) : rgba;
 }

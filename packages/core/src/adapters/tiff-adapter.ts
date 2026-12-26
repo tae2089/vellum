@@ -84,6 +84,9 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     this.dispose();
     this.sourceBytes = source.bytes;
     this.descriptors = descriptors;
+    const warnings = descriptors.flatMap((p, idx) =>
+      p.unsupportedReason ? [`Page ${idx + 1}: ${p.unsupportedReason}`] : [],
+    );
     this.info = {
       title: source.fileName || "TIFF Document",
       mimeType: source.mimeType || "image/tiff",
@@ -98,6 +101,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
         };
       }),
       outline: [],
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
     return this.info;
   }
@@ -134,6 +138,31 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     canvas: HTMLCanvasElement,
     options: RenderOptions,
   ): Promise<void> {
+    const desc = this.descriptors[pageIndex];
+    if (desc?.unsupportedReason) {
+      const dpr =
+        options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
+      const cssW = Math.max(1, Math.round(desc.width * options.scale));
+      const cssH = Math.max(1, Math.round(desc.height * options.scale));
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      canvas.width = Math.max(1, Math.round(cssW * dpr));
+      canvas.height = Math.max(1, Math.round(cssH * dpr));
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#f1f5f9";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#991b1b";
+        ctx.font = `${Math.max(12, Math.round(14 * dpr))}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText(
+          `Page ${pageIndex + 1}: ${desc.unsupportedReason}`,
+          canvas.width / 2,
+          canvas.height / 2,
+        );
+      }
+      return;
+    }
     const page = await this.getOrDecodePageRgba(pageIndex);
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
