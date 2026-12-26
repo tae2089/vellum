@@ -36,6 +36,8 @@ export interface BinaryWasmExtraExports extends BinaryWasmExports {
     maxBytes: number,
     outLenPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_analyze_pdf_gc_json?(pdfPtr: number, pdfLen: number): number;
 }
 
 export function readU32Le(mod: BinaryWasmExports, ptr: number): number {
@@ -213,4 +215,34 @@ export function inflateZlibWithWasm(
   mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
 ): Uint8Array | null {
   return runInflateWithWasm("zlib", data, maxBytes, mod);
+}
+
+export interface WasmPdfGcReport {
+  totalObjects: number;
+  reachableObjects: number;
+  unreachableObjectNumbers: number[];
+  duplicateStreams: Array<{ duplicateObj: number; canonicalObj: number; sha256: string }>;
+}
+
+/**
+ * Runs PDF indirect-object reachability GC and SHA-256 duplicate-stream analysis in
+ * `vellum_core.wasm`, returning the parsed JSON report or `null` if unavailable.
+ */
+export function analyzePdfGcWithWasm(
+  pdfBytes: Uint8Array,
+  mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
+): WasmPdfGcReport | null {
+  if (!mod?._vellum_rs_analyze_pdf_gc_json || pdfBytes.byteLength === 0) return null;
+  const pdfPtr = writeRawBytes(mod, pdfBytes, "pdf-gc-in");
+  try {
+    const outPtr = mod._vellum_rs_analyze_pdf_gc_json(pdfPtr, pdfBytes.byteLength);
+    if (!outPtr) return null;
+    try {
+      return JSON.parse(mod.UTF8ToString(outPtr)) as WasmPdfGcReport;
+    } finally {
+      mod._vellum_rs_free_string(outPtr);
+    }
+  } finally {
+    mod._free(pdfPtr);
+  }
 }

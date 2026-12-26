@@ -2,6 +2,8 @@ import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
+import { analyzePdfGcWithWasm, type WasmPdfGcReport } from "./worker/binary-wasm-extra.js";
 
 export interface StreamDedupResult {
   objects: ParsedIndirectObject[];
@@ -74,6 +76,50 @@ export function deduplicatePdfStreams(objects: ParsedIndirectObject[]): StreamDe
     return { objects, deduplicatedStreamCount: 0, remap };
   }
 
+  const kept = objects.filter((obj) => !remap.has(obj.objectNumber));
+  const remapped = kept.map((obj) => ({
+    ...obj,
+    bodyBytes: remapIndirectRefs(obj.bodyBytes, remap),
+  }));
+  return { objects: remapped, deduplicatedStreamCount: remap.size, remap };
+}
+
+/**
+ * Attempts PDF GC/dedup analysis via `vellum_core.wasm` when the document meets the
+ * binary WASM size threshold, returning `null` to trigger pure-TS fallback otherwise.
+ */
+export function tryAnalyzePdfGcWithWasm(pdfBytes: Uint8Array): WasmPdfGcReport | null {
+  if (pdfBytes.byteLength < DEFAULT_BINARY_WASM_THRESHOLD_BYTES) return null;
+  try {
+    return analyzePdfGcWithWasm(pdfBytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Applies duplicate-stream mappings produced by `vellum_rs_analyze_pdf_gc_json`,
+ * validating that both duplicate and canonical object numbers exist in `objects`.
+ */
+export function applyWasmStreamDedup(
+  objects: ParsedIndirectObject[],
+  duplicateStreams: readonly { duplicateObj: number; canonicalObj: number }[],
+): StreamDedupResult {
+  const present = new Set<number>(objects.map((o) => o.objectNumber));
+  const remap = new Map<number, number>();
+  for (const entry of duplicateStreams) {
+    if (
+      entry.duplicateObj !== entry.canonicalObj &&
+      present.has(entry.duplicateObj) &&
+      present.has(entry.canonicalObj) &&
+      !remap.has(entry.canonicalObj)
+    ) {
+      remap.set(entry.duplicateObj, entry.canonicalObj);
+    }
+  }
+  if (remap.size === 0) {
+    return { objects, deduplicatedStreamCount: 0, remap };
+  }
   const kept = objects.filter((obj) => !remap.has(obj.objectNumber));
   const remapped = kept.map((obj) => ({
     ...obj,

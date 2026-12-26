@@ -92,6 +92,18 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 44 — Core Byte/Pixel/Inflate/Crypto/GC Rust WASM Micro-Benchmarks (`#1302`–`#1307`)
+
+Measured on `2026-12-26` (Node.js, warm medians, real `vellum_core.wasm` **`919.2 KB`** / `941,277 bytes`, `+23 KB` over Phase 43 `896 KB`; all parity assertions passed):
+
+| Workload                                       | TS / JSON Baseline (ms) | Rust WASM (ms) |    Speedup | Notes                                                                                        |
+| ---------------------------------------------- | ----------------------: | -------------: | ---------: | -------------------------------------------------------------------------------------------- |
+| **RGBA Diff Heatmap** (`1920×1080`, `8.29 MB`) |                    8.14 |       **4.68** |  **1.74×** | Raw byte buffer FFI (`vellum_rs_diff_rgba_heatmap`), `82,944` changed pixels exact match.    |
+| **TIFF Decode** (`1024×1024`, `3.15 MB`)       |          55.39 _(JSON)_ |       **1.19** | **46.35×** | Raw RGBA buffer FFI (`vellum_rs_decode_tiff_page_rgba`) eliminates JSON number arrays.       |
+| **Inflate** (`1.10 MB` out, `3.2 KB` zlib)     |                    1.60 |       **0.73** |  **2.20×** | `vellum_rs_inflate_zlib` (`0.73 ms`) / `vellum_rs_inflate_raw` (`0.74 ms`).                  |
+| **AES-256-CBC Encrypt** (`2.00 MB`, PKCS#7)    |                  109.12 |       **9.89** | **11.03×** | `vellum_rs_encrypt_aes_cbc` with stack `iv` & JS heap zeroize before `_free`.                |
+| **PDF GC/Dedup** (`4.40 MB`, 10 orphan, 9 dup) |                   13.40 |          15.92 |      0.84× | Offloads SHA-256 hashing & BFS reachability to Rust; JS copy + unbucketed hash adds ~2.5 ms. |
+
 ## Phase 39 — Rust WASM Binary Crypto, Diff & TIFF/DICOM/DXF Decoders (`#851`–`#855`)
 
 | Component                   | Module                                   | Key Behavior / Budget                                                                                                              |
