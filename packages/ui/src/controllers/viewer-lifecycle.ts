@@ -30,6 +30,7 @@ import {
   handleViewerAnnotStart,
   unbindViewerHostListeners,
 } from "./viewer-annot-lifecycle.js";
+import { formatLoadErrorNotice } from "./viewer-load-helper.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
 import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
 import { scrollToPageSlot } from "./viewport-dom.js";
@@ -82,7 +83,12 @@ export async function loadViewerDocument(
     const doc = await ctx.engine.load(source, options);
     if (!ctx.isCurrentEpoch(epoch)) return false;
     ctx.resetCaches();
-    ctx.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
+    ctx.patch({
+      passwordModalOpen: false,
+      passwordError: "",
+      pendingPasswordSource: null,
+      loadErrorNotice: null,
+    });
     ctx.emitDocumentLoad(doc);
     await ctx.updateComplete;
     if (!ctx.isCurrentEpoch(epoch)) return false;
@@ -114,6 +120,9 @@ export async function loadViewerDocument(
         pendingPasswordSource: { source, options },
       });
       return false;
+    }
+    if (ctx.getViewerState()?.loaded) {
+      ctx.patch({ loadErrorNotice: formatLoadErrorNotice(ctx.locale, source, err) });
     }
     ctx.emitError(err);
     return false;

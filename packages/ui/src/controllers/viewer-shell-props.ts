@@ -45,6 +45,11 @@ export interface ViewerShellHost {
   onEncryptSave: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
+  loadErrorNotice?: string | null;
+  replyDrafts?: ReadonlyMap<string, string>;
+  onDismissLoadError?: () => void;
+  onReplyDraftChange?: (parentId: string, value: string) => void;
+  locale?: "en" | "ko";
   warningsExpanded?: boolean;
   warningsDismissed?: boolean;
   onToggleWarnings?: () => void;
@@ -130,6 +135,11 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onEncryptSave: host.onEncryptSave,
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
+    loadErrorNotice: host.loadErrorNotice,
+    replyDrafts: host.replyDrafts,
+    onDismissLoadError: host.onDismissLoadError,
+    onReplyDraftChange: host.onReplyDraftChange,
+    locale: host.locale,
     warningsExpanded: host.warningsExpanded,
     warningsDismissed: host.warningsDismissed,
     onToggleWarnings: host.onToggleWarnings,
@@ -325,6 +335,11 @@ export function buildViewerPropsFromState(
     encryptError?: string;
     passwordModalOpen: boolean;
     passwordError: string;
+    loadErrorNotice?: string | null;
+    replyDrafts?: ReadonlyMap<string, string>;
+    onDismissLoadError?: () => void;
+    onReplyDraftChange?: (parentId: string, value: string) => void;
+    locale?: "en" | "ko";
     warningsExpanded?: boolean;
     warningsDismissed?: boolean;
     redacting: boolean;

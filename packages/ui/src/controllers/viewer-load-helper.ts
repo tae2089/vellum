@@ -1,14 +1,37 @@
-import type {
-  DocumentSource,
-  LoadDocumentOptions,
-  VellumEngine,
-  VellumLocale,
-  ViewerState,
+import {
+  type DocumentSource,
+  getMessages,
+  type LoadDocumentOptions,
+  type VellumEngine,
+  type VellumLocale,
+  type ViewerState,
 } from "@vellum/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { buildLoadDocContext } from "./viewer-host-actions.js";
 import { loadViewerDocument } from "./viewer-lifecycle.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
+
+function extractSourceFileName(source: DocumentSource): string {
+  if (typeof source === "string") {
+    const clean = source.split("?")[0]?.split("#")[0] ?? source;
+    return clean.split("/").pop() || clean;
+  }
+  if (typeof File !== "undefined" && source instanceof File) return source.name;
+  if ("fileName" in source && typeof source.fileName === "string") return source.fileName;
+  return "document";
+}
+
+/** Formats a localized error notice naming the failed file and reason (#1345). */
+export function formatLoadErrorNotice(
+  locale: VellumLocale,
+  source: DocumentSource,
+  err: unknown,
+): string {
+  const prefix = getMessages(locale).ui.openFileFailed;
+  const name = extractSourceFileName(source);
+  const reason = err instanceof Error ? err.message : String(err);
+  return `${prefix}: ${name} — ${reason}`;
+}
 
 export function mergeViewerLoadOptions(
   defaultMaxBytes: number | undefined,

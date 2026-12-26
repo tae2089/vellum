@@ -36,6 +36,9 @@ export interface ViewerRenderSnapshot {
   encryptError: string;
   passwordModalOpen: boolean;
   passwordError: string;
+  loadErrorNotice: string | null;
+  clearLoadError: () => void;
+  replyDrafts: Map<string, string>;
   warningsExpanded: boolean;
   warningsDismissed: boolean;
   redacting: boolean;
@@ -79,6 +82,12 @@ export function buildViewerSnapshotFromElement(
     encryptError: v.encryptError as string,
     passwordModalOpen: v.passwordModalOpen as boolean,
     passwordError: v.passwordError as string,
+    loadErrorNotice: (v.loadErrorNotice as string | null) ?? null,
+    clearLoadError: () => {
+      v.loadErrorNotice = null;
+      deps.requestUpdate();
+    },
+    replyDrafts: v.replyDrafts as Map<string, string>,
     warningsExpanded: v.warningsExpanded as boolean,
     warningsDismissed: v.warningsDismissed as boolean,
     redacting: v.redacting as boolean,
@@ -182,6 +191,14 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       encryptError: s.encryptError,
       passwordModalOpen: s.passwordModalOpen,
       passwordError: s.passwordError,
+      loadErrorNotice: s.loadErrorNotice,
+      replyDrafts: s.replyDrafts,
+      onDismissLoadError: s.clearLoadError,
+      onReplyDraftChange: (parentId: string, value: string) => {
+        if (value) s.replyDrafts.set(parentId, value);
+        else s.replyDrafts.delete(parentId);
+      },
+      locale: s.locale,
       warningsExpanded: s.warningsExpanded,
       warningsDismissed: s.warningsDismissed,
       redacting: s.redacting,

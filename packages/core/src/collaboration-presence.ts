@@ -65,6 +65,9 @@ export class PresenceTracker {
       typeof user.lastSeenMs === "number" && Number.isFinite(user.lastSeenMs)
         ? Math.min(user.lastSeenMs, nowMs)
         : nowMs;
+    const existing = this.users.get(user.userId);
+    // Ignore out-of-order stale updates so position and activity timestamp never regress (#1340).
+    if (existing && lastSeenMs < existing.lastSeenMs) return;
     this.users.set(user.userId, {
       ...user,
       name,

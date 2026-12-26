@@ -50,7 +50,9 @@ export const koMessages: VellumMessages = {
     outline: "목차",
     noOutline: "목차 없음",
     loadingDocument: "문서를 불러오는 중...",
-    emptyHint: "PDF 또는 이미지(PNG / JPG / WebP)를 여기에 놓거나 파일 열기를 클릭하세요.",
+    emptyHint:
+      "PDF, Word(DOCX), Excel(XLSX), PowerPoint(PPTX), 한글(HWP) 또는 이미지(PNG / JPG / WebP)를 여기에 놓거나 파일 열기를 클릭하세요.",
+    openFileFailed: "파일을 열지 못했습니다",
     search: "검색",
     searchPlaceholder: "문서 내 검색...",
     noResults: "결과 없음",

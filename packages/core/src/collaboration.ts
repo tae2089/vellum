@@ -131,19 +131,20 @@ function scopeXfdfForMutation(
   versions: ReadonlyMap<string, VersionStamp>,
   incoming: VersionStamp,
   eventType: AnnotationSyncEventType,
-): { xfdf: string; emptyAfterFilter: boolean } {
+): { xfdf: string; emptyAfterFilter: boolean; keptIds: string[] } {
   const parsed = parseAnnotElements(xfdf);
-  if (!parsed) return { xfdf, emptyAfterFilter: false };
+  if (!parsed) return { xfdf, emptyAfterFilter: false, keptIds: [] };
   if (annotationId) {
     const match = parsed.elements.filter((el) => el.id === annotationId);
     if (match.length > 0) {
       return {
         xfdf: `${parsed.prefix}${match.map((el) => el.raw).join("")}${parsed.suffix}`,
         emptyAfterFilter: false,
+        keptIds: match.map((el) => el.id).filter((id): id is string => Boolean(id)),
       };
     }
   }
-  if (parsed.elements.length === 0) return { xfdf, emptyAfterFilter: false };
+  if (parsed.elements.length === 0) return { xfdf, emptyAfterFilter: false, keptIds: [] };
   const kept = parsed.elements.filter((el) => {
     if (!el.id) return true;
     const tomb = tombstones.get(el.id);
@@ -154,10 +155,11 @@ function scopeXfdfForMutation(
     const ver = versions.get(el.id);
     return !ver || compareVersion(incoming, ver) >= 0;
   });
-  if (kept.length === 0) return { xfdf: "", emptyAfterFilter: true };
+  if (kept.length === 0) return { xfdf: "", emptyAfterFilter: true, keptIds: [] };
   return {
     xfdf: `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`,
     emptyAfterFilter: false,
+    keptIds: kept.map((el) => el.id).filter((id): id is string => Boolean(id)),
   };
 }
 
@@ -285,8 +287,12 @@ export class AnnotationCollabBridge {
           event.type,
         );
         if (scoped.emptyAfterFilter) return 0;
-        if (event.annotationId) this.versions.set(event.annotationId, incoming);
         count = await this.target.importXfdf(scoped.xfdf, { mode: "merge" });
+        // Record versions for every annotation ID applied by single or bulk import (#1337).
+        if (event.annotationId) this.versions.set(event.annotationId, incoming);
+        for (const id of scoped.keptIds) {
+          this.versions.set(id, incoming);
+        }
       }
       if (!this.disposed) this.onRemoteApplied?.();
       return count;

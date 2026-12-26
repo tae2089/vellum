@@ -21,6 +21,7 @@ import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import { renderSearchBar } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
+import { renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
@@ -47,6 +48,11 @@ export interface ViewerShellProps {
   onEncryptSave?: (options: PdfEncryptionOptions) => void;
   passwordModalOpen: boolean;
   passwordError: string;
+  loadErrorNotice?: string | null;
+  onDismissLoadError?: () => void;
+  replyDrafts?: ReadonlyMap<string, string>;
+  onReplyDraftChange?: (parentId: string, value: string) => void;
+  locale?: "en" | "ko";
   warningsExpanded?: boolean;
   warningsDismissed?: boolean;
   onToggleWarnings?: () => void;
@@ -208,6 +214,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           `
         : nothing
     }
+      ${renderLoadErrorBanner(props.loadErrorNotice, messages.close, props.onDismissLoadError)}
       ${renderDocumentWarningsBanner({
         warnings: doc?.warnings,
         expanded: Boolean(props.warningsExpanded),
@@ -290,6 +297,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
                 filterType: props.annotations.filterType,
                 filterStatus: props.annotations.filterStatus,
                 filterAuthor: props.annotations.filterAuthor,
+                replyDrafts: props.replyDrafts,
+                onReplyDraftChange: props.onReplyDraftChange,
                 onFilterTypeChange: props.onReviewFilterTypeChange,
                 onFilterStatusChange: props.onReviewFilterStatusChange,
                 onFilterAuthorChange: props.onReviewFilterAuthorChange,
@@ -310,7 +319,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         ${renderViewerViewport({
           viewerState: st,
           loadingLabel: messages.loadingDocument,
-          emptyHint: messages.emptyHint,
+          emptyHint: resolveEmptyHint(messages, props.fileAccept, props.locale),
           pageTexts: props.pageTexts,
           pageFormFields: props.pageFormFields,
           pageLinks: props.pageLinks,
