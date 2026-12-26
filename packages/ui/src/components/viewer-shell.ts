@@ -69,6 +69,7 @@ export interface ViewerShellProps {
   onCloseCustomPanel?: () => void;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
+  disableForms?: boolean;
   pageLinks: Map<number, PageLink[]>;
   linkOptions?: LinkLayerOptions;
   onFormFieldChange: FormFieldChangeHandler;
@@ -118,7 +119,7 @@ export interface ViewerShellProps {
   onSelectAnnotation: (id: string | null) => void;
   onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   onAnnotPointerMove: (point: AnnotationPoint, pressure?: number) => void;
-  onAnnotPointerEnd: () => void;
+  onAnnotPointerEnd: (cancelled?: boolean) => void;
   onReviewFilterTypeChange: (value: string) => void;
   onReviewFilterStatusChange: (value: string) => void;
   onReviewFilterAuthorChange: (value: string) => void;
@@ -319,6 +320,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           emptyHint: resolveEmptyHint(messages, props.fileAccept, props.locale),
           pageTexts: props.pageTexts,
           pageFormFields: props.pageFormFields,
+          disableForms: props.disableForms,
           pageLinks: props.pageLinks,
           linkOptions: props.linkOptions,
           viewMode: props.viewMode,

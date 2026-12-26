@@ -65,6 +65,7 @@ export interface DraftAnnotation {
 
 export class AnnotationController {
   tool: AnnotationTool = "select";
+  keepSelectedTool = false;
   annotations: Annotation[] = [];
   selectedId: string | null = null;
   history: AnnotationHistoryState = { canUndo: false, canRedo: false };

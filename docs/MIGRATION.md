@@ -10,15 +10,17 @@ Vellum executes PDFium and Rust WASM inside a Dedicated Web Worker using `Transf
 
 ## 2. Option Mapping Table
 
-| Commercial Viewer Concept             | Vellum Option / API                               | Notes                                                                         |
-| ------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Background asset preload              | `preloadVellum({ assetsPath })`                   | Deduplicates concurrent calls; prefetches Dual-WASM assets                    |
-| Korean font fallback                  | `customFontUrl` + `fonts.json`                    | Matches `DEFAULT_KOREAN_FONT_PATTERNS` (`Malgun*`, `Gulim*`, `Batang*`, etc.) |
-| Disable interactive forms             | `disableForms` / `disable-forms`                  | Sets `--vellum-forms-display: none`                                           |
-| Disable text selection                | `disableTextSelection` / `disable-text-selection` | Sets `--vellum-text-select: none`                                             |
-| Keep annotation/redaction tool active | `keepSelectedTool` / `keep-selected-tool`         | Enables continuous box drawing                                                |
-| Redaction fill / outline color        | `redactionFillColor` / `redactionOutlineColor`    | Controls `--vellum-redaction-fill` and `--vellum-redaction-outline`           |
-| Disable right-click save menu         | `disableContextMenu` / `disable-context-menu`     | Blocks browser `contextmenu` events inside `<vellum-viewer>`                  |
+| Commercial Viewer Concept             | Vellum Option / API                               | Notes                                                                                                           |
+| ------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Background asset preload              | `preloadVellum({ assetsPath })`                   | Prefetches `pdfium.mjs`, `pdfium.wasm`, `vellum_core.mjs` and `vellum_core.wasm` once per base URL              |
+| Korean font fallback                  | `customFontUrl` + `fonts.json`                    | Matches `DEFAULT_KOREAN_FONT_PATTERNS` (`Malgun*`, `Gulim*`, `Batang*`, etc.)                                   |
+| Disable interactive forms             | `disableForms` / `disable-forms`                  | Hides the form layer and removes its controls from keyboard navigation. Ignores changes from inactive controls. |
+| Disable text selection                | `disableTextSelection` / `disable-text-selection` | Disables selection in the page text layer. Search and SDK text extraction remain available.                     |
+| Keep annotation/redaction tool active | `keepSelectedTool` / `keep-selected-tool`         | Defaults to false. A completed placement returns to Select. Set to true for repeated placements.                |
+| Redaction fill / outline color        | `redactionFillColor` / `redactionOutlineColor`    | Styles pending marks with a dashed outline and translucent fill (28% during a drag and 22% after placement).    |
+| Disable right-click save menu         | `disableContextMenu` / `disable-context-menu`     | Blocks browser `contextmenu` events inside `<vellum-viewer>`                                                    |
+
+These are viewer controls. A visible redaction mark still has underlying content until you apply redactions. The preview colors do not change the applied PDF. In HTML use `redaction-fill-color` and `redaction-outline-color`.
 
 ## 3. React & Vue Example
 

@@ -29,15 +29,38 @@ describe("Phase 40: Non-COOP/COEP default, Korean font fallback & preloadVellum"
     }
   });
 
-  it("deduplicates preloadVellum() calls for the same assetsPath", async () => {
+  it("prefetches the PDF Worker's exact module and WASM URLs once per normalized base", async () => {
     resetPreloadVellumCache();
-    const fetchMock = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
-    const first = await preloadVellum({ assetsPath: "/vellum-assets", fetchImpl: fetchMock });
-    const second = await preloadVellum({ assetsPath: "/vellum-assets", fetchImpl: fetchMock });
-    expect(first.cached).toBe(false);
-    expect(first.prefetchedFiles).toHaveLength(4);
-    expect(second.cached).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([1, 2, 3])));
+    const base = "http://localhost/vellum-assets/wasm";
+    const files = ["pdfium.mjs", "pdfium.wasm", "vellum_core.mjs", "vellum_core.wasm"];
+    const [first, concurrent] = await Promise.all([
+      preloadVellum({ fetchImpl }),
+      preloadVellum({ assetsPath: "/vellum-assets/", fetchImpl }),
+    ]);
+    const later = await preloadVellum({ assetsPath: "/vellum-assets", fetchImpl });
+    expect(first).toEqual({ wasmBaseUrl: base, cached: false, prefetchedFiles: files });
+    expect(concurrent).toEqual({ ...first, cached: true });
+    expect(later).toEqual(concurrent);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(
+      files.map((file) => `${base}/${file}`),
+    );
+  });
+
+  it("reports only successful preloads when an asset is missing or offline", async () => {
+    resetPreloadVellumCache();
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith("/pdfium.wasm")) throw new TypeError("Offline");
+      if (String(url).endsWith("/vellum_core.mjs")) return new Response(null, { status: 404 });
+      return new Response();
+    });
+    const result = await preloadVellum({ assetsPath: "/custom", fetchImpl });
+    expect(result).toEqual({
+      wasmBaseUrl: "http://localhost/custom/wasm",
+      prefetchedFiles: ["pdfium.mjs", "vellum_core.wasm"],
+      cached: false,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
   it("matches Korean font manifest entries and mounts into Emscripten FS + PDFium", async () => {

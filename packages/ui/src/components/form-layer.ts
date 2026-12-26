@@ -37,11 +37,17 @@ const lastEmittedText = new WeakMap<
   { fieldId: string; emitted: string; seenProp: string }
 >();
 
+// Ignore late events from a previous set of controls, even if forms are enabled again.
+function canCommit(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): boolean {
+  return !el.disabled && el.isConnected !== false;
+}
+
 function commitTextValue(
   el: HTMLInputElement | HTMLTextAreaElement,
   field: FormField,
   onChange: FormFieldChangeHandler,
 ): void {
+  if (!canCommit(el)) return;
   const prevState = lastEmittedText.get(el);
   const stillValid =
     prevState &&
@@ -114,8 +120,10 @@ function renderFieldControl(
         ?disabled=${disabled}
         aria-label=${field.name || "Checkbox field"}
         style=${style}
-        @change=${(e: Event) =>
-          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLInputElement).checked)}
+        @change=${(e: Event) => {
+          const el = e.target as HTMLInputElement;
+          if (canCommit(el)) onChange(field.pageIndex, field.annotIndex, el.checked);
+        }}
       />
     `;
   }
@@ -129,8 +137,10 @@ function renderFieldControl(
         ?disabled=${disabled}
         aria-label=${field.name || "Select field"}
         style=${style}
-        @change=${(e: Event) =>
-          onChange(field.pageIndex, field.annotIndex, (e.target as HTMLSelectElement).value)}
+        @change=${(e: Event) => {
+          const el = e.target as HTMLSelectElement;
+          if (canCommit(el)) onChange(field.pageIndex, field.annotIndex, el.value);
+        }}
       >
         ${items.map(
           (item) =>
@@ -152,13 +162,14 @@ export function renderFormLayer(
   rotation: Rotation,
   onChange: FormFieldChangeHandler,
   forceReadOnly = false,
+  disableForms = false,
 ): TemplateResult | typeof nothing {
   if (!fields || fields.length === 0) {
     return nothing;
   }
   return html`
     <div class="form-layer" part="form-layer">
-      ${fields.map((field) => renderFieldControl(field, rotation, onChange, forceReadOnly))}
+      ${disableForms ? nothing : fields.map((field) => renderFieldControl(field, rotation, onChange, forceReadOnly))}
     </div>
   `;
 }

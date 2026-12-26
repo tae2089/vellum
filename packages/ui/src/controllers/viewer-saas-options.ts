@@ -29,6 +29,7 @@ export function applySaasViewerHostStyles(
   host.style.setProperty("--vellum-redaction-fill", fill);
   host.style.setProperty("--vellum-redaction-outline", outline);
   host.style.setProperty("--vellum-text-select", options.disableTextSelection ? "none" : "text");
+  host.style.setProperty("--vellum-text-cursor", options.disableTextSelection ? "default" : "text");
   host.style.setProperty("--vellum-forms-display", options.disableForms ? "none" : "block");
 }
 
@@ -46,9 +47,11 @@ export function bindViewerSaasContextMenu(
     Partial<SaasViewerOptions> & { style: { setProperty(name: string, value: string): void } },
 ): void {
   applySaasViewerHostStyles(host, host);
-  host.addEventListener("contextmenu", (event) => {
-    if (shouldBlockContextMenu(host)) event.preventDefault();
-  });
+  host.addEventListener("contextmenu", handleContextMenu);
+}
+
+function handleContextMenu(this: EventTarget & Partial<SaasViewerOptions>, event: Event): void {
+  if (shouldBlockContextMenu(this)) event.preventDefault();
 }
 
 import { handleViewerSrcChange } from "./viewer-lifecycle.js";

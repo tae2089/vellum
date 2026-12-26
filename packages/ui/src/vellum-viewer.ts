@@ -57,6 +57,7 @@ import {
   applySaasViewerHostStyles,
   bindViewerSaasContextMenu,
   runViewerUpdatedHooks,
+  shouldKeepToolAfterAction,
 } from "./controllers/viewer-saas-options.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
@@ -148,6 +149,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     handleViewerDisconnected(this, this.mountRt);
   }
   protected willUpdate(): void {
+    this.annotations.keepSelectedTool = shouldKeepToolAfterAction(this);
     applySaasViewerHostStyles(this, this);
   }
   protected updated(changed: Map<string, unknown>): void {
@@ -370,7 +372,11 @@ export class VellumViewerElement extends ViewerOptionsElement {
       }),
       this.shellActions,
     );
-    return renderViewerShell({ ...props, linkOptions: this.linkOptions });
+    return renderViewerShell({
+      ...props,
+      linkOptions: this.linkOptions,
+      disableForms: this.disableForms,
+    });
   }
 }
 declare global {
