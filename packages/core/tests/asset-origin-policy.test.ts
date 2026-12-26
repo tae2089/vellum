@@ -29,6 +29,12 @@ const fetchAsset = vi.fn<typeof fetch>(async () => new Response());
 class AssetWorker {
   onmessage?: (event: { data: unknown }) => void;
 
+  constructor(url: URL) {
+    if (url.pathname.includes("office-worker")) {
+      queueMicrotask(() => this.onmessage?.({ data: { kind: "ready" } }));
+    }
+  }
+
   postMessage(request: Request): void {
     posted(request);
     const { id, type, kind } = request;
@@ -138,8 +144,8 @@ it("keeps concurrent Office parses on their original asset settings", async () =
   class DeferredWorker extends AssetWorker {
     requests: Request[] = [];
     terminate = vi.fn();
-    constructor() {
-      super();
+    constructor(url: URL) {
+      super(url);
       workers.push(this);
     }
     postMessage(request: Request) {
@@ -160,17 +166,18 @@ it("keeps concurrent Office parses on their original asset settings", async () =
   const first = open();
   const pinned = open("a".repeat(64));
   const duplicate = open("a".repeat(64));
+  await Promise.resolve();
   expect(workers).toHaveLength(2);
   const [old, current] = workers;
-  expect(current.requests.map(({ kind }) => kind)).toEqual(["init-wasm", "xlsx", "xlsx"]);
+  expect(current.requests.map(({ kind }) => kind)).toEqual(["init-wasm", "xlsx"]);
   expect(current.requests[0]).toMatchObject({
     assetIntegrity: { "vellum_core.wasm": "a".repeat(64) },
   });
   current.complete("second");
-  await expect(Promise.all([pinned, duplicate])).resolves.toEqual([
-    { title: "second" },
-    { title: "second" },
-  ]);
+  await expect(pinned).resolves.toEqual({ title: "second" });
+  expect(current.requests.map(({ kind }) => kind)).toEqual(["xlsx"]);
+  current.complete("third");
+  await expect(duplicate).resolves.toEqual({ title: "third" });
   expect(old.terminate).not.toHaveBeenCalled();
   old.complete("first");
   await expect(first).resolves.toEqual({ title: "first" });
@@ -178,6 +185,7 @@ it("keeps concurrent Office parses on their original asset settings", async () =
   expect(current.terminate).not.toHaveBeenCalled();
   const changed = open("b".repeat(64));
   expect(current.terminate).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
   workers[2].complete("changed");
   await expect(changed).resolves.toEqual({ title: "changed" });
 });

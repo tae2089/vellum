@@ -13,6 +13,11 @@ export const enMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "Unsupported document format.",
     INVALID_PASSWORD: "Invalid document password.",
     DOCUMENT_OPEN_FAILED: "Failed to open document (corrupted file or invalid password).",
+    OFFICE_WORKER_TIMEOUT: "The Office operation timed out. Try opening a smaller document.",
+    OFFICE_WORKER_FAILED:
+      "The Office Worker stopped while processing the document. Please reopen it.",
+    OFFICE_FALLBACK_LIMIT:
+      "This task exceeds the processing limit for this browser. Use a smaller document or image.",
     DOCUMENT_NOT_LOADED: "No document loaded.",
     INVALID_PAGE_INDEX: "Invalid page index.",
     RENDER_FAILED: "Failed to render page.",

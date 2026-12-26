@@ -15,6 +15,7 @@ class MockWorker {
 
   constructor() {
     workers.push(this);
+    queueMicrotask(() => this.onmessage?.({ data: { kind: "ready" } }));
   }
 
   postMessage(request: OfficeWorkerRequest): void {
@@ -118,14 +119,11 @@ describe("shared Office Worker idle timeout (#1315)", () => {
     const sheet = openSheet();
     await vi.advanceTimersByTimeAsync(0);
     const [worker] = workers;
-    // Warm-up may run in parallel with parsing or block dispatch until it completes.
-    if (worker.pending.some((request) => request.kind === "xlsx")) worker.reply("xlsx");
+    worker.reply("xlsx");
+    await expect(sheet).resolves.toMatchObject({ title: "xlsx" });
     await vi.advanceTimersByTimeAsync(40);
     expect(worker.terminate).not.toHaveBeenCalled();
     worker.reply("init-wasm");
-    await vi.advanceTimersByTimeAsync(0);
-    if (worker.pending.some((request) => request.kind === "xlsx")) worker.reply("xlsx");
-    await expect(sheet).resolves.toMatchObject({ title: "xlsx" });
     await expectIdleTermination(worker, 10);
   });
 

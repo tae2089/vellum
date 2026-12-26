@@ -35,6 +35,7 @@ export interface DocxWorkerLayoutResult {
 }
 
 export type OfficeWorkerResponse =
+  | { kind: "ready" }
   | { id: number; ok: true; kind: "init-wasm"; loaded: boolean }
   | { id: number; ok: true; kind: "docx"; result: Awaited<ReturnType<typeof parseDocxArchive>> }
   | { id: number; ok: true; kind: "docx-layout"; result: DocxWorkerLayoutResult }
@@ -113,3 +114,6 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
     });
   }
 };
+
+// No document is transferred until the module and its dependencies have loaded.
+workerSelf.postMessage({ kind: "ready" });

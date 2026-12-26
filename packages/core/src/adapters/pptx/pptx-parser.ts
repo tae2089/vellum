@@ -2,10 +2,9 @@ import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
+import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParsePptxSlideWithWasm } from "../office-wasm-helpers.js";
 import {
-  createZipReadBudget,
-  listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
   ZIP_MAX_ENTRY_BYTES,
@@ -297,6 +296,7 @@ async function loadReferencedMedia(
       media.set(entry.name, data);
       if (entry.name !== path) media.set(path, data);
     } catch (err) {
+      if (err instanceof VellumError && err.code === "OFFICE_FALLBACK_LIMIT") throw err;
       const msg = err instanceof Error ? err.message : String(err);
       warnings.push(`Skipped media "${path}": ${msg}`);
     }
@@ -311,10 +311,10 @@ async function loadReferencedMedia(
 export async function parsePptxArchive(
   bytes: Uint8Array,
   fileName: string,
+  useFallbackLimits = false,
 ): Promise<PptxParsedPresentation> {
-  const entries = listZipEntries(bytes);
+  const { entries, budget } = openOfficeArchive(bytes, useFallbackLimits);
   assertPptxArchiveBudget(entries);
-  const budget = createZipReadBudget();
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
   const chartMap = new Map<string, OoxmlChart>();
 

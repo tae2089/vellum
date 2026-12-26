@@ -13,6 +13,12 @@ export const koMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "지원하지 않는 문서 형식입니다.",
     INVALID_PASSWORD: "문서 비밀번호가 올바르지 않습니다.",
     DOCUMENT_OPEN_FAILED: "문서를 열지 못했습니다. 파일이 손상되었거나 비밀번호를 확인하세요.",
+    OFFICE_WORKER_TIMEOUT:
+      "Office 문서 처리 시간이 초과되었습니다. 더 작은 문서로 다시 시도해 주세요.",
+    OFFICE_WORKER_FAILED:
+      "문서를 처리하는 중 Office 작업이 중단되었습니다. 문서를 다시 열어 주세요.",
+    OFFICE_FALLBACK_LIMIT:
+      "이 브라우저에서 처리할 수 있는 작업량을 초과했습니다. 더 작은 문서나 이미지를 사용해 주세요.",
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",
     INVALID_PAGE_INDEX: "유효하지 않은 페이지 번호입니다.",
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
