@@ -13,6 +13,7 @@ const PROTECTION_KEYS = [
   "signatureRevocationNotChecked",
   "signatureRevocationUnknown",
   "unsavedRedactionsWarning",
+  "hiddenLayersNotice",
   "applyRedactions",
   "bulkRedactionConfirmTitle",
   "redactAllMatches",
@@ -68,6 +69,15 @@ function checkMessage(
 describe("Document protection messages (#1103)", () => {
   it.each(PROTECTION_KEYS)("checks ko/en presence and placeholders for %s", (key) => {
     expect(checkMessage(key, koMessages.ui, enMessages.ui)).toEqual([]);
+  });
+
+  it("explains that saving retains hidden content without inserting layer or document data (#1118)", () => {
+    const ko = koMessages.ui.hiddenLayersNotice;
+    const en = enMessages.ui.hiddenLayersNotice;
+    expect(ko).toContain("저장해도 숨긴 내용은 PDF에서 삭제되지 않습니다");
+    expect(en).toContain("Saving the PDF does not remove the hidden content");
+    expect(placeholders(ko)).toBe("");
+    expect(placeholders(en)).toBe("");
   });
 
   it("identifies missing and whitespace-only entries by locale and key", () => {

@@ -11,8 +11,14 @@ export function renderLayerList(
     return html`<div class="empty">${messages.noLayers}</div>`;
   }
 
+  const hasHiddenLayers = layers.some((layer) => !layer.visible);
   return html`
-    <div class="layer-list" role="list">
+    ${
+      hasHiddenLayers
+        ? html`<p id="layer-notice" class="layer-notice" role="status">${messages.hiddenLayersNotice}</p>`
+        : nothing
+    }
+    <div class="layer-list" role="list" aria-describedby=${hasHiddenLayers ? "layer-notice" : nothing}>
       ${layers.map(
         (layer) => html`
           <label class="layer-item" role="listitem" data-layer-id=${layer.id}>
@@ -76,6 +82,19 @@ export class VellumLayerPanelElement extends LitElement {
       flex: 1;
       overflow-y: auto;
       padding: 8px 0;
+    }
+    .layer-notice {
+      margin: 2px 10px 8px;
+      padding: 8px 10px;
+      border-inline-start: 3px solid #2563eb;
+      border-radius: 4px;
+      background: #eff6ff;
+      color: #1e3a8a;
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: normal;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
     }
     .empty {
       padding: 16px;

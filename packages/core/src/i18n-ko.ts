@@ -174,6 +174,8 @@ export const koMessages: VellumMessages = {
     a11yStatusRegion: "문서 상태 알림",
     a11yDialogEscapeHint: "Escape 키로 닫기",
     layersTitle: "레이어 (OCG)",
+    hiddenLayersNotice:
+      "레이어를 숨기면 표시 설정만 바뀝니다. 저장해도 숨긴 내용은 PDF에서 삭제되지 않습니다.",
     noLayers: "이 문서에 레이어가 없습니다.",
     showAll: "모두 표시",
     hideAll: "모두 숨기기",

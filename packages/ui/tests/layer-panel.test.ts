@@ -1,4 +1,4 @@
-import type { PdfLayer } from "@vellum/core";
+import { enMessages, koMessages, type PdfLayer } from "@vellum/core";
 import { describe, expect, it } from "vitest";
 import { renderLayerList } from "../src/components/layer-panel.js";
 
@@ -17,6 +17,20 @@ function renderToString(tpl: unknown): string {
 }
 
 describe("layer-panel", () => {
+  it.each([koMessages, enMessages])("describes only lists with hidden layers (%#)", ({ ui }) => {
+    const layer = { id: "ocg-2", name: "Grid", visible: true, objNum: 2 };
+    const hidden = { id: "ocg-3", name: "Overlay", visible: false, objNum: 3 };
+    const render = (layers: PdfLayer[]) => renderToString(renderLayerList(layers, () => {}, ui));
+    for (const layers of [[], [layer]]) {
+      expect(render(layers)).not.toContain(ui.hiddenLayersNotice);
+    }
+    for (const layers of [[hidden], [layer, hidden]]) {
+      const html = render(layers);
+      expect(html).toContain(`role="status">${ui.hiddenLayersNotice}</p>`);
+      expect(html).toContain("aria-describedby=layer-notice");
+    }
+  });
+
   it("renders empty state when no OCG layers exist", () => {
     expect(renderToString(renderLayerList([], () => undefined))).toContain("No layers found");
   });
