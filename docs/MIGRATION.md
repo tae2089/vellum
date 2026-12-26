@@ -335,3 +335,9 @@ The viewer keeps the document's visibility settings, continues to display attach
 Page editing, form coordinates, searchable PDF output, attachment trees and transparency or color conversion accept up to 64 levels per traversal. Count the first node and the leaf. For example, a page tree with a root `/Pages` and one direct child `/Page` has depth two. The parent chain used for inherited geometry has the same limit in reverse. An indirect array holding the children does not add a page level. Repeated references within a traversal are skipped.
 
 Handle `PDF_STRUCTURE_LIMIT_EXCEEDED` on direct calls or the viewer's `viewer-error` event when listing attachments. The SDK stops the affected operation, preserves the original bytes and returns no partial output. Use a document with fewer nested levels to retry.
+
+### PDF fallback font mappings (#1323)
+
+When embedding an Identity-H fallback font, `embedUnembeddedFonts` and `convertToPdfA2b` with `embedFontBytes` accept source codes from 0 to 65,535. Existing embedded descendant fonts retain their font programs. The SDK maps individual UTF-16BE scalars in `/ToUnicode` to TrueType glyphs. It preserves the original text mapping and does not shape multi-character sequences.
+
+Each call accepts 65,536 `bfrange` rows and 1,048,576 total entries after expanding ranges and counting individual `bfchar` entries. This counts repeated rows and rereads of shared streams across fonts. Decoded mapping streams are limited to 16 MiB each and 64 MiB in total. If a limit is exceeded the SDK throws `PDF_FONT_MAPPING_LIMIT_EXCEEDED` with `details.kind` (`cid`, `ranges`, `entries` or `bytes`) and `details.limit`. Keep the original bytes and retry with a document within the supported range. No partial file is returned.

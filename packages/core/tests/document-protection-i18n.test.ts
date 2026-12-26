@@ -136,6 +136,21 @@ describe("Document protection messages (#1103)", () => {
     );
   });
 
+  it("explains both font mapping limits and preserves the original file (#1323)", () => {
+    const ko = koMessages.errors.PDF_FONT_MAPPING_LIMIT_EXCEEDED;
+    const en = enMessages.errors.PDF_FONT_MAPPING_LIMIT_EXCEEDED;
+    expect(ko).toMatch(/문자 번호.*지원 범위.*문서.*글꼴 문자 대응표.*처리 한도/);
+    expect(ko).toMatch(/글꼴 포함.*PDF\/A 변환.*중단.*원본 파일은 변경되지 않았습니다/);
+    expect(en).toMatch(
+      /character code.*supported range.*document.*font mappings.*processing limit/,
+    );
+    expect(en).toMatch(/Font embedding.*PDF\/A conversion stopped.*original file is unchanged/);
+    for (const message of [ko, en]) {
+      expect(placeholders(message)).toBe("");
+      expect(message).not.toMatch(/\d/);
+    }
+  });
+
   it("explains why a PDF object or XFA form data limit stops the operation (#1324)", () => {
     const ko = koMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
     const en = enMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
