@@ -31,6 +31,8 @@ pub unsafe extern "C" fn vellum_rs_free_bytes(ptr: *mut u8, len: usize) {
     if !ptr.is_null() && len > 0 {
         unsafe {
             let slice = std::slice::from_raw_parts_mut(ptr, len);
+            slice.fill(0);
+            std::hint::black_box(&slice);
             let _ = Box::from_raw(slice);
         }
     }
@@ -80,7 +82,10 @@ pub unsafe extern "C" fn vellum_rs_encrypt_aes_cbc(
     let mut iv = [0u8; 16];
     iv.copy_from_slice(iv_slice);
     let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
-    match encrypt_aes_cbc(key, &iv, data) {
+    let res = encrypt_aes_cbc(key, &iv, data);
+    iv.fill(0);
+    std::hint::black_box(&iv);
+    match res {
         Ok(out) => alloc_out_bytes(out, out_len),
         Err(_) => std::ptr::null_mut(),
     }

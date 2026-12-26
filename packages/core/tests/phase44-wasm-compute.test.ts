@@ -3,8 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createZipReadBudget, readZipEntryBytes } from "../src/adapters/office-zip.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffRgbaBuffers } from "../src/document-diff.js";
+import { aesCbcEncryptPkcs7 } from "../src/pdf-aes-crypto.js";
 import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
-import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
+import {
+  type BinaryWasmExports,
+  encryptRc4WithWasm,
+  setBinaryWasmModule,
+} from "../src/worker/binary-wasm-bridge.js";
 
 export function createBinaryMockHeap(initialBytes = 2 * 1024 * 1024) {
   const heap = new Uint8Array(initialBytes);
@@ -167,6 +172,76 @@ describe("Phase 44 WASM compute bridges", () => {
     expect(out.byteLength).toBe(100);
     expect(out[0]).toBe(7);
     expect(budget.remainingBytes).toBe(64 * 1024 - 100);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large aesCbcEncryptPkcs7 to WASM and zeroizes key/iv/data buffers", () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const seenPtrs = { key: 0, keyLen: 0, iv: 0, data: 0, dataLen: 0 };
+    const aesFn = vi.fn(
+      (
+        keyPtr: number,
+        keyLen: number,
+        ivPtr: number,
+        dataPtr: number,
+        dataLen: number,
+        outLenPtr: number,
+      ) => {
+        Object.assign(seenPtrs, { key: keyPtr, keyLen, iv: ivPtr, data: dataPtr, dataLen });
+        expect(heap.HEAPU8[keyPtr]).toBe(0xaa);
+        expect(heap.HEAPU8[ivPtr]).toBe(0xbb);
+        expect(heap.HEAPU8[dataPtr]).toBe(0xcc);
+        return heap.writeBytesAt(outLenPtr, new Uint8Array(32).fill(0x55));
+      },
+    );
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_encrypt_aes_cbc: aesFn,
+    } as unknown as BinaryWasmExports);
+
+    const key = new Uint8Array(32).fill(0xaa);
+    const iv = new Uint8Array(16).fill(0xbb);
+    const plaintext = new Uint8Array(40_000).fill(0xcc);
+    const out = aesCbcEncryptPkcs7(key, plaintext, iv);
+    expect(aesFn).toHaveBeenCalledTimes(1);
+    expect(out.byteLength).toBe(32);
+    expect(out[0]).toBe(0x55);
+    expect(
+      heap.HEAPU8.subarray(seenPtrs.key, seenPtrs.key + seenPtrs.keyLen).every((b) => b === 0),
+    ).toBe(true);
+    expect(heap.HEAPU8.subarray(seenPtrs.iv, seenPtrs.iv + 16).every((b) => b === 0)).toBe(true);
+    expect(
+      heap.HEAPU8.subarray(seenPtrs.data, seenPtrs.data + seenPtrs.dataLen).every((b) => b === 0),
+    ).toBe(true);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("zeroizes key and data buffers on encryptRc4WithWasm exit", () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const seenPtrs = { key: 0, keyLen: 0, data: 0, dataLen: 0 };
+    const rc4Fn = vi.fn(
+      (keyPtr: number, keyLen: number, dataPtr: number, dataLen: number, outLenPtr: number) => {
+        Object.assign(seenPtrs, { key: keyPtr, keyLen, data: dataPtr, dataLen });
+        return heap.writeBytesAt(outLenPtr, new Uint8Array([9, 8, 7]));
+      },
+    );
+    const mod = {
+      ...heap,
+      _vellum_rs_encrypt_rc4: rc4Fn,
+    } as unknown as BinaryWasmExports;
+
+    const out = encryptRc4WithWasm(
+      new Uint8Array(16).fill(0x11),
+      new Uint8Array(64).fill(0x22),
+      mod,
+    );
+    expect(Array.from(out ?? [])).toEqual([9, 8, 7]);
+    expect(
+      heap.HEAPU8.subarray(seenPtrs.key, seenPtrs.key + seenPtrs.keyLen).every((b) => b === 0),
+    ).toBe(true);
+    expect(
+      heap.HEAPU8.subarray(seenPtrs.data, seenPtrs.data + seenPtrs.dataLen).every((b) => b === 0),
+    ).toBe(true);
     expect(heap.freed.length).toBe(1);
   });
 });

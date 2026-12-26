@@ -1,6 +1,7 @@
 import { VellumError } from "./errors.js";
 import { concatBytes, md5Bytes } from "./pdf-crypto.js";
 import { sha256Bytes, sha384Bytes, sha512Bytes } from "./pdf-sha.js";
+import { encryptAesCbcWithWasm, runBinaryWithWasmFallback } from "./worker/binary-wasm-bridge.js";
 
 const SBOX = new Uint8Array(256);
 const RCON = new Uint8Array([0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]);
@@ -184,12 +185,23 @@ export function aesCbcEncryptPkcs7(
   plaintext: Uint8Array,
   iv: Uint8Array = randomBytes(16),
 ): Uint8Array {
-  const padLen = 16 - (plaintext.length % 16);
-  const padded = new Uint8Array(plaintext.length + padLen);
-  padded.set(plaintext, 0);
-  padded.fill(padLen, plaintext.length);
-  const ct = aesCbcEncryptNoPad(key, iv, padded);
-  return concatBytes([iv.subarray(0, 16), ct]);
+  const tsEncrypt = (): Uint8Array => {
+    const padLen = 16 - (plaintext.length % 16);
+    const padded = new Uint8Array(plaintext.length + padLen);
+    padded.set(plaintext, 0);
+    padded.fill(padLen, plaintext.length);
+    const ct = aesCbcEncryptNoPad(key, iv, padded);
+    return concatBytes([iv.subarray(0, 16), ct]);
+  };
+  if ((key.length !== 16 && key.length !== 32) || iv.length < 16) {
+    return tsEncrypt();
+  }
+  const iv16 = iv.subarray(0, 16);
+  return runBinaryWithWasmFallback(
+    plaintext.byteLength,
+    (mod) => encryptAesCbcWithWasm(key, iv16, plaintext, mod),
+    tsEncrypt,
+  ).data;
 }
 
 /** PDF 1.7 Algorithm 1 (AES-128, V=4/R=4): derive per-object 16-byte key with `sAlT` suffix. */
