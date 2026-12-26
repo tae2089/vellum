@@ -15,6 +15,7 @@ describe("Phase 42: @rhwp/core HWP editing, export & PDF conversion", () => {
   it("dispatches editing operations and invalidates render caches", () => {
     const clearSpy = vi.fn();
     const insertParaSpy = vi.fn();
+    const insertTextSpy = vi.fn();
     const charFmtSpy = vi.fn();
     const paraFmtSpy = vi.fn();
     const tableSpy = vi.fn();
@@ -25,7 +26,9 @@ describe("Phase 42: @rhwp/core HWP editing, export & PDF conversion", () => {
       renderPageSvg: () => "<svg/>",
       getPageText: () => "한글",
       clearRenderCaches: clearSpy,
+      getParagraphLength: () => 5,
       insertParagraph: insertParaSpy,
+      insertText: insertTextSpy,
       applyCharFormat: charFmtSpy,
       applyParaFormat: paraFmtSpy,
       createTable: tableSpy,
@@ -70,11 +73,18 @@ describe("Phase 42: @rhwp/core HWP editing, export & PDF conversion", () => {
       text: "검토 필요",
     });
 
-    expect(insertParaSpy).toHaveBeenCalledWith(0, 0, "안녕하세요");
+    expect(insertParaSpy).toHaveBeenCalledWith(0, 0);
+    expect(insertTextSpy).toHaveBeenCalledWith(0, 0, 0, "안녕하세요");
     expect(charFmtSpy).toHaveBeenCalledTimes(1);
     expect(paraFmtSpy).toHaveBeenCalledTimes(1);
-    expect(tableSpy).toHaveBeenCalledWith(0, 1, 2, 3);
-    expect(memoSpy).toHaveBeenCalledWith(0, 0, "tester", "검토 필요");
+    expect(tableSpy).toHaveBeenCalledWith(0, 1, 0, 2, 3);
+    expect(memoSpy).toHaveBeenCalledWith(
+      0,
+      0,
+      0,
+      5,
+      JSON.stringify({ author: "tester", text: "검토 필요" }),
+    );
     expect(clearSpy).toHaveBeenCalledTimes(5);
   });
 
