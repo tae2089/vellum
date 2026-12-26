@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeDicomRleFrame } from "../src/adapters/dicom-rle.js";
 import { bilinearDownsample } from "../src/pdf-image-optimize.js";
 import { unfilterPngRows } from "../src/pdf-png-predictor.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
@@ -86,6 +87,38 @@ describe("Phase 45 compute WASM bridges", () => {
     expect(ufFn).toHaveBeenCalledTimes(1);
     expect(out?.byteLength).toBe(128 * 100 * 3);
     expect(out?.[0]).toBe(91);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large decodeDicomRleFrame calls to vellum_rs_decode_dicom_rle_frame", () => {
+    const heap = createMockHeap(2 * 1024 * 1024);
+    const rleFn = vi.fn(
+      (
+        _ptr: number,
+        _len: number,
+        w: number,
+        h: number,
+        bits: number,
+        spp: number,
+        lenPtr: number,
+      ) => {
+        expect([w, h, bits, spp]).toEqual([128, 128, 16, 1]);
+        return heap.writeBytesAt(lenPtr, new Uint8Array(128 * 128 * 2).fill(5));
+      },
+    );
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_decode_dicom_rle_frame: rleFn,
+    } as unknown as BinaryWasmExports);
+
+    const frame = new Uint8Array(64 + 512);
+    new DataView(frame.buffer).setUint32(0, 2, true);
+    new DataView(frame.buffer).setUint32(4, 64, true);
+    new DataView(frame.buffer).setUint32(8, 320, true);
+    const out = decodeDicomRleFrame(frame, 128, 128, 16, 1);
+    expect(rleFn).toHaveBeenCalledTimes(1);
+    expect(out.byteLength).toBe(128 * 128 * 2);
+    expect(out[0]).toBe(5);
     expect(heap.freed.length).toBe(1);
   });
 });

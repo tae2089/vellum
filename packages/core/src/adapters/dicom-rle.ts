@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
+import { decodeDicomRleFrameWithWasm } from "../worker/compute-wasm-bridge.js";
 import { assertDicomPixelBounds } from "./dicom-pixel.js";
 import { IMPLICIT_VR_LE, parseDicomTagLength, skipUndefinedSequence } from "./dicom-tags.js";
 
@@ -116,6 +118,21 @@ export function decodeDicomRleFrame(
       "DOCUMENT_OPEN_FAILED",
       `DICOM RLE frame declares ${expectedTotal} bytes exceeding safe expansion ratio for ${payloadBytes}-byte payload.`,
     );
+  }
+
+  if (expectedTotal >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    try {
+      const wasmOut = decodeDicomRleFrameWithWasm(
+        rleBytes,
+        width,
+        height,
+        bitsAllocated,
+        samplesPerPixel,
+      );
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS PackBits RLE decode below.
+    }
   }
 
   const offsets: number[] = [];
