@@ -258,16 +258,6 @@ export function parseSectPr(xml: string): DocxPageSetup {
   return setup;
 }
 
-const HIGHLIGHT_MAP: Record<string, string> = {
-  yellow: "#fef08a",
-  green: "#bbf7d0",
-  cyan: "#bae6fd",
-  magenta: "#f5d0fe",
-  red: "#fecaca",
-  lightgray: "#e5e7eb",
-  darkgray: "#9ca3af",
-};
-
 export function resolveToggle(xml: string, tag: string, inherited = false): boolean {
   const block = matchTagBlocks(xml, tag)[0];
   if (!block) return inherited;
@@ -319,38 +309,39 @@ function resolveVertAlign(
   return inherited;
 }
 
-export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
-  const szBlock = matchTagBlocks(rPrXml, "w:sz")[0];
-  const szRaw = szBlock ? getXmlAttr(szBlock.header, "w:val") : null;
-  const parsedSize = szRaw ? Number.parseInt(szRaw, 10) / 2 : Number.NaN;
-  const colorBlock = matchTagBlocks(rPrXml, "w:color")[0];
-  const hlBlock = matchTagBlocks(rPrXml, "w:highlight")[0];
-  const hlRaw = hlBlock ? getXmlAttr(hlBlock.header, "w:val")?.toLowerCase() : null;
+import { applyExtraRunProps } from "./docx-style-props.js";
+
+function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
   const fontBlock = matchTagBlocks(rPrXml, "w:rFonts")[0];
-  const fontFamily =
+  return (
     (fontBlock &&
       (getXmlAttr(fontBlock.header, "w:eastAsia") ??
         getXmlAttr(fontBlock.header, "w:ascii") ??
         getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
     styleDef?.fontFamily ||
-    DEFAULT_RUN_STYLE.fontFamily;
+    DEFAULT_RUN_STYLE.fontFamily
+  );
+}
+
+export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
+  const szRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:sz")[0]?.header ?? "", "w:val");
+  const parsedSize = szRaw ? Number.parseInt(szRaw, 10) / 2 : Number.NaN;
+  const colorRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:color")[0]?.header ?? "", "w:val");
   const vertAlign = resolveVertAlign(rPrXml, styleDef?.vertAlign);
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
   const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
-
+  const extra = applyExtraRunProps(rPrXml, styleDef);
   return {
+    ...extra,
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
-    underline: resolveToggle(rPrXml, "w:u"),
-    strike: resolveToggle(rPrXml, "w:strike"),
+    underline: extra.underline ?? Boolean(styleDef?.underline),
+    strike: extra.strike ?? Boolean(styleDef?.strike),
     fontSize:
       Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : (styleDef?.fontSize ?? 11),
-    color:
-      normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null) ??
-      styleDef?.color ??
-      DEFAULT_RUN_STYLE.color,
-    highlight: hlRaw ? (HIGHLIGHT_MAP[hlRaw] ?? null) : null,
-    fontFamily,
+    color: normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color,
+    highlight: extra.highlight ?? null,
+    fontFamily: resolveRunFontFamily(rPrXml, styleDef),
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps ? { caps: true } : {}),
     ...(smallCaps ? { smallCaps: true } : {}),

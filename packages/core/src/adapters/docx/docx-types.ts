@@ -2,11 +2,33 @@ import type { OoxmlChart } from "../office-charts-omml.js";
 
 export type DocxAlign = "left" | "center" | "right" | "justify";
 
+export interface DocxBorderEdge {
+  color: string;
+  sizePt: number;
+}
+
+export interface DocxParagraphBorders {
+  top?: DocxBorderEdge;
+  bottom?: DocxBorderEdge;
+  left?: DocxBorderEdge;
+  right?: DocxBorderEdge;
+}
+
 export interface DocxRunStyle {
   bold: boolean;
   italic: boolean;
   underline: boolean;
   strike: boolean;
+  doubleStrike?: boolean;
+  underlineStyle?: string;
+  underlineColor?: string;
+  emphasisMark?: string;
+  outline?: boolean;
+  shading?: string;
+  charSpacingPt?: number;
+  charScalePct?: number;
+  positionPt?: number;
+  textBorder?: DocxBorderEdge;
   fontSize: number;
   color: string;
   highlight: string | null;
@@ -38,10 +60,13 @@ export interface DocxParagraph {
   headingLevel: number | null;
   align: DocxAlign;
   indentLeft: number;
+  indentRight?: number;
   firstLineIndent?: number;
   tabs?: DocxTabStop[];
   spaceBefore: number;
   spaceAfter: number;
+  shading?: string;
+  borders?: DocxParagraphBorders;
   listMarker?: string;
   pageBreakBefore?: boolean;
   defaultFontSize?: number;
@@ -147,6 +172,19 @@ export interface DocxStyleDef {
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  underlineStyle?: string;
+  underlineColor?: string;
+  strike?: boolean;
+  doubleStrike?: boolean;
+  highlight?: string;
+  shading?: string;
+  emphasisMark?: string;
+  outline?: boolean;
+  charSpacingPt?: number;
+  charScalePct?: number;
+  positionPt?: number;
+  textBorder?: DocxBorderEdge;
   color?: string;
   fontFamily?: string;
   vertAlign?: "superscript" | "subscript";
@@ -154,9 +192,12 @@ export interface DocxStyleDef {
   smallCaps?: boolean;
   align?: DocxAlign;
   indentLeft?: number;
+  indentRight?: number;
   firstLineIndent?: number;
   spaceBefore?: number;
   spaceAfter?: number;
+  paraShading?: string;
+  paraBorders?: DocxParagraphBorders;
   numId?: string;
   ilvl?: number;
   basedOn?: string;

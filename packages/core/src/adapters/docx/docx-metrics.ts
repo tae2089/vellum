@@ -171,20 +171,23 @@ function estimateFallbackCharWidth(ch: string, effSize: number): number {
   return effSize * (ASCII_WIDTH_FACTORS.get(ch) ?? 0.56);
 }
 
-/** Measures rendered run text width using Canvas when available, or proportional ASCII/CJK metrics (#674). */
+/** Measures rendered run text width using Canvas when available, or proportional ASCII/CJK metrics (#674, #1583). */
 export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   const clean = text.replaceAll("\n", "");
   if (!clean) return 0;
   const display = getRunDisplayText(clean, style);
   const effSize = getEffectiveFontSize(style);
+  const scale = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
+  const spacingExtra = style.charSpacingPt ? display.length * style.charSpacingPt : 0;
   const canvasWidth = measureWithCanvas(display, style, effSize);
-  if (canvasWidth !== null) return canvasWidth;
+  if (canvasWidth !== null) return Math.max(0, canvasWidth * scale + spacingExtra);
 
   let width = 0;
   for (const ch of display) {
     width += ch === "\t" ? effSize * 1.6 : estimateFallbackCharWidth(ch, effSize);
   }
-  return style.bold ? width * 1.05 : width;
+  const base = style.bold ? width * 1.05 : width;
+  return Math.max(0, base * scale + spacingExtra);
 }
 
 function leaderCharFor(leader: DocxTabStop["leader"]): string {

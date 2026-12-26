@@ -1,3 +1,4 @@
+import { parseExtraRunProps, parseParagraphBorders, parseShadingFill } from "./docx-style-props.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -46,6 +47,28 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),
+    ...parseExtraRunProps(rPr),
+  };
+}
+
+function parseParaIndents(pPr: string): Partial<DocxStyleDef> {
+  const leftNum = parseIntAttr(pPr, "w:ind", "w:left");
+  const startNum = parseIntAttr(pPr, "w:ind", "w:start");
+  const rightNum = parseIntAttr(pPr, "w:ind", "w:right");
+  const endNum = parseIntAttr(pPr, "w:ind", "w:end");
+  const resolvedLeft = Number.isFinite(leftNum) ? leftNum : startNum;
+  const resolvedRight = Number.isFinite(rightNum) ? rightNum : endNum;
+  const firstNum = parseIntAttr(pPr, "w:ind", "w:firstLine");
+  const hangNum = parseIntAttr(pPr, "w:ind", "w:hanging");
+  const firstLineIndent = Number.isFinite(firstNum)
+    ? firstNum / 20
+    : Number.isFinite(hangNum)
+      ? -hangNum / 20
+      : undefined;
+  return {
+    ...(Number.isFinite(resolvedLeft) ? { indentLeft: resolvedLeft / 20 } : {}),
+    ...(Number.isFinite(resolvedRight) ? { indentRight: resolvedRight / 20 } : {}),
+    ...(firstLineIndent !== undefined ? { firstLineIndent } : {}),
   };
 }
 
@@ -54,25 +77,20 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
   const align = parseAlign(jcBlock ? getXmlAttr(jcBlock.header, "w:val") : null);
   const beforeNum = parseIntAttr(pPr, "w:spacing", "w:before");
   const afterNum = parseIntAttr(pPr, "w:spacing", "w:after");
-  const leftNum = parseIntAttr(pPr, "w:ind", "w:left");
-  const firstNum = parseIntAttr(pPr, "w:ind", "w:firstLine");
-  const hangNum = parseIntAttr(pPr, "w:ind", "w:hanging");
-  const firstLineIndent = Number.isFinite(firstNum)
-    ? firstNum / 20
-    : Number.isFinite(hangNum)
-      ? -hangNum / 20
-      : undefined;
   const numPr = matchTagBlocks(pPr, "w:numPr")[0]?.body;
   const numId = numPr
     ? getXmlAttr(matchTagBlocks(numPr, "w:numId")[0]?.header ?? "", "w:val")
     : null;
   const ilvlNum = numPr ? parseIntAttr(numPr, "w:ilvl", "w:val") : Number.NaN;
+  const paraShading = parseShadingFill(pPr);
+  const paraBorders = parseParagraphBorders(pPr);
   return {
     ...(align ? { align } : {}),
     ...(Number.isFinite(beforeNum) ? { spaceBefore: beforeNum / 20 } : {}),
     ...(Number.isFinite(afterNum) ? { spaceAfter: afterNum / 20 } : {}),
-    ...(Number.isFinite(leftNum) ? { indentLeft: leftNum / 20 } : {}),
-    ...(firstLineIndent !== undefined ? { firstLineIndent } : {}),
+    ...parseParaIndents(pPr),
+    ...(paraShading ? { paraShading } : {}),
+    ...(paraBorders ? { paraBorders } : {}),
     ...(numId ? { numId } : {}),
     ...(Number.isFinite(ilvlNum) && ilvlNum >= 0 ? { ilvl: ilvlNum } : {}),
   };
