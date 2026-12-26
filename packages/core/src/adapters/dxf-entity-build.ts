@@ -82,19 +82,45 @@ export function buildDimensionItems(
   }
   const hasDef = f.hasPt3 && f.hasPt4;
   if (!hasDef) return [];
-  const items: RawDxfItem[] = [];
+  const dimType = f.flags & 0x07;
   const p1x = f.x3;
   const p1y = f.y3;
   const p2x = f.x4;
   const p2y = f.y4;
-  const dimY = Math.abs(f.y1) > 1e-6 || Math.abs(f.x1) > 1e-6 ? f.y1 : p1y;
-  const dist = Math.hypot(p2x - p1x, p2y - p1y);
-  items.push(withMeta({ kind: "line" as const, x1: p1x, y1: p1y, x2: p1x, y2: dimY }));
-  items.push(withMeta({ kind: "line" as const, x1: p2x, y1: p2y, x2: p2x, y2: dimY }));
-  items.push(withMeta({ kind: "line" as const, x1: p1x, y1: dimY, x2: p2x, y2: dimY }));
-  const label = f.text && f.text !== "<>" ? cleanMtext(f.text) : dist.toFixed(dist < 10 ? 2 : 1);
-  const tx = f.hasPt2 ? f.x2 : (p1x + p2x) / 2;
-  const ty = f.hasPt2 ? f.y2 : dimY;
+  let ux = 1;
+  let uy = 0;
+  if (dimType === 0) {
+    const theta = (f.startDeg * Math.PI) / 180;
+    ux = Math.cos(theta);
+    uy = Math.sin(theta);
+  } else if (dimType === 1) {
+    const len = Math.hypot(p2x - p1x, p2y - p1y);
+    if (!(len > 1e-9)) return [];
+    ux = (p2x - p1x) / len;
+    uy = (p2y - p1y) / len;
+  } else {
+    // Non-linear dimension without a prebuilt block: emit nothing so parser warns (#1192).
+    return [];
+  }
+  const hasDefPt = Math.abs(f.x1) > 1e-6 || Math.abs(f.y1) > 1e-6;
+  const defX = hasDefPt ? f.x1 : p1x;
+  const defY = hasDefPt ? f.y1 : p1y;
+  const d1 = (p1x - defX) * ux + (p1y - defY) * uy;
+  const d2 = (p2x - defX) * ux + (p2y - defY) * uy;
+  const q1x = defX + d1 * ux;
+  const q1y = defY + d1 * uy;
+  const q2x = defX + d2 * ux;
+  const q2y = defY + d2 * uy;
+  const dist = Math.abs(d2 - d1);
+  const items: RawDxfItem[] = [
+    withMeta({ kind: "line" as const, x1: p1x, y1: p1y, x2: q1x, y2: q1y }),
+    withMeta({ kind: "line" as const, x1: p2x, y1: p2y, x2: q2x, y2: q2y }),
+    withMeta({ kind: "line" as const, x1: q1x, y1: q1y, x2: q2x, y2: q2y }),
+  ];
+  const formatted = dist.toFixed(dist < 10 ? 2 : 1);
+  const label = f.text ? cleanMtext(f.text.replaceAll("<>", formatted)) : formatted;
+  const tx = f.hasPt2 ? f.x2 : (q1x + q2x) / 2;
+  const ty = f.hasPt2 ? f.y2 : (q1y + q2y) / 2;
   items.push(
     withMeta({
       kind: "text" as const,

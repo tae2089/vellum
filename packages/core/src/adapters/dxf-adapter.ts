@@ -99,6 +99,37 @@ export function cullDxfEntities(
   return out;
 }
 
+function estimateTextWidth(e: Extract<DxfEntity, { kind: "text" }>): number {
+  let units = 0;
+  for (let i = 0; i < e.text.length; i++) {
+    units += e.text.charCodeAt(i) > 0x7f ? 1.05 : 0.72;
+  }
+  return Math.max(e.height, units * e.height);
+}
+
+function expandTextBounds(
+  e: Extract<DxfEntity, { kind: "text" }>,
+  expand: (x: number, y: number) => void,
+): void {
+  const w = estimateTextWidth(e);
+  const h = Math.max(e.height, 1e-6);
+  const x0 = e.hAlign === 1 || e.hAlign === 4 ? -w / 2 : e.hAlign === 2 ? -w : 0;
+  const x1 = x0 + w;
+  const y0 = e.vAlign === 3 ? -h : e.vAlign === 2 ? -h / 2 : 0;
+  const y1 = y0 + h;
+  const rad = ((e.rotationDeg ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  for (const [lx, ly] of [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ] as const) {
+    expand(e.x + lx * cos - ly * sin, e.y + lx * sin + ly * cos);
+  }
+}
+
 function computeDxfBounds(entities: readonly DxfEntity[]) {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -124,7 +155,7 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
     } else if (e.kind === "lwpolyline") {
       for (const p of e.points) expand(p.x, p.y);
     } else {
-      expand(e.x, e.y);
+      expandTextBounds(e, expand);
     }
   }
   if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
