@@ -28,6 +28,16 @@ const ANNOTATION_TYPES = new Set<WorkerRequest["type"]>([
   "exportAnnotationsJson",
 ]);
 
+/** Replacing the store can remove all previous marks even if the import count is zero. */
+export function changedAnnotations(request: WorkerRequest, response: WorkerResponse): boolean {
+  if (!response.ok) return false;
+  if (response.type === "addAnnotation") return true;
+  if (response.type === "importXfdf") {
+    return response.count > 0 || (request.type === "importXfdf" && request.mode === "replace");
+  }
+  return "changed" in response && response.changed;
+}
+
 function safeDocPages(runtime: PdfiumRuntime) {
   try {
     return runtime.requireDoc().pages;

@@ -320,7 +320,7 @@ export class VellumEngine {
 
   async saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array> {
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
-    return this.edits.save(fn.call(adapter, o), o?.includeAnnotations);
+    return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
     const { signPdfBytes } = await import("./pdf-signing.js");

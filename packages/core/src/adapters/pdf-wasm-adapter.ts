@@ -309,9 +309,8 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.editPages((worker) => worker.mergeDocument(bytes, fileName));
   }
 
-  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    this.ensureLoaded();
-    return this.workerClient.saveDocument(options);
+  saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    return this.edit((worker) => worker.saveDocument(options));
   }
 
   async getFormFields(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]> {
