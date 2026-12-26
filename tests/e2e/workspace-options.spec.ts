@@ -19,6 +19,7 @@ const restricted = {
   trustedRootFingerprints: ["ab".repeat(32)],
   hideAddressHeaders: true,
   genericDownloadNames: true,
+  genericPrintTitle: true,
   disableContextMenu: true,
   disableForms: true,
   disableTextSelection: true,
@@ -37,6 +38,7 @@ const updated = {
   trustedRootFingerprints: ["cd".repeat(32)],
   hideAddressHeaders: false,
   genericDownloadNames: false,
+  genericPrintTitle: false,
   disableContextMenu: false,
   disableForms: false,
   disableTextSelection: false,
@@ -116,6 +118,7 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
       trustedRootFingerprints: viewer.trustedRootFingerprints ?? null,
       hideAddressHeaders: viewer.hideAddressHeaders,
       genericDownloadNames: viewer.genericDownloadNames,
+      genericPrintTitle: viewer.genericPrintTitle,
       disableContextMenu: viewer.disableContextMenu,
       disableForms: viewer.disableForms,
       disableTextSelection: viewer.disableTextSelection,
@@ -140,6 +143,7 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
     trustedRootFingerprints: null,
     hideAddressHeaders: false,
     genericDownloadNames: false,
+    genericPrintTitle: false,
     disableContextMenu: false,
     disableForms: false,
     disableTextSelection: false,
@@ -209,23 +213,23 @@ for (const [framework, url] of [
   ["React", "/"],
   ["Vue", "http://localhost:5174/"],
 ] as const) {
-  test(`${framework} updates download names in both panes before the next render (#1170)`, async ({
+  test(`${framework} updates download names and print titles before either pane renders (#1170 #1228)`, async ({
     page,
   }) => {
     const { ws, close } = await mount(page, url, { splitMode: true });
     try {
-      const changes = await ws.evaluate((el) => {
+      const immediate = await ws.evaluate((el) => {
         const host = el as VellumWorkspaceElement;
         const panes = [host.getViewerElement("primary"), host.getViewerElement("secondary")];
-        return [true, false].map((enabled) => {
-          host.genericDownloadNames = enabled;
-          return panes.map((viewer) => viewer?.genericDownloadNames);
-        });
+        for (const key of ["genericDownloadNames", "genericPrintTitle"] as const) {
+          for (const enabled of [true, false]) {
+            host[key] = enabled;
+            if (panes.some((viewer) => viewer?.[key] !== enabled)) return false;
+          }
+        }
+        return true;
       });
-      expect(changes).toEqual([
-        [true, true],
-        [false, false],
-      ]);
+      expect(immediate).toBe(true);
     } finally {
       await close();
     }

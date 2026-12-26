@@ -102,7 +102,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onFitPage: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
-  onPrint: (trigger: HTMLButtonElement) => void;
+  onPrint: (trigger: HTMLButtonElement, genericPrintTitle?: boolean) => void;
   onToggleTheme: () => void;
   onSearchQueryChange: (query: string) => void;
   onToggleWholeWord: () => void;

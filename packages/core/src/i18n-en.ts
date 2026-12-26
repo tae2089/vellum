@@ -92,6 +92,7 @@ export const enMessages: VellumMessages = {
     fitWidth: "Fit Width",
     rotate: "Rotate",
     print: "Print",
+    genericPrintTitle: "Document",
     dark: "Dark",
     light: "Light",
     page: "Page",

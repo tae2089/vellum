@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { mockPrinting, type PrintSnapshot } from "./mock-printing";
 import { replaceDocument } from "./replace-document";
 
 export const buttons = {
@@ -19,34 +20,6 @@ export const outputs = {
   print: ["print:2"],
   xfdf: ["xfdf", "xfdf-ready"],
 };
-
-async function mockPrinting(page: Page) {
-  await page.addInitScript(() => {
-    const stub = (target: Window) => {
-      target.print = () => {
-        const images = target.document.querySelectorAll('.print-page img[src^="data:image/png"]');
-        window.top?.dispatchEvent(new CustomEvent("test-print", { detail: images.length }));
-      };
-    };
-    stub(window);
-    // The print controller obtains a new about:blank frame synchronously. Replace its
-    // print function at that point too, before it can dispatch a native print request.
-    const descriptor = Object.getOwnPropertyDescriptor(
-      HTMLIFrameElement.prototype,
-      "contentWindow",
-    );
-    const getWindow = descriptor?.get;
-    if (!getWindow) throw new Error("Missing iframe window accessor");
-    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-      ...descriptor,
-      get(this: HTMLIFrameElement) {
-        const frame = getWindow.call(this);
-        if (frame && this.getAttribute("aria-hidden") === "true") stub(frame);
-        return frame;
-      },
-    });
-  });
-}
 
 function observeExports(viewer: Locator) {
   return viewer.evaluateHandle((el) => {
@@ -73,9 +46,10 @@ function observeExports(viewer: Locator) {
       const { xfdf } = (event as CustomEvent<{ xfdf: string }>).detail;
       log.push(xfdf.includes("<xfdf") ? "xfdf-ready" : "invalid-xfdf");
     });
-    window.addEventListener("test-print", (event) =>
-      log.push(`print:${(event as CustomEvent).detail}`),
-    );
+    window.addEventListener("test-print", (event) => {
+      const { sources } = (event as CustomEvent<PrintSnapshot>).detail;
+      log.push(`print:${sources.filter((src) => src.startsWith("data:image/png")).length}`);
+    });
     host.addEventListener("viewer-error", () => log.push("viewer-error"));
 
     // Count attempted operations as well as completed exports, without replacing the worker.

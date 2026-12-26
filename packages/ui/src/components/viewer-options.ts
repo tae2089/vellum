@@ -23,6 +23,7 @@ export abstract class ViewerOptionsElement extends LitElement {
   allowedAdapters?: readonly string[];
   private linkDomains?: readonly string[];
   private genericNames = false;
+  private genericTitle = false;
   protected syncViewerOption?(update: (viewer: ViewerOptionsElement) => void): void;
   @property({ attribute: "allowed-link-domains", converter: readOptionList })
   get allowedLinkDomains(): readonly string[] | undefined {
@@ -42,6 +43,16 @@ export abstract class ViewerOptionsElement extends LitElement {
     this.genericNames = value;
     this.syncViewerOption?.((viewer) => {
       viewer.genericDownloadNames = value;
+    });
+  }
+  @property({ type: Boolean, attribute: "generic-print-title" })
+  get genericPrintTitle(): boolean {
+    return this.genericTitle;
+  }
+  set genericPrintTitle(value: boolean) {
+    this.genericTitle = value;
+    this.syncViewerOption?.((viewer) => {
+      viewer.genericPrintTitle = value;
     });
   }
   @property({ attribute: "disabled-elements", converter: (value) => readOptionList(value) ?? [] })

@@ -67,6 +67,7 @@ function fixture() {
     ownerDocument: { defaultView: frame },
     isConnected: true,
     locale: "ko",
+    genericPrintTitle: true,
     respectPermissions: true,
     getEngine: () => engine,
     getLoadEpoch: () => epoch,
@@ -149,7 +150,10 @@ describe("v1 sandbox frame (#1155, #1166)", () => {
       "document-saved",
     ]);
     expect(viewer.saveDocument.mock.calls).toEqual([[], []]);
-    expect(printDocument).toHaveBeenCalledExactlyOnceWith(engine);
+    expect(printDocument).toHaveBeenCalledExactlyOnceWith(engine, {
+      genericPrintTitle: true,
+      locale: "ko",
+    });
     const saved = replies[2];
     if (saved.type !== "document-saved") throw new Error("Expected a save response");
     expect(saved.requestId).toBe("save");

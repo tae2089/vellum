@@ -44,6 +44,7 @@ describe.each(["primary", "secondary"] as const)("workspace %s viewer (#1535)", 
       disabledElements: ["annotations", "sidebar"],
       hideAddressHeaders: true,
       genericDownloadNames: true,
+      genericPrintTitle: true,
       currentUser: "Reviewer",
       restrictToOwnAuthor: true,
       disableForms: true,
@@ -53,6 +54,7 @@ describe.each(["primary", "secondary"] as const)("workspace %s viewer (#1535)", 
     } satisfies Partial<VellumWorkspaceElement>;
     const defaults = bindings(host, pane);
     expect(defaults.genericDownloadNames).toBe(false);
+    expect(defaults.genericPrintTitle).toBe(false);
     for (const key of Object.keys(options) as (keyof typeof options)[]) {
       expect(defaults).toHaveProperty(key, viewer[key]);
       Object.assign(host, { [key]: options[key] });

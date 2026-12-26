@@ -35,6 +35,7 @@ export interface VellumUiMessages {
   fitWidth: string;
   rotate: string;
   print: string;
+  genericPrintTitle: string;
   dark: string;
   light: string;
   page: string;

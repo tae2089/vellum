@@ -55,7 +55,8 @@ export class ViewerExports implements ReactiveController {
       trigger: HTMLButtonElement,
       send: (include: boolean, generic: boolean) => void,
     ) => {
-      const generic = this.host.genericDownloadNames;
+      const generic =
+        action === "print" ? this.host.genericPrintTitle : this.host.genericDownloadNames;
       void this.check(props, action, trigger, (include) => send(include, generic)).catch((error) =>
         dispatchOperationError(this.host, error),
       );
@@ -68,7 +69,8 @@ export class ViewerExports implements ReactiveController {
         run("save", b, (include, generic) => props.onEncryptSave?.(opts, b, include, generic));
       },
       onFlattenPdf: (b) => run("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
-      onPrint: (b) => run("print", b, () => props.onPrint(b)),
+      onPrint: (b) =>
+        run("print", b, (_, generic) => props.onPrint(b, generic || this.host.genericPrintTitle)),
       onExtractPage: (page, b) =>
         run("extract", b, (_, generic) => props.onExtractPage(page, b, generic)),
       onExportXfdf: (b) => run("xfdf", b, () => props.onExportXfdf(b)),

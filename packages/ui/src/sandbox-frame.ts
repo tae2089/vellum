@@ -170,12 +170,17 @@ export function installSandboxFrame(viewer: VellumViewerElement, hostOrigin: str
     const target = active;
     if (!target) throw failure(viewer);
     const { engine } = target;
+    const genericPrintTitle = viewer.genericPrintTitle;
     const { check, doc, includeAnnotations } = await prepareExport(target);
     check();
     if (request.type === "print-request") {
       if (!resolveEffectiveUiPermissions(doc, viewer.respectPermissions).canPrint)
         throw failure(viewer);
-      if (!(await printDocumentHighDpi(engine))) throw failure(viewer);
+      const printed = await printDocumentHighDpi(engine, {
+        genericPrintTitle: genericPrintTitle || viewer.genericPrintTitle,
+        locale: viewer.locale,
+      });
+      if (!printed) throw failure(viewer);
       return; // v1 has no print acknowledgement.
     }
     const saved = includeAnnotations

@@ -5,6 +5,7 @@ import { enMessages, koMessages, type VellumUiMessages } from "../src/i18n.js";
 const PROTECTION_KEYS = [
   "signedSaveConfirm",
   "savePdf",
+  "genericPrintTitle",
   "reconnectEditsLost",
   "workspaceSaveFailed",
   "workspaceAnnotationsFailed",
@@ -96,6 +97,11 @@ describe("Document protection messages (#1103)", () => {
 
   it.each(PROTECTION_KEYS)("checks ko/en presence and placeholders for %s", (key) => {
     expect(checkMessage(key, koMessages.ui, enMessages.ui)).toEqual([]);
+  });
+
+  it("uses fixed print titles without inserting document information (#1228)", () => {
+    expect(koMessages.ui.genericPrintTitle).toBe("문서");
+    expect(enMessages.ui.genericPrintTitle).toBe("Document");
   });
 
   it("explains why editing stopped and that the original PDF is unchanged (#1403)", () => {
