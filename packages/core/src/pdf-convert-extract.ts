@@ -19,6 +19,14 @@ import {
   wrapRunsToWidth,
 } from "./pdf-convert-text.js";
 import { concatBytes } from "./pdf-crypto.js";
+import {
+  COVER_BASELINE,
+  COVER_FONT_SIZE,
+  COVER_LINE_STEP,
+  COVER_MARGIN,
+  type PortfolioFileEntry,
+  portfolioCoverPages,
+} from "./pdf-portfolio-cover.js";
 import { encodePdfTextString, encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
 export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg };
@@ -34,12 +42,7 @@ export interface PdfGenerateOptions {
   allowAsciiFallback?: boolean;
 }
 
-export interface PortfolioFileEntry {
-  fileName: string;
-  mimeType: string;
-  description?: string;
-  bytes: Uint8Array;
-}
+export type { PortfolioFileEntry };
 
 function escapePdfLit(s: string): string {
   return s.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
@@ -319,23 +322,10 @@ export function createPdfPortfolio(
     const fontId = addText(
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     );
-    const coverLines = [
-      escapeAsciiFallback(coverTitle),
-      ...files.map(
-        (f, i) => `${i + 1}. ${escapeAsciiFallback(f.fileName)} (${f.bytes.byteLength} B)`,
-      ),
-    ];
-    const lineStep = 18;
-    const linesPerPage = Math.max(1, Math.floor((720 - 54) / lineStep));
-    const chunks: string[][] = [];
-    for (let i = 0; i < coverLines.length; i += linesPerPage) {
-      chunks.push(coverLines.slice(i, i + linesPerPage));
-    }
-    if (chunks.length === 0) chunks.push([escapeAsciiFallback(coverTitle)]);
-    const contentIds = chunks.map((pageLines) => {
-      const ops = ["BT /F1 14 Tf 54 720 Td"];
+    const contentIds = portfolioCoverPages(coverTitle, files).map((pageLines) => {
+      const ops = [`BT /F1 ${COVER_FONT_SIZE} Tf ${COVER_MARGIN} ${COVER_BASELINE} Td`];
       pageLines.forEach((line, idx) => {
-        if (idx > 0) ops.push(`0 -${lineStep} Td`);
+        if (idx > 0) ops.push(`0 -${COVER_LINE_STEP} Td`);
         ops.push(`(${escapePdfLit(line)}) Tj`);
       });
       ops.push("ET");
