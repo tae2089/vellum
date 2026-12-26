@@ -223,6 +223,8 @@ Set `respectPermissions` in React or Vue, or add the `respect-permissions` attri
 
 These restrictions are advisory. Enforce authorization on your server. The UI allows operations when permission metadata is unavailable or the document was opened as an owner. The standard PDF loader reads the metadata from the original bytes. A custom adapter or a streaming session without the full file may omit it. Explicit host restrictions such as `readOnly` and `disableTextSelection` remain in effect.
 
+`engine.saveDocument({ flatten: true })` now includes annotations added in Vellum. Use `{ flatten: true, includeAnnotations: false }` to flatten only annotations in the original PDF. Without flattening, SDK annotations still require `includeAnnotations: true`. Flattening skips pending redaction marks and does not remove the underlying content.
+
 With unapplied redaction marks, the viewer emits a cancelable `vellum-pending-redactions` event before a regular or encrypted save, flatten, extract, print or XFDF export. Its detail contains `count` and `action`. Call `event.preventDefault()` to stop the operation and handle the warning in your host. Otherwise the user can cancel, continue with the original content intact, or permanently apply the marks first when permitted. Programmatic SDK saves and workspace snapshots keep their existing behavior.
 
 Avoid editing the document while redactions are being applied. A concurrent edit can stop export after the Worker has already removed content. In that case, review the document and any remaining marks before trying again.

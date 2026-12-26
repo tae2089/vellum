@@ -3,10 +3,17 @@ import type { SaveDocumentOptions } from "./types.js";
 
 /** Older JavaScript clients may still request metadata removal. Never silently save in that case. */
 export function checkedSaveOptions(options?: SaveDocumentOptions): SaveDocumentOptions | undefined {
-  if (!options || !("scrubMetadata" in options)) return options;
+  if (!options || !("scrubMetadata" in options)) return withAnnotationDefaults(options);
   const { scrubMetadata, ...supported } = options;
   if (scrubMetadata === true) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Metadata removal on save is not supported.");
   }
-  return supported;
+  return withAnnotationDefaults(supported);
+}
+
+function withAnnotationDefaults(options?: SaveDocumentOptions) {
+  if (options?.flatten === true && typeof options.includeAnnotations !== "boolean") {
+    return { ...options, includeAnnotations: true };
+  }
+  return options;
 }

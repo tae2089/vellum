@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
+import { checkedSaveOptions } from "../save-options.js";
 import {
   listStoreAnnotations,
   remapStoreAnnotationsForMovePage,
@@ -278,11 +279,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "saveDocument": {
+        const options = checkedSaveOptions(request.options);
         const { pdfium, docHandle, pages } = runtime.requireDoc();
         const passthrough = resolveSignedPdfSaveBytes(
           runtime.readDocBytes(),
           runtime.isDirty(),
-          request.options,
+          options,
         );
         if (passthrough) {
           workerSelf.postMessage(
@@ -292,7 +294,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           return;
         }
         const annotations =
-          request.options?.includeAnnotations === true
+          options?.includeAnnotations === true
             ? listStoreAnnotations(runtime.requireStore().core, runtime.requireStore().storeHandle)
             : [];
         const imgs = await prepareAnnotationImages(annotations);
@@ -301,14 +303,14 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           throw new VellumError("DOCUMENT_NOT_LOADED", "PDF was reloaded while preparing images.");
         const pdfBytes = runWorkerSaveDocument(
           runtime,
-          request.options,
+          options,
           () =>
             bakeAnnotationsAndSave(
               pdfium,
               docHandle,
               pages,
               annotations,
-              request.options,
+              options,
               runtime.getPassword(),
               imgs,
             ),

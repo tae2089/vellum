@@ -132,7 +132,7 @@ export async function openPdfSaveFixture(page: Page) {
       }
 
       let pending: Promise<{ name: string; code: string } | null> | undefined;
-      const save = () => client.saveDocument({ includeAnnotations: true, flatten: true });
+      const save = () => client.saveDocument({ flatten: true });
       function waitFor(signal: string) {
         return new Promise<void>((resolve, reject) => {
           port.onmessage = ({ data }) => {

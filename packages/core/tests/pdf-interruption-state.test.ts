@@ -138,6 +138,17 @@ describe("PDF interruption state in VellumEngine (#1710)", () => {
     },
   );
 
+  it.each([
+    [{ flatten: true }, aborted],
+    [{ flatten: true, includeAnnotations: false }, unsaved],
+  ] as const)("tracks flattened annotations for %j", async (options, expected) => {
+    await annotate();
+    const saving = engine.saveDocument(options);
+    worker.finishSave();
+    await expect(saving).resolves.toEqual(pdf);
+    interrupt(expected);
+  });
+
   it("includes annotations saved immediately after the edit queue settles", async () => {
     const adding = annotate();
     await engine.getPendingEdits();
