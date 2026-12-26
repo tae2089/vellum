@@ -1,5 +1,5 @@
 import { VellumError } from "./errors.js";
-import { formatClassicXref, readPdfForRewrite } from "./pdf-classic-xref.js";
+import { buildClassicTrailer, conversionMetadata, readPdfForRewrite } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import {
   type ClassicTrailerRef,
@@ -90,7 +90,7 @@ function readClassicTrailer(pdfBytes: Uint8Array): ClassicTrailer {
   const size = Number(fields.get("Size") ?? 0);
   const rootRef = fields.get("Root") ?? "1 0 R";
   const rootNum = Number.parseInt(rootRef, 10);
-  return { size, rootRef, rootNum, prevXref, objects };
+  return { size, rootRef, rootNum, prevXref, objects, ...conversionMetadata(fields, objects) };
 }
 
 function appendIncrementalObjects(
@@ -115,11 +115,7 @@ function appendIncrementalObjects(
     generations.set(obj.id, obj.generation ?? 0);
     push(obj.bytes);
   }
-  const xrefOffset = offset;
-  let xref = formatClassicXref(offsets, generations);
-  const prevLine = trailer.prevXref >= 0 ? ` /Prev ${trailer.prevXref}` : "";
-  xref += `trailer\n<< /Size ${nextSize} /Root ${trailer.rootRef}${prevLine} >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  push(ASCII_ENC.encode(xref));
+  push(buildClassicTrailer(offsets, generations, offset, { ...trailer, size: nextSize }));
 
   const out = new Uint8Array(offset);
   let p = 0;

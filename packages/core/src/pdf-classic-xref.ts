@@ -4,7 +4,7 @@ import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
 import { resolveRewriteObjects } from "./pdf-objstm.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
-import { decodeRawLatin1, decodeTrailerTail } from "./pdf-raw-latin1.js";
+import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { resolveRewriteLengths } from "./pdf-rewrite-length.js";
 
 // Match PDFium's CPDF_Parser::kMaxObjectNumber. Object zero is reserved for
@@ -126,4 +126,57 @@ export function formatClassicXref(
     start = end;
   }
   return lines.join("");
+}
+
+export interface PdfTrailerMetadata {
+  infoRef?: string;
+  idArray?: string;
+}
+
+/** Keep the original indirect reference (including its generation) and the
+ * complete ID byte strings. Sanitization deliberately does not use this. */
+export function conversionMetadata(
+  fields: ReadonlyMap<string, string>,
+  objects: readonly ParsedIndirectObject[],
+): PdfTrailerMetadata {
+  const info = /^(\d+)\s+(\d+)\s+R$/.exec(fields.get("Info") ?? "");
+  const ids = fields.get("ID");
+  const metadata: PdfTrailerMetadata = {};
+  if (info) {
+    const id = Number(info[1]);
+    const generation = Number(info[2]);
+    if (objects.some((o) => o.objectNumber === id && o.generationNumber === generation)) {
+      metadata.infoRef = `${id} ${generation} R`;
+    }
+  }
+  if (ids?.startsWith("[") && ids.endsWith("]")) metadata.idArray = ids;
+  return metadata;
+}
+
+interface TrailerOptions extends PdfTrailerMetadata {
+  size: number;
+  rootRef: string;
+  prevXref?: number;
+}
+
+/** The ID can contain non-ASCII literal bytes, so write raw Latin-1. */
+export function buildClassicTrailer(
+  offsets: ReadonlyMap<number, number>,
+  generations: ReadonlyMap<number, number> | undefined,
+  start: number,
+  trailer: TrailerOptions,
+): Uint8Array {
+  const { size, rootRef, infoRef, idArray, prevXref } = trailer;
+  assertPdfObjectNumber(size - 1);
+  const values = [`/Size ${size}`, `/Root ${rootRef}`];
+  if (infoRef) values.push(`/Info ${infoRef}`);
+  if (idArray) values.push(`/ID ${idArray}`);
+  if (prevXref !== undefined && prevXref >= 0) values.push(`/Prev ${prevXref}`);
+  const xref = formatClassicXref(offsets, generations);
+  return encodeRawLatin1(`${xref}trailer
+<< ${values.join(" ")} >>
+startxref
+${start}
+%%EOF
+`);
 }
