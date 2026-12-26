@@ -1,5 +1,7 @@
 import { VellumError } from "./errors.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
+import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
 import type { NormalizedRect } from "./types.js";
 
 export interface PdfBoxRect {
@@ -14,35 +16,21 @@ export interface PageGeometry {
   rotate: 0 | 90 | 180 | 270;
 }
 
-function resolveKidsArrayBody(
-  pagesBody: string,
-  objMap: ReadonlyMap<number, string>,
-): string | null {
-  const inlineMatch = /\/Kids\s*\[([\s\S]*?)\]/.exec(pagesBody);
-  if (inlineMatch?.[1] !== undefined) return inlineMatch[1];
-  const refMatch = /\/Kids\s+(\d+)\s+\d+\s+R\b/.exec(pagesBody);
-  if (!refMatch?.[1]) return null;
-  const arrBody = objMap.get(Number.parseInt(refMatch[1], 10));
-  if (!arrBody) return null;
-  const bracket = /\[([\s\S]*?)\]/.exec(arrBody);
-  return bracket?.[1] ?? null;
-}
-
 function walkPageTree(
   objNum: number,
   objMap: ReadonlyMap<number, string>,
   out: number[],
-  visited: Set<number>,
+  visited: PdfTraversal,
+  depth: number,
 ): void {
-  if (visited.has(objNum)) return;
-  visited.add(objNum);
+  if (!visited.enter(objNum, depth)) return;
   const body = objMap.get(objNum);
   if (!body) return;
   if (/\/Type\s*\/Pages\b/.test(body)) {
     const kidsRaw = resolveKidsArrayBody(body, objMap);
     if (!kidsRaw) return;
     for (const child of pdfReferenceNumbers(kidsRaw)) {
-      walkPageTree(child, objMap, out, visited);
+      walkPageTree(child, objMap, out, visited, depth + 1);
     }
     return;
   }
@@ -61,9 +49,9 @@ export function resolveOrderedPageObjNums(
 ): number[] {
   const out: number[] = [];
   const rootBody = objMap.get(rootObjNum) ?? "";
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R/.exec(rootBody)?.[1];
+  const pagesRef = resolvePagesRoot(rootBody);
   if (pagesRef) {
-    walkPageTree(Number.parseInt(pagesRef, 10), objMap, out, new Set());
+    walkPageTree(pagesRef, objMap, out, new PdfTraversal(), 1);
     if (out.length === 0) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
@@ -113,11 +101,12 @@ export function resolvePageGeometry(
   let cropBox: PdfBoxRect | null = null;
   let mediaBox: PdfBoxRect | null = null;
   let rotate: (0 | 90 | 180 | 270) | null = null;
-  const visited = new Set<number>();
+  const visited = new PdfTraversal();
+  let depth = 1;
   let cur: number | null = pageObjNum;
-  while (cur !== null && !visited.has(cur)) {
-    visited.add(cur);
-    const body: string = objMap.get(cur) ?? "";
+  while (cur !== null && visited.enter(cur, depth)) {
+    depth++;
+    const body: string = stripPdfComments(objMap.get(cur) ?? "");
     if (cropBox === null) cropBox = parseBoxFromDict(body, "CropBox");
     if (mediaBox === null) mediaBox = parseBoxFromDict(body, "MediaBox");
     if (rotate === null) {

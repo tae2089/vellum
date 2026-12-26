@@ -329,3 +329,9 @@ A list can contain up to 256 attachments. Direct calls throw `PDF_ATTACHMENT_LIM
 The SDK returns each active layer once, in order of first reference. It accepts up to 256 distinct layers. Duplicated references do not count toward that limit. If the limit is exceeded, `extractPdfLayers(bytes, { onWarning })` calls the optional handler once with `{ code: "PDF_LAYER_LIMIT_EXCEEDED", limit: 256 }` and returns an empty array. The two Worker metadata APIs set `pdfLayerLimitExceeded: true` in this case.
 
 The viewer keeps the document's visibility settings, continues to display attachments and replaces layer controls with a warning. A partial list would make it possible for a bulk change to alter hidden layers the user cannot see.
+
+### PDF structure depth (#1332)
+
+Page editing, form coordinates, searchable PDF output, attachment trees and transparency or color conversion accept up to 64 levels per traversal. Count the first node and the leaf. For example, a page tree with a root `/Pages` and one direct child `/Page` has depth two. The parent chain used for inherited geometry has the same limit in reverse. An indirect array holding the children does not add a page level. Repeated references within a traversal are skipped.
+
+Handle `PDF_STRUCTURE_LIMIT_EXCEEDED` on direct calls or the viewer's `viewer-error` event when listing attachments. The SDK stops the affected operation, preserves the original bytes and returns no partial output. Use a document with fewer nested levels to retry.

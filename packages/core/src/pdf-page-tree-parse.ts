@@ -214,7 +214,8 @@ export function resolveArrayInner(
   if (!indirect?.[1]) return null;
   const targetBody = objMap.get(Number.parseInt(indirect[1], 10));
   if (!targetBody) return null;
-  const trimmed = targetBody.trim();
+  const body = targetBody.trim();
+  const trimmed = body.startsWith("%") ? stripPdfComments(body).trimStart() : body;
   if (trimmed.startsWith("[")) {
     const arr = extractBalancedArrayInner(trimmed, 0);
     return arr ? arr.inner : null;

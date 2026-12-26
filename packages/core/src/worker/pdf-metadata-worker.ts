@@ -82,7 +82,9 @@ scope.onmessage = async (event) => {
   } catch (error) {
     if (
       error instanceof VellumError &&
-      (error.code === "PDF_DATA_LIMIT_EXCEEDED" || error.code === "PDF_ATTACHMENT_LIMIT_EXCEEDED")
+      (error.code === "PDF_STRUCTURE_LIMIT_EXCEEDED" ||
+        error.code === "PDF_DATA_LIMIT_EXCEEDED" ||
+        error.code === "PDF_ATTACHMENT_LIMIT_EXCEEDED")
     ) {
       scope.postMessage({ kind: "error", code: error.code, details: error.details });
     } else {

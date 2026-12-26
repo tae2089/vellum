@@ -19,7 +19,8 @@ import {
   stripPdfComments,
 } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { pdfReferenceStrings } from "./pdf-reference-scan.js";
+import { pdfReferenceNumbers, pdfReferenceStrings } from "./pdf-reference-scan.js";
+import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
 
 export type { PdfBoxTuple };
 export type PdfPageRotation = 0 | 90 | 180 | 270;
@@ -134,11 +135,10 @@ function walkPageTree(
   pagesRootNum: number,
 ): EditablePageEntry[] {
   const pages: EditablePageEntry[] = [];
-  const seen = new Set<number>();
+  const seen = new PdfTraversal();
 
-  const walk = (objNum: number, inherited: InheritedTreeState) => {
-    if (seen.has(objNum)) return;
-    seen.add(objNum);
+  const walk = (objNum: number, inherited: InheritedTreeState, depth = 1) => {
+    if (!seen.enter(objNum, depth)) return;
     const dict = objMap.get(objNum);
     if (!dict) return;
     const mediaBox = parseBoxEntry(dict, "MediaBox", objMap) ?? inherited.mediaBox;
@@ -162,9 +162,8 @@ function walkPageTree(
       rotate,
       inheritedResources: resources,
     };
-    for (const ref of resolveIndirectArrayRefs(dict, "Kids", objMap) ?? []) {
-      const id = Number.parseInt(ref, 10);
-      if (Number.isFinite(id)) walk(id, nextInherited);
+    for (const id of pdfReferenceNumbers(resolveKidsArrayBody(dict, objMap) ?? "")) {
+      walk(id, nextInherited, depth + 1);
     }
   };
 
@@ -215,8 +214,8 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: catalog object ${trailer.rootNum} is not directly accessible.`,
     );
   }
-  const pagesRef = /\/Pages\s+(\d+)\s+\d+\s+R\b/.exec(stripPdfComments(rootDict))?.[1];
-  const pages = pagesRef ? walkPageTree(objMap, Number.parseInt(pagesRef, 10)) : [];
+  const pagesRef = resolvePagesRoot(rootDict);
+  const pages = pagesRef ? walkPageTree(objMap, pagesRef) : [];
   if (pages.length === 0) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",

@@ -41,6 +41,8 @@ export const koMessages: VellumMessages = {
     PDF_ATTACHMENT_LIMIT_EXCEEDED: "첨부파일이 256개를 초과해 목록을 표시할 수 없습니다.",
     PDF_METADATA_FAILED:
       "PDF 레이어와 첨부 파일을 읽을 수 없습니다. 문서 본문은 계속 볼 수 있습니다.",
+    PDF_STRUCTURE_LIMIT_EXCEEDED:
+      "PDF 구조가 너무 깊어 작업을 중단했습니다. 원본 파일은 변경되지 않았습니다.",
     PDF_DATA_LIMIT_EXCEEDED:
       "PDF 객체 또는 XFA 양식 데이터가 처리 한도를 넘어 작업을 중단했습니다.",
     HWP_PAGE_LIMIT:

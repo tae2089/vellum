@@ -6,9 +6,11 @@ import {
   type PdfObjectMap,
 } from "./pdf-attachment-values.js";
 import { skipPdfValue } from "./pdf-dict-strip.js";
+import { skipSpaceOrComments } from "./pdf-object-bounds.js";
+import { checkPdfDepth, PdfTraversal } from "./pdf-traversal.js";
 
 /** PDF name-tree keys can themselves contain spaces, brackets or reference-like text. */
-function* arrayItems(array: string): Generator<string> {
+export function* attachmentArrayItems(array: string): Generator<string> {
   if (!array.startsWith("[")) return;
   let index = 1;
   while (index < array.length - 1) {
@@ -38,26 +40,27 @@ export function* linkedFileSpecs(
   const fields = attachmentCatalog(bytes, objects);
   if (!fields) return;
 
-  const queue: Array<{ branch: Branch; raw: string }> = [];
-  const visited = new Set<string>();
+  const queue: Array<{ branch: Branch; raw: string; depth: number }> = [];
+  const traversal = new PdfTraversal();
   const files = new Set<number>();
   let inlineIndex = 0;
   const value = (raw?: string) => attachmentValue(raw, objects);
-  const items = (raw?: string) => arrayItems(value(raw));
+  const items = (raw?: string) => attachmentArrayItems(value(raw));
 
-  function enqueue(branch: Branch, raw?: string) {
+  function enqueue(branch: Branch, raw: string | undefined, depth: number) {
     if (!raw) return;
     const ref = attachmentReference(raw, objects);
     if (ref) {
-      const key = `${branch}:${ref.objectNumber}`;
-      if (visited.has(key)) return;
-      visited.add(key);
+      if (!traversal.enter(`${branch}:${ref.objectNumber}`, depth)) return;
+    } else {
+      if (!raw.startsWith("<<") && !raw.startsWith("[")) return;
+      checkPdfDepth(depth);
     }
-    queue.push({ branch, raw });
+    queue.push({ branch, raw, depth });
   }
 
-  function enqueueArray(branch: Branch, raw?: string) {
-    for (const child of items(raw)) enqueue(branch, child);
+  function enqueueArray(branch: Branch, raw: string | undefined, depth: number) {
+    for (const child of items(raw)) enqueue(branch, child, depth);
   }
 
   function* file(raw?: string) {
@@ -76,59 +79,70 @@ export function* linkedFileSpecs(
     for (const entry of items(dict.get("AF"))) yield* file(entry);
   }
 
-  function* names(dict: Fields) {
+  function* names(dict: Fields, depth: number) {
     let key = true;
     for (const item of items(dict.get("Names"))) {
       if (!key) yield* file(item);
       key = !key;
     }
-    enqueueArray("names", dict.get("Kids"));
+    enqueueArray("names", dict.get("Kids"), depth + 1);
   }
 
-  function enqueueXObjects(dict: Fields) {
+  function enqueueXObjects(dict: Fields, depth: number) {
     const resources = attachmentFields(value(dict.get("Resources")));
     const external = attachmentFields(value(resources.get("XObject")));
-    for (const child of external.values()) enqueue("xobject", child);
+    for (const child of external.values()) enqueue("xobject", child, depth);
   }
 
-  function* visit(branch: Branch, raw: string) {
+  function enqueueStructureKid(raw: string | undefined, depth: number) {
+    if (!raw) return;
+    // /K arrays store siblings at one level. Numeric marked-content IDs are
+    // not child nodes, even when indirect. Resolve the kind before charging depth.
+    const bytes = attachmentReference(raw, objects)?.bodyBytes;
+    const first = bytes ? bytes[skipSpaceOrComments(bytes, 0)] : raw.charCodeAt(0);
+    if (first === 0x5b) enqueue("structure", raw, depth);
+    if (first === 0x3c) enqueue("structure", raw, depth + 1);
+  }
+
+  function* visit(branch: Branch, raw: string, depth: number) {
     const body = value(raw);
     if (branch === "structure" && body.startsWith("[")) {
-      for (const kid of arrayItems(body)) enqueue("structure", kid);
+      for (const kid of attachmentArrayItems(body)) enqueueStructureKid(kid, depth);
       return;
     }
     const dict = attachmentFields(body);
     if (branch === "names") {
-      yield* names(dict);
+      yield* names(dict, depth);
       return;
     }
     yield* associated(dict);
     switch (branch) {
       case "pages":
-        enqueueArray("pages", dict.get("Kids"));
-        enqueueArray("annotation", dict.get("Annots"));
-        enqueueXObjects(dict);
+        enqueueArray("pages", dict.get("Kids"), depth + 1);
+        // Annotations and Form XObjects are not levels of the page tree.
+        enqueueArray("annotation", dict.get("Annots"), 1);
+        enqueueXObjects(dict, 1);
         break;
       case "xobject":
-        enqueueXObjects(dict);
+        enqueueXObjects(dict, depth + 1);
         break;
       case "annotation":
         if (dict.get("Subtype") === "/FileAttachment") yield* file(dict.get("FS"));
         break;
       case "structure":
-        enqueue("structure", dict.get("K"));
+        enqueueStructureKid(dict.get("K"), depth);
         break;
     }
   }
 
   const nameDict = attachmentFields(value(fields.get("Names")));
-  enqueue("names", nameDict.get("EmbeddedFiles"));
-  enqueue("pages", fields.get("Pages"));
-  enqueue("structure", fields.get("StructTreeRoot"));
+  enqueue("names", nameDict.get("EmbeddedFiles"), 1);
+  enqueue("pages", fields.get("Pages"), 1);
+  enqueue("structure", fields.get("StructTreeRoot"), 1);
   yield* associated(fields);
 
   // An iterative walk also handles repeated Kids and cyclic indirect references.
-  for (const { branch, raw } of queue) {
-    yield* visit(branch, raw);
+  for (const { branch, raw, depth } of queue) {
+    yield* visit(branch, raw, depth);
   }
 }
