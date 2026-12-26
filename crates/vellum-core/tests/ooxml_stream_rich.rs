@@ -42,3 +42,39 @@ fn parses_hyperlinks_ins_del_page_breaks_and_omath() {
     assert!(json.contains("\"imageRefs\""));
     assert!(json.contains("\"kind\":\"pageBreak\""));
 }
+
+#[test]
+fn parses_docx_stream_formatting_tables_and_images() {
+    let xml = r#"<w:document><w:body>
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr>
+        <w:r><w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="1E293B"/></w:rPr><w:t>제목 한글</w:t></w:r>
+        <w:r><w:drawing><a:blip r:embed="rId5"/></w:drawing></w:r>
+      </w:p>
+      <w:tbl><w:tr><w:tc><w:p><w:r><w:t>셀A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>셀B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    </w:body></w:document>"#;
+    let doc = parse_docx_stream_xml("sample.docx", xml).expect("docx");
+    assert_eq!(doc.blocks.len(), 2);
+    match &doc.blocks[0] {
+        DocxStreamBlock::Paragraph {
+            runs,
+            heading_level,
+            align,
+            image_refs,
+        } => {
+            assert_eq!(*heading_level, Some(1));
+            assert_eq!(align, "center");
+            assert_eq!(runs[0].text, "제목 한글");
+            assert!(runs[0].style.bold);
+            assert_eq!(runs[0].style.font_size, Some(16.0));
+            assert_eq!(runs[0].style.color.as_deref(), Some("#1E293B"));
+            assert_eq!(image_refs, &vec!["rId5".to_string()]);
+        }
+        other => panic!("expected paragraph, got {other:?}"),
+    }
+    assert_eq!(
+        doc.blocks[1],
+        DocxStreamBlock::Table {
+            rows: vec![vec!["셀A".to_string(), "셀B".to_string()]]
+        }
+    );
+}
