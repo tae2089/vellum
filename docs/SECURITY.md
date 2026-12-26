@@ -10,6 +10,19 @@ This guide documents Vellum's defense-in-depth security model for rendering untr
 Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self';
 ```
 
+### Office runtime assets
+
+DOCX, PPTX and XLSX check `assetsPath` against the same origin policy as PDF, HWP and
+`preloadVellum()`. A disallowed origin fails the load with `WASM_LOAD_FAILED` before
+Worker initialization. Use `allowedAssetOrigins` to allow a specific HTTPS origin.
+
+For Office, `VellumEngine` accepts optional SHA-256 hex digests in `assetIntegrity`
+under `vellum_core.wasm` and `vellum_core.mjs`. Only files with configured digests
+are checked. The Office Worker compiles the verified binary and imports a verified
+module from a temporary blob URL when the module digest is set. If the Worker CSP
+disallows that import, or a check fails, Office keeps its built-in JavaScript parser.
+The JavaScript parser also handles requests during warm-up and on WebKit.
+
 ## 2. Document Internal Resource & SSRF Blocking
 
 - Embedded resources inside parsed documents (SVG, DOCX, PPTX, XFA, EML, glTF) are validated by `isAllowedInlineDocumentResource()` — only inline `data:image/{png,jpeg,webp};base64,...` is allowed.

@@ -17,12 +17,14 @@ export function snapshotEngineLoad(
   const {
     allowedAdapters,
     allowedAssetOrigins,
+    assetIntegrity,
     trustedRootFingerprints,
     hideAddressHeaders,
     ...rest
   } = config;
   const options: EngineOptions = rest;
   if (password !== undefined) options.password = password;
+  if (assetIntegrity !== undefined) options.assetIntegrity = { ...assetIntegrity };
   if (allowedAdapters !== undefined) options.allowedAdapters = allowedAdapters.slice();
   if (allowedAssetOrigins !== undefined) options.allowedAssetOrigins = allowedAssetOrigins.slice();
   if (trustedRootFingerprints !== undefined)
