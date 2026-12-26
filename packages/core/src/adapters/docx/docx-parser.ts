@@ -17,7 +17,12 @@ import {
   extractShapeFromRun,
   parseFootnotesXml,
 } from "./docx-notes.js";
-import { type DocxNumberingMap, parseNumbering, resolveDocxListMarker } from "./docx-numbering.js";
+import {
+  type DocxNumberingMap,
+  parseNumbering,
+  resolveDocxListIndent,
+  resolveDocxListMarker,
+} from "./docx-numbering.js";
 import {
   type ParagraphSegment,
   parseSingleRunBody,
@@ -187,6 +192,13 @@ function buildParagraphMeta(
     styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
   const jc = matchTagBlocks(pPr, "w:jc")[0];
   const tabs = parseTabStops(pPr);
+  const boxProps = parseParagraphBoxProps(pPr, styleDef);
+  const hasExplicitLeft = /w:(?:left|start)\s*=/i.test(
+    matchTagBlocks(pPr, "w:ind")[0]?.header ?? "",
+  );
+  const listIndent = !hasExplicitLeft
+    ? resolveDocxListIndent(pPr, styleDef, ctx.numbering)
+    : undefined;
   return {
     styleDef,
     meta: {
@@ -195,7 +207,8 @@ function buildParagraphMeta(
       align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
-      ...parseParagraphBoxProps(pPr, styleDef),
+      ...boxProps,
+      indentLeft: listIndent ?? boxProps.indentLeft,
       ...parseParaFlowFlags(pPr, styleDef),
       firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
       ...(tabs ? { tabs } : {}),
@@ -276,6 +289,14 @@ function collectDocxImagePaths(blocks: DocxBlock[]): string[] {
   });
 }
 
+function resolvePageBackground(docXml: string, settingsXml: string): string | undefined {
+  const bgColorRaw = getXmlAttr(matchTagBlocks(docXml, "w:background")[0]?.header ?? "", "w:color");
+  const showBg = settingsXml
+    ? resolveToggle(settingsXml, "w:displayBackgroundShape", false)
+    : false;
+  return showBg && bgColorRaw && /^[0-9a-fA-F]{6}$/.test(bgColorRaw) ? `#${bgColorRaw}` : undefined;
+}
+
 export async function parseDocxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -346,13 +367,16 @@ export async function parseDocxArchive(
   const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];
   const loadHf = (tag: "w:headerReference" | "w:footerReference") =>
     readDocxHeaderFooterSet(bytes, byName, bodyXml, settingsXml, rels, tag, budget);
+  const firstSetup = sections[0]?.pageSetup;
   const [fallbackH, fallbackF] = await Promise.all([
-    sections[0]?.pageSetup.headers ?? loadHf("w:headerReference"),
-    sections[0]?.pageSetup.footers ?? loadHf("w:footerReference"),
+    firstSetup?.headers ?? loadHf("w:headerReference"),
+    firstSetup?.footers ?? loadHf("w:footerReference"),
   ]);
+  const pageBackground = resolvePageBackground(docXml, settingsXml);
   return {
     title: fileName || "DOCX Document",
     pageSetup: firstPageSetup,
+    ...(pageBackground ? { pageBackground } : {}),
     blocks,
     headerText: fallbackH.defaultText,
     footerText: fallbackF.defaultText,
@@ -360,6 +384,12 @@ export async function parseDocxArchive(
     footers: fallbackF,
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
+    ...buildOptionalDocxParts(footnotesXml, endnotesXml, warnings),
+  };
+}
+
+function buildOptionalDocxParts(footnotesXml: string, endnotesXml: string, warnings: string[]) {
+  return {
     ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
     ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),

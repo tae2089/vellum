@@ -1,5 +1,6 @@
 import type { OutlineItem } from "../../types.js";
 import {
+  applyPageVerticalAlign,
   createEmptyDocxPage,
   layoutParagraphIntoLines,
   pushDocxChartBlock,
@@ -57,6 +58,7 @@ interface LayoutState {
   sectionTopY: number;
   sectionMaxY: number;
   sectionPageNumber: number;
+  displayPageNumber: number;
   floatBottomY: number;
   floatReserveWidth: number;
   dropCapBottomY: number;
@@ -85,10 +87,13 @@ function advanceFlow(st: LayoutState): void {
   startNewPage(st);
 }
 
-function startNewPage(st: LayoutState, resetSectionPage = false): void {
+function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStart?: number): void {
   st.sectionPageNumber = resetSectionPage ? 1 : st.sectionPageNumber + 1;
+  st.displayPageNumber =
+    nextDisplayStart !== undefined ? nextDisplayStart : st.displayPageNumber + 1;
   st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, st.pageSetup);
   st.current.sectionPageNumber = st.sectionPageNumber;
+  st.current.displayPageNumber = st.displayPageNumber;
   st.curTexts = [];
   st.textCursor.value = 0;
   st.pages.push(st.current);
@@ -277,7 +282,14 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.floatBottomY = 0;
   st.floatReserveWidth = 0;
   if (!brk.continuous || !sameSize) {
-    startNewPage(st, true);
+    const nextParity = st.pages.length + 1;
+    if (
+      (brk.sectionType === "oddPage" && nextParity % 2 === 0) ||
+      (brk.sectionType === "evenPage" && nextParity % 2 === 1)
+    ) {
+      startNewPage(st, false);
+    }
+    startNewPage(st, true, next.pageNumberStart);
   } else {
     if (st.y <= st.marginTop) st.current.pageSetup = next;
     st.y = Math.max(st.y, st.sectionMaxY);
@@ -335,7 +347,9 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const columnGap = columnCount > 1 ? 18 : 0;
   const columnWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
   const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
+  const startNum = doc.pageSetup.pageNumberStart ?? 1;
   firstPage.sectionPageNumber = 1;
+  firstPage.displayPageNumber = startNum;
   const firstTexts: string[] = [];
   const st: LayoutState = {
     pages: [firstPage],
@@ -360,6 +374,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     sectionTopY: marginTop,
     sectionMaxY: marginTop,
     sectionPageNumber: 1,
+    displayPageNumber: startNum,
     floatBottomY: 0,
     floatReserveWidth: 0,
     dropCapBottomY: 0,
@@ -371,6 +386,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     if (blk) dispatchDocxBlock(st, blk, doc.blocks[i - 1], doc.blocks[i + 1]);
   }
 
+  for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("");

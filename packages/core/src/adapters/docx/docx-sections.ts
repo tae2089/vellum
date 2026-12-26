@@ -21,6 +21,7 @@ export interface ParsedDocxSection {
   pageSetup: DocxPageSetup;
   sectPrXml?: string;
   continuous?: boolean;
+  sectionType?: string;
 }
 
 function flattenSectionBlocks(sections: ParsedDocxSection[]): DocxBlock[] {
@@ -33,11 +34,27 @@ function flattenSectionBlocks(sections: ParsedDocxSection[]): DocxBlock[] {
         kind: "sectionBreak",
         pageSetup: sec.pageSetup,
         ...(sec.continuous ? { continuous: true } : {}),
+        ...(sec.sectionType ? { sectionType: sec.sectionType } : {}),
       });
     }
     blocks.push(...sec.blocks);
   }
   return blocks;
+}
+
+function toParsedSection(
+  blocks: DocxBlock[],
+  sectPr: DocxPageSetup & { sectionType?: string },
+  sectPrXml?: string,
+): ParsedDocxSection {
+  const { sectionType, ...pageSetup } = sectPr;
+  return {
+    blocks,
+    pageSetup,
+    ...(sectPrXml !== undefined ? { sectPrXml } : {}),
+    ...(sectionType === "continuous" ? { continuous: true } : {}),
+    ...(sectionType ? { sectionType } : {}),
+  };
 }
 
 /** Splits DOCX body XML into sections preserving per-section page size, margins, and orientation. */
@@ -64,13 +81,7 @@ export function parseBodySections(
         throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX blocks exceed ${DOCX_MAX_BLOCKS}.`);
       }
       if (sectPr) {
-        const { sectionType, ...pageSetup } = sectPr;
-        sections.push({
-          blocks: currentBlocks,
-          pageSetup,
-          ...(sectPrXml !== undefined ? { sectPrXml } : {}),
-          ...(sectionType === "continuous" ? { continuous: true } : {}),
-        });
+        sections.push(toParsedSection(currentBlocks, sectPr, sectPrXml));
         currentBlocks = [];
       }
     }
@@ -83,15 +94,10 @@ export function parseBodySections(
     cursor = tbl.end;
   }
   if (cursor < bodyXml.length) parseSegment(bodyXml.slice(cursor));
-  const { sectionType, ...lastPageSetup } = finalSetup;
   if (currentBlocks.length > 0 || sections.length === 0) {
-    sections.push({
-      blocks: currentBlocks,
-      pageSetup: lastPageSetup,
-      ...(finalSectPrXml !== undefined ? { sectPrXml: finalSectPrXml } : {}),
-      ...(sectionType === "continuous" ? { continuous: true } : {}),
-    });
+    sections.push(toParsedSection(currentBlocks, finalSetup, finalSectPrXml));
   }
+  const { sectionType: _ignored, ...lastPageSetup } = finalSetup;
   return {
     blocks: flattenSectionBlocks(sections),
     firstPageSetup: sections[0]?.pageSetup ?? lastPageSetup,

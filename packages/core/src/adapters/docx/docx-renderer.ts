@@ -1,7 +1,7 @@
 import type { RenderOptions } from "../../types.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
-import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
+import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
@@ -61,6 +61,61 @@ function drawStyledLine(
   ctx.restore();
 }
 
+function drawHeaderFooterLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  align: "left" | "center" | "right" | "justify",
+  ps: DocxParsedDocument["pageSetup"],
+  pageWidth: number,
+  startY: number,
+): void {
+  const lines = text.split("\n").filter((l) => l.length > 0);
+  if (lines.length === 0) return;
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
+  const x =
+    align === "center"
+      ? pageWidth / 2
+      : align === "right"
+        ? pageWidth - ps.marginRight
+        : ps.marginLeft;
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i] ?? "", x, startY + i * 12);
+  }
+  ctx.textAlign = prevAlign;
+}
+
+function drawPageBorders(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  ps: DocxParsedDocument["pageSetup"],
+): void {
+  const b = ps.pageBorders;
+  if (!b) return;
+  const pad = 12;
+  const x1 = pad;
+  const y1 = pad;
+  const x2 = page.width - pad;
+  const y2 = page.height - pad;
+  const edges: Array<[typeof b.top, number, number, number, number]> = [
+    [b.top, x1, y1, x2, y1],
+    [b.bottom, x1, y2, x2, y2],
+    [b.left, x1, y1, x1, y2],
+    [b.right, x2, y1, x2, y2],
+  ];
+  ctx.save();
+  for (const [edge, ax, ay, bx, by] of edges) {
+    if (!edge) continue;
+    ctx.strokeStyle = edge.color;
+    ctx.lineWidth = edge.sizePt;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawHeaderFooter(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
@@ -68,29 +123,46 @@ function drawHeaderFooter(
   totalPages: number,
 ): void {
   const ps = page.pageSetup ?? doc.pageSetup;
-  const pageNo = page.pageIndex + 1;
+  const pageNo = page.displayPageNumber ?? page.pageIndex + 1;
   const secPageNo = page.sectionPageNumber ?? pageNo;
-  const header = resolveHeaderFooterForPage(
+  const header = resolveHeaderFooterEntryForPage(
     ps.headers ?? doc.headers,
     doc.headerText,
     pageNo,
     totalPages,
     secPageNo,
+    ps.pageNumberFormat,
   );
-  const footer = resolveHeaderFooterForPage(
+  const footer = resolveHeaderFooterEntryForPage(
     ps.footers ?? doc.footers,
     doc.footerText,
     pageNo,
     totalPages,
     secPageNo,
+    ps.pageNumberFormat,
   );
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
-  if (header) {
-    ctx.fillText(header, ps.marginLeft, Math.max(16, ps.marginTop * 0.4));
+  if (header.text) {
+    drawHeaderFooterLines(
+      ctx,
+      header.text,
+      header.align,
+      ps,
+      page.width,
+      Math.max(16, ps.marginTop * 0.4),
+    );
   }
-  if (footer) {
-    ctx.fillText(footer, ps.marginLeft, page.height - Math.max(24, ps.marginBottom * 0.5));
+  if (footer.text) {
+    const fLines = footer.text.split("\n").filter((l) => l.length > 0).length;
+    drawHeaderFooterLines(
+      ctx,
+      footer.text,
+      footer.align,
+      ps,
+      page.width,
+      page.height - Math.max(24, ps.marginBottom * 0.5) - Math.max(0, fLines - 1) * 12,
+    );
   }
 }
 async function getCachedBitmap(
@@ -202,7 +274,7 @@ export async function renderDocxPageToCanvas(
   );
 
   ctx.save();
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = doc.pageBackground ?? "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
@@ -210,6 +282,7 @@ export async function renderDocxPageToCanvas(
   ctx.translate(-page.width / 2, -page.height / 2);
   ctx.textBaseline = "top";
 
+  drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawHeaderFooter(ctx, page, doc, totalPages);
   drawPageLayers(ctx, page, fontOptions);
 

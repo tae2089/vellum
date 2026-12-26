@@ -1,3 +1,4 @@
+import { formatNumValue } from "./docx-numbering-fmt.js";
 import type { DocxStyleDef } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
@@ -6,211 +7,13 @@ export interface DocxNumLevel {
   numFmt: string;
   lvlText: string;
   start: number;
+  abstractNumId?: string;
+  hasStartOverride?: boolean;
+  indentLeft?: number;
 }
 
 export type DocxNumberingMap = Map<string, DocxNumLevel>;
-
-const GANADA = ["가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타", "파", "하"];
-const CHOSUNG = [
-  "ㄱ",
-  "ㄴ",
-  "ㄷ",
-  "ㄹ",
-  "ㅁ",
-  "ㅂ",
-  "ㅅ",
-  "ㅇ",
-  "ㅈ",
-  "ㅊ",
-  "ㅋ",
-  "ㅌ",
-  "ㅍ",
-  "ㅎ",
-];
-const KOREAN_DIGITS = ["", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];
-const HANJA_DIGITS = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-const HANJA_TENS = ["", "十", "百", "千"];
-const HEAVENLY_STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
-const EARTHLY_BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
-const CIRCLED = [
-  "①",
-  "②",
-  "③",
-  "④",
-  "⑤",
-  "⑥",
-  "⑦",
-  "⑧",
-  "⑨",
-  "⑩",
-  "⑪",
-  "⑫",
-  "⑬",
-  "⑭",
-  "⑮",
-  "⑯",
-  "⑰",
-  "⑱",
-  "⑲",
-  "⑳",
-];
-
-function toRoman(num: number): string {
-  if (num <= 0 || num >= 4000) return String(num);
-  const pairs: Array<[number, string]> = [
-    [1000, "M"],
-    [900, "CM"],
-    [500, "D"],
-    [400, "CD"],
-    [100, "C"],
-    [90, "XC"],
-    [50, "L"],
-    [40, "XL"],
-    [10, "X"],
-    [9, "IX"],
-    [5, "V"],
-    [4, "IV"],
-    [1, "I"],
-  ];
-  let rem = num;
-  let out = "";
-  for (const [val, sym] of pairs) {
-    while (rem >= val) {
-      out += sym;
-      rem -= val;
-    }
-  }
-  return out;
-}
-
-function toAlpha(num: number): string {
-  if (num <= 0) return String(num);
-  let n = num;
-  let out = "";
-  while (n > 0) {
-    n -= 1;
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26);
-  }
-  return out;
-}
-
-function toKoreanSino(num: number): string {
-  if (num <= 0 || num >= 100) return String(num);
-  const tens = Math.floor(num / 10);
-  const ones = num % 10;
-  const tensPart = tens === 0 ? "" : tens === 1 ? "십" : `${KOREAN_DIGITS[tens] ?? ""}십`;
-  return `${tensPart}${KOREAN_DIGITS[ones] ?? ""}`;
-}
-
-function formatFromTable(value: number, table: string[]): string {
-  if (value >= 1 && value <= table.length) return table[value - 1] ?? String(value);
-  return String(value);
-}
-
-function toOrdinal(value: number): string {
-  const abs = Math.abs(value);
-  const mod100 = abs % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${value}th`;
-  switch (abs % 10) {
-    case 1:
-      return `${value}st`;
-    case 2:
-      return `${value}nd`;
-    case 3:
-      return `${value}rd`;
-    default:
-      return `${value}th`;
-  }
-}
-
-function toFullWidthDecimal(value: number): string {
-  return String(value).replace(/[0-9]/g, (d) =>
-    String.fromCharCode(0xff10 + Number.parseInt(d, 10)),
-  );
-}
-
-function toIdeographDigital(value: number): string {
-  return String(value).replace(/[0-9]/g, (d) => HANJA_DIGITS[Number.parseInt(d, 10)] ?? d);
-}
-
-function toChineseCounting(value: number): string {
-  if (value === 0) return "〇";
-  if (value < 0 || value >= 10000) return String(value);
-  let rem = value;
-  let out = "";
-  const units = [1000, 100, 10, 1];
-  for (let i = 0; i < units.length; i++) {
-    const unit = units[i] ?? 1;
-    const digit = Math.floor(rem / unit);
-    rem %= unit;
-    if (digit === 0) continue;
-    const place = HANJA_TENS[3 - i] ?? "";
-    const digitChar = unit === 10 && digit === 1 && out === "" ? "" : (HANJA_DIGITS[digit] ?? "");
-    out += `${digitChar}${place}`;
-  }
-  return out;
-}
-
-function pushUniqueWarning(warnings: string[] | undefined, msg: string): void {
-  if (warnings && !warnings.includes(msg)) warnings.push(msg);
-}
-
-/** Formats a 1-based list counter according to OOXML `w:numFmt` values. */
-export function formatNumValue(value: number, numFmt: string, warnings?: string[]): string {
-  switch (numFmt) {
-    case "decimal":
-      return String(value);
-    case "decimalZero":
-      return String(value).padStart(2, "0");
-    case "ordinal":
-      return toOrdinal(value);
-    case "decimalFullWidth":
-    case "decimalFullWidth2":
-      return toFullWidthDecimal(value);
-    case "chineseCounting":
-    case "chineseCountingThousand":
-    case "japaneseCounting":
-      return toChineseCounting(value);
-    case "ideographDigital":
-    case "koreanDigital2":
-      return toIdeographDigital(value);
-    case "ideographTraditional":
-      return formatFromTable(value, HEAVENLY_STEMS);
-    case "ideographZodiac":
-      return formatFromTable(value, EARTHLY_BRANCHES);
-    case "upperRoman":
-      return toRoman(value);
-    case "lowerRoman":
-      return toRoman(value).toLowerCase();
-    case "upperLetter":
-      return toAlpha(value);
-    case "lowerLetter":
-      return toAlpha(value).toLowerCase();
-    case "ganada":
-    case "hangul":
-      return formatFromTable(value, GANADA);
-    case "chosung":
-      return formatFromTable(value, CHOSUNG);
-    case "koreanCounting":
-    case "koreanLegal":
-    case "koreanDigital":
-      return toKoreanSino(value);
-    case "decimalEnclosedCircle":
-    case "circledNumber":
-      return formatFromTable(value, CIRCLED);
-    case "bullet":
-      return "•";
-    case "none":
-      return "";
-    default:
-      pushUniqueWarning(
-        warnings,
-        `Unsupported DOCX list number format "${numFmt}" — falling back to decimal.`,
-      );
-      return String(value);
-  }
-}
+export { formatNumValue };
 
 function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const ilvlRaw = Number.parseInt(getXmlAttr(header, "w:ilvl") ?? "0", 10);
@@ -226,7 +29,20 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   );
   const start = Number.isFinite(startRaw) ? startRaw : 1;
   const defaultLvlText = numFmt === "bullet" ? "•" : `%${ilvl + 1}.`;
-  return { ilvl, numFmt, lvlText: rawText ?? defaultLvlText, start };
+  const pPrXml = matchTagBlocks(lvlBody, "w:pPr")[0]?.body ?? "";
+  const indHdr = matchTagBlocks(pPrXml, "w:ind")[0]?.header ?? "";
+  const leftRaw = Number.parseInt(
+    getXmlAttr(indHdr, "w:left") ?? getXmlAttr(indHdr, "w:start") ?? "",
+    10,
+  );
+  const indentLeft = Number.isFinite(leftRaw) && leftRaw >= 0 ? leftRaw / 20 : undefined;
+  return {
+    ilvl,
+    numFmt,
+    lvlText: rawText ?? defaultLvlText,
+    start,
+    ...(indentLeft !== undefined ? { indentLeft } : {}),
+  };
 }
 
 function parseAbstractLevels(absBody: string): Map<number, DocxNumLevel> {
@@ -266,7 +82,7 @@ function applyLevelOverrides(
         lvlText: `%${ilvl + 1}.`,
         start: 1,
       };
-      merged.set(ilvl, { ...existing, start: startVal });
+      merged.set(ilvl, { ...existing, start: startVal, hasStartOverride: true });
     }
   }
   return merged;
@@ -285,20 +101,31 @@ export function parseNumbering(xml: string): DocxNumberingMap {
     const absRef = matchTagBlocks(num.body, "w:abstractNumId")[0];
     const absId = absRef ? getXmlAttr(absRef.header, "w:val") : null;
     const baseLevels = numId && absId ? abstracts.get(absId) : undefined;
-    if (!numId || !baseLevels) continue;
+    if (!numId || !absId || !baseLevels) continue;
     const resolved = applyLevelOverrides(num.body, baseLevels);
-    for (const [ilvl, def] of resolved) numMap.set(`${numId}:${ilvl}`, def);
+    for (const [ilvl, def] of resolved) {
+      numMap.set(`${numId}:${ilvl}`, { ...def, abstractNumId: absId });
+    }
     const root = resolved.get(0);
-    if (root) numMap.set(numId, root);
+    if (root) numMap.set(numId, { ...root, abstractNumId: absId });
   }
   return numMap;
 }
 
-function resetDeeperCounters(counters: Map<string, number>, numId: string, ilvl: number): void {
-  const prefix = `${numId}:`;
+function resetDeeperCounters(
+  counters: Map<string, number>,
+  numId: string,
+  ilvl: number,
+  abstractNumId?: string,
+): void {
+  const prefixes = [`${numId}:`];
+  if (abstractNumId) prefixes.push(`abs:${abstractNumId}:`);
   for (const key of counters.keys()) {
-    if (key.startsWith(prefix) && Number.parseInt(key.slice(prefix.length), 10) > ilvl) {
-      counters.delete(key);
+    for (const prefix of prefixes) {
+      if (key.startsWith(prefix) && Number.parseInt(key.slice(prefix.length), 10) > ilvl) {
+        counters.delete(key);
+        break;
+      }
     }
   }
 }
@@ -345,10 +172,19 @@ export function resolveDocxListMarker(
     return isPrintableBullet(lvl.lvlText) ? lvl.lvlText : "•";
   }
 
-  resetDeeperCounters(counters, ref.numId, ref.ilvl);
-  const key = `${ref.numId}:${ref.ilvl}`;
-  const current = counters.has(key) ? (counters.get(key) ?? lvl.start) + 1 : lvl.start;
-  counters.set(key, current);
+  resetDeeperCounters(
+    counters,
+    ref.numId,
+    ref.ilvl,
+    lvl.hasStartOverride ? undefined : lvl.abstractNumId,
+  );
+  const sharedKey =
+    !lvl.hasStartOverride && lvl.abstractNumId
+      ? `abs:${lvl.abstractNumId}:${ref.ilvl}`
+      : `${ref.numId}:${ref.ilvl}`;
+  const current = counters.has(sharedKey) ? (counters.get(sharedKey) ?? lvl.start) + 1 : lvl.start;
+  counters.set(sharedKey, current);
+  counters.set(`${ref.numId}:${ref.ilvl}`, current);
 
   return lvl.lvlText.replace(/%([1-9])/g, (_m, digit: string) => {
     const targetLvl = Number.parseInt(digit, 10) - 1;
@@ -358,7 +194,24 @@ export function resolveDocxListMarker(
       lvlText: "",
       start: 1,
     };
-    const val = counters.get(`${ref.numId}:${targetLvl}`) ?? def.start;
+    const tKey =
+      !def.hasStartOverride && def.abstractNumId
+        ? `abs:${def.abstractNumId}:${targetLvl}`
+        : `${ref.numId}:${targetLvl}`;
+    const val = counters.get(tKey) ?? counters.get(`${ref.numId}:${targetLvl}`) ?? def.start;
     return formatNumValue(val, def.numFmt, warnings);
   });
+}
+
+/** Resolves effective list left indent from numbering level definitions (#1466). */
+export function resolveDocxListIndent(
+  pPr: string,
+  styleDef: DocxStyleDef | undefined,
+  numbering: DocxNumberingMap,
+): number | undefined {
+  const ref = extractNumPr(pPr, styleDef);
+  if (!ref) return undefined;
+  const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
+  if (lvl?.indentLeft !== undefined) return lvl.indentLeft;
+  return ref.ilvl > 0 ? ref.ilvl * 18 : undefined;
 }

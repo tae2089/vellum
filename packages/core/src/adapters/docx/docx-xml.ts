@@ -221,6 +221,42 @@ export function parseComments(xml: string): DocxComment[] {
   return comments;
 }
 
+function parsePageBordersXml(sectBody: string): DocxPageSetup["pageBorders"] | undefined {
+  const pgBdrXml = matchTagBlocks(sectBody, "w:pgBorders")[0]?.body;
+  if (!pgBdrXml) return undefined;
+  const top = parseBorderEdge(pgBdrXml, "w:top");
+  const bottom = parseBorderEdge(pgBdrXml, "w:bottom");
+  const left = parseBorderEdge(pgBdrXml, "w:left");
+  const right = parseBorderEdge(pgBdrXml, "w:right");
+  if (!top && !bottom && !left && !right) return undefined;
+  return {
+    ...(top ? { top } : {}),
+    ...(bottom ? { bottom } : {}),
+    ...(left ? { left } : {}),
+    ...(right ? { right } : {}),
+  };
+}
+
+function parseSectPrExtras(sectBody: string): Partial<DocxPageSetup> {
+  const pgNumBlock = matchTagBlocks(sectBody, "w:pgNumType")[0];
+  const pgStartRaw = pgNumBlock
+    ? Number.parseInt(getXmlAttr(pgNumBlock.header, "w:start") ?? "", 10)
+    : Number.NaN;
+  const pgFmt = pgNumBlock ? (getXmlAttr(pgNumBlock.header, "w:fmt") ?? undefined) : undefined;
+  const vaRaw = getXmlAttr(
+    matchTagBlocks(sectBody, "w:vAlign")[0]?.header ?? "",
+    "w:val",
+  )?.toLowerCase();
+  const vAlign = vaRaw === "center" || vaRaw === "bottom" || vaRaw === "top" ? vaRaw : undefined;
+  const pageBorders = parsePageBordersXml(sectBody);
+  return {
+    ...(Number.isFinite(pgStartRaw) && pgStartRaw > 0 ? { pageNumberStart: pgStartRaw } : {}),
+    ...(pgFmt ? { pageNumberFormat: pgFmt } : {}),
+    ...(vAlign ? { vAlign } : {}),
+    ...(pageBorders ? { pageBorders } : {}),
+  };
+}
+
 export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionType?: string } {
   const pgSz = matchTagBlocks(sectBody, "w:pgSz")[0];
   const pgMar = matchTagBlocks(sectBody, "w:pgMar")[0];
@@ -247,6 +283,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
+    ...parseSectPrExtras(sectBody),
     ...(sectionType ? { sectionType } : {}),
   };
 }
@@ -309,7 +346,7 @@ function resolveVertAlign(
   return inherited;
 }
 
-import { applyExtraRunProps } from "./docx-style-props.js";
+import { applyExtraRunProps, parseBorderEdge } from "./docx-style-props.js";
 
 function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
   const fontBlock = matchTagBlocks(rPrXml, "w:rFonts")[0];

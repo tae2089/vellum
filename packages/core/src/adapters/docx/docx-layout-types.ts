@@ -66,6 +66,7 @@ export interface LayoutParagraphBox {
 export interface DocxLayoutPage {
   pageIndex: number;
   sectionPageNumber?: number;
+  displayPageNumber?: number;
   width: number;
   height: number;
   pageSetup?: DocxPageSetup;
