@@ -26,7 +26,7 @@ export interface AnnotationLayerProps {
   onSelectAnnotation: (id: string | null) => void;
   onPointerStart: (pageIndex: number, displayPoint: AnnotationPoint, pressure?: number) => void;
   onPointerMove: (displayPoint: AnnotationPoint, pressure?: number) => void;
-  onPointerEnd: () => void;
+  onPointerEnd: (cancelled?: boolean) => void;
 }
 
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
@@ -276,7 +276,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     if (target.hasPointerCapture?.(event.pointerId)) {
       target.releasePointerCapture(event.pointerId);
     }
-    props.onPointerEnd();
+    props.onPointerEnd(event.type === "pointercancel");
   };
 
   return html`

@@ -1,4 +1,5 @@
 import {
+  type Annotation,
   type AnnotationPoint,
   getMessages,
   type VellumEngine,
@@ -7,6 +8,18 @@ import {
 } from "@vellum/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { clearActiveViewerHost } from "./keyboard-controller.js";
+
+function placeAnnotation(
+  annotations: AnnotationController,
+  engine: VellumEngine,
+  annotation: Annotation,
+  emitMutation: (p: Promise<unknown>) => void,
+): void {
+  if (annotations.permissions.readOnly) return;
+  // Consume only a completed gesture. Worker completion must not reset a newer tool.
+  if (!annotations.keepSelectedTool) annotations.setTool("select");
+  emitMutation(annotations.addAnnotation(engine, annotation));
+}
 
 export function handleViewerAnnotStart(
   annotations: AnnotationController,
@@ -26,8 +39,8 @@ export function handleViewerAnnotStart(
     getMessages(locale).ui.note,
     pressure,
   );
-  if (note) emitMutation(annotations.addAnnotation(engine, note));
-  else requestUpdate();
+  if (note) placeAnnotation(annotations, engine, note, emitMutation);
+  requestUpdate();
 }
 
 export function handleViewerAnnotEnd(
@@ -37,8 +50,8 @@ export function handleViewerAnnotEnd(
   requestUpdate: () => void,
 ): void {
   const created = annotations.finishDraft();
+  if (created) placeAnnotation(annotations, engine, created, emitMutation);
   requestUpdate();
-  if (created) emitMutation(annotations.addAnnotation(engine, created));
 }
 
 export function createViewerAnnotHandlers(deps: {
@@ -63,8 +76,14 @@ export function createViewerAnnotHandlers(deps: {
         requestUpdate,
         pressure,
       ),
-    handleAnnotEnd: () =>
-      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate),
+    handleAnnotEnd: (cancelled = false) => {
+      if (cancelled) {
+        annotations.draft = null;
+        requestUpdate();
+        return;
+      }
+      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate);
+    },
   };
 }
 

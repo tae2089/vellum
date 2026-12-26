@@ -108,7 +108,7 @@ export interface ViewerShellHost {
   importXfdf: (xml: string) => Promise<number>;
   emitError: (err: unknown) => void;
   handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
-  handleAnnotPointerEnd: () => void;
+  handleAnnotPointerEnd: (cancelled?: boolean) => void;
   onJumpToAnnotation: (annot: Annotation) => void;
   onAddWatermark: () => void;
   onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;

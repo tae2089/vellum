@@ -40,7 +40,11 @@ export type ViewerUiPatch = Partial<{
 }>;
 
 export interface ViewerActionContext {
-  host: EventTarget & { locale?: VellumLocale; readonly updateComplete?: Promise<boolean> };
+  host: EventTarget & {
+    locale?: VellumLocale;
+    disableForms?: boolean;
+    readonly updateComplete?: Promise<boolean>;
+  };
   renderRoot: () => DocumentFragment | HTMLElement;
   getEngine: () => VellumEngine;
   getViewerState: () => ViewerState;
@@ -69,7 +73,7 @@ export interface ViewerActionContext {
   emitError: (err: unknown) => void;
   emitMutation: (promise: Promise<unknown>) => void;
   handleAnnotStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
-  handleAnnotEnd: () => void;
+  handleAnnotEnd: (cancelled?: boolean) => void;
   closeSignatureModal: () => void;
   toggleSignaturePanel: () => void;
   closeSignaturePanel: () => void;
@@ -190,7 +194,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
 
   return {
     onFormFieldChange: (p, a, v) => {
-      if (ctx.annotations.permissions?.readOnly) return;
+      // A focused control may emit change/blur before Lit removes the form layer's controls.
+      if (ctx.host.disableForms || ctx.annotations.permissions?.readOnly) return;
       ctx.renderer.updateFormField(p, a, v, ctx.getEngine(), ctx.emitError, () =>
         ctx.requestUpdate(),
       );

@@ -12,7 +12,8 @@ export interface PreloadVellumResult {
   cached: boolean;
 }
 
-const PRELOAD_FILES = ["pdfium.js", "pdfium.wasm", "vellum_core.mjs", "vellum_core.wasm"] as const;
+// Match pdfium-loader.ts and the binaries resolved by the two Emscripten modules.
+const PRELOAD_FILES = ["pdfium.mjs", "pdfium.wasm", "vellum_core.mjs", "vellum_core.wasm"] as const;
 
 const preloadCache = new Map<string, Promise<PreloadVellumResult>>();
 

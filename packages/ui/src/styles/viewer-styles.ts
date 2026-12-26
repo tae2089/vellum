@@ -226,8 +226,8 @@ export const viewerStyles = css`
     inset: 0;
     overflow: hidden;
     line-height: 1;
-    user-select: text;
-    -webkit-user-select: text;
+    user-select: var(--vellum-text-select, text);
+    -webkit-user-select: var(--vellum-text-select, text);
     pointer-events: auto;
   }
 
@@ -235,7 +235,7 @@ export const viewerStyles = css`
     position: absolute;
     white-space: pre;
     color: transparent;
-    cursor: text;
+    cursor: var(--vellum-text-cursor, text);
     transform-origin: 0 0;
   }
 

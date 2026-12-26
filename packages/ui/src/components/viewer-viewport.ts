@@ -24,7 +24,7 @@ export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
   onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
-  onPointerEnd: () => void;
+  onPointerEnd: (cancelled?: boolean) => void;
 }
 
 export interface ViewerViewportProps {
@@ -35,6 +35,7 @@ export interface ViewerViewportProps {
   emptyHint: string;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
+  disableForms?: boolean;
   pageLinks: Map<number, PageLink[]>;
   linkOptions?: LinkLayerOptions;
   viewMode: ViewMode;
@@ -288,6 +289,7 @@ export function renderViewerViewport(
             st.rotation,
             onFormFieldChange,
             Boolean(annotations.permissions?.readOnly),
+            props.disableForms,
           )}
           ${renderAnnotationLayer({
             pageIndex: page.pageIndex,

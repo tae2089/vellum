@@ -125,15 +125,14 @@ export const annotationStyles = css`
     pointer-events: none;
   }
 
-  .annot-redact {
-    border: 2px dashed rgba(220, 38, 38, 0.95);
-    background: rgba(220, 38, 38, 0.22);
+  .annot-redact, .annot-draft.redact {
+    border: 2px dashed var(--vellum-redaction-outline, #ef4444);
+    background: color-mix(in srgb, var(--vellum-redaction-fill, #000) 22%, transparent);
     border-radius: 2px;
   }
 
   .annot-draft.redact {
-    border: 2px dashed rgba(220, 38, 38, 0.95);
-    background: rgba(220, 38, 38, 0.28);
+    background: color-mix(in srgb, var(--vellum-redaction-fill, #000) 28%, transparent);
   }
 
   .danger-btn:not(:disabled) {
@@ -296,6 +295,7 @@ export const annotationStyles = css`
   }
 
   .form-layer {
+    display: var(--vellum-forms-display, block);
     position: absolute;
     inset: 0;
     pointer-events: none;
