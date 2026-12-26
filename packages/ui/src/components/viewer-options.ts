@@ -19,8 +19,16 @@ export abstract class ViewerOptionsElement extends LitElement {
   allowedAssetOrigins?: readonly string[];
   @property({ attribute: "allowed-adapters", converter: readOptionList })
   allowedAdapters?: readonly string[];
+  private linkDomains?: readonly string[];
+  protected onLinkDomainsChange?(): void;
   @property({ attribute: "allowed-link-domains", converter: readOptionList })
-  allowedLinkDomains?: readonly string[];
+  get allowedLinkDomains(): readonly string[] | undefined {
+    return this.linkDomains;
+  }
+  set allowedLinkDomains(value: readonly string[] | undefined) {
+    this.linkDomains = value;
+    this.onLinkDomainsChange?.();
+  }
   @property({ attribute: "disabled-elements", converter: (value) => readOptionList(value) ?? [] })
   disabledElements: string[] = [];
   @property({ type: Boolean, attribute: "hide-address-headers" }) hideAddressHeaders = false;

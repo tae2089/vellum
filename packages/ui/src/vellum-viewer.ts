@@ -11,6 +11,7 @@ import type {
   ViewerState,
 } from "@vellum/core";
 import { customElement, property, state } from "lit/decorators.js";
+import { viewerLinkOptions } from "./components/link-layer.js";
 import { ViewerOptionsElement } from "./components/viewer-options.js";
 import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
@@ -108,6 +109,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly renderer = new ViewportRenderController();
+  private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
   private readonly search = new SearchController();
@@ -358,19 +360,18 @@ export class VellumViewerElement extends ViewerOptionsElement {
     void promise.catch((err) => this.emitError(err)).finally(() => this.requestUpdate());
   }
   render() {
-    return renderViewerShell(
-      buildHostShellProps(
-        buildViewerSnapshotFromElement(this, {
-          renderer: this.renderer,
-          search: this.search,
-          annotations: this.annotations,
-          engine: this.engine,
-          uiCustomization: this.uiCustomization,
-          requestUpdate: () => this.requestUpdate(),
-        }),
-        this.shellActions,
-      ),
+    const props = buildHostShellProps(
+      buildViewerSnapshotFromElement(this, {
+        renderer: this.renderer,
+        search: this.search,
+        annotations: this.annotations,
+        engine: this.engine,
+        uiCustomization: this.uiCustomization,
+        requestUpdate: () => this.requestUpdate(),
+      }),
+      this.shellActions,
     );
+    return renderViewerShell({ ...props, linkOptions: this.linkOptions });
   }
 }
 declare global {
