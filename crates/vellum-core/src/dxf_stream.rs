@@ -1,80 +1,35 @@
-//! Single-pass streaming DXF entity parser (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `TEXT`).
+//! Single-pass streaming DXF parser supporting `BLOCKS`/`INSERT`, `LINE`, `CIRCLE`, `ARC`,
+//! `ELLIPSE`, `LWPOLYLINE`, `TEXT`/`MTEXT`, `SPLINE`, `HATCH`, and `colorIndex` (#1413).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
-
-pub const MAX_DXF_ENTITIES: usize = 200_000;
-
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum DxfStreamError {
-    #[error("DXF entity count exceeds limit ({0})")]
-    EntityLimitExceeded(usize),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DxfPoint {
-    pub x: f64,
-    pub y: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum DxfStreamEntity {
-    Line {
-        layer: String,
-        x1: f64,
-        y1: f64,
-        x2: f64,
-        y2: f64,
-    },
-    Circle {
-        layer: String,
-        cx: f64,
-        cy: f64,
-        r: f64,
-    },
-    Arc {
-        layer: String,
-        cx: f64,
-        cy: f64,
-        r: f64,
-        start_deg: f64,
-        end_deg: f64,
-    },
-    LwPolyline {
-        layer: String,
-        points: Vec<DxfPoint>,
-        closed: bool,
-    },
-    Text {
-        layer: String,
-        x: f64,
-        y: f64,
-        height: f64,
-        text: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DxfStreamDocument {
-    pub entities: Vec<DxfStreamEntity>,
-    pub layers: Vec<String>,
-    pub truncated: bool,
-}
+use crate::dxf_advanced::{DxfBlockDef, DxfInsertRef, RawDxfItem, expand_insert_items};
+use crate::dxf_hatch::HatchBuilder;
+use crate::dxf_spline::SplineBuilder;
+pub use crate::dxf_types::{
+    DxfPoint, DxfStreamDocument, DxfStreamEntity, DxfStreamError, MAX_DXF_ENTITIES,
+};
 
 #[derive(Default)]
 struct EntityBuilder {
     kind: String,
     layer: String,
+    color_index: Option<i32>,
+    name: String,
     x1: f64,
     y1: f64,
     x2: f64,
     y2: f64,
     r: f64,
+    sx: f64,
+    sy: f64,
+    has_sx: bool,
+    has_sy: bool,
+    col_count: usize,
+    row_count: usize,
+    col_spacing: f64,
+    row_spacing: f64,
     start_deg: f64,
     end_deg: f64,
     height: f64,
@@ -82,6 +37,8 @@ struct EntityBuilder {
     closed: bool,
     points: Vec<DxfPoint>,
     pending_x: Option<f64>,
+    spline: SplineBuilder,
+    hatch: HatchBuilder,
 }
 
 impl EntityBuilder {
@@ -90,11 +47,21 @@ impl EntityBuilder {
         self.kind.push_str(kind);
         self.layer.clear();
         self.layer.push('0');
+        self.color_index = None;
+        self.name.clear();
         self.x1 = 0.0;
         self.y1 = 0.0;
         self.x2 = 0.0;
         self.y2 = 0.0;
         self.r = 0.0;
+        self.sx = 1.0;
+        self.sy = 1.0;
+        self.has_sx = false;
+        self.has_sy = false;
+        self.col_count = 1;
+        self.row_count = 1;
+        self.col_spacing = 0.0;
+        self.row_spacing = 0.0;
         self.start_deg = 0.0;
         self.end_deg = 360.0;
         self.height = 10.0;
@@ -102,44 +69,34 @@ impl EntityBuilder {
         self.closed = false;
         self.points.clear();
         self.pending_x = None;
+        if kind == "SPLINE" {
+            self.spline.reset();
+        } else if kind == "HATCH" {
+            self.hatch.reset();
+        }
     }
 
     fn apply_pair(&mut self, code: i32, val: &str) {
+        if self.kind == "SPLINE" {
+            self.spline.apply_pair(code, val);
+            return;
+        }
+        if self.kind == "HATCH" {
+            self.hatch.apply_pair(code, val);
+            return;
+        }
         match code {
+            1 => self.text.push_str(val),
+            2 => self.name = val.to_string(),
             8 => {
                 self.layer.clear();
                 self.layer.push_str(if val.is_empty() { "0" } else { val });
             }
-            10 => {
-                if let Ok(v) = val.parse::<f64>() {
-                    if self.kind == "LWPOLYLINE" {
-                        self.pending_x = Some(v);
-                    } else {
-                        self.x1 = v;
-                    }
-                }
-            }
-            20 => {
-                if let Ok(v) = val.parse::<f64>() {
-                    if self.kind == "LWPOLYLINE" {
-                        if let Some(x) = self.pending_x.take() {
-                            self.points.push(DxfPoint { x, y: v });
-                        }
-                    } else {
-                        self.y1 = v;
-                    }
-                }
-            }
-            11 => {
-                if let Ok(v) = val.parse::<f64>() {
-                    self.x2 = v;
-                }
-            }
-            21 => {
-                if let Ok(v) = val.parse::<f64>() {
-                    self.y2 = v;
-                }
-            }
+            62 => self.color_index = val.parse::<i32>().ok(),
+            10 => self.apply_x1(val),
+            20 => self.apply_y1(val),
+            11 => self.x2 = val.parse().unwrap_or(self.x2),
+            21 => self.y2 = val.parse().unwrap_or(self.y2),
             40 => {
                 if let Ok(v) = val.parse::<f64>() {
                     if self.kind == "TEXT" || self.kind == "MTEXT" {
@@ -149,133 +106,251 @@ impl EntityBuilder {
                     }
                 }
             }
-            50 => {
+            41 => {
                 if let Ok(v) = val.parse::<f64>() {
-                    self.start_deg = v;
+                    self.sx = v;
+                    self.has_sx = true;
                 }
             }
-            51 => {
+            42 => {
                 if let Ok(v) = val.parse::<f64>() {
-                    self.end_deg = v;
+                    self.sy = v;
+                    self.has_sy = true;
                 }
             }
+            44 => self.col_spacing = val.parse().unwrap_or(self.col_spacing),
+            45 => self.row_spacing = val.parse().unwrap_or(self.row_spacing),
+            50 => self.start_deg = val.parse().unwrap_or(self.start_deg),
+            51 => self.end_deg = val.parse().unwrap_or(self.end_deg),
             70 => {
-                if let Ok(flags) = val.parse::<u32>() {
-                    self.closed = (flags & 1) != 0;
+                if let Ok(flags) = val.parse::<usize>() {
+                    if self.kind == "INSERT" {
+                        self.col_count = flags.max(1);
+                    } else {
+                        self.closed = (flags & 1) != 0;
+                    }
                 }
             }
-            1 => {
-                self.text.push_str(val);
+            71 if self.kind == "INSERT" => {
+                self.row_count = val.parse::<usize>().unwrap_or(1).max(1);
             }
             _ => {}
         }
     }
 
-    fn flush(&mut self) -> Option<DxfStreamEntity> {
+    fn apply_x1(&mut self, val: &str) {
+        if let Ok(v) = val.parse::<f64>() {
+            if self.kind == "LWPOLYLINE" {
+                self.pending_x = Some(v);
+            } else {
+                self.x1 = v;
+            }
+        }
+    }
+
+    fn apply_y1(&mut self, val: &str) {
+        if let Ok(v) = val.parse::<f64>() {
+            if self.kind == "LWPOLYLINE" {
+                if let Some(x) = self.pending_x.take() {
+                    self.points.push(DxfPoint { x, y: v });
+                }
+            } else {
+                self.y1 = v;
+            }
+        }
+    }
+
+    fn flush(&mut self) -> Vec<RawDxfItem> {
+        let kind = std::mem::take(&mut self.kind);
         let layer = std::mem::take(&mut self.layer);
-        let entity = match self.kind.as_str() {
-            "LINE" => Some(DxfStreamEntity::Line {
+        let color_index = self.color_index;
+        let entity = match kind.as_str() {
+            "SPLINE" => {
+                return self
+                    .spline
+                    .flush()
+                    .into_iter()
+                    .map(RawDxfItem::Entity)
+                    .collect();
+            }
+            "HATCH" => {
+                return self
+                    .hatch
+                    .flush()
+                    .into_iter()
+                    .map(RawDxfItem::Entity)
+                    .collect();
+            }
+            "LINE" => DxfStreamEntity::Line {
                 layer,
+                color_index,
                 x1: self.x1,
                 y1: self.y1,
                 x2: self.x2,
                 y2: self.y2,
-            }),
-            "CIRCLE" => Some(DxfStreamEntity::Circle {
+            },
+            "CIRCLE" => DxfStreamEntity::Circle {
                 layer,
+                color_index,
                 cx: self.x1,
                 cy: self.y1,
                 r: self.r,
-            }),
-            "ARC" => Some(DxfStreamEntity::Arc {
+            },
+            "ARC" => DxfStreamEntity::Arc {
                 layer,
+                color_index,
                 cx: self.x1,
                 cy: self.y1,
                 r: self.r,
                 start_deg: self.start_deg,
                 end_deg: self.end_deg,
-            }),
-            "LWPOLYLINE" if !self.points.is_empty() => Some(DxfStreamEntity::LwPolyline {
+            },
+            "ELLIPSE" if self.x2.hypot(self.y2) > 0.0 => DxfStreamEntity::Ellipse {
                 layer,
+                color_index,
+                cx: self.x1,
+                cy: self.y1,
+                major_x: self.x2,
+                major_y: self.y2,
+                ratio: if self.r > 0.0 { self.r } else { 1.0 },
+                start_param: if self.has_sx { self.sx } else { 0.0 },
+                end_param: if self.has_sy { self.sy } else { PI * 2.0 },
+            },
+            "LWPOLYLINE" if !self.points.is_empty() => DxfStreamEntity::LwPolyline {
+                layer,
+                color_index,
                 points: std::mem::take(&mut self.points),
                 closed: self.closed,
-            }),
-            "TEXT" | "MTEXT" if !self.text.is_empty() => Some(DxfStreamEntity::Text {
+            },
+            "TEXT" | "MTEXT" if !self.text.is_empty() => DxfStreamEntity::Text {
                 layer,
+                color_index,
                 x: self.x1,
                 y: self.y1,
                 height: self.height,
                 text: std::mem::take(&mut self.text),
-            }),
-            _ => None,
+            },
+            "INSERT" if !self.name.is_empty() => {
+                return vec![RawDxfItem::Insert(DxfInsertRef {
+                    block_name: std::mem::take(&mut self.name),
+                    layer,
+                    x: self.x1,
+                    y: self.y1,
+                    scale_x: if self.has_sx { self.sx } else { 1.0 },
+                    scale_y: if self.has_sy { self.sy } else { 1.0 },
+                    rotation_deg: self.start_deg,
+                    col_count: self.col_count,
+                    row_count: self.row_count,
+                    col_spacing: self.col_spacing,
+                    row_spacing: self.row_spacing,
+                })];
+            }
+            _ => return Vec::new(),
         };
-        self.kind.clear();
-        entity
+        vec![RawDxfItem::Entity(entity)]
     }
 }
 
-/// Streams DXF ASCII group-code pairs into typed CAD entities and sorted layer names.
+#[derive(PartialEq, Eq)]
+enum Section {
+    None,
+    Blocks,
+    Entities,
+}
+
+fn push_flushed(
+    builder: &mut EntityBuilder,
+    section: &Section,
+    cur_block: &mut Option<(String, DxfBlockDef)>,
+    raw_entities: &mut Vec<RawDxfItem>,
+) {
+    let items = builder.flush();
+    if items.is_empty() {
+        return;
+    }
+    match section {
+        Section::Blocks => {
+            if let Some((_, def)) = cur_block.as_mut() {
+                def.items.extend(items);
+            }
+        }
+        Section::Entities => raw_entities.extend(items),
+        Section::None => {}
+    }
+}
+
+/// Streams DXF ASCII group-code pairs into typed CAD entities and sorted layer names,
+/// expanding `BLOCKS`/`INSERT` references and tessellating `SPLINE` and `HATCH`.
 pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError> {
     let mut lines = input.lines();
-    let mut entities = Vec::new();
-    let mut layer_set = BTreeSet::new();
-    let mut truncated = false;
-    let mut in_entities = !input.contains("ENTITIES");
+    let mut blocks: BTreeMap<String, DxfBlockDef> = BTreeMap::new();
+    let mut raw_entities: Vec<RawDxfItem> = Vec::new();
+    let mut cur_block: Option<(String, DxfBlockDef)> = None;
+    let mut in_block_header = false;
+    let mut section = if !input.contains("ENTITIES") && !input.contains("BLOCKS") {
+        Section::Entities
+    } else {
+        Section::None
+    };
     let mut builder = EntityBuilder::default();
 
     while let Some(code_line) = lines.next() {
-        let Some(val_line) = lines.next() else {
-            break;
-        };
+        let Some(val_line) = lines.next() else { break };
         let Ok(code) = code_line.trim().parse::<i32>() else {
             continue;
         };
         let val = val_line.trim();
-        if code == 2 && val == "ENTITIES" {
-            in_entities = true;
+        if code == 2 && section == Section::None {
+            section = match val {
+                "BLOCKS" => Section::Blocks,
+                "ENTITIES" => Section::Entities,
+                _ => Section::None,
+            };
             continue;
         }
-        if !in_entities {
+        if section == Section::None {
             continue;
         }
         if code == 0 {
-            if let Some(entity) = builder.flush() {
-                if entities.len() >= MAX_DXF_ENTITIES {
-                    truncated = true;
+            push_flushed(&mut builder, &section, &mut cur_block, &mut raw_entities);
+            in_block_header = false;
+            if val == "ENDSEC" || val == "EOF" {
+                if let Some((name, def)) = cur_block.take() {
+                    blocks.insert(name, def);
+                }
+                if val == "EOF" || section == Section::Entities {
                     break;
                 }
-                let layer = match &entity {
-                    DxfStreamEntity::Line { layer, .. }
-                    | DxfStreamEntity::Circle { layer, .. }
-                    | DxfStreamEntity::Arc { layer, .. }
-                    | DxfStreamEntity::LwPolyline { layer, .. }
-                    | DxfStreamEntity::Text { layer, .. } => layer.clone(),
-                };
-                layer_set.insert(layer);
-                entities.push(entity);
+                section = Section::None;
+            } else if section == Section::Blocks && val == "BLOCK" {
+                cur_block = Some((String::new(), DxfBlockDef::default()));
+                in_block_header = true;
+            } else if section == Section::Blocks && val == "ENDBLK" {
+                if let Some((name, def)) = cur_block.take()
+                    && !name.is_empty()
+                {
+                    blocks.insert(name, def);
+                }
+            } else {
+                builder.reset(val);
             }
-            if val == "ENDSEC" || val == "EOF" {
-                break;
+        } else if in_block_header {
+            if let Some((name, def)) = cur_block.as_mut() {
+                match code {
+                    2 => *name = val.to_string(),
+                    10 => def.base_x = val.parse().unwrap_or(def.base_x),
+                    20 => def.base_y = val.parse().unwrap_or(def.base_y),
+                    _ => {}
+                }
             }
-            builder.reset(val);
         } else if !builder.kind.is_empty() {
             builder.apply_pair(code, val);
         }
     }
-    if let Some(entity) = builder.flush()
-        && entities.len() < MAX_DXF_ENTITIES
-    {
-        let layer = match &entity {
-            DxfStreamEntity::Line { layer, .. }
-            | DxfStreamEntity::Circle { layer, .. }
-            | DxfStreamEntity::Arc { layer, .. }
-            | DxfStreamEntity::LwPolyline { layer, .. }
-            | DxfStreamEntity::Text { layer, .. } => layer.clone(),
-        };
-        layer_set.insert(layer);
-        entities.push(entity);
-    }
+    push_flushed(&mut builder, &section, &mut cur_block, &mut raw_entities);
 
+    let (entities, truncated) = expand_insert_items(&raw_entities, &blocks);
+    let layer_set: BTreeSet<String> = entities.iter().map(|e| e.layer().to_string()).collect();
     Ok(DxfStreamDocument {
         entities,
         layers: layer_set.into_iter().collect(),

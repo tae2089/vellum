@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseDxfEntitiesWithFallback } from "../src/adapters/binary-wasm-helpers.js";
 import { decodeDicomRleFrame } from "../src/adapters/dicom-rle.js";
 import { bilinearDownsample } from "../src/pdf-image-optimize.js";
 import { unfilterPngRows } from "../src/pdf-png-predictor.js";
@@ -120,5 +121,52 @@ describe("Phase 45 compute WASM bridges", () => {
     expect(out.byteLength).toBe(128 * 128 * 2);
     expect(out[0]).toBe(5);
     expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes DXF with BLOCKS/INSERT/SPLINE/HATCH/ELLIPSE to Rust WASM", () => {
+    const heap = createMockHeap(2 * 1024 * 1024);
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const responseJson = JSON.stringify({
+      entities: [
+        {
+          kind: "ellipse",
+          layer: "CURVE",
+          colorIndex: 5,
+          cx: 10,
+          cy: 20,
+          majorX: 30,
+          majorY: 0,
+          ratio: 0.5,
+          startParam: 0,
+          endParam: 6.283185,
+        },
+      ],
+      layers: ["CURVE"],
+      truncated: false,
+    });
+    const dxfFn = vi.fn(() => {
+      const bytes = enc.encode(`${responseJson}\0`);
+      const ptr = heap._malloc(bytes.byteLength);
+      heap.HEAPU8.set(bytes, ptr);
+      return ptr;
+    });
+    setBinaryWasmModule({
+      ...heap,
+      UTF8ToString: (ptr: number) => {
+        let end = ptr;
+        while (end < heap.HEAPU8.length && heap.HEAPU8[end] !== 0) end++;
+        return dec.decode(heap.HEAPU8.subarray(ptr, end));
+      },
+      _vellum_rs_parse_dxf_stream_json: dxfFn,
+    } as unknown as BinaryWasmExports);
+
+    const dxf =
+      "0\nSECTION\n2\nBLOCKS\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n0\nELLIPSE\n0\nSPLINE\n0\nHATCH\n0\nENDSEC\n" +
+      " ".repeat(40_000);
+    const entities = parseDxfEntitiesWithFallback(dxf, () => []);
+    expect(dxfFn).toHaveBeenCalledTimes(1);
+    expect(entities.length).toBe(1);
+    expect(entities[0]).toMatchObject({ kind: "ellipse", layer: "CURVE", colorIndex: 5 });
   });
 });
