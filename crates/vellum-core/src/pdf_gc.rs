@@ -22,13 +22,23 @@ pub struct PdfGcReport {
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from >= haystack.len() || haystack.len() - from < needle.len() {
+    let nlen = needle.len();
+    if nlen == 0 || from >= haystack.len() || haystack.len() - from < nlen {
         return None;
     }
-    haystack[from..]
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|rel| from + rel)
+    let first = needle[0];
+    let rest = &needle[1..];
+    let limit = haystack.len() - nlen;
+    let mut i = from;
+    while i <= limit {
+        let rel = haystack[i..=limit].iter().position(|&b| b == first)?;
+        let pos = i + rel;
+        if haystack[pos + 1..pos + nlen] == *rest {
+            return Some(pos);
+        }
+        i = pos + 1;
+    }
+    None
 }
 
 fn is_ws(b: u8) -> bool {
@@ -209,6 +219,8 @@ fn dict_portion(body: &[u8]) -> &[u8] {
     find_bytes(body, b"stream", 0).map_or(body, |pos| &body[..pos])
 }
 
+type StreamEntry<'a> = (u32, &'a [u8], &'a [u8]);
+
 /// Analyzes indirect PDF objects for BFS reachability from trailer / XRef-stream roots
 /// and detects duplicate stream objects by hashing normalized dictionary + payload (#446).
 #[must_use]
@@ -247,30 +259,45 @@ pub fn analyze_pdf_gc(pdf_bytes: &[u8]) -> PdfGcReport {
         (visited, unreachable)
     };
 
-    let mut seen_hashes: HashMap<String, u32> = HashMap::new();
-    let mut duplicate_streams = Vec::new();
+    // Two-stage length bucketing skips SHA-256 completely for unique-length streams (#1412).
+    let mut by_length: HashMap<usize, Vec<StreamEntry<'_>>> = HashMap::new();
     for (&obj_num, body) in &objects {
         if !visited.contains(&obj_num) {
             continue;
         }
         if let Some(payload) = extract_stream_payload(body) {
-            let norm_dict = normalize_dict_key(dict_portion(body));
+            by_length.entry(payload.len()).or_default().push((
+                obj_num,
+                dict_portion(body),
+                payload,
+            ));
+        }
+    }
+
+    let mut duplicate_streams = Vec::new();
+    for bucket in by_length.into_values() {
+        if bucket.len() < 2 {
+            continue;
+        }
+        let mut seen_hashes: HashMap<(Vec<u8>, [u8; 32]), u32> = HashMap::new();
+        for (obj_num, dict, payload) in bucket {
+            let norm_dict = normalize_dict_key(dict);
             let mut hasher = Sha256::new();
-            hasher.update(&norm_dict);
-            hasher.update(b"\n");
             hasher.update(payload);
-            let hash = digest_hex(&hasher.finalize());
-            if let Some(&canonical_obj) = seen_hashes.get(&hash) {
+            let digest = hasher.finalize();
+            let key = (norm_dict, digest);
+            if let Some(&canonical_obj) = seen_hashes.get(&key) {
                 duplicate_streams.push(DuplicateStreamMapping {
                     duplicate_obj: obj_num,
                     canonical_obj,
-                    sha256: hash,
+                    sha256: digest_hex(&digest),
                 });
             } else {
-                seen_hashes.insert(hash, obj_num);
+                seen_hashes.insert(key, obj_num);
             }
         }
     }
+    duplicate_streams.sort_by_key(|m| m.duplicate_obj);
 
     PdfGcReport {
         total_objects: objects.len(),
