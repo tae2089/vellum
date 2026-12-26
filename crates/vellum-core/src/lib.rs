@@ -21,6 +21,7 @@ pub mod office;
 pub mod ooxml_stream;
 pub mod pdf_crypto;
 pub mod pdf_gc;
+pub mod pdf_hash2b;
 pub mod pptx_stream;
 mod pptx_stream_types;
 pub mod search;
@@ -68,6 +69,7 @@ pub use ooxml_stream::{
 };
 pub use pdf_crypto::{PdfCryptoError, decrypt_aes_cbc, encrypt_aes_cbc, encrypt_rc4};
 pub use pdf_gc::{DuplicateStreamMapping, PdfGcReport, analyze_pdf_gc};
+pub use pdf_hash2b::compute_hash_2b;
 pub use pptx_stream::{
     PptxStreamImage, PptxStreamSlide, PptxStreamTable, PptxStreamTextBox, parse_pptx_stream_xml,
 };

@@ -33,6 +33,16 @@ export interface ComputeWasmExports extends BinaryWasmExports {
     samplesPerPixel: number,
     outLenPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_compute_hash_2b?(
+    pwdPtr: number,
+    pwdLen: number,
+    saltPtr: number,
+    saltLen: number,
+    uPtr: number,
+    uLen: number,
+    outLenPtr: number,
+  ): number;
 }
 
 function writeInput(mod: BinaryWasmExports, data: Uint8Array, label: string): number {
@@ -146,5 +156,45 @@ export function decodeDicomRleFrameWithWasm(
   } finally {
     mod._free(outLenPtr);
     mod._free(rlePtr);
+  }
+}
+
+/**
+ * Computes ISO 32000-2 Algorithm 2.B (PDF 2.0 AES-256) hash via `vellum_core.wasm`,
+ * zeroizing password, salt, and `uEntry` heap slices before freeing.
+ */
+export function computeHash2BWithWasm(
+  passwordBytes: Uint8Array,
+  salt8: Uint8Array,
+  uEntry48: Uint8Array,
+  mod: ComputeWasmExports | null = getBinaryWasmModule() as ComputeWasmExports | null,
+): Uint8Array | null {
+  if (!mod?._vellum_rs_compute_hash_2b || !mod._vellum_rs_free_bytes || salt8.byteLength < 8) {
+    return null;
+  }
+  const pwdPtr = passwordBytes.byteLength > 0 ? writeInput(mod, passwordBytes, "h2b-pwd") : 0;
+  const saltPtr = writeInput(mod, salt8, "h2b-salt");
+  const uPtr = uEntry48.byteLength > 0 ? writeInput(mod, uEntry48, "h2b-u") : 0;
+  const outLenPtr = checkedMalloc(mod, 4, "h2b-out-len");
+  try {
+    const outPtr = mod._vellum_rs_compute_hash_2b(
+      pwdPtr,
+      passwordBytes.byteLength,
+      saltPtr,
+      salt8.byteLength,
+      uPtr,
+      uEntry48.byteLength,
+      outLenPtr,
+    );
+    if (!outPtr) return null;
+    return copyAndFree(mod, outPtr, readU32Le(mod, outLenPtr));
+  } finally {
+    if (pwdPtr) mod.HEAPU8.fill(0, pwdPtr, pwdPtr + passwordBytes.byteLength);
+    mod.HEAPU8.fill(0, saltPtr, saltPtr + salt8.byteLength);
+    if (uPtr) mod.HEAPU8.fill(0, uPtr, uPtr + uEntry48.byteLength);
+    mod._free(outLenPtr);
+    if (uPtr) mod._free(uPtr);
+    mod._free(saltPtr);
+    if (pwdPtr) mod._free(pwdPtr);
   }
 }
