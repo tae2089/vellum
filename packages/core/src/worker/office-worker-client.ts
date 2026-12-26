@@ -34,11 +34,44 @@ interface OfficeSession {
   key: string;
   worker: Worker;
   pending: Map<number, PendingOfficeTask>;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 let shared: OfficeSession | null = null;
 let workerDisabled = false;
 let nextId = 1;
+let idleTimeoutMs = 0;
+
+/** Set a shared Office Worker idle interval in milliseconds. Zero (default) disables it. */
+export function setOfficeWorkerIdleTimeout(timeoutMs: number): void {
+  idleTimeoutMs =
+    Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 0;
+  if (shared) scheduleIdleShutdown(shared);
+}
+
+function cancelIdleShutdown(session: OfficeSession) {
+  if (session.idleTimer === undefined) return;
+  clearTimeout(session.idleTimer);
+  session.idleTimer = undefined;
+}
+
+function terminateSession(session: OfficeSession) {
+  cancelIdleShutdown(session);
+  if (shared === session) shared = null;
+  session.worker.onmessage = null;
+  session.worker.onerror = null;
+  session.worker.terminate();
+}
+
+function scheduleIdleShutdown(session: OfficeSession) {
+  cancelIdleShutdown(session);
+  if (session.pending.size) return;
+  if (shared !== session) return terminateSession(session);
+  if (idleTimeoutMs === 0) return;
+  session.idleTimer = setTimeout(() => {
+    if (shared === session && !session.pending.size) terminateSession(session);
+  }, idleTimeoutMs);
+}
 
 // The Office and binary WASM bridges are global to their Worker. A new policy
 // needs a fresh module, while already dispatched parses must be allowed to finish.
@@ -51,7 +84,7 @@ function acquireSession(wasmBaseUrl?: string, assetIntegrity?: OfficeAssets["ass
   if (shared?.key === key) return shared;
   const worker = new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" });
   const pending = new Map<number, PendingOfficeTask>();
-  const session = { key, worker, pending };
+  const session: OfficeSession = { key, worker, pending };
   worker.onmessage = (event: MessageEvent<OfficeWorkerResponse>) => {
     const res = event.data;
     const task = pending.get(res.id);
@@ -60,14 +93,11 @@ function acquireSession(wasmBaseUrl?: string, assetIntegrity?: OfficeAssets["ass
     clearTimeout(task.timer);
     if (res.ok) task.resolve(res.kind === "init-wasm" ? res.loaded : res.result);
     else task.reject(new VellumError(res.code, res.message));
-    if (shared !== session && pending.size === 0) worker.terminate();
+    scheduleIdleShutdown(session);
   };
   worker.onerror = () => {
-    if (shared === session) {
-      workerDisabled = true;
-      shared = null;
-    }
-    worker.terminate();
+    if (shared === session) workerDisabled = true;
+    terminateSession(session);
     const tasks = Array.from(pending.values());
     pending.clear();
     for (const task of tasks) {
@@ -75,7 +105,7 @@ function acquireSession(wasmBaseUrl?: string, assetIntegrity?: OfficeAssets["ass
       task.fallback().then(task.resolve, task.reject);
     }
   };
-  if (shared && !shared.pending.size) shared.worker.terminate();
+  if (shared && !shared.pending.size) terminateSession(shared);
   shared = session;
   if (wasmBaseUrl) {
     // Parsing can start immediately with the JS parser during WASM warm-up.
@@ -94,12 +124,12 @@ function dispatchOfficeTask<T>(
   fallback: () => Promise<T>,
 ): Promise<T> {
   const { worker, pending } = session;
+  cancelIdleShutdown(session);
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       if (!pending.has(id)) return;
-      if (shared === session) shared = null;
-      worker.terminate();
+      terminateSession(session);
       const timedOut = Array.from(pending.values());
       pending.clear();
       const err = new VellumError(
@@ -118,8 +148,17 @@ function dispatchOfficeTask<T>(
       fallback: fallback as () => Promise<unknown>,
       timer,
     });
-    const { req, transfer } = buildReq(id);
-    worker.postMessage(req, transfer);
+    try {
+      const { req, transfer } = buildReq(id);
+      worker.postMessage(req, transfer);
+    } catch (error) {
+      clearTimeout(timer);
+      pending.delete(id);
+      scheduleIdleShutdown(session);
+      reject(
+        new VellumError("DOCUMENT_OPEN_FAILED", "Office Worker request failed.", { cause: error }),
+      );
+    }
   });
 }
 

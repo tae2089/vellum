@@ -351,6 +351,7 @@ export * from "./worker/binary-wasm-bridge.js";
 export * from "./worker/hwp-edit-ops.js";
 export * from "./worker/hwp-export-ops.js";
 export * from "./worker/office-wasm-bridge.js";
+export { setOfficeWorkerIdleTimeout } from "./worker/office-worker-client.js";
 export type {
   PdfTextObjectInfo,
   ReplaceTextObjectOptions,
@@ -376,14 +377,7 @@ export type {
   WorkerSuccessResponse,
 } from "./worker/protocol.js";
 export { PdfWorkerClient } from "./worker/worker-client.js";
-export {
-  type EnqueueTaskOptions,
-  PdfWorkerPool,
-  type PoolWorkerLike,
-  type WorkerPoolOptions,
-  type WorkerPoolStats,
-  type WorkerTaskPriority,
-} from "./worker/worker-pool.js";
+export * from "./worker/worker-pool.js";
 export * from "./xfa-dynamic.js";
 export {
   detectXfaInPdf,
