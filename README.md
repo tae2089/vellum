@@ -165,6 +165,30 @@ const matches = await engine.search("Vellum");
 const savedBytes = await engine.saveDocument();
 ```
 
+### Check a batch of Bates numbers before stamping
+
+```ts
+import { findDuplicateBatesNumbers } from "@vellum/core";
+
+const duplicates = findDuplicateBatesNumbers([
+  { pageCount: 3, options: { prefix: "ST-", startNumber: 7, digits: 3 } },
+  { pageCount: 2, options: { prefix: "ST-", startNumber: 9, digits: 3 } },
+]);
+// ST-009 occurs on document 1, page 3 and document 2, page 1.
+```
+
+Compare plans before calling `applyHeadersFootersAndBates`. The check uses
+the exact formatted labels in `batesLabels`, including padding, prefix and
+suffix. It returns `[]` for no duplicates. Each group includes every occurrence
+as `{ documentNumber, pageNumber }` in one-based input order. Unnumbered
+documents keep their position. A plain header or footer only adds a number
+when it contains `{bates}` or a numbering option is set.
+
+Pass a page count from 0 to 10,000 per document. Invalid counts raise
+`PAGE_OPERATION_FAILED`. No PDF bytes or filenames are needed. This check
+does not reassign numbers, change files, inspect existing printed labels
+or account for missing font glyphs.
+
 ## Monorepo Packages
 
 | Package / Crate      | Description                                                                                                                                                                 |

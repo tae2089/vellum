@@ -25,7 +25,7 @@ export function interpolateStampTokens(
 }
 
 /** Returns true if any header/footer template embeds the `{bates}` token (#1316). */
-export function hasBatesTemplateToken(options: BatesStampOptions): boolean {
+function hasBatesTemplateToken(options: BatesStampOptions): boolean {
   return [
     options.headerLeft,
     options.headerCenter,
@@ -34,6 +34,17 @@ export function hasBatesTemplateToken(options: BatesStampOptions): boolean {
     options.footerCenter,
     options.footerRight,
   ].some((tpl) => typeof tpl === "string" && tpl.includes("{bates}"));
+}
+
+/** Header-only jobs do not add a number unless a template asks for it. */
+export function hasBatesNumbering(options: BatesStampOptions): boolean {
+  return Boolean(
+    options.prefix ||
+      options.suffix ||
+      options.startNumber !== undefined ||
+      options.digits !== undefined ||
+      hasBatesTemplateToken(options),
+  );
 }
 
 /** Returns the raw header/footer template occupying the same corner as `pos` (#1314). */
