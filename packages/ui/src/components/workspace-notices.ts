@@ -1,6 +1,6 @@
 import { getMessages, VellumError, type VellumLocale } from "@vellum/core";
 import { html, nothing } from "lit";
-import { viewerErrorDetail } from "../controllers/load-failure.js";
+import { dispatchViewerError } from "../controllers/load-failure.js";
 import type { WorkspaceProblem } from "../controllers/workspace-tab-snapshot.js";
 
 export interface WorkspaceNotice {
@@ -22,15 +22,15 @@ function message(locale: VellumLocale, reason: WorkspaceProblem): string {
   }
 }
 
-export function workspaceError(locale: VellumLocale, reason: WorkspaceProblem) {
+export function reportWorkspaceError(
+  host: EventTarget,
+  locale: VellumLocale,
+  reason: WorkspaceProblem,
+) {
   const code =
     reason === "save" || reason === "source" ? "PAGE_OPERATION_FAILED" : "ANNOTATION_FAILED";
   const error = new VellumError(code, message(locale, reason));
-  return new CustomEvent("viewer-error", {
-    bubbles: true,
-    composed: true,
-    detail: viewerErrorDetail(error),
-  });
+  dispatchViewerError(host, locale, error);
 }
 
 export function renderWorkspaceNotice(

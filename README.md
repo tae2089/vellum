@@ -95,6 +95,12 @@ import { VellumViewer } from "@vellum/vue";
 </template>
 ```
 
+### Local diagnostic summaries
+
+Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", handleSummary)`, React's `onDiagnostic` or Vue’s `@diagnostic`. The DOM event stays on that viewer. Its `detail` and both wrapper callbacks provide a `VellumDiagnosticSummary` containing just `code`, the SDK's default localized `message` and `locale` (`ko` or `en`). Unrecognized errors use `UNKNOWN`. The existing `viewer-error`, `onError` and `@error` paths still deliver the original message and may include document data.
+
+Add `?diagnostics=1` to either demo URL to try two independent viewers. Open an empty file to trigger a summary. The examples keep the latest summary and count in local component state and do not send diagnostics anywhere.
+
 ### Headless SDK (`@vellum/core`)
 
 ```ts

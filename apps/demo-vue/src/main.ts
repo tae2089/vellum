@@ -1,5 +1,6 @@
 import { VellumViewer } from "@vellum/vue";
 import { createApp, h } from "vue";
+import { Diagnostics } from "./diagnostics";
 
 const App = {
   render() {
@@ -20,4 +21,5 @@ const App = {
   },
 };
 
-createApp(App).mount("#app");
+const showDiagnostics = new URLSearchParams(location.search).get("diagnostics") === "1";
+createApp(showDiagnostics ? Diagnostics : App).mount("#app");

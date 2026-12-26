@@ -1,8 +1,9 @@
-import { defineComponent, h, onMounted, type PropType, ref, watch } from "vue";
+import { defineComponent, getCurrentInstance, h, onMounted, type PropType, ref, watch } from "vue";
 import "@vellum/ui/viewer";
 import type {
   DocumentInfo,
   DocumentSource,
+  VellumDiagnosticSummary,
   VellumLocale,
   VellumViewerElement,
   ViewerTheme,
@@ -43,9 +44,17 @@ export const VellumViewer = defineComponent({
     "document-load": (_doc: DocumentInfo) => true,
     "page-change": (_page: number) => true,
     error: (_message: string) => true,
+    diagnostic: (_summary: VellumDiagnosticSummary) => true,
   },
   setup(props, { emit, expose }) {
     const viewerRef = ref<VellumViewerElement | null>(null);
+    const instance = getCurrentInstance();
+    const handleError = (event: CustomEvent<{ message: string }>) => {
+      // Declared emit listeners are excluded from attrs. Read the current listeners at
+      // event time so a summary-only subscription never forwards raw text to Vue.
+      const listeners = instance?.vnode.props;
+      if (listeners?.onError || listeners?.onErrorOnce) emit("error", event.detail.message);
+    };
 
     onMounted(() => {
       if (props.src && typeof props.src !== "string") {
@@ -88,9 +97,11 @@ export const VellumViewer = defineComponent({
         style: { width: "100%", height: "100%" },
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
         onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),
-        onViewerError: (e: CustomEvent<{ message: string }>) => emit("error", e.detail.message),
+        onViewerError: handleError,
+        onViewerDiagnostic: (e: CustomEvent<VellumDiagnosticSummary>) =>
+          emit("diagnostic", e.detail),
       });
   },
 });
 
-export type { DocumentInfo, DocumentSource, VellumLocale, ViewerTheme };
+export type { DocumentInfo, DocumentSource, VellumDiagnosticSummary, VellumLocale, ViewerTheme };

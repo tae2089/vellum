@@ -15,8 +15,8 @@ import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 
 import {
   renderWorkspaceNotice,
+  reportWorkspaceError,
   type WorkspaceNotice,
-  workspaceError,
 } from "./workspace-notices.js";
 
 export { WorkspaceState, type WorkspaceTab };
@@ -58,7 +58,7 @@ export class VellumWorkspaceElement extends LitElement {
     if (!this.notices.some((item) => item.tabId === tabId && item.reason === reason)) {
       this.notices = [...this.notices, { tabId, reason }];
     }
-    this.dispatchEvent(workspaceError(this.locale, reason));
+    reportWorkspaceError(this, this.locale, reason);
   };
   private readonly primary = new WorkspacePane(this.ws.activeTabId, this.report, (tabId) => {
     if (!this.ws.selectTab(tabId)) return false;

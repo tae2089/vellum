@@ -17,7 +17,7 @@ import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
 import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
-import { type LoadFailure, viewerErrorDetail } from "./controllers/load-failure.js";
+import { dispatchViewerError, type LoadFailure } from "./controllers/load-failure.js";
 import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
@@ -289,7 +289,7 @@ export class VellumViewerElement extends LitElement {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }
   private emitError(err: unknown): void {
-    this.emit("viewer-error", viewerErrorDetail(err));
+    dispatchViewerError(this, this.locale, err);
   }
   private resetCaches(): void {
     this.replyDrafts.clear();

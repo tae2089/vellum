@@ -1,0 +1,97 @@
+.vellum-diagnostics {
+  --gap: clamp(12px, 1.2vw, 24px);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  min-height: 100dvh;
+  padding: var(--gap);
+  background: #e7edf4;
+  font-family: system-ui, sans-serif;
+}
+
+.vellum-diagnostics section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(480px, 1fr);
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 3px 12px #172c4610;
+}
+
+.vellum-diagnostics header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+  color: #f5f8ff;
+  background: #14253e;
+}
+
+.vellum-diagnostics h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.vellum-diagnostics .language {
+  padding: 4px 9px;
+  border-radius: 5px;
+  color: #a8edde;
+  background: #20454f;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.vellum-diagnostics .total {
+  color: #cadaef;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vellum-diagnostics output {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-height: 3.2em;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  border-radius: 7px;
+  background: #0b192d;
+  color: #e0edff;
+  font:
+    14px / 1.6 ui-monospace,
+    "SFMono-Regular",
+    Consolas,
+    monospace;
+}
+
+.vellum-diagnostics output[data-count="0"]::before {
+  content: attr(data-empty);
+  color: #a4b8d0;
+  font-family: system-ui, sans-serif;
+}
+
+@media (max-width: 1150px) {
+  .vellum-diagnostics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vellum-diagnostics section {
+    min-height: calc(100dvh - 2 * var(--gap));
+  }
+}
+
+@media (max-width: 480px) {
+  .vellum-diagnostics header {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .vellum-diagnostics h2 {
+    font-size: 16px;
+  }
+}

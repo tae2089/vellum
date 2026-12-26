@@ -1,8 +1,9 @@
-import React, { useEffect, useImperativeHandle, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import "@vellum/ui/viewer";
 import type {
   DocumentInfo,
   DocumentSource,
+  VellumDiagnosticSummary,
   VellumLocale,
   VellumViewerElement,
   ViewerTheme,
@@ -25,7 +26,10 @@ export interface VellumViewerProps {
   style?: React.CSSProperties;
   onDocumentLoad?: (doc: DocumentInfo) => void;
   onPageChange?: (page: number) => void;
+  /** Receives the original viewer error message, which can include document details. */
   onError?: (message: string) => void;
+  /** Receives only the SDK error code, localized default message and locale. */
+  onDiagnostic?: (summary: VellumDiagnosticSummary) => void;
 }
 
 export interface VellumViewerHandle {
@@ -54,11 +58,42 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       onDocumentLoad,
       onPageChange,
       onError,
+      onDiagnostic,
     },
     ref,
   ) {
     const elRef = useRef<VellumViewerElement | null>(null);
     const prevSrcRef = useRef<DocumentSource | undefined>(undefined);
+
+    // A URL starts loading in connectedCallback and may fail before passive effects run.
+    useLayoutEffect(() => {
+      const el = elRef.current;
+      if (!el) return;
+
+      const handleLoad = (e: Event) => {
+        onDocumentLoad?.((e as CustomEvent<DocumentInfo>).detail);
+      };
+      const handlePage = (e: Event) => {
+        onPageChange?.((e as CustomEvent<{ page: number }>).detail.page);
+      };
+      const handleError = (e: Event) => {
+        onError?.((e as CustomEvent<{ message: string }>).detail.message);
+      };
+      const handleDiagnostic = (e: Event) => {
+        onDiagnostic?.((e as CustomEvent<VellumDiagnosticSummary>).detail);
+      };
+
+      el.addEventListener("document-load", handleLoad);
+      el.addEventListener("page-change", handlePage);
+      if (onError) el.addEventListener("viewer-error", handleError);
+      if (onDiagnostic) el.addEventListener("viewer-diagnostic", handleDiagnostic);
+      return () => {
+        el.removeEventListener("document-load", handleLoad);
+        el.removeEventListener("page-change", handlePage);
+        if (onError) el.removeEventListener("viewer-error", handleError);
+        if (onDiagnostic) el.removeEventListener("viewer-diagnostic", handleDiagnostic);
+      };
+    }, [onDocumentLoad, onPageChange, onError, onDiagnostic]);
 
     useImperativeHandle(ref, () => ({
       loadDocument: async (source: DocumentSource) => {
@@ -74,33 +109,10 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
 
     useEffect(() => {
       const el = elRef.current;
-      if (!el) return;
-
-      const handleLoad = (e: Event) => {
-        onDocumentLoad?.((e as CustomEvent<DocumentInfo>).detail);
-      };
-      const handlePage = (e: Event) => {
-        onPageChange?.((e as CustomEvent<{ page: number }>).detail.page);
-      };
-      const handleError = (e: Event) => {
-        onError?.((e as CustomEvent<{ message: string }>).detail.message);
-      };
-
-      el.addEventListener("document-load", handleLoad);
-      el.addEventListener("page-change", handlePage);
-      el.addEventListener("viewer-error", handleError);
-      return () => {
-        el.removeEventListener("document-load", handleLoad);
-        el.removeEventListener("page-change", handlePage);
-        el.removeEventListener("viewer-error", handleError);
-      };
-    }, [onDocumentLoad, onPageChange, onError]);
-
-    useEffect(() => {
-      const el = elRef.current;
       const prevSrc = prevSrcRef.current;
+      // StrictMode replays effects on the same element and source.
+      if (!el || prevSrc === src) return;
       prevSrcRef.current = src;
-      if (!el) return;
       if (src && typeof src !== "string") {
         void el.loadDocument(src);
       } else if (!src && prevSrc && typeof prevSrc !== "string") {
@@ -128,4 +140,4 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
   },
 );
 
-export type { DocumentInfo, DocumentSource, VellumLocale, ViewerTheme };
+export type { DocumentInfo, DocumentSource, VellumDiagnosticSummary, VellumLocale, ViewerTheme };
