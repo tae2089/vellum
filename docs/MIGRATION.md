@@ -37,6 +37,20 @@ to the same WASM directory share one batch. Different directories have independe
   batch. Earlier requests still resolve for their callers and cannot update the new records.
   The browser HTTP cache remains intact, so a fresh SDK request may reuse a cached response.
 
+### Shared Office Worker lifetime
+
+Call `setOfficeWorkerIdleTimeout(30_000)` from `@vellum/core` to release the shared
+Office Worker after 30 seconds without work. This setting applies to all viewers using
+the same SDK module. The default is `0`, which keeps the Worker ready. Use an integer
+from 1 to 2,147,483,647 milliseconds. Other values disable idle shutdown.
+
+The interval starts after the final outstanding task finishes, including WASM
+initialization, Office parsing, layout and image comparisons. New work cancels
+the timer. Changing the interval while idle restarts it from that moment. The next
+Office load after shutdown creates a Worker and initializes the configured assets
+again. Open documents remain usable. This option has no effect on the SDK's JavaScript
+fallback on WebKit or the dedicated PDF and HWP Workers.
+
 ### Regular expression search
 
 PDF and Office searches with `regex: true` accept up to 256 Unicode code points and 12 nested groups. Each search shares a two-second deadline and a budget of 200,000 match attempts across all pages, including empty matches and PDF line-break handling. JavaScript engines do not expose their internal backtracking count. A separate Worker lets the caller stop a slow match without closing the document. Synchronous page extraction and geometry work check the deadline at processing boundaries.
