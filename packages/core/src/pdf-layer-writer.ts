@@ -1,100 +1,67 @@
+import {
+  attachmentFields,
+  type PdfObjectMap,
+  pdfDictionaryEntries,
+} from "./pdf-attachment-values.js";
 import { buildClassicTrailer, type readIncrementalSource } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { layerArray, type resolveOcContext } from "./pdf-layer-reader.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { scanPdfReferences } from "./pdf-reference-scan.js";
 
-function skipLiteralParen(text: string, openIdx: number): number {
-  let i = openIdx + 1;
-  let depth = 1;
-  while (i < text.length && depth > 0) {
-    const ch = text[i];
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    i += 1;
+// Only rewrite top-level keys. In particular, /BaseState /OFF contains
+// a name value, and /Order and /Configs can refer to the same arrays.
+function updateDictionary(dict: string, updates: Map<string, string>): string {
+  let result = "";
+  let offset = 0;
+  const replaced = new Set<string>();
+  for (const { name, start, keyEnd, end } of pdfDictionaryEntries(dict)) {
+    const replacement = updates.get(name);
+    if (replacement === undefined) continue;
+    // Earlier writers could append a direct /OFF after an indirect /OFF.
+    if (replaced.has(name)) result += dict.slice(offset, start);
+    else result += `${dict.slice(offset, keyEnd)} ${replacement}`;
+    offset = end;
+    replaced.add(name);
   }
-  return i - 1;
+  if (updates.size === replaced.size) return result + dict.slice(offset);
+  result += dict.slice(offset, -2);
+  for (const [key, value] of updates) if (!replaced.has(key)) result += ` /${key} ${value}`;
+  return `${result} >>`;
 }
 
-export function findBalancedDictRange(
-  text: string,
-  openIdx: number,
-): { start: number; end: number } | null {
-  if (text[openIdx] !== "<" || text[openIdx + 1] !== "<") return null;
-  let depth = 0;
-  for (let i = openIdx; i < text.length - 1; i++) {
-    if (text[i] === "(") {
-      i = skipLiteralParen(text, i);
-      continue;
-    }
-    if (text[i] === "<" && text[i + 1] === "<") {
-      depth += 1;
-      i += 1;
-    } else if (text[i] === ">" && text[i + 1] === ">") {
-      depth -= 1;
-      i += 1;
-      if (depth === 0) return { start: openIdx, end: i + 1 };
-    }
-  }
-  return null;
-}
-
-type LayerObjects = ReadonlyMap<number, { generationNumber: number }>;
-
-function hiddenReferences(hidden: Set<number>, objects: LayerObjects) {
-  return Array.from(hidden, (n) => `${n} ${objects.get(n)?.generationNumber ?? 0} R`).join(" ");
-}
-
-/** Rewrites `/OFF` (and normalizes `/BaseState` / `/ON`) inside an OCG `/D` dictionary. */
-export function rewriteLayerDefaultDict(
-  dDict: string,
+export function rewriteLayerVisibility(
+  { dDict, ocDict, hostDict }: NonNullable<ReturnType<typeof resolveOcContext>>,
   hiddenObjNums: number[],
-  objects: LayerObjects,
+  objects: PdfObjectMap,
 ): string {
-  const hiddenSet = new Set(hiddenObjNums);
-  const newOffStr = `/OFF [${hiddenReferences(hiddenSet, objects)}]`;
-  let next = dDict;
-  if (/\/OFF\s*\[[^\]]*\]/s.test(next)) {
-    next = next.replace(/\/OFF\s*\[[^\]]*\]/s, newOffStr);
-  } else if (next.trimEnd().endsWith(">>")) {
-    next = next.replace(/>>\s*$/, ` ${newOffStr} >>`);
-  }
-  next = next.replace(/\/BaseState\s*\/OFF\b/, "/BaseState /ON");
-  const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(next);
-  if (onMatch?.[1] !== undefined) {
-    const keptOn = new Set<string>();
-    for (const { objectNumber, generationNumber } of scanPdfReferences(onMatch[1])) {
-      if (!hiddenSet.has(objectNumber)) keptOn.add(`${objectNumber} ${generationNumber} R`);
+  const hidden = new Set(hiddenObjNums);
+  const off = Array.from(hidden, (n) => `${n} ${objects.get(n)?.generationNumber ?? 0} R`);
+  const updates = new Map([["OFF", `[${off.join(" ")}]`]]);
+  const fields = attachmentFields(dDict);
+  if (fields.get("BaseState") === "/OFF") updates.set("BaseState", "/ON");
+  if (fields.has("ON")) {
+    const kept = new Set<string>();
+    for (const { objectNumber, generationNumber } of scanPdfReferences(
+      layerArray(fields.get("ON"), objects),
+    )) {
+      if (
+        !hidden.has(objectNumber) &&
+        objects.get(objectNumber)?.generationNumber === generationNumber
+      ) {
+        kept.add(`${objectNumber} ${generationNumber} R`);
+      }
     }
-    const newOnStr = `/ON [${[...keptOn].join(" ")}]`;
-    next = next.replace(/\/ON\s*\[[^\]]*\]/s, newOnStr);
+    updates.set("ON", `[${[...kept].join(" ")}]`);
   }
-  return next;
-}
 
-export function rewriteOcPropertiesDict(
-  ocDict: string,
-  hiddenObjNums: number[],
-  objects: LayerObjects,
-): string {
-  const dMatch = /\/D\s*<</.exec(ocDict);
-  if (dMatch) {
-    const openIdx = ocDict.indexOf("<<", dMatch.index);
-    const dRange = findBalancedDictRange(ocDict, openIdx);
-    if (dRange) {
-      const updatedD = rewriteLayerDefaultDict(
-        ocDict.slice(dRange.start, dRange.end),
-        hiddenObjNums,
-        objects,
-      );
-      return `${ocDict.slice(0, dRange.start)}${updatedD}${ocDict.slice(dRange.end)}`;
-    }
-  }
-  const newOffStr = `/OFF [${hiddenReferences(new Set(hiddenObjNums), objects)}]`;
-  return ocDict.replace(/>>\s*$/, ` /D << ${newOffStr} >> >>`);
+  // Replace shared arrays locally in /D without changing their other users.
+  const config = updateDictionary(dDict, updates);
+  if (!ocDict) return config;
+  const properties = updateDictionary(ocDict, new Map([["D", config]]));
+  return hostDict
+    ? updateDictionary(hostDict, new Map([["OCProperties", properties]]))
+    : properties;
 }
 
 /**

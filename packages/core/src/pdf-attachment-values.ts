@@ -12,10 +12,9 @@ export function attachmentDictionary(obj: ParsedIndirectObject): string {
   return stripPdfComments(decodeRawLatin1(obj.bodyBytes.subarray(0, end))).trim();
 }
 
-/** A Filespec's /F name and the /F stream inside its /EF are distinct entries. */
-export function attachmentFields(dict: string): Map<string, string> {
-  const fields = new Map<string, string>();
-  if (!dict.startsWith("<<")) return fields;
+/** Top-level entries and value ranges in a comment-free dictionary. */
+export function* pdfDictionaryEntries(dict: string) {
+  if (!dict.startsWith("<<")) return;
   let i = 2;
   while (i < dict.length - 2) {
     while (/\s/.test(dict[i] ?? "")) i++;
@@ -24,9 +23,15 @@ export function attachmentFields(dict: string): Map<string, string> {
     const name = dict.slice(i + 1, keyEnd);
     const end = skipPdfValue(dict, keyEnd);
     if (end <= keyEnd) break;
-    fields.set(name, dict.slice(keyEnd, end).trim());
+    yield { name, start: i, keyEnd, end, value: dict.slice(keyEnd, end).trim() };
     i = end;
   }
+}
+
+/** A Filespec's /F name and the /F stream inside its /EF are distinct entries. */
+export function attachmentFields(dict: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const { name, value } of pdfDictionaryEntries(dict)) fields.set(name, value);
   return fields;
 }
 
