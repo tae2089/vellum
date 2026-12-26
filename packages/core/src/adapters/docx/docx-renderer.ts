@@ -116,6 +116,27 @@ function drawPageBorders(
   ctx.restore();
 }
 
+function drawPageWatermark(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  doc: DocxParsedDocument,
+): void {
+  const wm = (page.pageSetup?.headers ?? doc.headers)?.watermark;
+  if (!wm?.text) return;
+  const estSize = Math.round((page.width * 0.9) / Math.max(4, wm.text.length * 0.65));
+  const fontSize = Math.max(32, Math.min(96, estSize));
+  ctx.save();
+  ctx.translate(page.width / 2, page.height / 2);
+  ctx.rotate((wm.angleDeg * Math.PI) / 180);
+  ctx.globalAlpha = Math.max(0, Math.min(1, wm.opacity));
+  ctx.fillStyle = wm.color;
+  ctx.font = `700 ${fontSize}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(wm.text, 0, 0);
+  ctx.restore();
+}
+
 function drawHeaderFooter(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
@@ -283,6 +304,7 @@ export async function renderDocxPageToCanvas(
   ctx.textBaseline = "top";
 
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
+  drawPageWatermark(ctx, page, doc);
   drawHeaderFooter(ctx, page, doc, totalPages);
   drawPageLayers(ctx, page, fontOptions);
 

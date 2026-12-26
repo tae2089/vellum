@@ -7,8 +7,9 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
-import type { DocxBlock, DocxPageSetup, DocxTable } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
+import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
 
 export type ParsedParagraphResult = {
   blocks: DocxBlock[];
@@ -147,4 +148,91 @@ export async function resolveDocxMainPartPath(
   const dir = slash >= 0 ? docPath.slice(0, slash) : "";
   const file = slash >= 0 ? docPath.slice(slash + 1) : docPath;
   return { docPath, relsPath: dir ? `${dir}/_rels/${file}.rels` : `_rels/${file}.rels` };
+}
+
+function escapeXmlChars(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function htmlChunkToPlainLines(raw: string, isHtml: boolean): string[] {
+  const text = isHtml
+    ? decodeXmlEntities(
+        raw
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+          .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+          .replace(/<!--[\s\S]*?-->/g, "")
+          .replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\s*\/?>/gi, "\n")
+          .replace(/<[^>]+>/g, ""),
+      )
+    : raw;
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+}
+
+/** Expands `<w:altChunk>` HTML/text fragments into `<w:p>` elements and warns on unsupported formats (#1704). */
+export async function expandDocxAltChunks(
+  bodyXml: string,
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  rels: Map<string, DocxRelationship>,
+  budget: ZipReadBudget,
+  warnings: string[],
+): Promise<string> {
+  const chunks = matchTagBlocks(bodyXml, "w:altChunk");
+  if (chunks.length === 0) return bodyXml;
+  let out = "";
+  let cursor = 0;
+  for (const chunk of chunks) {
+    out += bodyXml.slice(cursor, chunk.start);
+    cursor = chunk.end;
+    const rId = getXmlAttr(chunk.header, "r:id") ?? "";
+    const target = rels.get(rId)?.target ?? "";
+    const lower = target.replace(/^\/+/, "").toLowerCase();
+    const isHtml = /\.(?:html|htm|xhtml)$/.test(lower);
+    const isTxt = lower.endsWith(".txt");
+    const entry = byName.get(lower) ?? byName.get(resolveWordPath(target).toLowerCase());
+    if (!entry || (!isHtml && !isTxt)) {
+      warnings.push(`Unsupported DOCX altChunk (${target || rId || "unknown"}) omitted.`);
+      continue;
+    }
+    const raw = await readZipEntryText(bytes, entry, { budget });
+    for (const line of htmlChunkToPlainLines(raw, isHtml)) {
+      out += `<w:p><w:r><w:t>${escapeXmlChars(line)}</w:t></w:r></w:p>`;
+    }
+  }
+  return out + bodyXml.slice(cursor);
+}
+
+export function collectDocxImagePaths(blocks: DocxBlock[]): string[] {
+  return blocks.flatMap((blk) => {
+    if (blk.kind === "image") return [blk.mediaPath];
+    if (blk.kind !== "table") return [];
+    return blk.rows.flatMap((row) =>
+      row.flatMap((cell) =>
+        (cell.media ?? []).filter((m) => m.kind === "image").map((m) => m.mediaPath),
+      ),
+    );
+  });
+}
+
+export function resolvePageBackground(docXml: string, settingsXml: string): string | undefined {
+  const bgColorRaw = getXmlAttr(matchTagBlocks(docXml, "w:background")[0]?.header ?? "", "w:color");
+  const showBg = settingsXml
+    ? resolveToggle(settingsXml, "w:displayBackgroundShape", false)
+    : false;
+  return showBg && bgColorRaw && /^[0-9a-fA-F]{6}$/.test(bgColorRaw) ? `#${bgColorRaw}` : undefined;
+}
+
+export function buildOptionalDocxParts(
+  footnotesXml: string,
+  endnotesXml: string,
+  warnings: string[],
+) {
+  return {
+    ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
+    ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }

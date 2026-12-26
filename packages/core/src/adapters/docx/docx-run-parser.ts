@@ -1,8 +1,99 @@
 import type { DocxRun, DocxRunStyle } from "./docx-types.js";
-import { getXmlAttr } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 export type ParagraphSegment = { kind: "runs"; runs: DocxRun[] } | { kind: "pageBreak" };
+
+export interface ParagraphFieldFrame {
+  instr: string;
+  inResult: boolean;
+  href?: string;
+}
+
+const VML_SYMBOL_MAP: Record<string, string> = {
+  f0fc: "✓",
+  "00fc": "✓",
+  f0fb: "✗",
+  f0fe: "☑",
+  f0a8: "☐",
+  f0a7: "•",
+  f0b7: "•",
+  f06e: "■",
+  f06f: "□",
+  f0d8: "→",
+  f0e8: "→",
+  f0df: "←",
+  f0e0: "→",
+  f0e1: "↑",
+  f0e2: "↓",
+};
+
+function decodeSymbolChar(attrs: string): string {
+  const raw = getXmlAttr(attrs, "w:char");
+  if (!raw) return "";
+  const lower = raw.toLowerCase().padStart(4, "0");
+  const font = (getXmlAttr(attrs, "w:font") ?? "").toLowerCase();
+  const isSymbolFont =
+    font.includes("wingdings") || font.includes("webdings") || font.includes("symbol");
+  const mapped = VML_SYMBOL_MAP[lower];
+  if (mapped && (isSymbolFont || lower.startsWith("f0"))) return mapped;
+  const cp = Number.parseInt(lower, 16);
+  if (!Number.isFinite(cp) || cp <= 0) return "";
+  return String.fromCodePoint(cp > 0x10ffff ? cp & 0xffff : cp);
+}
+
+function isCheckedFlag(parentXml: string, tag: "w:checked" | "w:default"): boolean | undefined {
+  const blk = matchTagBlocks(parentXml, tag)[0];
+  if (!blk) return undefined;
+  const val = getXmlAttr(blk.header, "w:val")?.toLowerCase();
+  if (val === null || val === undefined || val === "") return true;
+  return val === "1" || val === "true" || val === "on";
+}
+
+/** Extracts display text for legacy `FORMCHECKBOX`, `FORMDROPDOWN`, and `FORMTEXT` fields (#1702). */
+export function extractLegacyFormFieldText(fldCharBody: string): string {
+  const ffData = matchTagBlocks(fldCharBody, "w:ffData")[0]?.body;
+  if (!ffData) return "";
+  const cb = matchTagBlocks(ffData, "w:checkBox")[0]?.body;
+  if (cb !== undefined) {
+    const checked = isCheckedFlag(cb, "w:checked") ?? isCheckedFlag(cb, "w:default") ?? false;
+    return checked ? "☑" : "☐";
+  }
+  const dd = matchTagBlocks(ffData, "w:ddList")[0]?.body;
+  if (dd !== undefined) {
+    const entries = matchTagBlocks(dd, "w:listEntry").map(
+      (e) => getXmlAttr(e.header, "w:val") ?? "",
+    );
+    const idxRaw =
+      getXmlAttr(matchTagBlocks(dd, "w:result")[0]?.header ?? "", "w:val") ??
+      getXmlAttr(matchTagBlocks(dd, "w:default")[0]?.header ?? "", "w:val") ??
+      "0";
+    const idx = Number.parseInt(idxRaw, 10);
+    const safeIdx = Number.isFinite(idx) && idx >= 0 && idx < entries.length ? idx : 0;
+    return entries[safeIdx] ?? "";
+  }
+  const ti = matchTagBlocks(ffData, "w:textInput")[0]?.body;
+  if (ti !== undefined) {
+    return getXmlAttr(matchTagBlocks(ti, "w:default")[0]?.header ?? "", "w:val") ?? "";
+  }
+  return "";
+}
+
+function parseHyperlinkFieldInstr(instr: string): string | undefined {
+  const anchor = /\bHYPERLINK\s+\\l\s+"([^"]+)"/i.exec(instr)?.[1];
+  if (anchor) return `#${anchor}`;
+  const url = /\bHYPERLINK\s+"([^"]+)"/i.exec(instr)?.[1];
+  return url || undefined;
+}
+
+function activeFieldHyperlink(stack: ParagraphFieldFrame[] | undefined): string | undefined {
+  if (!stack) return undefined;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const f = stack[i];
+    if (f?.inResult && f.href) return f.href;
+  }
+  return undefined;
+}
 
 function appendRunText(
   textParts: string[],
@@ -37,6 +128,46 @@ function pushNoteReferenceRun(
   });
 }
 
+function handleFldCharToken(
+  attrs: string,
+  body: string | undefined,
+  textParts: string[],
+  style: DocxRunStyle,
+  getCurrentRuns: () => DocxRun[],
+  hyperlink: string | undefined,
+  fieldState: ParagraphFieldFrame[] | undefined,
+): void {
+  const fldType = getXmlAttr(attrs, "w:fldCharType")?.toLowerCase();
+  if (fldType === "begin") {
+    fieldState?.push({ instr: "", inResult: false });
+    const ffText = body ? extractLegacyFormFieldText(body) : "";
+    if (ffText) textParts.push(ffText);
+  } else if (fldType === "separate") {
+    const top = fieldState?.at(-1);
+    if (top) {
+      top.inResult = true;
+      top.href = parseHyperlinkFieldInstr(top.instr);
+    }
+  } else if (fldType === "end") {
+    appendRunText(
+      textParts,
+      style,
+      hyperlink ?? activeFieldHyperlink(fieldState),
+      getCurrentRuns(),
+    );
+    fieldState?.pop();
+  }
+}
+
+function toSimpleInlineText(tag: string | undefined, attrs: string, body?: string): string | null {
+  if (tag === "t") return decodeXmlTextWithCdata(body ?? "");
+  if (tag === "tab" || tag === "ptab") return "\t";
+  if (tag === "noBreakHyphen") return "-";
+  if (tag === "cr") return "\n";
+  if (tag === "sym") return decodeSymbolChar(attrs);
+  return null;
+}
+
 function handleInlineRunMatch(
   tag: string | undefined,
   attrs: string,
@@ -46,29 +177,38 @@ function handleInlineRunMatch(
   hyperlink: string | undefined,
   getCurrentRuns: () => DocxRun[],
   segments: ParagraphSegment[],
+  fieldState?: ParagraphFieldFrame[],
 ): void {
-  if (tag === "t") textParts.push(decodeXmlTextWithCdata(body ?? ""));
-  else if (tag === "tab") textParts.push("\t");
-  else if (tag === "noBreakHyphen") textParts.push("-");
-  else if (tag === "cr") textParts.push("\n");
-  else if (tag === "footnoteReference" || tag === "endnoteReference") {
-    pushNoteReferenceRun(tag, attrs, textParts, style, hyperlink, getCurrentRuns);
+  const simple = toSimpleInlineText(tag, attrs, body);
+  if (simple !== null) {
+    textParts.push(simple);
+    return;
+  }
+  const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
+  if (tag === "instrText") {
+    const top = fieldState?.at(-1);
+    if (top && !top.inResult) top.instr += decodeXmlTextWithCdata(body ?? "");
+  } else if (tag === "fldChar") {
+    handleFldCharToken(attrs, body, textParts, style, getCurrentRuns, hyperlink, fieldState);
+  } else if (tag === "footnoteReference" || tag === "endnoteReference") {
+    pushNoteReferenceRun(tag, attrs, textParts, style, effLink, getCurrentRuns);
   } else if (tag === "br" && getXmlAttr(attrs, "w:type") === "page") {
-    appendRunText(textParts, style, hyperlink, getCurrentRuns());
+    appendRunText(textParts, style, effLink, getCurrentRuns());
     segments.push({ kind: "pageBreak" });
   } else if (tag === "br") textParts.push("\n");
 }
 
-/** Parses inline text, breaks, tabs, non-breaking hyphens, and footnote/endnote refs in `<w:r>`. */
+/** Parses inline text, symbols, tabs, form fields, hyperlinks, and footnote refs in `<w:r>`. */
 export function parseSingleRunBody(
   runBody: string,
   style: DocxRunStyle,
   hyperlink: string | undefined,
   getCurrentRuns: () => DocxRun[],
   segments: ParagraphSegment[],
+  fieldState?: ParagraphFieldFrame[],
 ): void {
   const inlinePattern =
-    /<w:(t|tab|br|cr|noBreakHyphen|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+    /<w:(t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
   let match = inlinePattern.exec(runBody);
   while (match !== null) {
@@ -81,10 +221,11 @@ export function parseSingleRunBody(
       hyperlink,
       getCurrentRuns,
       segments,
+      fieldState,
     );
     match = inlinePattern.exec(runBody);
   }
-  appendRunText(textParts, style, hyperlink, getCurrentRuns());
+  appendRunText(textParts, style, hyperlink ?? activeFieldHyperlink(fieldState), getCurrentRuns());
 }
 
 export function stripAlternateContentFallbacks(xml: string): string {
