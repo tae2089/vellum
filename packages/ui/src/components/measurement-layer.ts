@@ -83,6 +83,24 @@ export function renderMeasurementShapes(items: MeasurementItem[]) {
   });
 }
 
+/** Converts client pointer coordinates to SVG `viewBox` coordinates accounting for `xMidYMid meet` letterboxing (#1367). */
+export function clientPointToSvgViewBox(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  viewW: number,
+  viewH: number,
+): MeasurementPoint | null {
+  if (!(rect.width > 0 && rect.height > 0 && viewW > 0 && viewH > 0)) return null;
+  const scale = Math.min(rect.width / viewW, rect.height / viewH);
+  const offsetX = (rect.width - viewW * scale) / 2;
+  const offsetY = (rect.height - viewH * scale) / 2;
+  return {
+    x: (clientX - rect.left - offsetX) / scale,
+    y: (clientY - rect.top - offsetY) / scale,
+  };
+}
+
 @customElement("vellum-measurement-layer")
 export class VellumMeasurementLayerElement extends LitElement {
   static styles = css`
@@ -144,11 +162,15 @@ export class VellumMeasurementLayerElement extends LitElement {
 
   private handlePointerMove(e: PointerEvent): void {
     const svgEl = e.currentTarget as SVGSVGElement;
-    const rect = svgEl.getBoundingClientRect();
-    if (!(rect.width > 0 && rect.height > 0)) return;
-    const x = ((e.clientX - rect.left) / rect.width) * this.width;
-    const y = ((e.clientY - rect.top) / rect.height) * this.height;
-    this.activeSnap = snapPointToSegments({ x, y }, this.snapSegments, {
+    const pt = clientPointToSvgViewBox(
+      e.clientX,
+      e.clientY,
+      svgEl.getBoundingClientRect(),
+      this.width,
+      this.height,
+    );
+    if (!pt) return;
+    this.activeSnap = snapPointToSegments(pt, this.snapSegments, {
       tolerancePx: this.snapTolerancePx,
     });
     this.dispatchEvent(

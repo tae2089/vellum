@@ -54,6 +54,25 @@ function drawGrid(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   }
 }
 
+export function computeIfcScaleBar(
+  pxPerUnit: number,
+  lengthUnit: string | undefined,
+): { barPx: number; label: string } | null {
+  if (!lengthUnit || !(pxPerUnit > 0) || !Number.isFinite(pxPerUnit)) return null;
+  const targetPx = 100;
+  const roughUnits = targetPx / pxPerUnit;
+  if (!(roughUnits > 0) || !Number.isFinite(roughUnits)) return null;
+  const exp = Math.floor(Math.log10(roughUnits));
+  const base = 10 ** exp;
+  const frac = roughUnits / base;
+  const nice = frac >= 5 ? 5 : frac >= 2 ? 2 : 1;
+  const barUnits = nice * base;
+  const barPx = barUnits * pxPerUnit;
+  if (!(barPx >= 20 && barPx <= 240)) return null;
+  const formatted = barUnits >= 1 ? String(barUnits) : barUnits.toPrecision(1);
+  return { barPx, label: `${formatted} ${lengthUnit} scale` };
+}
+
 function drawIfcFloorplan(
   ctx: CanvasRenderingContext2D,
   doc: IfcDocument,
@@ -65,11 +84,19 @@ function drawIfcFloorplan(
   const xs = placed.map((e) => e.point?.[0] ?? 0);
   const ys = placed.map((e) => e.point?.[1] ?? 0);
   const minX = xs.length ? Math.min(...xs) : 0;
+  const maxX = xs.length ? Math.max(...xs) : 10;
   const minY = ys.length ? Math.min(...ys) : 0;
-  const spanX = Math.max(1, (xs.length ? Math.max(...xs) : 10) - minX);
-  const spanY = Math.max(1, (ys.length ? Math.max(...ys) : 10) - minY);
-  const mapX = (x: number): number => 80 + ((x - minX) / spanX) * (w - 160);
-  const mapY = (y: number): number => h - 80 - ((y - minY) / spanY) * (h - 160);
+  const maxY = ys.length ? Math.max(...ys) : 10;
+  const rawSpanX = maxX - minX;
+  const rawSpanY = maxY - minY;
+  const hasRealSpan = placed.length >= 2 && (rawSpanX > 1e-9 || rawSpanY > 1e-9);
+  const spanX = Math.max(rawSpanX, 1e-9);
+  const spanY = Math.max(rawSpanY, 1e-9);
+  const fitScale = hasRealSpan ? Math.min((w - 160) / spanX, (h - 160) / spanY) : 1;
+  const offsetX = hasRealSpan ? (w - rawSpanX * fitScale) / 2 : w / 2;
+  const offsetY = hasRealSpan ? (h - rawSpanY * fitScale) / 2 : h / 2;
+  const mapX = (x: number): number => offsetX + (x - minX) * fitScale;
+  const mapY = (y: number): number => h - offsetY - (y - minY) * fitScale;
 
   (placed.length > 0 ? placed : doc.entities.slice(0, 12)).forEach((ent, i) => {
     const px = ent.point ? mapX(ent.point[0]) : 100 + (i % 4) * 120;
@@ -96,17 +123,18 @@ function drawIfcFloorplan(
   ctx.fillStyle = "#cbd5e1";
   ctx.font = "bold 12px monospace";
   ctx.fillText(`${doc.schema || "IFC"} · ${doc.entities.length} BIM entities`, 20, 26);
-  if (placed.length > 0) {
+  const scaleBar = hasRealSpan ? computeIfcScaleBar(fitScale, doc.lengthUnit) : null;
+  if (scaleBar) {
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(20, h - 22);
-    ctx.lineTo(120, h - 22);
+    ctx.lineTo(20 + scaleBar.barPx, h - 22);
     ctx.stroke();
     ctx.fillStyle = "#38bdf8";
     ctx.font = "11px monospace";
-    ctx.fillText("10 m scale", 20, h - 28);
-  } else {
+    ctx.fillText(scaleBar.label, 20, h - 28);
+  } else if (placed.length === 0) {
     ctx.fillStyle = "#f59e0b";
     ctx.font = "11px monospace";
     ctx.fillText("Schematic grid (no placement coords)", 20, h - 24);
@@ -150,12 +178,23 @@ export class IfcBimDocumentAdapter implements DocumentAdapter {
   ): Promise<void> {
     if (!this.doc) return;
     const dpr = options.devicePixelRatio ?? 1;
-    canvas.width = Math.max(1, Math.round(VIEW_W * options.scale * dpr));
-    canvas.height = Math.max(1, Math.round(VIEW_H * options.scale * dpr));
+    const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const cssW = Math.max(1, Math.round((swap ? VIEW_H : VIEW_W) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? VIEW_W : VIEW_H) * options.scale));
+    if (canvas.style) {
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+    }
+    canvas.width = Math.max(1, Math.round(cssW * dpr));
+    canvas.height = Math.max(1, Math.round(cssH * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
+    ctx.translate(-VIEW_W / 2, -VIEW_H / 2);
     drawIfcFloorplan(ctx, this.doc, VIEW_W, VIEW_H);
     ctx.restore();
   }
