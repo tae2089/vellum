@@ -6,6 +6,14 @@ import {
   readBlobInChunks,
   readLocalBuffer,
 } from "./local-file-chunk-reader.js";
+import { matchesContentRange } from "./range-chunk-helpers.js";
+import {
+  downloadHeaders,
+  matchesVersion,
+  probeRange,
+  type RangeVersion,
+  rangeHeaders,
+} from "./range-version.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 import { redactUrlForError } from "./url-policy.js";
 
@@ -45,24 +53,6 @@ function sniffOfficeMimeType(bytes: Uint8Array): string {
     return "";
   }
   return "";
-}
-
-function isValidContentRange(
-  header: string | null,
-  expectedStart: number,
-  expectedTotal: number,
-  chunkLength: number,
-): boolean {
-  if (!header) return false;
-  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim());
-  if (!match) return false;
-  const start = Number(match[1]);
-  const end = Number(match[2]);
-  const totalStr = match[3];
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
-  if (start !== expectedStart || end < start || end >= expectedTotal) return false;
-  if (totalStr !== "*" && Number(totalStr) !== expectedTotal) return false;
-  return chunkLength === end - start + 1 && chunkLength <= expectedTotal - expectedStart;
 }
 
 function safeDecodeSegment(raw: string): string {
@@ -112,17 +102,10 @@ export function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8
 
 function buildRequestInit(options?: LoadDocumentOptions): RequestInit {
   const init: RequestInit = {};
-  if (options?.headers) init.headers = options.headers;
+  if (options?.headers) init.headers = downloadHeaders(options.headers);
   if (options?.credentials) init.credentials = options.credentials;
   if (options?.signal) init.signal = options.signal;
   return init;
-}
-
-function mergeHeaders(
-  base: Record<string, string> | undefined,
-  extra: Record<string, string>,
-): Record<string, string> {
-  return { ...(base ?? {}), ...extra };
 }
 
 async function probeRangeHead(
@@ -133,31 +116,19 @@ async function probeRangeHead(
   total: number;
   mimeType: string;
   contentDisposition: string | null;
-  etag: string | null;
+  version: RangeVersion;
 } | null> {
-  let headRes: Response;
-  try {
-    headRes = await fetch(urlStr, { ...buildRequestInit(options), method: "HEAD" });
-  } catch {
-    return null;
-  }
-  if (!headRes.ok) return null;
-  const acceptRanges = headRes.headers.get("accept-ranges") ?? "";
-  const contentLength = Number(headRes.headers.get("content-length") ?? "0");
-  if (!acceptRanges.toLowerCase().includes("bytes") || !Number.isFinite(contentLength)) {
-    return null;
-  }
-  const total = Math.floor(contentLength);
-  if (total <= chunkSize) return null;
+  const head = await probeRange(fetch, urlStr, buildRequestInit(options));
+  if (!head || head.totalSize <= chunkSize) return null;
+  const { totalSize: total, version } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
-  if (total > maxBytes) {
-    throwSizeLimitExceeded(total, maxBytes);
-  }
+  if (total > maxBytes) throwSizeLimitExceeded(total, maxBytes);
+  if (!version) return null;
   return {
     total,
-    mimeType: headRes.headers.get("content-type") || "",
-    contentDisposition: headRes.headers.get("content-disposition"),
-    etag: headRes.headers.get("etag"),
+    version,
+    mimeType: head.contentType ?? "",
+    contentDisposition: head.contentDisposition,
   };
 }
 
@@ -192,20 +163,27 @@ async function fetchSingleRangeChunk(
   chunk: { start: number; end: number },
   total: number,
   maxBytes: number,
-  expectedEtag?: string | null,
+  version: RangeVersion,
 ): Promise<Uint8Array | null> {
+  const init = buildRequestInit(options);
   const rangeRes = await fetch(urlStr, {
-    ...buildRequestInit(options),
+    ...init,
     signal,
-    headers: mergeHeaders(options?.headers, { range: `bytes=${chunk.start}-${chunk.end}` }),
+    headers: { ...init.headers, ...rangeHeaders(version, chunk.start, chunk.end) },
   });
-  if (rangeRes.status !== 206) return null;
-  const resEtag = rangeRes.headers.get("etag");
-  if (expectedEtag && resEtag && resEtag !== expectedEtag) return null;
+  if (rangeRes.status !== 206 || !matchesVersion(rangeRes.headers, version)) {
+    void rangeRes.body?.cancel().catch(() => {});
+    return null;
+  }
   const data = new Uint8Array(await rangeRes.arrayBuffer());
   if (
-    data.byteLength === 0 ||
-    !isValidContentRange(rangeRes.headers.get("content-range"), chunk.start, total, data.byteLength)
+    !matchesContentRange(
+      rangeRes.headers.get("content-range"),
+      chunk.start,
+      chunk.end,
+      total,
+      data.byteLength,
+    )
   ) {
     return null;
   }
@@ -225,7 +203,7 @@ async function tryRangeDownload(
 
   const head = await probeRangeHead(urlStr, options, chunkSize);
   if (!head) return null;
-  const { total, mimeType, contentDisposition, etag } = head;
+  const { total, mimeType, contentDisposition, version } = head;
   const maxBytes = resolveMaxDocumentBytes(options);
   const buffer = new Uint8Array(total);
   const chunks = buildRangeChunks(total, chunkSize);
@@ -239,8 +217,15 @@ async function tryRangeDownload(
   let fallback = false;
   let fatalError: unknown = null;
 
+  const onError = (err: unknown) => {
+    if (!controller.signal.aborted) {
+      fatalError = err;
+      controller.abort();
+    }
+  };
+
   const worker = async () => {
-    while (cursor < chunks.length && !fallback && !controller.signal.aborted) {
+    while (cursor < chunks.length && !controller.signal.aborted) {
       const chunk = chunks[cursor++];
       if (!chunk) break;
       try {
@@ -251,13 +236,14 @@ async function tryRangeDownload(
           chunk,
           total,
           maxBytes,
-          etag,
+          version,
         );
         if (!data) {
           fallback = true;
           controller.abort();
           return;
         }
+        if (controller.signal.aborted) return;
         buffer.set(data, chunk.start);
         loaded += data.byteLength;
         options?.onProgress?.({
@@ -266,10 +252,7 @@ async function tryRangeDownload(
           ratio: Math.min(loaded / total, 1),
         });
       } catch (err) {
-        if (!fallback && !options?.signal?.aborted) {
-          fatalError = err;
-          controller.abort();
-        }
+        onError(err);
         return;
       }
     }
@@ -378,7 +361,7 @@ export async function resolveDocumentSource(
     if (ranged) return ranged;
 
     const res = await fetch(urlStr, buildRequestInit(options));
-    if (!res.ok) {
+    if (!res.ok || res.status === 206) {
       const safeUrl = redactUrlForError(urlStr);
       throw new VellumError(
         "FETCH_FAILED",

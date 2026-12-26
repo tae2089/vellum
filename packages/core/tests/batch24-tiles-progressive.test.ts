@@ -180,6 +180,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
             "accept-ranges": "bytes",
             "content-length": "2048",
             "content-type": "application/pdf",
+            etag: '"A"',
           },
         });
       }
@@ -190,6 +191,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
           headers: {
             "content-range": "bytes 0-1023/2048",
             "content-type": "application/pdf",
+            etag: '"A"',
           },
         });
       }
@@ -199,6 +201,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
         headers: {
           "content-length": "2048",
           "content-type": "application/pdf",
+          etag: '"B"',
         },
       });
     });
@@ -220,19 +223,19 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
       if (init?.method === "HEAD") {
         return new Response(null, {
           status: 200,
-          headers: { "accept-ranges": "bytes", "content-length": "2048" },
+          headers: { "accept-ranges": "bytes", "content-length": "2048", etag: '"A"' },
         });
       }
       const range = new Headers(init?.headers).get("range");
       if (range === "bytes=0-1023") {
         return new Response(versionA.slice(0, 1024), {
           status: 206,
-          headers: { "content-range": "bytes 0-1023/2048" },
+          headers: { "content-range": "bytes 0-1023/2048", etag: '"A"' },
         });
       }
       return new Response(shortB, {
         status: 200,
-        headers: { "content-length": "512" },
+        headers: { "content-length": "512", etag: '"B"' },
       });
     });
 
@@ -321,6 +324,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
             "accept-ranges": "bytes",
             "content-length": "1024",
             "content-type": "application/pdf",
+            etag: '"A"',
           },
         });
       }
@@ -329,6 +333,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
         headers: {
           "content-range": "bytes 0-1023/1024",
           "content-type": "application/pdf",
+          etag: '"A"',
         },
       });
     });
@@ -352,6 +357,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
             "content-length": "2048",
             "content-type": XLSX_MIME,
             "content-disposition": 'attachment; filename="quarterly-report.xlsx"',
+            etag: '"A"',
           },
         });
       }
@@ -365,6 +371,7 @@ describe("Batch 24 — High-zoom tile cache & progressive loader regressions (#6
           "content-range": `bytes ${start}-${end}/2048`,
           "content-type": XLSX_MIME,
           "content-disposition": 'attachment; filename="quarterly-report.xlsx"',
+          etag: '"A"',
         },
       });
     });

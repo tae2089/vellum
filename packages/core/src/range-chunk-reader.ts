@@ -7,6 +7,13 @@ import {
   readCachedSliceFromChunks,
   validateContentRangeHeader,
 } from "./range-chunk-helpers.js";
+import {
+  downloadHeaders,
+  matchesVersion,
+  probeRange,
+  type RangeVersion,
+  rangeHeaders,
+} from "./range-version.js";
 import { redactUrlForError } from "./url-policy.js";
 
 export { isLinearizedPdfHeader };
@@ -61,12 +68,14 @@ export class RangeChunkReader {
   private fullBuffer: Uint8Array | null = null;
   private contentType = "";
   private contentDisposition: string | null = null;
-  private etag: string | null = null;
+  private version: RangeVersion | null = null;
+  private pinned = false;
   private generation = 0;
   private totalSize = 0;
   private rangeSupported = false;
   private linearized = false;
   private initialized = false;
+  private initializing?: Promise<RangeChunkReaderInitResult>;
   private bytesFetched = 0;
   private requestCount = 0;
 
@@ -83,7 +92,7 @@ export class RangeChunkReader {
       options.maxDocumentBytes > 0
         ? Math.floor(options.maxDocumentBytes)
         : null;
-    this.headers = options.headers;
+    this.headers = downloadHeaders(options.headers);
     this.credentials = options.credentials;
     this.signal = options.signal;
     this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
@@ -128,54 +137,47 @@ export class RangeChunkReader {
   }
 
   async init(): Promise<RangeChunkReaderInitResult> {
-    if (this.initialized) {
-      return {
-        totalSize: this.totalSize,
-        rangeSupported: this.rangeSupported,
-        linearized: this.linearized,
-      };
+    if (this.initialized) return this.info();
+    if (this.initializing) return this.initializing;
+    const pending = this.initialize(this.generation);
+    this.initializing = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.initializing === pending) {
+        this.initializing = undefined;
+        if (!this.initialized) this.clear();
+      }
     }
-
-    const gen = this.generation;
-    const probe = await this.tryHeadProbe();
+  }
+  private info() {
+    return {
+      totalSize: this.totalSize,
+      rangeSupported: this.rangeSupported,
+      linearized: this.linearized,
+    };
+  }
+  private async initialize(gen: number) {
+    this.requestCount += 1;
+    const probe = await probeRange(this.fetchFn, this.url, this.buildInit());
     this.assertGeneration(gen);
     if (probe) {
       this.captureMeta(probe.contentType, probe.contentDisposition);
       this.assertWithinSizeLimit(probe.totalSize);
     }
-    if (probe?.acceptsRanges && probe.totalSize > 0) {
+    if (probe?.version && probe.totalSize > 0) {
+      this.version = probe.version;
       this.totalSize = probe.totalSize;
       this.rangeSupported = true;
       const firstChunk = await this.fetchChunk(0);
       this.assertGeneration(gen);
-      if (this.rangeSupported) {
-        this.linearized = isLinearizedPdfHeader(firstChunk);
-        this.initialized = true;
-        return {
-          totalSize: this.totalSize,
-          rangeSupported: true,
-          linearized: this.linearized,
-        };
-      }
-      if (this.fullBuffer) {
-        this.linearized = isLinearizedPdfHeader(this.fullBuffer);
-        this.initialized = true;
-        return {
-          totalSize: this.totalSize,
-          rangeSupported: false,
-          linearized: this.linearized,
-        };
-      }
+      this.linearized = isLinearizedPdfHeader(this.fullBuffer ?? firstChunk);
+    } else {
+      await this.loadFullFallback();
+      this.assertGeneration(gen);
     }
-
-    await this.loadFullFallback();
-    this.assertGeneration(gen);
     this.initialized = true;
-    return {
-      totalSize: this.totalSize,
-      rangeSupported: false,
-      linearized: this.linearized,
-    };
+    return this.info();
   }
 
   async readSlice(offset: number, length: number): Promise<Uint8Array> {
@@ -197,7 +199,7 @@ export class RangeChunkReader {
       const chunk = await this.fetchChunk(chunkIndex);
       this.assertGeneration(gen);
       const fallback = this.getFullFallbackBytes();
-      if (fallback) return fallback.slice(start, end);
+      if (fallback) return fallback.slice(start, start + requested);
       const chunkOffset = cursor - chunkIndex * this.chunkSize;
       const available = chunk.byteLength - chunkOffset;
       if (available <= 0) break;
@@ -222,13 +224,15 @@ export class RangeChunkReader {
 
   clear(): void {
     this.generation += 1;
-    this.etag = null;
+    this.version = null;
+    this.pinned = false;
     this.cache.clear();
     this.inFlight.clear();
     this.fullBuffer = null;
     this.contentType = "";
     this.contentDisposition = null;
     this.initialized = false;
+    this.initializing = undefined;
     this.totalSize = 0;
     this.rangeSupported = false;
     this.linearized = false;
@@ -240,16 +244,9 @@ export class RangeChunkReader {
     }
   }
 
-  private checkEtag(resEtag: string | null): void {
-    if (!resEtag) return;
-    if (this.etag && this.etag !== resEtag) {
-      this.cache.clear();
-      throw new VellumError(
-        "FETCH_FAILED",
-        `ETag changed mid-download (${this.etag} -> ${resEtag}).`,
-      );
-    }
-    this.etag = resEtag;
+  /** An open PDFium handle cannot switch to a different edition behind the viewer. */
+  pinVersion(): void {
+    this.pinned = true;
   }
 
   private captureMeta(contentType: string | null, contentDisposition: string | null): void {
@@ -270,31 +267,6 @@ export class RangeChunkReader {
     if (this.credentials) init.credentials = this.credentials;
     if (this.signal) init.signal = this.signal;
     return init;
-  }
-
-  private async tryHeadProbe(): Promise<{
-    acceptsRanges: boolean;
-    totalSize: number;
-    contentType: string | null;
-    contentDisposition: string | null;
-  } | null> {
-    try {
-      this.requestCount += 1;
-      const res = await this.fetchFn(this.url, { ...this.buildInit(), method: "HEAD" });
-      if (!res.ok) return null;
-      const acceptRanges = (res.headers.get("accept-ranges") ?? "").toLowerCase();
-      this.checkEtag(res.headers.get("etag"));
-      const rawLength = Number(res.headers.get("content-length") ?? "0");
-      const totalSize = Number.isFinite(rawLength) && rawLength > 0 ? Math.floor(rawLength) : 0;
-      return {
-        acceptsRanges: acceptRanges.includes("bytes"),
-        totalSize,
-        contentType: res.headers.get("content-type"),
-        contentDisposition: res.headers.get("content-disposition"),
-      };
-    } catch {
-      return null;
-    }
   }
 
   private async fetchChunk(chunkIndex: number): Promise<Uint8Array> {
@@ -318,8 +290,21 @@ export class RangeChunkReader {
     const start = chunkIndex * this.chunkSize;
     const end = Math.min(start + this.chunkSize - 1, this.totalSize - 1);
     this.requestCount += 1;
-    const res = await this.fetchFn(this.url, this.buildInit({ range: `bytes=${start}-${end}` }));
+    const version = this.version;
+    if (!version) throw new VellumError("FETCH_FAILED", "Missing range validator.");
+    const res = await this.fetchFn(this.url, this.buildInit(rangeHeaders(version, start, end)));
     this.assertGeneration(gen);
+    if (this.fullBuffer) {
+      void res.body?.cancel().catch(() => {});
+      return this.fullBuffer.subarray(start, end + 1);
+    }
+    if (
+      (res.status === 206 || (this.pinned && res.status === 200)) &&
+      !matchesVersion(res.headers, version)
+    ) {
+      void res.body?.cancel().catch(() => {});
+      throw new VellumError("FETCH_FAILED", `${version.header} changed during PDF download.`);
+    }
 
     if (res.status === 200) {
       const bytes = await this.readFullFallback(res, gen);
@@ -332,9 +317,10 @@ export class RangeChunkReader {
         details: { status: res.status, start, end, url: safeUrl },
       });
     }
-    this.checkEtag(res.headers.get("etag"));
     const chunk = new Uint8Array(await res.arrayBuffer());
     this.assertGeneration(gen);
+    const full = this.getFullFallbackBytes();
+    if (full) return full.subarray(start, end + 1);
     validateContentRangeHeader(
       this.url,
       res.headers.get("content-range") ?? "",
@@ -354,7 +340,7 @@ export class RangeChunkReader {
     this.requestCount += 1;
     const res = await this.fetchFn(this.url, this.buildInit());
     this.assertGeneration(gen);
-    if (!res.ok) {
+    if (!res.ok || res.status === 206) {
       const safeUrl = redactUrlForError(this.url);
       throw new VellumError(
         "FETCH_FAILED",
@@ -370,13 +356,28 @@ export class RangeChunkReader {
     if (Number.isFinite(rawLen) && rawLen > 0) this.assertWithinSizeLimit(Math.floor(rawLen));
     const bytes = new Uint8Array(await res.arrayBuffer());
     this.assertGeneration(gen);
+    if (this.fullBuffer) return this.fullBuffer;
     this.assertWithinSizeLimit(bytes.byteLength);
-    if (this.initialized && bytes.byteLength !== this.totalSize)
+    const lengthChanged = bytes.byteLength !== this.totalSize;
+    const encoding = res.headers.get("content-encoding")?.toLowerCase();
+    const inconsistentLength =
+      (!encoding || encoding === "identity") &&
+      res.headers.has("content-length") &&
+      rawLen !== bytes.byteLength;
+    if (
+      this.version &&
+      (inconsistentLength ||
+        (lengthChanged &&
+          (this.pinned ||
+            matchesVersion(res.headers, this.version) ||
+            rawLen !== bytes.byteLength)))
+    )
       throw new VellumError(
         "FETCH_FAILED",
         "Full response does not match the open document length.",
       );
-    this.captureMeta(res.headers.get("content-type"), res.headers.get("content-disposition"));
+    this.contentType = res.headers.get("content-type") ?? "";
+    this.contentDisposition = res.headers.get("content-disposition");
     this.fullBuffer = bytes;
     this.totalSize = bytes.byteLength;
     this.rangeSupported = false;

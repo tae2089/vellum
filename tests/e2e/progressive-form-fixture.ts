@@ -59,7 +59,11 @@ export async function routeProgressiveFormPdf(page: Page) {
   const url = new URL("/progressive-form.pdf", page.url()).href;
   const pdf = buildProgressiveFormPdf();
   const ranges: number[] = [];
-  const headers = { "accept-ranges": "bytes", "content-type": "application/pdf" };
+  const headers = {
+    "accept-ranges": "bytes",
+    "content-type": "application/pdf",
+    etag: '"vellum-progressive-form-1"',
+  };
   let fail = false;
   await page.route(url, async (route) => {
     const request = route.request();

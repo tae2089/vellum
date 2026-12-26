@@ -19,7 +19,7 @@ function makeRangeServer(data: Uint8Array, supportsRange: boolean) {
         status: 200,
         headers: {
           "content-length": String(data.byteLength),
-          ...(supportsRange ? { "accept-ranges": "bytes" } : {}),
+          ...(supportsRange ? { "accept-ranges": "bytes", etag: '"A"' } : {}),
         },
       });
     }
@@ -31,12 +31,15 @@ function makeRangeServer(data: Uint8Array, supportsRange: boolean) {
       const end = Math.min(Number(match?.[2] ?? data.byteLength - 1), data.byteLength - 1);
       return new Response(data.slice(start, end + 1), {
         status: 206,
-        headers: { "content-range": `bytes ${start}-${end}/${data.byteLength}` },
+        headers: { "content-range": `bytes ${start}-${end}/${data.byteLength}`, etag: '"A"' },
       });
     }
     return new Response(data, {
       status: 200,
-      headers: { "content-length": String(data.byteLength) },
+      headers: {
+        "content-length": String(data.byteLength),
+        ...(supportsRange ? { etag: '"A"' } : {}),
+      },
     });
   });
 }
@@ -114,10 +117,10 @@ describe("RangeChunkReader", () => {
       if (init?.method === "HEAD") {
         return new Response(null, {
           status: 200,
-          headers: { "accept-ranges": "bytes", "content-length": "2048" },
+          headers: { "accept-ranges": "bytes", "content-length": "2048", etag: '"A"' },
         });
       }
-      return new Response(data, { status: 200 });
+      return new Response(data, { status: 200, headers: { etag: '"A"' } });
     });
 
     const reader = new RangeChunkReader({

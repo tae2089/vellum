@@ -123,10 +123,13 @@ export class ProgressivePdfSession {
         return { ok: false, fallbackBytes: await loader.materializeAll() };
       }
       session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
-      const ready = await session.fetchUntilReady(() => avail.checkDocAvail());
+      const ready = await session.fetchUntilReady(
+        () => !loader.getState().fallbackToFullGet && avail.checkDocAvail(),
+      );
       if (ready === true && !loader.getState().fallbackToFullGet) {
         const docHandle = session.getDocument(pdfium, params.password);
         if (docHandle) {
+          loader.pinVersion();
           opened = true;
           return { ok: true, session, docHandle };
         }

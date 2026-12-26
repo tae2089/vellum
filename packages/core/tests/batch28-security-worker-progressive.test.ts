@@ -263,16 +263,16 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
       chunkSize: 1024,
       fetchImpl: async (_url, init) => {
         if (init?.method === "HEAD") {
+          const etag = call === 0 ? '"A"' : '"B"';
           return new Response(null, {
-            status: 200,
-            headers: { "accept-ranges": "bytes", "content-length": "2048" },
+            headers: { "accept-ranges": "bytes", "content-length": "2048", etag },
           });
         }
         call += 1;
         if (call === 1) {
           return new Response(new Uint8Array(1024).fill(65), {
             status: 206,
-            headers: { "content-range": "bytes 0-1023/2048" },
+            headers: { "content-range": "bytes 0-1023/2048", etag: '"A"' },
           });
         }
         if (call === 2) {
@@ -280,11 +280,10 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
             resolveStale = resolve;
           });
         }
+        const range = new Headers(init?.headers).get("range")?.slice(6);
         return new Response(new Uint8Array(1024).fill(66), {
           status: 206,
-          headers: {
-            "content-range": `bytes ${new Headers(init?.headers).get("range")?.slice(6)}/2048`,
-          },
+          headers: { "content-range": `bytes ${range}/2048`, etag: '"B"' },
         });
       },
     });
@@ -297,7 +296,7 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
     resolveStale(
       new Response(new Uint8Array(1024).fill(65), {
         status: 206,
-        headers: { "content-range": "bytes 1024-2047/2048" },
+        headers: { "content-range": "bytes 1024-2047/2048", etag: '"A"' },
       }),
     );
     await expect(staleP).rejects.toThrow();
@@ -317,13 +316,13 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
         if (init?.method === "HEAD") {
           return new Response(null, {
             status: 200,
-            headers: { "accept-ranges": "bytes", "content-length": "3072" },
+            headers: { "accept-ranges": "bytes", "content-length": "3072", etag: '"A"' },
           });
         }
         const range = new Headers(init?.headers).get("range") ?? "";
         return new Response(new Uint8Array(1024).fill(65), {
           status: 206,
-          headers: { "content-range": `bytes ${range.slice(6)}/3072` },
+          headers: { "content-range": `bytes ${range.slice(6)}/3072`, etag: '"A"' },
         });
       },
     });

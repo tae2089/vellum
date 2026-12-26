@@ -77,6 +77,7 @@ describe("document-loader", () => {
               "Accept-Ranges": "bytes",
               "Content-Length": String(payload.length),
               "Content-Type": "application/pdf",
+              etag: '"A"',
             },
           });
         }
@@ -91,6 +92,7 @@ describe("document-loader", () => {
           headers: {
             "Content-Range": `bytes ${start}-${end}/${payload.length}`,
             "Content-Type": "application/pdf",
+            etag: '"A"',
           },
         });
       }),
@@ -199,6 +201,7 @@ describe("document-loader", () => {
               "Accept-Ranges": "bytes",
               "Content-Length": "8",
               "Content-Type": "application/pdf",
+              etag: '"A"',
             },
           });
         }
@@ -206,12 +209,12 @@ describe("document-loader", () => {
         if (range) {
           return new Response(payload.subarray(0, 4), {
             status: 206,
-            headers: { "Content-Range": "bytes 0-3/8" },
+            headers: { "Content-Range": "bytes 0-3/8", etag: '"A"' },
           });
         }
         return new Response(payload, {
           status: 200,
-          headers: { "Content-Length": "8", "Content-Type": "application/pdf" },
+          headers: { "Content-Length": "8", "Content-Type": "application/pdf", etag: '"A"' },
         });
       }),
     );

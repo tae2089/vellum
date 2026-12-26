@@ -21,12 +21,12 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "HEAD") {
         return new Response(null, {
-          headers: { "accept-ranges": "bytes", "content-length": String(full.length) },
+          headers: { "accept-ranges": "bytes", "content-length": String(full.length), etag: '"A"' },
         });
       }
       return new Response(full.slice(0, 1024), {
         status: 206,
-        headers: { "content-range": "bytes 0-1023/4096" },
+        headers: { "content-range": "bytes 0-1023/4096", etag: '"A"' },
       });
     });
     const loader = new ProgressivePdfLoader({
@@ -55,17 +55,17 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         new Response(null, {
-          headers: { "accept-ranges": "bytes", "content-length": String(full.length) },
+          headers: { "accept-ranges": "bytes", "content-length": String(full.length), etag: '"A"' },
         }),
       )
       .mockResolvedValueOnce(
         new Response(full.slice(0, 1024), {
           status: 206,
-          headers: { "content-range": "bytes 0-1023/4096" },
+          headers: { "content-range": "bytes 0-1023/4096", etag: '"A"' },
         }),
       )
-      .mockResolvedValueOnce(new Response(full.slice(0, 2048)))
-      .mockResolvedValueOnce(new Response(full));
+      .mockResolvedValueOnce(new Response(full.slice(0, 2048), { headers: { etag: '"A"' } }))
+      .mockResolvedValueOnce(new Response(full, { headers: { etag: '"A"' } }));
     const loader = new ProgressivePdfLoader({
       url: "https://example.test/retry.pdf",
       chunkSize: 1024,
@@ -91,7 +91,11 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
       if (init?.method === "HEAD") {
         return new Response(null, {
           status: 200,
-          headers: { "accept-ranges": "bytes", "content-length": String(full.byteLength) },
+          headers: {
+            "accept-ranges": "bytes",
+            "content-length": String(full.byteLength),
+            etag: '"A"',
+          },
         });
       }
       const rangeHeader = new Headers(init?.headers).get("range") ?? "";
@@ -100,7 +104,7 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
       const end = Number(match?.[2] ?? full.byteLength - 1);
       return new Response(full.slice(start, end + 1), {
         status: 206,
-        headers: { "content-range": `bytes ${start}-${end}/${full.byteLength}` },
+        headers: { "content-range": `bytes ${start}-${end}/${full.byteLength}`, etag: '"A"' },
       });
     }) as typeof fetch;
 
@@ -137,10 +141,14 @@ describe("ProgressivePdfLoader & pdfium-avail", () => {
       if (init?.method === "HEAD") {
         return new Response(null, {
           status: 200,
-          headers: { "accept-ranges": "bytes", "content-length": String(full.byteLength) },
+          headers: {
+            "accept-ranges": "bytes",
+            "content-length": String(full.byteLength),
+            etag: '"A"',
+          },
         });
       }
-      return new Response(full, { status: 200 });
+      return new Response(full, { status: 200, headers: { etag: '"A"' } });
     }) as typeof fetch;
 
     const loader = new ProgressivePdfLoader({

@@ -248,6 +248,7 @@ describe("Phase 31 Batch 21 — Core PDF Worker, Rendering & Streaming Perf", ()
               "Accept-Ranges": "bytes",
               "Content-Length": String(payload.length),
               "Content-Type": "application/pdf",
+              etag: '"A"',
             },
           });
         }
@@ -261,7 +262,7 @@ describe("Phase 31 Batch 21 — Core PDF Worker, Rendering & Streaming Perf", ()
         const end = Number(m?.[2] ?? 0);
         return new Response(payload.subarray(start, end + 1), {
           status: 206,
-          headers: { "Content-Range": `bytes ${start}-${end}/${payload.length}` },
+          headers: { "Content-Range": `bytes ${start}-${end}/${payload.length}`, etag: '"A"' },
         });
       }),
     );
