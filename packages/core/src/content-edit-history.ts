@@ -16,6 +16,13 @@ export type ContentEditCommand =
       after: NormalizedRect;
     };
 
+// Reindexing mutates the stacks. Keep callers' commands and dispatched events independent.
+function snapshot(cmd: ContentEditCommand): ContentEditCommand {
+  return cmd.kind === "replace-text"
+    ? { ...cmd }
+    : { ...cmd, before: { ...cmd.before }, after: { ...cmd.after } };
+}
+
 export interface ContentEditHistoryState {
   canUndo: boolean;
   canRedo: boolean;
@@ -36,7 +43,7 @@ export class ContentEditHistory {
   }
 
   push(command: ContentEditCommand): void {
-    this.undoStack.push(command);
+    this.undoStack.push(snapshot(command));
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift();
     }
@@ -47,14 +54,14 @@ export class ContentEditHistory {
     const cmd = this.undoStack.pop();
     if (!cmd) return null;
     this.redoStack.push(cmd);
-    return cmd;
+    return snapshot(cmd);
   }
 
   redo(): ContentEditCommand | null {
     const cmd = this.redoStack.pop();
     if (!cmd) return null;
     this.undoStack.push(cmd);
-    return cmd;
+    return snapshot(cmd);
   }
 
   getState(): ContentEditHistoryState {
