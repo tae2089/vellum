@@ -99,7 +99,8 @@ export function bindViewerElementMount(
     setupObserver(f: boolean): void;
     onActivateHost: () => void;
     onWindowKeyDown: (e: KeyboardEvent) => void;
-    renderer: { setLimit(l: number): void; disconnect(): void };
+    memoryBudgetBytes?: number;
+    renderer: { setLimit(l: number, budget?: number): void; disconnect(): void };
     scrollSync: { detach(): void };
     touchGestures: { detach(): void };
     unsubscribe: (() => void) | null;
@@ -112,7 +113,7 @@ export function bindViewerElementMount(
     initialSrcLoadedInConnect: null,
     lastLoaded: null,
     getLoadEpoch: () => el.loadEpoch,
-    setLimit: (l) => el.renderer.setLimit(l),
+    setLimit: (l) => el.renderer.setLimit(l, el.memoryBudgetBytes),
     initEngine: () => el.initEngine(),
     setupObserver: (f) => el.setupObserver(f),
     detachAll: () => {

@@ -95,6 +95,29 @@ import { VellumViewer } from "@vellum/vue";
 </template>
 ```
 
+### Viewer options
+
+Use these properties on `<vellum-viewer>` or pass the same names as React and Vue props. Supply lists as arrays in JavaScript and comma-separated values in HTML attributes. Replace an array to change it. Set options before assigning `src` or calling `loadDocument()`.
+
+| Property and HTML attribute                             | When it applies       | Behavior when omitted and when set                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trustedRootFingerprints` · `trusted-root-fingerprints` | Next successful load  | No extra root certificates by default. Supply the trusted root CA SHA-256 fingerprints used for the loaded document's signature checks.                                                                                                                |
+| `allowedAssetOrigins` · `allowed-asset-origins`         | Next load             | PDF and HWP runtime assets use the host origin by default. List additional HTTPS origins explicitly. An empty list adds none.                                                                                                                          |
+| `allowedAdapters` · `allowed-adapters`                  | Next load             | Omit to keep all registered formats. An empty list allows none. For example, `["pdf-wasm", "email"]` allows PDF and email. Register a custom adapter while its ID is allowed.                                                                          |
+| `hideAddressHeaders` · `hide-address-headers`           | Next email load       | Hide From, To, Cc, Bcc and Reply-To in display, page text and search. When off, respect the registered adapter’s default (visible for built-in email). The subject, body and original file may still contain addresses.                                |
+| `restrictToOwnAuthor` · `restrict-to-own-author`        | Current viewer update | Off by default. Limit annotation deletion and status changes to `currentUser`. Block mixed-author redactions, undo, redo and XFDF import while restricted. `readOnly` takes priority. The host still handles authentication and authorization on save. |
+| `memoryBudgetBytes` · `memory-budget-bytes`             | Current viewer update | The page canvas cache keeps the existing 14-page default. A positive byte limit also evicts least recently used off-screen canvases. The estimate uses pixel width × height × 4. Visible pages can exceed the budget until they leave the viewport.    |
+
+```tsx
+<VellumViewer
+  allowedAdapters={["pdf-wasm", "email"]}
+  currentUser="reviewer"
+  restrictToOwnAuthor
+  hideAddressHeaders
+  memoryBudgetBytes={64 * 1024 * 1024}
+/>;
+```
+
 ### Local diagnostic summaries
 
 Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", handleSummary)`, React's `onDiagnostic` or Vue’s `@diagnostic`. The DOM event stays on that viewer. Its `detail` and both wrapper callbacks provide a `VellumDiagnosticSummary` containing just `code`, the SDK's default localized `message` and `locale` (`ko` or `en`). Unrecognized errors use `UNKNOWN`. The existing `viewer-error`, `onError` and `@error` paths still deliver the original message and may include document data.

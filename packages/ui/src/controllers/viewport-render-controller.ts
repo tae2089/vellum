@@ -57,8 +57,9 @@ export class ViewportRenderController {
     return this.renderEpoch;
   }
 
-  setLimit(limit: number): void {
+  setLimit(limit: number, memoryBudgetBytes?: number): void {
     this.pageCache.setLimit(limit, this.visiblePages);
+    this.pageCache.setMemoryBudget(memoryBudgetBytes, this.visiblePages);
   }
 
   disconnect(): void {

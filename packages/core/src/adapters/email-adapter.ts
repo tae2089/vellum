@@ -9,6 +9,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../types.js";
+import { AdapterLoad } from "./adapter-load.js";
 import {
   isCfbfMsgMagic,
   type ParsedEmail,
@@ -48,8 +49,8 @@ function estimateLineWidthPx(text: string, isTitle: boolean): number {
 
 export class EmailDocumentAdapter implements DocumentAdapter {
   readonly id = "email";
+  private readonly loads = new AdapterLoad();
   private pageLines: WrappedEmailLine[][] = [];
-  private info: DocumentInfo | null = null;
   private hideAddressHeaders: boolean;
 
   constructor(options?: { hideAddressHeaders?: boolean }) {
@@ -74,19 +75,19 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     return isCfbfMsgMagic(bytes) && lowerName.endsWith(".msg");
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.dispose();
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
     const email = parseEmailBytes(source.bytes, source.fileName);
-    this.pageLines = paginateEmailWrappedLines(email, LINES_PER_PAGE, {
-      hideAddressHeaders: this.hideAddressHeaders,
+    const lines = paginateEmailWrappedLines(email, LINES_PER_PAGE, {
+      hideAddressHeaders: options.hideAddressHeaders ?? this.hideAddressHeaders,
     });
-    this.info = {
+    const info: DocumentInfo = {
       title: email.subject || source.fileName || "Email",
       mimeType:
         source.mimeType ||
         (email.format === "msg" ? "application/vnd.ms-outlook" : "message/rfc822"),
-      pageCount: this.pageLines.length,
-      pages: this.pageLines.map((_, idx) => ({
+      pageCount: lines.length,
+      pages: lines.map((_, idx) => ({
         pageIndex: idx,
         width: PAGE_W,
         height: PAGE_H,
@@ -94,7 +95,10 @@ export class EmailDocumentAdapter implements DocumentAdapter {
       })),
       outline: [],
     };
-    return this.info;
+    check.commit(() => {
+      this.pageLines = lines;
+    });
+    return info;
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -184,7 +188,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.loads.invalidate();
     this.pageLines = [];
-    this.info = null;
   }
 }

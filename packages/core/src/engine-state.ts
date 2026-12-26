@@ -1,6 +1,44 @@
 import type { RedactionRegion } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
-import type { DocumentAdapter, LoadedDocumentSource, SearchResult, ViewerState } from "./types.js";
+import type {
+  DocumentAdapter,
+  EngineOptions,
+  LoadedDocumentSource,
+  SearchResult,
+  ViewerState,
+} from "./types.js";
+
+/** The host may change its options as soon as it observes the loading state. */
+export function snapshotEngineLoad(
+  config: EngineOptions,
+  registered: readonly DocumentAdapter[],
+  password?: string,
+) {
+  const {
+    allowedAdapters,
+    allowedAssetOrigins,
+    trustedRootFingerprints,
+    hideAddressHeaders,
+    ...rest
+  } = config;
+  const options: EngineOptions = rest;
+  if (password !== undefined) options.password = password;
+  if (allowedAdapters !== undefined) options.allowedAdapters = allowedAdapters.slice();
+  if (allowedAssetOrigins !== undefined) options.allowedAssetOrigins = allowedAssetOrigins.slice();
+  if (trustedRootFingerprints !== undefined)
+    options.trustedRootFingerprints = trustedRootFingerprints.slice();
+  if (hideAddressHeaders !== undefined) options.hideAddressHeaders = hideAddressHeaders;
+
+  const allowed = options.allowedAdapters && new Set(options.allowedAdapters);
+  return {
+    options,
+    adapters: allowed
+      ? registered.filter((adapter) => allowed.has(adapter.id))
+      : registered.slice(),
+    // A third-party adapter receives its own copy, separate from the document's defaults.
+    roots: options.trustedRootFingerprints?.slice(),
+  };
+}
 
 export function createInitialViewerState(): ViewerState {
   return {

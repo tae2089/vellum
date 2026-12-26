@@ -8,6 +8,12 @@ import {
 } from "../src/collaboration.js";
 
 describe("collaboration permissions", () => {
+  it("does not treat whitespace as an author identity", () => {
+    expect(
+      canEditAnnotation({ author: " " }, { currentUser: "   ", restrictToOwnAuthor: true }),
+    ).toBe(false);
+  });
+
   it("enforces readOnly and restrictToOwnAuthor rules", () => {
     expect(canCreateAnnotation({ readOnly: true })).toBe(false);
     expect(canCreateAnnotation({ readOnly: false })).toBe(true);

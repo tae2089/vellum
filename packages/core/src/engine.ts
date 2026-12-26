@@ -20,6 +20,7 @@ import {
   createInitialViewerState,
   createUnloadedStatePatch,
   findMatchingAdapter,
+  snapshotEngineLoad,
 } from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
@@ -46,6 +47,7 @@ export class VellumEngine {
   private readonly options: EngineOptions;
   private readonly adapters: DocumentAdapter[];
   private activeAdapter: DocumentAdapter | null = null;
+  private activeRoots?: string[];
   private pendingPasswordAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
@@ -55,13 +57,12 @@ export class VellumEngine {
 
   constructor(options: EngineOptions = {}) {
     this.options = options;
-    const all = [...(options.adapters ?? []), ...createDefaultAdapters()];
-    const allow = options.allowedAdapters ? new Set(options.allowedAdapters) : null;
-    this.adapters = allow ? all.filter((a) => allow.has(a.id)) : all;
+    this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
     this.state = createInitialViewerState();
   }
   registerAdapter(adapter: DocumentAdapter): void {
-    if (this.options.allowedAdapters && !this.options.allowedAdapters.includes(adapter.id)) return;
+    const allowed = this.options.allowedAdapters;
+    if (allowed && !allowed.includes(adapter.id)) return;
     this.adapters.unshift(adapter);
   }
 
@@ -107,17 +108,19 @@ export class VellumEngine {
   }
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
     if (this.disposed) throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
+    const { options, adapters, roots } = snapshotEngineLoad(
+      this.options,
+      this.adapters,
+      loadOptions?.password,
+    );
     const reqId = ++this.loadRequestId;
     const prevAdapter = this.activeAdapter;
     const prevLoaded = this.state.loaded;
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
-    const opts = guardLoad(
-      { ...this.options, password: loadOptions?.password ?? this.options.password },
-      () => !this.isStaleRequest(reqId),
-    );
+    const opts = guardLoad(options, () => !this.isStaleRequest(reqId));
     try {
-      const prog = await tryLoadProgressiveViaAdapter(this.adapters, source, opts, loadOptions);
+      const prog = await tryLoadProgressiveViaAdapter(adapters, source, opts, loadOptions);
       let docInfo: DocumentInfo;
       if (prog) {
         candidate = prog.adapter;
@@ -127,7 +130,7 @@ export class VellumEngine {
         const resolved = await resolveDocumentSourceWithProgressive(
           source,
           loadOptions,
-          this.options.maxDocumentBytes,
+          opts.maxDocumentBytes,
           (p) => {
             if (this.isStaleRequest(reqId)) return;
             this.setState({ loadProgress: p });
@@ -137,12 +140,13 @@ export class VellumEngine {
         );
         checkLocalSource(source, loadOptions?.signal);
         checkRequest(opts);
-        candidate = findMatchingAdapter(this.adapters, resolved);
+        candidate = findMatchingAdapter(adapters, resolved);
         docInfo = await candidate.load(resolved, opts);
       }
       if (this.isStaleRequest(reqId)) return docInfo;
       finishLoad(opts, true);
       this.activateAdapter(candidate);
+      this.activeRoots = roots;
       this.edits.resetDocument();
       this.setState({
         loaded: true,
@@ -326,11 +330,7 @@ export class VellumEngine {
     return signPdfBytes(await this.saveDocument(), options);
   }
   verifySignatures = async (options?: import("./types.js").SignatureVerifyOptions) =>
-    pdfOps.runEngineVerifySignatures(
-      this.requireAdapter(),
-      this.options.trustedRootFingerprints,
-      options,
-    );
+    pdfOps.runEngineVerifySignatures(this.requireAdapter(), this.activeRoots?.slice(), options);
   validateCompliance = async () => pdfOps.runEngineValidateCompliance(this.requireAdapter());
   optimizeDocument = async (options?: import("./types.js").PdfOptimizeOptions) =>
     pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options);
@@ -385,6 +385,7 @@ export class VellumEngine {
     if (pending && pending !== this.activeAdapter) pending.dispose();
     this.activeAdapter?.dispose();
     this.activeAdapter = null;
+    this.activeRoots = undefined;
     this.setState(createUnloadedStatePatch());
   }
 

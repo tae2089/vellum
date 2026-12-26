@@ -74,7 +74,8 @@ export function runViewerUpdatedHooks(
     setupObserver: (force: boolean) => void;
   },
 ): void {
-  if (changed.has("maxCachedPages")) deps.setLimit(host.maxCachedPages);
+  if (changed.has("maxCachedPages") || changed.has("memoryBudgetBytes"))
+    deps.setLimit(host.maxCachedPages);
   if (changed.has("viewMode")) deps.setScrollSync(host.viewMode !== "single");
   if (changed.has("src") && host.isConnected !== false) {
     handleViewerSrcChange(

@@ -1,8 +1,16 @@
-import type { Annotation, AnnotationStatus, VellumUiMessages } from "@vellum/core";
+import {
+  type Annotation,
+  type AnnotationPermissionConfig,
+  type AnnotationStatus,
+  canCreateAnnotation,
+  canEditAnnotation,
+  type VellumUiMessages,
+} from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 
 export interface AnnotationReviewPanelProps {
+  permissions?: AnnotationPermissionConfig;
   annotations: Annotation[];
   repliesByParent: Map<string, Annotation[]>;
   selectedId: string | null;
@@ -119,6 +127,7 @@ function renderReviewItem(
   const displayAuthor = formatDisplayAuthor(annot.author, maskAuthors, aliases);
   const preview = annotationPreview(annot);
   const currentStatus = annot.status ?? "none";
+  const permissions = props.permissions ?? {};
 
   return html`
     <div
@@ -139,6 +148,7 @@ function renderReviewItem(
         <select
           class="review-select"
           data-action="set-status"
+          ?disabled=${!canEditAnnotation(annot, permissions)}
           aria-label="status"
           .value=${currentStatus}
           @change=${(e: Event) => {
@@ -157,6 +167,7 @@ function renderReviewItem(
         class="review-reply-form"
         @submit=${(e: Event) => {
           e.preventDefault();
+          if (!canCreateAnnotation(permissions)) return;
           const form = e.currentTarget as HTMLFormElement;
           const input = form.querySelector<HTMLInputElement>(".reply-input");
           const value = input?.value.trim() ?? "";
@@ -169,6 +180,7 @@ function renderReviewItem(
         <input
           type="text"
           class="reply-input"
+          ?disabled=${!canCreateAnnotation(permissions)}
           data-reply-for=${annot.id}
           placeholder=${messages.replyPlaceholder}
           aria-label=${messages.replyPlaceholder}
@@ -177,7 +189,7 @@ function renderReviewItem(
             props.onReplyDraftChange?.(annot.id, (e.target as HTMLInputElement).value);
           }}
         />
-        <button type="submit" class="tool-btn" data-action="submit-reply">
+        <button type="submit" class="tool-btn" data-action="submit-reply" ?disabled=${!canCreateAnnotation(permissions)}>
           ${messages.addReply}
         </button>
       </form>

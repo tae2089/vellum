@@ -311,11 +311,13 @@ export interface EngineOptions {
   /** Locale for default error and UI messages. */
   locale?: VellumLocale;
   /** Default trusted root CA SHA-256 fingerprints for signature verification (#550). */
-  trustedRootFingerprints?: string[];
+  trustedRootFingerprints?: readonly string[];
   /** Optional expected SHA-256 hashes keyed by runtime worker asset filename (#901). */
   assetIntegrity?: Record<string, string>;
   /** Optional allowlist of adapter IDs permitted on this engine instance (#909). */
   allowedAdapters?: readonly string[];
+  /** Omit address headers from rendered email, page text and search results. */
+  hideAddressHeaders?: boolean;
   /** Respect PDF permission flags (print/copy/modify/annotate) in viewer UI (default: `false`, advisory only, #988). */
   respectPermissions?: boolean;
   /** Explicitly allowed cross-origin HTTPS asset origins for `assetsPath` (same-origin only by default, #971). */

@@ -17,7 +17,7 @@ import type { AnnotationController, AnnotationTool } from "../controllers/annota
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
-import { renderAnnotationToolbar } from "./annotation-toolbar.js";
+import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
@@ -227,12 +227,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     ${
       doc && !disabledSet.has("annotations")
         ? renderAnnotationToolbar({
-            tool: props.annotations.tool,
-            noteText: props.annotations.noteText,
-            stampPreset: props.annotations.stampPreset,
-            history: props.annotations.history,
-            hasSelection: Boolean(props.annotations.selectedId),
-            pendingRedactionCount: props.annotations.getPendingRedactions().length,
+            ...annotationToolbarState(props.annotations),
             redacting: props.redacting,
             annotationsSupported: doc.mimeType === "application/pdf" && !readOnly,
             messages,
@@ -288,6 +283,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               onThumbScroll: props.onThumbScroll,
               onThumbFocus: props.onThumbFocus,
               reviewPanel: {
+                permissions: props.annotations.permissions,
                 annotations: props.annotations.getFilteredAnnotations(),
                 repliesByParent: props.annotations.getRepliesMap(),
                 selectedId: props.annotations.selectedId,
