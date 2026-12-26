@@ -139,9 +139,8 @@ export function buildLoadDocContext(
   };
 }
 
-/** Binds `handleViewerHostKeyDown` for a viewer element to keep `vellum-viewer.ts` well under 400 lines. */
 export function buildKeyDownContext(
-  host: HTMLElement,
+  host: HTMLElement & { readonly updateComplete: Promise<boolean> },
   event: KeyboardEvent,
   engine: VellumEngine,
   renderRoot: DocumentFragment | HTMLElement,
@@ -149,7 +148,6 @@ export function buildKeyDownContext(
   annotations: AnnotationController,
   signatureModalOpen: boolean,
   searchOpen: boolean,
-  updateComplete: Promise<boolean>,
   search: SearchController,
   patch: (n: Record<string, unknown>) => void,
   emitMutation: (p: Promise<unknown>) => void,
@@ -164,9 +162,11 @@ export function buildKeyDownContext(
     annotations,
     signatureModalOpen,
     searchOpen,
-    updateComplete,
     emitMutation,
-    onOpenSearch: () => patch({ searchOpen: true }),
+    onOpenSearch: () => {
+      patch({ searchOpen: true });
+      return host.updateComplete;
+    },
     onCloseSignatureModal: () => closeViewerSignatureModal(annotations, patch, requestUpdate),
     onCloseSearch: () => {
       if (event.composedPath().includes(host)) restoreSearchFocus(renderRoot);

@@ -133,6 +133,20 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
   `;
 }
 
+function renderSearchToggle(props: ViewerToolbarProps) {
+  const expanded = props.searchOpen ? "true" : "false";
+  return html`<button
+    data-action="toggle-search"
+    ?disabled=${!props.viewerState?.document}
+    aria-expanded=${expanded}
+    aria-controls=${props.searchOpen ? "document-search" : nothing}
+    aria-pressed=${expanded}
+    @click=${props.onToggleSearch}
+  >
+    ${props.messages.search}
+  </button>`;
+}
+
 function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boolean) {
   const { viewerState, messages, theme } = props;
   const doc = viewerState?.document;
@@ -169,18 +183,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
           : nothing
       }
       ${show("rotate") ? html`<button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>` : nothing}
-      ${
-        show("search")
-          ? html`<button
-              data-action="toggle-search"
-              ?disabled=${!doc}
-              aria-pressed=${props.searchOpen ? "true" : "false"}
-              @click=${props.onToggleSearch}
-            >
-              ${messages.search}
-            </button>`
-          : nothing
-      }
+      ${show("search") ? renderSearchToggle(props) : nothing}
       ${show("print") ? html`<button ?disabled=${!doc} @click=${props.onPrint}>${messages.print}</button>` : nothing}
       ${
         show("theme")

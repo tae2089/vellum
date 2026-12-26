@@ -18,7 +18,7 @@ import { dispatchXfdfExport, runExtractPage, runPdfSave } from "./document-io.js
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
 import type { ViewerShellHost } from "./viewer-shell-props.js";
-import { computeFitZoom, focusSearchInput, restoreSearchFocus } from "./viewport-dom.js";
+import { computeFitZoom, openViewerSearch, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
 export type EncryptNotice =
@@ -40,7 +40,7 @@ export type ViewerUiPatch = Partial<{
 }>;
 
 export interface ViewerActionContext {
-  host: EventTarget & { locale?: VellumLocale };
+  host: EventTarget & { locale?: VellumLocale; readonly updateComplete?: Promise<boolean> };
   renderRoot: () => DocumentFragment | HTMLElement;
   getEngine: () => VellumEngine;
   getViewerState: () => ViewerState;
@@ -224,10 +224,21 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       }, 0);
     },
     toggleSearch: () => {
-      const next = !ctx.getUi().searchOpen;
-      ctx.patch({ searchOpen: next });
-      if (next) queueMicrotask(() => focusSearchInput(ctx.renderRoot(), true));
-      else ctx.search.clear();
+      const root = ctx.renderRoot();
+      if (ctx.getUi().searchOpen) {
+        restoreSearchFocus(root);
+        ctx.patch({ searchOpen: false });
+        ctx.search.clear();
+        return;
+      }
+      void openViewerSearch(
+        root,
+        () => {
+          ctx.patch({ searchOpen: true });
+          return ctx.host.updateComplete;
+        },
+        true,
+      );
     },
     toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
     pickFile: (s) => ctx.renderRoot().querySelector<HTMLInputElement>(s)?.click(),
@@ -371,8 +382,4 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.emitMutation(ctx.annotations.replyToAnnotation(ctx.getEngine(), parentId, contents)),
     requestUpdate: ctx.requestUpdate,
   };
-}
-
-export function focusViewerSearch(root: DocumentFragment | HTMLElement): void {
-  focusSearchInput(root);
 }

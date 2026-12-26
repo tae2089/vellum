@@ -348,7 +348,6 @@ export class VellumViewerElement extends ViewerOptionsElement {
       this.annotations,
       this.signatureModalOpen,
       this.searchOpen,
-      this.updateComplete,
       this.search,
       this.patch,
       (p) => this.emitMutation(p),
