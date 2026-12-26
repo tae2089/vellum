@@ -73,7 +73,10 @@ export class PdfWorkerTransport {
       if (response.ok) {
         if (response.type === "init") this.initialized = true;
         entry.resolve(response);
-      } else entry.reject(new VellumError(response.code, response.message));
+      } else
+        entry.reject(
+          new VellumError(response.code, response.message, { details: response.details }),
+        );
     };
     worker.onerror = (event) => {
       if (worker !== this.worker) return;

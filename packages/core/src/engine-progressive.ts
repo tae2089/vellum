@@ -59,7 +59,9 @@ export async function tryLoadProgressiveViaAdapter(
         ...engineOpts,
         password: loadOpts.password,
         chunkSize: loadOpts.rangeChunkSize,
-        maxDocumentBytes: loadOpts.maxDocumentBytes ?? engineOpts.maxDocumentBytes,
+        maxDocumentBytes: resolveMaxDocumentBytes({
+          maxDocumentBytes: loadOpts.maxDocumentBytes ?? engineOpts.maxDocumentBytes,
+        }),
         headers: loadOpts.headers,
         credentials: loadOpts.credentials,
         signal: loadOpts.signal,
@@ -105,7 +107,7 @@ function isSizeLimitError(err: unknown): boolean {
     err.code === "FETCH_FAILED" &&
     typeof err.details === "object" &&
     err.details !== null &&
-    "maxDocumentBytes" in err.details
+    ("maxDocumentBytes" in err.details || "maxRangeBytes" in err.details)
   );
 }
 
@@ -191,32 +193,8 @@ export async function resolveDocumentSourceWithProgressive(
       loader.clear();
       return resolveDocumentSource(source, options);
     }
-    const fullBytes = new Uint8Array(state.totalBytes);
-    const concurrency = Math.max(1, Math.min(8, Math.floor(options.rangeConcurrency ?? 4)));
-    const offsets: number[] = [];
-    for (let offset = 0; offset < state.totalBytes; offset += chunkSize) {
-      offsets.push(offset);
-    }
-    let cursor = 0;
-    let switchedToFullGet = false;
-    const worker = async () => {
-      while (cursor < offsets.length && !switchedToFullGet) {
-        const offset = offsets[cursor++];
-        if (offset === undefined) break;
-        const len = Math.min(chunkSize, state.totalBytes - offset);
-        const slice = await loader.fetchRange(offset, len);
-        if (loader.getState().fallbackToFullGet) {
-          switchedToFullGet = true;
-          return;
-        }
-        if (!switchedToFullGet) fullBytes.set(slice, offset);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(concurrency, offsets.length) }, worker));
-    const finalBytes =
-      switchedToFullGet || loader.getState().fallbackToFullGet
-        ? (loader.getFullFallbackBytes() ?? fullBytes)
-        : fullBytes;
+    const concurrency = Math.min(8, options.rangeConcurrency ?? 4);
+    const finalBytes = await loader.materializeAll(concurrency);
     const loaded = buildLoadedSource(finalBytes, urlStr, loader);
     // Free cached HTTP 206 chunks immediately to avoid 2x peak memory on 100 MB+ files.
     loader.clear();

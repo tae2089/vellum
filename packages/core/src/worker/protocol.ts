@@ -168,6 +168,7 @@ export interface WorkerErrorResponse {
   ok: false;
   code: VellumErrorCode;
   message: string;
+  details?: { sizeBytes: number; maxDocumentBytes?: number; maxRangeBytes?: number };
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;

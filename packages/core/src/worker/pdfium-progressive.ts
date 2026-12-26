@@ -3,7 +3,7 @@ import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-
 import { DEFAULT_MAX_CACHED_CHUNKS } from "../range-chunk-reader.js";
 import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked } from "./wasm-memory.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 const MAX_AVAIL_ROUNDS = 48;
 
@@ -96,7 +96,7 @@ export class ProgressivePdfSession {
     params: ProgressiveOpenParams,
   ): Promise<
     | { ok: true; session: ProgressivePdfSession; docHandle: number }
-    | { ok: false; fallbackBytes: Uint8Array | null }
+    | { ok: false; fallbackBytes: Uint8Array }
   > {
     const chunkSize = Math.max(4096, Math.floor(params.chunkSize ?? 256 * 1024));
     const loader = new ProgressivePdfLoader({
@@ -112,7 +112,7 @@ export class ProgressivePdfSession {
     try {
       const initState = await loader.init();
       if (!initState.rangeSupported || initState.totalBytes <= 0) {
-        return { ok: false, fallbackBytes: loader.getFullFallbackBytes() };
+        return { ok: false, fallbackBytes: await loader.materializeAll() };
       }
       const avail = createPdfiumAvailSession(pdfium, {
         fileLength: initState.totalBytes,
@@ -146,11 +146,15 @@ export class ProgressivePdfSession {
   }
 
   private getDocument(pdfium: PdfiumModule, password?: string): number {
-    const pwdPtr = password ? allocUtf8Checked(pdfium, password, "avail pwd") : 0;
     try {
-      return this.avail.getDocument(pwdPtr);
-    } finally {
-      if (pwdPtr) pdfium._free(pwdPtr);
+      return withWasmBuffers(pdfium, ({ utf8 }) =>
+        this.avail.getDocument(password ? utf8(password, "avail pwd") : 0),
+      );
+    } catch (cause) {
+      if (cause instanceof VellumError) throw cause;
+      throw new VellumError("DOCUMENT_OPEN_FAILED", "Could not open the progressive PDF.", {
+        cause,
+      });
     }
   }
 
