@@ -96,3 +96,32 @@ fn reads_xref_stream_root_and_reports_no_unreachable_when_root_missing() {
     assert_eq!(safe_report.reachable_objects, 3);
     assert_eq!(safe_report.unreachable_object_numbers, Vec::<u32>::new());
 }
+
+#[test]
+fn length_bucketing_skips_unique_streams_and_sorts_duplicates() {
+    let dup = "DUPLICATE-STREAM-BODY";
+    let uniq_a = "A";
+    let uniq_b = "BBBBB";
+    let pdf = format!(
+        "%PDF-1.7\n\
+         1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 >>\nendobj\n\
+         3 0 obj\n<< /Length {} >>\nstream\n{uniq_a}\nendstream\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{dup}\nendstream\nendobj\n\
+         5 0 obj\n<< /Length {} >>\nstream\n{uniq_b}\nendstream\nendobj\n\
+         6 0 obj\n<< /Length {} >>\nstream\n{dup}\nendstream\nendobj\n\
+         7 0 obj\n<< /Length {} >>\nstream\n{dup}\nendstream\nendobj\n\
+         trailer\n<< /Size 8 /Root 1 0 R >>\n%%EOF\n",
+        uniq_a.len(),
+        dup.len(),
+        uniq_b.len(),
+        dup.len(),
+        dup.len(),
+    );
+    let report = analyze_pdf_gc(pdf.as_bytes());
+    assert_eq!(report.duplicate_streams.len(), 2);
+    assert_eq!(report.duplicate_streams[0].canonical_obj, 4);
+    assert_eq!(report.duplicate_streams[0].duplicate_obj, 6);
+    assert_eq!(report.duplicate_streams[1].canonical_obj, 4);
+    assert_eq!(report.duplicate_streams[1].duplicate_obj, 7);
+}
