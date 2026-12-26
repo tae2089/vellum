@@ -13,6 +13,8 @@ export const koMessages: VellumMessages = {
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",
     INVALID_PAGE_INDEX: "유효하지 않은 페이지 번호입니다.",
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
+    INVALID_REGEX: "정규식 문법이 올바르지 않습니다.",
+    SEARCH_FAILED: "검색에 실패했습니다.",
     ANNOTATION_FAILED: "주석 작업을 처리하지 못했습니다.",
     XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
     PAGE_OPERATION_FAILED: "페이지 편집 또는 저장 작업을 처리하지 못했습니다.",

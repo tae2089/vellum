@@ -13,6 +13,8 @@ export const enMessages: VellumMessages = {
     DOCUMENT_NOT_LOADED: "No document loaded.",
     INVALID_PAGE_INDEX: "Invalid page index.",
     RENDER_FAILED: "Failed to render page.",
+    INVALID_REGEX: "Invalid regular expression.",
+    SEARCH_FAILED: "Search failed.",
     ANNOTATION_FAILED: "Failed to process annotation operation.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
     PAGE_OPERATION_FAILED: "Failed to complete page operation or save PDF.",

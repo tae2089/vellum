@@ -19,7 +19,7 @@ import type { SearchController } from "../controllers/search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
-import { renderSearchBar } from "./search-bar.js";
+import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
 import { renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
@@ -253,12 +253,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     ${
       searchOpen
         ? renderSearchBar({
-            query: props.search.query,
-            activeIndex: props.search.activeIndex,
-            total: props.search.total,
-            hasSearched: props.search.hasSearched,
-            wholeWord: props.search.wholeWord,
-            regex: props.search.regex,
+            ...searchBarState(props.search, props.locale),
             readOnly,
             messages,
             onQueryChange: props.onSearchQueryChange,
