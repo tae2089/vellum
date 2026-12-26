@@ -17,6 +17,7 @@ export function viewerAccess(host: VellumViewerElement) {
   const permissions = viewerPermissions(host);
   return {
     permissions,
+    supportsRedaction: host.getEngine()?.supportsRedaction() ?? false,
     readOnly: host.readOnly,
     disableForms: host.disableForms || !permissions.canModify,
   };
@@ -37,6 +38,7 @@ export function updateViewerAccess(host: VellumViewerElement, annotations: Annot
 
 export function shellAccess(props: {
   readOnly?: boolean;
+  supportsRedaction?: boolean;
   permissions?: import("@vellum/core").EffectiveUiPermissions;
   annotations: AnnotationController;
   viewerState?: ViewerState;
@@ -46,6 +48,7 @@ export function shellAccess(props: {
   return {
     readOnly,
     annotationsSupported: props.viewerState?.document?.mimeType === "application/pdf" && annotating,
-    redactDisabled: !annotating || props.permissions?.canModify === false,
+    redactDisabled:
+      !props.supportsRedaction || !annotating || props.permissions?.canModify === false,
   };
 }

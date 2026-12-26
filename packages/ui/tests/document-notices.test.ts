@@ -40,7 +40,7 @@ function documentActions(locale: VellumLocale) {
     removedObjects: 0,
     appliedRegions: 0,
   });
-  const engine: Pick<VellumEngine, "applyRedactions"> = { applyRedactions };
+  const engine = { applyRedactions, supportsRedaction: () => true };
   const ctx: Partial<ViewerActionContext> = {
     host,
     patch,

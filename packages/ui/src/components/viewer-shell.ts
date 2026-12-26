@@ -72,6 +72,7 @@ export interface ViewerShellProps {
   pageFormFields: Map<number, FormField[]>;
   disableForms?: boolean;
   permissions?: EffectiveUiPermissions;
+  supportsRedaction?: boolean;
   readOnly?: boolean;
   pageLinks: Map<number, PageLink[]>;
   linkOptions?: LinkLayerOptions;

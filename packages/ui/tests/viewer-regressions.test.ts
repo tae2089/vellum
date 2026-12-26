@@ -68,10 +68,11 @@ describe("UI viewer regressions", () => {
       .mockResolvedValue({ pagesModified: 0, removedObjects: 0, appliedRegions: 0 });
     const emitError = vi.fn();
     const refreshAfterChange = vi.fn();
+    const supportsRedaction = vi.fn().mockReturnValue(true);
     const actions = createViewerShellActions({
       host: {} as HTMLElement,
       renderRoot: {} as HTMLElement,
-      getEngine: () => ({ applyRedactions }) as never,
+      getEngine: () => ({ applyRedactions, supportsRedaction }) as never,
       getViewerState: () => undefined,
       getUi: () => ({ sidebarOpen: true, searchOpen: true, theme: "light" }),
       patch: () => undefined,
@@ -100,6 +101,11 @@ describe("UI viewer regressions", () => {
       cancelPassword: () => undefined,
       requestUpdate: () => undefined,
     });
+
+    supportsRedaction.mockReturnValueOnce(false);
+    actions.redactMatches();
+    expect(applyRedactions).not.toHaveBeenCalled();
+    expect(emitError).not.toHaveBeenCalled();
 
     actions.redactMatches();
     await new Promise((r) => setTimeout(r, 0));

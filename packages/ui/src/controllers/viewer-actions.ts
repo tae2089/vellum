@@ -315,6 +315,8 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     redactMatches: () => {
       if (ctx.annotations.permissions?.readOnly || editBlocked()) return;
       if (ctx.search.errorCode || !ctx.search.hasSearched || !ctx.search.matches.length) return;
+      const engine = ctx.getEngine();
+      if (!engine.supportsRedaction()) return;
       const regions = ctx.search.matches.flatMap((m) =>
         m.rects.map((r) => ({
           pageIndex: m.pageIndex,
@@ -323,8 +325,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       );
       if (regions.length === 0) return;
       ctx.patch({ redacting: true });
-      void ctx
-        .getEngine()
+      void engine
         .applyRedactions(regions)
         .then((result) => {
           if (result && result.appliedRegions === 0 && result.removedObjects === 0) {
