@@ -1,6 +1,5 @@
 import type { PdfComplianceReport } from "../compliance.js";
-import { unavailableChecks } from "../compliance-coverage.js";
-import { checkCodes } from "../compliance-summary.js";
+import { unavailableChecks, unavailableComplianceReport } from "../compliance-coverage.js";
 import type { PdfSignatureReport, SignatureVerifyOptions } from "../types.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
@@ -125,35 +124,19 @@ export function verifyPdfSignaturesViaRust(
   }
 }
 
-const EMPTY_COMPLIANCE_REPORT: PdfComplianceReport = {
-  unavailableChecks: checkCodes,
-  isPdfaCompliant: false,
-  isPdfuaCompliant: false,
-  hasXmpMetadata: false,
-  hasOutputIntents: false,
-  fontDescriptorCount: 0,
-  embeddedFontCount: 0,
-  hasStructTreeRoot: false,
-  isMarked: false,
-  hasDocumentLang: false,
-  figureCount: 0,
-  figureMissingAltCount: 0,
-  issues: [],
-};
-
 export function validatePdfComplianceViaRust(
   core: VellumCoreModule,
   pdfBytes: Uint8Array,
 ): PdfComplianceReport {
   if (pdfBytes.byteLength === 0) {
-    return EMPTY_COMPLIANCE_REPORT;
+    return unavailableComplianceReport();
   }
   const { ptr, release } = acquirePdfBytesPtr(core, pdfBytes, "compliance check PDF bytes");
   let outPtr = 0;
   try {
     outPtr = core._vellum_rs_validate_pdf_compliance(ptr, pdfBytes.byteLength);
     if (!outPtr) {
-      return EMPTY_COMPLIANCE_REPORT;
+      return unavailableComplianceReport();
     }
     const raw = core.UTF8ToString(outPtr);
     const report = JSON.parse(raw) as PdfComplianceReport;

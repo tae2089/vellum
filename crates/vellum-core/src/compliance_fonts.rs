@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{
     ComplianceIssue, ComplianceProfile, ComplianceSeverity, contains_pdf_name, find_subslice,
@@ -119,7 +119,7 @@ fn is_type0_with_resolved_descendant(dict: &[u8], objects: &BTreeMap<u32, &[u8]>
 fn check_font_object(
     dict: &[u8],
     objects: &BTreeMap<u32, &[u8]>,
-    visited_descriptors: &mut BTreeSet<u32>,
+    descriptor_cache: &mut BTreeMap<u32, bool>,
 ) -> Option<bool> {
     if !has_key_with_name(dict, b"/Type", b"/Font")
         || has_key_with_name(dict, b"/Subtype", b"/Type3")
@@ -132,9 +132,12 @@ fn check_font_object(
     if let Some(pos) = find_subslice(dict, b"/FontDescriptor", 0) {
         let rest = &dict[pos + b"/FontDescriptor".len()..];
         if let Some(desc_num) = parse_indirect_ref_after(rest) {
-            visited_descriptors.insert(desc_num);
-            let desc_dict = objects.get(&desc_num).copied().unwrap_or(&[]);
-            return Some(has_embedded_font_stream(desc_dict));
+            let embedded = descriptor_cache.entry(desc_num).or_insert_with(|| {
+                objects
+                    .get(&desc_num)
+                    .is_some_and(|dict| has_embedded_font_stream(dict))
+            });
+            return Some(*embedded);
         }
         let i0 = skip_ws_ascii(rest, 0);
         if rest.get(i0..i0 + 2) == Some(b"<<") {
@@ -151,12 +154,12 @@ pub(super) fn check_font_embedding(
     issues: &mut Vec<ComplianceIssue>,
 ) -> (usize, usize) {
     let objects = parse_object_dict_map(pdf);
-    let mut visited_descriptors = BTreeSet::new();
+    let mut descriptor_cache = BTreeMap::new();
     let mut total = 0;
     let mut embedded = 0;
 
     for dict in objects.values() {
-        if let Some(is_embedded) = check_font_object(dict, &objects, &mut visited_descriptors) {
+        if let Some(is_embedded) = check_font_object(dict, &objects, &mut descriptor_cache) {
             total += 1;
             if is_embedded {
                 embedded += 1;
@@ -165,7 +168,7 @@ pub(super) fn check_font_embedding(
     }
 
     for (&obj_num, dict) in &objects {
-        if visited_descriptors.contains(&obj_num)
+        if descriptor_cache.contains_key(&obj_num)
             || !has_key_with_name(dict, b"/Type", b"/FontDescriptor")
         {
             continue;

@@ -1,3 +1,4 @@
+import type { PdfComplianceReport } from "./compliance.js";
 import { checkCodes, type PdfComplianceCheckCode } from "./compliance-summary.js";
 import { attachmentDictionary, attachmentFields } from "./pdf-attachment-values.js";
 import {
@@ -24,4 +25,22 @@ export function unavailableChecks(
     if (filter && filter !== "null" && filter !== "[]") filteredXml = true;
   }
   return filteredXml ? ["PDFA_XMP", "PDFA_ID"] : [];
+}
+
+export function unavailableComplianceReport(): PdfComplianceReport {
+  return {
+    unavailableChecks: checkCodes,
+    isPdfaCompliant: false,
+    isPdfuaCompliant: false,
+    hasXmpMetadata: false,
+    hasOutputIntents: false,
+    fontDescriptorCount: 0,
+    embeddedFontCount: 0,
+    hasStructTreeRoot: false,
+    isMarked: false,
+    hasDocumentLang: false,
+    figureCount: 0,
+    figureMissingAltCount: 0,
+    issues: [],
+  };
 }
