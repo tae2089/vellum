@@ -294,7 +294,10 @@ describe("PR 17 security hardening (#947, #948, #949, #950, #961, #964, #989, #9
     const bombPlain = new Uint8Array(200_000);
     const bombCompressed = new Uint8Array(deflateSync(bombPlain));
     const pdf = buildClassicPdf([
-      { id: 1, body: "<< /Type /Catalog /Pages 2 0 R >>" },
+      {
+        id: 1,
+        body: "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(bomb.bin) 3 0 R] >> >> >>",
+      },
       { id: 2, body: "<< /Type /Pages /Kids [] /Count 0 >>" },
       { id: 3, body: "<< /Type /Filespec /F (bomb.bin) /EF << /F 4 0 R >> >>" },
       {

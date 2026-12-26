@@ -1,3 +1,4 @@
+import { linkedFileSpecs } from "./pdf-attachment-paths.js";
 import {
   attachmentDictionary,
   attachmentFields,
@@ -154,12 +155,8 @@ interface AttachmentSource {
   payload: Uint8Array;
 }
 
-function attachmentSource(
-  obj: ParsedIndirectObject,
-  objects: PdfObjectMap,
-): AttachmentSource | null {
-  if (!hasPdfByteToken(obj.bodyBytes, "/EF")) return null;
-  const spec = attachmentFields(attachmentDictionary(obj));
+function attachmentSource(dictionary: string, objects: PdfObjectMap): AttachmentSource | null {
+  const spec = attachmentFields(dictionary);
   const embedded = attachmentFields(attachmentValue(spec.get("EF"), objects));
   const stream =
     attachmentReference(embedded.get("UF"), objects) ??
@@ -198,14 +195,14 @@ function* attachmentSources(bytes: Uint8Array): Generator<AttachmentSource> {
   if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return;
   const objects = new Map<number, ParsedIndirectObject>();
   for (const obj of parseAllPdfObjects(bytes)) objects.set(obj.objectNumber, obj);
-  for (const obj of objects.values()) {
-    const source = attachmentSource(obj, objects);
+  for (const spec of linkedFileSpecs(bytes, objects)) {
+    const source = attachmentSource(spec, objects);
     if (source) yield source;
   }
 }
 
 /**
- * Extracts embedded PDF attachments using the latest indirect object definitions
+ * Extracts linked attachments from the active PDF catalog using the latest object definitions
  * across incremental updates (#498), decodes `/Filter` arrays (#499), and enforces
  * per-file and total decompression size limits (#989).
  */
@@ -241,7 +238,7 @@ export interface PdfAttachmentMeta {
   compressed: boolean;
 }
 
-/** Lists embedded attachment metadata without decompressing stream payloads (#989). */
+/** Lists linked PDF attachments without decompressing stream payloads (#989). */
 export function listPdfAttachments(bytes: Uint8Array): PdfAttachmentMeta[] {
   return Array.from(attachmentSources(bytes), (source) => source.meta);
 }

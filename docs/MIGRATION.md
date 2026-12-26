@@ -277,3 +277,9 @@ export function Viewer() {
   );
 }
 ```
+
+### PDF attachment discovery
+
+`listPdfAttachments` and `extractPdfAttachments` now follow the PDF catalog's embedded file name tree, file attachment annotations on its pages, and associated files on the catalog, pages, annotations, structure elements and XObjects. A file specification referenced by several of these paths is returned once. Older files that only contain disconnected file specifications or lack a catalog must register their attachments to appear in the list.
+
+An embedded PDF is one attachment. To list its own attachments, extract its bytes and pass them to `listPdfAttachments` separately. Set limits for each extraction and check `skippedReason` before using the returned bytes.

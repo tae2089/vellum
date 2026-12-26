@@ -92,14 +92,14 @@ describe("Batch 9: PDF attachments & layers (#498, #499, #500, #501, #502, #508)
       const prefix = encodeRawLatin1(
         [
           "%PDF-1.7",
-          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a.txt) 4 0 R] >> >> >>\nendobj",
           "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
           "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj",
           "4 0 obj\n<< /Type /Filespec /F (a.txt) /EF << /F 5 0 R >> >>\nendobj",
           `5 0 obj\n<< /Type /EmbeddedFile /Filter ${filterExpr} /Length ${compressed.byteLength} >>\nstream\n`,
         ].join("\n"),
       );
-      const suffix = encodeRawLatin1("\nendstream\nendobj\n");
+      const suffix = encodeRawLatin1("\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n");
       const out = new Uint8Array(prefix.length + compressed.length + suffix.length);
       out.set(prefix, 0);
       out.set(compressed, prefix.length);

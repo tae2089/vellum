@@ -112,7 +112,7 @@ describe("PR 7B — Redaction, /ObjStm, PII normalization, optimizer cap, saniti
       {
         id: 1,
         bytes: encodeRawLatin1(
-          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << /BaseState /ON >> >> >>\nendobj\n",
+          "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(demo.txt) 6 0 R] >> >> /OCProperties << /OCGs [5 0 R] /D << /BaseState /ON >> >> >>\nendobj\n",
         ),
       },
       {
