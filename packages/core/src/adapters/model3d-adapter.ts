@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -12,6 +13,7 @@ import {
   parseGlbMesh,
   parseGltfJsonMesh,
 } from "./model3d-gltf.js";
+import { renderMeshZBuffer } from "./model3d-raster.js";
 import { assert3dLimits, triangulatePolygon3d } from "./model3d-transform.js";
 
 export type Vec3 = readonly [number, number, number];
@@ -73,12 +75,29 @@ function appendObjFace(
   }
 }
 
-/** Parses Wavefront `.obj` vertices and triangulated faces (supports `v/vt/vn` & negative indices) (#744). */
+/** Joins Wavefront `.obj` backslash line continuations across LF and CRLF (#1503). */
+function joinObjContinuations(text: string): string[] {
+  const joined: string[] = [];
+  let buf = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const trimmedEnd = raw.trimEnd();
+    if (trimmedEnd.endsWith("\\")) {
+      buf += `${trimmedEnd.slice(0, -1)} `;
+      continue;
+    }
+    joined.push(buf ? `${buf}${raw}` : raw);
+    buf = "";
+  }
+  if (buf) joined.push(buf);
+  return joined;
+}
+
+/** Parses Wavefront `.obj` vertices and triangulated faces (supports `v/vt/vn`, negative indices, & continuations) (#744, #1503). */
 export function parseObjMesh(text: string): Mesh3d {
   assert3dLimits(text.length, 0, 0);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
+  for (const rawLine of joinObjContinuations(text)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
     const parts = line.split(/\s+/);
@@ -138,91 +157,52 @@ function parseBinaryStl(bytes: Uint8Array): Mesh3d {
   return finalizeMesh(vertices, faces);
 }
 
-/** Parses ASCII or binary `.stl` triangle meshes (#744). */
+function looksLikeAsciiStl(bytes: Uint8Array): boolean {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(
+    bytes.subarray(0, Math.min(bytes.byteLength, 512)),
+  );
+  if (!head.trimStart().toLowerCase().startsWith("solid")) return false;
+  return /\b(facet|endsolid)\b/i.test(head);
+}
+
+/** Parses ASCII or binary `.stl` triangle meshes, tolerating trailing bytes and rejecting truncation (#744, #1504). */
 export function parseStlMesh(input: Uint8Array | string): Mesh3d {
   if (typeof input === "string") return parseAsciiStl(input);
   if (input.byteLength >= 84) {
+    const isAscii = looksLikeAsciiStl(input);
     const triCount = new DataView(input.buffer, input.byteOffset, input.byteLength).getUint32(
       80,
       true,
     );
-    if (84 + triCount * 50 === input.byteLength) return parseBinaryStl(input);
+    const expected = 84 + triCount * 50;
+    if (!isAscii) {
+      if (input.byteLength < expected) {
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `Corrupted or truncated binary STL file (expected ${expected} bytes, got ${input.byteLength}).`,
+        );
+      }
+      return parseBinaryStl(input);
+    }
+    if (expected === input.byteLength && triCount > 0) return parseBinaryStl(input);
   }
   return parseAsciiStl(new TextDecoder("utf-8").decode(input));
 }
 
-function rotatePoint(p: Vec3, center: Vec3, yaw: number, pitch: number): Vec3 {
-  const x = p[0] - center[0];
-  const y = p[1] - center[1];
-  const z = p[2] - center[2];
-  const cy = Math.cos(yaw);
-  const sy = Math.sin(yaw);
-  const x1 = x * cy + z * sy;
-  const z1 = -x * sy + z * cy;
-  const cp = Math.cos(pitch);
-  const sp = Math.sin(pitch);
-  return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
-}
-
-function renderMeshCanvas(
-  ctx: CanvasRenderingContext2D,
-  mesh: Mesh3d,
-  w: number,
-  h: number,
-  yaw: number,
-  pitch: number,
-  zoom: number,
-): void {
-  ctx.fillStyle = "#0f172a";
-  ctx.fillRect(0, 0, w, h);
-  const scale = (Math.min(w, h) * 0.36 * zoom) / mesh.radius;
-  const cx = w / 2;
-  const cy = h / 2;
-  const transformed = mesh.vertices.map((v) => rotatePoint(v, mesh.center, yaw, pitch));
-  const tris = mesh.faces
-    .map(([a, b, c]) => {
-      const p0 = transformed[a];
-      const p1 = transformed[b];
-      const p2 = transformed[c];
-      if (!p0 || !p1 || !p2) return null;
-      const ux = p1[0] - p0[0];
-      const uy = p1[1] - p0[1];
-      const uz = p1[2] - p0[2];
-      const vx = p2[0] - p0[0];
-      const vy = p2[1] - p0[1];
-      const vz = p2[2] - p0[2];
-      const nx = uy * vz - uz * vy;
-      const ny = uz * vx - ux * vz;
-      const nz = ux * vy - uy * vx;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      const shade = Math.max(0.18, Math.min(1, Math.abs(nx * 0.35 + ny * 0.45 + nz * 0.82) / nLen));
-      const depth = (p0[2] + p1[2] + p2[2]) / 3;
-      return { p0, p1, p2, depth, shade };
-    })
-    .filter((t): t is NonNullable<typeof t> => t !== null)
-    .sort((u, v) => u.depth - v.depth);
-
-  for (const t of tris) {
-    const r = Math.round(56 + t.shade * 145);
-    const g = Math.round(115 + t.shade * 115);
-    const b = Math.round(190 + t.shade * 60);
-    ctx.beginPath();
-    ctx.moveTo(cx + t.p0[0] * scale, cy - t.p0[1] * scale);
-    ctx.lineTo(cx + t.p1[0] * scale, cy - t.p1[1] * scale);
-    ctx.lineTo(cx + t.p2[0] * scale, cy - t.p2[1] * scale);
-    ctx.closePath();
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.fill();
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-}
-
 const VIEW_W = 640;
 const VIEW_H = 480;
+const BOUND_CANVASES = new WeakSet<HTMLCanvasElement>();
+const KEY_ORBIT_DELTAS = new Map<string, readonly [number, number, number]>([
+  ["ArrowLeft", [-0.15, 0, 1]],
+  ["ArrowRight", [0.15, 0, 1]],
+  ["ArrowUp", [0, -0.15, 1]],
+  ["ArrowDown", [0, 0.15, 1]],
+  ["+", [0, 0, 1.15]],
+  ["=", [0, 0, 1.15]],
+  ["-", [0, 0, 1 / 1.15]],
+]);
 
-/** Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Canvas 2D shading & section clipping (#744, #767). */
+/** Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading, orbit controls & clipping (#744, #767, #1505, #1506). */
 export class Model3dDocumentAdapter implements DocumentAdapter {
   readonly id = "model3d";
   private mesh: Mesh3d | null = null;
@@ -230,6 +210,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   private yaw = 0.55;
   private pitch = 0.42;
   private zoom = 1;
+  private readonly liveTargets = new Map<HTMLCanvasElement, RenderOptions>();
 
   canHandle(mimeType: string, fileName: string): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -252,6 +233,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
 
   setClipPlane(plane: ClipPlane3d | null): void {
     this.clipPlane = plane;
+    this.rerenderLiveTargets();
   }
 
   getClipPlane(): ClipPlane3d | null {
@@ -260,40 +242,61 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
 
   setOrbit(yawRad: number, pitchRad: number, zoom = this.zoom): void {
     this.yaw = yawRad;
-    this.pitch = pitchRad;
+    this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitchRad));
     this.zoom = Math.max(0.25, Math.min(4, zoom));
+    this.rerenderLiveTargets();
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    const lowerName = source.fileName.toLowerCase();
-    const lowerMime = source.mimeType.toLowerCase();
-    if (
-      lowerName.endsWith(".glb") ||
-      lowerMime === "model/gltf-binary" ||
-      isGlbMagic(source.bytes)
-    ) {
-      this.mesh = parseGlbMesh(source.bytes);
-    } else if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
-      this.mesh = parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
-    } else if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
-      this.mesh = parseStlMesh(source.bytes);
-    } else {
-      this.mesh = parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+  private rerenderLiveTargets(): void {
+    if (!this.mesh) return;
+    for (const [canvas, opts] of this.liveTargets.entries()) {
+      if (typeof canvas.isConnected === "boolean" && !canvas.isConnected) {
+        this.liveTargets.delete(canvas);
+        continue;
+      }
+      this.drawToCanvas(canvas, opts);
     }
-    return {
-      title: source.fileName || "3D Model",
-      mimeType: source.mimeType || "model/gltf-binary",
-      pageCount: 1,
-      pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
-      outline: [],
-    };
   }
 
-  async renderPage(
-    _pageIndex: number,
-    canvas: HTMLCanvasElement,
-    options: RenderOptions,
-  ): Promise<void> {
+  private bindOrbitControls(canvas: HTMLCanvasElement): void {
+    if (BOUND_CANVASES.has(canvas) || typeof canvas.addEventListener !== "function") return;
+    BOUND_CANVASES.add(canvas);
+    canvas.tabIndex = 0;
+    canvas.style.cursor = "grab";
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    canvas.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.style.cursor = "grabbing";
+      canvas.focus?.();
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      this.setOrbit(this.yaw + dx * 0.01, this.pitch + dy * 0.01, this.zoom);
+    });
+    const endDrag = () => {
+      dragging = false;
+      canvas.style.cursor = "grab";
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener("keydown", (e) => {
+      const delta = KEY_ORBIT_DELTAS.get(e.key);
+      if (!delta) return;
+      e.preventDefault();
+      this.setOrbit(this.yaw + delta[0], this.pitch + delta[1], this.zoom * delta[2]);
+    });
+  }
+
+  private drawToCanvas(canvas: HTMLCanvasElement, options: RenderOptions): void {
     if (!this.mesh) return;
     const activeMesh = this.clipPlane ? clipMeshByPlane(this.mesh, this.clipPlane) : this.mesh;
     const dpr =
@@ -313,11 +316,57 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
     ctx.translate(-VIEW_W / 2, -VIEW_H / 2);
-    renderMeshCanvas(ctx, activeMesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
+    renderMeshZBuffer(ctx, activeMesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
     ctx.restore();
   }
 
+  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
+    const lowerName = source.fileName.toLowerCase();
+    const lowerMime = source.mimeType.toLowerCase();
+    let parsed: Mesh3d;
+    if (
+      lowerName.endsWith(".glb") ||
+      lowerMime === "model/gltf-binary" ||
+      isGlbMagic(source.bytes)
+    ) {
+      parsed = parseGlbMesh(source.bytes);
+    } else if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
+      parsed = parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
+    } else if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
+      parsed = parseStlMesh(source.bytes);
+    } else {
+      parsed = parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+    }
+    if (parsed.faces.length === 0) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `3D model "${source.fileName}" contains no renderable faces.`,
+      );
+    }
+    this.mesh = parsed;
+    this.liveTargets.clear();
+    return {
+      title: source.fileName || "3D Model",
+      mimeType: source.mimeType || "model/gltf-binary",
+      pageCount: 1,
+      pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
+      outline: [],
+    };
+  }
+
+  async renderPage(
+    _pageIndex: number,
+    canvas: HTMLCanvasElement,
+    options: RenderOptions,
+  ): Promise<void> {
+    if (!this.mesh) return;
+    this.liveTargets.set(canvas, options);
+    this.bindOrbitControls(canvas);
+    this.drawToCanvas(canvas, options);
+  }
+
   dispose(): void {
+    this.liveTargets.clear();
     this.mesh = null;
     this.clipPlane = null;
   }
