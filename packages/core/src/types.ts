@@ -351,7 +351,13 @@ export interface LoadDocumentOptions {
   headers?: Record<string, string>;
   /** Fetch credentials mode for URL document requests. */
   credentials?: RequestCredentials;
-  /** AbortSignal to cancel URL downloading. */
+  /**
+   * Cancels URL downloads or local File/Blob reads. An in-flight arrayBuffer() may
+   * still finish. The engine discards its result without reading further chunks,
+   * reporting further progress, or opening the document.
+   * VellumEngine.load rejects local cancellation with DOCUMENT_OPEN_FAILED unless
+   * the abort reason is a VellumError, in which case that error is preserved.
+   */
   signal?: AbortSignal;
   /** Optional password for encrypted PDFs. */
   password?: string;

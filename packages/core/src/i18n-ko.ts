@@ -62,6 +62,7 @@ export const koMessages: VellumMessages = {
     openFileFailed: "파일을 열지 못했습니다",
     errorPrefix: "오류:",
     emptyFile: "파일이 비어 있습니다.",
+    fileReadCancelled: "파일 읽기를 취소했습니다.",
     fileTooLarge: "파일이 허용된 크기를 초과했습니다.",
     reconnectEditsLost: "분리된 뷰어의 편집 내용을 복원하지 못했습니다.",
     search: "검색",

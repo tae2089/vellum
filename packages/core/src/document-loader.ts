@@ -1,6 +1,11 @@
 import { isZipBuffer, listZipEntries } from "./adapters/office-zip.js";
 import { VellumError } from "./errors.js";
-import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES, readBlobInChunks } from "./local-file-chunk-reader.js";
+import {
+  checkLocalRead,
+  LOCAL_CHUNK_STREAM_THRESHOLD_BYTES,
+  readBlobInChunks,
+  readLocalBuffer,
+} from "./local-file-chunk-reader.js";
 import type { DocumentSource, LoadDocumentOptions, LoadedDocumentSource } from "./types.js";
 import { redactUrlForError } from "./url-policy.js";
 
@@ -351,7 +356,8 @@ async function resolveLocalDocumentSource(
             signal: options?.signal,
             onProgress: options?.onProgress,
           })
-        : new Uint8Array(await source.arrayBuffer());
+        : new Uint8Array(await readLocalBuffer(source, options?.signal));
+    checkLocalRead(options?.signal);
     if (bytes.byteLength > maxBytes) throwSizeLimitExceeded(bytes.byteLength, maxBytes);
     const fileName =
       typeof File !== "undefined" && source instanceof File ? source.name : "document";

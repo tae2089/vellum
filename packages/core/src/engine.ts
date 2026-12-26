@@ -21,6 +21,7 @@ import {
   findMatchingAdapter,
 } from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
+import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import type {
   DocumentAdapter,
@@ -129,9 +130,11 @@ export class VellumEngine {
           (p) => {
             if (this.isStaleRequest(reqId)) return;
             this.setState({ loadProgress: p });
+            checkLocalSource(source, loadOptions?.signal);
             loadOptions?.onProgress?.(p);
           },
         );
+        checkLocalSource(source, loadOptions?.signal);
         if (this.isStaleRequest(reqId))
           throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
         candidate = findMatchingAdapter(this.adapters, resolved);

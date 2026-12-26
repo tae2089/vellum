@@ -12,6 +12,7 @@ export interface LoadFailure {
   name: string;
   empty: boolean;
   tooLarge?: boolean;
+  cancelled?: boolean;
   code: VellumErrorCode;
 }
 
@@ -64,5 +65,6 @@ export function formatLoadErrorNotice(
   let reason = formatErrorMessage(code, locale);
   if (failure.tooLarge) reason = ui.fileTooLarge;
   if (failure.empty) reason = ui.emptyFile;
+  if (failure.cancelled) reason = ui.fileReadCancelled;
   return `${failure.name} — ${reason}`;
 }

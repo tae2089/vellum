@@ -149,6 +149,41 @@ Playwright의 [조합 입력 검사](../tests/e2e/annotation-ime.spec.ts)와 [�
 3. 두 언어를 나란히 읽고 확인 시 바뀌는 대상과 범위, 되돌릴 수 있는지, 확인하지 못한 사항이 같은 의미인지 검토합니다. 서명된 문서 저장 시 기존 서명이 무효가 되는 점과 미적용 마스킹을 둔 채 저장하면 원문이 남는 점을 각각 명확히 안내해야 합니다.
 4. 확인과 취소의 의미를 버튼 문구와 함께 검토합니다. 일괄 변경을 거절하면 변경 사항이 처리되지만, 확인 창에서 취소하면 이번 작업을 실행하지 않고 기존 편집 상태를 유지한다는 차이가 두 언어에서 분명해야 합니다.
 
+### 로컬 파일 읽기 취소 (#1259)
+
+`VellumEngine.load()`에 `AbortSignal`을 전달하면 URL 다운로드나 로컬 `File`·`Blob` 읽기를 취소할 수 있습니다. 로컬 파일은 8 MiB 이하면 한 번에 읽고, 8 MiB를 초과하면 기본 4 MiB씩 나눠 읽습니다. URL의 HTTP Range 요청에 쓰는 `rangeChunkSize`는 로컬 파일에 영향을 주지 않습니다.
+
+읽기 중에 `abort()`를 호출해도 브라우저가 이미 시작한 `arrayBuffer()` 작업은 끝까지 실행될 수 있습니다. 엔진은 늦게 도착한 결과를 버리고 다음 조각을 읽지 않습니다. 취소 이후에는 `onProgress`로 진행률이나 완료를 알리지 않으며 해당 문서를 열지 않습니다. 호스트 앱은 기존 읽기 작업이 끝나길 기다리지 않고 새 파일을 열 수 있습니다.
+
+로컬 파일을 읽는 도중 인수 없이 `abort()`를 호출하면 `await engine.load(...)`에서 코드가 `DOCUMENT_OPEN_FAILED`인 `VellumError`가 발생합니다. 호스트가 `abort(reason)`에 `VellumError`를 전달하면 엔진은 그 오류를 그대로 던집니다. 파일을 선택할 때마다 아래 함수를 호출하면 이전 요청의 취소와 실제 열기 실패를 구분할 수 있습니다.
+
+```ts
+import { VellumEngine, VellumError } from "@vellum/core";
+
+const engine = new VellumEngine();
+let active: AbortController | undefined;
+
+async function openFile(file: File) {
+  active?.abort();
+  const request = new AbortController();
+  active = request;
+  try {
+    return await engine.load(file, { signal: request.signal });
+  } catch (error) {
+    if (
+      request.signal.aborted &&
+      error instanceof VellumError &&
+      error.code === "DOCUMENT_OPEN_FAILED"
+    ) {
+      return;
+    }
+    throw error;
+  } finally {
+    if (active === request) active = undefined;
+  }
+}
+```
+
 ### 뷰어 재연결과 편집 내용 복구 (#1264)
 
 같은 작업 안에서 `<vellum-viewer>` 요소를 DOM에서 분리했다가 동기적으로 다시 붙이면 기존 엔진을 유지합니다. 나중에 같은 요소를 다시 연결하면 뷰어는 메모리에 보관한 PDF의 쪽 편집 내용과 마지막 화면 상태(쪽, 배율, 회전)를 복원합니다. 분리 중 `src`가 바뀌면 새 문서를 우선합니다.
