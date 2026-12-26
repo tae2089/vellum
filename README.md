@@ -54,6 +54,28 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 ></vellum-viewer>
 ```
 
+### Workspace options
+
+Import `@vellum/ui/workspace` to register both elements. Use the named `VellumWorkspace` component from `@vellum/react/workspace` or `@vellum/vue/workspace` in a framework. Each wrapper exposes `getElement()` through its component ref.
+
+Both panes inherit the workspace's viewer options before opening a tab, including when the secondary pane is recreated. The document size limit applies to each load and the memory budget to each pane. Replace arrays when updating options. After changing workspace properties, await `workspace.updateComplete` before calling a child viewer directly.
+
+```ts
+import "@vellum/ui/workspace";
+
+const workspace = document.createElement("vellum-workspace");
+workspace.readOnly = true;
+workspace.maxDocumentBytes = 32 * 1024 * 1024;
+workspace.disabledElements = ["save", "print"];
+workspace.disableContextMenu = true;
+workspace.allowedAdapters = ["pdf-wasm"];
+workspace.splitMode = true;
+document.body.append(workspace);
+workspace.addTab("Report", "/sample.pdf");
+```
+
+Use `disabledElements` (`disabled-elements` in HTML) to hide toolbar actions. The host still controls file access and authorization. The workspace forwards `allowedLinkDomains` (`allowed-link-domains`) to both viewers. Link navigation behavior is tracked in [#1624](https://github.com/tae2089/vellum/issues/1624).
+
 ### Resetting a workspace on account change
 
 Call `await workspace.resetWorkspace()` before changing accounts. A result of `true` means both viewers, all tabs and in-memory restoration data have been replaced with one blank tab. Reacquire viewer references with `workspace.getViewerElement()`. Files and host storage stay intact.

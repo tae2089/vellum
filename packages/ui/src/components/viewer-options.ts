@@ -2,7 +2,7 @@ import { LitElement } from "lit";
 import { property } from "lit/decorators.js";
 
 // Omission and an explicit empty allowlist have different meanings.
-export function readOptionList(value: string | null): readonly string[] | undefined {
+export function readOptionList(value: string | null): string[] | undefined {
   return value === null
     ? undefined
     : value
@@ -19,6 +19,10 @@ export abstract class ViewerOptionsElement extends LitElement {
   allowedAssetOrigins?: readonly string[];
   @property({ attribute: "allowed-adapters", converter: readOptionList })
   allowedAdapters?: readonly string[];
+  @property({ attribute: "allowed-link-domains", converter: readOptionList })
+  allowedLinkDomains?: readonly string[];
+  @property({ attribute: "disabled-elements", converter: (value) => readOptionList(value) ?? [] })
+  disabledElements: string[] = [];
   @property({ type: Boolean, attribute: "hide-address-headers" }) hideAddressHeaders = false;
   @property({ type: Boolean, attribute: "restrict-to-own-author" }) restrictToOwnAuthor = false;
   @property({ type: Number, attribute: "memory-budget-bytes" }) memoryBudgetBytes?: number;

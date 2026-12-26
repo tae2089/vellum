@@ -77,7 +77,6 @@ export class VellumViewerElement extends ViewerOptionsElement {
   @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
   disableBrowserFontSubstitution = false;
   @property({ type: String, attribute: "file-accept" }) fileAccept = "";
-  @property({ type: Array, attribute: false }) disabledElements: string[] = [];
   @property({ type: String, attribute: "redaction-fill-color" }) redactionFillColor = "#000000";
   @property({ type: String, attribute: "redaction-outline-color" }) redactionOutlineColor =
     "#ef4444";
