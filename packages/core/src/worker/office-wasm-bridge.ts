@@ -44,6 +44,7 @@ export interface WasmXlsxStreamSheet {
 
 export interface WasmDocxStreamRun {
   text: string;
+  hyperlinkId?: string;
   style: {
     bold: boolean;
     italic: boolean;
@@ -62,7 +63,8 @@ export type WasmDocxStreamBlock =
       align: string;
       imageRefs: string[];
     }
-  | { kind: "table"; rows: string[][] };
+  | { kind: "table"; rows: string[][] }
+  | { kind: "pageBreak" };
 
 export interface WasmDocxStreamDocument {
   title: string;

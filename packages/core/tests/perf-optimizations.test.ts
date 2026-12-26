@@ -129,13 +129,15 @@ describe("Office WASM adapter helpers", () => {
               runs: [
                 {
                   text: "From WASM",
+                  hyperlinkId: "rIdLink",
                   style: { bold: true, italic: false, underline: false, strike: false },
                 },
               ],
               headingLevel: 1,
               align: "center",
-              imageRefs: [],
+              imageRefs: ["rIdImg1"],
             },
+            { kind: "pageBreak" },
             {
               kind: "table",
               rows: [["Cell A", "Cell B"]],
@@ -188,14 +190,23 @@ describe("Office WASM adapter helpers", () => {
       ),
     ).toBeNull();
 
-    const docxBlocks = tryParseDocxStreamWithWasm("Doc", `<w:body>${pad}</w:body>`);
-    expect(docxBlocks?.[0]?.kind).toBe("paragraph");
+    const rels = new Map([
+      ["rIdLink", { target: "https://example.com", type: "hyperlink" }],
+      ["rIdImg1", { target: "media/img1.png", type: "image" }],
+    ]);
+    const docxBlocks = tryParseDocxStreamWithWasm("Doc", `<w:body>${pad}</w:body>`, rels);
     expect(docxBlocks?.[0]).toMatchObject({
       kind: "paragraph",
       spaceAfter: 6,
       defaultFontSize: 11,
+      runs: [expect.objectContaining({ text: "From WASM", hyperlink: "https://example.com" })],
     });
     expect(docxBlocks?.[1]).toMatchObject({
+      kind: "image",
+      mediaPath: "word/media/img1.png",
+    });
+    expect(docxBlocks?.[2]).toEqual({ kind: "pageBreak" });
+    expect(docxBlocks?.[3]).toMatchObject({
       kind: "table",
       rows: [
         [
@@ -209,7 +220,12 @@ describe("Office WASM adapter helpers", () => {
       ],
     });
     expect(docxFn).toHaveBeenCalledTimes(1);
-    expect(tryParseDocxStreamWithWasm("Doc", `<w:body><w:hyperlink/>${pad}</w:body>`)).toBeNull();
+    expect(
+      tryParseDocxStreamWithWasm("Doc", `<w:body><w:hyperlink/>${pad}</w:body>`, rels),
+    ).not.toBeNull();
+    expect(
+      tryParseDocxStreamWithWasm("Doc", `<w:body><w:footnoteReference/>${pad}</w:body>`, rels),
+    ).toBeNull();
 
     const pptxSlide = tryParsePptxSlideWithWasm(0, `<p:sld>${pad}</p:sld>`, "#ffffff");
     expect(pptxSlide?.title).toBe("Slide WASM");
