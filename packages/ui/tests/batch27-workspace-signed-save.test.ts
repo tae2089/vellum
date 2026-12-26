@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { VellumWorkspaceElement } from "../src/components/vellum-workspace.js";
 import { createViewerShellActions } from "../src/controllers/viewer-actions.js";
+import { WorkspacePane } from "../src/controllers/workspace-pane.js";
 import { captureTabSnapshot } from "../src/controllers/workspace-tab-snapshot.js";
 import type { VellumViewerElement } from "../src/vellum-viewer.js";
 
 describe("Batch 27 — Workspace failed tab isolation & signed PDF save/switch (#654, #655)", () => {
   it("#654 clears previous viewer document and avoids binding it to a failed tab", async () => {
-    const ws = Object.create(VellumWorkspaceElement.prototype) as VellumWorkspaceElement;
+    const pane = new WorkspacePane("tab-1");
     const clearDocument = vi.fn();
     let docLoaded = true;
     const loadDocument = vi.fn(async () => {
@@ -17,31 +17,18 @@ describe("Batch 27 — Workspace failed tab isolation & signed PDF save/switch (
       clearDocument,
       loadDocument,
       getEngine: () => ({ getState: () => ({ loaded: docLoaded }) }),
-      getLastLoadedSource: () => null,
+      getLoadEpoch: () => 0,
+      getLastLoadedSource: () => "/first.pdf",
     } as unknown as VellumViewerElement;
 
-    Object.defineProperty(ws, "ws", {
-      value: {
-        activeTabId: "tab-2",
-        getTab: (id: string) =>
-          id === "tab-2" ? { id: "tab-2", title: "Missing.pdf", src: "/missing.pdf" } : undefined,
-      },
-      configurable: true,
-    });
-    Object.assign(ws, {
-      tabSources: new Map(),
-      pendingCapture: null,
-      primaryManagedByController: true,
-      loadedTabId: "tab-1",
-      getViewerElement: () => viewer,
-    });
-
-    await (ws as unknown as { restorePrimaryTab: (id: string) => Promise<void> }).restorePrimaryTab(
-      "tab-2",
-    );
+    pane.onLoad(viewer, "tab-1");
+    expect(pane.owns(viewer, "tab-1")).toBe(true);
+    const tab = { id: "tab-2", title: "Missing.pdf", src: "/missing.pdf" };
+    const current = pane.select(tab.id, viewer);
+    await pane.restore(viewer, null, tab, tab.id, new Map(), current, true);
     expect(clearDocument).toHaveBeenCalledTimes(1);
     expect(loadDocument).toHaveBeenCalledWith("/missing.pdf");
-    expect((ws as unknown as { loadedTabId: string | null }).loadedTabId).toBeNull();
+    expect(pane.owns(viewer, tab.id)).toBe(false);
   });
 
   it("#655 prompts before breaking signatures on save and preserves dirty signed bytes in tab snapshots", async () => {

@@ -286,25 +286,35 @@ describe("Batch 13 UI races: src switch, tabs, print, annotations & XFDF guard",
     vi.spyOn(el, "requestUpdate").mockImplementation(() => {});
     const saveWait = deferred<Uint8Array>();
     const loadCalls: unknown[] = [];
+    const document = makeDoc("A", 1);
+    let request = 1;
+    let source: unknown = new File([new Uint8Array([1])], "A.pdf", { type: "application/pdf" });
     const viewer = {
+      getLoadEpoch: () => request,
       getEngine: () => ({
-        getState: () => ({ loaded: true, document: makeDoc("A", 1) }),
+        getState: () => ({ loaded: source !== null, document: source ? document : null }),
         isDocumentDirty: () => true,
         listAnnotations: async () => [],
       }),
-      getLastLoadedSource: () =>
-        new File([new Uint8Array([1])], "A.pdf", { type: "application/pdf" }),
+      getLastLoadedSource: () => source,
       saveDocument: vi.fn(() => saveWait.promise),
       loadDocument: vi.fn(async (src: unknown) => {
+        request++;
+        source = src;
         loadCalls.push(src);
       }),
-      clearDocument: vi.fn(),
+      clearDocument: vi.fn(() => {
+        request++;
+        source = null;
+      }),
     };
     vi.spyOn(el, "getViewerElement").mockReturnValue(viewer as never);
 
     const flush = () => new Promise((r) => setTimeout(r, 0));
+    el["onPrimaryLoad"]({ currentTarget: viewer } as unknown as Event);
     const tabB = el.addTab("B", "/B.pdf");
     el.addTab("C", "/C.pdf");
+    expect(viewer.saveDocument).toHaveBeenCalledTimes(1);
     saveWait.resolve(new Uint8Array([65, 65, 65]));
     await flush();
     await flush();
