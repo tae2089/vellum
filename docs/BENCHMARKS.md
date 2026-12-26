@@ -92,6 +92,20 @@ All 3 supported browsers (**Chromium, WebKit, Firefox**) measured via `node scri
 | **chromium** |            140 |         1317 / 1318 |           14 |                     6 / 4 |          20.69 |                       1013 / 99 |
 | **webkit**   |            177 |           258 / 268 |           14 |                     7 / 8 |            n/a |                       592 / 129 |
 
+## Phase 45 — Image Resampling, DICOM RLE, PDF GC Bucketing & DXF Full Parser (`#1409`–`#1413`)
+
+Measured on `2026-12-26` (Node.js, warm medians, real `vellum_core.wasm` **`986.8 KB`** / `1,010,482 bytes`, `+67.6 KB` over Phase 44 `919.2 KB`, still `< 1 MiB`; all parity assertions passed):
+
+| Workload                                                       | TS Baseline (ms) | Rust WASM (ms) |   Speedup | Notes                                                                                      |
+| -------------------------------------------------------------- | ---------------: | -------------: | --------: | ------------------------------------------------------------------------------------------ |
+| **Image `bilinearDownsample`** (`2048×2048` RGB → `1024×1024`) |             8.07 |       **7.88** | **1.02×** | Exact byte parity (`12.6 MB` input copy dominates total time).                             |
+| **PNG `unfilterPngRows`** (`2048×2048` RGB Paeth)              |            72.67 |      **27.55** | **2.64×** | Exact byte parity (`vellum_rs_unfilter_png_rows`).                                         |
+| **DICOM RLE 16-bit mono** (`1024×1024`)                        |             3.25 |       **1.76** | **1.84×** | Exact byte parity, MSB/LSB LE packing (`vellum_rs_decode_dicom_rle_frame`).                |
+| **DICOM RLE 8-bit RGB** (`1024×1024`)                          |            11.11 |       **3.57** | **3.11×** | Exact byte parity, 3-plane PackBits decode → interleaved RGB.                              |
+| **PDF GC/Dedup unique-len** (`4.31 MB`, 10 orphan, 9 dup)      |             3.50 |           5.65 |     0.62× | Length bucketing cut WASM from `~15.9 ms` → **`5.65 ms`** (copy + TS parse remain).        |
+| **PDF GC/Dedup same-len** (`4.40 MB`, 10 orphan, 9 dup)        |            12.96 |          14.80 |     0.88× | Improved from Phase 44 `0.84×` with fast first-byte `find_bytes`.                          |
+| **DXF Full Parser** (`100.9 KB`, `3,700` entities)             |             2.48 |           3.96 |     0.63× | `BLOCKS`/`INSERT`/`ELLIPSE`/`SPLINE`/`HATCH` exact parity (`3,700`); JSON bridge overhead. |
+
 ## Phase 44 — Core Byte/Pixel/Inflate/Crypto/GC Rust WASM Micro-Benchmarks (`#1302`–`#1307`)
 
 Measured on `2026-12-26` (Node.js, warm medians, real `vellum_core.wasm` **`919.2 KB`** / `941,277 bytes`, `+23 KB` over Phase 43 `896 KB`; all parity assertions passed):

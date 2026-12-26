@@ -16,7 +16,7 @@ import type { DxfEntity } from "./dxf-parser.js";
 import type { TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 
-const DXF_COMPLEX_RE = /\b(?:BLOCKS|INSERT|DIMENSION|SPLINE|HATCH|LEADER|POLYLINE|ELLIPSE)\b/;
+const DXF_COMPLEX_RE = /\b(?:DIMENSION|LEADER|POLYLINE)\b/;
 
 export function diffRgbaBuffersWithFallback(
   before: Uint8ClampedArray | Uint8Array,
@@ -143,7 +143,14 @@ function asNumber(value: unknown, fallback = 0): number {
 function mapWasmDxfEntity(raw: Record<string, unknown>): DxfEntity | null {
   const kind = raw.kind;
   const layer = typeof raw.layer === "string" ? raw.layer : undefined;
-  const meta = layer ? { layer } : {};
+  const colorIndex =
+    typeof raw.colorIndex === "number" && Number.isFinite(raw.colorIndex)
+      ? raw.colorIndex
+      : undefined;
+  const meta = {
+    ...(layer ? { layer } : {}),
+    ...(colorIndex !== undefined ? { colorIndex } : {}),
+  };
   if (kind === "line") {
     return {
       kind: "line",
@@ -172,6 +179,19 @@ function mapWasmDxfEntity(raw: Record<string, unknown>): DxfEntity | null {
       r: asNumber(raw.r),
       startDeg: asNumber(raw.startDeg),
       endDeg: asNumber(raw.endDeg),
+    };
+  }
+  if (kind === "ellipse") {
+    return {
+      kind: "ellipse",
+      ...meta,
+      cx: asNumber(raw.cx),
+      cy: asNumber(raw.cy),
+      majorX: asNumber(raw.majorX),
+      majorY: asNumber(raw.majorY),
+      ratio: asNumber(raw.ratio, 1),
+      startParam: asNumber(raw.startParam),
+      endParam: asNumber(raw.endParam, Math.PI * 2),
     };
   }
   if (kind === "lwpolyline" && Array.isArray(raw.points)) {
