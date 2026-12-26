@@ -12,6 +12,7 @@ import {
   type DocxStyleDef,
   type DocxTabStop,
 } from "./docx-types.js";
+import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 export { decodeXmlEntities };
 
@@ -84,43 +85,68 @@ function findMatchingCloseStart(
   return -1;
 }
 
+function findNextOpenTag(
+  xml: string,
+  tag: string,
+  cursor: number,
+  allowPrefix: boolean,
+): { start: number; nameEnd: number; qualTag: string } | null {
+  if (!allowPrefix) {
+    const openToken = `<${tag}`;
+    let pos = cursor;
+    while (pos < xml.length) {
+      const start = xml.indexOf(openToken, pos);
+      if (start < 0) return null;
+      const after = xml[start + openToken.length];
+      if (after && !/[\s>/]/.test(after)) {
+        pos = start + openToken.length;
+        continue;
+      }
+      return { start, nameEnd: start + openToken.length, qualTag: tag };
+    }
+    return null;
+  }
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${escaped})(?=[\\s>/])`, "g");
+  re.lastIndex = cursor;
+  const m = re.exec(xml);
+  if (!m?.[1]) return null;
+  return { start: m.index, nameEnd: m.index + 1 + m[1].length, qualTag: m[1] };
+}
+
 export function matchTagBlocks(xml: string, tag: string): XmlBlock[] {
   const blocks: XmlBlock[] = [];
-  const openToken = `<${tag}`;
-  const closeToken = `</${tag}>`;
+  const allowPrefix = !tag.includes(":");
   let cursor = 0;
 
   while (cursor < xml.length) {
-    const start = xml.indexOf(openToken, cursor);
-    if (start < 0) break;
-    const afterName = xml[start + openToken.length];
-    if (afterName && !/[\s>/]/.test(afterName)) {
-      cursor = start + openToken.length;
-      continue;
-    }
-    const gt = xml.indexOf(">", start + openToken.length);
+    const hit = findNextOpenTag(xml, tag, cursor, allowPrefix);
+    if (!hit) break;
+    const gt = xml.indexOf(">", hit.nameEnd);
     if (gt < 0) break;
-    const rawHeader = xml.slice(start + openToken.length, gt);
+    const rawHeader = xml.slice(hit.nameEnd, gt);
     if (rawHeader.trimEnd().endsWith("/")) {
       const end = gt + 1;
       blocks.push({
         header: rawHeader.trimEnd().slice(0, -1),
         body: "",
-        full: xml.slice(start, end),
-        start,
+        full: xml.slice(hit.start, end),
+        start: hit.start,
         end,
       });
       cursor = end;
       continue;
     }
+    const openToken = `<${hit.qualTag}`;
+    const closeToken = `</${hit.qualTag}>`;
     const closeStart = findMatchingCloseStart(xml, openToken, closeToken, gt + 1);
     if (closeStart < 0) break;
     const end = closeStart + closeToken.length;
     blocks.push({
       header: rawHeader,
       body: xml.slice(gt + 1, closeStart),
-      full: xml.slice(start, end),
-      start,
+      full: xml.slice(hit.start, end),
+      start: hit.start,
       end,
     });
     cursor = end;
@@ -131,7 +157,7 @@ export function matchTagBlocks(xml: string, tag: string): XmlBlock[] {
 export function extractPlainText(xml: string): string {
   const parts: string[] = [];
   for (const t of matchTagBlocks(xml, "w:t")) {
-    parts.push(decodeXmlEntities(t.body));
+    parts.push(decodeXmlTextWithCdata(t.body));
   }
   return parts.join("").trim();
 }

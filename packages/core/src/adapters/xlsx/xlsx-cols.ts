@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS } from "../office-limits.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
@@ -89,7 +90,7 @@ export function normalizeZipPath(base: string, target: string): string {
 
 export function extractTagText(xml: string, tag: string): string {
   return matchTagBlocks(stripPhoneticRuns(xml), tag)
-    .map((b) => decodeXmlEntities(b.body.replace(/<[^>]+>/g, "")))
+    .map((b) => decodeXmlTextWithCdata(b.body))
     .join("");
 }
 

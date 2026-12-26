@@ -8,7 +8,7 @@ import {
   type ZipReadBudget,
 } from "../office-zip.js";
 import type { DocxBlock, DocxPageSetup, DocxTable } from "./docx-types.js";
-import { matchTagBlocks } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
 export type ParsedParagraphResult = {
   blocks: DocxBlock[];
@@ -116,4 +116,29 @@ export async function readDocxMediaAndCharts(
     }
   }
   return { media, charts };
+}
+
+/** Resolves the DOCX main document part and matching `.rels` path via `_rels/.rels` (#1451). */
+export async function resolveDocxMainPartPath(
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  budget: ZipReadBudget,
+): Promise<{ docPath: string; relsPath: string }> {
+  const relsEntry = byName.get("_rels/.rels");
+  const rootRelsXml = relsEntry ? await readZipEntryText(bytes, relsEntry, { budget }) : "";
+  let docPath = "word/document.xml";
+  if (rootRelsXml) {
+    for (const rel of matchTagBlocks(rootRelsXml, "Relationship")) {
+      const type = (getXmlAttr(rel.header, "Type") ?? "").toLowerCase();
+      const target = getXmlAttr(rel.header, "Target");
+      if (type.endsWith("/officedocument") && target) {
+        docPath = target.replace(/^\/+/, "");
+        break;
+      }
+    }
+  }
+  const slash = docPath.lastIndexOf("/");
+  const dir = slash >= 0 ? docPath.slice(0, slash) : "";
+  const file = slash >= 0 ? docPath.slice(slash + 1) : docPath;
+  return { docPath, relsPath: dir ? `${dir}/_rels/${file}.rels` : `_rels/${file}.rels` };
 }

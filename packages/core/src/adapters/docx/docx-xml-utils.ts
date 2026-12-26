@@ -59,6 +59,36 @@ export function decodeXml(value: string): string {
   );
 }
 
+/**
+ * Extracts XML text preserving `<![CDATA[...]]>` verbatim without stripping tags or
+ * decoding entities inside CDATA sections (#1569).
+ */
+export function decodeXmlTextWithCdata(xml: string): string {
+  if (!xml.includes("<![CDATA[")) {
+    return decodeXml(xml.replace(/<[^>]+>/g, ""));
+  }
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < xml.length) {
+    const start = xml.indexOf("<![CDATA[", cursor);
+    if (start < 0) {
+      parts.push(decodeXml(xml.slice(cursor).replace(/<[^>]+>/g, "")));
+      break;
+    }
+    if (start > cursor) {
+      parts.push(decodeXml(xml.slice(cursor, start).replace(/<[^>]+>/g, "")));
+    }
+    const end = xml.indexOf("]]>", start + 9);
+    if (end < 0) {
+      parts.push(xml.slice(start + 9));
+      break;
+    }
+    parts.push(xml.slice(start + 9, end));
+    cursor = end + 3;
+  }
+  return parts.join("");
+}
+
 /** Encodes plain text into XML runs content converting `\t` to `<w:tab/>` and `\n` to `<w:br/>` (#925). */
 export function encodeTextWithTabsAndBreaks(text: string): string {
   const safe = sanitizeXmlText(text);

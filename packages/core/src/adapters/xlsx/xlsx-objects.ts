@@ -2,7 +2,7 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { normalizeArgb } from "./xlsx-colors.js";
 import { parseCellRef } from "./xlsx-cols.js";
-import { applyWorkbookSheetComments } from "./xlsx-comments.js";
+import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";
@@ -56,10 +56,7 @@ function parseSingleSparklineGroup(
   const color =
     (seriesTag ? normalizeArgb(getXmlAttr(seriesTag.header, "rgb")) : undefined) ?? "#2563eb";
   const negativeColor = negTag ? normalizeArgb(getXmlAttr(negTag.header, "rgb")) : "#dc2626";
-  const items = [
-    ...matchTagBlocks(grp.body, "x14:sparkline"),
-    ...matchTagBlocks(grp.body, "sparkline"),
-  ];
+  const items = matchTagBlocks(grp.body, "sparkline");
   const out: XlsxSparkline[] = [];
   for (const sp of items) {
     const f = firstTagOf(sp.body, "xm:f", "f")?.body.trim();
@@ -83,10 +80,7 @@ function parseSingleSparklineGroup(
 /** Parses OOXML `<x14:sparklineGroups>` (line, column, stacked win/loss) into `sheet.sparklines` (#1696). */
 export function parseXlsxSparklines(sheetXml: string, sheet: XlsxSheet): void {
   if (!sheetXml.includes("sparkline")) return;
-  const groups = [
-    ...matchTagBlocks(sheetXml, "x14:sparklineGroup"),
-    ...matchTagBlocks(sheetXml, "sparklineGroup"),
-  ];
+  const groups = matchTagBlocks(sheetXml, "sparklineGroup");
   const out = groups.flatMap((grp) => parseSingleSparklineGroup(grp, sheet));
   if (out.length > 0) sheet.sparklines = out;
 }
@@ -246,11 +240,14 @@ export async function applyWorkbookSheetExtras(
   themeSlots: readonly string[],
   warnings: string[],
   budget: ZipReadBudget,
+  wbXml = "",
+  sheetIdx = 0,
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   parseXlsxSparklines(sheetXml, sheet);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
+  if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
 }
 
 function drawSparklineBars(

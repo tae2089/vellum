@@ -20,3 +20,30 @@ fn tracks_hidden_rows_and_custom_row_heights() {
     assert!(json.contains("\"hiddenRows\":[1,2]"));
     assert!(json.contains("\"rowHeights\":[[0,40],[3,16]]"));
 }
+
+#[test]
+fn preserves_self_closing_empty_shared_strings_and_styled_cells() {
+    let ss_xml = "<sst><si><t>홍길동</t></si><si/><si><t>승인</t></si><si><t>반려</t></si></sst>";
+    let ss = vellum_core::xlsx_stream::parse_xlsx_shared_strings_xml(ss_xml).expect("parse ss");
+    assert_eq!(ss, vec!["홍길동", "", "승인", "반려"]);
+
+    let sheet_xml = r#"<worksheet><sheetData>
+      <row r="3"><c r="A3"><v>101</v></c><c r="B3" s="1"/><c r="C3"><v>102</v></c></row>
+      <row r="4"><c r="A4"><v>201</v></c><c r="B4" s="1"></c><c r="C4"><v>202</v></c></row>
+    </sheetData></worksheet>"#;
+    let sheet = parse_xlsx_sheet_xml(sheet_xml, &ss, 1000).expect("sheet");
+    let b3 = sheet
+        .cells
+        .iter()
+        .find(|c| c.cell_ref == "B3")
+        .expect("B3 preserved");
+    let b4 = sheet
+        .cells
+        .iter()
+        .find(|c| c.cell_ref == "B4")
+        .expect("B4 preserved");
+    assert_eq!(b3.style_index, Some(1));
+    assert_eq!(b4.style_index, Some(1));
+    assert_eq!(b3.value, "");
+    assert_eq!(b4.value, "");
+}

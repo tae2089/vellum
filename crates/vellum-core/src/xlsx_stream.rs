@@ -76,9 +76,13 @@ pub fn parse_xlsx_shared_strings_xml(xml: &str) -> Result<Vec<String>, XmlStream
             XmlToken::StartElement {
                 name, self_closing, ..
             } => match local_name(name) {
-                "si" if !self_closing && strings.len() < XLSX_MAX_SHARED_STRINGS => {
-                    in_si = true;
-                    current.clear();
+                "si" if strings.len() < XLSX_MAX_SHARED_STRINGS => {
+                    if self_closing {
+                        strings.push(String::new());
+                    } else {
+                        in_si = true;
+                        current.clear();
+                    }
                 }
                 "rPh" if in_si && !self_closing => rph_depth += 1,
                 "t" if in_si && rph_depth == 0 && !self_closing => in_t = true,
@@ -255,8 +259,24 @@ impl SheetCursor {
                 self.next_col = self.cell.col.saturating_add(1);
             }
             "c" if self_closing && self.current_row < XLSX_MAX_ROWS => {
-                let col = find_attr(attrs_raw, "r").map_or(self.next_col, |r| parse_cell_ref(r).1);
-                self.next_col = col.saturating_add(1);
+                self.cell
+                    .reset_for(attrs_raw, self.current_row, self.next_col);
+                self.next_col = self.cell.col.saturating_add(1);
+                if self.cell.style_index.is_some() {
+                    let finished = self.cell.finish(&[]);
+                    if finished.col < XLSX_MAX_COLS {
+                        self.max_row = self.max_row.max(finished.row + 1);
+                        self.max_col = self.max_col.max(finished.col + 1);
+                        if self.cells.len() < self.cell_cap {
+                            self.cells.push(finished);
+                        } else {
+                            self.truncated_cells = true;
+                            self.omitted_cell_count += 1;
+                        }
+                    }
+                } else {
+                    self.cell.active = false;
+                }
             }
             "v" if self.cell.active && !self_closing => self.cell.section = CellSection::Value,
             "f" if self.cell.active && !self_closing => self.cell.section = CellSection::Formula,

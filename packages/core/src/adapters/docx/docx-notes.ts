@@ -6,7 +6,8 @@ import type {
   DocxRelationship,
   DocxShapeBlock,
 } from "./docx-types.js";
-import { decodeXmlEntities, extractPlainText, getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { extractPlainText, getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 const EMU_PER_PT = 12700;
 
@@ -110,7 +111,7 @@ function extractShapeText(wspBody: string): string | undefined {
   const txbx = matchTagBlocks(wspBody, "wps:txbx")[0];
   if (!txbx) return undefined;
   const text = matchTagBlocks(txbx.body, "w:t")
-    .map((t) => decodeXmlEntities(t.body))
+    .map((t) => decodeXmlTextWithCdata(t.body))
     .join("")
     .trim();
   return text || undefined;
