@@ -155,7 +155,7 @@ test("production PDF text, search, annotation and save under enforced CSP (#1165
     expect(counts.worker).toBeGreaterThan(0);
     expect(counts.pdfium).toBeGreaterThan(0);
     expect(counts.core).toBeGreaterThan(0);
-    expect(counts.modules).toBeGreaterThanOrEqual(2);
+    expect(counts.metadata).toBeGreaterThan(0);
     expect(counts.regex).toBeGreaterThan(0);
   }
   expect(errors).toBe(0);

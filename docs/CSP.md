@@ -37,8 +37,7 @@ const allowed = new Set(
     regexWorkerUrl,
     "/vellum-assets/wasm/pdfium.mjs",
     "/vellum-assets/wasm/vellum_core.mjs",
-    "/assets/layers.js",
-    "/assets/attachments.js",
+    metadataWorkerUrl,
   ].map((path) => new URL(path, location.origin).href),
 );
 const policy = globalThis.trustedTypes?.createPolicy("vellum-host", {
@@ -58,16 +57,15 @@ default policy. Without this option native Trusted Types enforcement can prevent
 startup. An optional policy can also implement `createScriptURL` in browsers
 without Trusted Types. The result must stringify to the same URL.
 
-- Worker constructors check the emitted entry URL, including the nested regex
-  Worker. Runtime imports check the actual PDFium, core and HWP module URLs.
+- Worker constructors check the emitted entry URL, including the dedicated PDF
+  metadata Worker and the nested regex Worker. Runtime imports check the actual PDFium, core and HWP module URLs.
   [Structured cloning](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm)
   cannot transfer a policy function. Each Worker asks its parent for approval
   over a private channel. Its local `vellum-worker` policy creates a native
   value only for the URL just approved. An unanswered request fails after 10 s.
 - Bundled literal imports (adapters, PDF commands, panels and dialogs) check a
   **logical** module URL resolved against the importing module's `import.meta.url`
-  before invoking the fixed import. For instance, the PDF tools request
-  `./layers.js` and `./attachments.js`. The bundler selects the physical
+  before invoking the fixed import. The bundler selects the physical
   chunk or includes it in a static bundle. This check cannot control which
   bytes a bundler preloads. Keep the script CSP in place.
 - Include additional Worker and module URLs for other document types and

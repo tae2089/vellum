@@ -301,3 +301,11 @@ Each SDK read can expand up to 256 PDF object streams, 16 MiB and 8,192 declared
 XFA reads check up to 256 packet references including repeats. `extractAllXfaXmlFromPdf` joins each referenced packet once, in first-reference order. The 32 MiB allowance applies to the total bytes read before UTF-8 decoding. Reading just the primary packet counts its bytes alone. XFA updates check all packets both before and after replacing the datasets XML.
 
 Catch `PDF_DATA_LIMIT_EXCEEDED` to report the localized error. The SDK stops the operation at the limit and returns no partial list or XML. Keep the input bytes for retry or use a smaller document.
+
+### PDF metadata during viewing
+
+The viewer reads layers and attachments together in a separate module Worker. Allow the generated `pdf-metadata-worker.js` entry (including any build hash) in the host's Trusted Types policy. See [CSP setup](CSP.md). The viewer no longer requests the two logical module URLs for automatic layer and attachment extraction.
+
+The first page and zoom controls can be ready before either list is populated. Replacing or closing the document cancels a pending read. The viewer reports processing limits via `viewer-error` with `PDF_DATA_LIMIT_EXCEEDED`. A failed metadata read or 15-second Worker timeout reports `PDF_METADATA_FAILED` without closing the PDF. The synchronous layer and standalone attachment APIs remain available.
+
+Each object stream's offset table is limited to 256 KiB. Offsets must start at zero, increase strictly, and stay inside the object body. Across all streams the parser accepts up to 48 MiB of object bodies per read, including superseded entries. This is separate from the combined 64 MiB limit on decoded headers and bodies.

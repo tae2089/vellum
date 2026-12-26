@@ -1,12 +1,4 @@
-import {
-  type DocumentSource,
-  hasPdfByteToken,
-  hasTrailerEncryptBytes,
-  importBundled,
-  type PdfAttachment,
-  type PdfLayer,
-  type VellumEngine,
-} from "@vellum/core";
+import { type DocumentSource, readPdfMetadataInWorker, type VellumEngine } from "@vellum/core";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import {
   computeAnchoredZoomScrollTop,
@@ -16,47 +8,42 @@ import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import { computeVisiblePageNumber } from "./viewport-scroll.js";
 
-/** Extracts OCG layers and embedded attachments, decrypting unlocked password PDFs first (#407, #534). */
+const readers = new WeakMap<ViewportRenderController, AbortController>();
+
+export function cancelPdfMetadata(renderer: ViewportRenderController): void {
+  readers.get(renderer)?.abort();
+  readers.delete(renderer);
+}
+
+/** Read metadata separately so page rendering and user actions can proceed (#1533). */
 export async function extractPdfToolsMetadata(
   source: DocumentSource,
   engine: VellumEngine,
-): Promise<{ pdfLayers: PdfLayer[]; pdfAttachments: PdfAttachment[] }> {
+  renderer: ViewportRenderController,
+  patch: (meta: Record<string, unknown>) => void,
+  report: (error: unknown) => void,
+): Promise<void> {
+  cancelPdfMetadata(renderer);
+  const reader = new AbortController();
+  readers.set(renderer, reader);
+  const options = { signal: reader.signal, trustedTypesPolicy: engine.trustedTypesPolicy };
   try {
-    let bytes: Uint8Array;
-    if (source instanceof Uint8Array) bytes = source;
-    else if (source instanceof ArrayBuffer) bytes = new Uint8Array(source);
-    else if (typeof Blob !== "undefined" && source instanceof Blob) {
-      bytes = new Uint8Array(await source.arrayBuffer());
-    } else {
-      bytes = await engine.saveDocument();
-    }
-    if (hasTrailerEncryptBytes(bytes) || hasPdfByteToken(bytes, "/Encrypt <<")) {
-      bytes = await engine.saveDocument({
+    const input =
+      typeof source === "string" || source instanceof URL ? await engine.saveDocument() : source;
+    let result = await readPdfMetadataInWorker(input, options);
+    if (result === "encrypted" && !reader.signal.aborted) {
+      // Only the document engine can supply an unlocked snapshot (#534).
+      const snapshot = await engine.saveDocument({
         removeSecurity: true,
         allowBreakingSignatures: true,
       });
+      result = await readPdfMetadataInWorker(snapshot, options);
     }
-    const [{ extractPdfLayers }, { extractPdfAttachments }] = await Promise.all([
-      importBundled(
-        engine.trustedTypesPolicy,
-        import.meta.url,
-        "./layers.js",
-        () => import("@vellum/core/layers"),
-      ),
-      importBundled(
-        engine.trustedTypesPolicy,
-        import.meta.url,
-        "./attachments.js",
-        () => import("@vellum/core/attachments"),
-      ),
-    ]);
-    const [pdfLayers, pdfAttachments] = await Promise.all([
-      Promise.resolve(extractPdfLayers(bytes)),
-      extractPdfAttachments(bytes),
-    ]);
-    return { pdfLayers, pdfAttachments };
-  } catch {
-    return { pdfLayers: [], pdfAttachments: [] };
+    if (result && result !== "encrypted" && !reader.signal.aborted) patch(result);
+  } catch (error) {
+    if (!reader.signal.aborted) report(error);
+  } finally {
+    if (readers.get(renderer) === reader) readers.delete(renderer);
   }
 }
 

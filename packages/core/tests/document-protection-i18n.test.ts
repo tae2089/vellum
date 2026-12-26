@@ -110,6 +110,11 @@ describe("Document protection messages (#1103)", () => {
     }
   });
 
+  it("distinguishes metadata failure from a document open failure (#1533)", () => {
+    expect(koMessages.errors.PDF_METADATA_FAILED).toMatch(/레이어.*첨부.*본문.*계속/);
+    expect(enMessages.errors.PDF_METADATA_FAILED).toMatch(/layers.*attachments.*still view/);
+  });
+
   it("explains why a PDF object or XFA form data limit stops the operation (#1324)", () => {
     const ko = koMessages.errors.PDF_DATA_LIMIT_EXCEEDED;
     const en = enMessages.errors.PDF_DATA_LIMIT_EXCEEDED;

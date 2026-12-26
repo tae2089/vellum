@@ -31,7 +31,11 @@ import {
   unbindViewerHostListeners,
 } from "./viewer-annot-lifecycle.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
-import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
+import {
+  applyZoomWithAnchor,
+  cancelPdfMetadata,
+  extractPdfToolsMetadata,
+} from "./viewer-tools-zoom.js";
 import { alignFittedPage, openViewerSearch, scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
@@ -74,6 +78,14 @@ export async function loadViewerDocument(
       passwordError: "",
       pendingPasswordSource: null,
     });
+    const onMetadataError = (error: unknown) => {
+      if (ctx.isCurrentEpoch(epoch) && !ctx.renderer.interruption?.report(ctx.engine, error))
+        ctx.emitError(error);
+    };
+    // Tie the reader to the displayed PDF. A failed replacement keeps that PDF open.
+    if (doc.mimeType === "application/pdf") {
+      void extractPdfToolsMetadata(source, ctx.engine, ctx.renderer, ctx.patch, onMetadataError);
+    }
     ctx.emitDocumentLoad(doc);
     await ctx.updateComplete;
     if (!ctx.isCurrentEpoch(epoch)) return false;
@@ -84,19 +96,12 @@ export async function loadViewerDocument(
       ctx.engine,
       ctx.getViewerState()?.rotation ?? 0,
     );
-    const onMetadataError = (error: unknown) => {
-      if (ctx.isCurrentEpoch(epoch) && !ctx.renderer.interruption?.report(ctx.engine, error))
-        ctx.emitError(error);
-    };
     void ctx.annotations
       .syncFromEngine(ctx.engine)
       .then(() => ctx.requestUpdate(), onMetadataError);
     if (doc.mimeType === "application/pdf") {
       void ctx.engine.verifySignatures().then((report: PdfSignatureReport) => {
         if (ctx.isCurrentEpoch(epoch)) ctx.patch({ signatureReport: report });
-      }, onMetadataError);
-      void extractPdfToolsMetadata(source, ctx.engine).then((meta) => {
-        if (ctx.isCurrentEpoch(epoch)) ctx.patch(meta);
       }, onMetadataError);
     }
     return true;
@@ -332,6 +337,7 @@ export function resetViewerCaches(
   annotations: AnnotationController,
   patch: (next: Record<string, unknown>) => void,
 ): void {
+  cancelPdfMetadata(renderer);
   renderer.reset();
   search.clear();
   annotations.reset();
