@@ -14,6 +14,10 @@ export const koMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "지원하지 않는 문서 형식입니다.",
     INVALID_PASSWORD: "문서 비밀번호가 올바르지 않습니다.",
     DOCUMENT_OPEN_FAILED: "문서를 열지 못했습니다. 파일이 손상되었거나 비밀번호를 확인하세요.",
+    SANDBOX_CONFIGURATION: "격리 뷰어의 URL과 출처 설정을 확인해 주세요.",
+    SANDBOX_DISCONNECTED: "격리 뷰어와의 연결이 끊어졌습니다.",
+    SANDBOX_TIMEOUT: "격리 뷰어가 제한 시간 내에 응답하지 않았습니다.",
+    SANDBOX_REQUEST_FAILED: "격리 뷰어가 요청을 처리하지 못했습니다.",
     GLTF_RESOURCE_MISSING:
       "glTF 모델에 필요한 외부 파일이 없습니다. 데이터를 포함한 GLB 파일로 다시 열어 주세요.",
     OFFICE_WORKER_TIMEOUT:

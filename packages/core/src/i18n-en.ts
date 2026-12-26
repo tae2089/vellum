@@ -14,6 +14,10 @@ export const enMessages: VellumMessages = {
     UNSUPPORTED_FORMAT: "Unsupported document format.",
     INVALID_PASSWORD: "Invalid document password.",
     DOCUMENT_OPEN_FAILED: "Failed to open document (corrupted file or invalid password).",
+    SANDBOX_CONFIGURATION: "Check the sandboxed viewer URL and origin settings.",
+    SANDBOX_DISCONNECTED: "The sandboxed viewer was disconnected.",
+    SANDBOX_TIMEOUT: "The sandboxed viewer did not respond in time.",
+    SANDBOX_REQUEST_FAILED: "The sandboxed viewer could not complete the request.",
     GLTF_RESOURCE_MISSING:
       "A required external glTF file is missing. Open a GLB file with the data embedded.",
     OFFICE_WORKER_TIMEOUT: "The Office operation timed out. Try opening a smaller document.",

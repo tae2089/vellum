@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vellum</title>
+    <style>
+      html, body, vellum-viewer { display: block; height: 100%; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <vellum-viewer></vellum-viewer>
+    <script type="module">
+      import { installSandboxFrame } from "@vellum/ui";
+
+      // Set this to your application's fixed origin before bundling this page.
+      installSandboxFrame(document.querySelector("vellum-viewer"), "https://app.example.com");
+    </script>
+  </body>
+</html>
