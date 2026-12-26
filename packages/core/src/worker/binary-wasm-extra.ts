@@ -22,6 +22,20 @@ export interface BinaryWasmExtraExports extends BinaryWasmExports {
     outMetaPtr: number,
     outLenPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_inflate_raw?(
+    dataPtr: number,
+    dataLen: number,
+    maxBytes: number,
+    outLenPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_inflate_zlib?(
+    dataPtr: number,
+    dataLen: number,
+    maxBytes: number,
+    outLenPtr: number,
+  ): number;
 }
 
 export function readU32Le(mod: BinaryWasmExports, ptr: number): number {
@@ -153,4 +167,50 @@ export function decodeTiffPageRgbaWithWasm(
     mod._free(outMetaPtr);
     mod._free(tiffPtr);
   }
+}
+
+function runInflateWithWasm(
+  kind: "raw" | "zlib",
+  data: Uint8Array,
+  maxBytes: number,
+  mod: BinaryWasmExtraExports | null,
+): Uint8Array | null {
+  const fn = kind === "raw" ? mod?._vellum_rs_inflate_raw : mod?._vellum_rs_inflate_zlib;
+  if (!mod || !fn || !mod._vellum_rs_free_bytes || data.byteLength === 0 || maxBytes <= 0) {
+    return null;
+  }
+  const cap = Math.min(Math.floor(maxBytes), 0x7fff_ffff);
+  const dataPtr = writeRawBytes(mod, data, `inflate-${kind}-in`);
+  const outLenPtr = checkedMalloc(mod, 4, `inflate-${kind}-len`);
+  try {
+    const outPtr = fn.call(mod, dataPtr, data.byteLength, cap, outLenPtr);
+    if (!outPtr) return null;
+    const outLen = readU32Le(mod, outLenPtr);
+    try {
+      return new Uint8Array(mod.HEAPU8.slice(outPtr, outPtr + outLen));
+    } finally {
+      mod._vellum_rs_free_bytes(outPtr, outLen);
+    }
+  } finally {
+    mod._free(outLenPtr);
+    mod._free(dataPtr);
+  }
+}
+
+/** Decompresses a raw RFC 1951 DEFLATE stream via `vellum_core.wasm` with bounded output. */
+export function inflateRawWithWasm(
+  data: Uint8Array,
+  maxBytes: number,
+  mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
+): Uint8Array | null {
+  return runInflateWithWasm("raw", data, maxBytes, mod);
+}
+
+/** Decompresses an RFC 1950 zlib stream via `vellum_core.wasm` with bounded output. */
+export function inflateZlibWithWasm(
+  data: Uint8Array,
+  maxBytes: number,
+  mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
+): Uint8Array | null {
+  return runInflateWithWasm("zlib", data, maxBytes, mod);
 }

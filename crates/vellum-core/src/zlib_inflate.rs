@@ -219,24 +219,9 @@ fn decode_huff_block(
     }
 }
 
-/// Decompresses an RFC 1950 zlib stream (with bounded output size `max_bytes`).
-pub(crate) fn zlib_inflate(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
-    if data.len() < 2 {
-        return Err("zlib stream too short");
-    }
-    let cmf = data[0];
-    let flg = data[1];
-    if (cmf & 0x0f) != 8 || (cmf >> 4) > 7 {
-        return Err("unsupported zlib method/window");
-    }
-    if ((u16::from(cmf) << 8) | u16::from(flg)) % 31 != 0 {
-        return Err("invalid zlib header checksum");
-    }
-    let start = if (flg & 0x20) != 0 { 6 } else { 2 };
-    if start > data.len() {
-        return Err("truncated zlib header");
-    }
-    let mut br = BitReader::new(&data[start..]);
+/// Decompresses a raw RFC 1951 DEFLATE stream (with bounded output size `max_bytes`).
+pub fn inflate_raw(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    let mut br = BitReader::new(data);
     let mut out = Vec::new();
     loop {
         let bfinal = br.read_bits(1)?;
@@ -270,6 +255,26 @@ pub(crate) fn zlib_inflate(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'s
         }
     }
     Ok(out)
+}
+
+/// Decompresses an RFC 1950 zlib stream (with bounded output size `max_bytes`).
+pub fn zlib_inflate(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    if data.len() < 2 {
+        return Err("zlib stream too short");
+    }
+    let cmf = data[0];
+    let flg = data[1];
+    if (cmf & 0x0f) != 8 || (cmf >> 4) > 7 {
+        return Err("unsupported zlib method/window");
+    }
+    if ((u16::from(cmf) << 8) | u16::from(flg)) % 31 != 0 {
+        return Err("invalid zlib header checksum");
+    }
+    let start = if (flg & 0x20) != 0 { 6 } else { 2 };
+    if start > data.len() {
+        return Err("truncated zlib header");
+    }
+    inflate_raw(&data[start..], max_bytes)
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {

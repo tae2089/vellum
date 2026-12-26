@@ -34,7 +34,7 @@ mod xfdf_parse;
 pub mod xlsx_stream;
 mod xlsx_stream_types;
 pub mod xml_stream;
-pub(crate) mod zlib_inflate;
+pub mod zlib_inflate;
 
 pub use annotation::{Annotation, AnnotationKind, AnnotationStore, Color, Point, Rect};
 pub use binary_diff::{
