@@ -9,6 +9,7 @@ import { PptxDocumentAdapter } from "../src/adapters/pptx/pptx-adapter.js";
 import * as pptx from "../src/adapters/pptx/pptx-renderer.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import * as xlsx from "../src/adapters/xlsx/xlsx-renderer.js";
+import { documentWarnings } from "../src/document-warnings.js";
 import { VellumError } from "../src/errors.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
 import type { LoadedDocumentSource } from "../src/types.js";
@@ -178,6 +179,36 @@ describe.each(formats)("%s load order (#1287)", (format) => {
 });
 
 describe.each(["docx", "xlsx", "pptx"] as const)("%s font loading (#1287)", (format) => {
+  it("passes a digest snapshot, exposes only known font warnings and resets on retry (#1146)", async () => {
+    const fonts = new WebFontLoader();
+    const failed = documentWarnings.fontIntegrity;
+    const fallback = documentWarnings.fontIntegrityFallback;
+    const load = vi
+      .spyOn(fonts, "loadFontsForDocument")
+      .mockResolvedValueOnce({
+        familyMap: new Map(),
+        loadedAssets: [],
+        warnings: [failed, "Loader detail", failed, fallback],
+      })
+      .mockResolvedValue({ familyMap: new Map(), loadedAssets: [] });
+    const adapter = adapterFor(format, fonts);
+    const input = source(format, "Sample");
+    const digest = "a".repeat(64);
+    const fontIntegrity = { "sample.ttf": digest };
+    const loading = adapter.load(input, { customFontUrl: "/fonts", fontIntegrity });
+    fontIntegrity["sample.ttf"] = "b".repeat(64);
+    const info = await loading;
+    expect(load).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/fonts", {
+      "sample.ttf": digest,
+    });
+    expect(info.warnings).toEqual([failed, fallback]);
+    const retry = await adapter.load(input, { customFontUrl: "/fonts" });
+    expect(load.mock.calls[1]).toHaveLength(2);
+    expect(retry.warnings).toBeUndefined();
+    expect(info.warnings).toEqual([failed, fallback]);
+    adapter.dispose();
+  });
+
   it("keeps the new font and body when an older font arrives late or a replacement fails", async () => {
     const fonts = new WebFontLoader();
     const gate = holdResult();

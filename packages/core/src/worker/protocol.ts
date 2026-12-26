@@ -7,6 +7,7 @@ import type {
 import type { AssetIntegrityMap } from "../asset-integrity.js";
 import type { PdfComplianceReport } from "../compliance.js";
 import type { VellumErrorCode } from "../errors.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import type { FormFieldDraft } from "../form-builder.js";
 import type { PdfAConvertOptions } from "../pdfa-converter.js";
 import type {
@@ -37,6 +38,7 @@ export type WorkerRequest =
       wasmBaseUrl: string;
       assetIntegrity?: AssetIntegrityMap;
       customFontUrl?: string;
+      fontIntegrity?: FontIntegrity;
     }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | {

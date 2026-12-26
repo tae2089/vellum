@@ -83,7 +83,7 @@ export async function renderEnginePageTiles(
   state: ViewerState,
   pageIndex: number,
   canvas: HTMLCanvasElement,
-  viewport: { scrollLeft: number; scrollTop: number; width: number; height: number },
+  viewport?: { scrollLeft: number; scrollTop: number; width: number; height: number },
   overrides?: Partial<RenderOptions>,
 ): Promise<number> {
   if (!adapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
@@ -94,7 +94,7 @@ export async function renderEnginePageTiles(
     priority: overrides?.priority,
     signal: overrides?.signal,
   };
-  if (adapter.renderPageTiles) {
+  if (viewport && adapter.renderPageTiles) {
     return adapter.renderPageTiles(pageIndex, canvas, viewport, opts);
   }
   await adapter.renderPage(pageIndex, canvas, opts);

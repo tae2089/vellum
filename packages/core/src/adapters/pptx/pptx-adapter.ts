@@ -1,3 +1,4 @@
+import { appendFontWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -51,15 +52,19 @@ export class PptxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
+    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
     const pres = await parsePptxOffThread(source.bytes, source.fileName, options);
     check();
     let mappedFont: string | undefined;
+    let fontWarnings: string[] | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
+        ...(integrity ? [integrity] : []),
       );
       check();
+      fontWarnings = loaded.warnings;
       mappedFont = loaded.familyMap.get("sans-serif");
     }
     const slideTexts = pres.slides.map((slide) =>
@@ -85,6 +90,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       })),
       ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
     };
+    appendFontWarnings(info, fontWarnings);
     check.commit(() => {
       this.searchPolicy = options.trustedTypesPolicy;
       this.bitmapCache.dispose();

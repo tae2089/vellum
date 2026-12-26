@@ -6,6 +6,7 @@ import type {
 } from "../annotation-types.js";
 import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import type { FormFieldDraft } from "../form-builder.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
@@ -120,13 +121,15 @@ export class PdfWorkerClient {
     policy?: TrustedTypesPolicyLike,
     assetIntegrity?: AssetIntegrityMap,
     customFontUrl?: string,
+    fontIntegrity?: FontIntegrity,
   ): Promise<string> {
     this.transport.setScriptPolicy(policy);
     const res = await this.send({
       type: "init",
       wasmBaseUrl,
       ...(assetIntegrity && { assetIntegrity }),
-      ...(customFontUrl && { customFontUrl }),
+      ...(customFontUrl !== undefined && { customFontUrl }),
+      ...(fontIntegrity && { fontIntegrity }),
     });
     return res.type === "init" ? res.engineVersion : "unknown";
   }

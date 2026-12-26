@@ -1,3 +1,5 @@
+import { documentWarnings } from "../document-warnings.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import { DEFAULT_MAX_FONT_FILE_BYTES, WebFontLoader } from "../fonts/font-loader.js";
 import {
   DEFAULT_KOREAN_FONT_PATTERNS,
@@ -29,8 +31,13 @@ export interface MountedCustomFont {
 
 export interface PdfiumFontSet {
   fonts: MountedCustomFont[];
+  readonly hasIntegrityWarning: boolean;
   /** Returns a member of fonts, or undefined when PDFium should use its own substitution. */
-  match(face: string, allowFallback?: boolean): MountedCustomFont | undefined;
+  match(
+    face: string,
+    allowFallback?: boolean,
+    onSubstitution?: () => void,
+  ): MountedCustomFont | undefined;
 }
 
 export interface PdfiumFontHost extends Partial<WasmHeapModule> {
@@ -127,16 +134,21 @@ async function readFonts(
   base: string,
   fetchImpl: typeof fetch | undefined,
   select: (manifest: FontManifest) => FontManifestEntry[],
+  fontIntegrity?: FontIntegrity,
 ) {
-  const loader = new WebFontLoader({ fetchImpl });
+  const loader = new WebFontLoader({ fetchImpl, fontIntegrity });
   const manifest: FontManifest = (await loader.loadManifest(base)) ?? {
     fontList: [],
     matchPatterns: [],
   };
   const byUrl = new Map<string, MountedCustomFont>();
   const byEntry = new Map<FontManifestEntry, MountedCustomFont>();
-  for (const entry of select(manifest)) {
-    const loaded = await loader.loadFontAsset(base, entry);
+  const entries = select(manifest);
+  const rejected = new Set<FontManifestEntry>();
+  for (const entry of entries) {
+    const warnings: string[] = [];
+    const loaded = await loader.loadFontAsset(base, entry, warnings);
+    if (warnings.includes(documentWarnings.fontIntegrity)) rejected.add(entry);
     if (!loaded?.asset.bytes.byteLength) continue;
     const { url, asset } = loaded;
     let font = byUrl.get(url);
@@ -146,7 +158,7 @@ async function readFonts(
     }
     byEntry.set(entry, font);
   }
-  return { fonts: Array.from(byUrl.values()), byEntry, manifest };
+  return { fonts: Array.from(byUrl.values()), byEntry, manifest, entries, rejected };
 }
 
 /** Preload selected Korean/CJK entries without installing a browser FontFace. */
@@ -164,12 +176,17 @@ export async function loadPdfiumFonts(
   fetchImpl?: typeof fetch,
   accept?: (font: MountedCustomFont) => boolean,
   supportsHangul?: (font: MountedCustomFont) => boolean,
+  fontIntegrity?: FontIntegrity,
 ): Promise<PdfiumFontSet> {
-  const { fonts, byEntry, manifest } = await readFonts(customFontUrl, fetchImpl, ({ fontList }) =>
-    fontList.filter((entry) => {
-      const format = entry.format ?? inferFontFormat(entry.file);
-      return format === "truetype" || format === "opentype";
-    }),
+  const { fonts, byEntry, manifest, entries, rejected } = await readFonts(
+    customFontUrl,
+    fetchImpl,
+    ({ fontList }) =>
+      fontList.filter((entry) => {
+        const format = entry.format ?? inferFontFormat(entry.file);
+        return format === "truetype" || format === "opentype";
+      }),
+    fontIntegrity,
   );
   const usable = new Set(accept ? fonts.filter(accept) : fonts);
   for (const [entry, font] of byEntry) {
@@ -187,15 +204,29 @@ export async function loadPdfiumFonts(
   const fontList = Array.from(byEntry)
     .filter(([, font]) => !supportsHangul || supportsHangul(font))
     .map(([entry]) => entry);
-  const fallback = manifest.fallback ?? fontList.find((entry) => isKoreanFamily(entry.family))?.id;
-  const withFallback = { ...explicit, fontList, fallback };
+  const withFallback = (candidates: FontManifestEntry[]): FontManifest => ({
+    ...explicit,
+    fontList: candidates,
+    fallback: manifest.fallback ?? candidates.find((entry) => isKoreanFamily(entry.family))?.id,
+  });
+  const koreanFaces = withFallback(fontList);
+  const requestedKorean = rejected.size ? withFallback(entries) : undefined;
   return {
     fonts: Array.from(usable),
-    match(face, allowFallback = true) {
+    hasIntegrityWarning: !!fontIntegrity && (!manifest.fontList.length || !!rejected.size),
+    match(face, allowFallback = true, onSubstitution) {
       const family = normalizeFontFamilyName(face)
         .replace(/^[A-Z]{6}\+/, "")
         .replace(/^@/, "");
-      const [entry] = resolveFontMatch(family, allowFallback ? withFallback : explicit);
+      const [entry] = resolveFontMatch(family, allowFallback ? koreanFaces : explicit);
+      // Only report a substitution if the rejected face was requested by this document.
+      if (entry && requestedKorean && onSubstitution) {
+        const [requested] = resolveFontMatch(
+          family,
+          allowFallback ? requestedKorean : { ...explicit, fontList: entries },
+        );
+        if (requested && rejected.has(requested)) onSubstitution();
+      }
       return entry && byEntry.get(entry);
     },
   };

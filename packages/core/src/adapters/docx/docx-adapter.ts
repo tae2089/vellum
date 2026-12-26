@@ -1,4 +1,5 @@
 import type { Annotation } from "../../annotation-types.js";
+import { appendFontWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -73,6 +74,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
+    const integrity = options.fontIntegrity && { ...options.fontIntegrity };
     const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
       source.bytes,
       source.fileName,
@@ -81,10 +83,16 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     check();
     let nextFontMap = new Map<string, string>();
     let nextEmbeddedFont: Uint8Array | undefined;
+    let fontWarnings: string[] | undefined;
     if (options.customFontUrl) {
       const families = collectDocxFontFamilies(parsed);
-      const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
+      const loaded = await this.fontLoader.loadFontsForDocument(
+        families,
+        options.customFontUrl,
+        ...(integrity ? [integrity] : []),
+      );
       check();
+      fontWarnings = loaded.warnings;
       nextFontMap = loaded.familyMap;
       nextEmbeddedFont = loaded.loadedAssets.find(
         (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
@@ -113,6 +121,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       outline,
       ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
     };
+    appendFontWarnings(info, fontWarnings);
     // Keep the current document usable until the replacement is fully prepared.
     check.commit(() => {
       this.clearDocument();

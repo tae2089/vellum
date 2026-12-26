@@ -1,5 +1,6 @@
 import type { AssetIntegrityMap } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
+import type { FontIntegrity } from "../fonts/font-integrity.js";
 import type {
   DocumentInfo,
   PageInfo,
@@ -68,6 +69,7 @@ export class PdfiumRuntime {
     wasmBaseUrl: string,
     integrity?: AssetIntegrityMap,
     customFontUrl?: string,
+    fontIntegrity?: FontIntegrity,
   ): Promise<string> {
     this.guard?.assertActive();
     const base = wasmBaseUrl.replace(/\/+$/, "");
@@ -79,12 +81,13 @@ export class PdfiumRuntime {
           loadPdfiumModule(base, integrity, undefined, this.guard),
           loadVellumCoreModule(base, integrity, this.guard),
         ]);
-        await installPdfFonts(pdfium, customFontUrl);
+        await installPdfFonts(pdfium, customFontUrl, fontIntegrity);
         this.pdfium = pdfium;
         this.core = core;
         return readEngineVersion(core);
       },
       customFontUrl,
+      fontIntegrity,
     );
   }
 

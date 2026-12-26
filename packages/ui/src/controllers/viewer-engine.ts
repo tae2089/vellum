@@ -3,6 +3,7 @@ import { type TrustedTypesPolicyLike, VellumEngine, type VellumLocale } from "@v
 interface ViewerEngineOptions {
   assetsPath: string;
   customFontUrl: string;
+  fontIntegrity?: Readonly<Record<string, string>>;
   disableBrowserFontSubstitution: boolean;
   locale: VellumLocale;
   maxDocumentBytes?: number;
@@ -25,6 +26,9 @@ export function createViewerEngine(host: ViewerEngineOptions): VellumEngine {
     },
     get customFontUrl() {
       return host.customFontUrl || undefined;
+    },
+    get fontIntegrity() {
+      return host.fontIntegrity;
     },
     get disableBrowserFontSubstitution() {
       return host.disableBrowserFontSubstitution;

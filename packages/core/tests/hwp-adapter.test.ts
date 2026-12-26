@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { HwpWasmDocumentAdapter, type HwpWorkerClientLike } from "../src/adapters/hwp-adapter.js";
+import { documentWarnings } from "../src/document-warnings.js";
+import { VellumEngine } from "../src/engine.js";
 import { WebFontLoader } from "../src/fonts/font-loader.js";
+import { getMessages } from "../src/i18n.js";
 import type { DocumentInfo } from "../src/types.js";
 
 function createMockClient(): HwpWorkerClientLike {
@@ -94,6 +97,101 @@ describe("HwpWasmDocumentAdapter", () => {
     const [families, baseUrl] = loadSpy.mock.calls[0] ?? [];
     expect([...(families ?? [])]).toEqual(["함초롬바탕"]);
     expect(baseUrl).toBe("/custom-fonts");
+    expect(loadSpy.mock.calls[0]).toHaveLength(2);
     adapter.dispose();
+  });
+});
+
+describe("HWP font verification during rendering (#1146)", () => {
+  const source = {
+    fileName: "sample.hwp",
+    mimeType: "application/x-hwp",
+    bytes: new Uint8Array([1]),
+  };
+  const canvas = { style: {}, getContext: () => null } as unknown as HTMLCanvasElement;
+  const missing = documentWarnings.fontIntegrity;
+  const fallback = documentWarnings.fontIntegrityFallback;
+  const options = { customFontUrl: "/fonts", fontIntegrity: { "sample.ttf": "a".repeat(64) } };
+  const result = {
+    familyMap: new Map(),
+    loadedAssets: [],
+    warnings: [missing, "Loader detail", missing],
+  };
+
+  function fixture() {
+    const client = createMockClient();
+    const open = client.open;
+    client.open = async (...args) => ({ ...(await open(...args)), warnings: ["Original warning"] });
+    client.renderPageSvg = async () => '<svg><text font-family="Sample">A</text></svg>';
+    const loader = new WebFontLoader();
+    const load = vi.spyOn(loader, "loadFontsForDocument").mockResolvedValue(result);
+    return { load, adapter: new HwpWasmDocumentAdapter(client, loader) };
+  }
+
+  it("adds a warning once to the active document and notifies engine subscribers", async () => {
+    const { adapter, load } = fixture();
+    const engine = new VellumEngine({ ...options, adapters: [adapter] });
+    const file = new File([source.bytes], source.fileName, { type: source.mimeType });
+    const info = await engine.load(file);
+    const original = info.warnings;
+    expect(load).not.toHaveBeenCalled();
+    const updated = vi.fn();
+    const unsubscribe = engine.subscribe((state) => {
+      if (state.document?.warnings !== original) updated(state.document?.warnings);
+    });
+    await engine.renderPage(0, canvas);
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      new Set(["Sample"]),
+      "/fonts",
+      options.fontIntegrity,
+    );
+    const first = info.warnings;
+    expect(first).toEqual(["Original warning", missing]);
+    expect(original).toEqual(["Original warning"]);
+    await engine.renderPage(0, canvas);
+    expect(info.warnings).toBe(first);
+    expect(updated).toHaveBeenCalledExactlyOnceWith(first);
+    load.mockResolvedValueOnce({ ...result, warnings: [fallback] });
+    await engine.renderPage(0, canvas);
+    expect(info.warnings).toEqual(["Original warning", missing, fallback]);
+    expect(updated).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    engine.dispose();
+  });
+
+  it.each(["replace", "dispose", "cancel"])(
+    "drops a late font warning after %s",
+    async (action) => {
+      const { adapter, load } = fixture();
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      load.mockImplementationOnce(async () => {
+        await ready;
+        return result;
+      });
+      const first = await adapter.load(source, options);
+      const controller = new AbortController();
+      const pending = adapter.renderPage(0, canvas, { scale: 1, signal: controller.signal });
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      const next = action === "replace" ? await adapter.load(source, {}) : undefined;
+      if (action === "dispose") adapter.dispose();
+      if (action === "cancel") controller.abort();
+      release();
+      await pending;
+      expect(first.warnings).toEqual(["Original warning"]);
+      if (next) expect(next.warnings).toEqual(["Original warning"]);
+      adapter.dispose();
+    },
+  );
+
+  it("distinguishes skipped and verified fallback outcomes in both languages", () => {
+    const ko = getMessages("ko").ui.documentWarningMessages;
+    expect(ko?.[missing]).toContain("표시되지 않을 수 있습니다");
+    expect(ko?.[fallback]).toContain("검증된 대체 글꼴");
+    const en = getMessages("en").ui.documentWarningMessages;
+    expect(en?.[missing]).toContain("text may be missing");
+    expect(en?.[fallback]).toContain("verified substitute");
   });
 });

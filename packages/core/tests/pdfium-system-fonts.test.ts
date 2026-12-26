@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildKoreanTestFont } from "../../../tests/e2e/korean-font-fixture.js";
-import { missingPdfFontWarning } from "../src/document-warnings.js";
+import { documentWarnings, missingPdfFontWarning } from "../src/document-warnings.js";
+import { readPdfDocumentInfo } from "../src/worker/pdfium-document.js";
 import {
   installPdfFonts,
   pdfFontWarnings,
@@ -13,7 +15,7 @@ const family = "한글 샘플";
 const font = buildKoreanTestFont();
 const text = new TextEncoder();
 
-function serveFonts() {
+function serveFonts(first = font.subarray(0, 8)) {
   const manifest = {
     fontList: [
       { id: "missing", family: "Gulim", file: "incomplete.ttf" },
@@ -24,7 +26,7 @@ function serveFonts() {
   };
   vi.stubGlobal("fetch", async (url: string) => {
     if (url === `${base}/fonts.json`) return new Response(JSON.stringify(manifest));
-    if (url === `${base}/incomplete.ttf`) return new Response(font.subarray(0, 8));
+    if (url === `${base}/incomplete.ttf`) return new Response(new Uint8Array(first));
     if (url === `${base}/sample.ttf`) return new Response(new Uint8Array(font));
     return new Response(null, { status: 404 });
   });
@@ -89,6 +91,7 @@ function moduleFixture(failure?: Failure) {
       callbacks.delete(id);
     },
     _FPDF_SetSystemFontInfo: setInfo,
+    _FPDFBookmark_GetFirstChild: () => 0,
     _FPDF_AddInstalledFont(mapper: number, ptr: number, charset: number) {
       const face = new TextDecoder().decode(heap.subarray(ptr, heap.indexOf(0, ptr)));
       installed.push({ mapper, face, charset });
@@ -279,4 +282,89 @@ describe("PDFium system fonts (#1150)", () => {
       host.verifyReleased();
     },
   );
+});
+
+describe("PDFium font integrity (#1146)", () => {
+  const digest = createHash("sha256").update(font).digest("hex");
+
+  it("uses only verified faces and records a substitution only in the document that requested it", async () => {
+    serveFonts(font);
+    const host = moduleFixture();
+    const remove = await installPdfFonts(host.pdfium, base, {
+      missing: "0".repeat(64),
+      sample: digest,
+    });
+    host.call(2, 72);
+    expect(host.installed).toEqual([{ mapper: 72, face: family, charset: 129 }]);
+    const open = (request: string) =>
+      withFontWarnings(host.pdfium, () => {
+        expect(host.map(request)).toBe(1);
+        return readPdfDocumentInfo(host.pdfium, 1, [], "example.pdf").warnings;
+      });
+    expect(open(family)).toEqual([documentWarnings.fontIntegrity]);
+    expect(open("Gulim")).toEqual([documentWarnings.fontIntegrityFallback]);
+    expect(() =>
+      withFontWarnings(host.pdfium, () => {
+        host.map(family);
+        throw new Error("Synthetic replacement failure");
+      }),
+    ).toThrow("Synthetic replacement failure");
+    expect(pdfFontWarnings(host.pdfium)).toEqual([documentWarnings.fontIntegrityFallback]);
+    expect(open(family)).toEqual([documentWarnings.fontIntegrity]);
+    remove?.();
+    expect(pdfFontWarnings(host.pdfium)).toEqual([]);
+    host.verifyReleased();
+  });
+
+  it("keeps missing face diagnostics when an empty allowlist excludes all faces", async () => {
+    serveFonts(font);
+    const host = moduleFixture();
+    const remove = await installPdfFonts(host.pdfium, base, {});
+    host.call(2, 72);
+    expect(host.installed).toEqual([]);
+    expect(host.map("Gulim")).toBe(0);
+    expect(pdfFontWarnings(host.pdfium)).toEqual([
+      missingPdfFontWarning("Gulim"),
+      documentWarnings.fontIntegrity,
+    ]);
+    remove?.();
+    host.verifyReleased();
+  });
+
+  it("keeps a verified primary and an explicitly configured fallback without warnings", async () => {
+    serveFonts(font);
+    const host = moduleFixture();
+    const remove = await installPdfFonts(host.pdfium, base, { missing: digest, sample: digest });
+    expect(host.map("Gulim")).toBe(1);
+    expect(host.map("Unlisted", 129)).toBe(2);
+    expect(pdfFontWarnings(host.pdfium)).toEqual([]);
+    remove?.();
+    host.verifyReleased();
+  });
+
+  it("reports an unavailable manifest with a fixed warning only for a configured policy", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+    const host = moduleFixture();
+    const remove = await installPdfFonts(host.pdfium, base, { sample: digest });
+    expect(pdfFontWarnings(host.pdfium)).toEqual([documentWarnings.fontIntegrity]);
+    remove?.();
+    const next = await installPdfFonts(host.pdfium, base);
+    expect(pdfFontWarnings(host.pdfium)).toEqual([]);
+    next?.();
+    host.verifyReleased();
+  });
+
+  it("distinguishes an invalid manifest location from an omitted location without fetching either", async () => {
+    const fetchFont = vi.fn();
+    vi.stubGlobal("fetch", fetchFont);
+    const host = moduleFixture();
+    const invalid = await installPdfFonts(host.pdfium, "", {});
+    expect(pdfFontWarnings(host.pdfium)).toEqual([documentWarnings.fontIntegrity]);
+    invalid?.();
+    const absent = await installPdfFonts(host.pdfium, undefined, {});
+    expect(pdfFontWarnings(host.pdfium)).toEqual([]);
+    absent?.();
+    expect(fetchFont).not.toHaveBeenCalled();
+    host.verifyReleased();
+  });
 });

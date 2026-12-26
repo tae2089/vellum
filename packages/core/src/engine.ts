@@ -11,7 +11,7 @@ import { resolveDocumentSource } from "./document-loader.js";
 import { EngineEdits } from "./engine-edits.js";
 import * as pdfOps from "./engine-pdf-ops.js";
 import {
-  renderEnginePageTiles,
+  renderEnginePageTiles as renderEnginePage,
   resolveDocumentSourceWithProgressive,
   tryLoadProgressiveViaAdapter,
 } from "./engine-progressive.js";
@@ -176,18 +176,16 @@ export class VellumEngine {
   }
 
   async renderPage(
-    pageIndex: number,
+    page: number,
     canvas: HTMLCanvasElement,
-    overrides?: Partial<RenderOptions>,
+    options?: Partial<RenderOptions>,
   ): Promise<void> {
-    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    await this.activeAdapter.renderPage(pageIndex, canvas, {
-      scale: overrides?.scale ?? this.state.zoom,
-      rotation: overrides?.rotation ?? this.state.rotation,
-      devicePixelRatio: overrides?.devicePixelRatio,
-      priority: overrides?.priority,
-      signal: overrides?.signal,
-    });
+    const doc = this.state.document;
+    const warnings = doc?.warnings;
+    await renderEnginePage(this.activeAdapter, this.state, page, canvas, undefined, options);
+    // HWP can discover font warnings only after loading a page's SVG.
+    if (doc && doc === this.state.document && doc.warnings !== warnings)
+      this.setState({ document: doc });
   }
   supportsTiledRendering(): boolean {
     return typeof this.activeAdapter?.renderPageTiles === "function";
@@ -198,7 +196,8 @@ export class VellumEngine {
     vp: { scrollLeft: number; scrollTop: number; width: number; height: number },
     o?: Partial<RenderOptions>,
   ): Promise<number> {
-    return renderEnginePageTiles(this.activeAdapter, this.state, p, c, vp, o);
+    if (!this.supportsTiledRendering()) return this.renderPage(p, c, o).then(() => 0);
+    return renderEnginePage(this.activeAdapter, this.state, p, c, vp, o);
   }
   async getPageText(p: number, opts?: { signal?: AbortSignal }): Promise<PageTextContent> {
     if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
