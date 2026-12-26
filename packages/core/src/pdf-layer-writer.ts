@@ -1,4 +1,5 @@
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 
 function skipLiteralParen(text: string, openIdx: number): number {
   let i = openIdx + 1;
@@ -39,13 +40,6 @@ export function findBalancedDictRange(
   return null;
 }
 
-function parseRefNumbers(text: string): number[] {
-  const refs = text.match(/\b(\d+)\s+\d+\s+R\b/g) ?? [];
-  return refs
-    .map((ref) => Number.parseInt(ref.split(/\s+/)[0] ?? "0", 10))
-    .filter((n) => Number.isFinite(n) && n > 0);
-}
-
 /** Rewrites `/OFF` (and normalizes `/BaseState` / `/ON`) inside an OCG `/D` dictionary. */
 export function rewriteLayerDefaultDict(dDict: string, hiddenObjNums: number[]): string {
   const hiddenSet = new Set(hiddenObjNums);
@@ -59,7 +53,7 @@ export function rewriteLayerDefaultDict(dDict: string, hiddenObjNums: number[]):
   next = next.replace(/\/BaseState\s*\/OFF\b/, "/BaseState /ON");
   const onMatch = /\/ON\s*\[([^\]]*)\]/s.exec(next);
   if (onMatch?.[1] !== undefined) {
-    const keptOn = parseRefNumbers(onMatch[1]).filter((n) => !hiddenSet.has(n));
+    const keptOn = pdfReferenceNumbers(onMatch[1]).filter((n) => !hiddenSet.has(n));
     const newOnStr = `/ON [${keptOn.map((n) => `${n} 0 R`).join(" ")}]`;
     next = next.replace(/\/ON\s*\[[^\]]*\]/s, newOnStr);
   }

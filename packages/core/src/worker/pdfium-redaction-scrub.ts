@@ -3,6 +3,7 @@ import { concatBytes } from "../pdf-crypto.js";
 import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { scanPdfReferences } from "../pdf-reference-scan.js";
 
 function extractLocalFieldName(dictText: string): string | null {
   const lit = /\/T\s*(\((?:\\.|[^\\)])*\))/.exec(dictText);
@@ -35,9 +36,8 @@ function buildFieldMetaMap(
   for (const [objNum, meta] of map) {
     const kids = /\/Kids\s*\[([\s\S]*?)\]/.exec(meta.text)?.[1];
     if (!kids) continue;
-    for (const m of kids.matchAll(/(\d+)\s+\d+\s+R/g)) {
-      const childNum = Number.parseInt(m[1] ?? "0", 10);
-      const child = map.get(childNum);
+    for (const { objectNumber } of scanPdfReferences(kids)) {
+      const child = map.get(objectNumber);
       if (child && child.parentObjNum === null) child.parentObjNum = objNum;
     }
   }

@@ -1,11 +1,8 @@
 import { concatBytes } from "../pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
-
-function parseRefs(raw: string): number[] {
-  return [...raw.matchAll(/(\d+)\s+\d+\s+R/g)].map((m) => Number.parseInt(m[1] ?? "0", 10));
-}
 
 function readRefArrayEntry(
   dictBody: string,
@@ -15,7 +12,7 @@ function readRefArrayEntry(
   const inlineRe = new RegExp(`\\/${key}\\s*\\[([\\s\\S]*?)\\]`);
   const inlineMatch = inlineRe.exec(dictBody);
   if (inlineMatch?.[1] !== undefined) {
-    return { refs: parseRefs(inlineMatch[1]), targetObjNum: null, inlineMatch };
+    return { refs: pdfReferenceNumbers(inlineMatch[1]), targetObjNum: null, inlineMatch };
   }
   const indRe = new RegExp(`\\/${key}\\s+(\\d+)\\s+\\d+\\s+R`);
   const indMatch = indRe.exec(dictBody)?.[1];
@@ -23,7 +20,7 @@ function readRefArrayEntry(
     const targetObjNum = Number.parseInt(indMatch, 10);
     const arrBody = byNum.get(targetObjNum) ?? "";
     const bracket = /\[([\s\S]*?)\]/.exec(arrBody)?.[1] ?? arrBody;
-    return { refs: parseRefs(bracket), targetObjNum, inlineMatch: null };
+    return { refs: pdfReferenceNumbers(bracket), targetObjNum, inlineMatch: null };
   }
   return null;
 }

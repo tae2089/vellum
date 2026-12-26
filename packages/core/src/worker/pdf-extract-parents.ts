@@ -1,5 +1,6 @@
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { scanPdfReferences } from "../pdf-reference-scan.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import { isActualFieldDict, rebuildWithUpdates } from "./pdf-merge-meta.js";
 
@@ -41,9 +42,8 @@ function collectPageWidgetNums(
   const inline = /\/Annots\s*\[([\s\S]*?)\]/.exec(pageDictBody)?.[1];
   const ind = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageDictBody)?.[1];
   const raw = inline ?? (ind ? (byNum.get(Number.parseInt(ind, 10)) ?? "") : "");
-  for (const m of raw.matchAll(/(\d+)\s+\d+\s+R/g)) {
-    const n = Number.parseInt(m[1] ?? "0", 10);
-    if (/\/Subtype\s*\/Widget\b/.test(byNum.get(n) ?? "")) out.add(n);
+  for (const { objectNumber } of scanPdfReferences(raw)) {
+    if (/\/Subtype\s*\/Widget\b/.test(byNum.get(objectNumber) ?? "")) out.add(objectNumber);
   }
 }
 

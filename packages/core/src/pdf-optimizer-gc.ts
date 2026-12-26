@@ -1,6 +1,7 @@
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { scanPdfReferences } from "./pdf-reference-scan.js";
 import { sha256Bytes } from "./pdf-sha.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
 import { analyzePdfGcWithWasm, type WasmPdfGcReport } from "./worker/binary-wasm-extra.js";
@@ -20,15 +21,17 @@ function remapIndirectRefs(bodyBytes: Uint8Array, remap: ReadonlyMap<number, num
   const stream = splitObjectStream(bodyBytes);
   const dictSlice = stream ? bodyBytes.subarray(0, stream.dictEnd) : bodyBytes;
   const origDict = decodeRawLatin1(dictSlice);
-  const nextDict = origDict.replace(
-    /(\d+)(\s+\d+\s+R)\b/g,
-    (full, numStr: string, rest: string) => {
-      const num = Number.parseInt(numStr, 10);
-      const target = remap.get(num);
-      return target !== undefined ? `${target}${rest}` : full;
-    },
-  );
-  if (nextDict === origDict) return bodyBytes;
+  const parts: string[] = [];
+  let offset = 0;
+  for (const ref of scanPdfReferences(origDict)) {
+    const target = remap.get(ref.objectNumber);
+    if (target === undefined) continue;
+    parts.push(origDict.slice(offset, ref.start), String(target));
+    offset = ref.numberEnd;
+  }
+  if (offset === 0) return bodyBytes;
+  parts.push(origDict.slice(offset));
+  const nextDict = parts.join("");
   if (!stream) return encodeRawLatin1(nextDict);
   return concatBytes([encodeRawLatin1(nextDict), bodyBytes.subarray(stream.dictEnd)]);
 }

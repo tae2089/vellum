@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { scanPdfReferences } from "../pdf-reference-scan.js";
 import type { OutlineItem } from "../types.js";
 
 const ASCII_ENCODER = new TextEncoder();
@@ -30,11 +31,9 @@ function collectPageObjNumbers(
   const kidsMatch = /\/Kids\s*\[([\s\S]*?)\]/.exec(body);
   if (!kidsMatch?.[1]) return [];
   const pages: number[] = [];
-  for (const ref of kidsMatch[1].matchAll(/(\d+)\s+0\s+R/g)) {
-    const child = Number.parseInt(ref[1] ?? "", 10);
-    if (Number.isFinite(child)) {
-      pages.push(...collectPageObjNumbers(byNum, child, visited));
-    }
+  for (const { objectNumber, generationNumber } of scanPdfReferences(kidsMatch[1])) {
+    if (generationNumber !== 0) continue;
+    pages.push(...collectPageObjNumbers(byNum, objectNumber, visited));
   }
   return pages;
 }

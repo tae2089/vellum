@@ -3,12 +3,14 @@ import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import {
+  extractBalancedArrayInner,
   extractFirstTrailerIdHex,
   generateFreshPdfIdHex,
   mergeTrailerMeta,
   type TrailerMeta,
 } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferencePairs } from "./pdf-reference-scan.js";
 import {
   assertValidXmlText,
   assertWellFormedXml,
@@ -151,14 +153,17 @@ function findXfaStreamObjNums(pdfBytes: Uint8Array): {
   for (const o of objects) {
     const sp = splitObjectStream(o.bodyBytes);
     const dict = decodeLatin1Fast(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
-    const arrMatch = /\/XFA\s*\[([^\]]*)\]/.exec(dict);
-    if (arrMatch?.[1]) {
-      const allObjs = [...arrMatch[1].matchAll(/(\d+)\s+\d+\s+R/g)]
-        .map((m) => Number.parseInt(m[1] ?? "0", 10))
-        .filter((n) => n > 0);
-      const dsRef = /\(datasets\)\s+(\d+)\s+\d+\s+R/i.exec(arrMatch[1])?.[1];
-      const datasetsObj = dsRef ? Number.parseInt(dsRef, 10) : (allObjs[0] ?? null);
-      return { datasetsObj, allObjs };
+    const arrMatch = /\/XFA\s*\[/.exec(dict);
+    if (arrMatch) {
+      const array = extractBalancedArrayInner(dict, arrMatch.index + arrMatch[0].length - 1);
+      if (!array) continue;
+      const allObjs: number[] = [];
+      let datasetsObj: number | undefined;
+      for (const { key, objectNumber } of pdfReferencePairs(array.inner)) {
+        allObjs.push(objectNumber);
+        if (key.toLowerCase() === "(datasets)") datasetsObj ??= objectNumber;
+      }
+      return { datasetsObj: datasetsObj ?? allObjs[0] ?? null, allObjs };
     }
     const singleRef = /\/XFA\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
     if (singleRef) {

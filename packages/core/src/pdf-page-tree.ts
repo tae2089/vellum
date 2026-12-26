@@ -14,13 +14,13 @@ import {
   mergeTrailerMeta,
   type PdfBoxTuple,
   parseBoxEntry,
-  parseRefList,
   resolveArrayInner,
   scanTrailerDictsIntoMeta,
   stripPdfComments,
   type TrailerMeta,
 } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceStrings } from "./pdf-reference-scan.js";
 
 export type { PdfBoxTuple };
 export type PdfPageRotation = 0 | 90 | 180 | 270;
@@ -77,7 +77,7 @@ export function resolveIndirectArrayRefs(
   objMap: ReadonlyMap<number, string>,
 ): string[] | null {
   const inner = resolveArrayInner(dict, key, objMap);
-  return inner === null ? null : parseRefList(inner);
+  return inner === null ? null : pdfReferenceStrings(inner);
 }
 
 function parseTrailerHeader(pdfBytes: Uint8Array, operation: string) {

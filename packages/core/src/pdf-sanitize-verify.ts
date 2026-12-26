@@ -8,6 +8,7 @@ import {
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 
 export type SanitizeCategoryLike =
   "metadata" | "javascript" | "attachments" | "annotations" | "actions" | "forms";
@@ -58,15 +59,6 @@ export function assertClassicXrefPdf(
   };
 }
 
-function collectDictRefs(dict: string): number[] {
-  const refs: number[] = [];
-  for (const m of dict.matchAll(/(\d+)\s+\d+\s+R\b/g)) {
-    const id = Number.parseInt(m[1] ?? "0", 10);
-    if (Number.isFinite(id) && id > 0) refs.push(id);
-  }
-  return refs;
-}
-
 /** Keeps only indirect objects reachable from `roots` (physically dropping orphaned payloads) (#861). */
 export function filterReachableSanitizedObjects(
   entries: readonly SanitizedObjectEntry[],
@@ -82,7 +74,7 @@ export function filterReachableSanitizedObjects(
     const entry = byId.get(cur);
     if (!entry) continue;
     visited.add(cur);
-    for (const ref of collectDictRefs(entry.dict)) {
+    for (const ref of pdfReferenceNumbers(entry.dict)) {
       if (!visited.has(ref) && byId.has(ref)) stack.push(ref);
     }
   }
