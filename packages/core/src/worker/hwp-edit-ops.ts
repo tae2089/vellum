@@ -1,5 +1,10 @@
 import { VellumError } from "../errors.js";
-import { mapHwpCharFormat, mapHwpParaFormat, resolveHwpPictureMeta } from "./hwp-edit-helpers.js";
+import {
+  checkedHwpPageCount,
+  mapHwpCharFormat,
+  mapHwpParaFormat,
+  resolveHwpPictureMeta,
+} from "./hwp-edit-helpers.js";
 import type {
   HwpEditOperation,
   HwpEditResult,
@@ -382,5 +387,6 @@ export function applyHwpEditOperation(
       break;
   }
   doc.clearRenderCaches?.();
-  return { applied: true, pageCount: Math.max(1, doc.pageCount()), op: command.op };
+  const pageCount = Math.max(1, checkedHwpPageCount(doc.pageCount()));
+  return { applied: true, pageCount, op: command.op };
 }

@@ -29,7 +29,6 @@ import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewerToolbarProps, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 import { renderDocumentWarningsBanner } from "./warning-banner.js";
-
 export interface ViewerShellProps {
   viewerState: ViewerState;
   messages: VellumUiMessages;
@@ -53,6 +52,7 @@ export interface ViewerShellProps {
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
+  renderInterruption?: string;
   onDismissLoadError?: () => void;
   replyDrafts?: ReadonlyMap<string, string>;
   onReplyDraftChange?: (parentId: string, value: string) => void;

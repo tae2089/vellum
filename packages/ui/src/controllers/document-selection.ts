@@ -4,6 +4,7 @@ import { collectDocumentText } from "./document-text.js";
 import { dispatchViewerError } from "./load-failure.js";
 import { selectionRange } from "./selection-copy.js";
 import { viewerPermissions } from "./viewer-permissions.js";
+import type { ViewportInterruption } from "./viewport-interruption.js";
 
 interface DocumentSelection {
   viewport: HTMLElement;
@@ -76,6 +77,7 @@ async function copyPending(entry: DocumentSelection, report: () => void): Promis
 export function bindDocumentSelection(
   host: VellumViewerElement,
   cached: ReadonlyMap<number, PageTextContent>,
+  interruption: ViewportInterruption,
 ): void {
   let active: DocumentSelection | undefined;
   const allowed = () =>
@@ -117,8 +119,8 @@ export function bindDocumentSelection(
         active.text = text;
         return text;
       },
-      () => {
-        if (valid()) report();
+      (error) => {
+        if (valid() && !interruption.report(engine, error)) report();
         return undefined;
       },
     );

@@ -67,7 +67,6 @@ import { actionConfirmationStyles } from "./styles/action-confirmation-styles.js
 import { annotationStyles } from "./styles/annotation-styles.js";
 import { responsiveStyles } from "./styles/responsive-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
-
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
 export class VellumViewerElement extends ViewerOptionsElement {
@@ -118,7 +117,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly confirmations = new ViewerConfirmations(this);
-  private readonly renderer = new ViewportRenderController();
+  private readonly renderer = new ViewportRenderController(this);
   private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
@@ -386,6 +385,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     );
     return renderViewerShell({
       ...props,
+      renderInterruption: this.renderer.interruption.notice(this.viewerState?.document),
       ...this.confirmations.actions(props),
       linkOptions: this.linkOptions,
       ...viewerAccess(this),

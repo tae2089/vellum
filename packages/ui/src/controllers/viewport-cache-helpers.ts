@@ -212,6 +212,7 @@ export async function fetchAndStorePageMetadata(
   },
   visiblePages: Set<number>,
   isCurrentEpoch: () => boolean,
+  onTextError?: (error: unknown) => void,
 ): Promise<boolean> {
   const [textRes, fieldsRes, linksRes] = await Promise.allSettled([
     engine.getPageText(pageIndex),
@@ -219,6 +220,7 @@ export async function fetchAndStorePageMetadata(
     engine.getPageLinks(pageIndex),
   ]);
   if (!isCurrentEpoch()) return false;
+  if (textRes.status === "rejected") onTextError?.(textRes.reason);
   let loadedAny = false;
   if (textRes.status === "fulfilled") {
     setBoundedMetadata(
@@ -342,4 +344,15 @@ export function isThumbCanvasCached(
     canvas.width > 0 &&
     canvas.height > 0
   );
+}
+
+export function shiftedThumbCenter(
+  scrollTop: number,
+  clientHeight: number,
+  totalPages: number,
+  height: number,
+  previous: number | null,
+) {
+  const center = computeThumbCenterPage(scrollTop, clientHeight, totalPages, height);
+  return previous !== null && Math.abs(center - previous) < 5 ? null : center;
 }

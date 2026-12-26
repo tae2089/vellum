@@ -1,6 +1,11 @@
 import { type SearchMatch, type SearchResult, type VellumEngine, VellumError } from "@vellum/core";
 
-export type SearchErrorCode = "INVALID_REGEX" | "REGEX_LIMIT_EXCEEDED" | "SEARCH_FAILED";
+export type SearchErrorCode =
+  | "INVALID_REGEX"
+  | "REGEX_LIMIT_EXCEEDED"
+  | "SEARCH_FAILED"
+  | "HWP_REOPEN_REQUIRED"
+  | "HWP_REQUEST_TIMEOUT";
 
 export interface IndexedSearchMatch extends SearchMatch {
   globalIndex: number;
@@ -109,7 +114,7 @@ export class SearchController {
     onUpdate: () => void,
     onMatch: (match: SearchMatch | null) => void,
     startAt: "first" | "last" = "first",
-    onError?: (code: SearchErrorCode) => void,
+    onError?: (code: SearchErrorCode, error?: unknown) => void,
   ): Promise<void> {
     const query = this.query.trim();
     if (!query) {
@@ -118,6 +123,7 @@ export class SearchController {
     }
     this.setSearching(query);
     const epoch = this.searchEpoch;
+    const doc = engine.getState?.().document;
     onUpdate();
     let result: SearchResult;
     try {
@@ -127,14 +133,19 @@ export class SearchController {
     } catch (err) {
       if (epoch !== this.searchEpoch) return;
       this.resetResults();
+      if (engine.getState?.().loading || engine.getState?.().document !== doc) return onUpdate();
       const code =
         err instanceof VellumError &&
-        (err.code === "INVALID_REGEX" || err.code === "REGEX_LIMIT_EXCEEDED")
+        (err.code === "INVALID_REGEX" ||
+          err.code === "REGEX_LIMIT_EXCEEDED" ||
+          err.code === "HWP_REOPEN_REQUIRED" ||
+          err.code === "HWP_REQUEST_TIMEOUT")
           ? err.code
           : "SEARCH_FAILED";
       this.errorCode = code;
       onUpdate();
-      onError?.(code);
+      if (code === "HWP_REQUEST_TIMEOUT" || code === "HWP_REOPEN_REQUIRED") onError?.(code, err);
+      else onError?.(code);
       return;
     }
     if (epoch !== this.searchEpoch) return;

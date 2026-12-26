@@ -1,5 +1,19 @@
+import { VellumError } from "../errors.js";
 import type { TextSpan } from "../types.js";
 import type { HwpCharFormat, HwpParaFormat } from "./hwp-edit-types.js";
+
+const MAX_HWP_PAGE_COUNT = 10_000;
+
+/** Validate the RHWP count before allocating page metadata or visiting individual pages. */
+export function checkedHwpPageCount(count: number): number {
+  if (!Number.isSafeInteger(count) || count < 0 || count > MAX_HWP_PAGE_COUNT) {
+    throw new VellumError(
+      "HWP_PAGE_LIMIT",
+      `Invalid HWP page count. The maximum is ${MAX_HWP_PAGE_COUNT}.`,
+    );
+  }
+  return count;
+}
 
 /** Aligns span `charStart`/`charEnd` offsets to exact slices inside `fullText` (#1125). */
 export function alignSpansToFullText(spans: TextSpan[], fullText: string): TextSpan[] {
