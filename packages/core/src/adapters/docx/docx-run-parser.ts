@@ -27,9 +27,11 @@ function pushNoteReferenceRun(
 ): void {
   const refId = getXmlAttr(attrs, "w:id");
   if (!refId || refId === "-1" || refId === "0") return;
+  const customMark = getXmlAttr(attrs, "w:customMarkFollows")?.toLowerCase();
+  const skipMark = customMark === "1" || customMark === "true";
   appendRunText(textParts, style, hyperlink, getCurrentRuns());
   getCurrentRuns().push({
-    text: `[${refId}]`,
+    text: skipMark ? "" : `[${refId}]`,
     style: { ...style, fontSize: Math.max(7, style.fontSize * 0.78) },
     ...(tag === "footnoteReference" ? { footnoteRefId: refId } : { endnoteRefId: refId }),
   });

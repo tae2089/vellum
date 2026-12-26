@@ -1,17 +1,65 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
-import type { DocxPageSetup, DocxRelationship } from "./docx-types.js";
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
+import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
+import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
+import {
+  decodeXmlEntities,
+  getXmlAttr,
+  matchTagBlocks,
+  parseAlign,
+  resolveToggle,
+} from "./docx-xml.js";
 
 export const DOCX_FIELD_PAGE_TOKEN = "\uE000PAGE\uE001";
 export const DOCX_FIELD_NUMPAGES_TOKEN = "\uE000NUMPAGES\uE001";
 
 export interface DocxHeaderFooterSet {
   defaultText: string;
+  defaultAlign?: DocxAlign;
   firstText?: string;
+  firstAlign?: DocxAlign;
   evenText?: string;
+  evenAlign?: DocxAlign;
   differentFirstPage?: boolean;
   differentOddEven?: boolean;
+}
+
+/** Formats a 1-based page or footnote number according to OOXML `w:numFmt` (#1218, #1707). */
+export function formatPageNumber(num: number, fmt?: string): string {
+  const n = Math.max(1, Math.floor(num));
+  const f = (fmt ?? "decimal").toLowerCase();
+  if (f === "lowerroman" || f === "upperroman") {
+    const table: Array<[number, string]> = [
+      [1000, "m"],
+      [900, "cm"],
+      [500, "d"],
+      [400, "cd"],
+      [100, "c"],
+      [90, "xc"],
+      [50, "l"],
+      [40, "xl"],
+      [10, "x"],
+      [9, "ix"],
+      [5, "v"],
+      [4, "iv"],
+      [1, "i"],
+    ];
+    let rem = n;
+    let res = "";
+    for (const [val, sym] of table) {
+      while (rem >= val) {
+        res += sym;
+        rem -= val;
+      }
+    }
+    return f === "upperroman" ? res.toUpperCase() : res;
+  }
+  if (f === "lowerletter" || f === "upperletter") {
+    const ch = String.fromCharCode(97 + ((n - 1) % 26));
+    const rep = ch.repeat(Math.floor((n - 1) / 26) + 1);
+    return f === "upperletter" ? rep.toUpperCase() : rep;
+  }
+  return String(n);
 }
 
 function classifyFieldInstr(instr: string): string | null {
@@ -80,11 +128,7 @@ function processHeaderToken(
   }
 }
 
-/**
- * Extracts a header/footer template preserving literal `"PAGE"` / `"NUMPAGES"` words while
- * replacing actual `w:fldSimple` and complex `w:fldChar` `PAGE`/`NUMPAGES` fields with sentinels.
- */
-export function extractHeaderFooterTemplate(xml: string): string {
+function extractHeaderFragmentText(xml: string): string {
   const out: string[] = [];
   const stack: FieldFrame[] = [];
   const tokenPattern =
@@ -97,15 +141,71 @@ export function extractHeaderFooterTemplate(xml: string): string {
   return out.join("").trim();
 }
 
+/**
+ * Extracts a header/footer template stripping duplicate `mc:AlternateContent` fallbacks,
+ * keeping each paragraph on its own line (`\n`), and preserving PAGE/NUMPAGES sentinels (#1464).
+ */
+export function extractHeaderFooterEntry(xml: string): { text: string; align: DocxAlign } {
+  const clean = stripAlternateContentFallbacks(xml);
+  const paras = matchTagBlocks(clean, "w:p");
+  if (paras.length === 0) {
+    return { text: extractHeaderFragmentText(clean), align: "left" };
+  }
+  const lines: string[] = [];
+  let align: DocxAlign = "left";
+  for (const p of paras) {
+    const jc = getXmlAttr(matchTagBlocks(p.body, "w:jc")[0]?.header ?? "", "w:val");
+    const parsedAlign = parseAlign(jc);
+    if (parsedAlign && lines.length === 0) align = parsedAlign;
+    const t = extractHeaderFragmentText(p.body);
+    if (t) lines.push(t);
+  }
+  return { text: lines.join("\n"), align };
+}
+
+export function extractHeaderFooterTemplate(xml: string): string {
+  return extractHeaderFooterEntry(xml).text;
+}
+
 /** Expands only sentinel page-number tokens, leaving ordinary `PAGE` / `NUMPAGES` text untouched. */
 export function expandHeaderFooterTemplate(
   template: string,
   pageNumber: number,
   totalPages: number,
+  pageNumberFormat?: string,
 ): string {
   return template
-    .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, String(totalPages))
-    .replaceAll(DOCX_FIELD_PAGE_TOKEN, String(pageNumber));
+    .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, formatPageNumber(totalPages, pageNumberFormat))
+    .replaceAll(DOCX_FIELD_PAGE_TOKEN, formatPageNumber(pageNumber, pageNumberFormat));
+}
+
+export function resolveHeaderFooterEntryForPage(
+  set: DocxHeaderFooterSet | undefined,
+  fallbackText: string,
+  pageNumber: number,
+  totalPages: number,
+  sectionPageNumber = pageNumber,
+  pageNumberFormat?: string,
+): { text: string; align: DocxAlign } {
+  if (!set) {
+    return {
+      text: expandHeaderFooterTemplate(fallbackText, pageNumber, totalPages, pageNumberFormat),
+      align: "left",
+    };
+  }
+  let chosen = set.defaultText;
+  let align: DocxAlign = set.defaultAlign ?? "left";
+  if (sectionPageNumber === 1 && set.differentFirstPage) {
+    chosen = set.firstText ?? "";
+    align = set.firstAlign ?? "left";
+  } else if (pageNumber % 2 === 0 && set.differentOddEven && set.evenText !== undefined) {
+    chosen = set.evenText;
+    align = set.evenAlign ?? "left";
+  }
+  return {
+    text: expandHeaderFooterTemplate(chosen, pageNumber, totalPages, pageNumberFormat),
+    align,
+  };
 }
 
 /** Selects the `first`, `even`, or `default` header/footer for a 1-based page and expands fields. */
@@ -115,15 +215,42 @@ export function resolveHeaderFooterForPage(
   pageNumber: number,
   totalPages: number,
   sectionPageNumber = pageNumber,
+  pageNumberFormat?: string,
 ): string {
-  if (!set) return expandHeaderFooterTemplate(fallbackText, pageNumber, totalPages);
-  let chosen = set.defaultText;
-  if (sectionPageNumber === 1 && set.differentFirstPage) {
-    chosen = set.firstText ?? "";
-  } else if (pageNumber % 2 === 0 && set.differentOddEven && set.evenText !== undefined) {
-    chosen = set.evenText;
-  }
-  return expandHeaderFooterTemplate(chosen, pageNumber, totalPages);
+  return resolveHeaderFooterEntryForPage(
+    set,
+    fallbackText,
+    pageNumber,
+    totalPages,
+    sectionPageNumber,
+    pageNumberFormat,
+  ).text;
+}
+
+function mergeHeaderFooterSet(
+  byType: Record<string, { text: string; align: DocxAlign }>,
+  hasTitlePg: boolean,
+  hasEvenOdd: boolean,
+  previous?: DocxHeaderFooterSet,
+): DocxHeaderFooterSet {
+  const defEntry = byType.default;
+  const firstEntry = byType.first;
+  const evenEntry = byType.even;
+  const defaultAlign = defEntry?.align ?? previous?.defaultAlign;
+  const firstText = firstEntry ? firstEntry.text : previous?.firstText;
+  const firstAlign = firstEntry?.align ?? previous?.firstAlign;
+  const evenText = evenEntry ? evenEntry.text : previous?.evenText;
+  const evenAlign = evenEntry?.align ?? previous?.evenAlign;
+  return {
+    defaultText: defEntry ? defEntry.text : (previous?.defaultText ?? ""),
+    ...(defaultAlign ? { defaultAlign } : {}),
+    ...(firstText !== undefined ? { firstText } : {}),
+    ...(firstAlign ? { firstAlign } : {}),
+    ...(evenText !== undefined ? { evenText } : {}),
+    ...(evenAlign ? { evenAlign } : {}),
+    ...(hasTitlePg ? { differentFirstPage: true } : {}),
+    ...(hasEvenOdd ? { differentOddEven: true } : {}),
+  };
 }
 
 /** Parses `w:headerReference` / `w:footerReference` for a single `w:sectPr`, inheriting from `previous`. */
@@ -137,7 +264,7 @@ export async function readSectionHeaderFooterSet(
   budget: ZipReadBudget,
   previous?: DocxHeaderFooterSet,
 ): Promise<DocxHeaderFooterSet> {
-  const byType: Record<string, string> = {};
+  const byType: Record<string, { text: string; align: DocxAlign }> = {};
   for (const ref of matchTagBlocks(sectXml, refTag)) {
     const relId = getXmlAttr(ref.header, "r:id") ?? "";
     const target = rels.get(relId)?.target;
@@ -145,19 +272,14 @@ export async function readSectionHeaderFooterSet(
     const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
     const entry = byName.get(resolveWordPath(target).toLowerCase());
     const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
-    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterTemplate(xml);
+    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml);
   }
-  const hasTitlePg = resolveToggle(sectXml, "w:titlePg", false);
-  const hasEvenOdd = resolveToggle(settingsXml, "w:evenAndOddHeaders", false);
-  const firstText = byType.first !== undefined ? byType.first : previous?.firstText;
-  const evenText = byType.even !== undefined ? byType.even : previous?.evenText;
-  return {
-    defaultText: byType.default !== undefined ? byType.default : (previous?.defaultText ?? ""),
-    ...(firstText !== undefined ? { firstText } : {}),
-    ...(evenText !== undefined ? { evenText } : {}),
-    ...(hasTitlePg ? { differentFirstPage: true } : {}),
-    ...(hasEvenOdd ? { differentOddEven: true } : {}),
-  };
+  return mergeHeaderFooterSet(
+    byType,
+    resolveToggle(sectXml, "w:titlePg", false),
+    resolveToggle(settingsXml, "w:evenAndOddHeaders", false),
+    previous,
+  );
 }
 
 /** Parses all `w:headerReference` / `w:footerReference` entries keyed by `first`/`even`/`default`. */

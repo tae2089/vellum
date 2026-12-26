@@ -140,6 +140,7 @@ export interface DocxSectionBreak {
   kind: "sectionBreak";
   pageSetup: DocxPageSetup;
   continuous?: boolean;
+  sectionType?: string;
 }
 
 export type DocxBlock =
@@ -170,6 +171,10 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  pageBorders?: DocxParagraphBorders;
+  pageNumberStart?: number;
+  pageNumberFormat?: string;
+  vAlign?: "top" | "center" | "bottom";
   headers?: DocxHeaderFooterSet;
   footers?: DocxHeaderFooterSet;
 }
@@ -243,6 +248,7 @@ export interface DocxTableStyleDef {
 export interface DocxParsedDocument {
   title: string;
   pageSetup: DocxPageSetup;
+  pageBackground?: string;
   blocks: DocxBlock[];
   headerText: string;
   footerText: string;

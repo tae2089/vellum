@@ -116,6 +116,41 @@ export function pushParagraphBox(
   });
 }
 
+function computePageContentBottom(page: DocxLayoutPage, marginTop: number): number {
+  let maxBottom = marginTop;
+  for (const l of page.lines) maxBottom = Math.max(maxBottom, l.y + l.height);
+  for (const c of page.cells) maxBottom = Math.max(maxBottom, c.y + c.height);
+  for (const img of page.images) maxBottom = Math.max(maxBottom, img.y + img.height);
+  for (const sh of page.shapes) maxBottom = Math.max(maxBottom, sh.y + sh.height);
+  for (const ch of page.charts ?? []) maxBottom = Math.max(maxBottom, ch.y + ch.height);
+  return maxBottom;
+}
+
+function shiftPageItemsVertically(page: DocxLayoutPage, delta: number, pageHeight: number): void {
+  for (const l of page.lines) l.y += delta;
+  for (const b of page.paraBoxes ?? []) b.y += delta;
+  for (const c of page.cells) {
+    c.y += delta;
+    for (const l of c.lines) l.y += delta;
+  }
+  for (const img of page.images) img.y += delta;
+  for (const sh of page.shapes) sh.y += delta;
+  for (const ch of page.charts ?? []) ch.y += delta;
+  const ny = delta / pageHeight;
+  for (const sp of page.spans) sp.rect.top = Math.min(1, sp.rect.top + ny);
+}
+
+/** Shifts page content vertically for section `w:vAlign="center|bottom"` (#1707). */
+export function applyPageVerticalAlign(page: DocxLayoutPage, fallbackSetup: DocxPageSetup): void {
+  const ps = page.pageSetup ?? fallbackSetup;
+  const vAlign = ps.vAlign;
+  if (!vAlign || vAlign === "top") return;
+  const used = computePageContentBottom(page, ps.marginTop) - ps.marginTop;
+  const free = Math.max(0, ps.heightPt - ps.marginTop - ps.marginBottom - used);
+  const delta = vAlign === "center" ? free / 2 : free;
+  if (delta > 0.5) shiftPageItemsVertically(page, delta, ps.heightPt);
+}
+
 export function createEmptyDocxPage(
   pageIndex: number,
   width: number,
