@@ -114,6 +114,15 @@ function createMockPdfium() {
       calls.push("CreateNewRect");
       return 301;
     }),
+    _FPDFPageObj_GetBounds: (_obj: number, ptr: number) => {
+      new Float32Array(mem.buffer).set([0, 0, 73, 10], ptr >> 2);
+      return 1;
+    },
+    _FPDFPageObj_SetStrokeColor: vi.fn(() => 1),
+    _FPDFPageObj_SetStrokeWidth: vi.fn(() => 1),
+    _FPDFPageObj_NewTextObj: vi.fn(() => 302),
+    _FPDFText_SetText: vi.fn(() => 1),
+    _FPDFPageObj_Transform: vi.fn(),
     _FPDFPageObj_SetFillColor: vi.fn(() => 1),
     _FPDFPath_SetDrawMode: vi.fn(() => 1),
     _FPDFPage_InsertObject: vi.fn(() => {
