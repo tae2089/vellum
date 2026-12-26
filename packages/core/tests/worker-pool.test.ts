@@ -26,6 +26,103 @@ function deferred<T>() {
 }
 
 describe("PdfWorkerPool", () => {
+  it.each(["success", "synchronous throw", "asynchronous rejection"])(
+    "makes a zero-queue slot reusable immediately after %s (#1415)",
+    async (outcome) => {
+      const pool = new PdfWorkerPool({ size: 1, maxQueueSize: 0, createWorker: makeWorker });
+      const failure = new Error("Fixture task failed");
+      const first = pool.enqueue(() => {
+        if (outcome === "synchronous throw") throw failure;
+        if (outcome === "asynchronous rejection") return Promise.reject(failure);
+        return Promise.resolve("done");
+      });
+      // Await the pool promise directly: an async matcher would give cleanup another microtask.
+      let result: unknown;
+      try {
+        result = await first;
+      } catch (error) {
+        result = error;
+      }
+      const completed = outcome === "success" ? 1 : 0;
+      expect(result).toBe(outcome === "success" ? "done" : failure);
+      expect(pool.getStats()).toMatchObject({
+        busyWorkers: 0,
+        pendingCount: 0,
+        completedCount: completed,
+        cancelledCount: 0,
+      });
+      expect(await pool.enqueue(async (worker) => worker.id)).toBe(0);
+      expect(pool.getStats()).toMatchObject({
+        busyWorkers: 0,
+        pendingCount: 0,
+        completedCount: completed + 1,
+        cancelledCount: 0,
+      });
+      await pool.dispose();
+    },
+  );
+
+  it("rejects excess work only while a zero-queue worker is actually busy", async () => {
+    const pool = new PdfWorkerPool({ size: 1, maxQueueSize: 0, createWorker: makeWorker });
+    const started = deferred<void>();
+    const gate = deferred<string>();
+    const active = pool.enqueue(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    await started.promise;
+    const extra = vi.fn(async () => "next");
+    await expect(pool.enqueue(extra)).rejects.toThrow(/queue limit/i);
+    expect(extra).not.toHaveBeenCalled();
+    expect(pool.getStats()).toMatchObject({
+      busyWorkers: 1,
+      pendingCount: 0,
+      completedCount: 0,
+      cancelledCount: 0,
+    });
+    gate.resolve("done");
+    expect(await active).toBe("done");
+    expect(await pool.enqueue(extra)).toBe("next");
+    expect(extra).toHaveBeenCalledOnce();
+    expect(pool.getStats()).toMatchObject({ busyWorkers: 0, completedCount: 2 });
+    await pool.dispose();
+  });
+
+  it("pumps queued work before the previous caller resumes on success and failure", async () => {
+    const pool = new PdfWorkerPool({ size: 1, maxQueueSize: 1, createWorker: makeWorker });
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const third = deferred<string>();
+    const running = pool.enqueue(() => first.promise);
+    const waiting = pool.enqueue(() => second.promise);
+    expect(pool.getStats()).toMatchObject({ busyWorkers: 1, pendingCount: 1, completedCount: 0 });
+
+    first.resolve("first");
+    expect(await running).toBe("first");
+    expect(pool.getStats()).toMatchObject({ busyWorkers: 1, pendingCount: 0, completedCount: 1 });
+    const last = pool.enqueue(() => third.promise);
+    expect(pool.getStats()).toMatchObject({ busyWorkers: 1, pendingCount: 1, completedCount: 1 });
+
+    const failure = new Error("Second task failed");
+    second.reject(failure);
+    try {
+      await waiting;
+      throw new Error("Expected second task to reject");
+    } catch (error) {
+      expect(error).toBe(failure);
+    }
+    expect(pool.getStats()).toMatchObject({ busyWorkers: 1, pendingCount: 0, completedCount: 1 });
+    third.resolve("third");
+    expect(await last).toBe("third");
+    expect(pool.getStats()).toMatchObject({
+      busyWorkers: 0,
+      pendingCount: 0,
+      completedCount: 2,
+      cancelledCount: 0,
+    });
+    await pool.dispose();
+  });
+
   it("runs tasks in parallel across pool workers and respects priority ordering", async () => {
     const started: string[] = [];
     const gate = deferred<void>();
