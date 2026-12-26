@@ -46,7 +46,7 @@ export class WorkspaceState {
     const tab = this.createTab(title, src);
     this.tabs = [...this.tabs, tab];
     this.activeTabId = tab.id;
-    if (!this.secondaryTabId || this.tabs.length === 2) {
+    if (!this.secondaryTabId || (!this.splitMode && this.tabs.length === 2)) {
       this.secondaryTabId = tab.id;
     }
     return tab;
@@ -79,12 +79,16 @@ export class WorkspaceState {
     return true;
   }
 
-  toggleSplitView(): boolean {
-    this.splitMode = !this.splitMode;
-    if (this.splitMode && (!this.secondaryTabId || !this.getTab(this.secondaryTabId))) {
+  setSplitMode(enabled: boolean): boolean {
+    this.splitMode = enabled;
+    if (enabled && (!this.secondaryTabId || !this.getTab(this.secondaryTabId))) {
       this.secondaryTabId = this.tabs[1]?.id ?? this.activeTabId;
     }
     return this.splitMode;
+  }
+
+  toggleSplitView(): boolean {
+    return this.setSplitMode(!this.splitMode);
   }
 
   getTab(id: string): WorkspaceTab | undefined {

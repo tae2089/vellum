@@ -104,16 +104,44 @@ export function restoreTabViewport(viewer: VellumViewerElement, saved: Workspace
   }
 }
 
+function secondaryState(viewer: VellumViewerElement) {
+  return viewer.getEngine?.()?.getState?.();
+}
+
+/** The same pane can receive a new file while a snapshot or annotations are pending. */
+function secondaryDocumentGuard(
+  viewer: VellumViewerElement,
+  isCurrent: () => boolean,
+  source = viewer.getLastLoadedSource?.(),
+): () => boolean {
+  const document = secondaryState(viewer)?.document;
+  return () => {
+    if (!isCurrent()) return false;
+    const state = secondaryState(viewer);
+    return (
+      !state?.loading &&
+      state?.document === document &&
+      (!viewer.getLastLoadedSource || viewer.getLastLoadedSource() === source)
+    );
+  };
+}
+
 async function loadSnapshotIntoSecondary(
   secViewer: VellumViewerElement,
   saved: WorkspaceTabSnapshot,
-): Promise<boolean> {
-  if (!saved.source) return false;
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!saved.source) return;
   const opts = saved.password !== undefined ? { password: saved.password } : undefined;
   await secViewer.loadDocument(saved.source, opts);
+  if (!isCurrent()) return;
+  // A failed load can resolve while the previous document remains visible.
+  const state = secondaryState(secViewer);
+  if (state?.loaded === false || state?.error || state?.errorCode) return;
+  const canRestore = secondaryDocumentGuard(secViewer, isCurrent, saved.source);
+  if (!canRestore()) return;
   restoreTabViewport(secViewer, saved);
-  await restoreTabAnnotations(secViewer, saved.annotations, () => true);
-  return true;
+  await restoreTabAnnotations(secViewer, saved.annotations, canRestore);
 }
 
 /**
@@ -126,8 +154,11 @@ export async function syncSecondaryPaneViewer(
   secTab: { id: string; title: string; src: string } | undefined,
   activeTabId: string,
   tabSources: Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>,
+  isCurrent: () => boolean = () => true,
+  onMirror?: (source: DocumentSource) => void,
 ): Promise<void> {
-  if (!secViewer || !secTab) return;
+  if (!secViewer || !secTab || !isCurrent() || secondaryState(secViewer)?.loading) return;
+  const canLoad = secondaryDocumentGuard(secViewer, isCurrent);
   if (secTab.id === activeTabId && primaryViewer) {
     const fallback = primaryViewer.getLastLoadedSource?.() ?? (secTab.src || null);
     if (!fallback) {
@@ -135,15 +166,16 @@ export async function syncSecondaryPaneViewer(
       return;
     }
     const snap = await captureTabSnapshot(primaryViewer, fallback, secTab.title);
-    await loadSnapshotIntoSecondary(secViewer, snap);
+    if (canLoad() && snap.source) {
+      onMirror?.(snap.source);
+      await loadSnapshotIntoSecondary(secViewer, snap, isCurrent);
+    }
     return;
   }
-  const raw = tabSources.get(secTab.id);
-  if (raw) {
-    const saved = raw instanceof Promise ? await raw : raw;
-    if (await loadSnapshotIntoSecondary(secViewer, saved)) return;
-  }
-  if (secTab.src) await secViewer.loadDocument(secTab.src);
+  const saved = await tabSources.get(secTab.id);
+  if (!canLoad()) return;
+  if (saved?.source) await loadSnapshotIntoSecondary(secViewer, saved, isCurrent);
+  else if (secTab.src) await secViewer.loadDocument(secTab.src);
   else secViewer.clearDocument?.();
 }
 
