@@ -6,17 +6,18 @@ import {
   resolvePageGeometry,
 } from "./form-pdf-geometry.js";
 import { appendRadioGroup } from "./form-pdf-radio.js";
+import { attachmentFields } from "./pdf-attachment-values.js";
 import {
   assertPdfObjectNumber,
   buildClassicTrailer,
   readIncrementalSource,
   xrefReference,
 } from "./pdf-classic-xref.js";
-import { concatBytes } from "./pdf-crypto.js";
-import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
+import { encodePdfUnicodeString } from "./pdf-dict-strip.js";
+import { appendPdfArrayValues, editDictionary, updateDictionary } from "./pdf-edit-array.js";
+import { joinPdfEdit, PdfEditBudget } from "./pdf-edit-budget.js";
 import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
-import { pdfReferenceStrings } from "./pdf-reference-scan.js";
 
 function fieldFlags(draft: FormFieldDraft): number {
   let flags = 0;
@@ -114,79 +115,33 @@ function buildWidgetDict(
   return `<< ${parts.join(" ")} >>`;
 }
 
-function mergeArrayEntryInDict(dictBody: string, key: string, newRefs: readonly string[]): string {
-  const inlineRe = new RegExp(`/${key}\\s*\\[([\\s\\S]*?)\\]`);
-  const existing = inlineRe.exec(dictBody);
-  if (existing) {
-    const prev = (existing[1] ?? "").trim();
-    const joined = prev ? `${prev} ${newRefs.join(" ")}` : newRefs.join(" ");
-    return dictBody.replace(inlineRe, `/${key} [${joined}]`);
-  }
-  const closeIdx = dictBody.lastIndexOf(">>");
-  if (closeIdx === -1) return `<< ${dictBody} /${key} [${newRefs.join(" ")}] >>`;
-  return `${dictBody.slice(0, closeIdx)} /${key} [${newRefs.join(" ")}] ${dictBody.slice(closeIdx)}`;
-}
-
-/**
- * Updates only the target page's `/Annots` array without mutating a potentially shared
- * indirect `/Annots N 0 R` array referenced by other pages (#585).
- */
-function mergePageAnnots(
-  pageObjNum: number,
-  pageBody: string,
-  newWidgetRefs: readonly string[],
-  objMap: ReadonlyMap<number, string>,
-  pushObj: (objNum: number, body: string) => void,
-): void {
-  const indirectMatch = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageBody);
-  if (indirectMatch?.[1]) {
-    const arrObjNum = Number.parseInt(indirectMatch[1], 10);
-    const arrBody = objMap.get(arrObjNum) ?? "[]";
-    const existingRefs = pdfReferenceStrings(arrBody);
-    const inlineArr = `/Annots [${[...existingRefs, ...newWidgetRefs].join(" ")}]`;
-    pushObj(pageObjNum, pageBody.replace(/\/Annots\s+\d+\s+\d+\s+R/, inlineArr));
-    return;
-  }
-  pushObj(pageObjNum, mergeArrayEntryInDict(pageBody, "Annots", newWidgetRefs));
-}
-
 function mergeCatalogAcroForm(
   rootBody: string,
   newFieldRefs: readonly string[],
   objMap: ReadonlyMap<number, string>,
   pushObj: (objNum: number, body: string) => void,
   rootObjNum: number,
+  generations: ReadonlyMap<number, number>,
 ): void {
-  const indirectMatch = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(rootBody);
-  if (indirectMatch?.[1]) {
-    const afObjNum = Number.parseInt(indirectMatch[1], 10);
-    const afBody = objMap.get(afObjNum) ?? "<< /Fields [] >>";
-    let updatedAf = mergeArrayEntryInDict(afBody, "Fields", newFieldRefs);
-    if (!/\/NeedAppearances\b/.test(updatedAf)) {
-      updatedAf = updatedAf.replace(/>>\s*$/, " /NeedAppearances true >>");
-    }
-    pushObj(afObjNum, updatedAf);
-    return;
+  const catalog = editDictionary(rootBody);
+  const form = attachmentFields(catalog).get("AcroForm");
+  const ref = form && /^(\d+)\s+(\d+)\s+R$/.exec(form);
+  const id = ref ? Number(ref[1]) : null;
+  if (ref && generations.get(Number(ref[1])) !== Number(ref[2])) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot resolve the existing AcroForm.");
   }
-  const inlineRange = findBalancedDictRange(rootBody, "/AcroForm");
-  if (inlineRange) {
-    const inner = rootBody.slice(inlineRange.dictStart, inlineRange.dictEnd);
-    let updatedAf = mergeArrayEntryInDict(inner, "Fields", newFieldRefs);
-    if (!/\/NeedAppearances\b/.test(updatedAf)) {
-      updatedAf = updatedAf.replace(/>>\s*$/, " /NeedAppearances true >>");
-    }
-    const nextRoot =
-      rootBody.slice(0, inlineRange.dictStart) + updatedAf + rootBody.slice(inlineRange.dictEnd);
-    pushObj(rootObjNum, nextRoot);
-    return;
+  const body = id === null ? (!form || form === "null" ? "<<>>" : form) : (objMap.get(id) ?? "");
+  const dict = editDictionary(body);
+  const fields = attachmentFields(dict);
+  if (fields.has("Type") && fields.get("Type") !== "/AcroForm") {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot preserve the existing AcroForm.");
   }
-  const closeIdx = rootBody.lastIndexOf(">>");
-  const afDict = `/AcroForm << /Fields [${newFieldRefs.join(" ")}] /NeedAppearances true >>`;
-  const updatedRoot =
-    closeIdx === -1
-      ? `<< ${rootBody} ${afDict} >>`
-      : `${rootBody.slice(0, closeIdx)} ${afDict} ${rootBody.slice(closeIdx)}`;
-  pushObj(rootObjNum, updatedRoot);
+  let updated = appendPdfArrayValues(dict, "Fields", newFieldRefs, objMap, generations);
+  if (!fields.has("NeedAppearances")) {
+    updated = updateDictionary(updated, new Map([["NeedAppearances", "true"]]));
+  }
+  if (id !== null) pushObj(id, updated);
+  else pushObj(rootObjNum, updateDictionary(catalog, new Map([["AcroForm", updated]])));
 }
 
 function validateDraftsAndGroupRadios(
@@ -290,8 +245,13 @@ function appendFormWidgetsAndAnnots(
   }
   for (const [pageObjNum, widgetRefs] of annotsByPage) {
     const existingPageBody = objMap.get(pageObjNum);
-    if (existingPageBody)
-      mergePageAnnots(pageObjNum, existingPageBody, widgetRefs, objMap, pushObj);
+    // Localize the update to this page even when the array is shared (#585).
+    if (existingPageBody) {
+      pushObj(
+        pageObjNum,
+        appendPdfArrayValues(existingPageBody, "Annots", widgetRefs, objMap, generations),
+      );
+    }
   }
   return fieldRefs;
 }
@@ -325,6 +285,7 @@ export function appendAcroFormFieldsToPdf(
   }
   let nextObjNum = size;
   const pageObjNums = resolveOrderedPageObjNums(rootObjNum, objMap);
+  const budget = new PdfEditBudget(pdfBytes.length, drafts.length);
   const chunks: Uint8Array[] = [pdfBytes];
   let cursor = pdfBytes.byteLength;
   const offsets = new Map<number, number>();
@@ -334,6 +295,7 @@ export function appendAcroFormFieldsToPdf(
   }
   const pushObj = (objNum: number, body: string): void => {
     assertPdfObjectNumber(objNum);
+    if (objMap.has(objNum)) budget.retain(body);
     const gen = generations.get(objNum) ?? 0;
     const raw = encodeRawLatin1(`${objNum} ${gen} obj\n${body}\nendobj\n`);
     offsets.set(objNum, cursor);
@@ -349,7 +311,7 @@ export function appendAcroFormFieldsToPdf(
     () => nextObjNum++,
     pushObj,
   );
-  mergeCatalogAcroForm(rootBody, fieldRefs, objMap, pushObj, rootObjNum);
+  mergeCatalogAcroForm(rootBody, fieldRefs, objMap, pushObj, rootObjNum, generations);
   chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
-  return concatBytes(chunks);
+  return joinPdfEdit(chunks);
 }

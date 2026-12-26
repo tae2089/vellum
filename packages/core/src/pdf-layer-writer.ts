@@ -1,34 +1,10 @@
-import {
-  attachmentFields,
-  type PdfObjectMap,
-  pdfDictionaryEntries,
-} from "./pdf-attachment-values.js";
+import { attachmentFields, type PdfObjectMap } from "./pdf-attachment-values.js";
 import { buildClassicTrailer, type readIncrementalSource } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { updateDictionary } from "./pdf-edit-array.js";
 import { layerArray, type resolveOcContext } from "./pdf-layer-reader.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { scanPdfReferences } from "./pdf-reference-scan.js";
-
-// Only rewrite top-level keys. In particular, /BaseState /OFF contains
-// a name value, and /Order and /Configs can refer to the same arrays.
-function updateDictionary(dict: string, updates: Map<string, string>): string {
-  let result = "";
-  let offset = 0;
-  const replaced = new Set<string>();
-  for (const { name, start, keyEnd, end } of pdfDictionaryEntries(dict)) {
-    const replacement = updates.get(name);
-    if (replacement === undefined) continue;
-    // Earlier writers could append a direct /OFF after an indirect /OFF.
-    if (replaced.has(name)) result += dict.slice(offset, start);
-    else result += `${dict.slice(offset, keyEnd)} ${replacement}`;
-    offset = end;
-    replaced.add(name);
-  }
-  if (updates.size === replaced.size) return result + dict.slice(offset);
-  result += dict.slice(offset, -2);
-  for (const [key, value] of updates) if (!replaced.has(key)) result += ` /${key} ${value}`;
-  return `${result} >>`;
-}
 
 export function rewriteLayerVisibility(
   { dDict, ocDict, hostDict }: NonNullable<ReturnType<typeof resolveOcContext>>,

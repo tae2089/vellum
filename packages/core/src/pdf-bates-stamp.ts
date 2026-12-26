@@ -4,16 +4,20 @@ import {
   encodeTextWithTtf,
   parseTrueTypeMetrics,
 } from "./adapters/docx/docx-pdf-font.js";
+import { attachmentFields } from "./pdf-attachment-values.js";
+import { editDictionary, updateDictionary } from "./pdf-edit-array.js";
+import { PdfEditBudget } from "./pdf-edit-budget.js";
 import {
   appendIncrementalPdfUpdate,
+  editedObject,
   encodePdfStreamObject,
   type InheritedResources,
   loadEditablePdfContext,
   type PdfBoxTuple,
   type PdfPageRotation,
+  pageResourceValue,
   wrapPageContentsWithOverlay,
 } from "./pdf-page-tree.js";
-import { extractBalancedDictSpan } from "./pdf-page-tree-parse.js";
 import { encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
 export type BatesStampPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -113,103 +117,67 @@ function pickUniqueFontName(fontDicts: readonly string[]): string {
   return `VBates${idx}`;
 }
 
-function resolvePageFontDicts(
-  pageDict: string,
-  inheritedResources: InheritedResources,
-  objMap: ReadonlyMap<number, string>,
-): string[] {
-  const dicts: string[] = [];
-  const inspectRes = (resDict: string) => {
-    const indFont = /\/Font\s+(\d+)\s+\d+\s+R\b/.exec(resDict)?.[1];
-    if (indFont) {
-      const f = objMap.get(Number.parseInt(indFont, 10));
-      if (f) dicts.push(f);
-      return;
-    }
-    const fontKey = /\/Font\s*/.exec(resDict);
-    if (fontKey) {
-      const span = extractBalancedDictSpan(resDict, fontKey.index + fontKey[0].length);
-      if (span) dicts.push(span.text);
-    }
-  };
-  const indRes = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(pageDict)?.[1];
-  if (indRes) {
-    const r = objMap.get(Number.parseInt(indRes, 10));
-    if (r) inspectRes(r);
-  } else {
-    const resKey = /\/Resources\s*/.exec(pageDict);
-    const span = resKey ? extractBalancedDictSpan(pageDict, resKey.index + resKey[0].length) : null;
-    if (span) inspectRes(span.text);
-    else if (inheritedResources.indirectObjNum !== null) {
-      const r = objMap.get(inheritedResources.indirectObjNum);
-      if (r) inspectRes(r);
-    } else if (inheritedResources.inlineDict) inspectRes(inheritedResources.inlineDict);
-  }
-  return dicts;
+type ObjectMap = ReadonlyMap<number, string>;
+
+function dictionaryAt(value: string | undefined, objects: ObjectMap) {
+  const ref = value && /^(\d+)\s+\d+\s+R$/.exec(value);
+  const id = ref ? Number(ref[1]) : null;
+  const text = id === null ? (value ?? "<< >>") : objects.get(id);
+  if (text?.trim() === "null") return { id: null, dict: "<< >>" };
+  return { id, dict: editDictionary(text ?? "") };
 }
 
-function mergeFontIntoResourcesDict(
-  resDict: string,
-  entry: string,
-  objMap: ReadonlyMap<number, string>,
-  updated: Map<number, string>,
-): string {
-  const indirectFont = /\/Font\s+(\d+)\s+\d+\s+R\b/.exec(resDict);
-  if (indirectFont?.[1]) {
-    const fontDictNum = Number.parseInt(indirectFont[1], 10);
-    const fontDict = updated.get(fontDictNum) ?? objMap.get(fontDictNum) ?? "<< >>";
-    if (!fontDict.includes(entry)) {
-      updated.set(fontDictNum, fontDict.replace(/<<\s*/, `<< ${entry} `));
-    }
-    return resDict;
-  }
-  if (/\/Font\s*<</.test(resDict)) {
-    return resDict.includes(entry) ? resDict : resDict.replace(/\/Font\s*<</, `/Font << ${entry} `);
-  }
-  return resDict.replace(/>>\s*$/, ` /Font << ${entry} >> >>`);
+function pageResources(pageDict: string, inherited: InheritedResources, objects: ObjectMap) {
+  const local = pageResourceValue(pageDict, objects);
+  const fallback =
+    inherited.indirectObjNum === null
+      ? (inherited.inlineDict ?? undefined)
+      : `${inherited.indirectObjNum} 0 R`;
+  const resources = dictionaryAt(local ?? fallback, objects);
+  return { ...resources, shared: !local && inherited.inlineDict !== null };
+}
+
+function resolvePageFontDicts(
+  pageDict: string,
+  inherited: InheritedResources,
+  objects: ObjectMap,
+): string[] {
+  const resources = pageResources(editDictionary(pageDict), inherited, objects);
+  const value = attachmentFields(resources.dict).get("Font");
+  return value ? [dictionaryAt(value, objects).dict] : [];
 }
 
 function injectFontIntoResources(
   pageDict: string,
-  inheritedResources: InheritedResources,
+  inherited: InheritedResources,
   fontObjNum: number,
   fontName: string,
-  objMap: ReadonlyMap<number, string>,
+  objects: ObjectMap,
   updated: Map<number, string>,
+  shared: Map<string, number>,
+  addTextObj: (value: string) => number,
 ): string {
-  const entry = `/${fontName} ${fontObjNum} 0 R`;
-  const indirectRes = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(pageDict);
-  if (indirectRes?.[1]) {
-    const resNum = Number.parseInt(indirectRes[1], 10);
-    const resDict = updated.get(resNum) ?? objMap.get(resNum) ?? "<< >>";
-    updated.set(resNum, mergeFontIntoResourcesDict(resDict, entry, objMap, updated));
-    return pageDict;
+  const page = editDictionary(pageDict);
+  const resources = pageResources(page, inherited, objects);
+  if (resources.id !== null && updated.has(resources.id)) return page;
+  const fonts = dictionaryAt(attachmentFields(resources.dict).get("Font"), objects);
+  const merged = updateDictionary(fonts.dict, new Map([[fontName, `${fontObjNum} 0 R`]]));
+  if (fonts.id !== null) {
+    updated.set(fonts.id, merged);
+    return page;
   }
-  const resKey = /\/Resources\s*/.exec(pageDict);
-  if (resKey) {
-    const dictStart = resKey.index + resKey[0].length;
-    const span = extractBalancedDictSpan(pageDict, dictStart);
-    if (span) {
-      const merged = mergeFontIntoResourcesDict(span.text, entry, objMap, updated);
-      return pageDict.slice(0, dictStart) + merged + pageDict.slice(span.end);
-    }
+  const dict = updateDictionary(resources.dict, new Map([["Font", merged]]));
+  if (resources.id !== null) {
+    updated.set(resources.id, dict);
+    return page;
   }
-  if (inheritedResources.indirectObjNum !== null) {
-    const resNum = inheritedResources.indirectObjNum;
-    const resDict = updated.get(resNum) ?? objMap.get(resNum) ?? "<< >>";
-    updated.set(resNum, mergeFontIntoResourcesDict(resDict, entry, objMap, updated));
-    return pageDict;
+  // One copy of inherited inline resources can serve every stamped page.
+  if (resources.shared) {
+    const id = shared.get(resources.dict) ?? addTextObj(dict);
+    shared.set(resources.dict, id);
+    return updateDictionary(page, new Map([["Resources", `${id} 0 R`]]));
   }
-  if (inheritedResources.inlineDict) {
-    const merged = mergeFontIntoResourcesDict(
-      inheritedResources.inlineDict,
-      entry,
-      objMap,
-      updated,
-    );
-    return pageDict.replace(/>>\s*$/, ` /Resources ${merged} >>`);
-  }
-  return pageDict.replace(/>>\s*$/, ` /Resources << /Font << ${entry} >> >> >>`);
+  return updateDictionary(page, new Map([["Resources", dict]]));
 }
 
 function getVisualBoxAndMatrix(
@@ -364,6 +332,13 @@ export function applyHeadersFootersAndBates(
     warnings.push(`Embedded font missing glyphs: ${[...missingChars].join("")}`);
   }
 
+  const shared = new Map<string, number>();
+  const budget = new PdfEditBudget(pdfBytes.length, ctx.pages.length);
+  const retainShared = (value: string) => {
+    budget.retain(value);
+    return builder.addTextObj(value);
+  };
+  const pages = new Set(ctx.pages.map((page) => page.objNum));
   for (const { page, streamId } of pageStreams) {
     const orig = (ctx.objMap.get(page.objNum) ?? "<< /Type /Page >>").trim();
     const withRes = injectFontIntoResources(
@@ -373,14 +348,23 @@ export function applyHeadersFootersAndBates(
       fontName,
       ctx.objMap,
       updatedDicts,
+      shared,
+      retainShared,
     );
-    updatedDicts.set(
-      page.objNum,
-      wrapPageContentsWithOverlay(withRes, ctx.objMap, streamId, qStreamId, bigQStreamId),
+    const edited = wrapPageContentsWithOverlay(
+      withRes,
+      ctx.objMap,
+      streamId,
+      qStreamId,
+      bigQStreamId,
+      ctx.generations,
     );
+    budget.retain(edited);
+    updatedDicts.set(page.objNum, edited);
   }
   for (const [id, dict] of updatedDicts.entries()) {
-    builder.newObjects.push({ id, bytes: encodeRawLatin1(`${id} 0 obj\n${dict}\nendobj\n`) });
+    if (!pages.has(id)) budget.retain(dict);
+    builder.newObjects.push(editedObject(ctx, id, dict));
   }
 
   return {
