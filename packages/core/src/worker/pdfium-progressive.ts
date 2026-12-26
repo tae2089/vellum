@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-loader.js";
+import { DEFAULT_MAX_CACHED_CHUNKS } from "../range-chunk-reader.js";
 import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked } from "./wasm-memory.js";
@@ -55,6 +56,14 @@ export function coalesceRequestedSegments(
     else merged.push({ start: seg.start, end: seg.end });
   }
   return merged;
+}
+
+function exceedsCache(segments: ByteRangeSegment[], chunkSize: number) {
+  const chunks = segments.reduce(
+    (count, seg) => count + Math.ceil((seg.end - seg.start) / chunkSize),
+    0,
+  );
+  return chunks > DEFAULT_MAX_CACHED_CHUNKS;
 }
 
 export class ProgressivePdfSession {
@@ -115,7 +124,7 @@ export class ProgressivePdfSession {
       }
       session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
       const ready = await session.fetchUntilReady(() => avail.checkDocAvail());
-      if (ready && !loader.getState().fallbackToFullGet) {
+      if (ready === true && !loader.getState().fallbackToFullGet) {
         const docHandle = session.getDocument(pdfium, params.password);
         if (docHandle) {
           opened = true;
@@ -142,47 +151,59 @@ export class ProgressivePdfSession {
     }
   }
 
-  private static recordOrDetectThrash(
-    seen: Set<string>,
-    merged: readonly ByteRangeSegment[],
-  ): boolean {
+  private planRead(seen: Set<string>, merged: ByteRangeSegment[]) {
+    const large = this.totalBytes > DEFAULT_MAX_CACHED_CHUNKS * this.chunkSize;
+    // A single oversized request evicts its own first chunks before PDFium can read it.
+    if (large && exceedsCache(merged, this.chunkSize)) return "reload";
     for (const seg of merged) {
       const key = `${seg.start}:${seg.end}`;
-      if (seen.has(key)) return true;
+      if (seen.has(key)) return large ? "reload" : "fill";
       seen.add(key);
     }
-    return false;
+    return "ranges";
   }
 
-  private async fetchUntilReady(checkReady: () => boolean): Promise<boolean> {
-    const requestedChunks = new Set<string>();
+  private async fetchRanges(ranges: ByteRangeSegment[]) {
+    const fetched = await Promise.all(
+      ranges.map(async ({ start, end }) => {
+        if (this.destroyed) return false;
+        return (await this.loader.fetchRange(start, end - start)).byteLength > 0;
+      }),
+    );
+    return fetched.some(Boolean);
+  }
+
+  private async fetchUntilReady(checkReady: () => boolean): Promise<boolean | "reload"> {
+    const seen = new Set<string>();
     for (let round = 0; round < MAX_AVAIL_ROUNDS && !this.destroyed; round++) {
       if (checkReady()) return true;
       const raw = this.avail.drainRequestedSegments();
-      if (raw.length === 0) return false;
       const merged = coalesceRequestedSegments(raw, this.totalBytes, this.chunkSize);
       if (merged.length === 0) return false;
-      // Detect cache thrashing on large linearized PDFs and fall back to a single full fetch (#875).
-      if (ProgressivePdfSession.recordOrDetectThrash(requestedChunks, merged)) {
-        await this.loader.materializeAll();
-        return !this.destroyed && checkReady();
+      switch (this.planRead(seen, merged)) {
+        case "reload":
+          return "reload";
+        case "fill":
+          await this.loader.materializeAll();
+          return !this.destroyed && checkReady();
       }
-      let fetchedAny = false;
-      await Promise.all(
-        merged.map(async (seg) => {
-          if (this.destroyed) return;
-          const slice = await this.loader.fetchRange(seg.start, seg.end - seg.start);
-          if (slice.byteLength > 0) fetchedAny = true;
-        }),
-      );
+      const fetchedAny = await this.fetchRanges(merged);
       if (this.destroyed) return false;
       if (this.loader.getState().fallbackToFullGet) return checkReady();
       if (!fetchedAny) return false;
     }
-    return !this.destroyed && checkReady();
+    if (this.destroyed) return false;
+    return (
+      checkReady() || (this.totalBytes > DEFAULT_MAX_CACHED_CHUNKS * this.chunkSize && "reload")
+    );
   }
 
   async ensurePageAvail(pageIndex: number): Promise<boolean> {
+    return (await this.pageAvailability(pageIndex)) === true && !this.destroyed;
+  }
+
+  /** @internal A cache miss affects this request only. Other pages can still be read. */
+  async pageAvailability(pageIndex: number): Promise<boolean | "reload"> {
     if (this.destroyed) return false;
     try {
       const ready = await this.fetchUntilReady(() => this.avail.checkPageAvail(pageIndex));

@@ -44,6 +44,13 @@
       "piiReview": "approved-synthetic"
     },
     {
+      "file": "large-linearized.pdf.gz",
+      "purpose": "PDFium Range access to a last page larger than the default cache (#1151)",
+      "source": "Synthetic buildLargeProgressivePdf() from tests/e2e/large-progressive-fixture.ts saved with pikepdf (linearize=True, compress_streams=False) then gzip compressed",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
       "file": "links-sample.pdf",
       "purpose": "Internal & external PDF link layer E2E",
       "source": "Synthetic PDF with safe links",

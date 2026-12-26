@@ -36,24 +36,24 @@ const data = new Uint8Array(2 * chunkSize);
 data.set(new TextEncoder().encode("%PDF-1.7\n"));
 const closed = { code: "DOCUMENT_NOT_LOADED" };
 
-function partial(start: number) {
-  const end = start + chunkSize;
-  return new Response(data.slice(start, end), {
+function partial(start: number, source = data) {
+  const end = Math.min(source.length, start + chunkSize);
+  return new Response(source.slice(start, end), {
     status: 206,
-    headers: { "content-range": `bytes ${start}-${end - 1}/${data.length}` },
+    headers: { "content-range": `bytes ${start}-${end - 1}/${source.length}` },
   });
 }
 
-function fixture() {
-  const nextRange = vi.fn(async () => partial(chunkSize));
+function fixture(source = data) {
+  const nextRange = vi.fn(async () => partial(chunkSize, source));
   const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "HEAD") {
       return new Response(null, {
-        headers: { "accept-ranges": "bytes", "content-length": String(data.length) },
+        headers: { "accept-ranges": "bytes", "content-length": String(source.length) },
       });
     }
     const range = new Headers(init?.headers).get("range");
-    if (range === "bytes=0-4095") return partial(0);
+    if (range === "bytes=0-4095") return partial(0, source);
     expect(range).toBe("bytes=4096-8191");
     return nextRange();
   });
@@ -84,7 +84,77 @@ function fixture() {
   return { avail, clear, fetchImpl, nextRange, open, start };
 }
 
+describe("Progressive PDF cache limits (#1151)", () => {
+  it.each([1, 2])("signals 33 hinted chunks without fetching them (stride %i)", async (stride) => {
+    // Even the final one-byte range occupies a whole cache slot.
+    const source = new Uint8Array(32 * stride * chunkSize + 1);
+    source.set(data);
+    const { avail, start, fetchImpl } = fixture(source);
+    const session = await start();
+    const requests = fetchImpl.mock.calls.length;
+    const read = vi.spyOn(ProgressivePdfLoader.prototype, "fetchRange");
+    const full = vi.spyOn(ProgressivePdfLoader.prototype, "materializeAll");
+    avail.drainRequestedSegments.mockReturnValue(
+      Array.from({ length: 33 }, (_, i) => {
+        const offset = i * stride * chunkSize;
+        return { start: offset, end: offset + 1 };
+      }),
+    );
+    await expect(session.pageAvailability(2)).resolves.toBe("reload");
+    avail.checkPageAvail.mockReturnValueOnce(true);
+    await expect(session.ensurePageAvail(0)).resolves.toBe(true);
+    expect(avail.checkPageAvail.mock.calls).toEqual([[2], [0]]);
+    expect(read).not.toHaveBeenCalled();
+    expect(full).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(requests);
+    session.destroy();
+  });
+
+  it("hands repeated hints on a 33-chunk file to the Worker after one range read", async () => {
+    const source = new Uint8Array(33 * chunkSize);
+    source.set(data);
+    const { avail, start, nextRange } = fixture(source);
+    const session = await start();
+    const read = vi.spyOn(ProgressivePdfLoader.prototype, "fetchRange");
+    const full = vi.spyOn(ProgressivePdfLoader.prototype, "materializeAll");
+    await expect(session.pageAvailability(2)).resolves.toBe("reload");
+    avail.checkPageAvail.mockReturnValueOnce(true);
+    await expect(session.ensurePageAvail(0)).resolves.toBe(true);
+    expect(avail.drainRequestedSegments).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledExactlyOnceWith(chunkSize, chunkSize);
+    expect(nextRange).toHaveBeenCalledOnce();
+    expect(full).not.toHaveBeenCalled();
+    session.destroy();
+  });
+
+  it("keeps an exact 32-chunk hint progressive on a larger file", async () => {
+    const source = new Uint8Array(33 * chunkSize);
+    source.set(data);
+    const { avail, start } = fixture(source);
+    const session = await start();
+    avail.checkPageAvail.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    avail.drainRequestedSegments.mockReturnValue([{ start: chunkSize, end: source.length }]);
+    const read = vi
+      .spyOn(ProgressivePdfLoader.prototype, "fetchRange")
+      .mockResolvedValueOnce(source.subarray(chunkSize));
+    const full = vi.spyOn(ProgressivePdfLoader.prototype, "materializeAll");
+    await expect(session.ensurePageAvail(2)).resolves.toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith(chunkSize, 32 * chunkSize);
+    expect(full).not.toHaveBeenCalled();
+    session.destroy();
+  });
+});
+
 describe("Progressive PDF session lifetime (#1590)", () => {
+  it("does not publish readiness after the session closes in the same task", async () => {
+    const { start } = fixture();
+    const session = await start();
+    vi.spyOn(session, "pageAvailability").mockResolvedValueOnce(true);
+    const ready = session.ensurePageAvail(0);
+    session.destroy();
+    await expect(ready).resolves.toBe(false);
+  });
+
   it.each([206, 200])("stops an in-flight HTTP %i response on destroy", async (status) => {
     const { avail, clear, fetchImpl, nextRange, start } = fixture();
     const session = await start();

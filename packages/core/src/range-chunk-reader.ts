@@ -12,7 +12,7 @@ import { redactUrlForError } from "./url-policy.js";
 export { isLinearizedPdfHeader };
 
 const DEFAULT_CHUNK_SIZE = 256 * 1024;
-const DEFAULT_MAX_CACHED_CHUNKS = 32;
+export const DEFAULT_MAX_CACHED_CHUNKS = 32;
 
 export interface RangeResponseMeta {
   contentType: string;
