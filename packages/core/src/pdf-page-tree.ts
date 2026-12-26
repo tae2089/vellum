@@ -1,12 +1,12 @@
 import { VellumError } from "./errors.js";
+import { conversionMetadata, readClassicSource } from "./pdf-classic-xref.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
-import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
+import type { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
   hasTrailerEncryptBytes,
   type ParsedIndirectObject,
-  parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import {
@@ -99,7 +99,6 @@ function parseTrailerHeader(reader: PdfEditTrailerReader, operation: string) {
     rootRef: meta.rootRef,
     rootNum: Number.parseInt(meta.rootRef, 10),
     prevXref,
-    ...(meta.infoRef ? { infoRef: meta.infoRef } : {}),
     ...(meta.idFirstHex ? { idFirstHex: meta.idFirstHex } : {}),
   };
 }
@@ -203,9 +202,9 @@ export function loadEditablePdfContext(
       `Cannot ${operation}: PDF uses compressed object streams (/ObjStm) or xref streams (/XRef).`,
     );
   }
-  const reader = new PdfEditTrailerReader();
-  const objects = parseIndirectObjects(pdfBytes, (section) => reader.read(section));
-  const trailer = parseTrailerHeader(reader, operation);
+  const { reader, fields, objects } = readClassicSource(pdfBytes);
+  const { infoRef } = conversionMetadata(fields, objects);
+  const trailer = { ...parseTrailerHeader(reader, operation), ...(infoRef ? { infoRef } : {}) };
   const { objMap, maxId } = buildObjMap(objects, trailer.size - 1);
   const rootDict = objMap.get(trailer.rootNum);
   if (!rootDict) {

@@ -1,7 +1,11 @@
 import { VellumError } from "./errors.js";
 import { attachmentFields, attachmentReference } from "./pdf-attachment-values.js";
 import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
-import { type ParsedIndirectObject, parseIndirectObjects } from "./pdf-object-parser.js";
+import {
+  hasPdfByteToken,
+  type ParsedIndirectObject,
+  parseIndirectObjects,
+} from "./pdf-object-parser.js";
 import { resolveRewriteObjects } from "./pdf-objstm.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -31,24 +35,66 @@ export function parseRewriteObjects(
   return objects;
 }
 
+export function readClassicSource(bytes: Uint8Array) {
+  const fields = new Map<string, string>();
+  const reader = new PdfEditTrailerReader((dictionary) => {
+    const entries = attachmentFields(stripPdfComments(decodeRawLatin1(dictionary)).trim());
+    for (const key of ["Size", "Root", "Info", "ID", "Encrypt"]) {
+      const value = entries.get(key);
+      if (value !== undefined) fields.set(key, value);
+    }
+  });
+  const objects = parseRewriteObjects(bytes, (section) => reader.read(section));
+  return { objects, fields, reader, prevXref: reader.prevXref };
+}
+
+/** Retain original revisions, IDs and the generation of /Info. Read the
+ * active catalog and reserve the xref stream's own number via /Size. */
+export function readIncrementalSource(bytes: Uint8Array) {
+  const { objects, fields, prevXref } = readActiveSource(bytes);
+  if (fields.has("Encrypt")) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot edit an encrypted PDF.");
+  }
+  const generations = new Map<number, number>();
+  let size = Number(fields.get("Size")) || 1;
+  for (const obj of objects) {
+    generations.set(obj.objectNumber, obj.generationNumber);
+    size = Math.max(size, obj.objectNumber + 1);
+  }
+  const rootObjNum = Number.parseInt(fields.get("Root") ?? "1", 10);
+  const rootRef = xrefReference(rootObjNum, generations);
+  const trailer = { rootRef, prevXref, ...conversionMetadata(fields, objects) };
+  return { objects, fields, rootObjNum, generations, size, trailer };
+}
+
 /** Full writers emit ordinary objects. Incremental writers keep the original
  * stream revision and append only their updates, pointing /Prev at its xref. */
 export function readPdfForRewrite(bytes: Uint8Array) {
-  const current = resolveRewriteObjects(bytes);
+  const source = readActiveSource(bytes);
+  if (!source.fields.has("Encrypt")) source.objects = resolveRewriteLengths(source.objects);
+  return source;
+}
+
+function readActiveSource(bytes: Uint8Array) {
+  let current: ReturnType<typeof resolveRewriteObjects>;
+  try {
+    current = resolveRewriteObjects(bytes);
+  } catch (cause) {
+    if (
+      cause instanceof VellumError &&
+      cause.code === "PAGE_OPERATION_FAILED" &&
+      hasPdfByteToken(bytes, "/ObjStm")
+    ) {
+      throw new VellumError(cause.code, "Cannot read the active PDF /ObjStm objects.", { cause });
+    }
+    throw cause;
+  }
   if (!current) {
-    const fields = new Map<string, string>();
-    const reader = new PdfEditTrailerReader((dictionary) => {
-      const entries = attachmentFields(stripPdfComments(decodeRawLatin1(dictionary)).trim());
-      for (const key of ["Size", "Root", "Info", "ID", "Encrypt"]) {
-        const value = entries.get(key);
-        if (value !== undefined) fields.set(key, value);
-      }
-    });
-    const objects = parseRewriteObjects(bytes, (section) => reader.read(section));
+    const { objects, fields, prevXref } = readClassicSource(bytes);
     return {
-      objects: fields.has("Encrypt") ? objects : resolveRewriteLengths(objects),
+      objects,
       fields,
-      prevXref: reader.prevXref,
+      prevXref,
       compressed: false,
     };
   }
@@ -76,7 +122,7 @@ export function readPdfForRewrite(bytes: Uint8Array) {
       "Missing cross-reference offset for PDF rewrite.",
     );
   }
-  return { objects: resolveRewriteLengths(current.objects), fields, prevXref, compressed: true };
+  return { objects: current.objects, fields, prevXref, compressed: true };
 }
 
 export function xrefReference(number: number, generations?: ReadonlyMap<number, number>): string {

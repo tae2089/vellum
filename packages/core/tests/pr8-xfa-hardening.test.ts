@@ -24,7 +24,11 @@ function buildXfaPdf(xml: string, trailerExtra = ""): Uint8Array {
   }
   offs.push(out.length);
   const head = encodeRawLatin1(`${out}4 0 obj\n<< /Length ${xmlBytes.byteLength} >>\nstream\n`);
-  const tailStr = `\nendstream\nendobj\n`;
+  let tailStr = `\nendstream\nendobj\n`;
+  if (trailerExtra.includes("/Info 5 0 R")) {
+    offs.push(head.byteLength + xmlBytes.byteLength + tailStr.length);
+    tailStr += "5 0 obj\n<< /Title (Example) >>\nendobj\n";
+  }
   const xrefOff = head.byteLength + xmlBytes.byteLength + tailStr.length;
   let xref = `${tailStr}xref\n0 ${offs.length}\n0000000000 65535 f \n`;
   for (let i = 1; i < offs.length; i++) {

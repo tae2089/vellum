@@ -6,7 +6,12 @@ import {
   resolvePageGeometry,
 } from "./form-pdf-geometry.js";
 import { appendRadioGroup } from "./form-pdf-radio.js";
-import { assertPdfObjectNumber, parseRewriteObjects, xrefReference } from "./pdf-classic-xref.js";
+import {
+  assertPdfObjectNumber,
+  buildClassicTrailer,
+  readIncrementalSource,
+  xrefReference,
+} from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { encodePdfUnicodeString, findBalancedDictRange } from "./pdf-dict-strip.js";
 import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
@@ -27,18 +32,6 @@ function fieldTypeToken(type: FormFieldDraft["type"]): string {
   if (type === "select") return "/Ch";
   if (type === "signature") return "/Sig";
   return "/Tx";
-}
-
-function parseLatestObjectMap(pdfBytes: Uint8Array) {
-  const objMap = new Map<number, string>();
-  const generations = new Map<number, number>();
-  let maxId = 0;
-  for (const obj of parseRewriteObjects(pdfBytes)) {
-    objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
-    generations.set(obj.objectNumber, obj.generationNumber);
-    maxId = Math.max(maxId, obj.objectNumber);
-  }
-  return { objMap, generations, maxId };
 }
 
 function parseToggleDefaultChecked(defaultValue: string | undefined, fieldName: string): boolean {
@@ -196,30 +189,6 @@ function mergeCatalogAcroForm(
   pushObj(rootObjNum, updatedRoot);
 }
 
-function buildIncrementalXref(
-  entries: readonly { objNum: number; offset: number }[],
-  generations: ReadonlyMap<number, number>,
-  size: number,
-  rootObjNum: number,
-  prevXref: number,
-  xrefOffset: number,
-  extra: string,
-): Uint8Array {
-  const lines = ["xref"];
-  for (const entry of entries) {
-    const gen = String(generations.get(entry.objNum) ?? 0).padStart(5, "0");
-    lines.push(`${entry.objNum} 1`, `${String(entry.offset).padStart(10, "0")} ${gen} n `);
-  }
-  lines.push(
-    "trailer",
-    `<< /Size ${size} /Root ${xrefReference(rootObjNum, generations)} /Prev ${prevXref}${extra} >>`,
-    "startxref",
-    String(xrefOffset),
-    "%%EOF\n",
-  );
-  return encodeRawLatin1(lines.join("\n"));
-}
-
 function validateDraftsAndGroupRadios(
   drafts: readonly FormFieldDraft[],
   pageCount: number,
@@ -345,17 +314,8 @@ export function appendAcroFormFieldsToPdf(
       "appendAcroFormFieldsToPdf cannot incrementally update an encrypted PDF; decrypt the document first.",
     );
   }
-  const idEntry = [...latin1.matchAll(/\/ID\s*(\[[^\]]*\])/g)].at(-1)?.[1] ?? null;
-  const trailer = latin1.slice(Math.max(0, latin1.lastIndexOf("trailer")));
-  const root = /\/Root\s+(\d+)\s+\d+\s+R/;
-  const rootObjNum = Number.parseInt((root.exec(trailer) ?? root.exec(latin1))?.[1] ?? "1", 10);
-  assertPdfObjectNumber(rootObjNum);
-  const prevXref =
-    Number.parseInt([...latin1.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1] ?? "0", 10) || 0;
-  const { objMap, generations, maxId } = parseLatestObjectMap(pdfBytes);
-  const info = Number(/\/Info\s+(\d+)\s+\d+\s+R/.exec(trailer)?.[1]);
-  let extra = idEntry ? ` /ID ${idEntry}` : "";
-  if (objMap.has(info)) extra += ` /Info ${xrefReference(info, generations)}`;
+  const { objects, rootObjNum, generations, size, trailer } = readIncrementalSource(pdfBytes);
+  const objMap = new Map(objects.map((obj) => [obj.objectNumber, decodeRawLatin1(obj.bodyBytes)]));
   const rootBody = objMap.get(rootObjNum);
   if (!rootBody) {
     throw new VellumError(
@@ -363,11 +323,11 @@ export function appendAcroFormFieldsToPdf(
       "Cannot add form fields: catalog object is not directly accessible (compressed /ObjStm).",
     );
   }
-  let nextObjNum = maxId + 1;
+  let nextObjNum = size;
   const pageObjNums = resolveOrderedPageObjNums(rootObjNum, objMap);
   const chunks: Uint8Array[] = [pdfBytes];
   let cursor = pdfBytes.byteLength;
-  const entries: Array<{ objNum: number; offset: number }> = [];
+  const offsets = new Map<number, number>();
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
     chunks.push(encodeRawLatin1("\n"));
     cursor += 1;
@@ -376,7 +336,7 @@ export function appendAcroFormFieldsToPdf(
     assertPdfObjectNumber(objNum);
     const gen = generations.get(objNum) ?? 0;
     const raw = encodeRawLatin1(`${objNum} ${gen} obj\n${body}\nendobj\n`);
-    entries.push({ objNum, offset: cursor });
+    offsets.set(objNum, cursor);
     chunks.push(raw);
     cursor += raw.byteLength;
   };
@@ -390,8 +350,6 @@ export function appendAcroFormFieldsToPdf(
     pushObj,
   );
   mergeCatalogAcroForm(rootBody, fieldRefs, objMap, pushObj, rootObjNum);
-  chunks.push(
-    buildIncrementalXref(entries, generations, nextObjNum, rootObjNum, prevXref, cursor, extra),
-  );
+  chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
   return concatBytes(chunks);
 }

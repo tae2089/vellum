@@ -346,8 +346,14 @@ Each call accepts 65,536 `bfrange` rows and 1,048,576 total entries after expand
 
 Both optimizers, PDF/A conversions, color conversion and transparency flattening resolve the active cross-reference entries before writing ordinary objects. The result can be larger than the compressed original. PDF/UA tagging and font embedding append updates and keep the original revision. Unsupported stream filters, incomplete indexes or an unresolved catalog stop the operation with `PAGE_OPERATION_FAILED`. Existing size and object number limits still apply.
 
-XFA field conversion requires ordinary objects. A document with no readable XFA fields keeps its original bytes and returns a warning. When fields are present and a compressed rewrite would be required, conversion stops. The existing restrictions on editing, signing, sanitizing and encrypting compressed PDFs are unchanged.
+XFA field conversion requires ordinary objects. A document with no readable XFA fields keeps its original bytes and returns a warning. When fields are present and a compressed rewrite would be required, conversion stops. Existing restrictions on sanitizing and encrypting compressed PDFs still apply.
 
 ### Document information after PDF conversion (#1163)
 
 Transparency flattening, color conversion, PDF/A-2b and PDF/A-3b conversion, tagging and font embedding retain an existing `/Info` reference and both `/ID` values in the output trailer. The title and author can therefore be visible in a shared copy. These paths do not create a missing information dictionary or ID pair. A PDF/A title option controls the generated XMP metadata. Explicit metadata removal through `sanitizePdfDocument` remains separate.
+
+### Document information after PDF edits (#1443)
+
+Adding form fields, signing, appending DSS data, exporting searchable text, saving layer visibility, editing XFA data and converting XFA fields preserve the original title and author through a valid `/Info` reference in the final trailer. The reference can come from an earlier revision. Page labels and XFA data edits still refresh the second document ID. Check the document information before sharing edited copies.
+
+Incremental form, signature, DSS and OCR writers can now address objects from supported cross-reference and object streams. The original revision stays in the file. Incomplete stream indexes stop the edit. Page label edits and XFA conversion still require ordinary objects.

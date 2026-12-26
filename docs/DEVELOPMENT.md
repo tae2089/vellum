@@ -288,3 +288,7 @@ pnpm exec playwright test tests/e2e/pdf-rewrite-streams.spec.ts tests/e2e/pdf-co
 첫 검사는 원본과 SDK의 9개 저장본을 [pikepdf](https://pikepdf.readthedocs.io/en/latest/api/main.html#pikepdf.Pdf.open)에서 `attempt_recovery=False`로 읽습니다. 각 문서의 쪽 수, 제목 순서, 크기, 글꼴 참조, 구문, 제목, 작성자, 문서 정보 참조와 식별자 두 개를 검사하며 한 건이라도 실패하면 종료 코드가 0이 아닙니다. 브라우저 검사는 PDFium Worker에서 같은 자료를 다시 열어 텍스트와 표시 결과를 비교합니다. 흑백 변환은 색 변경을 확인하고, 글꼴 포함은 합성 글꼴에 없는 문자의 윤곽 비교를 제외합니다. 이 검사는 PDF/A 또는 PDF/UA 인증을 제공하지 않습니다.
 
 문서 정보 검사는 합성 문서의 제목과 작성자, 식별자를 출력합니다. 실제 업무 문서를 사용하지 마세요. 첨부 파일이 있는 PDF/A-3b 결과는 첨부 바이트까지 대조합니다. 브라우저에서는 저장본을 PDFium으로 열고 마지막 트레일러를 검사합니다. 두 식별자가 다른 합성 사본도 사용해 두 번째 값을 첫 번째 값으로 잘못 복제하는 경우를 구분합니다.
+
+### PDF 편집 후 문서 정보 확인 (#1443)
+
+저장소 루트에서 `pnpm exec vitest run packages/core/tests/pdf-edit-metadata.test.ts`와 빌드 후 `pnpm exec playwright test tests/e2e/pdf-edit-metadata.spec.ts`를 실행합니다. PDFium은 이전 저장본의 제목을 읽을 수도 있으므로 마지막 트레일러의 `/Info` 번호와 세대를 별도로 검사합니다. 양식·서명·OCR·XFA 변환과 쪽 레이블 저장은 편집 결과까지 다시 읽습니다. 서명 필드는 모의 콜백으로 저장하며 인증서의 유효성을 검사하지 않습니다.

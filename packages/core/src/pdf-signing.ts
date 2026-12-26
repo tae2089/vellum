@@ -1,9 +1,10 @@
 import { VellumError } from "./errors.js";
+import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { decodePdfStringBytes, findBalancedDictRange } from "./pdf-dict-strip.js";
 import {
   hasTrailerEncryptEntry,
-  parseIndirectObjects,
+  type parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -64,14 +65,6 @@ function encodePdfTextString(value: string): string {
 
 function formatPdfDate(date: Date): string {
   return `D:${date.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
-}
-
-function findPrevStartXref(text: string): number | null {
-  const matches = [...text.matchAll(/startxref\s+(\d+)/g)];
-  const last = matches[matches.length - 1]?.[1];
-  if (!last) return null;
-  const parsed = Number.parseInt(last, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function findTargetPageObject(
@@ -204,7 +197,7 @@ function appendSignatureStructureObjects(
   rootObjNum: number,
   widgetRef: string,
   allocObj: () => number,
-  pushObj: (num: number, raw: Uint8Array) => number,
+  pushBody: (num: number, body: string) => void,
 ): void {
   const pageText = decodeRawLatin1(pageObj.bodyBytes);
   const indirectAnnots = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageText)?.[1];
@@ -217,13 +210,10 @@ function appendSignatureStructureObjects(
       closePos >= 0
         ? `${arrText.slice(0, closePos).trimEnd()} ${widgetRef} ${arrText.slice(closePos)}`
         : `[${widgetRef}]`;
-    pushObj(annotsNum, encodeRawLatin1(`${annotsNum} 0 obj\n${updatedArr}\nendobj\n`));
+    pushBody(annotsNum, updatedArr);
   } else {
     const updatedPage = appendRefToArrayDict(pageText, "/Annots", widgetRef);
-    pushObj(
-      pageObj.objectNumber,
-      encodeRawLatin1(`${pageObj.objectNumber} 0 obj\n${updatedPage}\nendobj\n`),
-    );
+    pushBody(pageObj.objectNumber, updatedPage);
   }
   const res = updateCatalogWithAcroForm(
     decodeRawLatin1(catalogObj.bodyBytes),
@@ -231,13 +221,8 @@ function appendSignatureStructureObjects(
     objects,
     allocObj,
   );
-  if (res.extraObj) {
-    pushObj(
-      res.extraObj.num,
-      encodeRawLatin1(`${res.extraObj.num} 0 obj\n${res.extraObj.body}\nendobj\n`),
-    );
-  }
-  pushObj(rootObjNum, encodeRawLatin1(`${rootObjNum} 0 obj\n${res.catalogBody}\nendobj\n`));
+  if (res.extraObj) pushBody(res.extraObj.num, res.extraObj.body);
+  pushBody(rootObjNum, res.catalogBody);
 }
 
 /**
@@ -251,14 +236,11 @@ export async function signPdfBytes(
   options: PdfSignOptions,
 ): Promise<PdfSignResult> {
   validateSignInput(pdfBytes, options);
-  const objects = parseIndirectObjects(pdfBytes);
-  const trailerTail = decodeTrailerTail(pdfBytes);
-  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerTail);
-  if (objects.length === 0 || !rootMatch?.[1]) {
+  const { objects, rootObjNum, generations, fields, trailer, size } =
+    readIncrementalSource(pdfBytes);
+  if (objects.length === 0 || !fields.has("Root")) {
     throw new VellumError("UNSUPPORTED_FORMAT", "Cannot sign PDF without valid catalog root.");
   }
-
-  const rootObjNum = Number.parseInt(rootMatch[1].split(/\s+/)[0] ?? "1", 10);
   const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
   const pageObj = findTargetPageObject(objects, rootObjNum, options.pageIndex ?? 0);
   if (!catalogObj || !pageObj) {
@@ -267,12 +249,11 @@ export async function signPdfBytes(
       "Cannot sign PDF: catalog or target page is not directly accessible (compressed /ObjStm).",
     );
   }
-  let nextObjNum = objects.reduce((max, o) => Math.max(max, o.objectNumber), rootObjNum) + 1;
+  let nextObjNum = size;
   const allocObj = () => nextObjNum++;
   const sigObjNum = allocObj();
   const widgetObjNum = allocObj();
   const widgetRef = `${widgetObjNum} 0 R`;
-  const prevXref = findPrevStartXref(trailerTail);
   const fieldName = options.fieldName?.trim() || nextAvailableSignatureFieldName(objects);
   const placeholderBytes = Math.max(64, options.placeholderBytes ?? DEFAULT_PLACEHOLDER_BYTES);
   const placeholderHex = "0".repeat(placeholderBytes * 2);
@@ -286,7 +267,7 @@ export async function signPdfBytes(
     `/V ${sigObjNum} 0 R`,
     `/Rect [${rect.join(" ")}]`,
     "/F 132",
-    `/P ${pageObj.objectNumber} 0 R`,
+    `/P ${pageObj.objectNumber} ${pageObj.generationNumber} R`,
   ];
 
   const sigDictStr = buildSignatureDict(options, placeholderHex);
@@ -296,7 +277,7 @@ export async function signPdfBytes(
   );
 
   const chunks: Uint8Array[] = [pdfBytes];
-  const entries: Array<{ num: number; offset: number }> = [];
+  const offsets = new Map<number, number>();
   let cursor = pdfBytes.byteLength;
   if (pdfBytes.length > 0 && pdfBytes[pdfBytes.length - 1] !== 0x0a) {
     const nl = encodeRawLatin1("\n");
@@ -307,7 +288,7 @@ export async function signPdfBytes(
     const offset = cursor;
     chunks.push(raw);
     cursor += raw.byteLength;
-    entries.push({ num, offset });
+    offsets.set(num, offset);
     return offset;
   };
 
@@ -320,25 +301,13 @@ export async function signPdfBytes(
     rootObjNum,
     widgetRef,
     allocObj,
-    pushObj,
+    (num, body) => {
+      const gen = generations.get(num) ?? 0;
+      pushObj(num, encodeRawLatin1(`${num} ${gen} obj\n${body}\nendobj\n`));
+    },
   );
 
-  const xrefOffset = cursor;
-  const xrefLines = ["xref"];
-  for (const e of entries) {
-    xrefLines.push(`${e.num} 1`, `${String(e.offset).padStart(10, "0")} 00000 n `);
-  }
-  const prevPart = prevXref !== null ? `/Prev ${prevXref} ` : "";
-  const idMatch = /\/ID\s*(\[[^\]]*\])/.exec(trailerTail);
-  const idPart = idMatch?.[1] ? `/ID ${idMatch[1]} ` : "";
-  xrefLines.push(
-    "trailer",
-    `<< /Size ${nextObjNum} /Root ${rootMatch[1]} ${prevPart}${idPart}>>`,
-    "startxref",
-    String(xrefOffset),
-    "%%EOF\n",
-  );
-  chunks.push(encodeRawLatin1(xrefLines.join("\n")));
+  chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
 
   const out = concatBytes(chunks);
   const sigHeaderLen = encodeRawLatin1(`${sigObjNum} 0 obj\n`).byteLength;
