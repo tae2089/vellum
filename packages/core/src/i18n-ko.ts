@@ -19,6 +19,7 @@ export const koMessages: VellumMessages = {
     INVALID_REGEX: "정규식 문법이 올바르지 않습니다.",
     REGEX_LIMIT_EXCEEDED: regexLimitExceeded,
     SEARCH_FAILED: "검색에 실패했습니다.",
+    COPY_FAILED: "문서 전체의 텍스트를 복사하지 못했습니다. 다시 시도해 주세요.",
     ANNOTATION_FAILED: "주석 작업을 처리하지 못했습니다.",
     XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
     PAGE_OPERATION_FAILED: "페이지 편집 또는 저장 작업을 처리하지 못했습니다.",

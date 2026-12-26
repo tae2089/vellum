@@ -13,7 +13,9 @@ import {
 } from "@vellum/core";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
+import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import { bindDocumentSelection } from "./document-selection.js";
 import { formatLoadErrorNotice, type LoadFailure } from "./load-failure.js";
 import type { SearchController } from "./search-controller.js";
 import type { UiCustomizationRegistry } from "./ui-customization.js";
@@ -229,19 +231,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
 
 /** Convenience wrapper binding element lifecycle methods into `createHostShellActions`. */
 export function wireViewerElement(
-  el: EventTarget & {
-    renderRoot: DocumentFragment | HTMLElement;
-    locale: VellumLocale;
-    loadDocument(s: DocumentSource, o?: LoadDocumentOptions): Promise<void>;
-    mergeDocument(s: DocumentSource): Promise<void>;
-    extractPages(i: number[]): Promise<Uint8Array>;
-    saveDocument(o?: SaveDocumentOptions): Promise<Uint8Array>;
-    exportXfdf(): Promise<string>;
-    importXfdf(x: string): Promise<number>;
-    applyRedactions(): Promise<RedactionResult>;
-    goToPage(p: number): void;
-    requestUpdate(): void;
-  },
+  el: VellumViewerElement,
   get: {
     renderer: ViewportRenderController;
     search: SearchController;
@@ -260,6 +250,7 @@ export function wireViewerElement(
     emitMutation(p: Promise<unknown>): void;
   },
 ): ViewerShellActions {
+  bindDocumentSelection(el, get.renderer.pageTexts);
   return createHostShellActions({
     el,
     getEngine: get.engine,

@@ -314,7 +314,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             })
           : nothing
       }
-      <main class="viewport view-${props.viewMode}" part="viewport"
+      <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderViewerViewport({
           viewerState: st,

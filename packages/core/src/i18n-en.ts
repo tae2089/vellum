@@ -19,6 +19,7 @@ export const enMessages: VellumMessages = {
     INVALID_REGEX: "Invalid regular expression.",
     REGEX_LIMIT_EXCEEDED: regexLimitExceeded,
     SEARCH_FAILED: "Search failed.",
+    COPY_FAILED: "Could not copy all the text in the document. Please try again.",
     ANNOTATION_FAILED: "Failed to process annotation operation.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
     PAGE_OPERATION_FAILED: "Failed to complete page operation or save PDF.",
