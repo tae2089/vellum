@@ -102,9 +102,11 @@ function computePreservedMatrix(
   pdfium: PdfiumImageEditBindings,
   obj: number,
   newBox: { left: number; bottom: number; right: number; top: number },
-): [number, number, number, number, number, number] {
-  const newW = Math.max(1, newBox.right - newBox.left);
-  const newH = Math.max(1, newBox.top - newBox.bottom);
+): [number, number, number, number, number, number] | null {
+  const newW = newBox.right - newBox.left;
+  const newH = newBox.top - newBox.bottom;
+  // PDFium's device projection can collapse a subpixel interval to a single point.
+  if (!Number.isFinite(newW) || !Number.isFinite(newH) || newW <= 0 || newH <= 0) return null;
   if (typeof pdfium._FPDFPageObj_GetMatrix !== "function") {
     return [newW, 0, 0, newH, newBox.left, newBox.bottom];
   }
@@ -163,6 +165,10 @@ export function transformPageImageObject(
   pageWidth: number,
   pageHeight: number,
 ): boolean {
+  if (!targetRect) return false;
+  const { left, top, width, height } = targetRect;
+  // Validate before projection, which orders the corners even for negative dimensions.
+  if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return false;
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return false;
   try {
@@ -171,10 +177,11 @@ export function transformPageImageObject(
     const newBox = normalizedRectToPdfBox(
       pdfium,
       page,
-      { x: targetRect.left, y: targetRect.top, width: targetRect.width, height: targetRect.height },
+      { x: left, y: top, width, height },
       { width: pageWidth, height: pageHeight },
     );
     const mat = computePreservedMatrix(pdfium, obj, newBox);
+    if (!mat?.every(Number.isFinite)) return false;
 
     if (pdfium._FPDFImageObj_SetMatrix) {
       const ok = pdfium._FPDFImageObj_SetMatrix(obj, ...mat) !== 0;

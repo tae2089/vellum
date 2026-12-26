@@ -326,5 +326,12 @@ export const enMessages: VellumMessages = {
     contentEditApplyText: "Apply Text",
     contentEditSingleLineNotice:
       "Replacing one text object ignores the line breaks in the preview. Text is saved on one line and may be clipped at the page edge. The host app must lay out multiple lines.",
+    contentEditImageLeft: "Left",
+    contentEditImageTop: "Top",
+    contentEditImageWidth: "Width",
+    contentEditImageHeight: "Height",
+    contentEditImageInvalid:
+      "Enter valid numbers for the position and size. Width and height must be greater than 0.",
+    contentEditApplyImage: "Apply Image",
   },
 };
