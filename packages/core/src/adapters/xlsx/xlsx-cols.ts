@@ -4,6 +4,7 @@ import { XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS } from "../offi
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
 import type {
+  XlsxBandStyle,
   XlsxCell,
   XlsxCellRawType,
   XlsxColHiddenRange,
@@ -150,6 +151,11 @@ export function pickCellStyleProps(
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
+        vertAlign?: "top" | "center" | "bottom";
+        textRotation?: number;
+        indent?: number;
+        shrinkToFit?: boolean;
+        fontVertAlign?: "superscript" | "subscript";
         borders?: XlsxCell["borders"];
       }
     | undefined,
@@ -165,6 +171,11 @@ export function pickCellStyleProps(
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
     ...(style.align ? { align: style.align } : {}),
+    ...(style.vertAlign ? { vertAlign: style.vertAlign } : {}),
+    ...(style.textRotation ? { textRotation: style.textRotation } : {}),
+    ...(style.indent ? { indent: style.indent } : {}),
+    ...(style.shrinkToFit ? { shrinkToFit: true } : {}),
+    ...(style.fontVertAlign ? { fontVertAlign: style.fontVertAlign } : {}),
     ...(style.borders ? { borders: style.borders } : {}),
   };
 }
@@ -252,17 +263,65 @@ function recordHiddenColRange(
   return maxCol - minCol + 1;
 }
 
-export function parseColMeta(xml: string): {
+export function toBandStyle(
+  xf: { fill?: string; borders?: XlsxCell["borders"] } | undefined,
+): XlsxBandStyle | undefined {
+  if (!xf?.fill && !xf?.borders) return undefined;
+  return { ...(xf.fill ? { fill: xf.fill } : {}), ...(xf.borders ? { borders: xf.borders } : {}) };
+}
+
+/** Resolves row-over-column band style (fill/borders) for missing cells (#1730). */
+export function resolveXlsxBandStyle(
+  sheet: XlsxSheet,
+  row: number,
+  col: number,
+): XlsxBandStyle | undefined {
+  const rowStyle = sheet.rowStyles?.get(row);
+  if (rowStyle) return rowStyle;
+  const colStyle = sheet.colStyles?.get(col);
+  if (colStyle) return colStyle;
+  for (const r of sheet.colStyleRanges ?? []) {
+    if (col >= r.minCol && col <= r.maxCol) return r.style;
+  }
+  return undefined;
+}
+
+function recordColBandStyle(
+  min: number,
+  max: number,
+  styleAttr: string | null,
+  xfs: ReadonlyArray<{ fill?: string; borders?: XlsxCell["borders"] }>,
+  colStyles: Map<number, XlsxBandStyle>,
+  colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>,
+): void {
+  const sIdx = Number.parseInt(styleAttr ?? "-1", 10);
+  const band = sIdx >= 0 ? toBandStyle(xfs[sIdx]) : undefined;
+  if (!band) return;
+  if (max - min <= 64) {
+    for (let i = min - 1; i <= max - 1; i++) colStyles.set(i, band);
+  } else {
+    colStyleRanges.push({ minCol: min - 1, maxCol: max - 1, style: band });
+  }
+}
+
+export function parseColMeta(
+  xml: string,
+  xfs: ReadonlyArray<{ fill?: string; borders?: XlsxCell["borders"] }> = [],
+): {
   widths: Map<number, number>;
   widthRanges: XlsxColWidthRange[];
   hiddenCols: Set<number>;
   hiddenRanges: XlsxColHiddenRange[];
   hiddenColCount: number;
+  colStyles: Map<number, XlsxBandStyle>;
+  colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
 } {
   const widths = new Map<number, number>();
   const widthRanges: XlsxColWidthRange[] = [];
   const hiddenCols = new Set<number>();
   const hiddenRanges: XlsxColHiddenRange[] = [];
+  const colStyles = new Map<number, XlsxBandStyle>();
+  const colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }> = [];
   let hiddenColCount = 0;
 
   for (const col of matchTagBlocks(xml, "col")) {
@@ -278,8 +337,34 @@ export function parseColMeta(xml: string): {
     } else if (w > 0) {
       recordColWidthRange(min - 1, max - 1, w, widths, widthRanges);
     }
+    recordColBandStyle(min, max, getXmlAttr(col.header, "style"), xfs, colStyles, colStyleRanges);
   }
-  return { widths, widthRanges, hiddenCols, hiddenRanges, hiddenColCount };
+  return {
+    widths,
+    widthRanges,
+    hiddenCols,
+    hiddenRanges,
+    hiddenColCount,
+    colStyles,
+    colStyleRanges,
+  };
+}
+
+export function parseSheetViewFlags(xml: string): {
+  showGridLines?: boolean;
+  showRowColHeaders?: boolean;
+  rightToLeft?: boolean;
+} {
+  const view = matchTagBlocks(xml, "sheetView")[0];
+  if (!view) return {};
+  const gl = getXmlAttr(view.header, "showGridLines")?.toLowerCase();
+  const hdr = getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase();
+  const rtl = getXmlAttr(view.header, "rightToLeft")?.toLowerCase();
+  return {
+    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
+    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
+    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
+  };
 }
 
 export function parseSheetMerges(
