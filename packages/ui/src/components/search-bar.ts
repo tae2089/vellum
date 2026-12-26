@@ -24,7 +24,7 @@ export interface SearchBarProps {
   onSubmitSearch: () => void;
   onNext: () => void;
   onPrev: () => void;
-  onRedactMatches: () => void;
+  onRedactMatches: (trigger: HTMLButtonElement) => void;
   onClose: () => void;
 }
 
@@ -98,7 +98,7 @@ export function renderSearchBar(props: SearchBarProps): TemplateResult {
           class="danger-btn"
           data-action="redact-matches"
           ?disabled=${total === 0 || Boolean(props.errorCode) || Boolean(props.readOnly)}
-          @click=${props.onRedactMatches}
+          @click=${(event: MouseEvent) => props.onRedactMatches(event.currentTarget as HTMLButtonElement)}
         >
           ${messages.redactAllMatches}
         </button>

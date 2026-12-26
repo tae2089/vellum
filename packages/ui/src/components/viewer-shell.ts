@@ -88,7 +88,7 @@ export interface ViewerShellProps {
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
-  onDeletePage: (pageIndex: number) => void;
+  onDeletePage: (pageIndex: number, trigger: HTMLButtonElement) => void;
   onExtractPage: (pageIndex: number) => void;
   onZoomChange: (delta: number) => void;
   onFitWidth: () => void;
@@ -103,7 +103,7 @@ export interface ViewerShellProps {
   onSearchSubmit: () => void;
   onSearchNext: () => void;
   onSearchPrev: () => void;
-  onRedactMatches: () => void;
+  onRedactMatches: (trigger: HTMLButtonElement) => void;
   onSearchClose: () => void;
   onSelectTool: (tool: AnnotationTool) => void;
   onStampPresetChange: (preset: StampPreset) => void;

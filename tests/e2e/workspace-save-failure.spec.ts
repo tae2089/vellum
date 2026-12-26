@@ -2,6 +2,7 @@ import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { mountWorkspace } from "./mount-workspace";
 import { replaceDocument } from "./replace-document";
 
@@ -90,6 +91,7 @@ async function redactSampleText(viewer: Locator) {
   await input.press("Enter");
   await expect(search.getByRole("status")).toHaveText("1 / 1");
   await search.locator('[data-action="redact-matches"]').click();
+  await confirmViewerAction(viewer);
   // Applying the redaction clears the previous search after the Worker finishes.
   await expect(input).toHaveValue("");
   await input.fill("다람쥐");
@@ -137,6 +139,7 @@ for (const edit of ["redaction", "page deletion"] as const) {
       await redactSampleText(viewer);
     } else {
       await viewer.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+      await confirmViewerAction(viewer);
       await expect(viewer.locator(".page-input + span")).toHaveText("/ 1");
       await expect(viewer.locator('.page-slot[data-page="0"] .text-layer')).toContainText(
         "2페이지",

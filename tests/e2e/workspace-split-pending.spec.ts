@@ -1,6 +1,7 @@
 import { expect, type Locator, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { mountWorkspace } from "./mount-workspace";
 import { replaceDocument } from "./replace-document";
 
@@ -53,6 +54,7 @@ test("primary edits survive leaving a tab while its first secondary copy is stil
     await expect.poll(() => gate.evaluate(({ waiting }) => waiting)).toBe(true);
     await expectPdf(secondary, 2, 1);
     await primary.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+    await confirmViewerAction(primary);
     await expectPdf(primary, 1, 2);
     await ws.locator('[data-action="add-tab"]').click();
     await expect(primary.locator(".empty-state")).toBeVisible();
@@ -69,6 +71,7 @@ test("primary edits survive leaving a tab while its first secondary copy is stil
   if (!blankId || blankId === originalId) throw new Error("Missing blank tab ID");
   await expectPdf(secondary, 2, 1);
   await secondary.locator('[data-thumb-page="1"] [data-page-action="delete"]').click();
+  await confirmViewerAction(secondary);
   await expectPdf(secondary, 1, 1);
   await ws.locator('[data-action="toggle-split"]').click();
   await expect(secondary).toHaveCount(0);

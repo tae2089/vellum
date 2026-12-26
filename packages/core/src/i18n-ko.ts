@@ -244,8 +244,11 @@ export const koMessages: VellumMessages = {
     passwordMismatchError: "비밀번호가 서로 일치하지 않습니다.",
     passwordTooShortError: "비밀번호가 비어 있거나 너무 짧습니다.",
     deletePageConfirmTitle: "페이지 삭제 확인",
+    deletePageConfirmMessage: "{page}쪽을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     bulkReviewConfirmTitle: "변경 사항 일괄 처리 확인",
     bulkRedactionConfirmTitle: "검색 결과 일괄 영구 삭제 확인",
+    bulkRedactionConfirmMessage:
+      "총 {pages}쪽에 있는 검색 결과 {count}건을 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     confirmAction: "확인",
     annotationLimitExceeded: "주석 수, 이미지 합계 또는 XFDF 크기 상한을 초과했습니다.",
     sigYes: "예",

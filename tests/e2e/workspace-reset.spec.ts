@@ -3,6 +3,7 @@ import type { DocumentSource } from "../../packages/core/src/types.js";
 import type { VellumWorkspaceElement } from "../../packages/ui/src/components/vellum-workspace.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { mountWorkspace } from "./mount-workspace";
 
 test.use({ viewport: { width: 1680, height: 900 } });
@@ -185,8 +186,10 @@ test("default and declined resets keep edits until the host accepts both panes a
   await split.click();
   await expectPages(secondary, "B");
   await secondary.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+  await confirmViewerAction(secondary);
   await expectPages(secondary, "B", 1, 2);
   await primary.locator('[data-thumb-page="1"] [data-page-action="delete"]').click();
+  await confirmViewerAction(primary);
   await expectPages(primary, "C", 1, 1);
   await annotate(primary, "primary-note");
   const originals = await tabs(ws);
@@ -280,6 +283,7 @@ test("a reconnect snapshot keeps the edited PDF unsaved until the host accepts i
   const { primary } = panes(ws);
   await openPdf(primary, "A");
   await primary.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+  await confirmViewerAction(primary);
   await expectPages(primary, "A", 1, 2);
   const [original] = await tabs(ws);
   const detached = await ws.evaluate(async (el) => {
@@ -353,6 +357,7 @@ test("explicit discard is local to one workspace and leaves the host File and st
   try {
     const retired = (await tabs(ws)).map(({ id }) => id);
     await primary.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+    await confirmViewerAction(primary);
     await expectPages(primary, "A", 1, 2);
     expect(await dirty(ws)).toBe(true);
     expect(await reset(ws)).toBe(false);
