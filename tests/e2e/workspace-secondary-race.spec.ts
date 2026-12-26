@@ -250,3 +250,18 @@ test("a tab selected before the first render loads in both newly mounted panes (
     await expect(pane.locator(".text-layer").first()).toContainText("Vellum Perf Page 1");
   }
 });
+
+test("closing during a different secondary tab's capture never reloads the primary (#1383)", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  const ws = page.locator("vellum-workspace");
+  const left = ws.locator('vellum-viewer[data-pane="primary"]');
+  await ws.evaluate((el) => {
+    const workspace = el as VellumWorkspaceElement;
+    workspace.selectSecondaryTab(workspace.getActiveTabId());
+    workspace.splitMode = false;
+  });
+  await expect(ws.locator('vellum-viewer[data-pane="secondary"]')).toHaveCount(0);
+  await expectDocument(left, c);
+});

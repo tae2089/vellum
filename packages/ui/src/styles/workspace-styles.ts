@@ -81,6 +81,32 @@ export const workspaceStyles = css`
     border-color: #2563eb;
     color: #ffffff;
   }
+  .workspace-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    background: #fffbeb;
+    color: #78350f;
+    border-bottom: 1px solid #fcd34d;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  :host([theme="dark"]) .workspace-notice {
+    background: #422006;
+    color: #fef3c7;
+    border-color: #92400e;
+  }
+  .workspace-notice strong {
+    max-width: 25%;
+    flex-shrink: 0;
+  }
+  .workspace-notice button {
+    margin-left: auto;
+    font-size: 16px;
+    line-height: 1;
+  }
   .panes {
     flex: 1;
     display: grid;

@@ -266,6 +266,12 @@ export const enMessages: VellumMessages = {
     workspaceSecondaryTabLabel: "Secondary pane tab",
     workspaceDefaultTab: "Document",
     workspaceCloseTab: "Close",
+    workspaceSaveFailed:
+      "Could not preserve edits in this tab. Please try again before closing the document.",
+    workspaceAnnotationsFailed: "Could not preserve annotations in this tab. Please try again.",
+    workspaceRestoreIncomplete:
+      "Editing is paused because some annotations could not be restored. Please switch to another tab and then return to this one.",
+    workspaceSourceFailed: "Could not keep a copy of the document in this tab. Please try again.",
     contentEditOverlayLabel: "Content Edit Overlay",
     contentEditTextLabel: "Edit text content",
     contentEditApplyText: "Apply Text",

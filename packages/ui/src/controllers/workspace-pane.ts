@@ -4,6 +4,7 @@ import type { WorkspaceTab } from "./workspace-state.js";
 import {
   captureTabSnapshot,
   restorePaneDocument,
+  type WorkspaceProblem,
   type WorkspaceTabSnapshot,
 } from "./workspace-tab-snapshot.js";
 
@@ -18,12 +19,25 @@ type Binding = {
 /** Selection changes immediately. Ownership follows once the document and annotations are ready. */
 export class WorkspacePane {
   private owner: Binding | null = null;
-  private pending: Promise<WorkspaceTabSnapshot> | null = null;
+  private pending: Promise<boolean> | null = null;
+  private readonly blocked = new WeakSet<VellumViewerElement>();
+
+  get saving(): Promise<boolean> | null {
+    return this.pending;
+  }
+
+  private allowEditing(viewer: VellumViewerElement): void {
+    if (this.blocked.delete(viewer)) viewer.inert = false;
+  }
   private generation = 0;
   private previousRequest = -1;
   private automaticRequest = -1;
 
-  constructor(private target = "") {}
+  constructor(
+    private target = "",
+    private readonly report?: (tabId: string, problem: WorkspaceProblem) => void,
+    private readonly stay?: (tabId: string) => boolean,
+  ) {}
 
   select(tabId: string, viewer: VellumViewerElement | null): () => boolean {
     this.target = tabId;
@@ -47,6 +61,7 @@ export class WorkspacePane {
     )
       return false;
     this.generation++;
+    this.allowEditing(viewer);
     this.owner = { viewer, tabId, source, mirrored: false };
     return true;
   }
@@ -67,12 +82,27 @@ export class WorkspacePane {
     if (!viewer || !tab || !this.owns(viewer, tab.id)) return false;
     // An untouched secondary copy must never replace newer edits in the primary pane.
     if ((this.owner?.mirrored || activeId === tab.id) && !viewer.hasEdits()) return false;
-    const snap = captureTabSnapshot(viewer, viewer.getLastLoadedSource(), tab.title);
-    sources.set(tab.id, snap);
-    this.pending = snap;
-    void snap.then(() => {
-      if (this.pending === snap) this.pending = null;
+    const owner = this.owner;
+    const request = viewer.getLoadEpoch();
+    const snap = captureTabSnapshot(viewer, viewer.getLastLoadedSource(), tab.title, (problem) => {
+      if (sources.get(tab.id) === snap) this.report?.(tab.id, problem);
     });
+    sources.set(tab.id, snap);
+    const pending = snap.then((saved) => {
+      if (this.pending === pending) this.pending = null;
+      if (!saved.incomplete) return true;
+      // Leave the live worker intact on failure. A later direct load takes priority.
+      if (
+        sources.get(tab.id) === snap &&
+        viewer.getLoadEpoch() === request &&
+        this.stay?.(tab.id)
+      ) {
+        this.select(tab.id, viewer);
+        this.owner = owner;
+      }
+      return false;
+    });
+    this.pending = pending;
     return true;
   }
 
@@ -90,6 +120,7 @@ export class WorkspacePane {
     if (!current()) return;
     if (clear) {
       if (viewer.getLoadEpoch() !== this.previousRequest) return;
+      this.allowEditing(viewer);
       viewer.clearDocument();
     }
     let binding: Binding | null = null;
@@ -104,6 +135,14 @@ export class WorkspacePane {
         (source, mirrored) => {
           this.automaticRequest = viewer.getLoadEpoch() + 1;
           binding = { viewer, tabId: tab.id, source, mirrored };
+        },
+        (problem) => {
+          if (!current()) return;
+          if (problem === "restore-annotations") {
+            this.blocked.add(viewer);
+            viewer.inert = true;
+          }
+          this.report?.(tab.id, problem);
         },
       );
       if (current() && restored && viewer.getLoadEpoch() === this.automaticRequest) {
