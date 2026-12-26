@@ -1,3 +1,4 @@
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
@@ -186,16 +187,21 @@ function lookupMediaBytes(
   return undefined;
 }
 
-/** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
-export async function drawSheetImages(
-  ctx: CanvasRenderingContext2D,
+interface SheetImage {
+  bounds: NonNullable<ReturnType<typeof resolveAnchorBounds>>;
+  mediaPath: string;
+  bitmap: ImageBitmap | null;
+}
+
+/** Decode before drawing so a suspended render never holds canvas state across documents. */
+export async function prepareSheetImages(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   media: Map<string, Uint8Array> | undefined,
   cache: Map<string, ImageBitmap | null>,
-): Promise<void> {
-  if (!sheet.images?.length) return;
-  for (const img of sheet.images) {
+): Promise<SheetImage[]> {
+  const images: SheetImage[] = [];
+  for (const img of sheet.images ?? []) {
     const bounds = resolveAnchorBounds(img, layout, 24, 24);
     if (!bounds) continue;
     const { bitmap } = await decodeOfficeImageBitmap(
@@ -203,16 +209,18 @@ export async function drawSheetImages(
       lookupMediaBytes(media, img.mediaPath),
       cache,
     );
+    if (OfficeBitmapCache.isDisposed(cache)) return [];
+    images.push({ bounds, mediaPath: img.mediaPath, bitmap });
+  }
+  return images;
+}
+
+/** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
+export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImage[]): void {
+  for (const { bounds, bitmap, mediaPath } of images) {
     if (bitmap) ctx.drawImage(bitmap, bounds.x, bounds.y, bounds.width, bounds.height);
     else
-      drawMissingImagePlaceholder(
-        ctx,
-        bounds.x,
-        bounds.y,
-        bounds.width,
-        bounds.height,
-        img.mediaPath,
-      );
+      drawMissingImagePlaceholder(ctx, bounds.x, bounds.y, bounds.width, bounds.height, mediaPath);
   }
 }
 

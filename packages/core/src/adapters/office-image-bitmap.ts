@@ -1,3 +1,5 @@
+import { OfficeBitmapCache } from "./office-bitmap-cache.js";
+
 function isEmfBytes(bytes: Uint8Array): boolean {
   return (
     bytes.length >= 44 &&
@@ -113,6 +115,7 @@ export async function decodeOfficeImageBitmap(
   raw: Uint8Array | undefined,
   cache: Map<string, ImageBitmap | null>,
 ): Promise<{ bitmap: ImageBitmap | null; error?: string }> {
+  if (OfficeBitmapCache.isDisposed(cache)) return { bitmap: null };
   if (cache.has(mediaPath)) {
     const cached = cache.get(mediaPath) ?? null;
     return cached
@@ -132,10 +135,10 @@ export async function decodeOfficeImageBitmap(
     const copy = new Uint8Array(raw.byteLength);
     copy.set(raw);
     const bitmap = await createImageBitmap(new Blob([copy], { type: mime }));
-    cache.set(mediaPath, bitmap);
-    return { bitmap };
+    return { bitmap: OfficeBitmapCache.store(cache, mediaPath, bitmap) };
   } catch (err) {
-    cache.set(mediaPath, null);
+    const cached = OfficeBitmapCache.store(cache, mediaPath, null);
+    if (cached) return { bitmap: cached };
     const msg = err instanceof Error ? err.message : String(err);
     return { bitmap: null, error: `Failed to decode image ${mediaPath}: ${msg}` };
   }

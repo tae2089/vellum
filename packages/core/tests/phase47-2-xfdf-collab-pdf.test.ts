@@ -7,6 +7,7 @@ import { enMessages } from "../src/i18n-en.js";
 import { koMessages } from "../src/i18n-ko.js";
 import type { PageInfo } from "../src/types.js";
 import { normalizeXfdfForPageSizes } from "../src/worker/annotation-store-xfdf-norm.js";
+import { PdfWorkerClient } from "../src/worker/worker-client.js";
 
 describe("Phase 47-2: XFDF, Collab, PDF adapter, and i18n fixes", () => {
   it("#1517 normalizes start, end, and callout attributes on rotated and CropBox pages", () => {
@@ -123,28 +124,27 @@ describe("Phase 47-2: XFDF, Collab, PDF adapter, and i18n fixes", () => {
     expect(res2).toEqual({ x: "import", y: "keep-y" });
   });
 
-  it("#1342 preserves loaded PDF state when opening a corrupted or cancelled password PDF fails", async () => {
+  it("#1342 preserves loaded PDF state when opening a corrupted or cancelled password PDF fails", async ({
+    onTestFinished,
+  }) => {
     const adapter = new PdfWasmDocumentAdapter();
     const validInfo = {
-      fileName: "good.pdf",
+      title: "good.pdf",
+      outline: [],
       mimeType: "application/pdf",
       pageCount: 1,
-      pages: [{ pageIndex: 0, width: 600, height: 800, rotation: 0 }],
+      pages: [{ pageIndex: 0, width: 600, height: 800, rotation: 0 as const }],
     };
     const saved = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+    onTestFinished(() => vi.restoreAllMocks());
+    vi.spyOn(PdfWorkerClient.prototype, "init").mockResolvedValue("ready");
     const open = vi
-      .fn()
+      .spyOn(PdfWorkerClient.prototype, "open")
       .mockResolvedValueOnce(validInfo)
       .mockRejectedValueOnce(new VellumError("DOCUMENT_OPEN_FAILED", "Corrupted PDF"))
       .mockRejectedValueOnce(new VellumError("INVALID_PASSWORD", "Password required"));
-    const mockWorker = {
-      init: vi.fn().mockResolvedValue(undefined),
-      open,
-      saveDocument: vi.fn().mockResolvedValue(saved),
-      search: vi.fn().mockResolvedValue({ query: "hi", matches: [] }),
-      dispose: vi.fn(),
-    };
-    (adapter as unknown as { workerClient: typeof mockWorker }).workerClient = mockWorker;
+    const save = vi.spyOn(PdfWorkerClient.prototype, "saveDocument").mockResolvedValue(saved);
+    vi.spyOn(PdfWorkerClient.prototype, "search").mockResolvedValue({ query: "hi", matches: [] });
 
     const src = (name: string) => ({
       fileName: name,
@@ -157,6 +157,7 @@ describe("Phase 47-2: XFDF, Collab, PDF adapter, and i18n fixes", () => {
     await expect(adapter.saveDocument()).resolves.toEqual(saved);
     await expect(adapter.load(src("locked.pdf"), {})).rejects.toThrow("Password required");
     await expect(adapter.saveDocument()).resolves.toEqual(saved);
+    expect(save.mock.contexts).toEqual([open.mock.contexts[0], open.mock.contexts[0]]);
     await expect(adapter.search("hi")).resolves.toEqual({ query: "hi", matches: [] });
   });
 

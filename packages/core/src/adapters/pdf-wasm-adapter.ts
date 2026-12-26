@@ -31,9 +31,12 @@ import {
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
 
+import { WorkerDocumentLoad } from "./worker-document-load.js";
+
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "pdf-wasm";
-  private readonly workerClient = new PdfWorkerClient();
+  private readonly requests = new WorkerDocumentLoad(() => new PdfWorkerClient());
+  private workerClient = new PdfWorkerClient();
   private readonly tileCache = new TileLruCache<Uint8ClampedArray<ArrayBuffer>>(64);
   private pages: PageInfo[] = [];
   private loaded = false;
@@ -95,55 +98,59 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    if (
-      options.requireCrossOriginIsolated &&
-      typeof self !== "undefined" &&
-      !self.crossOriginIsolated
-    ) {
-      throw new VellumError(
-        "COOP_COEP_MISSING",
-        "Vellum PDF WASM engine requires SharedArrayBuffer (crossOriginIsolated=true). " +
-          "Serve the page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.",
+    return this.open(options, async (worker, check) => {
+      if (
+        options.requireCrossOriginIsolated &&
+        typeof self !== "undefined" &&
+        !self.crossOriginIsolated
+      ) {
+        throw new VellumError(
+          "COOP_COEP_MISSING",
+          "Vellum PDF WASM engine requires SharedArrayBuffer (crossOriginIsolated=true). " +
+            "Serve the page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.",
+        );
+      }
+
+      const wasmBaseUrl = resolveSafeWasmBaseUrl(
+        options.assetsPath ?? "/vellum-assets",
+        options.allowedAssetOrigins,
       );
-    }
 
-    const wasmBaseUrl = resolveSafeWasmBaseUrl(
-      options.assetsPath ?? "/vellum-assets",
-      options.allowedAssetOrigins,
-    );
-
-    const loadTask = (async () => {
-      await this.workerClient.init(wasmBaseUrl);
-      const docInfo = await this.workerClient.open(
+      await worker.init(wasmBaseUrl);
+      check();
+      return worker.open(
         source.bytes,
         source.fileName,
         options.password,
         source.transferable === true,
       );
-      this.invalidateTiles();
-      this.pages = docInfo.pages;
-      this.loaded = true;
-      return docInfo;
-    })();
-    this.activeLoad = loadTask;
-    try {
-      return await loadTask;
-    } finally {
-      if (this.activeLoad === loadTask) this.activeLoad = null;
-    }
+    });
   }
 
   async loadProgressive(
     url: string,
     options: ProgressiveAdapterLoadOptions,
   ): Promise<DocumentInfo> {
-    const task = runPdfWasmProgressiveLoad(this.workerClient, url, options, (p) =>
-      resolveSafeWasmBaseUrl(p, options.allowedAssetOrigins),
-    ).then((docInfo) => {
+    return this.open(options, (worker, check) =>
+      runPdfWasmProgressiveLoad(
+        worker,
+        url,
+        options,
+        (p) => resolveSafeWasmBaseUrl(p, options.allowedAssetOrigins),
+        check,
+      ),
+    );
+  }
+
+  private async open(
+    options: EngineOptions,
+    read: (worker: PdfWorkerClient, check: () => void) => Promise<DocumentInfo>,
+  ) {
+    const task = this.requests.open(options, this.workerClient, read, (worker, info) => {
+      this.workerClient = worker;
       this.invalidateTiles();
-      this.pages = docInfo.pages;
+      this.pages = info.pages;
       this.loaded = true;
-      return docInfo;
     });
     this.activeLoad = task;
     try {
@@ -161,9 +168,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     options: RenderOptions,
   ): Promise<void> {
     if (this.activeLoad) await this.activeLoad.catch(() => undefined);
-    if (!this.loaded) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
+    this.ensureLoaded();
     const gen = this.docGeneration;
     const pageInfo = this.pages[pageIndex];
     if (!pageInfo) {
@@ -213,9 +218,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     pageIndex: number,
     options?: { signal?: AbortSignal },
   ): Promise<PageTextContent> {
-    if (!this.loaded) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
+    this.ensureLoaded();
     return this.workerClient.getPageText(pageIndex, {
       priority: "normal",
       signal: options?.signal,
@@ -224,9 +227,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
-    if (!this.loaded) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
+    this.ensureLoaded();
     return this.workerClient.search(query, options);
   }
 
@@ -275,36 +276,33 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     return this.workerClient.exportAnnotationsJson();
   }
 
-  async deletePage(pageIndex: number): Promise<DocumentInfo> {
+  private async editPages(
+    edit: (worker: PdfWorkerClient) => Promise<DocumentInfo>,
+  ): Promise<DocumentInfo> {
     this.ensureLoaded();
-    const docInfo = await this.workerClient.deletePage(pageIndex);
-    this.pages = docInfo.pages;
-    this.invalidateTiles();
+    const generation = this.requests.generation;
+    const docInfo = await edit(this.workerClient);
+    if (generation === this.requests.generation) {
+      this.pages = docInfo.pages;
+      this.invalidateTiles();
+    }
     return docInfo;
   }
 
-  async rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270): Promise<DocumentInfo> {
-    this.ensureLoaded();
-    const docInfo = await this.workerClient.rotatePage(pageIndex, deltaDegrees);
-    this.pages = docInfo.pages;
-    this.invalidateTiles();
-    return docInfo;
+  deletePage(pageIndex: number) {
+    return this.editPages((worker) => worker.deletePage(pageIndex));
   }
 
-  async movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    this.ensureLoaded();
-    const docInfo = await this.workerClient.movePage(fromIndex, toIndex);
-    this.pages = docInfo.pages;
-    this.invalidateTiles();
-    return docInfo;
+  rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270) {
+    return this.editPages((worker) => worker.rotatePage(pageIndex, deltaDegrees));
   }
 
-  async mergeDocument(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo> {
-    this.ensureLoaded();
-    const docInfo = await this.workerClient.mergeDocument(bytes, fileName);
-    this.pages = docInfo.pages;
-    this.invalidateTiles();
-    return docInfo;
+  movePage(fromIndex: number, toIndex: number) {
+    return this.editPages((worker) => worker.movePage(fromIndex, toIndex));
+  }
+
+  mergeDocument(bytes: Uint8Array, fileName?: string) {
+    return this.editPages((worker) => worker.mergeDocument(bytes, fileName));
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
@@ -382,7 +380,8 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.loaded = false;
     this.pages = [];
     this.invalidateTiles();
-    this.workerClient.dispose();
+    this.activeLoad = null;
+    this.requests.dispose(this.workerClient);
   }
 
   private ensureLoaded(): void {

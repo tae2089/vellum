@@ -14,7 +14,9 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { initOfficeWasmOffThread, parsePptxOffThread } from "../../worker/office-worker-client.js";
+import { AdapterLoad } from "../adapter-load.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildPptxSlideLinks } from "./pptx-links.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
@@ -33,9 +35,9 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private pres: PptxParsedPresentation | null = null;
   private slideTexts: SlideTextState[] = [];
   private slideLinks: PageLink[][] = [];
-  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
+  private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
-  private loadEpoch = 0;
+  private readonly loads = new AdapterLoad();
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -48,17 +50,19 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const epoch = ++this.loadEpoch;
+    const check = this.loads.begin(options);
     if (options.assetsPath) {
       void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
     }
     const pres = await parsePptxOffThread(source.bytes, source.fileName);
+    check();
     let mappedFont: string | undefined;
     if (options.customFontUrl) {
       const loaded = await this.fontLoader.loadFontsForDocument(
         ["sans-serif"],
         options.customFontUrl,
       );
+      check();
       mappedFont = loaded.familyMap.get("sans-serif");
     }
     const slideTexts = pres.slides.map((slide) =>
@@ -84,15 +88,14 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       })),
       ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
     };
-    if (epoch !== this.loadEpoch) {
-      return info;
-    }
-    for (const bmp of this.bitmapCache.values()) bmp?.close();
-    this.bitmapCache.clear();
-    this.pres = pres;
-    this.slideTexts = slideTexts;
-    this.slideLinks = slideLinks;
-    this.mappedFont = mappedFont;
+    check.commit(() => {
+      this.bitmapCache.dispose();
+      this.bitmapCache = new OfficeBitmapCache();
+      this.pres = pres;
+      this.slideTexts = slideTexts;
+      this.slideLinks = slideLinks;
+      this.mappedFont = mappedFont;
+    });
     return info;
   }
 
@@ -150,9 +153,9 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
-    this.loadEpoch += 1;
-    for (const bmp of this.bitmapCache.values()) bmp?.close();
-    this.bitmapCache.clear();
+    this.loads.invalidate();
+    this.bitmapCache.dispose();
+    this.bitmapCache = new OfficeBitmapCache();
     this.pres = null;
     this.slideTexts = [];
     this.slideLinks = [];

@@ -17,7 +17,9 @@ import {
   initOfficeWasmOffThread,
   parseAndLayoutDocxOffThread,
 } from "../../worker/office-worker-client.js";
+import { AdapterLoad } from "../adapter-load.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { isZipBuffer } from "../office-zip.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
@@ -52,6 +54,7 @@ function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
 
 export class DocxDocumentAdapter implements DocumentAdapter {
   readonly id = "docx";
+  private readonly loads = new AdapterLoad();
   private readonly fontLoader: WebFontLoader;
   private parsed: DocxParsedDocument | null = null;
   private pages: DocxLayoutPage[] = [];
@@ -59,7 +62,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   private fontFamilyMap = new Map<string, string>();
   private embeddedPdfFontBytes: Uint8Array | undefined;
   private disableBrowserFontSubstitution = false;
-  private readonly bitmapCache = new Map<string, ImageBitmap | null>();
+  private bitmapCache = new OfficeBitmapCache();
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -72,6 +75,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    const check = this.loads.begin(options);
     if (options.assetsPath) {
       void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
     }
@@ -79,24 +83,19 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       source.bytes,
       source.fileName,
     );
+    check();
     let nextFontMap = new Map<string, string>();
     let nextEmbeddedFont: Uint8Array | undefined;
     if (options.customFontUrl) {
       const families = collectDocxFontFamilies(parsed);
       const loaded = await this.fontLoader.loadFontsForDocument(families, options.customFontUrl);
+      check();
       nextFontMap = loaded.familyMap;
       nextEmbeddedFont = loaded.loadedAssets.find(
         (a) => a.format === "truetype" || a.entry.file.toLowerCase().endsWith(".ttf"),
       )?.bytes;
     }
-    // Commit only after parsing and font loading succeed so failed loads preserve the active doc (#923).
-    this.dispose();
-    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
-    this.fontFamilyMap = nextFontMap;
-    this.embeddedPdfFontBytes = nextEmbeddedFont;
-    this.parsed = parsed;
-    this.pages = pages;
-    this.commentAnnotations = parsed.comments.map((comment, idx) => ({
+    const comments: Annotation[] = parsed.comments.map((comment, idx) => ({
       id: `docx-comment-${comment.id}`,
       pageIndex: 0,
       rect: { x: 0.92, y: 0.08 + idx * 0.06, width: 0.04, height: 0.035 },
@@ -106,7 +105,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       kind: { type: "note", contents: comment.text },
     }));
 
-    return {
+    const info: DocumentInfo = {
       title: parsed.title,
       mimeType: DOCX_MIME,
       pageCount: pages.length,
@@ -119,6 +118,17 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       outline,
       ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
     };
+    // Keep the current document usable until the replacement is fully prepared.
+    check.commit(() => {
+      this.clearDocument();
+      this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+      this.fontFamilyMap = nextFontMap;
+      this.embeddedPdfFontBytes = nextEmbeddedFont;
+      this.parsed = parsed;
+      this.pages = pages;
+      this.commentAnnotations = comments;
+    });
+    return info;
   }
 
   async renderPage(
@@ -192,10 +202,13 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
-    for (const bitmap of this.bitmapCache.values()) {
-      bitmap?.close();
-    }
-    this.bitmapCache.clear();
+    this.loads.invalidate();
+    this.clearDocument();
+  }
+
+  private clearDocument(): void {
+    this.bitmapCache.dispose();
+    this.bitmapCache = new OfficeBitmapCache();
     this.parsed = null;
     this.pages = [];
     this.commentAnnotations = [];

@@ -25,6 +25,8 @@ import {
 } from "../worker/hwp-export-ops.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
 
+import { WorkerDocumentLoad } from "./worker-document-load.js";
+
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 export interface HwpWorkerClientLike {
@@ -50,6 +52,7 @@ async function rasterizeSvgToCanvas(
   canvas: HTMLCanvasElement,
   pageInfo: PageInfo,
   options: RenderOptions,
+  current: () => boolean,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
@@ -83,6 +86,7 @@ async function rasterizeSvgToCanvas(
       el.onerror = () => reject(new VellumError("RENDER_FAILED", "Failed to rasterize HWP SVG."));
       el.src = url;
     });
+    if (!current()) return;
     ctx.save();
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -99,7 +103,8 @@ async function rasterizeSvgToCanvas(
 
 export class HwpWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "hwp-wasm";
-  private readonly workerClient: HwpWorkerClientLike;
+  private workerClient: HwpWorkerClientLike;
+  private readonly requests: WorkerDocumentLoad<HwpWorkerClientLike>;
   private readonly fontLoader: WebFontLoader;
   private pages: PageInfo[] = [];
   private loaded = false;
@@ -107,10 +112,13 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   private disableBrowserFontSubstitution = false;
 
   constructor(
-    workerClient: HwpWorkerClientLike = new HwpWorkerClient(),
+    workerClient?: HwpWorkerClientLike,
     fontLoader: WebFontLoader = defaultWebFontLoader,
   ) {
-    this.workerClient = workerClient;
+    this.workerClient = workerClient ?? new HwpWorkerClient();
+    this.requests = new WorkerDocumentLoad<HwpWorkerClientLike>(
+      workerClient ? undefined : () => new HwpWorkerClient(),
+    );
     this.fontLoader = fontLoader;
   }
 
@@ -138,17 +146,26 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    const wasmBaseUrl = resolveSafeWasmBaseUrl(
-      options.assetsPath ?? "/vellum-assets",
-      options.allowedAssetOrigins,
+    return this.requests.open(
+      options,
+      this.workerClient,
+      async (worker, check) => {
+        const wasmBaseUrl = resolveSafeWasmBaseUrl(
+          options.assetsPath ?? "/vellum-assets",
+          options.allowedAssetOrigins,
+        );
+        await worker.init(wasmBaseUrl);
+        check();
+        return worker.open(source.bytes, source.fileName, options.password);
+      },
+      (worker, info) => {
+        this.workerClient = worker;
+        this.pages = info.pages;
+        this.customFontUrl = options.customFontUrl ?? null;
+        this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
+        this.loaded = true;
+      },
     );
-    await this.workerClient.init(wasmBaseUrl);
-    const docInfo = await this.workerClient.open(source.bytes, source.fileName, options.password);
-    this.pages = docInfo.pages;
-    this.customFontUrl = options.customFontUrl ?? null;
-    this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
-    this.loaded = true;
-    return docInfo;
   }
 
   async renderPage(
@@ -163,10 +180,17 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
+    const generation = this.requests.generation;
+    const current = () =>
+      generation === this.requests.generation &&
+      this.pages[pageIndex] === pageInfo &&
+      !options.signal?.aborted;
     let svg = await this.workerClient.renderPageSvg(pageIndex);
+    if (!current()) return;
     if (this.customFontUrl) {
       const families = extractSvgFontFamilies(svg);
       const loadedFonts = await this.fontLoader.loadFontsForDocument(families, this.customFontUrl);
+      if (!current()) return;
       if (loadedFonts.loadedAssets.length > 0) {
         svg = rewriteSvgWithWebFonts(
           svg,
@@ -176,7 +200,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         );
       }
     }
-    await rasterizeSvgToCanvas(svg, canvas, pageInfo, options);
+    await rasterizeSvgToCanvas(svg, canvas, pageInfo, options, current);
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -194,7 +218,9 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     if (!this.workerClient.applyEdit) {
       throw new VellumError("PAGE_OPERATION_FAILED", "HWP worker does not support editing.");
     }
+    const generation = this.requests.generation;
     const res = await this.workerClient.applyEdit(command);
+    if (generation !== this.requests.generation) return res;
     // Sync adapter's page table with worker runtime after edits grow/shrink page count (#1121).
     if (res.pages && res.pages.length > 0) {
       this.pages = res.pages;
@@ -235,7 +261,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     this.pages = [];
     this.customFontUrl = null;
     this.disableBrowserFontSubstitution = false;
-    this.workerClient.dispose();
+    this.requests.dispose(this.workerClient);
   }
 
   private ensureLoaded(): void {

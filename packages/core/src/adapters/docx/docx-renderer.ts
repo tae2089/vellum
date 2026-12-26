@@ -1,4 +1,5 @@
 import type { RenderOptions } from "../../types.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
@@ -293,6 +294,7 @@ export async function renderDocxPageToCanvas(
       bitmap: await getCachedBitmap(img.mediaPath, doc, bitmapCache),
     })),
   );
+  if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
 
   ctx.save();
   ctx.fillStyle = doc.pageBackground ?? "#ffffff";

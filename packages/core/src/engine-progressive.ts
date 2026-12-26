@@ -1,3 +1,4 @@
+import { progressiveOptions } from "./adapters/adapter-load.js";
 import {
   extractFileName,
   resolveDocumentSource,
@@ -52,16 +53,19 @@ export async function tryLoadProgressiveViaAdapter(
     | undefined;
   if (!adapter) return null;
   try {
-    const docInfo = await adapter.loadProgressive(urlStr, {
-      ...engineOpts,
-      password: loadOpts.password,
-      chunkSize: loadOpts.rangeChunkSize,
-      maxDocumentBytes: loadOpts.maxDocumentBytes ?? engineOpts.maxDocumentBytes,
-      headers: loadOpts.headers,
-      credentials: loadOpts.credentials,
-      signal: loadOpts.signal,
-      onProgress: loadOpts.onProgress,
-    });
+    const docInfo = await adapter.loadProgressive(
+      urlStr,
+      progressiveOptions(engineOpts, {
+        ...engineOpts,
+        password: loadOpts.password,
+        chunkSize: loadOpts.rangeChunkSize,
+        maxDocumentBytes: loadOpts.maxDocumentBytes ?? engineOpts.maxDocumentBytes,
+        headers: loadOpts.headers,
+        credentials: loadOpts.credentials,
+        signal: loadOpts.signal,
+        onProgress: loadOpts.onProgress,
+      }),
+    );
     return { adapter, docInfo };
   } catch (err) {
     if (loadOpts.signal?.aborted || isSizeLimitError(err)) throw err;
