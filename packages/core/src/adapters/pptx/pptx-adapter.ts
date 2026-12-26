@@ -59,7 +59,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       mappedFont = loaded.familyMap.get("sans-serif");
     }
     const slideTexts = pres.slides.map((slide) =>
-      buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt),
+      buildPptxSlideSpans(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
     );
     const info: DocumentInfo = {
       title: pres.title,

@@ -1,4 +1,16 @@
-import type { PptxRun, PptxTable, PptxTextBox } from "./pptx-types.js";
+import {
+  computeAlignedLineX,
+  distributeLinesIntoColumns,
+  resolveTextBoxFrame,
+} from "./pptx-text-styles.js";
+import type { PptxRun, PptxTextBox } from "./pptx-types.js";
+
+export type PptxTextMeasurer = (
+  text: string,
+  fontSize: number,
+  bold: boolean,
+  italic?: boolean,
+) => number;
 
 export interface PptxPositionedRun {
   text: string;
@@ -7,6 +19,10 @@ export interface PptxPositionedRun {
   fontSize: number;
   bold: boolean;
   italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  baseline?: number;
+  highlightColor?: string;
   color: string;
 }
 
@@ -17,6 +33,8 @@ export interface PptxLaidOutLine {
   height: number;
   runs: PptxPositionedRun[];
   text: string;
+  align?: PptxTextBox["paragraphs"][number]["align"];
+  justifyTargetWidth?: number;
   listMarker?: string;
   markerX?: number;
   softWrap?: boolean;
@@ -89,6 +107,7 @@ interface ParaWrapState {
   maxWidth: number;
   curSoftWrap: boolean;
   curDroppedSpace: boolean;
+  measure: PptxTextMeasurer;
 }
 
 function flushParaLine(st: ParaWrapState): void {
@@ -115,6 +134,10 @@ function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxR
     last.fontSize === run.fontSize &&
     last.bold === run.bold &&
     last.italic === run.italic &&
+    last.underline === run.underline &&
+    last.strike === run.strike &&
+    last.baseline === run.baseline &&
+    last.highlightColor === run.highlightColor &&
     last.color === run.color
   ) {
     last.text += text;
@@ -127,6 +150,10 @@ function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxR
       fontSize: run.fontSize,
       bold: run.bold,
       ...(run.italic ? { italic: true } : {}),
+      ...(run.underline ? { underline: true } : {}),
+      ...(run.strike ? { strike: true } : {}),
+      ...(run.baseline !== undefined ? { baseline: run.baseline } : {}),
+      ...(run.highlightColor ? { highlightColor: run.highlightColor } : {}),
       color: run.color,
     });
   }
@@ -134,11 +161,16 @@ function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxR
   st.maxFont = Math.max(st.maxFont, run.fontSize);
 }
 
+function runMeasureSize(run: PptxRun): number {
+  return run.baseline !== undefined && run.baseline !== 0 ? run.fontSize * 0.65 : run.fontSize;
+}
+
 function breakLongToken(st: ParaWrapState, token: string, run: PptxRun): void {
   let buf = "";
   let bufW = 0;
+  const sz = runMeasureSize(run);
   for (const ch of token) {
-    const chW = estimatePptxTextWidth(ch, run.fontSize, run.bold);
+    const chW = st.measure(ch, sz, run.bold, run.italic);
     if (st.curX + bufW + chW > st.maxWidth && (st.curRuns.length > 0 || buf.length > 0)) {
       pushFragment(st, buf, bufW, run);
       flushParaLine(st);
@@ -158,7 +190,7 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
     else st.lines.push({ runs: [], width: 0, maxFont: run.fontSize });
     return;
   }
-  const w = estimatePptxTextWidth(token, run.fontSize, run.bold);
+  const w = st.measure(token, runMeasureSize(run), run.bold, run.italic);
   if (st.curX + w > st.maxWidth && st.curRuns.length > 0) {
     flushParaLine(st);
     st.curSoftWrap = true;
@@ -171,7 +203,12 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
   else pushFragment(st, token, w, run);
 }
 
-function wrapPptxRuns(runs: PptxRun[], maxWidth: number, fallbackFont: number) {
+function wrapPptxRuns(
+  runs: PptxRun[],
+  maxWidth: number,
+  fallbackFont: number,
+  measure: PptxTextMeasurer = estimatePptxTextWidth,
+) {
   const st: ParaWrapState = {
     lines: [],
     curRuns: [],
@@ -180,6 +217,7 @@ function wrapPptxRuns(runs: PptxRun[], maxWidth: number, fallbackFont: number) {
     maxWidth: Number.isFinite(maxWidth) ? Math.max(24, maxWidth) : Number.POSITIVE_INFINITY,
     curSoftWrap: false,
     curDroppedSpace: false,
+    measure,
   };
   for (const run of runs) {
     for (const token of tokenizeWrap(run.text)) processPptxWrapToken(st, token, run);
@@ -189,6 +227,57 @@ function wrapPptxRuns(runs: PptxRun[], maxWidth: number, fallbackFont: number) {
   return st.lines;
 }
 
+function computeLineHeight(para: PptxTextBox["paragraphs"][number], baseFont: number): number {
+  if (para.lineSpacingPts !== undefined && para.lineSpacingPts > 0) {
+    return Math.max(para.lineSpacingPts, baseFont);
+  }
+  return baseFont * 1.35 * (para.lineSpacingPct ?? 1);
+}
+
+function buildWrappedLine(
+  para: PptxTextBox["paragraphs"][number],
+  entry: ReturnType<typeof wrapPptxRuns>[number],
+  prev: ReturnType<typeof wrapPptxRuns>[number] | undefined,
+  idx: number,
+  isLast: boolean,
+  geom: {
+    textLeft: number;
+    availW: number;
+    innerX: number;
+    markerOffset: number;
+    y: number;
+    noWrap: boolean;
+  },
+): PptxLaidOutLine {
+  const lineH = computeLineHeight(para, entry.maxFont || para.fontSize);
+  const text = entry.runs.map((r) => r.text).join("");
+  const startX = computeAlignedLineX(
+    geom.textLeft,
+    geom.availW,
+    entry.width,
+    para.align,
+    geom.noWrap,
+  );
+  const markerX =
+    geom.markerOffset > 0 ? Math.max(geom.innerX, startX - geom.markerOffset) : geom.innerX;
+  const prevEndedSpace = /\s$/.test(prev?.runs.at(-1)?.text ?? "");
+  const droppedSpaceBefore = Boolean(entry.droppedSpaceBefore || prevEndedSpace);
+  const isJustified = !geom.noWrap && para.align === "justify" && !isLast && /\s/.test(text.trim());
+  return {
+    x: startX,
+    y: geom.y,
+    width: entry.width,
+    height: lineH,
+    runs: entry.runs,
+    text,
+    align: para.align,
+    ...(isJustified ? { justifyTargetWidth: geom.availW } : {}),
+    ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX } : {}),
+    ...(entry.softWrap ? { softWrap: true } : {}),
+    ...(droppedSpaceBefore ? { droppedSpaceBefore: true } : {}),
+  };
+}
+
 function pushParagraphLines(
   para: PptxTextBox["paragraphs"][number],
   innerX: number,
@@ -196,97 +285,75 @@ function pushParagraphLines(
   cursorY: number,
   out: PptxLaidOutLine[],
   noWrap = false,
+  measure: PptxTextMeasurer = estimatePptxTextWidth,
 ): number {
+  const startY = cursorY + (para.spaceBefore ?? 0);
   const hasMarker = Boolean(para.listMarker);
   const markerOffset = hasMarker
-    ? Math.max(14, estimatePptxTextWidth(`${para.listMarker} `, para.fontSize, false))
+    ? Math.max(14, measure(`${para.listMarker} `, para.fontSize, false))
     : 0;
   const textLeft =
     innerX + Math.max(Math.max(0, para.marginLeft ?? 0), hasMarker ? markerOffset : 0);
-  const markerX = hasMarker ? Math.max(innerX, textLeft - markerOffset) : innerX;
   const availW = noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (textLeft - innerX));
   if (!para.text && (!para.runs || para.runs.length === 0)) {
-    return cursorY + para.fontSize * 1.35;
+    return startY + computeLineHeight(para, para.fontSize) + (para.spaceAfter ?? 0);
   }
   const runs: PptxRun[] = para.runs?.length
     ? para.runs
     : [{ text: para.text, fontSize: para.fontSize, bold: para.bold, color: para.color }];
-  let y = cursorY;
-  wrapPptxRuns(runs, availW, para.fontSize).forEach((entry, idx) => {
-    const lineH = (entry.maxFont || para.fontSize) * 1.35;
-    let startX = textLeft;
-    if (!noWrap && para.align === "center") startX += Math.max(0, (availW - entry.width) / 2);
-    else if (!noWrap && para.align === "right") startX += Math.max(0, availW - entry.width);
-    out.push({
-      x: startX,
+  let y = startY;
+  const wrapped = wrapPptxRuns(runs, availW, para.fontSize, measure);
+  for (let idx = 0; idx < wrapped.length; idx++) {
+    const entry = wrapped[idx];
+    if (!entry) continue;
+    const line = buildWrappedLine(para, entry, wrapped[idx - 1], idx, idx === wrapped.length - 1, {
+      textLeft,
+      availW,
+      innerX,
+      markerOffset,
       y,
-      width: entry.width,
-      height: lineH,
-      runs: entry.runs,
-      text: entry.runs.map((r) => r.text).join(""),
-      ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX } : {}),
-      ...(entry.softWrap ? { softWrap: true } : {}),
-      ...(entry.droppedSpaceBefore ? { droppedSpaceBefore: true } : {}),
+      noWrap,
     });
-    y += lineH;
-  });
-  return y;
+    out.push(line);
+    y += line.height;
+  }
+  return y + (para.spaceAfter ?? 0);
 }
 
-/** Lays out all paragraphs inside a PPTX text box with word wrap, `wrap="none"`, alignment, bullets, insets & vertical anchor (#669, #965, #972). */
-export function layoutPptxTextBoxLines(box: PptxTextBox): PptxLaidOutLine[] {
-  const ins = box.insets ?? { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 };
-  const innerX = box.x + ins.left;
-  const innerW = Math.max(24, box.width - ins.left - ins.right);
-  const innerH = Math.max(12, box.height - ins.top - ins.bottom);
+/** Lays out all paragraphs inside a PPTX text box with real font measurement, spacing, columns, vertical text & alignment (#669, #1574, #1588, #1612). */
+export function layoutPptxTextBoxLines(
+  box: PptxTextBox,
+  measure: PptxTextMeasurer = estimatePptxTextWidth,
+): PptxLaidOutLine[] {
+  const f = resolveTextBoxFrame(box);
   const out: PptxLaidOutLine[] = [];
-  let cursorY = box.y + ins.top;
+  let cursorY = f.startY;
   for (const para of box.paragraphs) {
-    cursorY = pushParagraphLines(para, innerX, innerW, cursorY, out, Boolean(box.noWrap));
+    cursorY = pushParagraphLines(
+      para,
+      f.innerX,
+      f.colW,
+      cursorY,
+      out,
+      Boolean(box.noWrap),
+      measure,
+    );
   }
-  const contentH = cursorY - (box.y + ins.top);
-  if (out.length > 0 && contentH < innerH) {
+  if (f.cols > 1 && out.length > 1) {
+    distributeLinesIntoColumns(out, f.startY, f.innerH, f.colW, f.colGap, f.cols);
+    return out;
+  }
+  const contentH = cursorY - f.startY;
+  if (out.length > 0 && contentH < f.innerH) {
     const shift =
-      box.anchor === "ctr" ? (innerH - contentH) / 2 : box.anchor === "b" ? innerH - contentH : 0;
+      box.anchor === "ctr"
+        ? (f.innerH - contentH) / 2
+        : box.anchor === "b"
+          ? f.innerH - contentH
+          : 0;
     if (shift > 0) for (const line of out) line.y += shift;
   }
   return out;
-}
-
-function scaleAxisSizes(raw: number[] | undefined, count: number, total: number): number[] {
-  if (raw && raw.length >= count) {
-    const slice = raw.slice(0, count).map((v) => Math.max(0, v));
-    const sum = slice.reduce((a, b) => a + b, 0);
-    if (sum > 0) return slice.map((v) => (v / sum) * total);
-  }
-  const even = total / Math.max(1, count);
-  return Array.from({ length: Math.max(1, count) }, () => even);
-}
-
-/** Computes exact column X/width and row Y/height coordinates respecting `a:gridCol` and `a:tr/@h`. */
-export function resolvePptxTableGeometry(table: PptxTable): {
-  colXs: number[];
-  colWs: number[];
-  rowYs: number[];
-  rowHs: number[];
-} {
-  const rowCount = Math.max(1, table.rows.length);
-  const colCount = Math.max(1, ...table.rows.map((r) => r.length), table.colWidths?.length ?? 0);
-  const colWs = scaleAxisSizes(table.colWidths, colCount, table.width);
-  const rowHs = scaleAxisSizes(table.rowHeights, rowCount, table.height);
-  const colXs: number[] = [];
-  let cx = table.x;
-  for (const w of colWs) {
-    colXs.push(cx);
-    cx += w;
-  }
-  const rowYs: number[] = [];
-  let ry = table.y;
-  for (const h of rowHs) {
-    rowYs.push(ry);
-    ry += h;
-  }
-  return { colXs, colWs, rowYs, rowHs };
 }
 
 /** Wraps plain text for a PPTX table cell without horizontal squashing. */

@@ -94,10 +94,10 @@ function isSlideHidden(xml: string): boolean {
   return show === "0" || show === "false";
 }
 
-function shouldShowMasterShapes(xml: string): boolean {
-  const sld = matchTagBlocks(xml, "p:sld")[0];
-  if (!sld) return true;
-  const val = getXmlAttr(sld.header, "showMasterSp")?.toLowerCase();
+function shouldShowMasterShapes(xml: string, tag = "p:sld"): boolean {
+  const root = matchTagBlocks(xml, tag)[0];
+  if (!root) return true;
+  const val = getXmlAttr(root.header, "showMasterSp")?.toLowerCase();
   return val !== "0" && val !== "false";
 }
 
@@ -124,8 +124,28 @@ function hasVisibleShapes(xml: string): boolean {
   return /<p:(?:sp|pic|graphicFrame|cxnSp)\b/.test(xml);
 }
 
+function pickSlideTitle(
+  own: readonly PptxSlide["textBoxes"][number][],
+  all: readonly PptxSlide["textBoxes"][number][],
+  n: number,
+): string {
+  // Prefer title placeholder text for the outline title (#1476).
+  const picked =
+    own.find((b) => b.isTitle && b.paragraphs.some((p) => p.text.trim())) ??
+    own.find((b) => b.paragraphs.some((p) => p.text.trim())) ??
+    all[0];
+  return picked?.paragraphs[0]?.text ?? `Slide ${n}`;
+}
+
+function parseFirstSlideNum(presXml: string): number {
+  const tag = matchTagBlocks(presXml, "p:presentation")[0];
+  const raw = tag ? Number.parseInt(getXmlAttr(tag.header, "firstSlideNum") ?? "1", 10) : 1;
+  return Number.isFinite(raw) && raw >= 0 ? raw : 1;
+}
+
 function buildSlideObject(
   slideIndex: number,
+  displaySlideNumber: number,
   slideXml: string,
   presXml: string,
   rels: Map<string, string>,
@@ -134,7 +154,10 @@ function buildSlideObject(
   theme: PptxThemeColors,
   forceWasmDeck = false,
 ): PptxSlide {
-  const showMaster = shouldShowMasterShapes(slideXml);
+  // Respect showMasterSp on both slide AND layout (#1476).
+  const showMaster =
+    shouldShowMasterShapes(slideXml, "p:sld") &&
+    (!ancestors.layoutXml || shouldShowMasterShapes(ancestors.layoutXml, "p:sldLayout"));
   const bgStyle =
     parseSlideBackgroundRich(slideXml, theme, rels) ??
     parseSlideBackgroundRich(ancestors.layoutXml, theme, ancestors.layoutRels) ??
@@ -166,7 +189,7 @@ function buildSlideObject(
       rels: ancestors.masterRels,
       chartMap,
       theme,
-      slideNumber: slideIndex + 1,
+      slideNumber: displaySlideNumber,
       styleCascade,
       skipPlaceholders: true,
     });
@@ -180,7 +203,7 @@ function buildSlideObject(
       rels: ancestors.layoutRels,
       chartMap,
       theme,
-      slideNumber: slideIndex + 1,
+      slideNumber: displaySlideNumber,
       styleCascade,
       skipPlaceholders: true,
     });
@@ -193,7 +216,7 @@ function buildSlideObject(
     rels,
     chartMap,
     theme,
-    slideNumber: slideIndex + 1,
+    slideNumber: displaySlideNumber,
     layoutBoxes: ancestors.layoutBoxes,
     masterBoxes: ancestors.masterBoxes,
     styleCascade,
@@ -204,8 +227,7 @@ function buildSlideObject(
   const charts = [...baseEls.charts, ...own.charts];
   const connectors = [...baseEls.connectors, ...own.connectors];
   const elements = [...baseEls.elements, ...own.elements];
-  const firstTextBox = own.textBoxes.find((tb) => tb.paragraphs.length > 0) ?? textBoxes[0];
-  const title = firstTextBox?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
+  const title = pickSlideTitle(own.textBoxes, textBoxes, displaySlideNumber);
   return {
     slideIndex,
     title,
@@ -327,7 +349,10 @@ export async function parsePptxArchive(
   const slides: PptxSlide[] = [];
   let hiddenCount = 0;
 
-  for (const path of slidePaths) {
+  const firstSlideNum = parseFirstSlideNum(presXml);
+
+  for (let rawIdx = 0; rawIdx < slidePaths.length; rawIdx++) {
+    const path = slidePaths[rawIdx] ?? "";
     const slideXml = await loadOptionalXml(bytes, entries, path, budget);
     if (!slideXml) continue;
     if (isSlideHidden(slideXml)) {
@@ -348,6 +373,7 @@ export async function parsePptxArchive(
     slides.push(
       buildSlideObject(
         slides.length,
+        firstSlideNum + rawIdx,
         slideXml,
         presXml,
         rels,
