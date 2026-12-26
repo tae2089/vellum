@@ -31,6 +31,7 @@ import {
   bindViewerElementMount,
   handleViewerConnected,
   handleViewerDisconnected,
+  subscribeViewerState,
 } from "./controllers/viewer-connect.js";
 import {
   buildHostShellProps,
@@ -174,9 +175,7 @@ export class VellumViewerElement extends LitElement {
       locale: this.locale,
       maxDocumentBytes: this.maxDocumentBytes,
     });
-    this.unsubscribe = this.engine.subscribe((next) => {
-      this.viewerState = next;
-    });
+    this.unsubscribe = subscribeViewerState(this, this.renderer, () => this.triggerRerender());
   }
   clearDocument(): void {
     this.loadEpoch += 1;
