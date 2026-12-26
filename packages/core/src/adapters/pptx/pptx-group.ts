@@ -53,7 +53,9 @@ export function applyGroupMeta(
   if (!group || (!group.rot && !group.flipH && !group.flipV)) return meta;
   const flipH = Boolean(meta.flipH) !== group.flipH;
   const flipV = Boolean(meta.flipV) !== group.flipV;
-  const rot = (meta.rot ?? 0) + group.rot;
+  // Single-axis group flip mirrors the child's rotation angle (#1518).
+  const mirrored = group.flipH !== group.flipV;
+  const rot = (mirrored ? -(meta.rot ?? 0) : (meta.rot ?? 0)) + group.rot;
   return {
     ...(rot !== 0 ? { rot } : {}),
     ...(flipH ? { flipH: true } : {}),
@@ -112,7 +114,7 @@ export function composeGroupTransform(
     scaleY: parent.scaleY * local.scaleY,
     extW: mappedOrigin.width,
     extH: mappedOrigin.height,
-    rot: parent.rot + local.rot,
+    rot: parent.rot + (parent.flipH !== parent.flipV ? -local.rot : local.rot),
     flipH: parent.flipH !== local.flipH,
     flipV: parent.flipV !== local.flipV,
   };

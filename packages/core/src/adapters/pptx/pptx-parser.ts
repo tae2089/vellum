@@ -1,3 +1,4 @@
+import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
@@ -7,13 +8,15 @@ import {
   listZipEntries,
   readZipEntryBytes,
   readZipEntryText,
+  ZIP_MAX_ENTRY_BYTES,
+  ZIP_MAX_TOTAL_BYTES,
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
 import { collectSlidePaths, findEntry, normalizeZipPath, parseSlideSize } from "./pptx-helpers.js";
 import { collectPlaceholderBoxes, type PlaceholderBoxMap, walkShapeTree } from "./pptx-shapes.js";
 import { buildPptxTextStyleCascade } from "./pptx-text-styles.js";
-import { type PptxThemeColors, parseSlideBackground, parseThemeColors } from "./pptx-theme.js";
+import { type PptxThemeColors, parseSlideBackgroundRich, parseThemeColors } from "./pptx-theme.js";
 import type { PptxParsedPresentation, PptxSlide } from "./pptx-types.js";
 
 function parseRels(xml: string, baseDir: string): Map<string, string> {
@@ -102,9 +105,15 @@ async function resolveThemeColors(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
   masterXml: string,
+  masterRels: ReadonlyMap<string, string>,
   budget: ZipReadBudget,
 ): Promise<PptxThemeColors> {
+  // Follow the slide master's linked theme before falling back to theme1.xml (#1456).
+  const linkedThemePath = [...masterRels.values()].find((v) =>
+    /\/theme\/theme\d+\.xml$/i.test(`/${v.replace(/^\/+/, "")}`),
+  );
   const themeEntry =
+    (linkedThemePath ? findEntry(entries, linkedThemePath) : undefined) ??
     entries.find((e) => /^ppt\/theme\/theme1\.xml$/i.test(e.name)) ??
     entries.find((e) => /^ppt\/theme\/theme\d+\.xml$/i.test(e.name));
   const themeXml = themeEntry ? await readZipEntryText(bytes, themeEntry, { budget }) : "";
@@ -126,11 +135,11 @@ function buildSlideObject(
   forceWasmDeck = false,
 ): PptxSlide {
   const showMaster = shouldShowMasterShapes(slideXml);
-  const bg =
-    parseSlideBackground(slideXml, theme) ??
-    parseSlideBackground(ancestors.layoutXml, theme) ??
-    parseSlideBackground(ancestors.masterXml, theme) ??
-    "#ffffff";
+  const bgStyle =
+    parseSlideBackgroundRich(slideXml, theme, rels) ??
+    parseSlideBackgroundRich(ancestors.layoutXml, theme, ancestors.layoutRels) ??
+    parseSlideBackgroundRich(ancestors.masterXml, theme, ancestors.masterRels);
+  const bg = bgStyle?.color ?? "#ffffff";
   const ancestorsHaveShapes =
     showMaster && (hasVisibleShapes(ancestors.masterXml) || hasVisibleShapes(ancestors.layoutXml));
   if (!ancestorsHaveShapes) {
@@ -201,6 +210,8 @@ function buildSlideObject(
     slideIndex,
     title,
     backgroundColor: bg,
+    ...(bgStyle?.gradient ? { backgroundGradient: bgStyle.gradient } : {}),
+    ...(bgStyle?.imagePath ? { backgroundImagePath: bgStyle.imagePath } : {}),
     textBoxes,
     images,
     tables,
@@ -210,21 +221,93 @@ function buildSlideObject(
   };
 }
 
+const UNRENDERED_AV_RE = /\.(?:mp4|mov|avi|wmv|mkv|webm|m4v|mp3|wav|m4a|ogg|flac)$/i;
+
+function assertPptxArchiveBudget(entries: readonly ZipEntryMeta[]): void {
+  let total = 0;
+  for (const entry of entries) {
+    if (UNRENDERED_AV_RE.test(entry.name)) continue;
+    total += entry.uncompressedSize;
+    if (total > ZIP_MAX_TOTAL_BYTES) {
+      throw new VellumError(
+        "DOCUMENT_OPEN_FAILED",
+        `ZIP archive exceeds maximum decompressed size limit (${ZIP_MAX_TOTAL_BYTES} bytes).`,
+      );
+    }
+  }
+}
+
+function collectOversizedUnreferencedWarnings(
+  entries: readonly ZipEntryMeta[],
+  referenced: ReadonlySet<string>,
+): string[] {
+  const lowerRef = new Set([...referenced].map((p) => p.toLowerCase()));
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (
+      entry.name.toLowerCase().startsWith("ppt/media/") &&
+      !lowerRef.has(entry.name.toLowerCase()) &&
+      entry.uncompressedSize > ZIP_MAX_ENTRY_BYTES
+    ) {
+      out.push(`Skipped oversized unreferenced media "${entry.name}".`);
+    }
+  }
+  return out;
+}
+
+function collectPresentationMediaPaths(slides: readonly PptxSlide[]): Set<string> {
+  const referenced = new Set<string>();
+  for (const s of slides) {
+    if (s.backgroundImagePath) referenced.add(s.backgroundImagePath);
+    for (const img of s.images) referenced.add(img.mediaPath);
+    for (const tb of s.textBoxes) {
+      if (tb.fillImagePath) referenced.add(tb.fillImagePath);
+    }
+  }
+  return referenced;
+}
+
+async function loadReferencedMedia(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  slides: readonly PptxSlide[],
+  budget: ZipReadBudget,
+): Promise<{ media: Map<string, Uint8Array>; warnings: string[] }> {
+  const referencedMedia = collectPresentationMediaPaths(slides);
+  const media = new Map<string, Uint8Array>();
+  const warnings: string[] = [];
+  for (const path of referencedMedia) {
+    const entry = findEntry(entries, path);
+    if (!entry) continue;
+    try {
+      const data = await readZipEntryBytes(bytes, entry, { budget });
+      media.set(entry.name, data);
+      if (entry.name !== path) media.set(path, data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      warnings.push(`Skipped media "${path}": ${msg}`);
+    }
+  }
+  warnings.push(
+    ...collectOversizedUnreferencedWarnings(entries, referencedMedia),
+    ...collectUnrenderableMediaWarnings([...referencedMedia], media),
+  );
+  return { media, warnings };
+}
+
 export async function parsePptxArchive(
   bytes: Uint8Array,
   fileName: string,
 ): Promise<PptxParsedPresentation> {
   const entries = listZipEntries(bytes);
+  assertPptxArchiveBudget(entries);
   const budget = createZipReadBudget();
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
-  const media = new Map<string, Uint8Array>();
   const chartMap = new Map<string, OoxmlChart>();
 
   for (const entry of entries) {
     const lower = entry.name.toLowerCase();
-    if (lower.startsWith("ppt/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
-    } else if (/^ppt\/charts\/.*\.xml$/.test(lower)) {
+    if (/^ppt\/charts\/.*\.xml$/.test(lower)) {
       chartMap.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
     }
   }
@@ -255,7 +338,13 @@ export async function parsePptxArchive(
     const relsXml = await loadOptionalXml(bytes, entries, `ppt/slides/_rels/${file}.rels`, budget);
     const rels = relsXml ? parseRels(relsXml, "ppt/slides") : new Map<string, string>();
     const ancestors = await loadSlideAncestors(bytes, entries, rels, xmlCache, budget);
-    const theme = await resolveThemeColors(bytes, entries, ancestors.masterXml, budget);
+    const theme = await resolveThemeColors(
+      bytes,
+      entries,
+      ancestors.masterXml,
+      ancestors.masterRels,
+      budget,
+    );
     slides.push(
       buildSlideObject(
         slides.length,
@@ -270,10 +359,8 @@ export async function parsePptxArchive(
     );
   }
 
-  const warnings = collectUnrenderableMediaWarnings(
-    slides.flatMap((s) => s.images.map((img) => img.mediaPath)),
-    media,
-  );
+  // Decompress only media referenced by slides/backgrounds/shapes so oversized videos don't block opening (#1452).
+  const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
   if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
   return {
     title,

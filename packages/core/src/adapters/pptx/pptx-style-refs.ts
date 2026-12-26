@@ -1,16 +1,38 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { emuToPt } from "./pptx-helpers.js";
-import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type { PptxConnector } from "./pptx-types.js";
+import {
+  type PptxThemeColors,
+  parseBlipFillImagePath,
+  parseGradientFill,
+  resolveDrawingColor,
+} from "./pptx-theme.js";
+import type { PptxConnector, PptxGradientFill } from "./pptx-types.js";
 
 export function stripPptxAlternateContent(xml: string): string {
   return xml.replace(
     /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
+    (_full, inner: string) => {
+      const choice = /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1];
+      const fallback = /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1];
+      // Prefer Fallback picture when Choice holds an unsupported OLE/SmartArt graphic (#1475).
+      if (
+        choice &&
+        fallback &&
+        /<(?:p:oleObj|dgm:relIds)\b/i.test(choice) &&
+        /<(?:p:pic|a:blip)\b/i.test(fallback)
+      ) {
+        return fallback;
+      }
+      return choice ?? fallback ?? "";
+    },
   );
+}
+
+function parseDashStyle(lnBody: string | undefined): string | undefined {
+  if (!lnBody) return undefined;
+  const dash = matchTagBlocks(lnBody, "a:prstDash")[0];
+  const val = dash ? getXmlAttr(dash.header, "val") : null;
+  return val && val !== "solid" ? val : undefined;
 }
 
 export function extractSolidFillColor(xml: string, theme: PptxThemeColors): string | undefined {
@@ -93,11 +115,13 @@ export function parsePptxConnector(
   const tailEndTag = ln ? matchTagBlocks(ln.body, "a:tailEnd")[0] : undefined;
   const headEnd = headEndTag ? (getXmlAttr(headEndTag.header, "type") ?? undefined) : undefined;
   const tailEnd = tailEndTag ? (getXmlAttr(tailEndTag.header, "type") ?? undefined) : undefined;
+  const dashStyle = parseDashStyle(ln?.body);
   const meta = parseTransformMeta(spPr);
   return {
     ...box,
     strokeColor,
     strokeWidth,
+    ...(dashStyle ? { dashStyle } : {}),
     ...meta,
     ...(headEnd && headEnd !== "none" ? { headEnd } : {}),
     ...(tailEnd && tailEnd !== "none" ? { tailEnd } : {}),
@@ -111,14 +135,38 @@ export function isPptxNodeHidden(body: string): boolean {
   return hidden === "1" || hidden === "true";
 }
 
-/** Resolves fill, stroke, preset geometry, and font color reference for a PPTX shape. */
+function resolveShapeFillProps(
+  spPrBody: string,
+  hasExplicitNoFill: boolean,
+  theme: PptxThemeColors,
+  rels: ReadonlyMap<string, string> | undefined,
+  styleFillColor: string | undefined,
+) {
+  const fillGradient = hasExplicitNoFill ? null : parseGradientFill(spPrBody, theme);
+  const fillImagePath = hasExplicitNoFill ? undefined : parseBlipFillImagePath(spPrBody, rels);
+  const fillColor =
+    extractSolidFillColor(spPrBody, theme) ??
+    fillGradient?.stops[0]?.color ??
+    (hasExplicitNoFill || fillImagePath ? undefined : styleFillColor);
+  return {
+    ...(fillColor ? { fillColor } : {}),
+    ...(fillGradient ? { fillGradient } : {}),
+    ...(fillImagePath ? { fillImagePath } : {}),
+  };
+}
+
+/** Resolves fill, gradient, picture fill, stroke, dash style, preset geometry, and font color reference. */
 export function parseShapeFillStroke(
   spXml: string,
   theme: PptxThemeColors,
+  rels?: ReadonlyMap<string, string>,
 ): {
   fillColor?: string;
+  fillGradient?: PptxGradientFill;
+  fillImagePath?: string;
   strokeColor?: string;
   strokeWidth?: number;
+  dashStyle?: string;
   shapeType?: string;
   fontRefColor?: string;
 } {
@@ -130,15 +178,15 @@ export function parseShapeFillStroke(
   const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
   const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
   const styleRefs = parsePStyleRefs(spXml, theme);
-  const fillColor =
-    extractSolidFillColor(spPrBody, theme) ?? (hasExplicitNoFill ? undefined : styleRefs.fillColor);
   const strokeColor =
     (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
     (hasExplicitLnNoFill ? undefined : styleRefs.strokeColor);
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
+  const dashStyle = parseDashStyle(ln?.body);
   return {
-    ...(fillColor ? { fillColor } : {}),
+    ...resolveShapeFillProps(spPrBody, hasExplicitNoFill, theme, rels, styleRefs.fillColor),
     ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
+    ...(dashStyle ? { dashStyle } : {}),
     ...(shapeType ? { shapeType } : {}),
     ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
   };
