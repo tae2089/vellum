@@ -1,5 +1,5 @@
 import { VellumError } from "./errors.js";
-import type { LoadProgress } from "./types.js";
+import type { DocumentSource, LoadProgress } from "./types.js";
 
 /** Default slice size (4 MiB) for chunked local `Blob`/`File` reads. */
 export const DEFAULT_LOCAL_CHUNK_SIZE = 4 * 1024 * 1024;
@@ -12,6 +12,41 @@ export interface ReadBlobInChunksOptions {
   chunkSize?: number;
   signal?: AbortSignal;
   onProgress?: (progress: LoadProgress) => void;
+}
+
+function localAbortError(signal: AbortSignal): VellumError {
+  const reason = signal.reason;
+  if (reason instanceof VellumError) return reason;
+  const message =
+    reason instanceof Error && reason.name !== "AbortError"
+      ? reason.message
+      : "Document load was aborted.";
+  return new VellumError("DOCUMENT_OPEN_FAILED", message, { cause: reason });
+}
+
+export function checkLocalRead(signal?: AbortSignal): void {
+  if (signal?.aborted) throw localAbortError(signal);
+}
+
+/** A caller may cancel while the engine is forwarding progress or resuming from an await. */
+export function checkLocalSource(source: DocumentSource, signal?: AbortSignal): void {
+  if (source instanceof Blob) checkLocalRead(signal);
+}
+
+/** Blob.arrayBuffer has no signal parameter. Stop waiting and discard its eventual result. */
+export async function readLocalBuffer(blob: Blob, signal?: AbortSignal): Promise<ArrayBuffer> {
+  if (!signal) return blob.arrayBuffer();
+  checkLocalRead(signal);
+  let cancel!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    cancel = () => reject(localAbortError(signal));
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    return await Promise.race([blob.arrayBuffer(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 /**
@@ -31,23 +66,21 @@ export async function readBlobInChunks(
       { details: { sizeBytes: total, maxDocumentBytes, contentLength: total } },
     );
   }
-  if (signal?.aborted) {
-    throw signal.reason ?? new VellumError("DOCUMENT_OPEN_FAILED", "Document load was aborted.");
-  }
+  checkLocalRead(signal);
   const chunkSize = Math.max(64 * 1024, Math.floor(options.chunkSize ?? DEFAULT_LOCAL_CHUNK_SIZE));
   const out = new Uint8Array(total);
   if (total === 0) {
     onProgress?.({ loaded: 0, total: 0, ratio: 1 });
+    checkLocalRead(signal);
     return out;
   }
 
   let offset = 0;
   while (offset < total) {
-    if (signal?.aborted) {
-      throw signal.reason ?? new VellumError("DOCUMENT_OPEN_FAILED", "Document load was aborted.");
-    }
+    checkLocalRead(signal);
     const end = Math.min(offset + chunkSize, total);
-    const buf = await blob.slice(offset, end).arrayBuffer();
+    const buf = await readLocalBuffer(blob.slice(offset, end), signal);
+    checkLocalRead(signal);
     const view = new Uint8Array(buf);
     if (offset + view.byteLength > total) {
       throw new VellumError(
@@ -59,6 +92,7 @@ export async function readBlobInChunks(
     out.set(view, offset);
     offset += view.byteLength;
     onProgress?.({ loaded: offset, total, ratio: Math.min(offset / total, 1) });
+    checkLocalRead(signal);
     if (view.byteLength === 0) break;
   }
   return offset < total ? out.subarray(0, offset) : out;

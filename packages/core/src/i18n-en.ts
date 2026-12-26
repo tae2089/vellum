@@ -63,6 +63,7 @@ export const enMessages: VellumMessages = {
     openFileFailed: "Failed to open file",
     errorPrefix: "Error:",
     emptyFile: "The file is empty.",
+    fileReadCancelled: "File reading was cancelled.",
     fileTooLarge: "The file exceeds the size limit.",
     reconnectEditsLost: "Could not restore edits after the viewer was disconnected.",
     search: "Search",

@@ -112,7 +112,8 @@ export async function loadViewerDocument(
     return true;
   } catch (err) {
     if (!ctx.isCurrentEpoch(epoch)) return false;
-    if (isInvalidPasswordError(err, ctx.getViewerState()?.errorCode)) {
+    const cancelled = source instanceof Blob && options?.signal?.aborted;
+    if (!cancelled && isInvalidPasswordError(err, ctx.getViewerState()?.errorCode)) {
       const passwordError =
         options?.password !== undefined ? getMessages(ctx.locale).ui.incorrectPassword : "";
       ctx.patch({
@@ -122,7 +123,7 @@ export async function loadViewerDocument(
       });
       return false;
     }
-    ctx.patch({ loadFailure: { ...label, ...loadFailureReason(err) } });
+    ctx.patch({ loadFailure: { ...label, ...loadFailureReason(err), cancelled } });
     ctx.emitError(err);
     return false;
   }
