@@ -136,6 +136,10 @@ describe("Office WASM adapter helpers", () => {
               align: "center",
               imageRefs: [],
             },
+            {
+              kind: "table",
+              rows: [["Cell A", "Cell B"]],
+            },
           ],
           truncated: false,
         }),
@@ -186,6 +190,24 @@ describe("Office WASM adapter helpers", () => {
 
     const docxBlocks = tryParseDocxStreamWithWasm("Doc", `<w:body>${pad}</w:body>`);
     expect(docxBlocks?.[0]?.kind).toBe("paragraph");
+    expect(docxBlocks?.[0]).toMatchObject({
+      kind: "paragraph",
+      spaceAfter: 6,
+      defaultFontSize: 11,
+    });
+    expect(docxBlocks?.[1]).toMatchObject({
+      kind: "table",
+      rows: [
+        [
+          {
+            paragraphs: [expect.objectContaining({ spaceAfter: 6, defaultFontSize: 11 })],
+          },
+          {
+            paragraphs: [expect.objectContaining({ spaceAfter: 6, defaultFontSize: 11 })],
+          },
+        ],
+      ],
+    });
     expect(docxFn).toHaveBeenCalledTimes(1);
     expect(tryParseDocxStreamWithWasm("Doc", `<w:body><w:hyperlink/>${pad}</w:body>`)).toBeNull();
 

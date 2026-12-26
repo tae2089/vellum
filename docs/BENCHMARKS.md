@@ -26,11 +26,20 @@ Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILE
 | **webkit**   |  **142** (←359) | **3 / 7** |                          n/a |  **438 / 80 / 425 / 886 / 447** (←540/114/488/1010/518) |
 | **firefox**  |  **252** (←487) | **4 / 5** |                          n/a | **575 / 195 / 602 / 927 / 526** (←976/211/841/1181/671) |
 
-### Office Benchmarks (`pnpm bench:office` & 120k-cell XLSX)
+### Office Benchmarks (`pnpm bench:office` & Real Rust `vellum_core.wasm` Deflate Stress Suite)
 
-- XLSX (20k cells, 775 KB): **`49 ms`** (← `62 ms`), Render p0 `4 ms`, Search `4 ms`
-- DOCX (69 KB): **`10 ms`** (← `27 ms`), PPTX (47 KB): **`6 ms`** (← `9 ms`)
-- XLSX 120k cells (3.84 MB XML, TS fallback path): **`230 ms`** (← `320 ms`), `+56.68 MB` JS heap
+- `pnpm bench:office` (TS fallback): XLSX (20k cells, 775 KB) **`42 ms`** (← `62 ms`), DOCX (69 KB) **`8 ms`** (← `27 ms`), PPTX (47 KB) **`5 ms`** (← `9 ms`).
+- **Deflate-compressed ZIP (`method = 8`, `zlib.deflateRawSync`) — Pure TS vs real Rust `vellum_core.wasm` (`512 MiB` max heap, warm runs, `node --expose-gc`, `vellum_core.wasm` heap `32 MB`)**:
+
+| Case                                                 | Compressed / Uncompressed (MB) |                      TS Time (ms) |                       Rust WASM Time (ms) |                   Speedup | TS → WASM JS Heap Delta (MB) | WASM Calls / Parity                                |
+| ---------------------------------------------------- | -----------------------------: | --------------------------------: | ----------------------------------------: | ------------------------: | ---------------------------: | -------------------------------------------------- |
+| **XLSX 120k** (20k × 6 cells)                        |                    0.41 / 3.84 |                             203.5 |                                 **103.1** |                 **1.97×** |          +45.18 → **+41.33** | `1` (`120,000` cells exact match)                  |
+| **DOCX-A** (5,000 paras + 100 tables)                |                    0.04 / 1.28 | 62.1 _(parse 33.2 / layout 28.9)_ | **45.7** _(parse **13.0** / layout 32.7)_ | **parse 2.55×** _(1.36×)_ |          +36.12 → **+27.01** | `1` (`5,100` blocks, **`282p === 282p`**)          |
+| **DOCX-B** (1,000 paras + links + 20×1MB PNG)        |                  20.01 / 20.13 |  20.7 _(parse 17.9 / layout 2.8)_ |                      21.7 _(TS fallback)_ |                         — | +8.01 / +23.29 _(GC timing)_ | `0` (rich elements → TS fallback, `31p`, 20 media) |
+| **PPTX-A** (150 slides + 20×1.5MB PNG)               |                  30.11 / 30.39 |                              50.7 |                      48.1 _(TS fallback)_ |                         — | +5.58 / +16.08 _(GC timing)_ | `0` (master/layout → TS fallback, `1,200` boxes)   |
+| **PPTX-B** (20 slides, 77 KB/slide, 4,600 textBoxes) |                    0.06 / 1.50 |                              43.2 |                                  **12.0** |                 **3.60×** |           +12.83 → **+6.57** | `20` (`4,600` boxes exact match)                   |
+
+> Note: `DOCX-B` and `PPTX-A` use incompressible deterministic pseudo-random PNG payloads so Deflate keeps real-world ~20 MB / ~30 MB compressed sizes. Both execute the TS fallback path (`WASM Calls = 0`); their JS heap delta spread reflects V8 `ArrayBuffer` external-memory GC timing rather than WASM overhead (RSS delta stays within `-0.08` to `+0.06 MB`).
 
 ## Prior Summary (`2026-12-25`, After Phase 31 Batches 21–23)
 

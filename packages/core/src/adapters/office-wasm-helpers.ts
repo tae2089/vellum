@@ -181,7 +181,8 @@ function mapWasmDocxBlock(block: WasmDocxStreamBlock): DocxBlock {
       align: mapDocxAlign(block.align),
       indentLeft: 0,
       spaceBefore: 0,
-      spaceAfter: 4,
+      spaceAfter: 6,
+      defaultFontSize: 11,
     };
     return para;
   }
@@ -195,7 +196,8 @@ function mapWasmDocxBlock(block: WasmDocxStreamBlock): DocxBlock {
           align: "left" as const,
           indentLeft: 0,
           spaceBefore: 0,
-          spaceAfter: 0,
+          spaceAfter: 6,
+          defaultFontSize: 11,
         },
       ],
       colSpan: 1,
