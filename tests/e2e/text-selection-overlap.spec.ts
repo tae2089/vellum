@@ -54,9 +54,14 @@ test("a highlight over an internal link prevents page navigation (#1719)", async
   const number = viewer.locator(".page-input");
   await link.click();
   await expect(number).toHaveValue("2");
+  // The page number changes before the smooth scroll. Confirm that we left
+  // page 1 so a scrollTop of zero below cannot match the initial position.
+  await expect(viewer.locator('.page-slot[data-page="1"]')).toBeInViewport({ ratio: 0.5 });
   await number.fill("1");
   await number.press("Enter");
   await expect(number).toHaveValue("1");
+  // The link must stay under the pointer throughout the drag.
+  await expect(viewer.locator(".viewport")).toHaveJSProperty("scrollTop", 0);
   await selectHighlightOver(viewer, link);
   await expect(number).toHaveValue("1");
   expect(
