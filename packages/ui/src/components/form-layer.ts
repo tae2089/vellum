@@ -1,5 +1,6 @@
 import type { FormField, NormalizedRect, Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { elementStyle, rectStyle } from "../styles/element-style.js";
 
 export type FormFieldChangeHandler = (
   pageIndex: number,
@@ -20,16 +21,6 @@ export function rotateNormalizedRect(rect: NormalizedRect, rotation: Rotation): 
     default:
       return { left, top, width, height };
   }
-}
-
-function fieldStyle(field: FormField, rotation: Rotation): string {
-  const { left, top, width, height } = rotateNormalizedRect(field.rect, rotation);
-  return [
-    `left:${(left * 100).toFixed(4)}%`,
-    `top:${(top * 100).toFixed(4)}%`,
-    `width:${(width * 100).toFixed(4)}%`,
-    `height:${(height * 100).toFixed(4)}%`,
-  ].join(";");
 }
 
 const lastEmittedText = new WeakMap<
@@ -65,7 +56,7 @@ function renderFieldControl(
   onChange: FormFieldChangeHandler,
   forceReadOnly = false,
 ): TemplateResult | typeof nothing {
-  const style = fieldStyle(field, rotation);
+  const style = elementStyle(rectStyle(rotateNormalizedRect(field.rect, rotation)));
   const disabled = Boolean(field.readOnly || forceReadOnly);
   if (field.type === "text") {
     const handleText = (e: Event) =>
@@ -83,7 +74,7 @@ function renderFieldControl(
           .value=${field.value}
           ?disabled=${disabled}
           aria-label=${field.name || "Text field"}
-          style="${style};resize:none;white-space:pre-wrap;"
+          ${style}
           @input=${handleText}
           @paste=${handlePaste}
           @blur=${handleText}
@@ -100,7 +91,7 @@ function renderFieldControl(
         .value=${field.value}
         ?disabled=${disabled}
         aria-label=${field.name || "Text field"}
-        style=${style}
+        ${style}
         @input=${handleText}
         @paste=${handlePaste}
         @blur=${handleText}
@@ -119,7 +110,7 @@ function renderFieldControl(
         .checked=${field.checked}
         ?disabled=${disabled}
         aria-label=${field.name || "Checkbox field"}
-        style=${style}
+        ${style}
         @change=${(e: Event) => {
           const el = e.target as HTMLInputElement;
           if (canCommit(el)) onChange(field.pageIndex, field.annotIndex, el.checked);
@@ -136,7 +127,7 @@ function renderFieldControl(
         data-annot-index=${field.annotIndex}
         ?disabled=${disabled}
         aria-label=${field.name || "Select field"}
-        style=${style}
+        ${style}
         @change=${(e: Event) => {
           const el = e.target as HTMLSelectElement;
           if (canCommit(el)) onChange(field.pageIndex, field.annotIndex, el.value);

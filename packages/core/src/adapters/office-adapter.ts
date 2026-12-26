@@ -134,6 +134,7 @@ function blockToText(block: OfficeBlock): string {
 export class OfficeDocumentAdapter implements DocumentAdapter {
   readonly id = "office";
   private readonly loads = new AdapterLoad();
+  private searchPolicy: EngineOptions["trustedTypesPolicy"];
   private pages: OfficePageModel[] = [];
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -190,6 +191,7 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
       outline: [],
     };
     check.commit(() => {
+      this.searchPolicy = options.trustedTypesPolicy;
       this.pages = pages;
     });
     return info;
@@ -303,11 +305,13 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
       options,
       () => this.pages,
       (page) => this.pageText(page),
+      this.searchPolicy,
     );
   }
 
   dispose(): void {
     this.loads.invalidate();
+    this.searchPolicy = undefined;
     this.pages = [];
   }
 }

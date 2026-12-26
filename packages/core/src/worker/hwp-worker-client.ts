@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { scriptWorker } from "../script-worker.js";
+import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type { DocumentInfo, PageTextContent, SearchOptions, SearchResult } from "../types.js";
 import type { HwpEditOperation, HwpEditResult } from "./hwp-edit-ops.js";
 import type { HwpExportOptions, HwpExportResult } from "./hwp-export-ops.js";
@@ -34,9 +36,11 @@ export class HwpWorkerClient {
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
 
+  private policy?: TrustedTypesPolicyLike;
   private createWorker(): Worker {
     let worker: Worker;
     try {
+      const Worker = scriptWorker(this.policy);
       worker = new Worker(new URL("./hwp-worker.js", import.meta.url), { type: "module" });
     } catch (cause) {
       throw new VellumError("WASM_LOAD_FAILED", "Could not start the HWP Worker.", { cause });
@@ -116,7 +120,10 @@ export class HwpWorkerClient {
     });
   }
 
-  async init(wasmBaseUrl: string): Promise<string> {
+  async init(wasmBaseUrl: string, policy?: TrustedTypesPolicyLike): Promise<string> {
+    if (this.worker && this.policy !== policy)
+      throw new VellumError("WASM_LOAD_FAILED", "The Worker script policy has changed.");
+    this.policy = policy;
     const res = await this.send({ type: "init", wasmBaseUrl });
     return res.type === "init" ? res.engineVersion : "unknown";
   }

@@ -311,6 +311,7 @@ export {
   type TileScheduleOptions,
   type ViewportBounds,
 } from "./tile-scheduler.js";
+export { importBundled, type TrustedTypesPolicyLike } from "./trusted-scripts.js";
 export type {
   DocumentAdapter,
   DocumentInfo,

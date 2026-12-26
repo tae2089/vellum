@@ -12,7 +12,9 @@ import {
 import { SearchController } from "../src/controllers/search-controller.js";
 import { triggerViewerRerender } from "../src/controllers/viewer-lifecycle.js";
 import { restorePaneDocument } from "../src/controllers/workspace-tab-snapshot.js";
+import { viewerStyles } from "../src/styles/viewer-styles.js";
 import type { VellumViewerElement } from "../src/vellum-viewer.js";
+import { renderedStyles } from "./element-style-fixture.js";
 
 function makePages(count: number, height = 800): PageInfo[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -239,8 +241,7 @@ describe("Batch 14 UI: zoom anchor, view mode page keep, search-redact, IME, spl
       ],
     };
     const tpl = renderTextLayer(content, 1, 0);
-    const rendered = JSON.stringify(tpl);
-    expect(rendered).toContain("white-space:pre");
-    expect(rendered).toContain("font-size:17.00px");
+    expect(viewerStyles.cssText).toMatch(/\.text-layer span\s*\{[^}]*white-space:\s*pre;/);
+    expect(renderedStyles(tpl)).toContainEqual(expect.objectContaining({ "font-size": "17.00px" }));
   });
 });

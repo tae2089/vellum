@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { scriptWorker } from "../script-worker.js";
 import type { EngineOptions } from "../types.js";
 import type { OfficeWorkerRequest, OfficeWorkerResponse } from "./office-worker.js";
 
@@ -7,6 +8,7 @@ type Timer = ReturnType<typeof setTimeout>;
 type BuildRequest = (id: number) => { req: OfficeWorkerRequest; transfer: Transferable[] };
 
 interface OfficeAssets {
+  trustedTypesPolicy?: EngineOptions["trustedTypesPolicy"];
   wasmBaseUrl?: string;
   assetIntegrity?: EngineOptions["assetIntegrity"];
 }
@@ -42,9 +44,10 @@ class OfficeSession {
 
   constructor(readonly assets: OfficeAssets) {}
 
-  matches({ wasmBaseUrl, assetIntegrity }: OfficeAssets) {
+  matches({ wasmBaseUrl, assetIntegrity, trustedTypesPolicy }: OfficeAssets) {
     return (
       this.assets.wasmBaseUrl === wasmBaseUrl &&
+      this.assets.trustedTypesPolicy === trustedTypesPolicy &&
       this.assets.assetIntegrity?.["vellum_core.mjs"] === assetIntegrity?.["vellum_core.mjs"] &&
       this.assets.assetIntegrity?.["vellum_core.wasm"] === assetIntegrity?.["vellum_core.wasm"]
     );
@@ -69,6 +72,7 @@ class OfficeSession {
   private start() {
     let worker: Worker;
     try {
+      const Worker = scriptWorker(this.assets.trustedTypesPolicy);
       worker = new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" });
     } catch {
       this.startupFailed();

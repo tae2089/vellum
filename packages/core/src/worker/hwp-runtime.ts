@@ -23,6 +23,7 @@ import {
   type HwpExportResult,
   type RhwpExportableDocument,
 } from "./hwp-export-ops.js";
+import { workerScriptUrl } from "./script-approval.js";
 
 const DEFAULT_PAGE_WIDTH = 595;
 const DEFAULT_PAGE_HEIGHT = 842;
@@ -220,7 +221,7 @@ function isPasswordError(err: unknown): boolean {
 
 async function defaultLoadRhwpModule(wasmBaseUrl: string): Promise<RhwpModule> {
   const base = wasmBaseUrl.replace(/\/+$/, "");
-  const entryUrl = `${base}/rhwp.js`;
+  const entryUrl = await workerScriptUrl(`${base}/rhwp.js`);
   return (await import(/* @vite-ignore */ entryUrl)) as RhwpModule;
 }
 

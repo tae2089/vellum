@@ -1,5 +1,6 @@
 import type { NormalizedRect, PageInfo, PageTextContent, Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { elementStyle } from "../styles/element-style.js";
 
 export function transformNormalizedRect(rect: NormalizedRect, rotation: Rotation): NormalizedRect {
   switch (rotation) {
@@ -62,16 +63,16 @@ export function renderTextLayer(
   const pageWPx = (page?.width ?? content.pageWidth) * zoom;
   const pageHPx = (page?.height ?? content.pageHeight) * zoom;
   const layerStyle = rotation
-    ? [
-        `width:${Math.round(pageWPx)}px`,
-        `height:${Math.round(pageHPx)}px`,
-        "inset:50% auto auto 50%",
-        `transform:translate(-50%, -50%) rotate(${rotation}deg)`,
-      ].join(";")
-    : nothing;
+    ? {
+        width: `${Math.round(pageWPx)}px`,
+        height: `${Math.round(pageHPx)}px`,
+        inset: "50% auto auto 50%",
+        transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
+      }
+    : {};
 
   return html`
-    <div class="text-layer" part="text-layer" data-rotation=${rotation} style=${layerStyle}>
+    <div class="text-layer" part="text-layer" data-rotation=${rotation} ${elementStyle(layerStyle)}>
       ${content.spans.map((span) => {
         const { rect } = span;
         const textExtentH = rect.height * pageHPx;
@@ -85,18 +86,15 @@ export function renderTextLayer(
         // Compress long runs fully, but avoid stretching a single digit across a wide cell.
         const scaleX = measured > 0 && textExtentW > 0 ? Math.min(4, textExtentW / measured) : 1;
         // The transform scales both glyphs and the hit box. Keep its final width at the target.
-        const parts = [
-          `left:${(rect.left * 100).toFixed(4)}%`,
-          `top:${(rect.top * 100).toFixed(4)}%`,
-          `width:${((rect.width * 100) / scaleX).toFixed(6)}%`,
-          `height:${(rect.height * 100).toFixed(4)}%`,
-          `font-size:${fontSize.toFixed(2)}px`,
-          "white-space:pre",
-        ];
-        if (scaleX !== 1) {
-          parts.push(`transform:scaleX(${scaleX})`, "transform-origin:0 0");
-        }
-        return html`<span style=${parts.join(";")}>${span.text}</span>`;
+        const style = {
+          left: `${(rect.left * 100).toFixed(4)}%`,
+          top: `${(rect.top * 100).toFixed(4)}%`,
+          width: `${((rect.width * 100) / scaleX).toFixed(6)}%`,
+          height: `${(rect.height * 100).toFixed(4)}%`,
+          "font-size": `${fontSize.toFixed(2)}px`,
+          transform: scaleX !== 1 ? `scaleX(${scaleX})` : undefined,
+        };
+        return html`<span ${elementStyle(style)}>${span.text}</span>`;
       })}
     </div>
   `;

@@ -108,6 +108,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     hiddenColCount: 0,
   };
   private readonly loads = new AdapterLoad();
+  private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   getHiddenContentSummary(): XlsxHiddenSummary {
     return {
@@ -201,6 +202,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
     };
     check.commit(() => {
+      this.searchPolicy = options.trustedTypesPolicy;
       this.bitmapCache.dispose();
       this.bitmapCache = new OfficeBitmapCache();
       this.mappedFont = nextFont;
@@ -297,11 +299,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       options,
       () => this.pages,
       (page, i) => this.ensurePageBuilt(page, i),
+      this.searchPolicy,
     );
   }
 
   dispose(): void {
     this.loads.invalidate();
+    this.searchPolicy = undefined;
     this.bitmapCache.dispose();
     this.bitmapCache = new OfficeBitmapCache();
     this.media = undefined;

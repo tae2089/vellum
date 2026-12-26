@@ -77,4 +77,5 @@ export const VellumViewer = defineComponent({
   },
 });
 
+export type { TrustedTypesPolicyLike } from "@vellum/ui/viewer";
 export type { DocumentInfo, DocumentSource, VellumDiagnosticSummary, VellumLocale, ViewerTheme };

@@ -23,6 +23,7 @@ import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
+import { acceptScriptPolicy } from "./script-approval.js";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -376,6 +377,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
 }
 
 scope.onmessage = (event) => {
+  if (acceptScriptPolicy(event)) return;
   void handleRequest(event.data);
 };
 

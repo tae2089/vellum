@@ -1,9 +1,12 @@
 import type { RedactionRegion, RedactionResult } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
+import type { PdfSignOptions } from "./pdf-signing.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
+import { importBundled } from "./trusted-scripts.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
+  EngineOptions,
   PdfOptimizeOptions,
   PdfSignatureReport,
   SearchResult,
@@ -53,33 +56,69 @@ export async function runGuardedRedactMatches(
   return fn.call(adapter, regions);
 }
 
-export async function runEngineValidateCompliance(adapter: DocumentAdapter) {
+type ScriptOptions = Pick<EngineOptions, "trustedTypesPolicy">;
+
+export async function runEngineSignDocument(
+  save: () => Promise<Uint8Array>,
+  options: PdfSignOptions,
+  { trustedTypesPolicy }: ScriptOptions,
+) {
+  const { signPdfBytes } = await importBundled(
+    trustedTypesPolicy,
+    import.meta.url,
+    "./pdf-signing.js",
+    () => import("./pdf-signing.js"),
+  );
+  return signPdfBytes(await save(), options);
+}
+
+export async function runEngineValidateCompliance(
+  adapter: DocumentAdapter,
+  { trustedTypesPolicy }: ScriptOptions = {},
+) {
   if (adapter.validateCompliance) return adapter.validateCompliance();
   const save = adapter.saveDocument;
   if (!save) throw new Error("Active adapter cannot save documents.");
-  const { validatePdfCompliance } = await import("./compliance.js");
+  const { validatePdfCompliance } = await importBundled(
+    trustedTypesPolicy,
+    import.meta.url,
+    "./compliance.js",
+    () => import("./compliance.js"),
+  );
   return validatePdfCompliance(await save.call(adapter));
 }
 
 export async function runEngineOptimizeDocument(
   adapter: DocumentAdapter,
   options?: PdfOptimizeOptions,
+  { trustedTypesPolicy }: ScriptOptions = {},
 ) {
   if (adapter.optimizeDocument) return adapter.optimizeDocument(options);
   const save = adapter.saveDocument;
   if (!save) throw new Error("Active adapter cannot save documents.");
-  const { optimizePdfBytes } = await import("./pdf-optimizer.js");
+  const { optimizePdfBytes } = await importBundled(
+    trustedTypesPolicy,
+    import.meta.url,
+    "./pdf-optimizer.js",
+    () => import("./pdf-optimizer.js"),
+  );
   return optimizePdfBytes(await save.call(adapter), options);
 }
 
 export async function runEngineConvertToPdfA2b(
   adapter: DocumentAdapter,
   options?: PdfAConvertOptions,
+  { trustedTypesPolicy }: ScriptOptions = {},
 ) {
   if (adapter.convertToPdfA2b) return adapter.convertToPdfA2b(options);
   const save = adapter.saveDocument;
   if (!save) throw new Error("Active adapter cannot save documents.");
-  const { convertToPdfA2b } = await import("./pdfa-converter.js");
+  const { convertToPdfA2b } = await importBundled(
+    trustedTypesPolicy,
+    import.meta.url,
+    "./pdfa-converter.js",
+    () => import("./pdfa-converter.js"),
+  );
   return convertToPdfA2b(await save.call(adapter), options);
 }
 

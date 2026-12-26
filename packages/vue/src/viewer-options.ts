@@ -1,10 +1,11 @@
-import type { VellumLocale, ViewerTheme } from "@vellum/ui/viewer";
+import type { TrustedTypesPolicyLike, VellumLocale, ViewerTheme } from "@vellum/ui/viewer";
 import type { ExtractPropTypes, PropType } from "vue";
 
 const list = { type: Array as PropType<readonly string[] | undefined>, default: undefined };
 
 export const viewerProps = {
   assetsPath: { type: String, default: "/vellum-assets" },
+  trustedTypesPolicy: { type: Object as PropType<TrustedTypesPolicyLike>, default: undefined },
   trustedRootFingerprints: list,
   allowedAdapters: list,
   allowedAssetOrigins: list,
@@ -28,6 +29,7 @@ export const viewerProps = {
 export function viewerAttributes(props: ExtractPropTypes<typeof viewerProps>) {
   return {
     "assets-path": props.assetsPath,
+    ".trustedTypesPolicy": props.trustedTypesPolicy,
     "trusted-root-fingerprints": props.trustedRootFingerprints?.join(","),
     "allowed-adapters": props.allowedAdapters?.join(","),
     "allowed-asset-origins": props.allowedAssetOrigins?.join(","),

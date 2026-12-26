@@ -9,6 +9,7 @@ import type {
 import { html, nothing, type TemplateResult } from "lit";
 import type { CustomHeaderItem } from "../controllers/ui-customization.js";
 import { renderSignatureBadge } from "./signature-status.js";
+import type { ViewerModuleOptions } from "./viewer-module.js";
 import "./tools-hub-panel.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
@@ -30,7 +31,7 @@ export function mergeFileAccept(extra?: string): string {
   return out.join(",");
 }
 
-export interface ViewerToolbarProps {
+export interface ViewerToolbarProps extends ViewerModuleOptions {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
   viewerState: ViewerState;
   messages: VellumUiMessages;
@@ -202,6 +203,8 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
       ${
         show("tools")
           ? html`<vellum-tools-hub
+              .trustedTypesPolicy=${props.trustedTypesPolicy}
+              .onModuleError=${props.onModuleError}
               .messages=${messages}
               .layers=${props.pdfLayers ?? []}
               .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}

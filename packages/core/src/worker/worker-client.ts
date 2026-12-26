@@ -6,6 +6,7 @@ import type {
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
+import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type {
   DocumentInfo,
   FormField,
@@ -112,7 +113,8 @@ export class PdfWorkerClient {
     return this.transport.send(payload, transfer);
   }
 
-  async init(wasmBaseUrl: string): Promise<string> {
+  async init(wasmBaseUrl: string, policy?: TrustedTypesPolicyLike): Promise<string> {
+    this.transport.setScriptPolicy(policy);
     const res = await this.send({ type: "init", wasmBaseUrl });
     return res.type === "init" ? res.engineVersion : "unknown";
   }

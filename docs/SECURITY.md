@@ -6,9 +6,9 @@ This guide documents Vellum's defense-in-depth security model for rendering untr
 
 `native/build-wasm.sh` wraps PDFium as an ES module (`pdfium.mjs`) loaded via native `import()`, eliminating dynamic `new Function` evaluation.
 
-```http
-Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self';
-```
+See the [tested same-origin PDF headers and host policy](./CSP.md) for
+`style-src 'self'`, Trusted Types, Worker responses and optional-feature limits.
+Set the viewer or engine policy before loading the first document.
 
 ### Office runtime assets
 

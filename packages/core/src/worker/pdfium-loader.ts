@@ -1,8 +1,10 @@
 import { VellumError } from "../errors.js";
 import { bytesToHex } from "../pdf-crypto.js";
 import { sha256Bytes } from "../pdf-sha.js";
+import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
 import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfium-types.js";
+import { workerScriptUrl } from "./script-approval.js";
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
@@ -42,10 +44,7 @@ export function verifyAssetSha256(
   }
 }
 
-export interface TrustedTypesPolicyLike {
-  createScript?(input: string): string;
-  createScriptURL?(input: string): string;
-}
+export type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 
 type PdfiumEsmFactory = (config: PdfiumModuleConfig) => unknown;
 
@@ -64,9 +63,7 @@ export async function loadPdfiumModule(
     }
     verifyAssetSha256(new Uint8Array(await res.arrayBuffer()), expectedDigest, "pdfium.mjs");
   }
-  const moduleUrl = trustedTypesPolicy?.createScriptURL
-    ? trustedTypesPolicy.createScriptURL(rawUrl)
-    : rawUrl;
+  const moduleUrl = await workerScriptUrl(rawUrl, trustedTypesPolicy);
   const imported = (await import(/* @vite-ignore */ moduleUrl)) as {
     default: PdfiumEsmFactory;
   };
@@ -129,7 +126,10 @@ export async function loadVellumCoreModule(
     ? URL.createObjectURL(new Blob([entry], { type: "text/javascript" }))
     : `${wasmBaseUrl}/vellum_core.mjs`;
   try {
-    const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
+    const approvedUrl = await workerScriptUrl(entryUrl);
+    const imported = (await import(/* @vite-ignore */ approvedUrl)) as {
+      default: VellumCoreFactory;
+    };
     guard?.assertActive();
     const core = await imported.default({
       locateFile: (file) => `${wasmBaseUrl}/${file}`,

@@ -37,6 +37,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
   private readonly loads = new AdapterLoad();
+  private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -85,6 +86,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
     };
     check.commit(() => {
+      this.searchPolicy = options.trustedTypesPolicy;
       this.bitmapCache.dispose();
       this.bitmapCache = new OfficeBitmapCache();
       this.pres = pres;
@@ -142,11 +144,13 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       options,
       () => this.slideTexts,
       (page) => page,
+      this.searchPolicy,
     );
   }
 
   dispose(): void {
     this.loads.invalidate();
+    this.searchPolicy = undefined;
     this.bitmapCache.dispose();
     this.bitmapCache = new OfficeBitmapCache();
     this.pres = null;

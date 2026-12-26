@@ -1,6 +1,7 @@
 export type {
   DocumentInfo,
   DocumentSource,
+  TrustedTypesPolicyLike,
   VellumDiagnosticSummary,
   VellumLocale,
 } from "@vellum/core";

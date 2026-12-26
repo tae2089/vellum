@@ -118,6 +118,8 @@ export interface ViewerShellHost {
 
 export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
   return {
+    trustedTypesPolicy: host.engine?.trustedTypesPolicy,
+    onModuleError: host.emitError,
     viewerState: host.viewerState,
     messages: host.messages,
     sidebarOpen: host.sidebarOpen,

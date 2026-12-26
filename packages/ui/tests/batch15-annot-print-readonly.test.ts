@@ -8,6 +8,7 @@ import { AnnotationController } from "../src/controllers/annotation-controller.j
 import { dispatchViewerShortcut } from "../src/controllers/keyboard-controller.js";
 import { buildPrintDocumentHtml } from "../src/controllers/print-controller.js";
 import { createViewerShellActions } from "../src/controllers/viewer-actions.js";
+import { renderedStyles } from "./element-style-fixture.js";
 
 function makeBaseActions(overrides: Record<string, unknown> = {}) {
   const saveDocument = vi.fn(async () => new Uint8Array([1, 2, 3]));
@@ -205,41 +206,36 @@ describe("Batch 15: save annotations, print layout, readOnly, freeText zoom, rep
       inReplyTo: "ft-1",
       kind: { type: "note", contents: "Reply" },
     };
-    const tpl100 = JSON.stringify(
-      renderAnnotationLayer({
-        pageIndex: 0,
-        annotations: [freeText, reply],
-        selectedId: null,
-        tool: "select",
-        rotation: 0,
-        zoom: 1,
-        draft: null,
-        onSelectAnnotation: () => {},
-        onPointerStart: () => {},
-        onPointerMove: () => {},
-        onPointerEnd: () => {},
-      }),
-    );
-    expect(tpl100).toContain("font-size:");
-    expect(tpl100).toContain('"36.00"');
-    expect(tpl100).not.toContain("rep-1");
+    const tpl100 = renderAnnotationLayer({
+      pageIndex: 0,
+      annotations: [freeText, reply],
+      selectedId: null,
+      tool: "select",
+      rotation: 0,
+      zoom: 1,
+      draft: null,
+      onSelectAnnotation: () => {},
+      onPointerStart: () => {},
+      onPointerMove: () => {},
+      onPointerEnd: () => {},
+    });
+    expect(renderedStyles(tpl100)).toMatchObject([{ "font-size": "36.00px" }]);
+    expect(JSON.stringify(tpl100)).not.toContain("rep-1");
 
-    const tpl300 = JSON.stringify(
-      renderAnnotationLayer({
-        pageIndex: 0,
-        annotations: [freeText],
-        selectedId: null,
-        tool: "select",
-        rotation: 0,
-        zoom: 3,
-        draft: null,
-        onSelectAnnotation: () => {},
-        onPointerStart: () => {},
-        onPointerMove: () => {},
-        onPointerEnd: () => {},
-      }),
-    );
-    expect(tpl300).toContain('"108.00"');
+    const tpl300 = renderAnnotationLayer({
+      pageIndex: 0,
+      annotations: [freeText],
+      selectedId: null,
+      tool: "select",
+      rotation: 0,
+      zoom: 3,
+      draft: null,
+      onSelectAnnotation: () => {},
+      onPointerStart: () => {},
+      onPointerMove: () => {},
+      onPointerEnd: () => {},
+    });
+    expect(renderedStyles(tpl300)).toMatchObject([{ "font-size": "108.00px" }]);
   });
 
   it("#582 creates underline and strikeOut on flat horizontal drags while ignoring tiny clicks", () => {
