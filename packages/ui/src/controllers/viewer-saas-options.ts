@@ -56,6 +56,7 @@ import { handleViewerSrcChange } from "./viewer-lifecycle.js";
 export function runViewerUpdatedHooks(
   host: {
     src: string;
+    isConnected?: boolean;
     maxCachedPages: number;
     viewMode: string;
     loadDocument(source: string): Promise<void>;
@@ -75,7 +76,7 @@ export function runViewerUpdatedHooks(
 ): void {
   if (changed.has("maxCachedPages")) deps.setLimit(host.maxCachedPages);
   if (changed.has("viewMode")) deps.setScrollSync(host.viewMode !== "single");
-  if (changed.has("src")) {
+  if (changed.has("src") && host.isConnected !== false) {
     handleViewerSrcChange(
       host.src,
       changed.get("src"),

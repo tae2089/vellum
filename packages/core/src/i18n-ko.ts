@@ -63,6 +63,7 @@ export const koMessages: VellumMessages = {
     errorPrefix: "오류:",
     emptyFile: "파일이 비어 있습니다.",
     fileTooLarge: "파일이 허용된 크기를 초과했습니다.",
+    reconnectEditsLost: "분리된 뷰어의 편집 내용을 복원하지 못했습니다.",
     search: "검색",
     searchPlaceholder: "문서 내 검색...",
     noResults: "결과 없음",

@@ -181,6 +181,7 @@ export class VellumViewerElement extends LitElement {
     this.loadEpoch += 1;
     this.loadFailure = null;
     this.mountRt.lastLoaded = null;
+    this.mountRt.reconnect = undefined;
     this.mountRt.hasNonStringRequest = false;
     this.resetCaches();
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
@@ -264,7 +265,7 @@ export class VellumViewerElement extends LitElement {
       resetCaches: () => this.resetCaches(),
       setupObserver: (f) => this.setupObserver(f),
       emitDoc: (doc) => {
-        this.mountRt.lastLoaded = { source, options };
+        this.mountRt.lastLoaded = { source, options, boundSrc: this.src };
         this.emit("document-load", doc);
       },
       emitError: (err) => this.emitError(err),

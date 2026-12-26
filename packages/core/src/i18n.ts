@@ -47,6 +47,7 @@ export interface VellumUiMessages {
   errorPrefix: string;
   emptyFile: string;
   fileTooLarge: string;
+  reconnectEditsLost: string;
   search: string;
   searchPlaceholder: string;
   noResults: string;
