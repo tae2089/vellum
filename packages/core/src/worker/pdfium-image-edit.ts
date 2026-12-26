@@ -198,41 +198,4 @@ export function transformPageImageObject(
   }
 }
 
-function estimateTextWidth(text: string, fontSize: number): number {
-  let width = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    width += code > 0x2e80 ? fontSize : fontSize * 0.55;
-  }
-  return width;
-}
-
-/**
- * Reflows edited paragraph text into wrapped lines fitting `maxWidthPts` with CJK/Latin awareness.
- */
-export function reflowParagraphLines(text: string, maxWidthPts: number, fontSize = 12): string[] {
-  const limit = Math.max(fontSize, maxWidthPts);
-  const paragraphs = text.split(/\r?\n/);
-  const lines: string[] = [];
-
-  for (const para of paragraphs) {
-    if (!para.trim()) {
-      lines.push("");
-      continue;
-    }
-    const tokens = para.split(/\s+/).filter(Boolean);
-    let current = "";
-    for (const token of tokens) {
-      const candidate = current ? `${current} ${token}` : token;
-      if (current && estimateTextWidth(candidate, fontSize) > limit) {
-        lines.push(current);
-        current = token;
-      } else {
-        current = candidate;
-      }
-    }
-    if (current) lines.push(current);
-  }
-
-  return lines;
-}
+export { reflowParagraphLines } from "./paragraph-reflow.js";
