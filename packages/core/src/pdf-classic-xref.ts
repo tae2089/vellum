@@ -1,6 +1,7 @@
 import { VellumError } from "./errors.js";
 import { attachmentFields, attachmentReference } from "./pdf-attachment-values.js";
 import { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
+import { pdfNameBytes } from "./pdf-name-entries.js";
 import {
   hasPdfByteToken,
   type ParsedIndirectObject,
@@ -37,11 +38,12 @@ export function parseRewriteObjects(
 
 export function readClassicSource(bytes: Uint8Array) {
   const fields = new Map<string, string>();
+  const wanted = new Set(["Size", "Root", "Info", "ID", "Encrypt"]);
   const reader = new PdfEditTrailerReader((dictionary) => {
     const entries = attachmentFields(stripPdfComments(decodeRawLatin1(dictionary)).trim());
-    for (const key of ["Size", "Root", "Info", "ID", "Encrypt"]) {
-      const value = entries.get(key);
-      if (value !== undefined) fields.set(key, value);
+    for (const [raw, value] of entries) {
+      const key = pdfNameBytes(raw);
+      if (wanted.has(key)) fields.set(key, value);
     }
   });
   const objects = parseRewriteObjects(bytes, (section) => reader.read(section));
@@ -103,7 +105,9 @@ function readActiveSource(bytes: Uint8Array) {
     assertPdfObjectNumber(obj.objectNumber);
     byId.set(obj.objectNumber, obj);
   }
-  const fields = attachmentFields(current.trailer);
+  const fields = new Map<string, string>();
+  for (const [name, value] of attachmentFields(current.trailer))
+    fields.set(pdfNameBytes(name), value);
   const root = attachmentReference(fields.get("Root"), byId);
   const catalog =
     root && attachmentFields(stripPdfComments(decodeRawLatin1(root.bodyBytes)).trim());

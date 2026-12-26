@@ -16,6 +16,7 @@ import {
   embedUnembeddedFonts,
   type PdfTransparencyFinding,
 } from "./pdf-ua-tagger.js";
+import { rewriteArchiveEntries, verifyArchiveEntries } from "./pdfa-entries.js";
 import { buildValidSrgbIccProfile } from "./pdfa-icc-profile.js";
 import { catalogHasStructTreeRoot, extractPdfASourceMetadata } from "./pdfa-metadata.js";
 
@@ -94,50 +95,6 @@ function buildXmpMetadata(title: string, creatorTool: string, author?: string): 
   return UTF8_ENCODER.encode(xml);
 }
 
-function sanitizeDictionary(dictText: string): {
-  text: string;
-  strippedEncrypt: boolean;
-  strippedActionsCount: number;
-} {
-  let text = dictText;
-  let strippedActionsCount = 0;
-  const enc = stripBalancedPdfDictEntry(text, "/Encrypt");
-  text = enc.text;
-  const strippedEncrypt = enc.removed > 0;
-
-  for (const key of ["/JS", "/JavaScript"]) {
-    const res = stripBalancedPdfDictEntry(text, key);
-    text = res.text;
-    strippedActionsCount += res.removed;
-  }
-
-  if (/\/S\s*\/JavaScript\b/.test(text)) {
-    text = text.replace(/\/S\s*\/JavaScript\b/g, "/S /Null");
-    strippedActionsCount += 1;
-  }
-
-  for (const key of ["/OpenAction", "/AA"]) {
-    if (new RegExp(`${key}\\b`).test(text) && /\/(JS|JavaScript|Null)\b/.test(text)) {
-      const res = stripBalancedPdfDictEntry(text, key);
-      text = res.text;
-      strippedActionsCount += res.removed;
-    }
-  }
-
-  return { text, strippedEncrypt, strippedActionsCount };
-}
-
-function injectCatalogEntries(bodyText: string, entries: string[]): string {
-  const closeIdx = bodyText.lastIndexOf(">>");
-  if (closeIdx < 0) return bodyText;
-  let prefix = bodyText.slice(0, closeIdx);
-  for (const key of ["/Metadata", "/OutputIntents", "/MarkInfo", "/Lang"]) {
-    prefix = stripBalancedPdfDictEntry(prefix, key).text;
-  }
-  const suffix = bodyText.slice(closeIdx);
-  return `${prefix.trimEnd()} ${entries.join(" ")} ${suffix}`;
-}
-
 function buildIndirectStreamObject(
   objNum: number,
   dictEntries: string,
@@ -173,9 +130,8 @@ function rewriteBodyWithSanitization(
   const dictText = decodeRawLatin1(
     streamSplit ? bodyBytes.subarray(0, streamSplit.dictEnd) : bodyBytes,
   );
-  const san = sanitizeDictionary(dictText);
-  const updatedDict = catalogEntries ? injectCatalogEntries(san.text, catalogEntries) : san.text;
-  const encodedDict = encodeRawLatin1(updatedDict);
+  const san = rewriteArchiveEntries(dictText, catalogEntries);
+  const encodedDict = encodeRawLatin1(san.text);
   return {
     bodyBytes: streamSplit
       ? concatBytes([encodedDict, bodyBytes.subarray(streamSplit.dictEnd)])
@@ -195,15 +151,9 @@ function serializeSourceObjects(
   let strippedActionsCount = 0;
   for (const obj of objects) {
     const isCatalog = obj.objectNumber === rootObjNum;
-    const sp = splitObjectStream(obj.bodyBytes);
-    const dictSlice = sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes;
-    const isStandaloneJs = /\/S\s*\/JavaScript\b/.test(decodeRawLatin1(dictSlice));
     const rewritten = rewriteBodyWithSanitization(obj.bodyBytes, isCatalog ? catalogEntries : null);
     if (rewritten.strippedEncrypt) strippedEncrypt = true;
     strippedActionsCount += rewritten.strippedActionsCount;
-    if (!isCatalog && isStandaloneJs && rewritten.strippedActionsCount === 0) {
-      strippedActionsCount += 1;
-    }
     const prefix = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
     const suffix = encodeRawLatin1("\nendobj\n");
     pushObj(
@@ -238,13 +188,7 @@ export function convertToPdfA2b(
   const { objects, fields } = readPdfForRewrite(pdfBytes);
   const metadata = conversionMetadata(fields, objects);
   const trailerTail = `/Root ${fields.get("Root") ?? ""} /Info ${metadata.infoRef ?? ""}`;
-  const hasEncrypt =
-    fields.has("Encrypt") ||
-    objects.some((o) => {
-      const sp = splitObjectStream(o.bodyBytes);
-      const dict = decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes);
-      return /\/Encrypt\s+\d+\s+\d+\s+R\b|\/Encrypt\s*<</.test(dict);
-    });
+  const hasEncrypt = fields.has("Encrypt");
   if (hasEncrypt) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -337,6 +281,7 @@ export function convertToPdfA2b(
     bytes = emb.bytes;
     embeddedFallbackFontCount = emb.embeddedCount;
   }
+  verifyArchiveEntries(bytes, metadataObjectNumber, outputIntentObjectNumber);
   return {
     bytes,
     part: "2",

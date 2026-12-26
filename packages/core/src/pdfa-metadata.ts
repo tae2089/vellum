@@ -1,4 +1,5 @@
 import { decodePdfStringBytes } from "./pdf-dict-strip.js";
+import { namedPdfFields } from "./pdf-name-entries.js";
 import { type parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { decodeXmlEntities } from "./xml-entities.js";
@@ -42,13 +43,11 @@ export function readDictTextFieldResolved(
   key: string,
   objects: ReturnType<typeof parseIndirectObjects>,
 ): string | undefined {
-  const keyRe = new RegExp(`${key}(?=[\\s(<]|$)\\s*`);
-  const match = keyRe.exec(dictText);
-  if (!match) return undefined;
-  const start = match.index + match[0].length;
-  const direct = decodePdfStringAt(dictText, start);
+  const raw = namedPdfFields(dictText).get(key.slice(1));
+  if (!raw) return;
+  const direct = decodePdfStringAt(raw, 0);
   if (direct !== undefined) return direct;
-  const refMatch = /^(\d+)\s+(\d+)\s+R\b/.exec(dictText.slice(start));
+  const refMatch = /^(\d+)\s+(\d+)\s+R$/.exec(raw);
   if (!refMatch?.[1]) return undefined;
   const targetNum = Number.parseInt(refMatch[1], 10);
   const targetObj = objects.find(
@@ -72,7 +71,7 @@ function extractCatalogXmpMetadata(
   catalogText: string,
   objects: ReturnType<typeof parseIndirectObjects>,
 ): { title?: string; author?: string } {
-  const metaRef = /\/Metadata\s+(\d+)\s+(\d+)\s+R\b/.exec(catalogText);
+  const metaRef = /^(\d+)\s+(\d+)\s+R$/.exec(namedPdfFields(catalogText).get("Metadata") ?? "");
   if (!metaRef) return {};
   const metaObj = objects.find(
     (o) => o.objectNumber === Number(metaRef[1]) && o.generationNumber === Number(metaRef[2]),
@@ -89,42 +88,14 @@ function extractCatalogXmpMetadata(
   };
 }
 
-/**
- * Strips PDF literal/hex string contents before structural keyword checks so strings
- * like `/Title (Guide to /StructTreeRoot)` never trigger false positives (#591).
- */
-export function stripPdfStrings(dictText: string): string {
-  let out = "";
-  let i = 0;
-  while (i < dictText.length) {
-    const ch = dictText[i];
-    if (ch === "(") {
-      i = readBalancedLiteralEnd(dictText, i);
-      out += "()";
-      continue;
-    }
-    if (ch === "<" && dictText[i + 1] !== "<") {
-      const closeIdx = dictText.indexOf(">", i + 1);
-      if (closeIdx !== -1) {
-        i = closeIdx + 1;
-        out += "<>";
-        continue;
-      }
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
 export function catalogHasStructTreeRoot(
   objects: ReturnType<typeof parseIndirectObjects>,
   rootObjNum: number,
 ): boolean {
   const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
   if (!catalogObj) return false;
-  const cleaned = stripPdfStrings(decodeRawLatin1(catalogObj.bodyBytes));
-  return /\/StructTreeRoot\s+(?:\d+\s+\d+\s+R|<<)/.test(cleaned);
+  const value = namedPdfFields(decodeRawLatin1(catalogObj.bodyBytes)).get("StructTreeRoot");
+  return !!value && /^(?:\d+\s+\d+\s+R$|<<)/.test(value);
 }
 
 /**
