@@ -62,19 +62,24 @@ export function rasterizeUnicodeAnnotText(
   alpha: number,
 ): RasterizedAnnotText | null {
   if (typeof OffscreenCanvas === "undefined") return null;
-  const wPt = Math.max(16, Math.round(box.right - box.left));
-  const hPt = Math.max(16, Math.round(box.top - box.bottom));
-  const width = Math.min(2048, wPt * 2);
-  const height = Math.min(2048, hPt * 2);
+  // Keep the existing minimum layout area so padding cannot consume a tiny box.
+  // Cap the long edge with one pixels-per-point scale for both axes.
+  const wPt = Math.max(16, box.right - box.left);
+  const hPt = Math.max(16, box.top - box.bottom);
+  const scale = Math.min(2, 2048 / Math.max(wPt, hPt));
+  const width = Math.max(1, Math.round(wPt * scale));
+  const height = Math.max(1, Math.round(hPt * scale));
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   ctx.clearRect(0, 0, width, height);
-  const safeSize = Math.max(6, Math.min(72, fontSize)) * 2;
-  const padX = 4;
-  const padY = 4;
-  const maxLineWidth = Math.max(8, width - padX * 2);
-  const lineHeight = Math.max(safeSize + 2, Math.round(safeSize * 1.3));
+  const sizePt = Math.max(6, Math.min(72, fontSize));
+  const safeSize = sizePt * scale;
+  const paddingPt = 2;
+  const padding = paddingPt * scale;
+  const maxLineWidth = Math.max(4, wPt - paddingPt * 2) * scale;
+  // Keep the original half-point leading even at a reduced resolution.
+  const lineHeightPt = Math.max(sizePt + 1, Math.round(sizePt * 1.3 * 2) / 2);
   ctx.font = `600 ${safeSize}px "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
   ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${(alpha / 255).toFixed(3)})`;
   ctx.textBaseline = "top";
@@ -83,7 +88,7 @@ export function rasterizeUnicodeAnnotText(
   for (const para of label.split(/\r?\n/)) {
     allLines.push(...wrapSingleParagraph(ctx, para, maxLineWidth));
   }
-  const maxLines = Math.max(1, Math.floor((height - padY * 2) / lineHeight));
+  const maxLines = Math.max(1, Math.floor((hPt - paddingPt * 2) / lineHeightPt));
   const truncated = allLines.length > maxLines;
   const visible = truncated ? allLines.slice(0, maxLines) : allLines;
   if (truncated && visible.length > 0) {
@@ -94,7 +99,7 @@ export function rasterizeUnicodeAnnotText(
     visible[visible.length - 1] = `${last}…`;
   }
   for (let i = 0; i < visible.length; i++) {
-    ctx.fillText(visible[i] ?? "", padX, padY + i * lineHeight);
+    ctx.fillText(visible[i] ?? "", padding, padding + i * lineHeightPt * scale);
   }
   const img = ctx.getImageData(0, 0, width, height);
   return { width, height, rgba: new Uint8ClampedArray(img.data), truncated };
