@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { confirmViewerAction } from "./confirm-viewer-action";
 
 const LINKS_PDF = path.resolve(process.cwd(), "tests/fixtures/links-sample.pdf");
 const KOREAN_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
@@ -68,7 +69,8 @@ test("supports PDF links, view modes, Fit Page, page extraction, and bulk search
   await expect(viewer.locator(".search-count")).toContainText("1 / 1", { timeout: 15_000 });
 
   await viewer.locator('button[data-action="redact-matches"]').click();
-  await page.waitForTimeout(250);
+  await confirmViewerAction(viewer);
+  await expect(searchInput).toHaveValue("");
   await searchInput.fill("다람쥐");
   await searchInput.press("Enter");
   await expect(viewer.locator(".search-count")).toContainText("No results", { timeout: 15_000 });

@@ -25,6 +25,12 @@ export const a11yThemeStyles = css`
     outline-offset: 2px;
   }
 
+  :host([theme="high-contrast"]) .danger-btn:not(:disabled),
+  :host([theme="high-contrast"]) .thumb-action-btn.danger:not(:disabled) {
+    border-color: var(--vellum-text);
+    color: var(--vellum-text);
+  }
+
   :host([theme="high-contrast"]) .badge.ok {
     color: #00ff00;
     border-color: #00ff00;

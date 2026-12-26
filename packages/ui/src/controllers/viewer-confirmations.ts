@@ -1,0 +1,125 @@
+import type { ReactiveController } from "lit";
+import { requestActionConfirmation } from "../components/action-confirmation.js";
+import type { ViewerShellProps } from "../components/viewer-shell.js";
+import type { VellumViewerElement } from "../vellum-viewer.js";
+import { BulkRedactionConfirmation, PageDeleteConfirmation } from "./confirmation-guards.js";
+
+type Prompt = Pick<Parameters<typeof requestActionConfirmation>[1], "title" | "message" | "action">;
+
+/** One modal per viewer. A document or search replacement invalidates the original decision. */
+export class ViewerConfirmations implements ReactiveController {
+  private pending?: { controller: AbortController; valid: () => boolean };
+
+  constructor(private readonly host: VellumViewerElement) {
+    host.addController(this);
+  }
+
+  hostDisconnected(): void {
+    this.pending?.controller.abort();
+  }
+
+  hostUpdate(): void {
+    if (this.pending && !this.pending.valid()) this.pending.controller.abort();
+  }
+
+  actions(props: ViewerShellProps): Pick<ViewerShellProps, "onDeletePage" | "onRedactMatches"> {
+    const ui = props.messages;
+    return {
+      onDeletePage: (index, trigger) => {
+        const count = props.viewerState.document?.pageCount ?? 0;
+        if (count <= 1 || index < 0 || index >= count) return;
+        const guard = new PageDeleteConfirmation();
+        const target = guard.request(String(this.host.getLoadEpoch()), count, index);
+        void this.ask(
+          props,
+          trigger,
+          {
+            title: ui.deletePageConfirmTitle,
+            message: ui.deletePageConfirmMessage.replace(
+              "{page}",
+              String(target.targetPageIndex + 1),
+            ),
+            action: ui.deletePage,
+          },
+          () =>
+            guard.confirm(
+              String(this.host.getLoadEpoch()),
+              this.host.viewerState.document?.pageCount ?? 0,
+              (page) => props.onDeletePage(page, trigger),
+            ),
+        );
+      },
+      onRedactMatches: (trigger) => {
+        const { search } = props;
+        const { matches } = search;
+        if (!search.hasSearched || search.errorCode || props.redacting) return;
+        const signature = () => JSON.stringify([search.query, search.wholeWord, search.regex]);
+        const guard = new BulkRedactionConfirmation();
+        const summary = guard.request(String(this.host.getLoadEpoch()), signature(), matches);
+        if (!summary) return;
+        void this.ask(
+          props,
+          trigger,
+          {
+            title: ui.bulkRedactionConfirmTitle,
+            message: ui.bulkRedactionConfirmMessage
+              .replace("{pages}", String(summary.pageCount))
+              .replace("{count}", String(summary.matchCount)),
+            action: ui.redactAllMatches,
+          },
+          () =>
+            guard.confirm(String(this.host.getLoadEpoch()), signature(), search.matches, () =>
+              props.onRedactMatches(trigger),
+            ),
+          () => search.matches === matches && search.hasSearched && !search.errorCode,
+        );
+      },
+    };
+  }
+
+  private async ask(
+    props: ViewerShellProps,
+    trigger: HTMLButtonElement,
+    prompt: Prompt,
+    apply: () => void,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    const { host } = this;
+    const root = host.shadowRoot;
+    const doc = props.viewerState?.document;
+    if (!root || !doc || this.pending) return;
+    const engine = host.getEngine();
+    const epoch = host.getLoadEpoch();
+    const revision = engine.getEditRevision();
+    const controller = new AbortController();
+    const valid = () =>
+      host.isConnected &&
+      !host.inert &&
+      !host.readOnly &&
+      !props.annotations.permissions.readOnly &&
+      !trigger.disabled &&
+      root.contains(trigger) &&
+      host.getLoadEpoch() === epoch &&
+      host.getEngine() === engine &&
+      engine.getState().document === doc &&
+      !engine.getState().loading &&
+      !engine.getPendingEdits() &&
+      engine.getEditRevision() === revision &&
+      isCurrent();
+    if (!valid()) return;
+    this.pending = { controller, valid };
+    try {
+      const confirmed = await requestActionConfirmation(root, {
+        ...prompt,
+        trigger,
+        signal: controller.signal,
+        cancel: props.messages.cancel,
+        escapeHint: props.messages.a11yDialogEscapeHint,
+      });
+      // Do not yield between validating the snapshot and starting the edit.
+      if (confirmed && !controller.signal.aborted && valid()) apply();
+    } finally {
+      this.pending = undefined;
+    }
+  }
+}

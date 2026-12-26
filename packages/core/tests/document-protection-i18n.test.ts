@@ -16,9 +16,11 @@ const PROTECTION_KEYS = [
   "hiddenLayersNotice",
   "applyRedactions",
   "bulkRedactionConfirmTitle",
+  "bulkRedactionConfirmMessage",
   "redactAllMatches",
   "noMatchesRedacted",
   "deletePageConfirmTitle",
+  "deletePageConfirmMessage",
   "deletePage",
   "bulkReviewConfirmTitle",
   "acceptAllChanges",
@@ -80,6 +82,19 @@ describe("Document protection messages (#1103)", () => {
     expect(placeholders(en)).toBe("");
   });
 
+  it("warns about irreversible actions using only page numbers and counts (#1120)", () => {
+    for (const { ui } of [koMessages, enMessages]) {
+      expect(placeholders(ui.deletePageConfirmMessage)).toBe("{page}");
+      expect(placeholders(ui.bulkRedactionConfirmMessage)).toBe("{count} {pages}");
+    }
+    for (const key of ["deletePageConfirmMessage", "bulkRedactionConfirmMessage"] as const) {
+      expect(koMessages.ui[key]).toContain("되돌릴 수 없습니다");
+      expect(enMessages.ui[key]).toContain("cannot be undone");
+    }
+    expect(koMessages.ui.bulkRedactionConfirmMessage).toContain("영구 삭제");
+    expect(enMessages.ui.bulkRedactionConfirmMessage).toContain("Permanently remove");
+  });
+
   it("identifies missing and whitespace-only entries by locale and key", () => {
     expect(checkMessage("cancel", {}, { cancel: " \t\n" })).toEqual([
       "ko.cancel missing or blank",
@@ -88,17 +103,17 @@ describe("Document protection messages (#1103)", () => {
   });
 
   it("allows reordering placeholders across languages", () => {
-    const ko = { bulkRedactionConfirmTitle: "{pages}쪽에서 {count}건 삭제" };
-    const en = { bulkRedactionConfirmTitle: "Redact {count} matches on {pages} pages" };
-    expect(checkMessage("bulkRedactionConfirmTitle", ko, en)).toEqual([]);
+    const ko = { bulkRedactionConfirmMessage: "총 {pages}쪽에서 {count}건 삭제" };
+    const en = { bulkRedactionConfirmMessage: "Redact {count} matches on {pages} pages" };
+    expect(checkMessage("bulkRedactionConfirmMessage", ko, en)).toEqual([]);
   });
 
   it("flags removed, renamed and repeated placeholders without logging message content", () => {
-    const ko = { deletePageConfirmTitle: "{page}쪽 삭제" };
-    for (const title of ["Delete page", "Delete page {index}", "Delete page {page} ({page})"]) {
-      expect(checkMessage("deletePageConfirmTitle", ko, { deletePageConfirmTitle: title })).toEqual(
-        ["ko.deletePageConfirmTitle / en.deletePageConfirmTitle placeholder mismatch"],
-      );
+    const ko = { deletePageConfirmMessage: "{page}쪽 삭제" };
+    for (const message of ["Delete page", "Delete page {index}", "Delete page {page} ({page})"]) {
+      expect(
+        checkMessage("deletePageConfirmMessage", ko, { deletePageConfirmMessage: message }),
+      ).toEqual(["ko.deletePageConfirmMessage / en.deletePageConfirmMessage placeholder mismatch"]);
     }
   });
 });

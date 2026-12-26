@@ -29,6 +29,7 @@ import {
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
 import type { EncryptNotice } from "./controllers/viewer-actions.js";
+import { ViewerConfirmations } from "./controllers/viewer-confirmations.js";
 import {
   bindViewerElementMount,
   handleViewerConnected,
@@ -62,6 +63,7 @@ import {
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
 import { a11yThemeStyles } from "./styles/a11y-theme-styles.js";
+import { actionConfirmationStyles } from "./styles/action-confirmation-styles.js";
 import { annotationStyles } from "./styles/annotation-styles.js";
 import { responsiveStyles } from "./styles/responsive-styles.js";
 import { viewerStyles } from "./styles/viewer-styles.js";
@@ -69,7 +71,13 @@ import { viewerStyles } from "./styles/viewer-styles.js";
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
 export class VellumViewerElement extends ViewerOptionsElement {
-  static styles = [viewerStyles, annotationStyles, responsiveStyles, a11yThemeStyles];
+  static styles = [
+    viewerStyles,
+    annotationStyles,
+    responsiveStyles,
+    actionConfirmationStyles,
+    a11yThemeStyles,
+  ];
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
@@ -109,6 +117,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   /** @internal */ readonly isRestoringSnapshot = () =>
     !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
+  private readonly confirmations = new ViewerConfirmations(this);
   private readonly renderer = new ViewportRenderController();
   private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
@@ -374,6 +383,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     );
     return renderViewerShell({
       ...props,
+      ...this.confirmations.actions(props),
       linkOptions: this.linkOptions,
       disableForms: this.disableForms,
     });

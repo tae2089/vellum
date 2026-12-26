@@ -38,7 +38,7 @@ export interface ViewerSidebarProps {
   onGoToPage: (pageNumber: number) => void;
   onRotatePage: (pageIndex: number) => void;
   onMovePage: (fromIndex: number, toIndex: number) => void;
-  onDeletePage: (pageIndex: number) => void;
+  onDeletePage: (pageIndex: number, trigger: HTMLButtonElement) => void;
   onExtractPage: (pageIndex: number) => void;
 }
 
@@ -235,7 +235,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                                 title=${messages.deletePage}
                                 aria-label=${messages.deletePage}
                                 ?disabled=${doc.pageCount <= 1}
-                                @click=${() => props.onDeletePage(page.pageIndex)}
+                                @click=${(event: MouseEvent) => props.onDeletePage(page.pageIndex, event.currentTarget as HTMLButtonElement)}
                               >
                                 ×
                               </button>

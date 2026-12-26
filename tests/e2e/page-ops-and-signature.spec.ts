@@ -1,5 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { confirmViewerAction } from "./confirm-viewer-action";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -27,9 +29,14 @@ test("manipulates PDF pages, reloads saved binary, and round-trips signature pad
   await expect(viewer.locator("text=/ 4")).toBeVisible({ timeout: 15_000 });
 
   // Rotate page 2 (0-indexed 1), swap page 1 & 2, delete page 4 (0-indexed 3) -> 3 pages
+  const waitForPageEdit = () =>
+    viewer.evaluate((el) => (el as VellumViewerElement).getEngine().getPendingEdits());
   await viewer.locator('[data-thumb-page="1"] [data-page-action="rotate"]').click();
+  await waitForPageEdit();
   await viewer.locator('[data-thumb-page="0"] [data-page-action="move-down"]').click();
+  await waitForPageEdit();
   await viewer.locator('[data-thumb-page="3"] [data-page-action="delete"]').click();
+  await confirmViewerAction(viewer);
   await expect(viewer.locator("text=/ 3")).toBeVisible({ timeout: 15_000 });
 
   // Save edited PDF binary and reload to prove real PDFium persistence

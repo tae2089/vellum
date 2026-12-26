@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumWorkspaceElement } from "../../packages/ui/src/components/vellum-workspace.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { mountWorkspace } from "./mount-workspace";
 import { replaceDocument } from "./replace-document";
 
@@ -90,6 +91,7 @@ async function prepare(page: Page, stage: Stage) {
   if (stage === "tab save" || stage === "split conflict") {
     const pane = stage === "tab save" ? primary : secondary;
     await pane.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+    await confirmViewerAction(pane);
     await expectPdf(pane, "prior", 2);
   }
   if (stage === "tab restore" || stage === "host save") {

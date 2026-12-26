@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumWorkspaceElement } from "../../packages/ui/src/components/vellum-workspace.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { mountWorkspace } from "./mount-workspace";
 import { replaceDocument } from "./replace-document";
 
@@ -39,6 +40,7 @@ async function openPdf(pane: Locator, name: DocumentName) {
 
 async function deletePage(pane: Locator, page: number) {
   await pane.locator(`[data-thumb-page="${page - 1}"] [data-page-action="delete"]`).click();
+  await confirmViewerAction(pane);
 }
 
 async function openSplit(page: Page, withSecondTab = false) {

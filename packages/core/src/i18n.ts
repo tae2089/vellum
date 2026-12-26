@@ -224,8 +224,12 @@ export interface VellumUiMessages {
   passwordMismatchError: string;
   passwordTooShortError: string;
   deletePageConfirmTitle: string;
+  /** {page} is the one-based page number shown in the viewer. */
+  deletePageConfirmMessage: string;
   bulkReviewConfirmTitle: string;
   bulkRedactionConfirmTitle: string;
+  /** {count} is the number of matches and {pages} is the number of affected pages. */
+  bulkRedactionConfirmMessage: string;
   confirmAction: string;
   annotationLimitExceeded: string;
   sigYes: string;

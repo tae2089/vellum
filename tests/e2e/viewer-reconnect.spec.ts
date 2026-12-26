@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { confirmViewerAction } from "./confirm-viewer-action";
 import { replaceDocument } from "./replace-document";
 
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
@@ -45,6 +46,7 @@ async function openPdf(page: Page, locale = "en") {
 
 async function deleteFirstPage(viewer: Locator) {
   await viewer.locator('[data-thumb-page="0"] [data-page-action="delete"]').click();
+  await confirmViewerAction(viewer);
   await expect(viewer.locator(".page-input + span")).toHaveText("/ 2");
   await expectPage(viewer, 1, 2);
 }

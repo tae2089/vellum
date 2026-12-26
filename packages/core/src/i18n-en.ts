@@ -245,8 +245,11 @@ export const enMessages: VellumMessages = {
     passwordMismatchError: "Passwords do not match.",
     passwordTooShortError: "Password is too short or empty.",
     deletePageConfirmTitle: "Confirm Page Deletion",
+    deletePageConfirmMessage: "Delete page {page}? This action cannot be undone.",
     bulkReviewConfirmTitle: "Confirm Bulk Track Changes",
     bulkRedactionConfirmTitle: "Confirm Bulk Redaction",
+    bulkRedactionConfirmMessage:
+      "Permanently remove all search matches ({count}) from the affected pages ({pages})? This action cannot be undone.",
     confirmAction: "Confirm",
     annotationLimitExceeded: "Annotation or XFDF size limit exceeded.",
     sigYes: "Yes",
