@@ -157,62 +157,9 @@ export function exportHwpDocument(
   }
 }
 
-function escapePdfLiteral(text: string): string {
-  return text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-}
-
-/**
- * Converts extracted HWP/HWPX page text and dimensions into a valid multi-page PDF 1.4
- * binary so documents can flow directly into Vellum's PDF redaction/signature pipeline (#1048).
- */
-export function convertHwpPagesToPdfBytes(
-  pages: readonly { width: number; height: number; text: string }[],
-): Uint8Array {
-  const safePages = pages.length > 0 ? pages : [{ width: 595, height: 842, text: "" }];
-  const objects: string[] = [];
-  const kidsRefs: string[] = [];
-  // Obj 1: Catalog, Obj 2: Pages, Obj 3: Helvetica Font
-  objects.push("");
-  objects.push("");
-  objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
-
-  for (const page of safePages) {
-    const pageObjId = objects.length + 1;
-    const contentObjId = pageObjId + 1;
-    const lines = page.text.replace(/\r\n/g, "\n").split("\n").slice(0, 60);
-    const body = lines
-      .map(
-        (line, i) =>
-          `1 0 0 1 48 ${Math.max(40, Math.round(page.height - 60 - i * 14))} Tm (${escapePdfLiteral(line)}) Tj`,
-      )
-      .join("\n");
-    const stream = `BT /F1 11 Tf\n${body}\nET`;
-    const w = Math.max(100, Math.round(page.width));
-    const h = Math.max(100, Math.round(page.height));
-    kidsRefs.push(`${pageObjId} 0 R`);
-    objects.push(
-      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
-    );
-    objects.push(
-      `${contentObjId} 0 obj\n<< /Length ${new TextEncoder().encode(stream).byteLength} >>\nstream\n${stream}\nendstream\nendobj\n`,
-    );
-  }
-
-  objects[0] = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
-  objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs.join(" ")}] /Count ${kidsRefs.length} >>\nendobj\n`;
-
-  const encoder = new TextEncoder();
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(encoder.encode(pdf).byteLength);
-    pdf += obj;
-  }
-  const xrefOff = encoder.encode(pdf).byteLength;
-  pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
-  for (let i = 1; i < offsets.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`;
-  return encoder.encode(pdf);
-}
+export {
+  convertHwpPagesToPdfBytes,
+  type PaginatedHwpPdfPage,
+  paginateHwpPdfPages,
+  wrapHwpPdfLines,
+} from "./hwp-pdf-export.js";

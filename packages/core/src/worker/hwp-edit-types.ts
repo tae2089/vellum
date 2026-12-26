@@ -1,3 +1,5 @@
+import type { PageInfo } from "../types.js";
+
 export interface HwpCharFormat {
   bold?: boolean;
   italic?: boolean;
@@ -161,4 +163,5 @@ export interface HwpEditResult {
   applied: boolean;
   pageCount: number;
   op: HwpEditOperation["op"];
+  pages?: PageInfo[];
 }

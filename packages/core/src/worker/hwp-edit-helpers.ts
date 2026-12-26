@@ -1,4 +1,27 @@
+import type { TextSpan } from "../types.js";
 import type { HwpCharFormat, HwpParaFormat } from "./hwp-edit-types.js";
+
+/** Aligns span `charStart`/`charEnd` offsets to exact slices inside `fullText` (#1125). */
+export function alignSpansToFullText(spans: TextSpan[], fullText: string): TextSpan[] {
+  if (!fullText || spans.length === 0) return spans;
+  let searchPos = 0;
+  return spans.map((span) => {
+    const idx = fullText.indexOf(span.text, searchPos);
+    if (idx >= 0) {
+      searchPos = idx + span.text.length;
+      return { ...span, charStart: idx, charEnd: searchPos };
+    }
+    const trimmed = span.text.trimEnd();
+    if (trimmed) {
+      const tIdx = fullText.indexOf(trimmed, searchPos);
+      if (tIdx >= 0) {
+        searchPos = tIdx + trimmed.length;
+        return { ...span, charStart: tIdx, charEnd: searchPos };
+      }
+    }
+    return span;
+  });
+}
 
 /** Maps public `HwpCharFormat` fields & units (`fontSizePt` -> 1/100 pt, `color` -> `textColor`) for `@rhwp/core` (#1114). */
 export function mapHwpCharFormat(format: HwpCharFormat): Record<string, unknown> {
