@@ -1,7 +1,9 @@
 // biome-ignore-all lint/style/useNamingConvention: mock Rust C ABI exports
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createZipReadBudget, readZipEntryBytes } from "../src/adapters/office-zip.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffRgbaBuffers } from "../src/document-diff.js";
+import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
 
 export function createBinaryMockHeap(initialBytes = 2 * 1024 * 1024) {
@@ -112,6 +114,59 @@ describe("Phase 44 WASM compute bridges", () => {
     expect(rawFn).toHaveBeenCalledTimes(1);
     expect(jsonSpy).not.toHaveBeenCalled();
     expect(out.rgba[0]).toBe(180);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large zlibInflateSync payloads to vellum_rs_inflate_zlib", () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const inflateFn = vi.fn((_ptr: number, _len: number, maxBytes: number, outLenPtr: number) => {
+      expect(maxBytes).toBe(128 * 1024);
+      return heap.writeBytesAt(outLenPtr, new Uint8Array([1, 2, 3, 4]));
+    });
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_inflate_zlib: inflateFn,
+    } as unknown as BinaryWasmExports);
+
+    const payload = new Uint8Array(40_000);
+    payload[0] = 0x78;
+    payload[1] = 0x9c;
+    const out = zlibInflateSync(payload, 128 * 1024);
+    expect(inflateFn).toHaveBeenCalledTimes(1);
+    expect(Array.from(out ?? [])).toEqual([1, 2, 3, 4]);
+    expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large DEFLATE ZIP entries to vellum_rs_inflate_raw and decrements budget", async () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const rawFn = vi.fn((_ptr: number, _len: number, maxBytes: number, outLenPtr: number) => {
+      expect(maxBytes).toBe(64 * 1024);
+      return heap.writeBytesAt(outLenPtr, new Uint8Array(100).fill(7));
+    });
+    setBinaryWasmModule({
+      ...heap,
+      _vellum_rs_inflate_raw: rawFn,
+    } as unknown as BinaryWasmExports);
+
+    const compressedSize = 40_000;
+    const zipBytes = new Uint8Array(30 + compressedSize);
+    new DataView(zipBytes.buffer).setUint32(0, 0x04034b50, true);
+    const budget = createZipReadBudget(64 * 1024);
+    const out = await readZipEntryBytes(
+      zipBytes,
+      {
+        name: "xl/worksheets/sheet1.xml",
+        method: 8,
+        compressedSize,
+        uncompressedSize: 100,
+        localHeaderOffset: 0,
+      },
+      { budget },
+    );
+    expect(rawFn).toHaveBeenCalledTimes(1);
+    expect(out.byteLength).toBe(100);
+    expect(out[0]).toBe(7);
+    expect(budget.remainingBytes).toBe(64 * 1024 - 100);
     expect(heap.freed.length).toBe(1);
   });
 });

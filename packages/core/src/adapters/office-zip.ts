@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
+import { inflateRawWithWasm } from "../worker/binary-wasm-extra.js";
 
 const EOCD_SIGNATURE = 0x06054b50;
 const CD_SIGNATURE = 0x02014b50;
@@ -75,11 +77,32 @@ export function listZipEntries(bytes: Uint8Array): ZipEntryMeta[] {
   return entries;
 }
 
+function tryInflateRawWithWasm(
+  compressed: Uint8Array,
+  limit: number,
+  budget?: ZipReadBudget,
+): Uint8Array | null {
+  if (compressed.byteLength < DEFAULT_BINARY_WASM_THRESHOLD_BYTES || limit <= 0) {
+    return null;
+  }
+  try {
+    const wasmOut = inflateRawWithWasm(compressed, limit);
+    if (wasmOut === null) return null;
+    if (budget) budget.remainingBytes -= wasmOut.byteLength;
+    return wasmOut;
+  } catch {
+    return null;
+  }
+}
+
 async function inflateRaw(
   compressed: Uint8Array,
   maxBytes: number,
   budget?: ZipReadBudget,
 ): Promise<Uint8Array> {
+  const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
+  const wasmOut = tryInflateRawWithWasm(compressed, limit, budget);
+  if (wasmOut !== null) return wasmOut;
   if (typeof DecompressionStream === "undefined") {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
@@ -96,7 +119,6 @@ async function inflateRaw(
           copy.set(compressed);
           return copy;
         })();
-  const limit = budget ? Math.min(maxBytes, budget.remainingBytes) : maxBytes;
   try {
     const stream = new DecompressionStream("deflate-raw");
     const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({

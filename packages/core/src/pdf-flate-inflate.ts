@@ -1,5 +1,7 @@
 // Pure-TS synchronous RFC 1950/1951 zlib/Deflate decoder (stored, fixed, and dynamic Huffman).
 // Supports DecompressionStream-free execution in Node, browsers, and Dedicated Web Workers.
+import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
+import { inflateZlibWithWasm } from "./worker/binary-wasm-extra.js";
 
 const LEN_BASE = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
@@ -285,6 +287,15 @@ export function zlibInflateSync(data: Uint8Array, maxBytes = 16 * 1024 * 1024): 
   const cmf = data[0] ?? 0;
   const flg = data[1] ?? 0;
   if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0 || (flg & 0x20) !== 0) return null;
+
+  if (data.byteLength >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    try {
+      const wasmOut = inflateZlibWithWasm(data, maxBytes);
+      if (wasmOut !== null) return wasmOut;
+    } catch {
+      // Fall back to pure-TS decoder on WASM trap or memory error.
+    }
+  }
 
   const br = new BitReader(data, 2);
   const out = new OutputBuf(Math.min(data.length * 4, maxBytes), maxBytes);

@@ -10,7 +10,7 @@ use vellum_core::{
 
 use crate::into_c_string;
 
-fn alloc_out_bytes(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
+pub(crate) fn alloc_out_bytes(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
     let mut boxed = bytes.into_boxed_slice();
     unsafe {
         if !out_len.is_null() {
