@@ -5,6 +5,10 @@ import type { PdfiumModule, PdfiumModuleConfig, VellumCoreModule } from "./pdfiu
 
 type VellumCoreFactory = (opts?: {
   locateFile?: (file: string) => string;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ) => void;
 }) => Promise<VellumCoreModule>;
 
 export type AssetIntegrityMap = Readonly<Record<string, string | undefined>>;
@@ -86,22 +90,44 @@ export async function loadPdfiumModule(
   });
 }
 
+async function verifiedCoreAsset(base: string, name: string, digest: string) {
+  const response = await fetch(`${base}/${name}`);
+  if (!response.ok) {
+    throw new VellumError("WASM_LOAD_FAILED", `HTTP ${response.status} while fetching ${name}.`);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  verifyAssetSha256(bytes, digest, name);
+  return bytes;
+}
+
 export async function loadVellumCoreModule(
   wasmBaseUrl: string,
   assetIntegrity?: AssetIntegrityMap,
 ): Promise<VellumCoreModule> {
   const expectedWasm = assetIntegrity?.["vellum_core.wasm"];
-  if (expectedWasm) {
-    const wasmRes = await fetch(`${wasmBaseUrl}/vellum_core_bg.wasm`);
-    if (wasmRes.ok) {
-      verifyAssetSha256(
-        new Uint8Array(await wasmRes.arrayBuffer()),
-        expectedWasm,
-        "vellum_core.wasm",
-      );
-    }
+  const expectedEntry = assetIntegrity?.["vellum_core.mjs"];
+  const compiled = expectedWasm
+    ? await WebAssembly.compile(
+        await verifiedCoreAsset(wasmBaseUrl, "vellum_core.wasm", expectedWasm),
+      )
+    : undefined;
+  const entry = expectedEntry
+    ? await verifiedCoreAsset(wasmBaseUrl, "vellum_core.mjs", expectedEntry)
+    : undefined;
+  const entryUrl = entry
+    ? URL.createObjectURL(new Blob([entry], { type: "text/javascript" }))
+    : `${wasmBaseUrl}/vellum_core.mjs`;
+  try {
+    const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
+    return await imported.default({
+      locateFile: (file) => `${wasmBaseUrl}/${file}`,
+      // The deployed Emscripten factory supports instantiateWasm, not wasmBinary.
+      // Pass the checked module itself so initialization never fetches it twice.
+      instantiateWasm: compiled
+        ? (imports, receive) => receive(new WebAssembly.Instance(compiled, imports), compiled)
+        : undefined,
+    });
+  } finally {
+    if (entry) URL.revokeObjectURL(entryUrl);
   }
-  const entryUrl = `${wasmBaseUrl}/vellum_core.mjs`;
-  const imported = (await import(/* @vite-ignore */ entryUrl)) as { default: VellumCoreFactory };
-  return imported.default({ locateFile: (file: string) => `${wasmBaseUrl}/${file}` });
 }

@@ -11,6 +11,8 @@ import {
   type VisualDiffResult,
 } from "../document-diff.js";
 import { VellumError } from "../errors.js";
+import type { EngineOptions } from "../types.js";
+import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import type {
   DocxWorkerLayoutResult,
   OfficeWorkerRequest,
@@ -26,15 +28,30 @@ interface PendingOfficeTask {
   timer: ReturnType<typeof setTimeout>;
 }
 
-let sharedWorker: Worker | null = null;
+type OfficeAssets = Pick<EngineOptions, "assetsPath" | "allowedAssetOrigins" | "assetIntegrity">;
+
+interface OfficeSession {
+  key: string;
+  worker: Worker;
+  pending: Map<number, PendingOfficeTask>;
+}
+
+let shared: OfficeSession | null = null;
 let workerDisabled = false;
 let nextId = 1;
-const pending = new Map<number, PendingOfficeTask>();
-const initWasmCache = new Map<string, Promise<boolean>>();
 
-function ensureOfficeWorker(): Worker {
-  if (sharedWorker) return sharedWorker;
+// The Office and binary WASM bridges are global to their Worker. A new policy
+// needs a fresh module, while already dispatched parses must be allowed to finish.
+function acquireSession(wasmBaseUrl?: string, assetIntegrity?: OfficeAssets["assetIntegrity"]) {
+  const key = JSON.stringify([
+    wasmBaseUrl,
+    assetIntegrity?.["vellum_core.mjs"],
+    assetIntegrity?.["vellum_core.wasm"],
+  ]);
+  if (shared?.key === key) return shared;
   const worker = new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" });
+  const pending = new Map<number, PendingOfficeTask>();
+  const session = { key, worker, pending };
   worker.onmessage = (event: MessageEvent<OfficeWorkerResponse>) => {
     const res = event.data;
     const task = pending.get(res.id);
@@ -43,10 +60,13 @@ function ensureOfficeWorker(): Worker {
     clearTimeout(task.timer);
     if (res.ok) task.resolve(res.kind === "init-wasm" ? res.loaded : res.result);
     else task.reject(new VellumError(res.code, res.message));
+    if (shared !== session && pending.size === 0) worker.terminate();
   };
   worker.onerror = () => {
-    workerDisabled = true;
-    if (sharedWorker === worker) sharedWorker = null;
+    if (shared === session) {
+      workerDisabled = true;
+      shared = null;
+    }
     worker.terminate();
     const tasks = Array.from(pending.values());
     pending.clear();
@@ -55,21 +75,30 @@ function ensureOfficeWorker(): Worker {
       task.fallback().then(task.resolve, task.reject);
     }
   };
-  sharedWorker = worker;
-  return worker;
+  if (shared && !shared.pending.size) shared.worker.terminate();
+  shared = session;
+  if (wasmBaseUrl) {
+    // Parsing can start immediately with the JS parser during WASM warm-up.
+    void dispatchOfficeTask(
+      session,
+      (id) => ({ req: { id, kind: "init-wasm", wasmBaseUrl, assetIntegrity }, transfer: [] }),
+      async () => false,
+    ).catch(() => false);
+  }
+  return session;
 }
 
 function dispatchOfficeTask<T>(
+  session: OfficeSession,
   buildReq: (id: number) => { req: OfficeWorkerRequest; transfer: Transferable[] },
   fallback: () => Promise<T>,
 ): Promise<T> {
-  if (workerDisabled) return fallback();
-  const worker = ensureOfficeWorker();
+  const { worker, pending } = session;
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       if (!pending.has(id)) return;
-      if (sharedWorker === worker) sharedWorker = null;
+      if (shared === session) shared = null;
       worker.terminate();
       const timedOut = Array.from(pending.values());
       pending.clear();
@@ -104,12 +133,22 @@ function runInWorker<T>(
   kind: "docx" | "docx-layout" | "pptx" | "xlsx",
   bytes: Uint8Array,
   fileName: string,
+  options: OfficeAssets,
   fallback: () => Promise<T>,
 ): Promise<T> {
-  return dispatchOfficeTask((id) => {
-    const buf = copyBytesBuffer(bytes);
-    return { req: { id, kind, bytes: buf, fileName }, transfer: [buf] };
-  }, fallback);
+  const wasmBaseUrl = options.assetsPath
+    ? resolveSafeWasmBaseUrl(options.assetsPath, options.allowedAssetOrigins)
+    : undefined;
+  if (workerDisabled || !canUseSeparateModuleWorker()) return fallback();
+  const session = acquireSession(wasmBaseUrl, options.assetIntegrity);
+  return dispatchOfficeTask(
+    session,
+    (id) => {
+      const buf = copyBytesBuffer(bytes);
+      return { req: { id, kind, bytes: buf, fileName }, transfer: [buf] };
+    },
+    fallback,
+  );
 }
 
 function canUseSeparateModuleWorker(): boolean {
@@ -126,61 +165,41 @@ function canUseSeparateModuleWorker(): boolean {
 export function parseDocxOffThread(
   bytes: Uint8Array,
   fileName: string,
+  options: OfficeAssets = {},
 ): Promise<DocxParsedDocument> {
   const fallback = () => parseDocxArchive(bytes, fileName);
-  return canUseSeparateModuleWorker()
-    ? runInWorker<DocxParsedDocument>("docx", bytes, fileName, fallback)
-    : fallback();
+  return runInWorker<DocxParsedDocument>("docx", bytes, fileName, options, fallback);
 }
 
 export function parseAndLayoutDocxOffThread(
   bytes: Uint8Array,
   fileName: string,
+  options: OfficeAssets = {},
 ): Promise<DocxWorkerLayoutResult> {
   const fallback = async (): Promise<DocxWorkerLayoutResult> => {
     const parsed = await parseDocxArchive(bytes, fileName);
     const { pages, outline } = layoutDocxDocument(parsed);
     return { parsed, pages, outline };
   };
-  return canUseSeparateModuleWorker()
-    ? runInWorker<DocxWorkerLayoutResult>("docx-layout", bytes, fileName, fallback)
-    : fallback();
+  return runInWorker<DocxWorkerLayoutResult>("docx-layout", bytes, fileName, options, fallback);
 }
 
 export function parsePptxOffThread(
   bytes: Uint8Array,
   fileName: string,
+  options: OfficeAssets = {},
 ): Promise<PptxParsedPresentation> {
   const fallback = () => parsePptxArchive(bytes, fileName);
-  return canUseSeparateModuleWorker()
-    ? runInWorker<PptxParsedPresentation>("pptx", bytes, fileName, fallback)
-    : fallback();
+  return runInWorker<PptxParsedPresentation>("pptx", bytes, fileName, options, fallback);
 }
 
 export function parseXlsxOffThread(
   bytes: Uint8Array,
   fileName: string,
+  options: OfficeAssets = {},
 ): Promise<XlsxParsedWorkbook> {
   const fallback = () => parseXlsxArchive(bytes, fileName);
-  return canUseSeparateModuleWorker()
-    ? runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, fallback)
-    : fallback();
-}
-
-export function initOfficeWasmOffThread(wasmBaseUrl: string): Promise<boolean> {
-  if (!canUseSeparateModuleWorker()) return Promise.resolve(false);
-  const key = wasmBaseUrl.replace(/\/+$/, "");
-  const cached = initWasmCache.get(key);
-  if (cached) return cached;
-  const promise = dispatchOfficeTask(
-    (id) => ({ req: { id, kind: "init-wasm", wasmBaseUrl: key }, transfer: [] }),
-    async () => false,
-  ).catch(() => {
-    initWasmCache.delete(key);
-    return false;
-  });
-  initWasmCache.set(key, promise);
-  return promise;
+  return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, options, fallback);
 }
 
 export function diffRgbaBuffersOffThread(
@@ -191,13 +210,17 @@ export function diffRgbaBuffersOffThread(
   options?: VisualDiffOptions,
 ): Promise<VisualDiffResult> {
   const fallback = async () => diffRgbaBuffers(before, after, width, height, options);
-  if (!canUseSeparateModuleWorker()) return fallback();
-  return dispatchOfficeTask((id) => {
-    const beforeBuf = copyBytesBuffer(before);
-    const afterBuf = copyBytesBuffer(after);
-    return {
-      req: { id, kind: "diff-rgba", before: beforeBuf, after: afterBuf, width, height, options },
-      transfer: [beforeBuf, afterBuf],
-    };
-  }, fallback);
+  if (workerDisabled || !canUseSeparateModuleWorker()) return fallback();
+  return dispatchOfficeTask(
+    shared ?? acquireSession(),
+    (id) => {
+      const beforeBuf = copyBytesBuffer(before);
+      const afterBuf = copyBytesBuffer(after);
+      return {
+        req: { id, kind: "diff-rgba", before: beforeBuf, after: afterBuf, width, height, options },
+        transfer: [beforeBuf, afterBuf],
+      };
+    },
+    fallback,
+  );
 }

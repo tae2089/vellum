@@ -13,7 +13,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
-import { initOfficeWasmOffThread, parseXlsxOffThread } from "../../worker/office-worker-client.js";
+import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { searchOfficePages } from "../office-search.js";
@@ -164,10 +164,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    if (options.assetsPath) {
-      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
-    }
-    const wb = await parseXlsxOffThread(source.bytes, source.fileName);
+    const wb = await parseXlsxOffThread(source.bytes, source.fileName, options);
     check();
     let nextFont: string | undefined;
     if (options.customFontUrl) {

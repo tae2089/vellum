@@ -10,10 +10,10 @@ import {
 import { toVellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
-import { loadVellumCoreModule } from "./pdfium-loader.js";
+import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
 
 export type OfficeWorkerRequest =
-  | { id: number; kind: "init-wasm"; wasmBaseUrl: string }
+  | { id: number; kind: "init-wasm"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
   | { id: number; kind: "docx"; bytes: ArrayBuffer; fileName: string }
   | { id: number; kind: "docx-layout"; bytes: ArrayBuffer; fileName: string }
   | { id: number; kind: "pptx"; bytes: ArrayBuffer; fileName: string }
@@ -55,7 +55,7 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
   try {
     if (req.kind === "init-wasm") {
       try {
-        const mod = await loadVellumCoreModule(req.wasmBaseUrl);
+        const mod = await loadVellumCoreModule(req.wasmBaseUrl, req.assetIntegrity);
         setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
         setBinaryWasmModule(mod as unknown as BinaryWasmExports);
         workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: true });

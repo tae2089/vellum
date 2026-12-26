@@ -12,10 +12,7 @@ import type {
   SearchOptions,
   SearchResult,
 } from "../../types.js";
-import {
-  initOfficeWasmOffThread,
-  parseAndLayoutDocxOffThread,
-} from "../../worker/office-worker-client.js";
+import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { searchOfficePages } from "../office-search.js";
@@ -75,12 +72,10 @@ export class DocxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    if (options.assetsPath) {
-      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
-    }
     const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
       source.bytes,
       source.fileName,
+      options,
     );
     check();
     let nextFontMap = new Map<string, string>();

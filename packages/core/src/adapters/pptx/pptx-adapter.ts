@@ -12,7 +12,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
-import { initOfficeWasmOffThread, parsePptxOffThread } from "../../worker/office-worker-client.js";
+import { parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { AdapterLoad } from "../adapter-load.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { searchOfficePages } from "../office-search.js";
@@ -50,10 +50,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    if (options.assetsPath) {
-      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
-    }
-    const pres = await parsePptxOffThread(source.bytes, source.fileName);
+    const pres = await parsePptxOffThread(source.bytes, source.fileName, options);
     check();
     let mappedFont: string | undefined;
     if (options.customFontUrl) {
