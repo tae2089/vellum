@@ -164,6 +164,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       }
     }
 
+    for (const bmp of this.bitmapCache.values()) bmp?.close();
+    this.bitmapCache.clear();
     this.mappedFont = nextFont;
     this.pages = nextPages;
     this.sheetStartPages = nextSheetStartPages;

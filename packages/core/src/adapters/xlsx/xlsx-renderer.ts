@@ -3,11 +3,13 @@ import type { RenderOptions, TextSpan } from "../../types.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
 import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
 import {
   buildConditionalFillMap,
   computeXlsxOverflowWidth,
   drawSheetCharts,
   drawSheetImages,
+  drawSheetShapes,
 } from "./xlsx-overlays.js";
 
 const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
@@ -227,6 +229,26 @@ function cellRect(
 
 export { bucketXlsxCellsByPage } from "./xlsx-cols.js";
 
+function appendObjectSpans(sheet: XlsxSheet, spans: TextSpan[], startText: string): string {
+  let fullText = startText;
+  const pushLabel = (label: string | undefined, fontSize: number) => {
+    if (!label) return;
+    const charStart = fullText.length + 1;
+    fullText += ` ${label}`;
+    spans.push({
+      text: label,
+      rect: { left: 0, top: 0, width: 0.1, height: 0.03 },
+      fontSize,
+      charStart,
+      charEnd: fullText.length,
+    });
+  };
+  for (const ch of sheet.charts ?? []) pushLabel(ch.chart?.title ?? ch.fallbackLabel, 12);
+  for (const sh of sheet.shapes ?? []) pushLabel(sh.text, 12);
+  for (const ctrl of sheet.controls ?? []) pushLabel(ctrl.label, 11);
+  return fullText;
+}
+
 export function buildXlsxPageSpans(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
@@ -270,19 +292,7 @@ export function buildXlsxPageSpans(
       charEnd: fullText.length,
     });
   }
-  for (const ch of sheet.charts ?? []) {
-    const label = ch.chart?.title ?? ch.fallbackLabel;
-    if (!label) continue;
-    const charStart = fullText.length + 1;
-    fullText += ` ${label}`;
-    spans.push({
-      text: label,
-      rect: { left: 0, top: 0, width: 0.1, height: 0.03 },
-      fontSize: 12,
-      charStart,
-      charEnd: fullText.length,
-    });
-  }
+  fullText = appendObjectSpans(sheet, spans, fullText);
   return { spans, fullText };
 }
 
@@ -342,7 +352,10 @@ export async function renderXlsxSheetToCanvas(
     sheet.defaultColWidth ?? DEFAULT_COL_W,
     computeXlsxOverflowWidth,
   );
+  drawSheetSparklines(ctx, sheet, layout);
   drawSheetCharts(ctx, sheet, layout);
   await drawSheetImages(ctx, sheet, layout, media, bitmapCache ?? new Map());
+  drawSheetShapes(ctx, sheet, layout, fontStack);
+  drawSheetControls(ctx, sheet, layout, fontStack);
   ctx.restore();
 }

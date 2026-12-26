@@ -27,37 +27,97 @@ export function resolveContrastingTextColor(
   return lum < 0.35 ? "#ffffff" : "#0f172a";
 }
 
+function resolveTwoCellSize(
+  anchor: {
+    toCol: number;
+    toRow: number;
+    toColOffPx?: number;
+    toRowOffPx?: number;
+    widthPx?: number;
+    heightPx?: number;
+  },
+  layout: XlsxGridLayout,
+  baseColX: number,
+  fromW: number,
+  offX: number,
+  x: number,
+  y: number,
+  minW: number,
+  minH: number,
+): { x: number; y: number; width: number; height: number } {
+  if (anchor.widthPx && anchor.heightPx) {
+    const rtl = layout.colXs.length >= 2 && (layout.colXs[0] ?? 0) > (layout.colXs[1] ?? 0);
+    const width = Math.max(minW, anchor.widthPx);
+    return {
+      x: rtl ? baseColX + fromW - width - offX : x,
+      y,
+      width,
+      height: Math.max(minH, anchor.heightPx),
+    };
+  }
+  const toC = Math.min(anchor.toCol, Math.max(0, layout.colXs.length - 1));
+  const toR = Math.min(layout.rowYs.length - 1, anchor.toRow - layout.rowStart);
+  const toEdgeX =
+    anchor.toColOffPx !== undefined
+      ? (layout.colXs[toC] ?? baseColX) + anchor.toColOffPx
+      : (layout.colXs[toC] ?? baseColX + 104) + (layout.colWidths[toC] ?? 0);
+  const endY =
+    anchor.toRowOffPx !== undefined
+      ? (layout.rowYs[toR] ?? y) + anchor.toRowOffPx
+      : (layout.rowYs[toR] ?? y + 26) + (layout.rowHeights[toR] ?? 0);
+  return {
+    x: Math.min(x, toEdgeX),
+    y,
+    width: Math.max(minW, Math.abs(toEdgeX - x)),
+    height: Math.max(minH, endY - y),
+  };
+}
+
 function resolveAnchorBounds(
   anchor: {
     fromCol: number;
     fromRow: number;
     toCol: number;
     toRow: number;
+    fromColOffPx?: number;
+    fromRowOffPx?: number;
+    toColOffPx?: number;
+    toRowOffPx?: number;
     widthPx?: number;
     heightPx?: number;
+    absX?: number;
+    absY?: number;
   },
   layout: XlsxGridLayout,
   minW: number,
   minH: number,
 ): { x: number; y: number; width: number; height: number } | null {
+  if (anchor.absX !== undefined && anchor.absY !== undefined) {
+    return {
+      x: layout.rowHeaderW + anchor.absX,
+      y: 34 + layout.colHeaderH + anchor.absY,
+      width: Math.max(minW, anchor.widthPx ?? 120),
+      height: Math.max(minH, anchor.heightPx ?? 80),
+    };
+  }
   if (anchor.toRow < layout.rowStart || anchor.fromRow >= layout.rowEnd) return null;
   const fromC = Math.min(anchor.fromCol, Math.max(0, layout.colXs.length - 1));
   const fromR = Math.max(0, anchor.fromRow - layout.rowStart);
-  const fromW = layout.colWidths[fromC] ?? 0;
-  const x = layout.colXs[fromC] ?? 42;
-  const y = layout.rowYs[fromR] ?? 60;
-  if (anchor.widthPx && anchor.heightPx) {
-    const rtl = layout.colXs.length >= 2 && (layout.colXs[0] ?? 0) > (layout.colXs[1] ?? 0);
-    const width = Math.max(minW, anchor.widthPx);
-    const drawX = rtl ? x + fromW - width : x;
-    return { x: drawX, y, width, height: Math.max(minH, anchor.heightPx) };
-  }
-  const toC = Math.min(anchor.toCol, Math.max(0, layout.colXs.length - 1));
-  const toR = Math.min(layout.rowYs.length - 1, anchor.toRow - layout.rowStart);
-  const x1 = Math.min(x, layout.colXs[toC] ?? x);
-  const x2 = Math.max(x + fromW, (layout.colXs[toC] ?? x + 104) + (layout.colWidths[toC] ?? 0));
-  const endY = (layout.rowYs[toR] ?? y + 26) + (layout.rowHeights[toR] ?? 0);
-  return { x: x1, y, width: Math.max(minW, x2 - x1), height: Math.max(minH, endY - y) };
+  const baseColX = layout.colXs[fromC] ?? 42;
+  const offX = anchor.fromColOffPx ?? 0;
+  const x = baseColX + offX;
+  const y = (layout.rowYs[fromR] ?? 60) + (anchor.fromRowOffPx ?? 0);
+  return resolveTwoCellSize(
+    anchor,
+    layout,
+    baseColX,
+    layout.colWidths[fromC] ?? 0,
+    offX,
+    x,
+    y,
+    minW,
+    minH,
+  );
 }
 
 export function computeXlsxOverflowWidth(
@@ -153,5 +213,60 @@ export async function drawSheetImages(
         bounds.height,
         img.mediaPath,
       );
+  }
+}
+
+/** Draws embedded worksheet shapes and textboxes (`xdr:sp`) onto the sheet canvas (#1691). */
+export function drawSheetShapes(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  fontStack: string,
+): void {
+  for (const sh of sheet.shapes ?? []) {
+    const bounds = resolveAnchorBounds(sh, layout, 24, 18);
+    if (!bounds) continue;
+    ctx.save();
+    const isEllipse = sh.prstGeom === "ellipse" || sh.prstGeom === "oval";
+    if (isEllipse) {
+      ctx.beginPath();
+      ctx.ellipse(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+        bounds.width / 2,
+        bounds.height / 2,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      if (sh.fill) {
+        ctx.fillStyle = sh.fill;
+        ctx.fill();
+      }
+      ctx.strokeStyle = sh.stroke ?? "#64748b";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else {
+      if (sh.fill) {
+        ctx.fillStyle = sh.fill;
+        ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+      }
+      ctx.strokeStyle = sh.stroke ?? "#64748b";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+    if (sh.text) {
+      ctx.fillStyle = sh.textColor ?? resolveContrastingTextColor(undefined, sh.fill);
+      ctx.font = `400 12px ${fontStack}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lines = sh.text.split("\n");
+      const lineH = 16;
+      const startY = bounds.y + (bounds.height - lines.length * lineH) / 2 + lineH / 2;
+      lines.forEach((line, i) => {
+        ctx.fillText(line, bounds.x + bounds.width / 2, startY + i * lineH);
+      });
+    }
+    ctx.restore();
   }
 }
