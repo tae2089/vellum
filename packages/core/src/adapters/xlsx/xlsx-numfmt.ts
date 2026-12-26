@@ -1,3 +1,4 @@
+import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatExcelDate } from "./xlsx-numfmt-date.js";
 import {
   extractSectionAffixText,
@@ -321,6 +322,67 @@ function formatNumericBody(
 }
 
 /**
+ * Formats an XLSX numeric cell and extracts any section color directive (`[Red]`, `[ColorN]`) (#1593).
+ */
+export function formatXlsxNumberWithColor(
+  rawValue: string,
+  numFmtId: number | undefined,
+  customFormats: ReadonlyMap<number, string>,
+  builtinFormats: ReadonlyMap<number, string>,
+  date1904 = false,
+  indexedColors?: readonly string[],
+): { text: string; color?: string } {
+  if (!rawValue) return { text: "" };
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) return { text: rawValue };
+  if (numFmtId === undefined || numFmtId === 0) return { text: cleanFloatText(num) };
+  const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
+  if (!code) return { text: cleanFloatText(num) };
+
+  const { section, negativeHandledBySection } = pickFormatSection(splitFormatSections(code), num);
+  if (section === "") return { text: "" };
+  const color = extractNumFmtColor(section, indexedColors);
+  const stripped = stripFormatDirectives(section);
+  if (isDateOrTimeFormat(numFmtId, stripped, section)) {
+    return { text: formatExcelDate(num, section, date1904), ...(color ? { color } : {}) };
+  }
+  const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
+  const text = !/[0#?]/.test(stripped)
+    ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
+      ? formatGeneralOrAtSection(section, cleanFloatText(Math.abs(num)), leadingSign)
+      : extractSectionAffixText(section)
+    : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
+  return { text, ...(color ? { color } : {}) };
+}
+
+/**
+ * Applies the text section (4th section or single `@` section) to text cells,
+ * honoring `;;;` hiding and `[Color]` directives (#1459, #1593).
+ */
+export function formatXlsxText(
+  rawText: string,
+  numFmtId: number | undefined,
+  customFormats: ReadonlyMap<number, string>,
+  builtinFormats: ReadonlyMap<number, string>,
+  indexedColors?: readonly string[],
+): { text: string; color?: string } {
+  if (numFmtId === undefined || numFmtId === 0) return { text: rawText };
+  const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
+  if (!code) return { text: rawText };
+  const sections = splitFormatSections(code);
+  const section =
+    sections.length >= 4
+      ? (sections[3] ?? "")
+      : sections.length === 1 && stripFormatDirectives(sections[0] ?? "").includes("@")
+        ? (sections[0] ?? "")
+        : null;
+  if (section === null) return { text: rawText };
+  if (section === "") return { text: "" };
+  const color = extractNumFmtColor(section, indexedColors);
+  return { text: formatGeneralOrAtSection(section, rawText, ""), ...(color ? { color } : {}) };
+}
+
+/**
  * Formats an XLSX numeric cell according to its built-in or custom `numFmt` code (#485, #648, #705, #706, #710, #716, #881, #889–#891).
  */
 export function formatXlsxNumber(
@@ -330,24 +392,6 @@ export function formatXlsxNumber(
   builtinFormats: ReadonlyMap<number, string>,
   date1904 = false,
 ): string {
-  if (!rawValue) return "";
-  const num = Number(rawValue);
-  if (!Number.isFinite(num)) return rawValue;
-  if (numFmtId === undefined || numFmtId === 0) return cleanFloatText(num);
-  const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
-  if (!code) return cleanFloatText(num);
-
-  const { section, negativeHandledBySection } = pickFormatSection(splitFormatSections(code), num);
-  if (section === "") return "";
-  const stripped = stripFormatDirectives(section);
-  if (isDateOrTimeFormat(numFmtId, stripped, section)) {
-    return formatExcelDate(num, section, date1904);
-  }
-  const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
-  if (!/[0#?]/.test(stripped)) {
-    return /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatGeneralOrAtSection(section, cleanFloatText(Math.abs(num)), leadingSign)
-      : extractSectionAffixText(section);
-  }
-  return formatNumericBody(Math.abs(num), section, stripped, leadingSign);
+  return formatXlsxNumberWithColor(rawValue, numFmtId, customFormats, builtinFormats, date1904)
+    .text;
 }

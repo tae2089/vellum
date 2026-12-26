@@ -1,5 +1,10 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { formatXlsxNumber as formatXlsxNumberImpl } from "./xlsx-numfmt.js";
+import { parseIndexedColors, parseXlsxThemeSlots, resolveColorTag } from "./xlsx-colors.js";
+import {
+  formatXlsxNumber as formatXlsxNumberImpl,
+  formatXlsxNumberWithColor as formatXlsxNumberWithColorImpl,
+  formatXlsxText as formatXlsxTextImpl,
+} from "./xlsx-numfmt.js";
 import type { XlsxBorderSide, XlsxCellBorders, XlsxDxfStyle } from "./xlsx-types.js";
 
 export interface XlsxStyleInfo {
@@ -20,6 +25,8 @@ export interface XlsxParsedStyles {
   xfs: XlsxStyleInfo[];
   customFormats: Map<number, string>;
   dxfs?: XlsxDxfStyle[];
+  themeSlots?: string[];
+  indexedColors?: string[];
 }
 
 const BUILTIN_FORMATS = new Map<number, string>([
@@ -78,35 +85,6 @@ const BUILTIN_FORMATS = new Map<number, string>([
   [58, 'm"월" d"일"'],
 ]);
 
-const DEFAULT_THEME_SLOTS = [
-  "#ffffff",
-  "#000000",
-  "#e7e6e6",
-  "#44546a",
-  "#4472c4",
-  "#ed7d31",
-  "#a5a5a5",
-  "#ffc000",
-  "#5b9bd5",
-  "#70ad47",
-  "#0563c1",
-  "#954f72",
-];
-
-const INDEXED_COLORS: Readonly<Record<number, string>> = {
-  0: "#000000",
-  1: "#ffffff",
-  2: "#ff0000",
-  3: "#00ff00",
-  4: "#0000ff",
-  5: "#ffff00",
-  6: "#ff00ff",
-  7: "#00ffff",
-  8: "#000000",
-  9: "#ffffff",
-  64: "#000000",
-};
-
 /** Formats an XLSX numeric cell according to its built-in or custom `numFmt` code (#485, #648). */
 export function formatXlsxNumber(
   rawValue: string,
@@ -117,74 +95,37 @@ export function formatXlsxNumber(
   return formatXlsxNumberImpl(rawValue, numFmtId, customFormats, BUILTIN_FORMATS, date1904);
 }
 
+/** Formats an XLSX numeric cell and returns any section color directive (`[Red]`, `[ColorN]`) (#1593). */
+export function formatXlsxNumberWithColor(
+  rawValue: string,
+  numFmtId: number | undefined,
+  customFormats: ReadonlyMap<number, string>,
+  date1904 = false,
+  indexedColors?: readonly string[],
+): { text: string; color?: string } {
+  return formatXlsxNumberWithColorImpl(
+    rawValue,
+    numFmtId,
+    customFormats,
+    BUILTIN_FORMATS,
+    date1904,
+    indexedColors,
+  );
+}
+
+/** Formats an XLSX text cell using its 4th format section or single `@` format (#1459, #1593). */
+export function formatXlsxText(
+  rawText: string,
+  numFmtId: number | undefined,
+  customFormats: ReadonlyMap<number, string>,
+  indexedColors?: readonly string[],
+): { text: string; color?: string } {
+  return formatXlsxTextImpl(rawText, numFmtId, customFormats, BUILTIN_FORMATS, indexedColors);
+}
+
 /** Strips Japanese phonetic guide `<rPh>...</rPh>` blocks before extracting text. (#485, #580) */
 export function stripPhoneticRuns(xml: string): string {
   return xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, "");
-}
-
-/** Normalizes 6-char RGB or 8-char ARGB hex ignoring leading alpha byte (#671 openpyxl compat). */
-function normalizeArgb(raw: string | null): string | undefined {
-  if (!raw) return undefined;
-  const clean = raw.replace(/^#/, "").trim();
-  const rgb = clean.length === 8 ? clean.slice(2) : clean;
-  return /^[0-9a-fA-F]{6}$/.test(rgb) ? `#${rgb.toLowerCase()}` : undefined;
-}
-
-function applyTint(hex: string, tint: number): string {
-  if (!Number.isFinite(tint) || tint === 0) return hex;
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
-  const adj = (c: number) =>
-    Math.max(0, Math.min(255, Math.round(tint < 0 ? c * (1 + tint) : c + (255 - c) * tint)));
-  return `#${adj(r).toString(16).padStart(2, "0")}${adj(g).toString(16).padStart(2, "0")}${adj(b).toString(16).padStart(2, "0")}`;
-}
-
-function parseXlsxThemeSlots(themeXml?: string): string[] {
-  const slots = [...DEFAULT_THEME_SLOTS];
-  const scheme = themeXml ? matchTagBlocks(themeXml, "a:clrScheme")[0] : undefined;
-  if (!scheme) return slots;
-  const order = [
-    "lt1",
-    "dk1",
-    "lt2",
-    "dk2",
-    "accent1",
-    "accent2",
-    "accent3",
-    "accent4",
-    "accent5",
-    "accent6",
-    "hlink",
-    "folHlink",
-  ];
-  order.forEach((name, idx) => {
-    const tag = matchTagBlocks(scheme.body, `a:${name}`)[0];
-    if (!tag) return;
-    const srgb = matchTagBlocks(tag.body, "a:srgbClr")[0];
-    const sys = matchTagBlocks(tag.body, "a:sysClr")[0];
-    const hex =
-      normalizeArgb(srgb ? getXmlAttr(srgb.header, "val") : null) ??
-      normalizeArgb(sys ? getXmlAttr(sys.header, "lastClr") : null);
-    if (hex) slots[idx] = hex;
-  });
-  return slots;
-}
-
-function resolveColorTag(header: string | undefined, themeSlots: string[]): string | undefined {
-  if (!header) return undefined;
-  const rgb = normalizeArgb(getXmlAttr(header, "rgb"));
-  if (rgb) return rgb;
-  const themeRaw = getXmlAttr(header, "theme");
-  if (themeRaw !== null) {
-    const base = themeSlots[Number.parseInt(themeRaw, 10)];
-    if (base) {
-      const tintRaw = getXmlAttr(header, "tint");
-      return tintRaw ? applyTint(base, Number.parseFloat(tintRaw)) : base;
-    }
-  }
-  const indexedRaw = getXmlAttr(header, "indexed");
-  return indexedRaw !== null ? INDEXED_COLORS[Number.parseInt(indexedRaw, 10)] : undefined;
 }
 
 function hasEnabledFlag(body: string, tag: string): boolean {
@@ -194,7 +135,7 @@ function hasEnabledFlag(body: string, tag: string): boolean {
   return val !== "0" && val !== "false" && val !== "none";
 }
 
-function parseFontEntry(body: string, themeSlots: string[]) {
+function parseFontEntry(body: string, themeSlots: string[], indexedColors: readonly string[]) {
   const szTag = matchTagBlocks(body, "sz")[0];
   const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
   const colorTag = matchTagBlocks(body, "color")[0];
@@ -204,11 +145,15 @@ function parseFontEntry(body: string, themeSlots: string[]) {
     underline: hasEnabledFlag(body, "u"),
     strike: hasEnabledFlag(body, "strike"),
     ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
-    ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots) } : {}),
+    ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots, indexedColors) } : {}),
   };
 }
 
-function parseFillEntry(body: string, themeSlots: string[]): string | undefined {
+function parseFillEntry(
+  body: string,
+  themeSlots: string[],
+  indexedColors: readonly string[],
+): string | undefined {
   const pat = matchTagBlocks(body, "patternFill")[0];
   if (!pat) return undefined;
   const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
@@ -216,8 +161,8 @@ function parseFillEntry(body: string, themeSlots: string[]): string | undefined 
   const fg = matchTagBlocks(pat.body, "fgColor")[0];
   const bg = matchTagBlocks(pat.body, "bgColor")[0];
   return (
-    resolveColorTag(fg?.header, themeSlots) ??
-    (patType === "solid" ? resolveColorTag(bg?.header, themeSlots) : undefined)
+    resolveColorTag(fg?.header, themeSlots, indexedColors) ??
+    (patType === "solid" ? resolveColorTag(bg?.header, themeSlots, indexedColors) : undefined)
   );
 }
 
@@ -225,21 +170,26 @@ function parseBorderSide(
   body: string,
   tag: string,
   themeSlots: string[],
+  indexedColors: readonly string[],
 ): XlsxBorderSide | undefined {
   const block = matchTagBlocks(body, tag)[0];
   if (!block) return undefined;
   const style = (getXmlAttr(block.header, "style") ?? "").toLowerCase();
   if (!style || style === "none") return undefined;
   const colorTag = matchTagBlocks(block.body, "color")[0];
-  const color = resolveColorTag(colorTag?.header, themeSlots);
+  const color = resolveColorTag(colorTag?.header, themeSlots, indexedColors);
   return { style, ...(color ? { color } : {}) };
 }
 
-function parseBorderEntry(body: string, themeSlots: string[]): XlsxCellBorders | undefined {
-  const top = parseBorderSide(body, "top", themeSlots);
-  const right = parseBorderSide(body, "right", themeSlots);
-  const bottom = parseBorderSide(body, "bottom", themeSlots);
-  const left = parseBorderSide(body, "left", themeSlots);
+function parseBorderEntry(
+  body: string,
+  themeSlots: string[],
+  indexedColors: readonly string[],
+): XlsxCellBorders | undefined {
+  const top = parseBorderSide(body, "top", themeSlots, indexedColors);
+  const right = parseBorderSide(body, "right", themeSlots, indexedColors);
+  const bottom = parseBorderSide(body, "bottom", themeSlots, indexedColors);
+  const left = parseBorderSide(body, "left", themeSlots, indexedColors);
   if (!top && !right && !bottom && !left) return undefined;
   return {
     ...(top ? { top } : {}),
@@ -249,17 +199,21 @@ function parseBorderEntry(body: string, themeSlots: string[]): XlsxCellBorders |
   };
 }
 
-function parseDxfs(xml: string, themeSlots: string[]): XlsxDxfStyle[] {
+function parseDxfs(
+  xml: string,
+  themeSlots: string[],
+  indexedColors: readonly string[],
+): XlsxDxfStyle[] {
   const block = matchTagBlocks(xml, "dxfs")[0];
   if (!block) return [];
   return matchTagBlocks(block.body, "dxf").map((dxf) => {
     const fontBlock = matchTagBlocks(dxf.body, "font")[0];
     const fillBlock = matchTagBlocks(dxf.body, "fill")[0];
-    const font = fontBlock ? parseFontEntry(fontBlock.body, themeSlots) : undefined;
-    const fill = fillBlock ? parseFillEntry(fillBlock.body, themeSlots) : undefined;
+    const font = fontBlock ? parseFontEntry(fontBlock.body, themeSlots, indexedColors) : undefined;
+    const fill = fillBlock ? parseFillEntry(fillBlock.body, themeSlots, indexedColors) : undefined;
     const pat = fillBlock ? matchTagBlocks(fillBlock.body, "patternFill")[0] : undefined;
     const dxfBg = pat
-      ? resolveColorTag(matchTagBlocks(pat.body, "bgColor")[0]?.header, themeSlots)
+      ? resolveColorTag(matchTagBlocks(pat.body, "bgColor")[0]?.header, themeSlots, indexedColors)
       : undefined;
     const resolvedFill = fill ?? dxfBg;
     return {
@@ -306,9 +260,10 @@ function buildXfStyle(
   };
 }
 
-/** Parses XLSX `xl/styles.xml` retaining openpyxl ARGB colors, borders, wrapText, fonts, `numFmts`, and `dxfs`. */
+/** Parses XLSX `xl/styles.xml` retaining openpyxl ARGB colors, indexed palette, borders, wrapText, fonts, `numFmts`, and `dxfs`. */
 export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyles {
   const themeSlots = parseXlsxThemeSlots(themeXml);
+  const indexedColors = parseIndexedColors(xml);
   const customFormats = new Map<number, string>();
   const numFmtsBlock = matchTagBlocks(xml, "numFmts")[0];
   if (numFmtsBlock) {
@@ -320,21 +275,41 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
   }
   const fontsBlock = matchTagBlocks(xml, "fonts")[0];
   const fonts = fontsBlock
-    ? matchTagBlocks(fontsBlock.body, "font").map((f) => parseFontEntry(f.body, themeSlots))
+    ? matchTagBlocks(fontsBlock.body, "font").map((f) =>
+        parseFontEntry(f.body, themeSlots, indexedColors),
+      )
     : [];
   const fillsBlock = matchTagBlocks(xml, "fills")[0];
   const fills = fillsBlock
-    ? matchTagBlocks(fillsBlock.body, "fill").map((f) => parseFillEntry(f.body, themeSlots))
+    ? matchTagBlocks(fillsBlock.body, "fill").map((f) =>
+        parseFillEntry(f.body, themeSlots, indexedColors),
+      )
     : [];
   const bordersBlock = matchTagBlocks(xml, "borders")[0];
   const borders = bordersBlock
-    ? matchTagBlocks(bordersBlock.body, "border").map((b) => parseBorderEntry(b.body, themeSlots))
+    ? matchTagBlocks(bordersBlock.body, "border").map((b) =>
+        parseBorderEntry(b.body, themeSlots, indexedColors),
+      )
     : [];
-  const dxfs = parseDxfs(xml, themeSlots);
+  const dxfs = parseDxfs(xml, themeSlots, indexedColors);
   const xfsBlock = matchTagBlocks(xml, "cellXfs")[0];
-  if (!xfsBlock) return { xfs: [], customFormats, ...(dxfs.length > 0 ? { dxfs } : {}) };
+  if (!xfsBlock) {
+    return {
+      xfs: [],
+      customFormats,
+      themeSlots,
+      indexedColors,
+      ...(dxfs.length > 0 ? { dxfs } : {}),
+    };
+  }
   const xfs = matchTagBlocks(xfsBlock.body, "xf").map((xf) =>
     buildXfStyle(xf, fonts, fills, borders),
   );
-  return { xfs, customFormats, ...(dxfs.length > 0 ? { dxfs } : {}) };
+  return {
+    xfs,
+    customFormats,
+    themeSlots,
+    indexedColors,
+    ...(dxfs.length > 0 ? { dxfs } : {}),
+  };
 }

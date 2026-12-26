@@ -1,5 +1,5 @@
 import { VellumError } from "../../errors.js";
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseConditionalFormatting } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
@@ -31,70 +31,22 @@ import {
   parseColMeta,
   parseSheetMerges,
   parseWorkbookRels,
-  pickCellStyleProps,
-  resolveCellValue,
   resolveXlsxColWidth,
 } from "./xlsx-cols.js";
 import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
 
 export { colIndexToLetters, parseCellRef, resolveXlsxColWidth };
 
-import { formatXlsxNumber, parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
-import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
+import { parseXlsxStyles, type XlsxParsedStyles } from "./xlsx-format.js";
+import { parseSharedStringRuns, parseXlsxCellBlock, unescapeOoxmlHex } from "./xlsx-rich-text.js";
 import type {
   XlsxCell,
-  XlsxCellRawType,
   XlsxColHiddenRange,
   XlsxHiddenSummary,
   XlsxParsedWorkbook,
   XlsxSheet,
+  XlsxTextRun,
 } from "./xlsx-types.js";
-
-function parseCellBlock(
-  header: string,
-  body: string,
-  fallbackRow: number,
-  fallbackCol: number,
-  sharedStrings: string[],
-  styles: XlsxParsedStyles,
-  date1904: boolean,
-): XlsxCell {
-  const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(fallbackCol)}${fallbackRow + 1}`;
-  const { row, col } = parseCellRef(refAttr);
-  const tAttr = getXmlAttr(header, "t");
-  const rawType: XlsxCellRawType =
-    tAttr === "s" || tAttr === "b" || tAttr === "str" || tAttr === "inlineStr" || tAttr === "d"
-      ? tAttr
-      : "n";
-  const sAttr = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
-  const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
-  const formulaBlock = matchTagBlocks(body, "f")[0];
-  const rawValue = resolveCellValue(rawType, body, sharedStrings);
-  const dateSerial = rawType === "d" ? parseIsoDateToSerial(rawValue, date1904) : null;
-  const rawNumeric =
-    rawType === "n" && rawValue ? Number(rawValue) : dateSerial !== null ? dateSerial : Number.NaN;
-  const value =
-    rawType === "n"
-      ? formatXlsxNumber(rawValue, style?.numFmtId, styles.customFormats, date1904)
-      : dateSerial !== null
-        ? formatXlsxNumber(
-            String(dateSerial),
-            style?.numFmtId ?? 14,
-            styles.customFormats,
-            date1904,
-          )
-        : rawValue;
-  return {
-    row,
-    col,
-    ref: refAttr,
-    value,
-    rawType,
-    ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
-    ...(formulaBlock ? { formula: decodeXmlEntities(formulaBlock.body.trim()) } : {}),
-    ...pickCellStyleProps(style),
-  };
-}
 
 function parseWorksheetCells(
   rowBlock: { header: string; body: string },
@@ -107,6 +59,7 @@ function parseWorksheetCells(
   budget: { remainingCells: number; usedCells: number; omittedCells: number },
   cells: Map<string, XlsxCell>,
   hiddenCells: Map<string, XlsxCell>,
+  sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
 ): { rowIdx: number; maxRow: number; maxCol: number } {
   const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
   const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
@@ -125,7 +78,16 @@ function parseWorksheetCells(
       budget.omittedCells += 1;
       continue;
     }
-    const cell = parseCellBlock(c.header, c.body, rowIdx, nextCol, sharedStrings, styles, date1904);
+    const cell = parseXlsxCellBlock(
+      c.header,
+      c.body,
+      rowIdx,
+      nextCol,
+      sharedStrings,
+      styles,
+      date1904,
+      sharedStringRuns,
+    );
     if (cell.row >= XLSX_MAX_ROWS || cell.col >= XLSX_MAX_COLS) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",
@@ -160,6 +122,7 @@ function parseWorksheet(
   date1904: boolean,
   sheetCap: number,
   hiddenSummary: XlsxHiddenSummary,
+  sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const colMeta = parseColMeta(xml);
   hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
@@ -203,6 +166,7 @@ function parseWorksheet(
       budget,
       cells,
       hiddenCells,
+      sharedStringRuns,
     );
     nextRow = res.rowIdx + 1;
     maxRow = Math.max(maxRow, res.maxRow);
@@ -250,6 +214,7 @@ async function loadWorkbookSheets(
   hiddenSummary: XlsxHiddenSummary,
   warnings: string[],
   budget: ZipReadBudget,
+  sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
 ): Promise<XlsxSheet[]> {
   const sheetTags = matchTagBlocks(wbXml, "sheet");
   if (sheetTags.length > XLSX_MAX_SHEETS) {
@@ -291,6 +256,7 @@ async function loadWorkbookSheets(
       date1904,
       sheetCap,
       hiddenSummary,
+      sharedStringRuns,
     );
     remainingTotal = Math.max(0, remainingTotal - parsed.usedCells);
     await applyWorkbookSheetHyperlinks(
@@ -354,10 +320,15 @@ export async function parseXlsxArchive(
     readEntry(relsEntry),
     readEntry(wbEntry),
   ]);
-  const sharedStrings = sharedXml ? parseXlsxSharedStringsWithFallback(sharedXml) : [];
   const styles: XlsxParsedStyles = stylesXml
     ? parseXlsxStyles(stylesXml, themeXml || undefined)
     : { xfs: [], customFormats: new Map() };
+  const sharedStrings = sharedXml
+    ? parseXlsxSharedStringsWithFallback(sharedXml).map(unescapeOoxmlHex)
+    : [];
+  const sharedStringRuns = sharedXml
+    ? parseSharedStringRuns(sharedXml, styles.themeSlots, styles.indexedColors)
+    : new Map();
   const rels = relsXml ? parseWorkbookRels(relsXml) : new Map();
   const hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
@@ -376,6 +347,7 @@ export async function parseXlsxArchive(
         hiddenSummary,
         warnings,
         budget,
+        sharedStringRuns,
       )
     : [];
   const lowerMedia = new Map<string, Uint8Array>();

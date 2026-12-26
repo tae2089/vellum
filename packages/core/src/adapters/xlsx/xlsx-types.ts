@@ -14,6 +14,16 @@ export interface XlsxCellBorders {
   left?: XlsxBorderSide;
 }
 
+export interface XlsxTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  color?: string;
+  fontSize?: number;
+}
+
 export interface XlsxCell {
   row: number;
   col: number;
@@ -32,6 +42,7 @@ export interface XlsxCell {
   fontSize?: number;
   align?: "left" | "center" | "right";
   borders?: XlsxCellBorders;
+  runs?: XlsxTextRun[];
   hyperlink?: string;
   hyperlinkLocation?: string;
   hyperlinkSheetIndex?: number;
