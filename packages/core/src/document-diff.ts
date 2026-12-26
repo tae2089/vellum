@@ -33,6 +33,7 @@ import {
   diffRgbaBuffersWithFallback,
   diffTextLinesWithFallback,
 } from "./adapters/binary-wasm-helpers.js";
+import type { TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
 
 const MAX_LCS_CELLS = 250_000;
@@ -366,7 +367,7 @@ export async function diffRgbaBuffersAsync(
   after: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
-  options: VisualDiffOptions = {},
+  options: VisualDiffOptions & { trustedTypesPolicy?: TrustedTypesPolicyLike } = {},
 ): Promise<VisualDiffResult> {
   const safeW = Math.max(0, Math.floor(width));
   const safeH = Math.max(0, Math.floor(height));

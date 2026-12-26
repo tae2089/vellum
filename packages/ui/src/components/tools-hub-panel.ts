@@ -9,29 +9,9 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import type { VellumViewerElement } from "../vellum-viewer.js";
+import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 
 export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
-
-function ensureTabPanelLoaded(tab: ToolsHubTab): void {
-  switch (tab) {
-    case "layers":
-      void import("./layer-panel.js");
-      break;
-    case "attachments":
-      void import("./attachment-panel.js");
-      break;
-    case "measurements":
-      void import("./measurement-layer.js");
-      break;
-    case "diff":
-      void import("./vellum-diff-viewer.js");
-      break;
-    case "security":
-      void import("./encryption-dialog.js");
-      void import("./signer-workflow-panel.js");
-      break;
-  }
-}
 
 export const DEFAULT_ENABLED_TOOLS: readonly ToolsHubTab[] = [
   "layers",
@@ -58,6 +38,8 @@ export function resolveToolsHubLabel(tab: ToolsHubTab, messages: VellumUiMessage
 
 export class VellumToolsHubElement extends LitElement {
   static properties = {
+    trustedTypesPolicy: { attribute: false },
+    onModuleError: { attribute: false },
     open: { type: Boolean, reflect: true },
     activeTab: { type: String },
     enabledTools: { attribute: false },
@@ -183,6 +165,8 @@ export class VellumToolsHubElement extends LitElement {
     }
   `;
 
+  trustedTypesPolicy?: ViewerModuleOptions["trustedTypesPolicy"];
+  onModuleError?: ViewerModuleOptions["onModuleError"];
   open = false;
   activeTab: ToolsHubTab = "layers";
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
@@ -203,8 +187,7 @@ export class VellumToolsHubElement extends LitElement {
 
   protected override firstUpdated(): void {
     // When mounted already open, the toggle did not exist during the first render.
-    if (this.open && this.shadowRoot?.querySelector("vellum-encryption-dialog"))
-      this.requestUpdate();
+    if (this.open) this.requestUpdate();
   }
 
   protected override willUpdate(changed: PropertyValues): void {
@@ -275,7 +258,6 @@ export class VellumToolsHubElement extends LitElement {
   };
 
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
-    ensureTabPanelLoaded(tab);
     switch (tab) {
       case "layers":
         return html`<vellum-layer-panel .readOnly=${this.layersReadOnly} .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
@@ -384,7 +366,9 @@ export class VellumToolsHubElement extends LitElement {
                     `,
                   )}
                 </div>
-                <div role="tabpanel">${this.renderActivePanel(resolvedTab)}</div>
+                <div role="tabpanel">
+                  ${viewerModule(resolvedTab, this, this.renderActivePanel(resolvedTab), () => this.close())}
+                </div>
               </section>
             `
           : nothing

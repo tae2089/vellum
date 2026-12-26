@@ -30,11 +30,16 @@ export interface VellumViewerHandle {
 
 export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerProps>(
   function VellumViewer(props, ref) {
-    const { src, onDocumentLoad, onPageChange, onError, onDiagnostic } = props;
+    const { src, trustedTypesPolicy, onDocumentLoad, onPageChange, onError, onDiagnostic } = props;
     const elRef = useRef<VellumViewerElement | null>(null);
     const prevSrcRef = useRef<DocumentSource | undefined>(undefined);
 
-    // A URL starts loading in connectedCallback and may fail before passive effects run.
+    // React 18 stringifies custom element attributes. Set the policy object
+    // directly and delay the initial URL until both policy and listeners are ready.
+    useLayoutEffect(() => {
+      if (elRef.current) elRef.current.trustedTypesPolicy = trustedTypesPolicy;
+    }, [trustedTypesPolicy]);
+
     useLayoutEffect(() => {
       const el = elRef.current;
       if (!el) return;
@@ -63,6 +68,10 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
         if (onDiagnostic) el.removeEventListener("viewer-diagnostic", handleDiagnostic);
       };
     }, [onDocumentLoad, onPageChange, onError, onDiagnostic]);
+
+    useLayoutEffect(() => {
+      if (elRef.current) elRef.current.src = typeof src === "string" ? src : "";
+    }, [src]);
 
     useImperativeHandle(ref, () => ({
       loadDocument: async (source: DocumentSource) => {
@@ -94,9 +103,9 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       ...viewerAttributes(props),
       "redaction-fill-color": props.redactionFillColor,
       "redaction-outline-color": props.redactionOutlineColor,
-      src: typeof src === "string" ? src : undefined,
     });
   },
 );
 
+export type { TrustedTypesPolicyLike } from "@vellum/ui/viewer";
 export type { DocumentInfo, DocumentSource, VellumDiagnosticSummary, VellumLocale, ViewerTheme };

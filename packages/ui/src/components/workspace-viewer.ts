@@ -22,6 +22,7 @@ export function renderWorkspaceViewer(
       .allowedAdapters=${host.allowedAdapters}
       .allowedLinkDomains=${host.allowedLinkDomains}
       .allowedAssetOrigins=${host.allowedAssetOrigins}
+      .trustedTypesPolicy=${host.trustedTypesPolicy}
       .trustedRootFingerprints=${host.trustedRootFingerprints}
       .hideAddressHeaders=${host.hideAddressHeaders}
       .disabledElements=${host.disabledElements}

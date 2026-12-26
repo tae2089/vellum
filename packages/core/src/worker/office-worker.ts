@@ -11,6 +11,7 @@ import { toVellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
+import { acceptScriptPolicy } from "./script-approval.js";
 
 export type OfficeWorkerRequest =
   | { id: number; kind: "init-wasm"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
@@ -52,6 +53,7 @@ interface WorkerGlobalLike {
 const workerSelf = self as unknown as WorkerGlobalLike;
 
 workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
+  if (acceptScriptPolicy(event)) return;
   const req = event.data;
   try {
     if (req.kind === "init-wasm") {

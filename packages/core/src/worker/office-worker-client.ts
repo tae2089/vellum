@@ -18,7 +18,10 @@ import { dispatchOfficeTask } from "./office-worker-session.js";
 
 export { setOfficeWorkerIdleTimeout } from "./office-worker-session.js";
 
-type OfficeAssets = Pick<EngineOptions, "assetsPath" | "allowedAssetOrigins" | "assetIntegrity">;
+type OfficeAssets = Pick<
+  EngineOptions,
+  "assetsPath" | "allowedAssetOrigins" | "assetIntegrity" | "trustedTypesPolicy"
+>;
 
 function copyBytesBuffer(bytes: Uint8Array | Uint8ClampedArray): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
@@ -41,7 +44,7 @@ function runInWorker<T>(
   const buf = copyBytesBuffer(bytes);
   const assetIntegrity = options.assetIntegrity && { ...options.assetIntegrity };
   return dispatchOfficeTask(
-    { wasmBaseUrl, assetIntegrity },
+    { wasmBaseUrl, assetIntegrity, trustedTypesPolicy: options.trustedTypesPolicy },
     (id) => ({ req: { id, kind, bytes: buf, fileName }, transfer: [buf] }),
     () => fallback(new Uint8Array(buf)),
   );
@@ -103,9 +106,9 @@ export function diffRgbaBuffersOffThread(
   after: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
-  options?: VisualDiffOptions,
+  options?: VisualDiffOptions & Pick<EngineOptions, "trustedTypesPolicy">,
 ): Promise<VisualDiffResult> {
-  const settings = options && { ...options };
+  const { trustedTypesPolicy, ...settings } = options ?? {};
   const fallback = async (left: typeof before, right: typeof after) => {
     if (width * height > 4_194_304) {
       throw new VellumError(
@@ -119,7 +122,7 @@ export function diffRgbaBuffersOffThread(
   const beforeBuf = copyBytesBuffer(before);
   const afterBuf = copyBytesBuffer(after);
   return dispatchOfficeTask(
-    undefined,
+    trustedTypesPolicy ? { trustedTypesPolicy } : undefined,
     (id) => ({
       req: {
         id,

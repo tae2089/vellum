@@ -1,8 +1,9 @@
-import type { VellumLocale, ViewerTheme } from "@vellum/ui/viewer";
+import type { TrustedTypesPolicyLike, VellumLocale, ViewerTheme } from "@vellum/ui/viewer";
 import type { CSSProperties } from "react";
 
 export interface ViewerOptions {
   assetsPath?: string;
+  trustedTypesPolicy?: TrustedTypesPolicyLike;
   trustedRootFingerprints?: readonly string[];
   allowedAdapters?: readonly string[];
   allowedAssetOrigins?: readonly string[];

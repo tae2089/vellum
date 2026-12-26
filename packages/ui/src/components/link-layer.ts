@@ -5,6 +5,7 @@ import {
   type Rotation,
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { rotateNormalizedRect } from "./form-layer.js";
 
 /** Allows `http:`, `https:`, `mailto:`, and `tel:` while blocking unsafe schemes (#554, #903). */
@@ -34,14 +35,8 @@ export function viewerLinkOptions(host: {
   };
 }
 
-function linkStyle(link: PageLink, rotation: Rotation): string {
-  const { left, top, width, height } = rotateNormalizedRect(link.rect, rotation);
-  return [
-    `left:${(left * 100).toFixed(4)}%`,
-    `top:${(top * 100).toFixed(4)}%`,
-    `width:${(width * 100).toFixed(4)}%`,
-    `height:${(height * 100).toFixed(4)}%`,
-  ].join(";");
+function linkStyle(link: PageLink, rotation: Rotation) {
+  return elementStyle(rectStyle(rotateNormalizedRect(link.rect, rotation)));
 }
 
 function handleExternalClick(link: PageLink, event: Event, options?: LinkLayerOptions): void {
@@ -95,7 +90,7 @@ export function renderLinkLayer(
               class="pdf-link"
               data-dest-page=${destPage}
               aria-label=${`Go to page ${destPage + 1}`}
-              style=${linkStyle(link, rotation)}
+              ${linkStyle(link, rotation)}
               @click=${() => onGoToPage(destPage + 1)}
             ></button>
           `;
@@ -110,7 +105,7 @@ export function renderLinkLayer(
               target=${isHttp ? "_blank" : nothing}
               rel=${isHttp ? "noopener noreferrer" : nothing}
               aria-label=${link.uri}
-              style=${linkStyle(link, rotation)}
+              ${linkStyle(link, rotation)}
               @click=${(e: Event) => handleExternalClick(link, e, options)}
               @auxclick=${(e: MouseEvent) => {
                 if (e.button === 1) handleExternalClick(link, e, options);

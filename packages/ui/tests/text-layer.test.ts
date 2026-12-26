@@ -2,6 +2,7 @@ import type { NormalizedRect, PageTextContent } from "@vellum/core";
 import type { TemplateResult } from "lit";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderTextLayer, transformNormalizedRect } from "../src/components/text-layer.js";
+import { renderedStyles } from "./element-style-fixture.js";
 
 describe("transformNormalizedRect", () => {
   const sample: NormalizedRect = { left: 0.1, top: 0.2, width: 0.3, height: 0.1 };
@@ -79,12 +80,12 @@ describe("text selection box width (#1716)", () => {
     const layer = renderTextLayer(content, zoom, 0);
     if (typeof layer === "symbol") throw new Error("Missing text layer");
     const [span] = layer.values.find(Array.isArray) as TemplateResult[];
-    const css = span.values[0] as string;
-    const width = css.match(/\bwidth:\s*([\d.]+)(%|px)/);
+    const [css] = renderedStyles(span);
+    const width = css.width.match(/^([\d.]+)(%|px)$/);
     if (!width) throw new Error("Missing text span width");
     const pageWidth = content.pageWidth * zoom;
     const layoutWidth = Number(width[1]) * (width[2] === "%" ? pageWidth / 100 : 1);
-    const scale = Number(css.match(/scaleX\(([^)]+)\)/)?.[1] ?? 1);
+    const scale = Number(css.transform?.match(/scaleX\(([^)]+)\)/)?.[1] ?? 1);
     expect(scale).toBeCloseTo(expectedScale, 3);
     expect(layoutWidth * scale).toBeCloseTo(rect.width * pageWidth, 2);
   });

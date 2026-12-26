@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { validateRegexPattern } from "../regex-limits.js";
 import type { RegexSession } from "../regex-session.js";
+import { importBundled, type TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type {
   NormalizedRect,
   SearchMatch,
@@ -137,6 +138,7 @@ export async function searchOfficePages<T>(
   options: SearchOptions | undefined,
   getPages: () => readonly T[],
   getText: (page: T, index: number) => OfficeSearchPage,
+  policy?: TrustedTypesPolicyLike,
 ): Promise<SearchResult> {
   const regex = buildOfficeSearchRegex(query, options);
   const matches: SearchMatch[] = [];
@@ -168,9 +170,14 @@ export async function searchOfficePages<T>(
     return { query, matches };
   };
   if (!options?.regex) return search();
-  const { withRegexSession } = await import("../regex-session.js");
+  const { withRegexSession } = await importBundled(
+    policy,
+    import.meta.url,
+    "../regex-session.js",
+    () => import("../regex-session.js"),
+  );
   checkCurrent();
-  const result = await withRegexSession(regex, search);
+  const result = await withRegexSession(regex, search, policy);
   checkCurrent();
   return result;
 }

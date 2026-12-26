@@ -13,6 +13,7 @@ import {
   toDisplayPoint,
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
+import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
@@ -32,15 +33,6 @@ export interface AnnotationLayerProps {
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   const alpha = alphaOverride ?? color.a / 255;
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
-}
-
-function rectCss(rect: { x: number; y: number; width: number; height: number }): string {
-  return [
-    `left:${(rect.x * 100).toFixed(4)}%`,
-    `top:${(rect.y * 100).toFixed(4)}%`,
-    `width:${(rect.width * 100).toFixed(4)}%`,
-    `height:${(rect.height * 100).toFixed(4)}%`,
-  ].join(";");
 }
 
 function pointerToNormalized(event: PointerEvent): AnnotationPoint {
@@ -78,7 +70,7 @@ function renderAnnotationItem(
             tabindex="-1"
             data-annot-id=${annot.id}
             data-annot-type="highlight"
-            style="${rectCss(display)};background:${toRgba(annot.color)};"
+            ${elementStyle({ ...rectStyle(display), background: toRgba(annot.color) })}
             @click=${selectClick}
           ></div>
         `;
@@ -97,7 +89,7 @@ function renderAnnotationItem(
             tabindex="-1"
             data-annot-id=${annot.id}
             data-annot-type=${type}
-            style="${rectCss(display)};color:${toRgba(annot.color)};"
+            ${elementStyle({ ...rectStyle(display), color: toRgba(annot.color) })}
             @click=${selectClick}
           ></div>
         `;
@@ -111,7 +103,11 @@ function renderAnnotationItem(
           class="annot-item annot-freetext ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="freeText"
-          style="${rectCss(display)};color:${toRgba(annot.color)};font-size:${fontPx.toFixed(2)}px;line-height:1.25;"
+          ${elementStyle({
+            ...rectStyle(display),
+            color: toRgba(annot.color),
+            "font-size": `${fontPx.toFixed(2)}px`,
+          })}
           @click=${selectClick}
         >
           ${annot.kind.text}
@@ -122,13 +118,17 @@ function renderAnnotationItem(
       const display = toDisplayRect(annot.rect, rotation);
       const rawW = annot.kind.strokeWidth;
       const borderWidth = Math.max(1.5, rawW >= 1 ? rawW : rawW * 600);
-      const fill = annot.kind.fill ? `background:${toRgba(annot.kind.fill, 0.25)};` : "";
       return html`
         <div
           class="annot-item annot-rect ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="rectangle"
-          style="${rectCss(display)};border-color:${toRgba(annot.color)};border-width:${borderWidth.toFixed(1)}px;${fill}"
+          ${elementStyle({
+            ...rectStyle(display),
+            "border-color": toRgba(annot.color),
+            "border-width": `${borderWidth.toFixed(1)}px`,
+            background: annot.kind.fill ? toRgba(annot.kind.fill, 0.25) : undefined,
+          })}
           @click=${selectClick}
         ></div>
       `;
@@ -172,7 +172,7 @@ function renderAnnotationItem(
           data-annot-type="note"
           data-contents=${annot.kind.contents}
           title=${annot.kind.contents}
-          style=${rectCss(display)}
+          ${elementStyle(rectStyle(display))}
           @click=${selectClick}
         >
           📝
@@ -189,7 +189,7 @@ function renderAnnotationItem(
           class="annot-item annot-signature ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="signature"
-          style=${rectCss(display)}
+          ${elementStyle(rectStyle(display))}
           @click=${selectClick}
         >
           <img
@@ -197,7 +197,7 @@ function renderAnnotationItem(
             src=${annot.kind.imageDataUrl}
             alt="Signature"
             draggable="false"
-            style="transform: rotate(${rotation}deg);"
+            ${elementStyle({ transform: `rotate(${rotation}deg)` })}
           />
         </div>
       `;
@@ -209,7 +209,7 @@ function renderAnnotationItem(
           class="annot-item annot-redact ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="redact"
-          style=${rectCss(display)}
+          ${elementStyle(rectStyle(display))}
           @click=${selectClick}
         ></div>
       `;
@@ -241,7 +241,7 @@ function renderDraft(draft: DraftAnnotation, rotation: Rotation): TemplateResult
   const rect = toDisplayRect(rectFromPoints(draft.start, draft.current), rotation);
   const draftClass =
     draft.tool === "highlight" ? "highlight" : draft.tool === "redact" ? "redact" : "";
-  return html`<div class="annot-draft ${draftClass}" style=${rectCss(rect)}></div>`;
+  return html`<div class="annot-draft ${draftClass}" ${elementStyle(rectStyle(rect))}></div>`;
 }
 
 export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResult {

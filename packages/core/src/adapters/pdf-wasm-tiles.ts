@@ -27,7 +27,9 @@ export async function runPdfWasmProgressiveLoad(
       "Vellum PDF WASM engine requires SharedArrayBuffer.",
     );
   }
-  await workerClient.init(resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets"));
+  const base = resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets");
+  if (options.trustedTypesPolicy) await workerClient.init(base, options.trustedTypesPolicy);
+  else await workerClient.init(base);
   check?.();
   const { document: docInfo } = await workerClient.openProgressive({
     url,

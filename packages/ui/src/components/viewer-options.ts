@@ -1,3 +1,4 @@
+import type { TrustedTypesPolicyLike } from "@vellum/core";
 import { LitElement } from "lit";
 import { property } from "lit/decorators.js";
 
@@ -13,6 +14,7 @@ export function readOptionList(value: string | null): string[] | undefined {
 
 /** Host policy shared by document surfaces. Array properties also accept CSV attributes. */
 export abstract class ViewerOptionsElement extends LitElement {
+  @property({ attribute: false }) trustedTypesPolicy?: TrustedTypesPolicyLike;
   @property({ attribute: "trusted-root-fingerprints", converter: readOptionList })
   trustedRootFingerprints?: readonly string[];
   @property({ attribute: "allowed-asset-origins", converter: readOptionList })

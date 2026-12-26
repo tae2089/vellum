@@ -1,8 +1,10 @@
 import { enMessages, type ViewerState } from "@vellum/core";
+import { isDirectiveResult, isTemplateResult } from "lit/directive-helpers.js";
 import { describe, expect, it, vi } from "vitest";
 import { renderViewerShell } from "../src/components/viewer-shell.js";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import { SearchController } from "../src/controllers/search-controller.js";
+import { renderedStyles } from "./element-style-fixture.js";
 
 function makeBaseState(overrides: Partial<ViewerState> = {}): ViewerState {
   return {
@@ -23,6 +25,11 @@ function makeBaseState(overrides: Partial<ViewerState> = {}): ViewerState {
 function collectMarkupText(value: unknown): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
   if (Array.isArray(value)) return value.map(collectMarkupText).join("");
+  if (isDirectiveResult(value)) {
+    return collectMarkupText(
+      (value as { values: unknown[] }).values.filter((v) => isTemplateResult(v)),
+    );
+  }
   if (value && typeof value === "object" && "strings" in value) {
     const tpl = value as { strings: TemplateStringsArray; values: unknown[] };
     let out = "";
@@ -108,16 +115,14 @@ function renderShell(overrides: {
 
 describe("password-modal & load-progress shell", () => {
   it("renders progressbar when loading with loadProgress", () => {
-    const out = collectMarkupText(
-      renderShell({
-        viewerState: makeBaseState({
-          loading: true,
-          loadProgress: { loaded: 50, total: 100, ratio: 0.5 },
-        }),
+    const shell = renderShell({
+      viewerState: makeBaseState({
+        loading: true,
+        loadProgress: { loaded: 50, total: 100, ratio: 0.5 },
       }),
-    );
-    expect(out).toContain('role="progressbar"');
-    expect(out).toContain("width: 50%");
+    });
+    expect(collectMarkupText(shell)).toContain('role="progressbar"');
+    expect(renderedStyles(shell)).toContainEqual({ width: "50%" });
   });
 
   it("renders vellum-password-modal with errorMessage when passwordModalOpen is true", () => {

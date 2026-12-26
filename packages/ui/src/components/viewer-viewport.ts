@@ -13,6 +13,7 @@ import { html, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
 import type { SearchController } from "../controllers/search-controller.js";
+import { elementStyle } from "../styles/element-style.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
@@ -198,11 +199,11 @@ export function estimatePageAtScrollTop(
   return Math.min(pages.length, lo * step + 1);
 }
 
-function getPageBoxStyle(page: PageInfo, viewerState: ViewerState): string {
+function getPageBoxStyle(page: PageInfo, viewerState: ViewerState) {
   const swapped = viewerState.rotation === 90 || viewerState.rotation === 270;
   const w = Math.round((swapped ? page.height : page.width) * viewerState.zoom);
   const h = Math.round((swapped ? page.width : page.height) * viewerState.zoom);
-  return `width:${w}px;height:${h}px;`;
+  return { width: `${w}px`, height: `${h}px` };
 }
 
 interface ViewportWindow {
@@ -276,7 +277,7 @@ export function renderViewerViewport(
       viewMode,
     );
     const renderSlot = (page: PageInfo) => html`
-        <div class="page-slot" data-page=${page.pageIndex} style=${getPageBoxStyle(page, st)}
+        <div class="page-slot" data-page=${page.pageIndex} ${elementStyle(getPageBoxStyle(page, st))}
           @pointerdown=${markupPress}
           @click=${markupClick(props.annotationHandlers.onSelectAnnotation)}
           @auxclick=${markupClick(props.annotationHandlers.onSelectAnnotation)}>
@@ -312,9 +313,9 @@ export function renderViewerViewport(
     }
     const slots = repeat(doc.pages.slice(startIdx, endIdx), (page) => page.pageIndex, renderSlot);
     return html`
-      ${topSpacerPx > 0 ? html`<div class="page-spacer" style="height:${topSpacerPx}px;"></div>` : ""}
+      ${topSpacerPx > 0 ? html`<div class="page-spacer" ${elementStyle({ height: `${topSpacerPx}px` })}></div>` : ""}
       ${slots}
-      ${bottomSpacerPx > 0 ? html`<div class="page-spacer" style="height:${bottomSpacerPx}px;"></div>` : ""}
+      ${bottomSpacerPx > 0 ? html`<div class="page-spacer" ${elementStyle({ height: `${bottomSpacerPx}px` })}></div>` : ""}
     `;
   }
   return html`

@@ -2,6 +2,7 @@ import type { Annotation, AnnotationHistoryState } from "../annotation-types.js"
 import type { PdfComplianceReport } from "../compliance.js";
 import { VellumError } from "../errors.js";
 import type { PdfAConvertOptions } from "../pdfa-converter.js";
+import { importBundled, type TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -24,7 +25,7 @@ import { AdapterLoad, withLoadGuard } from "./adapter-load.js";
 export interface LazyDocumentAdapterConfig {
   readonly id: string;
   match(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
-  loadAdapter(): Promise<DocumentAdapter>;
+  loadAdapter(policy?: TrustedTypesPolicyLike): Promise<DocumentAdapter>;
 }
 
 /**
@@ -38,6 +39,7 @@ export class LazyDocumentAdapter implements DocumentAdapter {
   private instance: DocumentAdapter | null = null;
   private pendingLoad: Promise<DocumentAdapter> | null = null;
   private loadEpoch = 0;
+  private policy?: TrustedTypesPolicyLike;
   private readonly requests = new AdapterLoad();
 
   constructor(config: LazyDocumentAdapterConfig) {
@@ -54,11 +56,11 @@ export class LazyDocumentAdapter implements DocumentAdapter {
     return this.matchFn(mimeType, fileName, bytes);
   }
 
-  private async ensureAdapter(): Promise<DocumentAdapter> {
+  private async ensureAdapter(policy?: TrustedTypesPolicyLike): Promise<DocumentAdapter> {
     if (this.instance) return this.instance;
     const epoch = this.loadEpoch;
     if (!this.pendingLoad) {
-      this.pendingLoad = this.loadAdapterFn()
+      this.pendingLoad = this.loadAdapterFn(policy)
         .then((adapter) => {
           if (epoch !== this.loadEpoch) {
             adapter.dispose();
@@ -80,9 +82,13 @@ export class LazyDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.requests.begin(options);
-    const adapter = this.instance ?? (await this.ensureAdapter());
+    const policy = options.trustedTypesPolicy;
+    const adapter = this.instance ?? (await this.ensureAdapter(policy));
     check();
-    return withLoadGuard(options, check, (guarded) => adapter.load(source, guarded));
+    const info = await withLoadGuard(options, check, (guarded) => adapter.load(source, guarded));
+    check();
+    this.policy = policy;
+    return info;
   }
 
   async renderPage(
@@ -218,19 +224,34 @@ export class LazyDocumentAdapter implements DocumentAdapter {
 
   async validateCompliance(): Promise<PdfComplianceReport> {
     if (this.instance?.validateCompliance) return this.instance.validateCompliance();
-    const { validatePdfCompliance } = await import("../compliance.js");
+    const { validatePdfCompliance } = await importBundled(
+      this.policy,
+      import.meta.url,
+      "../compliance.js",
+      () => import("../compliance.js"),
+    );
     return validatePdfCompliance(await this.saveDocument());
   }
 
   async optimizeDocument(options?: PdfOptimizeOptions): Promise<PdfOptimizeResult> {
     if (this.instance?.optimizeDocument) return this.instance.optimizeDocument(options);
-    const { optimizePdfBytes } = await import("../pdf-optimizer.js");
+    const { optimizePdfBytes } = await importBundled(
+      this.policy,
+      import.meta.url,
+      "../pdf-optimizer.js",
+      () => import("../pdf-optimizer.js"),
+    );
     return optimizePdfBytes(await this.saveDocument(), options);
   }
 
   async convertToPdfA2b(options?: PdfAConvertOptions): Promise<WorkerPdfAConvertResult> {
     if (this.instance?.convertToPdfA2b) return this.instance.convertToPdfA2b(options);
-    const { convertToPdfA2b } = await import("../pdfa-converter.js");
+    const { convertToPdfA2b } = await importBundled(
+      this.policy,
+      import.meta.url,
+      "../pdfa-converter.js",
+      () => import("../pdfa-converter.js"),
+    );
     return convertToPdfA2b(await this.saveDocument(), options);
   }
 
@@ -238,6 +259,7 @@ export class LazyDocumentAdapter implements DocumentAdapter {
     this.requests.invalidate();
     this.loadEpoch += 1;
     this.pendingLoad = null;
+    this.policy = undefined;
     const inst = this.instance;
     this.instance = null;
     inst?.dispose();

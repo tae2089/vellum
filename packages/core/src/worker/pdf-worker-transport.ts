@@ -1,4 +1,6 @@
 import { VellumError } from "../errors.js";
+import { scriptWorker } from "../script-worker.js";
+import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
 interface PendingRequest {
@@ -58,8 +60,17 @@ export class PdfWorkerTransport {
     this.pending.clear();
   }
 
+  private policy?: TrustedTypesPolicyLike;
+  setScriptPolicy(policy?: TrustedTypesPolicyLike): void {
+    if (this.worker && this.policy !== policy) {
+      throw new VellumError("WASM_LOAD_FAILED", "The Worker script policy has changed.");
+    }
+    this.policy = policy;
+  }
+
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
+    const Worker = scriptWorker(this.policy);
     const worker = new Worker(new URL("./pdf-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       if (worker !== this.worker) return;

@@ -2,6 +2,7 @@ import {
   type DocumentSource,
   hasPdfByteToken,
   hasTrailerEncryptBytes,
+  importBundled,
   type PdfAttachment,
   type PdfLayer,
   type VellumEngine,
@@ -36,8 +37,18 @@ export async function extractPdfToolsMetadata(
       });
     }
     const [{ extractPdfLayers }, { extractPdfAttachments }] = await Promise.all([
-      import("@vellum/core/layers"),
-      import("@vellum/core/attachments"),
+      importBundled(
+        engine.trustedTypesPolicy,
+        import.meta.url,
+        "./layers.js",
+        () => import("@vellum/core/layers"),
+      ),
+      importBundled(
+        engine.trustedTypesPolicy,
+        import.meta.url,
+        "./attachments.js",
+        () => import("@vellum/core/attachments"),
+      ),
     ]);
     const [pdfLayers, pdfAttachments] = await Promise.all([
       Promise.resolve(extractPdfLayers(bytes)),

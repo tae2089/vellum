@@ -119,7 +119,8 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
         options.allowedAssetOrigins,
       );
 
-      await worker.init(wasmBaseUrl);
+      if (options.trustedTypesPolicy) await worker.init(wasmBaseUrl, options.trustedTypesPolicy);
+      else await worker.init(wasmBaseUrl);
       check();
       return worker.open(
         source.bytes,

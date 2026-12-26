@@ -1,6 +1,7 @@
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+import { importBundled, type TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import type { DocumentAdapter } from "./types.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -72,6 +73,15 @@ function isOfficeZipMatch(
   return (lowerName.endsWith(ext) || lowerMime.startsWith(mimePrefix)) && isZipMagic(bytes);
 }
 
+function bundledAdapter<T>(
+  specifier: string,
+  load: () => Promise<T>,
+  create: (module: T) => DocumentAdapter,
+) {
+  return async (policy?: TrustedTypesPolicyLike) =>
+    create(await importBundled(policy, import.meta.url, specifier, load));
+}
+
 /**
  * Returns default adapters with PDF and standard images eager and all heavier
  * formats (HWP, DOCX, XLSX, PPTX, Office XML, Email, TIFF) lazy-loaded via dynamic `import()`.
@@ -82,26 +92,38 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     new LazyDocumentAdapter({
       id: "hwp-wasm",
       match: isHwpMatch,
-      loadAdapter: async () =>
-        new (await import("./adapters/hwp-adapter.js")).HwpWasmDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/hwp-adapter.js",
+        () => import("./adapters/hwp-adapter.js"),
+        ({ HwpWasmDocumentAdapter }) => new HwpWasmDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "docx-rich",
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".docx", DOCX_MIME),
-      loadAdapter: async () =>
-        new (await import("./adapters/docx/docx-adapter.js")).DocxDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/docx/docx-adapter.js",
+        () => import("./adapters/docx/docx-adapter.js"),
+        ({ DocxDocumentAdapter }) => new DocxDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "xlsx-office",
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".xlsx", XLSX_MIME),
-      loadAdapter: async () =>
-        new (await import("./adapters/xlsx/xlsx-adapter.js")).XlsxDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/xlsx/xlsx-adapter.js",
+        () => import("./adapters/xlsx/xlsx-adapter.js"),
+        ({ XlsxDocumentAdapter }) => new XlsxDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "pptx-office",
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".pptx", PPTX_MIME),
-      loadAdapter: async () =>
-        new (await import("./adapters/pptx/pptx-adapter.js")).PptxDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/pptx/pptx-adapter.js",
+        () => import("./adapters/pptx/pptx-adapter.js"),
+        ({ PptxDocumentAdapter }) => new PptxDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "office-wasm",
@@ -116,8 +138,11 @@ export function createDefaultAdapters(): DocumentAdapter[] {
           lowerMime.startsWith(DOCX_MIME);
         return matches && isZipMagic(b);
       },
-      loadAdapter: async () =>
-        new (await import("./adapters/office-adapter.js")).OfficeDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/office-adapter.js",
+        () => import("./adapters/office-adapter.js"),
+        ({ OfficeDocumentAdapter }) => new OfficeDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "email",
@@ -132,8 +157,11 @@ export function createDefaultAdapters(): DocumentAdapter[] {
           (isOle2Magic(b) && lowerName.endsWith(".msg"))
         );
       },
-      loadAdapter: async () =>
-        new (await import("./adapters/email-adapter.js")).EmailDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/email-adapter.js",
+        () => import("./adapters/email-adapter.js"),
+        ({ EmailDocumentAdapter }) => new EmailDocumentAdapter(),
+      ),
     }),
     new LazyDocumentAdapter({
       id: "tiff",
@@ -147,8 +175,11 @@ export function createDefaultAdapters(): DocumentAdapter[] {
           isTiffHeader(b)
         );
       },
-      loadAdapter: async () =>
-        new (await import("./adapters/tiff-adapter.js")).TiffDocumentAdapter(),
+      loadAdapter: bundledAdapter(
+        "./adapters/tiff-adapter.js",
+        () => import("./adapters/tiff-adapter.js"),
+        ({ TiffDocumentAdapter }) => new TiffDocumentAdapter(),
+      ),
     }),
     new ImageDocumentAdapter(),
   ];

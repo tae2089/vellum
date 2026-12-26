@@ -65,9 +65,8 @@ export function renderLoadErrorBanner({
       role="alert"
       aria-live="assertive"
       data-testid="load-error-banner"
-      style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#fef2f2;color:#991b1b;border-bottom:1px solid #fecaca;font-size:13px;"
     >
-      <span style="overflow-wrap:anywhere">${messages.openFileFailed}: ${loadErrorNotice}</span>
+      <span>${messages.openFileFailed}: ${loadErrorNotice}</span>
       ${
         onDismiss
           ? html`

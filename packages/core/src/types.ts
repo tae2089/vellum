@@ -316,6 +316,8 @@ export interface EngineOptions {
   trustedRootFingerprints?: readonly string[];
   /** Optional expected SHA-256 hashes keyed by runtime worker asset filename (#901). */
   assetIntegrity?: Record<string, string>;
+  /** Host URL approval for Workers and dynamically loaded script modules. */
+  trustedTypesPolicy?: import("./trusted-scripts.js").TrustedTypesPolicyLike;
   /** Optional allowlist of adapter IDs permitted on this engine instance (#909). */
   allowedAdapters?: readonly string[];
   /** Omit address headers from rendered email, page text and search results. */

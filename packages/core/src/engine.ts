@@ -67,7 +67,9 @@ export class VellumEngine {
     if (allowed && !allowed.includes(adapter.id)) return;
     this.adapters.unshift(adapter);
   }
-
+  get trustedTypesPolicy(): EngineOptions["trustedTypesPolicy"] {
+    return this.options.trustedTypesPolicy;
+  }
   getState = (): ViewerState => this.state;
   isDocumentDirty = (): boolean => this.edits.documentDirty;
   /** @internal Stable across page edits, changes when a document is committed or cleared. */
@@ -189,7 +191,6 @@ export class VellumEngine {
   supportsTiledRendering(): boolean {
     return typeof this.activeAdapter?.renderPageTiles === "function";
   }
-
   renderPageTiles(
     p: number,
     c: HTMLCanvasElement,
@@ -323,16 +324,16 @@ export class VellumEngine {
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
-    const { signPdfBytes } = await import("./pdf-signing.js");
-    return signPdfBytes(await this.saveDocument(), options);
+    return pdfOps.runEngineSignDocument(() => this.saveDocument(), options, this.options);
   }
   verifySignatures = async (options?: import("./types.js").SignatureVerifyOptions) =>
     pdfOps.runEngineVerifySignatures(this.requireAdapter(), this.activeRoots?.slice(), options);
-  validateCompliance = async () => pdfOps.runEngineValidateCompliance(this.requireAdapter());
+  validateCompliance = async () =>
+    pdfOps.runEngineValidateCompliance(this.requireAdapter(), this.options);
   optimizeDocument = async (options?: import("./types.js").PdfOptimizeOptions) =>
-    pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options);
+    pdfOps.runEngineOptimizeDocument(this.requireAdapter(), options, this.options);
   convertToPdfA2b = async (options?: import("./pdfa-converter.js").PdfAConvertOptions) =>
-    pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options);
+    pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options, this.options);
   getFormFields = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getFormFields?.(p, opts)) ?? [];
   async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {

@@ -1,6 +1,7 @@
 import type { Rotation } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { IndexedSearchMatch } from "../controllers/search-controller.js";
+import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { transformNormalizedRect } from "./text-layer.js";
 
 export function renderSearchHighlightLayer(
@@ -18,13 +19,7 @@ export function renderSearchHighlightLayer(
         match.rects.map((rawRect) => {
           const rect = transformNormalizedRect(rawRect, rotation);
           const isActive = match.globalIndex === activeIndex;
-          const style = [
-            `left:${(rect.left * 100).toFixed(4)}%`,
-            `top:${(rect.top * 100).toFixed(4)}%`,
-            `width:${(rect.width * 100).toFixed(4)}%`,
-            `height:${(rect.height * 100).toFixed(4)}%`,
-          ].join(";");
-          return html`<div class="search-hit ${isActive ? "active" : ""}" style=${style}></div>`;
+          return html`<div class="search-hit ${isActive ? "active" : ""}" ${elementStyle(rectStyle(rect))}></div>`;
         }),
       )}
     </div>

@@ -1,4 +1,4 @@
-import { VellumEngine, type VellumLocale } from "@vellum/core";
+import { type TrustedTypesPolicyLike, VellumEngine, type VellumLocale } from "@vellum/core";
 
 interface ViewerEngineOptions {
   assetsPath: string;
@@ -6,6 +6,7 @@ interface ViewerEngineOptions {
   disableBrowserFontSubstitution: boolean;
   locale: VellumLocale;
   maxDocumentBytes?: number;
+  trustedTypesPolicy?: TrustedTypesPolicyLike;
   trustedRootFingerprints?: readonly string[];
   allowedAdapters?: readonly string[];
   allowedAssetOrigins?: readonly string[];
@@ -16,6 +17,9 @@ interface ViewerEngineOptions {
 /** The engine snapshots these values when loading begins, without replacing the active document. */
 export function createViewerEngine(host: ViewerEngineOptions): VellumEngine {
   return new VellumEngine({
+    get trustedTypesPolicy() {
+      return host.trustedTypesPolicy;
+    },
     get assetsPath() {
       return host.assetsPath;
     },

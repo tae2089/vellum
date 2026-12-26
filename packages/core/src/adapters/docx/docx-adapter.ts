@@ -51,6 +51,7 @@ function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
 export class DocxDocumentAdapter implements DocumentAdapter {
   readonly id = "docx";
   private readonly loads = new AdapterLoad();
+  private searchPolicy: EngineOptions["trustedTypesPolicy"];
   private readonly fontLoader: WebFontLoader;
   private parsed: DocxParsedDocument | null = null;
   private pages: DocxLayoutPage[] = [];
@@ -115,6 +116,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     // Keep the current document usable until the replacement is fully prepared.
     check.commit(() => {
       this.clearDocument();
+      this.searchPolicy = options.trustedTypesPolicy;
       this.disableBrowserFontSubstitution = Boolean(options.disableBrowserFontSubstitution);
       this.fontFamilyMap = nextFontMap;
       this.embeddedPdfFontBytes = nextEmbeddedFont;
@@ -191,6 +193,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       options,
       () => this.pages,
       (page) => page,
+      this.searchPolicy,
     );
   }
 
@@ -200,6 +203,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   }
 
   private clearDocument(): void {
+    this.searchPolicy = undefined;
     this.bitmapCache.dispose();
     this.bitmapCache = new OfficeBitmapCache();
     this.parsed = null;

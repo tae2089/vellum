@@ -12,6 +12,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
 import { handleThumbnailKey, scrollThumbnailPanel } from "../controllers/thumbnail-navigation.js";
 import { thumbnailScale } from "../controllers/viewport-cache-helpers.js";
+import { elementStyle } from "../styles/element-style.js";
 import {
   type AnnotationReviewPanelProps,
   renderAnnotationReviewPanel,
@@ -51,7 +52,7 @@ function renderOutlineTree(
   onGoToPage: (pageNumber: number) => void,
 ): TemplateResult {
   if (!items.length) {
-    return html`<p style="color: var(--vellum-text-muted); margin: 8px;">${noOutlineLabel}</p>`;
+    return html`<p class="outline-empty">${noOutlineLabel}</p>`;
   }
 
   return html`
@@ -74,12 +75,12 @@ function renderOutlineTree(
 }
 
 // Reserve the final CSS size so earlier thumbnails cannot push the scroll target out of view.
-function thumbnailStyle(page: PageInfo, rotation: Rotation = 0): string {
+function thumbnailStyle(page: PageInfo, rotation: Rotation = 0) {
   const scale = thumbnailScale(page, rotation);
   const swapped = rotation === 90 || rotation === 270;
   const width = Math.max(1, Math.round((swapped ? page.height : page.width) * scale));
   const height = Math.max(1, Math.round((swapped ? page.width : page.height) * scale));
-  return `width:${width}px;height:${height}px`;
+  return { width: `${width}px`, height: `${height}px` };
 }
 
 function renderThumbnailButton(page: PageInfo, total: number, props: ViewerSidebarProps) {
@@ -97,7 +98,7 @@ function renderThumbnailButton(page: PageInfo, total: number, props: ViewerSideb
         aria-hidden="true"
         class="thumb-canvas"
         data-page=${page.pageIndex}
-        style=${thumbnailStyle(page, props.rotation)}
+        ${elementStyle(thumbnailStyle(page, props.rotation))}
       ></canvas>
       <span>${props.messages.page} ${pageNumber}</span>
     </button>
@@ -269,9 +270,9 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                 `,
                   );
                   return html`
-                    ${topPx > 0 ? html`<div class="thumb-spacer" style="height:${topPx}px;"></div>` : nothing}
+                    ${topPx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: `${topPx}px` })}></div>` : nothing}
                     ${items}
-                    ${bottomPx > 0 ? html`<div class="thumb-spacer" style="height:${bottomPx}px;"></div>` : nothing}
+                    ${bottomPx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: `${bottomPx}px` })}></div>` : nothing}
                   `;
                 })()
               : renderOutlineTree(doc?.outline ?? [], messages.noOutline, onGoToPage)

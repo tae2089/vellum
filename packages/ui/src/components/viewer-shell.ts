@@ -19,17 +19,19 @@ import type { SearchController } from "../controllers/search-controller.js";
 import { copyPageSelection } from "../controllers/selection-copy.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
+import { elementStyle } from "../styles/element-style.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
+import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import { renderViewerToolbar, type ViewerToolbarProps, type ViewMode } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 import { renderDocumentWarningsBanner } from "./warning-banner.js";
-export interface ViewerShellProps {
+export interface ViewerShellProps extends ViewerModuleOptions {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -155,6 +157,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
     ${renderViewerToolbar({
+      trustedTypesPolicy: props.trustedTypesPolicy,
+      onModuleError: props.onModuleError,
       viewerState: st,
       messages,
       sidebarOpen,
@@ -213,7 +217,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             >
               <div
                 class="load-progress-bar"
-                style="width: ${st.loadProgress.ratio !== null ? Math.round(st.loadProgress.ratio * 100) : 35}%"
+                ${elementStyle({ width: `${st.loadProgress.ratio !== null ? Math.round(st.loadProgress.ratio * 100) : 35}%` })}
               ></div>
             </div>
           `
@@ -348,9 +352,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
                 part="custom-panel"
                 data-custom-panel=${props.activeCustomPanel.id}
                 aria-label=${props.activeCustomPanel.title}
-                style="width:260px;flex-shrink:0;border-left:1px solid var(--vellum-border);background:var(--vellum-surface);padding:12px;overflow:auto;"
               >
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <div class="custom-panel-header">
                   <strong>${props.activeCustomPanel.title}</strong>
                   <button type="button" @click=${() => props.onCloseCustomPanel?.()}>×</button>
                 </div>
@@ -362,37 +365,33 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     </div>
     ${
       props.signatureModalOpen
-        ? (
-            () => {
-              void import("./signature-modal.js");
-              return html`
-            <vellum-signature-modal
+        ? viewerModule(
+            "signature",
+            props,
+            html`<vellum-signature-modal
               .messages=${messages}
               @signature-apply=${(e: CustomEvent<{ dataUrl: string }>) =>
                 props.onSignatureApply(e.detail.dataUrl)}
               @signature-close=${props.onSignatureClose}
-            ></vellum-signature-modal>
-          `;
-            }
-          )()
+            ></vellum-signature-modal>`,
+            props.onSignatureClose,
+          )
         : nothing
     }
     ${
       props.passwordModalOpen
-        ? (
-            () => {
-              void import("./password-modal.js");
-              return html`
-            <vellum-password-modal
+        ? viewerModule(
+            "password",
+            props,
+            html`<vellum-password-modal
               .messages=${messages}
               .errorMessage=${props.passwordError}
               @password-submit=${(e: CustomEvent<{ password: string }>) =>
                 props.onPasswordSubmit(e.detail.password)}
               @password-cancel=${props.onPasswordCancel}
-            ></vellum-password-modal>
-          `;
-            }
-          )()
+            ></vellum-password-modal>`,
+            props.onPasswordCancel,
+          )
         : nothing
     }
   `;

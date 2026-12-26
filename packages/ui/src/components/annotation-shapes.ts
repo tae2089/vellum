@@ -6,19 +6,11 @@ import {
 } from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { toDisplayPoint, toDisplayRect } from "../controllers/annotation-controller.js";
+import { elementStyle, rectStyle } from "../styles/element-style.js";
 
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   const alpha = alphaOverride ?? color.a / 255;
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
-}
-
-function rectCss(rect: { x: number; y: number; width: number; height: number }): string {
-  return [
-    `left:${(rect.x * 100).toFixed(4)}%`,
-    `top:${(rect.y * 100).toFixed(4)}%`,
-    `width:${(rect.width * 100).toFixed(4)}%`,
-    `height:${(rect.height * 100).toFixed(4)}%`,
-  ].join(";");
 }
 
 export function renderExtendedShape(
@@ -38,7 +30,12 @@ export function renderExtendedShape(
           data-annot-id=${annot.id}
           data-annot-type="stamp"
           data-stamp-label=${annot.kind.label}
-          style="${rectCss(display)};border-color:${color};color:${color};transform:rotate(${rotation - 6}deg);"
+          ${elementStyle({
+            ...rectStyle(display),
+            "border-color": color,
+            color,
+            transform: `rotate(${rotation - 6}deg)`,
+          })}
           @click=${selectClick}
         >
           ${
@@ -56,10 +53,10 @@ export function renderExtendedShape(
           class="annot-item annot-watermark ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="watermark"
-          style="left:0;top:0;width:100%;height:100%;color:${color};"
+          ${elementStyle({ left: "0", top: "0", width: "100%", height: "100%", color })}
           @click=${selectClick}
         >
-          <span style="transform:rotate(${annot.kind.rotationDeg + rotation}deg);">${annot.kind.text}</span>
+          <span ${elementStyle({ transform: `rotate(${annot.kind.rotationDeg + rotation}deg)` })}>${annot.kind.text}</span>
         </div>
       `;
     }
@@ -97,7 +94,7 @@ export function renderExtendedShape(
           class="annot-item annot-cloud ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="cloud"
-          style="${rectCss(display)};border-color:${toRgba(annot.color)};"
+          ${elementStyle({ ...rectStyle(display), "border-color": toRgba(annot.color) })}
           @click=${selectClick}
         ></div>
       `;
@@ -139,7 +136,11 @@ export function renderExtendedShape(
           class="annot-item annot-freetext ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="callout"
-          style="${rectCss(display)};color:${toRgba(annot.color)};font-size:${Math.max(6, 13 * zoom).toFixed(2)}px;line-height:1.25;"
+          ${elementStyle({
+            ...rectStyle(display),
+            color: toRgba(annot.color),
+            "font-size": `${Math.max(6, 13 * zoom).toFixed(2)}px`,
+          })}
           @click=${selectClick}
         >
           ${annot.kind.text}

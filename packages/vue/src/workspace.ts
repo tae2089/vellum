@@ -28,4 +28,5 @@ export const VellumWorkspace = defineComponent({
 });
 
 export type VellumWorkspaceProps = InstanceType<typeof VellumWorkspace>["$props"];
+export type { TrustedTypesPolicyLike } from "@vellum/ui/viewer";
 export type { VellumLocale, VellumWorkspaceElement, ViewerTheme };
