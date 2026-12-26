@@ -43,12 +43,14 @@ export function createViewerEngine(opts: {
   customFontUrl: string;
   disableBrowserFontSubstitution: boolean;
   locale: VellumLocale;
+  maxDocumentBytes?: number;
 }): VellumEngine {
   return new VellumEngine({
     assetsPath: opts.assetsPath,
     customFontUrl: opts.customFontUrl || undefined,
     disableBrowserFontSubstitution: opts.disableBrowserFontSubstitution,
     locale: opts.locale,
+    ...(opts.maxDocumentBytes !== undefined ? { maxDocumentBytes: opts.maxDocumentBytes } : {}),
   });
 }
 

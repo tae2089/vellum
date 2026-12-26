@@ -1,3 +1,4 @@
+import { rc4TransformWithWasmFallback } from "./adapters/binary-wasm-helpers.js";
 import type { PdfEncryptionPermissions } from "./types.js";
 
 /** Standard 32-byte PDF password padding string (PDF 1.7 Section 7.6.3.3). */
@@ -89,8 +90,12 @@ export function md5Bytes(input: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Pure RC4 stream cipher (symmetric encrypt/decrypt). */
+/** Pure RC4 stream cipher (symmetric encrypt/decrypt) with optional WASM offload for large inputs. */
 export function rc4Transform(key: Uint8Array, data: Uint8Array): Uint8Array {
+  return rc4TransformWithWasmFallback(key, data, () => rc4TransformJs(key, data));
+}
+
+function rc4TransformJs(key: Uint8Array, data: Uint8Array): Uint8Array {
   const s = new Uint8Array(256);
   for (let i = 0; i < 256; i++) {
     s[i] = i;

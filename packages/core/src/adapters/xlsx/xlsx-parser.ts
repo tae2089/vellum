@@ -10,6 +10,10 @@ import {
   XLSX_MAX_TOTAL_CELLS,
 } from "../office-limits.js";
 import {
+  parseXlsxSharedStringsWithFallback,
+  tryParseXlsxSheetWithWasm,
+} from "../office-wasm-helpers.js";
+import {
   createZipReadBudget,
   listZipEntries,
   readZipEntryBytes,
@@ -27,7 +31,6 @@ import {
   parseCellRef,
   parseColMeta,
   parseMergeRange,
-  parseSharedStrings,
   parseWorkbookRels,
   pickCellStyleProps,
   resolveCellValue,
@@ -172,12 +175,22 @@ function parseWorksheet(
   sheetCap: number,
   hiddenSummary: XlsxHiddenSummary,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
+  const colMeta = parseColMeta(xml);
+  hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
+  const wasmSheet = tryParseXlsxSheetWithWasm(
+    name,
+    xml,
+    sharedStrings,
+    styles,
+    date1904,
+    sheetCap,
+    colMeta,
+  );
+  if (wasmSheet) return wasmSheet;
   const cells = new Map<string, XlsxCell>();
   const hiddenCells = new Map<string, XlsxCell>();
   const rowHeights = new Map<number, number>();
   const hiddenRows = new Set<number>();
-  const colMeta = parseColMeta(xml);
-  hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
   let { merges, maxRow, maxCol } = parseSheetMerges(xml, name);
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
   let nextRow = 0;
@@ -337,7 +350,7 @@ export async function parseXlsxArchive(
   const relsEntry = findEntry(entries, "xl/_rels/workbook.xml.rels");
   const wbEntry = findEntry(entries, "xl/workbook.xml");
   const sharedStrings = sharedEntry
-    ? parseSharedStrings(await readZipEntryText(bytes, sharedEntry, { budget }))
+    ? parseXlsxSharedStringsWithFallback(await readZipEntryText(bytes, sharedEntry, { budget }))
     : [];
   const themeXml = themeEntry ? await readZipEntryText(bytes, themeEntry, { budget }) : undefined;
   const styles: XlsxParsedStyles = stylesEntry

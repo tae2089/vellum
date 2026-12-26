@@ -5,6 +5,7 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import { applyDicomLut16WithFallback } from "./binary-wasm-helpers.js";
 import type { DicomFrameDecoderFn } from "./dicom-compressed.js";
 import {
   type DicomImageData,
@@ -36,21 +37,23 @@ export function applyDicomWindowLevel(
   windowCenter: number,
   windowWidth: number,
 ): Uint8ClampedArray {
-  return renderDicomFrameRgba(
-    image.rawPixels,
-    {
-      rows: image.rows,
-      columns: image.columns,
-      bitsAllocated: image.bitsAllocated ?? 8,
-      samplesPerPixel: image.samplesPerPixel,
-      planarConfiguration: image.planarConfiguration ?? 0,
-      photometricInterpretation: image.photometricInterpretation,
-      rescaleSlope: image.rescaleSlope,
-      rescaleIntercept: image.rescaleIntercept,
-      ...(image.palette ? { palette: image.palette } : {}),
-    },
-    windowCenter,
-    windowWidth,
+  return applyDicomLut16WithFallback(image.rawPixels, image, windowCenter, windowWidth, () =>
+    renderDicomFrameRgba(
+      image.rawPixels,
+      {
+        rows: image.rows,
+        columns: image.columns,
+        bitsAllocated: image.bitsAllocated ?? 8,
+        samplesPerPixel: image.samplesPerPixel,
+        planarConfiguration: image.planarConfiguration ?? 0,
+        photometricInterpretation: image.photometricInterpretation,
+        rescaleSlope: image.rescaleSlope,
+        rescaleIntercept: image.rescaleIntercept,
+        ...(image.palette ? { palette: image.palette } : {}),
+      },
+      windowCenter,
+      windowWidth,
+    ),
   );
 }
 

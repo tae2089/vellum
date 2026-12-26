@@ -29,6 +29,7 @@ export interface VisualDiffResult {
   heatmap: Uint8ClampedArray;
 }
 
+import { diffTextLinesWithFallback } from "./adapters/binary-wasm-helpers.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
 
 const MAX_LCS_CELLS = 250_000;
@@ -234,27 +235,29 @@ export function diffPageTexts(
   afterText: string,
   pageIndex = 0,
 ): PageTextDiffResult {
-  const { unit, before, after } = splitDiffUnits(beforeText, afterText);
-  const ops = computeLcsOps(before, after);
+  return diffTextLinesWithFallback(beforeText, afterText, pageIndex, () => {
+    const { unit, before, after } = splitDiffUnits(beforeText, afterText);
+    const ops = computeLcsOps(before, after);
 
-  let addedCount = 0;
-  let removedCount = 0;
-  let unchangedCount = 0;
-  for (const op of ops) {
-    if (op.kind === "insert") addedCount += 1;
-    else if (op.kind === "delete") removedCount += 1;
-    else unchangedCount += 1;
-  }
-  const total = addedCount + removedCount + unchangedCount;
-  return {
-    pageIndex,
-    unit,
-    ops,
-    addedCount,
-    removedCount,
-    unchangedCount,
-    changeRatio: total === 0 ? 0 : (addedCount + removedCount) / total,
-  };
+    let addedCount = 0;
+    let removedCount = 0;
+    let unchangedCount = 0;
+    for (const op of ops) {
+      if (op.kind === "insert") addedCount += 1;
+      else if (op.kind === "delete") removedCount += 1;
+      else unchangedCount += 1;
+    }
+    const total = addedCount + removedCount + unchangedCount;
+    return {
+      pageIndex,
+      unit,
+      ops,
+      addedCount,
+      removedCount,
+      unchangedCount,
+      changeRatio: total === 0 ? 0 : (addedCount + removedCount) / total,
+    };
+  });
 }
 
 function isPixelChanged(

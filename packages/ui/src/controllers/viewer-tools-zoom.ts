@@ -1,7 +1,5 @@
 import {
   type DocumentSource,
-  extractPdfAttachments,
-  extractPdfLayers,
   hasPdfByteToken,
   hasTrailerEncryptBytes,
   type PdfAttachment,
@@ -37,6 +35,10 @@ export async function extractPdfToolsMetadata(
         allowBreakingSignatures: true,
       });
     }
+    const [{ extractPdfLayers }, { extractPdfAttachments }] = await Promise.all([
+      import("@vellum/core/layers"),
+      import("@vellum/core/attachments"),
+    ]);
     const [pdfLayers, pdfAttachments] = await Promise.all([
       Promise.resolve(extractPdfLayers(bytes)),
       extractPdfAttachments(bytes),

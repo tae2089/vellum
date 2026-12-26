@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { formatOmmlToPlainText, type OoxmlChart, parseOmmlMath } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
+import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   createZipReadBudget,
@@ -319,13 +320,23 @@ export async function parseDocxArchive(
   };
   const bodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
-  const { blocks, firstPageSetup, sections } = parseBodySections(
-    bodyXml,
-    parseSectPrElement(lastSect?.body ?? ""),
-    (pXml) => parseParagraphBlocks(pXml, ctx),
-    (tblXml) => parseTable(tblXml, ctx),
-    lastSect?.body,
-  );
+  const sectSetup = parseSectPrElement(lastSect?.body ?? "");
+  const hasMultipleSections = matchTagBlocks(bodyXml, "w:sectPr").length > 1;
+  const wasmBlocks = hasMultipleSections ? null : tryParseDocxStreamWithWasm(fileName, bodyXml);
+  const parsedBody = wasmBlocks
+    ? {
+        blocks: wasmBlocks,
+        firstPageSetup: sectSetup,
+        sections: [{ pageSetup: sectSetup, blocks: wasmBlocks }],
+      }
+    : parseBodySections(
+        bodyXml,
+        sectSetup,
+        (pXml) => parseParagraphBlocks(pXml, ctx),
+        (tblXml) => parseTable(tblXml, ctx),
+        lastSect?.body,
+      );
+  const { blocks, firstPageSetup, sections } = parsedBody;
   await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
   const imagePaths = collectDocxImagePaths(blocks);
   const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];

@@ -12,7 +12,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../../types.js";
-import { parsePptxOffThread } from "../../worker/office-worker-client.js";
+import { initOfficeWasmOffThread, parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "../office-adapter.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
@@ -46,6 +46,9 @@ export class PptxDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const epoch = ++this.loadEpoch;
+    if (options.assetsPath) {
+      void initOfficeWasmOffThread(`${options.assetsPath.replace(/\/+$/, "")}/wasm`);
+    }
     const pres = await parsePptxOffThread(source.bytes, source.fileName);
     let mappedFont: string | undefined;
     if (options.customFontUrl) {

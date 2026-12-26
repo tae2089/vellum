@@ -32,7 +32,6 @@ import {
 import {
   buildHostShellProps,
   buildKeyDownContext,
-  buildLoadDocContext,
   buildViewerSnapshotFromElement,
   wireViewerElement,
 } from "./controllers/viewer-host-actions.js";
@@ -42,13 +41,13 @@ import {
   createViewerEngine,
   goToViewerPage,
   handleViewerHostKeyDown,
-  loadViewerDocument,
   resetViewerCaches,
   runViewerPageMutation,
   setActiveViewerHost,
   syncViewerObserver,
   triggerViewerRerender,
 } from "./controllers/viewer-lifecycle.js";
+import { runHostLoadDocument } from "./controllers/viewer-load-helper.js";
 import {
   applySaasViewerHostStyles,
   bindViewerSaasContextMenu,
@@ -69,6 +68,7 @@ export class VellumViewerElement extends LitElement {
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
     DEFAULT_MAX_CACHED_PAGES;
+  @property({ type: Number, attribute: "max-document-bytes" }) maxDocumentBytes?: number;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
   @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
   @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
@@ -169,6 +169,7 @@ export class VellumViewerElement extends LitElement {
       customFontUrl: this.customFontUrl,
       disableBrowserFontSubstitution: this.disableBrowserFontSubstitution,
       locale: this.locale,
+      maxDocumentBytes: this.maxDocumentBytes,
     });
     this.unsubscribe = this.engine.subscribe((next) => {
       this.viewerState = next;
@@ -246,27 +247,17 @@ export class VellumViewerElement extends LitElement {
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
     this.mountRt.hasNonStringRequest = typeof source !== "string";
-    const ok = await loadViewerDocument(
-      buildLoadDocContext(
-        this.engine,
-        this.renderRoot,
-        this.renderer,
-        this.annotations,
-        this.locale,
-        epoch,
-        () => this.loadEpoch,
-        () => this.viewerState,
-        this.updateComplete,
-        () => this.resetCaches(),
-        (f) => this.setupObserver(f),
-        this.patch,
-        (doc) => this.emit("document-load", doc),
-        (err) => this.emitError(err),
-        () => this.requestUpdate(),
-      ),
-      source,
-      options,
-    );
+    const ok = await runHostLoadDocument(this, epoch, source, options, {
+      engine: this.engine,
+      renderer: this.renderer,
+      annotations: this.annotations,
+      getLoadEpoch: () => this.loadEpoch,
+      patch: this.patch,
+      resetCaches: () => this.resetCaches(),
+      setupObserver: (f) => this.setupObserver(f),
+      emitDoc: (doc) => this.emit("document-load", doc),
+      emitError: (err) => this.emitError(err),
+    });
     if (ok && epoch === this.loadEpoch) this.mountRt.lastLoaded = { source, options };
   }
   goToPage(pageNumber: number): void {

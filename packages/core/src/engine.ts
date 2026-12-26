@@ -20,7 +20,7 @@ import {
   findMatchingAdapter,
 } from "./engine-state.js";
 import { toVellumError, VellumError } from "./errors.js";
-import { type PdfSignOptions, type PdfSignResult, signPdfBytes } from "./pdf-signing.js";
+import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -62,12 +62,8 @@ export class VellumEngine {
     this.adapters.unshift(adapter);
   }
 
-  getState(): ViewerState {
-    return this.state;
-  }
-  isDocumentDirty(): boolean {
-    return this.documentDirty;
-  }
+  getState = (): ViewerState => this.state;
+  isDocumentDirty = (): boolean => this.documentDirty;
   subscribe(listener: StateListener): () => void {
     this.listeners.add(listener);
     listener(this.state);
@@ -123,14 +119,16 @@ export class VellumEngine {
         candidate = prog.adapter;
         docInfo = prog.docInfo;
       } else {
-        const resolved = await resolveDocumentSourceWithProgressive(source, {
-          ...loadOptions,
-          onProgress: (p) => {
+        const resolved = await resolveDocumentSourceWithProgressive(
+          source,
+          loadOptions,
+          this.options.maxDocumentBytes,
+          (p) => {
             if (this.isStaleRequest(reqId)) return;
             this.setState({ loadProgress: p });
             loadOptions?.onProgress?.(p);
           },
-        });
+        );
         if (this.isStaleRequest(reqId))
           throw new VellumError("DOCUMENT_OPEN_FAILED", "Document load was superseded.");
         candidate = findMatchingAdapter(this.adapters, resolved);
@@ -322,6 +320,7 @@ export class VellumEngine {
     return this.requirePageOp("saveDocument", "document saving").fn.call(this.requireAdapter(), o);
   }
   async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
+    const { signPdfBytes } = await import("./pdf-signing.js");
     return signPdfBytes(await this.saveDocument(), options);
   }
   verifySignatures = async (options?: import("./types.js").SignatureVerifyOptions) =>

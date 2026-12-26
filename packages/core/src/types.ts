@@ -324,6 +324,8 @@ export interface EngineOptions {
   allowedLinkDomains?: readonly string[];
   /** Opt-in: require `crossOriginIsolated` (COOP/COEP). Default `false` uses Transferable mode (#1036). */
   requireCrossOriginIsolated?: boolean;
+  /** Default maximum permitted document size in bytes (defaults to `100 MiB`). */
+  maxDocumentBytes?: number;
   /** Disable interactive AcroForm fields (#1038). */
   disableForms?: boolean;
   /** Disable text-layer selection (#1038). */

@@ -1,6 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
+import { tryParsePptxSlideWithWasm } from "../office-wasm-helpers.js";
 import {
   createZipReadBudget,
   listZipEntries,
@@ -125,6 +126,10 @@ function buildSlideObject(
     parseSlideBackground(ancestors.layoutXml, theme) ??
     parseSlideBackground(ancestors.masterXml, theme) ??
     "#ffffff";
+  if (!showMaster || (!ancestors.masterXml && !ancestors.layoutXml)) {
+    const wasmSlide = tryParsePptxSlideWithWasm(slideIndex, slideXml, bg);
+    if (wasmSlide) return wasmSlide;
+  }
   const styleCascade = buildPptxTextStyleCascade(
     presXml,
     ancestors.masterXml,

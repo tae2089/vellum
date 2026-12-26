@@ -26,6 +26,11 @@ All notable changes to **Vellum** will be documented in this file.
 
 ### Performance
 
+- **WASM Hot-Path Wiring, 100 MB+ Streaming & Bundle Slimming**:
+  - Wired Phase 38/39 Rust WASM bridges (`office-wasm-helpers.ts`, `binary-wasm-helpers.ts`) into `xlsx`/`docx`/`pptx` parsers, `document-diff`, `tiff`, `dicom`, `dxf`, and `pdf-crypto` (`rc4Transform`) with seamless TS fallback; `office-worker.ts` lazily registers both bridges via cached `initOfficeWasmOffThread()`.
+  - Raised `MAXIMUM_MEMORY` in `native/build-wasm.sh` from `256 MiB` to `512 MiB`, added `readBlobInChunks()` (`File.slice()` 4 MiB streaming for local files > 8 MiB), cleared `ProgressivePdfLoader` cache immediately after assembly to eliminate 2× peak memory, and exposed `maxDocumentBytes` across `EngineOptions`, `<vellum-viewer>` (`max-document-bytes`), `@vellum/react`, and `@vellum/vue`.
+  - Added `@vellum/ui/viewer` slim entrypoint, `@vellum/core/layers` & `@vellum/core/attachments` subpath exports, lazy-loaded modals/Tools Hub sub-panels, and lazy `pdf-signing.js` — shrinking `apps/demo-react` `index-*.js` from `646.27 kB` (gzip `185.00 kB`) to **`499.49 kB` (gzip `147.61 kB`)** (`-22.7%` raw, `-20.2%` gzip) and `apps/demo-vue` to **`340.91 kB` (gzip `102.79 kB`)**.
+  - `109.88 MB` PDF HTTP 206 Range TTFP improved **1.85×–2.53×** (Chromium `263 → 142 ms`, WebKit `359 → 142 ms`, Firefox `487 → 252 ms`), and 500p TTFP improved across all 3 browsers (Chromium `107 → 99 ms`, WebKit `162 → 111 ms`, Firefox `303 → 138 ms`).
 - **Issue #105 — 500p Far-Page Jump Optimization**: Snapped far jumps (`behavior: "auto"`), virtualized sidebar thumbnails with `IntersectionObserver`, and added `renderPageNow()` in `goToPage()` — Chromium 500p jump avg dropped `1317 ms → 10 ms` (131× faster) and WebKit `258 ms → 29 ms` (8.9× faster).
 
 ## [0.2.0] - 2026-12-24

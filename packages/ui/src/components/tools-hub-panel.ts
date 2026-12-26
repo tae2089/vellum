@@ -7,14 +7,29 @@ import {
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
-import "./attachment-panel.js";
-import "./encryption-dialog.js";
-import "./layer-panel.js";
-import "./measurement-layer.js";
-import "./signer-workflow-panel.js";
-import "./vellum-diff-viewer.js";
 
 export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
+
+function ensureTabPanelLoaded(tab: ToolsHubTab): void {
+  switch (tab) {
+    case "layers":
+      void import("./layer-panel.js");
+      break;
+    case "attachments":
+      void import("./attachment-panel.js");
+      break;
+    case "measurements":
+      void import("./measurement-layer.js");
+      break;
+    case "diff":
+      void import("./vellum-diff-viewer.js");
+      break;
+    case "security":
+      void import("./encryption-dialog.js");
+      void import("./signer-workflow-panel.js");
+      break;
+  }
+}
 
 export const DEFAULT_ENABLED_TOOLS: readonly ToolsHubTab[] = [
   "layers",
@@ -206,6 +221,7 @@ export class VellumToolsHubElement extends LitElement {
   }
 
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
+    ensureTabPanelLoaded(tab);
     switch (tab) {
       case "layers":
         return html`<vellum-layer-panel .layers=${this.layers} .messages=${this.messages}></vellum-layer-panel>`;
