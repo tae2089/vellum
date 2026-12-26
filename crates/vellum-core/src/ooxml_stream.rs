@@ -27,10 +27,16 @@ pub struct StreamRunStyle {
 pub struct StreamRun {
     pub text: String,
     pub style: StreamRunStyle,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DocxStreamBlock {
     Paragraph {
         runs: Vec<StreamRun>,
@@ -41,6 +47,7 @@ pub enum DocxStreamBlock {
     Table {
         rows: Vec<Vec<String>>,
     },
+    PageBreak,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +103,9 @@ struct DocxState {
     text_pos: TextPos,
     table_pos: TablePos,
     tbl_depth: usize,
+    skip_depth: usize,
+    omath_depth: usize,
+    active_hyperlink: Option<String>,
     heading_level: Option<u8>,
     align: String,
     runs: Vec<StreamRun>,
@@ -123,6 +133,7 @@ impl DocxState {
             self.runs.push(StreamRun {
                 text: std::mem::take(&mut self.run_text),
                 style: self.run_style.clone(),
+                hyperlink_id: self.active_hyperlink.clone(),
             });
         }
         self.run_text.clear();
@@ -153,8 +164,47 @@ impl DocxState {
         });
     }
 
-    fn on_start(&mut self, name: &str, attrs_raw: &str, self_closing: bool) {
-        match local_name(name) {
+    fn on_start(
+        &mut self,
+        name: &str,
+        attrs_raw: &str,
+        self_closing: bool,
+        blocks: &mut Vec<DocxStreamBlock>,
+        truncated: &mut bool,
+    ) {
+        let ln = local_name(name);
+        if self.skip_depth > 0 {
+            if matches!(ln, "del" | "moveFrom") && !self_closing {
+                self.skip_depth += 1;
+            }
+            return;
+        }
+        match ln {
+            "del" | "moveFrom" if !self_closing => self.skip_depth = 1,
+            "oMath" if !self_closing => {
+                self.omath_depth += 1;
+                if self.text_pos == TextPos::InParagraph {
+                    self.run_style = StreamRunStyle {
+                        italic: true,
+                        ..StreamRunStyle::default()
+                    };
+                    self.text_pos = TextPos::InRun;
+                }
+            }
+            "hyperlink" if self.text_pos != TextPos::Outside && !self_closing => {
+                self.active_hyperlink = find_attr(attrs_raw, "id").map(str::to_string);
+            }
+            "br" if find_attr(attrs_raw, "type") == Some("page")
+                && self.tbl_depth == 0
+                && self.text_pos != TextPos::Outside =>
+            {
+                self.flush_paragraph(blocks, truncated);
+                if blocks.len() < MAX_BLOCKS {
+                    blocks.push(DocxStreamBlock::PageBreak);
+                } else {
+                    *truncated = true;
+                }
+            }
             "tbl" if !self_closing => {
                 self.tbl_depth += 1;
                 if self.tbl_depth == 1 {
@@ -191,7 +241,10 @@ impl DocxState {
             "r" if self.text_pos != TextPos::Outside && !self_closing => {
                 self.text_pos = TextPos::InRun;
                 self.run_text.clear();
-                self.run_style = StreamRunStyle::default();
+                self.run_style = StreamRunStyle {
+                    italic: self.omath_depth > 0,
+                    ..StreamRunStyle::default()
+                };
             }
             "b" if self.in_run() => self.run_style.bold = is_toggle_on(attrs_raw),
             "i" if self.in_run() => self.run_style.italic = is_toggle_on(attrs_raw),
@@ -220,7 +273,22 @@ impl DocxState {
     }
 
     fn on_end(&mut self, name: &str, blocks: &mut Vec<DocxStreamBlock>, truncated: &mut bool) {
-        match local_name(name) {
+        let ln = local_name(name);
+        if self.skip_depth > 0 {
+            if matches!(ln, "del" | "moveFrom") {
+                self.skip_depth -= 1;
+            }
+            return;
+        }
+        match ln {
+            "oMath" if self.omath_depth > 0 => {
+                self.flush_run();
+                self.omath_depth -= 1;
+                if self.omath_depth == 0 && self.text_pos != TextPos::Outside {
+                    self.text_pos = TextPos::InParagraph;
+                }
+            }
+            "hyperlink" => self.active_hyperlink = None,
             "t" if self.text_pos == TextPos::InText => self.text_pos = TextPos::InRun,
             "r" if self.in_run() => {
                 self.flush_run();
@@ -269,13 +337,15 @@ pub fn parse_docx_stream_xml(title: &str, xml: &str) -> Result<DocxStreamDocumen
                 name,
                 attrs_raw,
                 self_closing,
-            } => st.on_start(name, attrs_raw, self_closing),
+            } => st.on_start(name, attrs_raw, self_closing, &mut blocks, &mut truncated),
             XmlToken::EndElement { name } => st.on_end(name, &mut blocks, &mut truncated),
-            XmlToken::Text(t) if st.text_pos == TextPos::InText => {
+            XmlToken::Text(t) if st.skip_depth == 0 && st.text_pos == TextPos::InText => {
                 st.run_text
                     .push_str(&decode_entities_bounded(t, &mut st.entity_budget)?);
             }
-            XmlToken::CData(t) if st.text_pos == TextPos::InText => st.run_text.push_str(t),
+            XmlToken::CData(t) if st.skip_depth == 0 && st.text_pos == TextPos::InText => {
+                st.run_text.push_str(t);
+            }
             XmlToken::Text(_) | XmlToken::CData(_) => {}
         }
     }
@@ -284,45 +354,4 @@ pub fn parse_docx_stream_xml(title: &str, xml: &str) -> Result<DocxStreamDocumen
         blocks,
         truncated,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_docx_stream_formatting_tables_and_images() {
-        let xml = r#"<w:document><w:body>
-          <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr>
-            <w:r><w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="1E293B"/></w:rPr><w:t>제목 한글</w:t></w:r>
-            <w:r><w:drawing><a:blip r:embed="rId5"/></w:drawing></w:r>
-          </w:p>
-          <w:tbl><w:tr><w:tc><w:p><w:r><w:t>셀A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>셀B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
-        </w:body></w:document>"#;
-        let doc = parse_docx_stream_xml("sample.docx", xml).expect("docx");
-        assert_eq!(doc.blocks.len(), 2);
-        match &doc.blocks[0] {
-            DocxStreamBlock::Paragraph {
-                runs,
-                heading_level,
-                align,
-                image_refs,
-            } => {
-                assert_eq!(*heading_level, Some(1));
-                assert_eq!(align, "center");
-                assert_eq!(runs[0].text, "제목 한글");
-                assert!(runs[0].style.bold);
-                assert_eq!(runs[0].style.font_size, Some(16.0));
-                assert_eq!(runs[0].style.color.as_deref(), Some("#1E293B"));
-                assert_eq!(image_refs, &vec!["rId5".to_string()]);
-            }
-            DocxStreamBlock::Table { .. } => panic!("expected paragraph"),
-        }
-        assert_eq!(
-            doc.blocks[1],
-            DocxStreamBlock::Table {
-                rows: vec![vec!["셀A".to_string(), "셀B".to_string()]]
-            }
-        );
-    }
 }

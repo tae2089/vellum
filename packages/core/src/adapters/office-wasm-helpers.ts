@@ -11,7 +11,9 @@ import {
 import type {
   DocxAlign,
   DocxBlock,
+  DocxImageBlock,
   DocxParagraph,
+  DocxRelationship,
   DocxTable,
   DocxTableCell,
 } from "./docx/docx-types.js";
@@ -29,8 +31,7 @@ import { formatXlsxNumber, type XlsxParsedStyles } from "./xlsx/xlsx-format.js";
 import type { XlsxCell, XlsxColHiddenRange, XlsxMergeRange, XlsxSheet } from "./xlsx/xlsx-types.js";
 
 const HIDDEN_ROW_RE = /<row\b[^>]*\bhidden\s*=\s*["'](?:1|true)["']/i;
-const DOCX_RICH_FEATURE_RE =
-  /<(?:w:hyperlink|w:drawing|w:pict|m:oMath|w:ins|w:del|w:footnoteReference|w:endnoteReference)\b/i;
+const DOCX_RICH_FEATURE_RE = /<(?:w:pict|w:footnoteReference|w:endnoteReference)\b/i;
 const PPTX_COMPLEX_FEATURE_RE = /<(?:p:grpSp|a:blip|c:chart|p:cxnSp)\b/i;
 
 export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
@@ -161,30 +162,56 @@ function mapDocxAlign(raw: string): DocxAlign {
   return "left";
 }
 
-function mapWasmDocxBlock(block: WasmDocxStreamBlock): DocxBlock {
+function mapWasmDocxBlock(
+  block: WasmDocxStreamBlock,
+  rels?: ReadonlyMap<string, DocxRelationship>,
+): DocxBlock[] {
+  if (block.kind === "pageBreak") {
+    return [{ kind: "pageBreak" }];
+  }
   if (block.kind === "paragraph") {
-    const para: DocxParagraph = {
-      kind: "paragraph",
-      runs: block.runs.map((r) => ({
-        text: r.text,
-        style: {
-          ...DEFAULT_RUN_STYLE,
-          bold: r.style.bold,
-          italic: r.style.italic,
-          underline: r.style.underline,
-          strike: r.style.strike,
-          ...(r.style.fontSize !== undefined ? { fontSize: r.style.fontSize } : {}),
-          ...(r.style.color ? { color: r.style.color } : {}),
-        },
-      })),
-      headingLevel: block.headingLevel,
-      align: mapDocxAlign(block.align),
-      indentLeft: 0,
-      spaceBefore: 0,
-      spaceAfter: 6,
-      defaultFontSize: 11,
-    };
-    return para;
+    const out: DocxBlock[] = [];
+    if (block.runs.length > 0 || block.imageRefs.length === 0) {
+      const para: DocxParagraph = {
+        kind: "paragraph",
+        runs: block.runs.map((r) => {
+          const href = r.hyperlinkId ? rels?.get(r.hyperlinkId)?.target : undefined;
+          return {
+            text: r.text,
+            ...(href ? { hyperlink: href } : {}),
+            style: {
+              ...DEFAULT_RUN_STYLE,
+              bold: r.style.bold,
+              italic: r.style.italic,
+              underline: r.style.underline,
+              strike: r.style.strike,
+              ...(r.style.fontSize !== undefined ? { fontSize: r.style.fontSize } : {}),
+              ...(r.style.color ? { color: r.style.color } : {}),
+            },
+          };
+        }),
+        headingLevel: block.headingLevel,
+        align: mapDocxAlign(block.align),
+        indentLeft: 0,
+        spaceBefore: 0,
+        spaceAfter: 6,
+        defaultFontSize: 11,
+      };
+      out.push(para);
+    }
+    for (const rid of block.imageRefs) {
+      const target = rels?.get(rid)?.target;
+      if (!target) continue;
+      const mediaPath = target.startsWith("word/") ? target : `word/${target.replace(/^\/+/, "")}`;
+      const img: DocxImageBlock = {
+        kind: "image",
+        mediaPath,
+        widthPt: 360,
+        heightPt: 220,
+      };
+      out.push(img);
+    }
+    return out;
   }
   const rows: DocxTableCell[][] = block.rows.map((row) =>
     row.map((text) => ({
@@ -208,14 +235,19 @@ function mapWasmDocxBlock(block: WasmDocxStreamBlock): DocxBlock {
     colWidths: [],
     rows,
   };
-  return table;
+  return [table];
 }
 
 /**
- * Routes large plain DOCX `word/document.xml` bodies through `vellum_core.wasm` when loaded.
- * Returns `null` when complex OOXML features require the full TS parser.
+ * Routes large DOCX `word/document.xml` bodies (including hyperlinks, drawings, `m:oMath`,
+ * `w:ins`/`w:del`, and page breaks) through `vellum_core.wasm` when loaded.
+ * Returns `null` when legacy VML or footnote/endnote refs require the full TS parser.
  */
-export function tryParseDocxStreamWithWasm(title: string, bodyXml: string): DocxBlock[] | null {
+export function tryParseDocxStreamWithWasm(
+  title: string,
+  bodyXml: string,
+  rels?: ReadonlyMap<string, DocxRelationship>,
+): DocxBlock[] | null {
   if (!getOfficeWasmModule() || bodyXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
     return null;
   }
@@ -228,7 +260,7 @@ export function tryParseDocxStreamWithWasm(title: string, bodyXml: string): Docx
     () => null,
   );
   if (routed.source !== "wasm" || !routed.data) return null;
-  return routed.data.blocks.map(mapWasmDocxBlock);
+  return routed.data.blocks.flatMap((b) => mapWasmDocxBlock(b, rels));
 }
 
 /**
