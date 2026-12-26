@@ -103,34 +103,58 @@ function exportViaHandlers(
   );
 }
 
+function wrapHwpExportError(err: unknown, format: HwpExportFormat): VellumError {
+  if (err instanceof VellumError) return err;
+  const msg = err instanceof Error ? err.message : String(err);
+  // Translate unregistered style ID reference failures into actionable user feedback (#1549).
+  if (/미등록 ID 참조|charPrIDRef|paraPrIDRef/i.test(msg)) {
+    return new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `원본 HWP 문서에 미등록 서식 ID 참조가 있어 ${format.toUpperCase()}로 변환할 수 없습니다 (${msg}). 유효한 HWP 5.0/HWPX 문서로 다시 저장한 뒤 시도하세요.`,
+      { cause: err },
+    );
+  }
+  return new VellumError(
+    "PAGE_OPERATION_FAILED",
+    `HWP ${format.toUpperCase()} export failed: ${msg}`,
+    {
+      cause: err,
+    },
+  );
+}
+
 /**
  * Exports an `@rhwp/core` document as HWP 5.0, HWPX, or HML with optional password
- * encryption and guaranteed `DocumentExport.free()` cleanup (#1048).
+ * encryption and guaranteed `DocumentExport.free()` cleanup (#1048, #1549).
  */
 export function exportHwpDocument(
   doc: RhwpExportableDocument,
   options: HwpExportOptions,
 ): HwpExportResult {
-  if (options.format === "hml") {
-    if (typeof doc.exportHml !== "function") {
-      throw new VellumError("PAGE_OPERATION_FAILED", "@rhwp/core does not expose exportHml().");
+  try {
+    if (options.format === "hml") {
+      if (typeof doc.exportHml !== "function") {
+        throw new VellumError("PAGE_OPERATION_FAILED", "@rhwp/core does not expose exportHml().");
+      }
+      const raw = doc.exportHml();
+      const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : new Uint8Array(raw);
+      return { format: "hml", bytes, contentLoss: null };
     }
-    const raw = doc.exportHml();
-    const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : new Uint8Array(raw);
-    return { format: "hml", bytes, contentLoss: null };
-  }
-  if (options.format === "hwp") {
-    return exportViaHandlers("hwp", options, {
-      plain: doc.exportHwp?.bind(doc),
-      withPassword: doc.exportHwpWithPassword?.bind(doc),
-      withReport: doc.exportHwpWithReport?.bind(doc),
+    if (options.format === "hwp") {
+      return exportViaHandlers("hwp", options, {
+        plain: doc.exportHwp?.bind(doc),
+        withPassword: doc.exportHwpWithPassword?.bind(doc),
+        withReport: doc.exportHwpWithReport?.bind(doc),
+      });
+    }
+    return exportViaHandlers("hwpx", options, {
+      plain: doc.exportHwpx?.bind(doc),
+      withPassword: doc.exportHwpxWithPassword?.bind(doc),
+      withReport: doc.exportHwpxWithReport?.bind(doc),
     });
+  } catch (err) {
+    throw wrapHwpExportError(err, options.format);
   }
-  return exportViaHandlers("hwpx", options, {
-    plain: doc.exportHwpx?.bind(doc),
-    withPassword: doc.exportHwpxWithPassword?.bind(doc),
-    withReport: doc.exportHwpxWithReport?.bind(doc),
-  });
 }
 
 function escapePdfLiteral(text: string): string {

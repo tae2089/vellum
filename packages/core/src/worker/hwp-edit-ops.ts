@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { mapHwpCharFormat, mapHwpParaFormat, resolveHwpPictureMeta } from "./hwp-edit-helpers.js";
 import type {
   HwpEditOperation,
   HwpEditResult,
@@ -108,6 +109,67 @@ function resolveTableCoords(
     paraIndex: target.para,
     controlIndex: target.controlIndex,
   };
+}
+
+function applyReplaceParagraphText(
+  doc: RhwpEditableDocument,
+  command: Extract<HwpEditOperation, { op: "replaceParagraphText" }>,
+): void {
+  const existingLen = Math.max(
+    0,
+    doc.getParagraphLength?.(command.sectionIndex, command.paraIndex) ?? 0,
+  );
+  if (existingLen > 0) {
+    assertRhwpOk(
+      requireMethod(doc, "deleteText").call(
+        doc,
+        command.sectionIndex,
+        command.paraIndex,
+        0,
+        existingLen,
+      ),
+      command.op,
+    );
+  }
+  if (command.text.length > 0) {
+    assertRhwpOk(
+      requireMethod(doc, "insertText").call(
+        doc,
+        command.sectionIndex,
+        command.paraIndex,
+        0,
+        command.text,
+      ),
+      command.op,
+    );
+  }
+}
+
+function applyInsertPicture(
+  doc: RhwpEditableDocument,
+  command: Extract<HwpEditOperation, { op: "insertPicture" }>,
+): void {
+  const meta = resolveHwpPictureMeta(command.bytes, command.mimeType, command);
+  // @rhwp/core insertPicture takes 13 positional args (#1113).
+  assertRhwpOk(
+    requireMethod(doc, "insertPicture").call(
+      doc,
+      command.sectionIndex,
+      command.paraIndex,
+      command.charOffset ?? 0,
+      "[]",
+      command.bytes,
+      meta.width,
+      meta.height,
+      meta.naturalWidthPx,
+      meta.naturalHeightPx,
+      meta.extension,
+      meta.description,
+      0,
+      0,
+    ),
+    command.op,
+  );
 }
 
 function applyInsertParagraph(
@@ -257,6 +319,9 @@ export function applyHwpEditOperation(
     case "insertParagraph":
       applyInsertParagraph(doc, command);
       break;
+    case "replaceParagraphText":
+      applyReplaceParagraphText(doc, command);
+      break;
     case "deleteParagraph":
       assertRhwpOk(
         requireMethod(doc, "deleteParagraph").call(doc, command.sectionIndex, command.paraIndex),
@@ -287,7 +352,7 @@ export function applyHwpEditOperation(
           command.paraIndex,
           command.start,
           command.end,
-          JSON.stringify(command.format),
+          JSON.stringify(mapHwpCharFormat(command.format)),
         ),
         command.op,
       );
@@ -298,7 +363,7 @@ export function applyHwpEditOperation(
           doc,
           command.sectionIndex,
           command.paraIndex,
-          JSON.stringify(command.format),
+          JSON.stringify(mapHwpParaFormat(command.format)),
         ),
         command.op,
       );
@@ -309,16 +374,7 @@ export function applyHwpEditOperation(
       applyTableEdit(doc, command);
       break;
     case "insertPicture":
-      assertRhwpOk(
-        requireMethod(doc, "insertPicture").call(
-          doc,
-          command.sectionIndex,
-          command.paraIndex,
-          command.bytes,
-          command.mimeType,
-        ),
-        command.op,
-      );
+      applyInsertPicture(doc, command);
       break;
     case "insertMemo":
     case "insertMemoReply":

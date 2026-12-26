@@ -13,6 +13,7 @@ export interface HwpParaFormat {
 
 export type HwpEditOperation =
   | { op: "insertParagraph"; sectionIndex: number; paraIndex: number; text: string }
+  | { op: "replaceParagraphText"; sectionIndex: number; paraIndex: number; text: string }
   | { op: "deleteParagraph"; sectionIndex: number; paraIndex: number }
   | { op: "deleteText"; sectionIndex: number; paraIndex: number; start: number; end: number }
   | {
@@ -60,8 +61,15 @@ export type HwpEditOperation =
       op: "insertPicture";
       sectionIndex: number;
       paraIndex: number;
+      charOffset?: number;
       bytes: Uint8Array;
       mimeType: string;
+      width?: number;
+      height?: number;
+      naturalWidthPx?: number;
+      naturalHeightPx?: number;
+      extension?: string;
+      description?: string;
     }
   | {
       op: "insertMemo";
@@ -123,8 +131,17 @@ export interface RhwpEditableDocument {
   insertPicture?(
     sectionIndex: number,
     paraIndex: number,
+    charOffset: number,
+    cellPathJson: string,
     data: Uint8Array,
-    mimeType: string,
+    width: number,
+    height: number,
+    naturalWidthPx: number,
+    naturalHeightPx: number,
+    extension: string,
+    description: string,
+    paperOffsetXHu?: number | null,
+    paperOffsetYHu?: number | null,
   ): unknown;
   insertMemo?(
     sectionIndex: number,

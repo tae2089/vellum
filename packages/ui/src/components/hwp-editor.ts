@@ -4,11 +4,11 @@ import {
   type HwpExportFormat,
   type VellumLocale,
 } from "@vellum/core";
-import { css, html, LitElement } from "lit";
+import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 /**
- * Standalone HWP 5.0 / HWPX / HML inline editor component powered by `@rhwp/core` (#1049).
+ * Standalone HWP 5.0 / HWPX / HML inline editor component powered by `@rhwp/core` (#1049, #1158).
  * Emits typed `hwp-edit`, `hwp-export`, and `hwp-export-pdf` events without bloating `<vellum-viewer>`.
  */
 @customElement("vellum-hwp-editor")
@@ -18,6 +18,8 @@ export class VellumHwpEditorElement extends LitElement {
     .toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }
     .toolbar button { padding: 4px 9px; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; font-size: 12px; cursor: pointer; }
     .toolbar button:hover { background: #eff6ff; border-color: #3b82f6; }
+    .toolbar button.apply-btn { background: #2563eb; color: #fff; border-color: #1d4ed8; font-weight: 600; }
+    .toolbar button.apply-btn:disabled { opacity: 0.45; cursor: default; }
     .toolbar input { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; }
     .banner { padding: 6px 10px; background: #fef3c7; color: #92400e; font-size: 12px; border-bottom: 1px solid #fde68a; }
     .canvas-area { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -31,6 +33,15 @@ export class VellumHwpEditorElement extends LitElement {
   @property({ type: Array }) contentLossWarnings: string[] = [];
 
   @state() private password = "";
+  @state() private draftText = "";
+  @state() private dirty = false;
+  @state() private unsavedWarning = false;
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("paragraphText") && !this.dirty) {
+      this.draftText = this.paragraphText;
+    }
+  }
 
   private emitEdit(command: HwpEditOperation): void {
     this.dispatchEvent(
@@ -38,10 +49,30 @@ export class VellumHwpEditorElement extends LitElement {
     );
   }
 
+  private applyTextEdit(): void {
+    this.emitEdit({
+      op: "replaceParagraphText",
+      sectionIndex: this.sectionIndex,
+      paraIndex: this.paraIndex,
+      text: this.draftText,
+    });
+    this.paragraphText = this.draftText;
+    this.dirty = false;
+    this.unsavedWarning = false;
+  }
+
   private emitExport(format: HwpExportFormat): void {
+    if (this.dirty) {
+      this.unsavedWarning = true;
+    }
     this.dispatchEvent(
       new CustomEvent("hwp-export", {
-        detail: { format, password: this.password || undefined, includeReport: true },
+        detail: {
+          format,
+          password: this.password || undefined,
+          includeReport: true,
+          hasUnappliedChanges: this.dirty,
+        },
         bubbles: true,
         composed: true,
       }),
@@ -49,7 +80,16 @@ export class VellumHwpEditorElement extends LitElement {
   }
 
   private emitPdfExport(): void {
-    this.dispatchEvent(new CustomEvent("hwp-export-pdf", { bubbles: true, composed: true }));
+    if (this.dirty) {
+      this.unsavedWarning = true;
+    }
+    this.dispatchEvent(
+      new CustomEvent("hwp-export-pdf", {
+        detail: { hasUnappliedChanges: this.dirty },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private renderToolbar(ui: ReturnType<typeof getMessages>["ui"]) {
@@ -61,21 +101,27 @@ export class VellumHwpEditorElement extends LitElement {
         <strong>${ui.hwpEditorTitle ?? "HWP Editor"}</strong>
         <button
           type="button"
+          class="apply-btn"
+          ?disabled=${!this.dirty}
+          @click=${() => this.applyTextEdit()}
+        >${ui.hwpApplyText ?? "Apply Text"}</button>
+        <button
+          type="button"
           aria-label=${boldLabel}
           title=${boldLabel}
-          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { bold: true } })}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.draftText.length, format: { bold: true } })}
         ><b>B</b></button>
         <button
           type="button"
           aria-label=${italicLabel}
           title=${italicLabel}
-          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { italic: true } })}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.draftText.length, format: { italic: true } })}
         ><i>I</i></button>
         <button
           type="button"
           aria-label=${underlineLabel}
           title=${underlineLabel}
-          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.paragraphText.length, format: { underline: true } })}
+          @click=${() => this.emitEdit({ op: "applyCharFormat", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, start: 0, end: this.draftText.length, format: { underline: true } })}
         ><u>U</u></button>
         <button
           type="button"
@@ -91,7 +137,7 @@ export class VellumHwpEditorElement extends LitElement {
         >${ui.hwpInsertMemo ?? "+Memo"}</button>
         <button
           type="button"
-          @click=${() => this.emitEdit({ op: "insertParagraph", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, text: this.paragraphText })}
+          @click=${() => this.emitEdit({ op: "insertParagraph", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, text: this.draftText })}
         >${ui.hwpInsertParagraph ?? "+Para"}</button>
         <input
           type="password"
@@ -115,6 +161,13 @@ export class VellumHwpEditorElement extends LitElement {
     return html`
       ${this.renderToolbar(ui)}
       ${
+        this.unsavedWarning
+          ? html`<div class="banner unsaved-warning" role="alert">
+              ${ui.hwpUnsavedTextWarning ?? "You have unapplied text changes. Click 'Apply Text' before exporting."}
+            </div>`
+          : ""
+      }
+      ${
         this.contentLossWarnings.length > 0
           ? html`<div class="banner" role="alert">
               ${ui.hwpContentLossWarning ?? "Content-loss warnings:"}
@@ -125,9 +178,11 @@ export class VellumHwpEditorElement extends LitElement {
       <div class="canvas-area">
         <textarea
           aria-label=${ui.hwpParagraphEditorLabel ?? "HWP paragraph editor"}
-          .value=${this.paragraphText}
+          .value=${this.draftText}
           @input=${(e: Event) => {
-            this.paragraphText = (e.target as HTMLTextAreaElement).value;
+            this.draftText = (e.target as HTMLTextAreaElement).value;
+            this.dirty = this.draftText !== this.paragraphText;
+            if (!this.dirty) this.unsavedWarning = false;
           }}
         ></textarea>
       </div>

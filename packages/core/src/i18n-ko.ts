@@ -28,6 +28,8 @@ export const koMessages: VellumMessages = {
     hwpInsertTable: "표 삽입",
     hwpInsertMemo: "메모 삽입",
     hwpInsertParagraph: "문단 추가",
+    hwpApplyText: "글 적용",
+    hwpUnsavedTextWarning: "적용되지 않은 입력 내용이 있습니다. 저장 전 '글 적용'을 눌러주세요.",
     hwpParagraphEditorLabel: "HWP 문단 편집기",
     hwpExportHwp: "HWP 저장",
     hwpExportHwpx: "HWPX 저장",
