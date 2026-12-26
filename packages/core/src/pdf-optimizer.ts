@@ -12,7 +12,11 @@ import {
   parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
-import { deduplicatePdfStreams } from "./pdf-optimizer-gc.js";
+import {
+  applyWasmStreamDedup,
+  deduplicatePdfStreams,
+  tryAnalyzePdfGcWithWasm,
+} from "./pdf-optimizer-gc.js";
 import {
   compactPdfDictPreservingStrings,
   decodeLatin1Fast,
@@ -209,6 +213,24 @@ function assembleOptimizedPdf(
   return concatBytes(chunks);
 }
 
+function pruneUnreachableObjects(
+  parsed: ParsedIndirectObject[],
+  objectMap: Map<number, ParsedIndirectObject>,
+  trailerRefs: TrailerRefs,
+  wasmGc: ReturnType<typeof tryAnalyzePdfGcWithWasm>,
+): ParsedIndirectObject[] {
+  if (wasmGc && wasmGc.reachableObjects > 0) {
+    const unreachable = new Set(wasmGc.unreachableObjectNumbers);
+    return parsed.filter((obj) => !unreachable.has(obj.objectNumber));
+  }
+  if (trailerRefs.rootRef === null) return parsed;
+  const roots = [trailerRefs.rootRef];
+  if (trailerRefs.infoRef !== null) roots.push(trailerRefs.infoRef);
+  if (trailerRefs.encryptRef !== null) roots.push(trailerRefs.encryptRef);
+  const reachable = findReachableObjects(objectMap, roots);
+  return reachable.size > 0 ? parsed.filter((obj) => reachable.has(obj.objectNumber)) : parsed;
+}
+
 /**
  * Optimizes PDF bytes by pruning unreachable indirect objects, stripping redundant
  * comments/whitespace outside streams, rebuilding a clean xref table, and optionally
@@ -255,16 +277,12 @@ export function optimizePdfBytes(
   }
 
   const removeUnused = options?.removeUnusedObjects !== false;
-  let kept = parsed;
-  if (removeUnused) {
-    const roots = [trailerRefs.rootRef];
-    if (trailerRefs.infoRef !== null) roots.push(trailerRefs.infoRef);
-    if (trailerRefs.encryptRef !== null) roots.push(trailerRefs.encryptRef);
-    const reachable = findReachableObjects(objectMap, roots);
-    if (reachable.size > 0) {
-      kept = parsed.filter((obj) => reachable.has(obj.objectNumber));
-    }
-  }
+  const shouldDedup = !isEncrypted && options?.deduplicateStreams !== false;
+  const rawWasmGc = removeUnused || shouldDedup ? tryAnalyzePdfGcWithWasm(pdfBytes) : null;
+  const wasmGc = rawWasmGc && rawWasmGc.totalObjects === parsed.length ? rawWasmGc : null;
+  let kept = removeUnused
+    ? pruneUnreachableObjects(parsed, objectMap, trailerRefs, wasmGc)
+    : parsed;
   const removedObjectCount = parsed.length - kept.length;
   let deduplicatedStreamCount = 0;
   let downsampledImageCount = 0;
@@ -274,8 +292,11 @@ export function optimizePdfBytes(
     downsampledImageCount = imgOpt.downsampledImageCount;
   }
   // Encrypted PDFs bind per-object keys to object numbers; skip stream dedup and keep bodies raw (#397).
-  if (!isEncrypted && options?.deduplicateStreams !== false) {
-    const dedup = deduplicatePdfStreams(kept);
+  if (shouldDedup) {
+    const dedup =
+      wasmGc && downsampledImageCount === 0
+        ? applyWasmStreamDedup(kept, wasmGc.duplicateStreams)
+        : deduplicatePdfStreams(kept);
     kept = dedup.objects;
     deduplicatedStreamCount = dedup.deduplicatedStreamCount;
   }

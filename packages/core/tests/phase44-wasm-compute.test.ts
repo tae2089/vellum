@@ -5,6 +5,7 @@ import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffRgbaBuffers } from "../src/document-diff.js";
 import { aesCbcEncryptPkcs7 } from "../src/pdf-aes-crypto.js";
 import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
+import { optimizePdfBytes } from "../src/pdf-optimizer.js";
 import {
   type BinaryWasmExports,
   encryptRc4WithWasm,
@@ -243,5 +244,57 @@ describe("Phase 44 WASM compute bridges", () => {
       heap.HEAPU8.subarray(seenPtrs.data, seenPtrs.data + seenPtrs.dataLen).every((b) => b === 0),
     ).toBe(true);
     expect(heap.freed.length).toBe(1);
+  });
+
+  it("routes large optimizePdfBytes GC/dedup through vellum_rs_analyze_pdf_gc_json", () => {
+    const heap = createBinaryMockHeap(4 * 1024 * 1024);
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const freedStrings: number[] = [];
+    const jsonText = JSON.stringify({
+      totalObjects: 5,
+      reachableObjects: 4,
+      unreachableObjectNumbers: [5],
+      duplicateStreams: [{ duplicateObj: 4, canonicalObj: 3, sha256: "deadbeef" }],
+    });
+    const gcFn = vi.fn((_pdfPtr: number, _pdfLen: number) => {
+      const encoded = enc.encode(`${jsonText}\0`);
+      const ptr = heap._malloc(encoded.byteLength);
+      heap.HEAPU8.set(encoded, ptr);
+      return ptr;
+    });
+    setBinaryWasmModule({
+      ...heap,
+      UTF8ToString: (ptr: number) => {
+        let end = ptr;
+        while (end < heap.HEAPU8.length && heap.HEAPU8[end] !== 0) end++;
+        return dec.decode(heap.HEAPU8.subarray(ptr, end));
+      },
+      _vellum_rs_free_string: (ptr: number) => {
+        freedStrings.push(ptr);
+      },
+      _vellum_rs_analyze_pdf_gc_json: gcFn,
+    } as unknown as BinaryWasmExports);
+
+    const payload = "A".repeat(20_000);
+    const pdfStr =
+      "%PDF-1.7\n" +
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+      "2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R 4 0 R] >>\nendobj\n" +
+      `3 0 obj\n<< /Length ${payload.length} >>\nstream\n${payload}\nendstream\nendobj\n` +
+      `4 0 obj\n<< /Length ${payload.length} >>\nstream\n${payload}\nendstream\nendobj\n` +
+      "5 0 obj\n<< /Type /Orphan >>\nendobj\n" +
+      "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n";
+    const pdfBytes = enc.encode(pdfStr);
+    expect(pdfBytes.byteLength).toBeGreaterThan(32 * 1024);
+
+    const res = optimizePdfBytes(pdfBytes);
+    expect(gcFn).toHaveBeenCalledTimes(1);
+    expect(freedStrings.length).toBe(1);
+    expect(res.removedObjectCount).toBe(1);
+    expect(res.deduplicatedStreamCount).toBe(1);
+    const outText = dec.decode(res.bytes);
+    expect(outText).toContain("/Kids [3 0 R 3 0 R]");
+    expect(outText).not.toContain("/Type /Orphan");
   });
 });
