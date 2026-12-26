@@ -145,12 +145,17 @@ export const viewerStyles = css`
     border-radius: 8px;
     border: 2px solid transparent;
     background: var(--vellum-surface-alt);
-    cursor: pointer;
   }
 
   .thumb-item.active {
     border-color: var(--vellum-accent);
   }
+
+  .thumb-select {
+    flex-direction: column; width: 100%; height: auto; padding: 0;
+    background: transparent; border: none; font: inherit;
+  }
+  .thumb-select:focus-visible { outline: 2px solid var(--vellum-accent); outline-offset: 3px; }
 
   .thumb-canvas {
     max-width: 160px;

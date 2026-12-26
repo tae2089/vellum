@@ -34,6 +34,7 @@ export interface ViewerShellProps {
   sidebarTab: SidebarTab;
   thumbWindowCenterPage?: number | null;
   onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
+  onThumbFocus?: (pageNumber: number) => void;
   searchOpen: boolean;
   signatureModalOpen: boolean;
   signatureReport: PdfSignatureReport | null;
@@ -290,6 +291,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               readOnly,
               thumbWindowCenterPage: props.thumbWindowCenterPage,
               onThumbScroll: props.onThumbScroll,
+              onThumbFocus: props.onThumbFocus,
               reviewPanel: {
                 annotations: props.annotations.getFilteredAnnotations(),
                 repliesByParent: props.annotations.getRepliesMap(),

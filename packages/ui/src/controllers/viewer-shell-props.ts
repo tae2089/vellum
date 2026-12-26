@@ -73,6 +73,7 @@ export interface ViewerShellHost {
   toggleSidebar: () => void;
   selectSidebarTab: (tab: SidebarTab) => void;
   onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
+  onThumbFocus?: (pageNumber: number) => void;
   toggleSearch: () => void;
   toggleTheme: () => void;
   pickFile: (selector: string) => void;
@@ -121,6 +122,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     sidebarTab: host.sidebarTab,
     thumbWindowCenterPage: host.thumbWindowCenterPage,
     onThumbScroll: host.onThumbScroll,
+    onThumbFocus: host.onThumbFocus,
     searchOpen: host.searchOpen,
     signatureModalOpen: host.signatureModalOpen,
     signatureReport: host.signatureReport,

@@ -1,3 +1,7 @@
+import type { ViewerState } from "@vellum/core";
+import { DEFAULT_VIEWER_HOTKEYS, eventToKeyCombo } from "./hotkey-manager.js";
+import type { ViewerShellActions } from "./viewer-actions.js";
+
 export type ViewerShortcutAction = "open-search" | "undo" | "redo" | "delete-selected" | "escape";
 
 export interface KeyboardEventTargetLike {
@@ -97,6 +101,73 @@ export function clearActiveViewerHost(host: HTMLElement): void {
   if (lastActiveViewerHost === host) {
     lastActiveViewerHost = null;
   }
+}
+
+const defaultBindings = new Map(DEFAULT_VIEWER_HOTKEYS.map(({ combo, action }) => [combo, action]));
+
+interface NavigationHost extends HTMLElement {
+  viewerState: ViewerState;
+  signatureModalOpen: boolean;
+  passwordModalOpen: boolean;
+}
+
+function acceptsNavigationKey(host: NavigationHost, event: KeyboardEvent): boolean {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    isEditableTarget(event)
+  ) {
+    return false;
+  }
+  const path = event.composedPath();
+  if (
+    !path.includes(host) &&
+    (path[0] !== host.ownerDocument.body || lastActiveViewerHost !== host)
+  ) {
+    return false;
+  }
+  if (event.altKey || (event.ctrlKey && event.metaKey)) return false;
+  return true;
+}
+
+/** Window keydowns can originate in another viewer, a host control, or the unfocused canvas. */
+export function dispatchDocumentHotkey(
+  host: NavigationHost,
+  event: KeyboardEvent,
+  actions: Pick<ViewerShellActions, "goToPage" | "onZoomChange" | "handleFitWidth">,
+): boolean {
+  const state = host.viewerState;
+  if (!state?.document || host.signatureModalOpen || host.passwordModalOpen) return false;
+  if (!acceptsNavigationKey(host, event)) return false;
+  const plus = event.key === "+";
+  const combo = eventToKeyCombo({
+    key: plus ? "=" : event.key,
+    ctrlKey: event.ctrlKey || event.metaKey,
+    shiftKey: !plus && event.shiftKey,
+  });
+  const action = defaultBindings.get(combo);
+  switch (action) {
+    case "next-page":
+    case "prev-page": {
+      const page = state.currentPage + (action === "next-page" ? 1 : -1);
+      if (page < 1 || page > state.document.pageCount) return false;
+      actions.goToPage(page);
+      break;
+    }
+    case "zoom-in":
+    case "zoom-out":
+      if (!actions.onZoomChange) return false;
+      actions.onZoomChange(action === "zoom-in" ? 0.25 : -0.25);
+      break;
+    case "fit-width":
+      actions.handleFitWidth();
+      break;
+    default:
+      return false;
+  }
+  event.preventDefault();
+  return true;
 }
 
 export function isActiveViewerForShortcut(host: HTMLElement, event: KeyboardEventLike): boolean {
