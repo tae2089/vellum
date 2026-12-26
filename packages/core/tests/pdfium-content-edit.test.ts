@@ -11,6 +11,11 @@ function makeMockPdfium(setTextResult: number) {
   let cursor = 16;
   const freed: number[] = [];
   const sampleUtf16 = "Hello";
+  let objects = 2;
+  const getColor = (_obj: number, ptr: number) => {
+    new Uint32Array(heap.buffer, ptr, 4).set([0, 102, 153, 255]);
+    return 1;
+  };
 
   // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
   const pdfium = {
@@ -26,7 +31,16 @@ function makeMockPdfium(setTextResult: number) {
     _FPDF_ClosePage: vi.fn(),
     _FPDFText_LoadPage: vi.fn(() => 20),
     _FPDFText_ClosePage: vi.fn(),
-    _FPDFPage_CountObjects: vi.fn(() => 2),
+    _FPDFPage_CountObjects: vi.fn(() => objects),
+    _FPDFTextObj_GetFont: vi.fn((obj: number) => obj + 1),
+    _FPDFFont_GetGlyphWidth: vi.fn(() => 1),
+    _FPDFFont_GetGlyphPath: vi.fn(() => 88),
+    _FPDFPageObj_GetFillColor: vi.fn(getColor),
+    _FPDFPageObj_GetStrokeColor: vi.fn(getColor),
+    _FPDFPageObj_SetFillColor: vi.fn(() => 1),
+    _FPDFPageObj_SetStrokeColor: vi.fn(() => 1),
+    _FPDFTextObj_GetTextRenderMode: vi.fn(() => 0),
+    _FPDFTextObj_SetTextRenderMode: vi.fn(() => 1),
     _FPDFPage_GetObject: vi.fn((_p: number, idx: number) => 100 + idx),
     _FPDFPageObj_GetType: vi.fn((obj: number) => (obj === 100 ? 1 : 3)),
     _FPDFPageObj_GetBounds: vi.fn((_obj: number, l: number, b: number, r: number, t: number) => {
@@ -55,13 +69,18 @@ function makeMockPdfium(setTextResult: number) {
       f32.set([1, 0, 0, 1, 60, 700], base);
       return 1;
     }),
-    _FPDFPageObj_SetMatrix: vi.fn(),
+    _FPDFPageObj_SetMatrix: vi.fn(() => 1),
     _FPDFText_SetText: vi.fn((obj: number) => (obj === 200 ? 1 : setTextResult)),
     _FPDFPageObj_NewTextObj: vi.fn(() => 200),
-    _FPDFPage_InsertObject: vi.fn(),
-    _FPDFPage_RemoveObject: vi.fn(),
+    _FPDFPage_InsertObject: vi.fn(() => {
+      objects++;
+    }),
+    _FPDFPage_RemoveObject: vi.fn(() => {
+      objects--;
+      return 1;
+    }),
     _FPDFPageObj_Destroy: vi.fn(),
-    _FPDFPage_GenerateContent: vi.fn(),
+    _FPDFPage_GenerateContent: vi.fn(() => 1),
   } as unknown as PdfiumTextEditBindings;
   // biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
 
@@ -100,5 +119,59 @@ describe("pdfium-content-edit", () => {
     expect(pdfium._FPDFPage_InsertObject).toHaveBeenCalledTimes(1);
     expect(pdfium._FPDFPage_RemoveObject).toHaveBeenCalledTimes(1);
     expect(pdfium._FPDFPageObj_Destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the entire text before SetText can drop an unencodable suffix", () => {
+    const { pdfium } = makeMockPdfium(1);
+    pdfium._FPDFFont_GetGlyphWidth = (_font, code) => Number(code !== 0xe9);
+    expect(replacePageTextObject(pdfium, 1, 0, 0, "café").replaced).toBe(false);
+    expect(pdfium._FPDFText_SetText).not.toHaveBeenCalled();
+    expect(pdfium._FPDFPage_GenerateContent).not.toHaveBeenCalled();
+  });
+
+  it("allows spaces without outlines and checks repeated characters once per font", () => {
+    const { pdfium } = makeMockPdfium(1);
+    pdfium._FPDFFont_GetGlyphPath = vi.fn((_font, code) => (code === 32 ? 0 : 88));
+    expect(replacePageTextObject(pdfium, 1, 0, 0, "A  A").replaced).toBe(true);
+    expect(pdfium._FPDFFont_GetGlyphWidth).toHaveBeenCalledTimes(2);
+    expect(pdfium._FPDFFont_GetGlyphPath).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["no outline", "no color", "embedded NUL", "surrogate pair"])(
+    "keeps the original and releases an unusable fallback (%s)",
+    (failure) => {
+      const { pdfium, freed } = makeMockPdfium(1);
+      if (failure === "no outline") pdfium._FPDFFont_GetGlyphPath = () => 0;
+      if (failure === "no color") pdfium._FPDFPageObj_GetFillColor = () => 0;
+      const text =
+        failure === "embedded NUL" ? "A\0B" : failure === "surrogate pair" ? "A😀B" : "AB";
+      const result = replacePageTextObject(pdfium, 1, 0, 0, text, {
+        fallbackFontName: "Symbol",
+        forceFallbackFont: failure === "no color",
+      });
+      expect(result).toEqual({ replaced: false, usedFallbackFont: false, newObjectIndex: -1 });
+      expect(pdfium._FPDFText_SetText).not.toHaveBeenCalled();
+      expect(pdfium._FPDFPageObj_Destroy).toHaveBeenCalledExactlyOnceWith(200);
+      expect(pdfium._FPDFPage_RemoveObject).not.toHaveBeenCalled();
+      expect(pdfium._FPDFPage_InsertObject).not.toHaveBeenCalled();
+      expect(pdfium._FPDFPage_GenerateContent).not.toHaveBeenCalled();
+      expect(pdfium._malloc).toHaveBeenCalledTimes(freed.length);
+    },
+  );
+
+  it("does not discard the old object on a failed insert", () => {
+    const { pdfium } = makeMockPdfium(0);
+    pdfium._FPDFPage_InsertObject = vi.fn();
+    expect(replacePageTextObject(pdfium, 1, 0, 0, "City").replaced).toBe(false);
+    expect(pdfium._FPDFPage_RemoveObject).not.toHaveBeenCalled();
+    expect(pdfium._FPDFPageObj_Destroy).not.toHaveBeenCalled();
+  });
+
+  it("rolls back an inserted replacement if removing the original fails", () => {
+    const { pdfium } = makeMockPdfium(0);
+    pdfium._FPDFPage_RemoveObject = vi.fn((_page, obj) => Number(obj === 200));
+    expect(replacePageTextObject(pdfium, 1, 0, 0, "City").replaced).toBe(false);
+    expect(pdfium._FPDFPageObj_Destroy).toHaveBeenCalledExactlyOnceWith(200);
+    expect(pdfium._FPDFPage_GenerateContent).not.toHaveBeenCalled();
   });
 });
