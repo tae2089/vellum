@@ -5,7 +5,7 @@ import {
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
-import { handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
+import { changedAnnotations, handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { isWasmTrap, PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
@@ -34,6 +34,8 @@ const workerSelf = new PdfWorkerGuard((message, transfer) => scope.postMessage(m
 const runtime = new PdfiumRuntime(workerSelf);
 const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
+// Store edits invalidate exports without marking the original PDF bytes as modified.
+let annotationRevision = 0;
 
 function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
   if (request.type === "getFormFields") {
@@ -72,8 +74,12 @@ function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
 }
 
 async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerResponse | null> {
+  const annotation = handleAnnotationWorkerRequest(runtime, request);
+  if (annotation) {
+    if (changedAnnotations(request, annotation)) annotationRevision++;
+    return annotation;
+  }
   return (
-    handleAnnotationWorkerRequest(runtime, request) ??
     handleContentEditWorkerRequest(runtime, request) ??
     runFormFieldOp(request) ??
     (await progressive.handleRequest(runtime, request, () => redactedFieldNames.clear()))
@@ -127,11 +133,25 @@ function executeWorkerRedactions(
   }
 }
 
+function guardRequest(request: WorkerRequest) {
+  const current = progressive.guardRequest(request.type);
+  if (request.type !== "saveDocument") return current;
+  // Capture before the full download and image decoding. In-place edits often
+  // keep the same PDFium handle and may start with the dirty bit already set.
+  const content = runtime.getContentRevision();
+  const marks = annotationRevision;
+  return () => {
+    current();
+    if (content !== runtime.getContentRevision() || marks !== annotationRevision)
+      throw new VellumError("PAGE_OPERATION_FAILED", "PDF changed while saving. Retry the save.");
+  };
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   if (!workerSelf.begin(request.id)) return;
   try {
     // Materialize progressive full bytes BEFORE running sub-handlers like forms/text/layers (#879).
-    const current = progressive.guardRequest(request.type);
+    const current = guardRequest(request);
     await progressive.maybeMaterialize(runtime, request.type);
     current();
     const subRes = await dispatchSubHandlers(request);
@@ -234,11 +254,14 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "movePage": {
         const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        movePdfPage(pdfium, docHandle, request.fromIndex, request.toIndex, pageCount);
-        runtime.markDirty();
-        const { core, storeHandle } = runtime.requireStore();
-        remapStoreAnnotationsForMovePage(core, storeHandle, request.fromIndex, request.toIndex);
-        runtime.invalidateSearchIndex();
+        const { fromIndex, toIndex } = request;
+        movePdfPage(pdfium, docHandle, fromIndex, toIndex, pageCount);
+        if (fromIndex !== toIndex) {
+          runtime.markDirty();
+          const { core, storeHandle } = runtime.requireStore();
+          remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
+          runtime.invalidateSearchIndex();
+        }
         const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;

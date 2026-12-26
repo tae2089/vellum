@@ -25,12 +25,20 @@ export class EngineEdits {
     return this.interruption;
   }
 
-  async save(request: Promise<Uint8Array>, includeAnnotations?: boolean) {
+  save(request: () => Promise<Uint8Array>, includeAnnotations?: boolean) {
+    // A failed replacement keeps the active document. Saving is not a pending edit.
+    const generation = this.active;
     const document = this.annotations;
     const { revision, pending } = document;
-    const result = await request;
-    if (includeAnnotations && !pending && revision === document.revision) document.saved = revision;
-    return result;
+    return runDocumentEdit(
+      () => this.active === generation,
+      async (current) => {
+        const result = await request();
+        if (current() && includeAnnotations && !pending && revision === document.revision)
+          document.saved = revision;
+        return result;
+      },
+    );
   }
 
   private async trackAnnotations<T>(edit: () => Promise<T>, changed: (result: T) => boolean) {
