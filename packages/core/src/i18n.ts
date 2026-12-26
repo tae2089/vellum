@@ -246,6 +246,10 @@ export interface VellumUiMessages {
   workspaceSecondaryTabLabel: string;
   workspaceDefaultTab: string;
   workspaceCloseTab: string;
+  workspaceSaveFailed: string;
+  workspaceAnnotationsFailed: string;
+  workspaceRestoreIncomplete: string;
+  workspaceSourceFailed: string;
   contentEditOverlayLabel: string;
   contentEditTextLabel: string;
   contentEditApplyText: string;

@@ -3,9 +3,18 @@ import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
-import type { WorkspaceTabSnapshot } from "../controllers/workspace-tab-snapshot.js";
+import type {
+  WorkspaceProblem,
+  WorkspaceTabSnapshot,
+} from "../controllers/workspace-tab-snapshot.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
+
+import {
+  renderWorkspaceNotice,
+  type WorkspaceNotice,
+  workspaceError,
+} from "./workspace-notices.js";
 
 export { WorkspaceState, type WorkspaceTab };
 
@@ -40,8 +49,33 @@ export class VellumWorkspaceElement extends LitElement {
     string,
     WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>
   >();
-  private readonly primary = new WorkspacePane(this.ws.activeTabId);
-  private readonly secondary = new WorkspacePane();
+  @state() private notices: WorkspaceNotice[] = [];
+  private readonly report = (tabId: string, reason: WorkspaceProblem) => {
+    if (!this.ws.getTab(tabId)) return;
+    if (!this.notices.some((item) => item.tabId === tabId && item.reason === reason)) {
+      this.notices = [...this.notices, { tabId, reason }];
+    }
+    this.dispatchEvent(workspaceError(this.locale, reason));
+  };
+  private readonly primary = new WorkspacePane(this.ws.activeTabId, this.report, (tabId) => {
+    if (!this.ws.selectTab(tabId)) return false;
+    this.requestUpdate();
+    return true;
+  });
+  private readonly secondary = new WorkspacePane("", this.report, (tabId) => {
+    if (!this.ws.selectSecondaryTab(tabId)) return false;
+    this.ws.setSplitMode(true);
+    this.requestUpdate("splitMode", false);
+    return true;
+  });
+
+  @state() private closingSplit = false;
+
+  private async afterSecondaryCapture(previous?: string): Promise<void> {
+    const saved = await this.secondary.saving;
+    if (saved && this.ws.activeTabId === previous) this.syncPrimaryAfterTabSwitch(previous);
+    this.closingSplit = false;
+  }
 
   private captureSecondarySource(): boolean {
     return (
@@ -122,7 +156,7 @@ export class VellumWorkspaceElement extends LitElement {
     this.ws.selectSecondaryTab(id);
     this.requestUpdate();
     this.syncSecondaryPane(true);
-    if (captured && previous === this.ws.activeTabId) this.syncPrimaryAfterTabSwitch(previous);
+    if (captured) void this.afterSecondaryCapture(previous);
     return true;
   }
 
@@ -132,6 +166,7 @@ export class VellumWorkspaceElement extends LitElement {
     const changed = this.ws.closeTab(id);
     if (changed) {
       this.tabSources.delete(id);
+      this.notices = this.notices.filter((item) => item.tabId !== id);
       this.requestUpdate();
       if (wasActive) this.syncPrimaryAfterTabSwitch(this.ws.activeTabId);
       if (wasSecondary && this.ws.splitMode) this.syncSecondaryPane(true);
@@ -152,7 +187,11 @@ export class VellumWorkspaceElement extends LitElement {
     this.ws.setSplitMode(enabled);
     this.requestUpdate();
     if (enabled) this.syncSecondaryPane();
-    else if (captured && previous === this.ws.activeTabId) this.syncPrimaryAfterTabSwitch(previous);
+    else if (captured || this.secondary.saving) {
+      // Don't disconnect the worker before knowing whether the edits can be saved.
+      this.closingSplit = true;
+      void this.afterSecondaryCapture(captured ? previous : undefined);
+    }
   }
 
   toggleSplitView(): boolean {
@@ -188,7 +227,7 @@ export class VellumWorkspaceElement extends LitElement {
   render() {
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
-    const isSplit = this.splitMode;
+    const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;
     return html`
       <div class="tab-bar" role="tablist" aria-label=${ui.workspaceTabsLabel}>
@@ -238,6 +277,12 @@ export class VellumWorkspaceElement extends LitElement {
         </button>
       </div>
 
+      ${this.notices.map((item) => {
+        const tab = this.ws.getTab(item.tabId);
+        return renderWorkspaceNotice(item, this.locale, tab && this.getDisplayTitle(tab), () => {
+          this.notices = this.notices.filter((other) => other !== item);
+        });
+      })}
       <div class="panes ${isSplit ? "split" : ""}">
         <div class="pane" data-pane-wrap="primary">
           ${

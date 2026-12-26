@@ -1,9 +1,14 @@
 import type { Annotation, DocumentSource, Rotation } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
+export type WorkspaceProblem = "save" | "capture-annotations" | "restore-annotations" | "source";
+type ReportProblem = (reason: WorkspaceProblem) => void;
+
 export interface WorkspaceTabSnapshot {
   source: DocumentSource | null;
   annotations: Annotation[];
+  /** The original source and edited page indices may disagree. Never display a failed capture. */
+  incomplete?: boolean;
   password?: string;
   currentPage?: number;
   zoom?: number;
@@ -61,6 +66,7 @@ export async function captureTabSnapshot(
   viewer: VellumViewerElement,
   fallback: DocumentSource | null,
   tabTitle: string,
+  report?: ReportProblem,
 ): Promise<WorkspaceTabSnapshot> {
   const fallbackName =
     typeof File !== "undefined" && fallback instanceof File
@@ -72,23 +78,23 @@ export async function captureTabSnapshot(
     ? { currentPage: state.currentPage, zoom: state.zoom, rotation: state.rotation }
     : {};
   const password = viewer.getLastLoadedOptions?.()?.password;
-  let source: DocumentSource | null = null;
-  let annotations: Annotation[] = [];
-
-  try {
-    const listPromise = state?.loaded && engine?.listAnnotations ? engine.listAnnotations() : null;
-    const [annots, savedFile] = await Promise.all([
-      listPromise,
-      saveTabBytesIfDirty(viewer, fallback, fallbackName),
-    ]);
-    if (annots) annotations = annots.map(cloneAnnotation);
-    source = savedFile;
-  } catch {
-    // Non-PDF adapters may not implement saveDocument(); fall back to the loaded source.
-  }
-
-  if (!source) source = await cloneFallbackSource(fallback);
-  return { source, annotations, password, ...viewport };
+  const readAnnotations = async () =>
+    state?.loaded && engine?.listAnnotations
+      ? (await engine.listAnnotations()).map(cloneAnnotation)
+      : [];
+  // A failed save must not discard annotations, or vice versa.
+  const [list, file] = await Promise.allSettled([
+    readAnnotations(),
+    saveTabBytesIfDirty(viewer, fallback, fallbackName),
+  ]);
+  if (file.status === "rejected") report?.("save");
+  if (list.status === "rejected") report?.("capture-annotations");
+  const annotations = list.status === "fulfilled" ? list.value : [];
+  const saved = file.status === "fulfilled" ? file.value : null;
+  const source = saved ?? (await cloneFallbackSource(fallback));
+  if (!source && state?.loaded) report?.("source");
+  const incomplete = !source || file.status === "rejected" || list.status === "rejected";
+  return { source, annotations, password, ...viewport, ...(incomplete && { incomplete }) };
 }
 
 /** Restores zoom, rotation, and current page onto the viewer after switching back to a tab. (#533) */
@@ -138,6 +144,7 @@ export async function restorePaneDocument(
   tabSources: Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>,
   isCurrent: () => boolean = () => true,
   onStart?: (source: DocumentSource, mirrored: boolean) => void,
+  report?: ReportProblem,
 ): Promise<boolean> {
   if (!viewer || !tab || !isCurrent() || paneState(viewer)?.loading) return false;
   const canLoad = paneDocumentGuard(viewer, isCurrent);
@@ -145,18 +152,18 @@ export async function restorePaneDocument(
   let saved: WorkspaceTabSnapshot | undefined;
   if (mirrored) {
     const fallback = primary.getLastLoadedSource?.() ?? (tab.src || null);
-    if (fallback) saved = await captureTabSnapshot(primary, fallback, tab.title);
+    if (fallback) saved = await captureTabSnapshot(primary, fallback, tab.title, report);
   } else {
     saved = await tabSources.get(tab.id);
   }
-  if (!canLoad()) return false;
+  if (!canLoad() || saved?.incomplete) return false;
   const source = saved?.source ?? tab.src;
   if (!source) {
     if (paneState(viewer)?.loaded) viewer.clearDocument?.();
     return false;
   }
   onStart?.(source, mirrored);
-  return loadPaneSource(viewer, source, saved, isCurrent);
+  return loadPaneSource(viewer, source, saved, isCurrent, report);
 }
 
 async function loadPaneSource(
@@ -164,6 +171,7 @@ async function loadPaneSource(
   source: DocumentSource,
   saved: WorkspaceTabSnapshot | undefined,
   isCurrent: () => boolean,
+  report?: ReportProblem,
 ): Promise<boolean> {
   if (saved?.source) {
     const opts = saved.password !== undefined ? { password: saved.password } : undefined;
@@ -179,7 +187,7 @@ async function loadPaneSource(
   if (!canRestore()) return false;
   if (!saved?.source) return true;
   restoreTabViewport(viewer, saved);
-  return restoreTabAnnotations(viewer, saved.annotations, canRestore);
+  return restoreTabAnnotations(viewer, saved.annotations, canRestore, report);
 }
 
 /** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
@@ -187,23 +195,29 @@ export async function restoreTabAnnotations(
   viewer: VellumViewerElement,
   annotations: readonly Annotation[],
   isStillActive: () => boolean,
+  report?: ReportProblem,
 ): Promise<boolean> {
   if (!isStillActive()) return false;
   if (annotations.length === 0) return true;
-  const engine = viewer.getEngine?.();
-  if (!engine) return false;
+  const engine = viewer.getEngine();
+  let complete = true;
   try {
     const existing = await engine.listAnnotations();
-    if (!isStillActive()) return false;
     const existingIds = new Set(existing.map((a) => a.id));
     for (const annot of annotations) {
       if (!isStillActive()) return false;
       if (existingIds.has(annot.id)) continue;
-      await engine.addAnnotation(cloneAnnotation(annot));
+      try {
+        await engine.addAnnotation(cloneAnnotation(annot));
+      } catch {
+        complete = false;
+      }
     }
     if (isStillActive()) await viewer.syncAnnotations?.();
-    return isStillActive();
   } catch {
-    return false;
+    complete = false;
   }
+  if (!isStillActive()) return false;
+  if (!complete) report?.("restore-annotations");
+  return complete;
 }

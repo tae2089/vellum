@@ -355,7 +355,7 @@ export class VellumViewerElement extends LitElement {
     );
   }
   private handleKeyDown(event: KeyboardEvent): void {
-    if (dispatchDocumentHotkey(this, event, this.shellActions)) return;
+    if (this.inert || dispatchDocumentHotkey(this, event, this.shellActions)) return;
     const ctx = buildKeyDownContext(
       this,
       event,

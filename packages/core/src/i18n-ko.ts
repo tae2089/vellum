@@ -265,6 +265,12 @@ export const koMessages: VellumMessages = {
     workspaceSecondaryTabLabel: "보조 창 탭",
     workspaceDefaultTab: "문서",
     workspaceCloseTab: "탭 닫기",
+    workspaceSaveFailed:
+      "이 탭의 문서 변경 사항을 보관하지 못했습니다. 문서를 닫기 전에 다시 시도해 주세요.",
+    workspaceAnnotationsFailed: "이 탭의 주석을 보관하지 못했습니다. 다시 시도해 주세요.",
+    workspaceRestoreIncomplete:
+      "일부 주석을 복원하지 못해 편집을 중지했습니다. 다른 탭으로 전환한 뒤 돌아와 주세요.",
+    workspaceSourceFailed: "이 탭의 문서를 보관하지 못했습니다. 다시 시도해 주세요.",
     contentEditOverlayLabel: "내용 편집 오버레이",
     contentEditTextLabel: "텍스트 내용 편집",
     contentEditApplyText: "텍스트 적용",
