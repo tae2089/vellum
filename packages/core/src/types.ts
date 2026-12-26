@@ -71,6 +71,8 @@ export interface TextSpan {
   fontSize: number;
   charStart: number;
   charEnd: number;
+  /** Zero-based worksheet coordinates for XLSX cell text, independent of pagination. */
+  cell?: { sheetIndex: number; row: number; column: number };
 }
 
 export interface PageTextContent {

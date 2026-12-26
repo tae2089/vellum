@@ -33,6 +33,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 interface SheetPageState {
   sheet: XlsxSheet;
+  sheetIndex: number;
   rowStart: number;
   rowEnd: number;
   bucketCells: XlsxCell[];
@@ -69,7 +70,7 @@ function computeSheetPageRanges(sheet: XlsxSheet): Array<[number, number]> {
   return pageRanges.length > 0 ? pageRanges : [[0, totalRows]];
 }
 
-function buildSheetPages(sheet: XlsxSheet): SheetPageState[] {
+function buildSheetPages(sheet: XlsxSheet, sheetIndex: number): SheetPageState[] {
   const pages: SheetPageState[] = [];
   for (const [rowStart, rowEnd] of computeSheetPageRanges(sheet)) {
     const bucketCells = [...sheet.cells.values()]
@@ -78,6 +79,7 @@ function buildSheetPages(sheet: XlsxSheet): SheetPageState[] {
     const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
     pages.push({
       sheet,
+      sheetIndex,
       rowStart,
       rowEnd,
       bucketCells,
@@ -138,7 +140,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       page.layout = computeXlsxGridLayout(page.sheet, page.rowStart, page.rowEnd);
     }
     if (!page.spans || page.fullText === null) {
-      const built = buildXlsxPageSpans(page.sheet, page.layout, page.bucketCells);
+      const built = buildXlsxPageSpans(page.sheet, page.layout, page.bucketCells, page.sheetIndex);
       page.spans = built.spans;
       page.fullText = built.fullText;
     }
@@ -185,7 +187,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       if (!sheet) continue;
       nextSheetStartPages.set(sIdx, nextPages.length);
       outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-      nextPages.push(...buildSheetPages(sheet));
+      nextPages.push(...buildSheetPages(sheet, sIdx));
     }
 
     const info: DocumentInfo = {

@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_XLSX_CANVAS_DIM } from "../src/adapters/xlsx/xlsx-renderer.js";
+import {
+  buildXlsxPageSpans,
+  computeXlsxGridLayout,
+  MAX_XLSX_CANVAS_DIM,
+} from "../src/adapters/xlsx/xlsx-renderer.js";
+import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 import { VellumEngine } from "../src/engine.js";
 
 const encoder = new TextEncoder();
@@ -59,6 +64,64 @@ function buildStoredZip(files: Array<{ name: string; content: string }>): Uint8A
 }
 
 describe("XlsxDocumentAdapter", () => {
+  it("keeps sparse cell coordinates separate from searchable text and offsets (#1718)", async () => {
+    const xlsx = buildStoredZip([
+      {
+        name: "xl/workbook.xml",
+        content: '<workbook><sheets><sheet name="목록" r:id="r1"/></sheets></workbook>',
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        content:
+          '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',
+      },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        content: `<worksheet><sheetData>
+          <row r="1">
+            <c r="A1" t="inlineStr"><is><t>품목</t></is></c>
+            <c r="C1" t="inlineStr"><is><t>가격</t></is></c>
+          </row>
+          <row r="3"><c r="D3"><v>1200</v></c></row>
+        </sheetData></worksheet>`,
+      },
+    ]);
+    const engine = new VellumEngine();
+    await engine.load(new File([xlsx], "sparse.xlsx"));
+    const { spans, fullText } = await engine.getPageText(0);
+    expect(fullText).toBe("목록 품목 가격 1200");
+    expect(spans).toMatchObject([
+      { text: "품목", cell: { row: 0, column: 0 }, charStart: 3, charEnd: 5 },
+      { text: "가격", cell: { row: 0, column: 2 }, charStart: 6, charEnd: 8 },
+      { text: "1200", cell: { row: 2, column: 3 }, charStart: 9, charEnd: 13 },
+    ]);
+    const { matches } = await engine.search("품목 가격");
+    expect(matches).toEqual([{ pageIndex: 0, rects: [spans[0].rect, spans[1].rect] }]);
+    engine.dispose();
+  });
+
+  it("does not assign worksheet cells to chart, shape or control labels (#1718)", () => {
+    const anchor = { fromRow: 0, fromCol: 0, toRow: 1, toCol: 1 };
+    const sheet: XlsxSheet = {
+      name: "Sheet",
+      rows: 2,
+      cols: 2,
+      cells: new Map(),
+      merges: [],
+      colWidths: new Map(),
+      charts: [{ ...anchor, chart: null, fallbackLabel: "Chart" }],
+      shapes: [{ ...anchor, text: "Shape" }],
+      controls: [{ ...anchor, kind: "checkbox", checked: true, label: "Control" }],
+    };
+    const { spans, fullText } = buildXlsxPageSpans(sheet, computeXlsxGridLayout(sheet));
+    expect(fullText).toBe("Sheet Chart Shape Control");
+    expect(spans.map(({ text }) => text)).toEqual(["Chart", "Shape", "Control"]);
+    for (const span of spans) {
+      expect(span).not.toHaveProperty("cell");
+      expect(fullText.slice(span.charStart, span.charEnd)).toBe(span.text);
+    }
+  });
+
   it("loads multi-sheet XLSX via VellumEngine with outline tabs, text extraction, and search", async () => {
     const xlsx = buildStoredZip([
       {
@@ -184,6 +247,16 @@ describe("XlsxDocumentAdapter", () => {
       }),
     );
     expect(info.pageCount).toBe(9); // 8 pages for 3000 rows + 1 page for Wide sheet
+    expect((await engine.getPageText(1)).spans[0]?.cell).toEqual({
+      sheetIndex: 0,
+      row: 400,
+      column: 0,
+    });
+    expect((await engine.getPageText(8)).spans[0]?.cell).toEqual({
+      sheetIndex: 1,
+      row: 0,
+      column: 0,
+    });
     for (const p of info.pages) {
       expect(p.width).toBeLessThanOrEqual(MAX_XLSX_CANVAS_DIM);
       expect(p.height).toBeLessThanOrEqual(MAX_XLSX_CANVAS_DIM);

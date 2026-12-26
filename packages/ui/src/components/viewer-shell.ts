@@ -16,6 +16,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
+import { copyPageSelection } from "../controllers/selection-copy.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
@@ -71,6 +72,7 @@ export interface ViewerShellProps {
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   disableForms?: boolean;
+  disableTextSelection?: boolean;
   permissions?: EffectiveUiPermissions;
   supportsRedaction?: boolean;
   readOnly?: boolean;
@@ -312,7 +314,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             })
           : nothing
       }
-      <main class="viewport view-${props.viewMode}" part="viewport">
+      <main class="viewport view-${props.viewMode}" part="viewport"
+        @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderViewerViewport({
           viewerState: st,
           locale: props.locale,
