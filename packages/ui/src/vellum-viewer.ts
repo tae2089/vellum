@@ -187,6 +187,9 @@ export class VellumViewerElement extends LitElement {
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
+  /** @internal */ hasEdits(): boolean {
+    return this.engine.isDocumentDirty() || this.annotations.history.canUndo;
+  }
   getLastLoadedSource(): DocumentSource | null {
     return this.mountRt.lastLoaded?.source ?? null;
   }
@@ -253,7 +256,7 @@ export class VellumViewerElement extends LitElement {
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
     this.mountRt.hasNonStringRequest = typeof source !== "string";
-    const ok = await runHostLoadDocument(this, epoch, source, options, {
+    await runHostLoadDocument(this, epoch, source, options, {
       engine: this.engine,
       renderer: this.renderer,
       annotations: this.annotations,
@@ -261,10 +264,12 @@ export class VellumViewerElement extends LitElement {
       patch: this.patch,
       resetCaches: () => this.resetCaches(),
       setupObserver: (f) => this.setupObserver(f),
-      emitDoc: (doc) => this.emit("document-load", doc),
+      emitDoc: (doc) => {
+        this.mountRt.lastLoaded = { source, options };
+        this.emit("document-load", doc);
+      },
       emitError: (err) => this.emitError(err),
     });
-    if (ok && epoch === this.loadEpoch) this.mountRt.lastLoaded = { source, options };
   }
   goToPage(pageNumber: number): void {
     goToViewerPage(
@@ -369,12 +374,7 @@ export class VellumViewerElement extends LitElement {
     handleViewerHostKeyDown(ctx);
   }
   private emitMutation(promise: Promise<unknown>): void {
-    void promise
-      .then(() => this.requestUpdate())
-      .catch((err) => {
-        this.emitError(err);
-        this.requestUpdate();
-      });
+    void promise.catch((err) => this.emitError(err)).finally(() => this.requestUpdate());
   }
   render() {
     return renderViewerShell(
