@@ -20,6 +20,7 @@ export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const MAX_TOTAL_ATTACHMENTS_BYTES = 150 * 1024 * 1024;
 
 export interface PdfAttachment {
+  /** Opaque ID for this file specification in the current document revision. */
   id: string;
   fileName: string;
   mimeType: string;
@@ -195,9 +196,22 @@ function* attachmentSources(bytes: Uint8Array): Generator<AttachmentSource> {
   if (!hasPdfByteToken(bytes, "/EF") && !hasObjStmToken(bytes)) return;
   const objects = new Map<number, ParsedIndirectObject>();
   for (const obj of parseAllPdfObjects(bytes)) objects.set(obj.objectNumber, obj);
-  for (const spec of linkedFileSpecs(bytes, objects)) {
-    const source = attachmentSource(spec, objects);
-    if (source) yield source;
+  // Keep legacy IDs for unshared streams. Determine collisions before exposing
+  // any IDs, independently of decode success or extraction size limits.
+  const sources: Array<{ source: AttachmentSource; key: string }> = [];
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { dictionary, key } of linkedFileSpecs(bytes, objects)) {
+    const source = attachmentSource(dictionary, objects);
+    if (!source) continue;
+    const { id } = source.meta;
+    if (seen.has(id)) shared.add(id);
+    seen.add(id);
+    sources.push({ source, key });
+  }
+  for (const { source, key } of sources) {
+    if (shared.has(source.meta.id)) source.meta.id += `-${key}`;
+    yield source;
   }
 }
 
@@ -230,6 +244,7 @@ export async function extractPdfAttachments(
 }
 
 export interface PdfAttachmentMeta {
+  /** Matches PdfAttachment.id for the same file specification and document revision. */
   id: string;
   fileName: string;
   mimeType: string;
