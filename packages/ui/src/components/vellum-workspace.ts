@@ -1,5 +1,5 @@
 import { getMessages, type VellumLocale } from "@vellum/core";
-import { html, LitElement, nothing } from "lit";
+import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
@@ -13,16 +13,24 @@ import type {
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 
+import { ViewerOptionsElement } from "./viewer-options.js";
 import {
   renderWorkspaceNotice,
   reportWorkspaceError,
   type WorkspaceNotice,
 } from "./workspace-notices.js";
+import { renderWorkspaceViewer } from "./workspace-viewer.js";
 
 export { WorkspaceState, type WorkspaceTab };
 
+declare global {
+  interface HTMLElementTagNameMap {
+    "vellum-workspace": VellumWorkspaceElement;
+  }
+}
+
 @customElement("vellum-workspace")
-export class VellumWorkspaceElement extends LitElement {
+export class VellumWorkspaceElement extends ViewerOptionsElement {
   static styles = workspaceStyles;
 
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
@@ -80,6 +88,13 @@ export class VellumWorkspaceElement extends LitElement {
     (name) => this.getViewerElement(name),
     this.tabSources,
   );
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    // Existing children will restore their documents in their own connectedCallback.
+    // Flush pending host changes before those loads snapshot the viewer options.
+    if (this.hasUpdated && this.isUpdatePending) this.performUpdate();
+  }
 
   disconnectedCallback(): void {
     this.primary.preserveOnDisconnect();
@@ -336,15 +351,9 @@ export class VellumWorkspaceElement extends LitElement {
               ? html`<div class="pane-header"><span>${ui.workspacePrimary}: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
               : nothing
           }
-          <vellum-viewer
-            data-pane="primary"
-            theme=${this.theme}
-            locale=${this.locale}
-            assets-path=${this.assetsPath}
-            @document-load=${(event: Event) => {
-              if (session === this.session) this.onPrimaryLoad(event);
-            }}
-          ></vellum-viewer>
+          ${renderWorkspaceViewer(this, "primary", (event) => {
+            if (session === this.session) this.onPrimaryLoad(event);
+          })}
         </div>
 
         ${
@@ -367,19 +376,13 @@ export class VellumWorkspaceElement extends LitElement {
                       )}
                     </select>
                   </div>
-                  <vellum-viewer
-                    data-pane="secondary"
-                    theme=${this.theme}
-                    locale=${this.locale}
-                    assets-path=${this.assetsPath}
-                    @document-load=${(event: Event) => {
-                      if (session === this.session && secondaryTab)
-                        this.secondary.onLoad(
-                          event.currentTarget as VellumViewerElement,
-                          secondaryTab.id,
-                        );
-                    }}
-                  ></vellum-viewer>
+                  ${renderWorkspaceViewer(this, "secondary", (event) => {
+                    if (session === this.session && secondaryTab)
+                      this.secondary.onLoad(
+                        event.currentTarget as VellumViewerElement,
+                        secondaryTab.id,
+                      );
+                  })}
                 </div>
               `
             : nothing

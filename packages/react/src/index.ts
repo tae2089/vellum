@@ -8,29 +8,12 @@ import type {
   VellumViewerElement,
   ViewerTheme,
 } from "@vellum/ui/viewer";
+import { type ViewerOptions, viewerAttributes } from "./viewer-options.js";
 
-export interface VellumViewerProps {
+export interface VellumViewerProps extends ViewerOptions {
   src?: DocumentSource;
-  assetsPath?: string;
-  trustedRootFingerprints?: readonly string[];
-  allowedAdapters?: readonly string[];
-  allowedAssetOrigins?: readonly string[];
-  restrictToOwnAuthor?: boolean;
-  hideAddressHeaders?: boolean;
-  readOnly?: boolean;
-  currentUser?: string;
-  memoryBudgetBytes?: number;
-  theme?: ViewerTheme;
-  locale?: VellumLocale;
-  disableForms?: boolean;
-  disableTextSelection?: boolean;
-  keepSelectedTool?: boolean;
-  disableContextMenu?: boolean;
   redactionFillColor?: string;
   redactionOutlineColor?: string;
-  maxDocumentBytes?: number;
-  className?: string;
-  style?: React.CSSProperties;
   onDocumentLoad?: (doc: DocumentInfo) => void;
   onPageChange?: (page: number) => void;
   /** Receives the original viewer error message, which can include document details. */
@@ -46,36 +29,8 @@ export interface VellumViewerHandle {
 }
 
 export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerProps>(
-  function VellumViewer(
-    {
-      src,
-      assetsPath = "/vellum-assets",
-      trustedRootFingerprints,
-      allowedAdapters,
-      allowedAssetOrigins,
-      restrictToOwnAuthor,
-      hideAddressHeaders,
-      readOnly,
-      currentUser,
-      memoryBudgetBytes,
-      theme = "light",
-      locale = "en",
-      disableForms,
-      disableTextSelection,
-      keepSelectedTool,
-      disableContextMenu,
-      redactionFillColor,
-      redactionOutlineColor,
-      maxDocumentBytes,
-      className,
-      style,
-      onDocumentLoad,
-      onPageChange,
-      onError,
-      onDiagnostic,
-    },
-    ref,
-  ) {
+  function VellumViewer(props, ref) {
+    const { src, onDocumentLoad, onPageChange, onError, onDiagnostic } = props;
     const elRef = useRef<VellumViewerElement | null>(null);
     const prevSrcRef = useRef<DocumentSource | undefined>(undefined);
 
@@ -136,27 +91,10 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
 
     return React.createElement("vellum-viewer", {
       ref: elRef,
-      "assets-path": assetsPath,
-      "trusted-root-fingerprints": trustedRootFingerprints?.join(","),
-      "allowed-adapters": allowedAdapters?.join(","),
-      "allowed-asset-origins": allowedAssetOrigins?.join(","),
-      "restrict-to-own-author": restrictToOwnAuthor ? "" : undefined,
-      "hide-address-headers": hideAddressHeaders ? "" : undefined,
-      "read-only": readOnly ? "" : undefined,
-      "current-user": currentUser,
-      "memory-budget-bytes": memoryBudgetBytes?.toString(),
-      "disable-forms": disableForms ? "" : undefined,
-      "disable-text-selection": disableTextSelection ? "" : undefined,
-      "keep-selected-tool": keepSelectedTool ? "" : undefined,
-      "disable-context-menu": disableContextMenu ? "" : undefined,
-      "redaction-fill-color": redactionFillColor,
-      "redaction-outline-color": redactionOutlineColor,
-      "max-document-bytes": maxDocumentBytes !== undefined ? String(maxDocumentBytes) : undefined,
-      theme,
-      locale,
+      ...viewerAttributes(props),
+      "redaction-fill-color": props.redactionFillColor,
+      "redaction-outline-color": props.redactionOutlineColor,
       src: typeof src === "string" ? src : undefined,
-      class: className,
-      style: { width: "100%", height: "100%", ...style },
     });
   },
 );

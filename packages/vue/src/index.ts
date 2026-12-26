@@ -8,50 +8,18 @@ import type {
   VellumViewerElement,
   ViewerTheme,
 } from "@vellum/ui/viewer";
+import { viewerAttributes, viewerProps } from "./viewer-options.js";
 
 export const VellumViewer = defineComponent({
   name: "VellumViewer",
   props: {
+    ...viewerProps,
     src: {
       type: [String, Object] as PropType<DocumentSource | undefined>,
       default: undefined,
     },
-    assetsPath: {
-      type: String,
-      default: "/vellum-assets",
-    },
-    trustedRootFingerprints: {
-      type: Array as PropType<readonly string[] | undefined>,
-      default: undefined,
-    },
-    allowedAdapters: {
-      type: Array as PropType<readonly string[] | undefined>,
-      default: undefined,
-    },
-    allowedAssetOrigins: {
-      type: Array as PropType<readonly string[] | undefined>,
-      default: undefined,
-    },
-    restrictToOwnAuthor: { type: Boolean, default: false },
-    hideAddressHeaders: { type: Boolean, default: false },
-    readOnly: { type: Boolean, default: false },
-    currentUser: { type: String, default: undefined },
-    memoryBudgetBytes: { type: Number, default: undefined },
-    theme: {
-      type: String as PropType<ViewerTheme>,
-      default: "light",
-    },
-    locale: {
-      type: String as PropType<VellumLocale>,
-      default: "en",
-    },
-    disableForms: { type: Boolean, default: false },
-    disableTextSelection: { type: Boolean, default: false },
-    keepSelectedTool: { type: Boolean, default: false },
-    disableContextMenu: { type: Boolean, default: false },
     redactionFillColor: { type: String, default: undefined },
     redactionOutlineColor: { type: String, default: undefined },
-    maxDocumentBytes: { type: Number, default: undefined },
   },
   emits: {
     "document-load": (_doc: DocumentInfo) => true,
@@ -96,27 +64,10 @@ export const VellumViewer = defineComponent({
     return () =>
       h("vellum-viewer", {
         ref: viewerRef,
-        "assets-path": props.assetsPath,
-        "trusted-root-fingerprints": props.trustedRootFingerprints?.join(","),
-        "allowed-adapters": props.allowedAdapters?.join(","),
-        "allowed-asset-origins": props.allowedAssetOrigins?.join(","),
-        "restrict-to-own-author": props.restrictToOwnAuthor ? "" : undefined,
-        "hide-address-headers": props.hideAddressHeaders ? "" : undefined,
-        "read-only": props.readOnly ? "" : undefined,
-        "current-user": props.currentUser,
-        "memory-budget-bytes": props.memoryBudgetBytes?.toString(),
-        "disable-forms": props.disableForms ? "" : undefined,
-        "disable-text-selection": props.disableTextSelection ? "" : undefined,
-        "keep-selected-tool": props.keepSelectedTool ? "" : undefined,
-        "disable-context-menu": props.disableContextMenu ? "" : undefined,
+        ...viewerAttributes(props),
         "redaction-fill-color": props.redactionFillColor,
         "redaction-outline-color": props.redactionOutlineColor,
-        "max-document-bytes":
-          props.maxDocumentBytes !== undefined ? String(props.maxDocumentBytes) : undefined,
-        theme: props.theme,
-        locale: props.locale,
         src: typeof props.src === "string" ? props.src : undefined,
-        style: { width: "100%", height: "100%" },
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
         onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),
         onViewerError: handleError,

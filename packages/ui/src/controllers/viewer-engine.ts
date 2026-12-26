@@ -9,6 +9,7 @@ interface ViewerEngineOptions {
   trustedRootFingerprints?: readonly string[];
   allowedAdapters?: readonly string[];
   allowedAssetOrigins?: readonly string[];
+  allowedLinkDomains?: readonly string[];
   hideAddressHeaders?: boolean;
 }
 
@@ -35,6 +36,9 @@ export function createViewerEngine(host: ViewerEngineOptions): VellumEngine {
     },
     get allowedAssetOrigins() {
       return host.allowedAssetOrigins;
+    },
+    get allowedLinkDomains() {
+      return host.allowedLinkDomains?.slice();
     },
     get trustedRootFingerprints() {
       return host.trustedRootFingerprints;
