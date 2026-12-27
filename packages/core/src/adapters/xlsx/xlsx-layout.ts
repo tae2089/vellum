@@ -1,8 +1,6 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { consumeXlsxLayoutWork, mergeColHiddenRanges, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import { computeMaxAnchorRow, filterAnchorsForSheetBounds } from "./xlsx-drawings.js";
 import type {
-  XlsxBandStyle,
   XlsxCell,
   XlsxColHiddenRange,
   XlsxColWidthRange,
@@ -347,50 +345,4 @@ export function attachDrawnObjectsToSheet(
   warnings.push(...drawn.warnings);
 }
 
-export function parseSheetViewFlags(xml: string): {
-  showZeros?: boolean;
-  showFormulas?: boolean;
-  showGridLines?: boolean;
-  showRowColHeaders?: boolean;
-  rightToLeft?: boolean;
-  defaultColWidth?: number;
-  defaultRowHeight?: number;
-} {
-  const view = matchTagBlocks(xml, "sheetView")[0];
-  const flag = (key: string) => getXmlAttr(view?.header ?? "", key)?.toLowerCase();
-  const enabled = (key: string) => ["1", "true"].includes(flag(key) ?? "");
-  const disabled = (key: string) => ["0", "false"].includes(flag(key) ?? "");
-  const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
-  const dcw = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
-    : Number.NaN;
-  const drh = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
-    : Number.NaN;
-  return {
-    ...(disabled("showZeros") ? { showZeros: false } : {}),
-    ...(enabled("showFormulas") ? { showFormulas: true } : {}),
-    ...(disabled("showGridLines") ? { showGridLines: false } : {}),
-    ...(disabled("showRowColHeaders") ? { showRowColHeaders: false } : {}),
-    ...(enabled("rightToLeft") ? { rightToLeft: true } : {}),
-    ...(Number.isFinite(dcw) && dcw > 0
-      ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
-      : {}),
-    ...(Number.isFinite(drh) && drh > 0
-      ? { defaultRowHeight: Math.max(16, Math.round(drh * 1.333)) }
-      : {}),
-  };
-}
-
-export function attachXlsxBandAndViewFlags(
-  sheet: XlsxSheet,
-  viewFlags: ReturnType<typeof parseSheetViewFlags>,
-  colMeta: {
-    colStyles: Map<number, XlsxBandStyle>;
-    colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
-  },
-): void {
-  Object.assign(sheet, viewFlags);
-  if (colMeta.colStyles.size > 0) sheet.colStyles = colMeta.colStyles;
-  if (colMeta.colStyleRanges.length > 0) sheet.colStyleRanges = colMeta.colStyleRanges;
-}
+export { attachXlsxBandAndViewFlags, parseSheetViewFlags } from "./xlsx-sheet-meta.js";
