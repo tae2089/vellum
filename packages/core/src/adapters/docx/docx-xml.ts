@@ -164,6 +164,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     [widthPt, heightPt] = [heightPt, widthPt];
   }
   const colsRaw = colsBlock ? Number.parseInt(getXmlAttr(colsBlock.header, "w:num") ?? "", 10) : 0;
+  const gap = Number.parseInt(getXmlAttr(colsBlock?.header ?? "", "w:space") ?? "", 10);
   const sectionType = typeBlock ? (getXmlAttr(typeBlock.header, "w:val") ?? undefined) : undefined;
   return {
     widthPt,
@@ -173,6 +174,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
+    ...(colsRaw > 1 && Number.isFinite(gap) && gap >= 0 ? { columnGap: gap / 20 } : {}),
     ...parseSectPrExtras(sectBody),
     ...(sectionType ? { sectionType } : {}),
   };
