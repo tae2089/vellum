@@ -1,3 +1,4 @@
+import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
 import {
   buildPptxTableCellTextBox,
@@ -100,10 +101,12 @@ function drawCellBorderSide(
   if (side === null) return;
   ctx.strokeStyle = side?.color ?? defaultColor;
   ctx.lineWidth = side?.width ?? defaultWidth;
+  if (side?.dashStyle) applyLineDash(ctx, side.dashStyle, ctx.lineWidth);
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.stroke();
+  if (side?.dashStyle) ctx.setLineDash?.([]);
 }
 
 function drawCellBorders(
@@ -121,6 +124,10 @@ function drawCellBorders(
     ctx.strokeRect(x, y, w, h);
     return;
   }
+  if (cell.borders.diagonalDown)
+    drawCellBorderSide(ctx, cell.borders.diagonalDown, fallbackColor, 0.75, x, y, x + w, y + h);
+  if (cell.borders.diagonalUp)
+    drawCellBorderSide(ctx, cell.borders.diagonalUp, fallbackColor, 0.75, x, y + h, x + w, y);
   // Use palette fallback (not cell.borderColor) for unspecified sides so single-side borders don't bleed (#1587).
   drawCellBorderSide(ctx, cell.borders.top, fallbackColor, 0.75, x, y, x + w, y);
   drawCellBorderSide(ctx, cell.borders.right, fallbackColor, 0.75, x + w, y, x + w, y + h);
@@ -139,6 +146,7 @@ function drawOneTableCell(
   isBanded: boolean,
   palette: PptxTablePalette,
   fontStack: string,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const richCell = cell as PptxRichTableCell;
   const hasParas = Boolean(richCell.paragraphs && richCell.paragraphs.length > 0);
@@ -151,14 +159,17 @@ function drawOneTableCell(
     : isBanded
       ? palette.bandFill
       : palette.defaultFill;
-  ctx.fillStyle = cell.fillColor ?? defaultFill;
-  ctx.fillRect(x, y, w, h);
+  const image = cell.fillImagePath ? bitmapByPath?.get(cell.fillImagePath) : undefined;
+  if (image) ctx.drawImage(image, x, y, w, h);
+  else {
+    ctx.fillStyle = cell.fillGradient
+      ? resolveLinearGradientFill(ctx, cell.fillGradient, x, y, w, h)
+      : (cell.fillColor ?? defaultFill);
+    ctx.fillRect(x, y, w, h);
+  }
   drawCellBorders(ctx, cell, x, y, w, h, palette.borderColor);
-  const textColor = hasParas
-    ? isHeader
-      ? palette.headerText
-      : "#0f172a"
-    : (cell.color ?? (isHeader ? palette.headerText : "#0f172a"));
+  const fallbackText = isHeader ? palette.headerText : "#0f172a";
+  const textColor = hasParas ? fallbackText : (cell.color ?? fallbackText);
   drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
 }
 
@@ -170,6 +181,7 @@ export function drawPptxTable(
   ctx: CanvasRenderingContext2D,
   table: PptxTable,
   fontStack: string,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(
     table,
@@ -198,6 +210,7 @@ export function drawPptxTable(
         isBanded,
         palette,
         fontStack,
+        bitmapByPath,
       );
     }
   }

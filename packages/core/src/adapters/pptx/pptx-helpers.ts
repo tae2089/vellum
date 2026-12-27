@@ -1,19 +1,14 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
 import {
   type PptxRichTableCell,
   parsePptxTableCellMargins,
   parsePptxTableCellParagraphs,
 } from "./pptx-table-cell.js";
+import { cellPaint } from "./pptx-table-paint.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type {
-  PptxTable,
-  PptxTableBorderSide,
-  PptxTableBorders,
-  PptxTableCell,
-} from "./pptx-types.js";
+import type { PptxTable, PptxTableCell } from "./pptx-types.js";
 
 const EMU_PER_PT = 12700;
 const DEFAULT_SLIDE_W_PT = 720;
@@ -161,38 +156,6 @@ const FALLBACK_THEME: PptxThemeColors = new Map<string, string>([
   ["folHlink", "#7c3aed"],
 ]);
 
-function parseOneCellBorder(
-  tcPrBody: string,
-  tag: string,
-  palette: PptxThemeColors,
-): PptxTableBorderSide | null | undefined {
-  const ln = matchTagBlocks(tcPrBody, tag)[0];
-  if (!ln) return undefined;
-  if (matchTagBlocks(ln.body, "a:noFill").length > 0) return null;
-  const solid = matchTagBlocks(ln.body, "a:solidFill")[0];
-  const color = solid ? resolveDrawingColor(solid.body, palette) : null;
-  const w = emuToPt(getXmlAttr(ln.header, "w"), 0);
-  if (!color && w <= 0) return undefined;
-  return { color: color ?? "#cbd5e1", width: w > 0 ? Math.max(0.5, w) : 0.75 };
-}
-
-function parseCellBorders(tcPrBody: string, theme?: PptxThemeColors): PptxTableBorders | undefined {
-  const palette = theme ?? FALLBACK_THEME;
-  const left = parseOneCellBorder(tcPrBody, "a:lnL", palette);
-  const right = parseOneCellBorder(tcPrBody, "a:lnR", palette);
-  const top = parseOneCellBorder(tcPrBody, "a:lnT", palette);
-  const bottom = parseOneCellBorder(tcPrBody, "a:lnB", palette);
-  if (left === undefined && right === undefined && top === undefined && bottom === undefined) {
-    return undefined;
-  }
-  return {
-    ...(left !== undefined ? { left } : {}),
-    ...(right !== undefined ? { right } : {}),
-    ...(top !== undefined ? { top } : {}),
-    ...(bottom !== undefined ? { bottom } : {}),
-  };
-}
-
 function parseBoolFlag(raw: string | null): boolean | undefined {
   if (raw === "1") return true;
   if (raw === "0") return false;
@@ -256,26 +219,13 @@ function parseTableCellMeta(
   header: string,
   body: string,
   theme?: PptxThemeColors,
+  rels?: ReadonlyMap<string, string>,
 ): PptxRichTableCell {
   const palette = theme ?? FALLBACK_THEME;
   const content = parsePptxTableCellParagraphs(body, palette);
   const tcPrBlock = matchTagBlocks(body, "a:tcPr")[0];
   const tcPr = tcPrBlock?.body ?? "";
   const insets = parsePptxTableCellMargins(tcPrBlock?.header ?? "");
-  const directNodes = matchBalancedTags(tcPr, [
-    "a:lnL",
-    "a:lnR",
-    "a:lnT",
-    "a:lnB",
-    "a:lnTlToBr",
-    "a:lnBlToTr",
-    "a:solidFill",
-  ]);
-  const fillBlock = directNodes.find((n) => n.tag === "a:solidFill");
-  const fillColor = fillBlock && theme ? resolveDrawingColor(fillBlock.body, theme) : null;
-  const borders = parseCellBorders(tcPr, theme);
-  const firstBorder =
-    borders?.left ?? borders?.right ?? borders?.top ?? borders?.bottom ?? undefined;
   return {
     text: content.text,
     ...(content.paragraphs.length > 0
@@ -284,9 +234,7 @@ function parseTableCellMeta(
     ...(insets ? { insets } : {}),
     ...parseCellRunProps(body, theme),
     ...parseCellLayoutAttrs(tcPrBlock?.header ?? ""),
-    ...(fillColor ? { fillColor } : {}),
-    ...(firstBorder ? { borderColor: firstBorder.color, borderWidth: firstBorder.width } : {}),
-    ...(borders ? { borders } : {}),
+    ...cellPaint(tcPr, palette, rels),
     ...parseCellMergeAttrs(header),
   };
 }
@@ -352,6 +300,7 @@ export function parseGraphicTable(
   frameXml: string,
   box: { x: number; y: number; width: number; height: number },
   theme?: PptxThemeColors,
+  rels?: ReadonlyMap<string, string>,
 ): PptxTable | null {
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
@@ -373,7 +322,7 @@ export function parseGraphicTable(
     const tcBlocks = matchTagBlocks(tr.body, "a:tc");
     totalParsedCells += tcBlocks.length;
     assertTableCellLimit(totalParsedCells);
-    const parsedCells = tcBlocks.map((tc) => parseTableCellMeta(tc.header, tc.body, theme));
+    const parsedCells = tcBlocks.map((tc) => parseTableCellMeta(tc.header, tc.body, theme, rels));
     if (parsedCells.length > 0) {
       rows.push(parsedCells.map((c) => c.text));
       cellsMatrix.push(parsedCells);

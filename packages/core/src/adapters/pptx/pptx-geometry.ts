@@ -334,6 +334,11 @@ export function drawImageWithSrcRect(
 
 export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
+  for (const table of slide.tables) {
+    for (const cell of table.cells?.flat() ?? []) {
+      if (cell.fillImagePath) paths.add(cell.fillImagePath);
+    }
+  }
   if (slide.backgroundImagePath) paths.add(slide.backgroundImagePath);
   for (const box of slide.textBoxes) {
     if (box.fillImagePath) paths.add(box.fillImagePath);
