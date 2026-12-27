@@ -1,3 +1,4 @@
+mod append;
 mod limits;
 
 use serde::{Deserialize, Serialize};

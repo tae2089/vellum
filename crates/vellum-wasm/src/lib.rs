@@ -10,6 +10,8 @@ use std::os::raw::c_char;
 
 use vellum_core::{Annotation, AnnotationStore, ENGINE_VERSION, export_xfdf, import_xfdf};
 
+mod append_ffi;
+pub use append_ffi::*;
 mod binary_ffi;
 mod compute_ffi;
 mod office_ffi;

@@ -6,6 +6,7 @@ import {
   remapStoreAnnotationsForDeletePage,
 } from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
+import { appendMergedAnnotations } from "./pdf-merge-annotations.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { executeWorkerSaveDocument } from "./pdf-worker-annot.js";
@@ -105,9 +106,11 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
       if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
       runtime.reloadPdfBytesPreservingState(merged);
     }
+    const info = runtime.refreshDocumentInfo();
+    appendMergedAnnotations(runtime, pageCount);
     runtime.markDirty();
     runtime.invalidateSearchIndex();
-    return runtime.refreshDocumentInfo();
+    return info;
   } catch (err) {
     if (mutated) runtime.reloadPdfBytesPreservingState(preMergeBytes);
     throw err;
