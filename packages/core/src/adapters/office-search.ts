@@ -138,6 +138,8 @@ async function collectRegexMatches(
   }
 }
 
+const foldOfficeSpaces = (text: string) => text.replaceAll("\u00a0", " ");
+
 export async function searchOfficePages<T>(
   query: string,
   options: SearchOptions | undefined,
@@ -145,7 +147,8 @@ export async function searchOfficePages<T>(
   getText: (page: T, index: number) => OfficeSearchPage,
   policy?: TrustedTypesPolicyLike,
 ): Promise<SearchResult> {
-  const regex = buildOfficeSearchRegex(query, options);
+  // NBSP and ordinary space look alike. Fold only literal searches, and keep UTF-16 offsets.
+  const regex = buildOfficeSearchRegex(options?.regex ? query : foldOfficeSpaces(query), options);
   const matches: SearchMatch[] = [];
   if (!regex) return { query, matches };
 
@@ -166,7 +169,12 @@ export async function searchOfficePages<T>(
       if (session) {
         await collectRegexMatches(session, pageIndex, text, matches, checkCurrent);
       } else {
-        for (const match of findPageTextMatches(pageIndex, text.fullText, text.spans, regex)) {
+        for (const match of findPageTextMatches(
+          pageIndex,
+          foldOfficeSpaces(text.fullText),
+          text.spans,
+          regex,
+        )) {
           matches.push(match);
         }
       }
