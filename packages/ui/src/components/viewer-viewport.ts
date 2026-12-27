@@ -12,6 +12,7 @@ import { formatErrorMessage, getMessages } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
+import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
@@ -276,6 +277,10 @@ export function renderViewerViewport(
       st,
       viewMode,
     );
+    // A removed or reused page layer may never receive lostpointercapture.
+    const draftPage = annotations.draft?.pageIndex;
+    if (draftPage !== undefined && (draftPage < startIdx || draftPage >= endIdx))
+      annotations.draft = null;
     const renderSlot = (page: PageInfo) => html`
         <div class="page-slot" data-page=${page.pageIndex} ${elementStyle(getPageBoxStyle(page, st))}
           @pointerdown=${markupPress}
@@ -304,7 +309,8 @@ export function renderViewerViewport(
             rotation: st.rotation,
             zoom: st.zoom,
             draft: annotations.draft,
-            ...props.annotationHandlers,
+            onSelectAnnotation: props.annotationHandlers.onSelectAnnotation,
+            ...bindDraftPointer(annotations, page.pageIndex, props.annotationHandlers),
           })}
         </div>
       `;

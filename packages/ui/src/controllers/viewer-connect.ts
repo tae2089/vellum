@@ -117,6 +117,8 @@ export function bindViewerElementMount(
     renderer: { setLimit(l: number, budget?: number): void; disconnect(): void };
     scrollSync: { detach(): void };
     touchGestures: { detach(): void };
+    annotations: { draft: unknown };
+    requestUpdate(): void;
     unsubscribe: (() => void) | null;
     engine?: VellumEngine;
   },
@@ -131,6 +133,11 @@ export function bindViewerElementMount(
     initEngine: () => el.initEngine(),
     setupObserver: (f) => el.setupObserver(f),
     detachAll: () => {
+      // A detached capture target may never receive the release event.
+      if (el.annotations.draft) {
+        el.annotations.draft = null;
+        el.requestUpdate();
+      }
       el.scrollSync.detach();
       el.touchGestures.detach();
       el.renderer.disconnect();
