@@ -1,15 +1,18 @@
 import {
+  compareMeasurementsToReferenceScale,
   formatMeasurement,
+  formatScaleValue,
   getMessages,
   type MeasurementItem,
   type MeasurementPoint,
   type MeasurementScale,
+  type MeasurementScaleComparison,
   type MeasurementSegment,
   type SnapTarget,
   snapPointToSegments,
   type VellumLocale,
 } from "@vellum/core";
-import { css, html, LitElement, svg } from "lit";
+import { css, html, LitElement, type PropertyValues, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 function computeAnchor(points: MeasurementPoint[]): MeasurementPoint {
@@ -51,19 +54,32 @@ export function renderSnapIndicator(snap: SnapTarget | null, locale: VellumLocal
   `;
 }
 
-export function renderMeasurementShapes(items: MeasurementItem[]) {
+export function formatScaleBadgeText(scale: MeasurementScale, locale: VellumLocale = "en"): string {
+  const ui = getMessages(locale).ui;
+  const label = ui.measurementScaleLabel ?? (locale === "ko" ? "축척" : "Scale");
+  return `${label}: ${formatScaleValue(scale.pixelsPerUnit)} px / ${scale.unit}`;
+}
+
+export function renderMeasurementShapes(
+  items: MeasurementItem[],
+  comparisonsById?: ReadonlyMap<string, MeasurementScaleComparison>,
+) {
   return items.map((item) => {
-    const color = item.color ?? "#2563eb";
+    const comparison = comparisonsById?.get(item.id);
+    const scaleStatus = comparison?.status;
+    const isMismatch = scaleStatus === "mismatch";
+    const color = isMismatch ? "#d97706" : (item.color ?? "#2563eb");
+    const dash = isMismatch ? "6 4" : undefined;
     const ptsAttr = item.points.map((p) => `${p.x},${p.y}`).join(" ");
     const anchor = computeAnchor(item.points);
     const text = item.label ?? formatMeasurement(item);
 
     return svg`
-      <g class="measurement-item" data-measurement-id=${item.id} data-kind=${item.kind}>
+      <g class="measurement-item" data-measurement-id=${item.id} data-kind=${item.kind} data-scale-status=${scaleStatus ?? ""}>
         ${
           item.kind === "area"
-            ? svg`<polygon points=${ptsAttr} fill=${color} fill-opacity="0.18" stroke=${color} stroke-width="2" />`
-            : svg`<polyline points=${ptsAttr} fill="none" stroke=${color} stroke-width="2" />`
+            ? svg`<polygon points=${ptsAttr} fill=${color} fill-opacity="0.18" stroke=${color} stroke-width="2" stroke-dasharray=${dash ?? "none"} />`
+            : svg`<polyline points=${ptsAttr} fill="none" stroke=${color} stroke-width="2" stroke-dasharray=${dash ?? "none"} />`
         }
         ${item.points.map(
           (p) =>
@@ -99,6 +115,36 @@ export function clientPointToSvgViewBox(
     x: (clientX - rect.left - offsetX) / scale,
     y: (clientY - rect.top - offsetY) / scale,
   };
+}
+
+function resolveScaleNotice(
+  measurements: MeasurementItem[],
+  referenceScale: MeasurementScale | null | undefined,
+  locale: VellumLocale,
+): {
+  comparisonsById?: ReadonlyMap<string, MeasurementScaleComparison>;
+  status: "mismatch" | "unset" | null;
+  text: string | null;
+} {
+  if (referenceScale === undefined) return { status: null, text: null };
+  const ui = getMessages(locale).ui;
+  const report = compareMeasurementsToReferenceScale(measurements, referenceScale, { locale });
+  const comparisonsById = new Map(report.items.map((item) => [item.itemId, item]));
+  if (report.mismatchCount > 0) {
+    return {
+      comparisonsById,
+      status: "mismatch",
+      text: `${ui.measurementScaleMismatch ?? ""} (${report.mismatchCount}): ${ui.measurementScaleMismatchNotice ?? ""}`,
+    };
+  }
+  if (report.unsetCount > 0) {
+    return {
+      comparisonsById,
+      status: "unset",
+      text: `${ui.measurementScaleUnset ?? ""}: ${ui.measurementScaleUnsetNotice ?? ""}`,
+    };
+  }
+  return { comparisonsById, status: null, text: null };
 }
 
 @customElement("vellum-measurement-layer")
@@ -142,6 +188,24 @@ export class VellumMeasurementLayerElement extends LitElement {
       font-size: 11px;
       font-weight: 600;
     }
+    .scale-notice {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid #f59e0b;
+      background: rgba(254, 243, 199, 0.94);
+      color: #92400e;
+    }
+    .scale-notice[data-status="unset"] {
+      border-color: #94a3b8;
+      background: rgba(241, 245, 249, 0.94);
+      color: #334155;
+    }
     .measurement-label {
       paint-order: stroke;
       stroke: #ffffff;
@@ -157,8 +221,48 @@ export class VellumMeasurementLayerElement extends LitElement {
   @property({ type: Number }) snapTolerancePx = 12;
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ attribute: false }) scale: MeasurementScale = { pixelsPerUnit: 10, unit: "mm" };
+  @property({ attribute: false }) referenceScale: MeasurementScale | null | undefined = undefined;
   @property({ attribute: false }) snapPreview: SnapTarget | null = null;
   @state() private activeSnap: SnapTarget | null = null;
+  private lastPointerPt: MeasurementPoint | null = null;
+  private pendingSnapChangeEmit = false;
+
+  private snapsEqual(a: SnapTarget | null, b: SnapTarget | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.kind === b.kind && a.x === b.x && a.y === b.y;
+  }
+
+  private emitSnapChange(): void {
+    this.dispatchEvent(
+      new CustomEvent("snap-change", {
+        detail: { snap: this.activeSnap },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("snapSegments") || changed.has("snapTolerancePx")) {
+      const next = this.lastPointerPt
+        ? snapPointToSegments(this.lastPointerPt, this.snapSegments, {
+            tolerancePx: this.snapTolerancePx,
+          })
+        : null;
+      if (!this.snapsEqual(this.activeSnap, next)) {
+        this.activeSnap = next;
+        this.pendingSnapChangeEmit = true;
+      }
+    }
+  }
+
+  protected override updated(): void {
+    if (this.pendingSnapChangeEmit) {
+      this.pendingSnapChangeEmit = false;
+      this.emitSnapChange();
+    }
+  }
 
   private handlePointerMove(e: PointerEvent): void {
     const svgEl = e.currentTarget as SVGSVGElement;
@@ -170,24 +274,28 @@ export class VellumMeasurementLayerElement extends LitElement {
       this.height,
     );
     if (!pt) return;
+    this.lastPointerPt = pt;
     this.activeSnap = snapPointToSegments(pt, this.snapSegments, {
       tolerancePx: this.snapTolerancePx,
     });
-    this.dispatchEvent(
-      new CustomEvent("snap-change", {
-        detail: { snap: this.activeSnap },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    this.emitSnapChange();
   }
 
   private handlePointerLeave(): void {
-    this.activeSnap = null;
+    this.lastPointerPt = null;
+    if (this.activeSnap !== null) {
+      this.activeSnap = null;
+      this.emitSnapChange();
+    }
   }
 
   render() {
+    const ui = getMessages(this.locale).ui;
     const snap = this.snapPreview ?? this.activeSnap;
+    const overlayLabel =
+      ui.measurementOverlayLabel ??
+      (this.locale === "ko" ? "측정 오버레이" : "Measurement Overlay");
+    const notice = resolveScaleNotice(this.measurements, this.referenceScale, this.locale);
     return html`
       ${
         snap
@@ -195,18 +303,23 @@ export class VellumMeasurementLayerElement extends LitElement {
           : null
       }
       <div class="scale-badge" data-scale-badge>
-        Scale: ${this.scale.pixelsPerUnit} px / ${this.scale.unit}
+        ${formatScaleBadgeText(this.scale, this.locale)}
       </div>
       <svg
         viewBox="0 0 ${this.width} ${this.height}"
         role="img"
-        aria-label="Measurement Overlay"
+        aria-label=${overlayLabel}
         @pointermove=${this.handlePointerMove}
         @pointerleave=${this.handlePointerLeave}
       >
-        ${renderMeasurementShapes(this.measurements)}
+        ${renderMeasurementShapes(this.measurements, notice.comparisonsById)}
         ${renderSnapIndicator(snap, this.locale)}
       </svg>
+      ${
+        notice.status && notice.text
+          ? html`<div class="scale-notice" role="status" data-scale-notice data-status=${notice.status}>${notice.text}</div>`
+          : null
+      }
     `;
   }
 }

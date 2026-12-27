@@ -1,3 +1,4 @@
+import type { MeasurementSegment, SnapTarget, SnapTargetKind } from "../measurement-snap.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -6,6 +7,14 @@ import type {
   RenderOptions,
 } from "../types.js";
 import { extractDxfSnapSegments } from "./dxf-advanced.js";
+import {
+  collectVisibleDxfSnapTargets,
+  type DxfVisibleLayerSelection,
+  extractVisibleDxfSnapSegments,
+  filterDxfByLayers,
+  normalizeVisibleLayerSet,
+  resolveVisibleDxfEntities,
+} from "./dxf-layers.js";
 import {
   type DxfEntity,
   type DxfLayerInfo,
@@ -17,23 +26,24 @@ import {
 } from "./dxf-parser.js";
 import { aciToHex } from "./dxf-tables.js";
 
-export type { DxfEntity, DxfLayerInfo, DxfPoint, ParsedDxfDocument };
-export { decodeDxfBytes, extractDxfSnapSegments, parseDxfDocument, parseDxfEntities };
+export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
+export {
+  collectVisibleDxfSnapTargets,
+  decodeDxfBytes,
+  extractDxfSnapSegments,
+  extractVisibleDxfSnapSegments,
+  filterDxfByLayers,
+  normalizeVisibleLayerSet,
+  parseDxfDocument,
+  parseDxfEntities,
+  resolveVisibleDxfEntities,
+};
 
 /** Returns sorted unique layer names present in a parsed DXF entity list. */
 export function extractDxfLayers(entities: readonly DxfEntity[]): string[] {
   const set = new Set<string>();
   for (const e of entities) set.add(e.layer ?? "0");
   return [...set].sort();
-}
-
-/** Filters DXF entities to only those belonging to `visibleLayers` (`null` shows all). */
-export function filterDxfByLayers(
-  entities: readonly DxfEntity[],
-  visibleLayers: ReadonlySet<string> | null,
-): DxfEntity[] {
-  if (!visibleLayers) return [...entities];
-  return entities.filter((e) => visibleLayers.has(e.layer ?? "0"));
 }
 
 const DXF_W = 800;
@@ -283,6 +293,21 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     this.visibleLayers = layers ? new Set(layers) : null;
   }
 
+  /** Returns entities belonging to currently visible layers (shared with rendering & snapping, #1244). */
+  getVisibleEntities(): DxfEntity[] {
+    return resolveVisibleDxfEntities(this.entities, this.visibleLayers);
+  }
+
+  /** Returns snap segments derived strictly from currently visible layers (#1244). */
+  getSnapSegments(): MeasurementSegment[] {
+    return extractVisibleDxfSnapSegments(this.entities, this.visibleLayers);
+  }
+
+  /** Returns endpoint/midpoint/intersection snap targets from visible layers only (#1244). */
+  getSnapTargets(kinds?: readonly SnapTargetKind[]): Omit<SnapTarget, "distance">[] {
+    return collectVisibleDxfSnapTargets(this.entities, this.visibleLayers, kinds);
+  }
+
   getUnsupportedEntities(): Record<string, number> {
     return { ...this.unsupportedEntities };
   }
@@ -330,7 +355,7 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const visible = filterDxfByLayers(this.entities, this.visibleLayers);
+    const visible = resolveVisibleDxfEntities(this.entities, this.visibleLayers);
     const bounds = computeDxfBounds(visible.length > 0 ? visible : this.entities);
     const pad = 40;
     const spanX = Math.max(1e-6, bounds.maxX - bounds.minX);
