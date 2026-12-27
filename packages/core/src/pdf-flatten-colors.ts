@@ -1,27 +1,23 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { appendPdfA3Attachments, type PdfA3AttachmentInput } from "./pdf-a3-names.js";
+import { imageBackdrops } from "./pdf-backdrop-index.js";
 import {
   buildClassicTrailer,
   conversionMetadata,
   readPdfForRewrite,
   xrefReference,
 } from "./pdf-classic-xref.js";
+import { PdfColorWork } from "./pdf-color-work.js";
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
-import { MAX_TOTAL_IMAGE_DECODED_BYTES, zlibInflateSync } from "./pdf-flate-inflate.js";
 import {
   collectContentStreamIds,
   convertStreamOperators,
-  detectImageBackdrop,
   rgbToCmykVals,
   rgbToGrayVal,
 } from "./pdf-flatten-bg.js";
-import {
-  decodeImagePixelsBounded,
-  type ImageDecodeBudget,
-  tryFlattenImageSmaskBounded,
-} from "./pdf-flatten-image.js";
+import { decodeImagePixelsBounded, tryFlattenImageSmaskBounded } from "./pdf-flatten-image.js";
 import { updateStreamLength } from "./pdf-name-entries.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
@@ -48,6 +44,7 @@ export interface PdfA3bConvertResult {
 
 function rebuildPdfWithTransform(
   pdfBytes: Uint8Array,
+  work: PdfColorWork | null,
   transform: (
     objNum: number,
     dict: string,
@@ -55,8 +52,10 @@ function rebuildPdfWithTransform(
     objMap: ReadonlyMap<number, ParsedIndirectObject>,
   ) => { dict: string; streamData: Uint8Array | null },
 ): Uint8Array {
+  work?.check("inputBytes", pdfBytes.byteLength);
   assertUnencryptedPdf(pdfBytes, "flatten/color-convert PDF");
   const { objects, fields } = readPdfForRewrite(pdfBytes);
+  work?.check("objects", objects.length);
   const rootObjNum = Number.parseInt(fields.get("Root") ?? "1", 10);
   const objMap = new Map<number, ParsedIndirectObject>();
   for (const obj of objects) objMap.set(obj.objectNumber, obj);
@@ -116,14 +115,16 @@ export function flattenPdfTransparency(pdfBytes: Uint8Array): {
 } {
   let flattenedCount = 0;
   const warnings: string[] = [];
-  const budget: ImageDecodeBudget = { remainingBytes: MAX_TOTAL_IMAGE_DECODED_BYTES };
-  const bytes = rebuildPdfWithTransform(pdfBytes, (id, dict, streamData, objMap) => {
+  const work = new PdfColorWork();
+  let backdrops: ReturnType<typeof imageBackdrops> | undefined;
+  const bytes = rebuildPdfWithTransform(pdfBytes, work, (id, dict, streamData, objMap) => {
     if (/\/SMask\s+\d+\s+\d+\s+R\b/.test(dict) && /\/Subtype\s*\/Image\b/.test(dict)) {
-      const bd = detectImageBackdrop(id, objMap);
+      backdrops ??= imageBackdrops(objMap, work);
+      const bd = backdrops(id);
       if (bd.kind === "unknown") {
         warnings.push(`Object ${id}: ${bd.reason}; /SMask kept intact.`);
       } else {
-        const flat = tryFlattenImageSmaskBounded(dict, streamData, objMap, bd.rgb, budget);
+        const flat = tryFlattenImageSmaskBounded(dict, streamData, objMap, bd.rgb, work);
         if (flat) {
           flattenedCount += 1;
           return flat;
@@ -154,7 +155,7 @@ function convertImageColorSpace(
   dict: string,
   streamData: Uint8Array,
   target: "grayscale" | "cmyk",
-  budget: ImageDecodeBudget,
+  budget: PdfColorWork,
 ): { dict: string; streamData: Uint8Array } | null {
   if (!/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) return null;
   const dec = decodeImagePixelsBounded(dict, streamData, budget);
@@ -187,6 +188,7 @@ function convertImageColorSpace(
 }
 
 function convertContentStreamColor(
+  work: PdfColorWork,
   id: number,
   dict: string,
   streamData: Uint8Array,
@@ -198,12 +200,12 @@ function convertContentStreamColor(
     warnings.push(`Object ${id}: stream filter ${filter} left unconverted.`);
     return { dict, streamData, converted: 0, unconverted: 1 };
   }
-  const raw = filter === "/FlateDecode" ? zlibInflateSync(streamData) : streamData;
-  if (!raw) {
+  const text = work.content(streamData, filter === "/FlateDecode");
+  if (text === null) {
     warnings.push(`Object ${id}: failed to inflate stream for color conversion.`);
     return { dict, streamData, converted: 0, unconverted: 1 };
   }
-  const conv = convertStreamOperators(decodeRawLatin1(raw), target);
+  const conv = convertStreamOperators(text, target, work);
   if (conv.count === 0) return { dict, streamData, converted: 0, unconverted: 0 };
   const encoded = encodeRawLatin1(conv.text);
   return {
@@ -220,7 +222,7 @@ function convertImageEntry(
   streamData: Uint8Array,
   target: "grayscale" | "cmyk",
   warnings: string[],
-  budget: ImageDecodeBudget,
+  budget: PdfColorWork,
 ): { dict: string; streamData: Uint8Array; converted: number; unconverted: number } {
   if (/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
     return { dict, streamData, converted: 0, unconverted: 0 };
@@ -258,11 +260,11 @@ export function convertPdfColorSpace(
   let convertedOperatorCount = 0;
   let unconvertedCount = 0;
   const warnings: string[] = [];
-  const budget: ImageDecodeBudget = { remainingBytes: MAX_TOTAL_IMAGE_DECODED_BYTES };
   let contentStreamIds: Set<number> | null = null;
 
-  const bytes = rebuildPdfWithTransform(pdfBytes, (id, dict, streamData, objMap) => {
-    if (!contentStreamIds) contentStreamIds = collectContentStreamIds(objMap);
+  const work = new PdfColorWork();
+  const bytes = rebuildPdfWithTransform(pdfBytes, work, (id, dict, streamData, objMap) => {
+    if (!contentStreamIds) contentStreamIds = collectContentStreamIds(objMap, work);
     if (/\/ShadingType\s+\d+\b/.test(dict) && !/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
       unconvertedCount += 1;
       warnings.push(`Object ${id}: shading (gradient) left unconverted.`);
@@ -270,9 +272,9 @@ export function convertPdfColorSpace(
     }
     if (!streamData) return { dict, streamData };
     const res = /\/Subtype\s*\/Image\b/.test(dict)
-      ? convertImageEntry(id, dict, streamData, target, warnings, budget)
+      ? convertImageEntry(id, dict, streamData, target, warnings, work)
       : contentStreamIds.has(id)
-        ? convertContentStreamColor(id, dict, streamData, target, warnings)
+        ? convertContentStreamColor(work, id, dict, streamData, target, warnings)
         : null;
     if (!res) return { dict, streamData };
     convertedOperatorCount += res.converted;
@@ -292,7 +294,7 @@ export function convertToPdfA3b(
 ): PdfA3bConvertResult {
   const base = convertToPdfA2b(pdfBytes, options);
   const attachments = options.attachments ?? [];
-  const upgraded = rebuildPdfWithTransform(base.bytes, (id, dict, streamData) => {
+  const upgraded = rebuildPdfWithTransform(base.bytes, null, (id, dict, streamData) => {
     if (id === base.metadataObjectNumber && streamData) {
       const xml = decodeRawLatin1(streamData)
         .replace('pdfaid:part="2"', 'pdfaid:part="3"')
