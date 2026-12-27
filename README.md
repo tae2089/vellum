@@ -6,7 +6,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 
 - **Core Engine**: Prebuilt PDFium WASM (`pdfium.js` + `pdfium.wasm`, PDFium 162) paired with Rust (`crates/vellum-core`, `crates/vellum-wasm` → `vellum_core.mjs` + `vellum_core.wasm`).
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
-- **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and thin framework wrappers (`@vellum/react`, `@vellum/vue`).
+- **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and generated wrappers for React, Vue, Angular and Svelte. See the [component API](docs/viewer-reference.md) and [migration guide](docs/wrapper-migration.md).
 
 ## Key Features (Phases 1–26)
 
@@ -56,7 +56,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 
 ### Workspace options
 
-Import `@vellum/ui/workspace` to register both elements. Use the named `VellumWorkspace` component from `@vellum/react/workspace` or `@vellum/vue/workspace` in a framework. Each wrapper exposes `getElement()` through its component ref.
+Import `@vellum/ui/workspace` to register both elements. Use the named `VellumWorkspace` component from `@vellum/react/workspace`, `@vellum/vue/workspace`, `@vellum/angular/workspace` or `@vellum/svelte/workspace` in a framework. Each wrapper exposes `getElement()` through its component ref.
 
 Both panes inherit the workspace's viewer options before opening a tab, including when the secondary pane is recreated. The document size limit applies to each load and the memory budget to each pane. Replace arrays when updating options. After changing workspace properties, await `workspace.updateComplete` before calling a child viewer directly.
 
@@ -125,9 +125,13 @@ import { VellumViewer } from "@vellum/vue";
 </template>
 ```
 
+### Angular and Svelte
+
+Import the named `VellumViewer` from `@vellum/angular` or `@vellum/svelte`. Angular uses the standalone selector `ng-vellum-viewer`. Svelte 5 binds a handle with `bind:this`. See [examples for both components](docs/viewer-reference.md).
+
 ### Viewer options
 
-Use these properties on `<vellum-viewer>` or pass the same names as React and Vue props. Supply lists as arrays in JavaScript and comma-separated values in HTML attributes. Replace an array to change it. Set options before assigning `src` or calling `loadDocument()`.
+Use these properties on `<vellum-viewer>` or pass the same names as wrapper inputs. Supply lists as arrays in JavaScript and comma-separated values in HTML attributes. Replace an array to change it. Set options before assigning `src` or calling `loadDocument()`.
 
 | Property and HTML attribute                             | When it applies       | Behavior when omitted and when set                                                                                                                                                                                                                     |
 | ------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -150,7 +154,7 @@ Use these properties on `<vellum-viewer>` or pass the same names as React and Vu
 
 ### Local diagnostic summaries
 
-Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", handleSummary)`, React's `onDiagnostic` or Vue’s `@diagnostic`. The DOM event stays on that viewer. Its `detail` and both wrapper callbacks provide a `VellumDiagnosticSummary` containing just `code`, the SDK's default localized `message` and `locale` (`ko` or `en`). Unrecognized errors use `UNKNOWN`. The existing `viewer-error`, `onError` and `@error` paths still deliver the original message and may include document data.
+Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", handleSummary)`, React's `onDiagnostic` or Vue’s `@diagnostic`. The DOM event stays on that viewer. All wrappers receive the original CustomEvent. Its `detail` provides a `VellumDiagnosticSummary` containing just `code`, the SDK's default localized `message` and `locale` (`ko` or `en`). Unrecognized errors use `UNKNOWN`. The existing `viewer-error`, `onError` and `@error` paths expose the original message in `event.detail.message`, which may include document data.
 
 Add `?diagnostics=1` to either demo URL to try two independent viewers. Open an empty file to trigger a summary. The examples keep the latest summary and count in local component state and do not send diagnostics anywhere.
 
@@ -198,6 +202,8 @@ or account for missing font glyphs.
 | `@vellum/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
 | `@vellum/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
 | `@vellum/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
+| `@vellum/angular`    | Standalone Angular 21 and 22 components                                                                                                                                     |
+| `@vellum/svelte`     | Svelte 5 components                                                                                                                                                         |
 | `@vellum/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
 
 ## Host Security Headers (`SharedArrayBuffer` — Optional)

@@ -8,7 +8,7 @@
 
 - **1차 목표**: 개인 오픈소스(MIT) 멀티 프레임워크 웹 문서 뷰어 SDK **Vellum**.
 - **우선순위**: 공개 저장소 기반으로 실용적인 사용성과 빠른 검증을 우선하며, GitHub Actions 무료 CI 한도를 고려해 경량·명확한 검증 파이프라인을 유지합니다.
-- **확장성**: 패키지 경계(`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`)와 공개 API 인터페이스를 깔끔하게 유지합니다.
+- **확장성**: 패키지 경계(`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`, `@vellum/angular`, `@vellum/svelte`)와 공개 API 인터페이스를 깔끔하게 유지합니다.
 
 ---
 
@@ -118,7 +118,7 @@
 
 ### React·Vue 데모 로그와 문서 정보 전달 확인 (#1377)
 
-기본 데모는 로드 성공과 오류 상태만 콘솔에 기록합니다. 호스트의 `onDocumentLoad`는 기존 `DocumentInfo`를 그대로 받습니다.
+기본 데모는 로드 성공과 오류 상태만 콘솔에 기록합니다. 호스트의 `onDocumentLoad`는 원본 CustomEvent를 받으며 `event.detail`에서 DocumentInfo를 읽습니다.
 
 1. `pnpm build:all`로 두 데모를 빌드합니다.
 2. `pnpm exec playwright test tests/e2e/demo-logs.spec.ts tests/e2e/host-document-info.spec.ts`로 개발 서버에서 기본 출력과 호스트 콜백을 확인합니다.
@@ -334,3 +334,9 @@ pnpm exec playwright test tests/e2e/pdf-lossless.spec.ts
 cargo test -p vellum-core --test annotation_history_parity
 pnpm exec playwright test tests/e2e/annotation-history-parity.spec.ts
 ```
+
+## 래퍼 개발
+
+공개 선언은 `packages/viewer-contract/src`에서 수정하고 `pnpm generate`로 반영합니다. 네 프레임워크의 src 전체와 UI의 generated 디렉터리 및 두 공개 진입점은 생성기가 관리합니다. 생명주기 변경은 `tools/wrapper-generator`의 해당 템플릿에 적용합니다. `pnpm verify`가 생성 결과와 공개 타입을 대조합니다.
+
+`pnpm build:all` 후 `node tests/hosts/serve.mjs angular22 dev`로 개발 서버를 실행합니다. `preview`를 지정하면 배포 빌드를 서비스합니다. 대상 목록은 `tests/hosts/targets.mjs`에 있으며 주소와 포트는 예를 들어 `VELLUM_HOST_ANGULAR22_ADDRESS`와 `VELLUM_HOST_ANGULAR22_PORT`로 설정합니다. Viewer는 루트, Workspace는 `/workspace.html`에서 확인합니다.
