@@ -249,6 +249,19 @@ function formatFractionOperand(nodes: OmmlNode[]): string {
   return only?.kind === "nary" || hasTopLevelOperator(s) ? `(${s})` : s;
 }
 
+const SUPERSCRIPT_FROM = "0123456789+-−=()abcdefghijklmnoprstuvwxyz";
+const SUPERSCRIPT_TO = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ";
+
+/** A degree on the baseline reads as a factor (`3√x`), so raise it or name it (#2650). */
+function formatRadicalNode(node: Extract<OmmlNode, { kind: "radical" }>): string {
+  const body = formatOmmlToPlainText(node.body);
+  const degree = node.degree ? formatOmmlToPlainText(node.degree).trim() : "";
+  const raised: (string | undefined)[] = [...degree].map(
+    (ch) => SUPERSCRIPT_TO[SUPERSCRIPT_FROM.indexOf(ch)],
+  );
+  return raised.includes(undefined) ? `root(${degree},${body})` : `${raised.join("")}√(${body})`;
+}
+
 /** Converts parsed OMML nodes into a human-readable linear text representation preserving structure. */
 export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
   return nodes
@@ -264,10 +277,8 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
           return `${formatOmmlToPlainText(node.base)}_${formatScriptArg(node.subscript)}`;
         case "subSup":
           return `${formatOmmlToPlainText(node.base)}_${formatScriptArg(node.subscript)}^${formatScriptArg(node.exponent)}`;
-        case "radical": {
-          const deg = node.degree ? `${formatOmmlToPlainText(node.degree)}` : "";
-          return `${deg}√(${formatOmmlToPlainText(node.body)})`;
-        }
+        case "radical":
+          return formatRadicalNode(node);
         case "delimiter":
           return formatDelimiterNode(node);
         case "nary":
