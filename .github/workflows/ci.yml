@@ -16,12 +16,15 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify workflow pinning and checkout settings (#1208)
+        run: node scripts/check-workflows.mjs
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -36,12 +39,34 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-emscripten
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Setup Emscripten
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Run mechanical verification
         run: pnpm verify
+
+      - name: Build Dual-WASM artifacts (#1272)
+        run: bash native/build-wasm.sh
+
+      - name: Sync RHWP WASM assets (#1272)
+        run: pnpm sync:rhwp
+
+      - name: Verify package files and WASM runtime assets (#856, #1272)
+        run: node scripts/verify-package-files.mjs
+
+      - name: Generate and verify WASM asset manifest (#857, #1272)
+        run: |
+          OUT_FILE="$RUNNER_TEMP/asset-manifest.json"
+          trap 'rm -f "$OUT_FILE"' EXIT
+          node scripts/generate-asset-manifest.mjs --out "$OUT_FILE"
+
+      - name: Verify E2E fixtures manifest (#858, #1272)
+        run: node scripts/verify-fixtures-manifest.mjs

@@ -1,5 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isValidIsoDate } from "./check-audit-exceptions.mjs";
 
 export const AUDIT_STATUS = Object.freeze({
   passed: "passed",
@@ -9,6 +11,11 @@ export const AUDIT_STATUS = Object.freeze({
 });
 
 export const REQUIRED_AUDIT_CHECKS = Object.freeze(["js-audit", "rust-audit"]);
+
+const SEVERITY_ORDER = Object.freeze(["info", "low", "moderate", "high", "critical"]);
+const SEVERITY_RANK = Object.freeze(
+  Object.fromEntries(SEVERITY_ORDER.map((level, index) => [level, index])),
+);
 
 const VALID_STATUSES = new Set(Object.values(AUDIT_STATUS));
 
@@ -39,23 +46,122 @@ function parseJsonSafe(rawText) {
   }
 }
 
-/**
- * Classifies a pnpm audit (`--audit-level=high --json`) run outcome into a canonical status.
- */
-export function classifyPnpmAuditResult({ executed, exitCode, stdout = "", parseError = false }) {
-  if (!executed) return AUDIT_STATUS.notRun;
-  if (parseError) return AUDIT_STATUS.error;
-  if (exitCode === 0) return AUDIT_STATUS.passed;
+function getSeverityRank(level) {
+  if (typeof level !== "string") return -1;
+  const normalized = level.trim().toLowerCase();
+  return Object.hasOwn(SEVERITY_RANK, normalized) ? SEVERITY_RANK[normalized] : -1;
+}
 
-  const parsed = parseJsonSafe(stdout);
-  if (!parsed.ok || parsed.data?.error) {
-    return AUDIT_STATUS.error;
+function readNonEmptyString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function getValidNpmExceptionId(entry, refDate) {
+  if (!entry || typeof entry !== "object") return "";
+  if (
+    String(entry.ecosystem ?? "")
+      .trim()
+      .toLowerCase() !== "npm"
+  ) {
+    return "";
   }
-  const vulns = parsed.data?.metadata?.vulnerabilities;
-  if (vulns && (Number(vulns.high) > 0 || Number(vulns.critical) > 0)) {
+  const id = readNonEmptyString(entry.id);
+  const ownerRole = readNonEmptyString(entry.ownerRole);
+  const approvalRef = readNonEmptyString(entry.approvalRef);
+  const expiry = readNonEmptyString(entry.reviewExpiresAt);
+  if (!id || !ownerRole || !approvalRef || !isValidIsoDate(expiry)) return "";
+  return expiry > refDate ? id : "";
+}
+
+/**
+ * Returns npm exception IDs from `scripts/audit-exceptions.json` that have complete
+ * metadata and an unexpired review date strictly after `referenceDate` (#1105, #1407).
+ */
+export function getValidNpmExceptionIds(registryExceptions = [], referenceDate) {
+  const valid = new Set();
+  const refDate =
+    typeof referenceDate === "string" && isValidIsoDate(referenceDate)
+      ? referenceDate
+      : new Date().toISOString().slice(0, 10);
+
+  for (const entry of registryExceptions) {
+    const id = getValidNpmExceptionId(entry, refDate);
+    if (id) valid.add(id);
+  }
+  return valid;
+}
+
+function isAdvisoryExcepted(advisory, validIds) {
+  if (!advisory || typeof advisory !== "object" || validIds.size === 0) return false;
+  const candidates = [];
+  if (typeof advisory.github_advisory_id === "string") {
+    candidates.push(advisory.github_advisory_id.trim());
+  }
+  if (Array.isArray(advisory.cves)) {
+    for (const cve of advisory.cves) {
+      if (typeof cve === "string") candidates.push(cve.trim());
+    }
+  }
+  if (advisory.id !== undefined && advisory.id !== null) {
+    candidates.push(String(advisory.id).trim());
+  }
+  return candidates.some((id) => id.length > 0 && validIds.has(id));
+}
+
+function hasCountAtOrAbove(vulns, minRank) {
+  if (!vulns || typeof vulns !== "object") return false;
+  for (const level of SEVERITY_ORDER) {
+    if (SEVERITY_RANK[level] < minRank) continue;
+    if (Number(vulns[level]) > 0) return true;
+  }
+  return false;
+}
+
+function evaluatePnpmPayload(data, exitCode, minSeverity, registryExceptions, referenceDate) {
+  if (data?.error) return AUDIT_STATUS.error;
+
+  const minRank = getSeverityRank(minSeverity) >= 0 ? getSeverityRank(minSeverity) : 3;
+  const advisories = data?.advisories;
+  if (advisories && typeof advisories === "object" && !Array.isArray(advisories)) {
+    const entries = Object.values(advisories);
+    const aboveThreshold = entries.filter((adv) => getSeverityRank(adv?.severity) >= minRank);
+    if (aboveThreshold.length > 0) {
+      const validIds = getValidNpmExceptionIds(registryExceptions, referenceDate);
+      const hasUnexcepted = aboveThreshold.some((adv) => !isAdvisoryExcepted(adv, validIds));
+      return hasUnexcepted ? AUDIT_STATUS.policyFailed : AUDIT_STATUS.passed;
+    }
+  }
+
+  if (hasCountAtOrAbove(data?.metadata?.vulnerabilities, minRank)) {
     return AUDIT_STATUS.policyFailed;
   }
-  return AUDIT_STATUS.error;
+  return exitCode === 0 ? AUDIT_STATUS.passed : AUDIT_STATUS.error;
+}
+
+/**
+ * Classifies a pnpm audit (`--audit-level=<level> --json`) run outcome into a canonical status.
+ * Exceptions are allowed strictly via unexpired npm entries from `scripts/audit-exceptions.json`.
+ */
+export function classifyPnpmAuditResult({
+  executed,
+  exitCode,
+  stdout = "",
+  parseError = false,
+  minSeverity = "high",
+  registryExceptions = [],
+  referenceDate,
+}) {
+  if (!executed) return AUDIT_STATUS.notRun;
+  if (parseError) return AUDIT_STATUS.error;
+
+  const hasStdout = typeof stdout === "string" && stdout.trim().length > 0;
+  if (!hasStdout) {
+    return exitCode === 0 ? AUDIT_STATUS.passed : AUDIT_STATUS.error;
+  }
+  const parsed = parseJsonSafe(stdout);
+  if (!parsed.ok) return AUDIT_STATUS.error;
+
+  return evaluatePnpmPayload(parsed.data, exitCode, minSeverity, registryExceptions, referenceDate);
 }
 
 /**
@@ -101,9 +207,7 @@ export function buildAuditSummary(results = [], options = {}) {
   const provided = new Map();
   for (const entry of results) {
     if (!entry || typeof entry.name !== "string" || !entry.name.trim()) continue;
-    const name = entry.name.trim();
-    const status = normalizeStatus(entry.status);
-    provided.set(name, status);
+    provided.set(entry.name.trim(), normalizeStatus(entry.status));
   }
 
   const orderedNames = [...new Set([...requiredChecks, ...provided.keys()])];
@@ -119,11 +223,9 @@ export function buildAuditSummary(results = [], options = {}) {
 
   const requiredPassed = requiredChecks.every((name) => provided.get(name) === AUDIT_STATUS.passed);
   const allChecksPassed = checks.every((check) => check.status === AUDIT_STATUS.passed);
-  const overall = requiredPassed && allChecksPassed ? "passed" : "failed";
-
   return {
     schemaVersion: 1,
-    overall,
+    overall: requiredPassed && allChecksPassed ? "passed" : "failed",
     checks,
   };
 }
@@ -163,7 +265,13 @@ function readFileSafe(filePath) {
   return readFileSync(filePath, "utf8");
 }
 
-function resolveCheckFromArgs(argv, prefix, classifier) {
+function loadRegistryExceptions(registryPath) {
+  if (!registryPath || !existsSync(registryPath)) return [];
+  const parsed = parseJsonSafe(readFileSafe(registryPath));
+  return parsed.ok && Array.isArray(parsed.data?.exceptions) ? parsed.data.exceptions : [];
+}
+
+function resolveCheckFromArgs(argv, prefix, classifier, extraOptions = {}) {
   const explicitStatus = readArgValue(argv, `--${prefix}-status`);
   if (explicitStatus !== undefined) {
     return normalizeStatus(explicitStatus);
@@ -174,14 +282,26 @@ function resolveCheckFromArgs(argv, prefix, classifier) {
   if (!executed || exitCode === null) {
     return AUDIT_STATUS.notRun;
   }
-  const filePath = readArgValue(argv, `--${prefix}-file`);
-  const stdout = readFileSafe(filePath);
-  return classifier({ executed, exitCode, stdout });
+  const stdout = readFileSafe(readArgValue(argv, `--${prefix}-file`));
+  return classifier({ executed, exitCode, stdout, ...extraOptions });
 }
 
 function runCli(argv) {
+  const minSeverity = readArgValue(argv, "--min-severity") ?? "high";
+  const registryPath =
+    readArgValue(argv, "--registry") ?? join(process.cwd(), "scripts/audit-exceptions.json");
+  const referenceDate = readArgValue(argv, "--date") ?? new Date().toISOString().slice(0, 10);
+  const registryExceptions = loadRegistryExceptions(registryPath);
+
   const results = [
-    { name: "js-audit", status: resolveCheckFromArgs(argv, "js", classifyPnpmAuditResult) },
+    {
+      name: "js-audit",
+      status: resolveCheckFromArgs(argv, "js", classifyPnpmAuditResult, {
+        minSeverity,
+        registryExceptions,
+        referenceDate,
+      }),
+    },
     { name: "rust-audit", status: resolveCheckFromArgs(argv, "rust", classifyCargoAuditResult) },
   ];
 
@@ -198,17 +318,13 @@ function runCli(argv) {
   const summary = buildAuditSummary(results);
   const markdown = formatAuditSummaryMarkdown(summary);
   const outPath = readArgValue(argv, "--out");
-  if (outPath) {
-    writeFileSync(outPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
-  }
+  if (outPath) writeFileSync(outPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
   if (argv.includes("--step-summary") && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`, "utf8");
   }
-  if (argv.includes("--json")) {
-    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  } else {
-    process.stdout.write(markdown);
-  }
+  process.stdout.write(
+    argv.includes("--json") ? `${JSON.stringify(summary, null, 2)}\n` : markdown,
+  );
   process.exit(summary.overall === "passed" ? 0 : 1);
 }
 
