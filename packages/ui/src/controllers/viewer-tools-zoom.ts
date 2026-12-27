@@ -10,6 +10,13 @@ import { computeVisiblePageNumber } from "./viewport-scroll.js";
 
 const readers = new WeakMap<ViewportRenderController, AbortController>();
 
+// A delayed initial metadata read must still deliver attachments after a merge.
+const obsoleteLayers = new WeakSet<AbortController>();
+export function invalidateInitialLayers(renderer: ViewportRenderController) {
+  const reader = readers.get(renderer);
+  if (reader) obsoleteLayers.add(reader);
+}
+
 export function cancelPdfMetadata(renderer: ViewportRenderController): void {
   readers.get(renderer)?.abort();
   readers.delete(renderer);
@@ -39,7 +46,10 @@ export async function extractPdfToolsMetadata(
       });
       result = await openPdfMetadataInWorker(snapshot, options);
     }
-    if (result && result !== "encrypted" && !reader.signal.aborted) patch(result);
+    if (result && result !== "encrypted" && !reader.signal.aborted) {
+      if (obsoleteLayers.has(reader)) patch({ pdfAttachments: result.pdfAttachments });
+      else patch(result);
+    }
   } catch (error) {
     if (!reader.signal.aborted) report(error);
   }
