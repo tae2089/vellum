@@ -263,6 +263,12 @@ async function openFile(file: File) {
 ## 8. 보안 · 공급망 · 검증 스크립트 운영 (#816, #819, #836, #856–#858, #953, #977–#978, #992–#993, #1002)
 
 - **CI 액션 고정 & 의존성 감사 (`#953`, `#1002`, `#816`)**: `.github/workflows/ci.yml`과 `.github/workflows/security-audit.yml`의 외부 액션은 커밋 해시로 고정하고 `persist-credentials: false`를 유지합니다. Dependabot(`.github/dependabot.yml`)이 npm·Cargo·Actions를 주간 점검하며, `security-audit.yml`이 `pnpm audit`·`cargo audit`·`tests/e2e/security-regressions.spec.ts`를 자동 실행합니다.
+- **감사 예외 수명 주기 관리 (`#1105`)**: 활성 예외(`.cargo/audit.toml`의 `[advisories].ignore`, npm `auditConfig.ignoreCves`/`ignoreGhsas`)는 `scripts/audit-exceptions.json`에 `ecosystem`, `id`, `ownerRole`, `approvalRef`, `reviewExpiresAt`(`YYYY-MM-DD`)를 기록합니다. `node scripts/check-audit-exceptions.mjs`가 활성 목록과 메타데이터를 교차 검증하며, 메타데이터 누락·고아 항목·기한 누락·당일 도래(`due_today`)·만료(`expired`)가 있으면 **재검토 필요**로 표시하고 종료 코드 `1`로 실패시킵니다(기한 자동 연장 금지).
+  - **예외 해제**: 의존성 패치로 권고가 해소되면 활성 ignore 목록과 `scripts/audit-exceptions.json`에서 함께 삭제하고 PR에서 `node scripts/check-audit-exceptions.mjs` 통과를 확인합니다.
+  - **재승인 절차**: 기한이 도래하거나 만료된 예외는 담당 역할이 최신 영향 범위를 비공개로 재검토한 뒤, 새 승인 참조(PR/이슈)와 제한된 새 `reviewExpiresAt`을 PR로 갱신합니다. 공개 로그·`audit-exceptions.json`·CI 요약에는 내부 판단 메모나 세부 분석 원문을 남기지 않습니다.
+- **보안 감사 요약 상태 구분 (`#1106`)**: `node scripts/security-audit-summary.mjs`는 `js-audit`과 `rust-audit`(및 실행 시 `audit-exceptions`)를 각각 `passed`(완료), `policy_failed`(정책 기준 미충족), `error`(실행 오류), `not_run`(미실행)으로 구분합니다. 한 검사에 오류가 나도 나머지 검사의 실행 여부가 요약에 남으며, 필수 검사 결과가 없거나 하나라도 `passed`가 아니면 전체 결과는 `FAILED`로 판정합니다. 공개 요약은 검사 이름·상태·다음 조치만 출력하고 원문 보고서는 임시 파일로만 처리한 뒤 삭제합니다.
+- **신규 의존성 도입 유예 & 긴급 보안 패치 예외 (`#1274`)**: `pnpm-workspace.yaml`의 `minimumReleaseAge: 10080`(7일, `minimumReleaseAgeStrict: true`)과 `.github/dependabot.yml`의 `cooldown.default-days: 7`(github-actions·npm·cargo)로 동일 기준의 7일 유예를 적용합니다.
+  - **긴급 보안 패치 예외 절차**: Dependabot **보안 업데이트**는 기본적으로 유예 기간을 우회합니다. pnpm에서 즉시 검증된 보안 패치 버전을 반영해야 할 때는 전역 설정을 끄지 말고, `pnpm-workspace.yaml`의 `minimumReleaseAgeExclude`에 권고 대상 패키지의 **정확한 버전**(`pkg@x.y.z`)만 PR로 추가합니다(와일드카드 금지). 권고 참조·승인자·7일 경과 후 제거 이슈를 PR에 기록하고, 유예 기간이 지나면 항목을 삭제합니다. 로컬 긴급 검증에 한해 `pnpm --config.minimumReleaseAge=0`을 1회성으로 사용할 수 있으나 잠금 파일 변경 PR에는 근거를 남깁니다.
 - **로컬 보안 E2E 실행 (`#816`)**: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium`
 - **경계 검사 로그 (`#836`)**: `pnpm verify:boundaries`는 규칙 이름, 저장소 상대 경로, 줄 번호만 출력하며 원본 소스 줄을 로그에 남기지 않습니다.
 - **PR 캡처 개인정보 점검 (`#819`)**: 합성 문서만 사용하고 업로드 전 전체 화면·영상 전 구간에 PII/토큰/내부 경로가 없는지 확인하세요. 불확실하면 업로드하지 않고 합성 데이터로 재촬영합니다.
