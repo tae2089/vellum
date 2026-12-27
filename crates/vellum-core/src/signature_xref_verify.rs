@@ -7,6 +7,7 @@ use super::{find_subslice, is_ws, parse_uint};
 use crate::zlib_inflate::{unfilter_png_predictor, zlib_inflate};
 
 const MAX_XREF_INFLATE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_XREF_ENTRIES: usize = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum XrefVerifyStatus {
@@ -22,33 +23,13 @@ pub(super) struct XrefTableEntry {
     pub(super) in_use: bool,
 }
 
-fn find_last_trailer_root(pdf: &[u8]) -> Option<Vec<u8>> {
-    let mut last_root = None;
-    let mut from = 0;
-    while let Some(pos) = find_subslice(pdf, b"trailer", from) {
-        let after = skip_ws(pdf, pos + 7);
-        if pdf[after..].starts_with(b"<<") {
-            let slice_end = (after + 4096).min(pdf.len());
-            if let Some(root_pos) = find_subslice(&pdf[after..slice_end], b"/Root", 0) {
-                let mut r = skip_ws(pdf, after + root_pos + 5);
-                if let Some((_, i1)) = parse_uint(pdf, r) {
-                    let i2 = skip_ws(pdf, i1);
-                    if let Some((_, i3)) = parse_uint(pdf, i2) {
-                        let i4 = skip_ws(pdf, i3);
-                        if pdf.get(i4) == Some(&b'R') {
-                            r = i4 + 1;
-                            last_root = Some(pdf[after + root_pos + 5..r].trim_ascii().to_vec());
-                        }
-                    }
-                }
-            }
-        }
-        from = pos + 7;
-    }
-    last_root
+enum ClassicXrefParse {
+    Entries(Vec<XrefTableEntry>),
+    LimitExceeded,
+    Malformed,
 }
 
-fn parse_classic_xref_entries(gap: &[u8]) -> Option<Vec<XrefTableEntry>> {
+fn parse_classic_xref_entries(gap: &[u8]) -> ClassicXrefParse {
     let mut entries = Vec::new();
     let mut from = 0;
     while let Some(pos) = find_subslice(gap, b"xref", from) {
@@ -63,21 +44,37 @@ fn parse_classic_xref_entries(gap: &[u8]) -> Option<Vec<XrefTableEntry>> {
             && !gap[i..].starts_with(b"trailer")
             && !gap[i..].starts_with(b"startxref")
         {
-            let (start_id, i1) = parse_uint(gap, i)?;
+            let Some((start_id, i1)) = parse_uint(gap, i) else {
+                return ClassicXrefParse::Malformed;
+            };
             let i2 = skip_ws(gap, i1);
-            let (count, i3) = parse_uint(gap, i2)?;
+            let Some((count, i3)) = parse_uint(gap, i2) else {
+                return ClassicXrefParse::Malformed;
+            };
+            if entries.len().saturating_add(count as usize) > MAX_XREF_ENTRIES {
+                return ClassicXrefParse::LimitExceeded;
+            }
             i = skip_ws(gap, i3);
             for offset_idx in 0..count {
-                let (off, a1) = parse_uint(gap, i)?;
+                let Some((off, a1)) = parse_uint(gap, i) else {
+                    return ClassicXrefParse::Malformed;
+                };
                 let a2 = skip_ws(gap, a1);
-                let (_gen, a3) = parse_uint(gap, a2)?;
+                let Some((_gen, a3)) = parse_uint(gap, a2) else {
+                    return ClassicXrefParse::Malformed;
+                };
                 let a4 = skip_ws(gap, a3);
-                let flag = *gap.get(a4)?;
+                let Some(&flag) = gap.get(a4) else {
+                    return ClassicXrefParse::Malformed;
+                };
                 if flag != b'n' && flag != b'f' {
-                    return None;
+                    return ClassicXrefParse::Malformed;
                 }
+                let Some(obj_num) = start_id.checked_add(offset_idx) else {
+                    return ClassicXrefParse::Malformed;
+                };
                 entries.push(XrefTableEntry {
-                    obj_num: start_id.checked_add(offset_idx)?,
+                    obj_num,
                     offset: off as usize,
                     in_use: flag == b'n',
                 });
@@ -86,11 +83,11 @@ fn parse_classic_xref_entries(gap: &[u8]) -> Option<Vec<XrefTableEntry>> {
         }
         from = i;
     }
-    Some(entries)
+    ClassicXrefParse::Entries(entries)
 }
 
-fn has_tampered_trailer_root(prev_pdf: &[u8], gap: &[u8]) -> bool {
-    let Some(prev_root) = find_last_trailer_root(prev_pdf) else {
+fn has_tampered_trailer_root(prev_root: Option<&[u8]>, gap: &[u8]) -> bool {
+    let Some(prev_root) = prev_root else {
         return false;
     };
     let mut from = 0;
@@ -106,7 +103,7 @@ fn has_tampered_trailer_root(prev_pdf: &[u8], gap: &[u8]) -> bool {
                         let i4 = skip_ws(gap, i3);
                         if gap.get(i4) == Some(&b'R') {
                             let cur_root = gap[start..=i4].trim_ascii();
-                            if cur_root != prev_root.as_slice() {
+                            if cur_root != prev_root {
                                 return true;
                             }
                         }
@@ -206,8 +203,13 @@ fn verify_xref_stream_entries(
         return XrefVerifyStatus::Unverifiable;
     }
     let mut cursor = 0usize;
+    let mut checked_rows = 0usize;
     let (pair_chunks, _) = index.as_chunks::<2>();
     for &[start_id, count] in pair_chunks {
+        if checked_rows.saturating_add(count as usize) > MAX_XREF_ENTRIES {
+            return XrefVerifyStatus::Unverifiable;
+        }
+        checked_rows = checked_rows.saturating_add(count as usize);
         for i in 0..count {
             let Some(row) = decoded.get(cursor..cursor + row_len) else {
                 return XrefVerifyStatus::Unverifiable;
@@ -295,30 +297,33 @@ fn verify_single_xref_stream(
 
 /// Validates incremental xref tables, trailer `/Root`, and `/XRef` streams (including
 /// `/FlateDecode` + PNG predictor streams) while keeping unverified streams distinct (#859, #956).
+/// Reuses the cached `prev_root` from `PrevObjectIndex` to avoid re-scanning `prev_pdf` (#1278).
 pub(super) fn verify_increment_xref_integrity(
-    prev_pdf: &[u8],
+    prev_len: usize,
+    prev_root: Option<&[u8]>,
     gap: &[u8],
     parsed: &ParsedIncrement<'_>,
 ) -> XrefVerifyStatus {
-    if has_tampered_trailer_root(prev_pdf, gap) {
+    if has_tampered_trailer_root(prev_root, gap) {
         return XrefVerifyStatus::Tampered;
     }
-    let Some(xref_entries) = parse_classic_xref_entries(gap) else {
-        return XrefVerifyStatus::Tampered;
+    let xref_entries = match parse_classic_xref_entries(gap) {
+        ClassicXrefParse::Entries(entries) => entries,
+        ClassicXrefParse::LimitExceeded => return XrefVerifyStatus::Unverifiable,
+        ClassicXrefParse::Malformed => return XrefVerifyStatus::Tampered,
     };
     let allowed_offsets: HashMap<u32, usize> = parsed
         .objects
         .iter()
-        .map(|&(id, rel_off, _)| (id, prev_pdf.len() + rel_off))
+        .map(|&(id, rel_off, _)| (id, prev_len + rel_off))
         .collect();
-    let prev_root = find_last_trailer_root(prev_pdf);
 
     for entry in xref_entries {
         if entry.obj_num == 0 {
             continue;
         }
         if !entry.in_use
-            || entry.offset < prev_pdf.len()
+            || entry.offset < prev_len
             || allowed_offsets.get(&entry.obj_num) != Some(&entry.offset)
         {
             return XrefVerifyStatus::Tampered;
@@ -333,9 +338,9 @@ pub(super) fn verify_increment_xref_integrity(
                 body,
                 &entries,
                 stream_start,
-                prev_root.as_deref(),
+                prev_root,
                 &allowed_offsets,
-                prev_pdf.len(),
+                prev_len,
             );
             if status != XrefVerifyStatus::Valid {
                 return status;
