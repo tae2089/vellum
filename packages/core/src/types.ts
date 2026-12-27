@@ -271,6 +271,7 @@ export interface DocumentAdapter {
   ): Promise<number>;
   getPageText?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageTextContent>;
   search?(query: string, options?: SearchOptions): Promise<SearchResult>;
+  clearSearchIndex?(): Promise<void>;
   addAnnotation?(annotation: Annotation): Promise<string>;
   removeAnnotation?(id: string): Promise<boolean>;
   updateAnnotation?(annotation: Annotation): Promise<boolean>;
@@ -289,11 +290,7 @@ export interface DocumentAdapter {
   saveDocument?(options?: SaveDocumentOptions): Promise<Uint8Array>;
   applyRedactions?(regions: RedactionRegion[]): Promise<RedactionResult>;
   getFormFields?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]>;
-  setFormFieldValue?(
-    pageIndex: number,
-    annotIndex: number,
-    value: string | boolean,
-  ): Promise<boolean>;
+  setFormFieldValue?(p: number, a: number, v: string | boolean): Promise<boolean>;
   getPageLinks?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]>;
   extractPages?(pageIndices: number[], onWarning?: (warning: string) => void): Promise<Uint8Array>;
   setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;

@@ -5,10 +5,12 @@ import type { PageInfo, SearchOptions, SearchResult } from "../types.js";
 import {
   buildLineBreakCollapsed,
   collectCharRangesRectsForPage,
+  findCrossLineRanges,
   orderPageRanges,
   type PageTextRange,
   readPageTextString,
 } from "./pdfium-search.js";
+import { hasLineBreakOrSoftHyphen, needsCrossLineSupplement } from "./pdfium-search-collapse.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -82,7 +84,7 @@ async function regexPageRanges(session: RegexSession, raw: string) {
     startIndex: start,
     count: length,
   }));
-  if (/[\r\n]/.test(raw)) {
+  if (hasLineBreakOrSoftHyphen(raw)) {
     const { text, map } = buildLineBreakCollapsed(raw);
     if (text.length !== raw.length) {
       for (const { start, length } of await session.match(text)) {
@@ -128,6 +130,27 @@ async function searchRegexWithJs(
   });
 }
 
+function buildCrossLineRegex(trimmed: string, caseSensitive?: boolean): RegExp | null {
+  if (!trimmed) return null;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(escaped, caseSensitive ? "g" : "gi");
+}
+
+function buildCrossLineSupplementFn(
+  trimmed: string,
+  crossLineRegex: RegExp | null,
+  wholeWord: boolean,
+): ((raw: string) => PageTextRange[]) | undefined {
+  if (!crossLineRegex) return undefined;
+  return (raw: string) => {
+    if (!raw || !needsCrossLineSupplement(raw, trimmed)) return [];
+    return findCrossLineRanges(raw, crossLineRegex, true, wholeWord).map((hit) => ({
+      startIndex: hit.start,
+      count: hit.length,
+    }));
+  };
+}
+
 export async function searchWithRustIndex(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -160,21 +183,30 @@ export async function searchWithRustIndex(
     }
     list.push({ startIndex: hit.startChar, count: hit.charLen });
   }
+  const trimmed = query.trim();
+  const supplement = buildCrossLineSupplementFn(
+    trimmed,
+    buildCrossLineRegex(trimmed, options?.caseSensitive),
+    Boolean(options?.wholeWord),
+  );
   const matches: SearchResult["matches"] = [];
-  // The host can supply a previously built WASM module that emits cross-line hits last.
+  // The host can supply a previously built WASM module that emits cross-line hits last
+  // or omits `\u0002`/`\u00AD`/cross-line phrase matches (#505, #1427).
+  // Pass `supplement` into `collectCharRangesRectsForPage` to keep one page load per page (#392).
   for (const pageInfo of pages) {
     const { pageIndex } = pageInfo;
-    const ranges = grouped.get(pageIndex);
-    if (!ranges) continue;
+    const ranges = grouped.get(pageIndex) ?? [];
     const rectGroups = collectCharRangesRectsForPage(
       pdfium,
       docHandle,
       pageInfo,
-      orderPageRanges(ranges),
+      ranges,
+      undefined,
+      supplement,
     );
     for (const rects of rectGroups) {
       if (rects.length > 0) matches.push({ pageIndex, rects });
     }
   }
-  return { query: query.trim(), matches };
+  return { query: trimmed, matches };
 }

@@ -6,9 +6,12 @@ import type {
   SearchResult,
 } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { findCrossLineRanges } from "./pdfium-search-collapse.js";
 import { expandDegenerateRect } from "./pdfium-search-rects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
+
+export { buildLineBreakCollapsed, findCrossLineRanges } from "./pdfium-search-collapse.js";
 
 const FPDF_MATCHCASE = 0x00000001;
 const UTF16LE_DECODER = new TextDecoder("utf-16le");
@@ -110,76 +113,6 @@ function collectMatchRects(
     );
   }
   return mergeAdjacentLineRects(rects);
-}
-
-function isWs(ch: string): boolean {
-  return /\s/.test(ch);
-}
-
-function newlineLenAt(raw: string, pos: number): number {
-  if (raw[pos] === "\r" && raw[pos + 1] === "\n") return 2;
-  return raw[pos] === "\n" ? 1 : 0;
-}
-
-function skipLengthAt(raw: string, i: number): number {
-  if (i === 0 || isWs(raw[i - 1])) return 0;
-  if (raw[i] === "-") {
-    const nl = newlineLenAt(raw, i + 1);
-    const nextIdx = i + 1 + nl;
-    return nl > 0 && nextIdx < raw.length && !isWs(raw[nextIdx]) ? 1 + nl : 0;
-  }
-  const nl = newlineLenAt(raw, i);
-  return nl > 0 && i + nl < raw.length && !isWs(raw[i + nl]) ? nl : 0;
-}
-
-/**
- * Collapses hyphenated (`-\r?\n`) and bare (`\r?\n`) line breaks between non-whitespace
- * characters so cross-line words like `HONGGIL\r\nDONG`, `계약\r\n서`, and `inter-\nnational`
- * match and return UTF-16 ranges spanning both lines (#505).
- */
-export function buildLineBreakCollapsed(raw: string): { text: string; map: number[] } {
-  let text = "";
-  const map: number[] = [];
-  let i = 0;
-  while (i < raw.length) {
-    const skip = skipLengthAt(raw, i);
-    if (skip > 0) {
-      i += skip;
-      continue;
-    }
-    text += raw[i];
-    map.push(i);
-    i += 1;
-  }
-  return { text, map };
-}
-
-export function findCrossLineRanges(
-  raw: string,
-  regex: RegExp,
-  requireLineBreak = true,
-): Array<{ start: number; length: number }> {
-  const { text, map } = buildLineBreakCollapsed(raw);
-  if (requireLineBreak && text.length === raw.length) return [];
-  const out: Array<{ start: number; length: number }> = [];
-  const flags = regex.flags.includes("g") ? regex.flags : `${regex.flags}g`;
-  const re = new RegExp(regex.source, flags);
-  let m = re.exec(text);
-  while (m !== null) {
-    if (m[0].length === 0) {
-      if (m.index >= text.length) break;
-      re.lastIndex = m.index + 1;
-    } else {
-      const start = map[m.index] ?? 0;
-      const end = (map[m.index + m[0].length - 1] ?? start) + 1;
-      const spansBreak = /[\r\n]/.test(raw.slice(start, end));
-      if (!requireLineBreak || spansBreak) {
-        out.push({ start, length: end - start });
-      }
-    }
-    m = re.exec(text);
-  }
-  return out;
 }
 
 /**
@@ -313,13 +246,18 @@ export function collectCharRangesRectsForPage(
   pageInfo: PageInfo,
   ranges: PageTextRange[],
   check?: () => void,
+  supplement?: (rawText: string) => PageTextRange[],
 ): NormalizedRect[][] {
-  if (ranges.length === 0) return [];
+  if (ranges.length === 0 && !supplement) return [];
   return (
-    withTextPage(pdfium, docHandle, pageInfo.pageIndex, (page, textPage) =>
-      withWasmBuffers(pdfium, ({ malloc }) => {
+    withTextPage(pdfium, docHandle, pageInfo.pageIndex, (page, textPage) => {
+      const merged = supplement
+        ? orderPageRanges([...ranges, ...supplement(readTextPageBulkString(pdfium, textPage))])
+        : ranges;
+      if (merged.length === 0) return [];
+      return withWasmBuffers(pdfium, ({ malloc }) => {
         const rectPtr = malloc(32, "search match rect");
-        return ranges.map((r, index) => {
+        return merged.map((r, index) => {
           if (index % 64 === 0) check?.();
           return collectMatchRects(
             pdfium,
@@ -331,8 +269,8 @@ export function collectCharRangesRectsForPage(
             pageInfo,
           );
         });
-      }),
-    ) ?? ranges.map(() => [])
+      });
+    }) ?? ranges.map(() => [])
   );
 }
 

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::mini_regex::MiniRegex;
 use crate::search::TextMatchRange;
 use crate::search_collapse::{
-    build_collapsed_view, contains_line_break, is_whole_word_boundary, make_range,
-    search_literal_in_view,
+    build_collapsed_view, build_spaced_view, contains_line_break, is_whole_word_boundary,
+    make_range, search_literal_in_view, sort_and_dedup_page_hits,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,7 +168,7 @@ impl SearchIndex {
                             results.push(make_range(page_index, &chars, &utf16, os, oe));
                         }
                     }
-                    results[page_start..].sort_by_key(|hit| hit.start_char);
+                    sort_and_dedup_page_hits(&mut results, page_start);
                 }
             }
             return Ok(results);
@@ -211,8 +211,22 @@ impl SearchIndex {
                     true,
                     &mut results,
                 );
-                results[page_start..].sort_by_key(|hit| hit.start_char);
             }
+            let (spaced, spaced_map) = build_spaced_view(&orig);
+            if spaced != orig {
+                search_literal_in_view(
+                    page_index,
+                    &orig,
+                    &spaced,
+                    &spaced_map,
+                    &utf16,
+                    &needle,
+                    query,
+                    true,
+                    &mut results,
+                );
+            }
+            sort_and_dedup_page_hits(&mut results, page_start);
         }
         Ok(results)
     }

@@ -119,6 +119,10 @@ export class LazyDocumentAdapter implements DocumentAdapter {
     return adapter.search(query, options);
   }
 
+  async clearSearchIndex(): Promise<void> {
+    await this.instance?.clearSearchIndex?.();
+  }
+
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {
     const adapter = this.instance;
     if (!adapter?.getPageLinks) return [];

@@ -213,6 +213,13 @@ export class PdfWorkerClient {
     return res.result;
   }
 
+  async clearSearchIndex(): Promise<void> {
+    const res = await this.send({ type: "clearSearchIndex" });
+    if (res.type !== "clearSearchIndex") {
+      throw new VellumError("UNKNOWN", "Unexpected worker response for clearSearchIndex.");
+    }
+  }
+
   addAnnotation(annotation: Annotation): Promise<string> {
     return ops.sendAddAnnotation((p) => this.send(p), annotation);
   }

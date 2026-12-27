@@ -225,6 +225,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         workerSelf.postMessage({ id: request.id, ok: true, type: "search", result });
         return;
       }
+      case "clearSearchIndex": {
+        runtime.clearSearchIndex();
+        workerSelf.postMessage({ id: request.id, ok: true, type: "clearSearchIndex" });
+        return;
+      }
       case "deletePage": {
         const document = withEditRollback(
           runtime,

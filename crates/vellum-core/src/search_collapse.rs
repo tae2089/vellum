@@ -78,41 +78,111 @@ pub(crate) fn search_literal_in_view(
     }
 }
 
+fn is_soft_hyphen_marker(ch: char) -> bool {
+    matches!(ch, '\u{0002}' | '\u{00ad}' | '\u{fffe}')
+}
+
+fn newline_len_at(orig: &[char], pos: usize) -> usize {
+    match orig.get(pos) {
+        Some('\r') if orig.get(pos + 1) == Some(&'\n') => 2,
+        Some('\n' | '\r') => 1,
+        _ => 0,
+    }
+}
+
+fn skip_hyphen_at(orig: &[char], i: usize) -> usize {
+    if i == 0 || orig[i - 1].is_whitespace() {
+        return 0;
+    }
+    let ch = orig[i];
+    if is_soft_hyphen_marker(ch) {
+        let nl = newline_len_at(orig, i + 1);
+        let next_idx = i + 1 + nl;
+        return if orig.get(next_idx).is_some_and(|c| !c.is_whitespace()) {
+            1 + nl
+        } else {
+            0
+        };
+    }
+    if ch == '-' {
+        let nl = newline_len_at(orig, i + 1);
+        let next_idx = i + 1 + nl;
+        return if nl > 0 && orig.get(next_idx).is_some_and(|c| !c.is_whitespace()) {
+            1 + nl
+        } else {
+            0
+        };
+    }
+    0
+}
+
 pub(crate) fn build_collapsed_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut out = Vec::with_capacity(orig.len());
     let mut map = Vec::with_capacity(orig.len());
     let mut i = 0;
     while i < orig.len() {
-        let ch = orig[i];
-        // Collapse hyphenated line break (`-\r?\n`) when surrounded by non-whitespace (#505).
-        if ch == '-'
+        // Collapse hyphenated breaks (`\u{0002}`, `\u{00ad}`, `-\r?\n`, `-\r`) between non-ws (#505, #1427).
+        let hyphen_skip = skip_hyphen_at(orig, i);
+        if hyphen_skip > 0 {
+            i += hyphen_skip;
+            continue;
+        }
+        // Collapse bare line break (`\r?\n`, `\r`) between non-whitespace chars (#505).
+        let nl = newline_len_at(orig, i);
+        if nl > 0
             && i > 0
             && !orig[i - 1].is_whitespace()
-            && (orig.get(i + 1) == Some(&'\n')
-                || (orig.get(i + 1) == Some(&'\r') && orig.get(i + 2) == Some(&'\n')))
+            && orig.get(i + nl).is_some_and(|c| !c.is_whitespace())
         {
-            let nl_end = if orig.get(i + 1) == Some(&'\r') {
-                i + 3
-            } else {
-                i + 2
-            };
-            if orig.get(nl_end).is_some_and(|c| !c.is_whitespace()) {
-                i = nl_end;
-                continue;
-            }
+            i += nl;
+            continue;
         }
-        // Collapse bare line break (`\r?\n`) between non-whitespace chars (#505).
-        if (ch == '\n' || (ch == '\r' && orig.get(i + 1) == Some(&'\n')))
-            && i > 0
-            && !orig[i - 1].is_whitespace()
-        {
-            let nl_end = if ch == '\r' { i + 2 } else { i + 1 };
-            if orig.get(nl_end).is_some_and(|c| !c.is_whitespace()) {
-                i = nl_end;
-                continue;
-            }
+        out.push(orig[i]);
+        map.push(i);
+        i += 1;
+    }
+    (out, map)
+}
+
+fn is_inline_ws(ch: char) -> bool {
+    matches!(ch, ' ' | '\t')
+}
+
+/// Builds a view that collapses soft/end-of-line hyphens and maps line-break runs
+/// (`[ \t]*[\r\n]+[ \t]*`) to a single ASCII space so cross-line phrase searches match (#1427).
+pub(crate) fn build_spaced_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
+    let mut out = Vec::with_capacity(orig.len());
+    let mut map = Vec::with_capacity(orig.len());
+    let mut i = 0;
+    while i < orig.len() {
+        let hyphen_skip = skip_hyphen_at(orig, i);
+        if hyphen_skip > 0 {
+            i += hyphen_skip;
+            continue;
         }
-        out.push(ch);
+        let mut peek = i;
+        while peek < orig.len() && is_inline_ws(orig[peek]) {
+            peek += 1;
+        }
+        let nl = newline_len_at(orig, peek);
+        if nl > 0 {
+            let mut end = peek + nl;
+            while end < orig.len() {
+                let next_nl = newline_len_at(orig, end);
+                if next_nl > 0 {
+                    end += next_nl;
+                } else if is_inline_ws(orig[end]) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push(' ');
+            map.push(i);
+            i = end;
+            continue;
+        }
+        out.push(orig[i]);
         map.push(i);
         i += 1;
     }
@@ -120,5 +190,17 @@ pub(crate) fn build_collapsed_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
 }
 
 pub(crate) fn contains_line_break(orig: &[char], start: usize, end: usize) -> bool {
-    orig[start..end].iter().any(|&c| c == '\n' || c == '\r')
+    orig[start..end]
+        .iter()
+        .any(|&c| matches!(c, '\n' | '\r' | '\u{0002}' | '\u{00ad}' | '\u{fffe}'))
+}
+
+pub(crate) fn sort_and_dedup_page_hits(results: &mut Vec<TextMatchRange>, page_start: usize) {
+    if results.len() <= page_start + 1 {
+        return;
+    }
+    let mut page_hits: Vec<_> = results.drain(page_start..).collect();
+    page_hits.sort_by_key(|hit| (hit.start_char, hit.char_len));
+    page_hits.dedup_by_key(|hit| (hit.start_char, hit.char_len));
+    results.extend(page_hits);
 }

@@ -140,7 +140,8 @@ export function extractPageText(
       if (code === 0) {
         continue;
       }
-      const ch = String.fromCodePoint(code);
+      // PDFium emits U+0002 (GetUnicode) / U+FFFE (GetText) for soft/EOL hyphens; keep 1 UTF-16 unit as U+00AD (#1427).
+      const ch = code === 0x0002 || code === 0xfffe ? "\u00ad" : String.fromCodePoint(code);
       fullText += ch;
 
       const ok = pdfium._FPDFText_GetCharBox(
