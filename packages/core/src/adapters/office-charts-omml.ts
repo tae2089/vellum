@@ -5,6 +5,7 @@ import {
   OOXML_CHART_MAX_SERIES,
   OOXML_CHART_MAX_TOTAL_POINTS,
   type OoxmlChart,
+  type OoxmlChartAxis,
   type OoxmlChartSeries,
   type OoxmlChartType,
   parseOoxmlChartXml,
@@ -13,7 +14,7 @@ import { renderOoxmlChartToCanvas } from "./office-chart-render.js";
 import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
-export type { OmmlNode, OoxmlChart, OoxmlChartSeries, OoxmlChartType };
+export type { OmmlNode, OoxmlChart, OoxmlChartAxis, OoxmlChartSeries, OoxmlChartType };
 export {
   formatOmmlToPlainText,
   OOXML_CHART_MAX_POINT_INDEX,
