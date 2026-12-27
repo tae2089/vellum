@@ -4,6 +4,12 @@ All notable changes to **Vellum** will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- React and Vue Viewer callbacks now receive the original CustomEvent. Use `event.detail.page` for page changes and `event.detail` for loaded document information. Error and diagnostic handlers follow the same rule. See the [migration guide](docs/wrapper-migration.md).
+- The generated Viewer and Workspace handles share the web components’ methods, including optional load arguments. Wrapper subscriptions end immediately on removal. Capture results before unmounting.
+- Angular 21/22 and Svelte 5.40+ now have Viewer and Workspace packages. The [component reference](docs/viewer-reference.md) covers all four frameworks.
+
 ### Added
 
 - **Phase 46 — PDF 2.0 `computeHash2B` & TIFF LZW/CCITT/Deflate in Rust WASM (`#1508`–`#1510`)**: Added `pdf_hash2b.rs` (`compute_hash_2b` reusing `pdf_crypto` AES-128 + `sha2` with full buffer zeroize, **`32.87×`** faster on 5 calls), `tiff_lzw.rs` (`decode_tiff_lzw`, **`1.53×`**), `tiff_ccitt.rs` (`decode_tiff_ccitt`, G4 **`1.58×`** / G3 **`2.36×`**), and wired `inflateTiffDeflate` (**`1.06×`** vs `DecompressionStream`) to existing WASM inflate exports. `vellum_core.wasm` is **`1,001.0 KB`** (`+14.2 KB` over Phase 45).
