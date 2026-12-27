@@ -383,6 +383,8 @@ export function isDateOrTimeFormat(
     return true;
   if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
   if (/aaa|오전\/오후/i.test(stripped)) return true;
-  const noFracSec = stripped.replace(/\.0+/g, "");
-  return /[ymdhs]/i.test(noFracSec) && !/[#0?%e]/i.test(noFracSec);
+  const codes = stripped.replace(/\.0+|general/gi, "");
+  // `E+` and `E-` make a number scientific; any other `e` is the year of an era (#2898).
+  if (/[#0?%]|e[+-]/i.test(codes)) return false;
+  return /[ymdhs]/i.test(codes) || /(?<![a-z])g{1,3}[^a-z]*e{1,4}(?![a-z])/i.test(codes);
 }
