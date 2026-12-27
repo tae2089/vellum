@@ -10,6 +10,15 @@ use vellum_core::{
 
 use crate::into_c_string;
 
+#[inline(never)]
+fn zeroize_volatile(buf: &mut [u8]) {
+    for byte in buf.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, uniquely borrowed mutable reference.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 pub(crate) fn alloc_out_bytes(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
     let mut boxed = bytes.into_boxed_slice();
     unsafe {
@@ -31,8 +40,7 @@ pub unsafe extern "C" fn vellum_rs_free_bytes(ptr: *mut u8, len: usize) {
     if !ptr.is_null() && len > 0 {
         unsafe {
             let slice = std::slice::from_raw_parts_mut(ptr, len);
-            slice.fill(0);
-            std::hint::black_box(&slice);
+            zeroize_volatile(slice);
             let _ = Box::from_raw(slice);
         }
     }
@@ -83,8 +91,7 @@ pub unsafe extern "C" fn vellum_rs_encrypt_aes_cbc(
     iv.copy_from_slice(iv_slice);
     let data = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
     let res = encrypt_aes_cbc(key, &iv, data);
-    iv.fill(0);
-    std::hint::black_box(&iv);
+    zeroize_volatile(&mut iv);
     match res {
         Ok(out) => alloc_out_bytes(out, out_len),
         Err(_) => std::ptr::null_mut(),

@@ -128,16 +128,35 @@ function readAndFreeJson<T>(mod: BinaryWasmExports, ptr: number): T | null {
   }
 }
 
+function zeroizeWasmRegion(mod: BinaryWasmExports, ptr: number, len: number): void {
+  if (!ptr || len <= 0) return;
+  const heap = mod.HEAPU8;
+  const end = Math.min(heap.byteLength, ptr + len);
+  if (end > ptr) heap.fill(0, ptr, end);
+}
+
+function zeroizeAndFree(mod: BinaryWasmExports, ptr: number, len: number): void {
+  if (!ptr) return;
+  try {
+    zeroizeWasmRegion(mod, ptr, len);
+  } finally {
+    mod._free(ptr);
+  }
+}
+
 export function encryptRc4WithWasm(
   key: Uint8Array,
   data: Uint8Array,
   mod: BinaryWasmExports | null = registeredBinaryModule,
 ): Uint8Array | null {
   if (!mod?._vellum_rs_encrypt_rc4 || !mod._vellum_rs_free_bytes) return null;
-  const keyPtr = writeBytes(mod, key, "rc4-key");
-  const dataPtr = writeBytes(mod, data, "rc4-data");
-  const outLenPtr = checkedMalloc(mod, 4, "rc4-out-len");
+  let keyPtr = 0;
+  let dataPtr = 0;
+  let outLenPtr = 0;
   try {
+    keyPtr = writeBytes(mod, key, "rc4-key");
+    dataPtr = writeBytes(mod, data, "rc4-data");
+    outLenPtr = checkedMalloc(mod, 4, "rc4-out-len");
     const outPtr = mod._vellum_rs_encrypt_rc4(
       keyPtr,
       key.byteLength,
@@ -150,14 +169,13 @@ export function encryptRc4WithWasm(
     try {
       return new Uint8Array(mod.HEAPU8.slice(outPtr, outPtr + outLen));
     } finally {
+      zeroizeWasmRegion(mod, outPtr, outLen);
       mod._vellum_rs_free_bytes(outPtr, outLen);
     }
   } finally {
-    mod.HEAPU8.fill(0, dataPtr, dataPtr + data.byteLength);
-    mod.HEAPU8.fill(0, keyPtr, keyPtr + key.byteLength);
-    mod._free(outLenPtr);
-    mod._free(dataPtr);
-    mod._free(keyPtr);
+    zeroizeAndFree(mod, outLenPtr, 4);
+    zeroizeAndFree(mod, dataPtr, data.byteLength);
+    zeroizeAndFree(mod, keyPtr, key.byteLength);
   }
 }
 
@@ -170,11 +188,15 @@ export function encryptAesCbcWithWasm(
   if (!mod?._vellum_rs_encrypt_aes_cbc || !mod._vellum_rs_free_bytes || iv.byteLength < 16) {
     return null;
   }
-  const keyPtr = writeBytes(mod, key, "aes-key");
-  const ivPtr = writeBytes(mod, iv.subarray(0, 16), "aes-iv");
-  const dataPtr = writeBytes(mod, data, "aes-data");
-  const outLenPtr = checkedMalloc(mod, 4, "aes-out-len");
+  let keyPtr = 0;
+  let ivPtr = 0;
+  let dataPtr = 0;
+  let outLenPtr = 0;
   try {
+    keyPtr = writeBytes(mod, key, "aes-key");
+    ivPtr = writeBytes(mod, iv.subarray(0, 16), "aes-iv");
+    dataPtr = writeBytes(mod, data, "aes-data");
+    outLenPtr = checkedMalloc(mod, 4, "aes-out-len");
     const outPtr = mod._vellum_rs_encrypt_aes_cbc(
       keyPtr,
       key.byteLength,
@@ -188,16 +210,14 @@ export function encryptAesCbcWithWasm(
     try {
       return new Uint8Array(mod.HEAPU8.slice(outPtr, outPtr + outLen));
     } finally {
+      zeroizeWasmRegion(mod, outPtr, outLen);
       mod._vellum_rs_free_bytes(outPtr, outLen);
     }
   } finally {
-    mod.HEAPU8.fill(0, dataPtr, dataPtr + data.byteLength);
-    mod.HEAPU8.fill(0, ivPtr, ivPtr + 16);
-    mod.HEAPU8.fill(0, keyPtr, keyPtr + key.byteLength);
-    mod._free(outLenPtr);
-    mod._free(dataPtr);
-    mod._free(ivPtr);
-    mod._free(keyPtr);
+    zeroizeAndFree(mod, outLenPtr, 4);
+    zeroizeAndFree(mod, dataPtr, data.byteLength);
+    zeroizeAndFree(mod, ivPtr, 16);
+    zeroizeAndFree(mod, keyPtr, key.byteLength);
   }
 }
 

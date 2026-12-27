@@ -19,10 +19,22 @@ import {
   concatBytes,
   deriveObjectKey,
   rc4Transform,
+  zeroizeBytes,
 } from "./pdf-crypto.js";
+import {
+  applyIndirectLengthUpdates,
+  type EncryptedStreamRecord,
+  type IndirectLengthUpdate,
+  parseStreamLengthSpec,
+  replaceDirectStreamLength,
+  resolveIndirectLengthObject,
+  verifyEncryptedStreamLengths,
+} from "./pdf-encryption-length.js";
+import { type CipherFn, encryptDictStrings } from "./pdf-encryption-strings.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasTrailerEncryptEntry,
+  type ParsedIndirectObject,
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -47,134 +59,67 @@ function decodeLatin1(bytes: Uint8Array): string {
   return decodeRawLatin1(bytes);
 }
 
-function parseHexToBytes(hex: string): Uint8Array {
-  const cleaned = hex.replace(/\s+/g, "");
-  const padded = cleaned.length % 2 === 1 ? `${cleaned}0` : cleaned;
-  const out = new Uint8Array(padded.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(padded.slice(i * 2, i * 2 + 2), 16) || 0;
-  }
-  return out;
-}
-
-const SIMPLE_ESCAPES: Record<string, number> = {
-  n: 0x0a,
-  r: 0x0d,
-  t: 0x09,
-  b: 0x08,
-  f: 0x0c,
-};
-
-function isOctalDigit(ch: string | undefined): boolean {
-  return ch !== undefined && ch >= "0" && ch <= "7";
-}
-
-function readEscapeByte(raw: string, start: number): { byte: number; nextIndex: number } {
-  const ch = raw[start] ?? "";
-  const mapped = SIMPLE_ESCAPES[ch];
-  if (mapped !== undefined) {
-    return { byte: mapped, nextIndex: start };
-  }
-  if (!isOctalDigit(ch)) {
-    return { byte: ch.charCodeAt(0) & 0xff, nextIndex: start };
-  }
-  let oct = ch;
-  let cursor = start;
-  while (oct.length < 3 && isOctalDigit(raw[cursor + 1])) {
-    cursor++;
-    oct += raw[cursor] ?? "";
-  }
-  return { byte: Number.parseInt(oct, 8) & 0xff, nextIndex: cursor };
-}
-
-function unescapePdfLiteral(raw: string): Uint8Array {
-  const bytes: number[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] !== "\\") {
-      bytes.push(raw.charCodeAt(i) & 0xff);
-      continue;
-    }
-    if (i + 1 >= raw.length) {
-      break;
-    }
-    const decoded = readEscapeByte(raw, i + 1);
-    bytes.push(decoded.byte);
-    i = decoded.nextIndex;
-  }
-  return new Uint8Array(bytes);
-}
-
-function findLiteralEnd(text: string, startAfterOpen: number): number {
-  let depth = 1;
-  let j = startAfterOpen;
-  while (j < text.length && depth > 0) {
-    const ch = text[j];
-    if (ch === "\\") {
-      j += 2;
-      continue;
-    }
-    depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
-    j++;
-  }
-  return j;
-}
-
-type CipherFn = (key: Uint8Array, data: Uint8Array) => Uint8Array;
-
-function encryptDictStrings(dictText: string, objKey: Uint8Array, cipher: CipherFn): string {
-  let out = "";
-  let i = 0;
-  while (i < dictText.length) {
-    const ch = dictText[i];
-    if (ch === "(") {
-      const end = findLiteralEnd(dictText, i + 1);
-      const encrypted = cipher(objKey, unescapePdfLiteral(dictText.slice(i + 1, end - 1)));
-      out += `<${bytesToHex(encrypted).toUpperCase()}>`;
-      i = end;
-      continue;
-    }
-    if (ch === "<" && dictText[i + 1] === "<") {
-      out += "<<";
-      i += 2;
-      continue;
-    }
-    if (ch === ">" && dictText[i + 1] === ">") {
-      out += ">>";
-      i += 2;
-      continue;
-    }
-    if (ch === "<") {
-      const closeIdx = dictText.indexOf(">", i + 1);
-      if (closeIdx !== -1) {
-        const encrypted = cipher(objKey, parseHexToBytes(dictText.slice(i + 1, closeIdx)));
-        out += `<${bytesToHex(encrypted).toUpperCase()}>`;
-        i = closeIdx + 1;
-        continue;
-      }
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
-
-function updateStreamLength(dictText: string, newLength: number): string {
-  return dictText.replace(/\/Length\s+\d+(?!\s+\d+\s+R)/, `/Length ${newLength}`);
+interface StreamEncryptionContext {
+  objectsById: ReadonlyMap<number, ParsedIndirectObject>;
+  claimedIndirectLengths: Map<number, number>;
+  indirectLengthUpdates: Map<number, IndirectLengthUpdate>;
+  encryptedStreams: EncryptedStreamRecord[];
 }
 
 function encryptObjectBody(
+  objectNumber: number,
   bodyBytes: Uint8Array,
   objKey: Uint8Array,
   cipher: CipherFn,
-  isAes: boolean,
+  ctx: StreamEncryptionContext,
 ): Uint8Array {
-  const split = splitObjectStream(bodyBytes);
-  if (!split) {
+  const initialSplit = splitObjectStream(bodyBytes);
+  if (!initialSplit) {
     return encodeLatin1(encryptDictStrings(decodeLatin1(bodyBytes), objKey, cipher));
   }
+  const initialDict = decodeLatin1(bodyBytes.subarray(0, initialSplit.dictEnd));
+  const lengthSpec = parseStreamLengthSpec(initialDict);
+
+  let split = initialSplit;
+  if (lengthSpec.kind === "indirect") {
+    const ownerStream = ctx.claimedIndirectLengths.get(lengthSpec.objectNumber);
+    if (ownerStream !== undefined && ownerStream !== objectNumber) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Ambiguous shared indirect /Length object ${lengthSpec.objectNumber} referenced by streams ${ownerStream} and ${objectNumber}.`,
+      );
+    }
+    const { value: recordedLen } = resolveIndirectLengthObject(
+      lengthSpec.objectNumber,
+      lengthSpec.generationNumber,
+      ctx.objectsById,
+    );
+    const exactSplit = splitObjectStream(bodyBytes, recordedLen);
+    if (!exactSplit) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Stream object ${objectNumber} does not match indirect /Length ${lengthSpec.objectNumber} ${lengthSpec.generationNumber} R (${recordedLen} bytes).`,
+      );
+    }
+    split = exactSplit;
+    ctx.claimedIndirectLengths.set(lengthSpec.objectNumber, objectNumber);
+  }
+
   const encryptedStream = cipher(objKey, bodyBytes.subarray(split.dataStart, split.dataEnd));
   const rawDict = decodeLatin1(bodyBytes.subarray(0, split.streamTokenStart));
-  const sizedDict = isAes ? updateStreamLength(rawDict, encryptedStream.length) : rawDict;
+  const sizedDict =
+    lengthSpec.kind === "direct"
+      ? replaceDirectStreamLength(rawDict, encryptedStream.length)
+      : rawDict;
+  if (lengthSpec.kind === "indirect") {
+    ctx.indirectLengthUpdates.set(lengthSpec.objectNumber, {
+      objectNumber: lengthSpec.objectNumber,
+      generationNumber: lengthSpec.generationNumber,
+      value: encryptedStream.length,
+    });
+  }
+  ctx.encryptedStreams.push({ objectNumber, expectedLength: encryptedStream.length });
+
   const headerPart = encodeLatin1(encryptDictStrings(sizedDict, objKey, cipher));
   const streamPrefix = ASCII_ENCODER.encode("stream\n");
   const streamSuffix = ASCII_ENCODER.encode("\nendstream");
@@ -199,9 +144,9 @@ function extractTrailerRefs(text: string): { rootRef: string; infoRef: string | 
 interface SecurityHandlerPlan {
   pdfHeader: string;
   encryptDictBody: string;
-  isAes: boolean;
   cipher: CipherFn;
   objectKey: (objNum: number, genNum: number) => Uint8Array;
+  dispose: () => void;
 }
 
 function hasRestrictedPermissions(perms?: PdfEncryptionOptions["permissions"]): boolean {
@@ -225,9 +170,13 @@ function buildSecurityPlan(
   const needsDistinctOwner =
     hasRestrictedPermissions(options.permissions) &&
     (!options.ownerPassword || options.ownerPassword === options.userPassword);
-  const effectiveOwnerPassword = needsDistinctOwner
-    ? bytesToHex(randomBytes(16))
-    : options.ownerPassword;
+  let ownerRand: Uint8Array | undefined;
+  let effectiveOwnerPassword = options.ownerPassword;
+  if (needsDistinctOwner) {
+    ownerRand = randomBytes(16);
+    effectiveOwnerPassword = bytesToHex(ownerRand);
+    zeroizeBytes(ownerRand);
+  }
 
   if (algorithm === "aes-256") {
     const e = buildAes256SecurityEntries(
@@ -236,19 +185,25 @@ function buildSecurityPlan(
       permissionFlags,
     );
     const hex = (b: Uint8Array): string => bytesToHex(b).toUpperCase();
+    const encryptDictBody = [
+      `<< /Filter /Standard /V 5 /R 6 /Length 256`,
+      `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >>`,
+      `/StmF /StdCF /StrF /StdCF`,
+      `/O <${hex(e.ownerEntry)}> /U <${hex(e.userEntry)}>`,
+      `/OE <${hex(e.ownerEncryptedKey)}> /UE <${hex(e.userEncryptedKey)}>`,
+      `/Perms <${hex(e.permsEntry)}> /P ${permissionFlags} >>`,
+    ].join("\n");
+    zeroizeBytes(e.ownerEntry);
+    zeroizeBytes(e.userEntry);
+    zeroizeBytes(e.ownerEncryptedKey);
+    zeroizeBytes(e.userEncryptedKey);
+    zeroizeBytes(e.permsEntry);
     return {
       pdfHeader: "%PDF-2.0\n%\xE2\xE3\xCF\xD3\n",
-      isAes: true,
       cipher: (k, d) => aesCbcEncryptPkcs7(k, d),
-      objectKey: () => e.fileKey,
-      encryptDictBody: [
-        `<< /Filter /Standard /V 5 /R 6 /Length 256`,
-        `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >>`,
-        `/StmF /StdCF /StrF /StdCF`,
-        `/O <${hex(e.ownerEntry)}> /U <${hex(e.userEntry)}>`,
-        `/OE <${hex(e.ownerEncryptedKey)}> /UE <${hex(e.userEncryptedKey)}>`,
-        `/Perms <${hex(e.permsEntry)}> /P ${permissionFlags} >>`,
-      ].join("\n"),
+      objectKey: () => new Uint8Array(e.fileKey),
+      dispose: () => zeroizeBytes(e.fileKey),
+      encryptDictBody,
     };
   }
   const ownerEntry = computeOwnerEntry(options.userPassword, effectiveOwnerPassword);
@@ -260,28 +215,32 @@ function buildSecurityPlan(
   );
   const userEntry = computeUserEntry(fileKey, documentId);
   const hex = (b: Uint8Array): string => bytesToHex(b).toUpperCase();
+  const ownerHex = hex(ownerEntry);
+  const userHex = hex(userEntry);
+  zeroizeBytes(ownerEntry);
+  zeroizeBytes(userEntry);
   if (algorithm === "aes-128") {
     return {
       pdfHeader: "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n",
-      isAes: true,
       cipher: (k, d) => aesCbcEncryptPkcs7(k, d),
       objectKey: (n, g) => deriveAes128ObjectKey(fileKey, n, g),
+      dispose: () => zeroizeBytes(fileKey),
       encryptDictBody: [
         `<< /Filter /Standard /V 4 /R 4 /Length 128`,
         `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >>`,
         `/StmF /StdCF /StrF /StdCF`,
-        `/O <${hex(ownerEntry)}> /U <${hex(userEntry)}> /P ${permissionFlags} >>`,
+        `/O <${ownerHex}> /U <${userHex}> /P ${permissionFlags} >>`,
       ].join("\n"),
     };
   }
   return {
     pdfHeader: "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n",
-    isAes: false,
     cipher: rc4Transform,
     objectKey: (n, g) => deriveObjectKey(fileKey, n, g),
+    dispose: () => zeroizeBytes(fileKey),
     encryptDictBody: [
       `<< /Filter /Standard /V 2 /R 3 /Length 128`,
-      `/O <${hex(ownerEntry)}> /U <${hex(userEntry)}> /P ${permissionFlags} >>`,
+      `/O <${ownerHex}> /U <${userHex}> /P ${permissionFlags} >>`,
     ].join("\n"),
   };
 }
@@ -325,9 +284,46 @@ export function encryptPdfBytes(
   const permissionFlags = computePdfPermissionFlags(options.permissions);
   const plan = buildSecurityPlan(algorithm, options, permissionFlags, documentId);
 
+  const objectsById = new Map<number, ParsedIndirectObject>();
+  for (const obj of objects) objectsById.set(obj.objectNumber, obj);
+  const streamCtx: StreamEncryptionContext = {
+    objectsById,
+    claimedIndirectLengths: new Map(),
+    indirectLengthUpdates: new Map(),
+    encryptedStreams: [],
+  };
+
   const encryptObjNum = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), 0) + 1;
-  const chunks: Uint8Array[] = [];
   assertPdfObjectNumber(encryptObjNum);
+  const encodedObjects: ParsedIndirectObject[] = [];
+  try {
+    for (const obj of objects) {
+      const objKey = plan.objectKey(obj.objectNumber, obj.generationNumber);
+      try {
+        const encryptedBody = encryptObjectBody(
+          obj.objectNumber,
+          obj.bodyBytes,
+          objKey,
+          plan.cipher,
+          streamCtx,
+        );
+        encodedObjects.push({
+          objectNumber: obj.objectNumber,
+          generationNumber: obj.generationNumber,
+          bodyBytes: encryptedBody,
+        });
+      } finally {
+        zeroizeBytes(objKey);
+      }
+    }
+  } finally {
+    plan.dispose();
+  }
+
+  applyIndirectLengthUpdates(encodedObjects, streamCtx.indirectLengthUpdates);
+  verifyEncryptedStreamLengths(encodedObjects, streamCtx.encryptedStreams);
+
+  const chunks: Uint8Array[] = [];
   const offsets = new Map<number, number>();
   const generations = new Map<number, number>();
   let cursor = 0;
@@ -337,13 +333,11 @@ export function encryptPdfBytes(
   };
 
   pushBytes(encodeLatin1(plan.pdfHeader));
-  for (const obj of objects) {
+  for (const obj of encodedObjects) {
     offsets.set(obj.objectNumber, cursor);
     generations.set(obj.objectNumber, obj.generationNumber);
-    const objKey = plan.objectKey(obj.objectNumber, obj.generationNumber);
-    const encryptedBody = encryptObjectBody(obj.bodyBytes, objKey, plan.cipher, plan.isAes);
     pushBytes(ASCII_ENCODER.encode(`${obj.objectNumber} ${obj.generationNumber} obj`));
-    pushBytes(encryptedBody);
+    pushBytes(obj.bodyBytes);
     pushBytes(ASCII_ENCODER.encode("endobj\n"));
   }
 

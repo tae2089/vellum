@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aesCbcEncryptPkcs7,
   aesEcbEncryptBlock,
-  buildAes256SecurityEntries,
   bytesToHex,
   computeHash2B,
   deriveAes128ObjectKey,
@@ -11,6 +9,10 @@ import {
   sha384Bytes,
   sha512Bytes,
 } from "../src/index.js";
+import {
+  aesCbcEncryptPkcs7WithIvForTest,
+  buildAes256SecurityEntriesWithEntropyForTest,
+} from "../src/pdf-aes-crypto-internal.js";
 
 function hexToBytes(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2);
@@ -57,7 +59,7 @@ describe("pdf-sha & pdf-aes-crypto", () => {
     expect(bytesToHex(aesEcbEncryptBlock(k256, pt))).toBe("8ea2b7ca516745bfeafc49904b496089");
 
     const iv = new Uint8Array(16).fill(0x42);
-    const cbc = aesCbcEncryptPkcs7(k128, new TextEncoder().encode("hello"), iv);
+    const cbc = aesCbcEncryptPkcs7WithIvForTest(k128, new TextEncoder().encode("hello"), iv);
     expect(cbc.byteLength).toBe(32); // 16-byte IV + 16-byte PKCS#7 padded block
     expect(bytesToHex(cbc.subarray(0, 16))).toBe("42".repeat(16));
   });
@@ -76,7 +78,7 @@ describe("pdf-sha & pdf-aes-crypto", () => {
     expect(h1.byteLength).toBe(32);
     expect(bytesToHex(h1)).toBe(bytesToHex(h2));
 
-    const entries = buildAes256SecurityEntries("open", "owner", -1028, {
+    const entries = buildAes256SecurityEntriesWithEntropyForTest("open", "owner", -1028, {
       fileKey: new Uint8Array(32).fill(0x11),
       uValSalt: new Uint8Array(8).fill(0x01),
       uKeySalt: new Uint8Array(8).fill(0x02),

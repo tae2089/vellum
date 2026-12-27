@@ -1,6 +1,7 @@
 import type { PageTextDiffResult, VisualDiffResult } from "../document-diff.js";
 import {
   applyDicomLut16WithWasm,
+  DEFAULT_BINARY_WASM_THRESHOLD_BYTES,
   decodeTiffPageWithWasm,
   diffTextLinesWithWasm,
   encryptRc4WithWasm,
@@ -241,10 +242,17 @@ export function rc4TransformWithWasmFallback(
   data: Uint8Array,
   tsFallback: () => Uint8Array,
 ): Uint8Array {
-  if (!getBinaryWasmModule()) return tsFallback();
-  return runBinaryWithWasmFallback(
-    data.byteLength,
-    (mod) => encryptRc4WithWasm(key, data, mod),
-    tsFallback,
-  ).data;
+  if (!getBinaryWasmModule() || data.byteLength < DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+    return tsFallback();
+  }
+  const keyCopy = new Uint8Array(key);
+  try {
+    return runBinaryWithWasmFallback(
+      data.byteLength,
+      (mod) => encryptRc4WithWasm(keyCopy, data, mod),
+      tsFallback,
+    ).data;
+  } finally {
+    keyCopy.fill(0);
+  }
 }
