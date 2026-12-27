@@ -1,6 +1,10 @@
-import { type CfbfDirEntry, type CfbfDocument, parseCfbf } from "./cfbf-reader.js";
+import { VellumError } from "../errors.js";
+import type { CfbfDirEntry, CfbfDocument } from "./cfbf-reader.js";
+import { sanitizeEmailHtml } from "./email-html.js";
+import { EMAIL_WARNINGS } from "./email-limits.js";
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
+import { type MsgCfbfOptions, parseMsgCfbf } from "./msg-cfbf-guard.js";
 
 const utf16Decoder = new TextDecoder("utf-16le", { fatal: false });
 const asciiDecoder = new TextDecoder("iso-8859-1", { fatal: false });
@@ -26,13 +30,16 @@ const CODEPAGE_MAP: Record<number, string> = {
   65001: "utf-8",
 };
 
-function readCodepage(doc: CfbfDocument): string {
+function readPropsRaw(doc: CfbfDocument): Uint8Array | null {
   const propEntry = doc.entries.find(
     (e) =>
       e.type === 2 && !e.path.includes("/") && e.name.toLowerCase() === "__properties_version1.0",
   );
-  if (!propEntry) return "utf-8";
-  const raw = doc.readStream(propEntry);
+  return propEntry ? doc.readStream(propEntry) : null;
+}
+
+function readCodepage(raw: Uint8Array | null): string {
+  if (!raw) return "utf-8";
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   let fallbackCp: number | null = null;
   for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
@@ -99,13 +106,8 @@ function readTopLevelProps(doc: CfbfDocument, ansiCharset: string): TopLevelProp
   return out;
 }
 
-function readFiletimeDate(doc: CfbfDocument): string {
-  const propEntry = doc.entries.find(
-    (e) =>
-      e.type === 2 && !e.path.includes("/") && e.name.toLowerCase() === "__properties_version1.0",
-  );
-  if (!propEntry) return "";
-  const raw = doc.readStream(propEntry);
+function readFiletimeDate(raw: Uint8Array | null): string {
+  if (!raw) return "";
   // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
@@ -229,7 +231,8 @@ function readAttachments(doc: CfbfDocument, ansiCharset: string): ParsedEmailAtt
 function resolveMsgBodyText(
   top: TopLevelProps,
   ansiCharset: string,
-  stripHtmlToText: (html: string) => string,
+  warnings: Set<string>,
+  customStripHtml?: (html: string) => string,
 ): string {
   const plainBody = top.props.get("1000") ?? "";
   if (plainBody) return plainBody;
@@ -238,7 +241,12 @@ function resolveMsgBodyText(
     (top.htmlBinary
       ? decodeBytesWithCharset(top.htmlBinary, detectHtmlCharset(top.htmlBinary, ansiCharset))
       : "");
-  if (htmlStr) return stripHtmlToText(htmlStr);
+  if (htmlStr) {
+    if (customStripHtml) return customStripHtml(htmlStr);
+    const sanitized = sanitizeEmailHtml(htmlStr);
+    if (sanitized.truncated) warnings.add(EMAIL_WARNINGS.htmlTruncated);
+    return sanitized.text;
+  }
   if (top.hasRtfCompressed) {
     return "[Compressed RTF body is not supported; please view in Outlook.]";
   }
@@ -258,20 +266,34 @@ function resolveMsgSender(props: ReadonlyMap<string, string>): string {
   return senderName || senderEmail;
 }
 
-/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804, #1483). */
+function isReadLimitError(err: unknown): boolean {
+  return (
+    err instanceof VellumError &&
+    typeof err.details === "object" &&
+    err.details !== null &&
+    (err.details as { reason?: unknown }).reason === "read_limit"
+  );
+}
+
+/** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804, #1286, #1290, #1483). */
 export function parseMsgBytes(
   bytes: Uint8Array,
   fileName: string,
-  stripHtmlToText: (html: string) => string,
+  stripHtmlToText?: (html: string) => string,
+  options?: MsgCfbfOptions,
 ): ParsedEmail {
   try {
-    const doc = parseCfbf(bytes);
-    const ansiCharset = readCodepage(doc);
+    const doc = parseMsgCfbf(bytes, options);
+    const propsRaw = readPropsRaw(doc);
+    const ansiCharset = readCodepage(propsRaw);
     const top = readTopLevelProps(doc, ansiCharset);
     const { props } = top;
+    const warnings = new Set<string>();
     const from = resolveMsgSender(props);
     const cc = props.get("0E03") ?? "";
     const bcc = props.get("0E02") ?? "";
+    const bodyText = resolveMsgBodyText(top, ansiCharset, warnings, stripHtmlToText);
+    const attachments = readAttachments(doc, ansiCharset);
     return {
       format: "msg",
       subject: props.get("0037") || fileName,
@@ -279,19 +301,24 @@ export function parseMsgBytes(
       to: props.get("0E04") ?? "",
       ...(cc ? { cc } : {}),
       ...(bcc ? { bcc } : {}),
-      date: readFiletimeDate(doc),
-      bodyText: resolveMsgBodyText(top, ansiCharset, stripHtmlToText),
-      attachments: readAttachments(doc, ansiCharset),
+      date: readFiletimeDate(propsRaw),
+      bodyText,
+      attachments,
+      ...(warnings.size > 0 ? { warnings: [...warnings] } : {}),
     };
-  } catch {
+  } catch (err) {
+    const warning = isReadLimitError(err) ? EMAIL_WARNINGS.msgReadLimit : EMAIL_WARNINGS.msgCorrupt;
     return {
       format: "msg",
       subject: fileName,
       from: "(Outlook MSG CFBF container)",
       to: "",
       date: "",
-      bodyText: "Outlook .msg binary container could not be parsed.",
+      bodyText: isReadLimitError(err)
+        ? "Outlook .msg container exceeded the read limit and could not be fully parsed."
+        : "Outlook .msg binary container is corrupted or invalid and could not be parsed.",
       attachments: [],
+      warnings: [warning],
     };
   }
 }

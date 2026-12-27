@@ -1,3 +1,7 @@
+import { extractRfc2231Param } from "./email-rfc2231.js";
+
+export { extractRfc2231Param };
+
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
 const CHARSET_ALIASES: Record<string, string> = {
@@ -117,17 +121,61 @@ function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
+function isAsciiWsOnly(s: string): boolean {
+  for (let k = 0; k < s.length; k++) {
+    const c = s.charCodeAt(k);
+    if (c !== 32 && c !== 9 && c !== 13 && c !== 10) return false;
+  }
+  return true;
+}
+
+interface Rfc2047Match {
+  start: number;
+  end: number;
+  charset: string;
+  isBase64: boolean;
+  payload: string;
+  nextScan: number;
+}
+
+function findNextRfc2047(value: string, scan: number): Rfc2047Match | "stop" | { skipTo: number } {
+  const start = value.indexOf("=?", scan);
+  if (start < 0) return "stop";
+  const q1 = value.indexOf("?", start + 2);
+  if (q1 < 0) return "stop";
+  const q2 = value.indexOf("?", q1 + 1);
+  if (q2 < 0) return "stop";
+  const enc = value.charCodeAt(q1 + 1);
+  const validEnc = q2 === q1 + 2 && (enc === 66 || enc === 98 || enc === 81 || enc === 113);
+  if (!validEnc || q1 === start + 2) return { skipTo: start + 2 };
+  const end = value.indexOf("?=", q2 + 1);
+  if (end < 0) return "stop";
+  const innerQ = value.indexOf("?", q2 + 1);
+  if (innerQ >= 0 && innerQ < end) return { skipTo: innerQ };
+  const payload = value.slice(q2 + 1, end);
+  if (!payload) return { skipTo: end + 2 };
+  return {
+    start,
+    end: end + 2,
+    charset: value
+      .slice(start + 2, q1)
+      .trim()
+      .toLowerCase(),
+    isBase64: enc === 66 || enc === 98,
+    payload,
+    nextScan: end + 2,
+  };
+}
+
 /**
- * Decodes RFC 2047 encoded-words, merging raw bytes of adjacent words that share the
- * same charset so split multi-byte UTF-8/EUC-KR sequences decode cleanly. (#480)
+ * Decodes RFC 2047 encoded-words in a single linear O(n) pass, merging raw bytes of adjacent
+ * words that share the same charset so split multi-byte UTF-8/EUC-KR sequences decode cleanly (#480, #1626).
  */
 export function decodeRfc2047Word(value: string): string {
-  const re = /=\?([^?]+)\?([BbQq])\?([^?]+)\?=/g;
   let result = "";
-  let lastIndex = 0;
+  let pos = 0;
   let pendingCharset: string | null = null;
   let pendingChunks: Uint8Array[] = [];
-
   const flush = () => {
     if (pendingCharset !== null && pendingChunks.length > 0) {
       result += decodeBytesWithCharset(concatBytes(pendingChunks), pendingCharset);
@@ -136,123 +184,36 @@ export function decodeRfc2047Word(value: string): string {
     pendingChunks = [];
   };
 
-  for (const match of value.matchAll(re)) {
-    const matchIndex = match.index ?? 0;
-    const gap = value.slice(lastIndex, matchIndex);
-    const charset = String(match[1] ?? "utf-8")
-      .trim()
-      .toLowerCase();
-    const encoding = String(match[2] ?? "B").toUpperCase();
-    const payload = String(match[3] ?? "");
-    const isWhitespaceOnlyGap = pendingCharset !== null && /^\s*$/.test(gap);
-
-    if (!isWhitespaceOnlyGap || charset !== pendingCharset) {
-      flush();
-      if (!isWhitespaceOnlyGap) result += gap;
-    }
-
-    try {
-      const bytes =
-        encoding === "B"
-          ? decodeBase64Bytes(payload)
-          : decodeQuotedPrintableBytes(payload.replaceAll("_", " "));
-      pendingCharset = charset;
-      pendingChunks.push(bytes);
-    } catch {
-      flush();
-      result += payload;
-    }
-    lastIndex = matchIndex + match[0].length;
-  }
-
-  flush();
-  result += value.slice(lastIndex);
-  return result;
-}
-
-function percentDecodeToBytes(input: string): Uint8Array {
-  const out: number[] = [];
-  for (let i = 0; i < input.length; i++) {
-    if (input[i] === "%" && i + 2 < input.length) {
-      const hex = input.slice(i + 1, i + 3);
-      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
-        out.push(Number.parseInt(hex, 16));
-        i += 2;
-        continue;
-      }
-    }
-    out.push(input.charCodeAt(i) & 0xff);
-  }
-  return new Uint8Array(out);
-}
-
-function stripOuterQuotes(val: string): string {
-  const trimmed = val.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function splitRfc2231CharsetAndValue(raw: string): { charset: string; value: string } | null {
-  const q1 = raw.indexOf("'");
-  const q2 = q1 >= 0 ? raw.indexOf("'", q1 + 1) : -1;
-  if (q1 < 0 || q2 <= q1) return null;
-  return { charset: raw.slice(0, q1) || "utf-8", value: raw.slice(q2 + 1) };
-}
-
-function decodeRfc2231Parts(
-  parts: Array<{ idx: number; encoded: boolean; value: string }>,
-): string {
-  parts.sort((a, b) => a.idx - b.idx);
-  let charset = "utf-8";
-  const byteChunks: Uint8Array[] = [];
-  for (const part of parts) {
-    let val = part.value;
-    if (part.idx === 0 && part.encoded) {
-      const split = splitRfc2231CharsetAndValue(val);
-      if (split) {
-        charset = split.charset;
-        val = split.value;
-      }
-    }
-    if (part.encoded) {
-      byteChunks.push(percentDecodeToBytes(val));
+  let scan = 0;
+  while (scan < value.length) {
+    const m = findNextRfc2047(value, scan);
+    if (m === "stop") break;
+    if ("skipTo" in m) {
+      scan = m.skipTo;
       continue;
     }
-    const ascii = new Uint8Array(val.length);
-    for (let i = 0; i < val.length; i++) ascii[i] = val.charCodeAt(i) & 0xff;
-    byteChunks.push(ascii);
+    const gap = value.slice(pos, m.start);
+    const wsOnly = pendingCharset !== null && isAsciiWsOnly(gap);
+    if (!wsOnly || m.charset !== pendingCharset) {
+      flush();
+      if (!wsOnly) result += gap;
+    }
+    try {
+      pendingChunks.push(
+        m.isBase64
+          ? decodeBase64Bytes(m.payload)
+          : decodeQuotedPrintableBytes(m.payload.replaceAll("_", " ")),
+      );
+      pendingCharset = m.charset;
+    } catch {
+      flush();
+      result += m.payload;
+    }
+    pos = m.end;
+    scan = m.nextScan;
   }
-  return decodeBytesWithCharset(concatBytes(byteChunks), charset);
-}
-
-/**
- * Extracts an RFC 2231 extended parameter (`filename*` or `filename*0*`/`filename*1*` continuations). (#480)
- */
-export function extractRfc2231Param(headerValue: string, paramName: string): string | undefined {
-  const escaped = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const singleRe = new RegExp(`(?:^|;)\\s*${escaped}\\*\\s*=\\s*("[^"]*"|[^;]+)`, "i");
-  const single = singleRe.exec(headerValue);
-  if (single?.[1]) {
-    const raw = stripOuterQuotes(single[1]);
-    const split = splitRfc2231CharsetAndValue(raw);
-    return decodeBytesWithCharset(
-      percentDecodeToBytes(split ? split.value : raw),
-      split ? split.charset : "utf-8",
-    );
-  }
-
-  const parts: Array<{ idx: number; encoded: boolean; value: string }> = [];
-  const contRe = new RegExp(`(?:^|;)\\s*${escaped}\\*(\\d+)(\\*?)\\s*=\\s*("[^"]*"|[^;]+)`, "gi");
-  for (const m of headerValue.matchAll(contRe)) {
-    parts.push({
-      idx: Number.parseInt(m[1] ?? "0", 10),
-      encoded: m[2] === "*",
-      value: stripOuterQuotes(m[3] ?? ""),
-    });
-  }
-  return parts.length > 0 ? decodeRfc2231Parts(parts) : undefined;
+  flush();
+  return result + value.slice(pos);
 }
 
 const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true });
