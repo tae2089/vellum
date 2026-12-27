@@ -212,7 +212,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onPrint: props.onPrint,
       onToggleTheme: props.onToggleTheme,
     })}
-    ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel)}
+    ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
     ${
       st?.loading && st.loadProgress
         ? html`

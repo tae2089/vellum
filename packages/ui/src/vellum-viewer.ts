@@ -61,23 +61,17 @@ import {
   runViewerUpdatedHooks,
   shouldKeepToolAfterAction,
 } from "./controllers/viewer-saas-options.js";
+import {
+  attachViewerSignaturePolicy,
+  syncViewerSignaturePolicy,
+} from "./controllers/viewer-signature-policy.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
-import { a11yThemeStyles } from "./styles/a11y-theme-styles.js";
-import { actionConfirmationStyles } from "./styles/action-confirmation-styles.js";
-import { annotationStyles } from "./styles/annotation-styles.js";
-import { responsiveStyles } from "./styles/responsive-styles.js";
-import { viewerStyles } from "./styles/viewer-styles.js";
+import { vellumViewerStyles } from "./styles/signature-status-styles.js";
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
 export class VellumViewerElement extends ViewerOptionsElement {
-  static styles = [
-    viewerStyles,
-    annotationStyles,
-    responsiveStyles,
-    actionConfirmationStyles,
-    a11yThemeStyles,
-  ];
+  static styles = vellumViewerStyles;
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Boolean, attribute: "mask-authors", reflect: true }) maskAuthors = false;
@@ -93,6 +87,10 @@ export class VellumViewerElement extends ViewerOptionsElement {
   @property({ type: String, attribute: "redaction-fill-color" }) redactionFillColor = "#000000";
   @property({ type: String, attribute: "redaction-outline-color" }) redactionOutlineColor =
     "#ef4444";
+  @property({ type: Number, attribute: "min-rsa-key-bits" }) minRsaKeyBits?: number;
+  @property({ type: Number, attribute: "min-ec-key-bits" }) minEcKeyBits?: number;
+  @property({ type: Boolean, attribute: "require-revocation-check" }) requireRevocationCheck =
+    false;
   @property({ type: String }) src = "";
   /** @internal */ @state() viewerState!: ViewerState;
   /** @internal */ @state() sidebarOpen = true;
@@ -172,18 +170,34 @@ export class VellumViewerElement extends ViewerOptionsElement {
     this.authorAliases.sync(changed);
   }
   protected updated(changed: Map<string, unknown>): void {
+    const { mountRt, renderer, scrollSync, engine, loadEpoch } = this;
+    const setLimit = (n: number) => renderer.setLimit(n, this.memoryBudgetBytes);
+    const setScrollSync = (e: boolean) => scrollSync.setEnabled(e);
     runViewerUpdatedHooks(this, changed, {
-      mountRt: this.mountRt,
-      setLimit: (n) => this.renderer.setLimit(n, this.memoryBudgetBytes),
-      setScrollSync: (enabled) => this.scrollSync.setEnabled(enabled),
+      mountRt,
+      setLimit,
+      setScrollSync,
       setupObserver: (f) => this.setupObserver(f),
     });
+    const isCurrent = () => loadEpoch === this.loadEpoch;
+    syncViewerSignaturePolicy(this, changed, engine, isCurrent, (r) =>
+      this.patch({ signatureReport: r }),
+    );
   }
   /** @internal */ initEngine(): void {
     this.unsubscribe?.();
     this.engine?.dispose();
     this.engine = createViewerEngine(this);
+    attachViewerSignaturePolicy(this, this.engine);
     this.unsubscribe = subscribeViewerState(this, this.renderer, () => this.triggerRerender());
+  }
+  async verifySignatures(
+    options?: Parameters<VellumEngine["verifySignatures"]>[0],
+  ): Promise<PdfSignatureReport> {
+    const epoch = this.loadEpoch;
+    const report = await this.engine.verifySignatures(options);
+    if (epoch === this.loadEpoch) this.signatureReport = report;
+    return report;
   }
   clearDocument(): void {
     this.loadEpoch += 1;
@@ -206,48 +220,34 @@ export class VellumViewerElement extends ViewerOptionsElement {
     this.requestUpdate();
     return out;
   }
-  registerHeaderItem(item: CustomHeaderItem): void {
+  registerHeaderItem = (item: CustomHeaderItem) =>
     this.updateUi(() => this.uiCustomization.registerHeaderItem(item));
-  }
-  unregisterHeaderItem(id: string): boolean {
-    return this.updateUi(() => this.uiCustomization.unregisterHeaderItem(id));
-  }
-  registerCustomPanel(panel: CustomPanelDefinition): void {
+  unregisterHeaderItem = (id: string) =>
+    this.updateUi(() => this.uiCustomization.unregisterHeaderItem(id));
+  registerCustomPanel = (panel: CustomPanelDefinition) =>
     this.updateUi(() => this.uiCustomization.registerCustomPanel(panel));
-  }
-  unregisterCustomPanel(id: string): boolean {
-    return this.updateUi(() => this.uiCustomization.unregisterCustomPanel(id));
-  }
-  toggleCustomPanel(id: string): boolean {
-    return this.updateUi(() => this.uiCustomization.toggleCustomPanel(id));
-  }
-  getEngine(): VellumEngine {
-    return this.engine;
-  }
-  async syncAnnotations(): Promise<void> {
+  unregisterCustomPanel = (id: string) =>
+    this.updateUi(() => this.uiCustomization.unregisterCustomPanel(id));
+  toggleCustomPanel = (id: string) =>
+    this.updateUi(() => this.uiCustomization.toggleCustomPanel(id));
+  getEngine = (): VellumEngine => this.engine;
+  syncAnnotations = async (): Promise<void> => {
     await this.annotations.syncFromEngine(this.engine);
     this.requestUpdate();
-  }
-  async exportXfdf(): Promise<string> {
-    return this.annotations.exportXfdf(this.engine);
-  }
-  async importXfdf(xml: string): Promise<number> {
+  };
+  exportXfdf = async (): Promise<string> => this.annotations.exportXfdf(this.engine);
+  importXfdf = async (xml: string): Promise<number> => {
     const n = await this.annotations.importXfdf(this.engine, xml);
     this.requestUpdate();
     return n;
-  }
-  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    return this.engine.saveDocument(options);
-  }
-  async extractPages(pageIndices: number[]): Promise<Uint8Array> {
-    return this.engine.extractPages(pageIndices);
-  }
+  };
+  saveDocument = (options?: SaveDocumentOptions) => this.engine.saveDocument(options);
+  extractPages = (pageIndices: number[]) => this.engine.extractPages(pageIndices);
   /** On failure, emits viewer-error once and rejects with the original error. */
-  async mergeDocument(source: DocumentSource): Promise<void> {
-    await this.runPageMutation(() => this.engine.mergeDocument(source));
-  }
-  async applyRedactions(): Promise<RedactionResult> {
-    return applyViewerRedactions(
+  mergeDocument = (source: DocumentSource) =>
+    this.runPageMutation(() => this.engine.mergeDocument(source));
+  applyRedactions = (): Promise<RedactionResult> =>
+    applyViewerRedactions(
       this.annotations,
       this.engine,
       (v) => {
@@ -256,7 +256,6 @@ export class VellumViewerElement extends ViewerOptionsElement {
       () => this.refreshAfterDocumentChange(),
       this.emitError,
     );
-  }
   /** Keeps the open document on failure. Subscribe to `viewer-error` for details (#1345). */
   async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     const epoch = ++this.loadEpoch;
@@ -319,14 +318,15 @@ export class VellumViewerElement extends ViewerOptionsElement {
     });
   }
   setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {
+    const { engine, renderRoot, renderer, viewMode, updateComplete } = this;
     applyZoomWithAnchor({
       nextZoom,
       anchor,
-      engine: this.engine,
-      renderRoot: this.renderRoot,
-      renderer: this.renderer,
-      viewMode: this.viewMode,
-      updateComplete: this.updateComplete,
+      engine,
+      renderRoot,
+      renderer,
+      viewMode,
+      updateComplete,
       setupObserver: (f) => this.setupObserver(f),
       emitPageChange: (page) => this.emit("page-change", { page }),
     });
@@ -354,21 +354,22 @@ export class VellumViewerElement extends ViewerOptionsElement {
   }
   private handleKeyDown(event: KeyboardEvent): void {
     if (this.inert || dispatchDocumentHotkey(this, event, this.shellActions)) return;
-    const ctx = buildKeyDownContext(
-      this,
-      event,
-      this.engine,
-      this.renderRoot,
-      Boolean(this.viewerState?.document),
-      this.annotations,
-      this.signatureModalOpen,
-      this.searchOpen,
-      this.search,
-      this.patch,
-      (p) => this.emitMutation(p),
-      () => this.requestUpdate(),
+    handleViewerHostKeyDown(
+      buildKeyDownContext(
+        this,
+        event,
+        this.engine,
+        this.renderRoot,
+        Boolean(this.viewerState?.document),
+        this.annotations,
+        this.signatureModalOpen,
+        this.searchOpen,
+        this.search,
+        this.patch,
+        (p) => this.emitMutation(p),
+        () => this.requestUpdate(),
+      ),
     );
-    handleViewerHostKeyDown(ctx);
   }
   private emitMutation(promise: Promise<unknown>): void {
     void promise.catch(this.emitError).finally(() => this.requestUpdate());
