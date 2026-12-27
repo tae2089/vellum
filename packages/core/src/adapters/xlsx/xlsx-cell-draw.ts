@@ -1,3 +1,4 @@
+import { expandCenter, paintAligned, resolveCellTextX } from "./xlsx-alignment.js";
 import {
   computeEffectiveTextFont,
   computeVertStartY,
@@ -176,16 +177,6 @@ function resolveCellTextAlign(cell: XlsxCell): "left" | "center" | "right" {
   return "left";
 }
 
-function resolveCellTextX(
-  rect: { x: number; w: number },
-  align: "left" | "center" | "right",
-  indentPx: number,
-): number {
-  if (align === "center") return rect.x + rect.w / 2;
-  if (align === "right") return rect.x + rect.w - 8 - indentPx;
-  return rect.x + 8 + indentPx;
-}
-
 /** Draws styled (bold/italic/underline/strike) multi-line text inside a clipped XLSX cell rect (#670, #1460). */
 export function drawStyledXlsxCellLines(
   ctx: CanvasRenderingContext2D,
@@ -246,12 +237,20 @@ export function drawStyledXlsxCellLines(
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const ly = startY + i * lineH;
-    ctx.fillText(line, tx, ly);
+    const width = paintAligned(
+      ctx,
+      cell.specialAlign,
+      [{ text: line, font: ctx.font }],
+      tx,
+      rect.w - 16 - indentPx,
+      (text, x) => ctx.fillText(text, x, ly),
+    );
     if (cell.underline || cell.strike) {
       const tw =
-        typeof ctx.measureText === "function"
+        width ??
+        (typeof ctx.measureText === "function"
           ? ctx.measureText(line).width
-          : line.length * eff.fontSize * 0.55;
+          : line.length * eff.fontSize * 0.55);
       drawLineDecoration(ctx, cell, tx, ly, tw, align, eff.fontSize, color);
     }
   }
@@ -324,9 +323,10 @@ function drawSingleCellFg(
   drawXlsxCellBorders(ctx, borders, rect.x, rect.y, rect.w, rect.h);
   if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
   if (!cell?.value) return;
+  if (!merge && cell.specialAlign === "centerContinuous") expandCenter(rect, sheet, layout, r, c);
   const align = resolveCellTextAlign(cell);
   const clipW =
-    align === "left" && !merge && !cell.wrapText
+    align === "left" && !cell.specialAlign && !merge && !cell.wrapText
       ? overflowFn(sheet, layout as never, r, c, rect.w, defaultColW)
       : rect.w;
   const bg = cf?.bgColor ?? cell.fill;
