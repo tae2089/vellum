@@ -20,6 +20,7 @@ import {
   parseNumbering,
   resolveDocxListIndent,
   resolveDocxListMarker,
+  resolveDocxListSuffix,
 } from "./docx-numbering.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
@@ -223,6 +224,7 @@ function buildParagraphMeta(
       firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
       ...(tabs ? { tabs } : {}),
       defaultFontSize: styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
+      listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarker: resolveDocxListMarker(
         pPr,
         styleDef,

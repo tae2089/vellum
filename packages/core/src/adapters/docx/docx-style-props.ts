@@ -257,6 +257,7 @@ export interface ParagraphMeta {
   pageBreakBefore?: boolean;
   defaultFontSize: number;
   listMarker?: string;
+  listSuffix?: "nothing" | "space" | "tab";
 }
 
 export function createParagraphFromMeta(

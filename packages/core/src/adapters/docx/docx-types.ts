@@ -79,6 +79,7 @@ export interface DocxParagraph {
   shading?: string;
   borders?: DocxParagraphBorders;
   listMarker?: string;
+  listSuffix?: "nothing" | "space" | "tab";
   pageBreakBefore?: boolean;
   defaultFontSize?: number;
 }

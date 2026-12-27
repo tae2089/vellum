@@ -1,6 +1,6 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
+import { justifyPositionedRuns, listMarkerWidth } from "./docx-metrics.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import type {
@@ -239,20 +239,8 @@ export function layoutParagraphIntoLines(
       totalHeight: emptyHeight,
     };
   }
-  const markerStyle = para.runs[0]?.style ?? {
-    bold: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    fontSize: para.defaultFontSize ?? 11,
-    color: "#111827",
-    highlight: null,
-    fontFamily: "sans-serif",
-  };
   const firstDelta = para.firstLineIndent ?? 0;
-  const markerOffset = para.listMarker
-    ? Math.max(16, estimateTextWidth(`${para.listMarker} `, markerStyle))
-    : 0;
+  const markerOffset = listMarkerWidth(para);
   const baseIndent = para.indentLeft + markerOffset;
   const rightIndent = para.indentRight ?? 0;
   const firstIndent = baseIndent + firstDelta;
