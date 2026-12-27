@@ -3,6 +3,9 @@ import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { resolvePatternFillStyle } from "./pptx-color-utils.js";
+import { drawConnectorPath } from "./pptx-connector.js";
+import { traceCustomPath } from "./pptx-custom-geom.js";
 import {
   applyLineDash,
   collectSlideMediaPaths,
@@ -14,7 +17,7 @@ import {
 import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
 import { drawPptxBoxTextLines, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type {
-  PptxConnector,
+  PptxImage,
   PptxLayerElement,
   PptxParsedPresentation,
   PptxSlide,
@@ -22,14 +25,11 @@ import type {
 } from "./pptx-types.js";
 import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
-function drawShapeBackground(
+function paintShapeFill(
   ctx: CanvasRenderingContext2D,
   box: PptxTextBox,
   bitmapByPath: Map<string, ImageBitmap | null>,
 ): void {
-  if (!box.fillColor && !box.fillGradient && !box.fillImagePath && !box.strokeColor) return;
-  ctx.save();
-  drawPresetShapePath(ctx, box);
   const fillBmp = box.fillImagePath ? bitmapByPath.get(box.fillImagePath) : undefined;
   if (fillBmp) {
     ctx.save();
@@ -46,17 +46,72 @@ function drawShapeBackground(
       box.height,
     );
     ctx.fill();
+  } else if (box.fillPattern) {
+    ctx.fillStyle = resolvePatternFillStyle(
+      ctx,
+      box.fillPattern,
+      box.fillColor ?? box.fillPattern.fgColor,
+    );
+    ctx.fill();
   } else if (box.fillColor) {
     ctx.fillStyle = box.fillColor;
     ctx.fill();
   }
-  if (box.strokeColor) {
-    const sw = box.strokeWidth ?? 1;
-    ctx.strokeStyle = box.strokeColor;
-    ctx.lineWidth = sw;
-    applyLineDash(ctx, box.dashStyle, sw);
-    ctx.stroke();
+}
+
+function paintShapeStroke(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+  if (!box.strokeColor) return;
+  const sw = box.strokeWidth ?? 1;
+  ctx.strokeStyle = box.strokeColor;
+  ctx.lineWidth = sw;
+  applyLineDash(ctx, box.dashStyle, sw);
+  ctx.stroke();
+}
+
+function drawCustomShapeBackground(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+  onWarning?: (warning: string) => void,
+): void {
+  const geom = box.customGeom;
+  if (!geom || geom.invalid || geom.paths.length === 0) {
+    // Do NOT draw a fallback rectangle covering surrounding content (#1669).
+    onWarning?.(geom?.warning ?? "Invalid custom geometry path (a:custGeom); skipped fill.");
+    return;
   }
+  ctx.save();
+  for (const path of geom.paths) {
+    traceCustomPath(ctx, path, box.x, box.y, box.width, box.height);
+    if (path.fill !== "none") paintShapeFill(ctx, box, bitmapByPath);
+    if (path.stroke !== false) paintShapeStroke(ctx, box);
+  }
+  ctx.restore();
+}
+
+function drawShapeBackground(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  bitmapByPath: Map<string, ImageBitmap | null>,
+  onWarning?: (warning: string) => void,
+): void {
+  if (box.customGeom) {
+    drawCustomShapeBackground(ctx, box, bitmapByPath, onWarning);
+    return;
+  }
+  if (
+    !box.fillColor &&
+    !box.fillGradient &&
+    !box.fillPattern &&
+    !box.fillImagePath &&
+    !box.strokeColor
+  ) {
+    return;
+  }
+  ctx.save();
+  drawPresetShapePath(ctx, box);
+  paintShapeFill(ctx, box, bitmapByPath);
+  paintShapeStroke(ctx, box);
   ctx.restore();
 }
 
@@ -65,9 +120,10 @@ function drawTextBox(
   box: PptxTextBox,
   fontStack: string,
   bitmapByPath: Map<string, ImageBitmap | null>,
+  onWarning?: (warning: string) => void,
 ): void {
   // Apply flipH/flipV only to shape geometry, never mirroring text glyphs (#1573).
-  withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath));
+  withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning));
   if (box.paragraphs.length === 0) return;
   withBoxTransform(ctx, { ...box, flipH: false, flipV: false }, () =>
     drawPptxBoxTextLines(ctx, box, fontStack),
@@ -194,46 +250,37 @@ function withBoxTransform(
   ctx.restore();
 }
 
-function drawArrowHead(
+function drawPptxImage(
   ctx: CanvasRenderingContext2D,
-  tipX: number,
-  tipY: number,
-  angle: number,
-  size: number,
-  color: string,
+  img: PptxImage,
+  bmp: ImageBitmap | null | undefined,
+  reason: string | undefined,
 ): void {
-  ctx.save();
-  ctx.translate(tipX, tipY);
-  ctx.rotate(angle);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-size, -size * 0.5);
-  ctx.lineTo(-size, size * 0.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawConnector(ctx: CanvasRenderingContext2D, conn: PptxConnector): void {
-  withBoxTransform(ctx, conn, () => {
-    const x1 = conn.x;
-    const y1 = conn.y;
-    const x2 = conn.x + conn.width;
-    const y2 = conn.y + conn.height;
-    ctx.save();
-    ctx.strokeStyle = conn.strokeColor;
-    ctx.lineWidth = conn.strokeWidth;
-    applyLineDash(ctx, conn.dashStyle, conn.strokeWidth);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-    ctx.restore();
-    const ang = Math.atan2(y2 - y1, x2 - x1);
-    const arrowSz = Math.max(6, conn.strokeWidth * 3.2);
-    if (conn.tailEnd) drawArrowHead(ctx, x2, y2, ang, arrowSz, conn.strokeColor);
-    if (conn.headEnd) drawArrowHead(ctx, x1, y1, ang + Math.PI, arrowSz, conn.strokeColor);
+  const hasClip = Boolean(img.shapeType && img.shapeType !== "rect");
+  const shapeBox: PptxTextBox = { ...img, paragraphs: [] };
+  withBoxTransform(ctx, img, () => {
+    if (bmp) {
+      ctx.save();
+      if (img.opacity !== undefined) ctx.globalAlpha *= img.opacity;
+      if (hasClip && typeof ctx.clip === "function") {
+        ctx.save();
+        drawPresetShapePath(ctx, shapeBox);
+        ctx.clip();
+        drawImageWithSrcRect(ctx, bmp, img.x, img.y, img.width, img.height, img.srcRect);
+        ctx.restore();
+      } else {
+        drawImageWithSrcRect(ctx, bmp, img.x, img.y, img.width, img.height, img.srcRect);
+      }
+      ctx.restore();
+    } else {
+      drawMissingImagePlaceholder(ctx, img.x, img.y, img.width, img.height, img.mediaPath, reason);
+    }
+    if (img.strokeColor) {
+      ctx.save();
+      drawPresetShapePath(ctx, shapeBox);
+      paintShapeStroke(ctx, shapeBox);
+      ctx.restore();
+    }
   });
 }
 
@@ -243,28 +290,19 @@ function drawElement(
   bitmapByPath: Map<string, ImageBitmap | null>,
   fontStack: string,
   reasons?: Map<string, string>,
+  onWarning?: (warning: string) => void,
 ): void {
   if (el.kind === "textBox") {
-    drawTextBox(ctx, el.item, fontStack, bitmapByPath);
+    drawTextBox(ctx, el.item, fontStack, bitmapByPath, onWarning);
   } else if (el.kind === "connector") {
-    drawConnector(ctx, el.item);
+    withBoxTransform(ctx, el.item, () => drawConnectorPath(ctx, el.item));
   } else if (el.kind === "image") {
-    const bmp = bitmapByPath.get(el.item.mediaPath);
-    const crop = el.item.srcRect;
-    withBoxTransform(ctx, el.item, () => {
-      if (bmp) {
-        drawImageWithSrcRect(ctx, bmp, el.item.x, el.item.y, el.item.width, el.item.height, crop);
-      } else
-        drawMissingImagePlaceholder(
-          ctx,
-          el.item.x,
-          el.item.y,
-          el.item.width,
-          el.item.height,
-          el.item.mediaPath,
-          reasons?.get(el.item.mediaPath),
-        );
-    });
+    drawPptxImage(
+      ctx,
+      el.item,
+      bitmapByPath.get(el.item.mediaPath),
+      reasons?.get(el.item.mediaPath),
+    );
   } else if (el.kind === "table") {
     drawPptxTable(ctx, el.item, fontStack);
   } else if (el.kind === "chart") {
@@ -283,9 +321,10 @@ function drawLegacySlideOrder(
   bitmapByPath: Map<string, ImageBitmap | null>,
   fontStack: string,
   reasons?: Map<string, string>,
+  onWarning?: (warning: string) => void,
 ): void {
   for (const img of slide.images)
-    drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack, reasons);
+    drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack, reasons, onWarning);
   for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack);
   for (const ch of slide.charts ?? []) {
     renderOoxmlChartToCanvas(ctx, ch.chart, {
@@ -295,8 +334,10 @@ function drawLegacySlideOrder(
       height: ch.height,
     });
   }
-  for (const conn of slide.connectors ?? []) drawConnector(ctx, conn);
-  for (const box of slide.textBoxes) drawTextBox(ctx, box, fontStack, bitmapByPath);
+  for (const conn of slide.connectors ?? []) {
+    withBoxTransform(ctx, conn, () => drawConnectorPath(ctx, conn));
+  }
+  for (const box of slide.textBoxes) drawTextBox(ctx, box, fontStack, bitmapByPath, onWarning);
 }
 
 export async function renderPptxSlideToCanvas(
@@ -346,9 +387,11 @@ export async function renderPptxSlideToCanvas(
   drawSlideBackground(ctx, slide, pres, batch.bitmaps);
 
   if (slide.elements?.length) {
-    for (const el of slide.elements) drawElement(ctx, el, batch.bitmaps, fontStack, batch.reasons);
+    for (const el of slide.elements) {
+      drawElement(ctx, el, batch.bitmaps, fontStack, batch.reasons, onWarning);
+    }
   } else {
-    drawLegacySlideOrder(ctx, slide, batch.bitmaps, fontStack, batch.reasons);
+    drawLegacySlideOrder(ctx, slide, batch.bitmaps, fontStack, batch.reasons, onWarning);
   }
   ctx.restore();
 }

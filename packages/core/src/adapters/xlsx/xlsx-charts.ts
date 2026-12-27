@@ -1,7 +1,12 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { extractAnchorPicsAndShapes, parseAnchorGeometry } from "./xlsx-drawings.js";
+import {
+  extractAnchorPicsAndShapes,
+  isAnchorWithinExcelBounds,
+  parseAnchorGeometry,
+} from "./xlsx-drawings.js";
 import type { XlsxSheetChart, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 function normalizeZipPath(base: string, target: string): string {
@@ -42,8 +47,8 @@ async function parseSingleChartAnchor(
   if (!chartTag) return {};
   const base = {
     ...geom,
-    toCol: Math.max(geom.fromCol + 2, geom.toCol),
-    toRow: Math.max(geom.fromRow + 4, geom.toRow),
+    toCol: Math.min(XLSX_MAX_COLS - 1, Math.max(geom.fromCol + 2, geom.toCol)),
+    toRow: Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
   };
   const rId = getXmlAttr(chartTag[0], "r:id");
   const chartPath = rId ? drawRels.get(rId) : undefined;
@@ -98,6 +103,12 @@ async function collectDrawingAnchors(
   ];
   for (const anchor of anchors) {
     const geom = parseAnchorGeometry(anchor.body, anchor.isAbsolute);
+    if (!isAnchorWithinExcelBounds(geom)) {
+      warnings.push(
+        `Drawing object skipped: anchor position (col ${geom.fromCol + 1}..${geom.toCol + 1}, row ${geom.fromRow + 1}..${geom.toRow + 1}) exceeds Excel limits (${XLSX_MAX_COLS} cols, ${XLSX_MAX_ROWS} rows).`,
+      );
+      continue;
+    }
     const res = await parseSingleChartAnchor(bytes, entries, anchor.body, geom, drawRels, budget);
     if (res.chart) charts.push(res.chart);
     if (res.warning) warnings.push(res.warning);

@@ -269,7 +269,33 @@ function decodeBilevel(raw: Uint8Array, opts: TiffDecodeOptions): Uint8ClampedAr
   return unpackBilevelToRgba(raw, opts.width, opts.height, opts.photometric);
 }
 
-/** Converts decoded TIFF pixel bytes into RGBA supporting 1/8/16-bit, palette, CMYK, planar RGB, and ExtraSamples (#477, #1144, #1145). */
+function readSampleByte(
+  raw: Uint8Array,
+  view: DataView,
+  opts: TiffDecodeOptions,
+  pixel: number,
+  channel: number,
+  pixelCount: number,
+): number {
+  const idx = sampleIndex(
+    pixel,
+    channel,
+    pixelCount,
+    opts.samplesPerPixel,
+    opts.planarConfiguration,
+  );
+  return scaleToByte(
+    readSampleRaw(raw, view, idx, opts.bitsPerSample, opts.littleEndian),
+    opts.bitsPerSample,
+  );
+}
+
+function resolveAlphaChannel(opts: TiffDecodeOptions, isRgb: boolean): number {
+  if (isRgb) return opts.samplesPerPixel >= 4 ? 3 : -1;
+  return opts.samplesPerPixel >= 2 ? 1 : -1;
+}
+
+/** Converts decoded TIFF pixel bytes into RGBA supporting 1/8/16-bit, palette, CMYK, planar RGB, and ExtraSamples (#477, #1144, #1145, #1654). */
 export function decodeTiffSamplesToRgba(
   raw: Uint8Array,
   opts: TiffDecodeOptions,
@@ -281,33 +307,26 @@ export function decodeTiffSamplesToRgba(
 
   const pixelCount = opts.width * opts.height;
   const rgba = new Uint8ClampedArray(pixelCount * 4);
-  const readCh = (p: number, c: number) =>
-    scaleToByte(
-      readSampleRaw(
-        raw,
-        view,
-        sampleIndex(p, c, pixelCount, opts.samplesPerPixel, opts.planarConfiguration),
-        opts.bitsPerSample,
-        opts.littleEndian,
-      ),
-      opts.bitsPerSample,
-    );
+  const isRgb = opts.photometric === 2 && opts.samplesPerPixel >= 3;
+  const alphaChannel = resolveAlphaChannel(opts, isRgb);
+  const extraSampleType = opts.extraSamples?.[0];
+  // TIFF 6.0 defines alpha strictly as ExtraSamples=1 (associated) or 2 (unassociated) (#1654).
+  const readAlpha = alphaChannel >= 0 && (extraSampleType === 1 || extraSampleType === 2);
 
   for (let i = 0; i < pixelCount; i++) {
     const dst = i * 4;
-    if (opts.photometric === 2 && opts.samplesPerPixel >= 3) {
-      rgba[dst] = readCh(i, 0);
-      rgba[dst + 1] = readCh(i, 1);
-      rgba[dst + 2] = readCh(i, 2);
-      rgba[dst + 3] = opts.samplesPerPixel >= 4 ? readCh(i, 3) : 255;
+    if (isRgb) {
+      rgba[dst] = readSampleByte(raw, view, opts, i, 0, pixelCount);
+      rgba[dst + 1] = readSampleByte(raw, view, opts, i, 1, pixelCount);
+      rgba[dst + 2] = readSampleByte(raw, view, opts, i, 2, pixelCount);
     } else {
-      const v = readCh(i, 0);
+      const v = readSampleByte(raw, view, opts, i, 0, pixelCount);
       const gray = opts.photometric === 0 ? 255 - v : v;
       rgba[dst] = gray;
       rgba[dst + 1] = gray;
       rgba[dst + 2] = gray;
-      rgba[dst + 3] = opts.samplesPerPixel >= 2 ? readCh(i, 1) : 255;
     }
+    rgba[dst + 3] = readAlpha ? readSampleByte(raw, view, opts, i, alphaChannel, pixelCount) : 255;
   }
-  return opts.extraSamples?.[0] === 1 ? unpremultiplyRgba(rgba) : rgba;
+  return alphaChannel >= 0 && extraSampleType === 1 ? unpremultiplyRgba(rgba) : rgba;
 }

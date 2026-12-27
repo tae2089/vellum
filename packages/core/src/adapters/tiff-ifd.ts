@@ -2,22 +2,34 @@ import { VellumError } from "../errors.js";
 import {
   assertTiffByteBudget,
   assertTiffSamplesPerPixel,
-  assertTiffStripLayout,
-  assertTiffTileLayout,
   computeTiffExpectedBytes,
   type TiffIfdEntry as IfdEntry,
   MAX_TIFF_COLOR_MAP_VALUES,
-  MAX_TIFF_PAGE_PIXELS,
   MAX_TIFF_PAGES,
   MAX_TIFF_SAMPLES_PER_PIXEL,
-  MAX_TIFF_STRIP_COUNT,
   MAX_TIFF_TAG_VALUES,
-  MAX_TIFF_TILE_COUNT,
-  MAX_TIFF_TOTAL_PIXELS,
   readTiffIntValues as readIntValues,
 } from "./tiff-bounds.js";
 import { validateTiffFormat } from "./tiff-decoder.js";
+import {
+  assertOffsetsPresent,
+  assertTiffDimensions,
+  hasIncompleteTiles,
+  readTiffLayout,
+} from "./tiff-ifd-layout.js";
+import { readTiffResolutionTags, readTiffSingleIntStrict } from "./tiff-resolution.js";
 import { isSupportedTiffCompression } from "./tiff-tiles.js";
+
+/** Maximum visited IFD directories including skipped thumbnail subfiles (#1656). */
+export const MAX_TIFF_IFDS = 1024;
+/** Maximum cumulative tag entries inspected across all visited IFDs (#1656). */
+export const MAX_TIFF_IFD_ENTRIES = 32_768;
+
+export interface TiffDirectoryStats {
+  visitedIfds: number;
+  totalEntries: number;
+  valueReads: number;
+}
 
 const TAG_NEW_SUBFILE_TYPE = 254;
 const TAG_IMAGE_WIDTH = 256;
@@ -27,18 +39,11 @@ const TAG_COMPRESSION = 259;
 const TAG_PHOTOMETRIC = 262;
 const TAG_FILL_ORDER = 266;
 const TAG_ORIENTATION = 274;
-const TAG_STRIP_OFFSETS = 273;
 const TAG_SAMPLES_PER_PIXEL = 277;
-const TAG_ROWS_PER_STRIP = 278;
-const TAG_STRIP_BYTE_COUNTS = 279;
 const TAG_PLANAR_CONFIGURATION = 284;
 const TAG_T4_OPTIONS = 292;
 const TAG_PREDICTOR = 317;
 const TAG_COLOR_MAP = 320;
-const TAG_TILE_WIDTH = 322;
-const TAG_TILE_LENGTH = 323;
-const TAG_TILE_OFFSETS = 324;
-const TAG_TILE_BYTE_COUNTS = 325;
 const TAG_EXTRA_SAMPLES = 338;
 
 const COMPRESSION_NAMES: Record<number, string> = {
@@ -72,107 +77,9 @@ export interface TiffPageDescriptor {
   littleEndian: boolean;
   fillOrder?: number;
   t4Options?: number;
-}
-
-function readTiffLayout(params: {
-  entries: Map<number, IfdEntry>;
-  getOne: (tag: number, fallback: number) => number;
-  readArr: (tag: number, maxCount?: number) => number[];
-  width: number;
-  height: number;
-  samplesPerPixel: number;
-  bitsPerSample: number;
-  planarConfiguration: number;
-}) {
-  const { entries, getOne, readArr, width, height, samplesPerPixel, bitsPerSample } = params;
-  const hasTileMeta =
-    entries.has(TAG_TILE_WIDTH) || entries.has(TAG_TILE_LENGTH) || entries.has(TAG_TILE_OFFSETS);
-  const isTiled = hasTileMeta;
-  const tileWidth = isTiled ? getOne(TAG_TILE_WIDTH, 0) : undefined;
-  const tileLength = isTiled ? getOne(TAG_TILE_LENGTH, tileWidth ?? 0) : undefined;
-  const hasExplicitRowsPerStrip = entries.has(TAG_ROWS_PER_STRIP);
-  const rowsPerStrip = !isTiled ? getOne(TAG_ROWS_PER_STRIP, height) : undefined;
-  const chunkLimit = isTiled ? MAX_TIFF_TILE_COUNT : MAX_TIFF_STRIP_COUNT;
-  const offsets = readArr(isTiled ? TAG_TILE_OFFSETS : TAG_STRIP_OFFSETS, chunkLimit);
-  const counts = readArr(isTiled ? TAG_TILE_BYTE_COUNTS : TAG_STRIP_BYTE_COUNTS, chunkLimit);
-  if (offsets.length === 0) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      isTiled ? "TIFF page is missing tile offsets." : "TIFF page is missing strip offsets.",
-    );
-  }
-  if (isTiled) {
-    assertTiffTileLayout({
-      width,
-      height,
-      tileWidth: tileWidth ?? 0,
-      tileLength: tileLength ?? 0,
-      samplesPerPixel,
-      bitsPerSample,
-      planarConfiguration: params.planarConfiguration,
-      offsetsLength: offsets.length,
-      countsLength: counts.length,
-    });
-  } else {
-    assertTiffStripLayout({
-      height,
-      rowsPerStrip: rowsPerStrip ?? height,
-      hasExplicitRowsPerStrip,
-      samplesPerPixel,
-      planarConfiguration: params.planarConfiguration,
-      offsetsLength: offsets.length,
-      countsLength: counts.length,
-    });
-  }
-  return { rowsPerStrip, tileWidth, tileLength, offsets, counts };
-}
-
-/** Inspect tile metadata only. Pixel decoding and its normal failures remain lazy. */
-function hasIncompleteTiles(page: TiffPageDescriptor, byteLength: number): boolean {
-  const { tileWidth, tileLength, samplesPerPixel, offsets, counts } = page;
-  if (!tileWidth || !tileLength) return false;
-  const tilesPerPlane = Math.ceil(page.width / tileWidth) * Math.ceil(page.height / tileLength);
-  const planar = page.planarConfiguration === 2;
-  const expected = tilesPerPlane * (planar ? samplesPerPixel : 1);
-  if (offsets.length < expected || counts.length < expected) return true;
-
-  // Raw tile scanlines are byte-aligned, including padded edge tiles. Compressed
-  // tiles have variable lengths and can only be checked against the file bounds.
-  const rowBits = tileWidth * page.bitsPerSample * (planar ? 1 : samplesPerPixel);
-  const minimum = page.compression === 1 ? Math.ceil(rowBits / 8) * tileLength : 1;
-  for (let i = 0; i < expected; i++) {
-    const offset = offsets[i] ?? 0;
-    const count = counts[i] ?? 0;
-    if (!offset || count < minimum || offset + count > byteLength) return true;
-  }
-  return false;
-}
-
-function assertTiffDimensions(
-  width: number,
-  height: number,
-  cumulativePixels: { total: number },
-): number {
-  const pixelCount = width * height;
-  if (
-    width <= 0 ||
-    height <= 0 ||
-    !Number.isFinite(pixelCount) ||
-    pixelCount > MAX_TIFF_PAGE_PIXELS
-  ) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `TIFF page dimensions (${width}x${height}) exceed maximum allowed pixel limit.`,
-    );
-  }
-  cumulativePixels.total += pixelCount;
-  if (cumulativePixels.total > MAX_TIFF_TOTAL_PIXELS) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      "TIFF document total pixel count exceeds maximum allowed memory limit.",
-    );
-  }
-  return pixelCount;
+  xResolution?: number;
+  yResolution?: number;
+  resolutionUnit?: number;
 }
 
 function readSamplesAndBits(params: {
@@ -201,21 +108,6 @@ function readSamplesAndBits(params: {
   return { samplesPerPixel, bitsPerSample };
 }
 
-function assertOffsetsPresent(
-  entries: Map<number, IfdEntry>,
-  unsupportedReason: string | undefined,
-): void {
-  if (unsupportedReason) return;
-  const isTiled =
-    entries.has(TAG_TILE_WIDTH) || entries.has(TAG_TILE_LENGTH) || entries.has(TAG_TILE_OFFSETS);
-  if (!entries.has(isTiled ? TAG_TILE_OFFSETS : TAG_STRIP_OFFSETS)) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      isTiled ? "TIFF page is missing tile offsets." : "TIFF page is missing strip offsets.",
-    );
-  }
-}
-
 function buildIfdDescriptor(
   view: DataView,
   bytes: Uint8Array,
@@ -223,6 +115,7 @@ function buildIfdDescriptor(
   littleEndian: boolean,
   cumulativePixels: { total: number },
   cumulativeBytes: { total: number },
+  stats: TiffDirectoryStats,
 ): TiffPageDescriptor {
   const getOne = (tag: number, fallback: number): number => {
     const e = entries.get(tag);
@@ -233,11 +126,15 @@ function buildIfdDescriptor(
         `TIFF scalar tag ${tag} must have count 1 (got ${e.count}).`,
       );
     }
-    return readIntValues(view, bytes, e, littleEndian, 1)[0] ?? fallback;
+    stats.valueReads += 1;
+    return readTiffSingleIntStrict(view, bytes, e, littleEndian) ?? fallback;
   };
   const readArr = (tag: number, maxCount = MAX_TIFF_TAG_VALUES): number[] => {
     const e = entries.get(tag);
-    return e ? readIntValues(view, bytes, e, littleEndian, maxCount) : [];
+    if (!e) return [];
+    const values = readIntValues(view, bytes, e, littleEndian, maxCount);
+    stats.valueReads += values.length;
+    return values;
   };
   const compression = getOne(TAG_COMPRESSION, 1);
   const unsupportedReason = isSupportedTiffCompression(compression)
@@ -285,6 +182,9 @@ function buildIfdDescriptor(
         bitsPerSample,
         planarConfiguration,
       });
+  const resolution = readTiffResolutionTags(view, bytes, entries, littleEndian, () => {
+    stats.valueReads += 1;
+  });
   return {
     width,
     height,
@@ -308,6 +208,7 @@ function buildIfdDescriptor(
     littleEndian,
     fillOrder: getOne(TAG_FILL_ORDER, 1),
     t4Options: getOne(TAG_T4_OPTIONS, 0),
+    ...resolution,
   };
 }
 
@@ -323,6 +224,49 @@ export function parseTiffIfdDescriptors(bytes: Uint8Array): TiffPageDescriptor[]
   return readTiffDirectory(bytes).descriptors;
 }
 
+function readIfdEntries(
+  view: DataView,
+  byteLength: number,
+  ifdOffset: number,
+  littleEndian: boolean,
+  stats: TiffDirectoryStats,
+): { entries: Map<number, IfdEntry>; entryCount: number; cursor: number } {
+  const entryCount = view.getUint16(ifdOffset, littleEndian);
+  if (stats.totalEntries + entryCount > MAX_TIFF_IFD_ENTRIES) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `TIFF cumulative IFD entry count exceeds maximum allowed limit (${MAX_TIFF_IFD_ENTRIES}).`,
+    );
+  }
+  const entries = new Map<number, IfdEntry>();
+  let cursor = ifdOffset + 2;
+  for (let i = 0; i < entryCount && cursor + 12 <= byteLength; i++) {
+    stats.totalEntries += 1;
+    const tag = view.getUint16(cursor, littleEndian);
+    entries.set(tag, {
+      tag,
+      type: view.getUint16(cursor + 2, littleEndian),
+      count: view.getUint32(cursor + 4, littleEndian),
+      valueOffset: cursor + 8,
+    });
+    cursor += 12;
+  }
+  return { entries, entryCount, cursor };
+}
+
+function readSubfileType(
+  view: DataView,
+  bytes: Uint8Array,
+  entries: Map<number, IfdEntry>,
+  littleEndian: boolean,
+  stats: TiffDirectoryStats,
+): number {
+  const subfileEntry = entries.get(TAG_NEW_SUBFILE_TYPE);
+  if (!subfileEntry) return 0;
+  stats.valueReads += 1;
+  return readTiffSingleIntStrict(view, bytes, subfileEntry, littleEndian) ?? 0;
+}
+
 export function readTiffDirectory(bytes: Uint8Array) {
   if (bytes.length < 8 || !isTiffMagic(bytes)) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid TIFF magic header.");
@@ -334,30 +278,37 @@ export function readTiffDirectory(bytes: Uint8Array) {
   const descriptors: TiffPageDescriptor[] = [];
   const cumulativePixels = { total: 0 };
   const cumulativeBytes = { total: 0 };
+  const stats: TiffDirectoryStats = { visitedIfds: 0, totalEntries: 0, valueReads: 0 };
 
-  while (ifdOffset > 0 && ifdOffset + 2 <= bytes.length && descriptors.length < MAX_TIFF_PAGES) {
+  while (
+    ifdOffset > 0 &&
+    ifdOffset + 2 <= bytes.length &&
+    descriptors.length < MAX_TIFF_PAGES &&
+    visited.size < MAX_TIFF_IFDS
+  ) {
     if (visited.has(ifdOffset)) break;
     visited.add(ifdOffset);
-    const entryCount = view.getUint16(ifdOffset, littleEndian);
-    const entries = new Map<number, IfdEntry>();
-    let cursor = ifdOffset + 2;
-    for (let i = 0; i < entryCount && cursor + 12 <= bytes.length; i++) {
-      entries.set(view.getUint16(cursor, littleEndian), {
-        tag: view.getUint16(cursor, littleEndian),
-        type: view.getUint16(cursor + 2, littleEndian),
-        count: view.getUint32(cursor + 4, littleEndian),
-        valueOffset: cursor + 8,
-      });
-      cursor += 12;
-    }
-    const subfileEntry = entries.get(TAG_NEW_SUBFILE_TYPE);
-    const subfileType = subfileEntry
-      ? (readIntValues(view, bytes, subfileEntry, littleEndian, 1)[0] ?? 0)
-      : 0;
+    stats.visitedIfds += 1;
+    const { entries, entryCount, cursor } = readIfdEntries(
+      view,
+      bytes.length,
+      ifdOffset,
+      littleEndian,
+      stats,
+    );
+    const subfileType = readSubfileType(view, bytes, entries, littleEndian, stats);
     // Skip reduced-resolution thumbnail IFDs (NewSubfileType bit 0) (#1498).
     if ((subfileType & 1) === 0) {
       descriptors.push(
-        buildIfdDescriptor(view, bytes, entries, littleEndian, cumulativePixels, cumulativeBytes),
+        buildIfdDescriptor(
+          view,
+          bytes,
+          entries,
+          littleEndian,
+          cumulativePixels,
+          cumulativeBytes,
+          stats,
+        ),
       );
     }
     // A partial entry is not a next-IFD pointer. Only an explicit zero link
@@ -372,5 +323,6 @@ export function readTiffDirectory(bytes: Uint8Array) {
     descriptors,
     incomplete: ifdOffset !== 0,
     incompleteTiles: descriptors.some((page) => hasIncompleteTiles(page, bytes.length)),
+    stats,
   };
 }

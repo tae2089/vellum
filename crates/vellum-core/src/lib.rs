@@ -42,6 +42,7 @@ pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
 mod xfdf_parse;
+mod xlsx_merge_caps;
 pub mod xlsx_stream;
 mod xlsx_stream_types;
 pub mod xml_entities;
@@ -98,7 +99,8 @@ pub use xfdf::{
 };
 pub use xfdf_coords::PdfPageGeometry;
 pub use xlsx_stream::{
-    XlsxStreamCell, XlsxStreamMerge, XlsxStreamSheet, col_index_to_letters, parse_cell_ref,
+    XLSX_MAX_MERGE_SPAN_CELLS, XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET, XlsxStreamCell,
+    XlsxStreamMerge, XlsxStreamSheet, col_index_to_letters, parse_cell_ref,
     parse_xlsx_shared_strings_xml, parse_xlsx_sheet_xml,
 };
 pub use xml_entities::{
