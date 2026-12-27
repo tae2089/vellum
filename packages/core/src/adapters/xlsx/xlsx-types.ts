@@ -81,7 +81,7 @@ export interface XlsxCell {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
-  specialAlign?: "fill" | "distributed" | "centerContinuous";
+  specialAlign?: "fill" | "distributed" | "centerContinuous" | "justify";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;

@@ -1,3 +1,14 @@
+/** A line of cell text as a slice of its source string. */
+export interface XlsxLineRange {
+  start: number;
+  end: number;
+  /** Whether the line ends its paragraph rather than continuing on the next line. */
+  last: boolean;
+}
+
+/** Estimated advance of the character at `index`; row heights and drawn lines share it. */
+export type XlsxAdvance = (ch: string, index: number) => number;
+
 function isCjkCodePoint(code: number): boolean {
   return (
     (code >= 0x1100 && code <= 0x11ff) ||
@@ -8,74 +19,115 @@ function isCjkCodePoint(code: number): boolean {
   );
 }
 
-function estimateXlsxTextWidth(text: string, fontSize: number, bold: boolean): number {
-  let width = 0;
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 32;
-    if (isCjkCodePoint(code)) width += fontSize * 1.0;
-    else if (ch === " ") width += fontSize * 0.32;
-    else width += fontSize * 0.6;
-  }
-  return bold ? width * 1.06 : width;
+export function estimateXlsxCharWidth(ch: string, fontSize: number, bold: boolean): number {
+  const em = isCjkCodePoint(ch.codePointAt(0) ?? 32) ? 1 : ch === " " ? 0.32 : 0.6;
+  return em * fontSize * (bold ? 1.06 : 1);
 }
 
-function breakOversizedXlsxWord(
-  word: string,
-  availW: number,
-  fontSize: number,
-  bold: boolean,
-  out: string[],
-): string {
-  let cur = "";
-  for (const ch of Array.from(word)) {
-    const cand = cur + ch;
-    if (cur && estimateXlsxTextWidth(cand, fontSize, bold) > availW) {
-      out.push(cur);
-      cur = ch;
-    } else {
-      cur = cand;
-    }
-  }
-  return cur;
+function trimmedEnd(text: string, start: number, end: number): number {
+  return start + text.slice(start, end).trimEnd().length;
 }
 
-function wrapXlsxParagraph(
-  para: string,
-  availW: number,
-  fontSize: number,
-  bold: boolean,
-  out: string[],
-): void {
-  if (!para) {
-    out.push("");
-    return;
+class ParagraphWrapper {
+  private start = -1;
+  private end = -1;
+  private width = 0;
+
+  constructor(
+    private readonly text: string,
+    private readonly availW: number,
+    private readonly advance: XlsxAdvance,
+    private readonly out: XlsxLineRange[],
+  ) {}
+
+  private flush(last: boolean): void {
+    this.out.push({ start: this.start, end: trimmedEnd(this.text, this.start, this.end), last });
+    this.start = -1;
+    this.width = 0;
   }
-  let cur = "";
-  for (const token of para.match(/\S+|\s+/g) ?? [para]) {
-    const isSpace = /^\s+$/.test(token);
-    if (!cur && isSpace) continue;
-    const cand = cur + token;
-    if (estimateXlsxTextWidth(cand, fontSize, bold) <= availW) {
-      cur = cand;
-      continue;
-    }
-    if (cur) {
-      out.push(cur.trimEnd());
-      cur = "";
-    }
-    if (isSpace) continue;
-    cur =
-      estimateXlsxTextWidth(token, fontSize, bold) <= availW
-        ? token
-        : breakOversizedXlsxWord(token, availW, fontSize, bold, out);
+
+  private extend(start: number, end: number, width: number): void {
+    if (this.start < 0) this.start = start;
+    this.end = end;
+    this.width += width;
   }
-  out.push(cur.trimEnd());
+
+  // The tolerance absorbs rounding from adding advances one by one.
+  private fits(width: number): boolean {
+    return this.width + width <= this.availW + 1e-6;
+  }
+
+  private measure(start: number, token: string): number {
+    let width = 0;
+    let at = start;
+    for (const ch of token) {
+      width += this.advance(ch, at);
+      at += ch.length;
+    }
+    return width;
+  }
+
+  private breakWord(start: number, word: string): void {
+    let at = start;
+    for (const ch of word) {
+      const w = this.advance(ch, at);
+      if (this.start >= 0 && !this.fits(w)) this.flush(false);
+      this.extend(at, at + ch.length, w);
+      at += ch.length;
+    }
+  }
+
+  wrap(from: number, to: number): void {
+    for (const m of this.text.slice(from, to).matchAll(/\S+|\s+/g)) {
+      const token = m[0];
+      const start = from + m.index;
+      const isSpace = !token.trim();
+      if (this.start < 0 && isSpace) continue;
+      const width = this.measure(start, token);
+      if (!this.fits(width)) {
+        if (this.start >= 0) this.flush(false);
+        if (isSpace) continue;
+        if (!this.fits(width)) {
+          this.breakWord(start, token);
+          continue;
+        }
+      }
+      this.extend(start, start + token.length, width);
+    }
+    if (this.start < 0) this.out.push({ start: to, end: to, last: true });
+    else this.flush(true);
+  }
 }
 
 /**
- * Wraps cell text into lines respecting explicit `\n`, word boundaries, and
- * CJK character widths (breaking unspaced Hangul/Han runs cleanly) (#670, #724).
+ * Splits cell text into lines at `\n` and, when `availW` is given, at word boundaries and
+ * between characters of words wider than a line (#670, #724).
  */
+export function wrapXlsxTextRanges(
+  text: string,
+  availW: number | undefined,
+  advance: XlsxAdvance,
+): XlsxLineRange[] {
+  const out: XlsxLineRange[] = [];
+  let from = 0;
+  const paragraph = (to: number) => {
+    if (availW === undefined) out.push({ start: from, end: to, last: true });
+    else new ParagraphWrapper(text, availW, advance, out).wrap(from, to);
+  };
+  for (const m of text.matchAll(/\r?\n/g)) {
+    paragraph(m.index);
+    from = m.index + m[0].length;
+  }
+  paragraph(text.length);
+  return out;
+}
+
+/** Room for wrapped text once the cell's side padding is taken off. */
+export function xlsxWrapWidth(maxWidth: number): number {
+  return Math.max(12, maxWidth - 12);
+}
+
+/** Wraps uniformly styled cell text into lines. */
 export function wrapXlsxCellLines(
   text: string,
   maxWidth: number,
@@ -83,10 +135,7 @@ export function wrapXlsxCellLines(
   wrapText: boolean,
   bold = false,
 ): string[] {
-  const paragraphs = text.replace(/\r\n/g, "\n").split("\n");
-  if (!wrapText) return paragraphs;
-  const availW = Math.max(12, maxWidth - 12);
-  const out: string[] = [];
-  for (const para of paragraphs) wrapXlsxParagraph(para, availW, fontSize, bold, out);
-  return out.length > 0 ? out : [text];
+  return wrapXlsxTextRanges(text, wrapText ? xlsxWrapWidth(maxWidth) : undefined, (ch) =>
+    estimateXlsxCharWidth(ch, fontSize, bold),
+  ).map(({ start, end }) => text.slice(start, end));
 }

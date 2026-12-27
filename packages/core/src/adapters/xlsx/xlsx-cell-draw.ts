@@ -1,10 +1,10 @@
-import { expandCenter } from "./xlsx-alignment.js";
 import {
   drawBorderSideSegment,
   drawDiagonalBorders,
   drawXlsxCommentIndicator,
   fillXlsxCellBackground,
 } from "./xlsx-cell-style-draw.js";
+import { layoutXlsxSheetCell } from "./xlsx-cell-text.js";
 import { conditionalCell } from "./xlsx-cf-style.js";
 import { resolveXlsxBandStyle } from "./xlsx-cols.js";
 import { drawXlsxDataBar } from "./xlsx-data-bar.js";
@@ -13,8 +13,7 @@ import {
   resolveContrastingTextColor,
   type XlsxConditionalStyle,
 } from "./xlsx-overlays.js";
-import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
-import { drawStyledXlsxCellLines, resolveCellTextAlign } from "./xlsx-text-draw.js";
+import { canvasTextMeasure, drawXlsxTextLayout } from "./xlsx-text-draw.js";
 import type { XlsxCellBorders, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 import { visibleCell } from "./xlsx-view-value.js";
 
@@ -101,33 +100,12 @@ function drawSingleCellFg(
   drawXlsxCellBorders(ctx, borders, rect.x, rect.y, rect.w, rect.h);
   if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
   if (!cell?.value) return;
-  if (!merge && cell.specialAlign === "centerContinuous") expandCenter(rect, sheet, layout, r, c);
-  const align = resolveCellTextAlign(cell);
-  const clipW =
-    align === "left" && !cell.specialAlign && !merge && !cell.wrapText
-      ? overflowFn(sheet, layout as never, r, c, rect.w, defaultColW)
-      : rect.w;
   const bg = cf?.bgColor ?? cell.fill;
   const color = resolveContrastingTextColor(cf?.textColor ?? cell.color, bg);
-  const bold = Boolean(cell.bold);
-  const fontSize = cell.fontSize ?? 12;
-  if (cell.runs && cell.runs.length > 0) {
-    drawRichXlsxCellRuns(
-      ctx,
-      cell,
-      cell.runs,
-      rect,
-      clipW,
-      align,
-      fontSize,
-      color,
-      bg,
-      fontStack,
-      bold,
-    );
-    return;
-  }
-  drawStyledXlsxCellLines(ctx, cell, rect, clipW, align, fontSize, color, fontStack, bold);
+  const measure = canvasTextMeasure(ctx);
+  const env = { sheet, layout, defaultColW, overflowFn, measure, fontStack };
+  const text = layoutXlsxSheetCell(env, cell, rect, merge);
+  drawXlsxTextLayout(ctx, cell, text, color, bg);
 }
 
 /** Draws cell backgrounds, data bars, borders, and multi-line styled text across a sheet grid (#670). */

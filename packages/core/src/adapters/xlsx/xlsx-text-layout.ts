@@ -1,0 +1,188 @@
+import { resolveCellTextX } from "./xlsx-alignment.js";
+import { computeVertStartY } from "./xlsx-cell-style-draw.js";
+import {
+  anchorPieces,
+  slicePieces,
+  spreadPieces,
+  type XlsxTextAlign,
+  type XlsxTextBox,
+  type XlsxTextLayout,
+  type XlsxTextMeasure,
+  type XlsxTextSegment,
+} from "./xlsx-text-pieces.js";
+import { placeRotatedLines, placeStackedText, rotatedTextRoom } from "./xlsx-text-rotation.js";
+import {
+  estimateXlsxCharWidth,
+  wrapXlsxTextRanges,
+  type XlsxLineRange,
+  xlsxWrapWidth,
+} from "./xlsx-text-wrap.js";
+import type { XlsxCell } from "./xlsx-types.js";
+
+export function isXlsxTextCell(cell: XlsxCell): boolean {
+  return !["n", "d", "b", "e"].includes(cell.rawType);
+}
+
+/** Justified text always wraps, whatever `wrapText` says (#2562). */
+export function wrapsXlsxText(cell: XlsxCell): boolean {
+  return Boolean(cell.wrapText) || (cell.specialAlign === "justify" && isXlsxTextCell(cell));
+}
+
+export function resolveCellTextAlign(cell: XlsxCell): XlsxTextAlign {
+  if (cell.align) return cell.align;
+  if (cell.rawType === "n" || cell.rawType === "d") return "right";
+  if (cell.rawType === "b" || cell.rawType === "e") return "center";
+  return "left";
+}
+
+function resizeSegment(
+  segment: Omit<XlsxTextSegment, "font">,
+  size: number,
+  fontStack: string,
+): XlsxTextSegment {
+  const { bold, italic } = segment;
+  const font = `${italic ? "italic " : ""}${bold ? "700" : "400"} ${size}px ${fontStack}`;
+  return { ...segment, size, font };
+}
+
+function buildSegments(cell: XlsxCell, source: string, fontStack: string): XlsxTextSegment[] {
+  const size = cell.fontSize ?? 12;
+  const bold = Boolean(cell.bold);
+  const italic = Boolean(cell.italic);
+  if (!cell.runs?.length) {
+    const scaled = cell.fontVertAlign ? Math.max(7, Math.round(size * 0.7 * 10) / 10) : size;
+    const whole = { start: 0, end: source.length, size, bold, italic };
+    return [resizeSegment(whole, scaled, fontStack)];
+  }
+  let start = 0;
+  return cell.runs.map((run) => {
+    const end = start + run.text.length;
+    const look = { bold: run.bold ?? bold, italic: run.italic ?? italic };
+    const segment = { start, end, size, ...look, run };
+    start = end;
+    return resizeSegment(segment, run.fontSize ?? size, fontStack);
+  });
+}
+
+function baselineShift(cell: XlsxCell): number {
+  const size = cell.fontSize ?? 12;
+  if (cell.fontVertAlign === "superscript") return -size * 0.32;
+  return cell.fontVertAlign === "subscript" ? size * 0.24 : 0;
+}
+
+function shrinkSegments(
+  segments: XlsxTextSegment[],
+  source: string,
+  availW: number,
+  measure: XlsxTextMeasure,
+  fontStack: string,
+): XlsxTextSegment[] {
+  const width = segments.reduce((sum, s) => sum + measure(source.slice(s.start, s.end), s), 0);
+  if (availW <= 8 || width <= availW) return segments;
+  return segments.map((s) =>
+    resizeSegment(s, Math.max(7, Math.floor(s.size * (availW / width) * 10) / 10), fontStack),
+  );
+}
+
+/** Excel fills a cell with `#` when its number does not fit. */
+function numberOrHashes(
+  cell: XlsxCell,
+  room: number,
+  measure: XlsxTextMeasure,
+  fontStack: string,
+): string {
+  if (isXlsxTextCell(cell) || cell.rawType === "b" || cell.rawType === "e") return cell.value;
+  const [whole] = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, fontStack);
+  const availW = Math.max(0, room - 8);
+  if (measure(cell.value, whole) <= availW) return cell.value;
+  return "#".repeat(Math.max(1, Math.floor(availW / Math.max(1, measure("#", whole)))));
+}
+
+/** Wraps text whose fonts may change along the way. */
+function wrapSegments(
+  source: string,
+  segments: readonly XlsxTextSegment[],
+  availW: number | undefined,
+): XlsxLineRange[] {
+  let at = 0;
+  return wrapXlsxTextRanges(source, availW, (ch, index) => {
+    while (at > 0 && index < segments[at].start) at--;
+    while (at < segments.length - 1 && index >= segments[at].end) at++;
+    return estimateXlsxCharWidth(ch, segments[at].size, segments[at].bold);
+  });
+}
+
+/** Lines the row must make room for, wrapped exactly as they will be drawn. */
+export function measureXlsxTextRows(cell: XlsxCell, colW: number): { count: number; size: number } {
+  const size = cell.fontSize ?? 12;
+  const wraps = wrapsXlsxText(cell);
+  if (!wraps && !cell.value.includes("\n")) return { count: 1, size };
+  const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, "");
+  const availW = wraps ? xlsxWrapWidth(colW - (cell.indent ?? 0) * 8) : undefined;
+  const count = wrapSegments(cell.value, segments, availW).length;
+  return { count, size: wraps ? segments.reduce((m, s) => Math.max(m, s.size), size) : size };
+}
+
+/**
+ * Lays out a cell's text inside `rect`: wrapping, alignment, indent, shrinking and rotation, for
+ * plain and rich text alike. `extent` is the horizontal room, neighbours included (#2744, #2825).
+ */
+export function layoutXlsxCellText(
+  cell: XlsxCell,
+  rect: XlsxTextBox,
+  extent: { x: number; w: number },
+  measure: XlsxTextMeasure,
+  fontStack: string,
+): XlsxTextLayout {
+  const rotation = cell.textRotation ?? 0;
+  const stacked = rotation === 255;
+  const turned = rotation > 0 && !stacked;
+  const indent = (cell.indent ?? 0) * 8;
+  const align = resolveCellTextAlign(cell);
+  const wraps = wrapsXlsxText(cell);
+  const room = turned ? rotatedTextRoom(rect, rotation) : rect.w;
+  const source = cell.runs?.length
+    ? cell.runs.map((run) => run.text).join("")
+    : wraps || cell.shrinkToFit || stacked
+      ? cell.value
+      : numberOrHashes(cell, room, measure, fontStack);
+
+  let segments = buildSegments(cell, source, fontStack);
+  if (cell.shrinkToFit && !wraps && !stacked)
+    segments = shrinkSegments(
+      segments,
+      source,
+      Math.max(8, room - 10 - indent),
+      measure,
+      fontStack,
+    );
+  const maxSize = segments.reduce((m, s) => Math.max(m, s.size), 0) || (cell.fontSize ?? 12);
+  const lineH = Math.ceil(maxSize * 1.32);
+  const clip = {
+    x: extent.x + 1,
+    y: rect.y + 1,
+    w: Math.max(1, extent.w - 2),
+    h: Math.max(1, rect.h - 2),
+  };
+  const base = { source, lineH, clip };
+  const slice = (range: { start: number; end: number }) =>
+    slicePieces(source, segments, range, measure);
+
+  if (stacked) {
+    const lines = placeStackedText(cell, rect, align, source, maxSize, wraps, slice);
+    return { ...base, lines, align: "center" };
+  }
+  const wrapW = wraps ? xlsxWrapWidth(room - indent) : undefined;
+  const ranges = wrapSegments(source, segments, wrapW);
+  if (turned) return { ...base, ...placeRotatedLines(cell, rect, align, ranges.map(slice), lineH) };
+
+  const shift = cell.runs?.length ? 0 : baselineShift(cell);
+  const startY = computeVertStartY(rect, ranges.length, lineH, cell.vertAlign) + shift;
+  const x = resolveCellTextX(rect, align, indent);
+  const lines = ranges.map((range, i) => {
+    const pieces = spreadPieces(cell, slice(range), range.last, rect.w - 16 - indent, measure);
+    anchorPieces(pieces, align, x);
+    return { y: startY + i * lineH, pieces };
+  });
+  return { ...base, lines, align };
+}
