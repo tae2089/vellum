@@ -12,6 +12,18 @@ export function registerSearchWidths(rect: NormalizedRect, build: () => number[]
   });
 }
 
+type RangeRects = (start: number, end: number) => NormalizedRect[];
+const areas = new WeakMap<NormalizedRect, RangeRects>();
+
+/** For text that does not run as one line across its span, such as wrapped or turned text. */
+export function registerSearchRects(rect: NormalizedRect, build: RangeRects) {
+  areas.set(rect, build);
+}
+
+export function searchRects(span: TextSpan, start: number, end: number): NormalizedRect[] {
+  return areas.get(span.rect)?.(start, end) ?? [];
+}
+
 export function searchOffsets(span: TextSpan, start: number, end: number) {
   const build = positions.get(span.rect);
   if (build) {

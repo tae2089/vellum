@@ -65,8 +65,9 @@ export function parseAlign(value: string | null, bidi = false): DocxAlign | unde
     case "right":
       return "right";
     case "both":
-    case "distribute":
       return "justify";
+    case "distribute":
+      return "distribute";
     case "start":
       return bidi ? "right" : "left";
     case "left":
@@ -213,7 +214,12 @@ function parseSingleTabStop(header: string): DocxTabStop | null {
     rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
       ? rawLeader
       : "none";
-  return { posPt: rawPos / 20, align, ...(leader !== "none" ? { leader } : {}) };
+  return {
+    posPt: rawPos / 20,
+    align,
+    ...(val === "bar" ? { bar: true } : {}),
+    ...(leader !== "none" ? { leader } : {}),
+  };
 }
 
 export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {
@@ -260,8 +266,10 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
   const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
   const extra = applyExtraRunProps(rPrXml, styleDef);
+  const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
   return {
     ...extra,
+    ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: extra.underline ?? Boolean(styleDef?.underline),
