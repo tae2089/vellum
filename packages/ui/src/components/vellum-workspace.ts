@@ -311,7 +311,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const secondaryLoad = (event: Event) => {
       if (session !== this.session || !secondaryTab) return;
       const pane = event.currentTarget as VellumViewerElement;
-      this.secondary.onLoad(pane, secondaryTab.id);
+      if (this.edits.loadSecondary(pane)) this.requestUpdate();
       fitLoadedPane(pane);
     };
     const isSplit = this.splitMode || this.closingSplit;

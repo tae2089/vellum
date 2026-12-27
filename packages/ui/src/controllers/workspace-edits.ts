@@ -27,6 +27,24 @@ export class WorkspaceEdits {
     return viewer;
   }
 
+  /**
+   * A file opened over the tab shown in both panes has nowhere to go when the split
+   * ends, because that tab belongs to the primary. Give it a tab of its own (#2582).
+   */
+  loadSecondary(viewer: VellumViewerElement): boolean {
+    const id = this.ws.secondaryTabId;
+    const previous = this.secondary.source;
+    if (!this.secondary.onLoad(viewer, id)) return false;
+    const source = viewer.getLastLoadedSource();
+    // Reloading the pane's own document is not a replacement.
+    if (id !== this.ws.activeTabId || source === previous) return false;
+    const tab = this.ws.addCopy();
+    this.ws.updateFileTitle(source, tab.id);
+    this.ws.selectSecondaryTab(tab.id);
+    this.secondary.moveTo(tab.id);
+    return true;
+  }
+
   /** Save an edited secondary before the primary reads its tab's snapshot. */
   joinSecondary(viewer: VellumViewerElement | null, id: string): Promise<boolean> | null {
     if (!this.ws.splitMode || this.ws.secondaryTabId !== id || !this.secondary.shouldShare(id))
