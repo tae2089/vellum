@@ -1,5 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
+import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
@@ -158,7 +159,7 @@ async function applyWorkbookSheetControls(
   }
 }
 
-/** Runs table styles, comments, sparklines, and form controls post-processing for a worksheet (#1603, #1694, #1696, #1712). */
+/** Runs table styles, comments, conditional formatting details, sparklines, and form controls post-processing for a worksheet (#1603, #1694, #1696, #1712). */
 export async function applyWorkbookSheetExtras(
   bytes: Uint8Array,
   entries: readonly ZipEntryMeta[],
@@ -173,6 +174,7 @@ export async function applyWorkbookSheetExtras(
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
+  applyConditionalRuleDetails(sheet, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
