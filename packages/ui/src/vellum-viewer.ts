@@ -13,11 +13,11 @@ import type {
 import { customElement, property, state } from "lit/decorators.js";
 import { viewerLinkOptions } from "./components/link-layer.js";
 import { ViewerOptionsElement } from "./components/viewer-options.js";
-import { renderViewerShell } from "./components/viewer-shell.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
 import { viewerAnnotationPermissions } from "./controllers/annotation-access.js";
 import { AnnotationController } from "./controllers/annotation-controller.js";
+import { createViewerAliasBinding } from "./controllers/author-alias.js";
 import { dispatchDocumentHotkey, setActiveViewerHost } from "./controllers/keyboard-controller.js";
 import {
   dispatchOperationError,
@@ -40,12 +40,8 @@ import {
   handleViewerDisconnected,
   subscribeViewerState,
 } from "./controllers/viewer-connect.js";
-import {
-  buildHostShellProps,
-  buildKeyDownContext,
-  buildViewerSnapshotFromElement,
-  wireViewerElement,
-} from "./controllers/viewer-host-actions.js";
+import { renderViewerElement } from "./controllers/viewer-element-render.js";
+import { buildKeyDownContext, wireViewerElement } from "./controllers/viewer-host-actions.js";
 import {
   applyViewerRedactions,
   applyZoomWithAnchor,
@@ -83,6 +79,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   ];
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
+  @property({ type: Boolean, attribute: "mask-authors", reflect: true }) maskAuthors = false;
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
     DEFAULT_MAX_CACHED_PAGES;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
@@ -133,6 +130,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
     viewerAnnotationPermissions(this),
     () => viewerAccess(this).permissions.canModify,
   );
+  private readonly authorAliases = createViewerAliasBinding(this, this.annotations);
   private readonly uiCustomization = new UiCustomizationRegistry();
   /** @internal */ readonly onWindowKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   /** @internal */ readonly onActivateHost = () => setActiveViewerHost(this);
@@ -166,9 +164,10 @@ export class VellumViewerElement extends ViewerOptionsElement {
     super.disconnectedCallback();
     handleViewerDisconnected(this, this.mountRt);
   }
-  protected willUpdate(): void {
+  protected willUpdate(changed: Map<string, unknown>): void {
     this.annotations.keepSelectedTool = shouldKeepToolAfterAction(this);
     updateViewerAccess(this, this.annotations);
+    this.authorAliases.sync(changed);
   }
   protected updated(changed: Map<string, unknown>): void {
     runViewerUpdatedHooks(this, changed, {
@@ -294,6 +293,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   }
   private resetCaches(): void {
     this.replyDrafts.clear();
+    this.authorAliases.reset();
     resetViewerCaches(this.renderer, this.search, this.annotations, this.patch);
   }
   private setupObserver(forceRerender: boolean): void {
@@ -372,23 +372,17 @@ export class VellumViewerElement extends ViewerOptionsElement {
     void promise.catch(this.emitError).finally(() => this.requestUpdate());
   }
   render() {
-    const props = buildHostShellProps(
-      buildViewerSnapshotFromElement(this, {
-        renderer: this.renderer,
-        search: this.search,
-        annotations: this.annotations,
-        engine: this.engine,
-        uiCustomization: this.uiCustomization,
-        requestUpdate: () => this.requestUpdate(),
-      }),
-      this.shellActions,
-    );
-    return renderViewerShell({
-      ...props,
-      renderInterruption: this.renderer.interruption.notice(this.viewerState?.document),
-      ...this.confirmations.actions(props),
+    return renderViewerElement(this, {
+      renderer: this.renderer,
+      search: this.search,
+      annotations: this.annotations,
+      engine: this.engine,
+      uiCustomization: this.uiCustomization,
+      shellActions: this.shellActions,
+      confirmations: this.confirmations,
+      authorAliases: this.authorAliases,
       linkOptions: this.linkOptions,
-      ...viewerAccess(this),
+      requestUpdate: () => this.requestUpdate(),
     });
   }
 }

@@ -19,6 +19,7 @@ import { copyPageSelection } from "../controllers/selection-copy.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { elementStyle } from "../styles/element-style.js";
+import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import type { LinkLayerOptions } from "./link-layer.js";
@@ -58,6 +59,9 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onDismissLoadError?: () => void;
   replyDrafts?: ReadonlyMap<string, string>;
   onReplyDraftChange?: (parentId: string, value: string) => void;
+  maskAuthors?: boolean;
+  authorAliases?: ReadonlyMap<string, string>;
+  onMaskAuthorsChange?: (maskAuthors: boolean) => void;
   locale?: "en" | "ko";
   warningsExpanded?: boolean;
   warningsDismissed?: boolean;
@@ -292,23 +296,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               thumbWindowCenterPage: props.thumbWindowCenterPage,
               onThumbScroll: props.onThumbScroll,
               onThumbFocus: props.onThumbFocus,
-              reviewPanel: {
-                permissions: props.annotations.permissions,
-                annotations: props.annotations.getFilteredAnnotations(),
-                repliesByParent: props.annotations.getRepliesMap(),
-                selectedId: props.annotations.selectedId,
-                filterType: props.annotations.filterType,
-                filterStatus: props.annotations.filterStatus,
-                filterAuthor: props.annotations.filterAuthor,
-                replyDrafts: props.replyDrafts,
-                onReplyDraftChange: props.onReplyDraftChange,
-                onFilterTypeChange: props.onReviewFilterTypeChange,
-                onFilterStatusChange: props.onReviewFilterStatusChange,
-                onFilterAuthorChange: props.onReviewFilterAuthorChange,
-                onJumpToAnnotation: props.onJumpToAnnotation,
-                onStatusChange: props.onSetAnnotationStatus,
-                onSubmitReply: props.onSubmitReply,
-              },
+              reviewPanel: buildShellReviewPanelProps(props),
               onSelectTab: props.onSelectSidebarTab,
               onGoToPage: props.onGoToPage,
               onRotatePage: props.onRotatePage,

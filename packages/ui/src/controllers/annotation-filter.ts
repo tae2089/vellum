@@ -37,22 +37,37 @@ export function indexAnnotationsByPage(annotations: Annotation[]): Map<number, A
   return map;
 }
 
+export interface FilterAnnotationsOptions {
+  maskAuthors?: boolean;
+  aliases?: ReadonlyMap<string, string>;
+  unknownLabel?: string;
+}
+
+function resolveFilterAuthorDisplay(
+  author: string | null | undefined,
+  options: FilterAnnotationsOptions | undefined,
+): string {
+  if (!options?.maskAuthors) return author ?? "";
+  const unknownLabel = options.unknownLabel ?? "Anonymous";
+  const key = (author ?? "").trim();
+  if (!key) return unknownLabel;
+  return options.aliases?.get(key) ?? unknownLabel;
+}
+
 export function filterAnnotationsList(
   annotations: readonly Annotation[],
   filterType: string,
   filterStatus: string,
   filterAuthor: string,
+  options?: FilterAnnotationsOptions,
 ): Annotation[] {
   const authorNeedle = filterAuthor.trim().toLowerCase();
   return annotations.filter((annot) => {
     if (annot.inReplyTo) return false;
     if (filterType !== "all" && annot.kind.type !== filterType) return false;
-    if (filterStatus !== "all") {
-      const status = annot.status ?? "none";
-      if (status !== filterStatus) return false;
-    }
-    if (authorNeedle && !(annot.author ?? "").toLowerCase().includes(authorNeedle)) return false;
-    return true;
+    if (filterStatus !== "all" && (annot.status ?? "none") !== filterStatus) return false;
+    if (!authorNeedle) return true;
+    return resolveFilterAuthorDisplay(annot.author, options).toLowerCase().includes(authorNeedle);
   });
 }
 
@@ -99,6 +114,7 @@ export function buildXfdfExportScope(
   annotations: readonly Annotation[],
   filter: AnnotationReviewFilter,
   selectedIds?: ReadonlySet<string>,
+  filterOptions?: FilterAnnotationsOptions,
 ): XfdfExportScopeSummary {
   const filtersActive = hasActiveReviewFilters(filter);
   const visibleTopLevel = filterAnnotationsList(
@@ -106,6 +122,7 @@ export function buildXfdfExportScope(
     filter.filterType,
     filter.filterStatus,
     filter.filterAuthor,
+    filterOptions,
   );
   const visibleIds = new Set(visibleTopLevel.map((a) => a.id));
   let visibleReplyCount = 0;

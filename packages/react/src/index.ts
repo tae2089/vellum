@@ -12,10 +12,12 @@ import { type ViewerOptions, viewerAttributes } from "./viewer-options.js";
 
 export interface VellumViewerProps extends ViewerOptions {
   src?: DocumentSource;
+  maskAuthors?: boolean;
   redactionFillColor?: string;
   redactionOutlineColor?: string;
   onDocumentLoad?: (doc: DocumentInfo) => void;
   onPageChange?: (page: number) => void;
+  onMaskAuthorsChange?: (maskAuthors: boolean) => void;
   /** Receives the original viewer error message, which can include document details. */
   onError?: (message: string) => void;
   /** Receives only the SDK error code, localized default message and locale. */
@@ -30,7 +32,15 @@ export interface VellumViewerHandle {
 
 export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerProps>(
   function VellumViewer(props, ref) {
-    const { src, trustedTypesPolicy, onDocumentLoad, onPageChange, onError, onDiagnostic } = props;
+    const {
+      src,
+      trustedTypesPolicy,
+      onDocumentLoad,
+      onPageChange,
+      onMaskAuthorsChange,
+      onError,
+      onDiagnostic,
+    } = props;
     const elRef = useRef<VellumViewerElement | null>(null);
     const prevSrcRef = useRef<DocumentSource | undefined>(undefined);
 
@@ -50,6 +60,9 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       const handlePage = (e: Event) => {
         onPageChange?.((e as CustomEvent<{ page: number }>).detail.page);
       };
+      const handleMaskAuthors = (e: Event) => {
+        onMaskAuthorsChange?.((e as CustomEvent<{ maskAuthors: boolean }>).detail.maskAuthors);
+      };
       const handleError = (e: Event) => {
         onError?.((e as CustomEvent<{ message: string }>).detail.message);
       };
@@ -59,15 +72,17 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
 
       el.addEventListener("document-load", handleLoad);
       el.addEventListener("page-change", handlePage);
+      if (onMaskAuthorsChange) el.addEventListener("mask-authors-change", handleMaskAuthors);
       if (onError) el.addEventListener("viewer-error", handleError);
       if (onDiagnostic) el.addEventListener("viewer-diagnostic", handleDiagnostic);
       return () => {
         el.removeEventListener("document-load", handleLoad);
         el.removeEventListener("page-change", handlePage);
+        if (onMaskAuthorsChange) el.removeEventListener("mask-authors-change", handleMaskAuthors);
         if (onError) el.removeEventListener("viewer-error", handleError);
         if (onDiagnostic) el.removeEventListener("viewer-diagnostic", handleDiagnostic);
       };
-    }, [onDocumentLoad, onPageChange, onError, onDiagnostic]);
+    }, [onDocumentLoad, onPageChange, onMaskAuthorsChange, onError, onDiagnostic]);
 
     useLayoutEffect(() => {
       if (elRef.current) elRef.current.src = typeof src === "string" ? src : "";
@@ -101,6 +116,7 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     return React.createElement("vellum-viewer", {
       ref: elRef,
       ...viewerAttributes(props),
+      "mask-authors": props.maskAuthors ? "" : undefined,
       "redaction-fill-color": props.redactionFillColor,
       "redaction-outline-color": props.redactionOutlineColor,
     });

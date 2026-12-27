@@ -206,6 +206,12 @@ export const enMessages: VellumMessages = {
     readOnlyMode: "Read-only mode",
     authorRestricted: "Only author can edit",
     filterAuthorPlaceholder: "Filter author...",
+    filterAliasPlaceholder: "Filter alias...",
+    maskAuthors: "Hide author names",
+    maskAuthorsHint:
+      "Replaces author names with session aliases. Does not redact names written in comment text.",
+    aliasReviewer: "Reviewer",
+    aliasAnonymous: "Anonymous",
     toolsHub: "Tools",
     toolLayers: "Layers",
     toolAttachments: "Attachments",
