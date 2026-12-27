@@ -22,6 +22,11 @@ import { elementStyle } from "../styles/element-style.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
 import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
+import {
+  renderFormMaskNotice,
+  renderWithFormLayerOptions,
+  resolveFormLayerOptions,
+} from "./form-layer-options.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
@@ -60,6 +65,8 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   replyDrafts?: ReadonlyMap<string, string>;
   onReplyDraftChange?: (parentId: string, value: string) => void;
   maskAuthors?: boolean;
+  maskFormValues?: boolean;
+  onMaskFormValuesChange?: (maskFormValues: boolean) => void;
   authorAliases?: ReadonlyMap<string, string>;
   onMaskAuthorsChange?: (maskAuthors: boolean) => void;
   locale?: "en" | "ko";
@@ -153,6 +160,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const disabledSet = new Set(props.disabledElements ?? []);
   const { readOnly, annotationsSupported, redactDisabled } = shellAccess(props);
 
+  const formLayerOpts = resolveFormLayerOptions(props);
   return html`
     <div
       class="sr-only"
@@ -224,6 +232,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           `
         : nothing
     }
+      ${renderFormMaskNotice(formLayerOpts)}
       ${renderLoadErrorBanner(props)}
       ${renderDocumentWarningsBanner({
         warnings: doc?.warnings,
@@ -308,30 +317,32 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       }
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
-        ${renderViewerViewport({
-          viewerState: st,
-          locale: props.locale,
-          loadErrorNotice: props.loadErrorNotice,
-          loadingLabel: messages.loadingDocument,
-          emptyHint: resolveEmptyHint(messages, props.fileAccept, props.locale),
-          pageTexts: props.pageTexts,
-          pageFormFields: props.pageFormFields,
-          disableForms: props.disableForms,
-          pageLinks: props.pageLinks,
-          linkOptions: props.linkOptions,
-          viewMode: props.viewMode,
-          onGoToPage: props.onGoToPage,
-          onFormFieldChange: props.onFormFieldChange,
-          search: props.search,
-          annotations: props.annotations,
-          edits: props.edits,
-          annotationHandlers: {
-            onSelectAnnotation: props.onSelectAnnotation,
-            onPointerStart: props.onAnnotPointerStart,
-            onPointerMove: props.onAnnotPointerMove,
-            onPointerEnd: props.onAnnotPointerEnd,
-          },
-        })}
+        ${renderWithFormLayerOptions(formLayerOpts, () =>
+          renderViewerViewport({
+            viewerState: st,
+            locale: props.locale,
+            loadErrorNotice: props.loadErrorNotice,
+            loadingLabel: messages.loadingDocument,
+            emptyHint: resolveEmptyHint(messages, props.fileAccept, props.locale),
+            pageTexts: props.pageTexts,
+            pageFormFields: props.pageFormFields,
+            disableForms: props.disableForms,
+            pageLinks: props.pageLinks,
+            linkOptions: props.linkOptions,
+            viewMode: props.viewMode,
+            onGoToPage: props.onGoToPage,
+            onFormFieldChange: props.onFormFieldChange,
+            search: props.search,
+            annotations: props.annotations,
+            edits: props.edits,
+            annotationHandlers: {
+              onSelectAnnotation: props.onSelectAnnotation,
+              onPointerStart: props.onAnnotPointerStart,
+              onPointerMove: props.onAnnotPointerMove,
+              onPointerEnd: props.onAnnotPointerEnd,
+            },
+          }),
+        )}
       </main>
       ${
         props.activeCustomPanel

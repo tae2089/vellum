@@ -1,7 +1,9 @@
 import { css } from "lit";
 import { annotationEditStyles } from "./annotation-edit-styles.js";
+import { formLayerStyles } from "./form-layer-styles.js";
 export const annotationStyles = css`
   ${annotationEditStyles}
+  ${formLayerStyles}
   .annotation-toolbar {
     display: flex;
     align-items: center;
@@ -294,28 +296,6 @@ export const annotationStyles = css`
     border: 1px solid rgba(100, 116, 139, 0.45);
     border-radius: 3px;
     overflow: hidden;
-  }
-
-  .form-layer {
-    display: var(--vellum-forms-display, block);
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 3;
-  }
-
-  .form-field-input,
-  .form-field-checkbox,
-  .form-field-select {
-    position: absolute;
-    box-sizing: border-box;
-    pointer-events: auto;
-    margin: 0;
-    font-family: inherit;
-    font-size: 12px;
-    border: 1px solid rgba(37, 99, 235, 0.6);
-    background: rgba(239, 246, 255, 0.72);
-    color: #111827;
   }
 
   .active-toggle {
