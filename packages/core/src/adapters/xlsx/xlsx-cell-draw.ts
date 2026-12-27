@@ -287,10 +287,10 @@ function drawSingleCellBg(
   if (rect.w <= 0 || rect.h <= 0) return;
   const cf = cfMap.get(key);
   const cell = sheet.cells.get(key);
-  const band = resolveXlsxBandStyle(sheet, r, c);
-  const bg = cf?.bgColor ?? cell?.fill ?? band?.fill;
-  const grad = cf?.bgColor ? undefined : (cell?.gradientFill ?? band?.gradientFill);
-  fillXlsxCellBackground(ctx, rect, bg, grad);
+  const look = cf?.bgColor
+    ? { fill: cf.bgColor }
+    : (cell ?? resolveXlsxBandStyle(sheet, r, c) ?? {});
+  fillXlsxCellBackground(ctx, rect, look.fill, look.gradientFill);
   if (cf?.dataBar && cf.dataBar.ratio > 0) {
     ctx.fillStyle = cf.dataBar.color;
     ctx.fillRect(rect.x + 2, rect.y + 3, (rect.w - 4) * cf.dataBar.ratio, Math.max(4, rect.h - 6));
@@ -315,12 +315,12 @@ function drawSingleCellFg(
   const cf = cfMap.get(key);
   const source = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
   const cell = visibleCell(sheet, source);
-  const band = resolveXlsxBandStyle(sheet, r, c);
-  if (!cell && !band?.borders && !cf?.borders) return;
+  const look = cell ?? resolveXlsxBandStyle(sheet, r, c);
+  if (!cell && !look?.borders && !cf?.borders) return;
   const merge = layout.mergeByOrigin.get(key);
   const rect = getRect(r, c, merge);
   if (rect.w <= 0 || rect.h <= 0) return;
-  const base = cell?.borders ?? band?.borders;
+  const base = look?.borders;
   const borders = cf?.borders ? { ...base, ...cf.borders } : base;
   drawXlsxCellBorders(ctx, borders, rect.x, rect.y, rect.w, rect.h);
   if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
@@ -366,7 +366,7 @@ export function drawXlsxGridCells(
   overflowFn: typeof computeXlsxOverflowWidth,
 ): void {
   ctx.textBaseline = "middle";
-  ctx.strokeStyle = "#e2e8f0";
+  ctx.strokeStyle = sheet.gridColor ?? "#e2e8f0";
   ctx.lineWidth = 0.75;
   for (let lr = 0; lr < layout.rowYs.length; lr++) {
     for (let c = 0; c < layout.colWidths.length; c++) {

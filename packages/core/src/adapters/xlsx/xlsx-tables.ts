@@ -1,6 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { colIndexToLetters, isTruthyXmlAttr, parseCellRef } from "./xlsx-cols.js";
+import { createUnstoredCell, isTruthyXmlAttr, parseCellRef } from "./xlsx-cols.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import { resolvePresetTableStyle } from "./xlsx-table-presets.js";
 import {
@@ -100,8 +100,7 @@ function ensureTableCell(sheet: XlsxSheet, row: number, col: number): XlsxCell {
   const key = `${row}:${col}`;
   const existing = sheet.cells.get(key);
   if (existing) return existing;
-  const ref = `${colIndexToLetters(col)}${row + 1}`;
-  const cell: XlsxCell = { row, col, ref, value: "", rawType: "s" };
+  const cell = createUnstoredCell(sheet, row, col);
   sheet.cells.set(key, cell);
   return cell;
 }

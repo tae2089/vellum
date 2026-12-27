@@ -233,6 +233,7 @@ export interface XlsxSheet {
   showZeros?: boolean;
   showFormulas?: boolean;
   showGridLines?: boolean;
+  gridColor?: string;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
   defaultColWidth?: number;

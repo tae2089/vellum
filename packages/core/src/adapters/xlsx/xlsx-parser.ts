@@ -137,7 +137,7 @@ function parseWorksheet(
   charBudget: XlsxCharBudget,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const colMeta = parseColMeta(xml, styles.xfs);
-  const viewFlags = parseSheetViewFlags(xml);
+  const viewFlags = parseSheetViewFlags(xml, styles.indexedColors);
   hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
   const wasmSheet = tryParseXlsxSheetWithWasm(
     name,

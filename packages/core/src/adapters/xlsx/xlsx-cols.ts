@@ -263,6 +263,12 @@ export function toBandStyle(
   };
 }
 
+/** An empty cell the file does not store, looking the way its row or column makes it look (#2782). */
+export function createUnstoredCell(sheet: XlsxSheet, row: number, col: number): XlsxCell {
+  const ref = `${colIndexToLetters(col)}${row + 1}`;
+  return { row, col, ref, value: "", rawType: "s", ...resolveXlsxBandStyle(sheet, row, col) };
+}
+
 /** Resolves row-over-column band style (fill/borders) for missing cells (#1730). */
 export function resolveXlsxBandStyle(
   sheet: XlsxSheet,

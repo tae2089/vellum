@@ -105,7 +105,11 @@ export function parseColMeta(
   };
 }
 
-export function parseSheetViewFlags(xml: string): {
+export function parseSheetViewFlags(
+  xml: string,
+  indexedColors: readonly string[] = [],
+): {
+  gridColor?: string;
   showZeros?: boolean;
   showFormulas?: boolean;
   showGridLines?: boolean;
@@ -118,6 +122,11 @@ export function parseSheetViewFlags(xml: string): {
   const flag = (key: string) => getXmlAttr(view?.header ?? "", key)?.toLowerCase();
   const enabled = (key: string) => ["1", "true"].includes(flag(key) ?? "");
   const disabled = (key: string) => ["0", "false"].includes(flag(key) ?? "");
+  // Ids from 64 up name system colours, which is what the default grid already uses.
+  const gridColorId = disabled("defaultGridColor")
+    ? Number.parseInt(flag("colorId") ?? "", 10)
+    : Number.NaN;
+  const gridColor = gridColorId < 64 ? indexedColors[gridColorId] : undefined;
   const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
   const dcw = fmtPr
     ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
@@ -128,6 +137,7 @@ export function parseSheetViewFlags(xml: string): {
   return {
     ...(disabled("showZeros") ? { showZeros: false } : {}),
     ...(enabled("showFormulas") ? { showFormulas: true } : {}),
+    ...(gridColor ? { gridColor } : {}),
     ...(disabled("showGridLines") ? { showGridLines: false } : {}),
     ...(disabled("showRowColHeaders") ? { showRowColHeaders: false } : {}),
     ...(enabled("rightToLeft") ? { rightToLeft: true } : {}),
