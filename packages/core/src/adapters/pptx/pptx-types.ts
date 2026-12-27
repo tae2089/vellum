@@ -32,6 +32,9 @@ export interface PptxParagraph {
   align: "left" | "center" | "right" | "justify";
   runs?: PptxRun[];
   listMarker?: string;
+  bulletColor?: string;
+  bulletFontSize?: number;
+  bulletImagePath?: string;
   marginLeft?: number;
   indent?: number;
   lineSpacingPct?: number;

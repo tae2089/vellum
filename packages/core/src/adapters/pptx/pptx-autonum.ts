@@ -18,6 +18,120 @@ const HANGUL_GANADA = [
 export const PPTX_MIN_START_AT = 1;
 export const PPTX_MAX_START_AT = 32_767;
 export const PPTX_MAX_ROMAN_NUM = 3_999;
+export const PPTX_MIN_LEVEL = 0;
+export const PPTX_MAX_LEVEL = 8;
+
+export interface PptxAutoNumStats {
+  paragraphs: number;
+  resets: number;
+  totalWork: number;
+}
+
+export function createPptxAutoNumStats(): PptxAutoNumStats {
+  return { paragraphs: 0, resets: 0, totalWork: 0 };
+}
+
+interface AutoNumTracker {
+  types: Map<string, string>;
+  activeLevels: number[];
+  stats?: PptxAutoNumStats;
+}
+
+const AUTO_TRACKER_REGISTRY = new WeakMap<Map<string, number>, AutoNumTracker>();
+
+function getTracker(autoCounters: Map<string, number>): AutoNumTracker {
+  let tracker = AUTO_TRACKER_REGISTRY.get(autoCounters);
+  if (!tracker) {
+    const activeLevels: number[] = [];
+    for (const key of autoCounters.keys()) {
+      const parsed = Number.parseInt(key.slice(4), 10);
+      if (Number.isFinite(parsed)) activeLevels.push(parsed);
+    }
+    activeLevels.sort((a, b) => a - b);
+    tracker = { types: new Map<string, string>(), activeLevels };
+    AUTO_TRACKER_REGISTRY.set(autoCounters, tracker);
+  }
+  return tracker;
+}
+
+/** Attaches a deterministic work counter to an auto-numbering state map (#1690). */
+export function attachPptxAutoNumStats(
+  autoCounters: Map<string, number>,
+  stats: PptxAutoNumStats,
+): void {
+  getTracker(autoCounters).stats = stats;
+}
+
+/** Returns the companion auto-number format type map for `autoCounters`. */
+export function getPptxAutoTypesMap(autoCounters: Map<string, number>): Map<string, string> {
+  return getTracker(autoCounters).types;
+}
+
+/** Clamps OOXML `ST_TextIndentLevelType` paragraph levels to `[0, 8]` (#1690). */
+export function clampPptxLevel(raw: number): number {
+  if (!Number.isFinite(raw)) return PPTX_MIN_LEVEL;
+  const intVal = Math.trunc(raw);
+  return Math.min(PPTX_MAX_LEVEL, Math.max(PPTX_MIN_LEVEL, intVal));
+}
+
+/** Resets only active sub-levels strictly deeper than `lvl` in amortized O(1) time (#1690). */
+export function resetDeeperPptxCounters(
+  autoCounters: Map<string, number>,
+  autoTypes: Map<string, string>,
+  lvl: number,
+  explicitStats?: PptxAutoNumStats,
+): void {
+  const tracker = getTracker(autoCounters);
+  const stats = explicitStats ?? tracker.stats;
+  const active = tracker.activeLevels;
+  while (active.length > 0 && (active[active.length - 1] ?? -1) > lvl) {
+    const deepLvl = active.pop();
+    if (deepLvl === undefined) break;
+    const key = `lvl:${deepLvl}`;
+    autoCounters.delete(key);
+    autoTypes.delete(key);
+    if (stats) {
+      stats.resets += 1;
+      stats.totalWork += 1;
+    }
+  }
+}
+
+/** Records a paragraph visit on the optional deterministic auto-number work counter (#1690). */
+export function recordPptxAutoNumStep(
+  autoCounters: Map<string, number>,
+  explicitStats?: PptxAutoNumStats,
+): void {
+  const stats = explicitStats ?? getTracker(autoCounters).stats;
+  if (stats) {
+    stats.paragraphs += 1;
+    stats.totalWork += 1;
+  }
+}
+
+/** Advances and formats the auto-number counter for clamped level `lvl` (#1474, #1690). */
+export function nextPptxAutoNum(
+  lvl: number,
+  autoType: string,
+  rawStartAt: number,
+  autoCounters: Map<string, number>,
+  autoTypes: Map<string, string>,
+  explicitStats?: PptxAutoNumStats,
+): string {
+  const safeLvl = clampPptxLevel(lvl);
+  resetDeeperPptxCounters(autoCounters, autoTypes, safeLvl, explicitStats);
+  const base = clampPptxStartAt(rawStartAt);
+  const key = `lvl:${safeLvl}`;
+  // Reset numbering when bullet format changes (e.g. 1. -> a)) (#1474).
+  const sameType = autoTypes.get(key) === autoType;
+  const num = sameType && autoCounters.has(key) ? (autoCounters.get(key) ?? base) + 1 : base;
+  autoCounters.set(key, num);
+  autoTypes.set(key, autoType);
+  const active = getTracker(autoCounters).activeLevels;
+  const last = active[active.length - 1];
+  if (last === undefined || last < safeLvl) active.push(safeLvl);
+  return formatPptxAutoNumber(num, autoType);
+}
 
 /** Clamps OOXML `ST_TextBulletStartAtNum` startAt values to `[1, 32767]` (#1394). */
 export function clampPptxStartAt(raw: number): number {

@@ -337,6 +337,9 @@ export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   if (slide.backgroundImagePath) paths.add(slide.backgroundImagePath);
   for (const box of slide.textBoxes) {
     if (box.fillImagePath) paths.add(box.fillImagePath);
+    for (const para of box.paragraphs) {
+      if (para.bulletImagePath) paths.add(para.bulletImagePath);
+    }
   }
   return [...paths];
 }

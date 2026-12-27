@@ -131,7 +131,7 @@ function drawTextBox(
   withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning));
   if (box.paragraphs.length === 0) return;
   withBoxTransform(ctx, { ...box, flipH: false, flipV: false }, () =>
-    drawPptxBoxTextLines(ctx, box, fontStack),
+    drawPptxBoxTextLines(ctx, box, fontStack, bitmapByPath),
   );
 }
 
