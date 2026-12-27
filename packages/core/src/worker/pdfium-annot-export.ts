@@ -14,7 +14,11 @@ import {
 } from "./pdfium-annot-objects.js";
 import { finalizeSavedReplyLinks } from "./pdfium-annot-reply-save.js";
 import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
-import { drawFlattenFields, readFlattenFields } from "./pdfium-flatten-fields.js";
+import {
+  clearUnicodeAppearances,
+  drawFlattenFields,
+  readFlattenFields,
+} from "./pdfium-flatten-fields.js";
 import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -258,13 +262,14 @@ function applyPageExport(
     );
   }
   try {
+    clearUnicodeAppearances(pdfium, page, fields);
     const removed = shouldRemoveReplaced
       ? removeTrackedAnnotationsFromPage(pdfium, page, pageInfo.pageIndex, replacedAnnotations)
       : 0;
     if (exportableAnnots.length === 0 && !flatten && removed === 0) return;
     if (flatten) {
       pdfium._FPDFPage_Flatten(page, FLAT_NORMALDISPLAY);
-      drawFlattenFields(pdfium, page, pageInfo, fields);
+      drawFlattenFields(pdfium, tempDoc, page, pageInfo, fields);
       for (const annot of exportableAnnots) {
         mapSubtype(annot.kind.type);
         for (const obj of createTrackedAnnotationObjects(

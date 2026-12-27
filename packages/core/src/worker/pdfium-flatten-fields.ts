@@ -2,27 +2,65 @@ import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
 import {
   createStrokedPathObj,
+  createStrokedRectObj,
   type ExtendedAnnotPdfiumModule,
+  toPdfBox,
   toPdfPoint,
 } from "./pdfium-annot-objects.js";
+import { appendFlattenedText } from "./pdfium-flatten-text.js";
 import { extractPageFormFields } from "./pdfium-forms.js";
+import { collectPageObjects } from "./pdfium-page-objects.js";
 
 export function readFlattenFields(pdfium: ExtendedAnnotPdfiumModule, doc: number, info: PageInfo) {
   if (!pdfium._FPDFDOC_InitFormFillEnvironment || !pdfium._FPDFAnnot_GetFormFieldType) return [];
   return extractPageFormFields(pdfium, doc, info.pageIndex, info.width, info.height).filter(
-    (field) => field.type === "checkbox" && field.checked,
+    (field) =>
+      field.type === "checkbox" ||
+      (field.type === "text" && !field.password && /[\u0080-\uffff]/.test(field.value)),
   );
 }
 
 // PDFium can flatten the widget background without drawing its checked appearance.
 export function drawFlattenFields(
   pdfium: ExtendedAnnotPdfiumModule,
+  doc: number,
   page: number,
   info: PageInfo,
   fields: ReturnType<typeof readFlattenFields>,
 ) {
   for (const field of fields) {
     const { left: x, top: y, width, height } = field.rect;
+    if (field.type === "text") {
+      const size = Math.max(6, Math.min(14, (height * info.height - 6) / 1.25));
+      const objects = collectPageObjects(pdfium, (objs) =>
+        appendFlattenedText(
+          pdfium,
+          doc,
+          page,
+          info,
+          {
+            id: field.id,
+            pageIndex: info.pageIndex,
+            author: null,
+            createdAt: null,
+            rect: { x, y, width, height },
+            color: { r: 0, g: 0, b: 0, a: 255 },
+            kind: { type: "freeText", text: field.value, fontSize: size },
+          },
+          objs,
+        ),
+      );
+      for (const obj of objects) pdfium._FPDFPage_InsertObject(page, obj);
+      continue;
+    }
+    const border = createStrokedRectObj(
+      pdfium,
+      toPdfBox(pdfium, page, { x, y, width, height }, info),
+      { r: 64, g: 64, b: 64, a: 255 },
+      1.75,
+    );
+    if (border) pdfium._FPDFPage_InsertObject(page, border);
+    if (!field.checked) continue;
     const points = [
       [0.18, 0.5],
       [0.42, 0.76],
@@ -37,5 +75,25 @@ export function drawFlattenFields(
     );
     if (!path) throw new VellumError("PAGE_OPERATION_FAILED", "Failed to flatten checkbox.");
     pdfium._FPDFPage_InsertObject(page, path);
+  }
+}
+
+// Clear only the temporary widget appearance before indices change. Avoid
+// drawing a second Latin-only copy behind the worker's Unicode rendering.
+export function clearUnicodeAppearances(
+  pdfium: ExtendedAnnotPdfiumModule,
+  page: number,
+  fields: ReturnType<typeof readFlattenFields>,
+) {
+  for (const field of fields) {
+    if (field.type !== "text") continue;
+    const widget = pdfium._FPDFPage_GetAnnot(page, field.annotIndex);
+    if (!widget) throw new VellumError("PAGE_OPERATION_FAILED", "Missing field for flattening.");
+    try {
+      if (!pdfium._FPDFAnnot_SetAP(widget, 0, 0))
+        throw new VellumError("PAGE_OPERATION_FAILED", "Cannot reset field appearance.");
+    } finally {
+      pdfium._FPDFPage_CloseAnnot(widget);
+    }
   }
 }
