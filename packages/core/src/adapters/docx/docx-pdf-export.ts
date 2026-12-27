@@ -15,7 +15,7 @@ import {
   selectAsciiPdfFont,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
-import { embedImageXObject } from "./docx-pdf-images.js";
+import { collectEmbeddedImages } from "./docx-pdf-images.js";
 import {
   emitNonAsciiPdfChunk,
   encodePdfTextRun,
@@ -32,6 +32,8 @@ const encoder = new TextEncoder();
 
 export interface DocxPdfExportOptions {
   fontBytes?: Uint8Array;
+  /** Maximum cumulative decoded image bytes allowed for this export (#1709). */
+  maxTotalImageDecodedBytes?: number;
 }
 
 function emitStyledPdfRun(
@@ -255,25 +257,6 @@ function pushUniqueDocWarning(doc: DocxParsedDocument, msg: string): void {
   if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
 }
 
-async function collectEmbeddedImages(
-  pages: DocxLayoutPage[],
-  doc: DocxParsedDocument,
-  addStreamObj: (dict: string, data: Uint8Array) => number,
-): Promise<Map<string, { name: string; objId: number }>> {
-  const imageObjMap = new Map<string, { name: string; objId: number }>();
-  const seen = new Set<string>();
-  let imgCounter = 1;
-  for (const img of pages.flatMap((p) => p.images)) {
-    if (seen.has(img.mediaPath)) continue;
-    seen.add(img.mediaPath);
-    const raw = doc.media.get(img.mediaPath);
-    const objId = raw ? await embedImageXObject(raw, addStreamObj) : null;
-    if (objId !== null) imageObjMap.set(img.mediaPath, { name: `Im${imgCounter++}`, objId });
-    else pushUniqueDocWarning(doc, `PDF export skipped unembeddable image: ${img.mediaPath}`);
-  }
-  return imageObjMap;
-}
-
 function buildFallbackCjkFont(addTextObj: (content: string) => number): Uint8Array {
   const descId = addTextObj(
     "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
@@ -362,7 +345,13 @@ export async function exportDocxLayoutToPdf(
   const f2PlaceholderIdx = addTextObj("") - 1;
   const f2Id = f2PlaceholderIdx + 1;
   const fontRefs = `/F1 ${f1Id} 0 R /F1B ${f1BId} 0 R /F1I ${f1IId} 0 R /F1BI ${f1BIId} 0 R /F2 ${f2Id} 0 R`;
-  const imageObjMap = await collectEmbeddedImages(pages, doc, addStreamObj);
+  const imageObjMap = await collectEmbeddedImages(
+    pages,
+    doc,
+    addStreamObj,
+    pushUniqueDocWarning,
+    options?.maxTotalImageDecodedBytes,
+  );
   const pageIds = pages.map((page) =>
     buildPageObjectForExport(page, doc, pages.length, fontRefs, imageObjMap, ctx, addTextObj),
   );

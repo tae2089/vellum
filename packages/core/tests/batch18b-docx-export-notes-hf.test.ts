@@ -5,6 +5,7 @@ import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { embedImageXObject } from "../src/adapters/docx/docx-pdf-images.js";
 import { applyDocxParagraphEdits, buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
 
 function crc32Bytes(data: Uint8Array): number {
   let c = 0xffffffff;
@@ -230,7 +231,8 @@ describe("Batch 18b: DOCX align, footnotes, PDF export, PNG colors & headers/foo
     const pal4Png = await encodePng(2, 2, 4, 3, 0, new Uint8Array([0, 0x01, 2, 0x00]), pal);
     const c1 = capture();
     expect(await embedImageXObject(pal4Png, c1.add)).not.toBeNull();
-    expect(Array.from(c1.objs[0]?.data ?? [])).toEqual([
+    expect(c1.objs[0]?.dict).toContain("/Filter /FlateDecode");
+    expect(Array.from(zlibInflateSync(c1.objs[0]?.data ?? new Uint8Array()) ?? [])).toEqual([
       255, 0, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0,
     ]);
 
@@ -246,7 +248,10 @@ describe("Batch 18b: DOCX align, footnotes, PDF export, PNG colors & headers/foo
     const c2 = capture();
     expect(await embedImageXObject(rgba16Png, c2.add)).not.toBeNull();
     const colorObj = c2.objs.find((o) => o.dict.includes("/DeviceRGB"));
-    expect(Array.from(colorObj?.data ?? [])).toEqual([255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0]);
+    expect(colorObj?.dict).toContain("/Filter /FlateDecode");
+    expect(Array.from(zlibInflateSync(colorObj?.data ?? new Uint8Array()) ?? [])).toEqual([
+      255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0,
+    ]);
 
     // Adam7 interlaced 2x2 RGB all solid red: pass 0 (1x1), pass 5 (1x1), pass 6 (2x1)
     const adamRaw = new Uint8Array([
@@ -269,7 +274,8 @@ describe("Batch 18b: DOCX align, footnotes, PDF export, PNG colors & headers/foo
     const adamPng = await encodePng(2, 2, 8, 2, 1, adamRaw);
     const c3 = capture();
     expect(await embedImageXObject(adamPng, c3.add)).not.toBeNull();
-    expect(Array.from(c3.objs[0]?.data ?? [])).toEqual([
+    expect(c3.objs[0]?.dict).toContain("/Filter /FlateDecode");
+    expect(Array.from(zlibInflateSync(c3.objs[0]?.data ?? new Uint8Array()) ?? [])).toEqual([
       255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0,
     ]);
 
