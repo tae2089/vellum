@@ -4,6 +4,7 @@ import {
   type AnnotationPoint,
   isSafeAnnotationImageDataUrl,
   type Rotation,
+  type VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import {
@@ -13,12 +14,23 @@ import {
   toDisplayPoint,
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
+import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
+import {
+  editByClick,
+  moveByKey,
+  moveHandle,
+  movementLifetime,
+  startMove,
+  trackMove,
+} from "./annotation-movement.js";
 import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
   pageIndex: number;
   annotations: Annotation[];
+  edits?: AnnotationEdits;
+  messages?: VellumUiMessages;
   selectedId: string | null;
   tool: AnnotationTool;
   rotation: Rotation;
@@ -259,9 +271,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     event.pointerType === "pen" && event.pressure > 0 ? event.pressure : undefined;
 
   const onPointerDown = (event: PointerEvent) => {
-    if (!isDrawing) {
-      return;
-    }
+    if (!isDrawing) return startMove(event, props);
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
     const drawing = props.onPointerStart(
@@ -275,16 +285,12 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    if (!isDrawing) {
-      return;
-    }
+    if (!isDrawing) return trackMove(event, props);
     props.onPointerMove(pointerToNormalized(event), penPressure(event), event.pointerId);
   };
 
   const onPointerEnd = (event: PointerEvent) => {
-    if (!isDrawing) {
-      return;
-    }
+    if (!isDrawing) return trackMove(event, props);
     // Browsers release capture automatically after pointerup or pointercancel.
     props.onPointerEnd(event.type !== "pointerup", event.pointerId);
   };
@@ -295,6 +301,10 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       part="annotation-layer"
       data-page=${pageIndex}
       data-tool=${tool}
+      tabindex="-1"
+      ${movementLifetime(props)}
+      @dblclick=${(event: MouseEvent) => editByClick(event, props)}
+      @keydown=${(event: KeyboardEvent) => moveByKey(event, props)}
       @pointerdown=${onPointerDown}
       @pointermove=${onPointerMove}
       @pointerup=${onPointerEnd}
@@ -306,6 +316,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
           props.onSelectAnnotation(id),
         ),
       )}
+      ${moveHandle(props)}
       ${draft && draft.pageIndex === pageIndex ? renderDraft(draft, rotation) : nothing}
     </div>
   `;

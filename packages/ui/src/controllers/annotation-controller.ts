@@ -17,6 +17,7 @@ import {
   canEditAllAnnotations,
   redactionSnapshot,
 } from "./annotation-access.js";
+import { queueAnnotationChange } from "./annotation-edits.js";
 import {
   createAnnotationId,
   DEFAULT_ANNOTATION_COLORS as DEFAULT_COLORS,
@@ -302,27 +303,25 @@ export class AnnotationController {
     return id;
   }
   async removeSelected(engine: VellumEngine): Promise<boolean> {
-    if (!this.selectedId || !canDeleteSelected(this)) return false;
-    const changed = await engine.removeAnnotation(this.selectedId);
-    if (changed) {
-      this.selectedId = null;
-      await this.syncFromEngine(engine);
-    }
-    return changed;
+    const id = this.selectedId;
+    return queueAnnotationChange(this, engine, () => {
+      if (!id || this.selectedId !== id || !canDeleteSelected(this)) return false;
+      return engine.removeAnnotation(id);
+    });
   }
-  async undo(engine: VellumEngine): Promise<boolean> {
-    if (!canEditAllAnnotations(this.permissions)) return false;
-    const changed = await engine.undo();
-    if (changed) await this.syncFromEngine(engine);
-    return changed;
+  private historyStep(engine: VellumEngine, step: "undo" | "redo") {
+    return queueAnnotationChange(
+      this,
+      engine,
+      () => canEditAllAnnotations(this.permissions) && engine[step](),
+    );
   }
-  async redo(engine: VellumEngine): Promise<boolean> {
-    if (!canEditAllAnnotations(this.permissions)) return false;
-    const changed = await engine.redo();
-    if (changed) await this.syncFromEngine(engine);
-    return changed;
+  undo(engine: VellumEngine) {
+    return this.historyStep(engine, "undo");
   }
-
+  redo(engine: VellumEngine) {
+    return this.historyStep(engine, "redo");
+  }
   async exportXfdf(engine: VellumEngine): Promise<string> {
     return engine.exportXfdf();
   }
@@ -376,12 +375,12 @@ export class AnnotationController {
     id: string,
     status: AnnotationStatus,
   ): Promise<boolean> {
-    const target = this.annotations.find((a) => a.id === id);
-    if (!target || !canEditAnnotation(target, this.permissions)) return false;
-    const updated: Annotation = { ...target, status };
-    const changed = await engine.updateAnnotation(updated);
-    if (changed) await this.syncFromEngine(engine);
-    return changed;
+    return queueAnnotationChange(this, engine, () => {
+      const target = this.annotations.find((a) => a.id === id);
+      if (!target || !canEditAnnotation(target, this.permissions) || target.status === status)
+        return false;
+      return engine.updateAnnotation({ ...target, status });
+    });
   }
   reset(): void {
     this.syncEpoch += 1;

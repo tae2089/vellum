@@ -1,0 +1,75 @@
+import type { Annotation, VellumUiMessages } from "@vellum/core";
+import { html, nothing } from "lit";
+import { keyed } from "lit/directives/keyed.js";
+import { type AnnotationEdits, annotationText } from "../controllers/annotation-edits.js";
+
+export function openAnnotationEditor(root: ParentNode, id: string) {
+  const dialog = root.querySelector<HTMLDialogElement>("dialog.annotation-editor");
+  if (!dialog || dialog.open || dialog.dataset.for !== id) return;
+  dialog.showModal();
+  const field = dialog.querySelector("textarea");
+  field?.focus();
+  field?.select();
+}
+
+function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMessages) {
+  const label = mark.kind.type === "note" ? messages.note : messages.freeText;
+  const original = annotationText(mark);
+  const cancel = (event: Event) => (event.currentTarget as HTMLElement).closest("dialog")?.close();
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const field = form.querySelector("textarea");
+    const error = form.querySelector<HTMLElement>('[role="alert"]');
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!field || !error || !button || button.disabled || !field.value.trim()) return;
+    if (field.value === original) return cancel(event);
+    button.disabled = true;
+    field.readOnly = true;
+    try {
+      const applied = await edits.setText(mark, field.value);
+      if (applied) form.closest("dialog")?.close();
+      else error.hidden = false;
+    } catch {
+      // The viewer's mutation handler also emits the SDK error to the host.
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+      field.readOnly = false;
+    }
+  }
+  return html`<dialog class="annotation-editor" aria-labelledby="edit-annotation-heading" data-for=${mark.id}
+  @keydown=${(event: KeyboardEvent) => event.stopPropagation()}
+  @close=${(event: Event) => {
+    const dialog = event.currentTarget as HTMLDialogElement;
+    dialog.querySelector("form")?.reset();
+    const alert = dialog.querySelector<HTMLElement>('[role="alert"]');
+    if (alert) alert.hidden = true;
+  }}>
+   <form @submit=${submit}>
+    <h2 id="edit-annotation-heading">${messages.editAnnotation}</h2>
+    <label>${label}<textarea required rows="5" .defaultValue=${original}></textarea></label>
+    <div role="alert" hidden>${messages.annotationEditFailed}</div>
+    <footer>
+     <button type="button" data-action="cancel-annotation-edit" @click=${cancel}>${messages.cancel}</button>
+     <button type="submit" data-action="apply-annotation-edit">${messages.saveAnnotationEdit}</button>
+    </footer>
+   </form>
+ </dialog>`;
+}
+
+export function renderEditButton(edits: AnnotationEdits | undefined, messages: VellumUiMessages) {
+  const mark = edits?.selected();
+  const canEdit = !!mark && edits?.editable(mark) && annotationText(mark) !== undefined;
+  return html`
+    <button data-action="edit-annotation" aria-haspopup="dialog" ?disabled=${!canEdit}
+      @click=${(event: MouseEvent) => {
+        if (canEdit && mark)
+          openAnnotationEditor(
+            (event.currentTarget as Element).getRootNode() as ShadowRoot,
+            mark.id,
+          );
+      }}>${messages.editAnnotation}</button>
+    ${canEdit && mark && edits ? keyed(edits.document, keyed(mark.id, keyed(annotationText(mark), editor(mark, edits, messages)))) : nothing}
+  `;
+}

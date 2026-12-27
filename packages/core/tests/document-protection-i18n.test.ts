@@ -5,6 +5,11 @@ import { enMessages, koMessages, type VellumUiMessages } from "../src/i18n.js";
 const PROTECTION_KEYS = [
   "signedSaveConfirm",
   "savePdf",
+  "editAnnotation",
+  "saveAnnotationEdit",
+  "moveAnnotation",
+  "moveAnnotationHint",
+  "annotationEditFailed",
   "genericPrintTitle",
   "reconnectEditsLost",
   "workspaceSaveFailed",

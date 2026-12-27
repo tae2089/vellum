@@ -9,6 +9,34 @@ import {
 import type { AnnotationController } from "./annotation-controller.js";
 import { clearActiveViewerHost } from "./keyboard-controller.js";
 
+const pendingText = new WeakMap<AnnotationController, string>();
+
+export function setAnnotationInput(controller: AnnotationController, text: string) {
+  pendingText.delete(controller);
+  controller.noteText = text;
+}
+
+async function addTextAnnotation(
+  controller: AnnotationController,
+  engine: VellumEngine,
+  mark: Annotation,
+) {
+  const text = controller.noteText;
+  const doc = engine.getState?.().document;
+  pendingText.set(controller, mark.id);
+  controller.noteText = "";
+  let added = false;
+  try {
+    added = Boolean(await controller.addAnnotation(engine, mark));
+  } finally {
+    if (pendingText.get(controller) === mark.id) {
+      pendingText.delete(controller);
+      if (!added && !controller.noteText && engine.getState?.().document === doc)
+        controller.noteText = text;
+    }
+  }
+}
+
 function placeAnnotation(
   annotations: AnnotationController,
   engine: VellumEngine,
@@ -18,7 +46,12 @@ function placeAnnotation(
   if (annotations.permissions.readOnly) return;
   // Consume only a completed gesture. Worker completion must not reset a newer tool.
   if (!annotations.keepSelectedTool) annotations.setTool("select");
-  emitMutation(annotations.addAnnotation(engine, annotation));
+  const text = annotation.kind.type === "note" || annotation.kind.type === "freeText";
+  emitMutation(
+    text
+      ? addTextAnnotation(annotations, engine, annotation)
+      : annotations.addAnnotation(engine, annotation),
+  );
 }
 
 export function handleViewerAnnotStart(

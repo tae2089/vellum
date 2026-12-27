@@ -12,6 +12,7 @@ import type {
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
+import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { copyPageSelection } from "../controllers/selection-copy.js";
@@ -82,6 +83,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
+  edits?: AnnotationEdits;
   onToggleSidebar: () => void;
   onSelectSidebarTab: (tab: SidebarTab) => void;
   onToggleSearch: () => void;
@@ -198,12 +200,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onPrint: props.onPrint,
       onToggleTheme: props.onToggleTheme,
     })}
-    ${renderSignaturePopover(
-      props.signatureReport,
-      props.signaturePanelOpen,
-      messages,
-      props.onCloseSignaturePanel,
-    )}
+    ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel)}
     ${
       st?.loading && st.loadProgress
         ? html`
@@ -236,6 +233,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       doc && !disabledSet.has("annotations")
         ? renderAnnotationToolbar({
             ...annotationToolbarState(props.annotations),
+            edits: props.edits,
             permissions: props.permissions,
             redacting: props.redacting,
             annotationsSupported,
@@ -337,6 +335,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           onFormFieldChange: props.onFormFieldChange,
           search: props.search,
           annotations: props.annotations,
+          edits: props.edits,
           annotationHandlers: {
             onSelectAnnotation: props.onSelectAnnotation,
             onPointerStart: props.onAnnotPointerStart,

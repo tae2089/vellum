@@ -19,12 +19,14 @@ import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import { annotationEdits } from "./annotation-edits.js";
 import type { StampPreset } from "./annotation-presets.js";
 import { readSelectedTextFile, takeEditFile, takeSelectedFile } from "./document-io.js";
 import type { ViewerShortcutActions } from "./keyboard-controller.js";
 import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "./ui-customization.js";
+import { setAnnotationInput } from "./viewer-annot-lifecycle.js";
 
 export interface ViewerShellHost extends ViewerToolsState {
   viewerState: ViewerState;
@@ -159,6 +161,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onFormFieldChange: host.onFormFieldChange,
     search: host.search,
     annotations: host.annotations,
+    edits: host.disabledElements?.includes("annotations") ? undefined : annotationEdits(host),
     onToggleSidebar: host.toggleSidebar,
     onSelectSidebarTab: host.selectSidebarTab,
     onToggleSearch: host.toggleSearch,
@@ -237,7 +240,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onPasswordSubmit: host.submitPassword,
     onPasswordCancel: host.cancelPassword,
     onNoteTextChange: (text) => {
-      host.annotations.noteText = text;
+      setAnnotationInput(host.annotations, text);
     },
     onUndo: () => host.emitMutation(host.annotations.undo(host.engine)),
     onRedo: () => host.emitMutation(host.annotations.redo(host.engine)),
