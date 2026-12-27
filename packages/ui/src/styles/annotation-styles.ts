@@ -15,6 +15,17 @@ export const annotationStyles = css`
     border-bottom: 1px solid var(--vellum-border);
     flex-shrink: 0;
   }
+  .annotation-toolbar > .toolbar-group {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-block: 3px;
+  }
+  .annotation-toolbar > .toolbar-group > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
   .tool-btn.active {
     border-color: var(--vellum-accent);
     background: rgba(37, 99, 235, 0.12);
