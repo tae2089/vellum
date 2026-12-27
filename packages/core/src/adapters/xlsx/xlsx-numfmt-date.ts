@@ -168,6 +168,18 @@ interface SerialDate {
 type NamedDate = SerialDate & { names: DateNames | null };
 
 /**
+ * Rounds to the smallest part of a second the format shows, so that rounding up carries into
+ * seconds, minutes and the date (#2838). Times without seconds are cut off, as they are.
+ */
+function roundToShownSeconds(serial: number, tokens: readonly DateToken[]): number {
+  const codes = tokens.flatMap((t) => (t.kind === "code" ? [t.lower] : []));
+  if (!codes.some((code) => code.startsWith("s") || code.startsWith(".0"))) return serial;
+  const fraction = codes.find((code) => code.startsWith(".0"));
+  const scale = 10 ** (fraction ? Math.min(3, fraction.length - 1) : 0);
+  return Math.round(serial * 86_400 * scale) / scale / 86_400;
+}
+
+/**
  * Resolves a non-negative serial. The 1900 system counts from the display-only "January 0"
  * (serial 0) and includes February 29, 1900 (serial 60); its weekdays run unbroken through both.
  */
@@ -332,8 +344,9 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
   if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
     return formatElapsedTime(serial, code);
   }
-  const date = { ...resolveSerialDate(serial, date1904), names: resolveDateNames(code) };
   const tokens = tokenizeDateFormat(code);
+  const shown = roundToShownSeconds(serial, tokens);
+  const date = { ...resolveSerialDate(shown, date1904), names: resolveDateNames(code) };
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
   const japanese =
     /\[\$-(?:0*411|ja-JP)\]/i.test(code) ||
