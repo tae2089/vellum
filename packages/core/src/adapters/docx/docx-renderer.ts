@@ -80,7 +80,7 @@ function drawStyledLine(
       ctx.fillText(rt.text, rx + run.width / 2, ry - rt.raise, run.width);
       ctx.restore();
     }
-    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
+    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink), run.text);
   }
   ctx.restore();
 }
