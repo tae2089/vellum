@@ -236,6 +236,8 @@ export type DocxBlock =
   | DocxSectionBreak;
 
 export interface DocxFootnote {
+  label?: string;
+  runs?: DocxRun[];
   id: string;
   text: string;
 }
@@ -247,6 +249,8 @@ export interface DocxComment {
 }
 
 export interface DocxPageSetup {
+  footnoteFormat?: string;
+  endnoteFormat?: string;
   lineNumbering?: {
     countBy: number;
     start: number;

@@ -10,6 +10,7 @@ import { orderAnchors } from "./docx-anchor.js";
 import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import { parseRunContent } from "./docx-inline.js";
+import { labelDocxNotes } from "./docx-note-labels.js";
 import {
   createDocxNumberingState,
   type DocxNumberingMap,
@@ -362,6 +363,8 @@ export async function parseDocxArchive(
     firstSetup?.headers ?? loadHf("w:headerReference"),
     firstSetup?.footers ?? loadHf("w:footerReference"),
   ]);
+  const parts = buildOptionalDocxParts(footnotesXml, endnotesXml, warnings);
+  labelDocxNotes(blocks, firstPageSetup, parts);
   const pageBackground = resolvePageBackground(docXml, settingsXml);
   return {
     title: fileName || "DOCX Document",
@@ -375,6 +378,6 @@ export async function parseDocxArchive(
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
     parserPath,
-    ...buildOptionalDocxParts(footnotesXml, endnotesXml, warnings),
+    ...parts,
   };
 }
