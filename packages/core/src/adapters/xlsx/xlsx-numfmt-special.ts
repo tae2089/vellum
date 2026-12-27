@@ -1,4 +1,4 @@
-const COND_RE = /^\s*\[([<>]=?|<>|=)(-?\d+(?:\.\d+)?)\]/;
+const COND_RE = /^\s*(?:\[[^\]]*\]\s*)*?\[([<>]=?|<>|=)(-?\d+(?:\.\d+)?)\]/;
 
 function matchCondition(section: string, num: number): boolean | null {
   const match = COND_RE.exec(section);
@@ -15,29 +15,50 @@ function matchCondition(section: string, num: number): boolean | null {
   return false;
 }
 
+interface PickedSection {
+  section: string;
+  negativeHandledBySection: boolean;
+  matchedCondition: boolean;
+}
+
+/** Whether a section's condition lets only negative numbers in. */
+function admitsOnlyNegatives(section: string): boolean {
+  const [, op, target] = COND_RE.exec(section) ?? [];
+  return (op === "<" && Number(target) <= 0) || (op === "<=" && Number(target) < 0);
+}
+
+function pickConditionalSection(sections: string[], num: number): PickedSection {
+  const matchedIndex = sections.findIndex((s) => matchCondition(s, num) === true);
+  const matched = sections[matchedIndex];
+  if (matched !== undefined) {
+    const hasExplicitNeg = /^\s*(?:\[[^\]]*\]\s*)*(?:-|\()/.test(matched);
+    return {
+      section: matched,
+      // The second section is the negative one, so `[>0]▲0;[<0]▼0;0` needs no extra sign.
+      negativeHandledBySection:
+        hasExplicitNeg || (matchedIndex === 1 && admitsOnlyNegatives(matched)),
+      matchedCondition: true,
+    };
+  }
+  // Sections without a condition keep their usual positive/negative/zero role when they can.
+  const usual = sections[num < 0 ? 1 : num === 0 && sections.length >= 3 ? 2 : 0];
+  const section =
+    usual !== undefined && !COND_RE.test(usual) ? usual : sections.find((s) => !COND_RE.test(s));
+  const [, op, target] = COND_RE.exec(sections[0] ?? "") ?? [];
+  const firstTakesPositives = (op === ">" || op === ">=") && Number(target) === 0;
+  return {
+    section: section ?? "",
+    negativeHandledBySection: section === undefined || (num < 0 && firstTakesPositives),
+    matchedCondition: false,
+  };
+}
+
 /**
  * Selects the matching format section, evaluating conditional brackets (`[<100]`,
  * `[>=100]`, `[=0]`, etc.) before falling back to `pos;neg;zero;text` (#706, #716).
  */
-export function pickFormatSection(
-  sections: string[],
-  num: number,
-): { section: string; negativeHandledBySection: boolean; matchedCondition: boolean } {
-  const hasConditions = sections.some((s) => COND_RE.test(s));
-  if (hasConditions) {
-    for (const sec of sections) {
-      const matched = matchCondition(sec, num);
-      if (matched === true) {
-        const hasExplicitNeg = /^\s*(?:\[[^\]]*\]\s*)*(?:-|\()/.test(sec);
-        return { section: sec, negativeHandledBySection: hasExplicitNeg, matchedCondition: true };
-      }
-    }
-    const fallback = sections.find((s) => !COND_RE.test(s));
-    if (fallback !== undefined) {
-      return { section: fallback, negativeHandledBySection: false, matchedCondition: false };
-    }
-    return { section: "", negativeHandledBySection: true, matchedCondition: false };
-  }
+export function pickFormatSection(sections: string[], num: number): PickedSection {
+  if (sections.some((s) => COND_RE.test(s))) return pickConditionalSection(sections, num);
   if (num < 0 && sections.length >= 2) {
     return {
       section: sections[1] ?? "",
