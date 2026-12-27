@@ -5,6 +5,7 @@ import {
   parseParagraphBorders,
   parseShadingFill,
 } from "./docx-style-props.js";
+import { DOCX_MAX_STYLE_DEPTH, resolveStyleMap } from "./docx-style-resolve.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -13,6 +14,8 @@ import {
   parseAlign,
   type XmlBlock,
 } from "./docx-xml.js";
+
+export { DOCX_MAX_STYLE_DEPTH };
 
 function parseToggleFlag(xml: string, tag: string): boolean | undefined {
   const block = matchTagBlocks(xml, tag)[0];
@@ -112,14 +115,6 @@ function headingFromStyle(styleId: string, name: string): number | null {
   const match = /heading\s*(\d+)/.exec(combined);
   if (match) return Math.min(6, Math.max(1, Number.parseInt(match[1] ?? "1", 10)));
   return null;
-}
-
-function mergeStyleDef(parent: DocxStyleDef, child: DocxStyleDef): DocxStyleDef {
-  return {
-    ...parent,
-    ...child,
-    headingLevel: child.headingLevel ?? parent.headingLevel,
-  };
 }
 
 function parseSingleStyleBlock(
@@ -230,19 +225,19 @@ export interface DocxParsedStyles {
   tableStyles: Map<string, DocxTableStyleDef>;
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
+  warnings?: string[];
 }
 
-/** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, `w:basedOn`, and `w:type="table"` styles (#1596). */
-export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
-  const defaultsBlock = matchTagBlocks(xml, "w:docDefaults")[0]?.body ?? "";
-  const rDef = matchTagBlocks(defaultsBlock, "w:rPrDefault")[0]?.body ?? "";
-  const pDef = matchTagBlocks(defaultsBlock, "w:pPrDefault")[0]?.body ?? "";
-  const docDefaults: DocxStyleDef = {
-    headingLevel: null,
-    ...parseRunStyleProps(matchTagBlocks(rDef, "w:rPr")[0]?.body ?? ""),
-    ...parseParaStyleProps(matchTagBlocks(pDef, "w:pPr")[0]?.body ?? ""),
-  };
+export interface ParseStylesOptions {
+  maxDepth?: number;
+  warnings?: string[];
+}
 
+function collectRawStyles(xml: string): {
+  raw: Map<string, DocxStyleDef>;
+  tableStyles: Map<string, DocxTableStyleDef>;
+  defaultParagraphStyleId?: string;
+} {
   const raw = new Map<string, DocxStyleDef>();
   const tableStyles = new Map<string, DocxTableStyleDef>();
   let defaultParagraphStyleId: string | undefined;
@@ -258,28 +253,40 @@ export function parseStylesWithDefaults(xml: string): DocxParsedStyles {
     if (parsed.isDefaultPara) defaultParagraphStyleId = parsed.id;
     raw.set(parsed.id, parsed.def);
   }
+  return {
+    raw,
+    tableStyles,
+    ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
+  };
+}
 
-  const resolved = new Map<string, DocxStyleDef>();
-  const resolveOne = (id: string, visiting: Set<string>): DocxStyleDef => {
-    const cached = resolved.get(id);
-    if (cached) return cached;
-    const self = raw.get(id);
-    if (!self) return docDefaults;
-    if (visiting.has(id)) return mergeStyleDef(docDefaults, self);
-    visiting.add(id);
-    const parent =
-      self.basedOn && self.basedOn !== id ? resolveOne(self.basedOn, visiting) : docDefaults;
-    visiting.delete(id);
-    const merged = mergeStyleDef(parent, self);
-    resolved.set(id, merged);
-    return merged;
+/** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, iterative capped `w:basedOn`, and `w:type="table"` styles (#1397, #1596). */
+export function parseStylesWithDefaults(
+  xml: string,
+  options: ParseStylesOptions = {},
+): DocxParsedStyles {
+  const defaultsBlock = matchTagBlocks(xml, "w:docDefaults")[0]?.body ?? "";
+  const rDef = matchTagBlocks(defaultsBlock, "w:rPrDefault")[0]?.body ?? "";
+  const pDef = matchTagBlocks(defaultsBlock, "w:pPrDefault")[0]?.body ?? "";
+  const docDefaults: DocxStyleDef = {
+    headingLevel: null,
+    ...parseRunStyleProps(matchTagBlocks(rDef, "w:rPr")[0]?.body ?? ""),
+    ...parseParaStyleProps(matchTagBlocks(pDef, "w:pPr")[0]?.body ?? ""),
   };
 
-  for (const id of raw.keys()) resolveOne(id, new Set());
+  const { raw, tableStyles, defaultParagraphStyleId } = collectRawStyles(xml);
+  const warnings = options.warnings ?? [];
+  const styles = resolveStyleMap(
+    raw,
+    docDefaults,
+    options.maxDepth ?? DOCX_MAX_STYLE_DEPTH,
+    warnings,
+  );
   return {
-    styles: resolved,
+    styles,
     tableStyles,
     docDefaults,
     ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
