@@ -2,8 +2,10 @@ import type { PageLink } from "../../types.js";
 import { isSafeExternalUrl } from "../../url-policy.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { normalizeZipPath } from "./pptx-helpers.js";
+import { type PptxRichTableCell, resolveCellVertAngle } from "./pptx-table-cell.js";
+import { pushPptxTableSpans } from "./pptx-table-render.js";
 import { getPptxSpanMeasurer } from "./pptx-text-render.js";
-import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
+import type { PptxImage, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
 import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
 /** Parses OOXML `.rels`, preserving external URI targets verbatim (#1597). */
@@ -49,14 +51,26 @@ export function parsePptxRunLink(
   return {};
 }
 
+export function parseObjectLink(xml: string, rels: ReadonlyMap<string, string>): PptxResolvedLink {
+  const props = matchTagBlocks(xml, "p:cNvPr")[0];
+  return props ? parsePptxRunLink(props.body, rels) : {};
+}
+
+function resolveJumpTarget(
+  target: PptxResolvedLink,
+  visibleIndexByPath: ReadonlyMap<string, number>,
+): void {
+  if (!target.destSlidePath) return;
+  const idx = visibleIndexByPath.get(target.destSlidePath.toLowerCase());
+  if (idx !== undefined) target.destSlideIndex = idx;
+}
+
 function resolveRunsJumpTargets(
   runs: PptxTextBox["paragraphs"][number]["runs"],
   visibleIndexByPath: ReadonlyMap<string, number>,
 ): void {
   for (const run of runs ?? []) {
-    if (!run.destSlidePath) continue;
-    const idx = visibleIndexByPath.get(run.destSlidePath.toLowerCase());
-    if (idx !== undefined) run.destSlideIndex = idx;
+    resolveJumpTarget(run, visibleIndexByPath);
   }
 }
 
@@ -66,7 +80,10 @@ export function resolvePptxSlideJumpTargets(
   visibleIndexByPath: ReadonlyMap<string, number>,
 ): void {
   for (const slide of slides) {
+    for (const img of slide.images) resolveJumpTarget(img, visibleIndexByPath);
+    for (const table of slide.tables) resolveTableTargets(table, visibleIndexByPath);
     for (const box of slide.textBoxes) {
+      resolveJumpTarget(box, visibleIndexByPath);
       for (const para of box.paragraphs) {
         resolveRunsJumpTargets(para.runs, visibleIndexByPath);
       }
@@ -74,12 +91,20 @@ export function resolvePptxSlideJumpTargets(
   }
 }
 
+function resolveTableTargets(table: PptxTable, targets: ReadonlyMap<string, number>): void {
+  for (const row of table.cells ?? []) {
+    for (const cell of row) {
+      for (const p of (cell as PptxRichTableCell).paragraphs ?? [])
+        resolveRunsJumpTargets(p.runs, targets);
+    }
+  }
+}
 function transformBoxRect(
   x: number,
   y: number,
   w: number,
   h: number,
-  box: PptxTextBox,
+  box: PptxTextBox | PptxImage,
 ): { x: number; y: number; w: number; h: number } {
   if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
   const cx = box.x + box.width / 2;
@@ -111,41 +136,40 @@ function transformBoxRect(
   return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
 }
 
-function collectBoxLinks(
-  box: PptxTextBox,
-  slideIndex: number,
-  slideW: number,
-  slideH: number,
-  measurer: ReturnType<typeof getPptxSpanMeasurer>,
-  counter: { value: number },
-  out: PageLink[],
-): void {
-  const hasLink = box.paragraphs.some((p) =>
-    p.runs?.some((r) => Boolean(r.hyperlink) || r.destSlideIndex !== undefined),
-  );
-  if (!hasLink) return;
-  for (const line of layoutPptxTextBoxLines(box, measurer)) {
-    for (const run of line.runs) {
-      if (!run.hyperlink && run.destSlideIndex === undefined) continue;
-      if (run.hyperlink && !isSafeExternalUrl(run.hyperlink)) continue;
-      const r = transformBoxRect(line.x + run.x, line.y, Math.max(1, run.width), line.height, box);
-      out.push({
-        id: `pptx-link-${slideIndex}-${counter.value++}`,
-        pageIndex: slideIndex,
-        rect: {
-          left: r.x / slideW,
-          top: r.y / slideH,
-          width: r.w / slideW,
-          height: r.h / slideH,
-        },
-        uri: run.destSlideIndex !== undefined ? null : (run.hyperlink ?? null),
-        destPageIndex: run.destSlideIndex ?? null,
-      });
-    }
-  }
+type Rect = { x: number; y: number; w: number; h: number };
+type AddLink = (target: PptxResolvedLink, r: Rect) => void;
+
+function hasTarget(target: PptxResolvedLink): boolean {
+  return Boolean(target.hyperlink) || target.destSlideIndex !== undefined;
 }
 
-/** Builds normalized `PageLink` hit regions for a PPTX slide (#1597). */
+function collectTableLinks(
+  table: PptxTable,
+  measurer: ReturnType<typeof getPptxSpanMeasurer>,
+  add: AddLink,
+): void {
+  const linked = table.cells?.some((row) =>
+    row.some((cell) =>
+      (cell as PptxRichTableCell).paragraphs?.some((p) => p.runs?.some(hasTarget)),
+    ),
+  );
+  if (!linked) return;
+  pushPptxTableSpans(
+    table,
+    (_text, x, y, w, h, _size, row, col, line) => {
+      if (!line) return;
+      const angle = resolveCellVertAngle(table.cells?.[row]?.[col]?.vert);
+      for (const run of line.runs) {
+        if (!hasTarget(run)) continue;
+        if (angle === 0) add(run, { x: x + run.x, y, w: run.width, h });
+        else add(run, { x, y: y + (angle > 0 ? run.x : h - run.x - run.width), w, h: run.width });
+      }
+    },
+    measurer,
+  );
+}
+
+/** Builds normalized PageLink hit regions for a PPTX slide. */
 export function buildPptxSlideLinks(
   slide: PptxSlide,
   slideW: number,
@@ -154,9 +178,32 @@ export function buildPptxSlideLinks(
 ): PageLink[] {
   const links: PageLink[] = [];
   const measurer = getPptxSpanMeasurer(fontFamily);
-  const counter = { value: 0 };
-  for (const box of slide.textBoxes) {
-    collectBoxLinks(box, slide.slideIndex, slideW, slideH, measurer, counter, links);
+  const add: AddLink = (target, r) => {
+    if (!hasTarget(target) || (target.hyperlink && !isSafeExternalUrl(target.hyperlink))) return;
+    links.push({
+      id: `pptx-link-${slide.slideIndex}-${links.length}`,
+      pageIndex: slide.slideIndex,
+      rect: { left: r.x / slideW, top: r.y / slideH, width: r.w / slideW, height: r.h / slideH },
+      uri: target.destSlideIndex !== undefined ? null : (target.hyperlink ?? null),
+      destPageIndex: target.destSlideIndex ?? null,
+    });
+  };
+  // Object regions precede text links so a run can override its parent shape.
+  for (const obj of [...slide.images, ...slide.textBoxes]) {
+    if (hasTarget(obj)) add(obj, transformBoxRect(obj.x, obj.y, obj.width, obj.height, obj));
   }
+  for (const box of slide.textBoxes) {
+    if (!box.paragraphs.some((p) => p.runs?.some(hasTarget))) continue;
+    for (const line of layoutPptxTextBoxLines(box, measurer)) {
+      for (const run of line.runs) {
+        if (hasTarget(run))
+          add(
+            run,
+            transformBoxRect(line.x + run.x, line.y, Math.max(1, run.width), line.height, box),
+          );
+      }
+    }
+  }
+  for (const table of slide.tables) collectTableLinks(table, measurer, add);
   return links;
 }
