@@ -84,7 +84,7 @@ export function litApi(c) {
   return `${imports(body)}\nimport {${c.name}Properties} from "./properties.js";\n${body}`;
 }
 
-export function litEntry({ name, module, register = [] }) {
+export function litEntry({ name, module, register = [], isolateChildren }) {
   const related = {
     viewer:
       'export type {ExternalLinkClickDetail} from "./components/link-layer.js";export type {PrintResult} from "./controllers/print-types.js";export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum/core";export type {ViewerTheme} from "./vellum-viewer.js";',
@@ -97,5 +97,13 @@ export function litEntry({ name, module, register = [] }) {
  ${register.map((path) => `import "./${path}.js";`).join("\n")}
  export {Vellum${name}Element} from "./${module}.js";
  export type {${name}Events} from "./generated/${name.toLowerCase()}-api.js";
+ ${
+   isolateChildren
+     ? `export function own${name}Listener(host:EventTarget,listener?:EventListener):EventListener|undefined{
+ if(!listener)return undefined;
+ return event=>{if(event.composedPath()[0]===host)listener(event);};
+ }`
+     : ""
+ }
  ${related[name.toLowerCase()] ?? ""}`;
 }

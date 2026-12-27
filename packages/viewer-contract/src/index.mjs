@@ -29,6 +29,7 @@ export const components = [
   {
     name: "Workspace",
     module: "components/vellum-workspace",
+    isolateChildren: true,
     register: ["vellum-viewer"],
     tag: "vellum-workspace",
     properties: workspaceProperties,

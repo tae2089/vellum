@@ -3,12 +3,18 @@ export { getMessages, VellumError } from "@vellum/core";
 
 import "./vellum-viewer.js";
 
-export type { VellumLocale } from "@vellum/core";
-export {
-  VellumWorkspaceElement,
-  WorkspaceState,
-  type WorkspaceTab,
-} from "./components/vellum-workspace.js";
-export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
+export { VellumWorkspaceElement } from "./components/vellum-workspace.js";
 export type { WorkspaceEvents } from "./generated/workspace-api.js";
+export function ownWorkspaceListener(
+  host: EventTarget,
+  listener?: EventListener,
+): EventListener | undefined {
+  if (!listener) return undefined;
+  return (event) => {
+    if (event.composedPath()[0] === host) listener(event);
+  };
+}
+export type { VellumLocale } from "@vellum/core";
+export { WorkspaceState, type WorkspaceTab } from "./components/vellum-workspace.js";
+export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
 export type { VellumViewerElement, ViewerTheme } from "./vellum-viewer.js";
