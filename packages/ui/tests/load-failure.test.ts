@@ -51,6 +51,15 @@ describe("document load notices", () => {
     expect(viewerErrorDetail(err)).toEqual({ code: "UNKNOWN", message: err.message });
     expect(formatLoadErrorNotice("ko", null)).toBeNull();
   });
+  it("#2701: names the size limit, not corruption, when a document has too much to show", () => {
+    const err = new VellumError("DOCUMENT_OPEN_FAILED", "Page count exceeds limit", {
+      details: { totalPages: 2001, limit: 2000 },
+    });
+    const failure = { ...describeLoadSource("big.xlsx"), ...loadFailureReason(err) };
+    expect(formatLoadErrorNotice("en", failure)).toBe(
+      `big.xlsx — ${enMessages.errors.OFFICE_FALLBACK_LIMIT}`,
+    );
+  });
   it("distinguishes file size limits from network failures in both locales", () => {
     const file = describeLoadSource("large.pdf");
     const err = new VellumError("FETCH_FAILED", "Size limit exceeded", {
