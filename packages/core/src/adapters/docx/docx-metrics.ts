@@ -1,3 +1,4 @@
+import { distributeLine } from "./docx-distribute.js";
 import type { DocxAlign, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
@@ -356,6 +357,7 @@ export function justifyPositionedRuns(
   isLastLine: boolean,
 ): PositionedRun[] {
   const extra = availWidth - lineWidth;
+  if (align === "distribute" && extra > 0.5) return distributeLine(runs, extra);
   if (align !== "justify" || isLastLine || extra <= 0.5) return runs;
   const spaceCount = countSpaces(runs);
   if (spaceCount === 0) return runs;
