@@ -1,4 +1,5 @@
 import type { OutlineItem } from "../../types.js";
+import { anchoredImage, obstacles } from "./docx-anchor.js";
 import { resolveBookmarks } from "./docx-bookmarks.js";
 import { ColumnBalance, columnGeometry } from "./docx-columns.js";
 import { addPictureLinks } from "./docx-inline.js";
@@ -55,8 +56,6 @@ interface LayoutState {
   sectionMaxY: number;
   sectionPageNumber: number;
   displayPageNumber: number;
-  floatBottomY: number;
-  floatReserveWidth: number;
   dropCapBottomY: number;
   dropCapIndentX: number;
 }
@@ -74,8 +73,6 @@ function advanceFlow(st: LayoutState): void {
   if (st.columnIndex + 1 < st.columnCount) {
     st.columnIndex += 1;
     st.y = st.sectionTopY;
-    st.floatBottomY = 0;
-    st.floatReserveWidth = 0;
     st.dropCapBottomY = 0;
     st.dropCapIndentX = 0;
     return;
@@ -98,28 +95,23 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.y = st.marginTop;
   st.sectionTopY = st.marginTop;
   st.sectionMaxY = st.marginTop;
-  st.floatBottomY = 0;
-  st.floatReserveWidth = 0;
   st.dropCapBottomY = 0;
   st.dropCapIndentX = 0;
 }
 
 function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
-  const maxW = img.floating ? st.columnWidth * 0.45 : st.columnWidth;
-  const scale = img.widthPt > maxW ? maxW / img.widthPt : 1;
-  const drawW = img.widthPt * scale;
-  const drawH = img.heightPt * scale;
-  if (st.y + drawH > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
-  const x = img.floating
-    ? columnLeft(st) + st.columnWidth - drawW
-    : columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, drawW);
-  st.current.images.push({ ...img, x, y: st.y, width: drawW, height: drawH });
+  const scale = Math.min(1, st.columnWidth / img.widthPt);
+  const width = img.widthPt * scale;
+  const height = img.heightPt * scale;
+  if (img.anchor?.wrap !== "none" && st.y + height > st.bottomLimit && st.y > st.marginTop)
+    advanceFlow(st);
   if (img.floating) {
-    st.floatBottomY = st.y + drawH + 6;
-    st.floatReserveWidth = drawW + 10;
-  } else {
-    st.y += drawH + 8;
+    st.current.images.push(anchoredImage(img, st, columnLeft(st), width, height));
+    return;
   }
+  const x = columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, width);
+  st.current.images.push({ ...img, x, y: st.y, width, height });
+  st.y += height + 8;
 }
 
 function layoutChartBlock(st: LayoutState, blk: DocxChartBlock): void {
@@ -187,7 +179,7 @@ function emitLaidLines(
     const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
     const base = columnLeft(st) + drop;
     const p = positionLineAroundFloats(
-      st.current.cells,
+      obstacles(st.current),
       line,
       st.y,
       base,
@@ -214,8 +206,7 @@ function layoutParagraphBlock(
     st.dropCapIndentX = 0;
   }
   const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
-  const reserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
-  const maxW = Math.max(80, st.columnWidth - reserve - drop);
+  const maxW = Math.max(80, st.columnWidth - drop);
   const { effBefore, effAfter, needKeepHeight } = resolveParaFlowMetrics(
     block,
     prevBlock,
@@ -239,7 +230,7 @@ function layoutParagraphBlock(
   ) {
     advanceFlow(st);
   }
-  const fBand = resolveParaFloatBand(st.current.cells, st.y, columnLeft(st) + drop, maxW);
+  const fBand = resolveParaFloatBand(obstacles(st.current), st.y, columnLeft(st) + drop, maxW);
   st.y = fBand.y;
   const { x: origX, width: effWidth } = fBand;
   const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
@@ -280,8 +271,6 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   Object.assign(st, columnGeometry(next, contentWidth));
   st.bottomLimit = next.heightPt - next.marginBottom;
   st.columnIndex = 0;
-  st.floatBottomY = 0;
-  st.floatReserveWidth = 0;
   if (!brk.continuous || !sameSize) {
     const nextParity = st.pages.length + 1;
     if (
@@ -372,8 +361,6 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     sectionMaxY: marginTop,
     sectionPageNumber: 1,
     displayPageNumber: startNum,
-    floatBottomY: 0,
-    floatReserveWidth: 0,
     dropCapBottomY: 0,
     dropCapIndentX: 0,
   };

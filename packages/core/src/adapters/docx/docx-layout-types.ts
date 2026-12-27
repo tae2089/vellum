@@ -43,6 +43,8 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
+  floatRect?: LayoutCell["floatRect"];
+  behindDoc?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;

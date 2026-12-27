@@ -31,7 +31,9 @@ export function buildFloatTableRect(
 }
 
 /** Collects floating table bounding boxes from `cells` on the current page. */
-export function collectFloatRectsFromCells(cells: readonly LayoutCell[]): FloatTableRect[] {
+export function collectFloatRectsFromCells(
+  cells: readonly Pick<LayoutCell, "floatRect">[],
+): FloatTableRect[] {
   const rects: FloatTableRect[] = [];
   let current: FloatTableRect | null = null;
   for (const c of cells) {
@@ -54,7 +56,7 @@ export function collectFloatRectsFromCells(cells: readonly LayoutCell[]): FloatT
 
 /** Computes horizontal band `[left, left + width]` avoiding floating tables overlapping `[y, y + estHeight]`. */
 export function resolveFloatTableBand(
-  cells: readonly LayoutCell[],
+  cells: readonly Pick<LayoutCell, "floatRect">[],
   y: number,
   estHeight: number,
   colLeft: number,
@@ -88,7 +90,7 @@ export function resolveFloatTableBand(
 
 /** Positions a laid line avoiding any overlapping floating table rect (#1706). */
 export function positionLineAroundFloats(
-  cells: readonly LayoutCell[],
+  cells: readonly Pick<LayoutCell, "floatRect">[],
   line: LayoutLine,
   y: number,
   baseLeft: number,
@@ -103,7 +105,7 @@ export function positionLineAroundFloats(
 
 /** Computes horizontal band for a paragraph while advancing `y` past overlapping full-width floats. */
 export function resolveParaFloatBand(
-  cells: readonly LayoutCell[],
+  cells: readonly Pick<LayoutCell, "floatRect">[],
   y: number,
   colLeft: number,
   colWidth: number,
@@ -114,7 +116,7 @@ export function resolveParaFloatBand(
 
 /** Re-checks if a single laid line collides vertically with a floating table and shifts/clips width. */
 export function resolveLineFloatBand(
-  cells: readonly LayoutCell[],
+  cells: readonly Pick<LayoutCell, "floatRect">[],
   line: LayoutLine,
   y: number,
   colLeft: number,

@@ -6,6 +6,7 @@ import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
+import { orderAnchors } from "./docx-anchor.js";
 import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import { parseRunContent } from "./docx-inline.js";
@@ -242,8 +243,12 @@ function parseParagraphBlocks(
   const post = stampAlign(postBreakExtras);
   const ordered =
     i === -1
-      ? [...blocks, ...pre, ...post]
-      : [...blocks.slice(0, i), ...pre, ...blocks.slice(i), ...post];
+      ? orderAnchors(blocks, [...pre, ...post])
+      : [
+          ...orderAnchors(blocks.slice(0, i), pre),
+          blocks[i],
+          ...orderAnchors(blocks.slice(i + 1), post),
+        ];
   return {
     blocks: ordered,
     ...(sectPr ? { sectPr } : {}),
