@@ -1,6 +1,7 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { classifyFieldInstr } from "./docx-field-instruction.js";
 import { resolveWordPath } from "./docx-notes.js";
+import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import {
@@ -10,6 +11,8 @@ import {
   parseAlign,
   resolveToggle,
 } from "./docx-xml.js";
+
+export { formatPageNumber, pageNumberFormatWarnings } from "./docx-page/page-number-format.js";
 
 export const DOCX_FIELD_PAGE_TOKEN = "\uE000PAGE\uE001";
 export const DOCX_FIELD_NUMPAGES_TOKEN = "\uE000NUMPAGES\uE001";
@@ -77,44 +80,6 @@ export function extractHeaderWatermark(xml: string): DocxWatermark | undefined {
     if (wm) return wm;
   }
   return undefined;
-}
-
-/** Formats a 1-based page or footnote number according to OOXML `w:numFmt` (#1218, #1707). */
-export function formatPageNumber(num: number, fmt?: string): string {
-  const n = Math.max(1, Math.floor(num));
-  const f = (fmt ?? "decimal").toLowerCase();
-  if (f === "lowerroman" || f === "upperroman") {
-    const table: Array<[number, string]> = [
-      [1000, "m"],
-      [900, "cm"],
-      [500, "d"],
-      [400, "cd"],
-      [100, "c"],
-      [90, "xc"],
-      [50, "l"],
-      [40, "xl"],
-      [10, "x"],
-      [9, "ix"],
-      [5, "v"],
-      [4, "iv"],
-      [1, "i"],
-    ];
-    let rem = n;
-    let res = "";
-    for (const [val, sym] of table) {
-      while (rem >= val) {
-        res += sym;
-        rem -= val;
-      }
-    }
-    return f === "upperroman" ? res.toUpperCase() : res;
-  }
-  if (f === "lowerletter" || f === "upperletter") {
-    const ch = String.fromCharCode(97 + ((n - 1) % 26));
-    const rep = ch.repeat(Math.floor((n - 1) / 26) + 1);
-    return f === "upperletter" ? rep.toUpperCase() : rep;
-  }
-  return String(n);
 }
 
 interface FieldFrame {
