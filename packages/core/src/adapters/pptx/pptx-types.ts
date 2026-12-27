@@ -227,6 +227,7 @@ export type PptxLayerElement =
   | { kind: "connector"; item: PptxConnector };
 
 export interface PptxSlide {
+  hasUnsupportedEffects?: boolean;
   slideIndex: number;
   title: string;
   backgroundColor: string;
