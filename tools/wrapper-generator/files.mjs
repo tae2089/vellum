@@ -59,10 +59,11 @@ export function syncFiles(root, files, check) {
       throw Error(`Refusing to overwrite unowned file: ${path}`);
     dirty.push(path);
   }
-  const index =
-    JSON.stringify(keys).length <= 100
-      ? `${JSON.stringify(keys)}\n`
-      : `${JSON.stringify(keys, null, 2)}\n`;
+  const index = execFileSync(
+    "node_modules/.bin/biome",
+    ["format", "--stdin-file-path=outputs.json"],
+    { input: JSON.stringify(keys), encoding: "utf8" },
+  );
   if (check) {
     if (dirty.length || read(file) !== index)
       throw Error(`Run pnpm generate: ${dirty.join(", ") || manifest}`);

@@ -20,3 +20,15 @@ it("reports the component and invalid entry", () => {
   targets.get("Viewer").delete("saveDocument");
   expect(() => validate([v], targets)).toThrow(/Viewer.saveDocument.*missing delegate/);
 });
+it("generates a binding for another component from its contract", async () => {
+  const { binding } = await import("../../../tools/wrapper-generator/binding.mjs");
+  const code = binding({
+    properties: { visible: {} },
+    events: { "panel-ready": {} },
+    methods: { openPanel: "()=>void" },
+  });
+  expect(code).toContain("onPanelReady");
+  expect(code).toContain("openPanel");
+  expect(code).toContain("visible");
+  expect(code).not.toContain("goToPage");
+});
