@@ -29,3 +29,25 @@ test("ordinary space finds both displayed phrases including the uninterrupted on
   expect(first && second && second.y > first.y).toBe(true);
   await captureSheet(p, info, 2890);
 });
+
+test("composed and decomposed Korean and accents highlight in both cells #2889", async ({
+  page: p,
+}, info) => {
+  const sample = "x 한글 café z";
+  await openStyledSheet(p, "", rows([sample, sample.normalize("NFD")]));
+  await p.locator('[data-action="toggle-search"]').click();
+  const hits = p.locator(".search-hit");
+  for (const query of ["한글", "한글".normalize("NFD"), "café"]) {
+    await search(p, query);
+    await expect(p.locator(".search-count")).toHaveText("1 / 2");
+    await expect(hits).toHaveCount(2);
+    const first = await hits.nth(0).boundingBox();
+    const second = await hits.nth(1).boundingBox();
+    if (!first || !second) throw new Error("Missing highlights");
+    expect(second.y).toBeGreaterThan(first.y);
+    // Same visible text, irrespective of UTF-16 length and minor font fallback differences.
+    expect(second.width / first.width).toBeGreaterThan(0.75);
+    expect(second.width / first.width).toBeLessThan(1.25);
+  }
+  await captureSheet(p, info, 2889);
+});
