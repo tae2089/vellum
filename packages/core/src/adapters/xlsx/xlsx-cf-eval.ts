@@ -9,10 +9,9 @@ import {
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
 
-export interface XlsxConditionalStyle {
+export interface XlsxConditionalStyle extends Omit<XlsxDxfStyle, "fill" | "color"> {
   bgColor?: string;
   textColor?: string;
-  bold?: boolean;
   dataBar?: { ratio: number; color: string };
 }
 
@@ -225,10 +224,11 @@ function applyDxfFirstWins(
   key: string,
   dxf: XlsxDxfStyle,
 ): void {
-  const prev = map.get(key) ?? {};
-  if (!prev.bgColor && dxf.fill) prev.bgColor = dxf.fill;
-  if (!prev.textColor && dxf.color) prev.textColor = dxf.color;
-  if (!prev.bold && dxf.bold) prev.bold = true;
+  const { fill, color, borders, ...attributes } = dxf;
+  const prev: XlsxConditionalStyle = { ...attributes, ...map.get(key) };
+  if (!prev.bgColor && fill) prev.bgColor = fill;
+  if (!prev.textColor && color) prev.textColor = color;
+  if (borders) prev.borders = { ...borders, ...prev.borders };
   map.set(key, prev);
 }
 

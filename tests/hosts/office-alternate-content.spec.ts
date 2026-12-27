@@ -48,7 +48,9 @@ async function render(p: Page, file: ReturnType<typeof workbook>) {
       ),
     )
     .toBe(255);
-  return canvas.screenshot();
+  // Firefox may clip the top of an element screenshot inside the scroll pane.
+  // Compare the actual rendered page instead of the visible viewport.
+  return canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
 }
 for (const format of ["docx", "pptx"] as const) {
   test(`${format} displays fallback instead of unsupported AlternateContent #2410`, async ({
@@ -56,10 +58,10 @@ for (const format of ["docx", "pptx"] as const) {
   }, info) => {
     const choice = await render(p, workbook(format, "choice"));
     const fallback = await render(p, workbook(format, "fallback"));
-    expect(choice.equals(fallback)).toBe(false);
+    expect(choice === fallback).toBe(false);
     const actual = await render(p, workbook(format, "unsupported"));
     if (process.env.VELLUM_EVIDENCE && info.project.name === "wc")
       await p.screenshot({ path: `${process.env.VELLUM_EVIDENCE}/2410-${format}.png` });
-    expect(actual.equals(fallback)).toBe(true);
+    expect(actual === fallback).toBe(true);
   });
 }
