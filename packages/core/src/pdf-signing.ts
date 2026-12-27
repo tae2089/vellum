@@ -1,12 +1,19 @@
 import { VellumError } from "./errors.js";
 import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
-import { decodePdfStringBytes, findBalancedDictRange } from "./pdf-dict-strip.js";
+import { decodePdfStringBytes } from "./pdf-dict-strip.js";
+import { editDictionary, updateDictionary } from "./pdf-edit-array.js";
+import {
+  appendUniquePdfRefs,
+  pickUniqueFieldName,
+  resolveCatalogAcroFormDict,
+} from "./pdf-form-fields-array.js";
 import {
   hasTrailerEncryptEntry,
   type parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
 import { resolveOrderedPages } from "./searchable-pdf-writer.js";
@@ -86,14 +93,28 @@ function findTargetPageObject(
   return objects.find((o) => o.objectNumber === chosen.objNum) ?? null;
 }
 
-function nextAvailableSignatureFieldName(objects: ReturnType<typeof parseIndirectObjects>): string {
+function collectUsedFieldNames(objects: ReturnType<typeof parseIndirectObjects>): Set<string> {
   const used = new Set<string>();
   for (const obj of objects) {
     const sp = splitObjectStream(obj.bodyBytes);
-    const body = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+    const body = stripPdfComments(
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
+    );
     for (const m of body.matchAll(/\/T\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)/g)) {
       if (m[1]) used.add(decodePdfStringBytes(m[1]));
     }
+  }
+  return used;
+}
+
+function resolveSignatureFieldName(
+  requested: string | undefined,
+  objects: ReturnType<typeof parseIndirectObjects>,
+): string {
+  const used = collectUsedFieldNames(objects);
+  const trimmed = requested?.trim();
+  if (trimmed) {
+    return pickUniqueFieldName(trimmed, used, new Set(), new Map());
   }
   let idx = 1;
   while (used.has(`Signature${idx}`)) idx += 1;
@@ -140,89 +161,71 @@ function buildSignatureDict(options: PdfSignOptions, placeholderHex: string): st
   return `<< ${sigMeta.join(" ")} >>`;
 }
 
-function appendRefToArrayDict(dictText: string, key: string, ref: string): string {
-  const closeIdx = dictText.lastIndexOf(">>");
-  if (closeIdx < 0) return dictText;
-  const arrayRe = new RegExp(`(${key}\\s*\\[)([^\\]]*)(\\])`);
-  if (arrayRe.test(dictText)) {
-    return dictText.replace(arrayRe, (_, open: string, inner: string, close: string) => {
-      const trimmed = inner.trim();
-      return `${open}${trimmed ? `${trimmed} ` : ""}${ref}${close}`;
-    });
+function buildObjDictMap(objects: ReturnType<typeof parseIndirectObjects>): Map<number, string> {
+  const objMap = new Map<number, string>();
+  for (const obj of objects) {
+    const sp = splitObjectStream(obj.bodyBytes);
+    objMap.set(
+      obj.objectNumber,
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
+    );
   }
-  return `${dictText.slice(0, closeIdx).trimEnd()} ${key} [${ref}] ${dictText.slice(closeIdx)}`;
-}
-
-function updateCatalogWithAcroForm(
-  catalogBody: string,
-  widgetRef: string,
-  objects: ReturnType<typeof parseIndirectObjects>,
-  allocObj: () => number,
-): { catalogBody: string; extraObj?: { num: number; body: string } } {
-  const inlineRange = findBalancedDictRange(catalogBody, "/AcroForm");
-  if (inlineRange) {
-    const inner = catalogBody.slice(inlineRange.dictStart, inlineRange.dictEnd);
-    let withField = appendRefToArrayDict(inner, "/Fields", widgetRef);
-    if (!/\/SigFlags\b/.test(withField)) withField = withField.replace(/>>\s*$/, " /SigFlags 3 >>");
-    const updated =
-      catalogBody.slice(0, inlineRange.dictStart) +
-      withField +
-      catalogBody.slice(inlineRange.dictEnd);
-    return { catalogBody: updated };
-  }
-  const refAcro = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(catalogBody);
-  if (refAcro?.[1]) {
-    const acroNum = Number.parseInt(refAcro[1], 10);
-    const existing = objects.find((o) => o.objectNumber === acroNum);
-    if (existing) {
-      let body = appendRefToArrayDict(decodeRawLatin1(existing.bodyBytes), "/Fields", widgetRef);
-      if (!/\/SigFlags\b/.test(body)) body = body.replace(/>>\s*$/, " /SigFlags 3 >>");
-      return { catalogBody, extraObj: { num: acroNum, body } };
-    }
-  }
-  const acroObjNum = allocObj();
-  const extraBody = `<< /Fields [${widgetRef}] /SigFlags 3 >>`;
-  const closeIdx = catalogBody.lastIndexOf(">>");
-  const nextCatalog =
-    closeIdx >= 0
-      ? `${catalogBody.slice(0, closeIdx).trimEnd()} /AcroForm ${acroObjNum} 0 R ${catalogBody.slice(closeIdx)}`
-      : catalogBody;
-  return { catalogBody: nextCatalog, extraObj: { num: acroObjNum, body: extraBody } };
+  return objMap;
 }
 
 function appendSignatureStructureObjects(
-  objects: ReturnType<typeof parseIndirectObjects>,
-  pageObj: ReturnType<typeof parseIndirectObjects>[number],
-  catalogObj: ReturnType<typeof parseIndirectObjects>[number],
-  rootObjNum: number,
+  objMap: ReadonlyMap<number, string>,
+  generations: ReadonlyMap<number, number>,
+  pageObjNum: number,
+  catalogObjNum: number,
   widgetRef: string,
   allocObj: () => number,
   pushBody: (num: number, body: string) => void,
 ): void {
-  const pageText = decodeRawLatin1(pageObj.bodyBytes);
-  const indirectAnnots = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageText)?.[1];
-  if (indirectAnnots) {
-    const annotsNum = Number.parseInt(indirectAnnots, 10);
-    const existingArr = objects.find((o) => o.objectNumber === annotsNum);
-    const arrText = existingArr ? decodeRawLatin1(existingArr.bodyBytes) : "[]";
-    const closePos = arrText.lastIndexOf("]");
-    const updatedArr =
-      closePos >= 0
-        ? `${arrText.slice(0, closePos).trimEnd()} ${widgetRef} ${arrText.slice(closePos)}`
-        : `[${widgetRef}]`;
-    pushBody(annotsNum, updatedArr);
-  } else {
-    const updatedPage = appendRefToArrayDict(pageText, "/Annots", widgetRef);
-    pushBody(pageObj.objectNumber, updatedPage);
-  }
-  const res = updateCatalogWithAcroForm(
-    decodeRawLatin1(catalogObj.bodyBytes),
-    widgetRef,
-    objects,
-    allocObj,
+  const pageDict = editDictionary(objMap.get(pageObjNum) ?? "");
+  const pageRes = appendUniquePdfRefs(
+    pageDict,
+    "Annots",
+    [widgetRef],
+    objMap,
+    generations,
+    pushBody,
+    "/Annots",
   );
-  if (res.extraObj) pushBody(res.extraObj.num, res.extraObj.body);
-  pushBody(rootObjNum, res.catalogBody);
+  if (pageRes.updatedInline) pushBody(pageObjNum, pageRes.dict);
+
+  const catalogDict = editDictionary(objMap.get(catalogObjNum) ?? "");
+  const acro = resolveCatalogAcroFormDict(catalogDict, objMap, generations);
+  if (!acro.exists) {
+    const acroObjNum = allocObj();
+    pushBody(acroObjNum, `<< /Fields [${widgetRef}] /SigFlags 3 >>`);
+    pushBody(
+      catalogObjNum,
+      updateDictionary(catalogDict, new Map([["AcroForm", `${acroObjNum} 0 R`]])),
+    );
+    return;
+  }
+  const fieldsRes = appendUniquePdfRefs(
+    acro.dict,
+    "Fields",
+    [widgetRef],
+    objMap,
+    generations,
+    pushBody,
+    "AcroForm /Fields",
+  );
+  let nextAcro = fieldsRes.dict;
+  let acroChanged = fieldsRes.updatedInline;
+  if (!acro.fields.has("SigFlags")) {
+    nextAcro = updateDictionary(nextAcro, new Map([["SigFlags", "3"]]));
+    acroChanged = true;
+  }
+  if (!acroChanged) return;
+  if (acro.objNum !== null) {
+    pushBody(acro.objNum, nextAcro);
+  } else {
+    pushBody(catalogObjNum, updateDictionary(catalogDict, new Map([["AcroForm", nextAcro]])));
+  }
 }
 
 /**
@@ -249,12 +252,13 @@ export async function signPdfBytes(
       "Cannot sign PDF: catalog or target page is not directly accessible (compressed /ObjStm).",
     );
   }
+  const objMap = buildObjDictMap(objects);
   let nextObjNum = size;
   const allocObj = () => nextObjNum++;
   const sigObjNum = allocObj();
   const widgetObjNum = allocObj();
   const widgetRef = `${widgetObjNum} 0 R`;
-  const fieldName = options.fieldName?.trim() || nextAvailableSignatureFieldName(objects);
+  const fieldName = resolveSignatureFieldName(options.fieldName, objects);
   const placeholderBytes = Math.max(64, options.placeholderBytes ?? DEFAULT_PLACEHOLDER_BYTES);
   const placeholderHex = "0".repeat(placeholderBytes * 2);
   const rect = options.rect ?? [36, 36, 220, 96];
@@ -276,6 +280,19 @@ export async function signPdfBytes(
     `${widgetObjNum} 0 obj\n<< ${widgetParts.join(" ")} >>\nendobj\n`,
   );
 
+  // Validate and stage structure updates before computing byte offsets so unresolvable
+  // /AcroForm, /Fields, or /Annots entries throw without producing partial output (#1326, #1426).
+  const stagedBodies: { num: number; body: string }[] = [];
+  appendSignatureStructureObjects(
+    objMap,
+    generations,
+    pageObj.objectNumber,
+    rootObjNum,
+    widgetRef,
+    allocObj,
+    (num, body) => stagedBodies.push({ num, body }),
+  );
+
   const chunks: Uint8Array[] = [pdfBytes];
   const offsets = new Map<number, number>();
   let cursor = pdfBytes.byteLength;
@@ -294,18 +311,10 @@ export async function signPdfBytes(
 
   const sigOffset = pushObj(sigObjNum, sigObjBytes);
   pushObj(widgetObjNum, widgetObjBytes);
-  appendSignatureStructureObjects(
-    objects,
-    pageObj,
-    catalogObj,
-    rootObjNum,
-    widgetRef,
-    allocObj,
-    (num, body) => {
-      const gen = generations.get(num) ?? 0;
-      pushObj(num, encodeRawLatin1(`${num} ${gen} obj\n${body}\nendobj\n`));
-    },
-  );
+  for (const { num, body } of stagedBodies) {
+    const gen = generations.get(num) ?? 0;
+    pushObj(num, encodeRawLatin1(`${num} ${gen} obj\n${body}\nendobj\n`));
+  }
 
   chunks.push(buildClassicTrailer(offsets, generations, cursor, { ...trailer, size: nextObjNum }));
 

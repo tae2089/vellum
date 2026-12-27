@@ -114,29 +114,38 @@ function rewriteFieldTitle(dictText: string, newTitle: string): string {
   return dictText.slice(0, range[0]) + operand + dictText.slice(range[1]);
 }
 
-function disambiguateFieldTitles(byNum: Map<number, string>, fieldRootNums: number[]): Set<number> {
+export function disambiguateFieldTitles(
+  byNum: Map<number, string>,
+  fieldRootNums: number[],
+  onCandidateCheck?: () => void,
+): Set<number> {
   const allTitles = new Set<string>();
   const seenTitles = new Set<string>();
+  const nextSuffix = new Map<string, number>();
   const modified = new Set<number>();
+  const entries: { objNum: number; body: string; title: string }[] = [];
   for (const objNum of fieldRootNums) {
     const body = byNum.get(objNum);
     const title = body ? readFieldTitle(body) : null;
-    if (title) allTitles.add(title);
+    if (body && title) {
+      allTitles.add(title);
+      entries.push({ objNum, body, title });
+    }
   }
-  for (const objNum of fieldRootNums) {
-    const body = byNum.get(objNum);
-    const title = body ? readFieldTitle(body) : null;
-    if (!body || !title) continue;
+  for (const { objNum, body, title } of entries) {
     if (!seenTitles.has(title)) {
       seenTitles.add(title);
       continue;
     }
-    let suffix = 2;
+    let suffix = nextSuffix.get(title) ?? 2;
     let candidate = `${title}_${suffix}`;
+    onCandidateCheck?.();
     while (allTitles.has(candidate) || seenTitles.has(candidate)) {
       suffix += 1;
       candidate = `${title}_${suffix}`;
+      onCandidateCheck?.();
     }
+    nextSuffix.set(title, suffix + 1);
     allTitles.add(candidate);
     seenTitles.add(candidate);
     byNum.set(objNum, rewriteFieldTitle(body, candidate));

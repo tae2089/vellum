@@ -121,7 +121,22 @@ function isRadioChecked(draft: FormFieldDraft, rawExport: string): boolean {
   return norm === "yes" || norm === "true" || norm === "1" || norm === "on";
 }
 
-/** Appends a grouped radio button parent field and its distinct-export-value widget kids (#931, #1519). */
+const RADIO_GROUP_BASE_FLAGS = 49152; // NoToggleToOff (16384) | Radio (32768)
+
+/**
+ * Computes parent `/Ff` flags for a radio group (#1628).
+ * Policy for mismatched member flags: conservative OR-merge — if any member sets
+ * `readOnly` (bit 1) or `required` (bit 2), the parent field preserves that constraint
+ * so security/validation flags are never silently dropped.
+ */
+export function computeRadioGroupFlags(members: readonly FormFieldDraft[]): number {
+  let flags = RADIO_GROUP_BASE_FLAGS;
+  if (members.some((member) => Boolean(member.readOnly))) flags |= 1;
+  if (members.some((member) => Boolean(member.required))) flags |= 2;
+  return flags;
+}
+
+/** Appends a grouped radio button parent field and its distinct-export-value widget kids (#931, #1519, #1628, #1629). */
 export function appendRadioGroup(
   groupName: string,
   members: readonly FormFieldDraft[],
@@ -145,6 +160,7 @@ export function appendRadioGroup(
   const optValues: string[] = [];
   let hasNonAsciiOpt = false;
   let selectedExport = "Off";
+  const groupFlags = computeRadioGroupFlags(members);
   members.forEach((draft, idx) => {
     const pageObjNum = pageObjNums[draft.pageIndex];
     if (pageObjNum === undefined || !objMap.has(pageObjNum)) {
@@ -157,8 +173,9 @@ export function appendRadioGroup(
     const exportName = encodePdfNameToken(rawExport);
     if (/[^\x20-\x7e]/.test(rawExport)) hasNonAsciiOpt = true;
     optValues.push(encodePdfUnicodeString(rawExport));
-    const checked = isRadioChecked(draft, rawExport);
-    if (checked && selectedExport === "Off") selectedExport = exportName;
+    // Normalize multiple default-checked members so at most the first matches parent /V (#1629).
+    const isSelected = isRadioChecked(draft, rawExport) && selectedExport === "Off";
+    if (isSelected) selectedExport = exportName;
     const geom = resolvePageGeometry(
       pageObjNum,
       objMap,
@@ -166,7 +183,7 @@ export function appendRadioGroup(
     );
     const [x1, y1, x2, y2] = normalizedRectToPdfRect(draft.rect, geom);
     const { onObj, offObj } = buildAp(x2 - x1, y2 - y1, true, allocObjNum, pushObj);
-    const state = checked ? `/${exportName}` : "/Off";
+    const state = isSelected ? `/${exportName}` : "/Off";
     const kidObjNum = allocObjNum();
     pushObj(
       kidObjNum,
@@ -181,7 +198,7 @@ export function appendRadioGroup(
   const optEntry = hasNonAsciiOpt ? ` /Opt [${optValues.join(" ")}]` : "";
   pushObj(
     parentObjNum,
-    `<< /FT /Btn /Ff 49152 /T ${encodePdfUnicodeString(groupName)} /V /${selectedExport}${optEntry} /Kids [${kidRefs.join(" ")}] >>`,
+    `<< /FT /Btn /Ff ${groupFlags} /T ${encodePdfUnicodeString(groupName)} /V /${selectedExport}${optEntry} /Kids [${kidRefs.join(" ")}] >>`,
   );
   return `${parentObjNum} 0 R`;
 }
