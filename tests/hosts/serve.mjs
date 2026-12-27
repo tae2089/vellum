@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { build, createServer, preview } from "vite";
+import { coopCoepHeaders, workerIsolation } from "../../apps/demo-isolation.ts";
 import { address, targets } from "./targets.mjs";
 
 const [target, mode = "dev"] = process.argv.slice(2);
@@ -10,12 +11,16 @@ const options = {
   host,
   port,
   strictPort: true,
-  headers: {
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Embedder-Policy": "require-corp",
-  },
+  headers: coopCoepHeaders,
 };
 const config = {
+  plugins: [
+    {
+      name: workerIsolation.name,
+      configureServer: workerIsolation.configureServer,
+      configurePreviewServer: workerIsolation.configurePreviewServer,
+    },
+  ],
   root,
   publicDir: resolve("apps/demo-react/public"),
   resolve: {

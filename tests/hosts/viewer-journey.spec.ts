@@ -36,6 +36,9 @@ test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF"
   await expect(first.locator(".text-layer")).toBeInViewport();
   await viewer.locator('[data-tool="rectangle"]').click();
   const layer = first.locator(".annotation-layer");
+  // Wait for page navigation to settle before resolving drag coordinates.
+  await expect(input).toHaveValue("1");
+  await layer.hover({ position: { x: 80, y: 120 } });
   const box = await layer.boundingBox();
   if (!box) throw Error("Missing annotation layer");
   await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.24);
