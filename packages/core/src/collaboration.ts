@@ -43,6 +43,32 @@ export interface AnnotationSyncTarget {
   removeAnnotation?(id: string): Promise<boolean>;
 }
 
+/**
+ * Privacy-safe, per-connection local sync counters (#1257).
+ *
+ * Excludes annotation IDs, content/XFDF, author names, and peer identifiers.
+ * `handedOffCount` tracks calls passed to `transport.send()` without throwing;
+ * it does NOT represent server acknowledgment or persistence.
+ */
+export interface AnnotationSyncPendingStatus {
+  /** Local operations queued while remote updates are being applied (#443). */
+  queuedCount: number;
+  /** Local operations currently preparing payloads (`exportXfdf()`) before transport handoff. */
+  preparingCount: number;
+  /** Total local operations not yet handed off (`queuedCount + preparingCount`). */
+  unsentCount: number;
+  /** True when `unsentCount > 0`. */
+  hasUnsentChanges: boolean;
+  /** Operations passed to `transport.send()` without throwing (NOT server ack). */
+  handedOffCount: number;
+  /** Operations that failed during `exportXfdf()` or synchronous `transport.send()`. */
+  failedCount: number;
+  /** Operations cancelled by `dispose()` before transport handoff (#524). */
+  cancelledCount: number;
+  /** Whether this bridge connection has been disposed. */
+  disposed: boolean;
+}
+
 const ANNOTS_BLOCK_RE = /<annots(?:\s[^>]*)?>([\s\S]*?)<\/annots>/i;
 const EMPTY_ANNOTS_RE = /<annots(?:\s[^>]*)?\/>/i;
 const ANNOT_EL_RE = /<([a-zA-Z][\w:-]*)(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/\1>)/g;
@@ -176,6 +202,10 @@ export class AnnotationCollabBridge {
   private readonly versions = new Map<string, VersionStamp>();
   private readonly pendingQueue: Array<{ type: AnnotationSyncEventType; annotationId?: string }> =
     [];
+  private readonly preparingOps = new Set<object>();
+  private handedOffCount = 0;
+  private failedCount = 0;
+  private cancelledCount = 0;
 
   constructor(
     target: AnnotationSyncTarget,
@@ -209,6 +239,36 @@ export class AnnotationCollabBridge {
     else if (type === "add") this.tombstones.delete(annotationId);
   }
 
+  /**
+   * Returns per-connection pending/preparing and transport-handoff counters
+   * without exposing annotation content, IDs, or user metadata (#1257).
+   */
+  getPendingStatus(): AnnotationSyncPendingStatus {
+    const queuedCount = this.pendingQueue.length;
+    const preparingCount = this.preparingOps.size;
+    const unsentCount = queuedCount + preparingCount;
+    return {
+      queuedCount,
+      preparingCount,
+      unsentCount,
+      hasUnsentChanges: unsentCount > 0,
+      handedOffCount: this.handedOffCount,
+      failedCount: this.failedCount,
+      cancelledCount: this.cancelledCount,
+      disposed: this.disposed,
+    };
+  }
+
+  private sendToTransport(event: AnnotationSyncEvent): void {
+    try {
+      this.transport.send(event);
+      this.handedOffCount += 1;
+    } catch (err) {
+      this.failedCount += 1;
+      throw err;
+    }
+  }
+
   async broadcast(type: AnnotationSyncEventType, annotationId?: string): Promise<void> {
     if (this.disposed) return;
     const timestamp = new Date().toISOString();
@@ -217,9 +277,19 @@ export class AnnotationCollabBridge {
       this.pendingQueue.push({ type, annotationId });
       return;
     }
-    const xfdf = await this.target.exportXfdf();
-    if (this.disposed) return;
-    this.transport.send({
+    const opToken = {};
+    this.preparingOps.add(opToken);
+    let xfdf: string;
+    try {
+      xfdf = await this.target.exportXfdf();
+    } catch (err) {
+      if (this.preparingOps.delete(opToken) && !this.disposed) {
+        this.failedCount += 1;
+      }
+      throw err;
+    }
+    if (!this.preparingOps.delete(opToken) || this.disposed) return;
+    this.sendToTransport({
       type,
       annotationId,
       xfdf,
@@ -264,7 +334,11 @@ export class AnnotationCollabBridge {
     while (!this.disposed && this.activeRemoteCount === 0 && this.pendingQueue.length > 0) {
       const pending = this.pendingQueue.shift();
       if (!pending) break;
-      await this.broadcast(pending.type, pending.annotationId);
+      try {
+        await this.broadcast(pending.type, pending.annotationId);
+      } catch {
+        // Failure is already counted in `failedCount`; keep draining remaining ops.
+      }
     }
   }
 
@@ -305,8 +379,12 @@ export class AnnotationCollabBridge {
   }
 
   dispose(): void {
+    if (!this.disposed) {
+      this.cancelledCount += this.pendingQueue.length + this.preparingOps.size;
+    }
     this.disposed = true;
     this.pendingQueue.length = 0;
+    this.preparingOps.clear();
     this.tombstones.clear();
     this.versions.clear();
     this.unsubscribe();

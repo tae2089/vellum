@@ -10,11 +10,37 @@ export interface CrdtAnnotationRecord<T = Record<string, unknown>> {
   payload: T;
 }
 
+/**
+ * Tombstone-only CRDT sync record omitting deleted annotation body text (#1256).
+ * Carries only the identifier, LWW clock metadata, and `deleted: true` marker.
+ */
+export interface CrdtTombstoneRecord {
+  id: string;
+  clock: LwwClock;
+  deleted: true;
+}
+
+export type CrdtSyncRecord<T = Record<string, unknown>> =
+  CrdtAnnotationRecord<T> | CrdtTombstoneRecord;
+
+export interface CrdtSnapshotOptions {
+  /**
+   * When `true`, newly generated snapshots emit deleted records without `payload`
+   * (`{ id, clock, deleted: true }`). Living records retain their full `payload`.
+   * Defaults to `false` to preserve legacy snapshot compatibility.
+   */
+  omitDeletedPayload?: boolean;
+}
+
 /** Strict total order over LWW clocks (timestamp, then lexicographic `replicaId`). */
 export function compareLwwClocks(a: LwwClock, b: LwwClock): number {
   if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? -1 : 1;
   if (a.replicaId === b.replicaId) return 0;
   return a.replicaId < b.replicaId ? -1 : 1;
+}
+
+function cloneClock(clock: LwwClock): LwwClock {
+  return { timestamp: clock.timestamp, replicaId: clock.replicaId };
 }
 
 function clonePayload<T>(value: T): T {
@@ -23,8 +49,39 @@ function clonePayload<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function cloneRecord<T>(rec: CrdtAnnotationRecord<T>): CrdtAnnotationRecord<T> {
-  return { ...rec, clock: { ...rec.clock }, payload: clonePayload(rec.payload) };
+function hasDefinedPayload<T>(rec: CrdtSyncRecord<T>): rec is CrdtAnnotationRecord<T> {
+  return Object.hasOwn(rec, "payload") && (rec as { payload?: unknown }).payload !== undefined;
+}
+
+/** Returns `true` when a sync record is a deleted tombstone without a `payload` field (#1256). */
+export function isTombstoneOnlyRecord<T>(record: CrdtSyncRecord<T>): record is CrdtTombstoneRecord {
+  return record.deleted === true && !hasDefinedPayload(record);
+}
+
+function cloneRecord<T>(rec: CrdtSyncRecord<T>): CrdtSyncRecord<T> {
+  if (isTombstoneOnlyRecord(rec)) {
+    return { id: rec.id, clock: cloneClock(rec.clock), deleted: true };
+  }
+  return {
+    id: rec.id,
+    clock: cloneClock(rec.clock),
+    deleted: rec.deleted,
+    payload: clonePayload((rec as CrdtAnnotationRecord<T>).payload),
+  };
+}
+
+/**
+ * Converts a legacy or mixed CRDT snapshot into the tombstone-only format (#1256).
+ * Applies only to the returned snapshot copy; previously stored artifacts are untouched.
+ */
+export function toTombstoneSnapshot<T>(records: readonly CrdtSyncRecord<T>[]): CrdtSyncRecord<T>[] {
+  return records
+    .map((rec) =>
+      rec.deleted
+        ? ({ id: rec.id, clock: cloneClock(rec.clock), deleted: true } as CrdtTombstoneRecord)
+        : cloneRecord(rec),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export const MAX_CRDT_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
@@ -36,7 +93,36 @@ export interface CrdtMergeReport {
   rejected: number;
 }
 
-function isValidRemoteRecord<T>(remote: CrdtAnnotationRecord<T>, nowMs: number): boolean {
+function isValidClock(clock: unknown, nowMs: number): clock is LwwClock {
+  if (!clock || typeof clock !== "object") return false;
+  const candidate = clock as Partial<LwwClock>;
+  if (
+    typeof candidate.replicaId !== "string" ||
+    candidate.replicaId.length === 0 ||
+    candidate.replicaId.length > MAX_CRDT_ID_LENGTH
+  ) {
+    return false;
+  }
+  return (
+    typeof candidate.timestamp === "number" &&
+    Number.isFinite(candidate.timestamp) &&
+    Number.isInteger(candidate.timestamp) &&
+    candidate.timestamp >= 0 &&
+    candidate.timestamp <= nowMs + MAX_CRDT_FUTURE_SKEW_MS
+  );
+}
+
+function isValidRemotePayload<T>(remote: CrdtSyncRecord<T>): boolean {
+  if (isTombstoneOnlyRecord(remote)) return true;
+  try {
+    const payload = (remote as { payload?: unknown }).payload ?? null;
+    return JSON.stringify(payload).length <= MAX_CRDT_PAYLOAD_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+function isValidRemoteRecord<T>(remote: CrdtSyncRecord<T>, nowMs: number): boolean {
   if (!remote || typeof remote !== "object") return false;
   if (
     typeof remote.id !== "string" ||
@@ -46,39 +132,16 @@ function isValidRemoteRecord<T>(remote: CrdtAnnotationRecord<T>, nowMs: number):
     return false;
   }
   if (typeof remote.deleted !== "boolean") return false;
-  const clock = remote.clock;
-  if (!clock || typeof clock !== "object") return false;
-  if (
-    typeof clock.replicaId !== "string" ||
-    clock.replicaId.length === 0 ||
-    clock.replicaId.length > MAX_CRDT_ID_LENGTH
-  ) {
-    return false;
-  }
-  if (
-    typeof clock.timestamp !== "number" ||
-    !Number.isFinite(clock.timestamp) ||
-    !Number.isInteger(clock.timestamp) ||
-    clock.timestamp < 0 ||
-    clock.timestamp > nowMs + MAX_CRDT_FUTURE_SKEW_MS
-  ) {
-    return false;
-  }
-  try {
-    const size = JSON.stringify(remote.payload ?? null).length;
-    if (size > MAX_CRDT_PAYLOAD_BYTES) return false;
-  } catch {
-    return false;
-  }
-  return true;
+  if (!isValidClock(remote.clock, nowMs)) return false;
+  return isValidRemotePayload(remote);
 }
 
 /**
  * Deterministic Last-Write-Wins (LWW) Element-Set CRDT map for collaborative
- * annotations with tombstones (#743, #843, #948).
+ * annotations with tombstones (#743, #843, #948, #1256).
  */
 export class LwwAnnotationMap<T = Record<string, unknown>> {
-  private readonly records = new Map<string, CrdtAnnotationRecord<T>>();
+  private readonly records = new Map<string, CrdtSyncRecord<T>>();
   private lastRejectedCount = 0;
 
   constructor(private readonly replicaId: string) {}
@@ -97,26 +160,30 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
       payload: clonePayload(payload),
     };
     this.records.set(id, rec);
-    return cloneRecord(rec);
+    return cloneRecord(rec) as CrdtAnnotationRecord<T>;
   }
 
   remove(id: string, timestamp = Date.now()): CrdtAnnotationRecord<T> | null {
     const prev = this.records.get(id);
     if (!prev) return null;
     const nextTs = Math.max(timestamp, prev.clock.timestamp + 1);
+    const clock: LwwClock = { timestamp: nextTs, replicaId: this.replicaId };
+    if (isTombstoneOnlyRecord(prev)) {
+      const tombstone: CrdtTombstoneRecord = { id, clock, deleted: true };
+      this.records.set(id, tombstone);
+      return cloneRecord(tombstone) as CrdtAnnotationRecord<T>;
+    }
     const tombstone: CrdtAnnotationRecord<T> = {
       id,
-      clock: { timestamp: nextTs, replicaId: this.replicaId },
+      clock,
       deleted: true,
       payload: clonePayload(prev.payload),
     };
     this.records.set(id, tombstone);
-    return cloneRecord(tombstone);
+    return cloneRecord(tombstone) as CrdtAnnotationRecord<T>;
   }
 
-  /** Applies a validated remote record; returns `true` when it supersedes the local state (#948). */
-  applyRemote(remote: CrdtAnnotationRecord<T>, nowMs = Date.now()): boolean {
-    if (!isValidRemoteRecord(remote, nowMs)) return false;
+  private applyValidatedRemote(remote: CrdtSyncRecord<T>): boolean {
     const existing = this.records.get(remote.id);
     if (!existing || compareLwwClocks(remote.clock, existing.clock) > 0) {
       this.records.set(remote.id, cloneRecord(remote));
@@ -125,8 +192,14 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
     return false;
   }
 
-  /** Merges a full snapshot from another replica into this map, tracking rejected records (#948). */
-  merge(remotes: readonly CrdtAnnotationRecord<T>[], nowMs = Date.now()): number {
+  /** Applies a validated remote record (legacy or tombstone-only); returns `true` when it supersedes local state (#948, #1256). */
+  applyRemote(remote: CrdtSyncRecord<T>, nowMs = Date.now()): boolean {
+    if (!isValidRemoteRecord(remote, nowMs)) return false;
+    return this.applyValidatedRemote(remote);
+  }
+
+  /** Merges a full snapshot (legacy or tombstone-only) into this map, tracking rejected records (#948, #1256). */
+  merge(remotes: readonly CrdtSyncRecord<T>[], nowMs = Date.now()): number {
     let applied = 0;
     let rejected = 0;
     for (const r of remotes) {
@@ -134,7 +207,7 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
         rejected += 1;
         continue;
       }
-      if (this.applyRemote(r, nowMs)) applied += 1;
+      if (this.applyValidatedRemote(r)) applied += 1;
     }
     this.lastRejectedCount = rejected;
     return applied;
@@ -142,19 +215,34 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
 
   get(id: string): CrdtAnnotationRecord<T> | undefined {
     const rec = this.records.get(id);
-    return rec && !rec.deleted ? cloneRecord(rec) : undefined;
+    return rec && !rec.deleted ? (cloneRecord(rec) as CrdtAnnotationRecord<T>) : undefined;
   }
 
   /** Returns all live (non-deleted) annotation records sorted by ID. */
   values(): CrdtAnnotationRecord<T>[] {
     return [...this.records.values()]
-      .filter((r) => !r.deleted)
-      .map(cloneRecord)
+      .filter((r): r is CrdtAnnotationRecord<T> => !r.deleted)
+      .map((r) => cloneRecord(r) as CrdtAnnotationRecord<T>)
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  /** Exports all records including tombstones for replica synchronization. */
-  snapshot(): CrdtAnnotationRecord<T>[] {
-    return [...this.records.values()].map(cloneRecord).sort((a, b) => a.id.localeCompare(b.id));
+  /**
+   * Exports all records including tombstones for replica synchronization.
+   * Pass `{ omitDeletedPayload: true }` to emit tombstone-only deleted entries
+   * without `payload` body text (#1256).
+   */
+  snapshot(): CrdtAnnotationRecord<T>[];
+  snapshot(options: { omitDeletedPayload?: false }): CrdtAnnotationRecord<T>[];
+  snapshot(options: { omitDeletedPayload: true }): CrdtSyncRecord<T>[];
+  snapshot(options?: CrdtSnapshotOptions): CrdtSyncRecord<T>[];
+  snapshot(options?: CrdtSnapshotOptions): CrdtSyncRecord<T>[] {
+    const omitDeleted = options?.omitDeletedPayload === true;
+    return [...this.records.values()]
+      .map((rec) =>
+        omitDeleted && rec.deleted
+          ? ({ id: rec.id, clock: cloneClock(rec.clock), deleted: true } as CrdtTombstoneRecord)
+          : cloneRecord(rec),
+      )
+      .sort((a, b) => a.id.localeCompare(b.id));
   }
 }
