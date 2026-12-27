@@ -57,6 +57,7 @@ export type AnnotationTool =
   | "redact";
 
 export interface DraftAnnotation {
+  pointerId?: number;
   pageIndex: number;
   tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "stamp" | "signature">;
   start: AnnotationPoint;

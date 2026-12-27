@@ -151,9 +151,21 @@ test("an empty or cancelled rectangle does not consume the drawing tool (#1152)"
   await rectangle.click();
   await layer.click({ position: { x: 100, y: 100 } });
   await expect(rectangle).toHaveAttribute("aria-pressed", "true");
+  await layer.evaluate((el) => {
+    el.addEventListener(
+      "pointerdown",
+      (event) => {
+        (el as HTMLElement).dataset.drawingPointer = String((event as PointerEvent).pointerId);
+      },
+      { once: true },
+    );
+  });
   await draw(page, viewer, 0.09, async () => {
     await expect(layer.locator(".annot-draft")).toBeVisible();
-    await layer.dispatchEvent("pointercancel");
+    await layer.dispatchEvent("pointercancel", {
+      pointerId: Number(await layer.getAttribute("data-drawing-pointer")),
+      pointerType: "mouse",
+    });
     await expect(layer.locator(".annot-draft")).toHaveCount(0);
   });
   await expect(rectangle).toHaveAttribute("aria-pressed", "true");

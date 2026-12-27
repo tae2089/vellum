@@ -25,9 +25,14 @@ export interface AnnotationLayerProps {
   zoom?: number;
   draft: DraftAnnotation | null;
   onSelectAnnotation: (id: string | null) => void;
-  onPointerStart: (pageIndex: number, displayPoint: AnnotationPoint, pressure?: number) => void;
-  onPointerMove: (displayPoint: AnnotationPoint, pressure?: number) => void;
-  onPointerEnd: (cancelled?: boolean) => void;
+  onPointerStart: (
+    pageIndex: number,
+    point: AnnotationPoint,
+    pressure: number | undefined,
+    pointerId: number,
+  ) => boolean | undefined;
+  onPointerMove: (point: AnnotationPoint, pressure: number | undefined, pointerId: number) => void;
+  onPointerEnd: (cancelled: boolean, pointerId: number) => void;
 }
 
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
@@ -259,26 +264,29 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     }
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
-    target.setPointerCapture?.(event.pointerId);
-    props.onPointerStart(pageIndex, pointerToNormalized(event), penPressure(event));
+    const drawing = props.onPointerStart(
+      pageIndex,
+      pointerToNormalized(event),
+      penPressure(event),
+      event.pointerId,
+    );
+    // Synthetic pointer events have no native pointer to capture.
+    if (drawing && event.isTrusted) target.setPointerCapture?.(event.pointerId);
   };
 
   const onPointerMove = (event: PointerEvent) => {
     if (!isDrawing) {
       return;
     }
-    props.onPointerMove(pointerToNormalized(event), penPressure(event));
+    props.onPointerMove(pointerToNormalized(event), penPressure(event), event.pointerId);
   };
 
-  const onPointerUp = (event: PointerEvent) => {
+  const onPointerEnd = (event: PointerEvent) => {
     if (!isDrawing) {
       return;
     }
-    const target = event.currentTarget as HTMLElement;
-    if (target.hasPointerCapture?.(event.pointerId)) {
-      target.releasePointerCapture(event.pointerId);
-    }
-    props.onPointerEnd(event.type === "pointercancel");
+    // Browsers release capture automatically after pointerup or pointercancel.
+    props.onPointerEnd(event.type !== "pointerup", event.pointerId);
   };
 
   return html`
@@ -289,8 +297,9 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       data-tool=${tool}
       @pointerdown=${onPointerDown}
       @pointermove=${onPointerMove}
-      @pointerup=${onPointerUp}
-      @pointercancel=${onPointerUp}
+      @pointerup=${onPointerEnd}
+      @pointercancel=${onPointerEnd}
+      @lostpointercapture=${onPointerEnd}
     >
       ${visibleAnnotations.map((annot) =>
         renderAnnotationItem(annot, annot.id === selectedId, rotation, zoom, (id) =>
