@@ -147,6 +147,9 @@ describe("links, page extract & precision redaction", () => {
       _FPDFPath_SetDrawMode: vi.fn(() => 1),
       _FPDFPage_InsertObject: vi.fn((_p: number, o: number) => pageInserted.push(o)),
       _FPDFPage_GenerateContent: vi.fn(() => 1),
+      _FPDFPage_GetAnnotCount: vi.fn(() => 0),
+      _FPDFPage_GetAnnot: vi.fn(() => 0),
+      _FPDFAnnot_GetRect: vi.fn(() => 0),
     } as unknown as PdfiumModule;
     // biome-ignore-end lint/style/useNamingConvention: Mock PDFium C ABI symbols
 

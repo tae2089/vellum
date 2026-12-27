@@ -100,6 +100,7 @@ export function readCurrentDocBytes(
   redactedFieldNames?: ReadonlySet<string>,
   options?: { allowEncryptedSkipScrub?: boolean },
 ): Uint8Array {
+  runtime.assertNotCorrupted?.("read document bytes");
   let bytes: Uint8Array;
   if (typeof runtime.requireDoc === "function") {
     const { pdfium, docHandle } = runtime.requireDoc();
@@ -163,6 +164,7 @@ export function handlePdfWorkerOffloadOp(
   redactedFieldNames?: ReadonlySet<string>,
 ): boolean {
   if (request.type === "validateCompliance") {
+    runtime.assertNotCorrupted?.("validate compliance");
     const bytes = readCurrentDocBytes(runtime, redactedFieldNames, {
       allowEncryptedSkipScrub: true,
     });
@@ -171,6 +173,7 @@ export function handlePdfWorkerOffloadOp(
     return true;
   }
   if (request.type === "optimizeDocument") {
+    runtime.assertNotCorrupted?.("optimize document");
     const result = runWorkerOptimizeLive(runtime, request.options, redactedFieldNames);
     postMessage({ id: request.id, ok: true, type: "optimizeDocument", ...result }, [
       result.pdfBytes,
@@ -178,6 +181,7 @@ export function handlePdfWorkerOffloadOp(
     return true;
   }
   if (request.type === "convertToPdfA2b") {
+    runtime.assertNotCorrupted?.("convert document to PDF/A-2b");
     const bytes = readCurrentDocBytes(runtime, redactedFieldNames, {
       allowEncryptedSkipScrub: true,
     });

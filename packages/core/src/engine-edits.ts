@@ -3,6 +3,15 @@ import { runDocumentEdit } from "./document-edit.js";
 import { VellumError } from "./errors.js";
 import type { DocumentAdapter, ImportXfdfOptions } from "./types.js";
 
+/** Returns true when a worker error indicates unrecoverable rollback failure (#1335). */
+export function isUnrecoverableRollbackError(err: unknown): err is VellumError {
+  return (
+    err instanceof VellumError &&
+    err.code === "PAGE_OPERATION_FAILED" &&
+    /could not be restored/i.test(err.message)
+  );
+}
+
 class PendingEdits {
   count = 0;
   resolve!: () => void;
@@ -65,6 +74,11 @@ export class EngineEdits {
     return this.pending?.settled ?? null;
   }
 
+  private readonly onUnrecoverableError?: (err: VellumError) => void;
+  constructor(onUnrecoverableError?: (err: VellumError) => void) {
+    this.onUnrecoverableError = onUnrecoverableError;
+  }
+
   /** Only the waiting promise absorbs failures. The edit still rejects for its caller. */
   async track<T>(edit: (current: () => boolean) => Promise<T>): Promise<T> {
     this.pending ??= new PendingEdits();
@@ -72,6 +86,9 @@ export class EngineEdits {
     batch.count++;
     try {
       return await runDocumentEdit(() => this.pending === batch, edit);
+    } catch (err) {
+      if (isUnrecoverableRollbackError(err)) this.onUnrecoverableError?.(err);
+      throw err;
     } finally {
       if (--batch.count === 0) {
         if (this.pending === batch) this.pending = null;
