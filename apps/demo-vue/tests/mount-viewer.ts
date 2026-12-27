@@ -1,4 +1,4 @@
-import { VellumViewer } from "@vellum/vue";
+import { VellumViewer, type VellumViewerHandle } from "@vellum/vue";
 import { createApp, h, nextTick, shallowRef } from "vue";
 
 type ViewerProps = InstanceType<typeof VellumViewer>["$props"];
@@ -11,8 +11,9 @@ export async function mountViewer(options: ViewerProps) {
   demo.replaceWith(container);
 
   // Preserve the identity of File and URL objects passed to the wrapper.
+  const api = shallowRef<VellumViewerHandle | null>(null);
   const props = shallowRef(options);
-  const app = createApp({ render: () => h(VellumViewer, props.value) });
+  const app = createApp({ render: () => h(VellumViewer, { ...props.value, ref: api }) });
   app.mount(container);
 
   async function rendered() {
@@ -27,5 +28,5 @@ export async function mountViewer(options: ViewerProps) {
   }
 
   await rendered();
-  return { update, unmount: () => app.unmount() };
+  return { getHandle: () => api.value, update, unmount: () => app.unmount() };
 }

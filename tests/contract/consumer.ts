@@ -39,3 +39,14 @@ export const futureVue: VueProps = desired;
 export function missingOptions(viewer: VellumViewerHandle, file: File) {
   return viewer.loadDocument(file, {});
 }
+
+export function sharedMethods(
+  viewer: InstanceType<typeof VueViewer> | VellumViewerHandle,
+  file: File,
+) {
+  const api: VellumViewerHandle = viewer;
+  api.getEngine();
+  api.getLastLoadedSource();
+  api.setZoomAnchored(2, { x: 10, y: 20 });
+  return api.loadDocument(file, {});
+}

@@ -15,10 +15,10 @@ export function vue(c) {
   return {
     [`packages/vue/src/${path}-runtime.ts`]: `${code}\nexport {applyInputs,listen,handle};`,
     [`packages/vue/src/${path === "viewer" ? "index" : path}.ts`]: `
- import {defineComponent,getCurrentInstance,h,onBeforeUnmount,onMounted,onUpdated,shallowRef,type PropType} from "vue";
- import {applyInputs,handle,listen,type Inputs,type ${element},type ${c.name}Events} from "./${path}-runtime.js";
+ import {type DefineComponent,defineComponent,getCurrentInstance,h,onBeforeUnmount,onMounted,onUpdated,shallowRef,type PropType} from "vue";
+ import {applyInputs,handle,listen,type Callbacks,type ${component}Handle,type Inputs,type ${element},type ${c.name}Events} from "./${path}-runtime.js";
  export type * from "./${path}-runtime.js";
- export const ${component}=defineComponent({
+ const implementation=defineComponent({
  name:"${component}",props:{${props}},
  emits:{${events.map(({ key, event }) => `${event}:(_e:${c.name}Events["${key}"])=>true,`).join("\n")}},
  setup(props,{emit,expose}){
@@ -46,6 +46,8 @@ export function vue(c) {
  return ()=>h("${tag}",{ref:el,style:{width:"100%",height:"100%"}});
  }
  });
+ // Keep the public declaration portable across Vue 3.4 and 3.5.
+ export const ${component}=implementation as unknown as DefineComponent<Inputs&Callbacks,${component}Handle>;
  export type ${component}Props=InstanceType<typeof ${component}>["$props"];`,
   };
 }
