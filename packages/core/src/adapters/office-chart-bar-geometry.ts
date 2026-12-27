@@ -1,0 +1,136 @@
+import { categoryAbsSum, type PlotRect, type ValueRange } from "./office-chart-axes.js";
+import type { ChartBarRect, IndexedChartSeries } from "./office-chart-geometry.js";
+import { resolveSeriesColor } from "./office-chart-legend.js";
+
+interface BarGeometryParams {
+  horizontal: boolean;
+  stacked: boolean;
+  percentStacked: boolean;
+  baseVal: number;
+  span: number;
+  axisStart: number;
+  axisLen: number;
+  catStart: number;
+  groupSize: number;
+  basePos: number;
+  barThickness: number;
+}
+
+function normalizeBarVal(raw: number, percentStacked: boolean, absSum: number): number | null {
+  if (!Number.isFinite(raw)) return null;
+  if (!percentStacked) return raw;
+  return absSum > 0 ? (raw / absSum) * 100 : null;
+}
+
+function makeSingleBarRect(
+  p: BarGeometryParams,
+  item: IndexedChartSeries,
+  catIdx: number,
+  seriesIdx: number,
+  rawVal: number,
+  normVal: number,
+  acc: number,
+): ChartBarRect {
+  const isPos = p.stacked ? normVal >= 0 : normVal - p.baseVal >= 0;
+  const effDelta = p.stacked ? normVal : normVal - p.baseVal;
+  const rawLen = (Math.abs(effDelta) / p.span) * p.axisLen;
+  const offset = (acc / p.span) * p.axisLen;
+  const rawStart = p.horizontal
+    ? isPos
+      ? p.basePos + offset
+      : p.basePos - offset - rawLen
+    : isPos
+      ? p.basePos - offset - rawLen
+      : p.basePos + offset;
+  const barStart = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart));
+  const barEnd = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart + rawLen));
+  const size = Math.max(0, barEnd - barStart);
+  const baseCoord = p.catStart + catIdx * p.groupSize;
+  const primaryCoord = p.stacked
+    ? baseCoord + p.groupSize * 0.18
+    : baseCoord + p.groupSize * 0.14 + seriesIdx * p.barThickness;
+  const color =
+    item.series.pointColors?.[catIdx] ?? resolveSeriesColor(item.series, item.colorIndex);
+  return {
+    x: p.horizontal ? barStart : primaryCoord,
+    y: p.horizontal ? primaryCoord : barStart,
+    w: p.horizontal ? size : p.barThickness,
+    h: p.horizontal ? p.barThickness : size,
+    color,
+    isPos,
+    rawVal,
+    normVal,
+    showVal: Boolean(item.series.showVal),
+    primaryCoord,
+    barStart,
+    barEnd,
+    barThickness: p.barThickness,
+    axisStart: p.axisStart,
+    axisLen: p.axisLen,
+  };
+}
+
+function buildBarCategoryRects(
+  p: BarGeometryParams,
+  items: readonly IndexedChartSeries[],
+  catIdx: number,
+  absSum: number,
+  out: ChartBarRect[],
+): void {
+  let posAcc = 0;
+  let negAcc = 0;
+  for (let s = 0; s < items.length; s++) {
+    const item = items[s];
+    const rawVal = item?.series.values[catIdx];
+    if (!item || rawVal === undefined) continue;
+    const normVal = normalizeBarVal(rawVal, p.percentStacked, absSum);
+    if (normVal === null) continue;
+    const acc = p.stacked ? (normVal >= 0 ? posAcc : Math.abs(negAcc)) : 0;
+    out.push(makeSingleBarRect(p, item, catIdx, s, rawVal, normVal, acc));
+    if (!p.stacked) continue;
+    if (normVal >= 0) posAcc += normVal;
+    else negAcc += normVal;
+  }
+}
+
+/** Computes exact bar rectangles (including negative bars below zero baseline) in top-down coords. */
+export function computeBarGroupGeometry(
+  items: readonly IndexedChartSeries[],
+  range: ValueRange,
+  plot: PlotRect,
+  horizontal: boolean,
+  stacked: boolean,
+  percentStacked: boolean,
+): { bars: ChartBarRect[]; basePos: number } {
+  if (items.length === 0) return { bars: [], basePos: horizontal ? plot.x : plot.y + plot.h };
+  const rawSeries = items.map((it) => it.series);
+  const span = range.maxVal - range.minVal;
+  const catLen = horizontal ? plot.h : plot.w;
+  const count = Math.max(1, ...rawSeries.map((s) => s.values.length));
+  const groupSize = catLen / count;
+  const baseVal = stacked ? 0 : Math.max(range.minVal, Math.min(range.maxVal, 0));
+  const basePos = horizontal
+    ? plot.x + ((baseVal - range.minVal) / span) * plot.w
+    : plot.y + ((range.maxVal - baseVal) / span) * plot.h;
+  const params: BarGeometryParams = {
+    horizontal,
+    stacked,
+    percentStacked,
+    baseVal,
+    span,
+    axisStart: horizontal ? plot.x : plot.y,
+    axisLen: horizontal ? plot.w : plot.h,
+    catStart: horizontal ? plot.y : plot.x,
+    groupSize,
+    basePos,
+    barThickness: stacked
+      ? Math.max(2, groupSize * 0.64)
+      : Math.max(2, (groupSize * 0.72) / items.length),
+  };
+  const bars: ChartBarRect[] = [];
+  for (let i = 0; i < count; i++) {
+    const absSum = percentStacked ? categoryAbsSum(rawSeries, i) : 1;
+    buildBarCategoryRects(params, items, i, absSum, bars);
+  }
+  return { bars, basePos };
+}
