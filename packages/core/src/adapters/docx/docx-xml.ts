@@ -223,11 +223,20 @@ export function parseSectPr(xml: string): DocxPageSetup {
   return setup;
 }
 
-export function resolveToggle(xml: string, tag: string, inherited = false): boolean {
+/** ST_OnOff (and "none"): a toggle written without a value is on. */
+export function isOnValue(val: string | null | undefined): boolean {
+  const lower = val?.toLowerCase();
+  return lower !== "false" && lower !== "0" && lower !== "none" && lower !== "off";
+}
+
+/** Reads a toggle element; `undefined` when the element is absent. */
+export function readToggle(xml: string, tag: string): boolean | undefined {
   const block = matchTagBlocks(xml, tag)[0];
-  if (!block) return inherited;
-  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none" && val !== "off";
+  return block ? isOnValue(getXmlAttr(block.header, "w:val")) : undefined;
+}
+
+export function resolveToggle(xml: string, tag: string, inherited = false): boolean {
+  return readToggle(xml, tag) ?? inherited;
 }
 
 export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: number): number {

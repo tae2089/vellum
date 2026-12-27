@@ -7,7 +7,13 @@ import type {
   DocxRunStyle,
   DocxStyleDef,
 } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks, normalizeHexColor } from "./docx-xml.js";
+import {
+  getXmlAttr,
+  isOnValue,
+  matchTagBlocks,
+  normalizeHexColor,
+  readToggle,
+} from "./docx-xml.js";
 
 /** Complete ECMA-376 ST_HighlightColor palette (all 16 Word highlight colors, #1455). */
 export const WORD_HIGHLIGHT_MAP: Record<string, string> = {
@@ -28,13 +34,6 @@ export const WORD_HIGHLIGHT_MAP: Record<string, string> = {
   black: "#000000",
   white: "#ffffff",
 };
-
-function parseFlag(xml: string, tag: string): boolean | undefined {
-  const block = matchTagBlocks(xml, tag)[0];
-  if (!block) return undefined;
-  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none";
-}
 
 function parseIntXml(xml: string, tag: string, attr: string): number {
   const block = matchTagBlocks(xml, tag)[0];
@@ -88,7 +87,7 @@ function parseUnderlineDetails(rPrXml: string): {
   const uBlock = matchTagBlocks(rPrXml, "w:u")[0];
   if (!uBlock) return {};
   const val = getXmlAttr(uBlock.header, "w:val")?.toLowerCase();
-  if (val === "none" || val === "false" || val === "0") return { underline: false };
+  if (val !== undefined && !isOnValue(val)) return { underline: false };
   const color = normalizeHexColor(getXmlAttr(uBlock.header, "w:color")) ?? undefined;
   return {
     underline: true,
@@ -118,14 +117,14 @@ function parseRunMetricsProps(rPrXml: string): Partial<DocxStyleDef> {
 /** Parses extended run formatting props used in both style defs and direct `<w:rPr>` (#1217, #1455, #1583, #1708). */
 export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
   const u = parseUnderlineDetails(rPrXml);
-  const strike = parseFlag(rPrXml, "w:strike");
-  const doubleStrike = parseFlag(rPrXml, "w:dstrike");
+  const strike = readToggle(rPrXml, "w:strike");
+  const doubleStrike = readToggle(rPrXml, "w:dstrike");
   const effects: Partial<DocxStyleDef> = {};
   for (const flag of ["emboss", "imprint", "shadow"] as const) {
-    const value = parseFlag(rPrXml, `w:${flag}`);
+    const value = readToggle(rPrXml, `w:${flag}`);
     if (value !== undefined) effects[flag] = value;
   }
-  const outline = parseFlag(rPrXml, "w:outline");
+  const outline = readToggle(rPrXml, "w:outline");
   const hlRaw = getXmlAttr(
     matchTagBlocks(rPrXml, "w:highlight")[0]?.header ?? "",
     "w:val",
@@ -262,10 +261,10 @@ export function parseParaFlowFlags(
   frame?: DocxParagraph["frame"];
 } {
   const frame = parseFrame(pPrXml);
-  const pb = parseFlag(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
-  const kn = parseFlag(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
-  const kl = parseFlag(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
-  const cs = parseFlag(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
+  const pb = readToggle(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
+  const kn = readToggle(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
+  const kl = readToggle(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
+  const cs = readToggle(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
   return {
     ...(frame ? { frame } : {}),
     ...(pb ? { pageBreakBefore: true } : {}),

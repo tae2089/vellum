@@ -28,9 +28,11 @@ import type {
 } from "./docx-types.js";
 import {
   getXmlAttr,
+  isOnValue,
   matchTagBlocks,
   normalizeHexColor,
   parseAlign,
+  readToggle,
   resolveToggle,
 } from "./docx-xml.js";
 
@@ -68,19 +70,19 @@ function parseTableLookFlags(
   if (!look) {
     return { firstRow: Boolean(tableStyle?.firstRow), bandRow: Boolean(tableStyle?.band1H) };
   }
-  const frAttr = getXmlAttr(look.header, "w:firstRow")?.toLowerCase();
-  const nhbAttr = getXmlAttr(look.header, "w:noHBand")?.toLowerCase();
+  const frAttr = getXmlAttr(look.header, "w:firstRow");
+  const nhbAttr = getXmlAttr(look.header, "w:noHBand");
   const valHex = getXmlAttr(look.header, "w:val");
   const mask = valHex ? Number.parseInt(valHex, 16) : Number.NaN;
   const firstRow =
-    frAttr !== undefined
-      ? frAttr === "1" || frAttr === "true"
+    frAttr !== null
+      ? isOnValue(frAttr)
       : Number.isFinite(mask)
         ? Boolean(mask & 0x0020)
         : Boolean(tableStyle?.firstRow);
   const bandRow =
-    nhbAttr !== undefined
-      ? nhbAttr === "0" || nhbAttr === "false"
+    nhbAttr !== null
+      ? !isOnValue(nhbAttr)
       : Number.isFinite(mask)
         ? !(mask & 0x0200)
         : Boolean(tableStyle?.band1H);
@@ -160,10 +162,7 @@ function parseGridBefore(trPr: string): number {
 }
 
 function parseTableHeaderFlag(trPr: string): boolean {
-  const hdr = matchTagBlocks(trPr, "w:tblHeader")[0];
-  if (!hdr) return false;
-  const val = getXmlAttr(hdr.header, "w:val")?.toLowerCase();
-  return val === undefined || val === "1" || val === "true" || val === "on";
+  return readToggle(trPr, "w:tblHeader") ?? false;
 }
 
 function regionToRunOverride(
