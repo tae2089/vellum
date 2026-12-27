@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { blendHexColors, DEFAULT_THEME_SLOTS } from "./xlsx-colors.js";
-import { colIndexToLetters, parseCellRef } from "./xlsx-cols.js";
+import { colIndexToLetters, isTruthyXmlAttr, parseCellRef } from "./xlsx-cols.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
 
@@ -70,6 +70,7 @@ function applyStyleToTableCell(
   isHeader: boolean,
   isTotal: boolean,
   isStripe: boolean,
+  emphasize: boolean,
   palette: TablePalette,
 ): void {
   const key = `${r}:${c}`;
@@ -87,6 +88,7 @@ function applyStyleToTableCell(
   } else if (isTotal) {
     applyTotalRowStyle(cell, palette.borderColor);
   } else {
+    if (emphasize) cell.bold ??= true;
     if (isStripe && !cell.fill) cell.fill = palette.stripeFill;
     if (!cell.borders?.bottom) {
       cell.borders = { ...cell.borders, bottom: { style: "thin", color: palette.borderColor } };
@@ -125,10 +127,9 @@ function applySingleTableXml(
   const styleInfo = matchTagBlocks(tableTag.body, "tableStyleInfo")[0];
   const styleName =
     (styleInfo ? getXmlAttr(styleInfo.header, "name") : null) ?? "TableStyleMedium2";
-  const showRowStripesAttr = styleInfo
-    ? getXmlAttr(styleInfo.header, "showRowStripes")?.toLowerCase()
-    : null;
-  const showRowStripes = showRowStripesAttr === "1" || showRowStripesAttr === "true";
+  const header = styleInfo?.header ?? "";
+  const showRowStripes = isTruthyXmlAttr(getXmlAttr(header, "showRowStripes"));
+  const showFirstColumn = isTruthyXmlAttr(getXmlAttr(header, "showFirstColumn"));
   const palette = buildTablePalette(styleName, themeSlots);
 
   const dataStart = r0 + headerCount;
@@ -138,7 +139,16 @@ function applySingleTableXml(
     const isTotal = totalsCount > 0 && r > dataEnd;
     const isStripe = showRowStripes && !isHeader && !isTotal && (r - dataStart) % 2 === 1;
     for (let c = c0; c <= c1; c++) {
-      applyStyleToTableCell(sheet.cells, r, c, isHeader, isTotal, isStripe, palette);
+      applyStyleToTableCell(
+        sheet.cells,
+        r,
+        c,
+        isHeader,
+        isTotal,
+        isStripe,
+        showFirstColumn && c === c0,
+        palette,
+      );
     }
   }
 }

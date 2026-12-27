@@ -1,4 +1,5 @@
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
+import { readQuotedString } from "./email-quoted-string.js";
 
 function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
   let total = 0;
@@ -73,10 +74,9 @@ function readRfc2231Val(s: string, pos: number): { val: string; next: number } {
   let i = pos;
   while (i < s.length && (s.charCodeAt(i) === 32 || s.charCodeAt(i) === 9)) i += 1;
   if (s.charCodeAt(i) === 34) {
-    const endQuote = s.indexOf('"', i + 1);
-    const val = endQuote >= 0 ? s.slice(i + 1, endQuote) : s.slice(i + 1);
-    const semi = s.indexOf(";", endQuote >= 0 ? endQuote + 1 : s.length);
-    return { val, next: semi >= 0 ? semi : s.length };
+    const { value, next } = readQuotedString(s, i);
+    const semi = s.indexOf(";", next);
+    return { val: value, next: semi >= 0 ? semi : s.length };
   }
   const semi = s.indexOf(";", i);
   const end = semi >= 0 ? semi : s.length;
