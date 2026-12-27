@@ -104,6 +104,8 @@ export interface DocxTableBorderSide {
 }
 
 export interface DocxTableBorders {
+  diagonalDown?: DocxTableBorderSide;
+  diagonalUp?: DocxTableBorderSide;
   top?: DocxTableBorderSide;
   bottom?: DocxTableBorderSide;
   left?: DocxTableBorderSide;
@@ -147,6 +149,7 @@ export interface DocxTable {
   bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
+  widthRatio?: number;
   rows: DocxTableCell[][];
   styleId?: string;
   firstRow?: boolean;

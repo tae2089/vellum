@@ -30,12 +30,13 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
       `DOCX table column count (${totalCols}) exceeds safety limit (${DOCX_MAX_TABLE_COLS}).`,
     );
   }
+  const available = contentWidth * (table.widthRatio ?? 1);
   if (table.colWidths.length === totalCols) {
     const sum = table.colWidths.reduce((s, w) => s + w, 0);
-    const scale = sum > contentWidth ? contentWidth / sum : 1;
+    const scale = sum > 0 && (table.widthRatio || sum > available) ? available / sum : 1;
     return table.colWidths.map((w) => w * scale);
   }
-  return Array.from({ length: totalCols }, () => contentWidth / totalCols);
+  return Array.from({ length: totalCols }, () => available / totalCols);
 }
 
 function layoutCellContent(
