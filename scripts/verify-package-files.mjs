@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { wrappers } from "./sdk-packages.mjs";
 
 const ROOT = process.cwd();
 
@@ -21,8 +22,11 @@ export const PACKAGES = Object.freeze([
     required: ["dist/index.js", "dist/index.d.ts", ...REQUIRED_WASM_ASSETS],
   },
   { name: "ui", dir: "packages/ui", required: ["dist/index.js", "dist/index.d.ts"] },
-  { name: "react", dir: "packages/react", required: ["dist/index.js", "dist/index.d.ts"] },
-  { name: "vue", dir: "packages/vue", required: ["dist/index.js", "dist/index.d.ts"] },
+  ...wrappers.map((name) => ({
+    name,
+    dir: `packages/${name}`,
+    required: ["dist/index.js", "dist/index.d.ts"],
+  })),
 ]);
 
 const FORBIDDEN_PREFIXES = ["tests/", "src/", ".cache/", "node_modules/", "_workspace/", ".git/"];

@@ -1,0 +1,38 @@
+{
+  "name": "@vellum/svelte",
+  "version": "0.2.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tae2089/vellum.git"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@vellum/ui": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.40.0"
+  },
+  "devDependencies": {
+    "svelte": "^5.40.0",
+    "svelte-check": "^4.3.0",
+    "typescript": "~5.9.3"
+  }
+}

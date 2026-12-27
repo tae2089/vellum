@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
+import { sdkPackages, wrappers } from "./sdk-packages.mjs";
 
 const ROOT = process.cwd();
 const errors = [];
@@ -61,9 +62,10 @@ const forbiddenUiPkgs = [
   "react",
   "react-dom",
   "vue",
+  "@angular/core",
+  "svelte",
   "@vellum/ui",
-  "@vellum/react",
-  "@vellum/vue",
+  ...wrappers.map((name) => `@vellum/${name}`),
 ];
 
 if (existsSync(corePkgJsonPath)) {
@@ -79,19 +81,21 @@ if (existsSync(corePkgJsonPath)) {
 }
 
 const coreSourceFiles = walkFiles(join(ROOT, "packages/core/src"), (f) =>
-  /\.(ts|tsx|js|mjs)$/.test(f),
+  /\.(ts|tsx|js|mjs|svelte)$/.test(f),
 );
 const uiImportPattern =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:lit|react|react-dom|vue|@vellum\/(?:ui|react|vue))(?:\/[^"']*)?["']/;
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:lit|react|react-dom|vue|@angular|svelte|@vellum\/(?:ui|react|vue|angular|svelte))(?:\/[^"']*)?["']/;
 checkRegexInFiles("core-no-ui", coreSourceFiles, [
   { regex: uiImportPattern, label: "UI framework import" },
 ]);
 
-// Rule 3: packages/{ui,react,vue} must not reference WASM/PDFium symbols directly
-console.log("[check] Rule 3: packages/{ui,react,vue} no direct WASM or PDFium references");
-const uiPackageDirs = ["ui", "react", "vue"];
+// Rule 3: packages/{ui,react,vue,angular,svelte} must not reference WASM/PDFium symbols directly
+console.log(
+  "[check] Rule 3: packages/{ui,react,vue,angular,svelte} no direct WASM or PDFium references",
+);
+const uiPackageDirs = ["ui", ...wrappers];
 const uiSourceFiles = uiPackageDirs.flatMap((pkg) =>
-  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs)$/.test(f)),
+  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs|svelte)$/.test(f)),
 );
 checkRegexInFiles("ui-no-direct-wasm", uiSourceFiles, [
   { regex: /vellum_engine/, label: "vellum_engine reference" },
@@ -103,10 +107,10 @@ checkRegexInFiles("ui-no-direct-wasm", uiSourceFiles, [
   { regex: /\bFPDF_/, label: "FPDF_ PDFium symbol" },
 ]);
 
-// Rule 4: packages/{react,vue} must stay thin wrappers
-console.log("[check] Rule 4: packages/{react,vue} thin-wrapper constraint");
-const wrapperSourceFiles = ["react", "vue"].flatMap((pkg) =>
-  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs)$/.test(f)),
+// Rule 4: packages/{react,vue,angular,svelte} must stay thin wrappers
+console.log("[check] Rule 4: packages/{react,vue,angular,svelte} thin-wrapper constraint");
+const wrapperSourceFiles = wrappers.flatMap((pkg) =>
+  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs|svelte)$/.test(f)),
 );
 checkRegexInFiles("wrapper-thin", wrapperSourceFiles, [
   { regex: /\bnew\s+Worker\b/, label: "direct Worker instantiation" },
@@ -151,7 +155,7 @@ function collectSubdirFiles(parentDir, subDirName, predicate) {
   return results;
 }
 
-const isTsJsFile = (f) => /\.(ts|tsx|js|mjs)$/.test(f);
+const isTsJsFile = (f) => /\.(ts|tsx|js|mjs|svelte)$/.test(f);
 const isRustFile = (f) => f.endsWith(".rs");
 const isNativeFile = (f) => /\.(cpp|cc|h|hpp)$/.test(f);
 
@@ -206,8 +210,8 @@ checkRegexInFiles("no-lossy-latin1-decoder", nonRawLatin1CoreFiles, [
 
 // Rule 9: Forbid dynamic code execution & raw HTML injection sinks (#1042)
 console.log("[check] Rule 9: No eval / new Function / unsafeHTML / innerHTML in package sources");
-const allRuntimeSrcFiles = ["core", "ui", "react", "vue"].flatMap((pkg) =>
-  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs)$/.test(f)),
+const allRuntimeSrcFiles = sdkPackages.flatMap((pkg) =>
+  walkFiles(join(ROOT, `packages/${pkg}/src`), (f) => /\.(ts|tsx|js|mjs|svelte)$/.test(f)),
 );
 checkRegexInFiles("no-xss-eval-sinks", allRuntimeSrcFiles, [
   { regex: /\beval\s*\(/, label: "eval()" },

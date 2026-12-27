@@ -389,13 +389,15 @@ describe("Phase 108-2 release version cross-check (#1210)", () => {
     "sdk-core": { name: "@vellum/core", version: "0.2.0" },
     "sdk-ui": { name: "@vellum/ui", version: "0.2.0" },
     "sdk-react": { name: "@vellum/react", version: "0.2.0" },
+    "sdk-angular": { name: "@vellum/angular", version: "0.2.0" },
+    "sdk-svelte": { name: "@vellum/svelte", version: "0.2.0" },
     "sdk-vue": { name: "@vellum/vue", version: "0.2.0" },
     "asset-manifest": { schemaVersion: 1, sdkVersion: "0.2.0", assets: [] },
     sbom: { bomFormat: "VellumSBOM", specVersion: "1.1", releaseVersion: "0.2.0" },
     ...overrides,
   });
 
-  it("passes when all 4 SDK packages, asset manifest, and SBOM match expected version", () => {
+  it("passes when all 6 SDK packages, asset manifest, and SBOM match expected version", () => {
     const result = verifyReleaseVersions({ expectedVersion: "0.2.0", artifacts: makeArtifacts() });
     expect(result.ok).toBe(true);
     expect(result.overall).toBe("match");

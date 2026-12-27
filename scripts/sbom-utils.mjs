@@ -1,3 +1,5 @@
+import { sdkPackages } from "./sdk-packages.mjs";
+
 export {
   collectPackageClosure,
   parseCargoDirectDeps,
@@ -8,13 +10,10 @@ export {
   stripYamlQuotes,
 } from "./sbom-lockfile.mjs";
 
-export const PUBLISHED_SDK_PACKAGES = [
-  { name: "@vellum/core", path: "packages/core" },
-  { name: "@vellum/ui", path: "packages/ui" },
-  { name: "@vellum/react", path: "packages/react" },
-  { name: "@vellum/vue", path: "packages/vue" },
-];
-
+export const PUBLISHED_SDK_PACKAGES = sdkPackages.map((name) => ({
+  name: `@vellum/${name}`,
+  path: `packages/${name}`,
+}));
 const SCOPE_RANK = {
   runtime: 5,
   optional: 4,
