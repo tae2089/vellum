@@ -68,6 +68,11 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.fontLoader = fontLoader;
   }
 
+  /** Reports which parser path (`"ts"` or `"wasm"`) produced the loaded document (#1181). */
+  get parserPath(): "ts" | "wasm" | null {
+    return this.parsed?.parserPath ?? null;
+  }
+
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
     const lowerName = fileName.toLowerCase();
@@ -129,6 +134,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         pages: clampedPages.pages,
         outline,
         ...(mergedWarnings.length ? { warnings: mergedWarnings } : {}),
+        ...(parsed.parserPath ? { parserPath: parsed.parserPath } : {}),
       };
       appendFontWarnings(info, fontWarnings);
       // Keep the current document usable until the replacement is fully prepared.

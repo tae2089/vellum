@@ -1,6 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import { formatPptxAutoNumber } from "./pptx-autonum.js";
+import { clampPptxStartAt, formatPptxAutoNumber } from "./pptx-autonum.js";
 import { parsePptxRunLink } from "./pptx-links.js";
 import type { PptxLevelStyle } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
@@ -112,8 +112,8 @@ function nextAutoNum(
   autoTypes: Map<string, string>,
 ): string {
   resetDeeperCounters(autoCounters, lvl);
-  const startAt = buAuto ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10) : 1;
-  const base = Number.isFinite(startAt) && startAt > 0 ? startAt : 1;
+  const rawStartAt = buAuto ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10) : 1;
+  const base = clampPptxStartAt(rawStartAt);
   const key = `lvl:${lvl}`;
   // Reset numbering when bullet format changes (e.g. 1. -> a)) (#1474).
   const sameType = autoTypes.get(key) === autoType;
