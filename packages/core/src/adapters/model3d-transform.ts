@@ -1,9 +1,22 @@
 import { VellumError } from "../errors.js";
-import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import type { Mesh3d, RgbColor, TriFace, Vec3 } from "./model3d-adapter.js";
 
-/** Computes bounding center/radius and packed `Float32Array` positions for a `Mesh3d`. */
-export function buildMeshBounds(vertices: Vec3[], faces: TriFace[]): Mesh3d {
-  if (vertices.length === 0) return { vertices, faces, center: [0, 0, 0], radius: 1 };
+/** Computes bounding center/radius and optional per-face colors for a `Mesh3d`. */
+export function buildMeshBounds(
+  vertices: Vec3[],
+  faces: TriFace[],
+  faceColors?: Array<RgbColor | undefined>,
+): Mesh3d {
+  const hasFaceColors = faceColors?.some((c) => c !== undefined) ?? false;
+  if (vertices.length === 0) {
+    return {
+      vertices,
+      faces,
+      center: [0, 0, 0],
+      radius: 1,
+      ...(hasFaceColors && faceColors ? { faceColors } : {}),
+    };
+  }
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let minZ = Number.POSITIVE_INFINITY;
@@ -23,31 +36,70 @@ export function buildMeshBounds(vertices: Vec3[], faces: TriFace[]): Mesh3d {
   for (const [x, y, z] of vertices) {
     radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
   }
-  return { vertices, faces, center, radius };
+  return {
+    vertices,
+    faces,
+    center,
+    radius,
+    ...(hasFaceColors && faceColors ? { faceColors } : {}),
+  };
 }
 
 export const MAX_3D_BYTES = 50 * 1024 * 1024;
 export const MAX_3D_VERTICES = 2_000_000;
 export const MAX_3D_FACES = 4_000_000;
+export const MAX_OBJ_FACE_VERTICES = 1_024;
 
-/** Validates 3D mesh byte size, vertex count, and face count bounds (#907). */
-export function assert3dLimits(byteLength: number, vertexCount: number, faceCount: number): void {
-  if (byteLength > MAX_3D_BYTES) {
+export interface Model3dLimits {
+  maxBytes: number;
+  maxVertices: number;
+  maxFaces: number;
+  maxObjFaceVertices: number;
+}
+
+export const DEFAULT_3D_LIMITS: Model3dLimits = {
+  maxBytes: MAX_3D_BYTES,
+  maxVertices: MAX_3D_VERTICES,
+  maxFaces: MAX_3D_FACES,
+  maxObjFaceVertices: MAX_OBJ_FACE_VERTICES,
+};
+
+/** Resolves partial 3D parsing limits against secure defaults (#907, #1301). */
+export function resolve3dLimits(limits?: Partial<Model3dLimits>): Model3dLimits {
+  return {
+    maxBytes: limits?.maxBytes ?? MAX_3D_BYTES,
+    maxVertices: limits?.maxVertices ?? MAX_3D_VERTICES,
+    maxFaces: limits?.maxFaces ?? MAX_3D_FACES,
+    maxObjFaceVertices: limits?.maxObjFaceVertices ?? MAX_OBJ_FACE_VERTICES,
+  };
+}
+
+/** Validates 3D mesh byte size, vertex count, and face count bounds (#907, #1301). */
+export function assert3dLimits(
+  byteLength: number,
+  vertexCount: number,
+  faceCount: number,
+  limits?: Partial<Model3dLimits>,
+): void {
+  const maxBytes = limits?.maxBytes ?? MAX_3D_BYTES;
+  const maxVertices = limits?.maxVertices ?? MAX_3D_VERTICES;
+  const maxFaces = limits?.maxFaces ?? MAX_3D_FACES;
+  if (byteLength > maxBytes) {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
-      `3D model size (${byteLength} bytes) exceeds limit (${MAX_3D_BYTES}).`,
+      `3D model size (${byteLength} bytes) exceeds limit (${maxBytes}).`,
     );
   }
-  if (vertexCount > MAX_3D_VERTICES) {
+  if (vertexCount > maxVertices) {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
-      `3D model vertex count (${vertexCount}) exceeds limit (${MAX_3D_VERTICES}).`,
+      `3D model vertex count (${vertexCount}) exceeds limit (${maxVertices}).`,
     );
   }
-  if (faceCount > MAX_3D_FACES) {
+  if (faceCount > maxFaces) {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
-      `3D model face count (${faceCount}) exceeds limit (${MAX_3D_FACES}).`,
+      `3D model face count (${faceCount}) exceeds limit (${maxFaces}).`,
     );
   }
 }
