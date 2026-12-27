@@ -188,7 +188,6 @@ function layoutFlowingTableRows(
     if (row.rowHeight > limitH) emitSplitRow(row, cb, cellPad, activeVMerge, breakCb);
     else emitWholeRow(row, cb, activeVMerge, { onPageBreak: breakCb });
   }
-  cb.setY(cb.getY() + 8);
 }
 
 export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): void {
