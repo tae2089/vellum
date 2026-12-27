@@ -7,6 +7,7 @@ import {
   drawXlsxCommentIndicator,
   fillXlsxCellBackground,
 } from "./xlsx-cell-style-draw.js";
+import { conditionalCell } from "./xlsx-cf-style.js";
 import { resolveXlsxBandStyle } from "./xlsx-cols.js";
 import {
   type computeXlsxOverflowWidth,
@@ -314,16 +315,18 @@ function drawSingleCellFg(
 ): void {
   const key = `${r}:${c}`;
   if (layout.hiddenCells.has(key)) return;
-  const cell = sheet.cells.get(key);
+  const cf = cfMap.get(key);
+  const cell = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
   const band = resolveXlsxBandStyle(sheet, r, c);
-  if (!cell && !band?.borders) return;
+  if (!cell && !band?.borders && !cf?.borders) return;
   const merge = layout.mergeByOrigin.get(key);
   const rect = getRect(r, c, merge);
   if (rect.w <= 0 || rect.h <= 0) return;
-  drawXlsxCellBorders(ctx, cell?.borders ?? band?.borders, rect.x, rect.y, rect.w, rect.h);
+  const base = cell?.borders ?? band?.borders;
+  const borders = cf?.borders ? { ...base, ...cf.borders } : base;
+  drawXlsxCellBorders(ctx, borders, rect.x, rect.y, rect.w, rect.h);
   if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
   if (!cell?.value) return;
-  const cf = cfMap.get(key);
   const align = resolveCellTextAlign(cell);
   const clipW =
     align === "left" && !merge && !cell.wrapText
@@ -331,7 +334,7 @@ function drawSingleCellFg(
       : rect.w;
   const bg = cf?.bgColor ?? cell.fill;
   const color = resolveContrastingTextColor(cf?.textColor ?? cell.color, bg);
-  const bold = Boolean(cell.bold || cf?.bold);
+  const bold = Boolean(cell.bold);
   const fontSize = cell.fontSize ?? 12;
   if (cell.runs && cell.runs.length > 0) {
     drawRichXlsxCellRuns(
