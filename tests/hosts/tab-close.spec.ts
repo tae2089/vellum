@@ -1,0 +1,33 @@
+import { expect, test } from "@playwright/test";
+import { button, evidence, form, nameField, openFile, sample } from "./edit-fixture";
+
+test("tab close guards live and inactive changes #2355", async ({ page: p }, info) => {
+  await openFile(p, sample, true);
+  await button(p, "+ Tab").click();
+  await expect(p.locator(".empty-state")).toBeVisible();
+  await p.locator("#file-picker").setInputFiles(form);
+  await nameField(p).fill("Do not lose");
+  await nameField(p).press("Tab");
+  const close = button(p, "Close Document 2");
+  const dialog = p.locator("dialog[open]");
+  await close.click();
+  await expect(dialog).toBeVisible();
+  await evidence(p, 2355);
+  await button(p, "Cancel").click();
+  await expect(nameField(p)).toHaveValue("Do not lose");
+  await p.locator(".tab-bar [role=tab]").first().click();
+  await expect(button(p, "Page 2")).toBeVisible();
+  await close.click();
+  await dialog.locator("[data-action=apply]").click();
+  await expect(nameField(p)).toHaveValue("Do not lose");
+  await close.click();
+  const download = p.waitForEvent("download");
+  await dialog.locator("[data-action=apply]").click();
+  const file = info.outputPath("saved.pdf");
+  await (await download).saveAs(file);
+  await expect(close).toBeVisible();
+  await close.click();
+  await expect(close).toHaveCount(0);
+  await openFile(p, file);
+  await expect(nameField(p)).toHaveValue("Do not lose");
+});
