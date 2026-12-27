@@ -130,8 +130,8 @@ export function parseAnchorGeometry(anchorBody: string, isAbsolute: boolean): Pa
     toRow,
     ...(from.colOffPx > 0 ? { fromColOffPx: from.colOffPx } : {}),
     ...(from.rowOffPx > 0 ? { fromRowOffPx: from.rowOffPx } : {}),
-    ...(explicitTo && explicitTo.colOffPx > 0 ? { toColOffPx: explicitTo.colOffPx } : {}),
-    ...(explicitTo && explicitTo.rowOffPx > 0 ? { toRowOffPx: explicitTo.rowOffPx } : {}),
+    // Zero is the leading edge of the destination cell, not the far edge.
+    ...(explicitTo ? { toColOffPx: explicitTo.colOffPx, toRowOffPx: explicitTo.rowOffPx } : {}),
     ...(!explicitTo && ext ? ext : {}),
     ...(outOfBounds ? { outOfBounds: true } : {}),
   };

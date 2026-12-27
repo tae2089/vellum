@@ -34,6 +34,12 @@ export const workspaceStyles = css`
     gap: 4px;
     flex: 1;
     min-width: 0;
+    overflow-x: auto;
+  }
+  @media (max-width: 768px) {
+    .tab-bar { flex-wrap: wrap; }
+    .tabs { flex: 1 0 100%; }
+    .tabs .tab { padding-inline: 6px; }
   }
   .tab {
     display: inline-flex;

@@ -1,7 +1,9 @@
-import type { PageLink } from "../../types.js";
+import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
+import { getPptxSpanMeasurer } from "../pptx/pptx-text-render.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import { type PictureStyle, paintPicture, pictureLinkBounds } from "./xlsx-picture.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
@@ -71,8 +73,8 @@ function resolveTwoCellSize(
   return {
     x: Math.min(x, toEdgeX),
     y,
-    width: Math.max(minW, Math.abs(toEdgeX - x)),
-    height: Math.max(minH, endY - y),
+    width: Math.max(anchor.toColOffPx === undefined ? minW : 1, Math.abs(toEdgeX - x)),
+    height: Math.max(anchor.toRowOffPx === undefined ? minH : 1, endY - y),
   };
 }
 
@@ -275,6 +277,52 @@ export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImag
   }
 }
 
+function shapeLines(text: string, bounds: { x: number; y: number; width: number; height: number }) {
+  const lines = text.split("\n");
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  return lines.map((text, i) => ({
+    text,
+    x: centerX,
+    y: centerY + (i - (lines.length - 1) / 2) * 16,
+  }));
+}
+
+export function appendShapeSpans(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  spans: TextSpan[],
+  startText: string,
+  fontFamily?: string,
+): string {
+  let fullText = startText;
+  if (!sheet.shapes?.length) return fullText;
+  const measure = getPptxSpanMeasurer(fontFamily);
+  for (const sh of sheet.shapes) {
+    if (!sh.text) continue;
+    const bounds = resolveAnchorBounds(sh, layout, 24, 18);
+    if (!bounds) continue;
+    fullText += " ";
+    let charStart = fullText.length;
+    fullText += sh.text;
+    for (const { text, x, y } of shapeLines(sh.text, bounds)) {
+      const width = measure(text, 12, false);
+      if (text && width > 0) {
+        const rect = {
+          left: (x - width / 2) / layout.width,
+          top: (y - 8) / layout.height,
+          width: width / layout.width,
+          height: 16 / layout.height,
+        };
+        spans.push({ text, rect, fontSize: 12, charStart, charEnd: charStart + text.length });
+        registerSearchWidths(rect, () => runOffsets(text, (ch) => measure(ch, 12, false)));
+      }
+      charStart += text.length + 1;
+    }
+  }
+  return fullText;
+}
+
 /** Draws embedded worksheet shapes and textboxes (`xdr:sp`) onto the sheet canvas (#1691). */
 export function drawSheetShapes(
   ctx: CanvasRenderingContext2D,
@@ -319,11 +367,8 @@ export function drawSheetShapes(
       ctx.font = `400 12px ${fontStack}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const lines = sh.text.split("\n");
-      const lineH = 16;
-      const startY = bounds.y + (bounds.height - lines.length * lineH) / 2 + lineH / 2;
-      lines.forEach((line, i) => {
-        ctx.fillText(line, bounds.x + bounds.width / 2, startY + i * lineH);
+      shapeLines(sh.text, bounds).forEach(({ text, x, y }) => {
+        ctx.fillText(text, x, y);
       });
     }
     ctx.restore();

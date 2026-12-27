@@ -8,6 +8,7 @@ import type { PdfComplianceReport } from "./compliance.js";
 import type { VellumErrorCode } from "./errors.js";
 import type { VellumLocale } from "./i18n.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
+import type { SaveDocumentOptions } from "./save-types.js";
 import type { WorkerPdfAConvertResult } from "./worker/worker-client-ops.js";
 
 export type {
@@ -18,8 +19,6 @@ export type {
   SaveDocumentOptions,
   SaveDocumentResult,
 } from "./save-types.js";
-
-import type { SaveDocumentOptions } from "./save-types.js";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -54,6 +53,8 @@ export interface DocumentInfo {
   openedWithOwnerPassword?: boolean;
   /** Three-state access level: owner, user, or unverified (#1331). */
   permissionAccessLevel?: PdfPermissionAccessLevel;
+  /** Updated layer list after importing pages with optional content. */
+  mergedLayers?: import("./pdf-layers.js").PdfLayerMetadata;
   /** Which parser path produced this document (`"ts"` or `"wasm"`) for diagnostics (#1181). */
   parserPath?: "ts" | "wasm";
 }
