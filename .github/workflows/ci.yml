@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/issue-**"]
 
 permissions:
   contents: read
@@ -96,3 +96,12 @@ jobs:
 
       - name: Verify E2E fixtures manifest (#858, #1272)
         run: node scripts/verify-fixtures-manifest.mjs
+
+      - name: Verify installed SDK tarballs
+        run: pnpm verify:consumers
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Require all 16 Chromium journeys
+        run: pnpm test:matrix

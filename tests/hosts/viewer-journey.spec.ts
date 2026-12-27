@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { verifyRemoval } from "./verify-removal";
 
 test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF", async ({
   page,
@@ -52,4 +53,5 @@ test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF"
   await picker.setInputFiles(file);
   await expect(viewer.locator(".page-input + span")).toHaveText("/ 2");
   await expect(rect).toHaveCount(1);
+  await verifyRemoval(page, "viewer");
 });
