@@ -189,8 +189,12 @@ function runStoreMutation(
       const before = listStoreAnnotations(core, storeHandle);
       const changed = removeStoreAnnotation(core, storeHandle, request.annotationId);
       if (changed) {
-        recordJournalRemove(core, storeHandle, before, listStoreAnnotations(core, storeHandle));
-        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotationId]));
+        // The store cascades deletion through replies. Mirror the complete delta in PDFium.
+        const after = listStoreAnnotations(core, storeHandle);
+        recordJournalRemove(core, storeHandle, before, after);
+        const removed = new Set(before.map((a) => a.id));
+        for (const a of after) removed.delete(a.id);
+        syncRemovedLiveAnnotations(runtime, storeHandle, removed);
       }
       return { id: request.id, ok: true, type: "removeAnnotation", changed };
     }
