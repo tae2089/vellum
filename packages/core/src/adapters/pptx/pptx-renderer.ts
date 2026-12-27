@@ -3,7 +3,6 @@ import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
-
 import { resolvePatternFillStyle } from "./pptx-color-utils.js";
 import { drawConnectorPath } from "./pptx-connector.js";
 import { traceCustomPath } from "./pptx-custom-geom.js";
@@ -15,6 +14,7 @@ import {
   drawSlideBackground,
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
+import { correctedPicture } from "./pptx-picture-effects.js";
 import { drawPptxTable } from "./pptx-table-render.js";
 
 import { drawPptxBoxTextLines, emitPptxTextWarnings } from "./pptx-text-render.js";
@@ -60,13 +60,29 @@ function paintShapeFill(
   }
 }
 
-function paintShapeStroke(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+function paintShapeStroke(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  trace: (ctx: CanvasRenderingContext2D, b: PptxTextBox) => void = drawPresetShapePath,
+): void {
   if (!box.strokeColor) return;
   const sw = box.strokeWidth ?? 1;
-  ctx.strokeStyle = box.strokeColor;
-  ctx.lineWidth = sw;
-  applyLineDash(ctx, box.dashStyle, sw);
-  ctx.stroke();
+  ctx.strokeStyle = box.strokeGradient
+    ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height)
+    : box.strokeColor;
+  ctx.lineWidth = box.doubleStroke ? sw / 3 : sw;
+  applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
+  if (!box.doubleStroke) {
+    ctx.stroke();
+    return;
+  }
+  for (const inset of [-sw / 3, sw / 3]) {
+    const width = box.width - inset * 2,
+      height = box.height - inset * 2;
+    if (width <= 0 || height <= 0) continue;
+    trace(ctx, { ...box, x: box.x + inset, y: box.y + inset, width, height });
+    ctx.stroke();
+  }
 }
 
 function drawCustomShapeBackground(
@@ -85,7 +101,8 @@ function drawCustomShapeBackground(
   for (const path of geom.paths) {
     traceCustomPath(ctx, path, box.x, box.y, box.width, box.height);
     if (path.fill !== "none") paintShapeFill(ctx, box, bitmapByPath);
-    if (path.stroke !== false) paintShapeStroke(ctx, box);
+    if (path.stroke !== false)
+      paintShapeStroke(ctx, box, (c, b) => traceCustomPath(c, path, b.x, b.y, b.width, b.height));
   }
   ctx.restore();
 }
@@ -172,15 +189,16 @@ function drawPptxImage(
   withBoxTransform(ctx, img, () => {
     if (bmp) {
       ctx.save();
+      const source = correctedPicture(bmp, img.corrections);
       if (img.opacity !== undefined) ctx.globalAlpha *= img.opacity;
       if (hasClip && typeof ctx.clip === "function") {
         ctx.save();
         drawPresetShapePath(ctx, shapeBox);
         ctx.clip();
-        drawImageWithSrcRect(ctx, bmp, img.x, img.y, img.width, img.height, img.srcRect);
+        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect);
         ctx.restore();
       } else {
-        drawImageWithSrcRect(ctx, bmp, img.x, img.y, img.width, img.height, img.srcRect);
+        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect);
       }
       ctx.restore();
     } else {

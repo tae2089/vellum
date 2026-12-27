@@ -4,6 +4,7 @@ import {
   computeAnchoredZoomScrollTop,
   estimatePageAtScrollTop,
 } from "../components/viewer-viewport.js";
+import { describeLoadSource, type LoadFailure, loadFailureReason } from "./load-failure.js";
 import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import { computeVisiblePageNumber } from "./viewport-scroll.js";
@@ -19,7 +20,22 @@ export async function mergeViewerDocument(
   patch: (meta: Record<string, unknown>) => void,
 ) {
   const engine = getEngine();
-  const doc = await engine.mergeDocument(source);
+  const before = engine.getState().document;
+  // A Worker may detach the source's buffer, so describe it first.
+  const label = describeLoadSource(source);
+  patch({ loadFailure: null });
+  let doc: Awaited<ReturnType<VellumEngine["mergeDocument"]>>;
+  try {
+    doc = await engine.mergeDocument(source);
+  } catch (err) {
+    const reason = loadFailureReason(err);
+    const { document, loading } = engine.getState();
+    const current = engine === getEngine() && document === before && !loading;
+    // A stopped worker has its own notice.
+    if (before && current && !reason.code.startsWith("PDF_WORKER_ABORTED"))
+      patch({ loadFailure: { ...label, ...reason, operation: "merge" } satisfies LoadFailure });
+    throw err;
+  }
   if (!doc.mergedLayers || engine !== getEngine() || engine.getState().document !== doc) return;
   patch({
     pdfLayers: doc.mergedLayers.pdfLayers,

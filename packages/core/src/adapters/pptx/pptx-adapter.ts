@@ -1,3 +1,4 @@
+import type { Annotation } from "../../annotation-types.js";
 import { appendFontWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
@@ -156,6 +157,10 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       fullText: text.fullText,
       spans: text.spans,
     };
+  }
+
+  async listAnnotations(): Promise<Annotation[]> {
+    return this.pres?.slides.flatMap((slide) => slide.comments ?? []) ?? [];
   }
 
   async getPageLinks(pageIndex: number): Promise<PageLink[]> {

@@ -11,6 +11,7 @@ import {
 } from "./pptx-group.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
 import { parseObjectLink } from "./pptx-links.js";
+import { pictureEffects } from "./pptx-picture-effects.js";
 import {
   consumeShapeBudget,
   createShapeLevelStyleResolver,
@@ -49,14 +50,12 @@ import type {
   PptxTable,
   PptxTextBox,
 } from "./pptx-types.js";
-
 export interface PlaceholderBoxMap {
   byIdx: Map<string, PptxBox>;
   byType: Map<string, PptxBox>;
 }
 
 const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
-
 export function parseOptionalTransform(xml: string): PptxBox | null {
   const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
   if (!xfrm) return null;
@@ -327,6 +326,9 @@ function walkPicture(
     ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
     ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
+    ...(st.strokeGradient ? { strokeGradient: st.strokeGradient } : {}),
+    ...(st.doubleStroke ? { doubleStroke: true } : {}),
+    ...pictureEffects(blip?.body, ctx.theme),
     ...(opacity !== undefined ? { opacity } : {}),
   };
   out.images.push(img);
