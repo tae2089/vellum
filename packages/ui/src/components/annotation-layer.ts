@@ -23,6 +23,7 @@ import {
   markupLine,
   signatureRotation,
 } from "../controllers/annotation-geometry.js";
+import { isWorksheetComment } from "../controllers/worksheet-comment.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
   editByClick,
@@ -35,6 +36,7 @@ import {
 import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
+  mimeType?: string;
   pageIndex: number;
   pageRotation?: Rotation;
   pageWidth: number;
@@ -125,6 +127,37 @@ function signatureImageStyle(annot: Annotation, props: AnnotationLayerProps) {
     height: swapped ? "100cqw" : undefined,
     transform: `rotate(${angle}deg)`,
   };
+}
+
+function renderNote(
+  annot: Annotation,
+  props: AnnotationLayerProps,
+  contents: string,
+  selectedClass: string,
+  selectClick: (event: Event) => void,
+) {
+  const { pageWidth, pageHeight, rotation } = props;
+  const cell = isWorksheetComment(annot, props.mimeType);
+  const rect = annot.rect;
+  const width = Math.min(rect.width, 12 / pageWidth);
+  const height = Math.min(rect.height, 12 / pageHeight);
+  const display = toDisplayRect(
+    cell ? { x: rect.x + rect.width - width, y: rect.y, width, height } : rect,
+    rotation,
+  );
+  return html`
+        <div
+          class="annot-item ${cell ? "annot-cell-comment" : "annot-note"} ${selectedClass}"
+          data-annot-id=${annot.id}
+          data-annot-type="note"
+          data-contents=${contents}
+          title=${contents}
+          ${elementStyle(rectStyle(display))}
+          @click=${selectClick}
+        >
+          ${cell ? nothing : "📝"}
+        </div>
+      `;
 }
 
 function renderAnnotationItem(
@@ -235,20 +268,7 @@ function renderAnnotationItem(
       });
     }
     case "note": {
-      const display = toDisplayRect(annot.rect, rotation);
-      return html`
-        <div
-          class="annot-item annot-note ${selectedClass}"
-          data-annot-id=${annot.id}
-          data-annot-type="note"
-          data-contents=${annot.kind.contents}
-          title=${annot.kind.contents}
-          ${elementStyle(rectStyle(display))}
-          @click=${selectClick}
-        >
-          📝
-        </div>
-      `;
+      return renderNote(annot, props, annot.kind.contents, selectedClass, selectClick);
     }
     case "signature": {
       if (!isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) {
