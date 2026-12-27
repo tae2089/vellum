@@ -1,5 +1,10 @@
 import type { PageTextDiffResult, VisualDiffResult } from "../document-diff.js";
 import {
+  assertDiffPixelLimit,
+  assertDiffTokenLimit,
+  countDiffLines,
+} from "../document-diff-limits.js";
+import {
   applyDicomLut16WithWasm,
   DEFAULT_BINARY_WASM_THRESHOLD_BYTES,
   decodeTiffPageWithWasm,
@@ -27,6 +32,7 @@ export function diffRgbaBuffersWithFallback(
   threshold: number,
   tsFallback: () => VisualDiffResult,
 ): VisualDiffResult {
+  assertDiffPixelLimit(width, height);
   if (!getBinaryWasmModule() || before.byteLength !== after.byteLength) {
     return tsFallback();
   }
@@ -44,6 +50,9 @@ export function diffTextLinesWithFallback(
   tsFallback: () => PageTextDiffResult,
 ): PageTextDiffResult {
   const isLineMode = beforeText.includes("\n") || afterText.includes("\n");
+  if (isLineMode) {
+    assertDiffTokenLimit(countDiffLines(beforeText), countDiffLines(afterText));
+  }
   if (!isLineMode || !getBinaryWasmModule()) {
     return tsFallback();
   }

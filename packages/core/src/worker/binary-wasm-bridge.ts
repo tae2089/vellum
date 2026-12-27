@@ -1,4 +1,10 @@
 import {
+  assertDiffPixelLimit,
+  assertDiffTokenLimit,
+  countDiffLines,
+} from "../document-diff-limits.js";
+import { VellumError } from "../errors.js";
+import {
   allocUtf8Checked,
   checkedMalloc,
   type WasmHeapModule,
@@ -229,6 +235,7 @@ export function diffRgbaWithWasm(
   threshold = 16,
   mod: BinaryWasmExports | null = registeredBinaryModule,
 ): WasmVisualDiffSummary | null {
+  assertDiffPixelLimit(width, height);
   const diff = mod?._vellum_rs_diff_rgba_json;
   if (!mod || !diff || before.byteLength !== after.byteLength) return null;
   return withWasmBuffers(mod, ({ bytes }) => {
@@ -244,6 +251,7 @@ export function diffTextLinesWithWasm(
   after: string,
   mod: BinaryWasmExports | null = registeredBinaryModule,
 ): WasmTextDiffReport | null {
+  assertDiffTokenLimit(countDiffLines(before), countDiffLines(after));
   const diff = mod?._vellum_rs_diff_text_lines_json;
   if (!mod || !diff) return null;
   return withWasmBuffers(mod, ({ utf8 }) => {
@@ -345,6 +353,9 @@ export function runBinaryWithWasmFallback<T>(
     if (res !== null) return { source: "wasm", data: res };
     return { source: "ts-fallback", data: tsFallback(), error: "WASM binary op returned null" };
   } catch (err) {
+    if (err instanceof VellumError && err.code === "OFFICE_FALLBACK_LIMIT") {
+      throw err;
+    }
     return {
       source: "ts-fallback",
       data: tsFallback(),
