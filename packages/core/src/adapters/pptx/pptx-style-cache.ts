@@ -2,6 +2,7 @@ import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
 import { readZipEntryText } from "../office-zip.js";
+import { mergeBulletStyleProps, parseBulletStyleProps } from "./pptx-bullet-utils.js";
 import { emuToPt, findEntry } from "./pptx-helpers.js";
 import { parsePptxRels } from "./pptx-links.js";
 import {
@@ -102,7 +103,7 @@ function parseSingleLevelStyle(
   body: string,
   theme: PptxThemeColors,
 ): PptxLevelStyle {
-  const out: PptxLevelStyle = {};
+  const out: PptxLevelStyle = { ...parseBulletStyleProps(body, theme) };
   const align = parseAlignAttr(getXmlAttr(header, "algn"));
   if (align) out.align = align;
   const marL = emuToPt(getXmlAttr(header, "marL"), -1);
@@ -110,15 +111,6 @@ function parseSingleLevelStyle(
   const indentRaw = getXmlAttr(header, "indent");
   const indentNum = indentRaw !== null ? Number.parseInt(indentRaw, 10) : Number.NaN;
   if (Number.isFinite(indentNum)) out.indent = indentNum / 12700;
-  if (matchTagBlocks(body, "a:buNone").length > 0) out.buNone = true;
-  const buChar = matchTagBlocks(body, "a:buChar")[0];
-  if (buChar) {
-    const ch = getXmlAttr(buChar.header, "char");
-    const cp = ch ? (ch.codePointAt(0) ?? 0) : 0;
-    out.listMarker = ch && (cp < 0xe000 || cp > 0xf8ff) ? ch : "•";
-  }
-  const buAuto = matchTagBlocks(body, "a:buAutoNum")[0];
-  if (buAuto) out.buAutoNum = getXmlAttr(buAuto.header, "type") ?? "arabicPeriod";
   applyDefRPr(out, body, theme);
   return out;
 }
@@ -142,11 +134,7 @@ export function parseShapeLstStyle(
 }
 
 function mergeLevelStyle(base: PptxLevelStyle, override: PptxLevelStyle): PptxLevelStyle {
-  return {
-    ...base,
-    ...override,
-    ...(override.buNone ? { listMarker: undefined, buAutoNum: undefined } : {}),
-  };
+  return mergeBulletStyleProps(base, override);
 }
 
 function applyLevelStyleMap(
@@ -346,7 +334,14 @@ export function getCachedStyleCascade<TBoxes, TElements>(
   const key = `${master.key}||${layout.key}`;
   const hit = cache.cascades.get(key);
   if (hit) return hit;
-  const cascade = buildPptxTextStyleCascade(presXml, master.xml, layout.xml, theme);
+  const cascade = buildPptxTextStyleCascade(
+    presXml,
+    master.xml,
+    layout.xml,
+    theme,
+    master.rels,
+    layout.rels,
+  );
   if (stats) stats.styleCascadeBuilds += 1;
   cache.cascades.set(key, cascade);
   return cascade;

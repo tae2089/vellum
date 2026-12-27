@@ -308,8 +308,13 @@ function drawCellLine(
   const baselineY = line.y + maxFont * 0.85;
   if (line.listMarker && line.markerX !== undefined) {
     const mRun = line.runs[0];
-    ctx.font = runFont(mRun?.fontSize ?? defaultFontSize, false, false, fontStack);
-    ctx.fillStyle = mRun?.color ?? defaultColor;
+    ctx.font = runFont(
+      line.bulletFontSize ?? mRun?.fontSize ?? defaultFontSize,
+      false,
+      false,
+      fontStack,
+    );
+    ctx.fillStyle = line.bulletColor ?? mRun?.color ?? defaultColor;
     ctx.fillText(line.listMarker, line.markerX, baselineY);
   }
   const gaps = line.justifyTargetWidth ? (line.text.trim().match(/ /g)?.length ?? 0) : 0;

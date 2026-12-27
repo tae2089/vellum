@@ -186,6 +186,9 @@ function collectPresentationMediaPaths(slides: readonly PptxSlide[]): Set<string
     for (const img of s.images) referenced.add(img.mediaPath);
     for (const tb of s.textBoxes) {
       if (tb.fillImagePath) referenced.add(tb.fillImagePath);
+      for (const p of tb.paragraphs) {
+        if (p.bulletImagePath) referenced.add(p.bulletImagePath);
+      }
     }
   }
   return referenced;

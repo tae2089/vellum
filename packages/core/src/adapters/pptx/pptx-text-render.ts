@@ -4,6 +4,7 @@ import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import {
   estimatePptxTextWidth,
   layoutPptxTextBoxLines,
+  type PptxLaidOutLine,
   type PptxPositionedRun,
   type PptxTextMeasurer,
 } from "./pptx-wrap.js";
@@ -200,11 +201,32 @@ export function transformPptxLineRect(
   return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
 }
 
-/** Renders all laid-out lines of a PPTX text box including fonts, spacing, tabs, vertical rotation, highlight, underline, strike, super/subscript & justify (#1474, #1574, #1588, #1671, #1677, #1680). */
+function drawBulletMarker(
+  ctx: CanvasRenderingContext2D,
+  line: PptxLaidOutLine,
+  lineBaselineY: number,
+  fontStack: string,
+  bitmapByPath?: Map<string, ImageBitmap | null>,
+): void {
+  if (!line.listMarker || line.markerX === undefined) return;
+  const sz = line.bulletFontSize ?? line.runs[0]?.fontSize ?? 14;
+  const bmp = line.bulletImagePath ? bitmapByPath?.get(line.bulletImagePath) : undefined;
+  if (bmp && typeof ctx.drawImage === "function") {
+    const imgSize = Math.max(6, sz * 0.85);
+    ctx.drawImage(bmp, line.markerX, lineBaselineY - imgSize * 0.88, imgSize, imgSize);
+    return;
+  }
+  ctx.font = runFont(sz, false, false, fontStack);
+  ctx.fillStyle = line.bulletColor ?? line.runs[0]?.color ?? "#0f172a";
+  ctx.fillText(line.listMarker, line.markerX, lineBaselineY);
+}
+
+/** Renders all laid-out lines of a PPTX text box including fonts, spacing, tabs, vertical rotation, highlight, underline, strike, super/subscript, bullets & justify (#1474, #1574, #1588, #1667, #1671, #1675, #1677, #1680, #1682). */
 export function drawPptxBoxTextLines(
   ctx: CanvasRenderingContext2D,
   box: PptxTextBox,
   fontStack: string,
+  bitmapByPath?: Map<string, ImageBitmap | null>,
 ): void {
   const lines = layoutPptxTextBoxLines(box, createPptxTextMeasurer(ctx, fontStack));
   const vertAngle = resolveVertAngle(box.vert);
@@ -221,11 +243,7 @@ export function drawPptxBoxTextLines(
   for (const line of lines) {
     const lineMaxFont = Math.max(1, ...line.runs.map((r) => r.fontSize));
     const lineBaselineY = line.y + lineMaxFont * 0.85;
-    if (line.listMarker && line.markerX !== undefined) {
-      ctx.font = runFont(line.runs[0]?.fontSize ?? 14, false, false, fontStack);
-      ctx.fillStyle = line.runs[0]?.color ?? "#0f172a";
-      ctx.fillText(line.listMarker, line.markerX, lineBaselineY);
-    }
+    drawBulletMarker(ctx, line, lineBaselineY, fontStack, bitmapByPath);
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;
     for (const run of line.runs) {

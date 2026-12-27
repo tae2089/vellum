@@ -1,3 +1,4 @@
+import { measurePptxBulletOffset, pickPptxLineBulletFields } from "./pptx-bullet-utils.js";
 import {
   applyTabStopsToRuns,
   DEFAULT_PPTX_TAB_INTERVAL_PT,
@@ -24,6 +25,9 @@ export interface PptxLaidOutLine {
   align?: PptxTextBox["paragraphs"][number]["align"];
   justifyTargetWidth?: number;
   listMarker?: string;
+  bulletColor?: string;
+  bulletFontSize?: number;
+  bulletImagePath?: string;
   markerX?: number;
   softWrap?: boolean;
   droppedSpaceBefore?: boolean;
@@ -295,7 +299,7 @@ function buildWrappedLine(
     text,
     align: para.align,
     ...(isJustified ? { justifyTargetWidth: geom.availW } : {}),
-    ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX } : {}),
+    ...(idx === 0 ? pickPptxLineBulletFields(para, markerX) : {}),
     ...(entry.softWrap ? { softWrap: true } : {}),
     ...(droppedSpaceBefore ? { droppedSpaceBefore: true } : {}),
     ...(tabbed ? { hasTabs: true } : {}),
@@ -313,9 +317,7 @@ function pushParagraphLines(
 ): number {
   const startY = cursorY + (para.spaceBefore ?? 0);
   const hasMarker = Boolean(para.listMarker);
-  const markerOffset = hasMarker
-    ? Math.max(14, measure(`${para.listMarker} `, para.fontSize, false))
-    : 0;
+  const markerOffset = measurePptxBulletOffset(para, measure);
   const textLeft =
     innerX + Math.max(Math.max(0, para.marginLeft ?? 0), hasMarker ? markerOffset : 0);
   const availW = noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (textLeft - innerX));

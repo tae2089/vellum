@@ -1,6 +1,19 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import { clampPptxStartAt, formatPptxAutoNumber } from "./pptx-autonum.js";
+import {
+  clampPptxLevel,
+  getPptxAutoTypesMap,
+  nextPptxAutoNum,
+  recordPptxAutoNumStep,
+  resetDeeperPptxCounters,
+} from "./pptx-autonum.js";
+import {
+  mergeBulletStyleProps,
+  type PptxBulletStyleProps,
+  parseBulletStyleProps,
+  resolveParagraphBulletAppearance,
+  toPptxBulletResult,
+} from "./pptx-bullet-utils.js";
 import { parsePptxRunLink } from "./pptx-links.js";
 import {
   buildInheritedRunStyle,
@@ -82,67 +95,37 @@ function parseRunStyle(
   };
 }
 
-function resetDeeperCounters(autoCounters: Map<string, number>, lvl: number): void {
-  for (const key of [...autoCounters.keys()]) {
-    const parsed = Number.parseInt(key.slice(4), 10);
-    if (Number.isFinite(parsed) && parsed > lvl) {
-      autoCounters.delete(key);
-    }
-  }
-}
-
-function nextAutoNum(
-  lvl: number,
-  autoType: string,
-  buAuto: { header: string } | undefined,
-  autoCounters: Map<string, number>,
-  autoTypes: Map<string, string>,
-): string {
-  resetDeeperCounters(autoCounters, lvl);
-  const rawStartAt = buAuto ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10) : 1;
-  const base = clampPptxStartAt(rawStartAt);
-  const key = `lvl:${lvl}`;
-  // Reset numbering when bullet format changes (e.g. 1. -> a)) (#1474).
-  const sameType = autoTypes.get(key) === autoType;
-  const num = sameType && autoCounters.has(key) ? (autoCounters.get(key) ?? base) + 1 : base;
-  autoCounters.set(key, num);
-  autoTypes.set(key, autoType);
-  return formatPptxAutoNumber(num, autoType);
-}
-
 function parseBulletMarker(
+  own: PptxBulletStyleProps,
   pPrBody: string,
   lvl: number,
   autoCounters: Map<string, number>,
   fallback: PptxLevelStyle,
   autoTypes: Map<string, string>,
-): string | undefined {
-  if (matchTagBlocks(pPrBody, "a:buNone").length > 0) {
-    resetDeeperCounters(autoCounters, lvl - 1);
-    autoCounters.delete(`lvl:${lvl}`);
-    autoTypes.delete(`lvl:${lvl}`);
-    return undefined;
+): { listMarker?: string; bulletImagePath?: string; warning?: string } {
+  recordPptxAutoNumStep(autoCounters);
+  if (own.buNone) {
+    resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
+    return {};
   }
-  const buChar = matchTagBlocks(pPrBody, "a:buChar")[0];
-  if (buChar) {
-    resetDeeperCounters(autoCounters, lvl - 1);
-    autoCounters.delete(`lvl:${lvl}`);
-    autoTypes.delete(`lvl:${lvl}`);
-    const ch = getXmlAttr(buChar.header, "char");
-    const code = ch ? (ch.codePointAt(0) ?? 0) : 0;
-    return ch && (code < 0xe000 || code > 0xf8ff) ? ch : "•";
+  if (own.bulletImagePath || own.bulletWarning) {
+    resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
+    return toPptxBulletResult({ ...own, listMarker: own.listMarker ?? "•" });
   }
-  const buAuto = matchTagBlocks(pPrBody, "a:buAutoNum")[0];
-  const autoType = buAuto
-    ? (getXmlAttr(buAuto.header, "type") ?? "arabicPeriod")
-    : fallback.buNone
-      ? undefined
-      : fallback.buAutoNum;
-  if (autoType) return nextAutoNum(lvl, autoType, buAuto, autoCounters, autoTypes);
-  resetDeeperCounters(autoCounters, lvl - 1);
-  autoCounters.delete(`lvl:${lvl}`);
-  autoTypes.delete(`lvl:${lvl}`);
-  return fallback.buNone ? undefined : fallback.listMarker;
+  if (own.buCharRaw !== undefined) {
+    resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
+    return toPptxBulletResult(mergeBulletStyleProps(fallback, own));
+  }
+  const autoType = own.buAutoNum ?? (fallback.buNone ? undefined : fallback.buAutoNum);
+  if (autoType) {
+    const buAuto = matchTagBlocks(pPrBody, "a:buAutoNum")[0];
+    const rawStartAt = buAuto
+      ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10)
+      : 1;
+    return { listMarker: nextPptxAutoNum(lvl, autoType, rawStartAt, autoCounters, autoTypes) };
+  }
+  resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
+  return fallback.buNone ? {} : toPptxBulletResult(mergeBulletStyleProps(fallback, own));
 }
 
 function readInlineText(body: string): string {
@@ -327,18 +310,36 @@ function buildEmptyParagraph(
   };
 }
 
-const AUTO_TYPE_REGISTRY = new WeakMap<Map<string, number>, Map<string, string>>();
-
-function getAutoTypesMap(autoCounters: Map<string, number>): Map<string, string> {
-  let types = AUTO_TYPE_REGISTRY.get(autoCounters);
-  if (!types) {
-    types = new Map<string, string>();
-    AUTO_TYPE_REGISTRY.set(autoCounters, types);
-  }
-  return types;
+function buildPopulatedParagraph(
+  combined: string,
+  runs: PptxRun[],
+  lastColor: string,
+  refFontSize: number,
+  inherited: PptxLevelStyle,
+  layout: ReturnType<typeof resolveParaLayoutProps>,
+  bullet: { listMarker?: string; bulletImagePath?: string },
+  bulletStyle: { bulletColor?: string; bulletFontSize?: number },
+  warning?: string,
+): PptxParagraph {
+  const first = runs[0];
+  return {
+    text: combined,
+    fontSize: first?.fontSize ?? refFontSize,
+    bold: first?.bold ?? Boolean(inherited.bold),
+    color: first?.color ?? lastColor,
+    align: layout.align,
+    runs,
+    ...(bullet.listMarker ? { listMarker: bullet.listMarker } : {}),
+    ...(bullet.bulletImagePath ? { bulletImagePath: bullet.bulletImagePath } : {}),
+    ...bulletStyle,
+    ...(layout.marginLeft > 0 ? { marginLeft: layout.marginLeft } : {}),
+    ...(layout.indent !== undefined ? { indent: layout.indent } : {}),
+    ...layout.spacing,
+    ...(warning ? { warning } : {}),
+  };
 }
 
-/** Parses a PPTX `<a:p>` preserving inherited styles, per-run styles, `<a:br/>`, spacing, and bullets (#669, #1474, #1574, #1588). */
+/** Parses a PPTX `<a:p>` preserving inherited styles, per-run styles, `<a:br/>`, spacing, and bullets (#669, #1474, #1574, #1588, #1667, #1675, #1682, #1690). */
 export function parsePptxParagraph(
   xml: string,
   theme: PptxThemeColors,
@@ -346,22 +347,27 @@ export function parsePptxParagraph(
   autoCounters: Map<string, number>,
   getInheritedStyle?: (lvl: number) => PptxLevelStyle,
   fontScale = 1,
-  autoTypes: Map<string, string> = getAutoTypesMap(autoCounters),
+  autoTypes: Map<string, string> = getPptxAutoTypesMap(autoCounters),
   rels?: ReadonlyMap<string, string>,
 ): PptxParagraph | null {
   const pPr = matchTagBlocks(xml, "a:pPr")[0];
-  const lvlRaw = pPr ? Number.parseInt(getXmlAttr(pPr.header, "lvl") ?? "0", 10) : 0;
-  const lvl = Number.isFinite(lvlRaw) && lvlRaw >= 0 ? lvlRaw : 0;
+  const lvl = clampPptxLevel(pPr ? Number.parseInt(getXmlAttr(pPr.header, "lvl") ?? "0", 10) : 0);
   const inherited = getInheritedStyle?.(lvl) ?? {};
-  const listMarker = parseBulletMarker(pPr?.body ?? "", lvl, autoCounters, inherited, autoTypes);
-  const { runs, lastColor, warning } = collectParagraphRuns(
-    xml,
-    theme,
-    slideNumber,
+  const ownBullet = parseBulletStyleProps(pPr?.body ?? "", theme, rels);
+  const bullet = parseBulletMarker(
+    ownBullet,
+    pPr?.body ?? "",
+    lvl,
+    autoCounters,
     inherited,
-    fontScale,
-    rels,
+    autoTypes,
   );
+  const {
+    runs,
+    lastColor,
+    warning: runWarn,
+  } = collectParagraphRuns(xml, theme, slideNumber, inherited, fontScale, rels);
+  const warning = runWarn ?? bullet.warning;
   const refFontSize = runs[0]?.fontSize ?? (inherited.fontSize ?? 16) * fontScale;
   const layout = resolveParaLayoutProps(pPr, lvl, inherited, refFontSize);
   const combined = runs.map((r) => r.text).join("");
@@ -372,18 +378,19 @@ export function parsePptxParagraph(
       ...(warning ? { warning } : {}),
     };
   }
-  const first = runs[0];
-  return {
-    text: combined,
-    fontSize: first?.fontSize ?? refFontSize,
-    bold: first?.bold ?? Boolean(inherited.bold),
-    color: first?.color ?? lastColor,
-    align: layout.align,
+  const hasBullet = Boolean(bullet.listMarker || bullet.bulletImagePath);
+  const bulletStyle = hasBullet
+    ? resolveParagraphBulletAppearance(ownBullet, inherited, refFontSize, fontScale)
+    : {};
+  return buildPopulatedParagraph(
+    combined,
     runs,
-    ...(listMarker ? { listMarker } : {}),
-    ...(layout.marginLeft > 0 ? { marginLeft: layout.marginLeft } : {}),
-    ...(layout.indent !== undefined ? { indent: layout.indent } : {}),
-    ...layout.spacing,
-    ...(warning ? { warning } : {}),
-  };
+    lastColor,
+    refFontSize,
+    inherited,
+    layout,
+    bullet,
+    bulletStyle,
+    warning,
+  );
 }
