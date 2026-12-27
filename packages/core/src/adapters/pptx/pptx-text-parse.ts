@@ -119,9 +119,8 @@ function parseBulletMarker(
   const autoType = own.buAutoNum ?? (fallback.buNone ? undefined : fallback.buAutoNum);
   if (autoType) {
     const buAuto = matchTagBlocks(pPrBody, "a:buAutoNum")[0];
-    const rawStartAt = buAuto
-      ? Number.parseInt(getXmlAttr(buAuto.header, "startAt") ?? "1", 10)
-      : 1;
+    // NaN means "not written": the number then continues the list instead of restarting it.
+    const rawStartAt = Number.parseInt((buAuto && getXmlAttr(buAuto.header, "startAt")) ?? "", 10);
     return { listMarker: nextPptxAutoNum(lvl, autoType, rawStartAt, autoCounters, autoTypes) };
   }
   resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
