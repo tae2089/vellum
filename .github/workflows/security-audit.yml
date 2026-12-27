@@ -87,11 +87,13 @@ jobs:
           echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
           echo "report_file=$OUT_FILE" >> "$GITHUB_OUTPUT"
 
-      - name: Publish privacy-safe security audit summary (#1106)
+      - name: Publish privacy-safe security audit summary (#1106, #1407)
         if: always()
         run: |
           trap 'rm -f "$RUNNER_TEMP/pnpm-audit.json" "$RUNNER_TEMP/cargo-audit.json"' EXIT
           node scripts/security-audit-summary.mjs \
+            --min-severity high \
+            --registry scripts/audit-exceptions.json \
             --js-executed "${{ steps.js_audit.outputs.executed || 'false' }}" \
             --js-exit "${{ steps.js_audit.outputs.exit_code }}" \
             --js-file "${{ steps.js_audit.outputs.report_file }}" \
