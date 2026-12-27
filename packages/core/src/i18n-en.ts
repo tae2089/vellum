@@ -252,6 +252,7 @@ export const enMessages: VellumMessages = {
     download: "Download",
     encryptTitle: "Encrypt & Save PDF",
     encryptSave: "Encrypt & Save",
+    encryptPdfOnly: "Encrypted saving is available only for PDF documents.",
     encryptPasswordRequired: "Enter a user or owner password to encrypt.",
     encryptSaveSuccess: "Encrypted PDF saved.",
     encryptSaveFailed: "Failed to save the encrypted PDF.",

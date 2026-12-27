@@ -2,6 +2,7 @@ import type { Annotation } from "../../annotation-types.js";
 import { appendFontWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
+import { assertSaveEncryptionSupported } from "../../save-options.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -10,6 +11,7 @@ import type {
   PageLink,
   PageTextContent,
   RenderOptions,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../../types.js";
@@ -206,7 +208,8 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     return [...this.commentAnnotations];
   }
 
-  async saveDocument(): Promise<Uint8Array> {
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    assertSaveEncryptionSupported(options);
     if (!this.parsed) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "DOCX document is not loaded.");
     }
