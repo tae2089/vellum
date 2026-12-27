@@ -15,6 +15,7 @@ export interface DocxParagraphBorders {
 }
 
 export interface DocxRunStyle {
+  ruby?: { text: string; fontSize: number; raise: number; color: string; fontFamily: string };
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -221,6 +222,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
