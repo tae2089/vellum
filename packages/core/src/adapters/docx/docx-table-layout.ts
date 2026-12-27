@@ -173,10 +173,17 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
     let colIdx = table.rowGridBefore?.[rIdx] ?? 0;
     const cells = row.map((cell) => {
       const colStart = colIdx;
-      const spanW = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0) - gap;
-      const startX = baseStartX + gap / 2 + colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      const gridWidth = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
+      const spanW = gridWidth - gap;
+      const offset = colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      // Mirror the full grid cell, then inset half of the gap on either side.
+      const startX =
+        baseStartX + gap / 2 + (table.bidiVisual ? tableWidth - offset - gridWidth : offset);
       colIdx += cell.colSpan;
-      return buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
+      for (const line of pending.lines) line.tableCell = coordinates;
+      return pending;
     });
     const contentH = Math.max(...cells.map((c) => c.height), 22);
     const rowHeight =

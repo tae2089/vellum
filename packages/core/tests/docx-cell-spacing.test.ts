@@ -16,3 +16,39 @@ test("DOCX cell overrides inherit missing sides and honor explicit zero #2416", 
   expect(parseCellSpacing('<w:tblCellSpacing w:w="100" w:type="dxa"/>')).toBe(5);
   expect(parseCellSpacing('<w:tblCellSpacing w:w="-100" w:type="dxa"/>')).toBeUndefined();
 });
+
+import { layoutDocxTable } from "../src/adapters/docx/docx-table-layout.js";
+
+test("RTL layout mirrors the grid before applying cell spacing #2416", () => {
+  const boxes: number[][] = [];
+  layoutDocxTable(
+    {
+      kind: "table",
+      colWidths: [100, 200],
+      cellSpacing: 10,
+      bidiVisual: true,
+      rows: [
+        [
+          { colSpan: 1, paragraphs: [] },
+          { colSpan: 1, paragraphs: [] },
+        ],
+      ],
+    },
+    {
+      startX: 20,
+      contentWidth: 400,
+      marginTop: 10,
+      bottomLimit: 500,
+      getY: () => 10,
+      setY: () => {},
+      newPage: () => {},
+      pushCell: (c) => boxes.push([c.x, c.width]),
+      recordLines: () => {},
+      layoutParagraph: () => ({ lines: [], totalHeight: 0 }),
+    },
+  );
+  expect(boxes).toEqual([
+    [225, 90],
+    [25, 190],
+  ]);
+});

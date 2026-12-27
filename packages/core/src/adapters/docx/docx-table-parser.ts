@@ -24,7 +24,13 @@ import type {
   DocxTableStyleDef,
   DocxTableStyleRegion,
 } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks, normalizeHexColor, parseAlign } from "./docx-xml.js";
+import {
+  getXmlAttr,
+  matchTagBlocks,
+  normalizeHexColor,
+  parseAlign,
+  resolveToggle,
+} from "./docx-xml.js";
 
 function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
   return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
@@ -345,6 +351,7 @@ export function parseDocxTable(
   const tblBorders = rawToDocxTableBorders(rawTblBorders);
   return {
     kind: "table",
+    bidiVisual: resolveToggle(tblPr, "w:bidiVisual"),
     colWidths,
     rows,
     ...(styleId ? { styleId } : {}),
