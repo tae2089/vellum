@@ -1,5 +1,5 @@
 import type { LayoutLine } from "./docx-layout.js";
-import { hexToRgb01 } from "./docx-pdf-draw.js";
+import { hexToRgb01, selectAsciiPdfFont } from "./docx-pdf-draw.js";
 import {
   type EmbeddedTtfMetrics,
   encodeTextWithTtf,
@@ -14,26 +14,84 @@ export interface PdfExportCtx {
   rasterCounter: number;
   pageXObjects: string[];
   addStreamObj: (dict: string, data: Uint8Array) => number;
+  flattenExternalLinks?: boolean;
+  onBeforeSubstitute?: (ch: string) => void;
 }
 
-export function isSupportedPdfCodePoint(cp: number): boolean {
-  return (
-    (cp >= 0x20 && cp <= 0x7e) ||
-    (cp >= 0xa0 && cp <= 0xff) ||
-    (cp >= 0x0370 && cp <= 0x03ff) ||
-    (cp >= 0x1100 && cp <= 0x11ff) ||
-    (cp >= 0x2000 && cp <= 0x206f) ||
-    (cp >= 0x20a0 && cp <= 0x20cf) ||
-    (cp >= 0x2150 && cp <= 0x21ff) ||
-    (cp >= 0x2200 && cp <= 0x22ff) ||
-    (cp >= 0x2460 && cp <= 0x26ff) ||
-    (cp >= 0x3000 && cp <= 0x303f) ||
-    (cp >= 0x3130 && cp <= 0x318f) ||
-    (cp >= 0x3300 && cp <= 0x33ff) ||
-    (cp >= 0x4e00 && cp <= 0x9fff) ||
-    (cp >= 0xac00 && cp <= 0xd7af) ||
-    (cp >= 0xff00 && cp <= 0xffef)
-  );
+/** Adobe Core 14 Helvetica advance widths (1/1000 em) for printable ASCII 0x20..0x7E (#1548). */
+const HELVETICA_WIDTHS: readonly number[] = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/** Adobe Core 14 Helvetica-Bold advance widths (1/1000 em) for printable ASCII 0x20..0x7E (#1548). */
+const HELVETICA_BOLD_WIDTHS: readonly number[] = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+  611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+  278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+
+/** Exact PDF advance width for Type 1 `/Helvetica` or `/Helvetica-Bold` ASCII output (#1548). */
+export function measurePdfAsciiWidth(text: string, bold: boolean, fontSize: number): number {
+  const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    units += code >= 0x20 && code <= 0x7e ? (table[code - 0x20] ?? 556) : 556;
+  }
+  return (units / 1000) * fontSize;
+}
+
+/** Exact PDF advance width for non-ASCII text rendered with an embedded TrueType font (#1548). */
+export function measureTtfTextWidth(
+  text: string,
+  metrics: EmbeddedTtfMetrics,
+  fontSize: number,
+): number {
+  const fallbackGid = metrics.cmap.get(0x3f) ?? 0;
+  let units = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0x3f;
+    const gid = metrics.cmap.get(cp) ?? fallbackGid;
+    units += metrics.getAdvanceWidth1000(gid);
+  }
+  return (units / 1000) * fontSize;
+}
+
+const FALLBACK_PDF_RANGES: readonly (readonly [number, number])[] = [
+  [0xa0, 0xff],
+  [0x0370, 0x03ff],
+  [0x1100, 0x11ff],
+  [0x2000, 0x206f],
+  [0x20a0, 0x20cf],
+  [0x2150, 0x21ff],
+  [0x2200, 0x22ff],
+  [0x2460, 0x26ff],
+  [0x3000, 0x303f],
+  [0x3130, 0x318f],
+  [0x3300, 0x33ff],
+  [0x4e00, 0x9fff],
+  [0xac00, 0xd7af],
+  [0xff00, 0xffef],
+];
+
+/** Checks whether a Unicode code point can be rendered without `?` substitution (#1462). */
+export function isSupportedPdfCodePoint(
+  cp: number,
+  ttf?: EmbeddedTtfMetrics | null,
+  allowAllPrintableUnicode = false,
+): boolean {
+  if (cp >= 0x20 && cp <= 0x7e) return true;
+  if (ttf) return ttf.cmap.has(cp);
+  if (allowAllPrintableUnicode) {
+    return cp >= 0xa0 && !(cp >= 0xd800 && cp <= 0xdfff) && cp <= 0x10ffff;
+  }
+  return FALLBACK_PDF_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi);
 }
 
 export function pdfEscapeAscii(input: string): string {
@@ -53,13 +111,25 @@ export function pdfHexUtf16Be(input: string, withBom: boolean): string {
   return `<${hex}>`;
 }
 
-export function sanitizePdfText(raw: string, missingChars?: Set<string>): string {
+export interface SanitizePdfTextOptions {
+  allowAllPrintableUnicode?: boolean;
+  onBeforeSubstitute?: (ch: string) => void;
+}
+
+export function sanitizePdfText(
+  raw: string,
+  missingChars?: Set<string>,
+  ttf?: EmbeddedTtfMetrics | null,
+  options?: SanitizePdfTextOptions,
+): string {
   const clean = raw.replaceAll("\t", "    ").replace(/[\r\n]/g, "");
   let out = "";
   for (const ch of clean) {
     const cp = ch.codePointAt(0) ?? 0;
-    if (isSupportedPdfCodePoint(cp)) out += ch;
-    else {
+    if (isSupportedPdfCodePoint(cp, ttf, options?.allowAllPrintableUnicode)) {
+      out += ch;
+    } else {
+      options?.onBeforeSubstitute?.(ch);
       missingChars?.add(ch);
       out += "?";
     }
@@ -71,7 +141,10 @@ export function encodePdfTextRun(
   raw: string,
   ctx?: PdfExportCtx,
 ): { font: "/F1" | "/F2"; literal: string } {
-  const clean = sanitizePdfText(raw, ctx?.missingChars);
+  const clean = sanitizePdfText(raw, ctx?.missingChars, ctx?.ttf, {
+    allowAllPrintableUnicode: ctx?.useCanvasRaster,
+    onBeforeSubstitute: ctx?.onBeforeSubstitute,
+  });
   let asciiOnly = true;
   for (const ch of clean) {
     if ((ch.codePointAt(0) ?? 0) > 0x7e) {
@@ -83,7 +156,13 @@ export function encodePdfTextRun(
   if (ctx?.ttf) {
     return {
       font: "/F2",
-      literal: encodeTextWithTtf(clean, ctx.ttf, ctx.gidToUnicode, ctx.missingChars),
+      literal: encodeTextWithTtf(
+        clean,
+        ctx.ttf,
+        ctx.gidToUnicode,
+        ctx.missingChars,
+        ctx.onBeforeSubstitute,
+      ),
     };
   }
   return { font: "/F2", literal: pdfHexUtf16Be(clean, false) };
@@ -92,8 +171,10 @@ export function encodePdfTextRun(
 export function splitMixedRunChunks(
   raw: string,
   missingChars?: Set<string>,
+  ttf?: EmbeddedTtfMetrics | null,
+  options?: SanitizePdfTextOptions,
 ): Array<{ text: string; ascii: boolean }> {
-  const clean = sanitizePdfText(raw, missingChars);
+  const clean = sanitizePdfText(raw, missingChars, ttf, options);
   const chunks: Array<{ text: string; ascii: boolean }> = [];
   for (const ch of clean) {
     const ascii = (ch.codePointAt(0) ?? 0) <= 0x7e;
@@ -104,6 +185,7 @@ export function splitMixedRunChunks(
   return chunks;
 }
 
+/** Emits a non-ASCII PDF text chunk and returns its actual rendered advance width in points. */
 export function emitNonAsciiPdfChunk(
   cmds: string[],
   chunkText: string,
@@ -113,15 +195,21 @@ export function emitNonAsciiPdfChunk(
   effSize: number,
   colorHex: string,
   ctx: PdfExportCtx,
-): void {
+): number {
   const [r, g, b] = hexToRgb01(colorHex);
   if (ctx.ttf) {
-    const literal = encodeTextWithTtf(chunkText, ctx.ttf, ctx.gidToUnicode, ctx.missingChars);
+    const literal = encodeTextWithTtf(
+      chunkText,
+      ctx.ttf,
+      ctx.gidToUnicode,
+      ctx.missingChars,
+      ctx.onBeforeSubstitute,
+    );
     const boldCjk = run.style.bold;
     cmds.push(
       `BT /F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${literal} Tj${boldCjk ? " 0 Tr" : ""} ET`,
     );
-    return;
+    return measureTtfTextWidth(chunkText, ctx.ttf, effSize);
   }
   if (ctx.useCanvasRaster) {
     const name = `Gl${ctx.rasterCounter++}`;
@@ -134,12 +222,63 @@ export function emitNonAsciiPdfChunk(
       cmds.push(
         `BT /F2 ${effSize.toFixed(1)} Tf 3 Tr 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${pdfHexUtf16Be(chunkText, false)} Tj 0 Tr ET`,
       );
-      return;
+      return raster.advancePt;
     }
   }
   const boldCjk = run.style.bold;
   cmds.push(
     `BT /F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${pdfHexUtf16Be(chunkText, false)} Tj${boldCjk ? " 0 Tr" : ""} ET`,
+  );
+  // Fallback `/HYGoThic-Medium` uses `/DW 1000` (1.0 em per code point).
+  return [...chunkText].length * effSize;
+}
+
+/**
+ * Emits a mixed ASCII/non-ASCII PDF run, advancing `cursorX` by the actual PDF output width
+ * and whitespace width of every preceding segment (#1462, #1548). Returns total rendered width.
+ */
+export function emitMixedPdfText(
+  cmds: string[],
+  raw: string,
+  run: LayoutLine["runs"][number],
+  startX: number,
+  y: number,
+  effSize: number,
+  colorHex: string,
+  ctx: PdfExportCtx,
+): number {
+  const [r, g, b] = hexToRgb01(colorHex);
+  const asciiFont = selectAsciiPdfFont(run.style);
+  const chunks = splitMixedRunChunks(raw, ctx.missingChars, ctx.ttf, {
+    allowAllPrintableUnicode: ctx.useCanvasRaster,
+    onBeforeSubstitute: ctx.onBeforeSubstitute,
+  });
+  let cursorX = startX;
+  for (const chunk of chunks) {
+    if (chunk.ascii) {
+      cmds.push(
+        `BT ${asciiFont} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEscapeAscii(chunk.text)}) Tj ET`,
+      );
+      cursorX += measurePdfAsciiWidth(chunk.text, run.style.bold, effSize);
+    } else {
+      cursorX += emitNonAsciiPdfChunk(cmds, chunk.text, run, cursorX, y, effSize, colorHex, ctx);
+    }
+  }
+  return cursorX - startX;
+}
+
+export function buildFallbackCjkFontPdf(
+  addTextObj: (content: string) => number,
+  encoder: TextEncoder,
+): Uint8Array {
+  const descId = addTextObj(
+    "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
+  );
+  const cidId = addTextObj(
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor ${descId} 0 R /DW 1000 >>`,
+  );
+  return encoder.encode(
+    `<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [${cidId} 0 R] >>`,
   );
 }
 

@@ -1,11 +1,5 @@
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
-import {
-  type DocxLayoutPage,
-  estimateTextWidth,
-  type LayoutCell,
-  type LayoutLine,
-  type LayoutShape,
-} from "./docx-layout.js";
+import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
   drawChartCmdsPdf,
@@ -17,13 +11,13 @@ import {
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
 import { collectEmbeddedImages } from "./docx-pdf-images.js";
 import {
-  emitNonAsciiPdfChunk,
+  buildFallbackCjkFontPdf,
+  emitMixedPdfText,
   encodePdfTextRun,
   type PdfExportCtx,
   pdfEscapeAscii,
   pdfHexUtf16Be,
   serializePdfObjects,
-  splitMixedRunChunks,
 } from "./docx-pdf-text.js";
 import { isVerticalTextDirection, pushCellBordersPdf } from "./docx-table-borders.js";
 import type { DocxParsedDocument, DocxRunStyle } from "./docx-types.js";
@@ -34,6 +28,14 @@ export interface DocxPdfExportOptions {
   fontBytes?: Uint8Array;
   /** Maximum cumulative decoded image bytes allowed for this export (#1709). */
   maxTotalImageDecodedBytes?: number;
+  /**
+   * Opt-in: export external hyperlinks as plain text without emitting PDF `/URI` link
+   * annotations (#1254). Default `false` preserves default output and source DOCX.
+   * Display text, line wrapping, and page layout are preserved.
+   *
+   * Note: URLs written literally inside the visible display text itself remain visible.
+   */
+  flattenExternalLinks?: boolean;
 }
 
 function emitStyledPdfRun(
@@ -42,26 +44,25 @@ function emitStyledPdfRun(
   rx: number,
   y: number,
   ctx: PdfExportCtx,
-): void {
-  const isLink = Boolean(run.hyperlink);
+): number {
+  const isLink = Boolean(run.hyperlink) && !ctx.flattenExternalLinks;
   const colorHex = isLink ? "#2563eb" : run.style.color;
-  drawRunDecorationsPdf(cmds, rx, y, run.width, run.style, isLink, pdfEscapeAscii);
-  const [r, g, b] = hexToRgb01(colorHex);
-  const asciiFont = selectAsciiPdfFont(run.style);
   const effSize = getEffectiveFontSize(run.style);
   const vy = y + getVertAlignPdfOffset(run.style);
   const display = getRunDisplayText(run.text, run.style);
-  let cursorX = rx;
-  for (const chunk of splitMixedRunChunks(display, ctx.missingChars)) {
-    if (chunk.ascii) {
-      cmds.push(
-        `BT ${asciiFont} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${vy.toFixed(2)} Tm (${pdfEscapeAscii(chunk.text)}) Tj ET`,
-      );
-    } else {
-      emitNonAsciiPdfChunk(cmds, chunk.text, run, cursorX, vy, effSize, colorHex, ctx);
-    }
-    cursorX += estimateTextWidth(chunk.text, run.style);
-  }
+  const runCmds: string[] = [];
+  const actualWidth = emitMixedPdfText(runCmds, display, run, rx, vy, effSize, colorHex, ctx);
+  drawRunDecorationsPdf(
+    cmds,
+    rx,
+    y,
+    Math.max(run.width, actualWidth),
+    run.style,
+    isLink,
+    pdfEscapeAscii,
+  );
+  cmds.push(...runCmds);
+  return actualWidth;
 }
 
 function emitSimplePdfText(
@@ -73,7 +74,6 @@ function emitSimplePdfText(
   colorHex: string,
   ctx: PdfExportCtx,
 ): void {
-  const [r, g, b] = hexToRgb01(colorHex);
   const style: DocxRunStyle = {
     bold: false,
     italic: false,
@@ -84,18 +84,8 @@ function emitSimplePdfText(
     highlight: null,
     fontFamily: "sans-serif",
   };
-  let cursorX = x;
-  for (const chunk of splitMixedRunChunks(raw, ctx.missingChars)) {
-    if (chunk.ascii) {
-      cmds.push(
-        `BT /F1 ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEscapeAscii(chunk.text)}) Tj ET`,
-      );
-    } else {
-      const synRun = { text: chunk.text, x: 0, width: 0, style };
-      emitNonAsciiPdfChunk(cmds, chunk.text, synRun, cursorX, y, fontSize, colorHex, ctx);
-    }
-    cursorX += estimateTextWidth(chunk.text, style);
-  }
+  const synRun = { text: raw, x: 0, width: 0, style };
+  emitMixedPdfText(cmds, raw, synRun, x, y, fontSize, colorHex, ctx);
 }
 
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfExportCtx): void {
@@ -105,8 +95,19 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfE
     const my = pageH - line.y - fontSize;
     emitSimplePdfText(cmds, line.listMarker, mx, my, fontSize, "#000000", ctx);
   }
+  let prevLayoutEndX: number | undefined;
+  let prevPdfEndX: number | undefined;
   for (const run of line.runs) {
-    emitStyledPdfRun(cmds, run, line.x + run.x, pageH - line.y - run.style.fontSize, ctx);
+    const layoutRx = line.x + run.x;
+    const rx =
+      prevLayoutEndX !== undefined &&
+      prevPdfEndX !== undefined &&
+      Math.abs(layoutRx - prevLayoutEndX) < 0.05
+        ? Math.max(layoutRx, prevPdfEndX)
+        : layoutRx;
+    const drawnW = emitStyledPdfRun(cmds, run, rx, pageH - line.y - run.style.fontSize, ctx);
+    prevLayoutEndX = layoutRx + run.width;
+    prevPdfEndX = rx + drawnW;
   }
 }
 
@@ -220,7 +221,13 @@ function buildPageStream(
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height, ctx);
   for (const ch of page.charts ?? []) {
-    drawChartCmdsPdf(cmds, ch, page.height, (raw) => encodePdfTextRun(raw, ctx));
+    drawChartCmdsPdf(
+      cmds,
+      ch,
+      page.height,
+      (raw) => encodePdfTextRun(raw, ctx),
+      (msg) => pushUniqueDocWarning(doc, msg),
+    );
   }
   for (const img of page.images) {
     const y = page.height - img.y - img.height;
@@ -257,18 +264,6 @@ function pushUniqueDocWarning(doc: DocxParsedDocument, msg: string): void {
   if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
 }
 
-function buildFallbackCjkFont(addTextObj: (content: string) => number): Uint8Array {
-  const descId = addTextObj(
-    "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
-  );
-  const cidId = addTextObj(
-    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor ${descId} 0 R /DW 1000 >>`,
-  );
-  return encoder.encode(
-    `<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [${cidId} 0 R] >>`,
-  );
-}
-
 function buildPageObjectForExport(
   page: DocxLayoutPage,
   doc: DocxParsedDocument,
@@ -290,13 +285,15 @@ function buildPageObjectForExport(
   }
   const streamBytes = encoder.encode(buildPageStream(page, doc, totalPages, pageImgNames, ctx));
   const contentId = ctx.addStreamObj(`<< /Length ${streamBytes.byteLength} >>`, streamBytes);
-  const annotIds = page.links
-    .filter((l) => Boolean(l.uri))
-    .map((l) =>
-      addTextObj(
-        `<< /Type /Annot /Subtype /Link /Rect [${(l.rect.left * page.width).toFixed(2)} ${(page.height - (l.rect.top + l.rect.height) * page.height).toFixed(2)} ${((l.rect.left + l.rect.width) * page.width).toFixed(2)} ${(page.height - l.rect.top * page.height).toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI (${pdfEscapeAscii(l.uri ?? "")}) >> >>`,
-      ),
-    );
+  const annotIds = ctx.flattenExternalLinks
+    ? []
+    : page.links
+        .filter((l) => Boolean(l.uri))
+        .map((l) =>
+          addTextObj(
+            `<< /Type /Annot /Subtype /Link /Rect [${(l.rect.left * page.width).toFixed(2)} ${(page.height - (l.rect.top + l.rect.height) * page.height).toFixed(2)} ${((l.rect.left + l.rect.width) * page.width).toFixed(2)} ${(page.height - l.rect.top * page.height).toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI (${pdfEscapeAscii(l.uri ?? "")}) >> >>`,
+          ),
+        );
   const allX = [...xRefs, ...ctx.pageXObjects];
   const xObj = allX.length > 0 ? ` /XObject << ${allX.join(" ")} >>` : "";
   const annots =
@@ -333,6 +330,7 @@ export async function exportDocxLayoutToPdf(
   const f1IId = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>");
   const f1BIId = addTextObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique >>");
   const ttf = options?.fontBytes ? parseTrueTypeMetrics(options.fontBytes) : null;
+  let warnedMissing = false;
   const ctx: PdfExportCtx = {
     ttf,
     gidToUnicode: new Map(),
@@ -341,6 +339,15 @@ export async function exportDocxLayoutToPdf(
     rasterCounter: 1,
     pageXObjects: [],
     addStreamObj,
+    flattenExternalLinks: Boolean(options?.flattenExternalLinks),
+    onBeforeSubstitute: () => {
+      if (warnedMissing) return;
+      warnedMissing = true;
+      pushUniqueDocWarning(
+        doc,
+        "PDF export: unrenderable character(s) will be substituted with '?'.",
+      );
+    },
   };
   const f2PlaceholderIdx = addTextObj("") - 1;
   const f2Id = f2PlaceholderIdx + 1;
@@ -368,7 +375,7 @@ export async function exportDocxLayoutToPdf(
     if (!ctx.useCanvasRaster) {
       pushUniqueDocWarning(doc, "PDF export: no embedded CJK font available for non-ASCII text.");
     }
-    objects[f2PlaceholderIdx] = buildFallbackCjkFont(addTextObj);
+    objects[f2PlaceholderIdx] = buildFallbackCjkFontPdf(addTextObj, encoder);
   }
   if (ctx.missingChars.size > 0) {
     pushUniqueDocWarning(
