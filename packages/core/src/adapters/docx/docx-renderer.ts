@@ -1,7 +1,8 @@
 import type { RenderOptions } from "../../types.js";
+import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
-import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
@@ -187,19 +188,6 @@ function drawHeaderFooter(
     );
   }
 }
-async function getCachedBitmap(
-  mediaPath: string,
-  doc: DocxParsedDocument,
-  bitmapCache: Map<string, ImageBitmap | null>,
-): Promise<ImageBitmap | null> {
-  const { bitmap } = await decodeOfficeImageBitmap(
-    mediaPath,
-    doc.media.get(mediaPath),
-    bitmapCache,
-  );
-  return bitmap;
-}
-
 function drawShape(ctx: CanvasRenderingContext2D, shape: DocxLayoutPage["shapes"][number]): void {
   ctx.save();
   ctx.beginPath();
@@ -272,36 +260,34 @@ export async function renderDocxPageToCanvas(
   options: RenderOptions,
   bitmapCache: Map<string, ImageBitmap | null>,
   fontOptions?: DocxFontRenderOptions,
+  onWarning?: (warning: string) => void,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const rotation = options.rotation ?? 0;
-  const swapped = rotation === 90 || rotation === 270;
-  const cssWidth = Math.max(1, Math.round((swapped ? page.height : page.width) * options.scale));
-  const cssHeight = Math.max(1, Math.round((swapped ? page.width : page.height) * options.scale));
-
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
-  canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-  canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+  const renderSize = applyCanvasRenderSize(
+    canvas,
+    resolveCanvasRenderSize(page.width, page.height, options.scale, dpr, rotation, "DOCX"),
+  );
+  if (renderSize.warning) onWarning?.(renderSize.warning);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const bitmaps = await Promise.all(
-    page.images.map(async (img) => ({
-      img,
-      bitmap: await getCachedBitmap(img.mediaPath, doc, bitmapCache),
-    })),
+  const batch = await decodeOfficeImagesBatch(
+    page.images.map((img) => img.mediaPath),
+    (path) => doc.media.get(path),
+    bitmapCache,
   );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
+  for (const w of batch.warnings) onWarning?.(w);
 
   ctx.save();
   ctx.fillStyle = doc.pageBackground ?? "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(options.scale * dpr, options.scale * dpr);
+  ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-page.width / 2, -page.height / 2);
   ctx.textBaseline = "top";
 
@@ -320,11 +306,20 @@ export async function renderDocxPageToCanvas(
     ctx.stroke();
   }
 
-  for (const { img, bitmap } of bitmaps) {
+  for (const img of page.images) {
+    const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
     if (bitmap) {
       ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
     } else {
-      drawMissingImagePlaceholder(ctx, img.x, img.y, img.width, img.height, img.mediaPath);
+      drawMissingImagePlaceholder(
+        ctx,
+        img.x,
+        img.y,
+        img.width,
+        img.height,
+        img.mediaPath,
+        batch.reasons.get(img.mediaPath),
+      );
     }
   }
   ctx.restore();

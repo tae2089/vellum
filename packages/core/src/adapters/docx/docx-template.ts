@@ -1,10 +1,26 @@
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import { buildStoredZip, type StoredZipFile } from "./docx-serializer.js";
 import {
+  type BalancedBlock,
   type DocxTemplateFieldAllowlist,
+  findNextTableRow,
   findNextTemplateBlock,
   pickDocxTemplateData,
+  type RowEachLoop,
+  scanRowEachLoop,
+  type TableRowSpan,
 } from "./docx-template-blocks.js";
+import {
+  classifyTemplatePart,
+  type DocxTemplateUnfilledItem,
+  encodeMultilineForXml,
+  finalizeUnfilled,
+  type RenderState,
+  recordUnfilled,
+  stitchSplitRuns,
+  trackInTextNode,
+  type UnfilledAccum,
+} from "./docx-template-render-utils.js";
 import {
   createMissingFieldsError,
   type DocxTemplateMissingItem,
@@ -14,27 +30,43 @@ import {
   validateDocxTemplateArchive,
   validateDocxTemplateParts,
 } from "./docx-template-validate.js";
-import { decodeXml, escapeXml } from "./docx-xml-utils.js";
 
 export {
   type DocxTemplateFieldAllowlist,
   type DocxTemplateMissingItem,
   type DocxTemplatePartKind,
   type DocxTemplateRequiredSpec,
+  type DocxTemplateUnfilledItem,
   type DocxTemplateValidationResult,
   pickDocxTemplateData,
+  stitchSplitRuns,
   validateDocxTemplateParts,
 };
 
-/** Optional settings for `renderDocxTemplate` (validation is strictly opt-in, #1255). */
+export interface DocxTemplateXmlRenderResult {
+  xml: string;
+  unfilled: DocxTemplateUnfilledItem[];
+  warnings: string[];
+}
+
+export interface DocxTemplateRenderResult {
+  bytes: Uint8Array;
+  unfilled: DocxTemplateUnfilledItem[];
+  warnings: string[];
+}
+
+/** Optional settings for `renderDocxTemplate` (validation and reporting are opt-in, #1255, #1471). */
 export interface RenderDocxTemplateOptions {
   requiredFields?: readonly DocxTemplateRequiredSpec[];
   blockOnMissing?: boolean;
   onValidation?: (result: DocxTemplateValidationResult) => void;
+  onUnfilled?: (unfilled: DocxTemplateUnfilledItem[], warnings: string[]) => void;
 }
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
+const PLACEHOLDER_RE = /\{\{\s*([^#/\s}][^}]*)\}\}/g;
+const TEMPLATE_XML_PART_RE = /^word\/(?:document|header\d*|footer\d*)\.xml$/i;
 
 export type DocxTemplateValue =
   | string
@@ -72,22 +104,28 @@ function resolveFromObj(
   return { found: true, value: cur };
 }
 
-function lookupPath(scopes: readonly TemplateScope[], rawPath: string): DocxTemplateValue {
+function lookupPathResult(
+  scopes: readonly TemplateScope[],
+  rawPath: string,
+): { found: boolean; value: DocxTemplateValue } {
   const path = rawPath.trim();
-  if (path === "this" || path === ".") return scopes[scopes.length - 1]?.value;
-  if (path === "@index") return scopes[scopes.length - 1]?.index;
-  if (path === "@number") {
+  if (path === "this" || path === ".") {
+    const top = scopes[scopes.length - 1];
+    return top ? { found: true, value: top.value } : { found: false, value: undefined };
+  }
+  if (path === "@index" || path === "@number") {
     const idx = scopes[scopes.length - 1]?.index;
-    return idx !== undefined ? idx + 1 : undefined;
+    if (idx === undefined) return { found: false, value: undefined };
+    return { found: true, value: path === "@index" ? idx : idx + 1 };
   }
   const parts = path.split(".").filter(Boolean);
   for (let i = scopes.length - 1; i >= 0; i--) {
     const s = scopes[i];
     if (!s) continue;
     const res = resolveFromObj(s.value, parts);
-    if (res.found) return res.value;
+    if (res.found) return res;
   }
-  return undefined;
+  return { found: false, value: undefined };
 }
 
 function formatValue(v: DocxTemplateValue): string {
@@ -96,190 +134,154 @@ function formatValue(v: DocxTemplateValue): string {
   return "";
 }
 
-interface TextNodeSpan {
-  innerStart: number;
-  innerEnd: number;
-  text: string;
-}
-
-function collectTextNodes(paragraphInner: string): TextNodeSpan[] {
-  const nodes: TextNodeSpan[] = [];
-  const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
-  let m = re.exec(paragraphInner);
-  while (m) {
-    const full = m[0];
-    nodes.push({
-      innerStart: m.index + full.indexOf(">") + 1,
-      innerEnd: m.index + full.lastIndexOf("</w:t>"),
-      text: decodeXml(m[1] ?? ""),
-    });
-    m = re.exec(paragraphInner);
-  }
-  return nodes;
-}
-
-function findNodeIndex(
-  offsets: readonly number[],
-  nodes: readonly { text: string }[],
-  pos: number,
-): number {
-  for (let i = 0; i < nodes.length; i++) {
-    const start = offsets[i] ?? 0;
-    const len = nodes[i]?.text.length ?? 0;
-    if (pos >= start && pos < start + len) return i;
-  }
-  return -1;
-}
-
-function distributePlainRange(
-  joined: string,
-  from: number,
-  to: number,
-  offsets: readonly number[],
-  nodes: readonly TextNodeSpan[],
-  buckets: string[][],
-): void {
-  if (to <= from) return;
-  for (let i = 0; i < nodes.length; i++) {
-    const nStart = offsets[i] ?? 0;
-    const nEnd = nStart + (nodes[i]?.text.length ?? 0);
-    const segStart = Math.max(from, nStart);
-    const segEnd = Math.min(to, nEnd);
-    if (segEnd > segStart) {
-      buckets[i]?.push(joined.slice(segStart, segEnd));
-    }
-  }
-}
-
-/**
- * Stitches `{{...}}` placeholders split across adjacent `<w:t>` runs using per-node buckets
- * so multiple placeholders sharing the same middle run never collide (#738, #795).
- */
-function stitchParagraphRuns(paragraphInner: string): string {
-  const nodes = collectTextNodes(paragraphInner);
-  if (nodes.length < 2) return paragraphInner;
-  const offsets: number[] = [];
-  let joined = "";
-  for (const n of nodes) {
-    offsets.push(joined.length);
-    joined += n.text;
-  }
-  if (!joined.includes("{{")) return paragraphInner;
-
-  const buckets: string[][] = nodes.map(() => []);
-  const phRe = /\{\{[\s\S]*?\}\}/g;
+function renderPlaceholders(
+  xml: string,
+  scopes: readonly TemplateScope[],
+  state: RenderState,
+): string {
+  const out: string[] = [];
   let cursor = 0;
-  let sawCrossRun = false;
-  let pm = phRe.exec(joined);
-  while (pm) {
-    const pStart = pm.index;
-    const pEnd = pStart + pm[0].length;
-    distributePlainRange(joined, cursor, pStart, offsets, nodes, buckets);
-    const firstIdx = findNodeIndex(offsets, nodes, pStart);
-    const lastIdx = findNodeIndex(offsets, nodes, Math.max(pStart, pEnd - 1));
-    if (firstIdx >= 0 && lastIdx > firstIdx) sawCrossRun = true;
-    if (firstIdx >= 0) buckets[firstIdx]?.push(pm[0]);
-    cursor = pEnd;
-    pm = phRe.exec(joined);
+  PLACEHOLDER_RE.lastIndex = 0;
+  let m = PLACEHOLDER_RE.exec(xml);
+  while (m?.[1] !== undefined && m.index !== undefined) {
+    const plain = xml.slice(cursor, m.index);
+    out.push(plain);
+    state.inTextNode = trackInTextNode(plain, state.inTextNode);
+    const res = lookupPathResult(scopes, m[1]);
+    if (!res.found || res.value === undefined || res.value === null) {
+      recordUnfilled(state, "placeholder", m[1]);
+    }
+    out.push(encodeMultilineForXml(formatValue(res.value), state.inTextNode));
+    cursor = m.index + m[0].length;
+    m = PLACEHOLDER_RE.exec(xml);
   }
-  if (!sawCrossRun) return paragraphInner;
-  distributePlainRange(joined, cursor, joined.length, offsets, nodes, buckets);
+  const tail = xml.slice(cursor);
+  out.push(tail);
+  state.inTextNode = trackInTextNode(tail, state.inTextNode);
+  return out.join("");
+}
 
-  let out = paragraphInner;
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i];
-    if (!node) continue;
-    out = `${out.slice(0, node.innerStart)}${escapeXml((buckets[i] ?? []).join(""))}${out.slice(node.innerEnd)}`;
+function renderRowLoopXml(
+  openTag: string,
+  rowInner: string,
+  closeTag: string,
+  loop: RowEachLoop,
+  scopes: readonly TemplateScope[],
+  state: RenderState,
+): string {
+  const res = lookupPathResult(scopes, loop.expr);
+  if (!res.found || !Array.isArray(res.value)) {
+    recordUnfilled(state, "each", loop.expr);
+    return "";
   }
-  return out;
+  if (res.value.length === 0) return "";
+  const strippedInner =
+    rowInner.slice(0, loop.openStart) +
+    rowInner.slice(loop.openEnd, loop.closeStart) +
+    rowInner.slice(loop.closeEnd);
+  return res.value
+    .map((item, idx) => {
+      const inner = renderBlockXml(strippedInner, [...scopes, { value: item, index: idx }], state);
+      return `${openTag}${inner}${closeTag}`;
+    })
+    .join("");
 }
 
-/** Stitches `{{...}}` placeholders that Word split across multiple adjacent `<w:r><w:t>` runs (#738, #795). */
-export function stitchSplitRuns(xml: string): string {
-  return xml.replace(/<w:p(\b[^>]*)>([\s\S]*?)<\/w:p>/g, (_m, attrs: string, inner: string) => {
-    return `<w:p${attrs}>${stitchParagraphRuns(inner)}</w:p>`;
-  });
+function renderSingleRow(
+  xml: string,
+  row: TableRowSpan,
+  scopes: readonly TemplateScope[],
+  state: RenderState,
+): string | null {
+  const rowInner = xml.slice(row.openEnd, row.closeStart);
+  const scan = scanRowEachLoop(rowInner);
+  if (scan.status === "unbalanced") return null;
+  const openTag = xml.slice(row.start, row.openEnd);
+  const closeTag = xml.slice(row.closeStart, row.end);
+  if (scan.status === "loop") {
+    return renderRowLoopXml(openTag, rowInner, closeTag, scan.loop, scopes, state);
+  }
+  return `${openTag}${renderBlockXml(rowInner, scopes, state)}${closeTag}`;
 }
 
-function expandTableRowLoops(xml: string, scopes: readonly TemplateScope[]): string {
-  return xml.replace(
-    /<w:tr(\b[^>]*)>([\s\S]*?)<\/w:tr>/g,
-    (full, _attrs: string, inner: string) => {
-      const openMatch = /\{\{#each\s+([^}]+)\}\}/.exec(inner);
-      if (!openMatch?.[1] || !inner.includes("{{/each}}")) return full;
-      const closeIdx = inner.lastIndexOf("{{/each}}");
-      if (closeIdx < openMatch.index) return full;
-      const list = lookupPath(scopes, openMatch[1]);
-      if (!Array.isArray(list) || list.length === 0) return "";
-      const openEnd = openMatch.index + openMatch[0].length;
-      const strippedInner =
-        inner.slice(0, openMatch.index) +
-        inner.slice(openEnd, closeIdx) +
-        inner.slice(closeIdx + "{{/each}}".length);
-      const strippedRow = full.replace(inner, strippedInner);
-      return list
-        .map((item, idx) => renderBlockXml(strippedRow, [...scopes, { value: item, index: idx }]))
-        .join("");
-    },
-  );
-}
-
-function renderPlaceholders(xml: string, scopes: readonly TemplateScope[]): string {
-  return xml.replace(/\{\{([^#/\s}][^}]*)\}\}/g, (_m, path: string) => {
-    return escapeXml(formatValue(lookupPath(scopes, path)));
-  });
+function renderTemplateBlockNode(
+  block: BalancedBlock,
+  scopes: readonly TemplateScope[],
+  state: RenderState,
+): string {
+  const res = lookupPathResult(scopes, block.expr);
+  if (block.kind === "each") {
+    if (!res.found || !Array.isArray(res.value)) {
+      recordUnfilled(state, "each", block.expr);
+      return "";
+    }
+    const parts: string[] = [];
+    for (let idx = 0; idx < res.value.length; idx++) {
+      parts.push(
+        renderBlockXml(block.body, [...scopes, { value: res.value[idx], index: idx }], state),
+      );
+    }
+    return parts.join("");
+  }
+  const chosen = isTruthy(res.value) ? block.body : (block.elseBody ?? "");
+  return renderBlockXml(chosen, scopes, state);
 }
 
 /**
- * Single-pass balanced block renderer supporting nested `{{#each}}`/`{{#if}}` blocks
- * without re-interpolating data strings that contain `{{...}}` (#796, #807).
+ * Single-pass balanced block & table-row renderer supporting scoped nested `{{#each}}`/`{{#if}}`
+ * blocks and table row loops without re-interpolating substituted values (#796, #807, #1351, #1449, #1471).
  */
-function renderBlockXml(xml: string, scopes: readonly TemplateScope[]): string {
+function renderBlockXml(xml: string, scopes: readonly TemplateScope[], state: RenderState): string {
   const out: string[] = [];
   let cursor = 0;
   while (cursor < xml.length) {
-    const next = findNextTemplateBlock(xml, cursor);
-    if (!next) {
-      out.push(renderPlaceholders(xml.slice(cursor), scopes));
+    const nextBlock = findNextTemplateBlock(xml, cursor);
+    const nextRow = findNextTableRow(xml, cursor);
+    if (nextRow && (!nextBlock || nextRow.start < nextBlock.start)) {
+      const renderedRow = renderSingleRow(xml, nextRow, scopes, state);
+      if (renderedRow !== null) {
+        out.push(renderPlaceholders(xml.slice(cursor, nextRow.start), scopes, state), renderedRow);
+        cursor = nextRow.end;
+        continue;
+      }
+    }
+    if (!nextBlock) {
+      out.push(renderPlaceholders(xml.slice(cursor), scopes, state));
       break;
     }
-    out.push(renderPlaceholders(xml.slice(cursor, next.start), scopes));
-    const { block } = next;
-    if (block.kind === "each") {
-      const list = lookupPath(scopes, block.expr);
-      if (Array.isArray(list)) {
-        for (let idx = 0; idx < list.length; idx++) {
-          out.push(renderBlockXml(block.body, [...scopes, { value: list[idx], index: idx }]));
-        }
-      }
-    } else {
-      const chosen = isTruthy(lookupPath(scopes, block.expr)) ? block.body : (block.elseBody ?? "");
-      out.push(renderBlockXml(chosen, scopes));
-    }
-    cursor = block.end;
+    out.push(renderPlaceholders(xml.slice(cursor, nextBlock.start), scopes, state));
+    out.push(renderTemplateBlockNode(nextBlock.block, scopes, state));
+    cursor = nextBlock.block.end;
   }
   return out.join("");
 }
 
-/**
- * Renders a single OOXML template string (`word/document.xml`, headers, footers)
- * with split-run stitching, nested `{{#each}}`/`{{#if}}`, single-pass interpolation, and XML escaping.
- */
-export function renderDocxTemplateXml(xml: string, data: DocxTemplateData): string {
+/** Renders a single OOXML template string and reports unfilled placeholders/loops (#1351, #1449, #1471). */
+export function renderDocxTemplateXmlWithReport(
+  xml: string,
+  data: DocxTemplateData,
+  part?: DocxTemplatePartKind,
+): DocxTemplateXmlRenderResult {
   const stitched = stitchSplitRuns(xml);
-  const scopes: TemplateScope[] = [{ value: data }];
-  const withRows = expandTableRowLoops(stitched, scopes);
-  return renderBlockXml(withRows, scopes);
+  const state: RenderState = { inTextNode: false, part, unfilled: new Map() };
+  const rendered = renderBlockXml(stitched, [{ value: data }], state);
+  return { xml: rendered, ...finalizeUnfilled(state.unfilled) };
 }
 
-const TEMPLATE_XML_PART_RE = /^word\/(?:document|header\d*|footer\d*)\.xml$/i;
+/**
+ * Renders a single OOXML template string (`word/document.xml`, headers, footers)
+ * with split-run stitching, scoped nested loops, single-pass interpolation, `<w:br/>` line breaks, and XML escaping.
+ */
+export function renderDocxTemplateXml(xml: string, data: DocxTemplateData): string {
+  return renderDocxTemplateXmlWithReport(xml, data).xml;
+}
 
-/** Generates a filled `.docx` archive from a template DOCX and structured JSON data (#738, #1255). */
-export async function renderDocxTemplate(
+/** Generates a filled `.docx` archive along with unfilled placeholder/loop diagnostics (#1471). */
+export async function renderDocxTemplateWithReport(
   templateDocxBytes: Uint8Array,
   data: DocxTemplateData,
   options?: RenderDocxTemplateOptions,
-): Promise<Uint8Array> {
+): Promise<DocxTemplateRenderResult> {
   if (options?.requiredFields && options.requiredFields.length > 0) {
     const result = await validateDocxTemplateArchive(
       templateDocxBytes,
@@ -295,18 +297,33 @@ export async function renderDocxTemplate(
   const entries = listZipEntries(templateDocxBytes);
   const budget = createZipReadBudget();
   const rebuilt: StoredZipFile[] = [];
+  const mergedUnfilled = new Map<string, UnfilledAccum>();
 
   for (const entry of entries) {
     const raw = await readZipEntryBytes(templateDocxBytes, entry, { budget });
     if (TEMPLATE_XML_PART_RE.test(entry.name)) {
-      const rendered = renderDocxTemplateXml(utf8Dec.decode(raw), data);
+      const part = classifyTemplatePart(entry.name);
+      const stitched = stitchSplitRuns(utf8Dec.decode(raw));
+      const state: RenderState = { inTextNode: false, part, unfilled: mergedUnfilled };
+      const rendered = renderBlockXml(stitched, [{ value: data }], state);
       rebuilt.push({ name: entry.name, data: utf8Enc.encode(rendered) });
     } else {
       rebuilt.push({ name: entry.name, data: raw });
     }
   }
 
-  return buildStoredZip(rebuilt);
+  const report = finalizeUnfilled(mergedUnfilled);
+  options?.onUnfilled?.(report.unfilled, report.warnings);
+  return { bytes: buildStoredZip(rebuilt), ...report };
+}
+
+/** Generates a filled `.docx` archive from a template DOCX and structured JSON data (#738, #1255). */
+export async function renderDocxTemplate(
+  templateDocxBytes: Uint8Array,
+  data: DocxTemplateData,
+  options?: RenderDocxTemplateOptions,
+): Promise<Uint8Array> {
+  return (await renderDocxTemplateWithReport(templateDocxBytes, data, options)).bytes;
 }
 
 /** Validates host-specified required fields in a DOCX template archive without generating output (#1255). */

@@ -107,8 +107,8 @@ export interface ViewerShellHost extends ViewerToolsState {
   handleAnnotPointerEnd: (cancelled?: boolean) => void;
   onJumpToAnnotation: (annot: Annotation) => void;
   onAddWatermark: () => void;
-  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;
-  onSubmitReply: (parentId: string, contents: string) => void;
+  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => unknown;
+  onSubmitReply: (parentId: string, contents: string) => unknown;
   requestUpdate: () => void;
 }
 

@@ -14,6 +14,7 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { parsePptxOffThread } from "../../worker/office-worker-client.js";
+import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
@@ -37,6 +38,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private slideLinks: PageLink[][] = [];
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
+  private documentInfo?: DocumentInfo;
   private readonly loads = new OfficeDocumentLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
@@ -75,22 +77,27 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       const slideLinks = pres.slides.map((slide) =>
         buildPptxSlideLinks(slide, pres.slideWidthPt, pres.slideHeightPt, mappedFont),
       );
+      const clampedPages = clampDocumentPages(
+        pres.slides.map((_, pageIndex) => ({
+          pageIndex,
+          width: pres.slideWidthPt,
+          height: pres.slideHeightPt,
+          rotation: 0 as const,
+        })),
+        "PPTX",
+      );
+      const mergedWarnings = [...(pres.warnings ?? []), ...clampedPages.warnings];
       const info: DocumentInfo = {
         title: pres.title,
         mimeType: PPTX_MIME,
         pageCount: pres.slides.length,
-        pages: pres.slides.map((_, pageIndex) => ({
-          pageIndex,
-          width: pres.slideWidthPt,
-          height: pres.slideHeightPt,
-          rotation: 0,
-        })),
+        pages: clampedPages.pages,
         outline: pres.slides.map((slide, pageIndex) => ({
           title: slide.title,
           pageIndex,
           children: [],
         })),
-        ...(pres.warnings?.length ? { warnings: pres.warnings } : {}),
+        ...(mergedWarnings.length ? { warnings: mergedWarnings } : {}),
       };
       appendFontWarnings(info, fontWarnings);
       commit(() => {
@@ -101,6 +108,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
         this.slideTexts = slideTexts;
         this.slideLinks = slideLinks;
         this.mappedFont = mappedFont;
+        this.documentInfo = info;
       });
       return info;
     } catch (error) {
@@ -127,6 +135,10 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       options,
       this.bitmapCache,
       this.mappedFont,
+      (warning) => {
+        if (!this.documentInfo || this.documentInfo.warnings?.includes(warning)) return;
+        this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), warning];
+      },
     );
   }
 
@@ -169,5 +181,6 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     this.slideTexts = [];
     this.slideLinks = [];
     this.mappedFont = undefined;
+    this.documentInfo = undefined;
   }
 }

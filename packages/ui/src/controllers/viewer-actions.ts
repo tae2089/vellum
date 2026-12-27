@@ -11,6 +11,7 @@ import {
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
+import { createReviewMutationHandlers } from "../components/annotation-review-actions.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
@@ -389,10 +390,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       const text = ctx.annotations.noteText.trim() || "CONFIDENTIAL";
       ctx.emitMutation(ctx.annotations.addWatermark(ctx.getEngine(), pageIdx, text));
     },
-    onSetAnnotationStatus: (id, status) =>
-      ctx.emitMutation(ctx.annotations.setAnnotationStatus(ctx.getEngine(), id, status)),
-    onSubmitReply: (parentId, contents) =>
-      ctx.emitMutation(ctx.annotations.replyToAnnotation(ctx.getEngine(), parentId, contents)),
+    ...createReviewMutationHandlers(ctx.emitMutation, ctx.annotations, ctx.getEngine),
     requestUpdate: ctx.requestUpdate,
   };
 }

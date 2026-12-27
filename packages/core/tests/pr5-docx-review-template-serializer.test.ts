@@ -224,7 +224,8 @@ describe("PR 5 — DOCX review, template, serializer & allowlist", () => {
   it("#929 sanitizes illegal XML 1.0 control chars and turns \\v into newline", () => {
     const dirty = "A\vB\fC\x01D";
     const tplOut = renderDocxTemplateXml("<w:p><w:r><w:t>{{x}}</w:t></w:r></w:p>", { x: dirty });
-    expect(tplOut).toContain("A\nBCD");
+    expect(tplOut).toContain("<w:br/>");
+    expect(extractDocxParagraphTexts(tplOut)).toEqual(["A\nBCD"]);
     expect(tplOut).not.toContain("\x01");
     expect(tplOut).not.toContain("\f");
 

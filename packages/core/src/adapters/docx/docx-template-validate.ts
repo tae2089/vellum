@@ -144,7 +144,7 @@ function checkPlaceholdersInSlice(
   acc: Map<string, MissingAccum>,
 ): void {
   const topPrefix = scopes[scopes.length - 1]?.prefix ?? "";
-  const re = /\{\{([^#/\s}][^}]*)\}\}/g;
+  const re = /\{\{\s*([^#/\s}][^}]*)\}\}/g;
   let m = re.exec(slice);
   while (m !== null) {
     const rawPath = (m[1] ?? "").trim();

@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import { sniffImageMimeType } from "../image-mime.js";
 import type {
   DocumentAdapter,
@@ -7,6 +8,13 @@ import type {
   RenderOptions,
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
+import {
+  applyCanvasRenderSize,
+  checkImageHeaderBeforeDecode,
+  MAX_RENDER_PIXELS,
+  MAX_RENDER_SIDE_PX,
+  resolveCanvasRenderSize,
+} from "./canvas-limits.js";
 
 const imageTypes = new Map([
   [".png", "image/png"],
@@ -29,6 +37,7 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   readonly id = "image";
   private readonly loads = new AdapterLoad();
   private bitmap: ImageBitmap | null = null;
+  private documentInfo?: DocumentInfo;
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     return Boolean(imageMime(mimeType, fileName, bytes));
@@ -37,8 +46,30 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const mimeType = imageMime(source.mimeType, source.fileName, source.bytes);
+    const headerCheck = checkImageHeaderBeforeDecode(source.bytes);
+    if (!headerCheck.ok) {
+      throw new VellumError("RENDER_FAILED", headerCheck.warning, {
+        details: {
+          ...(headerCheck.width !== undefined ? { width: headerCheck.width } : {}),
+          ...(headerCheck.height !== undefined ? { height: headerCheck.height } : {}),
+          ...(headerCheck.pixels !== undefined ? { pixels: headerCheck.pixels } : {}),
+        },
+      });
+    }
     const blob = new Blob([new Uint8Array(source.bytes)], { type: mimeType });
     const bitmap = await createImageBitmap(blob);
+    const decodedPixels = bitmap.width * bitmap.height;
+    if (
+      bitmap.width > MAX_RENDER_SIDE_PX ||
+      bitmap.height > MAX_RENDER_SIDE_PX ||
+      decodedPixels > MAX_RENDER_PIXELS
+    ) {
+      bitmap.close();
+      throw new VellumError(
+        "RENDER_FAILED",
+        `Image dimensions (${bitmap.width}x${bitmap.height}, ${decodedPixels} pixels) exceed safety limits (max ${MAX_RENDER_SIDE_PX}px side, ${MAX_RENDER_PIXELS} pixels).`,
+      );
+    }
     const info: DocumentInfo = {
       title: source.fileName || "Image Document",
       mimeType,
@@ -57,6 +88,7 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       () => {
         this.bitmap?.close();
         this.bitmap = bitmap;
+        this.documentInfo = info;
       },
       () => bitmap.close(),
     );
@@ -75,20 +107,24 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = options.rotation ?? 0;
     const swapped = rotation === 90 || rotation === 270;
-
-    const cssWidth = Math.max(
-      1,
-      Math.round((swapped ? this.bitmap.height : this.bitmap.width) * options.scale),
+    const renderSize = applyCanvasRenderSize(
+      canvas,
+      resolveCanvasRenderSize(
+        this.bitmap.width,
+        this.bitmap.height,
+        options.scale,
+        dpr,
+        rotation,
+        "image",
+      ),
     );
-    const cssHeight = Math.max(
-      1,
-      Math.round((swapped ? this.bitmap.width : this.bitmap.height) * options.scale),
-    );
-
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${cssHeight}px`;
-    canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-    canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+    if (
+      renderSize.warning &&
+      this.documentInfo &&
+      !this.documentInfo.warnings?.includes(renderSize.warning)
+    ) {
+      this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), renderSize.warning];
+    }
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -110,5 +146,6 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       this.bitmap.close();
       this.bitmap = null;
     }
+    this.documentInfo = undefined;
   }
 }

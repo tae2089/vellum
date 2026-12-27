@@ -1,6 +1,6 @@
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
-import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxSheet } from "./xlsx-types.js";
@@ -191,6 +191,7 @@ interface SheetImage {
   bounds: NonNullable<ReturnType<typeof resolveAnchorBounds>>;
   mediaPath: string;
   bitmap: ImageBitmap | null;
+  reason?: string;
 }
 
 /** Decode before drawing so a suspended render never holds canvas state across documents. */
@@ -199,28 +200,47 @@ export async function prepareSheetImages(
   layout: XlsxGridLayout,
   media: Map<string, Uint8Array> | undefined,
   cache: Map<string, ImageBitmap | null>,
+  onWarning?: (warning: string) => void,
 ): Promise<SheetImage[]> {
-  const images: SheetImage[] = [];
+  const placed: Array<{ bounds: SheetImage["bounds"]; mediaPath: string }> = [];
   for (const img of sheet.images ?? []) {
     const bounds = resolveAnchorBounds(img, layout, 24, 24);
     if (!bounds) continue;
-    const { bitmap } = await decodeOfficeImageBitmap(
-      img.mediaPath,
-      lookupMediaBytes(media, img.mediaPath),
-      cache,
-    );
-    if (OfficeBitmapCache.isDisposed(cache)) return [];
-    images.push({ bounds, mediaPath: img.mediaPath, bitmap });
+    placed.push({ bounds, mediaPath: img.mediaPath });
   }
-  return images;
+  if (placed.length === 0) return [];
+  const batch = await decodeOfficeImagesBatch(
+    placed.map((item) => item.mediaPath),
+    (path) => lookupMediaBytes(media, path),
+    cache,
+  );
+  if (OfficeBitmapCache.isDisposed(cache)) return [];
+  for (const w of batch.warnings) onWarning?.(w);
+  return placed.map(({ bounds, mediaPath }) => {
+    const reason = batch.reasons.get(mediaPath);
+    return {
+      bounds,
+      mediaPath,
+      bitmap: batch.bitmaps.get(mediaPath) ?? null,
+      ...(reason ? { reason } : {}),
+    };
+  });
 }
 
 /** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
 export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImage[]): void {
-  for (const { bounds, bitmap, mediaPath } of images) {
+  for (const { bounds, bitmap, mediaPath, reason } of images) {
     if (bitmap) ctx.drawImage(bitmap, bounds.x, bounds.y, bounds.width, bounds.height);
     else
-      drawMissingImagePlaceholder(ctx, bounds.x, bounds.y, bounds.width, bounds.height, mediaPath);
+      drawMissingImagePlaceholder(
+        ctx,
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        mediaPath,
+        reason,
+      );
   }
 }
 
