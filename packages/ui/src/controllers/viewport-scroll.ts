@@ -4,6 +4,7 @@ function findMostVisibleSlotPage(
   slots: NodeListOf<HTMLElement>,
   viewTop: number,
   viewHeight: number,
+  facing?: DOMRect,
 ): { bestPage: number | null; firstIdxPage: number | null } {
   const viewBottom = viewTop + viewHeight;
   let bestPage: number | null = null;
@@ -15,10 +16,16 @@ function findMostVisibleSlotPage(
     if (!Number.isFinite(idx)) continue;
     if (firstIdxPage === null) firstIdxPage = idx + 1;
     if (viewHeight <= 0 || slot.offsetHeight <= 0) continue;
-    const visible = Math.max(
+    let visible = Math.max(
       0,
       Math.min(slot.offsetTop + slot.offsetHeight, viewBottom) - Math.max(slot.offsetTop, viewTop),
     );
+    // Pages in a spread share a row. Vertical overlap alone always favors
+    // the first page, even after the second has scrolled into view.
+    if (facing && visible > 0) {
+      const rect = slot.getBoundingClientRect();
+      visible *= Math.max(0, Math.min(facing.right, rect.right) - Math.max(facing.left, rect.left));
+    }
     if (visible > bestVisible) {
       bestVisible = visible;
       bestPage = idx + 1;
@@ -36,7 +43,12 @@ export function computeVisiblePageNumber(
   const viewHeight = viewport.clientHeight;
   if (slots.length === 0) return fallback ? fallback(viewTop, viewHeight) : null;
 
-  const { bestPage, firstIdxPage } = findMostVisibleSlotPage(slots, viewTop, viewHeight);
+  const { bestPage, firstIdxPage } = findMostVisibleSlotPage(
+    slots,
+    viewTop,
+    viewHeight,
+    viewport.classList?.contains("view-facing") ? viewport.getBoundingClientRect() : undefined,
+  );
   if (bestPage !== null) return bestPage;
   const estimated = fallback?.(viewTop, viewHeight) ?? null;
   return estimated ?? firstIdxPage;
