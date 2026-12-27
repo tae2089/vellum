@@ -144,7 +144,7 @@ function parseLineNumbers(sectBody: string): Partial<DocxPageSetup> {
   const header = matchTagBlocks(sectBody, "w:lnNumType")[0]?.header;
   if (!header) return {};
   const attr = (key: string, fallback: number) => {
-    const val = Number.parseInt(getXmlAttr(header, `w:${key}`) ?? "", 10);
+    const val = parseMeasure(getXmlAttr(header, `w:${key}`));
     return Number.isSafeInteger(val) && val >= 0 ? val : fallback;
   };
   const restart = getXmlAttr(header, "w:restart");
@@ -187,7 +187,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
   const typeBlock = matchTagBlocks(sectBody, "w:type")[0];
   const twips = (block: XmlBlock | undefined, attr: string, fallback: number): number => {
     const raw = block ? getXmlAttr(block.header, attr) : null;
-    const num = raw ? Number.parseInt(raw, 10) : Number.NaN;
+    const num = parseMeasure(raw);
     return Number.isFinite(num) && num > 0 ? num / 20 : fallback;
   };
   let widthPt = twips(pgSz, "w:w", DEFAULT_PAGE_SETUP.widthPt);
@@ -197,7 +197,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     [widthPt, heightPt] = [heightPt, widthPt];
   }
   const colsRaw = colsBlock ? Number.parseInt(getXmlAttr(colsBlock.header, "w:num") ?? "", 10) : 0;
-  const gap = Number.parseInt(getXmlAttr(colsBlock?.header ?? "", "w:space") ?? "", 10);
+  const gap = parseMeasure(getXmlAttr(colsBlock?.header ?? "", "w:space"));
   const sectionType = typeBlock ? (getXmlAttr(typeBlock.header, "w:val") ?? undefined) : undefined;
   return {
     widthPt,
@@ -239,17 +239,36 @@ export function resolveToggle(xml: string, tag: string, inherited = false): bool
   return readToggle(xml, tag) ?? inherited;
 }
 
+const POINTS_PER_UNIT: Record<string, number> = {
+  mm: 72 / 25.4,
+  cm: 72 / 2.54,
+  in: 72,
+  pt: 1,
+  pc: 12,
+  pi: 12,
+};
+
+/**
+ * Parses a measure written either as a plain number in the attribute's own unit
+ * (twips by default, `perPoint` of them in a point) or as ST_UniversalMeasure ("2.54cm").
+ */
+export function parseMeasure(raw: string | null | undefined, perPoint = 20): number {
+  if (!raw) return Number.NaN;
+  const match = /^\s*(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)\s*$/.exec(raw);
+  if (!match) return Number.parseInt(raw, 10);
+  return Number(match[1]) * (POINTS_PER_UNIT[match[2] ?? ""] ?? 1) * perPoint;
+}
+
 export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: number): number {
   const block = matchTagBlocks(xml, tag)[0];
-  const raw = block ? getXmlAttr(block.header, attr) : null;
-  const num = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  const num = parseMeasure(block ? getXmlAttr(block.header, attr) : null);
   return Number.isFinite(num) ? num / 20 : fallback;
 }
 
 function parseSingleTabStop(header: string): DocxTabStop | null {
   const val = getXmlAttr(header, "w:val")?.toLowerCase() ?? "left";
   if (val === "clear" || val === "num") return null;
-  const rawPos = Number.parseInt(getXmlAttr(header, "w:pos") ?? "", 10);
+  const rawPos = parseMeasure(getXmlAttr(header, "w:pos"));
   if (!Number.isFinite(rawPos) || rawPos <= 0) return null;
   const align: DocxTabStop["align"] =
     val === "center" || val === "right" || val === "decimal" ? val : "left";
@@ -304,7 +323,7 @@ function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
 
 export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
   const szRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:sz")[0]?.header ?? "", "w:val");
-  const parsedSize = szRaw ? Number.parseInt(szRaw, 10) / 2 : Number.NaN;
+  const parsedSize = parseMeasure(szRaw, 2) / 2;
   const colorRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:color")[0]?.header ?? "", "w:val");
   const vertAlign = resolveVertAlign(rPrXml, styleDef?.vertAlign);
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));

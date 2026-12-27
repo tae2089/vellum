@@ -32,6 +32,7 @@ import {
   matchTagBlocks,
   normalizeHexColor,
   parseAlign,
+  parseMeasure,
   readToggle,
   resolveToggle,
 } from "./docx-xml.js";
@@ -90,9 +91,7 @@ function parseTableLookFlags(
 }
 
 function parseTwipsAttrOpt(header: string, attr: string): number | undefined {
-  const raw = getXmlAttr(header, attr);
-  if (raw === null) return undefined;
-  const num = Number.parseInt(raw, 10);
+  const num = parseMeasure(getXmlAttr(header, attr));
   return Number.isFinite(num) ? num / 20 : undefined;
 }
 
@@ -345,7 +344,7 @@ export function parseDocxTable(
   const floating = parseTableFloatProps(tblPr);
   const grid = directProperty(tblXml, "w:tblGrid", "w:tr");
   const colWidths = matchTagBlocks(grid, "w:gridCol").map((col) => {
-    const raw = Number.parseInt(getXmlAttr(col.header, "w:w") ?? "0", 10);
+    const raw = parseMeasure(getXmlAttr(col.header, "w:w"));
     return raw > 0 ? raw / 20 : 120;
   });
   const allRows = matchTagBlocks(tblXml, "w:tr");

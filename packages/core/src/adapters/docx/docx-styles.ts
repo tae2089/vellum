@@ -13,20 +13,20 @@ import {
   matchTagBlocks,
   normalizeHexColor,
   parseAlign,
+  parseMeasure,
   readToggle,
   type XmlBlock,
 } from "./docx-xml.js";
 
 export { DOCX_MAX_STYLE_DEPTH };
 
-function parseIntAttr(xml: string, tag: string, attr: string): number {
+function parseIntAttr(xml: string, tag: string, attr: string, perPoint?: number): number {
   const block = matchTagBlocks(xml, tag)[0];
-  const raw = block ? getXmlAttr(block.header, attr) : null;
-  return raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
+  return parseMeasure(block ? getXmlAttr(block.header, attr) : null, perPoint);
 }
 
 function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
-  const szNum = parseIntAttr(rPr, "w:sz", "w:val");
+  const szNum = parseIntAttr(rPr, "w:sz", "w:val", 2);
   const colorBlock = matchTagBlocks(rPr, "w:color")[0];
   const color = normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null);
   const bold = readToggle(rPr, "w:b");

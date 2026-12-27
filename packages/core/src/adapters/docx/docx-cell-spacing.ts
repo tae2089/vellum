@@ -1,11 +1,11 @@
 import type { DocxCellMargins } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseMeasure } from "./docx-xml.js";
 
 function length(header: string) {
   const type = getXmlAttr(header, "w:type");
   if (type === "nil") return 0;
   if (type && type !== "dxa") return;
-  const twips = Number.parseInt(getXmlAttr(header, "w:w") ?? "", 10);
+  const twips = parseMeasure(getXmlAttr(header, "w:w"));
   if (Number.isFinite(twips) && twips >= 0) return twips / 20;
 }
 
