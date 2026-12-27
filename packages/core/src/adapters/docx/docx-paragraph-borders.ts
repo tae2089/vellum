@@ -1,0 +1,107 @@
+import type { DocxLayoutPage, LayoutParagraphBox } from "./docx-layout-types.js";
+import type {
+  DocxBlock,
+  DocxBorderEdge,
+  DocxParagraph,
+  DocxParagraphBorders,
+} from "./docx-types.js";
+
+function sameBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
+  if (!a) return false;
+  return (["top", "bottom", "left", "right", "between"] as const).every((key) => {
+    const x = a[key],
+      y = b[key];
+    return x?.style === y?.style && x?.sizePt === y?.sizePt && x?.color === y?.color;
+  });
+}
+
+export function pushParagraphBox(
+  boxPage: DocxLayoutPage,
+  block: DocxParagraph,
+  colLeft: number,
+  effWidth: number,
+  startY: number,
+  endY: number,
+  previous?: DocxBlock,
+): void {
+  if (!boxPage.paraBoxes) boxPage.paraBoxes = [];
+  const boxX = colLeft + block.indentLeft;
+  const boxW = Math.max(40, effWidth - block.indentLeft - (block.indentRight ?? 0));
+  const last = boxPage.paraBoxes.at(-1);
+  const joinsPrevious =
+    block.borders &&
+    previous?.kind === "paragraph" &&
+    last &&
+    last.borders === previous.borders &&
+    last.x === boxX &&
+    last.width === boxW &&
+    sameBorders(last.borders, block.borders);
+  boxPage.paraBoxes.push({
+    ...(joinsPrevious ? { joinsPrevious: true } : {}),
+    x: boxX,
+    y: startY - 1,
+    width: boxW,
+    height: endY - startY + 2,
+    ...(block.shading ? { shading: block.shading } : {}),
+    ...(block.borders ? { borders: block.borders } : {}),
+  });
+}
+
+/** Draws paragraph background shading and individual top/bottom/left/right borders (#1582). */
+export function drawParagraphBoxes(
+  ctx: CanvasRenderingContext2D,
+  boxes: readonly LayoutParagraphBox[] | undefined,
+): void {
+  if (!boxes || boxes.length === 0) return;
+  for (const box of boxes) {
+    if (box.shading) {
+      ctx.fillStyle = box.shading;
+      ctx.fillRect(box.x, box.y, box.width, box.height);
+    }
+  }
+  for (const [index, box] of boxes.entries()) {
+    const prev = box.joinsPrevious ? boxes[index - 1] : undefined;
+    const next = boxes[index + 1]?.joinsPrevious ? boxes[index + 1] : undefined;
+    drawBox(ctx, box, prev, next);
+  }
+}
+
+function drawBox(
+  ctx: CanvasRenderingContext2D,
+  box: LayoutParagraphBox,
+  prev?: LayoutParagraphBox,
+  next?: LayoutParagraphBox,
+) {
+  const top = prev ? (prev.y + prev.height + box.y) / 2 : box.y;
+  const bottom = next ? (box.y + box.height + next.y) / 2 : box.y + box.height;
+  const b = box.borders;
+  if (!b) return;
+  const edges: Array<[typeof b.top, number, number, number, number]> = [
+    [prev ? b.between : b.top, box.x, top, box.x + box.width, top],
+    [next ? undefined : b.bottom, box.x, bottom, box.x + box.width, bottom],
+    [b.left, box.x, top, box.x, bottom],
+    [b.right, box.x + box.width, top, box.x + box.width, bottom],
+  ];
+  for (const [edge, x1, y1, x2, y2] of edges) if (edge) stroke(ctx, edge, x1, y1, x2, y2);
+}
+
+function stroke(
+  ctx: CanvasRenderingContext2D,
+  edge: DocxBorderEdge,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+) {
+  ctx.strokeStyle = edge.color;
+  ctx.lineWidth = edge.sizePt;
+  ctx.beginPath();
+  const gap = Math.max(1.25, edge.sizePt);
+  for (const offset of edge.style === "double" ? [-gap, gap] : [0]) {
+    const dx = x1 === x2 ? offset : 0;
+    const dy = y1 === y2 ? offset : 0;
+    ctx.moveTo(x1 + dx, y1 + dy);
+    ctx.lineTo(x2 + dx, y2 + dy);
+  }
+  ctx.stroke();
+}

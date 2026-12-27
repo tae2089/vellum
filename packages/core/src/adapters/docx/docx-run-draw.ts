@@ -1,4 +1,4 @@
-import type { LayoutLine, LayoutParagraphBox } from "./docx-layout.js";
+import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 
 const UNDERLINE_DASH_MAP = new Map<string, number[]>([
@@ -85,36 +85,7 @@ export function drawRunDecoration(
   }
 }
 
-/** Draws paragraph background shading and individual top/bottom/left/right borders (#1582). */
-export function drawParagraphBoxes(
-  ctx: CanvasRenderingContext2D,
-  boxes: readonly LayoutParagraphBox[] | undefined,
-): void {
-  if (!boxes || boxes.length === 0) return;
-  for (const box of boxes) {
-    if (box.shading) {
-      ctx.fillStyle = box.shading;
-      ctx.fillRect(box.x, box.y, box.width, box.height);
-    }
-    const b = box.borders;
-    if (!b) continue;
-    const edges: Array<[typeof b.top, number, number, number, number]> = [
-      [b.top, box.x, box.y, box.x + box.width, box.y],
-      [b.bottom, box.x, box.y + box.height, box.x + box.width, box.y + box.height],
-      [b.left, box.x, box.y, box.x, box.y + box.height],
-      [b.right, box.x + box.width, box.y, box.x + box.width, box.y + box.height],
-    ];
-    for (const [edge, x1, y1, x2, y2] of edges) {
-      if (!edge) continue;
-      ctx.strokeStyle = edge.color;
-      ctx.lineWidth = edge.sizePt;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-    }
-  }
-}
+export { drawParagraphBoxes } from "./docx-paragraph-borders.js";
 
 function drawEmphasisMarks(
   ctx: CanvasRenderingContext2D,

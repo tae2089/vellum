@@ -69,6 +69,7 @@ export interface LayoutChart {
 }
 
 export interface LayoutParagraphBox {
+  joinsPrevious?: boolean;
   x: number;
   y: number;
   width: number;

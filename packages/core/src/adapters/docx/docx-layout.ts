@@ -242,7 +242,7 @@ function layoutParagraphBlock(
   const boxPage = st.current;
   emitLaidLines(st, block, laid.lines, origX);
   if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
-    pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y);
+    pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y, prevBlock);
   }
   st.y += effAfter;
 }
