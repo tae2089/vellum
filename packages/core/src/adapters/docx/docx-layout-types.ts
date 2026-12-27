@@ -1,5 +1,6 @@
 import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PictureStyle } from "../office-picture.js";
 import type {
   DocxAlign,
   DocxPageSetup,
@@ -11,6 +12,9 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  barOffsets?: number[];
+  bidi?: boolean;
+  tableCell?: TextSpan["tableCell"];
   x: number;
   y: number;
   width: number;
@@ -43,6 +47,7 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
+  pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;
   y: number;
@@ -95,6 +100,7 @@ export interface DocxLayoutPage {
   spans: TextSpan[];
   /** Serializable run styles for partial search matches across the layout worker boundary. */
   searchStyles?: Map<TextSpan["rect"], DocxRunStyle>;
+  bookmarks?: Map<string, TextSpan["rect"]>;
   links: PageLink[];
   fullText: string;
 }

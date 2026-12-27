@@ -3,7 +3,9 @@ import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { paintPicture } from "../office-picture.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
+import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
@@ -39,9 +41,17 @@ function drawStyledLine(
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
   const maxFont = Math.max(1, ...line.runs.map((r) => r.style.fontSize));
-  const baselineY = line.y + maxFont * 0.85;
+  const baselineY = line.y + lineTextOffset(line) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  for (const offset of line.barOffsets ?? []) {
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(line.x + offset, line.y, 0.8, line.height);
+  }
+  if (line.bidi) {
+    ctx.direction = "rtl";
+    ctx.textAlign = "left";
+  }
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
@@ -49,6 +59,7 @@ function drawStyledLine(
     ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), baselineY);
   }
   for (const run of line.runs) {
+    if (run.style.inline) continue;
     const rx = line.x + run.x;
     const { style } = run;
     const effSize = getEffectiveFontSize(style);
@@ -60,6 +71,18 @@ function drawStyledLine(
           : baselineY) - (style.positionPt ?? 0);
     ctx.font = formatCanvasFont(style, fontOptions);
     drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
+    if (style.ruby && run.width > 0) {
+      const rt = style.ruby;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = formatCanvasFont(
+        { ...style, fontSize: rt.fontSize, fontFamily: rt.fontFamily },
+        fontOptions,
+      );
+      ctx.fillStyle = rt.color;
+      ctx.fillText(rt.text, rx + run.width / 2, ry - rt.raise, run.width);
+      ctx.restore();
+    }
     drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
   }
   ctx.restore();
@@ -68,7 +91,7 @@ function drawStyledLine(
 function drawHeaderFooterLines(
   ctx: CanvasRenderingContext2D,
   text: string,
-  align: "left" | "center" | "right" | "justify",
+  align: "left" | "center" | "right" | "justify" | "distribute",
   ps: DocxParsedDocument["pageSetup"],
   pageWidth: number,
   startY: number,
@@ -342,7 +365,7 @@ export async function renderDocxPageToCanvas(
   for (const img of page.images) {
     const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
     if (bitmap) {
-      ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
+      paintPicture(ctx, bitmap, img, img.pictureStyle);
     } else {
       drawMissingImagePlaceholder(
         ctx,

@@ -1,4 +1,5 @@
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
+import { parsePictureStyle } from "../office-picture.js";
 import type {
   DocxChartBlock,
   DocxFootnote,
@@ -35,6 +36,7 @@ export function extractImageFromRun(
   const floating = runXml.includes("<wp:anchor");
   return {
     kind: "image",
+    pictureStyle: parsePictureStyle(runXml, undefined, EMU_PER_PT),
     mediaPath: resolveWordPath(rel.target),
     widthPt,
     heightPt,

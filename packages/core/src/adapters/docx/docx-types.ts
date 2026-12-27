@@ -1,6 +1,7 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PictureStyle } from "../office-picture.js";
 
-export type DocxAlign = "left" | "center" | "right" | "justify";
+export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
 export interface DocxBorderEdge {
   color: string;
@@ -15,6 +16,8 @@ export interface DocxParagraphBorders {
 }
 
 export interface DocxRunStyle {
+  inline?: DocxImageBlock | DocxShapeBlock;
+  ruby?: { text: string; fontSize: number; raise: number; color: string; fontFamily: string };
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -27,6 +30,7 @@ export interface DocxRunStyle {
   shading?: string;
   charSpacingPt?: number;
   charScalePct?: number;
+  fitWidthPt?: number;
   positionPt?: number;
   textBorder?: DocxBorderEdge;
   fontSize: number;
@@ -39,6 +43,7 @@ export interface DocxRunStyle {
 }
 
 export interface DocxTabStop {
+  bar?: boolean;
   posPt: number;
   align: "left" | "center" | "right" | "decimal";
   leader?: "none" | "dot" | "hyphen" | "underscore";
@@ -47,9 +52,12 @@ export interface DocxTabStop {
 import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
 
 export interface DocxRun {
+  positionTab?: Omit<DocxTabStop, "posPt"> & { indent: boolean };
+  resolvedTab?: DocxTabStop;
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -60,6 +68,7 @@ export interface DocxLineSpacing {
 }
 
 export interface DocxParagraph {
+  bidi?: boolean;
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
@@ -131,6 +140,7 @@ export interface DocxTableCell {
 }
 
 export interface DocxTable {
+  bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];
@@ -148,6 +158,7 @@ export interface DocxTable {
 }
 
 export interface DocxImageBlock {
+  pictureStyle?: PictureStyle;
   kind: "image";
   mediaPath: string;
   widthPt: number;
@@ -224,6 +235,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
