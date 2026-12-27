@@ -39,23 +39,34 @@ export function dispatchXfdfExport(host: EventTarget, xfdf: string): void {
 
 type PdfCopy = "edited" | "flattened" | "encrypted" | { pageIndex: number };
 
-const downloads = new WeakMap<VellumEngine, { generation?: number; revision: number | null }>();
-// Workspace restoration starts a new generation. A null revision means the
-// restored bytes still need a user download, even before the next edit.
-export function restoreDownloadState(engine: VellumEngine, unsaved: boolean): void {
+// A workspace snapshot and its mirrors share the receipt for exactly one
+// document revision. Editing either pane detaches it on the next lookup.
+export type DownloadState = { unsaved: boolean };
+const downloads = new WeakMap<
+  VellumEngine,
+  { generation?: number; revision: number; state: DownloadState }
+>();
+
+export function restoreDownloadState(engine: VellumEngine, state: DownloadState): void {
   downloads.set(engine, {
-    generation: engine.getDocumentGeneration(),
-    revision: unsaved ? null : engine.getEditRevision(),
+    generation: engine.getDocumentGeneration?.(),
+    revision: engine.getEditRevision(),
+    state,
   });
 }
 
-export function hasFileEdits(engine: VellumEngine) {
+export function downloadState(engine: VellumEngine): DownloadState {
   const saved = downloads.get(engine);
-  const baseline =
-    saved && saved.generation === engine.getDocumentGeneration()
-      ? saved.revision
-      : engine.getOpeningRevision();
-  return engine.getEditRevision() !== baseline || !!engine.getPendingEdits();
+  const revision = engine.getEditRevision();
+  if (saved && saved.generation === engine.getDocumentGeneration?.() && saved.revision === revision)
+    return saved.state;
+  const state = { unsaved: revision !== engine.getOpeningRevision?.() };
+  restoreDownloadState(engine, state);
+  return state;
+}
+
+export function hasFileEdits(engine: VellumEngine) {
+  return !!engine.getPendingEdits() || downloadState(engine).unsaved;
 }
 interface DownloadContext {
   getEngine?(): VellumEngine;
@@ -103,7 +114,7 @@ export async function runPdfSave(
       snapshot.revision === engine.getEditRevision() &&
       !engine.getPendingEdits?.()
     )
-      downloads.set(engine, snapshot);
+      downloadState(engine).unsaved = false;
   } catch (err) {
     onError(err);
   }

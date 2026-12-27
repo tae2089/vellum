@@ -1,4 +1,6 @@
 export const enReview = {
+  unsavedBothPanes:
+    "Both panes have unsaved changes. Save the primary copy first, then close again to save the secondary copy. Discard closes both.",
   unsavedTab: "Closing this tab will discard unsaved changes. Save a copy before closing.",
   discardTab: "Discard and close",
   reviewTab: "Open tab to save",
@@ -19,6 +21,8 @@ export const enReview = {
   statusNone: "None",
 };
 export const koReview = {
+  unsavedBothPanes:
+    "두 창 모두 저장하지 않은 변경 사항이 있습니다. 기본 창을 먼저 저장한 뒤 다시 닫기를 눌러 보조 창을 저장하세요. 버리면 두 창 모두 닫힙니다.",
   unsavedTab: "탭을 닫으면 저장하지 않은 변경 사항이 사라집니다. 닫기 전에 사본을 저장하세요.",
   discardTab: "버리고 닫기",
   reviewTab: "탭을 열어 저장",
