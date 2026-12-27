@@ -155,7 +155,18 @@ function normalizeShapeHex(xml: string, parentTag: string): string | undefined {
 function extractShapeText(wspBody: string): string | undefined {
   const txbx = matchTagBlocks(wspBody, "wps:txbx")[0];
   if (!txbx) return undefined;
-  const text = matchTagBlocks(txbx.body, "w:t")
+  const tbls = matchTagBlocks(txbx.body, "w:tbl");
+  let cleanBody = txbx.body;
+  if (tbls.length > 0) {
+    cleanBody = "";
+    let cursor = 0;
+    for (const tbl of tbls) {
+      cleanBody += txbx.body.slice(cursor, tbl.start);
+      cursor = tbl.end;
+    }
+    cleanBody += txbx.body.slice(cursor);
+  }
+  const text = matchTagBlocks(cleanBody, "w:t")
     .map((t) => decodeXmlTextWithCdata(t.body))
     .join("")
     .trim();

@@ -7,6 +7,7 @@ import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
+import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
 export interface DocxFontRenderOptions {
@@ -224,6 +225,34 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: DocxLayoutPage["shapes"
   ctx.restore();
 }
 
+function drawVerticalCellLines(
+  ctx: CanvasRenderingContext2D,
+  cell: DocxLayoutPage["cells"][number],
+  fontOptions?: DocxFontRenderOptions,
+): void {
+  const cellPad = 6;
+  const dir = cell.textDirection;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cell.x, cell.y, cell.width, cell.height);
+  ctx.clip();
+  if (dir === "btLr") {
+    ctx.translate(cell.x + cellPad, cell.y + cell.height - cellPad);
+    ctx.rotate(-Math.PI / 2);
+  } else if (dir === "tbRl") {
+    ctx.translate(cell.x + cell.width - cellPad, cell.y + cellPad);
+    ctx.rotate(Math.PI / 2);
+  } else {
+    ctx.translate(cell.x + cellPad + (cell.lines[0]?.height ?? 14), cell.y + cellPad);
+    ctx.rotate(Math.PI / 2);
+  }
+  const baseLineY = cell.lines[0]?.y ?? cell.y + cellPad;
+  for (const line of cell.lines) {
+    drawStyledLine(ctx, { ...line, x: 0, y: line.y - baseLineY }, fontOptions);
+  }
+  ctx.restore();
+}
+
 function drawPageLayers(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
@@ -235,10 +264,12 @@ function drawPageLayers(
       ctx.fillStyle = cell.shading;
       ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
     }
-    ctx.strokeStyle = cell.borderColor ?? "#cbd5e1";
-    ctx.lineWidth = cell.borderSizePt ?? 0.75;
-    ctx.strokeRect(cell.x, cell.y, cell.width, cell.height);
-    for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+    drawCellBordersCanvas(ctx, cell);
+    if (isVerticalTextDirection(cell.textDirection)) {
+      drawVerticalCellLines(ctx, cell, fontOptions);
+    } else {
+      for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+    }
   }
   for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
   for (const shape of page.shapes) drawShape(ctx, shape);

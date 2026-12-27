@@ -2,6 +2,14 @@ import { VellumError } from "../../errors.js";
 import { DOCX_MAX_GRID_SPAN, DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
 import { parseVMerge } from "./docx-notes.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
+import {
+  firstVisibleBorderSummary,
+  parseCellTextDirection,
+  parseRawTableBorders,
+  type RawTableBorders,
+  rawToDocxTableBorders,
+  resolveCellEffectiveBorders,
+} from "./docx-table-borders.js";
 import type {
   DocxBlock,
   DocxCellMediaBlock,
@@ -9,10 +17,12 @@ import type {
   DocxStyleDef,
   DocxTable,
   DocxTableCell,
+  DocxTableFloatProps,
+  DocxTableRowHeight,
   DocxTableStyleDef,
   DocxTableStyleRegion,
 } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks, normalizeHexColor } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks, normalizeHexColor, parseAlign } from "./docx-xml.js";
 
 function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
   return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
@@ -40,10 +50,7 @@ function parseTableLookFlags(
 ): { firstRow: boolean; bandRow: boolean } {
   const look = matchTagBlocks(tblPr, "w:tblLook")[0];
   if (!look) {
-    return {
-      firstRow: Boolean(tableStyle?.firstRow),
-      bandRow: Boolean(tableStyle?.band1H),
-    };
+    return { firstRow: Boolean(tableStyle?.firstRow), bandRow: Boolean(tableStyle?.band1H) };
   }
   const frAttr = getXmlAttr(look.header, "w:firstRow")?.toLowerCase();
   const nhbAttr = getXmlAttr(look.header, "w:noHBand")?.toLowerCase();
@@ -64,6 +71,69 @@ function parseTableLookFlags(
   return { firstRow, bandRow };
 }
 
+function parseTwipsAttrOpt(header: string, attr: string): number | undefined {
+  const raw = getXmlAttr(header, attr);
+  if (raw === null) return undefined;
+  const num = Number.parseInt(raw, 10);
+  return Number.isFinite(num) ? num / 20 : undefined;
+}
+
+function parseTableIndentPt(tblPr: string): number | undefined {
+  const ind = matchTagBlocks(tblPr, "w:tblInd")[0];
+  if (!ind) return undefined;
+  const type = getXmlAttr(ind.header, "w:type")?.toLowerCase();
+  if (type === "pct" || type === "nil") return undefined;
+  return parseTwipsAttrOpt(ind.header, "w:w");
+}
+
+function parseAnchorKind(raw: string | null): "page" | "margin" | "text" | undefined {
+  const lower = raw?.toLowerCase();
+  if (lower === "page" || lower === "margin" || lower === "text") return lower;
+  return undefined;
+}
+
+function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undefined {
+  const p = matchTagBlocks(tblPr, "w:tblpPr")[0];
+  if (!p) return undefined;
+  const xPt = parseTwipsAttrOpt(p.header, "w:tblpX") ?? 0;
+  const yPt = parseTwipsAttrOpt(p.header, "w:tblpY") ?? 0;
+  const horzAnchor = parseAnchorKind(getXmlAttr(p.header, "w:horzAnchor"));
+  const vertAnchor = parseAnchorKind(getXmlAttr(p.header, "w:vertAnchor"));
+  const leftFromTextPt = parseTwipsAttrOpt(p.header, "w:leftFromText");
+  const rightFromTextPt = parseTwipsAttrOpt(p.header, "w:rightFromText");
+  const topFromTextPt = parseTwipsAttrOpt(p.header, "w:topFromText");
+  const bottomFromTextPt = parseTwipsAttrOpt(p.header, "w:bottomFromText");
+  return {
+    xPt,
+    yPt,
+    ...(horzAnchor ? { horzAnchor } : {}),
+    ...(vertAnchor ? { vertAnchor } : {}),
+    ...(leftFromTextPt !== undefined ? { leftFromTextPt } : {}),
+    ...(rightFromTextPt !== undefined ? { rightFromTextPt } : {}),
+    ...(topFromTextPt !== undefined ? { topFromTextPt } : {}),
+    ...(bottomFromTextPt !== undefined ? { bottomFromTextPt } : {}),
+  };
+}
+
+function parseRowHeight(trPr: string): DocxTableRowHeight | undefined {
+  const trH = matchTagBlocks(trPr, "w:trHeight")[0];
+  if (!trH) return undefined;
+  const heightPt = parseTwipsAttrOpt(trH.header, "w:val");
+  if (heightPt === undefined || heightPt <= 0) return undefined;
+  const ruleRaw = getXmlAttr(trH.header, "w:hRule")?.toLowerCase();
+  const rule: DocxTableRowHeight["rule"] =
+    ruleRaw === "exact" ? "exact" : ruleRaw === "auto" ? "auto" : "atLeast";
+  return { heightPt, rule };
+}
+
+function parseGridBefore(trPr: string): number {
+  const gb = matchTagBlocks(trPr, "w:gridBefore")[0];
+  if (!gb) return 0;
+  const raw = Number.parseInt(getXmlAttr(gb.header, "w:val") ?? "0", 10);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(raw, DOCX_MAX_TABLE_COLS);
+}
+
 function regionToRunOverride(
   region: DocxTableStyleRegion | undefined,
 ): Partial<DocxStyleDef> | undefined {
@@ -77,12 +147,62 @@ function regionToRunOverride(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+interface TableParseCtx {
+  parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[];
+  tblStyle: DocxTableStyleDef | undefined;
+  tblBorderLegacy: { borderColor?: string; borderSizePt?: number };
+  rawTblBorders: RawTableBorders | undefined;
+  hasTblBordersTag: boolean;
+  lastRowIdx: number;
+  totalCols: number;
+}
+
+function resolveCellBorderFields(
+  tcPr: string,
+  rowIdx: number,
+  colStart: number,
+  colSpan: number,
+  region: DocxTableStyleRegion | undefined,
+  tctx: TableParseCtx,
+) {
+  const tcBordersBlock = matchTagBlocks(tcPr, "w:tcBorders")[0];
+  const borders = resolveCellEffectiveBorders({
+    tcBorders: parseRawTableBorders(tcBordersBlock?.body),
+    tblBorders: tctx.rawTblBorders,
+    hasTblBordersTag: tctx.hasTblBordersTag,
+    hasTcBordersTag: Boolean(tcBordersBlock),
+    rowIdx,
+    lastRowIdx: tctx.lastRowIdx,
+    colStart,
+    colEnd: colStart + colSpan,
+    totalCols: tctx.totalCols,
+  });
+  if (borders) {
+    const legacy = firstVisibleBorderSummary(borders);
+    return { borders, borderColor: legacy.borderColor, borderSizePt: legacy.borderSizePt };
+  }
+  const tcLegacy = parseTableBorderEdge(tcBordersBlock?.body ?? "");
+  return {
+    borders: undefined,
+    borderColor:
+      tcLegacy.borderColor ??
+      tctx.tblBorderLegacy.borderColor ??
+      region?.borderColor ??
+      tctx.tblStyle?.borderColor,
+    borderSizePt:
+      tcLegacy.borderSizePt ??
+      tctx.tblBorderLegacy.borderSizePt ??
+      region?.borderSizePt ??
+      tctx.tblStyle?.borderSizePt,
+  };
+}
+
 function parseTableCell(
   tcXml: string,
-  parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
+  rowIdx: number,
+  colStart: number,
   region: DocxTableStyleRegion | undefined,
-  tblStyle: DocxTableStyleDef | undefined,
-  tblBorder: { borderColor?: string; borderSizePt?: number },
+  tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
   const spanBlock = matchTagBlocks(tcPr, "w:gridSpan")[0];
@@ -94,17 +214,22 @@ function parseTableCell(
   const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
   const explicitShading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
-  const shading = explicitShading ?? region?.shading ?? tblStyle?.shading;
-  const tcBorder = parseTableBorderEdge(matchTagBlocks(tcPr, "w:tcBorders")[0]?.body ?? "");
-  const borderColor =
-    tcBorder.borderColor ?? tblBorder.borderColor ?? region?.borderColor ?? tblStyle?.borderColor;
-  const borderSizePt =
-    tcBorder.borderSizePt ??
-    tblBorder.borderSizePt ??
-    region?.borderSizePt ??
-    tblStyle?.borderSizePt;
+  const shading = explicitShading ?? region?.shading ?? tctx.tblStyle?.shading;
+  const { borders, borderColor, borderSizePt } = resolveCellBorderFields(
+    tcPr,
+    rowIdx,
+    colStart,
+    colSpan,
+    region,
+    tctx,
+  );
+  const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
-  const { paragraphs, media } = collectCellBlocks(tcXml, parseBlocks, regionToRunOverride(region));
+  const { paragraphs, media } = collectCellBlocks(
+    tcXml,
+    tctx.parseBlocks,
+    regionToRunOverride(region),
+  );
   return {
     paragraphs,
     ...(media.length > 0 ? { media } : {}),
@@ -113,41 +238,73 @@ function parseTableCell(
     ...(shading ? { shading } : {}),
     ...(borderColor ? { borderColor } : {}),
     ...(borderSizePt !== undefined ? { borderSizePt } : {}),
+    ...(borders !== undefined ? { borders } : {}),
+    ...(textDirection ? { textDirection } : {}),
   };
 }
 
 function parseTableRow(
   trBody: string,
   r: number,
+  gridBefore: number,
   look: { firstRow: boolean; bandRow: boolean },
-  parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
-  tblStyle: DocxTableStyleDef | undefined,
-  tblBorder: { borderColor?: string; borderSizePt?: number },
+  tctx: TableParseCtx,
 ): DocxTableCell[] {
   const isHeader = look.firstRow && r === 0;
   const isBanded = look.bandRow && (look.firstRow ? r > 0 && r % 2 === 1 : r % 2 === 1);
-  const region = isHeader ? tblStyle?.firstRow : isBanded ? tblStyle?.band1H : undefined;
-  const cells = matchTagBlocks(trBody, "w:tc").map((tc) =>
-    parseTableCell(tc.body, parseBlocks, region, tblStyle, tblBorder),
-  );
-  if (cells.reduce((sum, cell) => sum + cell.colSpan, 0) > DOCX_MAX_TABLE_COLS) {
+  const region = isHeader ? tctx.tblStyle?.firstRow : isBanded ? tctx.tblStyle?.band1H : undefined;
+  let colIdx = gridBefore;
+  const cells = matchTagBlocks(trBody, "w:tc").map((tc) => {
+    const cell = parseTableCell(tc.body, r, colIdx, region, tctx);
+    colIdx += cell.colSpan;
+    return cell;
+  });
+  if (colIdx > DOCX_MAX_TABLE_COLS) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX table cols exceed ${DOCX_MAX_TABLE_COLS}.`);
   }
   return cells;
 }
 
-/** Parses `<w:tbl>` applying `w:tblStyle`, `w:tblStylePr firstRow/band1H`, and `w:tblBorders`/`w:tcBorders` (#1596). */
+function collectParsedRows(
+  trBlocks: ReturnType<typeof matchTagBlocks>,
+  look: { firstRow: boolean; bandRow: boolean },
+  tctx: TableParseCtx,
+) {
+  const rows: DocxTableCell[][] = [];
+  const rowHeights: Array<DocxTableRowHeight | undefined> = [];
+  const rowGridBefore: number[] = [];
+  for (let r = 0; r < trBlocks.length; r++) {
+    const tr = trBlocks[r];
+    if (!tr) continue;
+    const trPr = matchTagBlocks(tr.body, "w:trPr")[0]?.body ?? "";
+    const height = parseRowHeight(trPr);
+    const gridBefore = parseGridBefore(trPr);
+    const cells = parseTableRow(tr.body, r, gridBefore, look, tctx);
+    if (cells.length === 0) continue;
+    rows.push(cells);
+    rowHeights.push(height);
+    rowGridBefore.push(gridBefore);
+  }
+  return { rows, rowHeights, rowGridBefore };
+}
+
+/** Parses `<w:tbl>` with alignment, `w:tblInd`, `w:tblpPr`, `w:trHeight`, `w:gridBefore`, per-side borders, and `w:textDirection`. */
 export function parseDocxTable(
   tblXml: string,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
   tableStyles?: ReadonlyMap<string, DocxTableStyleDef>,
 ): DocxTable {
   const tblPr = matchTagBlocks(tblXml, "w:tblPr")[0]?.body ?? "";
-  const styleBlock = matchTagBlocks(tblPr, "w:tblStyle")[0];
-  const styleId = styleBlock ? (getXmlAttr(styleBlock.header, "w:val") ?? undefined) : undefined;
+  const styleId =
+    getXmlAttr(matchTagBlocks(tblPr, "w:tblStyle")[0]?.header ?? "", "w:val") ?? undefined;
   const tblStyle = styleId ? tableStyles?.get(styleId) : undefined;
-  const tblBorder = parseTableBorderEdge(matchTagBlocks(tblPr, "w:tblBorders")[0]?.body ?? "");
+  const tblBordersBlock = matchTagBlocks(tblPr, "w:tblBorders")[0];
+  const rawTblBorders = parseRawTableBorders(tblBordersBlock?.body);
+  const tblBorderLegacy = parseTableBorderEdge(tblBordersBlock?.body ?? "");
   const look = parseTableLookFlags(tblPr, tblStyle);
+  const align = parseAlign(getXmlAttr(matchTagBlocks(tblPr, "w:jc")[0]?.header ?? "", "w:val"));
+  const indentPt = parseTableIndentPt(tblPr);
+  const floating = parseTableFloatProps(tblPr);
   const grid = matchTagBlocks(tblXml, "w:tblGrid")[0]?.body ?? "";
   const colWidths = matchTagBlocks(grid, "w:gridCol").map((col) => {
     const raw = Number.parseInt(getXmlAttr(col.header, "w:w") ?? "0", 10);
@@ -157,13 +314,17 @@ export function parseDocxTable(
   if (trBlocks.length > DOCX_MAX_TABLE_ROWS) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX table rows exceed ${DOCX_MAX_TABLE_ROWS}.`);
   }
-  const rows: DocxTableCell[][] = [];
-  for (let r = 0; r < trBlocks.length; r++) {
-    const tr = trBlocks[r];
-    if (!tr) continue;
-    const cells = parseTableRow(tr.body, r, look, parseBlocks, tblStyle, tblBorder);
-    if (cells.length > 0) rows.push(cells);
-  }
+  const tctx: TableParseCtx = {
+    parseBlocks,
+    tblStyle,
+    tblBorderLegacy,
+    rawTblBorders,
+    hasTblBordersTag: Boolean(tblBordersBlock),
+    lastRowIdx: Math.max(0, trBlocks.length - 1),
+    totalCols: Math.max(colWidths.length, 1),
+  };
+  const { rows, rowHeights, rowGridBefore } = collectParsedRows(trBlocks, look, tctx);
+  const tblBorders = rawToDocxTableBorders(rawTblBorders);
   return {
     kind: "table",
     colWidths,
@@ -171,5 +332,11 @@ export function parseDocxTable(
     ...(styleId ? { styleId } : {}),
     ...(look.firstRow ? { firstRow: true } : {}),
     ...(look.bandRow ? { bandRow: true } : {}),
+    ...(align ? { align } : {}),
+    ...(indentPt !== undefined ? { indentPt } : {}),
+    ...(rowHeights.some((h) => h !== undefined) ? { rowHeights } : {}),
+    ...(rowGridBefore.some((g) => g > 0) ? { rowGridBefore } : {}),
+    ...(floating ? { floating } : {}),
+    ...(tblBorders ? { borders: tblBorders } : {}),
   };
 }
