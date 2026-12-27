@@ -1,4 +1,5 @@
 import { extendedShape } from "./pptx-extra-presets.js";
+import { gradientPattern } from "./pptx-gradient-path.js";
 import type {
   PptxGradientFill,
   PptxImage,
@@ -296,9 +297,10 @@ export function resolveLinearGradientFill(
   y: number,
   w: number,
   h: number,
-): string | CanvasGradient {
+): string | CanvasGradient | CanvasPattern {
   const first = grad.stops[0]?.color ?? "#cbd5e1";
   if (typeof ctx.createLinearGradient !== "function" || grad.stops.length < 2) return first;
+  if (grad.path) return gradientPattern(ctx, grad, x, y, w, h) ?? first;
   const rad = (grad.angleDeg * Math.PI) / 180;
   const dx = Math.cos(rad);
   const dy = Math.sin(rad);
