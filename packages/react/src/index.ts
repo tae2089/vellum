@@ -16,6 +16,9 @@ export interface VellumViewerProps extends ViewerOptions {
   maskFormValues?: boolean;
   redactionFillColor?: string;
   redactionOutlineColor?: string;
+  minRsaKeyBits?: number;
+  minEcKeyBits?: number;
+  requireRevocationCheck?: boolean;
   onDocumentLoad?: (doc: DocumentInfo) => void;
   onPageChange?: (page: number) => void;
   onMaskAuthorsChange?: (maskAuthors: boolean) => void;
@@ -37,6 +40,9 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     const {
       src,
       trustedTypesPolicy,
+      minRsaKeyBits,
+      minEcKeyBits,
+      requireRevocationCheck,
       onDocumentLoad,
       onPageChange,
       onMaskAuthorsChange,
@@ -52,6 +58,14 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
     useLayoutEffect(() => {
       if (elRef.current) elRef.current.trustedTypesPolicy = trustedTypesPolicy;
     }, [trustedTypesPolicy]);
+
+    useLayoutEffect(() => {
+      const el = elRef.current;
+      if (!el) return;
+      el.minRsaKeyBits = minRsaKeyBits;
+      el.minEcKeyBits = minEcKeyBits;
+      el.requireRevocationCheck = Boolean(requireRevocationCheck);
+    }, [minRsaKeyBits, minEcKeyBits, requireRevocationCheck]);
 
     useLayoutEffect(() => {
       const el = elRef.current;
@@ -139,6 +153,10 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
       "mask-form-values": props.maskFormValues ? "" : undefined,
       "redaction-fill-color": props.redactionFillColor,
       "redaction-outline-color": props.redactionOutlineColor,
+      "min-rsa-key-bits":
+        props.minRsaKeyBits !== undefined ? String(props.minRsaKeyBits) : undefined,
+      "min-ec-key-bits": props.minEcKeyBits !== undefined ? String(props.minEcKeyBits) : undefined,
+      "require-revocation-check": props.requireRevocationCheck ? "" : undefined,
     });
   },
 );

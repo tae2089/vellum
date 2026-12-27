@@ -22,6 +22,9 @@ export const VellumViewer = defineComponent({
     maskFormValues: { type: Boolean, default: false },
     redactionFillColor: { type: String, default: undefined },
     redactionOutlineColor: { type: String, default: undefined },
+    minRsaKeyBits: { type: Number, default: undefined },
+    minEcKeyBits: { type: Number, default: undefined },
+    requireRevocationCheck: { type: Boolean, default: false },
   },
   emits: {
     "document-load": (_doc: DocumentInfo) => true,
@@ -73,6 +76,14 @@ export const VellumViewer = defineComponent({
         "mask-form-values": props.maskFormValues ? "" : undefined,
         "redaction-fill-color": props.redactionFillColor,
         "redaction-outline-color": props.redactionOutlineColor,
+        "min-rsa-key-bits":
+          props.minRsaKeyBits !== undefined ? String(props.minRsaKeyBits) : undefined,
+        "min-ec-key-bits":
+          props.minEcKeyBits !== undefined ? String(props.minEcKeyBits) : undefined,
+        "require-revocation-check": props.requireRevocationCheck ? "" : undefined,
+        ".minRsaKeyBits": props.minRsaKeyBits,
+        ".minEcKeyBits": props.minEcKeyBits,
+        ".requireRevocationCheck": props.requireRevocationCheck,
         src: typeof props.src === "string" ? props.src : undefined,
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
         onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),

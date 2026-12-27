@@ -29,11 +29,15 @@ import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import { validateRegexPattern } from "./regex-limits.js";
 import { checkedSaveOptions } from "./save-options.js";
+import {
+  EngineSignatureContext,
+  type SignatureEngineOptions,
+  type SignaturePolicyOptions,
+} from "./signature-verify-policy.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
   DocumentSource,
-  EngineOptions,
   ImportXfdfOptions,
   LoadDocumentOptions,
   PageTextContent,
@@ -48,10 +52,10 @@ import type {
 type StateListener = (state: ViewerState) => void;
 
 export class VellumEngine {
-  private readonly options: EngineOptions;
+  private readonly options: SignatureEngineOptions;
   private readonly adapters: DocumentAdapter[];
   private activeAdapter: DocumentAdapter | null = null;
-  private activeRoots?: string[];
+  private readonly sigCtx = new EngineSignatureContext();
   private pendingPasswordAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
@@ -59,17 +63,21 @@ export class VellumEngine {
   private disposed = false;
   private readonly edits = new EngineEdits();
 
-  constructor(options: EngineOptions = {}) {
+  constructor(options: SignatureEngineOptions = {}) {
     this.options = options;
     this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
     this.state = createInitialViewerState();
   }
+  /** @internal Registers a host policy getter snapshotted on each load (#1636). */
+  setSignaturePolicySource = (s?: () => SignaturePolicyOptions | undefined): void => {
+    this.sigCtx.source = s;
+  };
   registerAdapter(adapter: DocumentAdapter): void {
     const allowed = this.options.allowedAdapters;
     if (allowed && !allowed.includes(adapter.id)) return;
     this.adapters.unshift(adapter);
   }
-  get trustedTypesPolicy(): EngineOptions["trustedTypesPolicy"] {
+  get trustedTypesPolicy(): SignatureEngineOptions["trustedTypesPolicy"] {
     return this.options.trustedTypesPolicy;
   }
   getState = (): ViewerState => this.state;
@@ -119,6 +127,7 @@ export class VellumEngine {
       adapters,
       roots,
     } = snapshotEngineLoad(this.options, this.adapters, loadOptions?.password);
+    const sigPolicy = this.sigCtx.snapshot(this.options);
     const reqId = this.loads.begin(opts, (id) => {
       if (this.edits.active === id) this.setState({ errorCode: this.edits.pdfAborted() });
     });
@@ -153,7 +162,7 @@ export class VellumEngine {
       if (this.isStaleRequest(reqId)) return docInfo;
       finishLoad(opts, true);
       this.activateAdapter(candidate);
-      this.activeRoots = roots;
+      this.sigCtx.commit(roots, sigPolicy);
       this.edits.resetDocument(reqId);
       this.setState(loadedState(docInfo));
       return docInfo;
@@ -286,22 +295,12 @@ export class VellumEngine {
       return changed ? this.applyDocumentUpdate(updated) : updated;
     });
   }
-  deletePage(pageIndex: number): Promise<DocumentInfo> {
-    return this.guardedPageOp("deletePage", "page deletion", (a, fn) => fn.call(a, pageIndex));
-  }
-  rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270 = 90): Promise<DocumentInfo> {
-    return this.guardedPageOp("rotatePage", "page rotation", (a, fn) =>
-      fn.call(a, pageIndex, deltaDegrees),
-    );
-  }
-  movePage(fromIndex: number, toIndex: number): Promise<DocumentInfo> {
-    return this.guardedPageOp(
-      "movePage",
-      "page reordering",
-      (a, fn) => fn.call(a, fromIndex, toIndex),
-      fromIndex !== toIndex,
-    );
-  }
+  deletePage = (p: number) =>
+    this.guardedPageOp("deletePage", "page deletion", (a, fn) => fn.call(a, p));
+  rotatePage = (p: number, d: 90 | 180 | 270 = 90) =>
+    this.guardedPageOp("rotatePage", "page rotation", (a, fn) => fn.call(a, p, d));
+  movePage = (from: number, to: number) =>
+    this.guardedPageOp("movePage", "page reordering", (a, fn) => fn.call(a, from, to), from !== to);
   async mergeDocument(source: DocumentSource): Promise<DocumentInfo> {
     return this.edits.track(async () => {
       const guard = this.makeDocGuard();
@@ -314,16 +313,15 @@ export class VellumEngine {
       return this.applyDocumentUpdate(merged);
     });
   }
-  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+  saveDocument = async (options?: SaveDocumentOptions): Promise<Uint8Array> => {
     const o = checkedSaveOptions(options);
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
-  }
-  async signDocument(options: PdfSignOptions): Promise<PdfSignResult> {
-    return pdfOps.runEngineSignDocument(() => this.saveDocument(), options, this.options);
-  }
+  };
+  signDocument = async (options: PdfSignOptions): Promise<PdfSignResult> =>
+    pdfOps.runEngineSignDocument(() => this.saveDocument(), options, this.options);
   verifySignatures = async (options?: import("./types.js").SignatureVerifyOptions) =>
-    pdfOps.runEngineVerifySignatures(this.requireAdapter(), this.activeRoots?.slice(), options);
+    this.sigCtx.verify(this.requireAdapter(), options);
   validateCompliance = async () =>
     pdfOps.runEngineValidateCompliance(this.requireAdapter(), this.options);
   optimizeDocument = async (options?: import("./types.js").PdfOptimizeOptions) =>
@@ -367,18 +365,19 @@ export class VellumEngine {
     return this.edits.redaction(fn.call(adapter, regions));
   }
 
-  setZoom(zoom: number): void {
+  setZoom = (zoom: number): void => {
     const clamped = Math.min(4, Math.max(0.25, Math.round(zoom * 100) / 100));
     if (clamped !== this.state.zoom) this.setState({ zoom: clamped });
-  }
-  rotateClockwise(): void {
+  };
+  rotateClockwise = (): void =>
     this.setState({ rotation: ((this.state.rotation + 90) % 360) as Rotation });
-  }
-  setCurrentPage(pageNumber: number): void {
-    const max = this.state.document?.pageCount ?? 1;
-    const clamped = Math.min(max, Math.max(1, Math.floor(pageNumber)));
+  setCurrentPage = (pageNumber: number): void => {
+    const clamped = Math.min(
+      this.state.document?.pageCount ?? 1,
+      Math.max(1, Math.floor(pageNumber)),
+    );
     if (clamped !== this.state.currentPage) this.setState({ currentPage: clamped });
-  }
+  };
   /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {
     this.loads.clear();
@@ -388,7 +387,7 @@ export class VellumEngine {
     if (pending && pending !== this.activeAdapter) pending.dispose();
     this.activeAdapter?.dispose();
     this.activeAdapter = null;
-    this.activeRoots = undefined;
+    this.sigCtx.clear();
     this.setState(createUnloadedStatePatch());
   }
   dispose(): void {
