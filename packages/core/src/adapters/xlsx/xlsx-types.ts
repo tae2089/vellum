@@ -173,6 +173,8 @@ export interface XlsxFormControl {
   kind: "checkbox" | "radio";
   label: string;
   checked: boolean;
+  /** Neither checked nor cleared; `checked` is false then. */
+  mixed?: boolean;
   fromCol: number;
   fromRow: number;
   toCol: number;

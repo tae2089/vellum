@@ -82,6 +82,7 @@ function rowsXml(rows: NonNullable<FixtureSheet["rows"]>): string {
 export function parseFixtureWorkbook(
   sheets: FixtureSheet[],
   definedNames = "",
+  parts: Array<{ name: string; data: string }> = [],
 ): Promise<XlsxParsedWorkbook> {
   const tags = sheets.map(
     (s, i) =>
@@ -101,6 +102,7 @@ export function parseFixtureWorkbook(
       name: `xl/worksheets/sheet${i + 1}.xml`,
       data: `<worksheet ${NS}>${s.cols ?? ""}<sheetData>${s.sheetData ?? rowsXml(s.rows ?? [])}</sheetData>${s.tail ?? ""}</worksheet>`,
     })),
+    ...parts,
   ]);
   return parseXlsxArchive(bytes, "fixture.xlsx");
 }

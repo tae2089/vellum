@@ -14,6 +14,21 @@ function firstTagOf(xml: string, a: string, b: string) {
   return matchTagBlocks(xml, a)[0] ?? matchTagBlocks(xml, b)[0];
 }
 
+type ControlState = Pick<XlsxFormControl, "checked" | "mixed">;
+
+interface CtrlProp extends ControlState {
+  kind: string;
+  name: string;
+}
+
+/** Reads `x:Checked`: 0 is cleared, 2 is mixed and anything else is checked. */
+function parseVmlCheckState(clientData: string): ControlState {
+  const tag = firstTagOf(clientData, "x:Checked", "Checked");
+  const value = tag?.body.trim();
+  if (value === "2") return { checked: false, mixed: true };
+  return { checked: value !== undefined && value !== "0" };
+}
+
 function parseVmlAnchor(
   text: string,
 ): { fromCol: number; fromRow: number; toCol: number; toRow: number } | null {
@@ -37,7 +52,7 @@ function extractVmlControlText(shapeBody: string): string {
 function parseSingleVmlShape(
   sh: { body: string },
   propIdx: number,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): { control?: XlsxFormControl; consumed: boolean } {
@@ -56,15 +71,15 @@ function parseSingleVmlShape(
     toCol: 2,
     toRow: propIdx,
   };
-  const checkedTag = firstTagOf(cd.body, "x:Checked", "Checked");
-  const vmlChecked = Boolean(checkedTag && checkedTag.body.trim() !== "0");
   const matched = ctrlProps[propIdx];
   return {
     consumed: true,
     control: {
       kind: objType === "radio" ? "radio" : "checkbox",
       label: extractVmlControlText(sh.body) || matched?.name || "",
-      checked: matched ? matched.checked : vmlChecked,
+      ...(matched
+        ? { checked: matched.checked, mixed: matched.mixed }
+        : parseVmlCheckState(cd.body)),
       ...anchor,
     },
   };
@@ -72,7 +87,7 @@ function parseSingleVmlShape(
 
 function parseVmlControls(
   vmlXml: string,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): XlsxFormControl[] {
@@ -92,8 +107,8 @@ async function readCtrlProps(
   sheetXml: string,
   rels: Map<string, string>,
   budget: ZipReadBudget,
-): Promise<Array<{ kind: string; checked: boolean; name: string }>> {
-  const ctrlProps: Array<{ kind: string; checked: boolean; name: string }> = [];
+): Promise<CtrlProp[]> {
+  const ctrlProps: CtrlProp[] = [];
   for (const ctrl of matchTagBlocks(sheetXml, "control")) {
     const rId = getXmlAttr(ctrl.header, "r:id");
     const target = rId ? rels.get(rId)?.toLowerCase() : undefined;
@@ -105,6 +120,7 @@ async function readCtrlProps(
     ctrlProps.push({
       kind,
       checked: checkedAttr === "checked",
+      mixed: checkedAttr === "mixed",
       name: getXmlAttr(ctrl.header, "name") ?? "",
     });
   }
@@ -146,6 +162,7 @@ async function applyWorkbookSheetControls(
           kind: p.kind.toLowerCase() === "radio" ? "radio" : "checkbox",
           label: p.name,
           checked: p.checked,
+          mixed: p.mixed,
           fromCol: 0,
           fromRow: i,
           toCol: 2,
@@ -180,6 +197,8 @@ export async function applyWorkbookSheetExtras(
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
 }
 
+const MIXED_FILL = "#94a3b8";
+
 function drawControlGlyph(
   ctx: CanvasRenderingContext2D,
   ctrl: XlsxFormControl,
@@ -192,15 +211,15 @@ function drawControlGlyph(
     ctx.beginPath();
     ctx.arc(x + 6, cy, 5.5, 0, Math.PI * 2);
     ctx.stroke();
-    if (ctrl.checked) {
-      ctx.fillStyle = "#2563eb";
+    if (ctrl.checked || ctrl.mixed) {
+      ctx.fillStyle = ctrl.mixed ? MIXED_FILL : "#2563eb";
       ctx.beginPath();
       ctx.arc(x + 6, cy, 3, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
-  ctx.fillStyle = ctrl.checked ? "#2563eb" : "#ffffff";
+  ctx.fillStyle = ctrl.mixed ? MIXED_FILL : ctrl.checked ? "#2563eb" : "#ffffff";
   ctx.fillRect(x, cy - 5.5, 11, 11);
   ctx.strokeRect(x, cy - 5.5, 11, 11);
   if (!ctrl.checked) return;
