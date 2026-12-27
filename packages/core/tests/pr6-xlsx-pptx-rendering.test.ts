@@ -73,7 +73,7 @@ describe("PR 6 — XLSX & PPTX rendering fixes", () => {
     expect(formatXlsxNumber("12345", 166, custom, builtin)).toBe("12345");
     expect(formatXlsxNumber("1.5", 167, custom, builtin)).toBe("1.5");
     expect(formatXlsxNumber("1.5", 168, custom, builtin)).toBe("1.5");
-    expect(formatXlsxNumber("2", 168, custom, builtin)).toBe("2");
+    expect(formatXlsxNumber("2", 168, custom, builtin)).toBe("2.");
     expect(formatXlsxNumber("45292", 169, custom, builtin)).toBe("2024-01-01(월)");
     expect(formatXlsxNumber("45292", 170, custom, builtin)).toBe("2024-01-01(월요일)");
   });

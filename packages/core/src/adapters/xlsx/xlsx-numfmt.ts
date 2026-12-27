@@ -208,12 +208,13 @@ function formatWithCommasAndZeros(
   // `#` and `?` show no digit for an integer part of zero, so `#.##` turns 0.47 into `.47`.
   const paddedInt = rawInt === "0" && minIntZeros === 0 ? "" : rawInt.padStart(minIntZeros, "0");
   const intOut = useCommas ? paddedInt.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : paddedInt;
-  if (maxDecimals === 0 || rawFrac === "") return intOut;
+  if (maxDecimals === 0) return intOut;
   let fracPart = rawFrac;
   while (fracPart.length > minFracZeros && fracPart.endsWith("0")) {
     fracPart = fracPart.slice(0, -1);
   }
-  return fracPart.length > 0 ? `${intOut}.${fracPart}` : intOut;
+  // The written decimal point stays even when every optional digit after it is empty (#2844).
+  return `${intOut}.${fracPart}`;
 }
 
 function formatNumericBody(
