@@ -155,6 +155,9 @@ export interface VellumUiMessages
   polygon: string;
   callout: string;
   unsavedFile: string;
+  unsavedTab: string;
+  discardTab: string;
+  reviewTab: string;
   discardFile: string;
   detachedReply: string;
   reviewStatus: string;

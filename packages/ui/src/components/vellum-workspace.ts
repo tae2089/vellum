@@ -2,6 +2,7 @@ import { getMessages } from "@vellum/core";
 import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
+import { closeFromButton } from "../controllers/workspace-close.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceReset, type WorkspaceResetOptions } from "../controllers/workspace-reset.js";
@@ -11,6 +12,7 @@ import type {
   WorkspaceTabSnapshot,
 } from "../controllers/workspace-tab-snapshot.js";
 import { WorkspaceApi } from "../generated/workspace-api.js";
+import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
@@ -32,12 +34,12 @@ declare global {
 
 @customElement("vellum-workspace")
 export class VellumWorkspaceElement extends WorkspaceApi {
-  static styles = workspaceStyles;
+  static styles = [workspaceStyles, actionConfirmationStyles];
+  private closeLifetime = new AbortController();
 
   @state() private readonly ws = new WorkspaceState();
   private readonly maskedSlots = new Map<string, number>();
   private nextMaskedSlot = 1;
-
   protected implGetDisplayTitle(tab: WorkspaceTab): string {
     const ui = getMessages(this.locale).ui;
     if (!this.maskTitles) {
@@ -90,17 +92,17 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     // Flush pending host changes before those loads snapshot the viewer options.
     if (this.hasUpdated && this.isUpdatePending) this.performUpdate();
   }
-
   protected syncViewerOption(update: (viewer: ViewerOptionsElement) => void): void {
     // Links and downloads can be activated before the next workspace render.
     for (const viewer of this.renderRoot?.querySelectorAll("vellum-viewer") ?? []) update(viewer);
   }
   disconnectedCallback(): void {
+    this.closeLifetime.abort();
+    this.closeLifetime = new AbortController();
     this.primary.preserveOnDisconnect();
     this.secondary.preserveOnDisconnect();
     super.disconnectedCallback();
   }
-
   protected implHasUnsavedChanges(): boolean {
     return this.reset.hasUnsavedChanges();
   }
@@ -124,7 +126,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     if (cleared && this.isConnected) await this.updateComplete;
     return cleared;
   }
-
   private readonly edits = new WorkspaceEdits(
     this.ws,
     this.primary,
@@ -137,7 +138,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       this.requestUpdate();
     },
   );
-
   private async afterSecondaryCapture(capture: Promise<string | null> | null): Promise<void> {
     const session = this.session;
     const shared = capture ? await capture : await this.secondary.saving?.then(() => null);
@@ -145,7 +145,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     if (shared && this.ws.activeTabId === shared) this.syncPrimaryAfterTabSwitch(shared);
     this.closingSplit = false;
   }
-
   private syncPrimaryAfterTabSwitch(nextTabId: string, previous?: string): void {
     const joining = this.edits.joinSecondary(this.getViewerElement("secondary"), nextTabId);
     const current = this.primary.select(nextTabId, this.getViewerElement("primary"));
@@ -161,7 +160,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       await this.primary.restore(viewer, null, tab, nextTabId, this.tabSources, current, true);
     });
   }
-
   protected implAddTab(title?: string, src = ""): WorkspaceTab {
     this.edits.leavePrimary(this.getViewerElement("primary"));
     const tab = this.ws.addTab(title, src);
@@ -169,7 +167,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     this.syncPrimaryAfterTabSwitch(tab.id);
     return tab;
   }
-
   protected implSelectTab(id: string): boolean {
     const prevId = this.ws.activeTabId;
     if (!this.ws.getTab(id)) return false;
@@ -181,7 +178,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     }
     return changed;
   }
-
   private syncSecondaryPane(clearPrevious = false): void {
     if (!this.ws.splitMode) return;
     const targetId = this.ws.secondaryTabId;
@@ -202,7 +198,6 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       );
     });
   }
-
   protected implSelectSecondaryTab(id: string): boolean {
     if (!this.ws.getTab(id)) return false;
     const previous = this.ws.secondaryTabId;
@@ -214,7 +209,30 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     if (captured) void this.afterSecondaryCapture(captured);
     return true;
   }
-
+  private renderClose(tab: WorkspaceTab) {
+    const ui = getMessages(this.locale).ui;
+    return html`
+                        <button
+                          type="button"
+                          class="tab-close"
+                          aria-label="${ui.workspaceCloseTab} ${this.getDisplayTitle(tab)}"
+                          @click=${(e: Event) => {
+                            e.stopPropagation();
+                            void closeFromButton(
+                              this,
+                              tab,
+                              e.currentTarget as HTMLElement,
+                              this.tabSources,
+                              this.primary,
+                              this.secondary,
+                              this.closeLifetime.signal,
+                            );
+                          }}
+                        >
+                          ×
+                        </button>
+                      `;
+  }
   protected implCloseTab(id: string): boolean {
     const wasActive = this.ws.activeTabId === id;
     const wasSecondary = this.ws.secondaryTabId === id;
@@ -228,11 +246,9 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     }
     return changed;
   }
-
   protected readSplitMode(): boolean {
     return this.ws.splitMode;
   }
-
   protected writeSplitMode(enabled: boolean) {
     if (enabled === this.ws.splitMode) return;
     const captured = enabled ? null : this.edits.leaveSecondary(this.getViewerElement("secondary"));
@@ -246,12 +262,10 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       void this.afterSecondaryCapture(captured);
     }
   }
-
   protected implToggleSplitView(): boolean {
     this.splitMode = !this.splitMode;
     return this.splitMode;
   }
-
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
@@ -262,19 +276,15 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const state = this.getViewerElement("secondary")?.getEngine()?.getState();
     if (!state?.loaded && !state?.loading) this.syncSecondaryPane();
   }
-
   protected implGetTabs(): WorkspaceTab[] {
     return this.ws.tabs.map((t) => ({ ...t }));
   }
-
   protected implGetActiveTabId(): string {
     return this.ws.activeTabId;
   }
-
   protected implGetSecondaryTabId(): string {
     return this.ws.secondaryTabId;
   }
-
   protected implGetViewerElement(
     pane: "primary" | "secondary" = "primary",
   ): VellumViewerElement | null {
@@ -300,23 +310,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
                 @click=${() => this.selectTab(tab.id)}
               >
                 <span>${this.getDisplayTitle(tab)}</span>
-                ${
-                  this.ws.tabs.length > 1
-                    ? html`
-                        <button
-                          type="button"
-                          class="tab-close"
-                          aria-label="${ui.workspaceCloseTab} ${this.getDisplayTitle(tab)}"
-                          @click=${(e: Event) => {
-                            e.stopPropagation();
-                            this.closeTab(tab.id);
-                          }}
-                        >
-                          ×
-                        </button>
-                      `
-                    : nothing
-                }
+                ${this.ws.tabs.length > 1 ? this.renderClose(tab) : nothing}
               </div>
             `,
           )}
