@@ -5,15 +5,16 @@ import {
 } from "./adapters/docx/docx-pdf-font.js";
 import { VellumError } from "./errors.js";
 import {
+  assertConvertInputLimit,
   convertHtmlToFormattedLines,
   extractPdfToMarkdown,
   extractPdfToReflowHtml,
   extractPdfToSvg,
 } from "./pdf-convert-html.js";
+import { convertMarkdownToFormattedLines, MAX_CONVERT_INPUT_CHARS } from "./pdf-convert-inline.js";
 import {
   type FormattedTextLine,
   parseCsvRows,
-  stripInlineMarkdown,
   type TextRun,
   widthOfString,
   wrapRunsToWidth,
@@ -29,7 +30,7 @@ import {
 } from "./pdf-portfolio-cover.js";
 import { encodePdfTextString, encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
-export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg };
+export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg, MAX_CONVERT_INPUT_CHARS };
 
 const UTF8_ENC = new TextEncoder();
 
@@ -126,6 +127,31 @@ function encodeLineRunsOps(
   return ops;
 }
 
+function wrapFormattedLines(
+  rawLines: readonly FormattedTextLine[],
+  maxWidthPt: number,
+  sanitizeFallback: boolean,
+): FormattedTextLine[] {
+  const wrappedLines: FormattedTextLine[] = [];
+  for (const line of rawLines) {
+    const baseRuns: TextRun[] =
+      line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
+    const runs = sanitizeFallback
+      ? baseRuns.map((r) => ({ ...r, text: escapeAsciiFallback(r.text) }))
+      : baseRuns;
+    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt)) {
+      const partText = partRuns.map((r) => r.text).join("");
+      wrappedLines.push({
+        text: partText,
+        size: line.size,
+        bold: partRuns.length > 0 && partRuns.every((r) => r.bold),
+        runs: partRuns,
+      });
+    }
+  }
+  return wrappedLines;
+}
+
 function createPdfFromLines(
   rawLines: readonly FormattedTextLine[],
   options: PdfGenerateOptions = {},
@@ -154,20 +180,8 @@ function createPdfFromLines(
   }
   const gidToUni = new Map<number, number>();
   const missing = new Set<string>();
-  const wrappedLines: FormattedTextLine[] = [];
-  for (const line of rawLines) {
-    const runs =
-      line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
-    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt)) {
-      const partText = partRuns.map((r) => r.text).join("");
-      wrappedLines.push({
-        text: partText,
-        size: line.size,
-        bold: partRuns.length > 0 && partRuns.every((r) => r.bold),
-        runs: partRuns,
-      });
-    }
-  }
+  const sanitizeFallback = !ttf && Boolean(options.allowAsciiFallback);
+  const wrappedLines = wrapFormattedLines(rawLines, maxWidthPt, sanitizeFallback);
 
   const pagesLines: FormattedTextLine[][] = [[]];
   let y = pageH - margin;
@@ -221,46 +235,26 @@ function createPdfFromLines(
   });
 }
 
-/** Converts Markdown headings, inline emphasis runs, bullets, and wrapped paragraphs into PDF (#760, #801, #802, #994, #999, #1000). */
+/** Converts Markdown headings (`#`–`######`), fenced code blocks, inline runs/links, bullets, and wrapped paragraphs into PDF (#760, #801, #802, #994, #999, #1000, #1222, #1490). */
 export function createPdfFromMarkdown(
   markdown: string,
   options: PdfGenerateOptions = {},
 ): Uint8Array {
-  const baseSize = options.fontSize ?? 11;
-  const lines: FormattedTextLine[] = [];
-  for (const raw of markdown.split(/\r?\n/)) {
-    const t = raw.trim();
-    if (!t) {
-      lines.push({ text: " ", size: baseSize * 0.6 });
-    } else if (t.startsWith("# ")) {
-      const parsed = stripInlineMarkdown(t.slice(2).trim());
-      lines.push({ text: parsed.text, size: baseSize + 9, bold: true });
-    } else if (t.startsWith("## ")) {
-      const parsed = stripInlineMarkdown(t.slice(3).trim());
-      lines.push({ text: parsed.text, size: baseSize + 5, bold: true });
-    } else if (t.startsWith("- ") || t.startsWith("* ")) {
-      const parsed = stripInlineMarkdown(t.slice(2).trim());
-      lines.push({
-        text: `- ${parsed.text}`,
-        size: baseSize,
-        bold: parsed.bold,
-        runs: [{ text: "- " }, ...parsed.runs],
-      });
-    } else {
-      const parsed = stripInlineMarkdown(t);
-      lines.push({ text: parsed.text, size: baseSize, bold: parsed.bold, runs: parsed.runs });
-    }
-  }
-  return createPdfFromLines(lines, options);
+  assertConvertInputLimit(markdown, "Markdown");
+  return createPdfFromLines(
+    convertMarkdownToFormattedLines(markdown, options.fontSize ?? 11),
+    options,
+  );
 }
 
-/** Converts HTML markup directly into structured PDF lines (#760, #802, #980–#982, #984, #996). */
+/** Converts HTML markup directly into structured PDF lines (#760, #802, #980–#982, #984, #996, #1220, #1490). */
 export function createPdfFromHtml(html: string, options: PdfGenerateOptions = {}): Uint8Array {
   return createPdfFromLines(convertHtmlToFormattedLines(html, options.fontSize ?? 11), options);
 }
 
-/** Converts RFC 4180 CSV rows (supporting quoted commas/spaces/blank rows) into PDF (#760, #802, #997). */
+/** Converts RFC 4180 CSV rows (supporting quoted commas/spaces/blank rows) into PDF (#760, #802, #997, #1490). */
 export function createPdfFromCsv(csv: string, options: PdfGenerateOptions = {}): Uint8Array {
+  assertConvertInputLimit(csv, "CSV");
   const baseSize = options.fontSize ?? 10;
   const lines: FormattedTextLine[] = [];
   if (options.title) lines.push({ text: options.title, size: baseSize + 6, bold: true });
