@@ -1,4 +1,19 @@
+import {
+  type AcroFormNumberOptions,
+  type AcroFormNumberResult,
+  MAX_ACROFORM_NUMBER_CHARS,
+  parseAcroFormNumber,
+  parseAcroFormNumberWithStats,
+} from "./acroform-number.js";
 import { VellumError } from "./errors.js";
+
+export {
+  type AcroFormNumberOptions,
+  type AcroFormNumberResult,
+  MAX_ACROFORM_NUMBER_CHARS,
+  parseAcroFormNumber,
+  parseAcroFormNumberWithStats,
+};
 
 export const PROTOTYPE_KEYS = new Set(["constructor", "__proto__", "prototype"]);
 export const FORBIDDEN_IDENTIFIERS = new Set([
@@ -17,65 +32,6 @@ export const FORBIDDEN_IDENTIFIERS = new Set([
 ]);
 
 const FORBIDDEN_SYNTAX = /[;`{}[\]\\]|=>|\.\./;
-const CURRENCY_PATTERN = /[\s$€£¥₩원]+|\b(?:USD|EUR|KRW|JPY|GBP|CNY|AUD|CAD|CHF)\b/gi;
-const VALID_NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-
-function normalizeMixedSeparators(raw: string): string | null {
-  if (raw.lastIndexOf(",") > raw.lastIndexOf(".")) {
-    // European format: 1.234,50 (#464)
-    return /^[+-]?\d{1,3}(\.\d{3})*,\d+$/.test(raw)
-      ? raw.replace(/\./g, "").replace(",", ".")
-      : null;
-  }
-  // US/KR format: 1,234.50
-  return /^[+-]?\d{1,3}(,\d{3})*\.\d+$/.test(raw) ? raw.replace(/,/g, "") : null;
-}
-
-function normalizeWithSepStyle(raw: string, sepStyle: number): string | null {
-  const isEuro = sepStyle === 2 || sepStyle === 3;
-  if (isEuro) {
-    if (raw.includes(".")) {
-      return /^[+-]?\d{1,3}(\.\d{3})*(,\d+)?$/.test(raw)
-        ? raw.replace(/\./g, "").replace(",", ".")
-        : null;
-    }
-    return raw.replace(",", ".");
-  }
-  if (raw.includes(",")) {
-    return /^[+-]?\d{1,3}(,\d{3})*(\.\d+)?$/.test(raw) ? raw.replace(/,/g, "") : null;
-  }
-  return raw;
-}
-
-function normalizeCommaOnly(raw: string): string | null {
-  const commaCount = (raw.match(/,/g) ?? []).length;
-  if (commaCount > 1) {
-    return /^[+-]?\d{1,3}(,\d{3})+$/.test(raw) ? raw.replace(/,/g, "") : null;
-  }
-  // Reject ambiguous single-separator 3-digit values like "1,234" without sepStyle (#528),
-  // while accepting leading-zero decimals like "0,125" (#649).
-  if (/^[+-]?[1-9]\d{0,2},\d{3}$/.test(raw)) return null;
-  return /^[+-]?\d+,\d+$/.test(raw) ? raw.replace(",", ".") : null;
-}
-
-function normalizeNumericSeparators(raw: string, sepStyle?: number): string | null {
-  if (sepStyle !== undefined) {
-    return normalizeWithSepStyle(raw, sepStyle);
-  }
-  const hasComma = raw.includes(",");
-  const hasDot = raw.includes(".");
-  if (!hasComma && !hasDot) return raw;
-  if (hasComma && hasDot) return normalizeMixedSeparators(raw);
-  if (hasComma) return normalizeCommaOnly(raw);
-  const dotCount = (raw.match(/\./g) ?? []).length;
-  if (dotCount > 1) {
-    return /^[+-]?\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, "") : null;
-  }
-  // Reject ambiguous single-separator 3-digit values like "1.234" without sepStyle (#528),
-  // while accepting leading-zero decimals like "0.125" (#649).
-  if (/^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(raw)) return null;
-  return raw;
-}
 
 export function isBlankAcroFormValue(raw: string | number | undefined): boolean {
   if (raw === undefined) return true;
@@ -98,40 +54,25 @@ export function normalizeAcroFormNumber(value: number): number {
   return value;
 }
 
-export function parseAcroFormNumber(raw: string | number | undefined, sepStyle?: number): number {
-  if (typeof raw === "number")
-    return Number.isFinite(raw) ? (Object.is(raw, -0) ? 0 : raw) : Number.NaN;
-  if (typeof raw !== "string") return 0;
-  let text = raw.trim();
-  if (!text) return 0;
-  let negative = false;
-  if (text.startsWith("(") && text.endsWith(")")) {
-    negative = true;
-    text = text.slice(1, -1).trim();
-  }
-  const stripped = text.replace(CURRENCY_PATTERN, "");
-  if (!stripped) return Number.NaN;
-  const normalized = normalizeNumericSeparators(stripped, sepStyle);
-  if (!normalized || !VALID_NUMBER_PATTERN.test(normalized)) return Number.NaN;
-  const parsed = Number.parseFloat(normalized);
-  if (!Number.isFinite(parsed)) return Number.NaN;
-  const signed = negative ? -Math.abs(parsed) : parsed;
-  return Object.is(signed, -0) ? 0 : signed;
-}
-
 export function toRequiredNumber(
   raw: string | number | undefined,
   fieldName?: string,
   sepStyle?: number,
 ): number {
-  const num = parseAcroFormNumber(raw, sepStyle);
-  if (Number.isNaN(num)) {
+  const result = parseAcroFormNumberWithStats(raw, sepStyle);
+  if (result.truncated) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Invalid numeric value${fieldName ? ` in field "${fieldName}"` : ""}: value exceeds length limit (${MAX_ACROFORM_NUMBER_CHARS}).`,
+    );
+  }
+  if (Number.isNaN(result.value)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Invalid numeric value${fieldName ? ` in field "${fieldName}"` : ""}: ${String(raw)}`,
     );
   }
-  return num;
+  return result.value;
 }
 
 export function stripQuotedStrings(script: string): string {

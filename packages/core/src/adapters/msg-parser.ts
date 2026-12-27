@@ -1,13 +1,20 @@
 import { VellumError } from "../errors.js";
 import type { CfbfDirEntry, CfbfDocument } from "./cfbf-reader.js";
 import { sanitizeEmailHtml } from "./email-html.js";
-import { EMAIL_WARNINGS } from "./email-limits.js";
+import {
+  EMAIL_WARNINGS,
+  MAX_EMAIL_BODY_CHARS,
+  MAX_EMAIL_HTML_INPUT_CHARS,
+  MAX_MSG_PROPERTY_CHARS,
+} from "./email-limits.js";
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
 import { type MsgCfbfOptions, parseMsgCfbf } from "./msg-cfbf-guard.js";
+import { cleanMsgTextWithStats, detectMsgHtmlCharset } from "./msg-text.js";
+
+export { cleanMsgTextWithStats, detectMsgHtmlCharset };
 
 const utf16Decoder = new TextDecoder("utf-16le", { fatal: false });
-const asciiDecoder = new TextDecoder("iso-8859-1", { fatal: false });
 
 const SUBSTG_RE = /^__substg1\.0_([0-9A-Fa-f]{4})([0-9A-Fa-f]{4})$/;
 const ATTACH_DIR_RE = /^__attach_version1\.0_#[0-9A-Fa-f]+$/i;
@@ -54,19 +61,19 @@ function readCodepage(raw: Uint8Array | null): string {
   return fallbackCp !== null ? (CODEPAGE_MAP[fallbackCp] ?? "utf-8") : "utf-8";
 }
 
-function decodeMapiString(raw: Uint8Array, typeCode: string, ansiCharset: string): string {
+function decodeMapiString(
+  raw: Uint8Array,
+  typeCode: string,
+  ansiCharset: string,
+  maxChars: number,
+  onTruncate?: () => void,
+): string {
   const upper = typeCode.toUpperCase();
-  const text =
+  const decoded =
     upper === "001F" ? utf16Decoder.decode(raw) : decodeBytesWithCharset(raw, ansiCharset);
-  return text.replace(/\0+$/, "").trim();
-}
-
-function detectHtmlCharset(raw: Uint8Array, fallback: string): string {
-  const head = asciiDecoder.decode(raw.subarray(0, Math.min(raw.byteLength, 2048)));
-  const m =
-    /<meta[^>]+charset=["']?\s*([a-zA-Z0-9._-]+)/i.exec(head) ??
-    /<meta[^>]+content=["'][^"']*charset=\s*([a-zA-Z0-9._-]+)/i.exec(head);
-  return m?.[1]?.trim() || fallback;
+  const cleaned = cleanMsgTextWithStats(decoded, maxChars);
+  if (cleaned.truncated) onTruncate?.();
+  return cleaned.text;
 }
 
 interface TopLevelProps {
@@ -80,6 +87,7 @@ function recordTopLevelEntry(
   entry: CfbfDirEntry,
   ansiCharset: string,
   out: TopLevelProps,
+  warnings: Set<string>,
 ): void {
   if (entry.type !== 2 || entry.path.includes("/")) return;
   const m = SUBSTG_RE.exec(entry.name);
@@ -96,13 +104,27 @@ function recordTopLevelEntry(
   }
   if (typeCode !== "001F" && typeCode !== "001E") return;
   if (out.props.has(propId) && typeCode === "001E") return;
-  const val = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
+  const maxChars =
+    propId === "1013"
+      ? MAX_EMAIL_HTML_INPUT_CHARS
+      : propId === "1000"
+        ? MAX_EMAIL_BODY_CHARS
+        : MAX_MSG_PROPERTY_CHARS;
+  const warning =
+    propId === "1013" ? EMAIL_WARNINGS.htmlTruncated : EMAIL_WARNINGS.msgPropertyTruncated;
+  const val = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset, maxChars, () => {
+    warnings.add(warning);
+  });
   if (val) out.props.set(propId, val);
 }
 
-function readTopLevelProps(doc: CfbfDocument, ansiCharset: string): TopLevelProps {
+function readTopLevelProps(
+  doc: CfbfDocument,
+  ansiCharset: string,
+  warnings: Set<string>,
+): TopLevelProps {
   const out: TopLevelProps = { props: new Map(), htmlBinary: null, hasRtfCompressed: false };
-  for (const entry of doc.entries) recordTopLevelEntry(doc, entry, ansiCharset, out);
+  for (const entry of doc.entries) recordTopLevelEntry(doc, entry, ansiCharset, out, warnings);
   return out;
 }
 
@@ -139,6 +161,7 @@ function applyEmbeddedMsgProp(
   doc: CfbfDocument,
   entry: CfbfDirEntry,
   ansiCharset: string,
+  warnings: Set<string>,
 ): void {
   state.hasEmbeddedMsg = true;
   state.embeddedSize += entry.size;
@@ -147,7 +170,13 @@ function applyEmbeddedMsgProp(
   const propId = m[1].toUpperCase();
   const typeCode = m[2].toUpperCase();
   if (propId === "0037" && (typeCode === "001F" || typeCode === "001E")) {
-    const val = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
+    const val = decodeMapiString(
+      doc.readStream(entry),
+      typeCode,
+      ansiCharset,
+      MAX_MSG_PROPERTY_CHARS,
+      () => warnings.add(EMAIL_WARNINGS.msgPropertyTruncated),
+    );
     if (val && (!state.embeddedSubject || typeCode === "001F")) state.embeddedSubject = val;
   }
 }
@@ -157,9 +186,10 @@ function applyAttachmentProp(
   doc: CfbfDocument,
   entry: CfbfDirEntry,
   ansiCharset: string,
+  warnings: Set<string>,
 ): void {
   if (entry.path.toLowerCase().includes("__substg1.0_3701000d/")) {
-    applyEmbeddedMsgProp(state, doc, entry, ansiCharset);
+    applyEmbeddedMsgProp(state, doc, entry, ansiCharset, warnings);
     return;
   }
   const m = SUBSTG_RE.exec(entry.name);
@@ -171,7 +201,13 @@ function applyAttachmentProp(
     return;
   }
   if (typeCode !== "001F" && typeCode !== "001E") return;
-  const value = decodeMapiString(doc.readStream(entry), typeCode, ansiCharset);
+  const value = decodeMapiString(
+    doc.readStream(entry),
+    typeCode,
+    ansiCharset,
+    MAX_MSG_PROPERTY_CHARS,
+    () => warnings.add(EMAIL_WARNINGS.msgPropertyTruncated),
+  );
   if (propId === "3707") state.filename = value;
   else if (propId === "3704" && !state.filename) state.filename = value;
   else if (propId === "370E" && value) state.contentType = value;
@@ -181,6 +217,7 @@ function parseAttachmentGroup(
   doc: CfbfDocument,
   entries: readonly CfbfDirEntry[],
   ansiCharset: string,
+  warnings: Set<string>,
 ): ParsedEmailAttachment | null {
   const state: AttachmentState = {
     filename: "",
@@ -190,7 +227,7 @@ function parseAttachmentGroup(
     embeddedSubject: "",
     embeddedSize: 0,
   };
-  for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset);
+  for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset, warnings);
   if (state.hasEmbeddedMsg && !state.filename) {
     const subj = state.embeddedSubject || "attached-message";
     return {
@@ -208,7 +245,11 @@ function parseAttachmentGroup(
     : null;
 }
 
-function readAttachments(doc: CfbfDocument, ansiCharset: string): ParsedEmailAttachment[] {
+function readAttachments(
+  doc: CfbfDocument,
+  ansiCharset: string,
+  warnings: Set<string>,
+): ParsedEmailAttachment[] {
   const groups = new Map<string, CfbfDirEntry[]>();
   for (const entry of doc.entries) {
     if (entry.type !== 2) continue;
@@ -222,7 +263,7 @@ function readAttachments(doc: CfbfDocument, ansiCharset: string): ParsedEmailAtt
   }
   const out: ParsedEmailAttachment[] = [];
   for (const entries of groups.values()) {
-    const parsed = parseAttachmentGroup(doc, entries, ansiCharset);
+    const parsed = parseAttachmentGroup(doc, entries, ansiCharset, warnings);
     if (parsed) out.push(parsed);
   }
   return out;
@@ -239,7 +280,7 @@ function resolveMsgBodyText(
   const htmlStr =
     top.props.get("1013") ||
     (top.htmlBinary
-      ? decodeBytesWithCharset(top.htmlBinary, detectHtmlCharset(top.htmlBinary, ansiCharset))
+      ? decodeBytesWithCharset(top.htmlBinary, detectMsgHtmlCharset(top.htmlBinary, ansiCharset))
       : "");
   if (htmlStr) {
     if (customStripHtml) return customStripHtml(htmlStr);
@@ -286,14 +327,14 @@ export function parseMsgBytes(
     const doc = parseMsgCfbf(bytes, options);
     const propsRaw = readPropsRaw(doc);
     const ansiCharset = readCodepage(propsRaw);
-    const top = readTopLevelProps(doc, ansiCharset);
-    const { props } = top;
     const warnings = new Set<string>();
+    const top = readTopLevelProps(doc, ansiCharset, warnings);
+    const { props } = top;
     const from = resolveMsgSender(props);
     const cc = props.get("0E03") ?? "";
     const bcc = props.get("0E02") ?? "";
     const bodyText = resolveMsgBodyText(top, ansiCharset, warnings, stripHtmlToText);
-    const attachments = readAttachments(doc, ansiCharset);
+    const attachments = readAttachments(doc, ansiCharset, warnings);
     return {
       format: "msg",
       subject: props.get("0037") || fileName,

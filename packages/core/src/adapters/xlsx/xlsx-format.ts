@@ -143,10 +143,7 @@ export function formatXlsxText(
   return formatXlsxTextImpl(rawText, numFmtId, customFormats, BUILTIN_FORMATS, indexedColors);
 }
 
-/** Strips Japanese phonetic guide `<rPh>...</rPh>` blocks before extracting text. (#485, #580) */
-export function stripPhoneticRuns(xml: string): string {
-  return xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, "");
-}
+export { stripPhoneticRuns } from "./xlsx-phonetic.js";
 
 function hasEnabledFlag(body: string, tag: string): boolean {
   const block = matchTagBlocks(body, tag)[0];
