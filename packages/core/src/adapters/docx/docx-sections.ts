@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   readZipEntryBytes,
   readZipEntryText,
@@ -58,6 +59,51 @@ function toParsedSection(
   };
 }
 
+function stripAlternateContentBalanced(xml: string): string {
+  const matches = matchBalancedTags(xml, ["mc:AlternateContent"]);
+  if (matches.length === 0) return xml;
+  let out = "";
+  let cursor = 0;
+  for (const m of matches) {
+    out += xml.slice(cursor, m.start);
+    const choice = matchBalancedTags(m.body, ["mc:Choice"])[0];
+    const fallback = matchBalancedTags(m.body, ["mc:Fallback"])[0];
+    out += stripAlternateContentBalanced(choice?.body ?? fallback?.body ?? "");
+    cursor = m.end;
+  }
+  return out + xml.slice(cursor);
+}
+
+function splitParagraphWithTableTextboxes(pXml: string): {
+  strippedOuter: string;
+  txbxContents: string[];
+} | null {
+  const containers = matchBalancedTags(pXml, ["w:drawing", "w:pict"]);
+  const toStrip: Array<{ start: number; end: number }> = [];
+  const txbxContents: string[] = [];
+  for (const c of containers) {
+    const boxes = matchBalancedTags(c.body, ["w:txbxContent"]);
+    const withTbl = boxes.filter((b) => /<w:tbl\b/.test(b.body));
+    if (withTbl.length === 0) continue;
+    toStrip.push({ start: c.start, end: c.end });
+    for (const b of withTbl) txbxContents.push(b.body);
+  }
+  if (toStrip.length === 0) return null;
+  let stripped = "";
+  let cursor = 0;
+  for (const range of toStrip) {
+    stripped += pXml.slice(cursor, range.start);
+    cursor = range.end;
+  }
+  return { strippedOuter: stripped + pXml.slice(cursor), txbxContents };
+}
+
+function hasVisibleParagraphContent(pXml: string): boolean {
+  return /<(?:w:t|w:drawing|w:pict|w:sym|w:br|w:tab|w:hyperlink|m:oMath|w:footnoteReference|w:endnoteReference)\b/.test(
+    pXml,
+  );
+}
+
 /** Splits DOCX body XML into sections preserving per-section page size, margins, and orientation. */
 export function parseBodySections(
   bodyXml: string,
@@ -69,32 +115,55 @@ export function parseBodySections(
   const sections: ParsedDocxSection[] = [];
   let currentBlocks: DocxBlock[] = [];
   let totalBlocks = 0;
-  const tbls = matchTagBlocks(bodyXml, "w:tbl");
-  if (tbls.length > DOCX_MAX_TABLES) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX tables exceed ${DOCX_MAX_TABLES}.`);
-  }
-  const parseSegment = (segment: string) => {
-    for (const p of matchTagBlocks(segment, "w:p")) {
-      const { blocks, sectPr, sectPrXml } = parseParagraph(p.full);
-      currentBlocks.push(...blocks);
-      totalBlocks += blocks.length;
-      if (totalBlocks > DOCX_MAX_BLOCKS) {
-        throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX blocks exceed ${DOCX_MAX_BLOCKS}.`);
+  let tableCount = 0;
+  const pushTable = (tblFull: string) => {
+    tableCount += 1;
+    if (tableCount > DOCX_MAX_TABLES) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX tables exceed ${DOCX_MAX_TABLES}.`);
+    }
+    currentBlocks.push(parseTable(tblFull));
+    totalBlocks += 1;
+  };
+  const pushParagraph = (
+    pFull: string,
+  ): { sectPr?: DocxPageSetup & { sectionType?: string }; sectPrXml?: string } => {
+    const { blocks, sectPr, sectPrXml } = parseParagraph(pFull);
+    currentBlocks.push(...blocks);
+    totalBlocks += blocks.length;
+    if (totalBlocks > DOCX_MAX_BLOCKS) {
+      throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX blocks exceed ${DOCX_MAX_BLOCKS}.`);
+    }
+    return { sectPr, sectPrXml };
+  };
+  const flushSect = (sectPr?: DocxPageSetup & { sectionType?: string }, sectPrXml?: string) => {
+    if (!sectPr) return;
+    sections.push(toParsedSection(currentBlocks, sectPr, sectPrXml));
+    currentBlocks = [];
+  };
+  const parseContainerNodes = (xml: string) => {
+    for (const node of matchBalancedTags(xml, ["w:p", "w:tbl"])) {
+      if (node.tag === "w:tbl") {
+        pushTable(node.full);
+        continue;
       }
-      if (sectPr) {
-        sections.push(toParsedSection(currentBlocks, sectPr, sectPrXml));
-        currentBlocks = [];
+      const split = splitParagraphWithTableTextboxes(node.full);
+      if (!split) {
+        const res = pushParagraph(node.full);
+        flushSect(res.sectPr, res.sectPrXml);
+        continue;
       }
+      let deferredSect: { sectPr?: DocxPageSetup & { sectionType?: string }; sectPrXml?: string } =
+        {};
+      if (hasVisibleParagraphContent(split.strippedOuter)) {
+        deferredSect = pushParagraph(split.strippedOuter);
+      } else if (/<w:sectPr\b/.test(split.strippedOuter)) {
+        deferredSect = parseParagraph(split.strippedOuter);
+      }
+      for (const boxBody of split.txbxContents) parseContainerNodes(boxBody);
+      flushSect(deferredSect.sectPr, deferredSect.sectPrXml);
     }
   };
-  let cursor = 0;
-  for (const tbl of tbls) {
-    if (tbl.start > cursor) parseSegment(bodyXml.slice(cursor, tbl.start));
-    currentBlocks.push(parseTable(tbl.full));
-    totalBlocks += 1;
-    cursor = tbl.end;
-  }
-  if (cursor < bodyXml.length) parseSegment(bodyXml.slice(cursor));
+  parseContainerNodes(stripAlternateContentBalanced(bodyXml));
   if (currentBlocks.length > 0 || sections.length === 0) {
     sections.push(toParsedSection(currentBlocks, finalSetup, finalSectPrXml));
   }

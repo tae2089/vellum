@@ -10,6 +10,7 @@ import {
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxChartBlock,
@@ -23,16 +24,7 @@ import type {
 } from "./docx-types.js";
 import { estimateTextWidth, type PositionedRun, toAlignedOffset } from "./docx-wrap.js";
 
-export type {
-  DocxLayoutPage,
-  DocxLayoutResult,
-  LayoutCell,
-  LayoutChart,
-  LayoutImage,
-  LayoutLine,
-  LayoutParagraphBox,
-  LayoutShape,
-} from "./docx-layout-types.js";
+export type * from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
 
 interface LayoutState {
@@ -188,14 +180,19 @@ function emitLaidLines(
       });
       outlineRecorded = true;
     }
-    const lineDrop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
-    const positioned: LayoutLine = {
-      ...line,
-      x: columnLeft(st) + lineDrop + (line.x - origX),
-      y: st.y,
-    };
-    st.current.lines.push(positioned);
-    st.curTexts.push(pushLineArtifacts(st.current, positioned, st.textCursor, st.linkCounter));
+    const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
+    const base = columnLeft(st) + drop;
+    const p = positionLineAroundFloats(
+      st.current.cells,
+      line,
+      st.y,
+      base,
+      st.columnWidth - drop,
+      origX,
+    );
+    st.y = p.nextY;
+    st.current.lines.push(p.positioned);
+    st.curTexts.push(pushLineArtifacts(st.current, p.positioned, st.textCursor, st.linkCounter));
     st.y += line.height;
   }
 }
@@ -211,17 +208,16 @@ function layoutParagraphBlock(
     st.dropCapBottomY = 0;
     st.dropCapIndentX = 0;
   }
-  const dropActive = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
-  const activeReserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
-  const effWidth = Math.max(80, st.columnWidth - activeReserve - dropActive);
-  const origX = columnLeft(st) + dropActive;
+  const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
+  const reserve = st.y < st.floatBottomY ? st.floatReserveWidth : 0;
+  const maxW = Math.max(80, st.columnWidth - reserve - drop);
   const { effBefore, effAfter, needKeepHeight } = resolveParaFlowMetrics(
     block,
     prevBlock,
     nextBlock,
-    origX,
+    columnLeft(st) + drop,
     st.y,
-    effWidth,
+    maxW,
   );
   st.y += effBefore;
   if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
@@ -238,6 +234,9 @@ function layoutParagraphBlock(
   ) {
     advanceFlow(st);
   }
+  const fBand = resolveParaFloatBand(st.current.cells, st.y, columnLeft(st) + drop, maxW);
+  st.y = fBand.y;
+  const { x: origX, width: effWidth } = fBand;
   const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
   const boxStartY = st.y;
   const boxPage = st.current;
