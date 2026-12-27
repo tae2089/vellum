@@ -186,7 +186,10 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       // Keep logical column indices for merges and reading order.
       const startX = baseStartX + (table.bidiVisual ? tableWidth - offset - spanW : offset);
       colIdx += cell.colSpan;
-      return buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
+      for (const line of pending.lines) line.tableCell = coordinates;
+      return pending;
     });
     const contentH = Math.max(...cells.map((c) => c.height), 22);
     const rowHeight =
