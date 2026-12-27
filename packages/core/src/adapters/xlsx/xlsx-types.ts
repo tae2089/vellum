@@ -1,4 +1,5 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
+import type { PictureStyle } from "./xlsx-picture.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
@@ -114,6 +115,7 @@ export interface XlsxSheetChart {
 }
 
 export interface XlsxSheetImage {
+  style?: PictureStyle;
   fromCol: number;
   fromRow: number;
   toCol: number;

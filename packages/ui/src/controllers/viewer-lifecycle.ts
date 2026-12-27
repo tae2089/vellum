@@ -142,6 +142,17 @@ export interface ViewerShortcutContext {
 
 export function handleViewerHostKeyDown(ctx: ViewerShortcutContext): void {
   if (ctx.event.defaultPrevented || !isActiveViewerForShortcut(ctx.host, ctx.event)) return;
+  if (!ctx.signatureModalOpen && ctx.event.key === "Escape" && !ctx.event.isComposing) {
+    const hub = ctx.renderRoot.querySelector<HTMLElement & { close(): void }>(
+      "vellum-tools-hub[open]",
+    );
+    if (hub) {
+      ctx.event.preventDefault();
+      hub.close();
+      hub.shadowRoot?.querySelector<HTMLButtonElement>(".hub-trigger")?.focus();
+      return;
+    }
+  }
   dispatchViewerShortcut(
     ctx.event,
     createViewerKeyArgs(ctx.hasDocument, ctx.annotations, ctx.signatureModalOpen, ctx.searchOpen, {

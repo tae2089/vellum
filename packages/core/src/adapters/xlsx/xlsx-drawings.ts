@@ -1,6 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { XLSX_MAX_ANCHOR_EMPTY_PAGES, XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { normalizeArgb } from "./xlsx-colors.js";
+import { parsePictureStyle } from "./xlsx-picture.js";
 import { parseShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
@@ -130,8 +131,8 @@ export function parseAnchorGeometry(anchorBody: string, isAbsolute: boolean): Pa
     toRow,
     ...(from.colOffPx > 0 ? { fromColOffPx: from.colOffPx } : {}),
     ...(from.rowOffPx > 0 ? { fromRowOffPx: from.rowOffPx } : {}),
-    ...(explicitTo && explicitTo.colOffPx > 0 ? { toColOffPx: explicitTo.colOffPx } : {}),
-    ...(explicitTo && explicitTo.rowOffPx > 0 ? { toRowOffPx: explicitTo.rowOffPx } : {}),
+    // Zero is the leading edge of the destination cell, not the far edge.
+    ...(explicitTo ? { toColOffPx: explicitTo.colOffPx, toRowOffPx: explicitTo.rowOffPx } : {}),
     ...(!explicitTo && ext ? ext : {}),
     ...(outOfBounds ? { outOfBounds: true } : {}),
   };
@@ -318,7 +319,7 @@ export function extractAnchorPicsAndShapes(
       return;
     }
     const g = grp ? computeChildGeom(geom, pic.body, idx, { ...grpXf, count: totalCount }) : geom;
-    images.push({ ...g, mediaPath });
+    images.push({ ...g, mediaPath, style: parsePictureStyle(pic.body, drawRels) });
   });
 
   spBlocks.forEach((sp, idx) => {

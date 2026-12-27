@@ -7,6 +7,7 @@ import {
   isAnchorWithinExcelBounds,
   parseAnchorGeometry,
 } from "./xlsx-drawings.js";
+import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxSheetChart, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 function normalizeZipPath(base: string, target: string): string {
@@ -47,8 +48,14 @@ async function parseSingleChartAnchor(
   if (!chartTag) return {};
   const base = {
     ...geom,
-    toCol: Math.min(XLSX_MAX_COLS - 1, Math.max(geom.fromCol + 2, geom.toCol)),
-    toRow: Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
+    toCol:
+      geom.toColOffPx !== undefined
+        ? geom.toCol
+        : Math.min(XLSX_MAX_COLS - 1, Math.max(geom.fromCol + 2, geom.toCol)),
+    toRow:
+      geom.toRowOffPx !== undefined
+        ? geom.toRow
+        : Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
   };
   const rId = getXmlAttr(chartTag[0], "r:id");
   const chartPath = rId ? drawRels.get(rId) : undefined;
@@ -93,7 +100,7 @@ async function collectDrawingAnchors(
   const drawDir = drawParts.join("/");
   const drawRelsEntry = findEntry(entries, `${drawDir}/_rels/${drawFile}.rels`);
   const drawRels = drawRelsEntry
-    ? parseRelsMap(await readZipEntryText(bytes, drawRelsEntry, { budget }), drawDir)
+    ? parseSheetRels(await readZipEntryText(bytes, drawRelsEntry, { budget }), drawDir)
     : new Map<string, string>();
   const drawXml = await readZipEntryText(bytes, drawingEntry, { budget });
   const anchors: Array<{ body: string; isAbsolute: boolean }> = [

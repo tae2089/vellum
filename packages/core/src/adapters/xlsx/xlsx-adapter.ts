@@ -35,6 +35,7 @@ import {
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
+import { appendPictureLinks } from "./xlsx-overlays.js";
 import {
   buildXlsxPageSpans,
   computeXlsxGridLayout,
@@ -204,6 +205,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.sheetStartPages,
         (r, c, m) => resolveXlsxCellRect(layout, r, c, m),
       );
+      appendPictureLinks(page.links, page.sheet, layout, pageIndex);
     }
     return {
       layout: page.layout,
