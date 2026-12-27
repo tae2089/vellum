@@ -39,7 +39,13 @@ export function renderFiles(outputs) {
     if (ts.length)
       execFileSync(
         "node_modules/.bin/biome",
-        ["format", "--write", "--config-path=biome.json", ...ts.map((path) => join(dir, path))],
+        [
+          "check",
+          "--write",
+          "--unsafe",
+          "--config-path=biome.json",
+          ...ts.map((path) => join(dir, path)),
+        ],
         { stdio: "pipe" },
       );
     return Object.fromEntries(paths.map((path) => [path, read(join(dir, path))]));

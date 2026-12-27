@@ -7,13 +7,11 @@ import type {
   RedactionResult,
   SaveDocumentOptions,
   VellumEngine,
-  VellumLocale,
   ViewerState,
 } from "@vellum/core";
-import { customElement, property, state } from "lit/decorators.js";
+import { customElement, state } from "lit/decorators.js";
 import { withHostFormLayer } from "./components/form-layer-options.js";
 import { viewerLinkOptions } from "./components/link-layer.js";
-import { ViewerOptionsElement } from "./components/viewer-options.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
 import type { ViewMode } from "./components/viewer-toolbar.js";
 import { viewerAnnotationPermissions } from "./controllers/annotation-access.js";
@@ -25,7 +23,6 @@ import {
   dispatchViewerError,
   type LoadFailure,
 } from "./controllers/load-failure.js";
-import { DEFAULT_MAX_CACHED_PAGES } from "./controllers/page-cache-controller.js";
 import { SearchController } from "./controllers/search-controller.js";
 import { TouchGestureController } from "./controllers/touch-gesture-controller.js";
 import {
@@ -67,31 +64,12 @@ import {
 } from "./controllers/viewer-signature-policy.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
+import { ViewerProperties } from "./generated/properties.js";
 import { vellumViewerStyles } from "./styles/signature-status-styles.js";
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
-export class VellumViewerElement extends ViewerOptionsElement {
+export class VellumViewerElement extends ViewerProperties {
   static styles = vellumViewerStyles;
-  @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
-  @property({ type: String }) locale: VellumLocale = "en";
-  @property({ type: Boolean, attribute: "mask-authors", reflect: true }) maskAuthors = false;
-  @property({ type: Boolean, attribute: "mask-form-values", reflect: true }) maskFormValues = false;
-  @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
-    DEFAULT_MAX_CACHED_PAGES;
-  @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
-  @property({ type: String, attribute: "custom-font-url" }) customFontUrl = "";
-  @property({ attribute: false }) fontIntegrity?: Readonly<Record<string, string>>;
-  @property({ type: Boolean, attribute: "disable-browser-font-substitution" })
-  disableBrowserFontSubstitution = false;
-  @property({ type: String, attribute: "file-accept" }) fileAccept = "";
-  @property({ type: String, attribute: "redaction-fill-color" }) redactionFillColor = "#000000";
-  @property({ type: String, attribute: "redaction-outline-color" }) redactionOutlineColor =
-    "#ef4444";
-  @property({ type: Number, attribute: "min-rsa-key-bits" }) minRsaKeyBits?: number;
-  @property({ type: Number, attribute: "min-ec-key-bits" }) minEcKeyBits?: number;
-  @property({ type: Boolean, attribute: "require-revocation-check" }) requireRevocationCheck =
-    false;
-  @property({ type: String }) src = "";
   /** @internal */ @state() viewerState!: ViewerState;
   /** @internal */ @state() sidebarOpen = true;
   /** @internal */ @state() sidebarTab: SidebarTab = "thumbnails";
