@@ -1,6 +1,6 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 
-export type DocxAlign = "left" | "center" | "right" | "justify";
+export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
 export interface DocxBorderEdge {
   color: string;
@@ -28,6 +28,7 @@ export interface DocxRunStyle {
   shading?: string;
   charSpacingPt?: number;
   charScalePct?: number;
+  fitWidthPt?: number;
   positionPt?: number;
   textBorder?: DocxBorderEdge;
   fontSize: number;
