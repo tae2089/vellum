@@ -124,6 +124,7 @@ export type ImportedPdfAnnotationEntry = {
   hasNm: boolean;
   pageIndex: number;
   annotIndex: number;
+  renderedSignature?: boolean;
 };
 
 export type ImportedPdfAnnotationTracker = {

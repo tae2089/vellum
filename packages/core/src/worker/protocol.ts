@@ -129,7 +129,13 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "removeAnnotation"; changed: boolean }
   | { id: number; ok: true; type: "updateAnnotation"; changed: boolean }
   | { id: number; ok: true; type: "clearAnnotations"; changed: boolean }
-  | { id: number; ok: true; type: "listAnnotations"; annotations: Annotation[] }
+  | {
+      id: number;
+      ok: true;
+      type: "listAnnotations";
+      annotations: Annotation[];
+      renderedSignatureIds?: string[];
+    }
   | { id: number; ok: true; type: "undo"; changed: boolean }
   | { id: number; ok: true; type: "redo"; changed: boolean }
   | { id: number; ok: true; type: "getHistoryState"; history: AnnotationHistoryState }

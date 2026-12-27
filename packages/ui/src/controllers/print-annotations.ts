@@ -1,11 +1,17 @@
 import {
   type Annotation,
+  hasRenderedSignature,
   isSafeAnnotationImageDataUrl,
   layoutFreeText,
   type Rotation,
   resolveStrokeWidthPt,
 } from "@vellum/core";
-import { markupLine, toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
+import {
+  markupLine,
+  signatureRotation,
+  toDisplayPoint,
+  toDisplayRect,
+} from "./annotation-geometry.js";
 import {
   drawArrowAnnotation,
   drawCalloutAnnotation,
@@ -219,6 +225,7 @@ async function drawSingleAnnotation(
   h: number,
   rotation: Rotation,
   scale: number,
+  pageRotation: Rotation,
 ): Promise<boolean> {
   switch (annot.kind.type) {
     case "highlight":
@@ -258,11 +265,17 @@ async function drawSingleAnnotation(
       drawWatermark(ctx, annot, w, h, rotation, scale);
       return true;
     case "signature": {
+      if (hasRenderedSignature(annot)) return true;
       if (!isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) return false;
       const img = await loadImage(annot.kind.imageDataUrl);
       if (!img) return false;
       const r = toDisplayRect(annot.rect, rotation);
-      ctx.drawImage(img, r.x * w, r.y * h, r.width * w, r.height * h);
+      const { angle, swapped } = signatureRotation(rotation, pageRotation);
+      const width = swapped ? r.height * h : r.width * w;
+      const height = swapped ? r.width * w : r.height * h;
+      ctx.translate((r.x + r.width / 2) * w, (r.y + r.height / 2) * h);
+      ctx.rotate((angle * Math.PI) / 180);
+      ctx.drawImage(img, -width / 2, -height / 2, width, height);
       return true;
     }
     default:
@@ -286,13 +299,14 @@ export async function drawAnnotationsOnCanvas(
   h: number,
   rotation: Rotation,
   scale = 1,
+  pageRotation: Rotation = 0,
 ): Promise<PrintAnnotationsResult> {
   let drawnCount = 0;
   const skippedTypes: string[] = [];
   for (const annot of annotations) {
     if (annot.inReplyTo) continue;
     ctx.save();
-    const drawn = await drawSingleAnnotation(ctx, annot, w, h, rotation, scale);
+    const drawn = await drawSingleAnnotation(ctx, annot, w, h, rotation, scale, pageRotation);
     ctx.restore();
     if (drawn) {
       drawnCount += 1;

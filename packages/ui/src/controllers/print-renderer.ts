@@ -193,6 +193,7 @@ async function renderSinglePrintPage(args: {
         canvas.height,
         rotation,
         printAnnotationScale(page, canvas.height, rotation, appliedScale),
+        page?.rotation,
       );
     }
   }

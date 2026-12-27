@@ -164,6 +164,9 @@ export interface PdfiumModule {
   _FPDFPage_CreateAnnot(page: number, subtype: number): number;
   _FPDFPage_Flatten(page: number, nFlag: number): number;
   _FPDFAnnot_GetSubtype(annot: number): number;
+  _FPDFAnnot_GetObjectCount?(annot: number): number;
+  _FPDFAnnot_GetObject?(annot: number, index: number): number;
+  _FPDFAnnot_GetFlags?(annot: number): number;
   _FPDFAnnot_HasKey?(annot: number, keyPtr: number): number;
   _FPDFAnnot_GetStringValue?(annot: number, keyPtr: number, bufPtr: number, bufLen: number): number;
   _FPDFAnnot_GetColor?(
