@@ -1,16 +1,18 @@
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
-import type { TriFace, Vec3 } from "./model3d-adapter.js";
+import type { RgbColor, TriFace, Vec3 } from "./model3d-adapter.js";
 import {
   type GltfAccessorLike,
   type GltfBufferViewLike,
   readGltfIndices,
   readGltfPositions,
 } from "./model3d-gltf-accessors.js";
+import { type GltfMaterial, resolvePrimitiveMaterialColor } from "./model3d-gltf-material.js";
 import {
   assert3dLimits,
   type GltfNode,
   IDENTITY_MAT4,
+  MAX_3D_FACES,
   type Mat4,
   multiplyMat4,
   nodeLocalMatrix,
@@ -30,11 +32,14 @@ export interface GltfPrimitive {
   attributes?: Record<string, number>;
   indices?: number;
   mode?: number;
+  material?: number;
 }
 
 export interface GltfSceneDocument {
   bufferViews?: GltfBufferViewLike[];
   accessors?: GltfAccessorLike[];
+  materials?: GltfMaterial[];
+  textures?: unknown[];
   meshes?: Array<{ primitives?: GltfPrimitive[] }>;
   nodes?: GltfNode[];
   scene?: number;
@@ -44,6 +49,7 @@ export interface GltfSceneDocument {
 export interface GltfMeshParts {
   vertices: Vec3[];
   faces: TriFace[];
+  faceColors?: Array<RgbColor | undefined>;
   warnings: Set<string>;
 }
 
@@ -60,12 +66,17 @@ function pushCheckedTriangle(
   a: number,
   b: number,
   c: number,
+  faceColor: RgbColor | undefined,
 ): void {
   if (a < 0 || b < 0 || c < 0 || Math.max(a, b, c) >= count) {
     parts.warnings.add(documentWarnings.gltfGeometry);
     return;
   }
+  if (parts.faces.length >= MAX_3D_FACES) {
+    assert3dLimits(0, parts.vertices.length, parts.faces.length + 1);
+  }
   parts.faces.push([base + a, base + b, base + c]);
+  if (parts.faceColors) parts.faceColors.push(faceColor);
 }
 
 function appendTriangleSequence(
@@ -74,13 +85,14 @@ function appendTriangleSequence(
   indices: readonly number[] | null,
   vertexCount: number,
   base: number,
+  faceColor: RgbColor | undefined,
 ): void {
   const len = indices ? indices.length : vertexCount;
   const at = (i: number) => (indices ? (indices[i] ?? vertexCount) : i);
   if (mode === MODE_TRIANGLES) {
     if (len % 3) parts.warnings.add(documentWarnings.gltfGeometry);
     for (let i = 0; i + 2 < len; i += 3) {
-      pushCheckedTriangle(parts, base, vertexCount, at(i), at(i + 1), at(i + 2));
+      pushCheckedTriangle(parts, base, vertexCount, at(i), at(i + 1), at(i + 2), faceColor);
     }
     return;
   }
@@ -94,15 +106,15 @@ function appendTriangleSequence(
       const b = at(i + 1);
       const c = at(i + 2);
       // Preserve consistent front-face winding by swapping the first two vertices on odd steps.
-      if (i % 2 === 0) pushCheckedTriangle(parts, base, vertexCount, a, b, c);
-      else pushCheckedTriangle(parts, base, vertexCount, b, a, c);
+      if (i % 2 === 0) pushCheckedTriangle(parts, base, vertexCount, a, b, c, faceColor);
+      else pushCheckedTriangle(parts, base, vertexCount, b, a, c, faceColor);
     }
     return;
   }
   // MODE_TRIANGLE_FAN
   const pivot = at(0);
   for (let i = 1; i + 1 < len; i++) {
-    pushCheckedTriangle(parts, base, vertexCount, pivot, at(i), at(i + 1));
+    pushCheckedTriangle(parts, base, vertexCount, pivot, at(i), at(i + 1), faceColor);
   }
 }
 
@@ -118,9 +130,10 @@ function appendPrimitiveFaces(
   doc: GltfSceneDocument,
   buffers: readonly Uint8Array[],
   parts: GltfMeshParts,
+  faceColor: RgbColor | undefined,
 ): void {
   if (prim.indices === undefined) {
-    appendTriangleSequence(parts, mode, null, vertexCount, baseVertex);
+    appendTriangleSequence(parts, mode, null, vertexCount, baseVertex, faceColor);
     return;
   }
   const idxAcc = (doc.accessors ?? [])[prim.indices];
@@ -128,7 +141,7 @@ function appendPrimitiveFaces(
   if (!indices.length || indices.length !== idxAcc?.count) {
     parts.warnings.add(documentWarnings.gltfGeometry);
   }
-  appendTriangleSequence(parts, mode, indices, vertexCount, baseVertex);
+  appendTriangleSequence(parts, mode, indices, vertexCount, baseVertex, faceColor);
 }
 
 export function appendGltfPrimitive(
@@ -150,6 +163,7 @@ export function appendGltfPrimitive(
     parts.warnings.add(documentWarnings.gltfGeometry);
     return;
   }
+  const faceColor = resolvePrimitiveMaterialColor(prim.material, doc.materials, parts.warnings);
   const baseVertex = parts.vertices.length;
   const pts = readGltfPositions(posAcc, doc.bufferViews ?? [], buffers);
   if (pts.length !== posAcc.count || !pts.length) {
@@ -160,7 +174,7 @@ export function appendGltfPrimitive(
     parts.vertices.push(worldMatrix === IDENTITY_MAT4 ? pt : transformVec3(pt, worldMatrix));
   }
   assert3dLimits(0, parts.vertices.length, parts.faces.length);
-  appendPrimitiveFaces(prim, mode, pts.length, baseVertex, doc, buffers, parts);
+  appendPrimitiveFaces(prim, mode, pts.length, baseVertex, doc, buffers, parts, faceColor);
   assert3dLimits(0, parts.vertices.length, parts.faces.length);
 }
 

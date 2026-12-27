@@ -13,11 +13,21 @@ import {
   parseGlbMesh,
   parseGltfJsonMesh,
 } from "./model3d-gltf.js";
-import { renderMeshZBuffer } from "./model3d-raster.js";
-import { assert3dLimits, triangulatePolygon3d } from "./model3d-transform.js";
+import { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh } from "./model3d-parsers.js";
+import {
+  computeRasterSize,
+  MAX_RASTER_PIXELS,
+  type RenderBudget,
+  type RenderMeshStats,
+  renderMeshZBuffer,
+} from "./model3d-raster.js";
+import { assert3dLimits } from "./model3d-transform.js";
+
+export { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh };
 
 export type Vec3 = readonly [number, number, number];
 export type TriFace = readonly [number, number, number];
+export type RgbColor = readonly [number, number, number];
 
 export interface Mesh3d {
   vertices: Vec3[];
@@ -25,169 +35,14 @@ export interface Mesh3d {
   center: Vec3;
   radius: number;
   positions?: Float32Array;
+  /** Optional per-face sRGB base colors (0..255), indexed identically to `faces` (#1697). */
+  faceColors?: Array<RgbColor | undefined>;
   warnings?: string[];
 }
 
-function finalizeMesh(vertices: Vec3[], faces: TriFace[]): Mesh3d {
-  if (vertices.length === 0) return { vertices, faces, center: [0, 0, 0], radius: 1 };
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  for (const [x, y, z] of vertices) {
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-    minZ = Math.min(minZ, z);
-    maxZ = Math.max(maxZ, z);
-  }
-  const center: Vec3 = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
-  let radius = 1e-6;
-  for (const [x, y, z] of vertices) {
-    radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
-  }
-  return { vertices, faces, center, radius, positions: Float32Array.from(vertices.flat()) };
-}
-
-function appendObjFace(
-  parts: readonly string[],
-  vertices: readonly Vec3[],
-  faces: TriFace[],
-): void {
-  const vertexCount = vertices.length;
-  const idx = parts
-    .slice(1)
-    .map((tok) => {
-      const raw = Number.parseInt(tok.split("/")[0] ?? "0", 10);
-      return raw < 0 ? vertexCount + raw : raw - 1;
-    })
-    .filter((i) => i >= 0 && i < vertexCount);
-  if (idx.length < 3) return;
-  const polyPts = idx.map((i) => vertices[i] ?? ([0, 0, 0] as Vec3));
-  // Use ear-clipping triangulation so concave OBJ polygons preserve holes (#867).
-  for (const [ti, tj, tk] of triangulatePolygon3d(polyPts)) {
-    const a = idx[ti];
-    const b = idx[tj];
-    const c = idx[tk];
-    if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
-  }
-}
-
-/** Joins Wavefront `.obj` backslash line continuations across LF and CRLF (#1503). */
-function joinObjContinuations(text: string): string[] {
-  const joined: string[] = [];
-  let buf = "";
-  for (const raw of text.split(/\r?\n/)) {
-    const trimmedEnd = raw.trimEnd();
-    if (trimmedEnd.endsWith("\\")) {
-      buf += `${trimmedEnd.slice(0, -1)} `;
-      continue;
-    }
-    joined.push(buf ? `${buf}${raw}` : raw);
-    buf = "";
-  }
-  if (buf) joined.push(buf);
-  return joined;
-}
-
-/** Parses Wavefront `.obj` vertices and triangulated faces (supports `v/vt/vn`, negative indices, & continuations) (#744, #1503). */
-export function parseObjMesh(text: string): Mesh3d {
-  assert3dLimits(text.length, 0, 0);
-  const vertices: Vec3[] = [];
-  const faces: TriFace[] = [];
-  for (const rawLine of joinObjContinuations(text)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const parts = line.split(/\s+/);
-    if (parts[0] === "v" && parts.length >= 4) {
-      vertices.push([
-        Number.parseFloat(parts[1] ?? "0"),
-        Number.parseFloat(parts[2] ?? "0"),
-        Number.parseFloat(parts[3] ?? "0"),
-      ]);
-      assert3dLimits(0, vertices.length, faces.length);
-    } else if (parts[0] === "f" && parts.length >= 4) {
-      appendObjFace(parts, vertices, faces);
-      assert3dLimits(0, vertices.length, faces.length);
-    }
-  }
-  return finalizeMesh(vertices, faces);
-}
-
-function parseAsciiStl(text: string): Mesh3d {
-  const vertices: Vec3[] = [];
-  const faces: TriFace[] = [];
-  const re = /vertex\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)/gi;
-  for (const m of text.matchAll(re)) {
-    vertices.push([
-      Number.parseFloat(m[1] ?? "0"),
-      Number.parseFloat(m[2] ?? "0"),
-      Number.parseFloat(m[3] ?? "0"),
-    ]);
-    if (vertices.length % 3 === 0) {
-      const base = vertices.length - 3;
-      faces.push([base, base + 1, base + 2]);
-    }
-  }
-  return finalizeMesh(vertices, faces);
-}
-
-function parseBinaryStl(bytes: Uint8Array): Mesh3d {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const triCount = view.getUint32(80, true);
-  assert3dLimits(bytes.byteLength, triCount * 3, triCount);
-  const vertices: Vec3[] = [];
-  const faces: TriFace[] = [];
-  for (let i = 0; i < triCount; i++) {
-    const off = 84 + i * 50;
-    if (off + 50 > bytes.byteLength) break;
-    const base = vertices.length;
-    for (let v = 0; v < 3; v++) {
-      const p = off + 12 + v * 12;
-      vertices.push([
-        view.getFloat32(p, true),
-        view.getFloat32(p + 4, true),
-        view.getFloat32(p + 8, true),
-      ]);
-    }
-    faces.push([base, base + 1, base + 2]);
-  }
-  return finalizeMesh(vertices, faces);
-}
-
-function looksLikeAsciiStl(bytes: Uint8Array): boolean {
-  const head = new TextDecoder("utf-8", { fatal: false }).decode(
-    bytes.subarray(0, Math.min(bytes.byteLength, 512)),
-  );
-  if (!head.trimStart().toLowerCase().startsWith("solid")) return false;
-  return /\b(facet|endsolid)\b/i.test(head);
-}
-
-/** Parses ASCII or binary `.stl` triangle meshes, tolerating trailing bytes and rejecting truncation (#744, #1504). */
-export function parseStlMesh(input: Uint8Array | string): Mesh3d {
-  if (typeof input === "string") return parseAsciiStl(input);
-  if (input.byteLength >= 84) {
-    const isAscii = looksLikeAsciiStl(input);
-    const triCount = new DataView(input.buffer, input.byteOffset, input.byteLength).getUint32(
-      80,
-      true,
-    );
-    const expected = 84 + triCount * 50;
-    if (!isAscii) {
-      if (input.byteLength < expected) {
-        throw new VellumError(
-          "DOCUMENT_OPEN_FAILED",
-          `Corrupted or truncated binary STL file (expected ${expected} bytes, got ${input.byteLength}).`,
-        );
-      }
-      return parseBinaryStl(input);
-    }
-    if (expected === input.byteLength && triCount > 0) return parseBinaryStl(input);
-  }
-  return parseAsciiStl(new TextDecoder("utf-8").decode(input));
+export interface Model3dAdapterOptions {
+  maxRasterPixels?: number;
+  renderBudget?: RenderBudget;
 }
 
 const VIEW_W = 640;
@@ -203,7 +58,11 @@ const KEY_ORBIT_DELTAS = new Map<string, readonly [number, number, number]>([
   ["-", [0, 0, 1 / 1.15]],
 ]);
 
-/** Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading, orbit controls & clipping (#744, #767, #1505, #1506). */
+/**
+ * Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading,
+ * per-face glTF material colors, DPI/zoom-scaled rastering, rAF-coalesced orbit controls,
+ * render work budget fallback, and clipping (#744, #767, #1301, #1505, #1506, #1606, #1697, #1713).
+ */
 export class Model3dDocumentAdapter implements DocumentAdapter {
   readonly id = "model3d";
   private mesh: Mesh3d | null = null;
@@ -212,6 +71,16 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   private pitch = 0.42;
   private zoom = 1;
   private readonly liveTargets = new Map<HTMLCanvasElement, RenderOptions>();
+  private readonly maxRasterPixels: number;
+  private readonly renderBudget: RenderBudget | undefined;
+  private lastRenderStats: RenderMeshStats | null = null;
+  private pendingRafId: number | null = null;
+  private pendingRerender = false;
+
+  constructor(options?: Model3dAdapterOptions) {
+    this.maxRasterPixels = options?.maxRasterPixels ?? MAX_RASTER_PIXELS;
+    this.renderBudget = options?.renderBudget;
+  }
 
   canHandle(mimeType: string, fileName: string): boolean {
     const lowerMime = mimeType.toLowerCase();
@@ -232,9 +101,13 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     return this.mesh;
   }
 
+  getLastRenderStats(): RenderMeshStats | null {
+    return this.lastRenderStats;
+  }
+
   setClipPlane(plane: ClipPlane3d | null): void {
     this.clipPlane = plane;
-    this.rerenderLiveTargets();
+    this.scheduleRerender();
   }
 
   getClipPlane(): ClipPlane3d | null {
@@ -245,7 +118,31 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     this.yaw = yawRad;
     this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitchRad));
     this.zoom = Math.max(0.25, Math.min(4, zoom));
-    this.rerenderLiveTargets();
+    this.scheduleRerender();
+  }
+
+  private cancelPendingRerender(): void {
+    if (this.pendingRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.pendingRafId);
+    }
+    this.pendingRafId = null;
+    this.pendingRerender = false;
+  }
+
+  private scheduleRerender(): void {
+    if (!this.mesh) return;
+    if (typeof requestAnimationFrame !== "function") {
+      this.rerenderLiveTargets();
+      return;
+    }
+    this.pendingRerender = true;
+    if (this.pendingRafId !== null) return;
+    this.pendingRafId = requestAnimationFrame(() => {
+      this.pendingRafId = null;
+      if (!this.pendingRerender) return;
+      this.pendingRerender = false;
+      this.rerenderLiveTargets();
+    });
   }
 
   private rerenderLiveTargets(): void {
@@ -312,16 +209,32 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     canvas.height = Math.max(1, Math.round(cssH * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const raster = computeRasterSize(VIEW_W, VIEW_H, options.scale, dpr, this.maxRasterPixels);
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(options.scale * dpr, options.scale * dpr);
     ctx.translate(-VIEW_W / 2, -VIEW_H / 2);
-    renderMeshZBuffer(ctx, activeMesh, VIEW_W, VIEW_H, this.yaw, this.pitch, this.zoom);
+    this.lastRenderStats = renderMeshZBuffer(
+      ctx,
+      activeMesh,
+      VIEW_W,
+      VIEW_H,
+      this.yaw,
+      this.pitch,
+      this.zoom,
+      {
+        rasterWidth: raster.width,
+        rasterHeight: raster.height,
+        resolutionCapped: raster.capped,
+        budget: this.renderBudget,
+      },
+    );
     ctx.restore();
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
+    assert3dLimits(source.bytes.byteLength, 0, 0);
     const lowerName = source.fileName.toLowerCase();
     const lowerMime = source.mimeType.toLowerCase();
     let parsed: Mesh3d;
@@ -344,7 +257,9 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
         `3D model "${source.fileName}" contains no renderable faces.`,
       );
     }
+    this.cancelPendingRerender();
     this.mesh = parsed;
+    this.lastRenderStats = null;
     this.liveTargets.clear();
     return {
       title: source.fileName || "3D Model",
@@ -368,8 +283,10 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   dispose(): void {
+    this.cancelPendingRerender();
     this.liveTargets.clear();
     this.mesh = null;
     this.clipPlane = null;
+    this.lastRenderStats = null;
   }
 }

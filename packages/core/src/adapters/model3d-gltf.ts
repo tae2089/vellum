@@ -1,8 +1,9 @@
 import { sanitizeDisplayName } from "../display-name-policy.js";
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
-import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import type { Mesh3d, RgbColor, TriFace, Vec3 } from "./model3d-adapter.js";
 import { validateGltfExtensions } from "./model3d-gltf-accessors.js";
+import { GLTF_UNSUPPORTED_MATERIAL_WARNING, type GltfMaterial } from "./model3d-gltf-material.js";
 import {
   type GltfMeshParts,
   type GltfSceneDocument,
@@ -12,7 +13,12 @@ import {
 } from "./model3d-gltf-scene.js";
 import { assert3dLimits, buildMeshBounds, MAX_3D_BYTES } from "./model3d-transform.js";
 
-export { MAX_GLTF_NODE_DEPTH, MAX_GLTF_NODE_VISITS };
+export {
+  GLTF_UNSUPPORTED_MATERIAL_WARNING,
+  type GltfMaterial,
+  MAX_GLTF_NODE_DEPTH,
+  MAX_GLTF_NODE_VISITS,
+};
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
@@ -94,15 +100,18 @@ function buildMeshFromGltf(
 ): Mesh3d {
   validateGltfExtensions(doc.extensionsRequired);
   const buffers = resolveGltfBuffers(doc, binChunk, externalBuffers);
-  const parts: GltfMeshParts = { vertices: [], faces: [], warnings: new Set() };
+  const parts: GltfMeshParts = { vertices: [], faces: [], faceColors: [], warnings: new Set() };
   if (doc.images?.some((image) => image.uri && !image.uri.startsWith("data:"))) {
     parts.warnings.add(documentWarnings.gltfImages);
+  }
+  if (doc.textures?.length) {
+    parts.warnings.add(GLTF_UNSUPPORTED_MATERIAL_WARNING);
   }
   if (doc.buffers?.some((buffer, i) => (buffer.byteLength ?? 0) > (buffers[i]?.byteLength ?? 0))) {
     parts.warnings.add(documentWarnings.gltfGeometry);
   }
   populateGltfMeshParts(doc, buffers, parts);
-  const result = buildMeshBounds(parts.vertices, parts.faces);
+  const result = buildMeshBounds(parts.vertices, parts.faces, parts.faceColors);
   if (parts.warnings.size) result.warnings = [...parts.warnings];
   return result;
 }
@@ -204,6 +213,39 @@ function clipTrianglePolygon(poly: readonly Vec3[], plane: ClipPlane3d): Vec3[] 
   return out;
 }
 
+function appendClippedFace(
+  mesh: Mesh3d,
+  face: TriFace,
+  color: RgbColor | undefined,
+  plane: ClipPlane3d,
+  vertices: Vec3[],
+  faces: TriFace[],
+  faceColors: Array<RgbColor | undefined> | undefined,
+): void {
+  const p0 = mesh.vertices[face[0]];
+  const p1 = mesh.vertices[face[1]];
+  const p2 = mesh.vertices[face[2]];
+  if (!p0 || !p1 || !p2) return;
+  const clipped = clipTrianglePolygon([p0, p1, p2], plane);
+  if (clipped.length < 3) return;
+  const tris: TriFace[] = [];
+  for (let i = 1; i + 1 < clipped.length; i++) {
+    const v0 = clipped[0];
+    const v1 = clipped[i];
+    const v2 = clipped[i + 1];
+    if (v0 && v1 && v2 && triangleAreaTwice(v0, v1, v2) > 1e-9) {
+      tris.push([0, i, i + 1]);
+    }
+  }
+  if (tris.length === 0) return;
+  const base = vertices.length;
+  for (const v of clipped) vertices.push(v);
+  for (const [i0, i1, i2] of tris) {
+    faces.push([base + i0, base + i1, base + i2]);
+    if (faceColors) faceColors.push(color);
+  }
+}
+
 /**
  * Slices a `Mesh3d` cleanly against an axis-aligned section clipping plane using
  * Sutherland-Hodgman polygon clipping (deduplicates boundary hits & drops zero-area faces, #870).
@@ -211,28 +253,20 @@ function clipTrianglePolygon(poly: readonly Vec3[], plane: ClipPlane3d): Vec3[] 
 export function clipMeshByPlane(mesh: Mesh3d, plane: ClipPlane3d): Mesh3d {
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
-  for (const [a, b, c] of mesh.faces) {
-    const p0 = mesh.vertices[a];
-    const p1 = mesh.vertices[b];
-    const p2 = mesh.vertices[c];
-    if (!p0 || !p1 || !p2) continue;
-    const clipped = clipTrianglePolygon([p0, p1, p2], plane);
-    if (clipped.length < 3) continue;
-    const tris: TriFace[] = [];
-    for (let i = 1; i + 1 < clipped.length; i++) {
-      const v0 = clipped[0];
-      const v1 = clipped[i];
-      const v2 = clipped[i + 1];
-      if (v0 && v1 && v2 && triangleAreaTwice(v0, v1, v2) > 1e-9) {
-        tris.push([0, i, i + 1]);
-      }
-    }
-    if (tris.length === 0) continue;
-    const base = vertices.length;
-    for (const v of clipped) vertices.push(v);
-    for (const [i0, i1, i2] of tris) faces.push([base + i0, base + i1, base + i2]);
+  const srcColors = mesh.faceColors;
+  const faceColors: Array<RgbColor | undefined> | undefined = srcColors ? [] : undefined;
+  for (let faceIdx = 0; faceIdx < mesh.faces.length; faceIdx++) {
+    const face = mesh.faces[faceIdx];
+    if (face)
+      appendClippedFace(mesh, face, srcColors?.[faceIdx], plane, vertices, faces, faceColors);
   }
-  return { vertices, faces, center: mesh.center, radius: mesh.radius };
+  return {
+    vertices,
+    faces,
+    center: mesh.center,
+    radius: mesh.radius,
+    ...(faceColors ? { faceColors } : {}),
+  };
 }
 
 /** Computes Euclidean 3D distance and axis deltas between two 3D vertices. */
