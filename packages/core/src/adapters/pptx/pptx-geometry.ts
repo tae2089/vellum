@@ -136,7 +136,7 @@ function drawPolygonPreset(
     ]);
     return true;
   }
-  if (shapeType === "pentagon" || shapeType === "homePlate") {
+  if (shapeType === "homePlate") {
     const s = Math.min(w * 0.3, h * 0.5);
     polyPath(ctx, [
       [x, y],
