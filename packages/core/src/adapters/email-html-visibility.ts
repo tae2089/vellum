@@ -40,34 +40,36 @@ const ITEM_BARRIER_TAGS = new Set([...SPECIAL_TAGS].filter((t) => !/^(?:address|
 /** Bounds each ancestor search so unbalanced markup stays linear (#1290). */
 const MAX_ANCESTOR_SCAN = 256;
 
-/** Index just past the quoted string, bracketed group or comment opening at `i`, or `i` itself. */
-function skipCssGroup(css: string, i: number): number {
+/** Text that ends the string, bracketed group or comment opening at `i`, if one opens there. */
+function cssGroupEnd(css: string, i: number): string | undefined {
   const ch = css[i];
-  let end = -1;
-  if (ch === '"' || ch === "'") end = css.indexOf(ch, i + 1);
-  else if (ch === "(") end = css.indexOf(")", i + 1);
-  else return i;
-  return end < 0 ? css.length : end + 1;
+  if (ch === '"' || ch === "'") return ch;
+  if (ch === "(") return ")";
+  return css.startsWith("/*", i) ? "*/" : undefined;
 }
 
+/** Splits at top-level semicolons and drops comments; an unclosed group runs to the end. */
 function splitDeclarations(css: string, step: () => void): string[] {
   const out: string[] = [];
-  let start = 0;
+  let current = "";
   let i = 0;
   while (i < css.length) {
     step();
-    const next = skipCssGroup(css, i);
-    if (next > i) {
+    const groupEnd = cssGroupEnd(css, i);
+    if (groupEnd) {
+      const end = css.indexOf(groupEnd, i + groupEnd.length);
+      const next = end < 0 ? css.length : end + groupEnd.length;
+      current += groupEnd === "*/" ? " " : css.slice(i, next);
       i = next;
       continue;
     }
     if (css[i] === ";") {
-      out.push(css.slice(start, i));
-      start = i + 1;
-    }
+      out.push(current);
+      current = "";
+    } else current += css[i];
     i += 1;
   }
-  out.push(css.slice(start));
+  out.push(current);
   return out;
 }
 
@@ -75,8 +77,7 @@ function splitDeclarations(css: string, step: () => void): string[] {
 function inlineDisplay(style: string, step: () => void): string | undefined {
   let value: string | undefined;
   let important = false;
-  const css = style.replace(/\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\//g, " ");
-  for (const declaration of splitDeclarations(css, step)) {
+  for (const declaration of splitDeclarations(style, step)) {
     const colon = declaration.indexOf(":");
     if (colon < 0 || declaration.slice(0, colon).trim().toLowerCase() !== "display") continue;
     const raw = declaration

@@ -96,6 +96,7 @@ describe("HTML email hidden content", () => {
     ["<div style=\"background:url('a;b');display:none\">x</div>y"],
     ['<div style="display:&#110;one">x</div>y'],
     ['<div style="/* a;b */display:none">x</div>y'],
+    ["<div style=\"content:'/*';display:none\">x</div>y"],
     ["<div hidden><div>x</div>x<br><img alt=x><p>x</div>y"],
     ["<div hidden><pre>x</div>y"],
     ["<p hidden>x<p>y"],
@@ -120,6 +121,8 @@ describe("HTML email hidden content", () => {
     ["<div style=\"content:'display:none'\">y</div>"],
     ["<div style=\"content:';display:none'\">y</div>"],
     ['<div style="/*display:none*/color:red">y</div>'],
+    ['<div style="/* open; display:none">y</div>'],
+    ["<div style=\"content:'/*';color:red\">y</div>"],
     ['<div data-hidden title="hidden" class=hidden>y</div>'],
     ['<div aria-hidden="true">y</div>'],
   ])("keeps the visible element in %s (#2500)", (html) => {
