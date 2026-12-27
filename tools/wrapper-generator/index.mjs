@@ -1,11 +1,14 @@
 import { components } from "../../packages/viewer-contract/src/index.mjs";
 import { binding } from "./binding.mjs";
 import { renderFiles, syncFiles } from "./files.mjs";
-import { litApi, litProperties } from "./lit.mjs";
+import { litApi, litEntry, litProperties } from "./lit.mjs";
 import { validateContract } from "./validate.mjs";
 
 validateContract();
 const outputs = {
+  ...Object.fromEntries(
+    components.map((c) => [`packages/ui/src/${c.name.toLowerCase()}.ts`, litEntry(c)]),
+  ),
   ...Object.fromEntries(
     components.map((c) => [`packages/ui/src/generated/${c.name.toLowerCase()}-api.ts`, litApi(c)]),
   ),

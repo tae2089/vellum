@@ -83,3 +83,18 @@ export function litApi(c) {
  }`;
   return `${imports(body)}\nimport {${c.name}Properties} from "./properties.js";\n${body}`;
 }
+
+export function litEntry({ name, module, register = [] }) {
+  const related = {
+    viewer:
+      'export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum/core";export type {ViewerTheme} from "./vellum-viewer.js";',
+    workspace: `export type { VellumLocale } from "@vellum/core";
+ export { WorkspaceState,type WorkspaceTab } from "./components/vellum-workspace.js";
+ export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
+ export type { VellumViewerElement, ViewerTheme } from "./vellum-viewer.js";`,
+  };
+  return `${register.map((path) => `import "./${path}.js";`).join("\n")}
+ export {Vellum${name}Element} from "./${module}.js";
+ export type {${name}Events} from "./generated/${name.toLowerCase()}-api.js";
+ ${related[name.toLowerCase()] ?? ""}`;
+}

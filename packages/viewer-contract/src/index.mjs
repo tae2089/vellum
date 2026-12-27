@@ -5,6 +5,7 @@ import { viewerProperties, workspaceProperties } from "./properties.mjs";
 export const components = [
   {
     name: "Viewer",
+    module: "vellum-viewer",
     tag: "vellum-viewer",
     properties: viewerProperties,
     events: viewerEvents,
@@ -27,6 +28,8 @@ export const components = [
   },
   {
     name: "Workspace",
+    module: "components/vellum-workspace",
+    register: ["vellum-viewer"],
     tag: "vellum-workspace",
     properties: workspaceProperties,
     events: workspaceEvents,
