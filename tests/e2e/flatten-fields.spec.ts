@@ -45,3 +45,11 @@ test("flattened checkbox shows the chosen value #2265", async ({ page }, info) =
   expect(await dark(on, 59, 211, 18, 18)).toBeGreaterThan(blank + 8);
   await evidence(page, 2265);
 });
+test("flattened Korean name has visible ink in the gap between Latin and digits #2266", async ({
+  page,
+}, info) => {
+  const canvas = await flatten(page, info.outputPath("name.pdf"), false, "Vue 이름 456");
+  expect(await dark(canvas, 94, 166, 20, 32)).toBeGreaterThan(12);
+  expect(await dark(canvas, 54, 206, 28, 28)).toBeGreaterThan(15);
+  await evidence(page, 2266);
+});

@@ -20,6 +20,7 @@ import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js
 import { appendFlattenedText } from "./pdfium-flatten-text.js";
 import { appendFlattenedWatermark } from "./pdfium-flatten-watermark.js";
 import { appendInkDot, hasInkDot, roundInkPath } from "./pdfium-ink.js";
+import { collectPageObjects } from "./pdfium-page-objects.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { appendFlattenedStamp } from "./pdfium-stamp.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -101,7 +102,7 @@ export function createStrokedPathObj(
   return path;
 }
 
-function createStrokedRectObj(
+export function createStrokedRectObj(
   pdfium: ExtendedAnnotPdfiumModule,
   box: PdfBox,
   color: Annotation["color"],
@@ -141,17 +142,6 @@ function createTextPageObj(
 }
 
 // PDFium takes ownership only when the caller attaches these objects to a page or annotation.
-function collectPageObjects(pdfium: PdfiumModule, collect: (objects: number[]) => void): number[] {
-  const objects: number[] = [];
-  try {
-    collect(objects);
-    return objects;
-  } catch (error) {
-    for (const object of objects) pdfium._FPDFPageObj_Destroy?.(object);
-    throw error;
-  }
-}
-
 function createMarkupPageObjects(
   pdfium: PdfiumModule,
   page: number,

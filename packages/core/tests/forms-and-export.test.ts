@@ -14,7 +14,7 @@ function encodeUtf16(text: string): Uint8Array {
   return buf;
 }
 
-function createMockPdfium() {
+function createMockPdfium(fieldValue = "홍길동") {
   const mem = new Uint8Array(65536);
   let nextPtr = 64;
   const malloc = (size: number) => {
@@ -70,7 +70,7 @@ function createMockPdfium() {
       writeUtf16(annot === 100 ? "name" : "agree", p, l),
     ),
     _FPDFAnnot_GetFormFieldValue: vi.fn((_f: number, annot: number, p: number, l: number) =>
-      writeUtf16(annot === 100 ? "홍길동" : "Yes", p, l),
+      writeUtf16(annot === 100 ? fieldValue : "Yes", p, l),
     ),
     _FPDFAnnot_GetFormFieldExportValue: vi.fn((_f: number, _a: number, p: number, l: number) =>
       writeUtf16("Yes", p, l),
@@ -215,8 +215,17 @@ describe("pdfium-forms & pdfium-annot-export", () => {
     expect(calls).not.toContain("SetAP");
   });
 
+  it("refuses to silently drop Unicode when the rasterizer is unavailable #2266", () => {
+    const { mod } = createMockPdfium();
+    expect(() =>
+      bakeAnnotationsAndSave(mod, 1, [{ pageIndex: 0, width: 500, height: 800, rotation: 0 }], [], {
+        includeAnnotations: true,
+        flatten: true,
+      }),
+    ).toThrow(/Unicode rasterizer/);
+  });
   it("bakes annotations and flattens onto a cloned temp document preserving outlines (#218, #199)", () => {
-    const { mod, calls } = createMockPdfium();
+    const { mod, calls } = createMockPdfium("QA");
     const annots: Annotation[] = [
       {
         id: "a1",
