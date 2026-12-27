@@ -111,14 +111,11 @@ function emitCellMedia(
       cb.pushImage?.({ ...m.block, x, y, width: m.width, height: m.height });
     } else if (m.block.kind === "shape") {
       cb.pushShape?.({
-        shapeType: m.block.shapeType,
+        ...m.block,
         x,
         y,
         width: m.width,
         height: m.height,
-        ...(m.block.fill ? { fill: m.block.fill } : {}),
-        ...(m.block.stroke ? { stroke: m.block.stroke } : {}),
-        ...(m.block.text ? { text: m.block.text } : {}),
       });
     } else if (m.block.kind === "chart") {
       cb.pushChart?.({ chart: m.block.chart, x, y, width: m.width, height: m.height });

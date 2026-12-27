@@ -1,5 +1,7 @@
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
+import { parseAnchor } from "./docx-anchor.js";
+import { shapeProperties } from "./docx-drawing-shape.js";
 import type {
   DocxChartBlock,
   DocxFootnote,
@@ -41,7 +43,7 @@ export function extractImageFromRun(
     widthPt,
     heightPt,
     alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
-    ...(floating ? { floating: true } : {}),
+    ...(floating ? { floating: true, anchor: parseAnchor(runXml) } : {}),
   };
 }
 
@@ -207,20 +209,18 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
   if (!wsp) return null;
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
   const rawType = prst ? (getXmlAttr(prst.header, "prst") ?? "rect") : "rect";
-  let shapeType: DocxShapeBlock["shapeType"] = "rect";
-  if (rawType === "ellipse") shapeType = "ellipse";
-  else if (rawType === "roundRect") shapeType = "roundRect";
-
   const { widthPt, heightPt } = readExtentPt(wsp.body, runXml);
   const spPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
-  const fill = normalizeShapeHex(spPr, "a:solidFill");
-  const ln = matchTagBlocks(spPr, "a:ln")[0]?.body ?? "";
+  const line = matchTagBlocks(spPr, "a:ln")[0];
+  const ln = line?.body ?? "";
+  const fill = normalizeShapeHex(line ? spPr.replace(line.full, "") : spPr, "a:solidFill");
   const stroke = normalizeShapeHex(ln, "a:solidFill");
   const text = extractShapeText(wsp.body);
 
   return {
     kind: "shape",
-    shapeType,
+    shapeType: rawType,
+    ...shapeProperties(spPr, wsp.body),
     widthPt,
     heightPt,
     ...(fill ? { fill } : {}),
