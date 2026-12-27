@@ -1,6 +1,7 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 import { formBuilderEnUi } from "./i18n-form-builder.js";
+import { signerWorkflowEnUi } from "./i18n-signer-workflow.js";
 
 const regexLimitExceeded =
   "Regex search exceeded safety limits. Simplify the pattern and try again.";
@@ -273,8 +274,6 @@ export const enMessages: VellumMessages = {
     zoomOut: "Zoom out",
     viewModeLabel: "View mode",
     documentToolbar: "Document toolbar",
-    signerNotConfigured: "Signing workflow is not configured in this viewer.",
-    noSignerWorkflow: "No signing workflow configured.",
     documentWarningMessages: Object.fromEntries(Object.values(documentWarnings).map((w) => [w, w])),
     documentWarningsTitle: "Document warnings",
     documentWarningsShow: "Show details",
@@ -378,5 +377,6 @@ export const enMessages: VellumMessages = {
       "Enter valid numbers for the position and size. Width and height must be greater than 0.",
     contentEditApplyImage: "Apply Image",
     ...formBuilderEnUi,
+    ...signerWorkflowEnUi,
   },
 };

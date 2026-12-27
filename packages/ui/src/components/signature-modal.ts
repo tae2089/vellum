@@ -4,6 +4,34 @@ import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { takeSelectedFile } from "../controllers/document-io.js";
 
+/** Maximum raw byte size accepted for uploaded signature images (#1366). */
+export const MAX_SIGNATURE_UPLOAD_BYTES = 10 * 1024 * 1024;
+const SIGNATURE_INK_COLOR = "#111827";
+const SIGNATURE_LINE_WIDTH = 2.6;
+
+function hasOpaqueCanvasPixels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): boolean {
+  if (typeof ctx.getImageData !== "function" || width <= 0 || height <= 0) {
+    return true;
+  }
+  const { data } = ctx.getImageData(0, 0, width, height);
+  for (let i = 3; i < data.length; i += 4) {
+    if ((data[i] ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+function isUnsupportedSignatureImage(file: File): boolean {
+  return (
+    !file.type.startsWith("image/") ||
+    file.type === "image/svg+xml" ||
+    file.name.toLowerCase().endsWith(".svg")
+  );
+}
+
 @customElement("vellum-signature-modal")
 export class VellumSignatureModalElement extends LitElement {
   static styles = css`
@@ -109,6 +137,7 @@ export class VellumSignatureModalElement extends LitElement {
   @state() private uploadError = "";
   private drawing = false;
   private uploadedDataUrl: string | null = null;
+  private uploadSeq = 0;
   private previousFocus: HTMLElement | null = null;
 
   protected firstUpdated(): void {
@@ -119,7 +148,25 @@ export class VellumSignatureModalElement extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.resetDraft();
     this.previousFocus?.focus?.();
+  }
+
+  private resetDraft(): void {
+    this.uploadSeq += 1;
+    this.drawing = false;
+    const canvas = this.getCanvas();
+    const ctx = canvas?.getContext("2d");
+    if (canvas && ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    const picker = this.renderRoot.querySelector<HTMLInputElement>("#sig-image-picker");
+    if (picker) {
+      picker.value = "";
+    }
+    this.uploadedDataUrl = null;
+    this.hasInk = false;
+    this.uploadError = "";
   }
 
   private getCanvas(): HTMLCanvasElement | null {
@@ -137,29 +184,43 @@ export class VellumSignatureModalElement extends LitElement {
   }
 
   private handlePointerDown(event: PointerEvent): void {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     const canvas = this.getCanvas();
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
+    this.uploadSeq += 1;
     canvas.setPointerCapture?.(event.pointerId);
     const pt = this.canvasPoint(event);
-    ctx.strokeStyle = "#111827";
-    ctx.lineWidth = 2.6;
+    ctx.fillStyle = SIGNATURE_INK_COLOR;
+    ctx.strokeStyle = SIGNATURE_INK_COLOR;
+    ctx.lineWidth = SIGNATURE_LINE_WIDTH;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    // Paint a visible dot on pointerdown so a single mouse click or touch tap
+    // creates real opaque ink rather than enabling Apply on an empty canvas (#1365).
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, SIGNATURE_LINE_WIDTH / 2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.beginPath();
     ctx.moveTo(pt.x, pt.y);
     this.drawing = true;
     this.uploadedDataUrl = null;
-    this.hasInk = true;
+    this.hasInk = hasOpaqueCanvasPixels(ctx, canvas.width, canvas.height);
   }
 
   private handlePointerMove(event: PointerEvent): void {
     if (!this.drawing) return;
-    const ctx = this.getCanvas()?.getContext("2d");
-    if (!ctx) return;
+    const canvas = this.getCanvas();
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
     const pt = this.canvasPoint(event);
     ctx.lineTo(pt.x, pt.y);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    if (!this.hasInk) {
+      this.hasInk = hasOpaqueCanvasPixels(ctx, canvas.width, canvas.height);
+    }
   }
 
   private handlePointerUp(event: PointerEvent): void {
@@ -172,68 +233,74 @@ export class VellumSignatureModalElement extends LitElement {
   }
 
   private handleClear(): void {
-    const canvas = this.getCanvas();
-    const ctx = canvas?.getContext("2d");
-    if (canvas && ctx) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-    }
-    this.uploadedDataUrl = null;
-    this.hasInk = false;
-    this.uploadError = "";
+    this.resetDraft();
   }
 
   private handleUploadFile(event: Event): void {
     const file = takeSelectedFile(event);
     if (!file) return;
-    if (
-      !file.type.startsWith("image/") ||
-      file.type === "image/svg+xml" ||
-      file.name.toLowerCase().endsWith(".svg")
-    ) {
-      this.uploadedDataUrl = null;
-      this.hasInk = false;
+    // Preserve any existing drawn or uploaded signature when a new upload is rejected (#1366).
+    if (isUnsupportedSignatureImage(file)) {
       this.uploadError = "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
       return;
     }
+    if (file.size > MAX_SIGNATURE_UPLOAD_BYTES) {
+      this.uploadError = this.messages?.fileTooLarge ?? "The file exceeds the size limit.";
+      return;
+    }
+    const seq = ++this.uploadSeq;
     const reader = new FileReader();
     reader.onload = () => {
+      if (seq !== this.uploadSeq) return;
       const dataUrl = typeof reader.result === "string" ? reader.result : null;
       if (!dataUrl) {
         this.uploadError = "Failed to read the selected image file.";
         return;
       }
-      const img = new Image();
-      img.onload = () => {
-        const canvas = this.getCanvas();
-        const ctx = canvas?.getContext("2d");
-        if (!canvas || !ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const scale = Math.min(canvas.width / img.width, canvas.height / img.height, 1);
-        const w = img.width * scale;
-        const h = img.height * scale;
-        ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-        // Normalize uploaded images to compact PNG bytes matching the 420x160 signature box (#561).
-        this.uploadedDataUrl = canvas.toDataURL("image/png");
-        this.hasInk = true;
-        this.uploadError = "";
-      };
-      img.onerror = () => {
-        this.uploadedDataUrl = null;
-        this.hasInk = false;
-        this.uploadError = "Unable to decode the selected image file.";
-      };
-      img.src = dataUrl;
+      this.decodeUploadedImage(dataUrl, seq);
     };
     reader.onerror = () => {
-      this.uploadedDataUrl = null;
-      this.hasInk = false;
+      if (seq !== this.uploadSeq) return;
       this.uploadError = "Failed to read the selected image file.";
     };
     reader.readAsDataURL(file);
   }
 
+  private decodeUploadedImage(dataUrl: string, seq: number): void {
+    const img = new Image();
+    img.onload = () => {
+      if (seq !== this.uploadSeq) return;
+      const canvas = this.getCanvas();
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const scale = Math.min(canvas.width / img.width, canvas.height / img.height, 1);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      // Normalize uploaded images to compact PNG bytes matching the 420x160 signature box (#561).
+      this.uploadedDataUrl = canvas.toDataURL("image/png");
+      this.hasInk = hasOpaqueCanvasPixels(ctx, canvas.width, canvas.height);
+      this.uploadError = "";
+    };
+    img.onerror = () => {
+      if (seq !== this.uploadSeq) return;
+      this.uploadError = "Unable to decode the selected image file.";
+    };
+    img.src = dataUrl;
+  }
+
   private handleApply(): void {
-    const dataUrl = this.uploadedDataUrl ?? this.getCanvas()?.toDataURL("image/png") ?? null;
+    let dataUrl = this.uploadedDataUrl;
+    if (!dataUrl) {
+      const canvas = this.getCanvas();
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx || !hasOpaqueCanvasPixels(ctx, canvas.width, canvas.height)) {
+        this.hasInk = false;
+        return;
+      }
+      dataUrl = canvas.toDataURL("image/png");
+    }
     if (!dataUrl) return;
     this.dispatchEvent(
       new CustomEvent("signature-apply", { detail: { dataUrl }, bubbles: true, composed: true }),
@@ -241,6 +308,7 @@ export class VellumSignatureModalElement extends LitElement {
   }
 
   private handleClose(): void {
+    this.resetDraft();
     this.dispatchEvent(new CustomEvent("signature-close", { bubbles: true, composed: true }));
   }
 
