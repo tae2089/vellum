@@ -2,7 +2,7 @@ import { VellumError } from "./errors.js";
 import type { OcrPageResult } from "./ocr.js";
 import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
+import { assertPdfUnencrypted } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "./pdf-reference-scan.js";
 import { PdfTraversal, resolveKidsArrayBody, resolvePagesRoot } from "./pdf-traversal.js";
@@ -300,13 +300,8 @@ export function writeSearchablePdfIncremental(
   const nonEmptyPages = ocrPages.filter((p) => hasUsableOcrWords(p, minConfidence));
   if (nonEmptyPages.length === 0) return pdfBytes;
 
+  assertPdfUnencrypted(pdfBytes, "export searchable PDF");
   const latin1 = decodeLatin1Bytes(pdfBytes);
-  if (hasTrailerEncryptEntry(latin1)) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "exportSearchablePdf cannot incrementally update an encrypted PDF; decrypt the document first.",
-    );
-  }
   const { objects, rootObjNum, generations, size, trailer } = readIncrementalSource(pdfBytes);
   const objMap = new Map(
     objects.map((obj) => [obj.objectNumber, decodeLatin1Bytes(obj.bodyBytes)]),

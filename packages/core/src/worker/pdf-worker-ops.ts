@@ -1,6 +1,7 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "../compliance.js";
+import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
-import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState, hasPdfByteToken } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { convertToPdfA2b, type PdfAConvertOptions } from "../pdfa-converter.js";
 import type { PdfOptimizeOptions } from "../types.js";
@@ -111,8 +112,14 @@ export function readCurrentDocBytes(
   }
   const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
   if (!redactedFieldNames || !hasRedactions) return bytes;
-  const isEnc = hasTrailerEncryptBytes(bytes);
-  if (isEnc && options?.allowEncryptedSkipScrub) return bytes;
+  const encState = detectPdfEncryptionState(bytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot scrub redacted field values: PDF encryption status could not be determined.",
+    );
+  }
+  if (encState === "encrypted" && options?.allowEncryptedSkipScrub) return bytes;
   return scrubRedactedFieldValues(bytes, redactedFieldNames);
 }
 
@@ -123,7 +130,7 @@ function runWorkerOptimizeLive(
 ) {
   const bytes = readCurrentDocBytes(runtime, redactedFieldNames, { allowEncryptedSkipScrub: true });
   const hasRedactions = Boolean(redactedFieldNames && redactedFieldNames.size > 0);
-  if (redactedFieldNames && hasRedactions && hasTrailerEncryptBytes(bytes)) {
+  if (redactedFieldNames && hasRedactions && detectPdfEncryptionState(bytes) === "encrypted") {
     const { pdfium, docHandle } = runtime.requireDoc();
     const pwd = runtime.getPassword();
     const reEncryptOpts = resolveScrubReEncryptOptions(bytes, pwd, undefined);

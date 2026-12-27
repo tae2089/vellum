@@ -1,7 +1,6 @@
-import { VellumError } from "../errors.js";
 import { xrefReference } from "../pdf-classic-xref.js";
 import { bytesToHex } from "../pdf-crypto.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { assertPdfUnencrypted } from "../pdf-object-parser.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { OutlineItem } from "../types.js";
 import { readPageOperationSource, rebuildWithUpdates } from "./pdf-merge-meta.js";
@@ -83,12 +82,7 @@ function buildOutlineNodes(
  */
 export function injectOutlinesIntoPdf(pdfBytes: Uint8Array, outline: OutlineItem[]): Uint8Array {
   if (outline.length === 0) return pdfBytes;
-  if (hasTrailerEncryptBytes(pdfBytes)) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot inject outlines into an encrypted PDF directly; decrypt the document first.",
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, "inject outlines");
   const source = readPageOperationSource(pdfBytes);
   if (!source) return pdfBytes;
   const { objects, byNum, catalog, rootObjNum, infoRef, idArray } = source;

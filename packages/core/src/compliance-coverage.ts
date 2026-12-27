@@ -3,7 +3,7 @@ import { checkCodes, type PdfComplianceCheckCode } from "./compliance-summary.js
 import { attachmentDictionary, attachmentFields } from "./pdf-attachment-values.js";
 import {
   hasPdfByteToken,
-  hasTrailerEncryptBytes,
+  isPdfEncryptedOrUnknown,
   parseIndirectObjects,
 } from "./pdf-object-parser.js";
 
@@ -13,7 +13,7 @@ export function unavailableChecks(
   bytes: Uint8Array,
   objects = parseIndirectObjects(bytes),
 ): readonly PdfComplianceCheckCode[] {
-  if (!objects.length || hasTrailerEncryptBytes(bytes)) return checkCodes;
+  if (!objects.length || isPdfEncryptedOrUnknown(bytes)) return checkCodes;
   let filteredXml = false;
   for (const obj of objects) {
     if (!hasPdfByteToken(obj.bodyBytes, "/ObjStm") && !hasPdfByteToken(obj.bodyBytes, "/Filter"))

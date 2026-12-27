@@ -38,7 +38,7 @@ function stream(data: string, entries = "", flate = false) {
 
 function pdf(...bodies: string[]) {
   return encodeRawLatin1(
-    `%PDF-1.7\n${bodies.map((s, i) => `${i + 1} 0 obj\n${s}\nendobj\n`).join("")}%%EOF\n`,
+    `%PDF-1.7\n${bodies.map((s, i) => `${i + 1} 0 obj\n${s}\nendobj\n`).join("")}trailer << /Root 1 0 R >>\n%%EOF\n`,
   );
 }
 

@@ -21,7 +21,7 @@ import {
   pickUniqueFieldName,
   resolveCatalogAcroFormDict,
 } from "./pdf-form-fields-array.js";
-import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
+import { assertPdfUnencrypted } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
 function fieldFlags(draft: FormFieldDraft): number {
@@ -300,13 +300,7 @@ export function appendAcroFormFieldsToPdf(
   pageSizes: readonly { width: number; height: number }[],
 ): Uint8Array {
   if (drafts.length === 0) return pdfBytes;
-  const latin1 = decodeRawLatin1(pdfBytes);
-  if (hasTrailerEncryptEntry(latin1)) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "appendAcroFormFieldsToPdf cannot incrementally update an encrypted PDF; decrypt the document first.",
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, "append AcroForm fields");
   const { objects, rootObjNum, generations, size, trailer } = readIncrementalSource(pdfBytes);
   const objMap = new Map(objects.map((obj) => [obj.objectNumber, decodeRawLatin1(obj.bodyBytes)]));
   const rootBody = objMap.get(rootObjNum);

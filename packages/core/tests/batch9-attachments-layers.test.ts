@@ -99,7 +99,7 @@ describe("Batch 9: PDF attachments & layers (#498, #499, #500, #501, #502, #508)
           `5 0 obj\n<< /Type /EmbeddedFile /Filter ${filterExpr} /Length ${compressed.byteLength} >>\nstream\n`,
         ].join("\n"),
       );
-      const suffix = encodeRawLatin1("\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n");
+      const suffix = encodeRawLatin1("\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
       const out = new Uint8Array(prefix.length + compressed.length + suffix.length);
       out.set(prefix, 0);
       out.set(compressed, prefix.length);

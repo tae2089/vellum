@@ -1,6 +1,6 @@
 import { verifyAes256UserPassword } from "./pdf-aes-crypto.js";
 import { computeFileEncryptionKey, computeUserEntry } from "./pdf-crypto.js";
-import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { inspectPdfEncryptionState, parseIndirectObjects } from "./pdf-object-parser.js";
 import { bytesEqualPrefix, classifyAccessLevel } from "./pdf-permission-access.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import type {
@@ -34,24 +34,9 @@ function detectEncryptionAlgorithm(dictText: string): PdfEncryptionAlgorithm {
  * encrypted PDF without modifying the document (#651, #656).
  */
 export function inspectPdfEncryption(pdfBytes: Uint8Array): OriginalEncryptionInfo | null {
-  const fullText = decodeRawLatin1(pdfBytes);
-  const encMatches = [...fullText.matchAll(/\/Encrypt\s+(\d+)\s+\d+\s+R/g)];
-  const lastRef = encMatches[encMatches.length - 1]?.[1];
-  if (!lastRef) return null;
-  const encObjNum = Number.parseInt(lastRef, 10);
-  if (!Number.isFinite(encObjNum)) return null;
-
-  const objects = parseIndirectObjects(pdfBytes);
-  let encObj: (typeof objects)[number] | undefined;
-  for (let i = objects.length - 1; i >= 0; i--) {
-    if (objects[i]?.objectNumber === encObjNum) {
-      encObj = objects[i];
-      break;
-    }
-  }
-  if (!encObj) return null;
-
-  const dictText = decodeRawLatin1(encObj.bodyBytes);
+  const located = locateEncryptDict(pdfBytes);
+  if (!located?.dictText) return null;
+  const { dictText } = located;
   const algorithm = detectEncryptionAlgorithm(dictText);
   const pMatch = /\/P\s+(-?\d+)/.exec(dictText);
   const rawP = pMatch?.[1] ? Number.parseInt(pMatch[1], 10) : -4;
@@ -170,15 +155,17 @@ function readLastTrailerFirstIdBytes(fullText: string): Uint8Array | null {
 }
 
 function locateEncryptDict(pdfBytes: Uint8Array): { fullText: string; dictText: string } | null {
+  const inspection = inspectPdfEncryptionState(pdfBytes);
+  const entry = inspection.lastEntry;
+  if (!entry || entry.kind === "malformed") return null;
   const fullText = decodeRawLatin1(pdfBytes);
-  const encRef = [...fullText.matchAll(/\/Encrypt\s+(\d+)\s+\d+\s+R/g)].at(-1)?.[1];
-  if (!encRef) return null;
-  const encObjNum = Number.parseInt(encRef, 10);
-  if (!Number.isFinite(encObjNum)) return null;
+  if (entry.kind === "dict") {
+    return { fullText, dictText: entry.dictText };
+  }
   const objects = parseIndirectObjects(pdfBytes);
   for (let i = objects.length - 1; i >= 0; i--) {
     const obj = objects[i];
-    if (obj?.objectNumber === encObjNum) {
+    if (obj?.objectNumber === entry.objectNumber) {
       return { fullText, dictText: decodeRawLatin1(obj.bodyBytes) };
     }
   }
@@ -220,9 +207,11 @@ export function isOpenedWithOwnerPassword(
   password: string | undefined,
 ): boolean {
   if (!password) return false;
+  const inspection = inspectPdfEncryptionState(pdfBytes);
+  if (inspection.state === "unknown") return true;
+  if (inspection.state === "unencrypted") return false;
   const located = locateEncryptDict(pdfBytes);
-  if (!located) return false;
-  if (!located.dictText) return true;
+  if (!located?.dictText) return true;
   const { fullText, dictText } = located;
   const algorithm = detectEncryptionAlgorithm(dictText);
   const uBytes = readPdfStringEntryBytes(dictText, "\\/U");

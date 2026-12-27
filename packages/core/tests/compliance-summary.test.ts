@@ -81,6 +81,7 @@ stream
 0
 endstream
 endobj
+trailer << /Root 1 0 R >>
 %%EOF`),
   );
 }
@@ -120,6 +121,7 @@ describe("PDF compliance summary (#1148)", () => {
 1 0 obj << /Type /Catalog /MarkInfo << /Marked false >> >> endobj
 2 0 obj << /Type /FontDescriptor /FontName /Helvetica >> endobj
 3 0 obj << /S /Figure >> endobj
+trailer << /Root 1 0 R >>
 %%EOF`),
     );
     expect(report.issues.length).toBe(8);

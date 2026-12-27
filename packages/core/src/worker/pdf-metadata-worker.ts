@@ -6,7 +6,7 @@ import {
 } from "../pdf-attachment-reader.js";
 import { readLayerMetadata } from "../pdf-layer-reader.js";
 import type { PdfLayer } from "../pdf-layers.js";
-import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import { PdfToolObjects } from "../pdf-tool-objects.js";
 import { readPdfToolsMetadata } from "../pdf-tools-metadata.js";
 import { acceptScriptPolicy } from "./script-approval.js";
@@ -68,9 +68,13 @@ scope.onmessage = async (event) => {
     const deferred = "source" in request;
     const data = deferred ? request.source : request;
     const bytes = new Uint8Array(data instanceof Blob ? await data.arrayBuffer() : data);
-    if (hasTrailerEncryptBytes(bytes) || hasPdfByteToken(bytes, "/Encrypt <<")) {
+    const encryptionState = detectPdfEncryptionState(bytes);
+    if (encryptionState === "encrypted") {
       scope.postMessage({ kind: "encrypted" });
       return;
+    }
+    if (encryptionState === "unknown") {
+      throw new VellumError("PDF_METADATA_FAILED", "Cannot determine PDF encryption status.");
     }
     if (deferred) {
       scope.postMessage({ kind: "listed", value: list(bytes) });

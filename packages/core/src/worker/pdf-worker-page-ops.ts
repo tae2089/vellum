@@ -1,4 +1,5 @@
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { VellumError } from "../errors.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import { remapStoreAnnotationsForDeletePage } from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
@@ -50,7 +51,14 @@ export function executeWorkerDeletePage(runtime: PdfiumRuntime, pageIndex: numbe
 export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayBuffer) {
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
   const preMergeBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  const isEncrypted = hasTrailerEncryptBytes(preMergeBytes);
+  const encState = detectPdfEncryptionState(preMergeBytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot merge document: PDF encryption status could not be determined.",
+    );
+  }
+  const isEncrypted = encState === "encrypted";
   let mutated = false;
   let closeSource = () => {};
   try {

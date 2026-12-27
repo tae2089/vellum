@@ -32,8 +32,8 @@ import {
 } from "./pdf-encryption-length.js";
 import { type CipherFn, encryptDictStrings } from "./pdf-encryption-strings.js";
 import {
+  detectPdfEncryptionState,
   hasCompressedObjectOrXrefStream,
-  hasTrailerEncryptEntry,
   type ParsedIndirectObject,
   splitObjectStream,
 } from "./pdf-object-parser.js";
@@ -270,10 +270,17 @@ export function encryptPdfBytes(
       "PDFs with compressed object streams (/ObjStm) or xref streams (/XRef) must be normalized before direct encryption.",
     );
   }
-  if (hasTrailerEncryptEntry(fullText)) {
+  const encryptionState = detectPdfEncryptionState(pdfBytes);
+  if (encryptionState === "encrypted") {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot encrypt an already-encrypted PDF without decrypted bytes.",
+    );
+  }
+  if (encryptionState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot encrypt PDF: PDF encryption status could not be determined.",
     );
   }
   const { rootRef, infoRef } = extractTrailerRefs(fullText);
