@@ -1,0 +1,6 @@
+{
+  "name": "@vellum/viewer-contract",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.mjs"
+}
