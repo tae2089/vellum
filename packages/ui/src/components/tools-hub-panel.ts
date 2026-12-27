@@ -8,6 +8,7 @@ import {
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
+import { ToolsDrawer } from "../controllers/tools-drawer.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 
@@ -37,6 +38,10 @@ export function resolveToolsHubLabel(tab: ToolsHubTab, messages: VellumUiMessage
 }
 
 export class VellumToolsHubElement extends LitElement {
+  constructor() {
+    super();
+    new ToolsDrawer(this);
+  }
   static properties = {
     trustedTypesPolicy: { attribute: false },
     onModuleError: { attribute: false },
@@ -83,6 +88,7 @@ export class VellumToolsHubElement extends LitElement {
     }
     .hub-drawer {
       position: fixed;
+      box-sizing:border-box;
       top: 52px;
       right: 12px;
       width: min(400px, calc(100vw - 24px));
