@@ -1,7 +1,12 @@
 name: CI
 
 on:
+  schedule:
+    - cron: "30 16 * * *"
+  workflow_dispatch:
+  workflow_call:
   push:
+    tags: ["v*"]
     branches: [main]
   pull_request:
     branches: [main, "feat/issue-**"]
@@ -101,7 +106,30 @@ jobs:
         run: pnpm verify:consumers
 
       - name: Install Chromium
+        if: github.event_name == 'pull_request'
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Require all 16 Chromium journeys
+        if: github.event_name == 'pull_request'
         run: pnpm test:matrix
+
+      - name: Install release browsers
+        if: github.event_name != 'pull_request'
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Require all 48 release journeys on the checked-out commit
+        if: github.event_name != 'pull_request'
+        run: pnpm test:release
+
+      - name: Save browser results and failure traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-results-${{ github.sha }}
+          path: |
+            .cache/matrix-*/results.json
+            test-results/**/trace.zip
+            test-results/**/test-failed-*.png
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn

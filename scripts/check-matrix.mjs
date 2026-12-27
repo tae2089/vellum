@@ -6,6 +6,16 @@ import { targets } from "../tests/hosts/targets.mjs";
 if (new Set(targets).size !== 8) throw Error("Expected eight hosts");
 mkdirSync(".cache", { recursive: true });
 const output = join(mkdtempSync(".cache/matrix-"), "results.json");
+const full = process.argv.includes("--full");
+const projects = full
+  ? targets.flatMap((name) =>
+      ["chromium", "firefox", "webkit"].map((browser) => `${name}-${browser}`),
+    )
+  : targets;
+const env = { ...process.env };
+env.PLAYWRIGHT_JSON_OUTPUT_FILE = output;
+env.VELLUM_MATRIX = full ? "full" : "pr";
+env.VELLUM_HOST_MODE = full ? "preview" : "dev";
 const run = spawnSync(
   "pnpm",
   [
@@ -17,12 +27,12 @@ const run = spawnSync(
     "journey.spec.ts",
     "--reporter=list,json",
   ],
-  { stdio: "inherit", env: { ...process.env, ["PLAYWRIGHT_JSON_OUTPUT_FILE"]: output } },
+  { stdio: "inherit", env },
 );
 if (run.status !== 0) process.exit(1);
 const report = JSON.parse(readFileSync(output, "utf8"));
 const expected = new Set(
-  targets.flatMap((name) => ["viewer", "workspace"].map((type) => `${name}/${type}`)),
+  projects.flatMap((name) => ["viewer", "workspace"].map((type) => `${name}/${type}`)),
 );
 for (const suite of report.suites) {
   const type = suite.file.split("-")[0];
@@ -40,4 +50,4 @@ for (const suite of report.suites) {
 }
 if (expected.size || report.errors.length)
   throw Error(`Missing or invalid matrix: ${[...expected]}`);
-console.log("Verified 16 combinations", output);
+console.log(`Verified ${projects.length * 2} combinations`, output);
