@@ -18,10 +18,8 @@ export const responsiveStyles = css`
       white-space: nowrap;
     }
 
-    .annot-toolbar {
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      flex-wrap: nowrap;
+    .annotation-toolbar button {
+      min-height: 36px;
     }
 
     .sidebar {
