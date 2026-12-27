@@ -65,19 +65,26 @@ const PAGE_H = 842;
 const LINES_PER_PAGE = 42;
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
-function estimateLineWidthPx(text: string, isTitle: boolean): number {
+function lineFont(line: WrappedEmailLine, isTitle: boolean): string {
+  if (isTitle) return "700 13px system-ui, sans-serif";
+  if (line.monospace) return "400 11px ui-monospace, Menlo, Consolas, monospace";
+  return "400 11px system-ui, sans-serif";
+}
+
+function estimateLineWidthPx(line: WrappedEmailLine, isTitle: boolean): number {
+  const { text } = line;
   const fontSize = isTitle ? 13 : 11;
-  const font = isTitle ? "700 13px system-ui, sans-serif" : "400 11px system-ui, sans-serif";
   if (typeof document !== "undefined") {
     if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d");
     if (measureCtx) {
-      measureCtx.font = font;
+      measureCtx.font = lineFont(line, isTitle);
       return Math.min(PAGE_W - 88, Math.max(1, measureCtx.measureText(text).width));
     }
   }
+  const narrowEm = line.monospace ? 0.6 : 0.56;
   let width = 0;
   for (const ch of text) {
-    width += ch.charCodeAt(0) > 0xff ? fontSize * 0.95 : fontSize * 0.56;
+    width += ch.charCodeAt(0) > 0xff ? fontSize * 0.95 : fontSize * narrowEm;
   }
   return Math.min(PAGE_W - 88, Math.max(1, width));
 }
@@ -163,7 +170,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         cursor += sep.length;
       }
       const isTitle = idx === 0 && pageIndex === 0;
-      const lineW = estimateLineWidthPx(line.text, isTitle);
+      const lineW = estimateLineWidthPx(line, isTitle);
       const span = {
         text: line.text,
         rect: {
@@ -229,10 +236,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     ctx.fillStyle = "#0f172a";
     ctx.textBaseline = "top";
     lines.forEach((line, idx) => {
-      ctx.font =
-        idx === 0 && pageIndex === 0
-          ? "700 13px system-ui, sans-serif"
-          : "400 11px system-ui, sans-serif";
+      ctx.font = lineFont(line, idx === 0 && pageIndex === 0);
       ctx.fillText(line.text, 44, 48 + idx * 17);
     });
     ctx.restore();

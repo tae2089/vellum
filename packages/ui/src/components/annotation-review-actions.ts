@@ -131,9 +131,9 @@ export const REVIEW_READONLY_NOTICE_STYLE = {
   margin: "0 0 8px",
   padding: "6px 8px",
   "border-radius": "6px",
-  border: "1px solid #cbd5e1",
-  background: "#f8fafc",
-  color: "#475569",
+  border: "1px solid var(--vellum-border, #cbd5e1)",
+  background: "var(--vellum-surface-alt, #f8fafc)",
+  color: "var(--vellum-text-muted, #475569)",
   "font-size": "11px",
   "line-height": "1.4",
 };
