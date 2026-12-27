@@ -21,6 +21,9 @@ export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
         viewport.clientLeft;
       if (x < 0 || x + slot.offsetWidth > viewport.clientWidth) {
         const margin = Math.max(0, (viewport.clientWidth - slot.offsetWidth) / 2);
+        // Move both axes together before the next wheel event can interrupt
+        // a spread change and leave the previous column on screen.
+        options.behavior = "instant";
         options.left = Math.max(0, viewport.scrollLeft + x - margin);
       }
     }
