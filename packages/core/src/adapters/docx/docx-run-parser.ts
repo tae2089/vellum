@@ -1,3 +1,5 @@
+import { resolveOfficeAlternates } from "../office-alternates.js";
+import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
 import type { DocxBlock, DocxRun, DocxRunStyle } from "./docx-types.js";
@@ -193,6 +195,18 @@ function parsePositionTab(attrs: string): DocxRun["positionTab"] {
   };
 }
 
+function appendInstruction(
+  body: string | undefined,
+  fieldState?: ParagraphFieldFrame[],
+  budget?: DocxRunBudget,
+) {
+  const top = fieldState?.at(-1);
+  const maxLen = budget?.maxFieldInstrLength ?? 4096;
+  if (top && !top.inResult && top.instr.length < maxLen) {
+    top.instr += decodeXmlTextWithCdata(body ?? "").slice(0, maxLen - top.instr.length);
+  }
+}
+
 function handleInlineRunMatch(
   tag: string | undefined,
   attrs: string,
@@ -218,12 +232,12 @@ function handleInlineRunMatch(
     return;
   }
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
-  if (tag === "instrText") {
-    const top = fieldState?.at(-1);
-    const maxLen = budget?.maxFieldInstrLength ?? 4096;
-    if (top && !top.inResult && top.instr.length < maxLen) {
-      top.instr += decodeXmlTextWithCdata(body ?? "").slice(0, maxLen - top.instr.length);
-    }
+  if (tag === "ruby") {
+    appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
+    const ruby = parseRuby(body ?? "", style);
+    appendRunText([ruby.text], ruby.style, effLink, getCurrentRuns(), budget);
+  } else if (tag === "instrText") {
+    appendInstruction(body, fieldState, budget);
   } else if (tag === "fldChar") {
     handleFldCharToken(
       attrs,
@@ -254,7 +268,7 @@ export function parseSingleRunBody(
   budget?: DocxRunBudget,
 ): void {
   const inlinePattern =
-    /<w:(t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+    /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
   let match = inlinePattern.exec(runBody);
   while (match !== null) {
@@ -282,13 +296,7 @@ export function parseSingleRunBody(
 }
 
 export function stripAlternateContentFallbacks(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
-  );
+  return resolveOfficeAlternates(xml, "docx");
 }
 
 export function stripHiddenRevisionBlocks(xml: string): string {
