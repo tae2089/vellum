@@ -39,4 +39,10 @@ pub struct XlsxStreamSheet {
     pub row_heights: Vec<(u32, u32)>,
     pub truncated_cells: bool,
     pub omitted_cell_count: usize,
+    #[serde(default)]
+    pub omitted_merge_count: usize,
+    #[serde(default)]
+    pub overlapping_merge_count: usize,
+    #[serde(default)]
+    pub total_merged_cells: usize,
 }
