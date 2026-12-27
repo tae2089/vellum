@@ -320,7 +320,7 @@ export function layoutTabbedParagraphLines(
     (tabs.length === 0 && !runs.some((r) => r.resolvedTab))
   )
     return null;
-  if (runs.some((r) => r.text.includes("\n"))) return null;
+  if (runs.some((r) => r.text.includes("\n") || r.style.inline)) return null;
   const sortedTabs = ensureSortedTabs(tabs);
   const st: TabWrapState = {
     lines: [],

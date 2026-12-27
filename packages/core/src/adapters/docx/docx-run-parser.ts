@@ -332,6 +332,12 @@ export function buildParagraphBlocksFromSegments(
       results.push({ kind: "pageBreak" });
       continue;
     }
+    const standalone = seg.runs[0]?.style.inline;
+    if (standalone && seg.runs.length === 1 && !meta.listMarker) {
+      results.push(standalone.kind === "image" ? { ...standalone, align: meta.align } : standalone);
+      isFirstPara = false;
+      continue;
+    }
     if (seg.runs.length === 0 && !(isFirstPara && meta.listMarker)) continue;
     results.push(createParagraphFromMeta(seg.runs, meta, isFirstPara));
     isFirstPara = false;

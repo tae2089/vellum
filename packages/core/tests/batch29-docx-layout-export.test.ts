@@ -192,7 +192,13 @@ describe("Batch 29 — DOCX layout, fidelity & PDF export (#645,#673,#674,#684,#
       .filter((b) => b.kind === "paragraph")
       .map((p) => p.runs.map((r) => r.text).join(""))
       .join("");
-    const shapeTexts = parsed.blocks.filter((b) => b.kind === "shape").map((s) => s.text);
+    // Inline textboxes now occupy their original run in the paragraph (#2429).
+    const shapeTexts = parsed.blocks.flatMap((b) =>
+      b.kind === "paragraph"
+        ? b.runs.flatMap((r) => (r.style.inline?.kind === "shape" ? [r.style.inline.text] : []))
+        : [],
+    );
+    expect(parsed.blocks.some((b) => b.kind === "shape")).toBe(false);
     expect(paraText).toBe("앞뒤");
     expect(shapeTexts).toEqual(["박스안"]);
   });

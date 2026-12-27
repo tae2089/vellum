@@ -8,12 +8,7 @@ import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
-import {
-  extractChartFromRun,
-  extractImageFromRun,
-  extractShapeFromRun,
-  extractVmlImageFromRun,
-} from "./docx-notes.js";
+import { parseRunContent } from "./docx-inline.js";
 import {
   createDocxNumberingState,
   type DocxNumberingMap,
@@ -31,7 +26,6 @@ import {
   type ParagraphSegment,
   parseSingleRunBody,
   stripAlternateContentFallbacks,
-  stripBalancedXmlTags,
   stripHiddenRevisionBlocks,
 } from "./docx-run-parser.js";
 import {
@@ -89,17 +83,6 @@ interface ParseContext {
   warnings: string[];
 }
 
-function pushRunMediaAndShape(body: string, ctx: ParseContext, target: DocxBlock[]): boolean {
-  const img =
-    extractImageFromRun(body, ctx.rels) ?? extractVmlImageFromRun(body, ctx.rels, ctx.warnings);
-  if (img) target.push(img);
-  const chart = extractChartFromRun(body, ctx.rels, ctx.charts);
-  if (chart) target.push(chart);
-  const shape = extractShapeFromRun(body);
-  if (shape) target.push(shape);
-  return Boolean(shape);
-}
-
 function parseRunItems(
   xml: string,
   ctx: ParseContext,
@@ -138,19 +121,17 @@ function parseRunItems(
     }
     const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
-    const hasShape = pushRunMediaAndShape(node.body, ctx, target);
-    const runBodyForText = hasShape
-      ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
-      : runXml;
-    parseSingleRunBody(
-      runBodyForText,
-      style,
-      hyperlink,
-      getCurrentRuns,
-      segments,
-      fieldState,
-      ctx.runBudget,
-    );
+    parseRunContent(runXml, ctx, target, style, getCurrentRuns, (xml) => {
+      parseSingleRunBody(
+        xml,
+        style,
+        hyperlink,
+        getCurrentRuns,
+        segments,
+        fieldState,
+        ctx.runBudget,
+      );
+    });
   }
 }
 

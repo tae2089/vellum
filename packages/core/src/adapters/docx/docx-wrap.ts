@@ -1,3 +1,4 @@
+import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { rubyExtra } from "./docx-ruby.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -76,7 +77,10 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
   st.lines.push({
     runs: st.curRuns,
     width: st.curX,
-    height: computeDocxLineHeight(st.curMaxFont, st.lineSpacing) + rubyExtra(st.curRuns),
+    height: st.curRuns.reduce(
+      (h, r) => Math.max(h, inlineHeight(r)),
+      computeDocxLineHeight(st.curMaxFont, st.lineSpacing) + rubyExtra(st.curRuns),
+    ),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
   });
@@ -198,6 +202,12 @@ export function wrapRuns(
 
   for (const source of runs) {
     const run = fitRun(source);
+    if (run.style.inline) {
+      const width = run.style.inline.widthPt;
+      if (st.curX + width > currentSafeMax(st)) flushWrapLine(st);
+      appendRunFragment(st, " ", Math.min(width, currentSafeMax(st)), run);
+      continue;
+    }
     for (const token of run.style.ruby ? [run.text] : tokenizeWrapText(run.text)) {
       processWrapToken(st, token, run);
     }

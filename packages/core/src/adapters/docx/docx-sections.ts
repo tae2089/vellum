@@ -270,11 +270,16 @@ export async function expandDocxAltChunks(
 export function collectDocxImagePaths(blocks: DocxBlock[]): string[] {
   return blocks.flatMap((blk) => {
     if (blk.kind === "image") return [blk.mediaPath];
+    if (blk.kind === "paragraph")
+      return blk.runs.flatMap((run) =>
+        run.style.inline?.kind === "image" ? [run.style.inline.mediaPath] : [],
+      );
     if (blk.kind !== "table") return [];
     return blk.rows.flatMap((row) =>
-      row.flatMap((cell) =>
-        (cell.media ?? []).filter((m) => m.kind === "image").map((m) => m.mediaPath),
-      ),
+      row.flatMap((cell) => [
+        ...(cell.media ?? []).filter((m) => m.kind === "image").map((m) => m.mediaPath),
+        ...collectDocxImagePaths(cell.paragraphs),
+      ]),
     );
   });
 }

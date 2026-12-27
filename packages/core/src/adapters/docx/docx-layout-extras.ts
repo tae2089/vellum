@@ -1,9 +1,9 @@
 import type { NormalizedRect } from "../../types.js";
+import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { isSafeExternalUrl } from "./docx-link-target.js";
 import { justifyPositionedRuns, listMarkerWidth } from "./docx-metrics.js";
 import { positionTabs } from "./docx-position-tabs.js";
-import { rubyExtra } from "./docx-ruby.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import type {
@@ -14,7 +14,6 @@ import type {
   DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
-
 export function pushLineArtifacts(
   page: DocxLayoutPage,
   line: LayoutLine,
@@ -24,8 +23,14 @@ export function pushLineArtifacts(
   const sep = textCursor.value === 0 ? "" : (line.joinBefore ?? "\n");
   textCursor.value += sep.length;
   const parts: string[] = [];
-  const extra = rubyExtra(line.runs);
+  const extra = lineTextOffset(line);
   for (const run of line.runs) {
+    if (run.style.inline) {
+      placeInline(page, line, run);
+      parts.push(" ");
+      textCursor.value++;
+      continue;
+    }
     const rect: NormalizedRect = {
       left: (line.x + run.x) / page.width,
       top: (line.y + extra) / page.height,
@@ -60,7 +65,6 @@ export function pushLineArtifacts(
   }
   return `${sep}${parts.join("")}`;
 }
-
 /** Resolves contextual spacing suppression and keep-lines/keep-next overflow requirement (#1699, #1700). */
 export function resolveParaFlowMetrics(
   block: DocxParagraph,
