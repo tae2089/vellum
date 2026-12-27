@@ -210,6 +210,26 @@ function formatScriptArg(nodes: OmmlNode[]): string {
   return s.length > 1 ? `(${s})` : s;
 }
 
+const LINEAR_OPERATOR = /[+\-−–±∓×÷·∗*/=≠≈<>≤≥→∪∩∧∨⊕⊗]/;
+
+function hasTopLevelOperator(text: string): boolean {
+  let depth = 0;
+  for (const ch of text) {
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    else if (depth <= 0 && LINEAR_OPERATOR.test(ch)) return true;
+  }
+  return false;
+}
+
+/** Wraps a fraction operand whenever `/` would otherwise bind to only part of it (#2647). */
+function formatFractionOperand(nodes: OmmlNode[]): string {
+  const s = formatOmmlToPlainText(nodes);
+  const [only] = nodes;
+  if (nodes.length === 1 && (only?.kind === "fraction" || only?.kind === "delimiter")) return s;
+  return only?.kind === "nary" || hasTopLevelOperator(s) ? `(${s})` : s;
+}
+
 /** Converts parsed OMML nodes into a human-readable linear text representation preserving structure. */
 export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
   return nodes
@@ -218,7 +238,7 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
         case "run":
           return node.text;
         case "fraction":
-          return `(${formatOmmlToPlainText(node.numerator)}/${formatOmmlToPlainText(node.denominator)})`;
+          return `(${formatFractionOperand(node.numerator)}/${formatFractionOperand(node.denominator)})`;
         case "sup":
           return `${formatOmmlToPlainText(node.base)}^${formatScriptArg(node.exponent)}`;
         case "sub":
