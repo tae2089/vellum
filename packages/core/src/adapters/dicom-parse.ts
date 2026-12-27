@@ -1,22 +1,19 @@
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
-import {
-  type DicomFrameDecoderFn,
-  decodeAllCompressedDicomFrames,
-  extractEncapsulatedDicomFrames,
-  getDicomTransferSyntaxCodec,
-  isCompressedDicomTransferSyntax,
-} from "./dicom-compressed.js";
+import { type DicomFrameDecoderFn, decodeAllCompressedDicomFrames } from "./dicom-compressed.js";
 import {
   DICOM_FG_PARSE_WARNING,
-  PER_FRAME_FG_TAG,
-  parseFunctionalGroupSequence,
   type ResolvedDicomFrameTransform,
   resolveFrameTransforms,
-  SHARED_FG_TAG,
 } from "./dicom-functional-groups.js";
 import {
-  assertDicomPixelBounds,
+  compositeDicomOverlays,
+  type DicomOverlayPlane,
+  finalizeDicomOverlays,
+  parseDicomPositivePairText,
+} from "./dicom-overlay.js";
+import { scanDicomTags } from "./dicom-parse-scan.js";
+import {
   createEmptyPaletteLut,
   type DicomPaletteLut,
   type DicomPixelArray,
@@ -24,15 +21,14 @@ import {
   renderDicomFrameRgba,
   validateDicomPixelFormat,
 } from "./dicom-pixel.js";
-import { incompleteDicomPixels } from "./dicom-pixel-error.js";
-import { DICOM_RLE_TS, extractEncapsulatedRlePixels } from "./dicom-rle.js";
+import type { DicomState } from "./dicom-tags.js";
 import {
-  applyDicomTag,
-  type DicomState,
-  IMPLICIT_VR_LE,
-  parseDicomTagLength,
-  skipUndefinedSequence,
-} from "./dicom-tags.js";
+  computeAutoWindowExcludingPadding,
+  type DicomVoiLut,
+  type DicomVoiLutFunction,
+  parseVoiLutFunctionText,
+  resolvePixelPaddingRange,
+} from "./dicom-voi-lut.js";
 
 export interface DicomImageData {
   rows: number;
@@ -58,6 +54,18 @@ export interface DicomImageData {
   frameTransforms?: ResolvedDicomFrameTransform[];
   /** True when Enhanced DICOM functional groups could not be parsed cleanly; HU readouts are withheld (#1683). */
   huUnavailable?: boolean;
+  /** Parsed VOI LUT (0028,3010) applied during monochrome rendering (#1686). */
+  voiLut?: DicomVoiLut;
+  /** Parsed VOI LUT Function (0028,1056) such as SIGMOID (#1686). */
+  voiLutFunction?: DicomVoiLutFunction;
+  /** Physical row\\col Pixel Spacing (0028,0030) in mm (#1685). */
+  pixelSpacing?: [number, number];
+  /** Vertical\\horizontal Pixel Aspect Ratio (0028,0034) (#1685). */
+  pixelAspectRatio?: [number, number];
+  /** Validated 1-bit Overlay Planes (60xx,3000) composited onto display frames (#1689). */
+  overlays?: DicomOverlayPlane[];
+  /** True when only 8-bit decoded display pixels are retained; original modality units cannot be recovered (#1635). */
+  displayOnlyPixels?: boolean;
   warnings: string[];
 }
 
@@ -71,185 +79,31 @@ export function isDicomPart10Magic(bytes: Uint8Array): boolean {
   );
 }
 
-function computeAutoWindow(
-  frames: readonly DicomPixelArray[],
-  slope: number,
-  intercept: number,
-): { center: number; width: number } {
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
-  for (const frame of frames) {
-    for (let i = 0; i < frame.length; i++) {
-      const val = (frame[i] ?? 0) * slope + intercept;
-      if (val < min) min = val;
-      if (val > max) max = val;
-    }
-  }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return { center: 128, width: 256 };
-  const range = max - min;
-  return { center: (min + max) / 2, width: range > 0 ? range : 1 };
-}
-
-function handleEncapsulatedPixelData(
-  bytes: Uint8Array,
-  view: DataView,
-  s: DicomState,
-  dataStart: number,
-): void {
-  // Always enforce pixel/frame bounds before decompressing encapsulated streams (#862).
-  assertDicomPixelBounds(s.rows, s.columns, s.samplesPerPixel, s.numberOfFrames);
-  if (s.transferSyntax === DICOM_RLE_TS) {
-    s.pixelDataFound = true;
-    s.pixelData = extractEncapsulatedRlePixels(
-      bytes,
-      view,
-      dataStart,
-      s.columns,
-      s.rows,
-      s.bitsAllocated,
-      s.samplesPerPixel,
-      s.numberOfFrames,
-    );
-    return;
-  }
-  if (isCompressedDicomTransferSyntax(s.transferSyntax)) {
-    const codec = getDicomTransferSyntaxCodec(s.transferSyntax);
-    if (!s.allowCompressed || !codec) {
-      throw new VellumError(
-        "UNSUPPORTED_FORMAT",
-        `Compressed DICOM (${codec ?? s.transferSyntax}) requires async DicomDocumentAdapter.load() with decodeCompressedDicomFrame or a custom frame decoder.`,
-      );
-    }
-    s.compressedCodec = codec;
-    s.compressedFrames = extractEncapsulatedDicomFrames(
-      bytes.subarray(dataStart),
-      s.numberOfFrames,
-    );
-    s.pixelDataFound = true;
-    return;
-  }
-  throw new VellumError(
-    "UNSUPPORTED_FORMAT",
-    "Encapsulated/compressed DICOM pixel data is not supported.",
-  );
-}
-
-// Validate item lengths before a decoder can accept a partial fragment.
-function pixelSequenceEnd(view: DataView, start: number, s: DicomState): number | null {
-  let cursor = start;
-  let fragments = 0;
-  while (cursor + 8 <= view.byteLength) {
-    const group = view.getUint16(cursor, true);
-    const element = view.getUint16(cursor + 2, true);
-    const length = view.getUint32(cursor + 4, true);
-    if (group === 0xfffe && element === 0xe0dd) return cursor + 8;
-    if (group !== 0xfffe || element !== 0xe000) return null;
-    if (cursor + 8 + length > view.byteLength) {
-      throw incompleteDicomPixels();
-    }
-    // RLE stores one frame per non-empty item after the Basic Offset Table.
-    if (cursor !== start && length > 0) fragments++;
-    if (s.transferSyntax === DICOM_RLE_TS && fragments > s.numberOfFrames) s.extraFrames = true;
-    cursor += 8 + length;
-  }
-  return null;
-}
-
-function recordFunctionalGroup(
-  bytes: Uint8Array,
-  view: DataView,
-  s: DicomState,
-  tag: number,
-  start: number,
-  end: number | null,
-  implicitVr: boolean,
-): number | null {
-  const parsed = parseFunctionalGroupSequence(view, bytes, start, end, implicitVr);
-  if (parsed.parseError) s.functionalGroupError = true;
-  if (tag === SHARED_FG_TAG && parsed.items[0]) s.sharedTransform = parsed.items[0];
-  else if (tag === PER_FRAME_FG_TAG && parsed.items.length > 0) s.perFrameTransforms = parsed.items;
-  return parsed.nextCursor;
-}
-
-function scanSequence(
-  bytes: Uint8Array,
-  view: DataView,
-  s: DicomState,
-  tag: number,
-  start: number,
-  implicitVr: boolean,
-  vr: string,
-): number | null {
-  const innerImplicit = implicitVr || vr === "UN";
-  if ((tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) && !s.pixelDataFound) {
-    return recordFunctionalGroup(bytes, view, s, tag, start, null, innerImplicit);
-  }
-  if (tag !== 0x7fe00010 || s.pixelDataFound) {
-    return skipUndefinedSequence(view, bytes, start, innerImplicit);
-  }
-  const end = pixelSequenceEnd(view, start, s);
-  handleEncapsulatedPixelData(bytes, view, s, start);
-  return end;
-}
-
-function applyDefinedTag(
-  bytes: Uint8Array,
-  view: DataView,
-  s: DicomState,
-  tag: number,
-  vr: string,
-  dataStart: number,
-  length: number,
-  implicitVr: boolean,
-): void {
-  if (s.pixelDataFound) return;
-  if (tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) {
-    recordFunctionalGroup(
-      bytes,
-      view,
-      s,
-      tag,
-      dataStart,
-      dataStart + length,
-      implicitVr || vr === "UN",
-    );
-    return;
-  }
-  applyDicomTag(s, view, tag, dataStart, length, bytes.subarray(dataStart, dataStart + length));
-}
-
-function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
-  let cursor = 132;
-  while (cursor + 8 <= bytes.length) {
-    const group = view.getUint16(cursor, true);
-    const tag = (group << 16) | view.getUint16(cursor + 2, true);
-    const implicitVr = group > 0x0002 && s.transferSyntax === IMPLICIT_VR_LE;
-    const header = parseDicomTagLength(view, bytes, cursor, implicitVr);
-    if (!header) {
-      if (tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) s.functionalGroupError = true;
-      break;
-    }
-    const { vr, length, dataStart } = header;
-    if (length === 0xffffffff) {
-      const end = scanSequence(bytes, view, s, tag, dataStart, implicitVr, vr);
-      if (end === null) break;
-      cursor = end;
-      continue;
-    }
-    // After Pixel Data, check structure only. Later tags must not change decoding.
-    applyDefinedTag(bytes, view, s, tag, vr, dataStart, length, implicitVr);
-    cursor = dataStart + length;
-  }
-  s.partialMetadata = cursor !== bytes.length;
-}
-
-function dicomWarnings(s: DicomState, count: number): string[] {
+function dicomWarnings(s: DicomState, count: number, extra: string[] = []): string[] {
   const warnings: string[] = [];
   if (s.extraFrames || count !== s.numberOfFrames) warnings.push(documentWarnings.dicomFrameCount);
   else if (count > 1) warnings.push(`DICOM contains ${count} frames (all exposed as pages).`);
   if (s.functionalGroupError) warnings.push(DICOM_FG_PARSE_WARNING);
+  if (s.voiLutWarning) warnings.push(s.voiLutWarning);
+  for (const w of extra) warnings.push(w);
   if (s.partialMetadata) warnings.push(documentWarnings.dicomMetadata);
   return warnings;
+}
+
+function resolveDisplayExtras(s: DicomState, rows: number, cols: number) {
+  const ps = s.pixelSpacingText ? parseDicomPositivePairText(s.pixelSpacingText) : null;
+  const par = s.pixelAspectRatioText ? parseDicomPositivePairText(s.pixelAspectRatioText) : null;
+  const voiFn = s.voiLutFunctionText ? parseVoiLutFunctionText(s.voiLutFunctionText) : null;
+  const ov = finalizeDicomOverlays(s.overlayDrafts, rows, cols);
+  const warnings = [...ov.warnings, ...(voiFn?.warning ? [voiFn.warning] : [])];
+  return {
+    ...(ps ? { pixelSpacing: ps } : {}),
+    ...(par ? { pixelAspectRatio: par } : {}),
+    ...(voiFn ? { voiLutFunction: voiFn.fn } : {}),
+    ...(s.voiLut ? { voiLut: s.voiLut } : {}),
+    ...(ov.overlays.length > 0 ? { overlays: ov.overlays } : {}),
+    extraWarnings: warnings,
+  };
 }
 
 function initDicomState(allowCompressed = false): DicomState {
@@ -301,6 +155,11 @@ function finalizeDicomState(s: DicomState): DicomImageData {
   const padded = expectedBytes % 2 === 1 && extraBytes === 1;
   if (!padded && extraBytes >= frameBytes) s.extraFrames = true;
   const rawPixels = frames[0] ?? new Uint8Array(0);
+  const padRange = resolvePixelPaddingRange(
+    s.pixelPaddingValue,
+    s.pixelPaddingRangeLimit,
+    s.pixelRepresentation,
+  );
   const { first: f0, frameTransforms } = resolveFrameTransforms(
     frames.length,
     s,
@@ -311,14 +170,23 @@ function finalizeDicomState(s: DicomState): DicomImageData {
       const hasPerFrameRescale =
         pf?.rescaleSlope !== undefined || pf?.rescaleIntercept !== undefined;
       const targetFrame = hasPerFrameRescale ? frames[idx] : undefined;
-      return computeAutoWindow(targetFrame ? [targetFrame] : frames, slope, intercept);
+      return computeAutoWindowExcludingPadding(
+        targetFrame ? [targetFrame] : frames,
+        slope,
+        intercept,
+        padRange,
+      );
     },
   );
+  const extras = resolveDisplayExtras(s, s.rows, s.columns);
   const meta0 = {
     ...pixelMeta,
     rescaleSlope: f0.rescaleSlope,
     rescaleIntercept: f0.rescaleIntercept,
+    ...(extras.voiLut ? { voiLut: extras.voiLut } : {}),
+    ...(extras.voiLutFunction ? { voiLutFunction: extras.voiLutFunction } : {}),
   };
+  const baseRgba = renderDicomFrameRgba(rawPixels, meta0, f0.windowCenter, f0.windowWidth);
   return {
     ...meta0,
     numberOfFrames: s.numberOfFrames,
@@ -326,10 +194,13 @@ function finalizeDicomState(s: DicomState): DicomImageData {
     windowWidth: f0.windowWidth,
     rawPixels,
     frames,
-    rgba: renderDicomFrameRgba(rawPixels, meta0, f0.windowCenter, f0.windowWidth),
+    rgba: compositeDicomOverlays(baseRgba, s.columns, s.rows, extras.overlays),
+    ...(extras.pixelSpacing ? { pixelSpacing: extras.pixelSpacing } : {}),
+    ...(extras.pixelAspectRatio ? { pixelAspectRatio: extras.pixelAspectRatio } : {}),
+    ...(extras.overlays ? { overlays: extras.overlays } : {}),
     ...(frameTransforms ? { frameTransforms } : {}),
     ...(s.functionalGroupError ? { huUnavailable: true } : {}),
-    warnings: dicomWarnings(s, frames.length),
+    warnings: dicomWarnings(s, frames.length, extras.extraWarnings),
   };
 }
 
@@ -344,18 +215,20 @@ export function parseDicomPart10(bytes: Uint8Array): DicomImageData {
   return finalizeDicomState(s);
 }
 
-/** Parses DICOM Part 10 asynchronously, decoding JPEG/JPEG2000 frames via `decodeCompressedDicomFrame` (#832). */
-export async function parseDicomPart10Async(
+/** Internal async parser returning both display image and pre-overlay compressed RGBA frames. */
+export async function parseDicomPart10WithSources(
   bytes: Uint8Array,
   customDecoder?: DicomFrameDecoderFn,
-): Promise<DicomImageData> {
+): Promise<{ image: DicomImageData; rawDecodedRgbaFrames: Uint8ClampedArray[] | null }> {
   if (!isDicomPart10Magic(bytes)) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "Invalid DICOM Part 10 magic header (DICM).");
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const s = initDicomState(true);
   scanDicomTags(bytes, view, s);
-  if (!s.compressedFrames || !s.compressedCodec) return finalizeDicomState(s);
+  if (!s.compressedFrames || !s.compressedCodec) {
+    return { image: finalizeDicomState(s), rawDecodedRgbaFrames: null };
+  }
   const decoded = await decodeAllCompressedDicomFrames(
     s.compressedFrames,
     s.compressedCodec,
@@ -369,7 +242,13 @@ export async function parseDicomPart10Async(
     s.sharedTransform,
     s.perFrameTransforms,
   );
-  return {
+  const extras = resolveDisplayExtras(s, decoded.height, decoded.width);
+  const rgbaFrames = extras.overlays
+    ? decoded.rgbaFrames.map((f) =>
+        compositeDicomOverlays(f, decoded.width, decoded.height, extras.overlays),
+      )
+    : decoded.rgbaFrames;
+  const image: DicomImageData = {
     rows: decoded.height,
     columns: decoded.width,
     bitsAllocated: s.bitsAllocated,
@@ -386,10 +265,27 @@ export async function parseDicomPart10Async(
     rescaleIntercept: f0.rescaleIntercept,
     rawPixels: new Uint8Array(0),
     frames: [],
-    rgba: decoded.rgbaFrames[0] ?? new Uint8ClampedArray(0),
-    decodedRgbaFrames: decoded.rgbaFrames,
+    rgba: rgbaFrames[0] ?? new Uint8ClampedArray(0),
+    decodedRgbaFrames: rgbaFrames,
+    displayOnlyPixels: true,
+    ...(extras.voiLutFunction ? { voiLutFunction: extras.voiLutFunction } : {}),
+    ...(extras.pixelSpacing ? { pixelSpacing: extras.pixelSpacing } : {}),
+    ...(extras.pixelAspectRatio ? { pixelAspectRatio: extras.pixelAspectRatio } : {}),
+    ...(extras.overlays ? { overlays: extras.overlays } : {}),
     ...(frameTransforms ? { frameTransforms } : {}),
     ...(s.functionalGroupError ? { huUnavailable: true } : {}),
-    warnings: dicomWarnings(s, count),
+    warnings: dicomWarnings(s, count, extras.extraWarnings),
   };
+  return {
+    image,
+    rawDecodedRgbaFrames: decoded.rgbaFrames.map((f) => new Uint8ClampedArray(f)),
+  };
+}
+
+/** Parses DICOM Part 10 asynchronously, decoding JPEG/JPEG2000 frames via `decodeCompressedDicomFrame` (#832). */
+export async function parseDicomPart10Async(
+  bytes: Uint8Array,
+  customDecoder?: DicomFrameDecoderFn,
+): Promise<DicomImageData> {
+  return (await parseDicomPart10WithSources(bytes, customDecoder)).image;
 }

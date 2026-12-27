@@ -1,7 +1,9 @@
 import { VellumError } from "../errors.js";
 import { type DicomCompressedCodec, isCompressedDicomTransferSyntax } from "./dicom-compressed.js";
 import type { DicomFrameTransform } from "./dicom-functional-groups.js";
+import type { DicomOverlayDraft } from "./dicom-overlay.js";
 import type { DicomPaletteLut } from "./dicom-pixel.js";
+import type { DicomRawPaddingTag, DicomVoiLut } from "./dicom-voi-lut.js";
 
 const asciiDecoder = new TextDecoder("ascii");
 const LONG_VR_SET = new Set(["OB", "OD", "OF", "OL", "OW", "SQ", "UC", "UN", "UR", "UT"]);
@@ -43,6 +45,14 @@ export interface DicomState {
   sharedTransform?: DicomFrameTransform;
   perFrameTransforms?: DicomFrameTransform[];
   functionalGroupError?: boolean;
+  pixelSpacingText?: string;
+  pixelAspectRatioText?: string;
+  pixelPaddingValue?: DicomRawPaddingTag;
+  pixelPaddingRangeLimit?: DicomRawPaddingTag;
+  voiLutFunctionText?: string;
+  voiLut?: DicomVoiLut;
+  voiLutWarning?: string;
+  overlayDrafts?: Map<number, DicomOverlayDraft>;
 }
 
 /** Checks if a UTF-16 code unit is DICOM trailing/leading padding (NUL or ASCII whitespace). */
@@ -190,9 +200,12 @@ function applyDicomDecimalTag(s: DicomState, tag: number, sl: Uint8Array): void 
     s.windowWidth = Math.max(1, parseDicomDecimal(sl, s.windowWidth ?? 1));
   else if (tag === 0x00281052) s.rescaleIntercept = parseDicomDecimal(sl, s.rescaleIntercept, true);
   else if (tag === 0x00281053) s.rescaleSlope = parseDicomDecimal(sl, s.rescaleSlope);
+  else if (tag === 0x00281056) {
+    s.voiLutFunctionText = trimDicomTagText(decodeBoundedDicomText(sl).text);
+  }
 }
 
-function applyDicomUint16Tag(s: DicomState, tag: number, val: number): void {
+function applyDicomUint16Tag(s: DicomState, tag: number, val: number, vr: string): void {
   if (tag === 0x00280002) s.samplesPerPixel = val;
   else if (tag === 0x00280006) s.planarConfiguration = val;
   else if (tag === 0x00280010) s.rows = val;
@@ -201,6 +214,8 @@ function applyDicomUint16Tag(s: DicomState, tag: number, val: number): void {
   else if (tag === 0x00280101) s.bitsStored = val;
   else if (tag === 0x00280102) s.highBit = val;
   else if (tag === 0x00280103) s.pixelRepresentation = val;
+  else if (tag === 0x00280120) s.pixelPaddingValue = { rawUint16: val, vr };
+  else if (tag === 0x00280121) s.pixelPaddingRangeLimit = { rawUint16: val, vr };
 }
 
 export function applyDicomTag(
@@ -210,6 +225,7 @@ export function applyDicomTag(
   ds: number,
   len: number,
   sl: Uint8Array,
+  vr = "UN",
 ): void {
   if (tag === 0x00020010) {
     s.transferSyntax = trimDicomTagText(decodeBoundedDicomText(sl).text);
@@ -226,10 +242,14 @@ export function applyDicomTag(
   else if (tag === 0x00280008) {
     const parsed = Number.parseInt(trimDicomTagText(decodeBoundedDicomText(sl).text), 10);
     if (Number.isFinite(parsed) && parsed > 0) s.numberOfFrames = parsed;
+  } else if (tag === 0x00280030) {
+    s.pixelSpacingText = trimDicomTagText(decodeBoundedDicomText(sl).text);
+  } else if (tag === 0x00280034) {
+    s.pixelAspectRatioText = trimDicomTagText(decodeBoundedDicomText(sl).text);
   } else if (tag === 0x7fe00010) {
     s.pixelDataFound = true;
     s.pixelData = sl;
   } else if (applyPaletteTag(s, v, tag, ds, len, sl)) return;
-  else if (tag >= 0x00281050 && tag <= 0x00281053) applyDicomDecimalTag(s, tag, sl);
-  else if (len >= 2) applyDicomUint16Tag(s, tag, v.getUint16(ds, true));
+  else if (tag >= 0x00281050 && tag <= 0x00281056) applyDicomDecimalTag(s, tag, sl);
+  else if (len >= 2) applyDicomUint16Tag(s, tag, v.getUint16(ds, true), vr);
 }

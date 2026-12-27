@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { renderMonochromeLutRgba } from "./dicom-lut.js";
 import { incompleteDicomPixels } from "./dicom-pixel-error.js";
+import type { DicomVoiLut, DicomVoiLutFunction } from "./dicom-voi-lut.js";
 
 export type DicomPixelArray = Uint8Array | Uint16Array | Int16Array | Uint32Array | Int32Array;
 
@@ -26,6 +27,8 @@ export interface DicomPixelMeta {
   rescaleSlope: number;
   rescaleIntercept: number;
   palette?: DicomPaletteLut;
+  voiLut?: DicomVoiLut;
+  voiLutFunction?: DicomVoiLutFunction;
 }
 
 const SUPPORTED_PHOTOMETRICS = new Set([
@@ -358,12 +361,21 @@ export function renderDicomFrameRgba(
     | "rescaleSlope"
     | "rescaleIntercept"
     | "palette"
+    | "voiLut"
+    | "voiLutFunction"
   >,
   windowCenter: number,
   windowWidth: number,
 ): Uint8ClampedArray {
   const colorRgba = renderColorPixels(raw, meta);
   if (colorRgba) return colorRgba;
+  const lutOpts =
+    meta.voiLut || meta.voiLutFunction
+      ? {
+          ...(meta.voiLut ? { voiLut: meta.voiLut } : {}),
+          ...(meta.voiLutFunction ? { voiLutFunction: meta.voiLutFunction } : {}),
+        }
+      : undefined;
   return renderMonochromeLutRgba(
     raw,
     meta.rows * meta.columns,
@@ -372,5 +384,6 @@ export function renderDicomFrameRgba(
     windowCenter,
     windowWidth,
     meta.photometricInterpretation === "MONOCHROME1",
+    lutOpts,
   );
 }
