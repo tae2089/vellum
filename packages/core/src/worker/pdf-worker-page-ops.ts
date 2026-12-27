@@ -1,10 +1,16 @@
 import { VellumError } from "../errors.js";
+import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import { remapStoreAnnotationsForDeletePage } from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
-import { finalizeEncryptedMergeBytes, pruneDeletedPageForms } from "./pdf-worker-save.js";
+import {
+  decryptToPlainBytes,
+  finalizeEncryptedMergeBytes,
+  pruneDeletedPageForms,
+  resolveScrubReEncryptOptions,
+} from "./pdf-worker-save.js";
 import { collectOutline } from "./pdfium-outline.js";
 import {
   deletePdfPage,
@@ -12,6 +18,7 @@ import {
   mergePdfDocumentDeferred,
   savePdfDocument,
 } from "./pdfium-page-ops.js";
+import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 
 /**
@@ -103,9 +110,43 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
   }
 }
 
-export function executeWorkerExtractPages(runtime: PdfiumRuntime, indices: number[]) {
+/**
+ * Extracts selected pages, refusing corrupted documents and applying the same redacted
+ * form-value scrubbing used on regular and password-removed saves (#1338).
+ */
+export function executeWorkerExtractPages(
+  runtime: PdfiumRuntime,
+  indices: number[],
+  redactedFieldNames?: ReadonlySet<string>,
+) {
+  runtime.assertNotCorrupted("extract pages");
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
   const outcome = { omittedLinks: false };
-  const pdfBytes = extractPdfPages(pdfium, docHandle, indices, pageCount, undefined, outcome);
+  const rawBuffer = extractPdfPages(pdfium, docHandle, indices, pageCount, undefined, outcome);
+  if (!redactedFieldNames || redactedFieldNames.size === 0) {
+    return { pdfBytes: rawBuffer, ...outcome };
+  }
+  const rawBytes = new Uint8Array(rawBuffer);
+  const encState = detectPdfEncryptionState(rawBytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot extract pages: PDF encryption status could not be determined.",
+    );
+  }
+  let finalBytes: Uint8Array;
+  if (encState === "encrypted") {
+    const pwd = runtime.getPassword();
+    const plain = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
+    const scrubbed = scrubRedactedFieldValues(plain, redactedFieldNames);
+    const reEncryptOpts = resolveScrubReEncryptOptions(rawBytes, pwd, undefined);
+    finalBytes = encryptPdfBytes(scrubbed, reEncryptOpts).bytes;
+  } else {
+    finalBytes = scrubRedactedFieldValues(rawBytes, redactedFieldNames);
+  }
+  const pdfBytes = finalBytes.buffer.slice(
+    finalBytes.byteOffset,
+    finalBytes.byteOffset + finalBytes.byteLength,
+  ) as ArrayBuffer;
   return { pdfBytes, ...outcome };
 }

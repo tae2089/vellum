@@ -125,7 +125,17 @@ function finalizeSaveBytes(
   );
 }
 
-/** Executes full save pipeline (passthrough for unsigned-clean signed PDFs, scrub, optimize, encrypt) (#531, #593, #605). */
+/** Rejects contradictory save option combinations explicitly rather than ignoring them (#1338). */
+export function validateSaveOptionCompatibility(options?: SaveDocumentOptions): void {
+  if (options?.removeSecurity === true && options.encryption !== undefined) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Incompatible save options: cannot combine removeSecurity with encryption.",
+    );
+  }
+}
+
+/** Executes full save pipeline (passthrough for unsigned-clean signed PDFs, scrub, optimize, encrypt) (#531, #593, #605, #1338). */
 export function runWorkerSaveDocument(
   runtime: {
     requireDoc: () => {
@@ -144,6 +154,7 @@ export function runWorkerSaveDocument(
   optimizeFn: (bytes: Uint8Array, opt: NonNullable<SaveDocumentOptions["optimize"]>) => Uint8Array,
 ): ArrayBuffer {
   runtime.assertNotCorrupted?.("save document");
+  validateSaveOptionCompatibility(options);
   const { pdfium, docHandle } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) return passthrough;
@@ -159,9 +170,11 @@ export function runWorkerSaveDocument(
   const isEncrypted = encState === "encrypted";
   if (options?.removeSecurity && isEncrypted) {
     const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
-    return decrypted.buffer.slice(
-      decrypted.byteOffset,
-      decrypted.byteOffset + decrypted.byteLength,
+    const scrubbed = scrubFn(decrypted);
+    const maybeOpt = options.optimize ? optimizeFn(scrubbed, options.optimize) : scrubbed;
+    return maybeOpt.buffer.slice(
+      maybeOpt.byteOffset,
+      maybeOpt.byteOffset + maybeOpt.byteLength,
     ) as ArrayBuffer;
   }
   if (isEncrypted) {
@@ -170,8 +183,13 @@ export function runWorkerSaveDocument(
     try {
       return finalizeSaveBytes(pdfium, docHandle, scrubFn(rawBytes), options, optimizeFn, pwd);
     } catch (error) {
-      if (error instanceof VellumError && error.code === "PDF_OBJECT_NUMBER_OUT_OF_RANGE")
+      if (
+        error instanceof VellumError &&
+        (error.code === "PDF_OBJECT_NUMBER_OUT_OF_RANGE" ||
+          error.code === "PDF_STRUCTURE_LIMIT_EXCEEDED")
+      ) {
         throw error;
+      }
       const reEncryptOpts = resolveScrubReEncryptOptions(rawBytes, pwd, options);
       const plainBytes = scrubFn(decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd));
       return finalizeSaveBytes(
@@ -199,7 +217,11 @@ export function resolveSignedPdfSaveBytes(
   const hasSignatures = hasPdfByteToken(originalBytes, "/ByteRange");
   if (!hasSignatures) return null;
   const wantsTransform = Boolean(
-    options?.includeAnnotations || options?.flatten || options?.optimize || options?.encryption,
+    options?.includeAnnotations ||
+      options?.flatten ||
+      options?.optimize ||
+      options?.encryption ||
+      options?.removeSecurity,
   );
   if (!dirty && !wantsTransform) {
     const copy = new Uint8Array(originalBytes.byteLength);
