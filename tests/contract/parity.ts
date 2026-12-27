@@ -61,6 +61,10 @@ type Bound<T> = Pick<T, Exclude<keyof T, "element" | "getElement">>;
 type Inputs = Options<Viewer, 0>;
 type WsInputs = Options<Workspace, 1>;
 export type Verify = [
+  Assert<Equal<keyof Expected, Spec[0]["methods"][number]>>,
+  Assert<Equal<keyof Tabs, Spec[1]["methods"][number]>>,
+  Assert<Equal<keyof ViewerEvents, Spec[0]["events"][number]>>,
+  Assert<Equal<keyof WorkspaceEvents, Spec[1]["events"][number]>>,
   Assert<Match<Expected, Bound<R.VellumViewerHandle>>>,
   Assert<Match<Expected, Bound<V.VellumViewerHandle>>>,
   Assert<Match<Expected, Pick<A.VellumViewer, keyof Expected>>>,
