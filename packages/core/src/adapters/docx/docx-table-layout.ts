@@ -191,6 +191,7 @@ function layoutFlowingTableRows(
 }
 
 export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): void {
+  if (!table.rows.length) return;
   const colWidths = computeColWidths(table, cb.contentWidth);
   const tableWidth = colWidths.reduce((s, w) => s + w, 0);
   const baseStartX = resolveTableOriginX(table, cb, tableWidth);
