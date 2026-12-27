@@ -1,5 +1,6 @@
 import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatExcelDate } from "./xlsx-numfmt-date.js";
+import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
 import {
   extractSectionAffixText,
   pickFormatSection,
@@ -335,9 +336,8 @@ export function formatXlsxNumberWithColor(
   if (!rawValue) return { text: "" };
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return { text: rawValue };
-  if (numFmtId === undefined || numFmtId === 0) return { text: cleanFloatText(num) };
-  const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
-  if (!code) return { text: cleanFloatText(num) };
+  const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
+  if (!code || numFmtId === undefined) return { text: cleanFloatText(num) };
 
   const { section, negativeHandledBySection } = pickFormatSection(splitFormatSections(code), num);
   if (section === "") return { text: "" };
@@ -366,8 +366,7 @@ export function formatXlsxText(
   builtinFormats: ReadonlyMap<number, string>,
   indexedColors?: readonly string[],
 ): { text: string; color?: string } {
-  if (numFmtId === undefined || numFmtId === 0) return { text: rawText };
-  const code = customFormats.get(numFmtId) ?? builtinFormats.get(numFmtId);
+  const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
   if (!code) return { text: rawText };
   const sections = splitFormatSections(code);
   const section =

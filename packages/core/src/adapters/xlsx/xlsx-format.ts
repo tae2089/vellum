@@ -11,6 +11,7 @@ import {
   formatXlsxNumberWithColor as formatXlsxNumberWithColorImpl,
   formatXlsxText as formatXlsxTextImpl,
 } from "./xlsx-numfmt.js";
+import { parseValidatedCustomNumFmts } from "./xlsx-numfmt-limits.js";
 import type {
   XlsxBorderSide,
   XlsxCellBorders,
@@ -44,6 +45,8 @@ export interface XlsxParsedStyles {
   dxfs?: XlsxDxfStyle[];
   themeSlots?: string[];
   indexedColors?: string[];
+  rejectedNumFmtCount?: number;
+  warnings?: string[];
 }
 
 const BUILTIN_FORMATS = new Map<number, string>([
@@ -326,15 +329,16 @@ function buildXfStyle(
 export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyles {
   const themeSlots = parseXlsxThemeSlots(themeXml);
   const indexedColors = parseIndexedColors(xml);
-  const customFormats = new Map<number, string>();
-  const numFmtsBlock = matchTagBlocks(xml, "numFmts")[0];
-  if (numFmtsBlock) {
-    for (const nf of matchTagBlocks(numFmtsBlock.body, "numFmt")) {
-      const id = Number.parseInt(getXmlAttr(nf.header, "numFmtId") ?? "-1", 10);
-      const code = getXmlAttr(nf.header, "formatCode");
-      if (id >= 0 && code) customFormats.set(id, decodeXmlEntities(code));
-    }
-  }
+  const { customFormats, rejectedNumFmtCount, warnings } = parseValidatedCustomNumFmts(
+    xml,
+    matchTagBlocks,
+    getXmlAttr,
+    decodeXmlEntities,
+  );
+  const styleMeta = {
+    ...(rejectedNumFmtCount > 0 ? { rejectedNumFmtCount } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
   const fontsBlock = matchTagBlocks(xml, "fonts")[0];
   const fonts = fontsBlock
     ? matchTagBlocks(fontsBlock.body, "font").map((f) =>
@@ -361,6 +365,7 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
       customFormats,
       themeSlots,
       indexedColors,
+      ...styleMeta,
       ...(dxfs.length > 0 ? { dxfs } : {}),
     };
   }
@@ -372,6 +377,7 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
     customFormats,
     themeSlots,
     indexedColors,
+    ...styleMeta,
     ...(dxfs.length > 0 ? { dxfs } : {}),
   };
 }

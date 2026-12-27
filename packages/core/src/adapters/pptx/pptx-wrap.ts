@@ -1,33 +1,18 @@
 import {
+  applyTabStopsToRuns,
+  DEFAULT_PPTX_TAB_INTERVAL_PT,
+  measurePptxRunText,
+  type PptxPositionedRun,
+  type PptxTextMeasurer,
+} from "./pptx-text-layout.js";
+import {
   computeAlignedLineX,
   distributeLinesIntoColumns,
   resolveTextBoxFrame,
 } from "./pptx-text-styles.js";
 import type { PptxRun, PptxTextBox } from "./pptx-types.js";
 
-export type PptxTextMeasurer = (
-  text: string,
-  fontSize: number,
-  bold: boolean,
-  italic?: boolean,
-) => number;
-
-export interface PptxPositionedRun {
-  text: string;
-  x: number;
-  width: number;
-  fontSize: number;
-  bold: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  strike?: boolean;
-  baseline?: number;
-  highlightColor?: string;
-  color: string;
-  hyperlink?: string;
-  destSlidePath?: string;
-  destSlideIndex?: number;
-}
+export type { PptxPositionedRun, PptxTextMeasurer };
 
 export interface PptxLaidOutLine {
   x: number;
@@ -42,6 +27,7 @@ export interface PptxLaidOutLine {
   markerX?: number;
   softWrap?: boolean;
   droppedSpaceBefore?: boolean;
+  hasTabs?: boolean;
 }
 
 function isCjk(code: number): boolean {
@@ -139,6 +125,10 @@ function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is
     last.strike === run.strike &&
     last.baseline === run.baseline &&
     last.highlightColor === run.highlightColor &&
+    last.fontFamily === run.fontFamily &&
+    last.eastAsiaFont === run.eastAsiaFont &&
+    last.csFont === run.csFont &&
+    last.letterSpacingPt === run.letterSpacingPt &&
     last.hyperlink === run.hyperlink &&
     last.destSlidePath === run.destSlidePath &&
     last.destSlideIndex === run.destSlideIndex &&
@@ -163,6 +153,10 @@ function buildPositionedRun(
     ...(run.strike ? { strike: true } : {}),
     ...(run.baseline !== undefined ? { baseline: run.baseline } : {}),
     ...(run.highlightColor ? { highlightColor: run.highlightColor } : {}),
+    ...(run.fontFamily ? { fontFamily: run.fontFamily } : {}),
+    ...(run.eastAsiaFont ? { eastAsiaFont: run.eastAsiaFont } : {}),
+    ...(run.csFont ? { csFont: run.csFont } : {}),
+    ...(run.letterSpacingPt !== undefined ? { letterSpacingPt: run.letterSpacingPt } : {}),
     ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
     ...(run.destSlidePath ? { destSlidePath: run.destSlidePath } : {}),
     ...(run.destSlideIndex !== undefined ? { destSlideIndex: run.destSlideIndex } : {}),
@@ -192,7 +186,7 @@ function breakLongToken(st: ParaWrapState, token: string, run: PptxRun): void {
   let bufW = 0;
   const sz = runMeasureSize(run);
   for (const ch of token) {
-    const chW = st.measure(ch, sz, run.bold, run.italic);
+    const chW = measurePptxRunText(ch, sz, run, st.measure);
     if (st.curX + bufW + chW > st.maxWidth && (st.curRuns.length > 0 || buf.length > 0)) {
       pushFragment(st, buf, bufW, run);
       flushParaLine(st);
@@ -212,7 +206,7 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
     else st.lines.push({ runs: [], width: 0, maxFont: run.fontSize });
     return;
   }
-  const w = st.measure(token, runMeasureSize(run), run.bold, run.italic);
+  const w = measurePptxRunText(token, runMeasureSize(run), run, st.measure);
   if (st.curX + w > st.maxWidth && st.curRuns.length > 0) {
     flushParaLine(st);
     st.curSoftWrap = true;
@@ -269,34 +263,42 @@ function buildWrappedLine(
     markerOffset: number;
     y: number;
     noWrap: boolean;
+    measure: PptxTextMeasurer;
   },
 ): PptxLaidOutLine {
   const lineH = computeLineHeight(para, entry.maxFont || para.fontSize);
-  const text = entry.runs.map((r) => r.text).join("");
-  const startX = computeAlignedLineX(
-    geom.textLeft,
-    geom.availW,
-    entry.width,
-    para.align,
-    geom.noWrap,
+  const tabbed = applyTabStopsToRuns(
+    entry.runs,
+    geom.textLeft - geom.innerX,
+    para.tabStops,
+    para.defTabSz ?? DEFAULT_PPTX_TAB_INTERVAL_PT,
+    geom.measure,
   );
+  const runs = tabbed ? tabbed.runs : entry.runs;
+  const width = tabbed ? tabbed.width : entry.width;
+  const text = tabbed ? tabbed.text : entry.runs.map((r) => r.text).join("");
+  const startX = tabbed
+    ? geom.textLeft
+    : computeAlignedLineX(geom.textLeft, geom.availW, width, para.align, geom.noWrap);
   const markerX =
     geom.markerOffset > 0 ? Math.max(geom.innerX, startX - geom.markerOffset) : geom.innerX;
   const prevEndedSpace = /\s$/.test(prev?.runs.at(-1)?.text ?? "");
   const droppedSpaceBefore = Boolean(entry.droppedSpaceBefore || prevEndedSpace);
-  const isJustified = !geom.noWrap && para.align === "justify" && !isLast && /\s/.test(text.trim());
+  const isJustified =
+    !tabbed && !geom.noWrap && para.align === "justify" && !isLast && /\s/.test(text.trim());
   return {
     x: startX,
     y: geom.y,
-    width: entry.width,
+    width,
     height: lineH,
-    runs: entry.runs,
+    runs,
     text,
     align: para.align,
     ...(isJustified ? { justifyTargetWidth: geom.availW } : {}),
     ...(idx === 0 && para.listMarker ? { listMarker: para.listMarker, markerX } : {}),
     ...(entry.softWrap ? { softWrap: true } : {}),
     ...(droppedSpaceBefore ? { droppedSpaceBefore: true } : {}),
+    ...(tabbed ? { hasTabs: true } : {}),
   };
 }
 
@@ -335,6 +337,7 @@ function pushParagraphLines(
       markerOffset,
       y,
       noWrap,
+      measure,
     });
     out.push(line);
     y += line.height;
