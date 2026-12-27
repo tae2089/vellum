@@ -81,7 +81,8 @@ function shrinkSegments(
   const width = segments.reduce((sum, s) => sum + measure(source.slice(s.start, s.end), s), 0);
   if (availW <= 8 || width <= availW) return segments;
   return segments.map((s) =>
-    resizeSegment(s, Math.max(7, Math.floor(s.size * (availW / width) * 10) / 10), fontStack),
+    // No minimum: Excel shrinks as far as it takes to show the whole text (#2939).
+    resizeSegment(s, Math.max(0.1, Math.floor(s.size * (availW / width) * 10) / 10), fontStack),
   );
 }
 

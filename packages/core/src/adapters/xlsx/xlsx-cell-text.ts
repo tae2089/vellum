@@ -52,7 +52,12 @@ function textExtent(
   merge: XlsxMergeRange | undefined,
 ): { x: number; w: number } {
   const stays =
-    merge || cell.specialAlign || cell.textRotation || wrapsXlsxText(cell) || !isXlsxTextCell(cell);
+    merge ||
+    cell.specialAlign ||
+    cell.textRotation ||
+    cell.shrinkToFit ||
+    wrapsXlsxText(cell) ||
+    !isXlsxTextCell(cell);
   if (stays) return { x: rect.x, w: rect.w };
   const align = resolveCellTextAlign(cell);
   const [leftward, rightward] = env.sheet.rightToLeft
