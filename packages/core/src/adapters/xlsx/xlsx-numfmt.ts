@@ -2,6 +2,7 @@ import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
+import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
 import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
 import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
@@ -150,6 +151,7 @@ function readGeneralToken(
   section: string,
   i: number,
   absText: string,
+  generalText: string,
 ): { text: string; next: number } {
   const ch = section[i] ?? "";
   if (ch === "[") {
@@ -167,20 +169,32 @@ function readGeneralToken(
   }
   if (ch === "\\") return { text: section[i + 1] ?? "", next: i + 2 };
   if (ch === "_" || ch === "*") return { text: "", next: i + 2 };
-  if (/^general\b/i.test(section.slice(i))) return { text: absText, next: i + 7 };
+  if (/^general\b/i.test(section.slice(i))) return { text: generalText, next: i + 7 };
   if (ch === "@") return { text: absText, next: i + 1 };
   return { text: ch, next: i + 1 };
 }
 
-function formatGeneralOrAtSection(section: string, absText: string, leadingSign: string): string {
+function formatGeneralOrAtSection(
+  section: string,
+  absText: string,
+  leadingSign: string,
+  generalText = absText,
+): string {
   const parts: string[] = [];
   let i = 0;
   while (i < section.length) {
-    const step = readGeneralToken(section, i, absText);
+    const step = readGeneralToken(section, i, absText, generalText);
     parts.push(step.text);
     i = step.next;
   }
   return `${leadingSign}${parts.join("")}`;
+}
+
+function formatNumberAsGeneral(section: string, absVal: number, leadingSign: string): string {
+  const full = generalNumber(absVal);
+  // Ideographic digits cannot spell an exponent, so `[DBNum1]` keeps every digit.
+  const general = /\[DBNum1\]/i.test(section) ? full : formatGeneralNumber(absVal);
+  return formatGeneralOrAtSection(section, full, leadingSign, general);
 }
 
 function formatWithCommasAndZeros(
@@ -268,7 +282,7 @@ export function formatXlsxNumberWithColor(
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return { text: rawValue };
   const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
-  if (!code || numFmtId === undefined) return { text: generalNumber(num) };
+  if (!code || numFmtId === undefined) return { text: formatGeneralNumber(num) };
 
   const { section: mask, negativeHandledBySection } = pickFormatSection(
     splitFormatSections(code),
@@ -287,7 +301,7 @@ export function formatXlsxNumberWithColor(
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
     ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatGeneralOrAtSection(section, generalNumber(Math.abs(num)), leadingSign)
+      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign)
       : extractSectionAffixText(section)
     : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
   return { text: dbNumber(section, text), ...(color ? { color } : {}) };
