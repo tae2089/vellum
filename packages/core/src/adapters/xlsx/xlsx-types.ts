@@ -168,10 +168,20 @@ export interface XlsxFormControl {
   toRow: number;
 }
 
-export interface XlsxDxfStyle {
-  fill?: string;
-  color?: string;
-  bold?: boolean;
+export interface XlsxDxfStyle
+  extends Pick<
+    XlsxCell,
+    | "fill"
+    | "color"
+    | "bold"
+    | "italic"
+    | "underline"
+    | "strike"
+    | "fontSize"
+    | "fontVertAlign"
+    | "borders"
+  > {
+  numFmt?: { id: number; code?: string };
 }
 
 export interface XlsxSheet {
@@ -197,6 +207,7 @@ export interface XlsxSheet {
   colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
   conditionalRules?: XlsxConditionalRule[];
   dxfs?: XlsxDxfStyle[];
+  date1904?: boolean;
   charts?: XlsxSheetChart[];
   images?: XlsxSheetImage[];
   shapes?: XlsxSheetShape[];
