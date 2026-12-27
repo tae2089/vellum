@@ -282,7 +282,7 @@ describe("dependency release cooldown configuration (#1274)", () => {
     const cooldownMatches = [...dependabotYaml.matchAll(/default-days:\s*(\d+)/g)].map((m) =>
       Number(m[1]),
     );
-    expect(cooldownMatches).toEqual([7, 7, 7]);
+    expect(cooldownMatches).toEqual([7, 7, 7, 7]);
     expect(minAgeMinutes / 1440).toBe(cooldownMatches[0]);
   });
 

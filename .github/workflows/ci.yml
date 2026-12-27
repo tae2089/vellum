@@ -35,17 +35,37 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Read pinned WASM toolchain versions (#1273)
+        id: wasm_toolchain
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("native/wasm-toolchain.json", "utf8"));
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `rust=${cfg.rustVersion}\ntarget=${cfg.rustTarget}\nemsdk=${cfg.emscriptenVersion}\n`,
+            );
+          '
+
+      - name: Setup Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
         with:
+          toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
           components: rustfmt, clippy
-          targets: wasm32-unknown-emscripten
+          targets: ${{ steps.wasm_toolchain.outputs.target }}
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Setup Emscripten
+      - name: Setup Emscripten (pinned)
         uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: ${{ steps.wasm_toolchain.outputs.emsdk }}
+
+      - name: Verify WASM toolchain parity and MSRV compatibility (#1273, #1376)
+        run: |
+          node scripts/check-wasm-toolchain.mjs --require-ci-pin
+          node scripts/check-msrv-compat.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -55,6 +75,9 @@ jobs:
 
       - name: Build Dual-WASM artifacts (#1272)
         run: bash native/build-wasm.sh
+
+      - name: Verify built Dual-WASM Worker ABI (#1293)
+        run: node scripts/check-worker-wasm-abi.mjs --require-artifacts
 
       - name: Sync RHWP WASM assets (#1272)
         run: pnpm sync:rhwp

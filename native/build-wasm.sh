@@ -2,13 +2,46 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TOOLCHAIN_FILE="${ROOT_DIR}/native/wasm-toolchain.json"
 CACHE_DIR="${ROOT_DIR}/.cache"
 PDFIUM_TAG="chromium/8230"
 PDFIUM_VERSION="162.0.8230.0"
 PDFIUM_SHA256="d745eed8ab8e8c966936a92f63c7f575d60e291abb52291ebbee6c860c465560"
-PDFIUM_DIR="${CACHE_DIR}/pdfium-wasm-${PDFIUM_TAG//\//-}"
-OUT_DIR="${ROOT_DIR}/packages/core/assets/wasm"
+RUST_TARGET="${VELLUM_RUST_TARGET:-wasm32-unknown-emscripten}"
+EXPECTED_RUST="${VELLUM_EXPECTED_RUST:-}"
+EXPECTED_EMSDK="${VELLUM_EXPECTED_EMSDK:-}"
+OUT_DIR="${VELLUM_WASM_OUT_DIR:-${ROOT_DIR}/packages/core/assets/wasm}"
 
+if [ -f "${TOOLCHAIN_FILE}" ] && command -v node >/dev/null 2>&1; then
+  TOOLCHAIN_VARS="$(node -e '
+    const fs = require("node:fs");
+    const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    console.log([
+      cfg.rustVersion,
+      cfg.rustTarget,
+      cfg.emscriptenVersion,
+      cfg.pdfium.tag,
+      cfg.pdfium.version,
+      cfg.pdfium.sha256,
+    ].join("\n"));
+  ' "${TOOLCHAIN_FILE}")"
+  TC_RUST="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '1p')"
+  TC_TARGET="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '2p')"
+  TC_EMSDK="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '3p')"
+  TC_PDFIUM_TAG="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '4p')"
+  TC_PDFIUM_VER="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '5p')"
+  TC_PDFIUM_SHA="$(printf '%s\n' "${TOOLCHAIN_VARS}" | sed -n '6p')"
+
+  if [ "${TC_PDFIUM_TAG}" != "${PDFIUM_TAG}" ] || [ "${TC_PDFIUM_VER}" != "${PDFIUM_VERSION}" ] || [ "${TC_PDFIUM_SHA}" != "${PDFIUM_SHA256}" ]; then
+    echo "[vellum] Error: PDFium pin mismatch between native/build-wasm.sh and native/wasm-toolchain.json." >&2
+    exit 1
+  fi
+  EXPECTED_RUST="${EXPECTED_RUST:-${TC_RUST}}"
+  EXPECTED_EMSDK="${EXPECTED_EMSDK:-${TC_EMSDK}}"
+  RUST_TARGET="${VELLUM_RUST_TARGET:-${TC_TARGET}}"
+fi
+
+PDFIUM_DIR="${CACHE_DIR}/pdfium-wasm-${PDFIUM_TAG//\//-}"
 mkdir -p "${PDFIUM_DIR}" "${OUT_DIR}"
 
 if ! command -v emcc >/dev/null 2>&1; then
@@ -16,9 +49,26 @@ if ! command -v emcc >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! rustup target list --installed | grep -q "wasm32-unknown-emscripten"; then
-  echo "[vellum] Installing Rust target wasm32-unknown-emscripten..."
-  rustup target add wasm32-unknown-emscripten
+if [ "${VELLUM_ALLOW_TOOLCHAIN_MISMATCH:-0}" != "1" ]; then
+  if [ -n "${EXPECTED_RUST}" ]; then
+    ACTUAL_RUST="$(rustc --version | awk '{print $2}')"
+    if [ "${ACTUAL_RUST}" != "${EXPECTED_RUST}" ]; then
+      echo "[vellum] Error: rustc version mismatch (expected ${EXPECTED_RUST}, got ${ACTUAL_RUST})." >&2
+      exit 1
+    fi
+  fi
+  if [ -n "${EXPECTED_EMSDK}" ]; then
+    ACTUAL_EMSDK="$(emcc --version | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+    if [ "${ACTUAL_EMSDK}" != "${EXPECTED_EMSDK}" ]; then
+      echo "[vellum] Error: emcc version mismatch (expected ${EXPECTED_EMSDK}, got ${ACTUAL_EMSDK:-unknown})." >&2
+      exit 1
+    fi
+  fi
+fi
+
+if ! rustup target list --installed | grep -q "${RUST_TARGET}"; then
+  echo "[vellum] Installing Rust target ${RUST_TARGET}..."
+  rustup target add "${RUST_TARGET}"
 fi
 
 verify_sha256() {
@@ -64,11 +114,12 @@ echo "[vellum] Generating Strict-CSP ES module wrapper (pdfium.mjs)..."
   printf '\n  return Module;\n}\n'
 } > "${OUT_DIR}/pdfium.mjs"
 
-echo "[vellum] Building Rust staticlib (vellum-wasm) for wasm32-unknown-emscripten..."
+echo "[vellum] Building Rust staticlib (vellum-wasm) for ${RUST_TARGET} with --locked..."
 cd "${ROOT_DIR}"
-cargo build --release --target wasm32-unknown-emscripten -p vellum-wasm
+cargo build --release --locked --target "${RUST_TARGET}" -p vellum-wasm
 
-RUST_LIB="${ROOT_DIR}/.cache/cargo-target/wasm32-unknown-emscripten/release/libvellum_wasm.a"
+TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/.cache/cargo-target}"
+RUST_LIB="${TARGET_DIR}/${RUST_TARGET}/release/libvellum_wasm.a"
 
 echo "[vellum] Linking Rust core WASM module (vellum_core.mjs + vellum_core.wasm)..."
 emcc -O3 \
