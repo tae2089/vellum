@@ -1,4 +1,5 @@
 import type { DxfPoint } from "./dxf-parser.js";
+import { MAX_DXF_TEXT_LENGTH } from "./dxf-text.js";
 
 export interface DxfCursor {
   text: string;
@@ -45,6 +46,8 @@ export interface EntityFields {
   name: string;
   text: string;
   textChunks: string[];
+  textChunkLen: number;
+  textTruncated: boolean;
   x1: number;
   y1: number;
   x2: number;
@@ -91,6 +94,8 @@ export function createEntityFields(): EntityFields {
     name: "",
     text: "",
     textChunks: [],
+    textChunkLen: 0,
+    textTruncated: false,
     x1: 0,
     y1: 0,
     x2: 0,
@@ -137,6 +142,8 @@ export function resetEntityFields(f: EntityFields, kind: string): void {
   f.name = "";
   f.text = "";
   f.textChunks.length = 0;
+  f.textChunkLen = 0;
+  f.textTruncated = false;
   f.x1 = 0;
   f.y1 = 0;
   f.x2 = 0;
@@ -174,4 +181,16 @@ export function resetEntityFields(f: EntityFields, kind: string): void {
   f.verts.length = 0;
   f.bulges.length = 0;
   f.pendingX = null;
+}
+
+export function pushBoundedTextChunk(f: EntityFields, raw: string): void {
+  const remaining = MAX_DXF_TEXT_LENGTH - f.textChunkLen;
+  if (remaining <= 0) {
+    f.textTruncated = true;
+    return;
+  }
+  const slice = raw.length > remaining ? raw.slice(0, remaining) : raw;
+  if (raw.length > remaining) f.textTruncated = true;
+  f.textChunks.push(slice);
+  f.textChunkLen += slice.length;
 }

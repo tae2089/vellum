@@ -12,6 +12,7 @@ import {
   type DxfCursor,
   type EntityFields,
   nextDxfPair,
+  pushBoundedTextChunk,
   resetEntityFields,
 } from "./dxf-scanner.js";
 import { buildDxfWarnings, buildLayerInfo, type DxfLayerInfo } from "./dxf-tables.js";
@@ -78,6 +79,8 @@ export type DxfEntity =
       colorIndex?: number;
       x: number;
       y: number;
+      x2?: number;
+      y2?: number;
       height: number;
       text: string;
       rotationDeg?: number;
@@ -144,13 +147,9 @@ function applyCoordPair(f: EntityFields, code: number, v: number): void {
 }
 
 function applyFieldCode(f: EntityFields, code: number, raw: string): void {
-  if (code === 1) {
-    f.textChunks.push(raw);
-    if (!f.text) f.text = raw.trim();
-    return;
-  }
-  if (code === 3) {
-    f.textChunks.push(raw);
+  if (code === 1 || code === 3) {
+    pushBoundedTextChunk(f, raw);
+    if (code === 1 && !f.text) f.text = raw.trim();
     return;
   }
   if (code === 2) {
@@ -281,7 +280,7 @@ function recordParsedEntity(state: DxfScanState, target: RawDxfItem[], f: Entity
     state.pendingDims.push({ target, fields: { ...f, textChunks: [...f.textChunks] } });
     return;
   }
-  const item = buildEntityFromFields(f);
+  const item = buildEntityFromFields(f, state.hatchWarnings);
   if (item) target.push(item);
   else if (f.kind && !STRUCTURAL_TAGS.has(f.kind)) {
     state.unsupported[f.kind] = (state.unsupported[f.kind] ?? 0) + 1;
@@ -292,7 +291,7 @@ function resolvePendingDimensions(state: DxfScanState): void {
   for (const dim of state.pendingDims) {
     const f = dim.fields;
     const withMeta = <T extends object>(base: T) => ({ ...base, ...buildEntityMeta(f) });
-    const built = buildDimensionItems(f, state.blocks, withMeta);
+    const built = buildDimensionItems(f, state.blocks, withMeta, state.hatchWarnings);
     if (built.length > 0) dim.target.push(...built);
     else state.unsupported.DIMENSION = (state.unsupported.DIMENSION ?? 0) + 1;
   }
@@ -311,7 +310,7 @@ function readAdvancedEntity(
   warningsOut: string[],
 ): DxfEntity[] {
   resetEntityFields(f, kind);
-  if (kind === "SPLINE") return readSplineEntity(cursor, f);
+  if (kind === "SPLINE") return readSplineEntity(cursor, f, warningsOut);
   if (kind === "LEADER") return readLeaderEntity(cursor, f);
   return readHatchEntity(cursor, f, warningsOut);
 }

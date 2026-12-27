@@ -9,9 +9,29 @@ import {
 } from "./dxf-bulge.js";
 import type { DxfBlockDef, DxfEntity, DxfInsertRef, DxfPoint, RawDxfItem } from "./dxf-parser.js";
 
-const MAX_INSERT_DEPTH = 8;
-const MAX_ARRAY_INSTANCES = 4096;
-const MAX_EXPANDED_ENTITIES = 100_000;
+export const MAX_INSERT_DEPTH = 8;
+export const MAX_ARRAY_INSTANCES = 4096;
+export const MAX_EXPANDED_ENTITIES = 100_000;
+/** Maximum total block expansion calls across an entire DXF document (#1284). */
+export const MAX_BLOCK_EXPANSIONS = 150_000;
+/** Maximum cumulative expanded point count across unfolded DXF geometry (#1284). */
+export const MAX_EXPANDED_POINTS = 500_000;
+
+interface ExpandBudget {
+  expansions: number;
+  points: number;
+}
+
+function countEntityPoints(e: DxfEntity): number {
+  if (e.kind === "line") return 2;
+  if (e.kind === "lwpolyline") return e.points.length;
+  if (e.kind === "hatch") {
+    let total = 0;
+    for (const loop of e.loops) total += loop.length;
+    return total;
+  }
+  return 1;
+}
 
 function tessellateArcAffine(
   cx: number,
@@ -74,12 +94,16 @@ function transformTextEntity(
   withMeta: <T extends object>(base: T) => T,
 ): DxfEntity {
   const pt = applyAffine(m, e.x, e.y);
+  const pt2 = e.x2 !== undefined && e.y2 !== undefined ? applyAffine(m, e.x2, e.y2) : undefined;
   // Always transform angle (including omitted 0°) so rotated INSERT matches direct placement (#1196).
-  const nextRot = transformAngle(e.rotationDeg ?? 0, m);
+  const nextRot = pt2
+    ? normalizeDeg((Math.atan2(pt2.y - pt.y, pt2.x - pt.x) * 180) / Math.PI)
+    : transformAngle(e.rotationDeg ?? 0, m);
   return withMeta({
     kind: "text" as const,
     x: pt.x,
     y: pt.y,
+    ...(pt2 ? { x2: pt2.x, y2: pt2.y } : {}),
     height: e.height * syMag,
     text: e.text,
     ...(Math.abs(nextRot) > 1e-6 && Math.abs(nextRot - 360) > 1e-6 ? { rotationDeg: nextRot } : {}),
@@ -198,6 +222,7 @@ function expandArrayInsert(
   depth: number,
   warnings: string[],
   missingBlocks: Set<string>,
+  budget: ExpandBudget,
 ): void {
   const cols = Math.max(1, item.colCount ?? 1);
   const rows = Math.max(1, item.rowCount ?? 1);
@@ -221,6 +246,13 @@ function expandArrayInsert(
   let emitted = 0;
   for (let r = 0; r < rows && emitted < MAX_ARRAY_INSTANCES; r++) {
     for (let c = 0; c < cols && emitted < MAX_ARRAY_INSTANCES; c++) {
+      budget.expansions += 1;
+      if (budget.expansions > MAX_BLOCK_EXPANSIONS) {
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `DXF block expansion exceeds maximum allowed expansion count (${MAX_BLOCK_EXPANSIONS}).`,
+        );
+      }
       emitted += 1;
       const lx = c * colSpacing;
       const ly = r * rowSpacing;
@@ -248,6 +280,7 @@ function expandArrayInsert(
         depth + 1,
         warnings,
         missingBlocks,
+        budget,
       );
       stack.delete(blockKey);
     }
@@ -265,6 +298,7 @@ function expandInsertItemsWithMatrix(
   depth: number,
   warnings: string[],
   missingBlocks: Set<string>,
+  budget: ExpandBudget,
 ): void {
   if (depth > MAX_INSERT_DEPTH) return;
   for (const item of items) {
@@ -275,7 +309,15 @@ function expandInsertItemsWithMatrix(
           `DXF block expansion exceeds maximum allowed entity limit (${MAX_EXPANDED_ENTITIES}).`,
         );
       }
-      out.push(transformEntity(item, matrix, fallbackLayer, fallbackColor));
+      const transformed = transformEntity(item, matrix, fallbackLayer, fallbackColor);
+      budget.points += countEntityPoints(transformed);
+      if (budget.points > MAX_EXPANDED_POINTS) {
+        throw new VellumError(
+          "DOCUMENT_OPEN_FAILED",
+          `DXF block expansion exceeds maximum allowed point limit (${MAX_EXPANDED_POINTS}).`,
+        );
+      }
+      out.push(transformed);
       continue;
     }
     const blockKey = item.blockName.toUpperCase();
@@ -300,11 +342,12 @@ function expandInsertItemsWithMatrix(
       depth,
       warnings,
       missingBlocks,
+      budget,
     );
   }
 }
 
-/** Recursively expands DXF `INSERT` (including array inserts) using 2D affine composition (#481, #491, #1491, #1494). */
+/** Recursively expands DXF `INSERT` (including array inserts) using 2D affine composition (#481, #491, #1284, #1491, #1494). */
 export function expandInsertItems(
   items: readonly RawDxfItem[],
   blocks: ReadonlyMap<string, DxfBlockDef>,
@@ -322,5 +365,6 @@ export function expandInsertItems(
     0,
     warnings,
     new Set(),
+    { expansions: 0, points: 0 },
   );
 }

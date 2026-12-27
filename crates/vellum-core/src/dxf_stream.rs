@@ -11,6 +11,8 @@ pub use crate::dxf_types::{
     DxfPoint, DxfStreamDocument, DxfStreamEntity, DxfStreamError, MAX_DXF_ENTITIES,
 };
 
+const MAX_DXF_TEXT_BYTES: usize = 8_192 * 4;
+
 #[derive(Default)]
 struct EntityBuilder {
     kind: String,
@@ -34,6 +36,7 @@ struct EntityBuilder {
     end_deg: f64,
     height: f64,
     text: String,
+    text_truncated_count: usize,
     closed: bool,
     points: Vec<DxfPoint>,
     pending_x: Option<f64>,
@@ -66,6 +69,7 @@ impl EntityBuilder {
         self.end_deg = 360.0;
         self.height = 10.0;
         self.text.clear();
+        self.text_truncated_count = 0;
         self.closed = false;
         self.points.clear();
         self.pending_x = None;
@@ -86,7 +90,18 @@ impl EntityBuilder {
             return;
         }
         match code {
-            1 => self.text.push_str(val),
+            1 | 3 => {
+                let rem = MAX_DXF_TEXT_BYTES.saturating_sub(self.text.len());
+                if rem == 0 {
+                    self.text_truncated_count += 1;
+                } else if val.len() > rem {
+                    let end = val.floor_char_boundary(rem);
+                    self.text.push_str(&val[..end]);
+                    self.text_truncated_count += 1;
+                } else {
+                    self.text.push_str(val);
+                }
+            }
             2 => self.name = val.to_string(),
             8 => {
                 self.layer.clear();
@@ -168,7 +183,7 @@ impl EntityBuilder {
             "SPLINE" => {
                 return self
                     .spline
-                    .flush()
+                    .flush(warnings)
                     .into_iter()
                     .map(RawDxfItem::Entity)
                     .collect();
@@ -219,14 +234,21 @@ impl EntityBuilder {
                 points: std::mem::take(&mut self.points),
                 closed: self.closed,
             },
-            "TEXT" | "MTEXT" if !self.text.is_empty() => DxfStreamEntity::Text {
-                layer,
-                color_index,
-                x: self.x1,
-                y: self.y1,
-                height: self.height,
-                text: std::mem::take(&mut self.text),
-            },
+            "TEXT" | "MTEXT" if !self.text.is_empty() => {
+                if self.text_truncated_count > 0 {
+                    warnings.push(format!(
+                        "DXF {kind} text exceeded maximum length and was truncated."
+                    ));
+                }
+                DxfStreamEntity::Text {
+                    layer,
+                    color_index,
+                    x: self.x1,
+                    y: self.y1,
+                    height: self.height,
+                    text: std::mem::take(&mut self.text),
+                }
+            }
             "INSERT" if !self.name.is_empty() => {
                 return vec![RawDxfItem::Insert(DxfInsertRef {
                     block_name: std::mem::take(&mut self.name),
@@ -360,7 +382,7 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
         &mut warnings,
     );
 
-    let (entities, truncated) = expand_insert_items(&raw_entities, &blocks);
+    let (entities, truncated) = expand_insert_items(&raw_entities, &blocks, &mut warnings);
     let layer_set: BTreeSet<String> = entities.iter().map(|e| e.layer().to_string()).collect();
     Ok(DxfStreamDocument {
         entities,

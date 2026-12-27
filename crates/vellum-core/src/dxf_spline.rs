@@ -2,6 +2,11 @@
 
 use crate::dxf_stream::{DxfPoint, DxfStreamEntity};
 
+pub(crate) const MAX_DXF_SPLINE_CONTROL_POINTS: usize = 2_048;
+pub(crate) const MAX_DXF_SPLINE_KNOTS: usize = 2_056;
+pub(crate) const MAX_DXF_SPLINE_FIT_POINTS: usize = 2_048;
+pub(crate) const MAX_DXF_SPLINE_SAMPLES: usize = 4_096;
+
 #[derive(Default)]
 pub(crate) struct SplineBuilder {
     pub layer: String,
@@ -13,6 +18,9 @@ pub(crate) struct SplineBuilder {
     fit: Vec<DxfPoint>,
     px: Option<f64>,
     fx: Option<f64>,
+    control_capped: bool,
+    knots_capped: bool,
+    fit_capped: bool,
 }
 
 impl SplineBuilder {
@@ -27,6 +35,9 @@ impl SplineBuilder {
         self.fit.clear();
         self.px = None;
         self.fx = None;
+        self.control_capped = false;
+        self.knots_capped = false;
+        self.fit_capped = false;
     }
 
     pub fn apply_pair(&mut self, code: i32, val: &str) {
@@ -45,25 +56,55 @@ impl SplineBuilder {
             70 => self.flags = v.max(0.0) as u32,
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             71 => self.degree = (v.trunc() as usize).clamp(1, 5),
-            40 => self.knots.push(v),
+            40 => {
+                if self.knots.len() < MAX_DXF_SPLINE_KNOTS {
+                    self.knots.push(v);
+                } else {
+                    self.knots_capped = true;
+                }
+            }
             10 => self.px = Some(v),
             20 => {
                 if let Some(x) = self.px.take() {
-                    self.control.push(DxfPoint { x, y: v });
+                    if self.control.len() < MAX_DXF_SPLINE_CONTROL_POINTS {
+                        self.control.push(DxfPoint { x, y: v });
+                    } else {
+                        self.control_capped = true;
+                    }
                 }
             }
             11 => self.fx = Some(v),
             21 => {
                 if let Some(x) = self.fx.take() {
-                    self.fit.push(DxfPoint { x, y: v });
+                    if self.fit.len() < MAX_DXF_SPLINE_FIT_POINTS {
+                        self.fit.push(DxfPoint { x, y: v });
+                    } else {
+                        self.fit_capped = true;
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    pub fn flush(&mut self) -> Option<DxfStreamEntity> {
-        let points = tessellate_spline(self.degree, &self.knots, &self.control, &self.fit);
+    pub fn flush(&mut self, warnings: &mut Vec<String>) -> Option<DxfStreamEntity> {
+        if self.control_capped {
+            warnings.push(format!(
+                "DXF SPLINE control points capped at {MAX_DXF_SPLINE_CONTROL_POINTS}."
+            ));
+        }
+        if self.knots_capped {
+            warnings.push(format!(
+                "DXF SPLINE knots capped at {MAX_DXF_SPLINE_KNOTS}."
+            ));
+        }
+        if self.fit_capped {
+            warnings.push(format!(
+                "DXF SPLINE fit points capped at {MAX_DXF_SPLINE_FIT_POINTS}."
+            ));
+        }
+        let points =
+            tessellate_spline(self.degree, &self.knots, &self.control, &self.fit, warnings);
         if points.len() < 2 {
             return None;
         }
@@ -76,12 +117,34 @@ impl SplineBuilder {
     }
 }
 
+fn find_knot_span(degree: usize, n: usize, t: f64, knots: &[f64]) -> usize {
+    if t >= knots.get(n + 1).copied().unwrap_or(f64::INFINITY) {
+        return n;
+    }
+    if t <= knots.get(degree).copied().unwrap_or(f64::NEG_INFINITY) {
+        return degree;
+    }
+    let mut low = degree;
+    let mut high = n;
+    while low <= high {
+        let mid = usize::midpoint(low, high);
+        if t < knots.get(mid).copied().unwrap_or(f64::NEG_INFINITY) {
+            if mid == 0 {
+                break;
+            }
+            high = mid - 1;
+        } else if t >= knots.get(mid + 1).copied().unwrap_or(f64::INFINITY) {
+            low = mid + 1;
+        } else {
+            return mid;
+        }
+    }
+    low.clamp(degree, n)
+}
+
 fn eval_de_boor(degree: usize, t: f64, control: &[DxfPoint], knots: &[f64]) -> DxfPoint {
     let n = control.len() - 1;
-    let mut span = degree;
-    while span < n && knots.get(span + 1).copied().unwrap_or(f64::INFINITY) <= t {
-        span += 1;
-    }
+    let span = find_knot_span(degree, n, t, knots);
     let mut d: Vec<DxfPoint> = (0..=degree)
         .map(|j| control[span - degree + j].clone())
         .collect();
@@ -104,11 +167,10 @@ fn eval_de_boor(degree: usize, t: f64, control: &[DxfPoint], knots: &[f64]) -> D
     d[degree].clone()
 }
 
-fn sample_catmull_rom(pts: &[DxfPoint]) -> Vec<DxfPoint> {
+fn sample_catmull_rom(pts: &[DxfPoint], segs: usize) -> Vec<DxfPoint> {
     if pts.len() < 3 {
         return pts.to_vec();
     }
-    let segs = 8usize;
     let mut out = Vec::with_capacity((pts.len() - 1) * segs + 1);
     for i in 0..(pts.len() - 1) {
         let p0 = &pts[i.saturating_sub(1)];
@@ -144,11 +206,18 @@ fn tessellate_spline(
     knots: &[f64],
     control: &[DxfPoint],
     fit: &[DxfPoint],
+    warnings: &mut Vec<String>,
 ) -> Vec<DxfPoint> {
     if control.len() > degree && knots.len() > control.len() + degree {
         let t_min = knots[degree];
         let t_max = knots[control.len()];
-        let steps = (control.len() * 8).max(16);
+        let raw_steps = (control.len() * 8).max(16);
+        let steps = raw_steps.min(MAX_DXF_SPLINE_SAMPLES);
+        if raw_steps > MAX_DXF_SPLINE_SAMPLES {
+            warnings.push(format!(
+                "DXF SPLINE curve samples capped at {MAX_DXF_SPLINE_SAMPLES}."
+            ));
+        }
         let mut pts = Vec::with_capacity(steps + 1);
         for i in 0..=steps {
             #[allow(clippy::cast_precision_loss)]
@@ -158,7 +227,8 @@ fn tessellate_spline(
         }
         pts
     } else if fit.len() >= 2 {
-        sample_catmull_rom(fit)
+        let segs = (MAX_DXF_SPLINE_SAMPLES / (fit.len() - 1)).clamp(1, 8);
+        sample_catmull_rom(fit, segs)
     } else {
         control.to_vec()
     }
