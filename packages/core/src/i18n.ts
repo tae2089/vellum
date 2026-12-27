@@ -154,6 +154,8 @@ export interface VellumUiMessages
   cloud: string;
   polygon: string;
   callout: string;
+  unsavedFile: string;
+  discardFile: string;
   reviewStatus: string;
   pageAnnouncement: string;
   allStatuses: string;

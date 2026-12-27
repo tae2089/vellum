@@ -23,6 +23,7 @@ class PendingEdits {
 /** The revision spans the engine's lifetime. Only PDF edits require serializing its bytes. */
 export class EngineEdits {
   revision = 0;
+  openedAt = 0;
   active?: number;
   private annotations = { revision: 0, saved: 0, pending: 0 };
   interruption: "PDF_WORKER_ABORTED_UNSAVED" | "PDF_WORKER_ABORTED" | null = null;
@@ -100,6 +101,7 @@ export class EngineEdits {
   /** A reused adapter may still complete work from the document it previously held. */
   resetDocument(request?: number): void {
     this.active = request;
+    this.openedAt = this.revision;
     this.pending = null;
     this.documentDirty = false;
     this.annotations = { revision: 0, saved: 0, pending: 0 };

@@ -3,6 +3,7 @@ import { requestActionConfirmation } from "../components/action-confirmation.js"
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { BulkRedactionConfirmation, PageDeleteConfirmation } from "./confirmation-guards.js";
+import { hasFileEdits, takeSelectedFile } from "./document-io.js";
 import { type ExportActions, ViewerExports } from "./viewer-exports.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
@@ -29,10 +30,55 @@ export class ViewerConfirmations implements ReactiveController {
 
   actions(
     props: ViewerShellProps,
-  ): ExportActions & Pick<ViewerShellProps, "onDeletePage" | "onRedactMatches"> {
+  ): ExportActions &
+    Pick<
+      ViewerShellProps,
+      "onDeletePage" | "onRedactMatches" | "onFileInputChange" | "onDropFile"
+    > {
     const ui = props.messages;
+    const exports = this.exports.actions(props);
+    const replace = async (file: File) => {
+      const host = this.host;
+      const root = host.shadowRoot;
+      const engine = host.getEngine();
+      if (!hasFileEdits(engine)) return props.onDropFile(file);
+      if (!root || this.pending) return;
+      const trigger = root.querySelector<HTMLButtonElement>('[data-action="save-pdf"]:enabled');
+      const controller = new AbortController();
+      const epoch = host.getLoadEpoch();
+      const revision = engine.getEditRevision();
+      const valid = () =>
+        host.isConnected &&
+        host.getLoadEpoch() === epoch &&
+        host.getEngine() === engine &&
+        !engine.getState().loading;
+      this.pending = { controller, valid };
+      try {
+        const answer = await requestActionConfirmation(root, {
+          title: ui.openFile,
+          message: ui.unsavedFile,
+          cancel: ui.cancel,
+          action: ui.discardFile,
+          apply: trigger ? ui.savePdf : undefined,
+          escapeHint: ui.a11yDialogEscapeHint,
+          signal: controller.signal,
+          trigger: trigger ?? host,
+        });
+        if (!valid() || !answer) return;
+        if (answer === "apply") return trigger?.click();
+        if (revision === engine.getEditRevision() && !engine.getPendingEdits())
+          props.onDropFile(file);
+      } finally {
+        this.pending = undefined;
+      }
+    };
     return {
-      ...this.exports.actions(props),
+      ...exports,
+      onFileInputChange: (event) => {
+        const file = takeSelectedFile(event);
+        if (file) void replace(file);
+      },
+      onDropFile: (file) => void replace(file),
       onDeletePage: (index, trigger) => {
         const count = props.viewerState.document?.pageCount ?? 0;
         if (count <= 1 || index < 0 || index >= count) return;
