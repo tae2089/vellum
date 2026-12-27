@@ -370,7 +370,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     cancelPassword: ctx.cancelPassword,
     emitMutation: ctx.emitMutation,
     applyRedactions: ctx.applyRedactions,
-    exportXfdf: () => void ctx.exportXfdf().then((xfdf) => dispatchXfdfExport(ctx.host, xfdf)),
+    exportXfdf: () => {
+      if (ctx.getViewerState()?.document?.mimeType !== "application/pdf") return;
+      const done = (xfdf: string) => xfdf.trim() && dispatchXfdfExport(ctx.host, xfdf);
+      void ctx.exportXfdf().then(done).catch(ctx.emitError);
+    },
     importXfdf: ctx.importXfdf,
     emitError: ctx.emitError,
     handleAnnotPointerStart: ctx.handleAnnotStart,

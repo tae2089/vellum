@@ -7,6 +7,7 @@ import {
   type VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 
 export interface AnnotationReviewPanelProps {
@@ -184,7 +185,7 @@ function renderReviewItem(
           data-reply-for=${annot.id}
           placeholder=${messages.replyPlaceholder}
           aria-label=${messages.replyPlaceholder}
-          .value=${props.replyDrafts?.get(annot.id) ?? ""}
+          .value=${live(props.replyDrafts?.get(annot.id) ?? "")}
           @input=${(e: Event) => {
             props.onReplyDraftChange?.(annot.id, (e.target as HTMLInputElement).value);
           }}
@@ -209,24 +210,24 @@ export function renderAnnotationReviewPanel(props: AnnotationReviewPanelProps): 
           class="review-select"
           data-filter="type"
           aria-label=${messages.allTypes}
-          .value=${props.filterType}
+          .value=${live(props.filterType)}
           @change=${(e: Event) => props.onFilterTypeChange((e.target as HTMLSelectElement).value)}
         >
-          <option value="all">${messages.allTypes}</option>
-          ${REVIEW_TYPES.map((type) => html`<option value=${type}>${type}</option>`)}
+          <option value="all" ?selected=${props.filterType === "all"}>${messages.allTypes}</option>
+          ${REVIEW_TYPES.map((type) => html`<option value=${type} ?selected=${props.filterType === type}>${type}</option>`)}
         </select>
         <select
           class="review-select"
           data-filter="status"
           aria-label=${messages.allStatuses}
-          .value=${props.filterStatus}
+          .value=${live(props.filterStatus)}
           @change=${(e: Event) => props.onFilterStatusChange((e.target as HTMLSelectElement).value)}
         >
-          <option value="all">${messages.allStatuses}</option>
-          <option value="none">${messages.statusNone}</option>
-          <option value="accepted">${messages.statusAccepted}</option>
-          <option value="rejected">${messages.statusRejected}</option>
-          <option value="completed">${messages.statusCompleted}</option>
+          <option value="all" ?selected=${props.filterStatus === "all"}>${messages.allStatuses}</option>
+          <option value="none" ?selected=${props.filterStatus === "none"}>${messages.statusNone}</option>
+          <option value="accepted" ?selected=${props.filterStatus === "accepted"}>${messages.statusAccepted}</option>
+          <option value="rejected" ?selected=${props.filterStatus === "rejected"}>${messages.statusRejected}</option>
+          <option value="completed" ?selected=${props.filterStatus === "completed"}>${messages.statusCompleted}</option>
         </select>
         <input
           type="text"
@@ -234,7 +235,7 @@ export function renderAnnotationReviewPanel(props: AnnotationReviewPanelProps): 
           data-filter="author"
           placeholder=${messages.filterAuthorPlaceholder}
           aria-label=${messages.filterAuthorPlaceholder}
-          .value=${authorFilterVal}
+          .value=${live(authorFilterVal)}
           @input=${(e: Event) => props.onFilterAuthorChange((e.target as HTMLInputElement).value)}
         />
       </div>

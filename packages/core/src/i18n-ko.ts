@@ -341,6 +341,11 @@ export const koMessages: VellumMessages = {
     bulkRedactionConfirmTitle: "검색 결과 일괄 영구 삭제 확인",
     bulkRedactionConfirmMessage:
       "총 {pages}쪽에 있는 검색 결과 {count}건을 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    xfdfFilterExportConfirmTitle: "XFDF 내보내기 범위 확인",
+    xfdfFilterExportConfirmMessage:
+      "현재 화면 표시: 주석 {visibleCount}건(답글 {visibleReplies}건). 실제 내보내기({scope}): 주석 {exportCount}건(답글 {exportReplies}건).",
+    xfdfExportScopeAll: "전체 주석",
+    xfdfExportScopeSelected: "선택 주석",
     confirmAction: "확인",
     annotationLimitExceeded: "주석 수, 이미지 합계 또는 XFDF 크기 상한을 초과했습니다.",
     sigYes: "예",

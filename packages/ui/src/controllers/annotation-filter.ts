@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationColor } from "@vellum/core";
+import type { Annotation, AnnotationColor, VellumUiMessages } from "@vellum/core";
 
 export const DEFAULT_ANNOTATION_COLORS: Record<string, AnnotationColor> = {
   highlight: { r: 250, g: 204, b: 21, a: 110 },
@@ -67,4 +67,102 @@ export function groupAnnotationReplies(
     map.set(annot.inReplyTo, list);
   }
   return map;
+}
+
+export interface AnnotationReviewFilter {
+  filterType: string;
+  filterStatus: string;
+  filterAuthor: string;
+}
+
+export interface XfdfExportScopeSummary {
+  filtersActive: boolean;
+  exportMode: "all" | "selected";
+  visibleCount: number;
+  visibleReplyCount: number;
+  exportCount: number;
+  exportReplyCount: number;
+  /** Structural scope fingerprint containing only mode, filter enums, counts, and sorted IDs (no author/body text). */
+  scopeKey: string;
+}
+
+export function hasActiveReviewFilters(filter: AnnotationReviewFilter): boolean {
+  return (
+    filter.filterType !== "all" ||
+    filter.filterStatus !== "all" ||
+    filter.filterAuthor.trim().length > 0
+  );
+}
+
+/** Summarizes visible filtered scope vs actual XFDF export plan without copying author/body text (#1173). */
+export function buildXfdfExportScope(
+  annotations: readonly Annotation[],
+  filter: AnnotationReviewFilter,
+  selectedIds?: ReadonlySet<string>,
+): XfdfExportScopeSummary {
+  const filtersActive = hasActiveReviewFilters(filter);
+  const visibleTopLevel = filterAnnotationsList(
+    annotations,
+    filter.filterType,
+    filter.filterStatus,
+    filter.filterAuthor,
+  );
+  const visibleIds = new Set(visibleTopLevel.map((a) => a.id));
+  let visibleReplyCount = 0;
+  for (const annot of annotations) {
+    if (annot.inReplyTo && visibleIds.has(annot.inReplyTo)) visibleReplyCount += 1;
+  }
+
+  const exportMode = selectedIds ? "selected" : "all";
+  const exportPlan = selectedIds ? annotations.filter((a) => selectedIds.has(a.id)) : annotations;
+  let exportCount = 0;
+  let exportReplyCount = 0;
+  const exportIds: string[] = [];
+  for (const annot of exportPlan) {
+    exportIds.push(annot.id);
+    if (annot.inReplyTo) exportReplyCount += 1;
+    else exportCount += 1;
+  }
+  exportIds.sort();
+  const sortedVisibleIds = [...visibleIds].sort();
+  const scopeKey = JSON.stringify({
+    exportMode,
+    exportIds,
+    exportCount,
+    exportReplyCount,
+    visibleIds: sortedVisibleIds,
+    visibleReplyCount,
+    filterType: filter.filterType,
+    filterStatus: filter.filterStatus,
+    hasAuthorFilter: filter.filterAuthor.trim().length > 0,
+  });
+
+  return {
+    filtersActive,
+    exportMode,
+    visibleCount: visibleTopLevel.length,
+    visibleReplyCount,
+    exportCount,
+    exportReplyCount,
+    scopeKey,
+  };
+}
+
+export function formatXfdfExportScopeMessage(
+  messages: Pick<
+    VellumUiMessages,
+    "xfdfFilterExportConfirmMessage" | "xfdfExportScopeAll" | "xfdfExportScopeSelected"
+  >,
+  scope: XfdfExportScopeSummary,
+): string {
+  const scopeLabel =
+    scope.exportMode === "selected"
+      ? messages.xfdfExportScopeSelected
+      : messages.xfdfExportScopeAll;
+  return messages.xfdfFilterExportConfirmMessage
+    .replace("{scope}", scopeLabel)
+    .replace("{visibleCount}", String(scope.visibleCount))
+    .replace("{visibleReplies}", String(scope.visibleReplyCount))
+    .replace("{exportCount}", String(scope.exportCount))
+    .replace("{exportReplies}", String(scope.exportReplyCount));
 }
