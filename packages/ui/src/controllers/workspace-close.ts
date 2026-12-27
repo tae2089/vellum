@@ -36,7 +36,10 @@ export async function closeFromButton(
   const live = liveCopies(host, id, primary, secondary);
   if (!live) return;
   const ui = getMessages(host.locale).ui;
-  const { unsaved, save, message, apply } = closeOptions(live, snapshot, ui);
+  // A secondary can stay visible after a divergent primary has left the tab.
+  // Only that conflict makes the stored revision independent of the live one.
+  const hiddenPrimary = active !== id && side === id && secondary.hasNewerPrimary(id);
+  const { unsaved, save, message, apply } = closeOptions(live, snapshot, hiddenPrimary, ui);
   if (!unsaved) {
     host.closeTab(id);
     return;
@@ -63,13 +66,16 @@ export async function closeFromButton(
 function closeOptions(
   live: NonNullable<ReturnType<typeof liveCopies>>,
   snapshot: WorkspaceTabSnapshot | undefined,
+  hiddenPrimary: boolean,
   ui: ReturnType<typeof getMessages>["ui"],
 ) {
   const dirty = live.filter((copy) => copy.download.unsaved);
-  const distinct = live.length === 2 && live[0]?.download !== live[1]?.download;
-  const unsaved = live.length
-    ? dirty.length > 0
-    : (snapshot?.download?.unsaved ?? snapshot?.modified);
+  const storedDirty =
+    (!live.length || hiddenPrimary) && (snapshot?.download?.unsaved ?? snapshot?.modified);
+  const distinct =
+    (live.length === 2 && live[0]?.download !== live[1]?.download) ||
+    (hiddenPrimary && live.length === 1 && live[0]?.download !== snapshot?.download);
+  const unsaved = dirty.length > 0 || storedDirty;
   const save = dirty[0]?.viewer.shadowRoot?.querySelector<HTMLButtonElement>(
     '[data-action="save-pdf"]:enabled',
   );
@@ -78,8 +84,9 @@ function closeOptions(
   return {
     unsaved,
     save,
-    message: distinct && dirty.length === 2 ? ui.unsavedBothPanes : ui.unsavedTab,
-    apply: save ? ui.savePdf + target : !live.length ? ui.reviewTab : undefined,
+    message:
+      distinct && dirty.length + Number(!!storedDirty) === 2 ? ui.unsavedBothPanes : ui.unsavedTab,
+    apply: save ? ui.savePdf + target : storedDirty ? ui.reviewTab : undefined,
   };
 }
 
