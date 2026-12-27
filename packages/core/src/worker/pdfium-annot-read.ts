@@ -8,12 +8,17 @@ const FPDFANNOT_COLORTYPE_COLOR = 0;
 const FPDFANNOT_COLORTYPE_INTERIOR_COLOR = 1;
 const DEFAULT_STROKE_WIDTH_PT = 2;
 
-export function readAnnotString(pdfium: PdfiumModule, annot: number, key: string): string {
+export function readAnnotString(
+  pdfium: PdfiumModule,
+  annot: number,
+  key: string,
+  maxChars = Number.POSITIVE_INFINITY,
+): string {
   if (typeof pdfium._FPDFAnnot_GetStringValue !== "function") return "";
   return withWasmBuffers(pdfium, ({ malloc, utf8 }) => {
     const keyPtr = utf8(key, `annot read key ${key}`);
     const byteLen = pdfium._FPDFAnnot_GetStringValue?.(annot, keyPtr, 0, 0) ?? 0;
-    if (byteLen <= 2) return "";
+    if (byteLen <= 2 || byteLen > 2 * (maxChars + 1)) return "";
     const bufPtr = malloc(byteLen, `annot read value ${key}`);
     const written = pdfium._FPDFAnnot_GetStringValue?.(annot, keyPtr, bufPtr, byteLen) ?? 0;
     if (written <= 2) return "";

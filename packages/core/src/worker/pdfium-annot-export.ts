@@ -18,6 +18,7 @@ import {
   clearUnicodeAppearances,
   drawFlattenFields,
   readFlattenFields,
+  reloadFlattenedPage,
 } from "./pdfium-flatten-fields.js";
 import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
@@ -32,7 +33,6 @@ import {
 import { setLastSaveImageFallbackWarning } from "./stamp-image-budget.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
-const FLAT_NORMALDISPLAY = 0;
 const FPDFANNOT_COLORTYPE_COLOR = 0;
 const FPDFANNOT_COLORTYPE_INTERIOR_COLOR = 1;
 
@@ -239,6 +239,9 @@ function hasReplacedOnPage(
   return false;
 }
 
+function requireExportPage(page: number) {
+  if (!page) throw new VellumError("PAGE_OPERATION_FAILED", "Cannot load export page.");
+}
 function applyPageExport(
   pdfium: ExtendedAnnotPdfiumModule,
   tempDoc: number,
@@ -254,13 +257,8 @@ function applyPageExport(
   const shouldRemoveReplaced = hasReplacedOnPage(replacedAnnotations, pageInfo.pageIndex);
   if (exportableAnnots.length === 0 && !flatten && !shouldRemoveReplaced) return;
   const fields = flatten ? readFlattenFields(pdfium, tempDoc, pageInfo) : [];
-  const page = pdfium._FPDF_LoadPage(tempDoc, pageInfo.pageIndex);
-  if (!page) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Failed to load page ${pageInfo.pageIndex + 1} for annotation export.`,
-    );
-  }
+  let page = pdfium._FPDF_LoadPage(tempDoc, pageInfo.pageIndex);
+  requireExportPage(page);
   try {
     clearUnicodeAppearances(pdfium, page, fields);
     const removed = shouldRemoveReplaced
@@ -268,7 +266,8 @@ function applyPageExport(
       : 0;
     if (exportableAnnots.length === 0 && !flatten && removed === 0) return;
     if (flatten) {
-      pdfium._FPDFPage_Flatten(page, FLAT_NORMALDISPLAY);
+      page = reloadFlattenedPage(pdfium, tempDoc, page, pageInfo.pageIndex);
+      requireExportPage(page);
       drawFlattenFields(pdfium, tempDoc, page, pageInfo, fields);
       for (const annot of exportableAnnots) {
         mapSubtype(annot.kind.type);
@@ -297,7 +296,7 @@ function applyPageExport(
       );
     }
   } finally {
-    pdfium._FPDF_ClosePage(page);
+    if (page) pdfium._FPDF_ClosePage(page);
   }
 }
 

@@ -97,3 +97,16 @@ export function clearUnicodeAppearances(
     }
   }
 }
+
+// Flatten wraps the original stream in q/Q. Reload before adding page objects
+// so GenerateContent uses the new final graphics transform, not its cached inverse.
+export function reloadFlattenedPage(
+  pdfium: ExtendedAnnotPdfiumModule,
+  doc: number,
+  page: number,
+  index: number,
+) {
+  pdfium._FPDFPage_Flatten(page, 0);
+  pdfium._FPDF_ClosePage(page);
+  return pdfium._FPDF_LoadPage(doc, index);
+}
