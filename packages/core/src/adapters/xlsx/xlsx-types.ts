@@ -186,6 +186,8 @@ export interface XlsxSheet {
   hiddenCols?: Set<number>;
   colWidthRanges?: XlsxColWidthRange[];
   hiddenColRanges?: XlsxColHiddenRange[];
+  showZeros?: boolean;
+  showFormulas?: boolean;
   showGridLines?: boolean;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
