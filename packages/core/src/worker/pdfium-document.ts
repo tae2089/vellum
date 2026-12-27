@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
 import { hasPdfByteToken } from "../pdf-object-parser.js";
 import type { DocumentInfo, PageInfo } from "../types.js";
+import { clearImportedPdfAnnotations, importPdfAnnotationsIntoStore } from "./pdfium-annot-sync.js";
 import { collectOutline } from "./pdfium-outline.js";
 import { readPdfPagesInfo } from "./pdfium-runtime-pages.js";
 import { pdfFontWarnings } from "./pdfium-system-fonts.js";
@@ -73,6 +74,7 @@ export function preparePdfDocument(
       if (!storeHandle) {
         throw new VellumError("DOCUMENT_OPEN_FAILED", "Could not create PDF annotation store.");
       }
+      importPdfAnnotationsIntoStore(pdfium, docHandle, pages, newStoreCore, storeHandle);
     }
     const searchIndexHandle = newStoreCore ? createSearchIndex(newStoreCore) : 0;
     return { info, storeHandle, searchIndexHandle };
@@ -80,7 +82,10 @@ export function preparePdfDocument(
     // Close the candidate before releasing its backing bytes. For an external
     // handle the controller releases the availability callbacks after this throws.
     try {
-      if (storeHandle) newStoreCore?._vellum_rs_store_destroy(storeHandle);
+      if (storeHandle) {
+        clearImportedPdfAnnotations(storeHandle);
+        newStoreCore?._vellum_rs_store_destroy(storeHandle);
+      }
     } finally {
       try {
         if (docHandle) pdfium._FPDF_CloseDocument(docHandle);

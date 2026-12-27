@@ -1,3 +1,7 @@
+import { VellumError } from "../errors.js";
+import { hasPdfByteToken } from "../pdf-object-parser.js";
+import { optimizePdfBytes } from "../pdf-optimizer.js";
+import { checkedSaveOptions } from "../save-options.js";
 import {
   addStoreAnnotation,
   clearStoreAnnotations,
@@ -11,8 +15,56 @@ import {
   undoStore,
   updateStoreAnnotation,
 } from "./annotation-store-bridge.js";
+import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
+import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
+import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
+import {
+  getImportedPdfAnnotations,
+  markImportedAnnotPagesChanged,
+  syncLivePdfAnnotationsRemoved,
+} from "./pdfium-annot-sync.js";
+import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
+
+export { getImportedPdfAnnotations, markImportedAnnotPagesChanged };
+
+export async function executeWorkerSaveDocument(
+  runtime: PdfiumRuntime,
+  requestedOptions: Extract<WorkerRequest, { type: "saveDocument" }>["options"],
+  redactedFieldNames: Set<string>,
+  assertCurrent: () => void,
+): Promise<ArrayBuffer> {
+  const options = checkedSaveOptions(requestedOptions);
+  const { pdfium, docHandle, pages } = runtime.requireDoc();
+  const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
+  if (passthrough) return passthrough;
+  const { core, storeHandle } = runtime.requireStore();
+  const annotations =
+    options?.includeAnnotations === true ? listStoreAnnotations(core, storeHandle) : [];
+  const imgs = await prepareAnnotationImages(annotations);
+  assertCurrent();
+  if (runtime.requireDoc().docHandle !== docHandle) {
+    throw new VellumError("DOCUMENT_NOT_LOADED", "PDF was reloaded while preparing images.");
+  }
+  return runWorkerSaveDocument(
+    runtime,
+    options,
+    () =>
+      bakeAnnotationsAndSave(
+        pdfium,
+        docHandle,
+        pages,
+        annotations,
+        options,
+        runtime.getPassword(),
+        imgs,
+        getImportedPdfAnnotations(storeHandle),
+      ),
+    (b) => (redactedFieldNames.size > 0 ? scrubRedactedFieldValues(b, redactedFieldNames) : b),
+    (b, opt) => optimizePdfBytes(b, opt).bytes,
+  );
+}
 
 const ANNOTATION_TYPES = new Set<WorkerRequest["type"]>([
   "addAnnotation",
@@ -46,6 +98,20 @@ function safeDocPages(runtime: PdfiumRuntime) {
   }
 }
 
+function syncRemovedLiveAnnotations(
+  runtime: PdfiumRuntime,
+  storeHandle: number,
+  ids: ReadonlySet<string> | "all",
+): void {
+  try {
+    if (runtime.hasFullDocBytes() && hasPdfByteToken(runtime.readDocBytes(), "/ByteRange")) return;
+    const { pdfium, docHandle, pages } = runtime.requireDoc();
+    syncLivePdfAnnotationsRemoved(pdfium, docHandle, storeHandle, ids, pages);
+  } catch {
+    // Ignore when document handle is unavailable (e.g. unit test mocks).
+  }
+}
+
 export function handleAnnotationWorkerRequest(
   runtime: PdfiumRuntime,
   request: WorkerRequest,
@@ -60,27 +126,38 @@ export function handleAnnotationWorkerRequest(
         type: "addAnnotation",
         annotationId: addStoreAnnotation(core, storeHandle, request.annotation),
       };
-    case "removeAnnotation":
+    case "removeAnnotation": {
+      const changed = removeStoreAnnotation(core, storeHandle, request.annotationId);
+      if (changed)
+        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotationId]));
       return {
         id: request.id,
         ok: true,
         type: "removeAnnotation",
-        changed: removeStoreAnnotation(core, storeHandle, request.annotationId),
+        changed,
       };
-    case "updateAnnotation":
+    }
+    case "updateAnnotation": {
+      const changed = updateStoreAnnotation(core, storeHandle, request.annotation);
+      if (changed)
+        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotation.id]));
       return {
         id: request.id,
         ok: true,
         type: "updateAnnotation",
-        changed: updateStoreAnnotation(core, storeHandle, request.annotation),
+        changed,
       };
-    case "clearAnnotations":
+    }
+    case "clearAnnotations": {
+      const changed = clearStoreAnnotations(core, storeHandle);
+      if (changed) syncRemovedLiveAnnotations(runtime, storeHandle, "all");
       return {
         id: request.id,
         ok: true,
         type: "clearAnnotations",
-        changed: clearStoreAnnotations(core, storeHandle),
+        changed,
       };
+    }
     case "listAnnotations":
       return {
         id: request.id,
