@@ -73,6 +73,7 @@ export interface ViewerActionContext {
   importXfdf: (xml: string) => Promise<number>;
   applyRedactions: () => Promise<unknown>;
   goToPage: (pageNumber: number) => void;
+  goToMatch?: (match: SearchMatch) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   refreshAfterChange: () => void;
   triggerRerender: (align?: "fit") => void;
@@ -153,7 +154,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     }
   };
   const focusMatch = (m: SearchMatch | null) => {
-    if (m) ctx.goToPage(m.pageIndex + 1);
+    if (!m) return;
+    if (ctx.goToMatch) ctx.goToMatch(m);
+    else ctx.goToPage(m.pageIndex + 1);
   };
   const applyZoom = (zoom: number) => {
     if (ctx.setZoomAnchored) ctx.setZoomAnchored(zoom);

@@ -7,6 +7,7 @@ import {
   type PdfSignatureReport,
   type RedactionResult,
   type SaveDocumentOptions,
+  type SearchMatch,
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
@@ -246,6 +247,7 @@ export function wireViewerElement(
     pdfLayers(): PdfLayer[];
     pendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
     patch(n: Record<string, unknown>): void;
+    goToMatch(match: SearchMatch): void;
     runPageMutation(op: () => Promise<unknown>): Promise<void>;
     refreshAfterChange(): void;
     triggerRerender(align?: "fit"): void;
@@ -276,6 +278,7 @@ export function wireViewerElement(
     importXfdf: (x) => el.importXfdf(x),
     applyRedactions: () => el.applyRedactions(),
     goToPage: (p) => el.goToPage(p),
+    goToMatch: get.goToMatch,
     runPageMutation: get.runPageMutation,
     refreshAfterChange: get.refreshAfterChange,
     triggerRerender: get.triggerRerender,
@@ -308,6 +311,7 @@ export interface ViewerHostDelegates {
   importXfdf(xml: string): Promise<number>;
   applyRedactions(): Promise<RedactionResult>;
   goToPage(page: number): void;
+  goToMatch(match: SearchMatch): void;
   runPageMutation(op: () => Promise<unknown>): Promise<void>;
   refreshAfterChange(): void;
   triggerRerender(align?: "fit"): void;
@@ -337,6 +341,7 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     importXfdf: d.importXfdf,
     applyRedactions: d.applyRedactions,
     goToPage: d.goToPage,
+    goToMatch: d.goToMatch,
     runPageMutation: d.runPageMutation,
     refreshAfterChange: d.refreshAfterChange,
     triggerRerender: d.triggerRerender,
