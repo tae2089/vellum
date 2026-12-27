@@ -39,7 +39,16 @@ export function dispatchXfdfExport(host: EventTarget, xfdf: string): void {
 
 type PdfCopy = "edited" | "flattened" | "encrypted" | { pageIndex: number };
 
-const downloads = new WeakMap<VellumEngine, { generation?: number; revision: number }>();
+const downloads = new WeakMap<VellumEngine, { generation?: number; revision: number | null }>();
+// Workspace restoration starts a new generation. A null revision means the
+// restored bytes still need a user download, even before the next edit.
+export function restoreDownloadState(engine: VellumEngine, unsaved: boolean): void {
+  downloads.set(engine, {
+    generation: engine.getDocumentGeneration(),
+    revision: unsaved ? null : engine.getEditRevision(),
+  });
+}
+
 export function hasFileEdits(engine: VellumEngine) {
   const saved = downloads.get(engine);
   const baseline =

@@ -1,6 +1,8 @@
 import type { Annotation, DocumentSource, Rotation } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
+import { hasFileEdits, restoreDownloadState } from "./document-io.js";
+
 export type WorkspaceProblem = "save" | "capture-annotations" | "restore-annotations" | "source";
 type ReportProblem = (reason: WorkspaceProblem) => void;
 
@@ -9,6 +11,7 @@ export interface WorkspaceTabSnapshot {
   annotations: Annotation[];
   /** Includes edits retained in an earlier in-memory copy of this tab. */
   modified?: boolean;
+  unsavedDownload?: boolean;
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
   password?: string;
@@ -148,6 +151,8 @@ export function captureStableSnapshot(
     report,
   ).then((snapshot) => {
     if (changed()) snapshot.modified = true;
+    if (current() && typeof engine.getOpeningRevision === "function")
+      snapshot.unsavedDownload = hasFileEdits(engine);
     changes.set(result, !!snapshot.modified);
     return snapshot;
   });
@@ -270,7 +275,11 @@ async function loadPaneSource(
   if (!canRestore()) return false;
   if (!saved?.source) return true;
   restoreTabViewport(viewer, saved);
-  return restoreTabAnnotations(viewer, saved.annotations, canRestore, report);
+  const restored = await restoreTabAnnotations(viewer, saved.annotations, canRestore, report);
+  if (restored && canRestore() && saved.unsavedDownload !== undefined) {
+    restoreDownloadState(viewer.getEngine(), saved.unsavedDownload);
+  }
+  return restored;
 }
 
 /** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
