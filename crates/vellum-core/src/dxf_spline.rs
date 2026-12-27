@@ -1,6 +1,7 @@
-//! DXF `SPLINE` builder (De Boor B-spline evaluation + Catmull-Rom fit-point fallback).
+//! DXF `SPLINE` builder (rational NURBS De Boor evaluation + Catmull-Rom fit-point fallback).
 
 use crate::dxf_stream::{DxfPoint, DxfStreamEntity};
+use crate::dxf_types::parse_true_color;
 
 pub(crate) const MAX_DXF_SPLINE_CONTROL_POINTS: usize = 2_048;
 pub(crate) const MAX_DXF_SPLINE_KNOTS: usize = 2_056;
@@ -11,9 +12,11 @@ pub(crate) const MAX_DXF_SPLINE_SAMPLES: usize = 4_096;
 pub(crate) struct SplineBuilder {
     pub layer: String,
     pub color_index: Option<i32>,
+    pub true_color: Option<u32>,
     degree: usize,
     flags: u32,
     knots: Vec<f64>,
+    weights: Vec<f64>,
     control: Vec<DxfPoint>,
     fit: Vec<DxfPoint>,
     px: Option<f64>,
@@ -28,9 +31,11 @@ impl SplineBuilder {
         self.layer.clear();
         self.layer.push('0');
         self.color_index = None;
+        self.true_color = None;
         self.degree = 3;
         self.flags = 0;
         self.knots.clear();
+        self.weights.clear();
         self.control.clear();
         self.fit.clear();
         self.px = None;
@@ -50,6 +55,12 @@ impl SplineBuilder {
             self.color_index = val.parse::<i32>().ok();
             return;
         }
+        if code == 420 {
+            if let Some(tc) = parse_true_color(val) {
+                self.true_color = Some(tc);
+            }
+            return;
+        }
         let Ok(v) = val.parse::<f64>() else { return };
         match code {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -61,6 +72,11 @@ impl SplineBuilder {
                     self.knots.push(v);
                 } else {
                     self.knots_capped = true;
+                }
+            }
+            41 => {
+                if self.weights.len() < MAX_DXF_SPLINE_CONTROL_POINTS {
+                    self.weights.push(v);
                 }
             }
             10 => self.px = Some(v),
@@ -103,14 +119,21 @@ impl SplineBuilder {
                 "DXF SPLINE fit points capped at {MAX_DXF_SPLINE_FIT_POINTS}."
             ));
         }
-        let points =
-            tessellate_spline(self.degree, &self.knots, &self.control, &self.fit, warnings);
+        let points = tessellate_spline(
+            self.degree,
+            &self.knots,
+            &self.control,
+            &self.weights,
+            &self.fit,
+            warnings,
+        );
         if points.len() < 2 {
             return None;
         }
         Some(DxfStreamEntity::LwPolyline {
             layer: std::mem::take(&mut self.layer),
             color_index: self.color_index,
+            true_color: self.true_color,
             points,
             closed: (self.flags & 1) != 0,
         })
@@ -142,11 +165,43 @@ fn find_knot_span(degree: usize, n: usize, t: f64, knots: &[f64]) -> usize {
     low.clamp(degree, n)
 }
 
-fn eval_de_boor(degree: usize, t: f64, control: &[DxfPoint], knots: &[f64]) -> DxfPoint {
+#[derive(Clone, Copy)]
+struct HomogeneousPoint {
+    x: f64,
+    y: f64,
+    w: f64,
+}
+
+fn eval_de_boor(
+    degree: usize,
+    t: f64,
+    control: &[DxfPoint],
+    weights: &[f64],
+    knots: &[f64],
+) -> DxfPoint {
     let n = control.len() - 1;
     let span = find_knot_span(degree, n, t, knots);
-    let mut d: Vec<DxfPoint> = (0..=degree)
-        .map(|j| control[span - degree + j].clone())
+    let use_weights = !weights.is_empty();
+    let mut d: Vec<HomogeneousPoint> = (0..=degree)
+        .map(|j| {
+            let idx = span - degree + j;
+            let pt = &control[idx];
+            let raw_w = if use_weights {
+                weights.get(idx).copied().unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            let w = if raw_w.is_finite() && raw_w > 0.0 {
+                raw_w
+            } else {
+                1.0
+            };
+            HomogeneousPoint {
+                x: pt.x * w,
+                y: pt.y * w,
+                w,
+            }
+        })
         .collect();
     for r in 1..=degree {
         for j in (r..=degree).rev() {
@@ -158,13 +213,25 @@ fn eval_de_boor(degree: usize, t: f64, control: &[DxfPoint], knots: &[f64]) -> D
             } else {
                 0.0
             };
-            d[j] = DxfPoint {
+            d[j] = HomogeneousPoint {
                 x: (1.0 - alpha) * d[j - 1].x + alpha * d[j].x,
                 y: (1.0 - alpha) * d[j - 1].y + alpha * d[j].y,
+                w: (1.0 - alpha) * d[j - 1].w + alpha * d[j].w,
             };
         }
     }
-    d[degree].clone()
+    let last = d[degree];
+    if last.w.abs() > 1e-12 {
+        DxfPoint {
+            x: last.x / last.w,
+            y: last.y / last.w,
+        }
+    } else {
+        DxfPoint {
+            x: last.x,
+            y: last.y,
+        }
+    }
 }
 
 fn sample_catmull_rom(pts: &[DxfPoint], segs: usize) -> Vec<DxfPoint> {
@@ -205,6 +272,7 @@ fn tessellate_spline(
     degree: usize,
     knots: &[f64],
     control: &[DxfPoint],
+    weights: &[f64],
     fit: &[DxfPoint],
     warnings: &mut Vec<String>,
 ) -> Vec<DxfPoint> {
@@ -221,9 +289,12 @@ fn tessellate_spline(
         let mut pts = Vec::with_capacity(steps + 1);
         for i in 0..=steps {
             #[allow(clippy::cast_precision_loss)]
-            let t = t_min + (t_max - t_min) * (i as f64) / (steps as f64);
-            let param = if i == steps { t_max - 1e-9 } else { t };
-            pts.push(eval_de_boor(degree, param, control, knots));
+            let param = if i == steps {
+                t_max
+            } else {
+                t_min + (t_max - t_min) * (i as f64) / (steps as f64)
+            };
+            pts.push(eval_de_boor(degree, param, control, weights, knots));
         }
         pts
     } else if fit.len() >= 2 {

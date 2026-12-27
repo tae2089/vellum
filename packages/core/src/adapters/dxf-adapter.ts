@@ -25,6 +25,7 @@ import {
   parseDxfEntities,
 } from "./dxf-parser.js";
 import { drawDxfEntity, resolveEntityColor } from "./dxf-render.js";
+import { findLayerInfo } from "./dxf-tables.js";
 import { computeTextEntityBounds, expandTextBounds } from "./dxf-text-render.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
@@ -40,11 +41,15 @@ export {
   resolveVisibleDxfEntities,
 };
 
-/** Returns sorted unique layer names present in a parsed DXF entity list. */
+/** Returns sorted unique layer names (deduplicated case-insensitively) present in a parsed DXF entity list (#1665). */
 export function extractDxfLayers(entities: readonly DxfEntity[]): string[] {
-  const set = new Set<string>();
-  for (const e of entities) set.add(e.layer ?? "0");
-  return [...set].sort();
+  const byUpper = new Map<string, string>();
+  for (const e of entities) {
+    const name = e.layer ?? "0";
+    const key = name.toUpperCase();
+    if (!byUpper.has(key)) byUpper.set(key, name);
+  }
+  return [...byUpper.values()].sort();
 }
 
 const DXF_W = 800;
@@ -152,9 +157,16 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
   }
 
   getLayers(): string[] {
-    const names = new Set(extractDxfLayers(this.entities));
-    for (const k of Object.keys(this.layers)) names.add(k);
-    return [...names].sort();
+    const byUpper = new Map<string, string>();
+    // Defined TABLE layer names are canonical (#1665).
+    for (const k of Object.keys(this.layers)) {
+      byUpper.set(k.toUpperCase(), k);
+    }
+    for (const name of extractDxfLayers(this.entities)) {
+      const key = name.toUpperCase();
+      if (!byUpper.has(key)) byUpper.set(key, name);
+    }
+    return [...byUpper.values()].sort();
   }
 
   getLayerInfo(): Record<string, DxfLayerInfo> {
@@ -201,7 +213,9 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     this.warnings = [...decoded.warnings, ...parsed.warnings];
     const hasHiddenLayer = Object.values(parsed.layers).some((l) => !l.visible);
     this.visibleLayers = hasHiddenLayer
-      ? new Set(this.getLayers().filter((name) => parsed.layers[name]?.visible !== false))
+      ? new Set(
+          this.getLayers().filter((name) => findLayerInfo(parsed.layers, name)?.visible !== false),
+        )
       : null;
     return {
       title: source.fileName || "CAD Drawing",

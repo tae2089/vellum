@@ -173,13 +173,17 @@ function transformEntity(
   m: Affine2D,
   fallbackLayer?: string,
   fallbackColor?: number,
+  fallbackTrueColor?: number,
 ): DxfEntity {
   const layer = e.layer && e.layer !== "0" ? e.layer : fallbackLayer;
   const colorIndex = e.colorIndex === 0 ? fallbackColor : e.colorIndex;
+  const trueColor =
+    e.trueColor !== undefined ? e.trueColor : e.colorIndex === 0 ? fallbackTrueColor : undefined;
   const withMeta = <T extends object>(base: T) => ({
     ...base,
     ...(layer ? { layer } : {}),
     ...(colorIndex !== undefined ? { colorIndex } : {}),
+    ...(trueColor !== undefined ? { trueColor } : {}),
   });
   const sxMag = Math.hypot(m.a, m.b);
   const syMag = Math.hypot(m.c, m.d);
@@ -210,12 +214,28 @@ function transformEntity(
   return transformCurveEntity(e, m, sxMag, uniform, m.a * m.d - m.b * m.c, withMeta);
 }
 
+function resolveInsertColor(
+  item: DxfInsertRef,
+  parentColor: number | undefined,
+  parentTrueColor: number | undefined,
+): { insertColor: number | undefined; insertTrueColor: number | undefined } {
+  const hasOwnColor =
+    item.trueColor !== undefined ||
+    (item.colorIndex !== undefined && item.colorIndex !== 0 && item.colorIndex !== 256);
+  return {
+    insertColor: hasOwnColor ? item.colorIndex : parentColor,
+    insertTrueColor:
+      item.trueColor !== undefined ? item.trueColor : hasOwnColor ? undefined : parentTrueColor,
+  };
+}
+
 function expandArrayInsert(
   item: DxfInsertRef,
   def: DxfBlockDef,
   parentMatrix: Affine2D,
   parentLayer: string | undefined,
   parentColor: number | undefined,
+  parentTrueColor: number | undefined,
   blocks: ReadonlyMap<string, DxfBlockDef>,
   out: DxfEntity[],
   stack: Set<string>,
@@ -238,10 +258,7 @@ function expandArrayInsert(
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const layer = item.layer && item.layer !== "0" ? item.layer : parentLayer;
-  const insertColor =
-    item.colorIndex !== undefined && item.colorIndex !== 0 && item.colorIndex !== 256
-      ? item.colorIndex
-      : parentColor;
+  const { insertColor, insertTrueColor } = resolveInsertColor(item, parentColor, parentTrueColor);
   const blockKey = item.blockName.toUpperCase();
   let emitted = 0;
   for (let r = 0; r < rows && emitted < MAX_ARRAY_INSTANCES; r++) {
@@ -275,6 +292,7 @@ function expandArrayInsert(
         effectiveMatrix,
         layer,
         insertColor,
+        insertTrueColor,
         out,
         stack,
         depth + 1,
@@ -293,6 +311,7 @@ function expandInsertItemsWithMatrix(
   matrix: Affine2D,
   fallbackLayer: string | undefined,
   fallbackColor: number | undefined,
+  fallbackTrueColor: number | undefined,
   out: DxfEntity[],
   stack: Set<string>,
   depth: number,
@@ -309,7 +328,13 @@ function expandInsertItemsWithMatrix(
           `DXF block expansion exceeds maximum allowed entity limit (${MAX_EXPANDED_ENTITIES}).`,
         );
       }
-      const transformed = transformEntity(item, matrix, fallbackLayer, fallbackColor);
+      const transformed = transformEntity(
+        item,
+        matrix,
+        fallbackLayer,
+        fallbackColor,
+        fallbackTrueColor,
+      );
       budget.points += countEntityPoints(transformed);
       if (budget.points > MAX_EXPANDED_POINTS) {
         throw new VellumError(
@@ -336,6 +361,7 @@ function expandInsertItemsWithMatrix(
       matrix,
       fallbackLayer,
       fallbackColor,
+      fallbackTrueColor,
       blocks,
       out,
       stack,
@@ -358,6 +384,7 @@ export function expandInsertItems(
     items,
     blocks,
     IDENTITY_AFFINE,
+    undefined,
     undefined,
     undefined,
     out,

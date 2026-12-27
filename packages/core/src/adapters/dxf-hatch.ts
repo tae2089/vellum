@@ -1,5 +1,5 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
-import { buildEntityMeta } from "./dxf-entity-build.js";
+import { applyDxfCommonMeta, buildEntityMeta } from "./dxf-entity-build.js";
 import {
   buildHatchFillLines,
   HATCH_COORD_LIMIT_WARNING,
@@ -21,30 +21,6 @@ export {
   MAX_DXF_HATCH_FILL_LINES,
   scanHatchFillLines,
 };
-
-function applyCommonMeta(header: EntityFields, code: number, raw: string): boolean {
-  if (code === 8 && !header.layer) {
-    header.layer = raw.trim();
-    return true;
-  }
-  if (code === 62) {
-    const c = Number.parseInt(raw.trim(), 10);
-    if (Number.isFinite(c)) {
-      header.colorIndex = c;
-      header.hasColor = true;
-    }
-    return true;
-  }
-  if (code === 60) {
-    header.isInvisible = Number.parseInt(raw.trim(), 10) !== 0;
-    return true;
-  }
-  if (code === 67) {
-    header.inPaperSpace = Number.parseInt(raw.trim(), 10) !== 0;
-    return true;
-  }
-  return false;
-}
 
 interface HatchLoop {
   points: DxfPoint[];
@@ -234,7 +210,7 @@ export function readHatchEntity(
       state.patternName = cursor.value.trim().toUpperCase();
       continue;
     }
-    if (applyCommonMeta(header, cursor.code, cursor.value)) continue;
+    if (applyDxfCommonMeta(header, cursor.code, cursor.value)) continue;
     const v = Number.parseFloat(cursor.value);
     if (Number.isFinite(v)) applyHatchCode(state, cursor.code, v);
   }

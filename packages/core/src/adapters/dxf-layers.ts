@@ -21,13 +21,15 @@ export function normalizeVisibleLayerSet(
   return visibleLayers instanceof Set ? visibleLayers : new Set(visibleLayers);
 }
 
-/** Filters DXF entities to only those belonging to `visibleLayers` (`null` shows all, empty hides all). */
+/** Filters DXF entities to only those belonging to `visibleLayers` case-insensitively (`null` shows all, empty hides all, #1665). */
 export function filterDxfByLayers(
   entities: readonly DxfEntity[],
   visibleLayers: ReadonlySet<string> | null,
 ): DxfEntity[] {
   if (!visibleLayers) return [...entities];
-  return entities.filter((e) => visibleLayers.has(e.layer ?? "0"));
+  const upperVisible = new Set<string>();
+  for (const name of visibleLayers) upperVisible.add(name.toUpperCase());
+  return entities.filter((e) => upperVisible.has((e.layer ?? "0").toUpperCase()));
 }
 
 /**

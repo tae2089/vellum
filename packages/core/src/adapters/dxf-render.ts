@@ -1,13 +1,16 @@
 import type { DxfEntity, DxfLayerInfo, DxfPoint } from "./dxf-parser.js";
-import { aciToHex } from "./dxf-tables.js";
+import { aciToHex, findLayerInfo, trueColorToHex } from "./dxf-tables.js";
 import { drawDxfText } from "./dxf-text-render.js";
 
-/** Resolves the effective stroke/fill hex color for a DXF entity given layer definitions. */
+/** Resolves the effective stroke/fill hex color for a DXF entity given layer definitions (#1647, #1665). */
 export function resolveEntityColor(
   e: DxfEntity,
   layers: Readonly<Record<string, DxfLayerInfo>>,
 ): string {
-  const layerColor = layers[e.layer ?? "0"]?.colorHex ?? "#1d4ed8";
+  const layerColor = findLayerInfo(layers, e.layer)?.colorHex ?? "#1d4ed8";
+  if (e.trueColor !== undefined && Number.isFinite(e.trueColor)) {
+    return trueColorToHex(e.trueColor);
+  }
   if (e.colorIndex !== undefined && e.colorIndex !== 256 && e.colorIndex !== 0) {
     return aciToHex(e.colorIndex, layerColor);
   }

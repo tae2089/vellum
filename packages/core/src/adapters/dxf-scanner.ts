@@ -76,6 +76,8 @@ export interface EntityFields {
   vAlign: number;
   colorIndex: number;
   hasColor: boolean;
+  trueColor: number;
+  hasTrueColor: boolean;
   isInvisible: boolean;
   inPaperSpace: boolean;
   ex: number;
@@ -124,6 +126,8 @@ export function createEntityFields(): EntityFields {
     vAlign: 0,
     colorIndex: 256,
     hasColor: false,
+    trueColor: 0,
+    hasTrueColor: false,
     isInvisible: false,
     inPaperSpace: false,
     ex: 0,
@@ -172,6 +176,8 @@ export function resetEntityFields(f: EntityFields, kind: string): void {
   f.vAlign = 0;
   f.colorIndex = 256;
   f.hasColor = false;
+  f.trueColor = 0;
+  f.hasTrueColor = false;
   f.isInvisible = false;
   f.inPaperSpace = false;
   f.ex = 0;

@@ -100,6 +100,7 @@ pub fn scan_hatch_fill_lines(
             out.push(DxfStreamEntity::Line {
                 layer: layer.to_string(),
                 color_index,
+                true_color: None,
                 x1: x1 * ic - y * is,
                 y1: x1 * is + y * ic,
                 x2: x2 * ic - y * is,
