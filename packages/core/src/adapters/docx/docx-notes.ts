@@ -6,7 +6,7 @@ import type {
   DocxRelationship,
   DocxShapeBlock,
 } from "./docx-types.js";
-import { extractPlainText, getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { extractPlainText, getXmlAttr, matchTagBlocks, parseRunStyle } from "./docx-xml.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 const EMU_PER_PT = 12700;
@@ -139,7 +139,24 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
     const numericId = Number.parseInt(id, 10);
     if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
     const text = extractPlainText(block.body).trim();
-    if (text) notes.push({ id, text });
+    if (!text) continue;
+    const note: DocxFootnote = { id, text };
+    if (block.body.includes("<w:rPr")) {
+      const runs = matchTagBlocks(block.body, "w:r")
+        .map((r) => ({
+          text: matchTagBlocks(r.body, "w:t")
+            .map((t) => decodeXmlTextWithCdata(t.body))
+            .join(""),
+          style: parseRunStyle(matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "", {
+            headingLevel: null,
+            fontSize: 9,
+            color: "#475569",
+          }),
+        }))
+        .filter((r) => r.text);
+      if (runs.length) note.runs = runs;
+    }
+    notes.push(note);
   }
   return notes;
 }

@@ -125,6 +125,12 @@ function parsePageBordersXml(sectBody: string): DocxPageSetup["pageBorders"] | u
   };
 }
 
+function noteFormat(xml: string, kind: "footnote" | "endnote") {
+  const props = matchTagBlocks(xml, `w:${kind}Pr`)[0];
+  const fmt = props && matchTagBlocks(props.body, "w:numFmt")[0];
+  const value = fmt && getXmlAttr(fmt.header, "w:val");
+  return value ? { [`${kind}Format`]: value } : {};
+}
 function parseSectPrExtras(sectBody: string): Partial<DocxPageSetup> {
   const pgNumBlock = matchTagBlocks(sectBody, "w:pgNumType")[0];
   const pgStartRaw = pgNumBlock
@@ -172,6 +178,8 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
     ...parseSectPrExtras(sectBody),
+    ...noteFormat(sectBody, "footnote"),
+    ...noteFormat(sectBody, "endnote"),
     ...(sectionType ? { sectionType } : {}),
   };
 }
