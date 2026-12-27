@@ -1,3 +1,7 @@
+import {
+  isSafeAnnotationImageDataUrl,
+  MAX_ANNOTATION_IMAGE_DATA_URL_LEN,
+} from "../annotation-image.js";
 import type {
   Annotation,
   AnnotationColor,
@@ -194,7 +198,17 @@ export function createAnnotationKindFromPdf(
         colorOverride: null,
       };
     case 13:
-      if (readAnnotString(pdfium, annot, "VellumType") === "Watermark") {
+      if (readAnnotString(pdfium, annot, "VellumType", 32) === "Signature") {
+        const imageDataUrl = readAnnotString(
+          pdfium,
+          annot,
+          "VellumImage",
+          MAX_ANNOTATION_IMAGE_DATA_URL_LEN,
+        );
+        if (isSafeAnnotationImageDataUrl(imageDataUrl))
+          return { kind: { type: "signature", imageDataUrl }, colorOverride: null };
+      }
+      if (readAnnotString(pdfium, annot, "VellumType", 32) === "Watermark") {
         const opacity = Number.parseFloat(readAnnotString(pdfium, annot, "VellumOpacity"));
         const rotationDeg = Number.parseFloat(readAnnotString(pdfium, annot, "VellumRotation"));
         if (opacity >= 0 && opacity <= 1 && Number.isFinite(rotationDeg))

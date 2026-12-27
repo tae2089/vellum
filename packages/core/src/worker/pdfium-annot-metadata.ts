@@ -1,3 +1,4 @@
+import { isSafeAnnotationImageDataUrl } from "../annotation-image.js";
 import type { Annotation, AnnotationStatus } from "../annotation-types.js";
 import { formatClassicXref, parseRewriteObjects } from "../pdf-classic-xref.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
@@ -51,6 +52,10 @@ export function writeAnnotationMetadata(
     setAnnotString(pdfium, annot, "VellumType", "Watermark");
     setAnnotString(pdfium, annot, "VellumOpacity", String(kind.opacity));
     setAnnotString(pdfium, annot, "VellumRotation", String(kind.rotationDeg));
+  }
+  if (kind.type === "signature" && isSafeAnnotationImageDataUrl(kind.imageDataUrl)) {
+    setAnnotString(pdfium, annot, "VellumType", "Signature");
+    setAnnotString(pdfium, annot, "VellumImage", kind.imageDataUrl);
   }
   if (annotation.id) setAnnotString(pdfium, annot, "NM", annotation.id);
   if (annotation.author) setAnnotString(pdfium, annot, "T", annotation.author);
