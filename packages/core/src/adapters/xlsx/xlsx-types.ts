@@ -231,6 +231,14 @@ export interface XlsxTableStyleCatalog {
   normalColor?: string;
 }
 
+/** Print settings that change a page. Ranges are zero-based with inclusive ends. */
+export interface XlsxPrintSettings {
+  /** Columns of the print area; absent when all columns are printed. */
+  cols?: [number, number];
+  /** Pages go across the sheet before they go down. */
+  overThenDown?: boolean;
+}
+
 export interface XlsxSheet {
   name: string;
   rows: number;
@@ -266,6 +274,9 @@ export interface XlsxSheet {
   controls?: XlsxFormControl[];
   printArea?: XlsxMergeRange;
   manualRowBreaks?: number[];
+  /** Zero-based columns that start a new page. */
+  manualColBreaks?: number[];
+  printSettings?: XlsxPrintSettings;
   truncatedCells?: boolean;
   omittedCellCount?: number;
   warnings?: string[];

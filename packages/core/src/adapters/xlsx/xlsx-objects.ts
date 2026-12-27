@@ -172,14 +172,13 @@ export async function applyWorkbookSheetExtras(
   warnings: string[],
   budget: ZipReadBudget,
   wbXml = "",
-  sheetIdx = 0,
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
-  if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
+  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet);
   warnings.push(...formulaResultWarnings(sheet));
 }
 

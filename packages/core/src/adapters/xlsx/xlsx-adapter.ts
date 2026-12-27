@@ -35,6 +35,7 @@ import {
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
 import { appendPictureLinks } from "./xlsx-overlays.js";
+import { splitPagesAtColumnBreaks } from "./xlsx-page-columns.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
 import {
   buildXlsxPageSpans,
@@ -107,7 +108,7 @@ function buildSheetPages(
       fullText: null,
     });
   }
-  return pages;
+  return splitPagesAtColumnBreaks(pages, layoutBudget);
 }
 
 export class XlsxDocumentAdapter implements DocumentAdapter {

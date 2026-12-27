@@ -23,29 +23,47 @@ function normalized(layout: XlsxGridLayout, row: number, col: number) {
   };
 }
 
+/** First page of a sheet, or the first one that reaches `row`. Page heights may vary. */
+function firstPage(pages: readonly LinkPage[], sheet: number, row?: number): number {
+  let lo = 0;
+  let hi = pages.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const page = pages[mid];
+    if (!page) break;
+    const before =
+      page.sheetIndex < sheet ||
+      (page.sheetIndex === sheet && row !== undefined && page.rowEnd <= row);
+    if (before) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Finds the page that shows a cell in a sheet that is split at column breaks. */
+function columnPage(pages: readonly LinkPage[], sheet: number, row: number, col: number): number {
+  for (let i = firstPage(pages, sheet); pages[i]?.sheetIndex === sheet; i++) {
+    const page = pages[i];
+    const [start, end] = page?.layout?.visibleCols ?? [0, 0];
+    const lastColumns = end === page?.layout?.colWidths.length;
+    if (page && page.rowEnd > row && col >= start && (col < end || lastColumns)) return i;
+  }
+  return pages.length;
+}
+
 function destination(cell: XlsxCell, pages: readonly LinkPage[]) {
   const sheet = cell.hyperlinkSheetIndex;
   if (sheet === undefined) return;
   const target = cell.hyperlinkCell;
-  // Paginated sheets may have variable page sizes or manual breaks.
-  let lo = 0,
-    hi = pages.length;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    const page = pages[mid];
-    if (!page) return;
-    if (
-      page.sheetIndex < sheet ||
-      (page.sheetIndex === sheet && target && page.rowEnd <= target.row)
-    )
-      lo = mid + 1;
-    else hi = mid;
-  }
-  const page = pages[lo];
+  const split = target && pages[firstPage(pages, sheet)]?.layout?.visibleCols;
+  const index = split
+    ? columnPage(pages, sheet, target.row, target.col)
+    : firstPage(pages, sheet, target?.row);
+  const page = pages[index];
   if (!page || page.sheetIndex !== sheet) return;
-  if (!target || !page.layout || target.row < page.rowStart) return { destPageIndex: lo };
+  if (!target || !page.layout || target.row < page.rowStart) return { destPageIndex: index };
   const destRect = normalized(page.layout, target.row, target.col);
-  return { destPageIndex: lo, destRect };
+  return { destPageIndex: index, destRect };
 }
 
 export function buildXlsxPageLinks(

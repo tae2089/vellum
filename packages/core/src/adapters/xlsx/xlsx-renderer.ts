@@ -32,6 +32,8 @@ export interface XlsxGridLayout {
   rowHeights: number[];
   mergeByOrigin: Map<string, XlsxMergeRange>;
   hiddenCells: Set<string>;
+  /** Columns shown on this page (end exclusive) when a manual break splits the sheet. */
+  visibleCols?: [start: number, end: number];
 }
 
 function markMergeHiddenCells(

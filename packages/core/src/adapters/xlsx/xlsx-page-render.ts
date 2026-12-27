@@ -14,6 +14,7 @@ import {
   drawSheetShapes,
   prepareSheetImages,
 } from "./xlsx-overlays.js";
+import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import {
   resolveXlsxCellRect,
@@ -31,6 +32,31 @@ function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditio
   const computed = buildConditionalFillMap(sheet);
   cfMapCache.set(sheet, computed);
   return computed;
+}
+
+/** Leaves out the headings of columns that are on another page. */
+function columnHeadingLayout(layout: XlsxGridLayout, [start, end]: XlsxColumnWindow) {
+  return {
+    ...layout,
+    colWidths: layout.colWidths.map((w, c) => (c >= start && c < end ? w : 0)),
+  };
+}
+
+/** Hides cells and drawings of other pages. The last page also shows what lies past the data. */
+function clipToColumns(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  window: XlsxColumnWindow,
+): void {
+  let [left, right] = columnExtent(layout, window);
+  if (window[1] >= layout.colWidths.length) {
+    if (sheet.rightToLeft) left = 0;
+    else right = layout.width;
+  }
+  ctx.beginPath();
+  ctx.rect(left, 0, right - left, layout.height);
+  ctx.clip();
 }
 
 export async function renderXlsxSheetToCanvas(
@@ -69,15 +95,17 @@ export async function renderXlsxSheetToCanvas(
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-layout.width / 2, -layout.height / 2);
 
+  const visibleCols = layout.visibleCols;
   drawXlsxSheetHeaders(
     ctx,
     sheet,
-    layout,
+    visibleCols ? columnHeadingLayout(layout, visibleCols) : layout,
     fontStack,
     XLSX_BANNER_H,
     renderSize.clamped,
     colIndexToLetters,
   );
+  if (visibleCols) clipToColumns(ctx, sheet, layout, visibleCols);
   drawXlsxGridCells(
     ctx,
     sheet,

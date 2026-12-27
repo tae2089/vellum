@@ -1,46 +1,94 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseCellRef } from "./xlsx-cols.js";
+import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxSheet } from "./xlsx-types.js";
 
-function stripSheetPrefixForPrint(ref: string): string {
-  const bang = ref.lastIndexOf("!");
-  return (bang >= 0 ? ref.slice(bang + 1) : ref).replace(/\$/g, "").trim();
+const MAX_ROW = 1_048_575;
+const MAX_COL = 16_383;
+const PRINT_AREA_RE = /^([a-z]{0,3})(\d{0,7})(?::([a-z]{0,3})(\d{0,7}))?$/i;
+
+/** Zero-based, inclusive ends. A whole-column area has no `rows`; a whole-row area has no `cols`. */
+interface PrintArea {
+  cols?: [number, number];
+  rows?: [number, number];
 }
 
-/** Parses `<rowBreaks>` manual horizontal breaks and workbook `_xlnm.Print_Area` (#1711). */
-export function parseXlsxPrintSettings(
-  wbXml: string,
-  sheetIdx: number,
-  sheetXml: string,
-  sheet: XlsxSheet,
-): void {
-  const breaksBlock = matchTagBlocks(sheetXml, "rowBreaks")[0];
-  if (breaksBlock) {
-    const manual = matchTagBlocks(breaksBlock.body, "brk")
-      .filter((b) => {
-        const man = getXmlAttr(b.header, "man")?.toLowerCase();
-        return man === "1" || man === "true";
-      })
-      .map((b) => Number.parseInt(getXmlAttr(b.header, "id") ?? "0", 10))
-      .filter((n) => Number.isFinite(n) && n > 0)
-      .sort((a, b) => a - b);
-    if (manual.length > 0) sheet.manualRowBreaks = [...new Set(manual)];
+const ordered = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
+
+/** Parses one area such as `Sheet1!$A$5:$B$12`, `$A:$B` or `$1:$2`. */
+function parsePrintArea(ref: string): PrintArea | null {
+  const m = PRINT_AREA_RE.exec(ref.slice(ref.lastIndexOf("!") + 1).replace(/[$\s]/g, ""));
+  if (!m) return null;
+  const [, colA = "", rowA = "", colB = colA, rowB = rowA] = m;
+  const area: PrintArea = {};
+  if (colA && colB) {
+    area.cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
   }
-  for (const dn of matchTagBlocks(wbXml, "definedName")) {
-    const name = getXmlAttr(dn.header, "name") ?? "";
-    if (name.toLowerCase() !== "_xlnm.print_area") continue;
-    const localId = getXmlAttr(dn.header, "localSheetId");
-    if (localId !== null && Number.parseInt(localId, 10) !== sheetIdx) continue;
-    const [a = "", b = a] = stripSheetPrefixForPrint(dn.body).split(":");
-    if (!a) continue;
-    const s = parseCellRef(a);
-    const e = parseCellRef(b);
-    sheet.printArea = {
-      startRow: Math.min(s.row, e.row),
-      startCol: Math.min(s.col, e.col),
-      endRow: Math.max(s.row, e.row),
-      endCol: Math.max(s.col, e.col),
-    };
-    break;
+  if (Number(rowA) > 0 && Number(rowB) > 0) area.rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+  return area.cols || area.rows ? area : null;
+}
+
+/** Splits a reference list on the commas that are not part of a quoted sheet name. */
+function parsePrintAreas(list: string | undefined): PrintArea[] {
+  if (!list) return [];
+  return (list.match(/(?:'[^']*'|[^',])+/g) ?? [])
+    .map(parsePrintArea)
+    .filter((area): area is PrintArea => area !== null);
+}
+
+/** Reads a built-in name that belongs to this sheet, or to the whole workbook. */
+function builtInName(
+  names: ReadonlyMap<string, string>,
+  sheetName: string,
+  name: string,
+): string | undefined {
+  const local = names.get(`${sheetName}!${name}`.toLowerCase());
+  if (local !== undefined) return local;
+  const shared = names.get(`!${name}`);
+  const bang = shared?.lastIndexOf("!") ?? -1;
+  if (shared === undefined || bang < 0) return shared;
+  const owner = shared.slice(0, bang).replace(/^'|'$/g, "").replaceAll("''", "'");
+  return owner.toLowerCase() === sheetName.toLowerCase() ? shared : undefined;
+}
+
+function manualBreaks(sheetXml: string, tag: "rowBreaks" | "colBreaks"): number[] | undefined {
+  const ids = matchTagBlocks(matchTagBlocks(sheetXml, tag)[0]?.body ?? "", "brk")
+    .filter((b) => /^(?:1|true)$/i.test(getXmlAttr(b.header, "man") ?? ""))
+    .map((b) => Number.parseInt(getXmlAttr(b.header, "id") ?? "0", 10))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+  return ids.length > 0 ? [...new Set(ids)] : undefined;
+}
+
+/** Saved custom views carry their own print settings, which do not apply to the sheet itself. */
+function withoutCustomViews(sheetXml: string): string {
+  if (!sheetXml.includes("customSheetViews")) return sheetXml;
+  return sheetXml.replace(
+    /<(\w+:)?customSheetViews\b[^>]*>[\s\S]*?<\/(\w+:)?customSheetViews>/g,
+    "",
+  );
+}
+
+/** Reads manual page breaks and the print area (#1711, #2470, #2551). */
+export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: XlsxSheet): void {
+  const sheetXml = withoutCustomViews(sourceXml);
+  const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
+  if (rowBreaks) sheet.manualRowBreaks = rowBreaks;
+  const colBreaks = manualBreaks(sheetXml, "colBreaks");
+  if (colBreaks) sheet.manualColBreaks = colBreaks;
+
+  const names = parseXlsxDefinedNames(wbXml);
+  const areas = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_area"));
+  const area = areas.at(-1);
+  if (area) {
+    const [startRow, endRow] = area.rows ?? [0, MAX_ROW];
+    const [startCol, endCol] = area.cols ?? [0, MAX_COL];
+    sheet.printArea = { startRow, startCol, endRow, endCol };
   }
+  const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
+  sheet.printSettings = {
+    // Several areas share one row range today, so no single column range fits all of them.
+    ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
+    ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
+  };
 }
