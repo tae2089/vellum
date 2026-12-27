@@ -136,8 +136,10 @@ describe("Phase 52-4 — XLSX defaults, pattern/gradient fills, table styles, co
     expect(styles.xfs[5]?.gradientFill?.stops.length).toBe(2);
   });
 
-  it("#1694: applies TableStyleMedium2 header/stripes/borders without overriding explicit cell styles", async () => {
-    const stylesXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  it.each(["true", "1", "false", "0"])(
+    "#1694 #2406: TableStyleMedium2 stripes and first-column emphasis (%s) preserve explicit styles",
+    async (first) => {
+      const stylesXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
       <fonts><font/></fonts>
       <fills>
         <fill><patternFill patternType="none"/></fill>
@@ -146,7 +148,7 @@ describe("Phase 52-4 — XLSX defaults, pattern/gradient fills, table styles, co
       <borders><border/></borders>
       <cellXfs><xf fillId="0"/><xf fillId="1"/></cellXfs>
     </styleSheet>`;
-    const sheetXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      const sheetXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
       <sheetData>
         <row r="1">
           <c r="A1" t="inlineStr"><is><t>Name</t></is></c>
@@ -163,34 +165,39 @@ describe("Phase 52-4 — XLSX defaults, pattern/gradient fills, table styles, co
       </sheetData>
       <tableParts count="1"><tablePart r:id="rId1"/></tableParts>
     </worksheet>`;
-    const relsXml = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      const relsXml = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>
     </Relationships>`;
-    const tableXml = `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" ref="A1:B3" headerRowCount="1">
-      <tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/>
+      const tableXml = `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" ref="A1:B3" headerRowCount="1">
+      <tableStyleInfo name="TableStyleMedium2" showRowStripes="1" showFirstColumn="${first}"/>
     </table>`;
-    const wb = await parseXlsxArchive(
-      buildXlsx({
-        sheetXml,
-        stylesXml,
-        extra: [
-          { name: "xl/worksheets/_rels/sheet1.xml.rels", content: relsXml },
-          { name: "xl/tables/table1.xml", content: tableXml },
-        ],
-      }),
-      "table.xlsx",
-    );
-    const cells = wb.sheets[0]?.cells;
-    expect(cells?.get("0:0")?.fill).toBe("#4472c4");
-    expect(cells?.get("0:0")?.color).toBe("#ffffff");
-    expect(cells?.get("0:0")?.bold).toBe(true);
-    // Explicit cell fill on B1 takes precedence over table header fill.
-    expect(cells?.get("0:1")?.fill).toBe("#ffe4b5");
-    // Data row 1 (idx 1) has no stripe; data row 2 (idx 2) gets stripe fill.
-    expect(cells?.get("1:0")?.fill).toBeUndefined();
-    expect(cells?.get("2:0")?.fill).toBeDefined();
-    expect(cells?.get("2:0")?.borders?.bottom).toBeDefined();
-  });
+      const wb = await parseXlsxArchive(
+        buildXlsx({
+          sheetXml,
+          stylesXml,
+          extra: [
+            { name: "xl/worksheets/_rels/sheet1.xml.rels", content: relsXml },
+            { name: "xl/tables/table1.xml", content: tableXml },
+          ],
+        }),
+        "table.xlsx",
+      );
+      const cells = wb.sheets[0]?.cells;
+      expect(cells?.get("0:0")?.fill).toBe("#4472c4");
+      expect(cells?.get("0:0")?.color).toBe("#ffffff");
+      expect(cells?.get("0:0")?.bold).toBe(true);
+      // Explicit cell fill on B1 takes precedence over table header fill.
+      expect(cells?.get("0:1")?.fill).toBe("#ffe4b5");
+      // Data row 1 (idx 1) has no stripe; data row 2 (idx 2) gets stripe fill.
+      expect(cells?.get("1:0")?.fill).toBeUndefined();
+      expect(cells?.get("2:0")?.fill).toBeDefined();
+      expect(cells?.get("2:0")?.borders?.bottom).toBeDefined();
+      for (const row of [1, 2]) {
+        expect(Boolean(cells?.get(`${row}:0`)?.bold)).toBe(first === "1" || first === "true");
+        expect(cells?.get(`${row}:1`)?.bold).toBeUndefined();
+      }
+    },
+  );
 
   it("#1603: parses cell comments, draws red corner indicator, exposes listAnnotations(), and warns on threadedComments", async () => {
     const sheetXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
