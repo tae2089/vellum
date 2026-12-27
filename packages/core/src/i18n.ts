@@ -7,16 +7,22 @@ import {
   hwpEncryptionKoUi,
 } from "./i18n-hwp-encryption.js";
 import { koMessages as baseKoMessages } from "./i18n-ko.js";
+import {
+  type MeasurementUiMessages,
+  measurementEnUi,
+  measurementKoUi,
+} from "./i18n-measurement.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
 export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
+export type { MeasurementUiMessages } from "./i18n-measurement.js";
 export const enMessages: VellumMessages = {
   ...baseEnMessages,
-  ui: { ...baseEnMessages.ui, ...hwpEncryptionEnUi },
+  ui: { ...baseEnMessages.ui, ...hwpEncryptionEnUi, ...measurementEnUi },
 };
 export const koMessages: VellumMessages = {
   ...baseKoMessages,
-  ui: { ...baseKoMessages.ui, ...hwpEncryptionKoUi },
+  ui: { ...baseKoMessages.ui, ...hwpEncryptionKoUi, ...measurementKoUi },
 };
 
 export type VellumLocale = "ko" | "en";
@@ -24,7 +30,8 @@ export type VellumLocale = "ko" | "en";
 export interface VellumUiMessages
   extends FormBuilderUiMessages,
     SignerWorkflowUiMessages,
-    HwpEncryptionUiMessages {
+    HwpEncryptionUiMessages,
+    MeasurementUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;

@@ -1,4 +1,5 @@
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
+export type MeasurementSummaryUnit = MeasurementUnit | `${MeasurementUnit}²`;
 export type MeasurementKind = "distance" | "perimeter" | "area";
 
 export interface MeasurementPoint {
@@ -102,9 +103,17 @@ export function computeMeasurementValue(item: MeasurementItem): number {
   return measurePolygonArea(item.points, item.scale);
 }
 
+/** Returns the display unit suffix, distinguishing area with a square unit (e.g. `mm²`). */
+export function getMeasurementDisplayUnit(
+  kind: MeasurementKind,
+  unit: MeasurementUnit,
+): MeasurementSummaryUnit {
+  return kind === "area" ? `${unit}²` : unit;
+}
+
 export function formatMeasurement(item: MeasurementItem, decimals = 2): string {
   const value = computeMeasurementValue(item);
-  const unitSuffix = item.kind === "area" ? `${item.scale.unit}²` : item.scale.unit;
+  const unitSuffix = getMeasurementDisplayUnit(item.kind, item.scale.unit);
   return `${value.toFixed(decimals)} ${unitSuffix}`;
 }
 
