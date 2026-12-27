@@ -94,14 +94,7 @@ function readSingleAnnotation(
       ...(status ? { status } : {}),
       kind: parsedKind.kind,
     },
-    entry: {
-      id,
-      hasNm,
-      pageIndex: pageInfo.pageIndex,
-      annotIndex,
-      ...(parsedKind.kind.type === "signature" &&
-        rendersSignature(pdfium, annot) && { renderedSignature: true }),
-    },
+    entry: { id, hasNm, pageIndex: pageInfo.pageIndex, annotIndex },
   };
 }
 
@@ -130,6 +123,9 @@ export function readPageAnnotations(
         indexHasNm.get(i) === true,
       );
       if (read) {
+        if (read.annotation.kind.type === "signature" && rendersSignature(pdfium, annot)) {
+          read.entry.renderedSignature = true;
+        }
         annotations.push(read.annotation);
         entries.push(read.entry);
       }
