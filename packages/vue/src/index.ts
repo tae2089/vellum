@@ -18,12 +18,14 @@ export const VellumViewer = defineComponent({
       type: [String, Object] as PropType<DocumentSource | undefined>,
       default: undefined,
     },
+    maskAuthors: { type: Boolean, default: false },
     redactionFillColor: { type: String, default: undefined },
     redactionOutlineColor: { type: String, default: undefined },
   },
   emits: {
     "document-load": (_doc: DocumentInfo) => true,
     "page-change": (_page: number) => true,
+    "mask-authors-change": (_maskAuthors: boolean) => true,
     error: (_message: string) => true,
     diagnostic: (_summary: VellumDiagnosticSummary) => true,
   },
@@ -65,11 +67,14 @@ export const VellumViewer = defineComponent({
       h("vellum-viewer", {
         ref: viewerRef,
         ...viewerAttributes(props),
+        "mask-authors": props.maskAuthors ? "" : undefined,
         "redaction-fill-color": props.redactionFillColor,
         "redaction-outline-color": props.redactionOutlineColor,
         src: typeof props.src === "string" ? props.src : undefined,
         onDocumentLoad: (e: CustomEvent<DocumentInfo>) => emit("document-load", e.detail),
         onPageChange: (e: CustomEvent<{ page: number }>) => emit("page-change", e.detail.page),
+        onMaskAuthorsChange: (e: CustomEvent<{ maskAuthors: boolean }>) =>
+          emit("mask-authors-change", e.detail.maskAuthors),
         onViewerError: handleError,
         onViewerDiagnostic: (e: CustomEvent<VellumDiagnosticSummary>) =>
           emit("diagnostic", e.detail),

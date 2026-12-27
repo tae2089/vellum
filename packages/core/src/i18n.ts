@@ -142,6 +142,11 @@ export interface VellumUiMessages {
   readOnlyMode: string;
   authorRestricted: string;
   filterAuthorPlaceholder: string;
+  filterAliasPlaceholder: string;
+  maskAuthors: string;
+  maskAuthorsHint: string;
+  aliasReviewer: string;
+  aliasAnonymous: string;
   toolsHub: string;
   toolLayers: string;
   toolAttachments: string;

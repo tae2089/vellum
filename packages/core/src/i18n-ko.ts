@@ -205,6 +205,12 @@ export const koMessages: VellumMessages = {
     readOnlyMode: "읽기 전용 모드",
     authorRestricted: "본인 주석만 수정 가능",
     filterAuthorPlaceholder: "작성자 필터...",
+    filterAliasPlaceholder: "별칭 필터...",
+    maskAuthors: "작성자 이름 숨기기",
+    maskAuthorsHint:
+      "작성자 이름을 세션 별칭으로 표시합니다. 본문에 직접 입력된 이름은 가리지 않습니다.",
+    aliasReviewer: "검토자",
+    aliasAnonymous: "익명",
     toolsHub: "도구 허브",
     toolLayers: "레이어",
     toolAttachments: "첨부파일",
