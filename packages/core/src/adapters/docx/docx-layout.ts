@@ -10,6 +10,7 @@ import {
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
@@ -172,6 +173,7 @@ function emitLaidLines(
   let outlineRecorded = false;
   for (const line of lines) {
     if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+    rememberStyle(st.current, block);
     if (block.headingLevel !== null && !outlineRecorded) {
       st.outline.push({
         title: block.runs.map((r) => r.text).join(""),
@@ -390,5 +392,6 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  indexPageFields(st.pages, doc);
   return { pages: st.pages, outline: st.outline };
 }

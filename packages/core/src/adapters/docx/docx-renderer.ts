@@ -6,6 +6,7 @@ import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
+import { resolvePageFields } from "./docx-page-fields.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -165,6 +166,8 @@ function drawHeaderFooter(
     secPageNo,
     ps.pageNumberFormat,
   );
+  header.text = resolvePageFields(header.text, page);
+  footer.text = resolvePageFields(footer.text, page);
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
   if (header.text) {
