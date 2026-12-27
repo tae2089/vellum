@@ -40,10 +40,15 @@ export function pushLineArtifacts(
       width: Math.max(0.002, run.width / page.width),
       height: line.height / page.height,
     };
+    for (const name of run.bookmarks ?? []) {
+      page.bookmarks ??= new Map();
+      if (!page.bookmarks.has(name)) page.bookmarks.set(name, rect);
+    }
     page.searchStyles ??= new Map();
     page.searchStyles.set(rect, run.style);
     page.spans.push({
       text: run.text,
+      ...(line.tableCell ? { tableCell: line.tableCell } : {}),
       rect,
       fontSize: run.style.fontSize,
       charStart: textCursor.value,
@@ -220,7 +225,8 @@ function buildDocxLayoutLine(
     width,
     height: entry.height,
     align: para.align,
-    runs,
+    ...(para.bidi ? { bidi: true } : {}),
+    runs: para.bidi ? runs.map((run) => ({ ...run, x: width - run.x - run.width })) : runs,
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };

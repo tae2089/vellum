@@ -50,6 +50,7 @@ export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -60,6 +61,7 @@ export interface DocxLineSpacing {
 }
 
 export interface DocxParagraph {
+  bidi?: boolean;
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
@@ -134,6 +136,7 @@ export interface DocxTableCell {
 
 export interface DocxTable {
   cellSpacing?: number;
+  bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];

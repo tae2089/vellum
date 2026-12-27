@@ -44,6 +44,7 @@ export interface PendingRow {
 }
 
 export interface TableLayoutCallbacks {
+  tableIndex?: number;
   startX: number;
   getStartX?: () => number;
   contentWidth: number;

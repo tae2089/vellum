@@ -41,6 +41,10 @@ function drawStyledLine(
   const baselineY = line.y + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  if (line.bidi) {
+    ctx.direction = "rtl";
+    ctx.textAlign = "left";
+  }
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
