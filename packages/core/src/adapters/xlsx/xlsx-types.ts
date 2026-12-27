@@ -49,6 +49,7 @@ export interface XlsxCell {
   ref: string;
   value: string;
   rawType: XlsxCellRawType;
+  sharedStringIndex?: number;
   rawNumericValue?: number;
   formula?: string;
   /** Whether the cell carried an explicit stored value/cached formula result (`0` and `FALSE` are `true`). */
@@ -217,6 +218,7 @@ export interface XlsxParsedWorkbook {
   title: string;
   sheets: XlsxSheet[];
   hiddenSummary: XlsxHiddenSummary;
+  sharedStrings?: string[];
   media?: Map<string, Uint8Array>;
   warnings?: string[];
 }
