@@ -133,6 +133,7 @@ export interface DocxTableCell {
 export interface DocxTable {
   kind: "table";
   colWidths: number[];
+  widthRatio?: number;
   rows: DocxTableCell[][];
   styleId?: string;
   firstRow?: boolean;
