@@ -62,3 +62,29 @@ test("DOCX paints distinct Korean numbering formats #2805", async ({ page }, inf
   ]);
   await captureTable(page, info, 2805);
 });
+
+test("DOCX restarts child numbering under bullet and unnumbered parents #2836", async ({
+  page,
+}, info) => {
+  const groups = ["bullet", "none"].map((format, i) => {
+    const id = i + 1;
+    return {
+      numbering: definition(id, level(0, format, "•") + level(1, "decimal", "%2.")) + instance(id),
+      body: [0, 1, 1, 0, 1, 1]
+        .map((depth, n) =>
+          item(id, depth, depth === 0 ? `${format} parent ${n + 1}` : `Child ${n + 1}`),
+        )
+        .join(""),
+    };
+  });
+  await recordTextPaint(page);
+  await openNumbering(
+    page,
+    groups.map((group) => group.numbering).join(""),
+    groups.map((group) => group.body).join(""),
+  );
+  const paint = await readTextPaint(page);
+  const markers = paint.map(({ text }) => text).filter((text) => /^(?:\d+\.|•)$/.test(text));
+  expect(markers.slice(0, 10)).toEqual(["•", "1.", "2.", "•", "1.", "2.", "1.", "2.", "1.", "2."]);
+  await captureTable(page, info, 2836);
+});
