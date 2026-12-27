@@ -22,6 +22,7 @@ import {
   resolveDocxListIndent,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
   buildParagraphBlocksFromSegments,
@@ -114,7 +115,11 @@ function parseRunItems(
     segments.push({ kind: "runs", runs: next });
     return next;
   };
-  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), ["w:r", "m:oMath"])) {
+  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), [
+    "w:r",
+    "m:oMath",
+    "w:ruby",
+  ])) {
     if (node.tag === "m:oMath") {
       const text = formatOmmlToPlainText(parseOmmlMath(node.full)).trim();
       if (text && ctx.runBudget.tryConsumeRun()) {
@@ -122,7 +127,8 @@ function parseRunItems(
       }
       continue;
     }
-    const rPrXml = matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "";
+    const runXml = rubyRunXml(node);
+    const rPrXml = matchTagBlocks(runXml.split("<w:ruby", 1)[0] ?? "", "w:rPr")[0]?.body ?? "";
     if (resolveToggle(rPrXml, "w:vanish")) continue;
     if (!ctx.runBudget.canConsumeRun()) {
       ctx.runBudget.tryConsumeRun();
@@ -133,7 +139,7 @@ function parseRunItems(
     const hasShape = pushRunMediaAndShape(node.body, ctx, target);
     const runBodyForText = hasShape
       ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
-      : node.body;
+      : runXml;
     parseSingleRunBody(
       runBodyForText,
       style,
@@ -329,7 +335,8 @@ export async function parseDocxArchive(
     charts,
     warnings: sharedWarnings,
   };
-  const rawBodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
+  const selected = stripAlternateContentFallbacks(docXml);
+  const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");

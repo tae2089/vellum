@@ -31,6 +31,7 @@ import {
   type PptxShapeBudget,
   resolveCachedThemeColors,
 } from "./pptx-style-cache.js";
+import { stripPptxAlternateContent } from "./pptx-style-refs.js";
 import { type PptxThemeColors, parseSlideBackgroundRich } from "./pptx-theme.js";
 import type { PptxParsedPresentation, PptxSlide, PptxTextBox } from "./pptx-types.js";
 
@@ -238,14 +239,15 @@ async function parseSingleSlide(params: {
 }): Promise<
   { status: "skip" | "hidden" } | { status: "ok"; slide: PptxSlide; parserPath: "ts" | "wasm" }
 > {
-  const slideXml = await getCachedZipXml(
+  const rawSlide = await getCachedZipXml(
     params.bytes,
     params.entries,
     params.path,
     params.cache.xml,
     params.budget,
   );
-  if (!slideXml) return { status: "skip" };
+  if (!rawSlide) return { status: "skip" };
+  const slideXml = stripPptxAlternateContent(rawSlide);
   if (isSlideHidden(slideXml)) return { status: "hidden" };
   const file = params.path.split("/").pop() ?? "";
   const relsXml = await getCachedZipXml(
