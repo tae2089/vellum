@@ -11,6 +11,12 @@ import {
 } from "./pptx-group.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
 import {
+  consumeShapeBudget,
+  createShapeLevelStyleResolver,
+  type PptxParseStats,
+  type PptxShapeBudget,
+} from "./pptx-style-cache.js";
+import {
   type GroupFillContext,
   isPptxNodeHidden,
   parseBlipOpacity,
@@ -31,11 +37,7 @@ export {
 };
 
 import { parsePptxParagraph } from "./pptx-text-parse.js";
-import {
-  type PptxTextStyleCascade,
-  parseBodyPr,
-  resolveInheritedLevelStyle,
-} from "./pptx-text-styles.js";
+import { type PptxTextStyleCascade, parseBodyPr } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type {
   PptxChart,
@@ -158,15 +160,14 @@ function parseShapeBox(
   const autoCounters = new Map<string, number>();
   const autoTypes = new Map<string, string>();
   const fontScale = ownBodyPr.fontScale ?? 1;
-  const getStyle = (lvl: number) =>
-    resolveInheritedLevelStyle(
-      ctx.styleCascade,
-      phRef,
-      lvl,
-      fontRefColor,
-      shapeLstStyleXml,
-      ctx.theme,
-    );
+  const getStyle = createShapeLevelStyleResolver(
+    ctx.styleCascade,
+    phRef,
+    fontRefColor,
+    shapeLstStyleXml,
+    ctx.theme,
+    ctx.parseStats,
+  );
   const paragraphs = txBody
     ? matchTagBlocks(txBody.body, "a:p")
         .map((p) =>
@@ -232,6 +233,8 @@ export interface WalkShapeContext {
   masterBoxes?: PlaceholderBoxMap;
   styleCascade?: PptxTextStyleCascade;
   skipPlaceholders?: boolean;
+  shapeBudget?: PptxShapeBudget;
+  parseStats?: PptxParseStats;
 }
 
 export interface SlideElements {
@@ -336,6 +339,8 @@ function walkNode(
 ): void {
   assertOfficeXmlDepth(depth);
   if (isPptxNodeHidden(body)) return;
+  if (tag === "p:sp" && ctx.skipPlaceholders && extractPlaceholderRef(body)) return;
+  consumeShapeBudget(ctx.shapeBudget, 1);
   if (tag === "p:grpSp") {
     const grpNodes = matchBalancedTags(body, GRP_SCAN_TAGS);
     const grpSpPr = grpNodes.find((n) => n.tag === "p:grpSpPr")?.body ?? "";
@@ -347,7 +352,6 @@ function walkNode(
       }
     }
   } else if (tag === "p:sp") {
-    if (ctx.skipPlaceholders && extractPlaceholderRef(body)) return;
     const tb = parseShapeBox(body, ctx, group, groupFill);
     if (tb) {
       out.textBoxes.push(tb);
