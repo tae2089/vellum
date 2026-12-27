@@ -253,6 +253,11 @@ export interface VellumUiMessages {
   bulkRedactionConfirmTitle: string;
   /** {count} is the number of matches and {pages} is the number of affected pages. */
   bulkRedactionConfirmMessage: string;
+  xfdfFilterExportConfirmTitle: string;
+  /** {scope}, {visibleCount}, {visibleReplies}, {exportCount}, and {exportReplies} contain no author or body text. */
+  xfdfFilterExportConfirmMessage: string;
+  xfdfExportScopeAll: string;
+  xfdfExportScopeSelected: string;
   confirmAction: string;
   annotationLimitExceeded: string;
   sigYes: string;

@@ -237,6 +237,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             permissions: props.permissions,
             redacting: props.redacting,
             annotationsSupported,
+            xfdfExportSupported: doc.mimeType === "application/pdf",
             messages,
             onSelectTool: props.onSelectTool,
             onStampPresetChange: props.onStampPresetChange,

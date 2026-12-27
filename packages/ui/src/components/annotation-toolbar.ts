@@ -24,6 +24,8 @@ export interface AnnotationToolbarProps {
   canEditAll?: boolean;
   redacting: boolean;
   annotationsSupported?: boolean;
+  /** Whether the active document format supports XFDF export (e.g. PDF). Defaults to annotationsSupported. */
+  xfdfExportSupported?: boolean;
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
   onStampPresetChange: (preset: StampPreset) => void;
@@ -119,6 +121,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
     canEditAll = true,
     messages,
   } = props;
+  const exportXfdfSupported = props.xfdfExportSupported ?? annotationsSupported;
   const disableGlobalEdits = !annotationsSupported || !canEditAll;
   return html`
     <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-label="Annotation toolbar">
@@ -201,7 +204,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
         <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
           ${messages.deleteAnnotation}
         </button>
-        <button data-action="export-xfdf" ?disabled=${props.permissions?.canCopy === false} @click=${(event: MouseEvent) => props.onExportXfdf(event.currentTarget as HTMLButtonElement)}>
+        <button data-action="export-xfdf" ?disabled=${!exportXfdfSupported || props.permissions?.canCopy === false} @click=${(event: MouseEvent) => props.onExportXfdf(event.currentTarget as HTMLButtonElement)}>
           ${messages.exportXfdf}
         </button>
         <button data-action="import-xfdf" ?disabled=${disableGlobalEdits} @click=${props.onImportXfdfClick}>

@@ -10,6 +10,11 @@ import { requestActionConfirmation } from "../components/action-confirmation.js"
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { canApplyRedactions, redactionSnapshot } from "./annotation-access.js";
+import {
+  buildXfdfExportScope,
+  formatXfdfExportScopeMessage,
+  hasActiveReviewFilters,
+} from "./annotation-filter.js";
 import { dispatchOperationError } from "./load-failure.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
@@ -87,7 +92,10 @@ export class ViewerExports implements ReactiveController {
     const root = host.shadowRoot;
     const doc = props.viewerState.document;
     if (!root || !doc || this.pending || trigger.disabled || !canExport(host, action)) return;
-    if (doc.mimeType !== "application/pdf") return send(false);
+    if (doc.mimeType !== "application/pdf") {
+      if (action === "xfdf") return;
+      return send(false);
+    }
     const engine = host.getEngine();
     const epoch = host.getLoadEpoch();
     const controller = new AbortController();
@@ -114,21 +122,51 @@ export class ViewerExports implements ReactiveController {
       const annotations = await engine.listAnnotations();
       const marks = annotations.filter((a) => a.kind.type === "redact" && !a.kind.applied);
       if (!unchanged()) return;
-      if (!marks.length) return send(annotations.length > 0);
-      if (!notifyPendingRedactions(host, marks, action) || !unchanged()) return;
-      await this.review({
+      const reviewed = await this.maybeReviewRedactions({
         props,
         action,
         trigger,
         marks,
+        annotations,
         signal: controller.signal,
         current,
         unchanged,
-        send: () => send(annotations.length > marks.length),
       });
+      if (!reviewed) return;
+      if (action === "xfdf") {
+        const ok = await this.confirmXfdfScope({
+          props,
+          annotations: reviewed.annotations,
+          trigger,
+          signal: controller.signal,
+          current,
+          setGuard: (guard) => {
+            this.pending = { controller, current: guard };
+          },
+        });
+        if (!ok) return;
+      }
+      send(reviewed.annotations.length > reviewed.excludedPending);
     } finally {
       this.pending = undefined;
     }
+  }
+
+  private async maybeReviewRedactions(args: {
+    props: ViewerShellProps;
+    action: PendingRedactionExportKind;
+    trigger: HTMLButtonElement;
+    marks: Annotation[];
+    annotations: Annotation[];
+    signal: AbortSignal;
+    current: () => boolean;
+    unchanged: () => boolean;
+  }): Promise<{ annotations: Annotation[]; excludedPending: number } | null> {
+    if (!args.marks.length) return { annotations: args.annotations, excludedPending: 0 };
+    if (!notifyPendingRedactions(this.host, args.marks, args.action) || !args.unchanged()) {
+      return null;
+    }
+    return this.review(args);
   }
 
   private async review({
@@ -136,23 +174,23 @@ export class ViewerExports implements ReactiveController {
     action,
     trigger,
     marks,
+    annotations,
     signal,
     current,
     unchanged,
-    send,
   }: {
     props: ViewerShellProps;
     action: PendingRedactionExportKind;
     trigger: HTMLButtonElement;
     marks: Annotation[];
+    annotations: Annotation[];
     signal: AbortSignal;
     current: () => boolean;
     unchanged: () => boolean;
-    send: () => void;
-  }) {
+  }): Promise<{ annotations: Annotation[]; excludedPending: number } | null> {
     const host = this.host;
     const root = host.shadowRoot;
-    if (!root) return;
+    if (!root) return null;
     const engine = host.getEngine();
     const ui = props.messages;
     const canApply = () =>
@@ -174,15 +212,15 @@ export class ViewerExports implements ReactiveController {
       trigger,
       signal,
     });
-    if (!choice || !unchanged()) return;
+    if (!choice || !unchanged()) return null;
     if (choice === "apply") {
-      if (!canApply()) return;
+      if (!canApply()) return null;
       const onlyOurEdits = redactionSnapshot(engine);
       // applyRedactions reports Worker errors through viewer-error.
       const result = await host.applyRedactions().catch(() => null);
-      if (!result || !current()) return;
+      if (!result || !current()) return null;
       const remaining = await engine.listAnnotations();
-      if (!current()) return;
+      if (!current()) return null;
       if (
         !onlyOurEdits(1 + marks.length) ||
         result.appliedRegions < marks.length ||
@@ -190,8 +228,61 @@ export class ViewerExports implements ReactiveController {
       ) {
         throw new VellumError("ANNOTATION_FAILED", ui.redactionExportStopped);
       }
+      return { annotations: remaining, excludedPending: 0 };
     }
+    return { annotations, excludedPending: marks.length };
+  }
 
-    send();
+  private async confirmXfdfScope({
+    props,
+    annotations,
+    trigger,
+    signal,
+    current,
+    setGuard,
+  }: {
+    props: ViewerShellProps;
+    annotations: Annotation[];
+    trigger: HTMLButtonElement;
+    signal: AbortSignal;
+    current: () => boolean;
+    setGuard: (guard: () => boolean) => void;
+  }): Promise<boolean> {
+    const filter = {
+      filterType: props.annotations.filterType,
+      filterStatus: props.annotations.filterStatus,
+      filterAuthor: props.annotations.filterAuthor,
+    };
+    if (!hasActiveReviewFilters(filter)) return true;
+    const root = this.host.shadowRoot;
+    if (!root) return false;
+    const engine = this.host.getEngine();
+    const revision = engine.getEditRevision();
+    const initialScope = buildXfdfExportScope(annotations, filter);
+    const sameFilter = () =>
+      props.annotations.filterType === filter.filterType &&
+      props.annotations.filterStatus === filter.filterStatus &&
+      props.annotations.filterAuthor === filter.filterAuthor;
+    const stillValid = () =>
+      current() &&
+      engine.getEditRevision() === revision &&
+      !engine.getPendingEdits() &&
+      sameFilter();
+    setGuard(stillValid);
+    const ui = props.messages;
+    const confirmed = await requestActionConfirmation(root, {
+      title: ui.xfdfFilterExportConfirmTitle,
+      message: formatXfdfExportScopeMessage(ui, initialScope),
+      action: ui.exportXfdf,
+      cancel: ui.cancel,
+      escapeHint: ui.a11yDialogEscapeHint,
+      trigger,
+      signal,
+    });
+    if (!confirmed || !stillValid()) return false;
+    const fresh = await engine.listAnnotations();
+    if (!stillValid()) return false;
+    const freshScope = buildXfdfExportScope(fresh, filter);
+    return freshScope.scopeKey === initialScope.scopeKey;
   }
 }

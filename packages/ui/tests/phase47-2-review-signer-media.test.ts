@@ -15,6 +15,7 @@ function collectMarkupText(value: unknown): string {
     if (Array.isArray(items) && typeof tplFn === "function") {
       return items.map((item, idx) => collectMarkupText(tplFn(item, idx))).join("");
     }
+    return dir.values.map(collectMarkupText).join("");
   }
   if (value && typeof value === "object" && "strings" in value && "values" in value) {
     const tpl = value as { strings: TemplateStringsArray; values: unknown[] };
