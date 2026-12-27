@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { assertTiffPhotometricSamples } from "./tiff-bounds.js";
 
 /** Decodes a PackBits byte stream, returning the exact decoded slice (not zero-padded). (#476) */
 export function decodePackBits(src: Uint8Array, maxLen: number): Uint8Array {
@@ -101,9 +102,7 @@ export function validateTiffFormat(
       `Unsupported TIFF PhotometricInterpretation: ${photometric}.`,
     );
   }
-  if (photometric === 5 && samplesPerPixel < 4) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", "CMYK TIFF requires at least 4 samples/pixel.");
-  }
+  assertTiffPhotometricSamples(photometric, samplesPerPixel, bitsPerSample);
   return bitsPerSample;
 }
 
