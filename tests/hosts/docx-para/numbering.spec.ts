@@ -88,3 +88,20 @@ test("DOCX restarts child numbering under bullet and unnumbered parents #2836", 
   expect(markers.slice(0, 10)).toEqual(["•", "1.", "2.", "•", "1.", "2.", "1.", "2.", "1.", "2."]);
   await captureTable(page, info, 2836);
 });
+
+test("DOCX restarted lists also reset their child numbers #2833", async ({ page }, info) => {
+  const numbering =
+    definition(1, level(0, "decimal", "%1.") + level(1, "decimal", "%1.%2")) +
+    instance(1) +
+    instance(2, 1, '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>');
+  const items = [1, 2].flatMap((id) =>
+    [0, 1, 1, 0, 1, 1].map((depth, i) => item(id, depth, `List ${id}, item ${i + 1}`)),
+  );
+  await recordTextPaint(page);
+  await openNumbering(page, numbering, items.join(""));
+  const paint = await readTextPaint(page);
+  const markers = paint.map(({ text }) => text).filter((text) => /^\d+\.\d*$/.test(text));
+  const expected = ["1.", "1.1", "1.2", "2.", "2.1", "2.2"];
+  expect(markers.slice(0, 12)).toEqual([...expected, ...expected]);
+  await captureTable(page, info, 2833);
+});
