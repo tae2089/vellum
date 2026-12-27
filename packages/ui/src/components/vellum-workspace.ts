@@ -159,7 +159,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       const tab = this.ws.getTab(nextTabId);
       const viewer = this.getViewerElement("primary");
       if (!tab || !viewer || !current()) return;
-      await this.primary.restore(viewer, null, tab, nextTabId, this.tabSources, current, true);
+      const sources = this.tabSources;
+      await this.primary.restore(viewer, null, tab, nextTabId, sources, current, true, this.theme);
     });
   }
   protected implAddTab(title?: string, src = ""): WorkspaceTab {
@@ -271,6 +272,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
+    const viewer = event.currentTarget as VellumViewerElement;
+    if (this.ws.updateFileTitle(viewer.getLastLoadedSource())) this.requestUpdate();
     this.tabSources.delete(this.ws.activeTabId);
     this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
