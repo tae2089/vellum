@@ -9,6 +9,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../types.js";
+import { searchOffsets } from "./office-search-widths.js";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -51,11 +52,11 @@ function computeMatchSpanRect(
   if (localStart === 0 && localEnd === span.text.length) {
     return span.rect;
   }
-  const len = Math.max(1, span.text.length);
+  const [start, end] = searchOffsets(span, localStart, localEnd);
   return {
-    left: span.rect.left + (span.rect.width * localStart) / len,
+    left: span.rect.left + span.rect.width * start,
     top: span.rect.top,
-    width: Math.max(0.002, (span.rect.width * (localEnd - localStart)) / len),
+    width: Math.max(0.002, span.rect.width * (end - start)),
     height: span.rect.height,
   };
 }

@@ -4,6 +4,7 @@ import type {
   DocxAlign,
   DocxPageSetup,
   DocxParagraphBorders,
+  DocxRunStyle,
   DocxTableBorders,
   DocxTextDirection,
 } from "./docx-types.js";
@@ -91,6 +92,8 @@ export interface DocxLayoutPage {
   charts?: LayoutChart[];
   footnoteDividerY?: number;
   spans: TextSpan[];
+  /** Serializable run styles for partial search matches across the layout worker boundary. */
+  searchStyles?: Map<TextSpan["rect"], DocxRunStyle>;
   links: PageLink[];
   fullText: string;
 }

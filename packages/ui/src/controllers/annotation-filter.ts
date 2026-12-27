@@ -140,19 +140,23 @@ export function buildXfdfExportScope(
   filterOptions?: FilterAnnotationsOptions,
 ): XfdfExportScopeSummary {
   const filtersActive = hasActiveReviewFilters(filter);
-  const visibleTopLevel = filterAnnotationsList(
+  const visibleCards = filterAnnotationsList(
     annotations,
     filter.filterType,
     filter.filterStatus,
     filter.filterAuthor,
     filterOptions,
   );
-  const visibleIds = new Set(visibleTopLevel.map((a) => a.id));
+  const visibleIds = new Set(visibleCards.map((a) => a.id));
   const roots = threadRoots(annotations);
+  let visibleCount = 0;
   let visibleReplyCount = 0;
   for (const annot of annotations) {
     const root = roots.get(annot.id);
-    if (root && root !== annot.id && visibleIds.has(root)) visibleReplyCount += 1;
+    if (root === undefined || !visibleIds.has(root)) continue;
+    // A detached reply can head a visible card, but remains a reply in XFDF.
+    if (annot.inReplyTo) visibleReplyCount += 1;
+    else visibleCount += 1;
   }
 
   const exportMode = selectedIds ? "selected" : "all";
@@ -173,6 +177,7 @@ export function buildXfdfExportScope(
     exportCount,
     exportReplyCount,
     visibleIds: sortedVisibleIds,
+    visibleCount,
     visibleReplyCount,
     filterType: filter.filterType,
     filterStatus: filter.filterStatus,
@@ -182,7 +187,7 @@ export function buildXfdfExportScope(
   return {
     filtersActive,
     exportMode,
-    visibleCount: visibleTopLevel.length,
+    visibleCount,
     visibleReplyCount,
     exportCount,
     exportReplyCount,

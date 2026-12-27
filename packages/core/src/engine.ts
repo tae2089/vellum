@@ -28,7 +28,7 @@ import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import { validateRegexPattern } from "./regex-limits.js";
-import { checkedSaveOptions } from "./save-options.js";
+import { assertSaveEncryptionSupported, checkedSaveOptions } from "./save-options.js";
 import {
   EngineSignatureContext,
   type SignatureEngineOptions,
@@ -320,6 +320,7 @@ export class VellumEngine {
   saveDocument = async (options?: SaveDocumentOptions): Promise<Uint8Array> => {
     const o = checkedSaveOptions(options);
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
+    assertSaveEncryptionSupported(o, this.state.document?.mimeType === "application/pdf");
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   };
   signDocument = async (options: PdfSignOptions): Promise<PdfSignResult> =>

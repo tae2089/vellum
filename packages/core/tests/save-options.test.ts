@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
+import { HwpWasmDocumentAdapter } from "../src/adapters/hwp-adapter.js";
 import { PdfWasmDocumentAdapter } from "../src/adapters/pdf-wasm-adapter.js";
 import { VellumEngine } from "../src/engine.js";
 import { VellumError } from "../src/errors.js";
@@ -96,4 +98,37 @@ describe("save options (#1159, #1539)", () => {
       target.dispose();
     },
   );
+});
+
+describe("non-PDF encryption requests #2381", () => {
+  const encrypted = { encryption: { userPassword: "test-placeholder" } };
+  it("rejects before any non-PDF adapter can export unencrypted bytes", async () => {
+    const saveDocument = vi.fn(async () => bytes);
+    const adapter: DocumentAdapter = {
+      id: "office",
+      canHandle: () => true,
+      load: async () => ({ ...document, mimeType: "application/vnd.ms-excel" }),
+      renderPage: async () => {},
+      saveDocument,
+      dispose: vi.fn(),
+    };
+    const engine = new VellumEngine({ adapters: [adapter] });
+    await engine.load(bytes);
+    await expect(engine.saveDocument(encrypted)).rejects.toMatchObject({
+      code: "PAGE_OPERATION_FAILED",
+      message: expect.stringMatching(/requires a PDF/),
+    });
+    expect(saveDocument).not.toHaveBeenCalled();
+    await expect(engine.saveDocument()).resolves.toBe(bytes);
+    engine.dispose();
+  });
+  it("rejects direct DOCX and HWP encrypted save requests", async () => {
+    for (const adapter of [new DocxDocumentAdapter(), new HwpWasmDocumentAdapter()]) {
+      await expect(adapter.saveDocument(encrypted)).rejects.toMatchObject({
+        code: "PAGE_OPERATION_FAILED",
+        message: expect.stringMatching(/requires a PDF/),
+      });
+      adapter.dispose();
+    }
+  });
 });

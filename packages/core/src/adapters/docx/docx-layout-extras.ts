@@ -40,6 +40,8 @@ export function pushLineArtifacts(
       width: Math.max(0.002, run.width / page.width),
       height: line.height / page.height,
     };
+    page.searchStyles ??= new Map();
+    page.searchStyles.set(rect, run.style);
     page.spans.push({
       text: run.text,
       rect,

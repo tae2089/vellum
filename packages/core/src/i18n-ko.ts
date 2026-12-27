@@ -249,6 +249,7 @@ export const koMessages: VellumMessages = {
     download: "다운로드",
     encryptTitle: "PDF 암호화 및 저장",
     encryptSave: "암호화 저장",
+    encryptPdfOnly: "암호화 저장은 PDF 문서에서만 사용할 수 있습니다.",
     encryptPasswordRequired: "PDF를 암호화하려면 사용자 또는 소유자 비밀번호를 입력하세요.",
     encryptSaveSuccess: "암호화된 PDF를 저장했습니다.",
     encryptSaveFailed: "암호화된 PDF를 저장하지 못했습니다.",

@@ -158,6 +158,18 @@ export class VellumViewerElement extends ViewerApi {
       setScrollSync,
       setupObserver: (f) => this.setupObserver(f),
     });
+    // Lit replaces the canvas nodes when the Pages tab or sidebar is remounted.
+    if (
+      this.viewerState?.document &&
+      (changed.has("sidebarOpen") || changed.has("sidebarTab") || changed.has("disabledElements"))
+    ) {
+      const { document, rotation } = this.viewerState;
+      const visible =
+        this.sidebarOpen &&
+        this.sidebarTab === "thumbnails" &&
+        !this.disabledElements?.includes("sidebar");
+      void renderer.renderThumbnails(this.renderRoot, visible ? document : null, engine, rotation);
+    }
     const isCurrent = () => loadEpoch === this.loadEpoch;
     syncViewerSignaturePolicy(this, changed, engine, isCurrent, (r) =>
       this.patch({ signatureReport: r }),
