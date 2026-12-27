@@ -25,7 +25,7 @@ export const PACKAGES = Object.freeze([
   ...wrappers.map((name) => ({
     name,
     dir: `packages/${name}`,
-    required: ["dist/index.js", "dist/index.d.ts"],
+    required: ["dist/index.js", "dist/index.d.ts", "dist/workspace.js", "dist/workspace.d.ts"],
   })),
 ]);
 
