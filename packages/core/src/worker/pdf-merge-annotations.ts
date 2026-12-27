@@ -2,6 +2,7 @@ import type { Annotation } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { ensureJournal } from "./annotation-history-journal.js";
 import { toRustAnnotation } from "./annotation-store-codec.js";
+import { isolateMergedThreads } from "./pdf-merge-identity.js";
 import type { ImportedPdfAnnotationEntry } from "./pdfium-annot-import.js";
 import {
   getImportedPdfAnnotations,
@@ -39,6 +40,7 @@ export function appendMergedAnnotations(runtime: PdfiumRuntime, first: number) {
   if (!added.length) return;
   const { core, storeHandle } = runtime.requireStore();
   const journal = ensureJournal(core, storeHandle);
+  isolateMergedThreads(runtime, journal, added, entries);
   const tracker = getImportedPdfAnnotations(storeHandle) ?? {
     entries: new Map(),
     pagesChanged: false,
