@@ -67,7 +67,8 @@ function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors):
   if (sz > 0) out.fontSize = sz / 100;
   const bold = parseXmlBool(getXmlAttr(defRPr.header, "b"));
   if (bold !== undefined) out.bold = bold;
-  if (parseXmlBool(getXmlAttr(defRPr.header, "i"))) out.italic = true;
+  const italic = parseXmlBool(getXmlAttr(defRPr.header, "i"));
+  if (italic !== undefined) out.italic = italic;
   const fill = findDirectXmlChildren(defRPr.body).find((c) => c.tag === "a:solidFill");
   const color = fill ? resolveDrawingColor(fill.body, theme) : null;
   if (color) out.color = color;
