@@ -9,3 +9,10 @@ writeFileSync(
     generate: "client",
   }).js.code,
 );
+writeFileSync(
+  "dist/workspace.js",
+  compile(readFileSync("src/workspace.svelte", "utf8"), {
+    filename: "src/workspace.svelte",
+    generate: "client",
+  }).js.code,
+);
