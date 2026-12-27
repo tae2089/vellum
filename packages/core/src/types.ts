@@ -10,6 +10,17 @@ import type { VellumLocale } from "./i18n.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
 import type { WorkerPdfAConvertResult } from "./worker/worker-client-ops.js";
 
+export type {
+  AnnotationImageFallbackEntry,
+  AnnotationImageFallbackReason,
+  AnnotationImageFallbackWarning,
+  SaveDocumentBufferResult,
+  SaveDocumentOptions,
+  SaveDocumentResult,
+} from "./save-types.js";
+
+import type { SaveDocumentOptions } from "./save-types.js";
+
 export type Rotation = 0 | 90 | 180 | 270;
 
 export interface PageInfo {
@@ -186,19 +197,6 @@ export interface SignatureVerifyOptions {
   minEcKeyBits?: number;
   /** When true, signatures without confirmed revocation status are not marked verified (#987). */
   requireRevocationCheck?: boolean;
-}
-
-export interface SaveDocumentOptions {
-  /** Include SDK annotations (defaults to true when flattening, false otherwise). */
-  includeAnnotations?: boolean;
-  /** Flatten existing PDF annotations and, unless includeAnnotations is false, SDK marks. Does not apply redactions. */
-  flatten?: boolean;
-  encryption?: PdfEncryptionOptions;
-  optimize?: PdfOptimizeOptions;
-  /** Allow saving edits that invalidate existing digital signatures (#593). */
-  allowBreakingSignatures?: boolean;
-  /** Strip document encryption when saving from an unlocked password session (#534). */
-  removeSecurity?: boolean;
 }
 
 export interface X509CertificateInfo {

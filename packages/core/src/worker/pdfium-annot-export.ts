@@ -2,12 +2,11 @@ import { resolveStrokeWidthPt } from "../annotation-stroke.js";
 import type { Annotation, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { checkedSaveOptions } from "../save-options.js";
-import type { PageInfo, SaveDocumentOptions } from "../types.js";
+import type { PageInfo, SaveDocumentBufferResult, SaveDocumentOptions } from "../types.js";
 import type { DecodedRasterImage } from "./pdfium-annot-appearance.js";
 import type { ImportedPdfAnnotationTracker } from "./pdfium-annot-import.js";
 import { setAnnotString, writeAnnotationMetadata } from "./pdfium-annot-metadata.js";
 import {
-  createAnnotationPageObjects,
   type ExtendedAnnotPdfiumModule,
   getAnnotationContents,
   toPdfBox,
@@ -18,6 +17,14 @@ import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
 import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import {
+  appendTrackedAppearance,
+  createTrackedAnnotationObjects,
+  finalizeExportWithImageReport,
+  type ImageFallbackContext,
+  indexPreDecodeFallbacks,
+} from "./stamp-export-tracker.js";
+import { setLastSaveImageFallbackWarning } from "./stamp-image-budget.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
 const FLAT_NORMALDISPLAY = 0;
@@ -110,35 +117,6 @@ function writeInkStrokes(
   }
 }
 
-function appendAppearance(
-  pdfium: ExtendedAnnotPdfiumModule,
-  docHandle: number,
-  page: number,
-  annot: number,
-  pageInfo: PageInfo,
-  annotation: Annotation,
-  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
-): void {
-  if (typeof pdfium._FPDFAnnot_AppendObject === "function") {
-    const objects = createAnnotationPageObjects(
-      pdfium,
-      docHandle,
-      page,
-      pageInfo,
-      annotation,
-      decodedImages,
-      "annotation",
-    );
-    for (const [index, obj] of objects.entries()) {
-      if (!pdfium._FPDFAnnot_AppendObject(annot, obj) && annotation.kind.type === "ink") {
-        // Only objects successfully appended so far are owned by the PDF.
-        for (let i = index; i < objects.length; i++) pdfium._FPDFPageObj_Destroy(objects[i]);
-        throw inkError();
-      }
-    }
-  }
-}
-
 function writeShapeStyle(
   pdfium: ExtendedAnnotPdfiumModule,
   annot: number,
@@ -172,6 +150,7 @@ function writeAnnotationOnPage(
   pageInfo: PageInfo,
   annotation: Annotation,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
+  fallbackOut?: ImageFallbackContext,
 ): void {
   const annot = pdfium._FPDFPage_CreateAnnot(page, mapSubtype(annotation.kind.type));
   if (!annot) {
@@ -228,7 +207,16 @@ function writeAnnotationOnPage(
       writeInkStrokes(pdfium, page, annot, pageInfo, annotation);
     }
 
-    appendAppearance(pdfium, docHandle, page, annot, pageInfo, annotation, decodedImages);
+    appendTrackedAppearance(
+      pdfium,
+      docHandle,
+      page,
+      annot,
+      pageInfo,
+      annotation,
+      decodedImages,
+      fallbackOut,
+    );
   } finally {
     pdfium._FPDFPage_CloseAnnot(annot);
   }
@@ -254,6 +242,7 @@ function applyPageExport(
   flatten: boolean,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   replacedAnnotations?: ImportedPdfAnnotationTracker | null,
+  fallbackOut?: ImageFallbackContext,
 ): void {
   // Skip unapplied redaction annotations so they neither crash export nor look applied (#293).
   const exportableAnnots = pageAnnots.filter((a) => a.kind.type !== "redact");
@@ -275,20 +264,22 @@ function applyPageExport(
       pdfium._FPDFPage_Flatten(page, FLAT_NORMALDISPLAY);
       for (const annot of exportableAnnots) {
         mapSubtype(annot.kind.type);
-        for (const obj of createAnnotationPageObjects(
+        for (const obj of createTrackedAnnotationObjects(
           pdfium,
           tempDoc,
           page,
           pageInfo,
           annot,
           decodedImages,
+          "page",
+          fallbackOut,
         )) {
           pdfium._FPDFPage_InsertObject(page, obj);
         }
       }
     } else {
       for (const annot of exportableAnnots) {
-        writeAnnotationOnPage(pdfium, tempDoc, page, pageInfo, annot, decodedImages);
+        writeAnnotationOnPage(pdfium, tempDoc, page, pageInfo, annot, decodedImages, fallbackOut);
       }
     }
     if (!pdfium._FPDFPage_GenerateContent(page)) {
@@ -302,7 +293,7 @@ function applyPageExport(
   }
 }
 
-export function bakeAnnotationsAndSave(
+export function bakeAnnotationsAndSaveWithReport(
   pdfium: PdfiumModule,
   docHandle: number,
   pages: PageInfo[],
@@ -311,14 +302,22 @@ export function bakeAnnotationsAndSave(
   password?: string,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   replacedAnnotations?: ImportedPdfAnnotationTracker | null,
-): ArrayBuffer {
+): SaveDocumentBufferResult {
   const options = checkedSaveOptions(requested);
   if (!options?.includeAnnotations && !options?.flatten) {
-    return savePdfDocument(pdfium, docHandle);
+    setLastSaveImageFallbackWarning(null);
+    return {
+      pdfBytes: savePdfDocument(pdfium, docHandle),
+      imageFallbackWarning: null,
+      deduplicatedImageCount: 0,
+    };
   }
-
+  const fallbackOut: ImageFallbackContext = {
+    entries: [],
+    preDecode: indexPreDecodeFallbacks(decodedImages),
+  };
   const baseBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
-  return withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
+  const rawSaved = withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
     const bufPtr = bytes(baseBytes, "temp export PDF");
     const passPtr = password ? utf8(password, "temp export PDF password") : 0;
     const tempDoc = pdfium._FPDF_LoadMemDocument(bufPtr, baseBytes.byteLength, passPtr);
@@ -341,6 +340,7 @@ export function bakeAnnotationsAndSave(
           Boolean(options.flatten),
           decodedImages,
           replacedAnnotations,
+          fallbackOut,
         );
       }
       const saved = savePdfDocument(pdfium, tempDoc);
@@ -359,4 +359,33 @@ export function bakeAnnotationsAndSave(
       pdfium._FPDF_CloseDocument(tempDoc);
     }
   });
+  return finalizeExportWithImageReport(
+    rawSaved,
+    annotations,
+    options,
+    decodedImages,
+    fallbackOut.entries,
+  );
+}
+
+export function bakeAnnotationsAndSave(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: PageInfo[],
+  annotations: Annotation[],
+  requested?: SaveDocumentOptions,
+  password?: string,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
+  replacedAnnotations?: ImportedPdfAnnotationTracker | null,
+): ArrayBuffer {
+  return bakeAnnotationsAndSaveWithReport(
+    pdfium,
+    docHandle,
+    pages,
+    annotations,
+    requested,
+    password,
+    decodedImages,
+    replacedAnnotations,
+  ).pdfBytes;
 }
