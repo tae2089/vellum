@@ -15,7 +15,9 @@ const CHOSUNG = [
   "ㅍ",
   "ㅎ",
 ];
-const KOREAN_DIGITS = ["", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];
+const KOREAN_DIGITS = ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];
+const KOREAN_NATIVE_ONES = ["", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉"];
+const KOREAN_NATIVE_TENS = ["", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"];
 const HANJA_DIGITS = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 const HANJA_TENS = ["", "十", "百", "千"];
 const HEAVENLY_STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
@@ -103,7 +105,12 @@ function toKoreanSino(num: number): string {
   const tens = Math.floor(num / 10);
   const ones = num % 10;
   const tensPart = tens === 0 ? "" : tens === 1 ? "십" : `${KOREAN_DIGITS[tens] ?? ""}십`;
-  return `${tensPart}${KOREAN_DIGITS[ones] ?? ""}`;
+  return `${tensPart}${ones ? (KOREAN_DIGITS[ones] ?? "") : ""}`;
+}
+
+function toKoreanLegal(num: number): string {
+  if (!Number.isInteger(num) || num <= 0 || num >= 100) return String(num);
+  return `${KOREAN_NATIVE_TENS[Math.floor(num / 10)] ?? ""}${KOREAN_NATIVE_ONES[num % 10] ?? ""}`;
 }
 
 function formatFromTable(value: number, table: string[]): string {
@@ -203,9 +210,11 @@ function formatNumValueRaw(value: number, numFmt: string, warnings?: string[]): 
     case "chosung":
       return formatFromTable(value, CHOSUNG);
     case "koreanCounting":
-    case "koreanLegal":
-    case "koreanDigital":
       return toKoreanSino(value);
+    case "koreanLegal":
+      return toKoreanLegal(value);
+    case "koreanDigital":
+      return String(value).replace(/[0-9]/g, (digit) => KOREAN_DIGITS[Number(digit)] ?? digit);
     case "decimalEnclosedCircle":
     case "circledNumber":
       return formatFromTable(value, CIRCLED);
