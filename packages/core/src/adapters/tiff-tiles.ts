@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { TiffPageDescriptor } from "./tiff-adapter.js";
+import { assertTiffDescriptorBounds, computeTiffExpectedBytes } from "./tiff-bounds.js";
 import { decodeCcittGroup3, decodeCcittGroup4, reverseBitOrderBytes } from "./tiff-ccitt.js";
 import { decodePackBits, decodeTiffSamplesToRgba } from "./tiff-decoder.js";
 import { inflateTiffDeflate } from "./tiff-deflate.js";
@@ -131,9 +132,7 @@ function finalizeDecodedRaw(
 }
 
 function expectedBytesFor(desc: TiffPageDescriptor, width: number, height: number): number {
-  return desc.bitsPerSample === 1
-    ? Math.ceil(width / 8) * height
-    : width * height * desc.samplesPerPixel * Math.max(1, Math.ceil(desc.bitsPerSample / 8));
+  return computeTiffExpectedBytes(width, height, desc.samplesPerPixel, desc.bitsPerSample);
 }
 
 function mergeDecodedStrips(
@@ -154,7 +153,9 @@ function mergeDecodedStrips(
     const rowIdx = isPlanar ? i % stripsPerPlane : i;
     const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - rowIdx * rowsPerStrip));
     const fullExp = expectedBytesFor(desc, desc.width, stripH);
-    const stripExp = isPlanar ? Math.ceil(fullExp / desc.samplesPerPixel) : fullExp;
+    const stripExp = isPlanar
+      ? computeTiffExpectedBytes(desc.width, stripH, 1, desc.bitsPerSample)
+      : fullExp;
     const decoded = decodeFn(chunk, stripH, Math.min(remaining, stripExp));
     const copyLen = Math.min(decoded.byteLength, remaining);
     merged.set(decoded.subarray(0, copyLen), cursor);
@@ -213,6 +214,7 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
   if (desc.unsupportedReason) {
     throw new VellumError("UNSUPPORTED_FORMAT", desc.unsupportedReason);
   }
+  assertTiffDescriptorBounds(desc);
   const chunks = sliceChunks(bytes, desc.offsets, desc.counts);
   if (desc.tileWidth && desc.tileLength) {
     const tw = desc.tileWidth;
@@ -220,7 +222,7 @@ export function decodeTiffRgbaSync(bytes: Uint8Array, desc: TiffPageDescriptor):
     const tilesAcross = Math.ceil(desc.width / tw);
     const tilesPerPlane = tilesAcross * Math.ceil(desc.height / th);
     const tileExp = expectedBytesFor(desc, tw, th);
-    const planeExp = Math.ceil(tileExp / desc.samplesPerPixel);
+    const planeExp = computeTiffExpectedBytes(tw, th, 1, desc.bitsPerSample);
     const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
     for (let t = 0; t < tilesPerPlane; t++) {
       const raw = decodeSingleTileSync(chunks, desc, t, tilesPerPlane, tw, th, tileExp, planeExp);
@@ -289,7 +291,7 @@ async function decodeDeflateTiles(
   const tilesAcross = Math.ceil(desc.width / tw);
   const tilesPerPlane = tilesAcross * Math.ceil(desc.height / th);
   const tileExp = expectedBytesFor(desc, tw, th);
-  const planeExp = Math.ceil(tileExp / desc.samplesPerPixel);
+  const planeExp = computeTiffExpectedBytes(tw, th, 1, desc.bitsPerSample);
   const pageRgba = new Uint8ClampedArray(desc.width * desc.height * 4);
   for (let t = 0; t < tilesPerPlane; t++) {
     const raw = await decodeSingleTileAsync(
@@ -335,7 +337,9 @@ async function decodeDeflateStrips(
     const rowIdx = isPlanar ? i % stripsPerPlane : i;
     const stripH = Math.min(rowsPerStrip, Math.max(1, desc.height - rowIdx * rowsPerStrip));
     const fullExp = expectedBytesFor(desc, desc.width, stripH);
-    const stripExp = isPlanar ? Math.ceil(fullExp / desc.samplesPerPixel) : fullExp;
+    const stripExp = isPlanar
+      ? computeTiffExpectedBytes(desc.width, stripH, 1, desc.bitsPerSample)
+      : fullExp;
     const decoded = await decodeChunkAsync(
       chunk,
       desc.compression,
@@ -365,6 +369,7 @@ export async function decodeTiffRgbaAsync(
   if (desc.compression !== 8 && desc.compression !== 32946) {
     return decodeTiffRgbaSync(bytes, desc);
   }
+  assertTiffDescriptorBounds(desc);
   const chunks = sliceChunks(bytes, desc.offsets, desc.counts);
   if (desc.tileWidth && desc.tileLength) {
     return decodeDeflateTiles(chunks, desc, desc.tileWidth, desc.tileLength);
