@@ -4,11 +4,13 @@ import { binding } from "./binding.mjs";
 import { renderFiles, syncFiles } from "./files.mjs";
 import { react } from "./framework.mjs";
 import { litApi, litEntry, litProperties } from "./lit.mjs";
+import { svelte } from "./svelte.mjs";
 import { validateContract } from "./validate.mjs";
 import { vue } from "./vue.mjs";
 
 validateContract();
 const outputs = {
+  ...svelte(components[0]),
   ...angular(components[0]),
   ...vue(components[0]),
   "packages/react/src/index.ts": react(components[0]),

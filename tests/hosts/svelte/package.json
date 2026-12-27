@@ -1,0 +1,12 @@
+{
+  "name": "@vellum/host-svelte",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "svelte": "^5.40.0",
+    "@vellum/svelte": "workspace:*"
+  }
+}
