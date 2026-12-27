@@ -6,10 +6,13 @@ export interface SelectionPart {
   text: string;
 }
 
-type Cell = NonNullable<TextSpan["cell"]>;
+type Cell = { sheetIndex: number | string; row: number; column: number };
 
-function cellOf({ span }: SelectionPart): Cell | undefined {
-  const cell = span.cell;
+function cellOf({ span, pageIndex }: SelectionPart): Cell | undefined {
+  const table = span.tableCell;
+  const cell = table
+    ? { sheetIndex: `${pageIndex}:${table.tableIndex}`, row: table.row, column: table.column }
+    : span.cell;
   if (!cell) return;
   const { row, column } = cell;
   if (!Number.isInteger(row) || row < 0 || row >= 1_048_576) return;
@@ -28,8 +31,8 @@ function tsvField(text: string): string {
   return /["\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-function leftmostColumns(parts: readonly SelectionPart[]): Map<number, number> {
-  const firstColumns = new Map<number, number>();
+function leftmostColumns(parts: readonly SelectionPart[]): Map<Cell["sheetIndex"], number> {
+  const firstColumns = new Map<Cell["sheetIndex"], number>();
   for (const part of parts) {
     const cell = cellOf(part);
     if (!part.text || !cell) continue;
@@ -77,7 +80,12 @@ export function formatSelection(parts: readonly SelectionPart[]): string {
     if (!part.text) continue;
     const cell = cellOf(part);
     const prior = previous?.pageIndex === part.pageIndex ? cellOf(previous) : undefined;
-    if (cell && prior?.row === cell.row && cell.column === prior.column) {
+    if (
+      cell &&
+      prior?.sheetIndex === cell.sheetIndex &&
+      prior.row === cell.row &&
+      cell.column === prior.column
+    ) {
       field += part.text;
       continue;
     }

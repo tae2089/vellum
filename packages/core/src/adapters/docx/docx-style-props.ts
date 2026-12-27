@@ -118,6 +118,11 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
   const u = parseUnderlineDetails(rPrXml);
   const strike = parseFlag(rPrXml, "w:strike");
   const doubleStrike = parseFlag(rPrXml, "w:dstrike");
+  const effects: Partial<DocxStyleDef> = {};
+  for (const flag of ["emboss", "imprint", "shadow"] as const) {
+    const value = parseFlag(rPrXml, `w:${flag}`);
+    if (value !== undefined) effects[flag] = value;
+  }
   const outline = parseFlag(rPrXml, "w:outline");
   const hlRaw = getXmlAttr(
     matchTagBlocks(rPrXml, "w:highlight")[0]?.header ?? "",
@@ -127,6 +132,7 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
   const shading = parseShadingFill(rPrXml);
   return {
     ...u,
+    ...effects,
     ...(strike !== undefined ? { strike } : {}),
     ...(doubleStrike !== undefined ? { doubleStrike } : {}),
     ...(outline !== undefined ? { outline } : {}),
@@ -159,6 +165,9 @@ export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Par
     strike: e.strike ?? Boolean(s?.strike),
     highlight: e.highlight ?? s?.highlight ?? null,
   };
+  for (const flag of ["emboss", "imprint", "shadow"] as const) {
+    if (e[flag] ?? s?.[flag]) out[flag] = true;
+  }
   if (doubleStrike) out.doubleStrike = true;
   if (underlineStyle) out.underlineStyle = underlineStyle;
   if (underlineColor) out.underlineColor = underlineColor;
@@ -238,6 +247,7 @@ export function parseParaFlowFlags(
 }
 
 export interface ParagraphMeta {
+  bidi?: boolean;
   headingLevel: number | null;
   align: DocxParagraph["align"];
   styleId?: string;

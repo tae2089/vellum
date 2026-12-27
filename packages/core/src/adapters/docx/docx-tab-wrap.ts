@@ -159,6 +159,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     last &&
     Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
     last.style === run.style &&
+    last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
@@ -171,6 +172,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
       x: st.cursorX,
       width,
       style: run.style,
+      ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
@@ -240,7 +242,7 @@ function advanceTab(
   nextRunIdx: number,
   nextOffset: number,
 ): void {
-  const stop = findNextTabStop(st, tabs, lineStartOffset + st.cursorX + 0.5);
+  const stop = run.resolvedTab ?? findNextTabStop(st, tabs, lineStartOffset + st.cursorX + 0.5);
   if (!stop) {
     st.cursorX += run.style.fontSize * 1.6;
     return;
@@ -313,7 +315,11 @@ export function layoutTabbedParagraphLines(
   lineSpacing?: DocxLineSpacing,
   metrics?: DocxTabLayoutMetrics,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
-  if (!runs.some((r) => r.text.includes("\t")) || tabs.length === 0) return null;
+  if (
+    !runs.some((r) => r.text.includes("\t")) ||
+    (tabs.length === 0 && !runs.some((r) => r.resolvedTab))
+  )
+    return null;
   if (runs.some((r) => r.text.includes("\n"))) return null;
   const sortedTabs = ensureSortedTabs(tabs);
   const st: TabWrapState = {
