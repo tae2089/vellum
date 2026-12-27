@@ -160,7 +160,6 @@ function parseWorksheet(
   const hiddenCells = new Map<string, XlsxCell>();
   const rowHeights = new Map<number, number>();
   const rowStyles = new Map<number, XlsxBandStyle>();
-  const hiddenRows = new Set<number>();
   const mergeRes = parseSheetMerges(xml, name);
   let { merges, maxRow, maxCol } = mergeRes;
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
@@ -169,8 +168,6 @@ function parseWorksheet(
     const parsedR = Number.parseInt(getXmlAttr(rowBlock.header, "r") ?? "", 10);
     const rowIdx = Number.isFinite(parsedR) && parsedR > 0 ? parsedR - 1 : nextRow;
     if (isTruthyXmlAttr(getXmlAttr(rowBlock.header, "hidden"))) {
-      hiddenSummary.hiddenRowCount += 1;
-      hiddenRows.add(rowIdx);
       nextRow = rowIdx + 1;
       continue;
     }
@@ -205,7 +202,6 @@ function parseWorksheet(
     colWidths: colMeta.widths,
     ...(rowHeights.size > 0 ? { rowHeights } : {}),
     ...(rowStyles.size > 0 ? { rowStyles } : {}),
-    ...(hiddenRows.size > 0 ? { hiddenRows } : {}),
     ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
     ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
     ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
