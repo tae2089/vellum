@@ -47,6 +47,7 @@ export function cellPaint(xml: string, theme: PptxThemeColors, rels?: ReadonlyMa
   // Keep line colors and gradients out of the cell background.
   const fill = matchBalancedTags(xml, [
     ...Object.values(edges),
+    "a:noFill",
     "a:solidFill",
     "a:gradFill",
     "a:blipFill",
@@ -57,6 +58,7 @@ export function cellPaint(xml: string, theme: PptxThemeColors, rels?: ReadonlyMa
     fill?.tag === "a:blipFill" ? parseBlipFillImagePath(fill.full, rels) : undefined;
   const first = borders.left ?? borders.right ?? borders.top ?? borders.bottom;
   return {
+    ...(fill?.tag === "a:noFill" ? { noFill: true } : {}),
     ...(fillColor ? { fillColor } : {}),
     ...(fillGradient ? { fillGradient } : {}),
     ...(fillImagePath ? { fillImagePath } : {}),
