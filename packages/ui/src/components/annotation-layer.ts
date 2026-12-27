@@ -5,6 +5,7 @@ import {
   isSafeAnnotationImageDataUrl,
   layoutFreeText,
   type Rotation,
+  resolveStrokeWidthPt,
   type VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
@@ -16,7 +17,7 @@ import {
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
-import { markupLine } from "../controllers/annotation-geometry.js";
+import { draftInkWidth, markupLine } from "../controllers/annotation-geometry.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
   editByClick,
@@ -46,6 +47,7 @@ export interface AnnotationLayerProps {
     point: AnnotationPoint,
     pressure: number | undefined,
     pointerId: number,
+    pointerType: string,
   ) => boolean | undefined;
   onPointerMove: (point: AnnotationPoint, pressure: number | undefined, pointerId: number) => void;
   onPointerEnd: (cancelled: boolean, pointerId: number) => void;
@@ -67,20 +69,58 @@ function pointerToNormalized(event: PointerEvent): AnnotationPoint {
   };
 }
 
+function renderInk(
+  props: AnnotationLayerProps,
+  strokes: AnnotationPoint[][],
+  strokeWidth: number,
+  color: string,
+  mark?: { id: string; selectedClass: string; select: (event: Event) => void },
+) {
+  const { rotation, pageWidth, pageHeight, zoom = 1 } = props;
+  const swapped = rotation === 90 || rotation === 270;
+  // Match the displayed page's aspect ratio so a tap stays round at every zoom.
+  const width = Math.max(1, Math.round((swapped ? pageHeight : pageWidth) * zoom));
+  const height = Math.max(1, Math.round((swapped ? pageWidth : pageHeight) * zoom));
+  const diameter = resolveStrokeWidthPt(strokeWidth, pageWidth) * zoom;
+  return html`
+    <svg
+      class="annot-svg ${mark?.selectedClass ?? ""}"
+      viewBox=${`0 0 ${width} ${height}`}
+      data-annot-id=${mark?.id ?? nothing}
+      data-annot-type=${mark ? "ink" : nothing}
+    >
+      ${strokes.map((stroke) => {
+        if (!stroke.length) return nothing;
+        if (stroke.length === 1) {
+          const p = toDisplayPoint(stroke[0], rotation);
+          return svg`<circle cx=${p.x * width} cy=${p.y * height} r=${diameter / 2}
+            fill=${color} pointer-events=${mark ? "fill" : "none"} cursor="pointer"
+            @click=${mark?.select ?? nothing} />`;
+        }
+        const points = stroke
+          .map((point) => {
+            const p = toDisplayPoint(point, rotation);
+            return `${(p.x * width).toFixed(2)},${(p.y * height).toFixed(2)}`;
+          })
+          .join(" ");
+        return svg`<polyline points=${points} fill="none" stroke=${color}
+          stroke-width=${diameter} stroke-linecap="round" stroke-linejoin="round"
+          @click=${mark?.select ?? nothing} />`;
+      })}
+    </svg>
+  `;
+}
+
 function renderAnnotationItem(
   annot: Annotation,
-  selected: boolean,
-  rotation: Rotation,
-  zoom: number,
-  pageWidth: number,
-  pageHeight: number,
-  onSelect: (id: string) => void,
+  props: AnnotationLayerProps,
 ): TemplateResult | typeof nothing {
+  const { pageWidth, pageHeight, zoom = 1, rotation } = props;
   const selectClick = (event: Event) => {
     event.stopPropagation();
-    onSelect(annot.id);
+    props.onSelectAnnotation(annot.id);
   };
-  const selectedClass = selected ? "selected" : "";
+  const selectedClass = annot.id === props.selectedId ? "selected" : "";
 
   switch (annot.kind.type) {
     case "highlight": {
@@ -172,34 +212,11 @@ function renderAnnotationItem(
       `;
     }
     case "ink": {
-      const strokeWidth = Math.max(0.4, annot.kind.strokeWidth * 100);
-      return html`
-        <svg
-          class="annot-svg ${selectedClass}"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          data-annot-id=${annot.id}
-          data-annot-type="ink"
-        >
-          ${annot.kind.strokes.map((stroke) => {
-            const pts = stroke
-              .map((p) => toDisplayPoint(p, rotation))
-              .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
-              .join(" ");
-            return svg`
-              <polyline
-                points=${pts}
-                fill="none"
-                stroke=${toRgba(annot.color)}
-                stroke-width=${strokeWidth.toFixed(2)}
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                @click=${selectClick}
-              />
-            `;
-          })}
-        </svg>
-      `;
+      return renderInk(props, annot.kind.strokes, annot.kind.strokeWidth, toRgba(annot.color), {
+        id: annot.id,
+        selectedClass,
+        select: selectClick,
+      });
     }
     case "note": {
       const display = toDisplayRect(annot.rect, rotation);
@@ -257,34 +274,23 @@ function renderAnnotationItem(
   }
 }
 
-function renderDraft(draft: DraftAnnotation, rotation: Rotation): TemplateResult {
+function renderDraft(draft: DraftAnnotation, props: AnnotationLayerProps): TemplateResult {
   if (draft.tool === "ink") {
-    const pts = draft.points
-      .map((p) => toDisplayPoint(p, rotation))
-      .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
-      .join(" ");
-    return html`
-      <svg class="annot-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <polyline
-          points=${pts}
-          fill="none"
-          stroke="rgba(220, 38, 38, 0.9)"
-          stroke-width="0.45"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    `;
+    return renderInk(
+      props,
+      [draft.points],
+      draftInkWidth(draft.pressures),
+      "rgba(220, 38, 38, 0.9)",
+    );
   }
-  const rect = toDisplayRect(rectFromPoints(draft.start, draft.current), rotation);
+  const rect = toDisplayRect(rectFromPoints(draft.start, draft.current), props.rotation);
   const draftClass =
     draft.tool === "highlight" ? "highlight" : draft.tool === "redact" ? "redact" : "";
   return html`<div class="annot-draft ${draftClass}" ${elementStyle(rectStyle(rect))}></div>`;
 }
 
 export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResult {
-  const { pageIndex, annotations, selectedId, tool, rotation, draft } = props;
-  const zoom = props.zoom ?? 1;
+  const { pageIndex, annotations, tool, draft } = props;
   const visibleAnnotations = annotations.filter((annot) => !annot.inReplyTo);
   const isDrawing = tool !== "select";
 
@@ -293,6 +299,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
 
   const onPointerDown = (event: PointerEvent) => {
     if (!isDrawing) return startMove(event, props);
+    if (tool === "ink" && event.button !== 0) return;
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
     const drawing = props.onPointerStart(
@@ -300,6 +307,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       pointerToNormalized(event),
       penPressure(event),
       event.pointerId,
+      event.pointerType,
     );
     // Synthetic pointer events have no native pointer to capture.
     if (drawing && event.isTrusted) target.setPointerCapture?.(event.pointerId);
@@ -332,19 +340,9 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       @pointercancel=${onPointerEnd}
       @lostpointercapture=${onPointerEnd}
     >
-      ${visibleAnnotations.map((annot) =>
-        renderAnnotationItem(
-          annot,
-          annot.id === selectedId,
-          rotation,
-          zoom,
-          props.pageWidth,
-          props.pageHeight,
-          (id) => props.onSelectAnnotation(id),
-        ),
-      )}
+      ${visibleAnnotations.map((annot) => renderAnnotationItem(annot, props))}
       ${moveHandle(props)}
-      ${draft && draft.pageIndex === pageIndex ? renderDraft(draft, rotation) : nothing}
+      ${draft && draft.pageIndex === pageIndex ? renderDraft(draft, props) : nothing}
     </div>
   `;
 }

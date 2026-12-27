@@ -164,6 +164,12 @@ export interface PdfiumModule {
   _FPDFAnnot_GetSubtype(annot: number): number;
   _FPDFAnnot_GetRect(annot: number, rectPtr: number): number;
   _FPDFAnnot_SetRect(annot: number, rectPtr: number): number;
+  _FPDFAnnot_SetBorder?: (
+    annot: number,
+    horizontal: number,
+    vertical: number,
+    width: number,
+  ) => number;
   _FPDFAnnot_SetColor(
     annot: number,
     type: number,

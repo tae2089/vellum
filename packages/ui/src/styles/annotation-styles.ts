@@ -83,7 +83,7 @@ export const annotationStyles = css`
     cursor: pointer;
   }
 
-  .annot-svg.selected polyline {
+  .annot-svg.selected :is(polyline, circle) {
     filter: drop-shadow(0 0 2px #2563eb);
   }
 

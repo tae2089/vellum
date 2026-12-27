@@ -41,6 +41,7 @@ export {
   isSafeAnnotationImageDataUrl,
   MAX_ANNOTATION_IMAGE_DATA_URL_LEN,
 } from "./annotation-image.js";
+export { resolveStrokeWidthPt } from "./annotation-stroke.js";
 export { layoutFreeText } from "./annotation-text-layout.js";
 export type {
   Annotation,

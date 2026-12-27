@@ -309,12 +309,12 @@ export class VellumViewerElement extends ViewerOptionsElement {
       (p) => this.emit("page-change", { page: p }),
     );
     const vp = this.renderRoot.querySelector<HTMLElement>(".viewport");
-    if (vp)
-      this.touchGestures.attach(
-        vp,
-        () => this.viewerState?.zoom ?? 1,
-        (z, a) => this.setZoomAnchored(z, a),
-      );
+    const zoom = () => this.viewerState?.zoom ?? 1;
+    this.touchGestures.attach(vp, zoom, this.setZoomAnchored.bind(this), () => {
+      if (!this.annotations.draft?.touchInk) return;
+      this.annotations.draft = null;
+      this.requestUpdate();
+    });
   }
   setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {
     applyZoomWithAnchor({

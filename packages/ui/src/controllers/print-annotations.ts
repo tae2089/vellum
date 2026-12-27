@@ -3,6 +3,7 @@ import {
   isSafeAnnotationImageDataUrl,
   layoutFreeText,
   type Rotation,
+  resolveStrokeWidthPt,
 } from "@vellum/core";
 import { markupLine, toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
 import {
@@ -154,16 +155,24 @@ function drawInkAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
+  scale: number,
 ): void {
   if (annot.kind.type !== "ink") return;
+  const pageWidth = (rotation === 90 || rotation === 270 ? h : w) / scale;
   ctx.strokeStyle = rgba(annot.color);
-  ctx.lineWidth = Math.max(1.5, annot.kind.strokeWidth * w);
+  ctx.lineWidth = resolveStrokeWidthPt(annot.kind.strokeWidth, pageWidth) * scale;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const stroke of annot.kind.strokes) {
-    if (stroke.length < 2) continue;
+    if (!stroke.length) continue;
     ctx.beginPath();
     const p0 = toDisplayPoint(stroke[0], rotation);
+    if (stroke.length === 1) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.arc(p0.x * w, p0.y * h, ctx.lineWidth / 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
     ctx.moveTo(p0.x * w, p0.y * h);
     for (let i = 1; i < stroke.length; i++) {
       const pi = toDisplayPoint(stroke[i], rotation);
@@ -222,7 +231,7 @@ async function drawSingleAnnotation(
       drawRectOrRedact(ctx, annot, w, h, rotation);
       return true;
     case "ink":
-      drawInkAnnotation(ctx, annot, w, h, rotation);
+      drawInkAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "arrow":
       drawArrowAnnotation(ctx, annot, w, h, rotation);

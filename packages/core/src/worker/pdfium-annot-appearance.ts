@@ -28,6 +28,8 @@ export interface AppearancePdfiumModule extends PdfiumModule {
     y3: number,
   ) => number;
   _FPDFPath_Close?: (path: number) => number;
+  _FPDFPageObj_SetLineJoin?: (obj: number, join: number) => number;
+  _FPDFPageObj_SetLineCap?: (obj: number, cap: number) => number;
   _FPDFPageObj_SetStrokeColor?: (obj: number, r: number, g: number, b: number, a: number) => number;
   _FPDFPageObj_SetStrokeWidth?: (obj: number, width: number) => number;
   _FPDFPageObj_NewImageObj?: (doc: number) => number;
@@ -161,13 +163,7 @@ export function createImageObjFromRgba(
   }
 }
 
-/** Converts normalized `strokeWidth` (ratio of page width when `0 < w < 1`) into PDF points. */
-export function resolveStrokeWidthPt(strokeWidth: number, pageWidth: number): number {
-  if (strokeWidth > 0 && strokeWidth < 1) {
-    return Math.max(0.5, strokeWidth * Math.max(1, pageWidth));
-  }
-  return Math.max(0.5, strokeWidth);
-}
+export { resolveStrokeWidthPt } from "../annotation-stroke.js";
 
 /** Builds a stroked arrow shaft and geometric arrowhead wings at `end`. */
 export function buildArrowObjects(

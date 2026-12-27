@@ -19,6 +19,7 @@ import {
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
 import { appendFlattenedText } from "./pdfium-flatten-text.js";
 import { appendFlattenedWatermark } from "./pdfium-flatten-watermark.js";
+import { appendInkDot, hasInkDot, roundInkPath } from "./pdfium-ink.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { appendFlattenedStamp } from "./pdfium-stamp.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -193,16 +194,19 @@ function createInkPageObjects(
   const { kind } = annotation;
   if (kind.type !== "ink") return [];
   return collectPageObjects(pdfium, (objs) => {
+    const width = resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width);
+    const hasDot = hasInkDot(annotation);
     for (const stroke of kind.strokes) {
       const pts = stroke.map((pt) => toPdfPoint(pdfium, page, pt, pageInfo));
-      const path = createStrokedPathObj(
-        pdfium,
-        pts,
-        annotation.color,
-        resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
-        false,
-      );
-      if (path) objs.push(path);
+      if (pts.length === 1) {
+        appendInkDot(pdfium, objs, pts[0], width, annotation.color);
+        continue;
+      }
+      const path = createStrokedPathObj(pdfium, pts, annotation.color, width, false);
+      if (path) {
+        objs.push(path);
+        if (hasDot) roundInkPath(pdfium, path);
+      }
     }
   });
 }

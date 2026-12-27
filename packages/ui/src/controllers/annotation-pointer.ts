@@ -25,12 +25,14 @@ export function bindDraftPointer(
       point: AnnotationPoint,
       pressure: number | undefined,
       pointerId: number,
+      pointerType?: string,
     ) {
       if (index !== pageIndex || currentDraft()) return false;
       handlers.onPointerStart(index, point, pressure);
       const draft = currentDraft();
       if (!draft) return false;
       draft.pointerId = pointerId;
+      if (draft.tool === "ink" && pointerType === "touch") draft.touchInk = true;
       return true;
     },
     onPointerMove(point: AnnotationPoint, pressure: number | undefined, pointerId: number) {

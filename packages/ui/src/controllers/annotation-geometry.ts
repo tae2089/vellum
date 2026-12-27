@@ -1,4 +1,5 @@
 import type { AnnotationPoint, AnnotationRect, Rotation } from "@vellum/core";
+import { scaleInkStrokeWidth } from "./touch-gesture-controller.js";
 
 export const MIN_RECT_SIZE = 0.005;
 const MIN_MARKUP_LINE_HEIGHT = 0.018;
@@ -88,7 +89,17 @@ export function rectFromPoints(a: AnnotationPoint, b: AnnotationPoint): Annotati
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-export function boundingRectFromPoints(points: AnnotationPoint[]): AnnotationRect {
+export function draftInkWidth(pressures: readonly number[] = []) {
+  return scaleInkStrokeWidth(0.004, pressures);
+}
+
+export function boundingRectFromPoints(points: AnnotationPoint[], strokeWidth = 0): AnnotationRect {
+  if (points.length === 1) {
+    // Keep the selection box inside the page without moving a dot at its edge.
+    const size = Math.max(MIN_RECT_SIZE, strokeWidth);
+    const origin = (p: number) => Math.min(1 - size, clamp01(p - size / 2));
+    return { x: origin(points[0].x), y: origin(points[0].y), width: size, height: size };
+  }
   let minX = 1;
   let minY = 1;
   let maxX = 0;

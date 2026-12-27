@@ -27,6 +27,7 @@ export class TouchGestureController {
   private viewport: HTMLElement | null = null;
   private startDistance = 0;
   private startZoom = 1;
+  private onPinch?: () => void;
   private getZoom: () => number = () => 1;
   private onZoomChange: ((zoom: number, anchor?: ZoomAnchorPoint) => void) | null = null;
 
@@ -44,7 +45,10 @@ export class TouchGestureController {
     const t2 = e.touches[1];
     const dist = touchDistance(t1, t2);
     const rawZoom = this.startZoom * (dist / this.startDistance);
-    const clamped = Math.min(4, Math.max(0.25, Math.round(rawZoom * 100) / 100));
+    const requested = Math.round(rawZoom * 100) / 100;
+    // A pinch is still a gesture when already at the zoom limit.
+    if (Math.abs(requested - this.startZoom) >= 0.02) this.onPinch?.();
+    const clamped = Math.min(4, Math.max(0.25, requested));
     if (Math.abs(clamped - this.getZoom()) >= 0.02) {
       const rect =
         typeof this.viewport?.getBoundingClientRect === "function"
@@ -66,10 +70,16 @@ export class TouchGestureController {
   };
 
   attach(
-    viewport: HTMLElement,
+    viewport: HTMLElement | null,
     getZoom: () => number,
     onZoomChange: (zoom: number, anchor?: ZoomAnchorPoint) => void,
+    onPinch?: () => void,
   ): void {
+    if (!viewport) {
+      this.detach();
+      return;
+    }
+    this.onPinch = onPinch;
     this.getZoom = getZoom;
     this.onZoomChange = onZoomChange;
     if (this.viewport === viewport) return;
@@ -85,6 +95,7 @@ export class TouchGestureController {
     this.detachListeners();
     this.viewport = null;
     this.onZoomChange = null;
+    this.onPinch = undefined;
     this.startDistance = 0;
   }
 
