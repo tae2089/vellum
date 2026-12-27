@@ -13,6 +13,7 @@ import type {
 } from "../types.js";
 import { decodeXmlEntities } from "../xml-entities.js";
 import { AdapterLoad } from "./adapter-load.js";
+import { applyCanvasRenderSize, resolveCanvasRenderSize } from "./canvas-limits.js";
 import { searchOfficePages } from "./office-search.js";
 import {
   createZipReadBudget,
@@ -211,14 +212,10 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = options.rotation ?? 0;
-    const swapped = rotation === 90 || rotation === 270;
-    const cssWidth = Math.max(1, Math.round((swapped ? PAGE_HEIGHT : PAGE_WIDTH) * options.scale));
-    const cssHeight = Math.max(1, Math.round((swapped ? PAGE_WIDTH : PAGE_HEIGHT) * options.scale));
-
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${cssHeight}px`;
-    canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-    canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+    const renderSize = applyCanvasRenderSize(
+      canvas,
+      resolveCanvasRenderSize(PAGE_WIDTH, PAGE_HEIGHT, options.scale, dpr, rotation, "office"),
+    );
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -228,7 +225,7 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
-    ctx.scale(options.scale * dpr, options.scale * dpr);
+    ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
     ctx.translate(-PAGE_WIDTH / 2, -PAGE_HEIGHT / 2);
     ctx.textBaseline = "top";
 

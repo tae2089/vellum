@@ -14,6 +14,7 @@ import type {
   SearchResult,
 } from "../../types.js";
 import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
+import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
@@ -61,6 +62,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   private embeddedPdfFontBytes: Uint8Array | undefined;
   private disableBrowserFontSubstitution = false;
   private bitmapCache = new OfficeBitmapCache();
+  private documentInfo?: DocumentInfo;
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
     this.fontLoader = fontLoader;
@@ -110,18 +112,23 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         kind: { type: "note", contents: comment.text },
       }));
 
+      const clampedPages = clampDocumentPages(
+        pages.map((p) => ({
+          pageIndex: p.pageIndex,
+          width: p.width,
+          height: p.height,
+          rotation: 0 as const,
+        })),
+        "DOCX",
+      );
+      const mergedWarnings = [...(parsed.warnings ?? []), ...clampedPages.warnings];
       const info: DocumentInfo = {
         title: parsed.title,
         mimeType: DOCX_MIME,
         pageCount: pages.length,
-        pages: pages.map((p) => ({
-          pageIndex: p.pageIndex,
-          width: p.width,
-          height: p.height,
-          rotation: 0,
-        })),
+        pages: clampedPages.pages,
         outline,
-        ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
+        ...(mergedWarnings.length ? { warnings: mergedWarnings } : {}),
       };
       appendFontWarnings(info, fontWarnings);
       // Keep the current document usable until the replacement is fully prepared.
@@ -134,6 +141,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         this.parsed = parsed;
         this.pages = pages;
         this.commentAnnotations = comments;
+        this.documentInfo = info;
       });
       return info;
     } catch (error) {
@@ -164,6 +172,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         familyMap: this.fontFamilyMap,
         disableBrowserFallback: this.disableBrowserFontSubstitution,
       },
+      (warning) => this.recordWarning(warning),
     );
   }
 
@@ -217,6 +226,13 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.clearDocument();
   }
 
+  private recordWarning(warning: string): void {
+    if (!this.documentInfo) return;
+    if (!this.documentInfo.warnings?.includes(warning)) {
+      this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), warning];
+    }
+  }
+
   private clearDocument(): void {
     this.searchPolicy = undefined;
     this.bitmapCache.dispose();
@@ -227,5 +243,6 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.fontFamilyMap = new Map();
     this.embeddedPdfFontBytes = undefined;
     this.disableBrowserFontSubstitution = false;
+    this.documentInfo = undefined;
   }
 }
