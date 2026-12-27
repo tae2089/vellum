@@ -4,6 +4,7 @@ import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { paintPicture } from "../office-picture.js";
+import { drawShape } from "./docx-drawing-shape.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
@@ -216,42 +217,6 @@ function drawHeaderFooter(
     );
   }
 }
-function drawShape(ctx: CanvasRenderingContext2D, shape: DocxLayoutPage["shapes"][number]): void {
-  ctx.save();
-  ctx.beginPath();
-  if (shape.shapeType === "ellipse") {
-    ctx.ellipse(
-      shape.x + shape.width / 2,
-      shape.y + shape.height / 2,
-      shape.width / 2,
-      shape.height / 2,
-      0,
-      0,
-      Math.PI * 2,
-    );
-  } else if (shape.shapeType === "roundRect" && typeof ctx.roundRect === "function") {
-    ctx.roundRect(shape.x, shape.y, shape.width, shape.height, 6);
-  } else {
-    ctx.rect(shape.x, shape.y, shape.width, shape.height);
-  }
-  if (shape.fill) {
-    ctx.fillStyle = shape.fill;
-    ctx.fill();
-  }
-  if (shape.stroke) {
-    ctx.strokeStyle = shape.stroke;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  if (shape.text) {
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "400 10px sans-serif";
-    ctx.textBaseline = "middle";
-    ctx.fillText(shape.text, shape.x + 8, shape.y + shape.height / 2, shape.width - 16);
-  }
-  ctx.restore();
-}
-
 function drawVerticalCellLines(
   ctx: CanvasRenderingContext2D,
   cell: DocxLayoutPage["cells"][number],
@@ -352,6 +317,26 @@ export async function renderDocxPageToCanvas(
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawPageWatermark(ctx, page, doc);
   drawHeaderFooter(ctx, page, doc, totalPages);
+  const drawImages = (behind: boolean) => {
+    for (const img of page.images) {
+      if (Boolean(img.behindDoc) !== behind) continue;
+      const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
+      if (bitmap) {
+        paintPicture(ctx, bitmap, img, img.pictureStyle);
+      } else {
+        drawMissingImagePlaceholder(
+          ctx,
+          img.x,
+          img.y,
+          img.width,
+          img.height,
+          img.mediaPath,
+          batch.reasons.get(img.mediaPath),
+        );
+      }
+    }
+  };
+  drawImages(true);
   drawPageLayers(ctx, page, fontOptions);
   drawLineNumbers(ctx, page, doc.pageSetup);
 
@@ -365,21 +350,6 @@ export async function renderDocxPageToCanvas(
     ctx.stroke();
   }
 
-  for (const img of page.images) {
-    const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
-    if (bitmap) {
-      paintPicture(ctx, bitmap, img, img.pictureStyle);
-    } else {
-      drawMissingImagePlaceholder(
-        ctx,
-        img.x,
-        img.y,
-        img.width,
-        img.height,
-        img.mediaPath,
-        batch.reasons.get(img.mediaPath),
-      );
-    }
-  }
+  drawImages(false);
   ctx.restore();
 }

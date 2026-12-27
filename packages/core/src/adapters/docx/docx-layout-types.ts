@@ -1,6 +1,7 @@
 import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
+import type { ShapeProperties } from "./docx-drawing-shape.js";
 import type {
   DocxAlign,
   DocxPageSetup,
@@ -47,6 +48,7 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
+  behindDoc?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;
@@ -55,8 +57,8 @@ export interface LayoutImage {
   height: number;
 }
 
-export interface LayoutShape {
-  shapeType: "rect" | "roundRect" | "ellipse";
+export interface LayoutShape extends ShapeProperties {
+  shapeType: string;
   x: number;
   y: number;
   width: number;
