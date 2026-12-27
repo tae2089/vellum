@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { replaceDocument } from "./replace-document";
 
 const ACROFORM_PDF = path.resolve(process.cwd(), "tests/fixtures/acroform-sample.pdf");
 
@@ -62,7 +63,7 @@ test("edits AcroForm fields, persists on save/reload, and exports flattened PDF 
   expect(savedBytes.length).toBeGreaterThan(1000);
   expect(Buffer.from(savedBytes.slice(0, 5)).toString("ascii")).toBe("%PDF-");
 
-  await viewer.locator("#file-picker").setInputFiles({
+  await replaceDocument(viewer, {
     name: "acroform-edited.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(savedBytes),
@@ -71,7 +72,7 @@ test("edits AcroForm fields, persists on save/reload, and exports flattened PDF 
   await expect(agreeBox).toBeChecked({ timeout: 15_000 });
 
   // Verify flattened PDF loads cleanly too
-  await viewer.locator("#file-picker").setInputFiles({
+  await replaceDocument(viewer, {
     name: "acroform-flattened.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(flattenedBytes),

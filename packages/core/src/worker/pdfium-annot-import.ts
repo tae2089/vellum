@@ -194,6 +194,20 @@ export function createAnnotationKindFromPdf(
         colorOverride: null,
       };
     case 13:
+      if (readAnnotString(pdfium, annot, "VellumType") === "Watermark") {
+        const opacity = Number.parseFloat(readAnnotString(pdfium, annot, "VellumOpacity"));
+        const rotationDeg = Number.parseFloat(readAnnotString(pdfium, annot, "VellumRotation"));
+        if (opacity >= 0 && opacity <= 1 && Number.isFinite(rotationDeg))
+          return {
+            kind: {
+              type: "watermark",
+              opacity,
+              rotationDeg,
+              text: readAnnotString(pdfium, annot, "Contents"),
+            },
+            colorOverride: null,
+          };
+      }
       return {
         kind: { type: "stamp", label: readAnnotString(pdfium, annot, "Contents") || "STAMP" },
         colorOverride: null,

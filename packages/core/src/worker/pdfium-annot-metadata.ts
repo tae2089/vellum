@@ -44,6 +44,14 @@ export function writeAnnotationMetadata(
   annot: number,
   annotation: Annotation,
 ): void {
+  // PDF readers display the ordinary stamp appearance. Preserve the editable
+  // Vellum subtype separately without interpreting third-party stamp names.
+  const { kind } = annotation;
+  if (kind.type === "watermark") {
+    setAnnotString(pdfium, annot, "VellumType", "Watermark");
+    setAnnotString(pdfium, annot, "VellumOpacity", String(kind.opacity));
+    setAnnotString(pdfium, annot, "VellumRotation", String(kind.rotationDeg));
+  }
   if (annotation.id) setAnnotString(pdfium, annot, "NM", annotation.id);
   if (annotation.author) setAnnotString(pdfium, annot, "T", annotation.author);
   if (annotation.createdAt?.trim()) {
