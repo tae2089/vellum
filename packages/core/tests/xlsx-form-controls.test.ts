@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { drawSheetControls } from "../src/adapters/xlsx/xlsx-objects.js";
-import { computeXlsxGridLayout, type XlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import {
+  buildXlsxPageSpans,
+  computeXlsxGridLayout,
+  type XlsxGridLayout,
+} from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 import { type PaintOp, parseFixtureWorkbook, recordingContext } from "./xlsx-workbook-fixture.js";
 
@@ -81,5 +85,37 @@ describe("xlsx form control state (#2636)", () => {
     expect(mixed.tick).toBe(false);
     expect(mixed.fill).not.toBe(checked.fill);
     expect(mixed.fill).not.toBe(cleared.fill);
+  });
+});
+
+describe("xlsx hidden form controls (#2638)", () => {
+  it.each(["position:absolute;visibility:hidden", "VISIBILITY : Hidden ;z-index:1"])(
+    "neither draws nor indexes a control styled %s",
+    async (style) => {
+      const sheet = await sheetWith([
+        { label: "SHOWN", prop: 'objectType="CheckBox"' },
+        { label: "SECRET", style, prop: 'objectType="CheckBox"' },
+        { label: "LAST", prop: 'objectType="CheckBox" checked="Checked"' },
+      ]);
+      const ops = paint(sheet);
+      expect(ops.filter((o) => o.op === "strokeRect")).toHaveLength(2);
+      // The control after the hidden one keeps its own properties.
+      expect(ops.filter((o) => o.op === "moveTo")).toHaveLength(1);
+      const { fullText } = buildXlsxPageSpans(sheet, computeXlsxGridLayout(sheet));
+      expect(fullText).toContain("SHOWN");
+      expect(fullText).toContain("LAST");
+      expect(fullText).not.toContain("SECRET");
+    },
+  );
+
+  it("keeps a control whose style says it is visible", async () => {
+    const ops = paint(await sheetWith([{ style: "visibility:visible" }]));
+    expect(ops.filter((o) => o.op === "strokeRect")).toHaveLength(1);
+  });
+
+  it("does not grow the sheet for a hidden control", async () => {
+    const sheet = await sheetWith([{ style: "visibility:hidden", anchor: "30,0,50,0,31,0,51,0" }]);
+    expect(sheet.rows).toBeLessThan(50);
+    expect(sheet.cols).toBeLessThan(30);
   });
 });

@@ -41,6 +41,16 @@ function parseVmlAnchor(
   return { fromCol, fromRow, toCol, toRow };
 }
 
+/** True when the shape's own VML style sets `visibility:hidden`. */
+function isVmlShapeHidden(header: string): boolean {
+  let visibility = "";
+  for (const declaration of (getXmlAttr(header, "style") ?? "").split(";")) {
+    const [name, value] = declaration.split(":");
+    if (name?.trim().toLowerCase() === "visibility") visibility = value?.trim().toLowerCase() ?? "";
+  }
+  return visibility === "hidden";
+}
+
 function extractVmlControlText(shapeBody: string): string {
   const tb = matchTagBlocks(shapeBody, "v:textbox")[0] ?? matchTagBlocks(shapeBody, "textbox")[0];
   if (!tb) return "";
@@ -50,7 +60,7 @@ function extractVmlControlText(shapeBody: string): string {
 }
 
 function parseSingleVmlShape(
-  sh: { body: string },
+  sh: { header: string; body: string },
   propIdx: number,
   ctrlProps: readonly CtrlProp[],
   sheetName: string,
@@ -60,6 +70,8 @@ function parseSingleVmlShape(
   if (!cd) return { consumed: false };
   const objType = (getXmlAttr(cd.header, "ObjectType") ?? "").toLowerCase();
   if (objType === "note") return { consumed: false };
+  // A hidden control still uses up its ctrlProp, so later controls keep their own.
+  if (isVmlShapeHidden(sh.header)) return { consumed: true };
   if (objType !== "checkbox" && objType !== "radio") {
     warnings.push(`Sheet "${sheetName}": unsupported form control "${objType || "unknown"}".`);
     return { consumed: true };
