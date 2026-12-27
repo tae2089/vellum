@@ -1,88 +1,16 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { normalizeArgb } from "./xlsx-colors.js";
-import { parseCellRef } from "./xlsx-cols.js";
 import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
+import { parseXlsxSparklines } from "./xlsx-sparkline.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";
-import type { XlsxFormControl, XlsxSheet, XlsxSparkline } from "./xlsx-types.js";
+import type { XlsxFormControl, XlsxSheet } from "./xlsx-types.js";
 
-function stripSheetPrefix(ref: string): string {
-  const bang = ref.lastIndexOf("!");
-  return (bang >= 0 ? ref.slice(bang + 1) : ref).replace(/\$/g, "").trim();
-}
-
-function readRangeNumbers(rangeRef: string, sheet: XlsxSheet): number[] {
-  const clean = stripSheetPrefix(rangeRef);
-  if (!clean) return [];
-  const [a = "", b = a] = clean.split(":");
-  const s = parseCellRef(a);
-  const e = parseCellRef(b);
-  const r0 = Math.min(s.row, e.row);
-  const r1 = Math.max(s.row, e.row);
-  const c0 = Math.min(s.col, e.col);
-  const c1 = Math.max(s.col, e.col);
-  if ((r1 - r0 + 1) * (c1 - c0 + 1) > 1000) return [];
-  const out: number[] = [];
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const cell = sheet.cells.get(`${r}:${c}`);
-      const num =
-        cell?.rawNumericValue !== undefined
-          ? cell.rawNumericValue
-          : cell?.value
-            ? Number(cell.value.replace(/,/g, ""))
-            : Number.NaN;
-      if (Number.isFinite(num)) out.push(num);
-    }
-  }
-  return out;
-}
+export { drawSheetSparklines } from "./xlsx-sparkline-draw.js";
 
 function firstTagOf(xml: string, a: string, b: string) {
   return matchTagBlocks(xml, a)[0] ?? matchTagBlocks(xml, b)[0];
-}
-
-function parseSingleSparklineGroup(
-  grp: { header: string; body: string },
-  sheet: XlsxSheet,
-): XlsxSparkline[] {
-  const rawType = (getXmlAttr(grp.header, "type") ?? "line").toLowerCase();
-  const type: XlsxSparkline["type"] =
-    rawType === "column" || rawType === "stacked" ? rawType : "line";
-  const seriesTag = firstTagOf(grp.body, "x14:colorSeries", "colorSeries");
-  const negTag = firstTagOf(grp.body, "x14:colorNegative", "colorNegative");
-  const color =
-    (seriesTag ? normalizeArgb(getXmlAttr(seriesTag.header, "rgb")) : undefined) ?? "#2563eb";
-  const negativeColor = negTag ? normalizeArgb(getXmlAttr(negTag.header, "rgb")) : "#dc2626";
-  const items = matchTagBlocks(grp.body, "sparkline");
-  const out: XlsxSparkline[] = [];
-  for (const sp of items) {
-    const f = firstTagOf(sp.body, "xm:f", "f")?.body.trim();
-    const sqref = firstTagOf(sp.body, "xm:sqref", "sqref")?.body.trim();
-    if (!f || !sqref) continue;
-    const target = parseCellRef(stripSheetPrefix(sqref));
-    out.push({
-      row: target.row,
-      col: target.col,
-      type,
-      values: readRangeNumbers(f, sheet),
-      color,
-      ...(negativeColor ? { negativeColor } : {}),
-    });
-    sheet.rows = Math.max(sheet.rows, target.row + 1);
-    sheet.cols = Math.max(sheet.cols, target.col + 1);
-  }
-  return out;
-}
-
-/** Parses OOXML `<x14:sparklineGroups>` (line, column, stacked win/loss) into `sheet.sparklines` (#1696). */
-export function parseXlsxSparklines(sheetXml: string, sheet: XlsxSheet): void {
-  if (!sheetXml.includes("sparkline")) return;
-  const groups = matchTagBlocks(sheetXml, "sparklineGroup");
-  const out = groups.flatMap((grp) => parseSingleSparklineGroup(grp, sheet));
-  if (out.length > 0) sheet.sparklines = out;
 }
 
 function parseVmlAnchor(
@@ -248,68 +176,6 @@ export async function applyWorkbookSheetExtras(
   parseXlsxSparklines(sheetXml, sheet);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
-}
-
-function drawSparklineBars(
-  ctx: CanvasRenderingContext2D,
-  sp: XlsxSparkline,
-  px: number,
-  py: number,
-  pw: number,
-  ph: number,
-): void {
-  const vals = sp.values;
-  const barW = Math.max(2, pw / vals.length - 1);
-  const midY = py + ph / 2;
-  const maxAbs = Math.max(...vals.map(Math.abs), 1);
-  vals.forEach((v, i) => {
-    const bx = px + i * (pw / vals.length);
-    ctx.fillStyle = v < 0 ? (sp.negativeColor ?? "#dc2626") : sp.color;
-    if (sp.type === "stacked") {
-      ctx.fillRect(bx, v >= 0 ? py + 1 : midY + 1, barW, Math.max(2, ph / 2 - 2));
-      return;
-    }
-    const bh = Math.max(2, (Math.abs(v) / maxAbs) * (ph - 2));
-    ctx.fillRect(bx, v >= 0 ? py + ph - bh : midY, barW, bh);
-  });
-}
-
-/** Draws cell sparklines (line, column, stacked win/loss) inside target cell bounds (#1696). */
-export function drawSheetSparklines(
-  ctx: CanvasRenderingContext2D,
-  sheet: XlsxSheet,
-  layout: XlsxGridLayout,
-): void {
-  for (const sp of sheet.sparklines ?? []) {
-    if (sp.row < layout.rowStart || sp.row >= layout.rowEnd || sp.values.length === 0) continue;
-    const x = layout.colXs[sp.col];
-    const y = layout.rowYs[sp.row - layout.rowStart];
-    const w = layout.colWidths[sp.col] ?? 0;
-    const h = layout.rowHeights[sp.row - layout.rowStart] ?? 0;
-    if (x === undefined || y === undefined || w < 10 || h < 8) continue;
-    const px = x + 3;
-    const py = y + 3;
-    const pw = w - 6;
-    const ph = h - 6;
-    ctx.save();
-    if (sp.type === "line") {
-      const min = Math.min(...sp.values);
-      const span = Math.max(...sp.values) - min || 1;
-      ctx.strokeStyle = sp.color;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      sp.values.forEach((v, i) => {
-        const vx = px + (sp.values.length === 1 ? pw / 2 : (i / (sp.values.length - 1)) * pw);
-        const vy = py + ph - ((v - min) / span) * ph;
-        if (i === 0) ctx.moveTo(vx, vy);
-        else ctx.lineTo(vx, vy);
-      });
-      ctx.stroke();
-    } else {
-      drawSparklineBars(ctx, sp, px, py, pw, ph);
-    }
-    ctx.restore();
-  }
 }
 
 function drawControlGlyph(
