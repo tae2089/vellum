@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
-import { DOCX_MAX_GRID_SPAN, DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
@@ -206,18 +207,13 @@ function resolveCellBorderFields(
 
 function parseTableCell(
   tcXml: string,
+  colSpan: number,
   rowIdx: number,
   colStart: number,
   region: DocxTableStyleRegion | undefined,
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
-  const spanBlock = matchTagBlocks(tcPr, "w:gridSpan")[0];
-  const rawSpan = spanBlock ? (getXmlAttr(spanBlock.header, "w:val") ?? "1") : "1";
-  const colSpan = Math.max(1, Number.parseInt(rawSpan, 10) || 1);
-  if (colSpan > DOCX_MAX_GRID_SPAN) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX gridSpan exceeds ${DOCX_MAX_GRID_SPAN}.`);
-  }
   const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
   const explicitShading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
@@ -261,8 +257,8 @@ function parseTableRow(
   const isBanded = look.bandRow && (look.firstRow ? r > 0 && r % 2 === 1 : r % 2 === 1);
   const region = isHeader ? tctx.tblStyle?.firstRow : isBanded ? tctx.tblStyle?.band1H : undefined;
   let colIdx = gridBefore;
-  const cells = matchTagBlocks(trBody, "w:tc").map((tc) => {
-    const cell = parseTableCell(tc.body, r, colIdx, region, tctx);
+  const cells = horizontalCells(trBody).map((tc) => {
+    const cell = parseTableCell(tc.body, tc.colSpan, r, colIdx, region, tctx);
     colIdx += cell.colSpan;
     return cell;
   });
