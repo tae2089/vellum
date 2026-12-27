@@ -119,7 +119,13 @@ export function resolveCellValue(
     const idx = Number.parseInt(v, 10);
     return Number.isFinite(idx) ? (sharedStrings[idx] ?? "") : "";
   }
-  return rawType === "b" ? (v === "1" ? "TRUE" : "FALSE") : v;
+  if (rawType === "b") {
+    const trimmed = v.trim().toLowerCase();
+    if (trimmed === "1" || trimmed === "true") return "TRUE";
+    if (trimmed === "0" || trimmed === "false") return "FALSE";
+    return "";
+  }
+  return v;
 }
 
 export function parseMergeRange(ref: string): XlsxMergeRange | null {

@@ -51,6 +51,8 @@ export interface XlsxCell {
   rawType: XlsxCellRawType;
   rawNumericValue?: number;
   formula?: string;
+  /** Whether the cell carried an explicit stored value/cached formula result (`0` and `FALSE` are `true`). */
+  hasCachedValue?: boolean;
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;

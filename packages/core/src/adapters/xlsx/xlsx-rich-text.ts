@@ -10,6 +10,7 @@ import {
 import { formatXlsxNumberWithColor, formatXlsxText, type XlsxParsedStyles } from "./xlsx-format.js";
 import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
 import { resolveContrastingTextColor } from "./xlsx-overlays.js";
+import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxCellRawType, XlsxTextRun } from "./xlsx-types.js";
 
 /** Decodes OOXML `_xHHHH_` escape sequences and normalizes CRLF/CR to LF (#1459). */
@@ -281,9 +282,11 @@ export function parseXlsxCellBlock(
   const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
   const formulaBlock = matchTagBlocks(body, "f")[0];
   const rawValue = resolveCellValue(rawType, body, sharedStrings);
+  const safeRawValue = rawType === "n" && !rawValue.trim() ? "" : rawValue;
+  const hasCachedValue = detectXlsxCellHasCachedValue(rawType, body, rawValue);
   const disp = resolveCellDisplay(
     rawType,
-    rawValue,
+    safeRawValue,
     body,
     styles,
     style?.numFmtId,
@@ -291,8 +294,8 @@ export function parseXlsxCellBlock(
     sharedStringRuns,
   );
   const rawNumeric =
-    rawType === "n" && rawValue
-      ? Number(rawValue)
+    rawType === "n" && safeRawValue
+      ? Number(safeRawValue)
       : disp.dateSerial !== null
         ? disp.dateSerial
         : Number.NaN;
@@ -302,6 +305,7 @@ export function parseXlsxCellBlock(
     ref: refAttr,
     value: disp.value,
     rawType,
+    hasCachedValue,
     ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
     ...(formulaBlock ? { formula: decodeXmlEntities(formulaBlock.body.trim()) } : {}),
     ...pickCellStyleProps(style),

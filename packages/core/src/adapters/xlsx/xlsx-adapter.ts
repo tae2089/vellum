@@ -28,6 +28,10 @@ import {
   XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
+import {
+  summarizeXlsxSheetsFormulaReview,
+  type XlsxFormulaReviewSummary,
+} from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -117,6 +121,18 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       hiddenRowCount: this.hiddenSummary.hiddenRowCount,
       hiddenColCount: this.hiddenSummary.hiddenColCount,
     };
+  }
+
+  /** Returns a privacy-safe formula vs. cached-result summary without raw formulas, values, or sheet names (#1129). */
+  getFormulaReviewSummary(): XlsxFormulaReviewSummary {
+    const sheets: XlsxSheet[] = [];
+    const seen = new Set<number>();
+    for (const page of this.pages) {
+      if (seen.has(page.sheetIndex)) continue;
+      seen.add(page.sheetIndex);
+      sheets.push(page.sheet);
+    }
+    return summarizeXlsxSheetsFormulaReview(sheets);
   }
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
