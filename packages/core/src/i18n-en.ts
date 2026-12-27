@@ -156,7 +156,7 @@ export const enMessages: VellumMessages = {
     applyRedactions: "Apply Redactions",
     redacting: "Redacting...",
     passwordRequired: "Password Required",
-    passwordPrompt: "This PDF is password protected. Enter the password to open it.",
+    passwordPrompt: "This document is password protected. Enter the password to open it.",
     passwordPlaceholder: "Enter password",
     incorrectPassword: "Incorrect password.",
     unlock: "Unlock",

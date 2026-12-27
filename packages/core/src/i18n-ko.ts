@@ -155,7 +155,7 @@ export const koMessages: VellumMessages = {
     applyRedactions: "삭제 적용",
     redacting: "적용 중...",
     passwordRequired: "비밀번호 필요",
-    passwordPrompt: "이 PDF는 암호로 보호되어 있습니다. 비밀번호를 입력하세요.",
+    passwordPrompt: "이 문서는 암호로 보호되어 있습니다. 비밀번호를 입력하세요.",
     passwordPlaceholder: "비밀번호 입력",
     incorrectPassword: "비밀번호가 올바르지 않습니다.",
     unlock: "열기",

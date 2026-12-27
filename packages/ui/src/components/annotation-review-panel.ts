@@ -124,7 +124,6 @@ function annotationPreview(annot: Annotation): string {
 
 function renderReplyThread(
   replies: Annotation[],
-  messages: VellumUiMessages,
   maskAuthors: boolean,
   aliases: ReadonlyMap<string, string>,
   unknownLabel: string,
@@ -136,7 +135,7 @@ function renderReplyThread(
         (reply) => html`
           <div class="review-reply" data-reply-id=${reply.id}>
             <div class="review-reply-meta">
-              <strong>${formatDisplayAuthor(reply.author, maskAuthors, aliases, unknownLabel) || messages.note}</strong>
+              <strong>${formatDisplayAuthor(reply.author, maskAuthors, aliases, unknownLabel)}</strong>
             </div>
             <div class="review-reply-body">${annotationPreview(reply)}</div>
           </div>
@@ -187,7 +186,7 @@ function renderReviewItem(
         </select>
       </div>
       <p class="review-action-error" data-status-error role="alert" hidden ${elementStyle(REVIEW_ERROR_TEXT_STYLE)}></p>
-      ${renderReplyThread(replies, messages, maskAuthors, aliases, unknownLabel)}
+      ${renderReplyThread(replies, maskAuthors, aliases, unknownLabel)}
       <form class="review-reply-form"
         @submit=${(e: Event) => handleReviewReplySubmit({ event: e, annot, permissions, readOnly, locale: props.locale, messages, onSubmitReply: props.onSubmitReply, onReplyDraftChange: props.onReplyDraftChange })}>
         <input type="text" class="reply-input" ?disabled=${replyDisabled} title=${disabledTitle} aria-describedby=${describedBy} data-reply-for=${annot.id} placeholder=${messages.replyPlaceholder} aria-label=${messages.replyPlaceholder} .value=${live(props.replyDrafts?.get(annot.id) ?? "")}
