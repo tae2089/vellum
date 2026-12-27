@@ -1,15 +1,19 @@
 import type { AnnotationHistoryState, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import {
   canApplyRedactions,
   canDeleteSelected,
   canEditAllAnnotations,
 } from "../controllers/annotation-access.js";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
+import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
+import { renderEditButton } from "./annotation-editor.js";
 
 export interface AnnotationToolbarProps {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
+  edits?: AnnotationEdits;
   tool: AnnotationTool;
   noteText: string;
   stampPreset: StampPreset;
@@ -166,7 +170,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
                   class="note-input"
                   ?disabled=${!annotationsSupported}
                   type="text"
-                  .value=${noteText}
+                  .value=${live(noteText)}
                   placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
                   aria-label=${tool === "freeText" ? messages.freeText : messages.note}
                   @input=${(e: Event) =>
@@ -193,6 +197,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
         <button data-action="redo" ?disabled=${disableGlobalEdits || !history.canRedo} @click=${props.onRedo}>
           ${messages.redo}
         </button>
+        ${renderEditButton(annotationsSupported ? props.edits : undefined, messages)}
         <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
           ${messages.deleteAnnotation}
         </button>

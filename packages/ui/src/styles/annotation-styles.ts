@@ -1,6 +1,7 @@
 import { css } from "lit";
-
+import { annotationEditStyles } from "./annotation-edit-styles.js";
 export const annotationStyles = css`
+  ${annotationEditStyles}
   .annotation-toolbar {
     display: flex;
     align-items: center;
@@ -12,7 +13,6 @@ export const annotationStyles = css`
     border-bottom: 1px solid var(--vellum-border);
     flex-shrink: 0;
   }
-
   .tool-btn.active {
     border-color: var(--vellum-accent);
     background: rgba(37, 99, 235, 0.12);

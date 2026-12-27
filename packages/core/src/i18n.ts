@@ -64,6 +64,11 @@ export interface VellumUiMessages {
   redo: string;
   exportXfdf: string;
   importXfdf: string;
+  editAnnotation: string;
+  saveAnnotationEdit: string;
+  moveAnnotation: string;
+  moveAnnotationHint: string;
+  annotationEditFailed: string;
   deleteAnnotation: string;
   clearAnnotations: string;
   notePlaceholder: string;

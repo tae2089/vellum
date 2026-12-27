@@ -1,0 +1,113 @@
+import {
+  type Annotation,
+  type AnnotationPoint,
+  canEditAnnotation,
+  type Rotation,
+  type VellumEngine,
+} from "@vellum/core";
+import type { AnnotationController } from "./annotation-controller.js";
+import { translateAnnotation } from "./annotation-translation.js";
+
+interface EditHost {
+  annotations: AnnotationController;
+  engine: VellumEngine;
+  emitMutation: (result: Promise<unknown>) => void;
+}
+
+export function annotationText(mark: Annotation) {
+  const kind = mark.kind;
+  if (kind.type === "note") return kind.contents;
+  if (kind.type === "freeText") return kind.text;
+}
+
+function withText(mark: Annotation, text: string) {
+  if (!text.trim() || text === annotationText(mark)) return mark;
+  const kind = mark.kind;
+  if (kind.type === "note") return { ...mark, kind: { ...kind, contents: text } };
+  if (kind.type === "freeText") return { ...mark, kind: { ...kind, text } };
+  return mark;
+}
+
+const pending = new WeakMap<AnnotationController, Promise<boolean>>();
+
+// Coordinate movement, text, review status and history commands across Lit renders.
+export function queueAnnotationChange(
+  controller: AnnotationController,
+  engine: VellumEngine,
+  change: () => Promise<boolean> | false,
+) {
+  const doc = engine.getState?.().document;
+  const run = async () => {
+    if (engine.getState?.().document !== doc || engine.getState?.().loading) return false;
+    const changed = await change();
+    if (changed && engine.getState?.().document === doc) await controller.syncFromEngine(engine);
+    return changed;
+  };
+  const preceding = pending.get(controller);
+  const result = preceding ? preceding.then(run, () => false) : run();
+  pending.set(controller, result);
+  const clear = () => {
+    if (pending.get(controller) === result) pending.delete(controller);
+  };
+  void result.then(clear, clear);
+  return result;
+}
+
+// One Worker update per gesture. Serialize consecutive key presses against
+// the latest acknowledged position instead of replaying stale rectangles.
+export function annotationEdits({ annotations, engine, emitMutation }: EditHost) {
+  const document = engine?.getState?.().document;
+  const selected = () => annotations.annotations.find((a) => a.id === annotations.selectedId);
+  const editable = (mark: Annotation) => {
+    const state = engine?.getState?.();
+    return (
+      document?.mimeType === "application/pdf" &&
+      state?.document === document &&
+      !state.loading &&
+      annotations.tool === "select" &&
+      !mark.inReplyTo &&
+      canEditAnnotation(mark, annotations.permissions)
+    );
+  };
+  const movable = (mark: Annotation) =>
+    editable(mark) &&
+    mark.kind.type !== "watermark" &&
+    !(mark.kind.type === "redact" && mark.kind.applied);
+  function submit(original: Annotation, change: (latest: Annotation) => Annotation) {
+    const result = queueAnnotationChange(annotations, engine, () => {
+      const current = selected();
+      if (
+        !current ||
+        current.id !== original.id ||
+        current.pageIndex !== original.pageIndex ||
+        current.kind.type !== original.kind.type ||
+        !editable(current)
+      )
+        return false;
+      const next = change(current);
+      if (next === current) return false;
+      return engine.updateAnnotation(next);
+    });
+    emitMutation(result);
+    return result;
+  }
+  return {
+    selected,
+    document,
+    editable,
+    movable,
+    setText(mark: Annotation, text: string) {
+      return submit(mark, (current) =>
+        annotationText(mark) === annotationText(current) ? withText(current, text) : current,
+      );
+    },
+    move(mark: Annotation, delta: AnnotationPoint, rotation: Rotation) {
+      return submit(mark, (current) =>
+        movable(current) && engine.getState().rotation === rotation
+          ? translateAnnotation(current, delta, rotation)
+          : current,
+      );
+    },
+  };
+}
+export type AnnotationEdits = ReturnType<typeof annotationEdits>;

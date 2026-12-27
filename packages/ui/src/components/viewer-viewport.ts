@@ -12,6 +12,7 @@ import { formatErrorMessage, getMessages } from "@vellum/core";
 import { html, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
+import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
@@ -46,6 +47,7 @@ export interface ViewerViewportProps {
   onFormFieldChange: FormFieldChangeHandler;
   search: SearchController;
   annotations: AnnotationController;
+  edits?: AnnotationEdits;
   annotationHandlers: ViewportAnnotationHandlers;
 }
 
@@ -309,6 +311,8 @@ export function renderViewerViewport(
             rotation: st.rotation,
             zoom: st.zoom,
             draft: annotations.draft,
+            edits: props.edits,
+            messages: getMessages(props.locale).ui,
             onSelectAnnotation: props.annotationHandlers.onSelectAnnotation,
             ...bindDraftPointer(annotations, page.pageIndex, props.annotationHandlers),
           })}
