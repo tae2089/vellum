@@ -1,74 +1,17 @@
+import { HtmlTextBuilder } from "./email-html-builder.js";
 import {
   decodeHtmlEntities,
-  HtmlTextBuilder,
   isAsciiLetter,
   isAsciiWs,
   parseTagNameAndAttrs,
-  readTagAttribute,
   sanitizeSafeHref,
   startsWithAsciiCaseInsensitive,
 } from "./email-html-entities.js";
+import { flushLink, type HtmlState, handleTag, SKIP_CONTENT_TAGS } from "./email-html-tags.js";
+import { HiddenContentTracker } from "./email-html-visibility.js";
 import { MAX_EMAIL_BODY_CHARS, MAX_EMAIL_HTML_INPUT_CHARS } from "./email-limits.js";
 
 export { decodeHtmlEntities, sanitizeSafeHref };
-
-const MAX_STACK_DEPTH = 16;
-
-const BLOCK_TAGS = new Set([
-  "p",
-  "div",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "blockquote",
-  "section",
-  "article",
-  "header",
-  "footer",
-  "main",
-  "nav",
-  "aside",
-  "figure",
-  "figcaption",
-  "hr",
-  "address",
-]);
-
-const INLINE_TAGS = new Set([
-  "abbr",
-  "b",
-  "bdi",
-  "bdo",
-  "big",
-  "cite",
-  "code",
-  "del",
-  "dfn",
-  "em",
-  "font",
-  "i",
-  "ins",
-  "kbd",
-  "mark",
-  "q",
-  "s",
-  "samp",
-  "small",
-  "span",
-  "strike",
-  "strong",
-  "sub",
-  "sup",
-  "time",
-  "tt",
-  "u",
-  "var",
-]);
-
-const SKIP_CONTENT_TAGS = new Set(["head", "style", "script"]);
 
 export interface EmailHtmlOptions {
   /** Maximum input HTML characters inspected (default `MAX_EMAIL_HTML_INPUT_CHARS`). */
@@ -81,165 +24,15 @@ export interface EmailHtmlOptions {
 
 export interface SanitizedEmailHtml {
   text: string;
+  /** Zero-based indexes of `<pre>` lines within `text` (#2501). */
+  monospaceLines: number[];
   truncated: boolean;
   steps: number;
 }
 
-interface LinkEntry {
-  safeUrl: string | null;
-  labelStart: number;
-}
-
-interface ListEntry {
-  kind: "ul" | "ol";
-  index: number;
-}
-
-interface HtmlState {
-  inPre: boolean;
-  skipTag: string | null;
-  links: LinkEntry[];
-  lists: ListEntry[];
-  tableRowHasCell: boolean[];
-}
-
-function flushLink(builder: HtmlTextBuilder, entry: LinkEntry): void {
-  if (!entry.safeUrl) return;
-  const label = builder.sliceFrom(entry.labelStart).trim();
-  if (!label) {
-    builder.emitText(entry.safeUrl, false);
-    return;
-  }
-  const lowerLabel = label.toLowerCase();
-  const lowerUrl = entry.safeUrl.toLowerCase();
-  const bareMail = lowerUrl.startsWith("mailto:") ? lowerUrl.slice(7) : "";
-  if (lowerLabel === lowerUrl || (bareMail && lowerLabel === bareMail)) return;
-  builder.emitText(` (${entry.safeUrl})`, false);
-}
-
-function openList(name: "ul" | "ol", attrs: string, lists: ListEntry[], step: () => void): void {
-  if (lists.length >= MAX_STACK_DEPTH) return;
-  const startRaw = name === "ol" ? readTagAttribute(attrs, "start", step) : undefined;
-  const startNum = startRaw ? Number.parseInt(startRaw, 10) : 1;
-  lists.push({ kind: name, index: Number.isFinite(startNum) ? startNum - 1 : 0 });
-}
-
-function closeList(name: "ul" | "ol", lists: ListEntry[]): void {
-  for (let k = lists.length - 1; k >= 0; k--) {
-    if (lists[k]?.kind === name) {
-      lists.splice(k, 1);
-      break;
-    }
-  }
-}
-
-function handleListTag(
-  name: "ul" | "ol" | "li",
-  isClose: boolean,
-  attrs: string,
-  builder: HtmlTextBuilder,
-  lists: ListEntry[],
-  step: () => void,
-): void {
-  builder.emitNewline(false);
-  if (name === "li") {
-    if (isClose) return;
-    const top = lists[lists.length - 1];
-    if (top?.kind === "ol") {
-      top.index += 1;
-      builder.emitLiteral(`${top.index}. `, true);
-    } else {
-      builder.emitLiteral("• ", true);
-    }
-    return;
-  }
-  if (isClose) closeList(name, lists);
-  else openList(name, attrs, lists, step);
-}
-
-function handleTableTag(
-  name: string,
-  isClose: boolean,
-  builder: HtmlTextBuilder,
-  tableRowHasCell: boolean[],
-): void {
-  if (name === "td" || name === "th") {
-    if (isClose) return;
-    const topIdx = tableRowHasCell.length - 1;
-    if (topIdx >= 0 && tableRowHasCell[topIdx]) {
-      builder.emitLiteral(" | ", true);
-    } else if (topIdx >= 0) {
-      tableRowHasCell[topIdx] = true;
-    }
-    return;
-  }
-  builder.emitNewline(false);
-  if (name === "table") {
-    if (!isClose && tableRowHasCell.length < MAX_STACK_DEPTH) tableRowHasCell.push(false);
-    else if (isClose && tableRowHasCell.length > 0) tableRowHasCell.pop();
-  } else if (name === "tr" && !isClose && tableRowHasCell.length > 0) {
-    tableRowHasCell[tableRowHasCell.length - 1] = false;
-  }
-}
-
-const TABLE_TAGS = new Set(["table", "thead", "tbody", "tfoot", "tr", "td", "th"]);
-
-function handleAnchorTag(
-  isClose: boolean,
-  attrs: string,
-  builder: HtmlTextBuilder,
-  links: LinkEntry[],
-  step: () => void,
-): void {
-  if (isClose) {
-    const entry = links.pop();
-    if (entry) flushLink(builder, entry);
-    return;
-  }
-  if (links.length >= MAX_STACK_DEPTH) return;
-  const href = readTagAttribute(attrs, "href", step);
-  const decoded = href ? decodeHtmlEntities(href, step) : "";
-  links.push({
-    safeUrl: decoded ? sanitizeSafeHref(decoded) : null,
-    labelStart: builder.length,
-  });
-}
-
-function handleTag(
-  name: string,
-  isClose: boolean,
-  attrs: string,
-  builder: HtmlTextBuilder,
-  st: HtmlState,
-  step: () => void,
-): void {
-  if (!isClose && SKIP_CONTENT_TAGS.has(name)) {
-    st.skipTag = name;
-    return;
-  }
-  if (name === "br") {
-    builder.emitNewline(true);
-    return;
-  }
-  if (name === "pre") {
-    builder.emitNewline(false);
-    st.inPre = !isClose;
-    return;
-  }
-  if (name === "a") {
-    handleAnchorTag(isClose, attrs, builder, st.links, step);
-    return;
-  }
-  if (name === "ul" || name === "ol" || name === "li") {
-    handleListTag(name, isClose, attrs, builder, st.lists, step);
-    return;
-  }
-  if (TABLE_TAGS.has(name)) {
-    handleTableTag(name, isClose, builder, st.tableRowHasCell);
-    return;
-  }
-  if (BLOCK_TAGS.has(name)) builder.emitNewline(false);
-  else if (!INLINE_TAGS.has(name)) builder.emitSpace();
+interface HtmlPassState extends HtmlState {
+  inComment: boolean;
+  visibility: HiddenContentTracker;
 }
 
 function consumeSkipTag(
@@ -264,20 +57,9 @@ function consumeSkipTag(
   return { next: i + 1, closed: false };
 }
 
-function consumeTag(
-  html: string,
-  i: number,
-  limit: number,
-  builder: HtmlTextBuilder,
-  st: HtmlState,
-  step: () => void,
-): number {
-  const next = html.charCodeAt(i + 1);
-  if (!(next === 47 || next === 33 || next === 63 || isAsciiLetter(next))) {
-    builder.emitText("<", st.inPre);
-    return i + 1;
-  }
-  let j = i + 1;
+/** Finds the `>` that ends a tag, ignoring any inside quoted attribute values. */
+function findTagEnd(html: string, start: number, limit: number, step: () => void): number {
+  let j = start;
   let quote = 0;
   while (j < limit) {
     step();
@@ -291,9 +73,31 @@ function consumeTag(
     }
     j += 1;
   }
+  return j;
+}
+
+function consumeTag(
+  html: string,
+  i: number,
+  limit: number,
+  builder: HtmlTextBuilder,
+  st: HtmlPassState,
+  step: () => void,
+): number {
+  const next = html.charCodeAt(i + 1);
+  if (!(next === 47 || next === 33 || next === 63 || isAsciiLetter(next))) {
+    if (!st.visibility.hidden) builder.emitText("<", st.inPre);
+    return i + 1;
+  }
+  const j = findTagEnd(html, i + 1, limit, step);
   if (j >= limit) return limit;
   const { isClose, name, attrs } = parseTagNameAndAttrs(html.slice(i + 1, j));
-  handleTag(name, isClose, attrs, builder, st, step);
+  if (!isClose && SKIP_CONTENT_TAGS.has(name)) {
+    st.skipTag = name;
+    return j + 1;
+  }
+  const visible = isClose ? st.visibility.close(name) : st.visibility.open(name, attrs);
+  if (visible) handleTag(name, isClose, attrs, builder, st, step);
   return j + 1;
 }
 
@@ -302,7 +106,7 @@ function consumeTextRun(
   start: number,
   limit: number,
   builder: HtmlTextBuilder,
-  inPre: boolean,
+  st: HtmlPassState,
   step: () => void,
 ): number {
   let i = start;
@@ -310,9 +114,10 @@ function consumeTextRun(
     step();
     i += 1;
   }
+  if (st.visibility.hidden) return i;
   const rawText = html.slice(start, i);
-  const normalized = inPre ? rawText.replace(/\r\n/g, "\n") : rawText;
-  builder.emitText(decodeHtmlEntities(normalized, step), inPre);
+  const text = decodeHtmlEntities(rawText, step);
+  builder.emitText(st.inPre ? text.replace(/\r\n?/g, "\n") : text, st.inPre);
   return i;
 }
 
@@ -321,7 +126,7 @@ function advanceHtmlStep(
   i: number,
   limit: number,
   builder: HtmlTextBuilder,
-  st: HtmlState & { inComment: boolean },
+  st: HtmlPassState,
   step: () => void,
 ): number {
   if (st.inComment) {
@@ -335,7 +140,7 @@ function advanceHtmlStep(
     return res.next;
   }
   if (html.charCodeAt(i) !== 60) {
-    return consumeTextRun(html, i, limit, builder, st.inPre, step);
+    return consumeTextRun(html, i, limit, builder, st, step);
   }
   if (html.startsWith("<!--", i)) {
     st.inComment = true;
@@ -344,26 +149,24 @@ function advanceHtmlStep(
   return consumeTag(html, i, limit, builder, st, step);
 }
 
-/**
- * Strictly linear O(n) HTML email body sanitizer (#1290, #1615, #928, #1477).
- * Shared identically by EML and MSG parsers.
- */
-export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): SanitizedEmailHtml {
-  const maxInput = options?.maxInputChars ?? MAX_EMAIL_HTML_INPUT_CHARS;
-  const limit = Math.min(html.length, maxInput);
-  const builder = new HtmlTextBuilder(options?.maxOutputChars ?? MAX_EMAIL_BODY_CHARS);
-  let steps = 0;
-  const step = () => {
-    steps += 1;
-    options?.onStep?.();
-  };
-  const st: HtmlState & { inComment: boolean } = {
+/** Reads the document once and returns the rendered item count of each list. */
+function runHtmlPass(
+  html: string,
+  limit: number,
+  builder: HtmlTextBuilder,
+  knownItemCounts: readonly number[],
+  step: () => void,
+): number[] {
+  const st: HtmlPassState = {
     inPre: false,
     skipTag: null,
     links: [],
     lists: [],
     tableRowHasCell: [],
+    itemCounts: [],
+    knownItemCounts,
     inComment: false,
+    visibility: new HiddenContentTracker(step),
   };
   let i = 0;
   while (i < limit && !builder.truncated) {
@@ -374,7 +177,28 @@ export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): San
     const entry = st.links.pop();
     if (entry) flushLink(builder, entry);
   }
-  return { text: builder.finish(), truncated: html.length > maxInput || builder.truncated, steps };
+  return st.itemCounts;
+}
+
+/**
+ * Strictly linear O(n) HTML email body sanitizer (#1290, #1615, #928, #1477).
+ * Shared identically by EML and MSG parsers.
+ */
+export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): SanitizedEmailHtml {
+  const maxInput = options?.maxInputChars ?? MAX_EMAIL_HTML_INPUT_CHARS;
+  const limit = Math.min(html.length, maxInput);
+  let steps = 0;
+  const step = () => {
+    steps += 1;
+    options?.onStep?.();
+  };
+  // A reversed list starts at its item count, which is known only after a full pass.
+  const itemCounts = /\breversed\b/i.test(html)
+    ? runHtmlPass(html, limit, new HtmlTextBuilder(Number.POSITIVE_INFINITY), [], step)
+    : [];
+  const builder = new HtmlTextBuilder(options?.maxOutputChars ?? MAX_EMAIL_BODY_CHARS);
+  runHtmlPass(html, limit, builder, itemCounts, step);
+  return { ...builder.finish(), truncated: html.length > maxInput || builder.truncated, steps };
 }
 
 /**

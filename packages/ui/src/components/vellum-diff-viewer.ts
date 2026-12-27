@@ -120,11 +120,11 @@ export class VellumDiffViewerElement extends LitElement {
       width: 100%;
       height: 100%;
       font-family: system-ui, -apple-system, sans-serif;
-      border: 1px solid #cbd5e1;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 8px;
       overflow: hidden;
-      background: #ffffff;
-      color: #0f172a;
+      background: var(--vellum-tool-surface, #ffffff);
+      color: var(--vellum-tool-text, #0f172a);
     }
     .header {
       flex-shrink: 0;
@@ -133,8 +133,8 @@ export class VellumDiffViewerElement extends LitElement {
       justify-content: space-between;
       gap: 12px;
       padding: 8px 12px;
-      background: #f1f5f9;
-      border-bottom: 1px solid #cbd5e1;
+      background: var(--vellum-tool-raised, #f1f5f9);
+      border-bottom: 1px solid var(--vellum-tool-border, #cbd5e1);
       font-size: 12px;
     }
     .badges {
@@ -144,20 +144,20 @@ export class VellumDiffViewerElement extends LitElement {
       font-weight: 600;
     }
     .badge-add {
-      color: #15803d;
-      background: #dcfce7;
+      color: var(--vellum-tool-ok-text, #15803d);
+      background: var(--vellum-tool-ok-bg, #dcfce7);
       padding: 2px 6px;
       border-radius: 4px;
     }
     .badge-del {
-      color: #b91c1c;
-      background: #fee2e2;
+      color: var(--vellum-tool-err-text, #b91c1c);
+      background: var(--vellum-tool-err-bg, #fee2e2);
       padding: 2px 6px;
       border-radius: 4px;
     }
     .badge-px {
-      color: #1d4ed8;
-      background: #dbeafe;
+      color: var(--vellum-tool-accent, #1d4ed8);
+      background: var(--vellum-tool-info-bg, #dbeafe);
       padding: 2px 6px;
       border-radius: 4px;
     }
@@ -167,10 +167,10 @@ export class VellumDiffViewerElement extends LitElement {
     }
     button {
       padding: 4px 10px;
-      border: 1px solid #cbd5e1;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 6px;
-      background: #ffffff;
-      color: #0f172a;
+      background: var(--vellum-tool-surface, #ffffff);
+      color: var(--vellum-tool-text, #0f172a);
       font-size: 12px;
       cursor: pointer;
     }
@@ -190,7 +190,7 @@ export class VellumDiffViewerElement extends LitElement {
     .diff-col {
       display: flex;
       flex-direction: column;
-      border-right: 1px solid #e2e8f0;
+      border-right: 1px solid var(--vellum-tool-divider, #e2e8f0);
       min-width: 0;
     }
     .diff-col:last-child {
@@ -204,8 +204,8 @@ export class VellumDiffViewerElement extends LitElement {
       padding: 6px 10px;
       font-size: 11px;
       font-weight: 600;
-      background: #f8fafc;
-      border-bottom: 1px solid #e2e8f0;
+      background: var(--vellum-tool-raised, #f8fafc);
+      border-bottom: 1px solid var(--vellum-tool-divider, #e2e8f0);
     }
     .col-body {
       padding: 10px 12px;
@@ -223,16 +223,16 @@ export class VellumDiffViewerElement extends LitElement {
       overflow: auto;
     }
     .op-spacer {
-      background: #f8fafc;
+      background: var(--vellum-tool-raised, #f8fafc);
       user-select: none;
     }
     .op-insert {
-      background: #dcfce7;
-      color: #14532d;
+      background: var(--vellum-tool-ok-bg, #dcfce7);
+      color: var(--vellum-tool-ok-text, #14532d);
     }
     .op-delete {
-      background: #fee2e2;
-      color: #7f1d1d;
+      background: var(--vellum-tool-err-bg, #fee2e2);
+      color: var(--vellum-tool-err-text, #7f1d1d);
       text-decoration: line-through;
     }
     .overlay-diff .op,
@@ -253,7 +253,7 @@ export class VellumDiffViewerElement extends LitElement {
     }
     .empty {
       padding: 16px;
-      color: #64748b;
+      color: var(--vellum-tool-muted, #64748b);
       font-size: 12px;
     }
   `;

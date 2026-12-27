@@ -1,10 +1,10 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { colIndexToLetters, parseCellRef } from "./xlsx-cols.js";
+import { createUnstoredCell, parseCellRef } from "./xlsx-cols.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
-import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxSheet } from "./xlsx-types.js";
 
 function parseCommentText(body: string): string {
   const textBlock = matchTagBlocks(body, "text")[0];
@@ -31,13 +31,7 @@ function applyCommentsXml(commentsXml: string, sheet: XlsxSheet): number {
     const text = parseCommentText(cm.body);
     const key = `${row}:${col}`;
     const existing = sheet.cells.get(key);
-    const cell: XlsxCell = existing ?? {
-      row,
-      col,
-      ref: `${colIndexToLetters(col)}${row + 1}`,
-      value: "",
-      rawType: "s",
-    };
+    const cell = existing ?? createUnstoredCell(sheet, row, col);
     cell.comment = { author, text };
     sheet.cells.set(key, cell);
     sheet.rows = Math.max(sheet.rows, row + 1);
