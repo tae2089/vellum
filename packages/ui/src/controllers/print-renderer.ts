@@ -153,6 +153,23 @@ function checkStop(
   return null;
 }
 
+/** Draws over the reported page area, or over the whole canvas when none was reported. */
+async function drawInPageArea(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  area: { x: number; y: number; width: number; height: number },
+  draw: (width: number, height: number) => Promise<unknown>,
+): Promise<void> {
+  if (area.width <= 0 || area.height <= 0) {
+    await draw(canvas.width, canvas.height);
+    return;
+  }
+  ctx.save();
+  ctx.translate(area.x, area.y);
+  await draw(area.width, area.height);
+  ctx.restore();
+}
+
 async function renderSinglePrintPage(args: {
   engine: VellumEngine;
   canvas: HTMLCanvasElement;
@@ -171,10 +188,17 @@ async function renderSinglePrintPage(args: {
   | { status: "budget-capped" | "cancelled" | "aborted-doc-changed" }
 > {
   const { engine, canvas, ctx, pageIdx, appliedScale, rotation, includeAnnotations } = args;
+  // A format with its own print layout says where the page we know from the screen went.
+  let area = { x: 0, y: 0, width: 0, height: 0 };
   await engine.renderPage(pageIdx, canvas, {
     scale: appliedScale,
     rotation,
     devicePixelRatio: 1,
+    print: {
+      onPageArea: (reported) => {
+        area = reported;
+      },
+    },
   });
   const stopAfterRender = checkStop(args.isActive, args.signal);
   if (stopAfterRender) return { status: stopAfterRender };
@@ -190,14 +214,16 @@ async function renderSinglePrintPage(args: {
     );
     if (pageAnnots.length > 0) {
       const page = doc?.pages?.[pageIdx];
-      await drawAnnotationsOnCanvas(
-        ctx,
-        pageAnnots,
-        canvas.width,
-        canvas.height,
-        rotation,
-        printAnnotationScale(page, canvas.height, rotation, appliedScale),
-        page?.rotation,
+      await drawInPageArea(ctx, canvas, area, (width, height) =>
+        drawAnnotationsOnCanvas(
+          ctx,
+          pageAnnots,
+          width,
+          height,
+          rotation,
+          printAnnotationScale(page, height, rotation, appliedScale),
+          page?.rotation,
+        ),
       );
     }
   }

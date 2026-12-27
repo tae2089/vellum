@@ -122,7 +122,7 @@ export function computeXlsxGridLayout(
   sheet: XlsxSheet,
   rowStart = 0,
   rowEnd = sheet.rows,
-  sharedColLayout?: XlsxColumnLayout,
+  sharedColLayout?: Pick<XlsxGridLayout, keyof XlsxGridLayout & keyof XlsxColumnLayout>,
   pageCells?: readonly XlsxCell[],
   pageMerges?: readonly XlsxMergeRange[],
   layoutBudget?: XlsxLayoutBudget,

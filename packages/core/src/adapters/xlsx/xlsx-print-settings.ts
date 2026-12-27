@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseCellRef } from "./xlsx-cols.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
-import type { XlsxSheet } from "./xlsx-types.js";
+import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
 const MAX_ROW = 1_048_575;
 const MAX_COL = 16_383;
@@ -53,7 +53,7 @@ function builtInName(
 
 function manualBreaks(sheetXml: string, tag: "rowBreaks" | "colBreaks"): number[] | undefined {
   const ids = matchTagBlocks(matchTagBlocks(sheetXml, tag)[0]?.body ?? "", "brk")
-    .filter((b) => /^(?:1|true)$/i.test(getXmlAttr(b.header, "man") ?? ""))
+    .filter((b) => isOn(getXmlAttr(b.header, "man")))
     .map((b) => Number.parseInt(getXmlAttr(b.header, "id") ?? "0", 10))
     .filter((n) => Number.isFinite(n) && n > 0)
     .sort((a, b) => a - b);
@@ -69,7 +69,25 @@ function withoutCustomViews(sheetXml: string): string {
   );
 }
 
-/** Reads manual page breaks and the print area (#1711, #2470, #2551). */
+const isOn = (value: string | null | undefined) => /^(?:1|true)$/i.test(value ?? "");
+
+function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<XlsxPrintSettings> {
+  const options = matchTagBlocks(sheetXml, "printOptions")[0]?.header ?? "";
+  const titleRows = titles.find((t) => t.rows && !t.cols)?.rows;
+  const titleCols = titles.find((t) => t.cols && !t.rows)?.cols;
+  // Gridlines print only when both flags are on; `gridLinesSet` is on unless the file clears it.
+  const gridLinesSet = getXmlAttr(options, "gridLinesSet");
+  return {
+    ...(titleRows ? { titleRows } : {}),
+    ...(titleCols ? { titleCols } : {}),
+    ...(isOn(getXmlAttr(options, "headings")) ? { headings: true } : {}),
+    ...(isOn(getXmlAttr(options, "gridLines")) && (!gridLinesSet || isOn(gridLinesSet))
+      ? { gridLines: true }
+      : {}),
+  };
+}
+
+/** Reads page breaks, the print area, print titles and print options (#1711, #2470-#2472, #2551). */
 export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: XlsxSheet): void {
   const sheetXml = withoutCustomViews(sourceXml);
   const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
@@ -86,7 +104,9 @@ export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: 
     sheet.printArea = { startRow, startCol, endRow, endCol };
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
+  const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
   sheet.printSettings = {
+    ...titleAndOptionSettings(titles, sheetXml),
     // Several areas share one row range today, so no single column range fits all of them.
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),

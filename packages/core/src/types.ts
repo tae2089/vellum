@@ -8,9 +8,11 @@ import type { PdfComplianceReport } from "./compliance.js";
 import type { VellumErrorCode } from "./errors.js";
 import type { VellumLocale } from "./i18n.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
+import type { RenderOptions } from "./render-options.js";
 import type { SaveDocumentOptions } from "./save-types.js";
 import type { WorkerPdfAConvertResult } from "./worker/worker-client-ops.js";
 
+export type { RenderOptions } from "./render-options.js";
 export type {
   AnnotationImageFallbackEntry,
   AnnotationImageFallbackReason,
@@ -56,14 +58,6 @@ export interface DocumentInfo {
   mergedLayers?: import("./pdf-layers.js").PdfLayerMetadata;
   /** Which parser path produced this document (`"ts"` or `"wasm"`) for diagnostics (#1181). */
   parserPath?: "ts" | "wasm";
-}
-
-export interface RenderOptions {
-  scale: number;
-  rotation?: Rotation;
-  devicePixelRatio?: number;
-  priority?: "high" | "normal" | "low";
-  signal?: AbortSignal;
 }
 
 export type DocumentSource = string | URL | File | Blob | ArrayBuffer | Uint8Array;

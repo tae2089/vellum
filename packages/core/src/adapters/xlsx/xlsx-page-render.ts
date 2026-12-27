@@ -17,6 +17,12 @@ import {
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import {
+  buildXlsxPrintPage,
+  drawXlsxPrintHeadings,
+  enterXlsxPrintPane,
+  type XlsxPrintPage,
+} from "./xlsx-print-page.js";
+import {
   resolveXlsxCellRect,
   XLSX_BANNER_H,
   XLSX_DEFAULT_COL_W,
@@ -59,6 +65,67 @@ function clipToColumns(
   ctx.clip();
 }
 
+type DrawPart = (sheet: XlsxSheet, layout: XlsxGridLayout, drawings: boolean) => void;
+
+/** Draws a page as it goes on paper. */
+function drawPrintPage(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  page: XlsxPrintPage,
+  fontStack: string,
+  drawPart: DrawPart,
+): void {
+  const printed = { ...sheet, showGridLines: Boolean(sheet.printSettings?.gridLines) };
+  for (const pane of page.panes) {
+    ctx.save();
+    enterXlsxPrintPane(ctx, pane);
+    drawPart(printed, pane.layout, pane.drawings);
+    ctx.restore();
+  }
+  drawXlsxPrintHeadings(ctx, page, fontStack, colIndexToLetters);
+}
+
+function drawScreenPage(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  fontStack: string,
+  clamped: boolean,
+  drawPart: DrawPart,
+): void {
+  const visibleCols = layout.visibleCols;
+  const heading = visibleCols ? columnHeadingLayout(layout, visibleCols) : layout;
+  drawXlsxSheetHeaders(ctx, sheet, heading, fontStack, XLSX_BANNER_H, clamped, colIndexToLetters);
+  if (visibleCols) clipToColumns(ctx, sheet, layout, visibleCols);
+  drawPart(sheet, layout, true);
+}
+
+/** Tells the caller where the screen page lies on the printed canvas, for marks placed on it. */
+function reportPageArea(
+  options: RenderOptions,
+  canvas: HTMLCanvasElement,
+  page: XlsxPrintPage,
+  layout: XlsxGridLayout,
+  scale: number,
+): void {
+  const body = page.panes[0];
+  if (!body || !options.print?.onPageArea) return;
+  const turns = ((((options.rotation ?? 0) / 90) % 4) + 4) % 4;
+  const width = layout.width * scale;
+  const height = layout.height * scale;
+  // Centre of the screen page, measured from the centre of the printed page.
+  let cx = (body.dx + layout.width / 2 - page.width / 2) * scale;
+  let cy = (body.dy + layout.height / 2 - page.height / 2) * scale;
+  for (let i = 0; i < turns; i++) [cx, cy] = [-cy, cx];
+  const [w, h] = turns % 2 ? [height, width] : [width, height];
+  options.print.onPageArea({
+    x: canvas.width / 2 + cx - w / 2,
+    y: canvas.height / 2 + cy - h / 2,
+    width: w,
+    height: h,
+  });
+}
+
 export async function renderXlsxSheetToCanvas(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
@@ -69,14 +136,17 @@ export async function renderXlsxSheetToCanvas(
   bitmapCache: Map<string, ImageBitmap | null> = new Map(),
   onWarning?: (warning: string) => void,
 ): Promise<void> {
+  const printPage = options.print ? buildXlsxPrintPage(sheet, layout) : undefined;
+  const { width, height } = printPage ?? layout;
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const rotation = options.rotation ?? 0;
   const renderSize = applyCanvasRenderSize(
     canvas,
-    resolveCanvasRenderSize(layout.width, layout.height, options.scale, dpr, rotation, "XLSX"),
+    resolveCanvasRenderSize(width, height, options.scale, dpr, rotation, "XLSX"),
   );
   if (renderSize.warning) onWarning?.(renderSize.warning);
+  if (printPage) reportPageArea(options, canvas, printPage, layout, renderSize.effectiveScale);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
@@ -93,33 +163,27 @@ export async function renderXlsxSheetToCanvas(
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
-  ctx.translate(-layout.width / 2, -layout.height / 2);
+  ctx.translate(-width / 2, -height / 2);
 
-  const visibleCols = layout.visibleCols;
-  drawXlsxSheetHeaders(
-    ctx,
-    sheet,
-    visibleCols ? columnHeadingLayout(layout, visibleCols) : layout,
-    fontStack,
-    XLSX_BANNER_H,
-    renderSize.clamped,
-    colIndexToLetters,
-  );
-  if (visibleCols) clipToColumns(ctx, sheet, layout, visibleCols);
-  drawXlsxGridCells(
-    ctx,
-    sheet,
-    layout,
-    fontStack,
-    cfMap,
-    (r, c, m) => resolveXlsxCellRect(layout, r, c, m),
-    sheet.defaultColWidth ?? XLSX_DEFAULT_COL_W,
-    computeXlsxOverflowWidth,
-  );
-  drawSheetSparklines(ctx, sheet, layout);
-  drawSheetCharts(ctx, sheet, layout);
-  drawSheetImages(ctx, images);
-  drawSheetShapes(ctx, sheet, layout, fontStack);
-  drawSheetControls(ctx, sheet, layout, fontStack);
+  const drawPart: DrawPart = (part, grid, drawings) => {
+    drawXlsxGridCells(
+      ctx,
+      part,
+      grid,
+      fontStack,
+      cfMap,
+      (r, c, m) => resolveXlsxCellRect(grid, r, c, m),
+      part.defaultColWidth ?? XLSX_DEFAULT_COL_W,
+      computeXlsxOverflowWidth,
+    );
+    if (!drawings) return;
+    drawSheetSparklines(ctx, part, grid);
+    drawSheetCharts(ctx, part, grid);
+    drawSheetImages(ctx, images);
+    drawSheetShapes(ctx, part, grid, fontStack);
+    drawSheetControls(ctx, part, grid, fontStack);
+  };
+  if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
+  else drawScreenPage(ctx, sheet, layout, fontStack, renderSize.clamped, drawPart);
   ctx.restore();
 }

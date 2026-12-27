@@ -235,6 +235,12 @@ export interface XlsxTableStyleCatalog {
 export interface XlsxPrintSettings {
   /** Columns of the print area; absent when all columns are printed. */
   cols?: [number, number];
+  /** Rows and columns to repeat on every later page. */
+  titleRows?: [number, number];
+  titleCols?: [number, number];
+  /** Whether row numbers and column letters, and gridlines, go on paper. */
+  headings?: boolean;
+  gridLines?: boolean;
   /** Pages go across the sheet before they go down. */
   overThenDown?: boolean;
 }
