@@ -9,6 +9,7 @@ pub mod document;
 mod dxf_advanced;
 mod dxf_affine;
 mod dxf_hatch;
+mod dxf_hatch_fill;
 mod dxf_spline;
 pub mod dxf_stream;
 mod dxf_types;
@@ -61,6 +62,10 @@ pub use compliance::{
 };
 pub use content_stream::redact_content_stream_text;
 pub use document::{DocumentInfo, OutlineItem, PageInfo, Rotation};
+pub use dxf_hatch_fill::{
+    MAX_DXF_HATCH_COORD, MAX_DXF_HATCH_FILL_ITERATIONS, MAX_DXF_HATCH_FILL_LINES,
+    scan_hatch_fill_lines,
+};
 pub use dxf_stream::{
     DxfPoint, DxfStreamDocument, DxfStreamEntity, DxfStreamError, parse_dxf_stream,
 };

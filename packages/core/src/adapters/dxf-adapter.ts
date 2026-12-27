@@ -24,7 +24,7 @@ import {
   parseDxfDocument,
   parseDxfEntities,
 } from "./dxf-parser.js";
-import { aciToHex } from "./dxf-tables.js";
+import { drawDxfEntity, resolveEntityColor } from "./dxf-render.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
 export {
@@ -83,6 +83,10 @@ export function computeEntityBounds(e: DxfEntity): {
   if (e.kind === "ellipse") {
     const r = Math.hypot(e.majorX, e.majorY);
     return { minX: e.cx - r, minY: e.cy - r, maxX: e.cx + r, maxY: e.cy + r };
+  }
+  if (e.kind === "hatch") {
+    const b = computePolyBounds(e.loops.flat());
+    return Number.isFinite(b.minX) ? b : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   }
   if (e.kind === "lwpolyline" && e.points.length > 0) return computePolyBounds(e.points);
   if (e.kind === "text") {
@@ -152,113 +156,18 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
     if (y > maxY) maxY = y;
   };
   for (const e of entities) {
-    if (e.kind === "line") {
-      expand(e.x1, e.y1);
-      expand(e.x2, e.y2);
-    } else if (e.kind === "circle" || e.kind === "arc") {
-      expand(e.cx - e.r, e.cy - e.r);
-      expand(e.cx + e.r, e.cy + e.r);
-    } else if (e.kind === "ellipse") {
-      const r = Math.hypot(e.majorX, e.majorY);
-      expand(e.cx - r, e.cy - r);
-      expand(e.cx + r, e.cy + r);
-    } else if (e.kind === "lwpolyline") {
-      for (const p of e.points) expand(p.x, p.y);
-    } else {
+    if (e.kind === "text") {
       expandTextBounds(e, expand);
+      continue;
+    }
+    const b = computeEntityBounds(e);
+    if (Number.isFinite(b.minX) && Number.isFinite(b.minY)) {
+      expand(b.minX, b.minY);
+      expand(b.maxX, b.maxY);
     }
   }
   if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   return { minX, minY, maxX, maxY };
-}
-
-function resolveEntityColor(e: DxfEntity, layers: Readonly<Record<string, DxfLayerInfo>>): string {
-  const layerColor = layers[e.layer ?? "0"]?.colorHex ?? "#1d4ed8";
-  if (e.colorIndex !== undefined && e.colorIndex !== 256 && e.colorIndex !== 0) {
-    return aciToHex(e.colorIndex, layerColor);
-  }
-  return layerColor;
-}
-
-function resolveTextAlign(hAlign: number | undefined): CanvasTextAlign {
-  if (hAlign === 1 || hAlign === 4) return "center";
-  if (hAlign === 2) return "right";
-  return "left";
-}
-
-function resolveTextBaseline(vAlign: number | undefined): CanvasTextBaseline {
-  if (vAlign === 3) return "top";
-  if (vAlign === 2) return "middle";
-  if (vAlign === 1) return "bottom";
-  return "alphabetic";
-}
-
-function drawDxfText(
-  ctx: CanvasRenderingContext2D,
-  e: Extract<DxfEntity, { kind: "text" }>,
-  color: string,
-  mapX: (x: number) => number,
-  mapY: (y: number) => number,
-  fitScale: number,
-): void {
-  ctx.save();
-  ctx.translate(mapX(e.x), mapY(e.y));
-  if (e.rotationDeg) ctx.rotate((-e.rotationDeg * Math.PI) / 180);
-  ctx.font = `${Math.max(9, Math.round(e.height * fitScale))}px system-ui, sans-serif`;
-  ctx.fillStyle = color;
-  ctx.textAlign = resolveTextAlign(e.hAlign);
-  ctx.textBaseline = resolveTextBaseline(e.vAlign);
-  ctx.fillText(e.text, 0, 0);
-  ctx.restore();
-}
-
-function drawDxfEntity(
-  ctx: CanvasRenderingContext2D,
-  e: DxfEntity,
-  color: string,
-  mapX: (x: number) => number,
-  mapY: (y: number) => number,
-  fitScale: number,
-): void {
-  if (e.kind === "text") {
-    drawDxfText(ctx, e, color, mapX, mapY, fitScale);
-    return;
-  }
-  ctx.strokeStyle = color;
-  ctx.beginPath();
-  if (e.kind === "line") {
-    ctx.moveTo(mapX(e.x1), mapY(e.y1));
-    ctx.lineTo(mapX(e.x2), mapY(e.y2));
-    ctx.stroke();
-  } else if (e.kind === "circle") {
-    ctx.arc(mapX(e.cx), mapY(e.cy), Math.max(1, e.r * fitScale), 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (e.kind === "arc") {
-    ctx.arc(
-      mapX(e.cx),
-      mapY(e.cy),
-      Math.max(1, e.r * fitScale),
-      (-e.startDeg * Math.PI) / 180,
-      (-e.endDeg * Math.PI) / 180,
-      true,
-    );
-    ctx.stroke();
-  } else if (e.kind === "ellipse") {
-    const rx = Math.max(1, Math.hypot(e.majorX, e.majorY) * fitScale);
-    const ry = Math.max(1, rx * e.ratio);
-    const rot = -Math.atan2(e.majorY, e.majorX);
-    ctx.ellipse(mapX(e.cx), mapY(e.cy), rx, ry, rot, -e.endParam, -e.startParam, false);
-    ctx.stroke();
-  } else if (e.kind === "lwpolyline" && e.points.length > 0) {
-    const first = e.points[0];
-    if (first) ctx.moveTo(mapX(first.x), mapY(first.y));
-    for (let i = 1; i < e.points.length; i++) {
-      const pt = e.points[i];
-      if (pt) ctx.lineTo(mapX(pt.x), mapY(pt.y));
-    }
-    if (e.closed) ctx.closePath();
-    ctx.stroke();
-  }
 }
 
 export class DxfCadDocumentAdapter implements DocumentAdapter {

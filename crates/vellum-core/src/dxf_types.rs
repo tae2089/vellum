@@ -72,6 +72,13 @@ pub enum DxfStreamEntity {
         points: Vec<DxfPoint>,
         closed: bool,
     },
+    Hatch {
+        layer: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        color_index: Option<i32>,
+        loops: Vec<Vec<DxfPoint>>,
+        solid: bool,
+    },
     Text {
         layer: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +99,7 @@ impl DxfStreamEntity {
             | Self::Arc { layer, .. }
             | Self::Ellipse { layer, .. }
             | Self::LwPolyline { layer, .. }
+            | Self::Hatch { layer, .. }
             | Self::Text { layer, .. } => layer,
         }
     }
@@ -103,4 +111,6 @@ pub struct DxfStreamDocument {
     pub entities: Vec<DxfStreamEntity>,
     pub layers: Vec<String>,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }

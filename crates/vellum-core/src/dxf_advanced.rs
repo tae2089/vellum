@@ -86,6 +86,20 @@ fn transform_entity(
             points: points.iter().map(|p| m.apply(p.x, p.y)).collect(),
             closed: *closed,
         },
+        DxfStreamEntity::Hatch {
+            layer,
+            color_index,
+            loops,
+            solid,
+        } => DxfStreamEntity::Hatch {
+            layer: pick_layer(layer, fallback_layer),
+            color_index: *color_index,
+            loops: loops
+                .iter()
+                .map(|pts| pts.iter().map(|p| m.apply(p.x, p.y)).collect())
+                .collect(),
+            solid: *solid,
+        },
         DxfStreamEntity::Text {
             layer,
             color_index,
