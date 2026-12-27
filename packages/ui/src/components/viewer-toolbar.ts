@@ -163,14 +163,21 @@ function renderSearchToggle(props: ViewerToolbarProps) {
   </button>`;
 }
 
+function zoomControls(props: ViewerToolbarProps) {
+  const { viewerState, messages } = props;
+  const doc = viewerState?.document;
+  const zoom = viewerState?.zoom ?? 1;
+  return html`      <button title=${messages.zoomOut} aria-label=${messages.zoomOut} ?disabled=${!doc || zoom <= 0.25} @click=${() => props.onZoomChange(-0.25)}>-</button>
+      <span>${Math.round(zoom * 100)}%</span>
+      <button title=${messages.zoomIn} aria-label=${messages.zoomIn} ?disabled=${!doc || zoom >= 4} @click=${() => props.onZoomChange(0.25)}>+</button>
+`;
+}
 function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boolean) {
   const { viewerState, messages, theme } = props;
   const doc = viewerState?.document;
   return html`
     <div class="toolbar-group">
-      <button title=${messages.zoomOut} aria-label=${messages.zoomOut} ?disabled=${!doc} @click=${() => props.onZoomChange(-0.25)}>-</button>
-      <span>${Math.round((viewerState?.zoom ?? 1) * 100)}%</span>
-      <button title=${messages.zoomIn} aria-label=${messages.zoomIn} ?disabled=${!doc} @click=${() => props.onZoomChange(0.25)}>+</button>
+      ${zoomControls(props)}
       <button ?disabled=${!doc} @click=${props.onFitWidth}>${messages.fitWidth}</button>
       <button data-action="fit-page" ?disabled=${!doc} @click=${props.onFitPage}>
         ${messages.fitPage}
