@@ -313,12 +313,12 @@ export async function parseDocxArchive(
         "word/settings.xml",
       ].map((p) => readOptionalText(bytes, byName, p, budget)),
     );
-  const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget);
+  const sharedWarnings: string[] = [];
+  const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget, sharedWarnings);
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
   const ps: ReturnType<typeof parseStylesWithDefaults> = stylesXml
     ? parseStylesWithDefaults(stylesXml)
     : { styles: new Map(), tableStyles: new Map(), docDefaults: { headingLevel: null } };
-  const sharedWarnings: string[] = [];
   const ctx: ParseContext = {
     rels,
     styles: ps.styles,

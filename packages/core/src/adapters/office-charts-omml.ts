@@ -1,33 +1,29 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import {
+  OOXML_CHART_MAX_POINT_INDEX,
+  OOXML_CHART_MAX_POINTS,
+  OOXML_CHART_MAX_SERIES,
+  OOXML_CHART_MAX_TOTAL_POINTS,
+  type OoxmlChart,
+  type OoxmlChartSeries,
+  type OoxmlChartType,
+  parseOoxmlChartXml,
+} from "./office-chart-parser.js";
 import { renderOoxmlChartToCanvas } from "./office-chart-render.js";
 import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
-export type { OmmlNode };
-export { formatOmmlToPlainText, parseOmmlMath, renderOoxmlChartToCanvas };
-
-export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
-
-export interface OoxmlChartSeries {
-  name: string;
-  categories: string[];
-  values: number[];
-  /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
-  seriesType?: OoxmlChartType;
-  /** X values for scatter charts when present. */
-  xValues?: number[];
-}
-
-export interface OoxmlChart {
-  type: OoxmlChartType;
-  title?: string;
-  /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
-  barDir?: string;
-  grouping?: string;
-  /** Direct plot type name when `type === "unsupported"` (e.g. `doughnutChart`, `areaChart`, `scatterChart`). */
-  unsupportedType?: string;
-  series: OoxmlChartSeries[];
-}
+export type { OmmlNode, OoxmlChart, OoxmlChartSeries, OoxmlChartType };
+export {
+  formatOmmlToPlainText,
+  OOXML_CHART_MAX_POINT_INDEX,
+  OOXML_CHART_MAX_POINTS,
+  OOXML_CHART_MAX_SERIES,
+  OOXML_CHART_MAX_TOTAL_POINTS,
+  parseOmmlMath,
+  parseOoxmlChartXml,
+  renderOoxmlChartToCanvas,
+};
 
 export interface XlsxConditionalRule {
   sqref: string;
@@ -44,139 +40,6 @@ export interface XlsxConditionalRule {
 }
 
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
-
-function extractFirstTagBody(xml: string, tag: string): string | undefined {
-  return extractAllTagBodies(xml, tag)[0];
-}
-
-const CHART_PLOT_TAGS = [
-  "c:barChart",
-  "c:lineChart",
-  "c:pieChart",
-  "c:pie3DChart",
-  "c:doughnutChart",
-  "c:areaChart",
-  "c:scatterChart",
-  "c:bubbleChart",
-  "c:radarChart",
-] as const;
-
-function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
-  if (tag === "c:barChart") return { type: "bar" };
-  if (tag === "c:lineChart") return { type: "line" };
-  if (tag === "c:pieChart") return { type: "pie" };
-  return { type: "unsupported", unsupported: tag.slice(2) };
-}
-
-function extractDirectChartTitle(xml: string): string {
-  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
-  const scope = chartNode ? chartNode.body : xml;
-  const direct = matchBalancedTags(scope, ["c:title", "c:plotArea"]).find(
-    (n) => n.tag === "c:title",
-  );
-  return direct ? extractAllTagBodies(direct.body, "a:t").join("").trim() : "";
-}
-
-function extractIndexedPoints<T>(
-  block: string | undefined,
-  parseVal: (raw: string) => T,
-  emptyVal: T,
-): T[] {
-  if (!block) return [];
-  const ptTags = matchBalancedTags(block, ["c:pt"]);
-  if (ptTags.length === 0) {
-    return extractAllTagBodies(block, "c:v").map((raw) => parseVal(raw.trim()));
-  }
-  const entries = ptTags.map((pt, fallbackIdx) => {
-    const idxAttr = /\bidx="(\d+)"/.exec(pt.attrs)?.[1];
-    const idx = idxAttr ? Number.parseInt(idxAttr, 10) : fallbackIdx;
-    const raw = extractFirstTagBody(pt.body, "c:v")?.trim() ?? "";
-    return { idx, val: parseVal(raw) };
-  });
-  const maxIdx = entries.reduce((m, e) => Math.max(m, e.idx), -1);
-  const out = new Array<T>(maxIdx + 1).fill(emptyVal);
-  for (const e of entries) out[e.idx] = e.val;
-  return out;
-}
-
-function extractNumericPoints(block: string | undefined): number[] {
-  return extractIndexedPoints(
-    block,
-    (raw) => {
-      const n = Number.parseFloat(raw);
-      return Number.isFinite(n) ? n : Number.NaN;
-    },
-    Number.NaN,
-  );
-}
-
-function extractStringPoints(block: string | undefined): string[] {
-  return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "");
-}
-
-function parseSeriesInBlock(blockXml: string, seriesType: OoxmlChartType): OoxmlChartSeries[] {
-  const out: OoxmlChartSeries[] = [];
-  for (const serXml of extractAllTagBodies(blockXml, "c:ser")) {
-    const txBlock = extractFirstTagBody(serXml, "c:tx");
-    const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
-    const categories = extractStringPoints(extractFirstTagBody(serXml, "c:cat"));
-    const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
-    const values = extractNumericPoints(yBlock);
-    const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"));
-    out.push({
-      name: decodeXmlEntities(name),
-      categories,
-      values,
-      seriesType,
-      ...(xValues.length > 0 ? { xValues } : {}),
-    });
-  }
-  return out;
-}
-
-/**
- * Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) preserving per-plot types
- * for combo charts, direct chart title only (ignoring axis titles), bar direction/grouping, and
- * flagging unsupported chart kinds explicitly instead of drawing them as bars (#1027).
- */
-export function parseOoxmlChartXml(xml: string): OoxmlChart {
-  const titleText = extractDirectChartTitle(xml);
-  const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
-  const plots = matchBalancedTags(plotArea, CHART_PLOT_TAGS);
-  if (plots.length === 0) {
-    return {
-      type: "unsupported",
-      unsupportedType: "unknown",
-      ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
-      series: [],
-    };
-  }
-  const first = mapPlotTagToType(plots[0]?.tag ?? "");
-  let barDir: string | undefined;
-  let grouping: string | undefined;
-  const series: OoxmlChartSeries[] = [];
-  const isCombo = plots.length > 1;
-  for (const plot of plots) {
-    const mapped = mapPlotTagToType(plot.tag);
-    if (plot.tag === "c:barChart") {
-      barDir = /<c:barDir\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
-      grouping = /<c:grouping\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
-    }
-    const parsed = parseSeriesInBlock(plot.body, mapped.type);
-    if (!isCombo) {
-      for (const s of parsed) delete s.seriesType;
-    }
-    series.push(...parsed);
-  }
-  return {
-    type: first.type,
-    ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
-    ...(barDir ? { barDir } : {}),
-    ...(grouping ? { grouping } : {}),
-    ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
-    series,
-  };
-}
 
 function parseCfRuleMeta(
   ruleTag: string,
