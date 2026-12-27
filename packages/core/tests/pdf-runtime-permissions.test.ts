@@ -44,12 +44,14 @@ describe("Worker PDF document permissions", () => {
     expect(expected).toMatchObject({
       permissions: { annotate: true, copy: true, modify: true, print: true },
       openedWithOwnerPassword: false,
+      accessLevel: "user",
     });
     const inspect = vi.spyOn(inspection, "getDocumentPermissionSummary");
     const { runtime } = createRuntime();
     const info = runtime.open(bytes, "example.pdf", password);
     expect(info.permissions).toEqual(expected?.permissions);
     expect(info.openedWithOwnerPassword).toBe(expected?.openedWithOwnerPassword);
+    expect(info.permissionAccessLevel).toBe(expected?.accessLevel);
     expect(info).not.toHaveProperty("permissionFlags");
     expect(info).not.toHaveProperty("hasRestrictions");
     expect(info).not.toHaveProperty("password");
@@ -66,6 +68,7 @@ describe("Worker PDF document permissions", () => {
     vi.spyOn(inspection, "getDocumentPermissionSummary").mockReturnValue({
       permissions,
       openedWithOwnerPassword: false,
+      accessLevel: "user",
       permissionFlags: 0,
       hasRestrictions: true,
     });
@@ -80,7 +83,7 @@ describe("Worker PDF document permissions", () => {
     );
     expect(response).toMatchObject({
       ok: true,
-      document: { permissions, openedWithOwnerPassword: false },
+      document: { permissions, openedWithOwnerPassword: false, permissionAccessLevel: "user" },
       stats: { fallbackToFullGet: true },
     });
   });
@@ -89,12 +92,14 @@ describe("Worker PDF document permissions", () => {
     const inspect = vi.spyOn(inspection, "getDocumentPermissionSummary").mockReturnValue({
       permissions: { modify: false, copy: false },
       openedWithOwnerPassword: true,
+      accessLevel: "owner",
       permissionFlags: 0,
       hasRestrictions: true,
     });
     const { runtime, load } = createRuntime();
     const info = runtime.open(fixture("encrypted-sample"), "owner.pdf", "synthetic-owner");
     expect(info.openedWithOwnerPassword).toBe(true);
+    expect(info.permissionAccessLevel).toBe("owner");
     expect(info.permissions).toEqual({ modify: false, copy: false });
     load.mockImplementationOnce(() => {
       throw new Error("open failed");
@@ -104,6 +109,7 @@ describe("Worker PDF document permissions", () => {
     const plain = runtime.open(fixture("korean-sample"), "plain.pdf");
     expect(plain).not.toHaveProperty("permissions");
     expect(plain).not.toHaveProperty("openedWithOwnerPassword");
+    expect(plain).not.toHaveProperty("permissionAccessLevel");
     expect(inspect).toHaveBeenCalledTimes(1);
   });
 

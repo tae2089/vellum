@@ -40,6 +40,7 @@ export interface OutlineItem {
   children: OutlineItem[];
 }
 
+export type PdfPermissionAccessLevel = "owner" | "user" | "unknown";
 export interface DocumentInfo {
   title: string;
   mimeType: string;
@@ -49,8 +50,10 @@ export interface DocumentInfo {
   warnings?: string[];
   /** Extracted PDF encryption permission flags when the document is encrypted (#988). */
   permissions?: PdfEncryptionPermissions;
-  /** True when the encrypted document was unlocked with the owner password (#988). */
+  /** True only when verified as unlocked with the owner password (#988, #1331). */
   openedWithOwnerPassword?: boolean;
+  /** Three-state access level: owner, user, or unverified (#1331). */
+  permissionAccessLevel?: PdfPermissionAccessLevel;
 }
 
 export interface RenderOptions {

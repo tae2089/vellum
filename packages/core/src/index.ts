@@ -205,15 +205,7 @@ export {
 } from "./pdf-crypto.js";
 export * from "./pdf-data-extract.js";
 export { encryptPdfBytes, type PdfEncryptionResult } from "./pdf-encryption.js";
-export {
-  type DocumentPermissionSummary,
-  type EffectiveUiPermissions,
-  getDocumentPermissionSummary,
-  inspectPdfEncryption,
-  type OriginalEncryptionInfo,
-  type PdfPermissions,
-  resolveEffectiveUiPermissions,
-} from "./pdf-encryption-inspect.js";
+export * from "./pdf-encryption-inspect.js";
 export { zlibDeflateSync } from "./pdf-flate.js";
 export {
   isSafeImageDimensions,

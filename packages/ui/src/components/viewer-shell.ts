@@ -180,6 +180,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       theme,
       readOnly,
       permissions: props.permissions,
+      locale: props.locale,
       fileAccept: props.fileAccept,
       disabledElements: disabledSet,
       customHeaderItems: props.customHeaderItems,
