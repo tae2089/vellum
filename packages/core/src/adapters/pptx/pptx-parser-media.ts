@@ -9,6 +9,7 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
+import { collectSlideMediaPaths } from "./pptx-geometry.js";
 import { findEntry } from "./pptx-helpers.js";
 import type { PptxSlide } from "./pptx-types.js";
 
@@ -181,15 +182,8 @@ function collectOversizedUnreferencedWarnings(
 
 function collectPresentationMediaPaths(slides: readonly PptxSlide[]): Set<string> {
   const referenced = new Set<string>();
-  for (const s of slides) {
-    if (s.backgroundImagePath) referenced.add(s.backgroundImagePath);
-    for (const img of s.images) referenced.add(img.mediaPath);
-    for (const tb of s.textBoxes) {
-      if (tb.fillImagePath) referenced.add(tb.fillImagePath);
-      for (const p of tb.paragraphs) {
-        if (p.bulletImagePath) referenced.add(p.bulletImagePath);
-      }
-    }
+  for (const slide of slides) {
+    for (const path of collectSlideMediaPaths(slide)) referenced.add(path);
   }
   return referenced;
 }

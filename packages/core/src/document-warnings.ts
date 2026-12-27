@@ -4,6 +4,9 @@ import type { DocumentInfo } from "./types.js";
 
 /** Stable SDK messages for partial imports. Keep document contents out of warnings. */
 export const documentWarnings = {
+  pptxEffects:
+    "Some PPTX shape effects such as shadows, glow, reflection or soft edges are not displayed.",
+  pptxPreset: "Some PPTX shapes use unsupported presets and are shown as rectangles.",
   omittedPageLinks:
     "Some links were omitted from the extracted copy because their destination pages were not selected.",
   fontIntegrity:

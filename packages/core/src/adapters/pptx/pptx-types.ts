@@ -105,6 +105,7 @@ export interface PptxTextBox {
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
+  adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   customGeom?: PptxCustomGeom;
   rot?: number;
   flipH?: boolean;
@@ -147,6 +148,7 @@ export interface PptxImage {
   /** Normalized `[0..1]` crop insets from `<a:srcRect>` (`1/100000` percent units) (#1026). */
   srcRect?: { l: number; t: number; r: number; b: number };
   shapeType?: string;
+  adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   strokeColor?: string;
   strokeWidth?: number;
   dashStyle?: string;
@@ -155,11 +157,14 @@ export interface PptxImage {
 }
 
 export interface PptxTableBorderSide {
+  dashStyle?: string;
   color: string;
   width: number;
 }
 
 export interface PptxTableBorders {
+  diagonalDown?: PptxTableBorderSide | null;
+  diagonalUp?: PptxTableBorderSide | null;
   left?: PptxTableBorderSide | null;
   right?: PptxTableBorderSide | null;
   top?: PptxTableBorderSide | null;
@@ -167,6 +172,8 @@ export interface PptxTableBorders {
 }
 
 export interface PptxTableCell {
+  fillGradient?: PptxGradientFill;
+  fillImagePath?: string;
   text: string;
   fontSize?: number;
   color?: string;
@@ -194,7 +201,12 @@ export interface PptxTable {
   cells?: PptxTableCell[][];
   colWidths?: number[];
   rowHeights?: number[];
+  rtl?: boolean;
   firstRow?: boolean;
+  lastRow?: boolean;
+  firstCol?: boolean;
+  lastCol?: boolean;
+  bandCol?: boolean;
   bandRow?: boolean;
   tableStyleId?: string;
 }
@@ -215,6 +227,7 @@ export type PptxLayerElement =
   | { kind: "connector"; item: PptxConnector };
 
 export interface PptxSlide {
+  hasUnsupportedEffects?: boolean;
   slideIndex: number;
   title: string;
   backgroundColor: string;

@@ -1,3 +1,4 @@
+import { extendedShape } from "./pptx-extra-presets.js";
 import type {
   PptxGradientFill,
   PptxImage,
@@ -27,10 +28,16 @@ function drawArrowPreset(
   w: number,
   h: number,
   kind: "rightArrow" | "leftArrow" | "upArrow" | "downArrow",
+  adj?: PptxTextBox["adjustments"],
 ): void {
+  const inset = (1 - Math.min(1, adj?.adj1 ?? 0.5)) / 2;
+  const headSize = (length: number, thickness: number) =>
+    adj?.adj2 === undefined
+      ? Math.min(length * 0.4, thickness * 0.65)
+      : Math.min(length, Math.min(length, thickness) * adj.adj2);
   if (kind === "rightArrow") {
-    const head = Math.min(w * 0.4, h * 0.65);
-    const hy = h * 0.25;
+    const head = headSize(w, h);
+    const hy = h * inset;
     polyPath(ctx, [
       [x, y + hy],
       [x + w - head, y + hy],
@@ -41,8 +48,8 @@ function drawArrowPreset(
       [x, y + h - hy],
     ]);
   } else if (kind === "leftArrow") {
-    const head = Math.min(w * 0.4, h * 0.65);
-    const hy = h * 0.25;
+    const head = headSize(w, h);
+    const hy = h * inset;
     polyPath(ctx, [
       [x, y + h / 2],
       [x + head, y],
@@ -53,8 +60,8 @@ function drawArrowPreset(
       [x + head, y + h],
     ]);
   } else if (kind === "upArrow") {
-    const head = Math.min(h * 0.4, w * 0.65);
-    const hx = w * 0.25;
+    const head = headSize(h, w);
+    const hx = w * inset;
     polyPath(ctx, [
       [x + w / 2, y],
       [x + w, y + head],
@@ -65,8 +72,8 @@ function drawArrowPreset(
       [x, y + head],
     ]);
   } else {
-    const head = Math.min(h * 0.4, w * 0.65);
-    const hx = w * 0.25;
+    const head = headSize(h, w);
+    const hx = w * inset;
     polyPath(ctx, [
       [x + hx, y],
       [x + w - hx, y],
@@ -232,17 +239,25 @@ export function drawPresetShapePath(ctx: CanvasRenderingContext2D, box: PptxText
   if (shapeType === "ellipse") {
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
   } else if (shapeType === "roundRect" && typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, w, h, Math.min(8, w / 6, h / 6));
+    const adj = box.adjustments?.adj;
+    ctx.roundRect(
+      x,
+      y,
+      w,
+      h,
+      adj === undefined ? Math.min(8, w / 6, h / 6) : Math.min(w, h) * Math.min(0.5, adj),
+    );
   } else if (
     shapeType === "rightArrow" ||
     shapeType === "leftArrow" ||
     shapeType === "upArrow" ||
     shapeType === "downArrow"
   ) {
-    drawArrowPreset(ctx, x, y, w, h, shapeType);
+    drawArrowPreset(ctx, x, y, w, h, shapeType, box.adjustments);
   } else if (
     !drawPolygonPreset(ctx, x, y, w, h, shapeType) &&
-    !drawCalloutOrStarPreset(ctx, x, y, w, h, shapeType)
+    !drawCalloutOrStarPreset(ctx, x, y, w, h, shapeType) &&
+    !extendedShape(ctx, shapeType, x, y, w, h)
   ) {
     ctx.rect(x, y, w, h);
   }
@@ -334,6 +349,11 @@ export function drawImageWithSrcRect(
 
 export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
+  for (const table of slide.tables) {
+    for (const cell of table.cells?.flat() ?? []) {
+      if (cell.fillImagePath) paths.add(cell.fillImagePath);
+    }
+  }
   if (slide.backgroundImagePath) paths.add(slide.backgroundImagePath);
   for (const box of slide.textBoxes) {
     if (box.fillImagePath) paths.add(box.fillImagePath);

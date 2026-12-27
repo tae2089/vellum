@@ -253,7 +253,7 @@ function walkGraphicFrame(
   out: SlideElements,
 ): void {
   const box = resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const tbl = parseGraphicTable(body, box, ctx.theme);
+  const tbl = parseGraphicTable(body, box, ctx.theme, ctx.rels);
   if (tbl) {
     out.tables.push(tbl);
     out.elements.push({ kind: "table", item: tbl });
@@ -317,6 +317,7 @@ function walkPicture(
     ...meta,
     ...(srcRect ? { srcRect } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
+    ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
     ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
     ...(opacity !== undefined ? { opacity } : {}),
