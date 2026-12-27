@@ -1,0 +1,42 @@
+import { expect, type Page, type TestInfo } from "@playwright/test";
+
+export const form = "tests/fixtures/acroform-sample.pdf";
+export const sample = "tests/fixtures/korean-sample.pdf";
+export const nameField = (p: Page) => p.locator('[data-field-name="applicant_name"]');
+export const comments = (p: Page) => p.getByRole("tab", { name: "Comments", exact: true }).click();
+export const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
+
+export async function openFile(p: Page, path: string, workspace = false) {
+  await p.goto(workspace ? "/workspace.html" : "/");
+  await p.locator("#file-picker").setInputFiles(path);
+  await expect(button(p, "Page 1")).toBeVisible();
+  if (path !== sample) await expect(nameField(p)).toBeVisible();
+}
+export async function save(p: Page, info: TestInfo, file: string) {
+  const download = p.waitForEvent("download");
+  await button(p, "Save PDF").click();
+  const path = info.outputPath(file);
+  await (await download).saveAs(path);
+  return path;
+}
+export async function thread(p: Page, info: TestInfo) {
+  await openFile(p, form);
+  await button(p, "Note").click();
+  await p.locator(".note-input").fill("Root QA");
+  await p
+    .locator(".annotation-layer")
+    .first()
+    .click({ position: { x: 135, y: 330 } });
+  await comments(p);
+  await p.locator(".reply-input").fill("Child QA");
+  await button(p, "Reply").click();
+  await expect(p.locator(".review-reply")).toContainText("Child QA");
+  await p.locator("[data-action=set-status]").selectOption("accepted");
+  await expect(p.locator("[data-action=set-status]")).toHaveValue("accepted");
+  return save(p, info, "thread.pdf");
+}
+export async function evidence(p: Page, n: number) {
+  if (process.env.VELLUM_EVIDENCE && p.viewportSize() && p.url().includes(":5283/")) {
+    await p.screenshot({ path: `${process.env.VELLUM_EVIDENCE}/${n}.png` });
+  }
+}
