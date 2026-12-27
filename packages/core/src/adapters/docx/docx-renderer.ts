@@ -4,9 +4,9 @@ import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
+import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
-import { rubyExtra } from "./docx-ruby.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -39,7 +39,7 @@ function drawStyledLine(
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
   const maxFont = Math.max(1, ...line.runs.map((r) => r.style.fontSize));
-  const baselineY = line.y + rubyExtra(line.runs) + maxFont * 0.85;
+  const baselineY = line.y + lineTextOffset(line) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
   if (line.listMarker) {
@@ -49,6 +49,7 @@ function drawStyledLine(
     ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), baselineY);
   }
   for (const run of line.runs) {
+    if (run.style.inline) continue;
     const rx = line.x + run.x;
     const { style } = run;
     const effSize = getEffectiveFontSize(style);

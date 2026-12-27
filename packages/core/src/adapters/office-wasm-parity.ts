@@ -97,7 +97,7 @@ function hasMultiParagraphDocxCell(tableSlice: string): boolean {
 export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = false): boolean {
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
-  if (hasRichDocxTableContent(bodyXml)) return true;
+  if (bodyXml.includes("<wp:inline") || hasRichDocxTableContent(bodyXml)) return true;
   if (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml)) return true;
   return false;
 }
