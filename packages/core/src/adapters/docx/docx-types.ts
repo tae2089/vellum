@@ -50,6 +50,7 @@ export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -227,6 +228,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
