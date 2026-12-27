@@ -29,3 +29,36 @@ test("DOCX paints repeated letters after Z #2808", async ({ page }, info) => {
   expect(markers.slice(0, 8)).toEqual(["y.", "z.", "aa.", "bb.", "Y.", "Z.", "AA.", "BB."]);
   await captureTable(page, info, 2808);
 });
+
+test("DOCX paints distinct Korean numbering formats #2805", async ({ page }, info) => {
+  const groups = ["koreanLegal", "koreanDigital", "koreanCounting"].map((format, i) => {
+    const id = i + 1;
+    return {
+      numbering: definition(id, level(0, format, "%1.", 9)) + instance(id),
+      body: [9, 10, 11, 12].map((n) => item(id, 0, `${format} ${n}`)).join(""),
+    };
+  });
+  await recordTextPaint(page);
+  await openNumbering(
+    page,
+    groups.map((group) => group.numbering).join(""),
+    groups.map((group) => group.body).join(""),
+  );
+  const paint = await readTextPaint(page);
+  const markers = paint.map(({ text }) => text).filter((text) => /^[가-힣]+\.$/.test(text));
+  expect(markers.slice(0, 12)).toEqual([
+    "아홉.",
+    "열.",
+    "열하나.",
+    "열둘.",
+    "구.",
+    "일영.",
+    "일일.",
+    "일이.",
+    "구.",
+    "십.",
+    "십일.",
+    "십이.",
+  ]);
+  await captureTable(page, info, 2805);
+});
