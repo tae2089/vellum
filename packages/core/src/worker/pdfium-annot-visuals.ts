@@ -8,6 +8,7 @@ import {
   isNonAsciiText,
 } from "./pdfium-annot-appearance.js";
 import type { PdfBox } from "./pdfium-redaction.js";
+import { MAX_STAMP_IMAGE_PIXELS } from "./stamp-image-budget.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -181,19 +182,34 @@ function rasterizeRotatedWatermark(
 ): DecodedRasterImage | null {
   if (typeof OffscreenCanvas === "undefined") return null;
   const dim = Math.min(1024, Math.max(128, Math.round(spanPt * 2)));
-  const canvas = new OffscreenCanvas(dim, dim);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.clearRect(0, 0, dim, dim);
-  ctx.translate(dim / 2, dim / 2);
-  ctx.rotate((rotationDeg * Math.PI) / 180);
-  ctx.font = `700 ${Math.round(fontSizePt * 2)}px "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
-  ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${(alpha / 255).toFixed(3)})`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, 0, 0);
-  const img = ctx.getImageData(0, 0, dim, dim);
-  return { width: dim, height: dim, rgba: new Uint8ClampedArray(img.data) };
+  if (dim * dim > MAX_STAMP_IMAGE_PIXELS) {
+    throw new VellumError(
+      "PDF_DATA_LIMIT_EXCEEDED",
+      `Watermark raster dimensions (${dim}x${dim}) exceed pixel limit.`,
+    );
+  }
+  let canvas: OffscreenCanvas | null = new OffscreenCanvas(dim, dim);
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, dim, dim);
+    ctx.translate(dim / 2, dim / 2);
+    ctx.rotate((rotationDeg * Math.PI) / 180);
+    ctx.font = `700 ${Math.round(fontSizePt * 2)}px "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
+    ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${(alpha / 255).toFixed(3)})`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 0, 0);
+    const img = ctx.getImageData(0, 0, dim, dim);
+    const rgba = new Uint8ClampedArray(img.data.length);
+    rgba.set(img.data);
+    ctx.clearRect(0, 0, dim, dim);
+    return { width: dim, height: dim, rgba };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas = null;
+  }
 }
 
 /**

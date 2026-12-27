@@ -1,11 +1,13 @@
 import type { Annotation } from "../annotation-types.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import {
+  prepareAnnotationImagesWithBudget,
+  type StampImageBudgetOptions,
+} from "./stamp-image-budget.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_BITMAP_BGRA = 4;
-const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
-const MAX_EMBEDDED_IMAGE_DIM = 2048;
 
 export interface DecodedRasterImage {
   width: number;
@@ -66,44 +68,16 @@ export function isNonAsciiText(text: string): boolean {
 }
 
 /**
- * Decodes safe raster `data:image/*` URLs on annotations (signatures, stamps)
- * ahead of synchronous PDFium flattening when `createImageBitmap` and
- * `OffscreenCanvas` are available (Worker/Browser runtime).
+ * Validates headers before pixel decoding, enforces per-image and total-save pixel
+ * budgets (`VellumError`), processes images sequentially releasing each bitmap/canvas,
+ * and deduplicates identical raster payloads (#1384, #1385).
  */
 export async function prepareAnnotationImages(
   annotations: Annotation[],
+  options?: StampImageBudgetOptions,
 ): Promise<Map<string, DecodedRasterImage>> {
-  const out = new Map<string, DecodedRasterImage>();
-  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas === "undefined") {
-    return out;
-  }
-  for (const annot of annotations) {
-    const k = annot.kind;
-    const url = k.type === "signature" || k.type === "stamp" ? (k.imageDataUrl ?? null) : null;
-    if (!url || out.has(url) || !SAFE_RASTER_DATA_URL_RE.test(url)) continue;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      const bitmap = await createImageBitmap(blob);
-      try {
-        const scale = Math.min(1, MAX_EMBEDDED_IMAGE_DIM / Math.max(bitmap.width, bitmap.height));
-        const width = Math.max(1, Math.round(bitmap.width * scale));
-        const height = Math.max(1, Math.round(bitmap.height * scale));
-        const canvas = new OffscreenCanvas(width, height);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) continue;
-        ctx.drawImage(bitmap, 0, 0, width, height);
-        const imageData = ctx.getImageData(0, 0, width, height);
-        out.set(url, { width, height, rgba: imageData.data });
-      } finally {
-        bitmap.close();
-      }
-    } catch {
-      // Skip undecodable image URLs cleanly without failing export.
-    }
-  }
-  return out;
+  const result = await prepareAnnotationImagesWithBudget(annotations, options);
+  return result.images;
 }
 
 function rgbaToBgra(src: Uint8ClampedArray): Uint8Array {

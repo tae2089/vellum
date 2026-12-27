@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { hasPdfByteToken } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { checkedSaveOptions } from "../save-options.js";
+import type { SaveDocumentBufferResult } from "../types.js";
 import {
   addStoreAnnotation,
   clearStoreAnnotations,
@@ -17,7 +18,7 @@ import {
 } from "./annotation-store-bridge.js";
 import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
 import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
-import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
+import { bakeAnnotationsAndSaveWithReport } from "./pdfium-annot-export.js";
 import {
   getImportedPdfAnnotations,
   markImportedAnnotPagesChanged,
@@ -26,32 +27,59 @@ import {
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
+import {
+  assertNoAbortedSignatureFallbacks,
+  buildImageFallbackWarning,
+  getPreparedAnnotationImagesMeta,
+  notifyImageFallbackWarning,
+  setLastSaveImageFallbackWarning,
+} from "./stamp-image-budget.js";
 
 export { getImportedPdfAnnotations, markImportedAnnotPagesChanged };
 
-export async function executeWorkerSaveDocument(
+export async function executeWorkerSaveDocumentWithReport(
   runtime: PdfiumRuntime,
   requestedOptions: Extract<WorkerRequest, { type: "saveDocument" }>["options"],
   redactedFieldNames: Set<string>,
   assertCurrent: () => void,
-): Promise<ArrayBuffer> {
+): Promise<SaveDocumentBufferResult> {
   const options = checkedSaveOptions(requestedOptions);
   const { pdfium, docHandle, pages } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
-  if (passthrough) return passthrough;
+  if (passthrough) {
+    setLastSaveImageFallbackWarning(null);
+    return { pdfBytes: passthrough, imageFallbackWarning: null, deduplicatedImageCount: 0 };
+  }
   const { core, storeHandle } = runtime.requireStore();
   const annotations =
     options?.includeAnnotations === true ? listStoreAnnotations(core, storeHandle) : [];
-  const imgs = await prepareAnnotationImages(annotations);
+  const hasBudgetOptions =
+    options?.maxImagePixels !== undefined ||
+    options?.maxTotalImagePixels !== undefined ||
+    options?.abortOnSignatureImageFailure !== undefined;
+  const imgs = hasBudgetOptions
+    ? await prepareAnnotationImages(annotations, {
+        maxImagePixels: options?.maxImagePixels,
+        maxTotalImagePixels: options?.maxTotalImagePixels,
+        abortOnSignatureImageFailure: options?.abortOnSignatureImageFailure,
+      })
+    : await prepareAnnotationImages(annotations);
   assertCurrent();
   if (runtime.requireDoc().docHandle !== docHandle) {
     throw new VellumError("DOCUMENT_NOT_LOADED", "PDF was reloaded while preparing images.");
   }
-  return runWorkerSaveDocument(
+  const preMeta = getPreparedAnnotationImagesMeta(imgs);
+  if (preMeta && preMeta.fallbackEntries.length > 0) {
+    const preWarning = buildImageFallbackWarning(preMeta.fallbackEntries);
+    assertNoAbortedSignatureFallbacks(preWarning, options);
+  }
+  let imageFallbackWarning: SaveDocumentBufferResult["imageFallbackWarning"] = null;
+  let deduplicatedImageCount = preMeta?.deduplicatedCount ?? 0;
+  const pdfBytes = runWorkerSaveDocument(
     runtime,
     options,
-    () =>
-      bakeAnnotationsAndSave(
+    () => {
+      const report = bakeAnnotationsAndSaveWithReport(
         pdfium,
         docHandle,
         pages,
@@ -60,10 +88,32 @@ export async function executeWorkerSaveDocument(
         runtime.getPassword(),
         imgs,
         getImportedPdfAnnotations(storeHandle),
-      ),
+      );
+      imageFallbackWarning = report.imageFallbackWarning;
+      deduplicatedImageCount = Math.max(deduplicatedImageCount, report.deduplicatedImageCount);
+      return report.pdfBytes;
+    },
     (b) => (redactedFieldNames.size > 0 ? scrubRedactedFieldValues(b, redactedFieldNames) : b),
     (b, opt) => optimizePdfBytes(b, opt).bytes,
   );
+  setLastSaveImageFallbackWarning(imageFallbackWarning);
+  if (imageFallbackWarning) notifyImageFallbackWarning(imageFallbackWarning);
+  return { pdfBytes, imageFallbackWarning, deduplicatedImageCount };
+}
+
+export async function executeWorkerSaveDocument(
+  runtime: PdfiumRuntime,
+  requestedOptions: Extract<WorkerRequest, { type: "saveDocument" }>["options"],
+  redactedFieldNames: Set<string>,
+  assertCurrent: () => void,
+): Promise<ArrayBuffer> {
+  const report = await executeWorkerSaveDocumentWithReport(
+    runtime,
+    requestedOptions,
+    redactedFieldNames,
+    assertCurrent,
+  );
+  return report.pdfBytes;
 }
 
 const ANNOTATION_TYPES = new Set<WorkerRequest["type"]>([

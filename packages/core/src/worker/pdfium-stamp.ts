@@ -43,6 +43,7 @@ export function appendFlattenedStamp(
     throw stampError();
   pdfium._FPDFPageObj_Transform(border, cos, sin, -sin, cos, cx, cy);
 
+  if (!kind.label.trim()) return;
   const text = createAnnotTextObject(pdfium, docHandle, "Helvetica-Bold", FONT_SIZE, kind.label);
   if (!text) throw stampError();
   objects.push(text);
@@ -51,8 +52,16 @@ export function appendFlattenedStamp(
   const { left, bottom, right, top } = textBounds(pdfium, text, stampError);
   // Match the tracked label's width while keeping one searchable PDF text run.
   const labelWidth = right - left;
+  const labelHeight = top - bottom;
+  if (
+    !Number.isFinite(labelWidth) ||
+    labelWidth <= 0 ||
+    !Number.isFinite(labelHeight) ||
+    labelHeight <= 0
+  )
+    throw stampError();
   const tracked = labelWidth + TRACKING * (kind.label.length - 1);
-  const scale = Math.min(1, (width - 4 * stroke) / tracked, (height - 4 * stroke) / (top - bottom));
+  const scale = Math.min(1, (width - 4 * stroke) / tracked, (height - 4 * stroke) / labelHeight);
   const sx = scale * (tracked / labelWidth);
   const x = ((left + right) / 2) * sx;
   const y = ((bottom + top) / 2) * scale;
