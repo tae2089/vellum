@@ -173,7 +173,6 @@ export {
   searchMergedPages,
 } from "./ocr.js";
 export {
-  type Aes256DeterministicEntropy,
   type Aes256SecurityEntries,
   aesCbcEncryptNoPad,
   aesCbcEncryptPkcs7,

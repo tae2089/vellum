@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createZipReadBudget, readZipEntryBytes } from "../src/adapters/office-zip.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffRgbaBuffers } from "../src/document-diff.js";
-import { aesCbcEncryptPkcs7 } from "../src/pdf-aes-crypto.js";
+import { aesCbcEncryptPkcs7WithIvForTest } from "../src/pdf-aes-crypto-internal.js";
 import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
 import { optimizePdfBytes } from "../src/pdf-optimizer.js";
 import {
@@ -203,7 +203,7 @@ describe("Phase 44 WASM compute bridges", () => {
     const key = new Uint8Array(32).fill(0xaa);
     const iv = new Uint8Array(16).fill(0xbb);
     const plaintext = new Uint8Array(40_000).fill(0xcc);
-    const out = aesCbcEncryptPkcs7(key, plaintext, iv);
+    const out = aesCbcEncryptPkcs7WithIvForTest(key, plaintext, iv);
     expect(aesFn).toHaveBeenCalledTimes(1);
     expect(out.byteLength).toBe(32);
     expect(out[0]).toBe(0x55);

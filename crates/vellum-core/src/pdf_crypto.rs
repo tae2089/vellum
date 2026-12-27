@@ -4,6 +4,39 @@ use thiserror::Error;
 
 pub const MAX_CRYPTO_INPUT_BYTES: usize = 128 * 1024 * 1024;
 
+/// Volatile zeroize helper preventing dead-store elimination without adding new crate deps.
+#[inline(never)]
+pub(crate) fn zeroize_bytes(buf: &mut [u8]) {
+    for byte in buf.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, uniquely borrowed mutable reference.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+#[inline(never)]
+pub(crate) fn zeroize_round_keys(round_keys: &mut [[u8; 16]]) {
+    for rk in round_keys.iter_mut() {
+        zeroize_bytes(rk);
+    }
+}
+
+struct ZeroizingBytes(Vec<u8>);
+
+impl Drop for ZeroizingBytes {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.0);
+    }
+}
+
+struct ZeroizingRoundKeys(Vec<[u8; 16]>);
+
+impl Drop for ZeroizingRoundKeys {
+    fn drop(&mut self) {
+        zeroize_round_keys(&mut self.0);
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PdfCryptoError {
     #[error("invalid key length ({0} bytes); expected 16 or 32")]
@@ -43,6 +76,7 @@ pub fn encrypt_rc4(key: &[u8], data: &[u8]) -> Result<Vec<u8>, PdfCryptoError> {
         let k = s[(usize::from(s[i]) + usize::from(s[j])) & 0xFF];
         out.push(byte ^ k);
     }
+    zeroize_bytes(&mut s);
     Ok(out)
 }
 
@@ -134,6 +168,9 @@ pub(crate) fn expand_key(key: &[u8]) -> Result<(Vec<[u8; 16]>, usize), PdfCrypto
             rk[c * 4..c * 4 + 4].copy_from_slice(&w[r * 4 + c]);
         }
         round_keys.push(rk);
+    }
+    for word in &mut w {
+        zeroize_bytes(word);
     }
     Ok((round_keys, nr))
 }
@@ -228,23 +265,27 @@ pub fn encrypt_aes_cbc(key: &[u8], iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>
         return Err(PdfCryptoError::InputTooLarge(MAX_CRYPTO_INPUT_BYTES));
     }
     let (round_keys, nr) = expand_key(key)?;
+    let round_keys = ZeroizingRoundKeys(round_keys);
     let pad_len = 16 - (data.len() % 16);
     let mut padded = Vec::with_capacity(data.len() + pad_len);
     padded.extend_from_slice(data);
     padded.resize(data.len() + pad_len, u8::try_from(pad_len).unwrap_or(16));
+    let padded = ZeroizingBytes(padded);
 
-    let mut out = Vec::with_capacity(16 + padded.len());
+    let mut out = Vec::with_capacity(16 + padded.0.len());
     out.extend_from_slice(iv);
     let mut prev = *iv;
-    for chunk in padded.as_chunks::<16>().0 {
-        let mut block = [0u8; 16];
+    let mut block = [0u8; 16];
+    for chunk in padded.0.as_chunks::<16>().0 {
         for i in 0..16 {
             block[i] = chunk[i] ^ prev[i];
         }
-        encrypt_block(&mut block, &round_keys, nr);
+        encrypt_block(&mut block, &round_keys.0, nr);
         out.extend_from_slice(&block);
         prev = block;
     }
+    zeroize_bytes(&mut prev);
+    zeroize_bytes(&mut block);
     Ok(out)
 }
 
@@ -254,27 +295,46 @@ pub fn decrypt_aes_cbc(key: &[u8], iv_and_ct: &[u8]) -> Result<Vec<u8>, PdfCrypt
         return Err(PdfCryptoError::InvalidCiphertextLength);
     }
     let (round_keys, nr) = expand_key(key)?;
+    let round_keys = ZeroizingRoundKeys(round_keys);
     let mut prev = [0u8; 16];
     prev.copy_from_slice(&iv_and_ct[..16]);
-    let mut out = Vec::with_capacity(iv_and_ct.len() - 16);
+    let mut block = [0u8; 16];
+    let mut out = ZeroizingBytes(Vec::with_capacity(iv_and_ct.len() - 16));
     for &chunk in iv_and_ct[16..].as_chunks::<16>().0 {
-        let mut block = chunk;
-        decrypt_block(&mut block, &round_keys, nr);
+        block = chunk;
+        decrypt_block(&mut block, &round_keys.0, nr);
         for i in 0..16 {
-            out.push(block[i] ^ prev[i]);
+            out.0.push(block[i] ^ prev[i]);
         }
         prev = chunk;
     }
-    let pad = usize::from(*out.last().ok_or(PdfCryptoError::InvalidPadding)?);
-    if pad == 0 || pad > 16 || pad > out.len() {
+    zeroize_bytes(&mut prev);
+    zeroize_bytes(&mut block);
+    let pad = usize::from(*out.0.last().ok_or(PdfCryptoError::InvalidPadding)?);
+    if pad == 0 || pad > 16 || pad > out.0.len() {
         return Err(PdfCryptoError::InvalidPadding);
     }
-    if out[out.len() - pad..]
-        .iter()
-        .any(|&b| usize::from(b) != pad)
-    {
+    let pad_start = out.0.len() - pad;
+    if out.0[pad_start..].iter().any(|&b| usize::from(b) != pad) {
         return Err(PdfCryptoError::InvalidPadding);
     }
-    out.truncate(out.len() - pad);
-    Ok(out)
+    zeroize_bytes(&mut out.0[pad_start..]);
+    out.0.truncate(pad_start);
+    Ok(std::mem::take(&mut out.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeroize_helpers_clear_bytes_and_round_keys() {
+        let mut buf = [0xaau8; 32];
+        zeroize_bytes(&mut buf);
+        assert!(buf.iter().all(|&b| b == 0));
+
+        let mut rks = vec![[0x55u8; 16], [0xbbu8; 16]];
+        zeroize_round_keys(&mut rks);
+        assert!(rks.iter().flatten().all(|&b| b == 0));
+    }
 }

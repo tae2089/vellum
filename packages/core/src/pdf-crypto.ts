@@ -41,53 +41,63 @@ function md5Round(i: number, b: number, c: number, d: number): { f: number; g: n
   return { f: c ^ (b | ~d), g: (7 * i) & 15 };
 }
 
+/** Overwrites sensitive byte/word buffers in place so key material is not retained in JS memory. */
+export function zeroizeBytes(buf: Uint8Array | Uint32Array | null | undefined): void {
+  buf?.fill(0);
+}
+
 /** Pure RFC 1321 MD5 digest returning 16 raw bytes. */
 export function md5Bytes(input: Uint8Array): Uint8Array {
   const bitLen = input.length * 8;
   const paddedLen = ((input.length + 8) >> 6) * 64 + 64;
   const padded = new Uint8Array(paddedLen);
-  padded.set(input);
-  padded[input.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(paddedLen - 8, bitLen >>> 0, true);
-  view.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
-
-  let a0 = 0x67452301;
-  let b0 = 0xefcdab89;
-  let c0 = 0x98badcfe;
-  let d0 = 0x10325476;
   const block = new Uint32Array(16);
+  try {
+    padded.set(input);
+    padded[input.length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(paddedLen - 8, bitLen >>> 0, true);
+    view.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
 
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let j = 0; j < 16; j++) {
-      block[j] = view.getUint32(offset + j * 4, true);
+    let a0 = 0x67452301;
+    let b0 = 0xefcdab89;
+    let c0 = 0x98badcfe;
+    let d0 = 0x10325476;
+
+    for (let offset = 0; offset < paddedLen; offset += 64) {
+      for (let j = 0; j < 16; j++) {
+        block[j] = view.getUint32(offset + j * 4, true);
+      }
+      let a = a0;
+      let b = b0;
+      let c = c0;
+      let d = d0;
+      for (let i = 0; i < 64; i++) {
+        const { f, g } = md5Round(i, b, c, d);
+        const temp = d;
+        d = c;
+        c = b;
+        const sum = (a + f + (MD5_K[i] ?? 0) + (block[g] ?? 0)) >>> 0;
+        b = (b + rotl32(sum, MD5_SHIFTS[i] ?? 0)) >>> 0;
+        a = temp;
+      }
+      a0 = (a0 + a) >>> 0;
+      b0 = (b0 + b) >>> 0;
+      c0 = (c0 + c) >>> 0;
+      d0 = (d0 + d) >>> 0;
     }
-    let a = a0;
-    let b = b0;
-    let c = c0;
-    let d = d0;
-    for (let i = 0; i < 64; i++) {
-      const { f, g } = md5Round(i, b, c, d);
-      const temp = d;
-      d = c;
-      c = b;
-      const sum = (a + f + (MD5_K[i] ?? 0) + (block[g] ?? 0)) >>> 0;
-      b = (b + rotl32(sum, MD5_SHIFTS[i] ?? 0)) >>> 0;
-      a = temp;
-    }
-    a0 = (a0 + a) >>> 0;
-    b0 = (b0 + b) >>> 0;
-    c0 = (c0 + c) >>> 0;
-    d0 = (d0 + d) >>> 0;
+
+    const out = new Uint8Array(16);
+    const outView = new DataView(out.buffer);
+    outView.setUint32(0, a0, true);
+    outView.setUint32(4, b0, true);
+    outView.setUint32(8, c0, true);
+    outView.setUint32(12, d0, true);
+    return out;
+  } finally {
+    zeroizeBytes(block);
+    zeroizeBytes(padded);
   }
-
-  const out = new Uint8Array(16);
-  const outView = new DataView(out.buffer);
-  outView.setUint32(0, a0, true);
-  outView.setUint32(4, b0, true);
-  outView.setUint32(8, c0, true);
-  outView.setUint32(12, d0, true);
-  return out;
 }
 
 /** Pure RC4 stream cipher (symmetric encrypt/decrypt) with optional WASM offload for large inputs. */
@@ -97,30 +107,34 @@ export function rc4Transform(key: Uint8Array, data: Uint8Array): Uint8Array {
 
 function rc4TransformJs(key: Uint8Array, data: Uint8Array): Uint8Array {
   const s = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) {
-    s[i] = i;
-  }
-  let j = 0;
-  for (let i = 0; i < 256; i++) {
-    j = (j + (s[i] ?? 0) + (key[i % key.length] ?? 0)) & 0xff;
-    const tmp = s[i] ?? 0;
-    s[i] = s[j] ?? 0;
-    s[j] = tmp;
-  }
+  try {
+    for (let i = 0; i < 256; i++) {
+      s[i] = i;
+    }
+    let j = 0;
+    for (let i = 0; i < 256; i++) {
+      j = (j + (s[i] ?? 0) + (key[i % key.length] ?? 0)) & 0xff;
+      const tmp = s[i] ?? 0;
+      s[i] = s[j] ?? 0;
+      s[j] = tmp;
+    }
 
-  const output = new Uint8Array(data.length);
-  let i = 0;
-  j = 0;
-  for (let k = 0; k < data.length; k++) {
-    i = (i + 1) & 0xff;
-    j = (j + (s[i] ?? 0)) & 0xff;
-    const tmp = s[i] ?? 0;
-    s[i] = s[j] ?? 0;
-    s[j] = tmp;
-    const keystream = s[((s[i] ?? 0) + (s[j] ?? 0)) & 0xff] ?? 0;
-    output[k] = (data[k] ?? 0) ^ keystream;
+    const output = new Uint8Array(data.length);
+    let i = 0;
+    j = 0;
+    for (let k = 0; k < data.length; k++) {
+      i = (i + 1) & 0xff;
+      j = (j + (s[i] ?? 0)) & 0xff;
+      const tmp = s[i] ?? 0;
+      s[i] = s[j] ?? 0;
+      s[j] = tmp;
+      const keystream = s[((s[i] ?? 0) + (s[j] ?? 0)) & 0xff] ?? 0;
+      output[k] = (data[k] ?? 0) ^ keystream;
+    }
+    return output;
+  } finally {
+    zeroizeBytes(s);
   }
-  return output;
 }
 
 export function bytesToHex(bytes: Uint8Array): string {
@@ -147,13 +161,17 @@ export function concatBytes(parts: Uint8Array[]): Uint8Array {
 
 export function padPdfPassword(password: string): Uint8Array {
   const raw = new TextEncoder().encode(password);
-  const out = new Uint8Array(32);
-  const copyLen = Math.min(raw.length, 32);
-  out.set(raw.subarray(0, copyLen), 0);
-  if (copyLen < 32) {
-    out.set(PDF_PASSWORD_PADDING.subarray(0, 32 - copyLen), copyLen);
+  try {
+    const out = new Uint8Array(32);
+    const copyLen = Math.min(raw.length, 32);
+    out.set(raw.subarray(0, copyLen), 0);
+    if (copyLen < 32) {
+      out.set(PDF_PASSWORD_PADDING.subarray(0, 32 - copyLen), copyLen);
+    }
+    return out;
+  } finally {
+    zeroizeBytes(raw);
   }
-  return out;
 }
 
 /**
@@ -189,16 +207,36 @@ export function computeOwnerEntry(userPassword: string, ownerPassword?: string):
   const paddedOwner = padPdfPassword(
     ownerPassword && ownerPassword.length > 0 ? ownerPassword : userPassword,
   );
-  let hash = md5Bytes(paddedOwner);
-  for (let i = 0; i < 50; i++) {
-    hash = md5Bytes(hash);
-  }
   const paddedUser = padPdfPassword(userPassword);
-  let result = rc4Transform(hash, paddedUser);
-  for (let round = 1; round <= 19; round++) {
-    result = rc4Transform(xorKey(hash, round), result);
+  let hash: Uint8Array | undefined;
+  let result: Uint8Array | undefined;
+  try {
+    hash = md5Bytes(paddedOwner);
+    for (let i = 0; i < 50; i++) {
+      const next = md5Bytes(hash);
+      zeroizeBytes(hash);
+      hash = next;
+    }
+    result = rc4Transform(hash, paddedUser);
+    for (let round = 1; round <= 19; round++) {
+      const roundKey = xorKey(hash, round);
+      try {
+        const next = rc4Transform(roundKey, result);
+        zeroizeBytes(result);
+        result = next;
+      } finally {
+        zeroizeBytes(roundKey);
+      }
+    }
+    const out = result;
+    result = undefined;
+    return out;
+  } finally {
+    zeroizeBytes(paddedOwner);
+    zeroizeBytes(paddedUser);
+    zeroizeBytes(hash);
+    zeroizeBytes(result);
   }
-  return result;
 }
 
 /** PDF 1.7 Algorithm 2 (Revision 3, 128-bit): compute 16-byte file encryption key. */
@@ -210,25 +248,54 @@ export function computeFileEncryptionKey(
 ): Uint8Array {
   const paddedUser = padPdfPassword(userPassword);
   const pBytes = new Uint8Array(4);
-  new DataView(pBytes.buffer).setInt32(0, permissionFlags, true);
-
-  let hash = md5Bytes(concatBytes([paddedUser, ownerEntry, pBytes, documentId]));
-  for (let i = 0; i < 50; i++) {
-    hash = md5Bytes(hash);
+  const combined = concatBytes([paddedUser, ownerEntry, pBytes, documentId]);
+  let hash: Uint8Array | undefined;
+  try {
+    new DataView(pBytes.buffer).setInt32(0, permissionFlags, true);
+    combined.set(pBytes, paddedUser.length + ownerEntry.length);
+    hash = md5Bytes(combined);
+    for (let i = 0; i < 50; i++) {
+      const next = md5Bytes(hash);
+      zeroizeBytes(hash);
+      hash = next;
+    }
+    const out = hash;
+    hash = undefined;
+    return out;
+  } finally {
+    zeroizeBytes(paddedUser);
+    zeroizeBytes(pBytes);
+    zeroizeBytes(combined);
+    zeroizeBytes(hash);
   }
-  return hash;
 }
 
 /** PDF 1.7 Algorithm 5 (Revision 3, 128-bit): compute `/U` (32 bytes). */
 export function computeUserEntry(fileKey: Uint8Array, documentId: Uint8Array): Uint8Array {
-  const digest = md5Bytes(concatBytes([PDF_PASSWORD_PADDING, documentId]));
-  let encrypted = rc4Transform(fileKey, digest);
-  for (let round = 1; round <= 19; round++) {
-    encrypted = rc4Transform(xorKey(fileKey, round), encrypted);
+  const input = concatBytes([PDF_PASSWORD_PADDING, documentId]);
+  let digest: Uint8Array | undefined;
+  let encrypted: Uint8Array | undefined;
+  try {
+    digest = md5Bytes(input);
+    encrypted = rc4Transform(fileKey, digest);
+    for (let round = 1; round <= 19; round++) {
+      const roundKey = xorKey(fileKey, round);
+      try {
+        const next = rc4Transform(roundKey, encrypted);
+        zeroizeBytes(encrypted);
+        encrypted = next;
+      } finally {
+        zeroizeBytes(roundKey);
+      }
+    }
+    const out = new Uint8Array(32);
+    out.set(encrypted, 0);
+    return out;
+  } finally {
+    zeroizeBytes(input);
+    zeroizeBytes(digest);
+    zeroizeBytes(encrypted);
   }
-  const out = new Uint8Array(32);
-  out.set(encrypted, 0);
-  return out;
 }
 
 /** PDF 1.7 Algorithm 1: derive per-object RC4 key (16 bytes for 128-bit file key). */
@@ -244,5 +311,11 @@ export function deriveObjectKey(
     generationNumber & 0xff,
     (generationNumber >> 8) & 0xff,
   ]);
-  return md5Bytes(concatBytes([fileKey, suffix]));
+  const combined = concatBytes([fileKey, suffix]);
+  try {
+    return md5Bytes(combined);
+  } finally {
+    zeroizeBytes(suffix);
+    zeroizeBytes(combined);
+  }
 }
