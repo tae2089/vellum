@@ -33,7 +33,22 @@ function cloud(c: Context) {
   c.bezierCurveTo(26, 96, 12, 91, 18, 79);
   c.closePath();
 }
+// Regular pentagon normalized to its bounding box, with one vertex at the top.
+const pentagonShoulder = 50 * (3 - Math.sqrt(5));
+const pentagonInset = pentagonShoulder / 2;
 const polygons: Record<string, Points> = {
+  pentagon: [
+    50,
+    0,
+    100,
+    pentagonShoulder,
+    100 - pentagonInset,
+    100,
+    pentagonInset,
+    100,
+    0,
+    pentagonShoulder,
+  ],
   octagon: [29, 0, 71, 0, 100, 29, 100, 71, 71, 100, 29, 100, 0, 71, 0, 29],
   lightningBolt: [38, 0, 88, 0, 57, 40, 97, 40, 20, 100, 41, 56, 4, 56],
   cube: [0, 23, 22, 0, 100, 0, 100, 77, 78, 100, 0, 100],
@@ -282,7 +297,7 @@ const curves: Record<string, Shape> = {
   flowChartProcess: (c) => c.rect(0, 0, 100, 100),
 };
 const standard = new Set(
-  "rect roundRect ellipse diamond parallelogram trapezoid hexagon pentagon homePlate chevron rtTriangle triangle wedgeRectCallout wedgeRoundRectCallout star5 plus rightArrow leftArrow upArrow downArrow custom".split(
+  "rect roundRect ellipse diamond parallelogram trapezoid hexagon homePlate chevron rtTriangle triangle wedgeRectCallout wedgeRoundRectCallout star5 plus rightArrow leftArrow upArrow downArrow custom".split(
     " ",
   ),
 );
