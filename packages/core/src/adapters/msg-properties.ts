@@ -64,21 +64,27 @@ export function decodeMapiString(
   return cleaned.text;
 }
 
+/** Date properties by priority: client submit time, then delivery time (#2527). */
+const DATE_TAGS = [0x00390040, 0x0e060040];
+
+function readFiletimeProperty(view: DataView, tag: number): string {
+  // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
+  for (let off = 32; off + 16 <= view.byteLength; off += 16) {
+    if (view.getUint32(off, true) !== tag) continue;
+    const lo = view.getUint32(off + 8, true);
+    const hi = view.getUint32(off + 12, true);
+    const ms = (hi * 0x100000000 + lo) / 10_000 - EPOCH_DIFF_MS;
+    if (Number.isFinite(ms) && ms > 0) return new Date(ms).toUTCString();
+  }
+  return "";
+}
+
 export function readFiletimeDate(raw: Uint8Array | null): string {
   if (!raw) return "";
-  // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
-    const tag = view.getUint32(off, true);
-    const id = tag >>> 16;
-    const type = tag & 0xffff;
-    if (type === 0x0040 && (id === 0x0039 || id === 0x0e06)) {
-      const lo = view.getUint32(off + 8, true);
-      const hi = view.getUint32(off + 12, true);
-      const ticks = hi * 0x100000000 + lo;
-      const ms = ticks / 10_000 - EPOCH_DIFF_MS;
-      if (Number.isFinite(ms) && ms > 0) return new Date(ms).toUTCString();
-    }
+  for (const tag of DATE_TAGS) {
+    const date = readFiletimeProperty(view, tag);
+    if (date) return date;
   }
   return "";
 }

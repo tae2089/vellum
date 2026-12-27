@@ -17,6 +17,7 @@ import {
   readPropsRaw,
   SUBSTG_RE,
 } from "./msg-properties.js";
+import { readMsgRecipients } from "./msg-recipients.js";
 import { cleanMsgTextWithStats, detectMsgHtmlCharset } from "./msg-text.js";
 
 export { cleanMsgTextWithStats, detectMsgHtmlCharset };
@@ -258,15 +259,23 @@ export function parseMsgBytes(
     const top = readTopLevelProps(doc, ansiCharset, warnings);
     const { props } = top;
     const from = resolveMsgSender(props);
-    const cc = props.get("0E03") ?? "";
-    const bcc = props.get("0E02") ?? "";
     const bodyText = resolveMsgBodyText(top, ansiCharset, warnings, stripHtmlToText);
     const attachments = readAttachments(doc, ansiCharset, warnings);
+    const { to, cc, bcc } = readMsgRecipients(
+      doc,
+      {
+        to: props.get("0E04") ?? "",
+        cc: props.get("0E03") ?? "",
+        bcc: props.get("0E02") ?? "",
+      },
+      ansiCharset,
+      warnings,
+    );
     return {
       format: "msg",
       subject: props.get("0037") || fileName,
       from,
-      to: props.get("0E04") ?? "",
+      to,
       ...(cc ? { cc } : {}),
       ...(bcc ? { bcc } : {}),
       date: readFiletimeDate(propsRaw),
