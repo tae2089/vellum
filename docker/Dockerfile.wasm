@@ -1,21 +1,24 @@
 # Reproducible multi-arch (arm64/amd64) Emscripten + Rust + PDFium Dual-WASM builder
-# Pinned toolchain versions (#977). Update versions via PR review and rebuild twice to verify.
-ARG EMSDK_TAG=4.0.6
-FROM emscripten/emsdk:${EMSDK_TAG}
+# Single source of truth: native/wasm-toolchain.json (#977, #1273, #1376).
+# Update versions via PR review together with native/wasm-toolchain.json and rebuild twice to verify.
+FROM emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1
 
-ARG RUST_VERSION=1.86.0
+ARG EMSDK_VERSION=7.0.5
+ARG RUST_VERSION=1.100.1
+ARG RUST_TARGET=wasm32-unknown-emscripten
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH \
-    VELLUM_EXPECTED_EMSDK=${EMSDK_TAG} \
-    VELLUM_EXPECTED_RUST=${RUST_VERSION}
+    VELLUM_EXPECTED_EMSDK=${EMSDK_VERSION} \
+    VELLUM_EXPECTED_RUST=${RUST_VERSION} \
+    VELLUM_RUST_TARGET=${RUST_TARGET}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --default-toolchain "${RUST_VERSION}" --profile minimal \
-    && rustup target add wasm32-unknown-emscripten
+    && rustup target add "${RUST_TARGET}"
 
 WORKDIR /workspace
 

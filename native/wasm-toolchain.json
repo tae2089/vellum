@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "rustVersion": "1.100.1",
+  "rustTarget": "wasm32-unknown-emscripten",
+  "emscriptenVersion": "7.0.5",
+  "emsdkBaseImage": "emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1",
+  "pdfium": {
+    "tag": "chromium/8230",
+    "version": "162.0.8230.0",
+    "sha256": "d745eed8ab8e8c966936a92f63c7f575d60e291abb52291ebbee6c860c465560"
+  }
+}
