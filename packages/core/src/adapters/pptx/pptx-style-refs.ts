@@ -277,6 +277,7 @@ export function parseShapeFillStroke(
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
+  adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   customGeom?: PptxCustomGeom;
   fontRefColor?: string;
 } {
@@ -310,7 +311,23 @@ export function parseShapeFillStroke(
     ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
     ...(dashStyle ? { dashStyle } : {}),
     ...(shapeType ? { shapeType } : {}),
+    ...presetAdjustments(prstBlock?.body),
     ...(customGeom ? { customGeom } : {}),
     ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
   };
+}
+
+export function presetAdjustments(xml?: string) {
+  const list = xml && matchTagBlocks(xml, "a:avLst")[0];
+  if (!list) return {};
+  const adjustments: Partial<Record<"adj" | "adj1" | "adj2", number>> = {};
+  for (const guide of matchTagBlocks(list.body, "a:gd")) {
+    const name = getXmlAttr(guide.header, "name");
+    if (name !== "adj" && name !== "adj1" && name !== "adj2") continue;
+    const formula = getXmlAttr(guide.header, "fmla")?.trim();
+    const value = formula && /^val\s+(-?\d+)$/.exec(formula);
+    if (value && Number.isFinite(Number(value[1])))
+      adjustments[name] = Math.max(0, Number(value[1]) / 100000);
+  }
+  return Object.keys(adjustments).length ? { adjustments } : {};
 }

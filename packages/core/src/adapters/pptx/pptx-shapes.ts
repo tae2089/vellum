@@ -323,6 +323,7 @@ function walkPicture(
     ...meta,
     ...(srcRect ? { srcRect } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
+    ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
     ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
     ...(opacity !== undefined ? { opacity } : {}),
