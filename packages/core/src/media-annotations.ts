@@ -83,3 +83,64 @@ export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotatio
     );
   });
 }
+
+export interface MediaTimestampWindow {
+  kind: "point" | "interval";
+  startSec: number;
+  endSec?: number;
+}
+
+export interface MediaTimestampSummary {
+  format: "vellum-media-timestamps";
+  version: 1;
+  restorable: false;
+  note: string;
+  items: MediaTimestampWindow[];
+}
+
+export const MEDIA_TIMESTAMP_SUMMARY_NOTE =
+  "Timestamp-only summary. Original annotations (author, content, mentions, ID, createdAt) are excluded and cannot be restored from this format.";
+
+function toFiniteNonNegative(value: number): number {
+  return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * Builds a timestamp-only summary from selected media annotations (#1200).
+ * Keeps full decimal precision for `startSec`/`endSec` and omits author, body,
+ * mentions, original ID, and created/updated timestamps.
+ * Original annotations cannot be restored from this format.
+ */
+export function buildMediaTimestampSummary(
+  items: readonly MediaTimecodeAnnotation[],
+  selectedIds?: readonly string[],
+): MediaTimestampSummary {
+  const selected = selectedIds ? new Set(selectedIds) : null;
+  const source = selected ? items.filter((item) => selected.has(item.id)) : items;
+  const windows: MediaTimestampWindow[] = source.map((item) => {
+    const startSec = toFiniteNonNegative(item.startSec);
+    if (item.endSec !== undefined && Number.isFinite(item.endSec)) {
+      return { kind: "interval", startSec, endSec: Math.max(startSec, item.endSec) };
+    }
+    return { kind: "point", startSec };
+  });
+  return {
+    format: "vellum-media-timestamps",
+    version: 1,
+    restorable: false,
+    note: MEDIA_TIMESTAMP_SUMMARY_NOTE,
+    items: windows,
+  };
+}
+
+/**
+ * Exports selected media annotations as a timestamp-only JSON summary (#1200).
+ * Does not mutate source annotations or alter `exportMediaAnnotationsJson`.
+ * Original annotations cannot be restored from this format.
+ */
+export function exportMediaTimestampsJson(
+  items: readonly MediaTimecodeAnnotation[],
+  selectedIds?: readonly string[],
+): string {
+  return JSON.stringify(buildMediaTimestampSummary(items, selectedIds), null, 2);
+}

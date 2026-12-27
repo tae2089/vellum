@@ -134,6 +134,13 @@ function parseGridBefore(trPr: string): number {
   return Math.min(raw, DOCX_MAX_TABLE_COLS);
 }
 
+function parseTableHeaderFlag(trPr: string): boolean {
+  const hdr = matchTagBlocks(trPr, "w:tblHeader")[0];
+  if (!hdr) return false;
+  const val = getXmlAttr(hdr.header, "w:val")?.toLowerCase();
+  return val === undefined || val === "1" || val === "true" || val === "on";
+}
+
 function regionToRunOverride(
   region: DocxTableStyleRegion | undefined,
 ): Partial<DocxStyleDef> | undefined {
@@ -273,19 +280,24 @@ function collectParsedRows(
   const rows: DocxTableCell[][] = [];
   const rowHeights: Array<DocxTableRowHeight | undefined> = [];
   const rowGridBefore: number[] = [];
+  let headerRowCount = 0;
+  let inLeadingHeaders = true;
   for (let r = 0; r < trBlocks.length; r++) {
     const tr = trBlocks[r];
     if (!tr) continue;
     const trPr = matchTagBlocks(tr.body, "w:trPr")[0]?.body ?? "";
     const height = parseRowHeight(trPr);
     const gridBefore = parseGridBefore(trPr);
+    const isTblHeader = parseTableHeaderFlag(trPr);
     const cells = parseTableRow(tr.body, r, gridBefore, look, tctx);
     if (cells.length === 0) continue;
     rows.push(cells);
     rowHeights.push(height);
     rowGridBefore.push(gridBefore);
+    if (inLeadingHeaders && isTblHeader) headerRowCount += 1;
+    else inLeadingHeaders = false;
   }
-  return { rows, rowHeights, rowGridBefore };
+  return { rows, rowHeights, rowGridBefore, headerRowCount };
 }
 
 /** Parses `<w:tbl>` with alignment, `w:tblInd`, `w:tblpPr`, `w:trHeight`, `w:gridBefore`, per-side borders, and `w:textDirection`. */
@@ -323,7 +335,11 @@ export function parseDocxTable(
     lastRowIdx: Math.max(0, trBlocks.length - 1),
     totalCols: Math.max(colWidths.length, 1),
   };
-  const { rows, rowHeights, rowGridBefore } = collectParsedRows(trBlocks, look, tctx);
+  const { rows, rowHeights, rowGridBefore, headerRowCount } = collectParsedRows(
+    trBlocks,
+    look,
+    tctx,
+  );
   const tblBorders = rawToDocxTableBorders(rawTblBorders);
   return {
     kind: "table",
@@ -336,6 +352,7 @@ export function parseDocxTable(
     ...(indentPt !== undefined ? { indentPt } : {}),
     ...(rowHeights.some((h) => h !== undefined) ? { rowHeights } : {}),
     ...(rowGridBefore.some((g) => g > 0) ? { rowGridBefore } : {}),
+    ...(headerRowCount > 0 ? { headerRowCount } : {}),
     ...(floating ? { floating } : {}),
     ...(tblBorders ? { borders: tblBorders } : {}),
   };

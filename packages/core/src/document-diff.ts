@@ -33,8 +33,17 @@ import {
   diffRgbaBuffersWithFallback,
   diffTextLinesWithFallback,
 } from "./adapters/binary-wasm-helpers.js";
+import {
+  assertDiffPixelLimit,
+  assertDiffTokenLimit,
+  countDiffLines,
+  MAX_DIFF_PIXELS,
+  MAX_DIFF_TOKENS,
+} from "./document-diff-limits.js";
 import type { TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
+
+export { MAX_DIFF_PIXELS, MAX_DIFF_TOKENS };
 
 const MAX_LCS_CELLS = 250_000;
 const DIFF_WORKER_PIXEL_THRESHOLD = 262_144;
@@ -239,8 +248,14 @@ export function diffPageTexts(
   afterText: string,
   pageIndex = 0,
 ): PageTextDiffResult {
+  if (beforeText.includes("\n") || afterText.includes("\n")) {
+    assertDiffTokenLimit(countDiffLines(beforeText), countDiffLines(afterText));
+  }
   return diffTextLinesWithFallback(beforeText, afterText, pageIndex, () => {
     const { unit, before, after } = splitDiffUnits(beforeText, afterText);
+    if (unit === "word") {
+      assertDiffTokenLimit(before.length, after.length);
+    }
     const ops = computeLcsOps(before, after);
 
     let addedCount = 0;
@@ -286,7 +301,7 @@ export function diffRgbaBuffers(
 ): VisualDiffResult {
   const safeW = Math.max(0, Math.floor(width));
   const safeH = Math.max(0, Math.floor(height));
-  const totalPixels = safeW * safeH;
+  const totalPixels = assertDiffPixelLimit(safeW, safeH);
   const threshold = Math.max(0, Math.min(255, Math.floor(options.threshold ?? 16)));
   return diffRgbaBuffersWithFallback(before, after, safeW, safeH, threshold, () => {
     const heatmap = new Uint8ClampedArray(totalPixels * 4);
@@ -371,7 +386,7 @@ export async function diffRgbaBuffersAsync(
 ): Promise<VisualDiffResult> {
   const safeW = Math.max(0, Math.floor(width));
   const safeH = Math.max(0, Math.floor(height));
-  if (safeW * safeH >= DIFF_WORKER_PIXEL_THRESHOLD) {
+  if (assertDiffPixelLimit(safeW, safeH) >= DIFF_WORKER_PIXEL_THRESHOLD) {
     return diffRgbaBuffersOffThread(before, after, safeW, safeH, options);
   }
   return diffRgbaBuffers(before, after, safeW, safeH, options);

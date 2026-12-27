@@ -1,6 +1,15 @@
 import { clampPptxTableSpan } from "./pptx-helpers.js";
+import {
+  buildPptxTableCellTextBox,
+  DEFAULT_PPTX_CELL_FONT_SIZE,
+  drawPptxTableCellText,
+  hasRichPptxTableCell,
+  type PptxRichTableCell,
+  resolveCellVertAngle,
+} from "./pptx-table-cell.js";
+import { getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
-import { estimatePptxTextWidth, wrapPptxCellText } from "./pptx-wrap.js";
+import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
 function scaleAxisSizes(raw: number[] | undefined, count: number, total: number): number[] {
   if (raw && raw.length >= count) {
@@ -157,77 +166,6 @@ function drawCellBorders(
   drawCellBorderSide(ctx, cell.borders.left, fallbackColor, 0.75, x, y, x, y + h);
 }
 
-function resolveCellVertAngle(vert: string | undefined): number {
-  if (vert === "vert" || vert === "eaVert" || vert === "mongolianVert") return Math.PI / 2;
-  if (vert === "vert270") return -Math.PI / 2;
-  return 0;
-}
-
-function computeCellTextFrame(
-  cell: PptxTableCell,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  fontSize: number,
-  bold: boolean,
-) {
-  const angle = resolveCellVertAngle(cell.vert);
-  const layW = angle !== 0 ? h : w;
-  const layH = angle !== 0 ? w : h;
-  const ox = angle !== 0 ? x + (w - layW) / 2 : x;
-  const oy = angle !== 0 ? y + (h - layH) / 2 : y;
-  const innerW = Math.max(12, layW - 10);
-  const lineH = fontSize * 1.28;
-  const wrapped = wrapPptxCellText(cell.text, innerW, fontSize, bold);
-  const totalH = wrapped.length * lineH;
-  const startY =
-    cell.anchor === "ctr"
-      ? oy + Math.max(4, (layH - totalH) / 2)
-      : cell.anchor === "b"
-        ? oy + Math.max(4, layH - totalH - 4)
-        : oy + 5;
-  return { angle, ox, oy, layH, innerW, lineH, wrapped, startY };
-}
-
-function drawStyledCellText(
-  ctx: CanvasRenderingContext2D,
-  cell: PptxTableCell,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  fontSize: number,
-  bold: boolean,
-  textColor: string,
-  fontStack: string,
-): void {
-  const f = computeCellTextFrame(cell, x, y, w, h, fontSize, bold);
-  const rotated = f.angle !== 0 && typeof ctx.save === "function";
-  if (rotated) {
-    ctx.save();
-    ctx.translate(x + w / 2, y + h / 2);
-    ctx.rotate(f.angle);
-    ctx.translate(-(x + w / 2), -(y + h / 2));
-  }
-  ctx.fillStyle = textColor;
-  ctx.font = `${cell.italic ? "italic " : ""}${bold ? "700" : "400"} ${fontSize}px ${fontStack}`;
-  let cy = f.startY;
-  for (const line of f.wrapped) {
-    if (cy + fontSize > f.oy + f.layH + 2) break;
-    const lineW =
-      typeof ctx.measureText === "function"
-        ? ctx.measureText(line).width
-        : estimatePptxTextWidth(line, fontSize, bold);
-    let tx = f.ox + 5;
-    if (cell.align === "center") tx += Math.max(0, (f.innerW - lineW) / 2);
-    else if (cell.align === "right") tx += Math.max(0, f.innerW - lineW);
-    ctx.fillText(line, tx, cy);
-    cy += f.lineH;
-  }
-  if (rotated) ctx.restore();
-}
-
 function drawOneTableCell(
   ctx: CanvasRenderingContext2D,
   cell: PptxTableCell,
@@ -240,8 +178,12 @@ function drawOneTableCell(
   palette: PptxTablePalette,
   fontStack: string,
 ): void {
-  const bold = cell.bold ?? isHeader;
-  const fontSize = cell.fontSize ?? 11;
+  const richCell = cell as PptxRichTableCell;
+  const hasParas = Boolean(richCell.paragraphs && richCell.paragraphs.length > 0);
+  const bold = hasParas ? isHeader : (cell.bold ?? isHeader);
+  const fontSize = hasParas
+    ? DEFAULT_PPTX_CELL_FONT_SIZE
+    : (cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
   const defaultFill = isHeader
     ? palette.headerFill
     : isBanded
@@ -250,8 +192,12 @@ function drawOneTableCell(
   ctx.fillStyle = cell.fillColor ?? defaultFill;
   ctx.fillRect(x, y, w, h);
   drawCellBorders(ctx, cell, x, y, w, h, palette.borderColor);
-  const textColor = cell.color ?? (isHeader ? palette.headerText : "#0f172a");
-  drawStyledCellText(ctx, cell, x, y, w, h, fontSize, bold, textColor, fontStack);
+  const textColor = hasParas
+    ? isHeader
+      ? palette.headerText
+      : "#0f172a"
+    : (cell.color ?? (isHeader ? palette.headerText : "#0f172a"));
+  drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
 }
 
 function resolveRowRole(
@@ -305,15 +251,89 @@ export function drawPptxTable(
   }
 }
 
-/** Emits searchable/selectable text spans respecting merged PPTX cells (#726). */
+function transformCellLineRect(
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  cx: number,
+  cy: number,
+  vert: string | undefined,
+): { x: number; y: number; w: number; h: number } {
+  const angle = resolveCellVertAngle(vert);
+  if (angle === 0) return { x: rx, y: ry, w: rw, h: rh };
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  let [minX, maxX, minY, maxY] = [
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
+  for (const [px, py] of [
+    [rx, ry],
+    [rx + rw, ry],
+    [rx, ry + rh],
+    [rx + rw, ry + rh],
+  ] as const) {
+    const tx = cx + (px - cx) * cos - (py - cy) * sin;
+    const ty = cy + (px - cx) * sin + (py - cy) * cos;
+    minX = Math.min(minX, tx);
+    maxX = Math.max(maxX, tx);
+    minY = Math.min(minY, ty);
+    maxY = Math.max(maxY, ty);
+  }
+  return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+}
+
+function emitCellSpans(
+  cell: PptxRichTableCell,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  isHeader: boolean,
+  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
+): void {
+  if (!hasRichPptxTableCell(cell)) {
+    pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
+    return;
+  }
+  const hasParas = Boolean(cell.paragraphs && cell.paragraphs.length > 0);
+  const fs = hasParas
+    ? DEFAULT_PPTX_CELL_FONT_SIZE
+    : (cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
+  const bold = hasParas ? isHeader : (cell.bold ?? isHeader);
+  const color = hasParas ? "#0f172a" : (cell.color ?? "#0f172a");
+  const box = buildPptxTableCellTextBox(cell, x, y, w, h, fs, bold, color);
+  const measurer = getPptxSpanMeasurer();
+  for (const line of layoutPptxTextBoxLines(box, measurer)) {
+    if (!line.text.trim()) continue;
+    const r = transformCellLineRect(
+      line.x,
+      line.y,
+      Math.max(1, line.width),
+      line.height,
+      x + w / 2,
+      y + h / 2,
+      cell.vert,
+    );
+    pushSpan(line.text, r.x, r.y, r.w, r.h, Math.max(1, ...line.runs.map((run) => run.fontSize)));
+  }
+}
+
+/** Emits searchable/selectable text spans respecting merged PPTX cells, margins, bullets & rich paragraphs (#726, #1389, #1678). */
 export function pushPptxTableSpans(
   tbl: PptxTable,
   pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
 ): void {
   const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
+  const useFirstRow = Boolean(tbl.firstRow);
+  const useBandRow = Boolean(tbl.bandRow);
   for (let r = 0; r < tbl.rows.length; r++) {
     const row = tbl.rows[r] ?? [];
     const metaRow = tbl.cells?.[r];
+    const { isHeader } = resolveRowRole(r, useFirstRow, useBandRow);
     for (let c = 0; c < row.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
@@ -321,7 +341,15 @@ export function pushPptxTableSpans(
       const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
       const w = sumSpan(colWs, c, colSpan, tbl.width);
       const h = sumSpan(rowHs, r, rowSpan, tbl.height);
-      pushSpan(cell.text, colXs[c] ?? tbl.x, rowYs[r] ?? tbl.y, w, h, cell.fontSize ?? 11);
+      emitCellSpans(
+        cell as PptxRichTableCell,
+        colXs[c] ?? tbl.x,
+        rowYs[r] ?? tbl.y,
+        w,
+        h,
+        isHeader,
+        pushSpan,
+      );
     }
   }
 }
