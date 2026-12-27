@@ -47,12 +47,18 @@ export function resolveEmptyHint(
 export function renderLoadErrorBanner({
   viewerState,
   loadErrorNotice,
+  loadErrorTitle,
   renderInterruption,
   messages,
   onDismissLoadError: onDismiss,
 }: Pick<
   ViewerShellProps,
-  "viewerState" | "loadErrorNotice" | "renderInterruption" | "messages" | "onDismissLoadError"
+  | "viewerState"
+  | "loadErrorNotice"
+  | "loadErrorTitle"
+  | "renderInterruption"
+  | "messages"
+  | "onDismissLoadError"
 >): TemplateResult | typeof nothing {
   if (viewerState?.loaded && !viewerState.loading && !loadErrorNotice && renderInterruption) {
     return html`<div role="alert" class="error-banner" data-testid="worker-interruption">${renderInterruption}</div>`;
@@ -66,7 +72,7 @@ export function renderLoadErrorBanner({
       aria-live="assertive"
       data-testid="load-error-banner"
     >
-      <span>${messages.openFileFailed}: ${loadErrorNotice}</span>
+      <span>${loadErrorTitle ?? messages.openFileFailed}: ${loadErrorNotice}</span>
       ${
         onDismiss
           ? html`
