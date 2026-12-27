@@ -1,0 +1,38 @@
+export const viewerMethods = {
+  verifySignatures:
+    '(options?: Parameters<VellumEngine["verifySignatures"]>[0]) => Promise<PdfSignatureReport>',
+  clearDocument: "() => void",
+  getLastLoadedSource: "() => DocumentSource | null",
+  getLastLoadedOptions: "() => LoadDocumentOptions | undefined",
+  registerHeaderItem: "(item: CustomHeaderItem) => void",
+  unregisterHeaderItem: "(id: string) => boolean",
+  registerCustomPanel: "(panel: CustomPanelDefinition) => void",
+  unregisterCustomPanel: "(id: string) => boolean",
+  toggleCustomPanel: "(id: string) => boolean",
+  getEngine: "() => VellumEngine",
+  syncAnnotations: "() => Promise<void>",
+  exportXfdf: "() => Promise<string>",
+  importXfdf: "(xml: string) => Promise<number>",
+  saveDocument: "(options?: SaveDocumentOptions) => Promise<Uint8Array>",
+  extractPages: "(pageIndices: number[]) => Promise<Uint8Array>",
+  mergeDocument: "(source: DocumentSource) => Promise<void>",
+  applyRedactions: "() => Promise<RedactionResult>",
+  loadDocument: "(source: DocumentSource, options?: LoadDocumentOptions) => Promise<void>",
+  goToPage: "(pageNumber: number) => void",
+  setZoomAnchored:
+    "(nextZoom: number, anchor?: {\n        x: number;\n        y: number;\n    }) => void",
+};
+export const workspaceMethods = {
+  getDisplayTitle: "(tab: WorkspaceTab) => string",
+  hasUnsavedChanges: "() => boolean",
+  resetWorkspace: "(options?: WorkspaceResetOptions) => Promise<boolean>",
+  addTab: "(title?: string, src?: string) => WorkspaceTab",
+  selectTab: "(id: string) => boolean",
+  selectSecondaryTab: "(id: string) => boolean",
+  closeTab: "(id: string) => boolean",
+  toggleSplitView: "() => boolean",
+  getTabs: "() => WorkspaceTab[]",
+  getActiveTabId: "() => string",
+  getSecondaryTabId: "() => string",
+  getViewerElement: '(pane?: "primary" | "secondary") => VellumViewerElement | null',
+};
