@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import type { LayoutLine, LayoutParagraphBox } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 
@@ -177,7 +178,7 @@ function drawScaledOrSpacedText(
     draw(display, 0, 0);
   } else {
     let localX = 0;
-    for (const ch of display) {
+    for (const ch of graphemes(display)) {
       draw(ch, localX, 0);
       localX += ctx.measureText(ch).width + spacing / scaleX;
     }
