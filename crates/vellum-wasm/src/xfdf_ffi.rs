@@ -1,7 +1,9 @@
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
-use vellum_core::{AnnotationStore, export_xfdf_with_page_sizes, import_xfdf_with_page_sizes};
+use vellum_core::{
+    Annotation, AnnotationStore, export_xfdf_with_page_sizes, import_xfdf_with_page_sizes,
+};
 
 use crate::into_c_string;
 
@@ -17,6 +19,22 @@ fn parse_page_sizes_json(ptr: *const c_char) -> Vec<(f32, f32)> {
         .into_iter()
         .map(|[w, h]| (w, h))
         .collect()
+}
+
+pub(super) fn import_annotations(
+    store: &mut AnnotationStore,
+    annotations: Vec<Annotation>,
+    replace: bool,
+) -> i32 {
+    let Ok(count) = i32::try_from(annotations.len()) else {
+        return -1;
+    };
+    let result = if replace {
+        store.try_replace_all(annotations)
+    } else {
+        store.try_merge_all(annotations)
+    };
+    result.map_or(-1, |()| count)
 }
 
 /// Imports an XFDF XML string using per-page PDF dimensions (`[[w,h], ...]`).
@@ -44,15 +62,7 @@ pub unsafe extern "C" fn vellum_rs_store_import_xfdf_with_page_sizes(
     let Ok(report) = import_xfdf_with_page_sizes(xml, &page_sizes) else {
         return -1;
     };
-    let Ok(count) = i32::try_from(report.annotations.len()) else {
-        return -1;
-    };
-    if replace != 0 {
-        store.replace_all(report.annotations);
-    } else {
-        store.merge_all(report.annotations);
-    }
-    count
+    import_annotations(store, report.annotations, replace != 0)
 }
 
 /// Exports all annotations in `store` as XFDF XML in PDF bottom-left pt coords using `[[w,h], ...]`.

@@ -1,3 +1,5 @@
+mod limits;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -165,6 +167,7 @@ impl Annotation {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AnnotationStore {
+    #[serde(deserialize_with = "limits::deserialize_annotations")]
     annotations: Vec<Annotation>,
     #[serde(skip)]
     undo_stack: Vec<AnnotationCommand>,
@@ -175,19 +178,6 @@ pub struct AnnotationStore {
 pub const MAX_ANNOTATIONS: usize = 5_000;
 pub const MAX_UNDO_HISTORY: usize = 200;
 pub const MAX_TOTAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
-
-fn total_image_bytes(annotations: &[Annotation]) -> usize {
-    annotations
-        .iter()
-        .map(|a| match &a.kind {
-            AnnotationKind::Signature { image_data_url }
-            | AnnotationKind::Stamp { image_data_url, .. } => {
-                image_data_url.as_ref().map_or(0, String::len)
-            }
-            _ => 0,
-        })
-        .sum()
-}
 
 impl AnnotationStore {
     pub fn new() -> Self {
@@ -204,21 +194,8 @@ impl AnnotationStore {
     }
 
     pub fn try_add(&mut self, mut annotation: Annotation) -> Result<String, &'static str> {
-        if self.annotations.len() >= MAX_ANNOTATIONS {
-            return Err("annotation count limit exceeded");
-        }
         sanitize_annotation_image(&mut annotation);
-        let incoming_img = match &annotation.kind {
-            AnnotationKind::Signature { image_data_url }
-            | AnnotationKind::Stamp { image_data_url, .. } => {
-                image_data_url.as_ref().map_or(0, String::len)
-            }
-            _ => 0,
-        };
-        if total_image_bytes(&self.annotations).saturating_add(incoming_img) > MAX_TOTAL_IMAGE_BYTES
-        {
-            return Err("total annotation image size limit exceeded");
-        }
+        limits::check(self.annotations.iter().chain([&annotation]))?;
         if annotation.id.is_empty() {
             annotation.id = Uuid::new_v4().to_string();
         }
@@ -229,16 +206,9 @@ impl AnnotationStore {
         Ok(id)
     }
 
-    pub fn add(&mut self, mut annotation: Annotation) -> String {
-        if annotation.id.is_empty() {
-            annotation.id = Uuid::new_v4().to_string();
-        }
-        sanitize_annotation_image(&mut annotation);
-        let id = annotation.id.clone();
-        let command = AnnotationCommand::Add { annotation };
-        command.apply(&mut self.annotations);
-        self.push_undo(command);
-        id
+    /// Returns an empty ID if the store limit is reached. Use `try_add` for diagnostics.
+    pub fn add(&mut self, annotation: Annotation) -> String {
+        self.try_add(annotation).unwrap_or_default()
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -260,50 +230,63 @@ impl AnnotationStore {
         } else {
             AnnotationCommand::RemoveBatch { items }
         };
-        self.undo_stack.push(command);
-        self.redo_stack.clear();
+        self.push_undo(command);
         true
     }
 
-    pub fn update(&mut self, mut annotation: Annotation) -> bool {
+    pub fn try_update(&mut self, mut annotation: Annotation) -> Result<bool, &'static str> {
         let Some(index) = self.annotations.iter().position(|a| a.id == annotation.id) else {
-            return false;
+            return Ok(false);
         };
         sanitize_annotation_image(&mut annotation);
+        limits::check_update(&self.annotations, index, &annotation)?;
         let previous = std::mem::replace(&mut self.annotations[index], annotation.clone());
-        self.undo_stack.push(AnnotationCommand::Update {
+        self.push_undo(AnnotationCommand::Update {
             index,
             previous,
             next: annotation,
         });
-        self.redo_stack.clear();
-        true
+        Ok(true)
     }
 
-    pub fn replace_all(&mut self, mut next: Vec<Annotation>) {
-        for annotation in &mut next {
-            sanitize_annotation_image(annotation);
-        }
+    pub fn update(&mut self, annotation: Annotation) -> bool {
+        self.try_update(annotation).unwrap_or(false)
+    }
+
+    fn commit_replacement(&mut self, next: Vec<Annotation>) {
         let previous = std::mem::replace(&mut self.annotations, next.clone());
-        self.undo_stack
-            .push(AnnotationCommand::ReplaceAll { previous, next });
-        self.redo_stack.clear();
+        self.push_undo(AnnotationCommand::ReplaceAll { previous, next });
     }
 
-    pub fn merge_all(&mut self, mut incoming: Vec<Annotation>) {
-        for annotation in &mut incoming {
-            sanitize_annotation_image(annotation);
-        }
+    pub fn try_replace_all(&mut self, mut next: Vec<Annotation>) -> Result<(), &'static str> {
+        limits::prepare(&mut next)?;
+        self.commit_replacement(next);
+        Ok(())
+    }
+
+    pub fn replace_all(&mut self, next: Vec<Annotation>) -> bool {
+        self.try_replace_all(next).is_ok()
+    }
+
+    pub fn try_merge_all(&mut self, mut incoming: Vec<Annotation>) -> Result<(), &'static str> {
+        // Bound the incoming batch as well as the final state. Replacements
+        // with matching IDs consume the new image size instead of both sizes.
+        limits::prepare(&mut incoming)?;
         let next = merge_annotations(&self.annotations, incoming);
-        self.replace_all(next);
+        limits::check(&next)?;
+        self.commit_replacement(next);
+        Ok(())
+    }
+
+    pub fn merge_all(&mut self, incoming: Vec<Annotation>) -> bool {
+        self.try_merge_all(incoming).is_ok()
     }
 
     pub fn clear(&mut self) -> bool {
         if self.annotations.is_empty() {
             return false;
         }
-        self.replace_all(Vec::new());
-        true
+        self.replace_all(Vec::new())
     }
 
     pub fn remap_for_delete_page(&mut self, deleted_page_index: u32) {
@@ -341,6 +324,9 @@ impl AnnotationStore {
     }
 
     pub fn undo(&mut self) -> bool {
+        if !self.can_undo() {
+            return false;
+        }
         let Some(command) = self.undo_stack.pop() else {
             return false;
         };
@@ -350,6 +336,9 @@ impl AnnotationStore {
     }
 
     pub fn redo(&mut self) -> bool {
+        if !self.can_redo() {
+            return false;
+        }
         let Some(command) = self.redo_stack.pop() else {
             return false;
         };
@@ -359,11 +348,15 @@ impl AnnotationStore {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
+        self.undo_stack
+            .last()
+            .is_some_and(|cmd| limits::can_replay(&self.annotations, cmd, true))
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
+        self.redo_stack
+            .last()
+            .is_some_and(|cmd| limits::can_replay(&self.annotations, cmd, false))
     }
 
     pub fn list(&self) -> &[Annotation] {
@@ -376,7 +369,7 @@ impl AnnotationStore {
 
     pub fn load_json(&mut self, json: &str) -> Result<(), serde_json::Error> {
         let parsed: Vec<Annotation> = serde_json::from_str(json)?;
-        self.replace_all(parsed);
-        Ok(())
+        self.try_replace_all(parsed)
+            .map_err(serde::de::Error::custom)
     }
 }

@@ -22,6 +22,7 @@ import type { VellumCoreModule } from "../src/worker/pdfium-types.js";
 
 function makeMockCore(initial: Annotation[] = []) {
   let store = [...initial];
+  let scratch: Annotation[] = [];
   const mem = new Uint8Array(128 * 1024);
   let nextPtr = 64;
   const enc = new TextEncoder();
@@ -50,6 +51,10 @@ function makeMockCore(initial: Annotation[] = []) {
     },
     _free: () => {},
     _vellum_rs_free_string: () => {},
+    _vellum_rs_store_create: () => 2,
+    _vellum_rs_store_destroy: () => {
+      scratch = [];
+    },
     _vellum_rs_store_clear: () => {
       store = [];
       return 1;
@@ -59,11 +64,12 @@ function makeMockCore(initial: Annotation[] = []) {
       store.push(parsed);
       return writeC(parsed.id);
     },
-    _vellum_rs_store_export_json: () => writeC(JSON.stringify(store)),
+    _vellum_rs_store_export_json: (handle: number) =>
+      writeC(JSON.stringify(handle === 2 ? scratch : store)),
     _vellum_rs_store_import_xfdf: (_h: number, xfdfPtr: number) => {
       const xml = readC(xfdfPtr);
       const matches = [...xml.matchAll(/name="([^"]+)"[^>]*rect="([^"]+)"/g)];
-      store = matches.map((m) => {
+      scratch = matches.map((m) => {
         const [x1, y1, x2, y2] = (m[2] ?? "0,0,0,0").split(",").map(Number);
         return {
           id: m[1] ?? "x",
@@ -80,7 +86,7 @@ function makeMockCore(initial: Annotation[] = []) {
           kind: { type: "note" as const, contents: "imported" },
         };
       });
-      return store.length;
+      return scratch.length;
     },
   } as unknown as VellumCoreModule;
   // biome-ignore-end lint/style/useNamingConvention: External Rust Emscripten C ABI symbols

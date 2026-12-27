@@ -77,7 +77,7 @@ pub unsafe extern "C" fn vellum_rs_store_destroy(store: *mut AnnotationStore) {
     }
 }
 
-/// Parses a JSON annotation and adds it to `store`, returning the assigned ID as a C string.
+/// Adds a JSON annotation and returns its assigned ID, or null on a parse or store error.
 ///
 /// # Safety
 /// If non-null, `store` must be a valid, uniquely accessible pointer from
@@ -97,7 +97,9 @@ pub unsafe extern "C" fn vellum_rs_store_add_json(
     let Ok(annotation) = serde_json::from_str::<Annotation>(raw_json) else {
         return std::ptr::null_mut();
     };
-    into_c_string(store.add(annotation))
+    store
+        .try_add(annotation)
+        .map_or(std::ptr::null_mut(), into_c_string)
 }
 
 /// Removes an annotation by ID from `store`, returning `1` if removed or `0` otherwise.
@@ -120,7 +122,7 @@ pub unsafe extern "C" fn vellum_rs_store_remove(
     i32::from(store.remove(id))
 }
 
-/// Parses a JSON annotation and updates the matching entry in `store`, returning `1` if updated.
+/// Updates a JSON annotation. Returns `1` on success, `0` for a missing ID, or `-1` on error.
 ///
 /// # Safety
 /// If non-null, `store` must be a valid, uniquely accessible pointer from
@@ -131,16 +133,16 @@ pub unsafe extern "C" fn vellum_rs_store_update_json(
     json_ptr: *const c_char,
 ) -> i32 {
     if store.is_null() || json_ptr.is_null() {
-        return 0;
+        return -1;
     }
     let store = unsafe { &mut *store };
     let Ok(raw_json) = (unsafe { CStr::from_ptr(json_ptr) }).to_str() else {
-        return 0;
+        return -1;
     };
     let Ok(annotation) = serde_json::from_str::<Annotation>(raw_json) else {
-        return 0;
+        return -1;
     };
-    i32::from(store.update(annotation))
+    store.try_update(annotation).map_or(-1, i32::from)
 }
 
 /// Clears all annotations in `store` as a single undoable command, returning `1` if changed.
@@ -250,8 +252,8 @@ pub unsafe extern "C" fn vellum_rs_store_can_redo(store: *const AnnotationStore)
     i32::from(store.can_redo())
 }
 
-/// Replaces `store` contents by importing an XFDF XML string.
-/// Returns the imported annotation count (`>= 0`), or `-1` on null/invalid UTF-8/XFDF error.
+/// Merges imported XFDF annotations into `store`.
+/// Returns the imported annotation count (`>= 0`), or `-1` on a parse or store error.
 ///
 /// # Safety
 /// If non-null, `store` must be a valid, uniquely accessible pointer from
@@ -271,14 +273,11 @@ pub unsafe extern "C" fn vellum_rs_store_import_xfdf(
     let Ok(annotations) = import_xfdf(xml) else {
         return -1;
     };
-    let Ok(count) = i32::try_from(annotations.len()) else {
-        return -1;
-    };
-    store.merge_all(annotations);
-    count
+    xfdf_ffi::import_annotations(store, annotations, false)
 }
 
 /// Merges imported XFDF annotations into `store` using explicit page dimensions.
+/// Returns the imported annotation count (`>= 0`), or `-1` on a parse or store error.
 ///
 /// # Safety
 /// If non-null, `store` must be a valid pointer from `vellum_rs_store_create`, and `xfdf_ptr`
@@ -300,11 +299,7 @@ pub unsafe extern "C" fn vellum_rs_store_import_xfdf_with_page_size(
     let Ok(report) = vellum_core::import_xfdf_with_page_size(xml, page_width, page_height) else {
         return -1;
     };
-    let Ok(count) = i32::try_from(report.annotations.len()) else {
-        return -1;
-    };
-    store.merge_all(report.annotations);
-    count
+    xfdf_ffi::import_annotations(store, report.annotations, false)
 }
 
 /// Exports all annotations in `store` as a JSON C string.

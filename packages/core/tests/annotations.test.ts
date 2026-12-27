@@ -58,7 +58,7 @@ function createMockCoreModule(): {
     _free: () => undefined,
     _vellum_rs_version: () => writeStr("0.1.0"),
     _vellum_rs_free_string: () => undefined,
-    _vellum_rs_store_create: () => 1,
+    _vellum_rs_store_create: () => 2,
     _vellum_rs_store_destroy: () => undefined,
     _vellum_rs_store_add_json: (_store, jsonPtr) => {
       addedJson = readStr(jsonPtr);
@@ -126,7 +126,8 @@ function createMockCoreModule(): {
     },
     _vellum_rs_store_can_undo: () => (undoStack.length > 0 ? 1 : 0),
     _vellum_rs_store_can_redo: () => (redoStack.length > 0 ? 1 : 0),
-    _vellum_rs_store_export_json: () => writeStr(JSON.stringify(storedItems)),
+    _vellum_rs_store_export_json: (handle) =>
+      writeStr(JSON.stringify(handle === 2 ? [] : storedItems)),
     _vellum_rs_store_export_xfdf: () =>
       writeStr(`<xfdf><count>${storedItems.length}</count></xfdf>`),
     _vellum_rs_store_import_xfdf: (_store, xfdfPtr) => {
@@ -191,6 +192,20 @@ describe("AnnotationStoreBridge", () => {
     expect(importStoreXfdf(core, 1, "<xfdf><annots/></xfdf>")).toBe(1);
     expect(removeStoreAnnotation(core, 1, "ink-1")).toBe(true);
     expect(clearStoreAnnotations(core, 1)).toBe(false);
+  });
+
+  it("never clears a legacy store on missing annotation exports", () => {
+    const { core } = createMockCoreModule();
+    addStoreAnnotation(core, 1, sampleInk);
+    const clear = vi.spyOn(core, "_vellum_rs_store_clear");
+    const destroy = vi.spyOn(core, "_vellum_rs_store_destroy");
+    vi.spyOn(core, "_vellum_rs_store_export_json").mockReturnValueOnce(0);
+    expect(() =>
+      importStoreXfdf(core, 1, "<xfdf><annots/></xfdf>", [], { mode: "replace" }),
+    ).toThrowError(expect.objectContaining({ code: "XFDF_IMPORT_FAILED" }));
+    expect(clear).not.toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalledWith(2);
+    expect(listStoreAnnotations(core, 1)).toEqual([sampleInk]);
   });
 
   it("remaps and removes annotation pageIndex on deletePage and movePage", () => {

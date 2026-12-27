@@ -9,6 +9,7 @@ import type {
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { ImportXfdfOptions, PageInfo } from "../types.js";
+import { importLegacyXfdf } from "./annotation-import-legacy.js";
 import {
   hasCustomPageGeometry,
   normalizeXfdfBodyForPageSizes,
@@ -199,7 +200,11 @@ export function updateStoreAnnotation(
 ): boolean {
   return withWasmBuffers(core, ({ utf8 }) => {
     const jsonPtr = utf8(JSON.stringify(toRustAnnotation(annotation)), "annotation store payload");
-    return core._vellum_rs_store_update_json(storeHandle, jsonPtr) === 1;
+    const result = core._vellum_rs_store_update_json(storeHandle, jsonPtr);
+    if (result < 0) {
+      throw new VellumError("ANNOTATION_FAILED", "Annotation update exceeds store limits.");
+    }
+    return result === 1;
   });
 }
 
@@ -232,9 +237,18 @@ export function exportStoreJson(core: VellumCoreModule, storeHandle: number): st
 
 export function listStoreAnnotations(core: VellumCoreModule, storeHandle: number): Annotation[] {
   const raw = exportStoreJson(core, storeHandle);
-  if (!raw) return [];
-  const parsed = JSON.parse(raw) as RustAnnotation[];
-  return parsed.map(fromRustAnnotation);
+  return raw ? (JSON.parse(raw) as RustAnnotation[]).map(fromRustAnnotation) : [];
+}
+
+function listForImport(core: VellumCoreModule, storeHandle: number): Annotation[] {
+  // Only a serialized empty array means no annotations. A missing export must
+  // never turn a failed read into an empty replacement.
+  try {
+    const raw = exportStoreJson(core, storeHandle);
+    return (JSON.parse(raw) as RustAnnotation[]).map(fromRustAnnotation);
+  } catch {
+    throw new VellumError("XFDF_IMPORT_FAILED", "Could not read annotations for XFDF import.");
+  }
 }
 
 export function exportStoreXfdf(
@@ -265,38 +279,28 @@ export function importStoreXfdf(
 ): number {
   const replace = options?.mode === "replace" ? 1 : 0;
   const importWithSizes = core._vellum_rs_store_import_xfdf_with_page_sizes;
-  if (!hasCustomPageGeometry(pages) && typeof importWithSizes === "function") {
-    return withWasmBuffers(core, ({ utf8 }) => {
-      const xfdfPtr = utf8(xfdf, "annotation store payload");
-      const sizesPtr = utf8(
-        JSON.stringify(pages.map((p) => [p.width, p.height])),
-        "annotation page sizes",
-      );
-      const count = importWithSizes.call(core, storeHandle, xfdfPtr, sizesPtr, replace);
-      if (count < 0) {
-        throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
-      }
-      return count;
-    });
+  const normalize = hasCustomPageGeometry(pages) || typeof importWithSizes !== "function";
+  const body = normalize ? normalizeXfdfBodyForPageSizes(xfdf, pages) : xfdf;
+  if (typeof importWithSizes !== "function") {
+    return importLegacyXfdf(
+      core,
+      storeHandle,
+      body,
+      !!replace,
+      listForImport,
+      replaceStoreAnnotationsCleanly,
+    );
   }
-  // Prebuilt WASM fallback (#516, #517): normalize PDF coords per page and merge by default.
-  const existing = replace ? [] : listStoreAnnotations(core, storeHandle);
-  const normalizedXfdf = normalizeXfdfBodyForPageSizes(xfdf, pages);
+
+  // Custom page geometry is normalized above. Still use a single Rust command
+  // to validate the full change before touching the document or its history.
   return withWasmBuffers(core, ({ utf8 }) => {
-    const xfdfPtr = utf8(normalizedXfdf, "annotation store payload");
-    const count = core._vellum_rs_store_import_xfdf(storeHandle, xfdfPtr);
+    const xfdfPtr = utf8(body, "annotation store payload");
+    const sizes = normalize ? [] : pages.map((p) => [p.width, p.height]);
+    const sizesPtr = utf8(JSON.stringify(sizes), "annotation page sizes");
+    const count = importWithSizes.call(core, storeHandle, xfdfPtr, sizesPtr, replace);
     if (count < 0) {
       throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
-    }
-    if (existing.length > 0) {
-      const incoming = listStoreAnnotations(core, storeHandle);
-      const merged = [...existing];
-      for (const item of incoming) {
-        const idx = merged.findIndex((a) => a.id === item.id);
-        if (idx >= 0) merged[idx] = item;
-        else merged.push(item);
-      }
-      replaceStoreAnnotationsCleanly(core, storeHandle, merged);
     }
     return count;
   });

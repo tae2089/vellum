@@ -91,6 +91,27 @@ automatically run them on redaction or save.
   limitations (#1154, #1161). It may leave metadata or invalidate document
   structure. Do not rely on it for publication or sensitive documents.
 
+### Annotation store limits
+
+The PDF Worker accepts up to 5,000 active annotations and 20 MiB of image
+data URLs across signatures and stamps in one document. The image total
+counts stored UTF-8 bytes including URL prefixes and base64. The same limits
+apply to an incoming batch and to the final list after replacing matching
+IDs. A rejected import preserves annotations, undo and redo. The last 200
+changes are undoable, with the oldest dropped first. These bounds do not
+cover the memory used by temporary parsing buffers or history snapshots.
+
+The SDK rejects excess additions and updates with `ANNOTATION_FAILED` and
+XFDF imports with `XFDF_IMPORT_FAILED`. Rust callers can use `try_add`,
+`try_update`, `try_merge_all` and `try_replace_all` for a reason. The
+convenience methods return an empty ID for a rejected add and `false` for a
+rejected update, merge or replacement. The last two formerly returned `()`.
+
+Rebuild and deploy `vellum_core.wasm` and `vellum_core.mjs` together with
+the SDK. Older binaries do not enforce these history limits. For modules
+without per-page import, the SDK stages XFDF and checks limits before writing.
+That legacy API cannot commit a replacement as a single undoable operation.
+
 ### Prepare a JPEG stamp before adding the annotation
 
 Call `createJpegStampCopy(source)` from `@vellum/core` before creating a stamp.
