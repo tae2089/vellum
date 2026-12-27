@@ -107,6 +107,8 @@ function collectMergeVisibility(
   return { mergeByOrigin, hiddenCells };
 }
 
+const MIN_TEXT_ROW_H = 16;
+
 function computeRowHeightMap(
   sheet: XlsxSheet,
   cells: Iterable<XlsxCell>,
@@ -129,6 +131,11 @@ function computeRowHeightMap(
         ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText), Boolean(cell.bold))
             .length
         : 1;
+    // A row stored thinner than the smallest text row is thin on purpose (#2676).
+    if (explicitH !== undefined && explicitH < MIN_TEXT_ROW_H) {
+      heightByRow.set(cell.row, explicitH);
+      continue;
+    }
     const needed = Math.max(base, lineCount * Math.ceil(fSize * 1.32) + 8);
     if (needed > (heightByRow.get(cell.row) ?? 0)) heightByRow.set(cell.row, needed);
   }

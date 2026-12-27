@@ -29,6 +29,32 @@ function measureDisplayWidth(text: string): number {
 export interface WrappedEmailLine {
   text: string;
   joinBefore: "\n" | " " | "";
+  /** Drawn in a fixed-width font to keep `<pre>` columns aligned (#2501). */
+  monospace?: true;
+}
+
+const TAB_COLUMNS = 8;
+
+/** Expands tabs to fixed stops, since canvas text draws a tab as a single space. */
+function expandTabs(line: string): string {
+  if (!line.includes("\t")) return line;
+  let out = "";
+  let column = 0;
+  for (const ch of line) {
+    const width =
+      ch === "\t" ? TAB_COLUMNS - (column % TAB_COLUMNS) : Math.ceil(charDisplayWidth(ch));
+    out += ch === "\t" ? " ".repeat(width) : ch;
+    column += width;
+  }
+  return out;
+}
+
+function wrapBodyLines(email: ParsedEmail): Array<() => WrappedEmailLine[]> {
+  const monospace = new Set(email.monospaceLines);
+  return email.bodyText.split(/\r\n?|\n/).map((line, i) => () => {
+    if (!monospace.has(i)) return wrapEmailLineDetailed(line);
+    return wrapEmailLineDetailed(expandTabs(line)).map((seg) => ({ ...seg, monospace: true }));
+  });
 }
 
 function flushWrappedSegment(
@@ -128,11 +154,11 @@ export function paginateEmailWithStats(
   let truncated = false;
 
   const sourceLines = [
-    ...buildEmailHeaderLines(email, options),
-    ...email.bodyText.split(/\r\n?|\n/),
+    ...buildEmailHeaderLines(email, options).map((line) => () => wrapEmailLineDetailed(line)),
+    ...wrapBodyLines(email),
   ];
-  for (const line of sourceLines) {
-    const segs = wrapEmailLineDetailed(line);
+  for (const wrapLine of sourceLines) {
+    const segs = wrapLine();
     if (wrapped.length + segs.length > maxLines) {
       const remaining = maxLines - wrapped.length;
       if (remaining > 0) wrapped.push(...segs.slice(0, remaining));
