@@ -33,6 +33,9 @@ export class WorkspacePane {
     saved: Promise<boolean>;
   } | null = null;
   private readonly blocked = new WeakSet<VellumViewerElement>();
+  // A capture belongs to just this pane and this open tab. A file replacement,
+  // tab close or reset drops its key, even when the next PDF has identical ids.
+  private readonly replyDrafts = new WeakMap<Promise<WorkspaceTabSnapshot>, Map<string, string>>();
 
   private generation = 0;
   private previousRequest = -1;
@@ -196,6 +199,7 @@ export class WorkspacePane {
       },
       modified,
     );
+    if (viewer.replyDrafts?.size) this.replyDrafts.set(snap, new Map(viewer.replyDrafts));
     sources.set(tab.id, snap);
     const saved = snap.then((snapshot) => {
       if (this.pending?.snapshot !== snap) return false;
@@ -220,6 +224,7 @@ export class WorkspacePane {
     viewer: VellumViewerElement,
     tabId: string,
     binding: Pick<Binding, "source" | "mirrored" | "modified">,
+    captured: WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot> | undefined,
   ): void {
     this.owner = {
       ...binding,
@@ -229,6 +234,14 @@ export class WorkspacePane {
       primaryChanged: this.changedDuringRestore,
       direct: false,
     };
+    if (binding.mirrored || !(captured instanceof Promise)) return;
+    const drafts = this.replyDrafts.get(captured);
+    if (!drafts) return;
+    this.replyDrafts.delete(captured);
+    for (const [id, text] of drafts) {
+      if (!viewer.replyDrafts.has(id)) viewer.replyDrafts.set(id, text);
+    }
+    viewer.requestUpdate();
   }
 
   async restore(
@@ -250,6 +263,7 @@ export class WorkspacePane {
     }
     let binding: Pick<Binding, "source" | "mirrored" | "modified"> | null = null;
     try {
+      const captured = sources.get(tab.id);
       const restored = await restorePaneDocument(
         viewer,
         getPrimary?.() ?? null,
@@ -271,7 +285,12 @@ export class WorkspacePane {
         },
       );
       if (current() && restored && binding && viewer.getLoadEpoch() === this.automaticRequest) {
-        this.bindRestored(viewer, tab.id, binding);
+        this.bindRestored(
+          viewer,
+          tab.id,
+          binding,
+          captured === sources.get(tab.id) ? captured : undefined,
+        );
       }
     } catch {
       // A rejected viewer load must never make the previous document capturable.
