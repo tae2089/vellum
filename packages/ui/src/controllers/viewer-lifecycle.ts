@@ -5,6 +5,7 @@ import {
   type LoadDocumentOptions,
   type PdfSignatureReport,
   type RedactionResult,
+  type SearchMatch,
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
@@ -22,6 +23,7 @@ import {
   setActiveViewerHost,
 } from "./keyboard-controller.js";
 import { describeLoadSource, loadFailureReason } from "./load-failure.js";
+import { isMatchVisible, scrollToMatch } from "./search-reveal.js";
 import {
   bindViewerHostListeners,
   closeViewerSignatureModal,
@@ -304,15 +306,24 @@ export function goToViewerPage(
   emitPageChange: (page: number) => void,
   afterRender?: () => Promise<boolean>,
   onWindowChanged?: () => void,
+  match?: SearchMatch,
 ): void {
   renderer.thumbCenterPage = null;
   engine.setCurrentPage(pageNumber);
   const current = getCurrentPage();
-  scrollSync.lockTarget(current);
+  scrollSync.lockTarget(
+    current,
+    match && (() => isMatchVisible(renderRoot, match, engine.getState().rotation)),
+  );
   emitPageChange(current);
+  const scroll = () => {
+    const { rotation } = engine.getState();
+    if (!match || !scrollToMatch(renderRoot, match, rotation))
+      scrollToPageSlot(renderRoot, current);
+  };
   const targetSlot = renderRoot.querySelector(`.page-slot[data-page="${current - 1}"]`);
   if (targetSlot && !afterRender) {
-    scrollToPageSlot(renderRoot, current);
+    scroll();
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
     renderer.renderVisibleSlots(renderRoot, engine, requestUpdate);
     syncThumbAfterGoTo(renderRoot, engine, renderer, current);
@@ -321,7 +332,7 @@ export function goToViewerPage(
   requestUpdate();
   void (afterRender?.() ?? Promise.resolve(true)).then(() => {
     onWindowChanged?.();
-    scrollToPageSlot(renderRoot, current);
+    scroll();
     renderer.renderPageNow(renderRoot, current - 1, engine, requestUpdate);
     renderer.renderVisibleSlots(renderRoot, engine, requestUpdate);
     syncThumbAfterGoTo(renderRoot, engine, renderer, current);

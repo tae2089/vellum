@@ -5,6 +5,7 @@ import { annotationStyles } from "./annotation-styles.js";
 import { permissionStatusStyles } from "./permission-status-styles.js";
 import { printBudgetStyles } from "./print-budget-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
+import { toolPanelTheme } from "./tool-panel-theme.js";
 import { viewerStyles } from "./viewer-styles.js";
 
 export const vellumViewerStyles = [
@@ -15,6 +16,7 @@ export const vellumViewerStyles = [
   permissionStatusStyles,
   printBudgetStyles,
   a11yThemeStyles,
+  toolPanelTheme,
 ];
 
 export const signatureStatusStyles = css`

@@ -1,100 +1,108 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { blendHexColors, DEFAULT_THEME_SLOTS } from "./xlsx-colors.js";
-import { colIndexToLetters, isTruthyXmlAttr, parseCellRef } from "./xlsx-cols.js";
+import { createUnstoredCell, isTruthyXmlAttr, parseCellRef } from "./xlsx-cols.js";
 import { parseSheetRels } from "./xlsx-links.js";
-import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
+import { resolvePresetTableStyle } from "./xlsx-table-presets.js";
+import {
+  reconcileSharedEdge,
+  resolveTableCellFormat,
+  type TableCellFormat,
+  type TableOptions,
+  type TableRegion,
+} from "./xlsx-table-styles.js";
+import type { XlsxCell, XlsxSheet, XlsxTableStyle } from "./xlsx-types.js";
 
-interface TablePalette {
-  headerFill: string;
-  headerColor: string;
-  headerBold: boolean;
-  stripeFill: string;
-  borderColor: string;
+const FALLBACK_STYLE_NAME = "TableStyleMedium2";
+/** Built-in styles start on their second row stripe; custom ones follow their definition. */
+const PRESET_ROW_STRIPE_SHIFT = 1;
+
+interface ActiveTableStyle {
+  style: XlsxTableStyle;
+  options: TableOptions;
 }
 
-function resolveTableAccent(styleName: string, themeSlots: readonly string[]): string {
-  const numMatch = /(\d+)$/.exec(styleName);
-  const idx = numMatch?.[1] ? Number.parseInt(numMatch[1], 10) : 2;
-  // Excel TableStyle{Light,Medium,Dark}{N}: 1=dk1, 2=accent1, 3=accent2, ..., 7=accent6
-  const slotMap = [1, 1, 4, 5, 6, 7, 8, 9];
-  const slotIdx = slotMap[((idx - 1) % 7) + 1] ?? 4;
-  return themeSlots[slotIdx] ?? DEFAULT_THEME_SLOTS[slotIdx] ?? "#4472c4";
-}
-
-function buildTablePalette(styleName: string, themeSlots: readonly string[]): TablePalette {
-  const accent = resolveTableAccent(styleName, themeSlots);
-  const lower = styleName.toLowerCase();
-  if (lower.startsWith("tablestylelight")) {
+function resolveTableStyle(
+  tableBody: string,
+  sheet: XlsxSheet,
+  themeSlots: readonly string[],
+): ActiveTableStyle | undefined {
+  const header = matchTagBlocks(tableBody, "tableStyleInfo")[0]?.header ?? "";
+  const rawName = getXmlAttr(header, "name");
+  if (!rawName) return undefined;
+  const catalog = sheet.tableStyles;
+  const candidates = [decodeXmlEntities(rawName), catalog?.defaultName, FALLBACK_STYLE_NAME];
+  for (const name of candidates) {
+    if (!name) continue;
+    const custom = catalog?.custom.get(name.toLowerCase());
+    const style = custom ?? resolvePresetTableStyle(name, themeSlots);
+    if (!style) continue;
+    const flag = (attr: string) => isTruthyXmlAttr(getXmlAttr(header, attr));
     return {
-      headerFill: "#f8fafc",
-      headerColor: "#0f172a",
-      headerBold: true,
-      stripeFill: blendHexColors(accent, "#ffffff", 0.14),
-      borderColor: blendHexColors(accent, "#cbd5e1", 0.55),
+      style,
+      options: {
+        rowStripes: flag("showRowStripes"),
+        columnStripes: flag("showColumnStripes"),
+        firstColumn: flag("showFirstColumn"),
+        lastColumn: flag("showLastColumn"),
+        rowStripeShift: custom ? 0 : PRESET_ROW_STRIPE_SHIFT,
+      },
     };
   }
-  if (lower.startsWith("tablestyledark")) {
-    return {
-      headerFill: "#1e293b",
-      headerColor: "#ffffff",
-      headerBold: true,
-      stripeFill: blendHexColors(accent, "#e2e8f0", 0.25),
-      borderColor: "#334155",
-    };
-  }
-  // Medium (default)
-  return {
-    headerFill: accent,
-    headerColor: "#ffffff",
-    headerBold: true,
-    stripeFill: blendHexColors(accent, "#ffffff", 0.18),
-    borderColor: blendHexColors(accent, "#ffffff", 0.55),
-  };
+  return undefined;
 }
 
-function applyTotalRowStyle(cell: XlsxCell, borderColor: string): void {
-  if (cell.bold === undefined) cell.bold = true;
-  if (!cell.borders?.top) {
-    cell.borders = { ...cell.borders, top: { style: "thin", color: borderColor } };
-  }
-  if (!cell.borders?.bottom) {
-    cell.borders = { ...cell.borders, bottom: { style: "double", color: borderColor } };
-  }
-}
-
-function applyStyleToTableCell(
-  cells: Map<string, XlsxCell>,
-  r: number,
-  c: number,
-  isHeader: boolean,
-  isTotal: boolean,
-  isStripe: boolean,
-  emphasize: boolean,
-  palette: TablePalette,
+function applyTableFormat(
+  cell: XlsxCell,
+  format: TableCellFormat,
+  normalColor: string | undefined,
 ): void {
-  const key = `${r}:${c}`;
-  const cell: XlsxCell = cells.get(key) ?? {
-    row: r,
-    col: c,
-    ref: `${colIndexToLetters(c)}${r + 1}`,
-    value: "",
-    rawType: "s",
-  };
-  if (isHeader) {
-    if (!cell.fill) cell.fill = palette.headerFill;
-    if (!cell.color) cell.color = palette.headerColor;
-    if (cell.bold === undefined && palette.headerBold) cell.bold = true;
-  } else if (isTotal) {
-    applyTotalRowStyle(cell, palette.borderColor);
-  } else {
-    if (emphasize) cell.bold ??= true;
-    if (isStripe && !cell.fill) cell.fill = palette.stripeFill;
-    if (!cell.borders?.bottom) {
-      cell.borders = { ...cell.borders, bottom: { style: "thin", color: palette.borderColor } };
-    }
+  if (format.fill && !cell.fill && !cell.gradientFill) cell.fill = format.fill;
+  // Text left at the workbook default counts as unformatted, so the table colour shows through.
+  if (format.color && (!cell.color || cell.color === normalColor)) cell.color = format.color;
+  for (const key of ["bold", "italic", "strike"] as const) {
+    if (format[key]) cell[key] ??= true;
   }
-  cells.set(key, cell);
+  if (format.underline) cell.underline ??= format.underline;
+  for (const [name, edge] of Object.entries(format.edges)) {
+    const key = name as keyof typeof format.edges;
+    if (!cell.borders?.[key]) cell.borders = { ...cell.borders, [key]: edge.side };
+  }
+}
+
+function isEmptyFormat(format: TableCellFormat): boolean {
+  const { edges, ...rest } = format;
+  return Object.keys(edges).length === 0 && Object.keys(rest).length === 0;
+}
+
+function applyTableStyle(sheet: XlsxSheet, region: TableRegion, active: ActiveTableStyle): void {
+  const formats: TableCellFormat[][] = [];
+  for (let r = region.r0; r <= region.r1; r++) {
+    const row: TableCellFormat[] = [];
+    const above = formats.at(-1);
+    for (let c = region.c0; c <= region.c1; c++) {
+      const format = resolveTableCellFormat(active.style, region, active.options, r, c);
+      reconcileSharedEdge(row.at(-1), format, "right", "left");
+      reconcileSharedEdge(above?.[row.length], format, "bottom", "top");
+      row.push(format);
+    }
+    formats.push(row);
+  }
+  formats.forEach((row, i) => {
+    row.forEach((format, j) => {
+      if (isEmptyFormat(format)) return;
+      const cell = ensureTableCell(sheet, region.r0 + i, region.c0 + j);
+      applyTableFormat(cell, format, sheet.tableStyles?.normalColor);
+    });
+  });
+}
+
+function ensureTableCell(sheet: XlsxSheet, row: number, col: number): XlsxCell {
+  const key = `${row}:${col}`;
+  const existing = sheet.cells.get(key);
+  if (existing) return existing;
+  const cell = createUnstoredCell(sheet, row, col);
+  sheet.cells.set(key, cell);
+  return cell;
 }
 
 function applySingleTableXml(
@@ -124,33 +132,10 @@ function applySingleTableXml(
     0,
     Number.parseInt(getXmlAttr(tableTag.header, "totalsRowCount") ?? "0", 10) || 0,
   );
-  const styleInfo = matchTagBlocks(tableTag.body, "tableStyleInfo")[0];
-  const styleName =
-    (styleInfo ? getXmlAttr(styleInfo.header, "name") : null) ?? "TableStyleMedium2";
-  const header = styleInfo?.header ?? "";
-  const showRowStripes = isTruthyXmlAttr(getXmlAttr(header, "showRowStripes"));
-  const showFirstColumn = isTruthyXmlAttr(getXmlAttr(header, "showFirstColumn"));
-  const palette = buildTablePalette(styleName, themeSlots);
-
-  const dataStart = r0 + headerCount;
-  const dataEnd = r1 - totalsCount;
-  for (let r = r0; r <= r1; r++) {
-    const isHeader = r < dataStart;
-    const isTotal = totalsCount > 0 && r > dataEnd;
-    const isStripe = showRowStripes && !isHeader && !isTotal && (r - dataStart) % 2 === 1;
-    for (let c = c0; c <= c1; c++) {
-      applyStyleToTableCell(
-        sheet.cells,
-        r,
-        c,
-        isHeader,
-        isTotal,
-        isStripe,
-        showFirstColumn && c === c0,
-        palette,
-      );
-    }
-  }
+  const active = resolveTableStyle(tableTag.body, sheet, themeSlots);
+  if (!active) return;
+  const region = { r0, r1, c0, c1, dataStart: r0 + headerCount, dataEnd: r1 - totalsCount };
+  applyTableStyle(sheet, region, active);
 }
 
 /** Loads worksheet `<tableParts>` XML and applies theme-aware table styles without overriding cell styles (#1694). */

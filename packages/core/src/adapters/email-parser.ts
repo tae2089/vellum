@@ -1,6 +1,8 @@
 import { documentWarnings } from "../document-warnings.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
+import { type EmailBodyPart, joinEmailBodyParts } from "./email-body-parts.js";
+import { applyPlainTextFormat } from "./email-flowed.js";
 import {
   extractBoundary,
   extractCharset,
@@ -49,6 +51,8 @@ export interface ParsedEmail {
   replyTo?: string;
   date: string;
   bodyText: string;
+  /** Zero-based indexes of `bodyText` lines to draw in a fixed-width font (#2501). */
+  monospaceLines?: readonly number[];
   attachments: ParsedEmailAttachment[];
   warnings?: string[];
 }
@@ -98,7 +102,7 @@ function findRelatedRoot(ct: string, parts: readonly MimePart[]): MimePart | und
 
 /** Keeps a non-root related part out of the body but still lists it as an attachment (#2565). */
 function collectRelatedResource(part: MimePart, context: MimeContext, depth: number): void {
-  const text: string[] = [];
+  const text: EmailBodyPart[] = [];
   const before = context.attachments.length;
   parseMimeNode(part.headers, part.rawBody, context, text, depth);
   if (text.length === 0 || context.attachments.length > before) return;
@@ -114,27 +118,37 @@ function mediaType(ct: string): string {
   return ct.split(";")[0]?.trim() || "application/octet-stream";
 }
 
+/** Disposition types are tokens, so a filename must not be mistaken for one (RFC 2183, #2503). */
+function isAttachmentDisposition(disposition: string): boolean {
+  return /^\s*"?attachment(?![^\s;"])/i.test(disposition);
+}
+
+/** Picks one version, preferring plain text, then the last listed one (RFC 2046 §5.1.4, #2504). */
 function collectAlternativeBody(
   chunks: readonly string[],
   context: MimeContext,
   depth: number,
-): string | null {
-  const altPlain: string[] = [];
-  const altHtml: string[] = [];
+): EmailBodyPart[] {
+  let plain: EmailBodyPart[] = [];
+  let html: EmailBodyPart[] = [];
   for (const chunk of chunks) {
     if (chunk.startsWith("--")) break;
     const part = parseMimePart(chunk, context);
-    const subCt = (part.headers.get("content-type") ?? "text/plain").toLowerCase();
-    const bucket: string[] = [];
+    const bucket: EmailBodyPart[] = [];
     parseMimeNode(part.headers, part.rawBody, context, bucket, depth + 1);
-    const nonEmpty = bucket.filter((s) => s.trim().length > 0);
+    const nonEmpty = bucket.filter((s) => s.text.trim().length > 0);
     if (nonEmpty.length === 0) continue;
-    const isHtmlPart = subCt.startsWith("text/html") || /text\/html/i.test(part.rawBody);
-    if (isHtmlPart) altHtml.push(...nonEmpty);
-    else altPlain.push(...nonEmpty);
+    if (nonEmpty.some((s) => s.isHtml)) html = nonEmpty;
+    else plain = nonEmpty;
   }
-  const chosen = altPlain.length > 0 ? altPlain : altHtml;
-  return chosen.length > 0 ? chosen.join("\n\n") : null;
+  return plain.length > 0 ? plain : html;
+}
+
+/** Parts of a digest default to `message/rfc822` instead of `text/plain` (RFC 2046 §5.1.5, #2525). */
+function applyDigestDefaultType(parts: readonly MimePart[]): void {
+  for (const { headers } of parts) {
+    if (!headers.has("content-type")) headers.set("content-type", "message/rfc822");
+  }
 }
 
 function handleMultipartNode(
@@ -142,17 +156,17 @@ function handleMultipartNode(
   boundary: string,
   rawBody: string,
   context: MimeContext,
-  bodyParts: string[],
+  bodyParts: EmailBodyPart[],
   depth: number,
 ): void {
   const { chunks, complete } = splitMultipartBody(rawBody, boundary);
   if (!complete) context.warnings.add(documentWarnings.emailIncomplete);
   if (ct.toLowerCase().startsWith("multipart/alternative")) {
-    const chosen = collectAlternativeBody(chunks, context, depth);
-    if (chosen) bodyParts.push(chosen);
+    bodyParts.push(...collectAlternativeBody(chunks, context, depth));
     return;
   }
   const parts = chunks.map((chunk) => parseMimePart(chunk, context));
+  if (ct.toLowerCase().startsWith("multipart/digest")) applyDigestDefaultType(parts);
   const root = findRelatedRoot(ct, parts);
   for (const part of parts) {
     if (root && part !== root) collectRelatedResource(part, context, depth + 1);
@@ -167,7 +181,7 @@ function pushBodyOrAttachment(
   filename: string | undefined,
   decodedBytes: Uint8Array,
   context: MimeContext,
-  bodyParts: string[],
+  bodyParts: EmailBodyPart[],
 ): void {
   if (lowerCt.startsWith("message/rfc822")) {
     context.attachments.push({
@@ -178,26 +192,28 @@ function pushBodyOrAttachment(
     return;
   }
   const isRenderableText = lowerCt.startsWith("text/plain") || lowerCt.startsWith("text/html");
-  if (
-    filename ||
-    disp.includes("attachment") ||
-    (!isRenderableText && decodedBytes.byteLength > 0)
-  ) {
+  const isAttachment = isAttachmentDisposition(disp);
+  if (filename || isAttachment || (!isRenderableText && decodedBytes.byteLength > 0)) {
     context.attachments.push({
       filename: filename ?? "attachment.bin",
       contentType: mediaType(ct),
       size: decodedBytes.byteLength,
     });
-    if (!isRenderableText || disp.includes("attachment")) return;
+    if (!isRenderableText || isAttachment) return;
   }
   const charset = extractCharset(ct);
   if (lowerCt.startsWith("text/plain")) {
-    bodyParts.push(decodeBytesWithCharset(decodedBytes, charset).replace(/\r?\n$/, ""));
+    const text = decodeBytesWithCharset(decodedBytes, charset).replace(/\r?\n$/, "");
+    bodyParts.push({ text: applyPlainTextFormat(text, ct), isHtml: false });
   } else if (lowerCt.startsWith("text/html")) {
     const htmlCharset = charset ?? detectMsgHtmlCharset(decodedBytes, "utf-8");
     const sanitized = sanitizeEmailHtml(decodeBytesWithCharset(decodedBytes, htmlCharset));
     if (sanitized.truncated) context.warnings.add(EMAIL_WARNINGS.htmlTruncated);
-    bodyParts.push(sanitized.text);
+    bodyParts.push({
+      text: sanitized.text,
+      isHtml: true,
+      monospaceLines: sanitized.monospaceLines,
+    });
   }
 }
 
@@ -205,7 +221,7 @@ function parseMimeNode(
   headers: Map<string, string>,
   rawBody: string,
   context: MimeContext,
-  bodyParts: string[],
+  bodyParts: EmailBodyPart[],
   depth: number,
 ): void {
   if (depth > MAX_MIME_DEPTH) {
@@ -214,9 +230,9 @@ function parseMimeNode(
   }
   const ct = headers.get("content-type") ?? "text/plain";
   const lowerCt = ct.toLowerCase();
-  const disp = (headers.get("content-disposition") ?? "").toLowerCase();
+  const disp = headers.get("content-disposition") ?? "";
   if (lowerCt.startsWith("multipart/")) {
-    if (depth > 0 && /^\s*attachment\s*(?:;|$)/.test(disp)) {
+    if (depth > 0 && isAttachmentDisposition(disp)) {
       context.attachments.push({
         filename: extractFilename(headers) ?? "attachment.bin",
         contentType: mediaType(ct),
@@ -248,19 +264,23 @@ export function isCfbfMsgMagic(bytes: Uint8Array): boolean {
   return isCfbfMagic(bytes);
 }
 
+function hasUtf8Bom(bytes: Uint8Array): boolean {
+  return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+}
+
 /** Parses RFC 5322 `.eml` MIME emails or Outlook `.msg` OLE2 CFBF containers (#734, #1286, #1290, #1626). */
 export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): ParsedEmail {
   if (isCfbfMsgMagic(bytes) || fileName.toLowerCase().endsWith(".msg")) {
     return parseMsgBytes(bytes, fileName);
   }
 
-  const rawLatin1 = decodeRawLatin1(bytes);
+  const rawLatin1 = decodeRawLatin1(hasUtf8Bom(bytes) ? bytes.subarray(3) : bytes);
   const [headerBlock, bodyBlock] = splitHeaderAndBody(rawLatin1);
   const context: MimeContext = { attachments: [], warnings: new Set() };
   const headers = parseHeadersTracked(headerBlock, context);
-  const bodyParts: string[] = [];
+  const bodyParts: EmailBodyPart[] = [];
   parseMimeNode(headers, bodyBlock, context, bodyParts, 0);
-  const bodyText = bodyParts.join("\n\n").trim();
+  const { bodyText, monospaceLines } = joinEmailBodyParts(bodyParts);
 
   const cc = headers.get("cc") ?? "";
   const bcc = headers.get("bcc") ?? "";
@@ -275,6 +295,7 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
     ...(replyTo ? { replyTo } : {}),
     date: headers.get("date") ?? "",
     bodyText,
+    ...(monospaceLines.length > 0 ? { monospaceLines } : {}),
     attachments: context.attachments,
     ...(context.warnings.size ? { warnings: [...context.warnings] } : {}),
   };
