@@ -183,4 +183,6 @@ export interface PptxParsedPresentation {
   slides: PptxSlide[];
   media: Map<string, Uint8Array>;
   warnings?: string[];
+  /** Which parser path produced this presentation (`"ts"` or `"wasm"`) (#1181). */
+  parserPath?: "ts" | "wasm";
 }

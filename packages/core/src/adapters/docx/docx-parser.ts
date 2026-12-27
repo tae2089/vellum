@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { lockOfficeParserPath, waitForOfficeWasmReady } from "../../worker/office-wasm-bridge.js";
 import { formatOmmlToPlainText, type OoxmlChart, parseOmmlMath } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import { openOfficeArchive } from "../office-parse-limits.js";
@@ -335,11 +336,14 @@ export async function parseDocxArchive(
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
+  const wasmReady = await waitForOfficeWasmReady();
+  if (!wasmReady) lockOfficeParserPath("ts");
   const hasMultipleSections = matchTagBlocks(bodyXml, "w:sectPr").length > 1;
   const hasStyles = Boolean(stylesXml && /<w:style\b/i.test(stylesXml));
   const wasmBlocks = hasMultipleSections
     ? null
     : tryParseDocxStreamWithWasm(fileName, bodyXml, rels, hasStyles);
+  const parserPath = wasmBlocks ? "wasm" : "ts";
   const parsedBody = wasmBlocks
     ? {
         blocks: wasmBlocks,
@@ -376,6 +380,7 @@ export async function parseDocxArchive(
     footers: fallbackF,
     media,
     comments: commentsXml ? parseComments(commentsXml) : [],
+    parserPath,
     ...buildOptionalDocxParts(footnotesXml, endnotesXml, warnings),
   };
 }
