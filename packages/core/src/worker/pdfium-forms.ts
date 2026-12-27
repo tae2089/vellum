@@ -28,6 +28,7 @@ const FPDF_FORMFIELD_SIGNATURE = 7;
 const FORM_FLAG_READONLY = 1;
 const FORM_FLAG_MULTILINE = 1 << 12;
 const FORM_FLAG_PASSWORD = 1 << 13;
+const FORM_FLAG_COMBO = 1 << 17;
 const FORM_FLAG_MULTISELECT = 1 << 21;
 
 function mapFieldType(rawType: number): FormFieldType {
@@ -121,6 +122,7 @@ function readChoiceDetails(
         : []
     : undefined;
   return {
+    choiceKind: (flags & FORM_FLAG_COMBO) !== 0 ? ("combo" as const) : ("list" as const),
     options,
     optionItems,
     multiSelect,
@@ -171,8 +173,13 @@ function readWidgetField(
     rect: normalizeAnnotRect(pdfium, page, rectPtr, pageWidth, pageHeight),
     value,
     checked,
-    options: choice?.options ?? [],
-    ...(choice && choice.optionItems.length > 0 ? { optionItems: choice.optionItems } : {}),
+    ...(choice
+      ? {
+          choiceKind: choice.choiceKind,
+          options: choice.options,
+          ...(choice.optionItems.length > 0 ? { optionItems: choice.optionItems } : {}),
+        }
+      : { options: [] }),
     readOnly: (flags & FORM_FLAG_READONLY) !== 0,
     ...(type === "text" ? { maxLength: textLimit(pdfium, annot) } : {}),
     ...(type === "text" && (flags & FORM_FLAG_MULTILINE) !== 0 ? { multiline: true } : {}),

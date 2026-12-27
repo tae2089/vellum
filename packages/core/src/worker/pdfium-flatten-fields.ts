@@ -23,8 +23,9 @@ export function readFlattenFields(
   for (const field of fields) {
     if (field.type === "select" && !field.multiple) {
       const option = field.optionItems?.find((item) => item.value === field.value);
-      if (option && option.label !== field.value)
-        result.push({ ...field, type: "text", value: option.label });
+      const label = option?.label ?? field.value;
+      if (label && (field.choiceKind === "list" || label !== field.value))
+        result.push({ ...field, type: "text", value: label });
     } else if (
       field.type === "checkbox" ||
       (field.type === "text" && !field.password && /[\u0080-\uffff]/.test(field.value))
