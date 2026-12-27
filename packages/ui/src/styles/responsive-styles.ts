@@ -1,6 +1,23 @@
 import { css } from "lit";
 
 export const responsiveStyles = css`
+  /* Each split pane has its own available width. Let the groups move
+     together first, then wrap their controls if a group alone is wider. */
+  @media (min-width: 769px) {
+    .toolbar {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 46px;
+      box-sizing: border-box;
+      padding-block: 6px;
+    }
+    .toolbar > .toolbar-group,
+    .annotation-toolbar > .toolbar-group {
+      min-width: 0;
+      max-width: 100%;
+      flex-wrap: wrap;
+    }
+  }
   @media (max-width: 768px) {
     .toolbar {
       flex-wrap: nowrap;
