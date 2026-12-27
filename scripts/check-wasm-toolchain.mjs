@@ -174,34 +174,51 @@ function checkDependabot(text, errors) {
   }
 }
 
+function extractActionPins(text, actionPattern, inputKey) {
+  const regex = new RegExp(
+    `${actionPattern}@[^\\n]+\\n(?:\\s+with:\\n)?(?:\\s+${inputKey}:\\s*["']?([^\\n"']+)["']?)?`,
+    "g",
+  );
+  const pins = [];
+  for (const match of text.matchAll(regex)) {
+    if (match[1]) pins.push(match[1].trim());
+  }
+  return pins;
+}
+
+function isDynamicStepOutput(value) {
+  return /^\$\{\{\s*steps\.[^}]+\s*\}\}$/.test(value);
+}
+
+function validatePins(filePath, pins, expected, code, label, errors) {
+  for (const pin of pins) {
+    if (!isDynamicStepOutput(pin) && pin !== expected) {
+      errors.push({ code, message: `${filePath} pins ${label} ${pin}, expected ${expected}.` });
+    }
+  }
+}
+
 function checkWorkflow(filePath, text, manifest, requireCiPin, errors, warnings) {
   if (!text.includes("native/build-wasm.sh")) return;
-  const rustMatch = text.match(
-    /dtolnay\/rust-toolchain@[^\n]+\n(?:\s+with:\n)?(?:\s+toolchain:\s*["']?([^\s"']+)["']?)?/,
-  );
-  const emsdkMatch = text.match(
-    /emscripten-core\/setup-emsdk@[^\n]+\n(?:\s+with:\n)?(?:\s+version:\s*["']?([^\s"']+)["']?)?/,
-  );
+  const rustPins = extractActionPins(text, "dtolnay\\/rust-toolchain", "toolchain");
+  const emsdkPins = extractActionPins(text, "emscripten-core\\/setup-emsdk", "version");
   const readsManifest = text.includes("native/wasm-toolchain.json");
 
-  if (rustMatch?.[1] && !rustMatch[1].includes("steps.") && rustMatch[1] !== manifest.rustVersion) {
-    errors.push({
-      code: "CI_RUST_MISMATCH",
-      message: `${filePath} pins Rust ${rustMatch[1]}, expected ${manifest.rustVersion}.`,
-    });
-  }
-  if (
-    emsdkMatch?.[1] &&
-    !emsdkMatch[1].includes("steps.") &&
-    emsdkMatch[1] !== manifest.emscriptenVersion
-  ) {
-    errors.push({
-      code: "CI_EMSDK_MISMATCH",
-      message: `${filePath} pins Emscripten ${emsdkMatch[1]}, expected ${manifest.emscriptenVersion}.`,
-    });
-  }
-  const hasRustPin = readsManifest || (rustMatch?.[1] ?? "") === manifest.rustVersion;
-  const hasEmsdkPin = readsManifest || (emsdkMatch?.[1] ?? "") === manifest.emscriptenVersion;
+  validatePins(filePath, rustPins, manifest.rustVersion, "CI_RUST_MISMATCH", "Rust", errors);
+  validatePins(
+    filePath,
+    emsdkPins,
+    manifest.emscriptenVersion,
+    "CI_EMSDK_MISMATCH",
+    "Emscripten",
+    errors,
+  );
+  const hasRustPin = rustPins.some(
+    (p) => (readsManifest && isDynamicStepOutput(p)) || p === manifest.rustVersion,
+  );
+  const hasEmsdkPin = emsdkPins.some(
+    (p) => (readsManifest && isDynamicStepOutput(p)) || p === manifest.emscriptenVersion,
+  );
   if (!hasRustPin || !hasEmsdkPin) {
     const entry = {
       code: "CI_TOOLCHAIN_UNPINNED",

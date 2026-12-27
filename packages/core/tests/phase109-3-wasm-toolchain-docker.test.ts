@@ -73,9 +73,10 @@ afterEach(() => {
 
 describe("Phase 109-3: WASM toolchain single source of truth (#1273)", () => {
   it("passes on the real repository configuration", () => {
-    const result = checkWasmToolchain({ root: REPO_ROOT });
+    const result = checkWasmToolchain({ root: REPO_ROOT, requireCiPin: true });
     expect(result.ok).toBe(true);
     expect(result.errors).toHaveLength(0);
+    expect(result.warnings).toHaveLength(0);
     expect(result.pinned?.rustVersion).toBe("1.100.1");
     expect(result.pinned?.emscriptenVersion).toBe("7.0.5");
   });
