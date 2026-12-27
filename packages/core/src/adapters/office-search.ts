@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { graphemes } from "../graphemes.js";
 import { validateRegexPattern } from "../regex-limits.js";
 import type { RegexSession } from "../regex-session.js";
 import { importBundled, type TrustedTypesPolicyLike } from "../trusted-scripts.js";
@@ -78,15 +79,28 @@ export function findPageTextMatches(
   spans: TextSpan[],
   regex: RegExp,
 ): SearchMatch[] {
+  return matchMappedText(pageIndex, fullText, spans, regex);
+}
+
+type OriginalOffset = (offset: number, end: boolean) => number;
+
+function matchMappedText(
+  pageIndex: number,
+  fullText: string,
+  spans: TextSpan[],
+  regex: RegExp,
+  originalOffset?: OriginalOffset,
+): SearchMatch[] {
   const matches: SearchMatch[] = [];
   regex.lastIndex = 0;
   let m = regex.exec(fullText);
   while (m !== null) {
-    const matchStart = m.index;
-    const matchEnd = matchStart + m[0].length;
     if (m[0].length === 0) {
-      if (!advanceRegexPastEmptyMatch(fullText, regex, matchStart)) break;
+      if (!advanceRegexPastEmptyMatch(fullText, regex, m.index)) break;
     } else {
+      const end = m.index + m[0].length;
+      const matchStart = originalOffset?.(m.index, false) ?? m.index;
+      const matchEnd = originalOffset?.(end, true) ?? end;
       const rects = spans
         .filter((span) => span.charStart < matchEnd && span.charEnd > matchStart)
         .flatMap((span) => computeMatchSpanRects(span, matchStart, matchEnd));
@@ -140,6 +154,50 @@ async function collectRegexMatches(
 
 const foldOfficeSpaces = (text: string) => text.replaceAll("\u00a0", " ");
 
+interface NormalizedCluster {
+  start: number;
+  end: number;
+  originalStart: number;
+  originalEnd: number;
+}
+
+function mapOriginalOffset(clusters: NormalizedCluster[], offset: number, end: boolean) {
+  let lo = 0;
+  let hi = clusters.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (clusters[mid].start <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  const cluster = clusters[lo - 1];
+  if (!cluster) return offset;
+  if (offset >= cluster.end) return offset + cluster.originalEnd - cluster.end;
+  // A match ending at this cluster's start doesn't cover it.
+  return end && offset > cluster.start ? cluster.originalEnd : cluster.originalStart;
+}
+
+function normalizeSearchText(fullText: string, canonical: boolean) {
+  const folded = foldOfficeSpaces(fullText);
+  const text = canonical ? folded.normalize("NFC") : folded;
+  if (text === folded) return { text };
+  // Only changed graphemes need entries; offsets between them have a constant delta.
+  const clusters: NormalizedCluster[] = [];
+  let originalStart = 0;
+  let start = 0;
+  for (const grapheme of graphemes(folded)) {
+    const normalized = grapheme.normalize("NFC");
+    const end = start + normalized.length;
+    const originalEnd = originalStart + grapheme.length;
+    if (normalized !== grapheme) clusters.push({ start, end, originalStart, originalEnd });
+    originalStart = originalEnd;
+    start = end;
+  }
+  return {
+    text,
+    originalOffset: (offset: number, end: boolean) => mapOriginalOffset(clusters, offset, end),
+  };
+}
+
 export async function searchOfficePages<T>(
   query: string,
   options: SearchOptions | undefined,
@@ -147,8 +205,10 @@ export async function searchOfficePages<T>(
   getText: (page: T, index: number) => OfficeSearchPage,
   policy?: TrustedTypesPolicyLike,
 ): Promise<SearchResult> {
-  // NBSP and ordinary space look alike. Fold only literal searches, and keep UTF-16 offsets.
-  const regex = buildOfficeSearchRegex(options?.regex ? query : foldOfficeSpaces(query), options);
+  // Regex searches still operate on raw text; normalize only literal searches.
+  const canonical = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function";
+  const literal = canonical ? foldOfficeSpaces(query).normalize("NFC") : foldOfficeSpaces(query);
+  const regex = buildOfficeSearchRegex(options?.regex ? query : literal, options);
   const matches: SearchMatch[] = [];
   if (!regex) return { query, matches };
 
@@ -169,11 +229,13 @@ export async function searchOfficePages<T>(
       if (session) {
         await collectRegexMatches(session, pageIndex, text, matches, checkCurrent);
       } else {
-        for (const match of findPageTextMatches(
+        const normalized = normalizeSearchText(text.fullText, canonical);
+        for (const match of matchMappedText(
           pageIndex,
-          foldOfficeSpaces(text.fullText),
+          normalized.text,
           text.spans,
           regex,
+          normalized.originalOffset,
         )) {
           matches.push(match);
         }
