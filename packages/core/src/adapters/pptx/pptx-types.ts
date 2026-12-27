@@ -142,6 +142,7 @@ export interface PptxConnector {
 }
 
 export interface PptxImage extends PptxResolvedLink {
+  corrections?: import("./pptx-picture-effects.js").PictureEffect[];
   x: number;
   y: number;
   width: number;

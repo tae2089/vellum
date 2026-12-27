@@ -112,7 +112,7 @@ export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = fals
 // Route slides using features unsupported by the minimal streaming WASM parser
 // straight to the full TS parser so <64KB and >=64KB render identically (#1179, #1181, #1546, #1562-#1566).
 export const PPTX_UNSUPPORTED_FEATURE_RE =
-  /<(?:c:chart|p:ph|a:br|a:tab|a:fld|a:hlinkClick|a:hlinkHover|a:pPr|a:bodyPr|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:solidFill|a:gradFill|a:pattFill|a:noFill|a:prstDash|a:prstGeom|a:rPr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\b(?:algn|rot)\s*=|\br:link\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
+  /<(?:c:chart|p:ph|a:grayscl|a:duotone|a:lum|a:br|a:tab|a:fld|a:hlinkClick|a:hlinkHover|a:pPr|a:bodyPr|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:solidFill|a:gradFill|a:pattFill|a:noFill|a:prstDash|a:prstGeom|a:rPr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\b(?:algn|rot)\s*=|\br:link\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
 
 export function hasUnsupportedPptxWasmFeatures(slideXml: string): boolean {
   return PPTX_UNSUPPORTED_FEATURE_RE.test(slideXml);
