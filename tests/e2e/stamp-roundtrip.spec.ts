@@ -18,6 +18,7 @@ async function reopen(v: Locator, path: string) {
 test("watermark stays filterable and exports as watermark #2267", async ({ page }, info) => {
   const v = await openSample(page);
   await v.locator("[data-action=add-watermark]").click();
+  await v.locator(".watermark-dialog button[type=submit]").click();
   await expect(v.locator("[data-action=undo]")).toBeEnabled();
   await reopen(v, await download(v, "save-pdf", info.outputPath("wm.pdf")));
   await expect(v.locator(".review-type-badge")).toHaveText("Watermark");

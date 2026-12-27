@@ -127,7 +127,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onSearchClose: () => void;
   onSelectTool: (tool: AnnotationTool) => void;
   onStampPresetChange: (preset: StampPreset) => void;
-  onAddWatermark: () => void;
+  onAddWatermark: import("../controllers/watermarks.js").AddWatermark;
   onNoteTextChange: (text: string) => void;
   onUndo: () => void;
   onRedo: () => void;

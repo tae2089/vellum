@@ -1,6 +1,6 @@
 import { css } from "lit";
 export const annotationEditStyles = css`
-  .annotation-editor {
+  .annotation-dialog {
     width:min(390px,calc(100vw - 56px));
     box-sizing:border-box;
     padding:22px;
@@ -10,10 +10,16 @@ export const annotationEditStyles = css`
     box-shadow:var(--vellum-shadow);
     border-radius:14px;
   }
-  .annotation-editor::backdrop {background:rgba(15,23,42,.42)}
-  .annotation-editor h2 {margin:0 0 18px;font-size:18px}
-  .annotation-editor label {display:block;font-size:13px;font-weight:600}
-  .annotation-editor textarea {
+  .annotation-dialog::backdrop {background:rgba(15,23,42,.42)}
+  .annotation-dialog h2 {margin:0 0 18px;font-size:18px}
+  .annotation-dialog label {display:block;font-size:13px;font-weight:600}
+  .annotation-dialog fieldset {border:0;padding:0;margin:16px 0 0;font-size:13px}
+  .annotation-dialog legend {padding:0;font-weight:600}
+  .annotation-dialog fieldset label {display:flex;align-items:center;gap:7px;margin-top:8px;font-weight:400}
+  .annotation-dialog .range-label {margin-top:16px}
+  .annotation-dialog input[type="range"] {display:block;width:100%;margin:7px 0 0;accent-color:var(--vellum-accent)}
+  .annotation-dialog input[type="radio"] {margin:0;accent-color:var(--vellum-accent)}
+  .annotation-dialog :is(textarea,input[type="text"]) {
     display:block;
     box-sizing:border-box;
     width:100%;
@@ -30,16 +36,16 @@ export const annotationEditStyles = css`
     line-height:1.5;
     user-select:text;
   }
-  .annotation-editor textarea:focus {outline:2px solid var(--vellum-accent);outline-offset:1px}
-  .annotation-editor [role="alert"] {margin-top:10px;line-height:1.5}
-  .annotation-editor footer {display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
-  .annotation-editor button {padding:0 14px;height:34px;font-weight:600;font-size:13px}
-  .annotation-editor button[type="submit"] {
+  .annotation-dialog :is(textarea,input[type="text"]):focus {outline:2px solid var(--vellum-accent);outline-offset:1px}
+  .annotation-dialog [role="alert"] {margin-top:10px;line-height:1.5}
+  .annotation-dialog footer {display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+  .annotation-dialog button {padding:0 14px;height:34px;font-weight:600;font-size:13px}
+  .annotation-dialog button[type="submit"] {
     background:var(--vellum-accent);
     border-color:var(--vellum-accent);
     color:var(--vellum-surface);
   }
-  .annotation-editor button[type="submit"]:hover:not(:disabled) {filter:brightness(.92);color:var(--vellum-surface)}
+  .annotation-dialog button[type="submit"]:hover:not(:disabled) {filter:brightness(.92);color:var(--vellum-surface)}
   .annotation-layer[data-tool="select"] .annot-item.selected {cursor:move}
   .annotation-layer:focus {outline:none}
   .annotation-layer .annotation-move {

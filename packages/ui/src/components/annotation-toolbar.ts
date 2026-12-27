@@ -9,7 +9,9 @@ import {
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
+import type { AddWatermark } from "../controllers/watermarks.js";
 import { renderEditButton } from "./annotation-editor.js";
+import { renderAddWatermark } from "./watermark-dialog.js";
 
 export interface AnnotationToolbarProps {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
@@ -29,7 +31,7 @@ export interface AnnotationToolbarProps {
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
   onStampPresetChange: (preset: StampPreset) => void;
-  onAddWatermark: () => void;
+  onAddWatermark: AddWatermark;
   onNoteTextChange: (text: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -159,13 +161,7 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
               `
             : nothing
         }
-        <button
-          data-action="add-watermark"
-          ?disabled=${!annotationsSupported}
-          @click=${props.onAddWatermark}
-        >
-          ${messages.watermark}
-        </button>
+        ${renderAddWatermark(props.onAddWatermark, annotationsSupported, props.edits?.document, messages)}
         ${
           tool === "note" || tool === "freeText"
             ? html`

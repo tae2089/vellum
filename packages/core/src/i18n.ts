@@ -1,4 +1,5 @@
 import type { VellumErrorCode } from "./errors.js";
+import { type EditUiMessages, editsEnUi, editsKoUi } from "./i18n-edits.js";
 import { enMessages as baseEnMessages } from "./i18n-en.js";
 import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
 import {
@@ -27,6 +28,7 @@ export const enMessages: VellumMessages = {
     ...imageEnUi,
     ...measurementEnUi,
     ...mergeEnUi,
+    ...editsEnUi,
   },
 };
 export const koMessages: VellumMessages = {
@@ -37,6 +39,7 @@ export const koMessages: VellumMessages = {
     ...imageKoUi,
     ...measurementKoUi,
     ...mergeKoUi,
+    ...editsKoUi,
     documentWarningMessages: {
       ...baseKoMessages.ui.documentWarningMessages,
       ...imageKoWarnings,
@@ -52,7 +55,8 @@ export interface VellumUiMessages
     HwpEncryptionUiMessages,
     ImageUiMessages,
     MeasurementUiMessages,
-    MergeUiMessages {
+    MergeUiMessages,
+    EditUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;

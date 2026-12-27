@@ -47,6 +47,17 @@ export class WorkspacePane {
     return this.pending?.saved ?? null;
   }
 
+  get source(): DocumentSource | null {
+    return this.owner?.source ?? null;
+  }
+
+  /** Keep the open document, but let it belong to another tab from now on. */
+  moveTo(tabId: string): void {
+    if (!this.owner) return;
+    this.target = tabId;
+    this.owner.tabId = tabId;
+  }
+
   private allowEditing(viewer: VellumViewerElement): void {
     if (this.blocked.delete(viewer)) viewer.inert = false;
   }

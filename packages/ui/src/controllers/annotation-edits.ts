@@ -42,6 +42,14 @@ function withText(mark: Annotation, text: string, page?: PageInfo) {
   return mark;
 }
 
+function withWatermark(mark: Annotation, text: string, opacity: number): Annotation {
+  const { kind } = mark;
+  const next = text.trim();
+  if (kind.type !== "watermark" || !next) return mark;
+  if (next === kind.text && opacity === kind.opacity) return mark;
+  return { ...mark, kind: { ...kind, text: next, opacity } };
+}
+
 const pending = new WeakMap<AnnotationController, Promise<boolean>>();
 
 // Coordinate movement, text, review status and history commands across Lit renders.
@@ -116,6 +124,9 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
           ? withText(current, text, document?.pages[current.pageIndex])
           : current,
       );
+    },
+    setWatermark(mark: Annotation, text: string, opacity: number) {
+      return submit(mark, (current) => withWatermark(current, text, opacity));
     },
     move(mark: Annotation, delta: AnnotationPoint, rotation: Rotation) {
       return submit(mark, (current) =>

@@ -12,8 +12,8 @@ export class WorkspaceState {
   private seq = 1;
   private readonly automaticTitles = new WeakMap<WorkspaceTab, string>();
 
-  updateFileTitle(source: unknown): boolean {
-    const tab = this.getTab(this.activeTabId);
+  updateFileTitle(source: unknown, id = this.activeTabId): boolean {
+    const tab = this.getTab(id);
     if (!tab || typeof File === "undefined" || !(source instanceof File)) return false;
     const fallback = this.automaticTitles.get(tab);
     if (!fallback) return false;
@@ -77,8 +77,9 @@ export class WorkspaceState {
   }
 
   /** Append an independent edit without taking focus away from either pane. */
-  addCopy(title: string): WorkspaceTab {
+  addCopy(title?: string): WorkspaceTab {
     const tab = this.createTab(title);
+    if (!title) this.automaticTitles.set(tab, tab.title);
     this.tabs = [...this.tabs, tab];
     return tab;
   }

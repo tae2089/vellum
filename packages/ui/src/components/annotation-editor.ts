@@ -2,6 +2,7 @@ import type { Annotation, VellumUiMessages } from "@vellum/core";
 import { html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { type AnnotationEdits, annotationText } from "../controllers/annotation-edits.js";
+import { renderEditWatermark } from "./watermark-dialog.js";
 
 export function openAnnotationEditor(root: ParentNode, id: string) {
   const dialog = root.querySelector<HTMLDialogElement>("dialog.annotation-editor");
@@ -47,7 +48,7 @@ function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMess
       field.readOnly = false;
     }
   }
-  return html`<dialog class="annotation-editor" aria-labelledby="edit-annotation-heading" data-for=${mark.id}
+  return html`<dialog class="annotation-dialog annotation-editor" aria-labelledby="edit-annotation-heading" data-for=${mark.id}
   @keydown=${(event: KeyboardEvent) => event.stopPropagation()}
   @close=${(event: Event) => {
     const dialog = event.currentTarget as HTMLDialogElement;
@@ -76,6 +77,7 @@ function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMess
 
 export function renderEditButton(edits: AnnotationEdits | undefined, messages: VellumUiMessages) {
   const mark = edits?.selected();
+  if (edits && mark?.kind.type === "watermark") return renderEditWatermark(edits, mark, messages);
   const canEdit = !!mark && edits?.editable(mark) && annotationText(mark) !== undefined;
   return html`
     <button data-action="edit-annotation" aria-haspopup="dialog" ?disabled=${!canEdit}
