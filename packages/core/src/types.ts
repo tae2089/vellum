@@ -51,7 +51,6 @@ export interface DocumentInfo {
   permissions?: PdfEncryptionPermissions;
   /** True only when verified as unlocked with the owner password (#988, #1331). */
   openedWithOwnerPassword?: boolean;
-  /** Three-state access level: owner, user, or unverified (#1331). */
   permissionAccessLevel?: PdfPermissionAccessLevel;
   /** Updated layer list after importing pages with optional content. */
   mergedLayers?: import("./pdf-layers.js").PdfLayerMetadata;
@@ -144,6 +143,7 @@ export interface PageLink {
   rect: NormalizedRect;
   uri: string | null;
   destPageIndex: number | null;
+  destRect?: NormalizedRect; // Within the destination page before rotation.
 }
 
 export interface PdfEncryptionPermissions {
