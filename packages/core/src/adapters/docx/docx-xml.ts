@@ -213,7 +213,12 @@ function parseSingleTabStop(header: string): DocxTabStop | null {
     rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
       ? rawLeader
       : "none";
-  return { posPt: rawPos / 20, align, ...(leader !== "none" ? { leader } : {}) };
+  return {
+    posPt: rawPos / 20,
+    align,
+    ...(val === "bar" ? { bar: true } : {}),
+    ...(leader !== "none" ? { leader } : {}),
+  };
 }
 
 export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {

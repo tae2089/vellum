@@ -40,6 +40,7 @@ export interface DocxRunStyle {
 }
 
 export interface DocxTabStop {
+  bar?: boolean;
   posPt: number;
   align: "left" | "center" | "right" | "decimal";
   leader?: "none" | "dot" | "hyphen" | "underscore";
@@ -48,6 +49,8 @@ export interface DocxTabStop {
 import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
 
 export interface DocxRun {
+  positionTab?: Omit<DocxTabStop, "posPt"> & { indent: boolean };
+  resolvedTab?: DocxTabStop;
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
