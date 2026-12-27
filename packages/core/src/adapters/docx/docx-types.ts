@@ -215,6 +215,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
