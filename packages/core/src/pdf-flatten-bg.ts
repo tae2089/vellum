@@ -75,6 +75,11 @@ export function rgbToGrayVal(r: number, g: number, b: number): number {
   return Math.max(0, Math.min(1, 0.2126 * r + 0.7152 * g + 0.0722 * b));
 }
 
+/** Simple subtractive approximation for composite gray output. */
+export function cmykToGrayVal(c: number, m: number, y: number, k: number) {
+  return rgbToGrayVal(Math.max(0, 1 - c - k), Math.max(0, 1 - m - k), Math.max(0, 1 - y - k));
+}
+
 export function rgbToCmykVals(
   r: number,
   g: number,
@@ -88,9 +93,8 @@ export function rgbToCmykVals(
 
 const rgbOps = new Set(["rg", "RG", "sc", "SC", "scn", "SCN"]);
 
-export function convertStreamOperators(
+export function convertStreamToCmyk(
   text: string,
-  target: "grayscale" | "cmyk",
   work = new PdfColorWork(),
 ): { text: string; count: number } {
   const parts: string[] = [];
@@ -103,12 +107,8 @@ export function convertStreamOperators(
     const [r, g, b] = rgb;
     const stroke = op === "RG" || op === "SC" || op === "SCN";
     parts.push(text.slice(cursor, start));
-    if (target === "grayscale") {
-      parts.push(`${rgbToGrayVal(r, g, b).toFixed(3)} ${stroke ? "G" : "g"}`);
-    } else {
-      const values = rgbToCmykVals(r, g, b).map((v) => v.toFixed(3));
-      parts.push(`${values.join(" ")} ${stroke ? "K" : "k"}`);
-    }
+    const values = rgbToCmykVals(r, g, b).map((v) => v.toFixed(3));
+    parts.push(`${values.join(" ")} ${stroke ? "K" : "k"}`);
     cursor = end;
     count++;
   }

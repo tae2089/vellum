@@ -384,3 +384,9 @@ The optional `OutlineItem.uri` field exposes HTTP and HTTPS bookmarks. The viewe
 | `steps`, `events`             | 2,097,152 tokens, references and replay steps combined, 262,144 cached painting events |
 
 Shared drawing streams are decoded once and replayed in page order with each page's resources. Image work includes the reserved decoded size for each compressed image or mask attempt. Existing per-image format and dimension restrictions still produce warnings. If a solid backdrop cannot be determined the original soft mask is retained. These are work limits. Elapsed time varies by device.
+
+## Grayscale print output (#1435)
+
+`convertPdfColorSpace(bytes, "grayscale")` now converts CMYK fills and strokes, 8-bit CMYK images, and Separation colors with a type 2 tint function and a DeviceGray, DeviceRGB or DeviceCMYK alternate. Inline 8-bit RGB and CMYK images can use raw samples, ASCIIHexDecode or FlateDecode. CMYK uses a subtractive approximation. Check a print proof when tone matching matters.
+
+Read `warnings` and `unconvertedCount` before reporting success. Unsupported spaces such as Indexed, other tint functions, explicit image decode tables and color-key masks retain their original color data. If an inline image boundary is uncertain or shared streams require conflicting edits, the affected drawing streams stay intact. Counts describe reported items and changed operators or images. They do not count visible regions or certify that the file is monochrome.

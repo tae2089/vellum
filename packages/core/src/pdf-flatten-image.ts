@@ -23,13 +23,16 @@ function getImageChannels(dict: string): number {
   return 0;
 }
 
-function readImageMeta(dict: string): { width: number; height: number; channels: number } | null {
+function readImageMeta(
+  dict: string,
+  colorChannels?: number,
+): { width: number; height: number; channels: number } | null {
   if (!/\/Subtype\s*\/Image\b/.test(dict) || parseIntPdfKey(dict, "BitsPerComponent") !== 8) {
     return null;
   }
   const width = parseIntPdfKey(dict, "Width");
   const height = parseIntPdfKey(dict, "Height");
-  const channels = getImageChannels(dict);
+  const channels = colorChannels ?? getImageChannels(dict);
   if (!width || !height || channels === 0) return null;
   if (!isSafeImageDimensions(width, height, channels)) return null;
   return { width, height, channels };
@@ -37,14 +40,15 @@ function readImageMeta(dict: string): { width: number; height: number; channels:
 
 /**
  * Decodes an 8-bpc DeviceRGB/DeviceGray Image XObject using fixed pixel and byte caps
- * independent of untrusted PDF `/Width` and `/Height` values (#1015).
+ * with an optional channel count for color conversion only. Caps are independent of PDF `/Width` and `/Height` values (#1015).
  */
 export function decodeImagePixelsBounded(
   dict: string,
   raw: Uint8Array,
   budget?: PdfColorWork,
+  colorChannels?: number,
 ): { pixels: Uint8Array; width: number; height: number; channels: number } | null {
-  const meta = readImageMeta(dict);
+  const meta = readImageMeta(dict, colorChannels);
   if (!meta) return null;
   const { width, height, channels } = meta;
   const expectedMax = Math.min(width * height * channels + height, MAX_IMAGE_DECODED_BYTES);
