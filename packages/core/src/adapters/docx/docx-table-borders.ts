@@ -7,7 +7,7 @@ import type {
 } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, normalizeHexColor } from "./docx-xml.js";
 
-export type TableBorderEdgeKey = "top" | "bottom" | "left" | "right" | "insideH" | "insideV";
+export type TableBorderEdgeKey = keyof DocxTableBorders | "insideH" | "insideV";
 export type RawTableBorders = Partial<Record<TableBorderEdgeKey, DocxTableBorderSide>>;
 
 const DEFAULT_VISIBLE_COLOR = "#111827";
@@ -62,6 +62,8 @@ export function parseRawTableBorders(bordersXml: string | undefined): RawTableBo
     ["bottom", ["w:bottom"]],
     ["left", ["w:left", "w:start"]],
     ["right", ["w:right", "w:end"]],
+    ["diagonalDown", ["w:tl2br"]],
+    ["diagonalUp", ["w:tr2bl"]],
     ["insideH", ["w:insideH"]],
     ["insideV", ["w:insideV"]],
   ];
@@ -105,6 +107,8 @@ export function resolveCellEffectiveBorders(params: {
   const bottom = tcBorders?.bottom ?? tblBot;
   const left = tcBorders?.left ?? tblLeft;
   const right = tcBorders?.right ?? tblRight;
+  if (tcBorders?.diagonalDown) borders.diagonalDown = tcBorders.diagonalDown;
+  if (tcBorders?.diagonalUp) borders.diagonalUp = tcBorders.diagonalUp;
   if (top) borders.top = top;
   if (bottom) borders.bottom = bottom;
   if (left) borders.left = left;
@@ -199,6 +203,8 @@ export function drawCellBordersCanvas(ctx: CanvasRenderingContext2D, cell: Layou
   const x2 = cell.x + cell.width;
   const y2 = cell.y + cell.height;
   const sides: Array<[DocxTableBorderSide | undefined, number, number, number, number]> = [
+    [b.diagonalDown, x1, y1, x2, y2],
+    [b.diagonalUp, x2, y1, x1, y2],
     [b.top, x1, y1, x2, y1],
     [b.bottom, x1, y2, x2, y2],
     [b.left, x1, y1, x1, y2],
@@ -257,6 +263,8 @@ export function pushCellBordersPdf(
   const yTop = pageH - cell.y;
   const yBot = pageH - cell.y - cell.height;
   const sides: Array<[DocxTableBorderSide | undefined, number, number, number, number]> = [
+    [b.diagonalDown, x1, yTop, x2, yBot],
+    [b.diagonalUp, x2, yTop, x1, yBot],
     [b.top, x1, yTop, x2, yTop],
     [b.bottom, x1, yBot, x2, yBot],
     [b.left, x1, yTop, x1, yBot],
