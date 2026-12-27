@@ -24,6 +24,7 @@
     "verify": "pnpm verify:generated && pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm test:ts && pnpm typecheck",
     "clean": "rm -rf packages/*/dist apps/*/dist .cache/cargo-target",
     "generate": "node tools/wrapper-generator/index.mjs",
+    "verify:consumers": "node scripts/verify-package-files.mjs && node scripts/check-consumers.mjs",
     "verify:generated": "pnpm generate --check"
   },
   "devDependencies": {

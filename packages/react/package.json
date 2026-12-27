@@ -22,7 +22,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist/index.*",
+    "dist/workspace.*"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
