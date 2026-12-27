@@ -79,6 +79,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
 
   @state() private closingSplit = false;
   @state() private session = 0;
+  private masks = { primary: false, secondary: false };
   private readonly reset = new WorkspaceReset(
     this.ws,
     { primary: this.primary, secondary: this.secondary },
@@ -111,6 +112,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
   protected async implResetWorkspace(options: WorkspaceResetOptions = {}): Promise<boolean> {
     const cleared = await this.reset.run(options, () => {
       this.session++;
+      this.masks = { primary: false, secondary: false };
       this.ws.reset();
       this.primary.reset(this.ws.activeTabId);
       this.secondary.reset("");
@@ -295,6 +297,13 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const session = this.session;
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
+    const primaryLoad = (event: Event) => {
+      if (session === this.session) this.onPrimaryLoad(event);
+    };
+    const secondaryLoad = (event: Event) => {
+      if (session === this.session && secondaryTab)
+        this.secondary.onLoad(event.currentTarget as VellumViewerElement, secondaryTab.id);
+    };
     const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;
     return html`
@@ -345,9 +354,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
               ? html`<div class="pane-header"><span>${ui.workspacePrimary}: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
               : nothing
           }
-          ${renderWorkspaceViewer(this, "primary", (event) => {
-            if (session === this.session) this.onPrimaryLoad(event);
-          })}
+          ${renderWorkspaceViewer(this, "primary", primaryLoad, this.masks)}
         </div>
 
         ${
@@ -370,13 +377,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
                       )}
                     </select>
                   </div>
-                  ${renderWorkspaceViewer(this, "secondary", (event) => {
-                    if (session === this.session && secondaryTab)
-                      this.secondary.onLoad(
-                        event.currentTarget as VellumViewerElement,
-                        secondaryTab.id,
-                      );
-                  })}
+                  ${renderWorkspaceViewer(this, "secondary", secondaryLoad, this.masks)}
                 </div>
               `
             : nothing
