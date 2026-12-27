@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
-import { createPptxTextMeasurer } from "./pptx-text-render.js";
+import { createPptxTextMeasurer, drawSingleRun } from "./pptx-text-render.js";
 import { isVerticalTextBox } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type {
@@ -233,6 +233,7 @@ function drawCellRun(
   fontStack: string,
   extraGap: number,
 ): number {
+  if (run.paint) return drawSingleRun(ctx, run, x, lineBaselineY, fontStack, extraGap);
   const isSup = (run.baseline ?? 0) > 0;
   const isSub = (run.baseline ?? 0) < 0;
   const sz = isSup || isSub ? run.fontSize * 0.65 : run.fontSize;

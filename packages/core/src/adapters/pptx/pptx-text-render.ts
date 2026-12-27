@@ -1,4 +1,5 @@
 import { buildPptxFontStack } from "./pptx-font-utils.js";
+import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx-run-paint.js";
 import { countCodePoints } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import {
@@ -62,8 +63,7 @@ function drawRunDecorations(
   sz: number,
 ): void {
   if (run.underline) {
-    ctx.fillStyle = run.color;
-    ctx.fillRect(x, baselineY + Math.max(1.2, sz * 0.14), w, Math.max(0.75, sz * 0.06));
+    paintUnderline(ctx, run, x, baselineY, w, sz);
   }
   if (run.strike) {
     ctx.fillStyle = run.color;
@@ -79,22 +79,23 @@ function drawRunGlyphs(
   fallbackTotalW: number,
   spacing: number,
   extraSpacePerGap: number,
+  paint?: RunPaint,
 ): void {
   if (spacing === 0 && !(extraSpacePerGap > 0 && text.includes(" "))) {
-    ctx.fillText(text, x, y);
+    paintGlyph(ctx, paint, text, x, y);
     return;
   }
   const hasMeasure = typeof ctx.measureText === "function";
   const avgW = fallbackTotalW / Math.max(1, countCodePoints(text));
   let cx = x;
   for (const ch of text) {
-    ctx.fillText(ch, cx, y);
+    paintGlyph(ctx, paint, ch, cx, y);
     cx += (hasMeasure ? ctx.measureText(ch).width : avgW) + spacing;
     if (ch === " ") cx += extraSpacePerGap;
   }
 }
 
-function drawSingleRun(
+export function drawSingleRun(
   ctx: CanvasRenderingContext2D,
   run: PptxPositionedRun,
   x: number,
@@ -127,9 +128,11 @@ function drawSingleRun(
     ctx.fillStyle = run.highlightColor;
     ctx.fillRect(x, y - sz * 0.88, w, sz * 1.18);
   }
-  ctx.fillStyle = run.color;
-  drawRunGlyphs(ctx, run.text, x, y, run.width, spacing, extraSpacePerGap);
+  if (run.paint) ctx.save();
+  paintTextFill(ctx, run, x, y, w, sz);
+  drawRunGlyphs(ctx, run.text, x, y, run.width, spacing, extraSpacePerGap, run.paint);
   drawRunDecorations(ctx, run, x, y, w, sz);
+  if (run.paint) ctx.restore();
   return w;
 }
 

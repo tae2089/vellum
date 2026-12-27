@@ -125,6 +125,7 @@ function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is
     last.fontSize === run.fontSize &&
     last.bold === run.bold &&
     last.italic === run.italic &&
+    last.paint === run.paint &&
     last.underline === run.underline &&
     last.strike === run.strike &&
     last.baseline === run.baseline &&
@@ -146,26 +147,7 @@ function buildPositionedRun(
   width: number,
   run: PptxRun,
 ): PptxPositionedRun {
-  return {
-    text,
-    x,
-    width,
-    fontSize: run.fontSize,
-    bold: run.bold,
-    ...(run.italic ? { italic: true } : {}),
-    ...(run.underline ? { underline: true } : {}),
-    ...(run.strike ? { strike: true } : {}),
-    ...(run.baseline !== undefined ? { baseline: run.baseline } : {}),
-    ...(run.highlightColor ? { highlightColor: run.highlightColor } : {}),
-    ...(run.fontFamily ? { fontFamily: run.fontFamily } : {}),
-    ...(run.eastAsiaFont ? { eastAsiaFont: run.eastAsiaFont } : {}),
-    ...(run.csFont ? { csFont: run.csFont } : {}),
-    ...(run.letterSpacingPt !== undefined ? { letterSpacingPt: run.letterSpacingPt } : {}),
-    ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
-    ...(run.destSlidePath ? { destSlidePath: run.destSlidePath } : {}),
-    ...(run.destSlideIndex !== undefined ? { destSlideIndex: run.destSlideIndex } : {}),
-    color: run.color,
-  };
+  return { ...run, text, x, width };
 }
 
 function pushFragment(st: ParaWrapState, text: string, width: number, run: PptxRun): void {
