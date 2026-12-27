@@ -12,6 +12,7 @@ import {
 import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import {
   buildXfaConvertedSummary,
@@ -29,6 +30,7 @@ const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 const GRID_COLS = 2;
 const GRID_ROWS_PER_PAGE = 10;
 const GRID_PER_PAGE = GRID_COLS * GRID_ROWS_PER_PAGE;
+export const MAX_XFA_ADDED_PAGES = 256;
 
 export interface XfaToAcroFormResult {
   bytes: Uint8Array;
@@ -233,12 +235,14 @@ function buildChoiceOptions(
 /**
  * Converts an XFA PDF into a standard static AcroForm PDF by preserving XFA coordinates,
  * choice list options, multi-page overflow, and original `/XFA` when no fields are found (#800, #823).
+ * Refuses encrypted PDFs via `assertUnencryptedPdf` (#815) and caps added overflow pages (#1608).
  * Also returns a privacy-safe `summary` with aggregate counts only (#1119).
  */
 export function convertXfaToAcroFormPdf(
   pdfBytes: Uint8Array,
   overrides: Record<string, string> = {},
 ): XfaToAcroFormResult {
+  assertUnencryptedPdf(pdfBytes, "convert XFA to AcroForm");
   const xml = extractAllXfaXmlFromPdf(pdfBytes);
   const parsed = xml ? parseXfaXml(xml) : { isXfa: false, fields: [] };
   if (parsed.fields.length === 0) {
@@ -286,6 +290,13 @@ export function convertXfaToAcroFormPdf(
     );
   }
   const extraPages = Math.max(0, maxPageIdx + 1 - baseSizes.length);
+  if (!Number.isSafeInteger(extraPages) || extraPages > MAX_XFA_ADDED_PAGES) {
+    throw new VellumError(
+      "PDF_DATA_LIMIT_EXCEEDED",
+      `XFA conversion cannot add more than ${MAX_XFA_ADDED_PAGES} overflow pages.`,
+      { details: { kind: "xfa-added-pages", limit: MAX_XFA_ADDED_PAGES } },
+    );
+  }
   if (extraPages > 0) {
     warnings.push(`Added ${extraPages} overflow page(s) to fit converted XFA fields.`);
   }
