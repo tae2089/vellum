@@ -147,6 +147,7 @@ export interface DocxTable {
   bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
+  widthRatio?: number;
   rows: DocxTableCell[][];
   styleId?: string;
   firstRow?: boolean;
