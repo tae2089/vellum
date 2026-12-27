@@ -11,6 +11,7 @@ import {
   resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
+import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -376,6 +377,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
 
   st.balance.finish(st);
   for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
+  assignLineNumbers(st.pages, doc.pageSetup);
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("");

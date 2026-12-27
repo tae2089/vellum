@@ -6,6 +6,7 @@ import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { resolvePageFields } from "./docx-page-fields.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
@@ -351,6 +352,7 @@ export async function renderDocxPageToCanvas(
   drawPageWatermark(ctx, page, doc);
   drawHeaderFooter(ctx, page, doc, totalPages);
   drawPageLayers(ctx, page, fontOptions);
+  drawLineNumbers(ctx, page, doc.pageSetup);
 
   if (page.footnoteDividerY !== undefined) {
     const ps = page.pageSetup ?? doc.pageSetup;
