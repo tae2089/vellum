@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
 import { confirmViewerAction } from "../e2e/confirm-viewer-action";
+import { verifyRemoval } from "./verify-removal";
 
 test("Workspace journey restores the edited second tab and scopes diagnostics", async ({
   page,
@@ -62,4 +63,5 @@ test("Workspace journey restores the edited second tab and scopes diagnostics", 
     2,
   );
   await log.dispose();
+  await verifyRemoval(page, "workspace");
 });
