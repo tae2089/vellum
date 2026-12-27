@@ -16,16 +16,19 @@ const NOTE_FONT_STYLE: DocxRunStyle = {
   fontFamily: "sans-serif",
 };
 
-function wrapNotesToLines(
-  notes: DocxFootnote[],
-  contentWidth: number,
-  displayLabels?: ReadonlyMap<string, string>,
-): LayoutLine[] {
+function wrapNotesToLines(notes: DocxFootnote[], contentWidth: number): LayoutLine[] {
   const safeW = Math.max(80, contentWidth);
   const out: LayoutLine[] = [];
   for (const note of notes) {
-    const label = displayLabels?.get(note.id) ?? note.id;
-    const wrapped = wrapRuns([{ text: `[${label}] ${note.text}`, style: NOTE_FONT_STYLE }], safeW);
+    const label = note.label ?? `[${note.id}]`;
+    const prefix =
+      note.label && !label.startsWith("[") && note.text.startsWith(label) ? "" : `${label} `;
+    const wrapped = wrapRuns(
+      note.runs
+        ? [{ text: prefix, style: NOTE_FONT_STYLE }, ...note.runs]
+        : [{ text: prefix + note.text, style: NOTE_FONT_STYLE }],
+      safeW,
+    );
     for (const entry of wrapped) {
       out.push({
         x: 0,
@@ -222,56 +225,6 @@ function buildFootnotePagePlans(pages: DocxLayoutPage[], footnotes: DocxFootnote
  * continuation pages when overflowing), places unreferenced footnotes on the last body page, and
  * appends endnotes at the end of the document.
  */
-function replaceLabelsInBuffer(buf: string[] | undefined, labels: Map<string, string>): void {
-  if (!buf) return;
-  for (let b = 0; b < buf.length; b++) {
-    let s = buf[b] ?? "";
-    for (const [id, label] of labels) {
-      if (id !== label) s = s.replaceAll(`[${id}]`, `[${label}]`);
-    }
-    buf[b] = s;
-  }
-}
-
-function rewriteFootnoteRuns(
-  lines: LayoutLine[],
-  labels: Map<string, string>,
-  nextSeq: () => number,
-): void {
-  for (const line of lines) {
-    for (const run of line.runs) {
-      if (!run.footnoteRefId || !run.text) continue;
-      let label = labels.get(run.footnoteRefId);
-      if (!label) {
-        label = String(nextSeq());
-        labels.set(run.footnoteRefId, label);
-      }
-      run.text = `[${label}]`;
-    }
-  }
-}
-
-function renumberFootnoteLabels(
-  pages: DocxLayoutPage[],
-  textBuffers: string[][],
-  footnotes: DocxFootnote[],
-): Map<string, string> {
-  const labels = new Map<string, string>();
-  let seq = 1;
-  const nextSeq = () => seq++;
-  for (let i = 0; i < pages.length; i++) {
-    const page = pages[i];
-    if (!page) continue;
-    rewriteFootnoteRuns(page.lines, labels, nextSeq);
-    for (const cell of page.cells) rewriteFootnoteRuns(cell.lines, labels, nextSeq);
-    replaceLabelsInBuffer(textBuffers[i], labels);
-  }
-  for (const n of footnotes) {
-    if (!labels.has(n.id)) labels.set(n.id, String(nextSeq()));
-  }
-  return labels;
-}
-
 export function layoutDocxFootnotesAndEndnotes(
   pages: DocxLayoutPage[],
   textBuffers: string[][],
@@ -288,7 +241,6 @@ export function layoutDocxFootnotesAndEndnotes(
   ) => string,
 ): void {
   if (pages.length === 0) return;
-  const fnLabels = renumberFootnoteLabels(pages, textBuffers, footnotes);
   const pagePlans = buildFootnotePagePlans(pages, footnotes);
 
   // Insert from highest index down so earlier page indices remain valid.
@@ -299,7 +251,7 @@ export function layoutDocxFootnotesAndEndnotes(
     if (!plan || !page || !texts) continue;
     const setup = page.pageSetup ?? defaultSetup;
     const contentWidth = Math.max(100, setup.widthPt - setup.marginLeft - setup.marginRight);
-    const wrapped = wrapNotesToLines(plan.notes, contentWidth, fnLabels);
+    const wrapped = wrapNotesToLines(plan.notes, contentWidth);
     const overflow = placeNotesOnPage(
       page,
       texts,
