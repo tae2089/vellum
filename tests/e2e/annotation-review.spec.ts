@@ -52,6 +52,7 @@ test("supports annotation review panel (replies, status, filters), stamps, water
     "APPROVED",
   );
   await viewer.locator('button[data-action="add-watermark"]').click();
+  await viewer.locator(".watermark-dialog button[type=submit]").click();
   await expect(viewer.locator('.annot-item[data-annot-type="watermark"]')).toBeVisible();
 
   // Verify XFDF export & re-import preserves reply, status, stamp, and watermark

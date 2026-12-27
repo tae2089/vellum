@@ -22,6 +22,7 @@ import { viewerPermissions } from "./viewer-permissions.js";
 import type { ViewerShellHost } from "./viewer-shell-props.js";
 import { computeFitZoom, openViewerSearch, restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
+import { createAddWatermark } from "./watermarks.js";
 
 export type EncryptNotice =
   "encryptSaveSuccess" | "encryptPasswordRequired" | "encryptSaveFailed" | null;
@@ -388,11 +389,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx.goToPage(annot.pageIndex + 1);
       ctx.requestUpdate();
     },
-    onAddWatermark: () => {
-      const pageIdx = Math.max(0, (ctx.getViewerState()?.currentPage ?? 1) - 1);
-      const text = ctx.annotations.noteText.trim() || "CONFIDENTIAL";
-      ctx.emitMutation(ctx.annotations.addWatermark(ctx.getEngine(), pageIdx, text));
-    },
+    onAddWatermark: createAddWatermark(ctx),
     ...createReviewMutationHandlers(ctx.emitMutation, ctx.annotations, ctx.getEngine),
     requestUpdate: ctx.requestUpdate,
   };

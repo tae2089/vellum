@@ -27,6 +27,7 @@ import { printDocumentHighDpi } from "./print-controller.js";
 import type { SearchController } from "./search-controller.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "./ui-customization.js";
 import { setAnnotationInput } from "./viewer-annot-lifecycle.js";
+import type { AddWatermark } from "./watermarks.js";
 
 export interface ViewerShellHost extends ViewerToolsState {
   viewerState: ViewerState;
@@ -107,7 +108,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   handleAnnotPointerEnd: (cancelled?: boolean) => void;
   onJumpToAnnotation: (annot: Annotation) => void;
-  onAddWatermark: () => void;
+  onAddWatermark: AddWatermark;
   onSetAnnotationStatus: (id: string, status: AnnotationStatus) => unknown;
   onSubmitReply: (parentId: string, contents: string) => unknown;
   requestUpdate: () => void;
