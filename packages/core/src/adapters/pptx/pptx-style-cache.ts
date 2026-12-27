@@ -78,6 +78,7 @@ export function consumeShapeBudget(budget: PptxShapeBudget | undefined, delta = 
 }
 
 function parseAlignAttr(val: string | null): PptxParagraph["align"] | undefined {
+  if (val === "dist") return "distributed";
   if (val === "ctr") return "center";
   if (val === "r") return "right";
   if (val === "l") return "left";

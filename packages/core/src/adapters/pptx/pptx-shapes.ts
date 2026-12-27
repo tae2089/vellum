@@ -222,6 +222,7 @@ function pickBoxLayoutMeta(
     ...(insets ? { insets } : {}),
     ...(ownBodyPr.noWrap ? { noWrap: true } : {}),
     ...(ownBodyPr.vert ? { vert: ownBodyPr.vert } : {}),
+    bodyText: ownBodyPr.bodyText ?? layoutPh?.bodyText,
     ...(ownBodyPr.numCol ? { numCol: ownBodyPr.numCol } : {}),
     ...(ownBodyPr.fontScale !== undefined ? { fontScale: ownBodyPr.fontScale } : {}),
     ...(isTitle ? { isTitle: true } : {}),

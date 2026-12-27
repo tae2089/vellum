@@ -4,9 +4,13 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { normalizeZipPath } from "./pptx-helpers.js";
 import { type PptxRichTableCell, resolveCellVertAngle } from "./pptx-table-cell.js";
 import { pushPptxTableSpans } from "./pptx-table-render.js";
-import { getPptxSpanMeasurer } from "./pptx-text-render.js";
+import { getPptxSpanMeasurer, transformPptxLineRect } from "./pptx-text-render.js";
 import type { PptxImage, PptxSlide, PptxTable, PptxTextBox } from "./pptx-types.js";
-import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
+import {
+  layoutPptxTextBoxLines,
+  type PptxLaidOutLine,
+  type PptxPositionedRun,
+} from "./pptx-wrap.js";
 
 /** Parses OOXML `.rels`, preserving external URI targets verbatim (#1597). */
 export function parsePptxRels(xml: string, baseDir: string): Map<string, string> {
@@ -196,14 +200,20 @@ export function buildPptxSlideLinks(
     if (!box.paragraphs.some((p) => p.runs?.some(hasTarget))) continue;
     for (const line of layoutPptxTextBoxLines(box, measurer)) {
       for (const run of line.runs) {
-        if (hasTarget(run))
-          add(
-            run,
-            transformBoxRect(line.x + run.x, line.y, Math.max(1, run.width), line.height, box),
-          );
+        if (hasTarget(run)) add(run, runLinkBounds(line, run, box));
       }
     }
   }
   for (const table of slide.tables) collectTableLinks(table, measurer, add);
   return links;
+}
+
+function runLinkBounds(line: PptxLaidOutLine, run: PptxPositionedRun, box: PptxTextBox) {
+  return transformPptxLineRect(
+    line.x + run.x,
+    line.y + (run.drawY ?? 0),
+    Math.max(1, run.width),
+    line.positioned ? run.fontSize * 1.1 : line.height,
+    box,
+  );
 }

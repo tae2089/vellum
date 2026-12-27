@@ -14,6 +14,7 @@ function lineSearchOffsets(
   const offsets = [0];
   let x = 0;
   for (const run of line.runs) {
+    if (line.positioned) x = run.x;
     const size = run.baseline ? run.fontSize * 0.65 : run.fontSize;
     const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, run, measurer));
     if (xs.length !== run.text.length + 1) return [];

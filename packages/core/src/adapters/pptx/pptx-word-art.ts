@@ -1,0 +1,126 @@
+import { graphemes } from "../../graphemes.js";
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import {
+  measurePptxRunText,
+  type PptxPositionedRun,
+  type PptxTextMeasurer,
+} from "./pptx-text-layout.js";
+import type { PptxTextBox } from "./pptx-types.js";
+import type { PptxLaidOutLine } from "./pptx-wrap.js";
+
+export interface BodyTextOptions {
+  anchorCenter?: boolean;
+  rotation?: number;
+  arch?: boolean;
+}
+export function bodyTextOptions(header: string, body: string): BodyTextOptions | undefined {
+  const anchorCenter = ["true", "1"].includes(getXmlAttr(header, "anchorCtr") ?? "");
+  const degrees = Number.parseFloat(getXmlAttr(header, "rot") ?? "0") / 60000;
+  const rotation = Number.isFinite(degrees) ? degrees : 0;
+  const warp = matchTagBlocks(body, "a:prstTxWarp")[0];
+  const arch = Boolean(warp && getXmlAttr(warp.header, "prst") === "textArchUp");
+  return anchorCenter || rotation || arch ? { anchorCenter, rotation, arch } : undefined;
+}
+
+function glyphs(line: PptxLaidOutLine, measure: PptxTextMeasurer) {
+  const out: PptxPositionedRun[] = [];
+  for (const run of line.runs) {
+    for (const text of graphemes(run.text)) {
+      const width = measurePptxRunText(text, run.fontSize, run, measure);
+      out.push({ ...run, text, width, x: 0 });
+    }
+  }
+  return out;
+}
+
+function distribute(
+  line: PptxLaidOutLine,
+  width: number,
+  measure: PptxTextMeasurer,
+  archHeight: number,
+) {
+  const runs = glyphs(line, measure);
+  if (runs.length < 2) return;
+  const used = runs.reduce((a, r) => a + r.width, 0);
+  const gap = Math.max(0, (width - used) / (runs.length - 1));
+  let x = 0;
+  for (const run of runs) {
+    run.x = x;
+    if (archHeight) {
+      const t = Math.min(1, (x + run.width / 2) / width);
+      run.drawY = archHeight * (1 - Math.sin(Math.PI * t));
+      run.drawAngle = Math.atan((-Math.PI * archHeight * Math.cos(Math.PI * t)) / width);
+    }
+    x += run.width + gap;
+  }
+  line.runs = runs;
+  line.width = x - gap;
+  line.height += archHeight;
+  line.positioned = true;
+}
+
+function stack(line: PptxLaidOutLine, measure: PptxTextMeasurer) {
+  const runs = glyphs(line, measure);
+  let width = 0,
+    height = 0;
+  for (const run of runs) {
+    width = Math.max(width, run.width);
+    run.drawY = height;
+    height += run.fontSize * 1.1;
+  }
+  for (const run of runs) run.x = (width - run.width) / 2;
+  line.runs = runs;
+  line.width = width;
+  line.height = height;
+  line.positioned = true;
+}
+
+interface Frame {
+  innerX: number;
+  colW: number;
+  innerH: number;
+  startY: number;
+  cols: number;
+}
+export function placeBodyText(
+  box: PptxTextBox,
+  lines: PptxLaidOutLine[],
+  frame: Frame,
+  measure: PptxTextMeasurer,
+) {
+  if (!lines.length) return;
+  const vertical = box.vert === "wordArtVert" || box.vert === "wordArtVertRtl";
+  const archHeight = box.bodyText?.arch ? Math.min(frame.colW / 4, frame.innerH * 0.5) : 0;
+  let left = Infinity,
+    right = -Infinity;
+  for (const line of lines) {
+    if (vertical) {
+      stack(line, measure);
+      line.x = Number.isFinite(right) ? right + 2 : frame.innerX;
+      line.y = frame.startY;
+    } else if (!line.hasTabs && (line.align === "distributed" || archHeight)) {
+      const width = Math.max(1, frame.colW - (line.x - frame.innerX));
+      distribute(line, width, measure, archHeight);
+    }
+    left = Math.min(left, line.x);
+    right = Math.max(right, line.x + line.width);
+  }
+  if (frame.cols === 1 && box.bodyText?.anchorCenter) {
+    centerLines(lines, frame, left, right);
+  }
+  if (vertical || archHeight)
+    return lines.reduce((h, l) => Math.max(h, l.y + l.height - frame.startY), 0);
+}
+
+export function textRotation(box: PptxTextBox) {
+  const mirror = Boolean(box.flipH) !== Boolean(box.flipV);
+  return (box.rot ?? 0) + (mirror ? -1 : 1) * (box.bodyText?.rotation ?? 0);
+}
+
+function centerLines(lines: PptxLaidOutLine[], frame: Frame, left: number, right: number) {
+  const dx = frame.innerX + (frame.colW - left - right) / 2;
+  for (const line of lines) {
+    line.x += dx;
+    if (line.markerX !== undefined) line.markerX += dx;
+  }
+}
