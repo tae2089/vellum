@@ -42,6 +42,10 @@ function drawStyledLine(
   const baselineY = line.y + rubyExtra(line.runs) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  for (const offset of line.barOffsets ?? []) {
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(line.x + offset, line.y, 0.8, line.height);
+  }
   if (line.bidi) {
     ctx.direction = "rtl";
     ctx.textAlign = "left";
@@ -76,7 +80,7 @@ function drawStyledLine(
       ctx.fillText(rt.text, rx + run.width / 2, ry - rt.raise, run.width);
       ctx.restore();
     }
-    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
+    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink), run.text);
   }
   ctx.restore();
 }
@@ -84,7 +88,7 @@ function drawStyledLine(
 function drawHeaderFooterLines(
   ctx: CanvasRenderingContext2D,
   text: string,
-  align: "left" | "center" | "right" | "justify",
+  align: "left" | "center" | "right" | "justify" | "distribute",
   ps: DocxParsedDocument["pageSetup"],
   pageWidth: number,
   startY: number,
