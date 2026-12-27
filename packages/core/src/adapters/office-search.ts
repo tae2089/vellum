@@ -9,7 +9,7 @@ import type {
   SearchResult,
   TextSpan,
 } from "../types.js";
-import { searchOffsets } from "./office-search-widths.js";
+import { searchOffsets, searchRects } from "./office-search-widths.js";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -42,23 +42,27 @@ export function buildOfficeSearchRegex(query: string, options?: SearchOptions): 
   }
 }
 
-function computeMatchSpanRect(
+function computeMatchSpanRects(
   span: TextSpan,
   matchStart: number,
   matchEnd: number,
-): NormalizedRect {
+): NormalizedRect[] {
   const localStart = Math.max(0, matchStart - span.charStart);
   const localEnd = Math.min(span.text.length, matchEnd - span.charStart);
   if (localStart === 0 && localEnd === span.text.length) {
-    return span.rect;
+    return [span.rect];
   }
+  const areas = searchRects(span, localStart, localEnd);
+  if (areas.length > 0) return areas;
   const [start, end] = searchOffsets(span, localStart, localEnd);
-  return {
-    left: span.rect.left + span.rect.width * start,
-    top: span.rect.top,
-    width: Math.max(0.002, span.rect.width * (end - start)),
-    height: span.rect.height,
-  };
+  return [
+    {
+      left: span.rect.left + span.rect.width * start,
+      top: span.rect.top,
+      width: Math.max(0.002, span.rect.width * (end - start)),
+      height: span.rect.height,
+    },
+  ];
 }
 
 function advanceRegexPastEmptyMatch(fullText: string, regex: RegExp, matchStart: number): boolean {
@@ -85,7 +89,7 @@ export function findPageTextMatches(
     } else {
       const rects = spans
         .filter((span) => span.charStart < matchEnd && span.charEnd > matchStart)
-        .map((span) => computeMatchSpanRect(span, matchStart, matchEnd));
+        .flatMap((span) => computeMatchSpanRects(span, matchStart, matchEnd));
       if (rects.length > 0) matches.push({ pageIndex, rects });
     }
     m = regex.exec(fullText);
@@ -128,7 +132,7 @@ async function collectRegexMatches(
     for (let i = first; i < spans.length && spans[i].charStart < end; i++) {
       checkBudget();
       const span = spans[i];
-      if (span.charEnd > start) rects.push(computeMatchSpanRect(span, start, end));
+      if (span.charEnd > start) rects.push(...computeMatchSpanRects(span, start, end));
     }
     if (rects.length) matches.push({ pageIndex, rects });
   }

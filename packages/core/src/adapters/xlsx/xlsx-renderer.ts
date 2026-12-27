@@ -22,6 +22,7 @@ import {
   prepareSheetImages,
 } from "./xlsx-overlays.js";
 import { measureXlsxTextRows } from "./xlsx-text-layout.js";
+import { registerXlsxCellSearch } from "./xlsx-text-search.js";
 import { visibleCell } from "./xlsx-view-value.js";
 
 const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
@@ -312,6 +313,15 @@ export function buildXlsxPageSpans(
       width: rect.w / layout.width,
       height: rect.h / layout.height,
     };
+    registerXlsxCellSearch(
+      area,
+      sheet,
+      layout,
+      source,
+      rect,
+      fontFamily,
+      getCachedConditionalFillMap,
+    );
     spans.push({
       text: cell.value,
       cell: { sheetIndex, row: cell.row, column: cell.col },

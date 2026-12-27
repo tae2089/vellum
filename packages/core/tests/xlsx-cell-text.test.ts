@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { buildOfficeSearchRegex, findPageTextMatches } from "../src/adapters/office-search.js";
 import { getPptxSpanMeasurer } from "../src/adapters/pptx/pptx-text-render.js";
 import { drawXlsxGridCells } from "../src/adapters/xlsx/xlsx-cell-draw.js";
 import { parseXlsxStyles } from "../src/adapters/xlsx/xlsx-format.js";
 import { computeXlsxOverflowWidth } from "../src/adapters/xlsx/xlsx-overlays.js";
-import { computeXlsxGridLayout, resolveXlsxCellRect } from "../src/adapters/xlsx/xlsx-renderer.js";
+import {
+  buildXlsxPageSpans,
+  computeXlsxGridLayout,
+  resolveXlsxCellRect,
+} from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { XlsxCell, XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 
 type Point = { x: number; y: number };
@@ -129,6 +134,22 @@ function draw(sheet: XlsxSheet) {
     return hit;
   };
   return { texts, lines, layout, rect, find };
+}
+
+function search(sheet: XlsxSheet, query: string) {
+  const { layout, ...drawn } = draw(sheet);
+  const { spans, fullText } = buildXlsxPageSpans(sheet, layout);
+  const regex = buildOfficeSearchRegex(query);
+  if (!regex) throw new Error("bad query");
+  const boxes = findPageTextMatches(0, fullText, spans, regex).map((m) =>
+    m.rects.map((r) => ({
+      left: r.left * layout.width,
+      right: (r.left + r.width) * layout.width,
+      top: r.top * layout.height,
+      bottom: (r.top + r.height) * layout.height,
+    })),
+  );
+  return { ...drawn, layout, boxes };
 }
 
 const mid = (b: Box) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 });
@@ -294,5 +315,47 @@ describe("XLSX rich text #2825", () => {
       expect(t.right).toBeLessThanOrEqual(cell.right);
       expect(t.bottom).toBeLessThanOrEqual(cell.bottom);
     }
+  });
+});
+
+describe("XLSX search highlight #2464", () => {
+  const covers = (box: Box, text: Box) => {
+    expect(box.left).toBeCloseTo(text.left, 0);
+    expect(box.right).toBeCloseTo(text.right, 0);
+    expect(mid(box).y).toBeCloseTo(mid(text).y, 0);
+  };
+
+  it("marks the word on its own wrapped line", () => {
+    const value = "alpha bravo charlie delta";
+    const { boxes, texts } = search(sheetOf([{ value, wrapText: true }]), "charlie");
+    const line = texts.find((t) => t.text.startsWith("charlie"));
+    if (!line) throw new Error("expected a line starting with charlie");
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toHaveLength(1);
+    expect(mid(boxes[0][0]).y).toBeCloseTo(mid(line).y, 0);
+    expect(boxes[0][0].left).toBeCloseTo(line.left, 0);
+    expect(boxes[0][0].bottom - boxes[0][0].top).toBeLessThan(20);
+  });
+
+  it("marks one box per line when a match crosses a line break", () => {
+    const { boxes } = search(
+      sheetOf([{ value: "alpha bravo charlie delta", wrapText: true }]),
+      "bravo charlie",
+    );
+    expect(boxes[0].length).toBeGreaterThan(1);
+  });
+
+  it("follows right aligned, rotated and rich text", () => {
+    const right = search(sheetOf([{ value: "ab yz", align: "right" }]), "yz");
+    expect(right.boxes[0][0].right).toBeCloseTo(right.find("ab yz").right, 0);
+    const turned = search(
+      sheetOf([{ value: "ab yz", textRotation: 90 }], { rowHeights: new Map([[0, 200]]) }),
+      "yz",
+    );
+    expect(turned.boxes[0][0].top).toBeCloseTo(turned.find("ab yz").top, 0);
+    const runs = [{ text: "ab " }, { text: "yz", fontSize: 20 }];
+    const tall = { rowHeights: new Map([[0, 60]]) };
+    const rich = search(sheetOf([{ value: "ab yz", runs }], tall), "yz");
+    covers(rich.boxes[0][0], rich.find("yz"));
   });
 });
