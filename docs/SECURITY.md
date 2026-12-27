@@ -91,6 +91,37 @@ automatically run them on redaction or save.
   limitations (#1154, #1161). It may leave metadata or invalidate document
   structure. Do not rely on it for publication or sensitive documents.
 
+### Prepare a JPEG stamp before adding the annotation
+
+Call `createJpegStampCopy(source)` from `@vellum/core` before creating a stamp.
+It decodes the image using its orientation and encodes the resulting pixels as
+a new JPEG. This avoids copying the source JPEG's EXIF fields into the stamp.
+The original file is unchanged. Existing annotations and images passed directly
+to `addAnnotation()` or saved in a PDF do not go through this step automatically.
+
+```ts
+import { createJpegStampCopy, type AnnotationKind } from "@vellum/core";
+
+async function jpegStamp(source: Blob | Uint8Array): Promise<AnnotationKind> {
+  const { imageDataUrl } = await createJpegStampCopy(source);
+  return { type: "stamp", label: "Reviewed", imageDataUrl };
+}
+```
+
+Use the returned kind only after the promise resolves. The copy also reports
+its oriented `width` and `height` in pixels. Review the copy before sharing.
+JPEG re-encoding is lossy, and visible text or identifying details in the
+background remain in the pixels.
+
+The browser must support `createImageBitmap` with `imageOrientation: "from-image"`
+and JPEG encoding from an `OffscreenCanvas` 2D context. The helper accepts
+8-bit JPEGs (SOF0, SOF1 or SOF2) up to 20 MiB and 16,777,216 pixels. The
+complete output data URL, including its prefix and base64 text, must fit the
+existing annotation limit of 2,097,152 characters. Unsupported inputs, missing
+browser capabilities and conversion failures reject with a `VellumError`
+whose code is `JPEG_STAMP_COPY_FAILED`. Stop the insertion on failure. The
+helper never returns the original image as a fallback.
+
 ### Generic PDF download names
 
 Enable `generic-download-names` on `<vellum-viewer>` or `<vellum-workspace>`
