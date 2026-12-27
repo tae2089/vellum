@@ -111,6 +111,7 @@ export function parseBodySections(
   parseParagraph: (pXml: string) => ParsedParagraphResult,
   parseTable: (tblXml: string, countNested: () => void) => DocxTable,
   finalSectPrXml?: string,
+  onBookmark?: (attrs: string) => void,
 ): { blocks: DocxBlock[]; firstPageSetup: DocxPageSetup; sections: ParsedDocxSection[] } {
   const sections: ParsedDocxSection[] = [];
   let currentBlocks: DocxBlock[] = [];
@@ -144,7 +145,7 @@ export function parseBodySections(
     currentBlocks = [];
   };
   const parseContainerNodes = (xml: string) => {
-    for (const node of matchBalancedTags(xml, ["w:p", "w:tbl"])) {
+    for (const node of containerBlocks(xml, onBookmark)) {
       if (node.tag === "w:tbl") {
         pushTable(node.full);
         continue;
@@ -310,4 +311,11 @@ export function buildOptionalDocxParts(
     ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+function* containerBlocks(xml: string, onBookmark?: (attrs: string) => void) {
+  for (const node of matchBalancedTags(xml, ["w:p", "w:tbl", "w:bookmarkStart"])) {
+    if (node.tag === "w:bookmarkStart") onBookmark?.(node.attrs);
+    else yield node;
+  }
 }
