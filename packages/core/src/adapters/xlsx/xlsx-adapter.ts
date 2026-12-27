@@ -190,7 +190,8 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       );
     }
     if (!page.spans || page.fullText === null) {
-      const built = buildXlsxPageSpans(page.sheet, page.layout, page.bucketCells, page.sheetIndex);
+      const { sheet, layout, bucketCells, sheetIndex } = page;
+      const built = buildXlsxPageSpans(sheet, layout, bucketCells, sheetIndex, this.mappedFont);
       page.spans = built.spans;
       page.fullText = built.fullText;
     }
