@@ -53,6 +53,7 @@ export class VellumToolsHubElement extends LitElement {
     measurementsConnected: { type: Boolean },
     diffConnected: { type: Boolean },
     signerConfigured: { type: Boolean },
+    encryptionAvailable: { attribute: false },
     encryptStatus: { type: String },
     encryptError: { type: String },
     onEncryptionRequest: { attribute: false },
@@ -181,6 +182,7 @@ export class VellumToolsHubElement extends LitElement {
   measurementsConnected = false;
   diffConnected = false;
   signerConfigured = false;
+  encryptionAvailable = true;
   encryptStatus = "";
   encryptError = "";
   onEncryptionRequest?: (event: CustomEvent<PdfEncryptionOptions>) => void;
@@ -259,6 +261,23 @@ export class VellumToolsHubElement extends LitElement {
     return String(viewer.getLoadEpoch());
   };
 
+  private renderEncryption() {
+    if (!this.encryptionAvailable) {
+      return html`<div class="hub-unavailable" role="status" data-unavailable-tool="encryption">${this.messages.encryptPdfOnly}</div>`;
+    }
+    return html`
+      ${this.encryptStatus ? html`<div class="hub-status ok" role="status">${this.encryptStatus}</div>` : nothing}
+      ${this.encryptError ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>` : nothing}
+      <vellum-encryption-dialog
+        .messages=${this.messages}
+        .open=${this.encryptionOpen}
+        .returnFocus=${this.encryptionTrigger}
+        @vellum-encrypt-save=${this.onEncryptionRequest}
+        @vellum-encrypt-cancel=${this.cancelEncryption}
+      ></vellum-encryption-dialog>
+    `;
+  }
+
   private renderActivePanel(tab: ToolsHubTab): TemplateResult {
     switch (tab) {
       case "layers":
@@ -295,23 +314,7 @@ export class VellumToolsHubElement extends LitElement {
       case "security":
         return html`
           <div class="hub-security">
-            ${
-              this.encryptStatus
-                ? html`<div class="hub-status ok" role="status">${this.encryptStatus}</div>`
-                : nothing
-            }
-            ${
-              this.encryptError
-                ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>`
-                : nothing
-            }
-            <vellum-encryption-dialog
-              .messages=${this.messages}
-              .open=${this.encryptionOpen}
-              .returnFocus=${this.encryptionTrigger}
-              @vellum-encrypt-save=${this.onEncryptionRequest}
-              @vellum-encrypt-cancel=${this.cancelEncryption}
-            ></vellum-encryption-dialog>
+            ${this.renderEncryption()}
             ${
               !this.signerConfigured
                 ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="signer">${this.messages.signerNotConfigured}</div>`

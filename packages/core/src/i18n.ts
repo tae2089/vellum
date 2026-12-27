@@ -221,6 +221,7 @@ export interface VellumUiMessages
   download: string;
   encryptTitle: string;
   encryptSave: string;
+  encryptPdfOnly: string;
   encryptPasswordRequired: string;
   encryptSaveSuccess: string;
   encryptSaveFailed: string;
