@@ -109,19 +109,22 @@ export function parseBodySections(
   bodyXml: string,
   finalSetup: DocxPageSetup & { sectionType?: string },
   parseParagraph: (pXml: string) => ParsedParagraphResult,
-  parseTable: (tblXml: string) => DocxTable,
+  parseTable: (tblXml: string, countNested: () => void) => DocxTable,
   finalSectPrXml?: string,
 ): { blocks: DocxBlock[]; firstPageSetup: DocxPageSetup; sections: ParsedDocxSection[] } {
   const sections: ParsedDocxSection[] = [];
   let currentBlocks: DocxBlock[] = [];
   let totalBlocks = 0;
   let tableCount = 0;
-  const pushTable = (tblFull: string) => {
+  const countTable = () => {
     tableCount += 1;
     if (tableCount > DOCX_MAX_TABLES) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX tables exceed ${DOCX_MAX_TABLES}.`);
     }
-    currentBlocks.push(parseTable(tblFull));
+  };
+  const pushTable = (tblFull: string) => {
+    countTable();
+    currentBlocks.push(parseTable(tblFull, countTable));
     totalBlocks += 1;
   };
   const pushParagraph = (

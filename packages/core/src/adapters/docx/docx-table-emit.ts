@@ -22,6 +22,7 @@ export interface PositionedCellMedia {
 }
 
 export interface PendingCell {
+  nested?: LayoutCell[];
   colStart: number;
   colSpan: number;
   startX: number;
@@ -44,6 +45,7 @@ export interface PendingRow {
 }
 
 export interface TableLayoutCallbacks {
+  positionMedia?: (item: PositionedCellMedia) => void;
   startX: number;
   getStartX?: () => number;
   contentWidth: number;
@@ -107,6 +109,10 @@ function emitCellMedia(
   for (const m of items) {
     const x = m.relX + colShift;
     const y = pageY + m.relY;
+    if (cb.positionMedia) {
+      cb.positionMedia({ ...m, relX: x, relY: y });
+      continue;
+    }
     if (m.block.kind === "image") {
       cb.pushImage?.({ mediaPath: m.block.mediaPath, x, y, width: m.width, height: m.height });
     } else if (m.block.kind === "shape") {
@@ -141,6 +147,55 @@ function maybeBreakBeforeRow(
   }
 }
 
+// Nested cells share paragraph objects with the parent reading order. Distribute
+// the positioned lines back to their original owners without drawing them twice.
+function pushWithNested(
+  c: PendingCell,
+  parent: LayoutCell,
+  cb: TableLayoutCallbacks,
+  offset = 0,
+  consumed = 0,
+) {
+  const children = c.nested;
+  if (!children?.length) {
+    cb.pushCell(parent);
+    return;
+  }
+  const dx = parent.x - c.startX;
+  const positions = new Map<LayoutLine, LayoutLine>();
+  parent.lines.forEach((line, i) => {
+    const original = c.lines[offset + i];
+    if (original) positions.set(original, line);
+  });
+  const nestedLines = new Set<LayoutLine>();
+  const visible: LayoutCell[] = [];
+  for (const cell of children) {
+    const lines: LayoutLine[] = [];
+    for (const original of cell.lines) {
+      const line = positions.get(original);
+      if (line) {
+        lines.push(line);
+        nestedLines.add(line);
+      }
+    }
+    const top = Math.max(0, cell.y - consumed);
+    const bottom = Math.min(parent.height, cell.y + cell.height - consumed);
+    if (bottom <= top && !lines.length) continue;
+    visible.push({
+      ...cell,
+      x: cell.x + dx,
+      y: parent.y + top,
+      height: Math.max(0, bottom - top),
+      lines,
+      ...(parent.isRepeatedHeader ? { isRepeatedHeader: true } : {}),
+      ...(parent.floatRect ? { floatRect: parent.floatRect } : {}),
+    });
+  }
+  parent.lines = parent.lines.filter((l) => !nestedLines.has(l));
+  cb.pushCell(parent);
+  for (const cell of visible) cb.pushCell(cell);
+}
+
 function emitRowCell(
   c: PendingCell,
   rowHeight: number,
@@ -170,7 +225,7 @@ function emitRowCell(
     opts.floatRect,
     opts.isRepeatedHeader,
   );
-  cb.pushCell(layoutCell);
+  pushWithNested(c, layoutCell, cb);
   if (!opts.isRepeatedHeader) cb.recordLines(positionedLines);
   emitCellMedia(c.media, y, colShift, cb);
   if (c.vMerge === "restart") activeVMerge.set(c.colStart, layoutCell);
@@ -200,16 +255,23 @@ function emitSplitRowSlice(
   y: number,
   colShift: number,
   sliceH: number,
-  isFirstSlice: boolean,
+  consumedY: number,
+  offsets: number[],
   cb: TableLayoutCallbacks,
 ): void {
   for (let i = 0; i < row.cells.length; i++) {
     const c = row.cells[i];
     if (!c || c.vMerge === "continue") continue;
     const sliceLines = slices[i] ?? [];
-    cb.pushCell(buildLayoutCell(c, y, sliceH, colShift, sliceLines));
+    pushWithNested(
+      c,
+      buildLayoutCell(c, y, sliceH, colShift, sliceLines),
+      cb,
+      (offsets[i] ?? 0) - sliceLines.length,
+      consumedY,
+    );
     cb.recordLines(sliceLines);
-    if (isFirstSlice && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
+    if (consumedY === 0 && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
   }
 }
 
@@ -251,7 +313,7 @@ export function emitSplitRow(
     });
     const more = hasMore();
     const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    emitSplitRowSlice(row, slices, y, colShift, sliceH, consumedY === 0, cb);
+    emitSplitRowSlice(row, slices, y, colShift, sliceH, consumedY, offsets, cb);
     cb.setY(y + sliceH);
     consumedY += sliceH;
     if (more) breakPage();

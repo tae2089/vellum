@@ -272,9 +272,9 @@ function parseParagraphBlocks(
   };
 }
 
-function parseTable(tblXml: string, ctx: ParseContext): DocxTable {
+function parseTable(tblXml: string, ctx: ParseContext, countNested: () => void): DocxTable {
   const cb = (pXml: string, o?: Partial<DocxStyleDef>) => parseParagraphBlocks(pXml, ctx, o).blocks;
-  return parseDocxTable(tblXml, cb, ctx.tableStyles);
+  return parseDocxTable(tblXml, cb, ctx.tableStyles, countNested);
 }
 
 async function readOptionalText(
@@ -354,7 +354,7 @@ export async function parseDocxArchive(
         bodyXml,
         sectSetup,
         (pXml) => parseParagraphBlocks(pXml, ctx),
-        (tblXml) => parseTable(tblXml, ctx),
+        (tblXml, countNested) => parseTable(tblXml, ctx, countNested),
         lastSect?.body,
       );
   const { blocks, firstPageSetup, sections } = parsedBody;
