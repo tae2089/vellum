@@ -43,4 +43,4 @@ $effect(() => {
   });
 });
 </script>
-<vellum-workspace bind:this={el} style="display:block;width:100%;height:100%"></vellum-workspace>
+<vellum-workspace bind:this={el}></vellum-workspace>

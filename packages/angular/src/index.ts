@@ -25,7 +25,7 @@ export type * from "./viewer-runtime.js";
   selector: "ng-vellum-viewer",
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  template: '<vellum-viewer #host style="display:block;width:100%;height:100%"></vellum-viewer>',
+  template: "<vellum-viewer #host></vellum-viewer>",
   styles: [":host{display:block;width:100%;height:100%}"],
 })
 export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {

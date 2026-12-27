@@ -43,6 +43,6 @@ export function svelte(c) {
    });
  });
 </script>
-<${tag} bind:this={el} style="display:block;width:100%;height:100%"></${tag}>`,
+<${tag} bind:this={el}></${tag}>`,
   };
 }
