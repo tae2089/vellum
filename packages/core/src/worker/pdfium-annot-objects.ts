@@ -77,7 +77,7 @@ function createFilledRectObj(
   return obj;
 }
 
-function createStrokedPathObj(
+export function createStrokedPathObj(
   pdfium: ExtendedAnnotPdfiumModule,
   points: { x: number; y: number }[],
   color: Annotation["color"],

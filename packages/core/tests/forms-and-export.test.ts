@@ -124,6 +124,8 @@ function createMockPdfium() {
     _FPDFText_SetText: vi.fn(() => 1),
     _FPDFPageObj_Transform: vi.fn(),
     _FPDFPageObj_SetFillColor: vi.fn(() => 1),
+    _FPDFPageObj_CreateNewPath: vi.fn(() => 808),
+    _FPDFPath_LineTo: vi.fn(() => 1),
     _FPDFPath_SetDrawMode: vi.fn(() => 1),
     _FPDFPage_InsertObject: vi.fn(() => {
       calls.push("InsertObject");
