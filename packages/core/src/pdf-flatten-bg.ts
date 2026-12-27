@@ -1,6 +1,8 @@
+import { findPdfEntry } from "./pdf-attachment-values.js";
 import { PdfColorWork } from "./pdf-color-work.js";
 import { drawingOperators, numericOperands } from "./pdf-drawing-operators.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { scanPdfReferences } from "./pdf-reference-scan.js";
 import { PdfTraversal } from "./pdf-traversal.js";
@@ -18,9 +20,7 @@ export function addPageContents(
   work: PdfColorWork,
   streamKinds = new Map<number, boolean>(),
 ): void {
-  const value =
-    /\/Contents\s*\[([\s\S]*?)\]/.exec(page)?.[1] ||
-    /\/Contents\s+(\d+\s+\d+\s+R)\b/.exec(page)?.[1];
+  const value = findPdfEntry(stripPdfComments(page).trim(), "Contents")?.value;
   if (!value) return;
   // Keep painting order across indirect arrays. The first /Contents reference
   // is depth one, and siblings resume the same iterator at the same depth.
