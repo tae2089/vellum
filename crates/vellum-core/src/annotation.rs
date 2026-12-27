@@ -112,6 +112,10 @@ pub enum AnnotationKind {
         start: Point,
         end: Point,
         stroke_width: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tail: Option<String>,
     },
     Cloud {
         stroke_width: f32,

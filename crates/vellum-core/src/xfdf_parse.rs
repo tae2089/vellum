@@ -1,6 +1,9 @@
 use std::fmt::Write;
 
 use crate::annotation::{AnnotationStatus, Point, Rect};
+use crate::xfdf::date_text::{
+    parse_strict_iso_date, parse_strict_pdf_date, strip_markup_to_plain_text,
+};
 use crate::xfdf::{XfdfError, unescape_xml};
 
 pub(crate) fn is_supported_xfdf_tag(tag: &str) -> bool {
@@ -156,7 +159,7 @@ pub(crate) fn parse_gestures(body: &str) -> Result<Vec<Vec<Point>>, XfdfError> {
     Ok(strokes)
 }
 
-pub(crate) fn extract_tag_text(body: &str, tag: &str) -> Option<String> {
+pub(crate) fn extract_raw_tag_text<'a>(body: &'a str, tag: &str) -> Option<(&'a str, bool)> {
     let prefix = format!("<{tag}");
     let mut from = 0;
     while let Some(rel) = body[from..].find(&prefix) {
@@ -172,13 +175,22 @@ pub(crate) fn extract_tag_text(body: &str, tag: &str) -> Option<String> {
             if let Some(cdata_start) = inner.strip_prefix("<![CDATA[")
                 && let Some(cdata_end) = cdata_start.find("]]>")
             {
-                return Some(cdata_start[..cdata_end].to_string());
+                return Some((&cdata_start[..cdata_end], true));
             }
-            return Some(unescape_xml(inner));
+            return Some((inner, false));
         }
         from = pos + prefix.len();
     }
     None
+}
+
+pub(crate) fn extract_tag_text(body: &str, tag: &str) -> Option<String> {
+    let (inner, is_cdata) = extract_raw_tag_text(body, tag)?;
+    Some(if is_cdata {
+        inner.to_string()
+    } else {
+        unescape_xml(inner)
+    })
 }
 
 pub(crate) fn parse_optional_f32(
@@ -235,38 +247,8 @@ pub(crate) fn parse_vertices(body: &str) -> Result<Vec<Point>, XfdfError> {
     Ok(points)
 }
 
-fn strip_markup_to_plain_text(raw: &str) -> String {
-    let normalized = raw
-        .replace("</p>", "\n")
-        .replace("</P>", "\n")
-        .replace("</div>", "\n")
-        .replace("</DIV>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<br>", "\n")
-        .replace("<BR/>", "\n")
-        .replace("<BR />", "\n")
-        .replace("<BR>", "\n");
-    let mut out = String::with_capacity(normalized.len());
-    let mut in_tag = false;
-    for ch in normalized.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    let decoded = unescape_xml(&out);
-    decoded
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Extracts plain text from `<contents>`, falling back to stripped `<contents-richtext>`.
+/// Tags inside `<contents-richtext>` are stripped BEFORE XML entities are decoded once (#1544).
 /// Returns `(text, used_richtext_fallback)`.
 pub(crate) fn extract_contents_text(body: &str) -> Option<(String, bool)> {
     if let Some(plain) = extract_tag_text(body, "contents")
@@ -274,51 +256,11 @@ pub(crate) fn extract_contents_text(body: &str) -> Option<(String, bool)> {
     {
         return Some((plain, false));
     }
-    if let Some(rich) = extract_tag_text(body, "contents-richtext") {
-        let stripped = strip_markup_to_plain_text(&rich);
+    if let Some((raw_rich, _is_cdata)) = extract_raw_tag_text(body, "contents-richtext") {
+        let stripped = strip_markup_to_plain_text(raw_rich, unescape_xml);
         return Some((stripped, true));
     }
     extract_tag_text(body, "contents").map(|plain| (plain, false))
-}
-
-fn parse_pdf_date_to_iso(raw: &str) -> Option<String> {
-    let body = raw.strip_prefix("D:")?;
-    let bytes = body.as_bytes();
-    if bytes.len() < 8 || !bytes[..8].iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let y = &body[0..4];
-    let mo = &body[4..6];
-    let d = &body[6..8];
-    let hh = if bytes.len() >= 10 && bytes[8..10].iter().all(u8::is_ascii_digit) {
-        &body[8..10]
-    } else {
-        "00"
-    };
-    let mm = if bytes.len() >= 12 && bytes[10..12].iter().all(u8::is_ascii_digit) {
-        &body[10..12]
-    } else {
-        "00"
-    };
-    let ss = if bytes.len() >= 14 && bytes[12..14].iter().all(u8::is_ascii_digit) {
-        &body[12..14]
-    } else {
-        "00"
-    };
-    let tz_raw = if bytes.len() > 14 { &body[14..] } else { "Z" };
-    let tz = if tz_raw.is_empty() || tz_raw == "Z" || tz_raw == "z" {
-        "Z".to_string()
-    } else if (tz_raw.starts_with('+') || tz_raw.starts_with('-')) && tz_raw.len() >= 3 {
-        let cleaned: String = tz_raw[1..].chars().filter(char::is_ascii_digit).collect();
-        if cleaned.len() >= 4 {
-            format!("{}{}:{}", &tz_raw[..1], &cleaned[..2], &cleaned[2..4])
-        } else {
-            format!("{}{}:00", &tz_raw[..1], &cleaned[..2])
-        }
-    } else {
-        "Z".to_string()
-    };
-    Some(format!("{y}-{mo}-{d}T{hh}:{mm}:{ss}{tz}"))
 }
 
 pub(crate) fn parse_pdf_or_iso_date(raw: &str) -> Option<String> {
@@ -326,16 +268,7 @@ pub(crate) fn parse_pdf_or_iso_date(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(iso) = parse_pdf_date_to_iso(trimmed) {
-        return Some(iso);
-    }
-    if trimmed.len() >= 10
-        && trimmed.as_bytes().get(4) == Some(&b'-')
-        && trimmed.as_bytes().get(7) == Some(&b'-')
-    {
-        return Some(trimmed.to_string());
-    }
-    None
+    parse_strict_pdf_date(trimmed).or_else(|| parse_strict_iso_date(trimmed))
 }
 
 pub(crate) fn format_pdf_date(raw: &str) -> String {
@@ -368,4 +301,56 @@ pub(crate) fn format_pdf_date(raw: &str) -> String {
         return out;
     }
     trimmed.to_string()
+}
+
+pub(crate) fn next_xfdf_element(rest: &str) -> Result<Option<(&str, &str, &str, &str)>, XfdfError> {
+    let mut cur = rest;
+    while !cur.is_empty() {
+        if let Some(after_comment) = cur.strip_prefix("<!--") {
+            let end = after_comment
+                .find("-->")
+                .ok_or_else(|| XfdfError::Parse("unterminated XML comment".to_string()))?;
+            cur = after_comment[end + 3..].trim_start();
+            continue;
+        }
+        let lt = cur
+            .find('<')
+            .ok_or_else(|| XfdfError::Parse("unexpected text inside <annots>".to_string()))?;
+        let tag_rest = &cur[lt + 1..];
+        if let Some(after_comment) = tag_rest.strip_prefix("!--") {
+            let end = after_comment
+                .find("-->")
+                .ok_or_else(|| XfdfError::Parse("unterminated XML comment".to_string()))?;
+            cur = after_comment[end + 3..].trim_start();
+            continue;
+        }
+        let tag_end = tag_rest
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .ok_or_else(|| XfdfError::Parse("malformed annotation start tag".to_string()))?;
+        let tag = &tag_rest[..tag_end];
+        let after_tag = &tag_rest[tag_end..];
+        let gt_idx = find_tag_end(after_tag)
+            .ok_or_else(|| XfdfError::Parse(format!("unterminated <{tag}> start tag")))?;
+        let raw_attrs = &after_tag[..gt_idx];
+        if let Some(self_attrs) = raw_attrs.trim_end().strip_suffix('/') {
+            return Ok(Some((
+                tag,
+                self_attrs,
+                "",
+                after_tag[gt_idx + 1..].trim_start(),
+            )));
+        }
+        let close_tag = format!("</{tag}>");
+        let body_rest = &after_tag[gt_idx + 1..];
+        let end_idx = body_rest
+            .find(&close_tag)
+            .ok_or_else(|| XfdfError::Parse(format!("missing {close_tag} closing tag")))?;
+        return Ok(Some((
+            tag,
+            raw_attrs,
+            &body_rest[..end_idx],
+            body_rest[end_idx + close_tag.len()..].trim_start(),
+        )));
+    }
+    Ok(None)
 }

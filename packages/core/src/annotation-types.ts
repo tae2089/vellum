@@ -33,7 +33,14 @@ export type AnnotationKind =
   | { type: "signature"; imageDataUrl: string | null }
   | { type: "stamp"; label: string; imageDataUrl?: string | null }
   | { type: "watermark"; text: string; opacity: number; rotationDeg: number }
-  | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; strokeWidth: number }
+  | {
+      type: "arrow";
+      start: AnnotationPoint;
+      end: AnnotationPoint;
+      strokeWidth: number;
+      head?: string | null;
+      tail?: string | null;
+    }
   | { type: "cloud"; strokeWidth: number }
   | { type: "polygon"; vertices: AnnotationPoint[]; strokeWidth: number; closed?: boolean }
   | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };

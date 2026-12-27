@@ -180,6 +180,8 @@ fn xfdf_1032_preserves_timezone_redact_contents_and_cdata() {
             start: Point { x: 0.1, y: 0.1 },
             end: Point { x: 0.3, y: 0.3 },
             stroke_width: 0.004,
+            head: None,
+            tail: None,
         },
     );
     let a_out = export_xfdf_with_page_sizes(&[arrow], &[(600.0, 800.0)]);
