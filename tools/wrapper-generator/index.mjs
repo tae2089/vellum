@@ -1,4 +1,5 @@
 import { components } from "../../packages/viewer-contract/src/index.mjs";
+import { angular } from "./angular.mjs";
 import { binding } from "./binding.mjs";
 import { renderFiles, syncFiles } from "./files.mjs";
 import { react } from "./framework.mjs";
@@ -8,6 +9,7 @@ import { vue } from "./vue.mjs";
 
 validateContract();
 const outputs = {
+  ...angular(components[0]),
   ...vue(components[0]),
   "packages/react/src/index.ts": react(components[0]),
   ...Object.fromEntries(

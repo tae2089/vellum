@@ -1,6 +1,7 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
+    "paths": { "@angular/core": ["./node_modules/@angular/core/types/core.d.ts"] },
     "experimentalDecorators": true,
     "rootDir": "src",
     "outDir": "dist",
