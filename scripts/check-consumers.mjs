@@ -74,16 +74,11 @@ function install(packages) {
   });
   run(resolve("node_modules/.bin/tsc"), ["-p", "."]);
 }
-async function bundle(workspace) {
-  const input = workspace ? "workspaces.js" : "viewers.js";
+async function bundle(name, workspace) {
+  const input = name + (workspace ? "-workspace.js" : "-viewer.js");
   write(
     input,
-    wrappers
-      .map(
-        (name) =>
-          `export {Vellum${workspace ? "Workspace" : "Viewer"} as ${name}} from "@vellum/${name}${workspace ? "/workspace" : ""}";`,
-      )
-      .join("\n"),
+    `export {Vellum${workspace ? "Workspace" : "Viewer"}} from "@vellum/${name}${workspace ? "/workspace" : ""}";`,
   );
   const out = await build({
     root: dir,
@@ -110,8 +105,10 @@ try {
   const packages = pack();
   console.log(readdirSync(dir).filter((name) => name.endsWith(".tgz")));
   install(packages);
-  await bundle(false);
-  await bundle(true);
+  for (const name of wrappers) {
+    await bundle(name, false);
+    await bundle(name, true);
+  }
   for (const [script, args] of [
     ["generate-sbom", ["--verify", "--out", join(dir, "sbom.json")]],
     ["generate-asset-manifest", ["--out", join(dir, "assets.json")]],
