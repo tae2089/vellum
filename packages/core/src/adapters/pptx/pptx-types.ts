@@ -1,3 +1,4 @@
+import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
 
@@ -235,6 +236,7 @@ export type PptxLayerElement =
 
 export interface PptxSlide {
   hasUnsupportedEffects?: boolean;
+  comments?: Annotation[];
   slideIndex: number;
   title: string;
   backgroundColor: string;
