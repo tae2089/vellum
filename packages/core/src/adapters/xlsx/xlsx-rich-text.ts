@@ -11,6 +11,7 @@ import {
 import { formatXlsxNumberWithColor, formatXlsxText, type XlsxParsedStyles } from "./xlsx-format.js";
 import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
 import { resolveContrastingTextColor } from "./xlsx-overlays.js";
+import { stripPhoneticRuns } from "./xlsx-phonetic.js";
 import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxCellRawType, XlsxTextRun } from "./xlsx-types.js";
 
@@ -21,10 +22,6 @@ export function unescapeOoxmlHex(text: string): string {
     String.fromCharCode(Number.parseInt(hex, 16)),
   );
   return decoded.replace(/\r\n?/g, "\n");
-}
-
-function stripRph(xml: string): string {
-  return xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, "");
 }
 
 function hasEnabledRunFlag(body: string, tag: string): boolean {
@@ -59,7 +56,7 @@ export function parseXlsxRichRuns(
   themeSlots: string[] = [],
   indexedColors?: readonly string[],
 ): XlsxTextRun[] | undefined {
-  const clean = stripRph(xml);
+  const clean = stripPhoneticRuns(xml);
   const rBlocks = matchTagBlocks(clean, "r");
   if (rBlocks.length === 0) return undefined;
   let hasStyledRun = false;

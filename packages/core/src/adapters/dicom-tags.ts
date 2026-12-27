@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { type DicomCompressedCodec, isCompressedDicomTransferSyntax } from "./dicom-compressed.js";
+import type { DicomFrameTransform } from "./dicom-functional-groups.js";
 import type { DicomPaletteLut } from "./dicom-pixel.js";
 
 const asciiDecoder = new TextDecoder("ascii");
@@ -12,6 +13,8 @@ const SUPPORTED_TRANSFER_SYNTAXES = new Set([
 ]);
 
 export const IMPLICIT_VR_LE = "1.2.840.10008.1.2";
+/** Max raw byte length decoded for a single DICOM display tag value (#1296). */
+export const MAX_DICOM_TAG_DISPLAY_BYTES = 1024;
 
 export interface DicomState {
   rows: number;
@@ -37,6 +40,60 @@ export interface DicomState {
   allowCompressed?: boolean;
   compressedCodec?: DicomCompressedCodec;
   compressedFrames?: Uint8Array[];
+  sharedTransform?: DicomFrameTransform;
+  perFrameTransforms?: DicomFrameTransform[];
+  functionalGroupError?: boolean;
+}
+
+/** Checks if a UTF-16 code unit is DICOM trailing/leading padding (NUL or ASCII whitespace). */
+function isDicomPaddingCode(code: number): boolean {
+  return code === 0 || code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+/** Trims leading and trailing NUL/whitespace padding in strict O(n) time without regex (#1296). */
+export function trimDicomTagText(input: string, onStep?: () => void): string {
+  let end = input.length;
+  while (end > 0) {
+    onStep?.();
+    if (isDicomPaddingCode(input.charCodeAt(end - 1))) end -= 1;
+    else break;
+  }
+  let start = 0;
+  while (start < end) {
+    onStep?.();
+    if (isDicomPaddingCode(input.charCodeAt(start))) start += 1;
+    else break;
+  }
+  return start === 0 && end === input.length ? input : input.slice(start, end);
+}
+
+/** Avoids cutting inside a multi-byte UTF-8 sequence when truncating at `maxBytes`. */
+export function sliceUtf8Prefix(raw: Uint8Array, maxBytes: number): Uint8Array {
+  if (raw.byteLength <= maxBytes) return raw;
+  let end = maxBytes;
+  let cont = 0;
+  while (end > 0 && cont < 3 && ((raw[end - 1] ?? 0) & 0xc0) === 0x80) {
+    end -= 1;
+    cont += 1;
+  }
+  const last = end > 0 ? (raw[end - 1] ?? 0) : 0;
+  if (cont > 0 && last >= 0xc0) {
+    const needed = last >= 0xf0 ? 4 : last >= 0xe0 ? 3 : 2;
+    if (cont + 1 < needed) return raw.subarray(0, end - 1);
+    return raw.subarray(0, maxBytes);
+  }
+  if (end > 0 && last >= 0xc0) return raw.subarray(0, end - 1);
+  return raw.subarray(0, maxBytes);
+}
+
+/** Caps raw byte length BEFORE calling TextDecoder so huge tags never stall decoding (#1296). */
+export function decodeBoundedDicomText(
+  raw: Uint8Array,
+  maxBytes = MAX_DICOM_TAG_DISPLAY_BYTES,
+): { text: string; truncated: boolean } {
+  const truncated = raw.byteLength > maxBytes;
+  const target = truncated ? sliceUtf8Prefix(raw, maxBytes) : raw;
+  return { text: asciiDecoder.decode(target), truncated };
 }
 
 export function parseDicomTagLength(
@@ -57,37 +114,47 @@ export function parseDicomTagLength(
   return { vr, length, dataStart };
 }
 
+/**
+ * Skips an undefined-length DICOM sequence. Uses a VR-mode stack so undefined-length
+ * `UN` sequences (and nested `UN` sequences inside Explicit VR) parse with Implicit VR
+ * per DICOM PS3.5 Section 6.2.2 (#1684).
+ */
+function skipItemOrDelimiter(view: DataView, cursor: number, tag: number): number {
+  if (tag === 0xe00dfffe) return cursor + 8;
+  const len = view.getUint32(cursor + 4, true);
+  return len === 0xffffffff ? cursor + 8 : cursor + 8 + len;
+}
+
 export function skipUndefinedSequence(
   view: DataView,
   bytes: Uint8Array,
   start: number,
   implicitVr: boolean,
 ): number | null {
-  let depth = 1;
+  const modeStack: boolean[] = [implicitVr];
   let cursor = start;
-  while (cursor + 8 <= bytes.length && depth > 0) {
+  while (cursor + 8 <= bytes.length && modeStack.length > 0) {
     const tag = view.getUint32(cursor, true);
     if (tag === 0xe0ddfffe) {
-      depth -= 1;
+      modeStack.pop();
       cursor += 8;
       continue;
     }
     if (tag === 0xe000fffe || tag === 0xe00dfffe) {
-      const len = view.getUint32(cursor + 4, true);
-      cursor += len === 0xffffffff ? 8 : 8 + len;
+      cursor = skipItemOrDelimiter(view, cursor, tag);
       continue;
     }
-    const header = parseDicomTagLength(view, bytes, cursor, implicitVr);
+    const currentImplicit = modeStack.at(-1) ?? implicitVr;
+    const header = parseDicomTagLength(view, bytes, cursor, currentImplicit);
     if (!header) return null;
-    const { length, dataStart } = header;
-    cursor = length === 0xffffffff ? dataStart : dataStart + length;
-    if (length === 0xffffffff) depth += 1;
+    cursor = header.length === 0xffffffff ? header.dataStart : header.dataStart + header.length;
+    if (header.length === 0xffffffff) modeStack.push(currentImplicit || header.vr === "UN");
   }
-  return depth === 0 ? cursor : null;
+  return modeStack.length === 0 ? cursor : null;
 }
 
 function parseDicomDecimal(raw: Uint8Array, fallback: number, allowZero = false): number {
-  const first = asciiDecoder.decode(raw).trim().split("\\")[0] ?? "";
+  const first = trimDicomTagText(decodeBoundedDicomText(raw).text).split("\\")[0] ?? "";
   const parsed = Number.parseFloat(first);
   if (!Number.isFinite(parsed)) return fallback;
   if (!allowZero && parsed === 0) return fallback;
@@ -145,7 +212,7 @@ export function applyDicomTag(
   sl: Uint8Array,
 ): void {
   if (tag === 0x00020010) {
-    s.transferSyntax = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
+    s.transferSyntax = trimDicomTagText(decodeBoundedDicomText(sl).text);
     const allowed =
       SUPPORTED_TRANSFER_SYNTAXES.has(s.transferSyntax) ||
       (Boolean(s.allowCompressed) && isCompressedDicomTransferSyntax(s.transferSyntax));
@@ -155,9 +222,9 @@ export function applyDicomTag(
         `Unsupported DICOM transfer syntax: ${s.transferSyntax}.`,
       );
     }
-  } else if (tag === 0x00280004) s.photometric = asciiDecoder.decode(sl).replace(/\0/g, "").trim();
+  } else if (tag === 0x00280004) s.photometric = trimDicomTagText(decodeBoundedDicomText(sl).text);
   else if (tag === 0x00280008) {
-    const parsed = Number.parseInt(asciiDecoder.decode(sl).replace(/\0/g, "").trim(), 10);
+    const parsed = Number.parseInt(trimDicomTagText(decodeBoundedDicomText(sl).text), 10);
     if (Number.isFinite(parsed) && parsed > 0) s.numberOfFrames = parsed;
   } else if (tag === 0x7fe00010) {
     s.pixelDataFound = true;
