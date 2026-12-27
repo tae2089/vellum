@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
   getOfficeWasmModule,
+  isOfficeWasmPathAllowed,
   parseDocxStreamWithWasm,
   parsePptxSlideWithWasm,
   parseXlsxSharedStringsWithWasm,
@@ -21,6 +22,10 @@ import type {
 import { DEFAULT_RUN_STYLE } from "./docx/docx-types.js";
 import { parseConditionalFormatting } from "./office-charts-omml.js";
 import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "./office-limits.js";
+import {
+  hasUnsupportedDocxWasmFeatures,
+  hasUnsupportedPptxWasmFeatures,
+} from "./office-wasm-parity.js";
 import type { PptxSlide, PptxTextBox } from "./pptx/pptx-types.js";
 import {
   collectCfWarnings,
@@ -37,26 +42,11 @@ import type {
   XlsxSheet,
 } from "./xlsx/xlsx-types.js";
 
-const DOCX_RICH_FEATURE_RE =
-  /<(?:w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:tblStyle|w:tblPr|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
-
-function hasRichTableContent(xml: string): boolean {
-  let cursor = 0;
-  while (cursor < xml.length) {
-    const start = xml.indexOf("<w:tbl", cursor);
-    if (start < 0) return false;
-    const end = xml.indexOf("</w:tbl>", start);
-    const slice = xml.slice(start, end < 0 ? xml.length : end + 8);
-    if (/<(?:w:drawing|w:hyperlink|w:pPr|w:rPr)\b/i.test(slice)) return true;
-    if (end < 0) return false;
-    cursor = end + 8;
-  }
-  return false;
-}
-// Route slides using features unsupported by the minimal streaming WASM parser
-// straight to the full TS parser so <64KB and >=64KB render identically (#1179, #1546, #1562-#1566).
-const PPTX_COMPLEX_FEATURE_RE =
-  /<(?:c:chart|p:ph|a:br|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:solidFill|a:gradFill|a:prstGeom|a:rPr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\b(?:algn|rot)\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
+export {
+  hasRichDocxTableContent,
+  hasUnsupportedDocxWasmFeatures,
+  hasUnsupportedPptxWasmFeatures,
+} from "./office-wasm-parity.js";
 
 export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
   return runOoxmlWithWasmFallback(
@@ -295,14 +285,10 @@ export function tryParseDocxStreamWithWasm(
   rels?: ReadonlyMap<string, DocxRelationship>,
   hasStyles = false,
 ): DocxBlock[] | null {
-  if (!getOfficeWasmModule() || bodyXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
+  if (!isOfficeWasmPathAllowed() || bodyXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) {
     return null;
   }
-  if (
-    DOCX_RICH_FEATURE_RE.test(bodyXml) ||
-    hasRichTableContent(bodyXml) ||
-    (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml))
-  ) {
+  if (hasUnsupportedDocxWasmFeatures(bodyXml, hasStyles)) {
     return null;
   }
   const routed = runOoxmlWithWasmFallback(
@@ -328,9 +314,9 @@ export function tryParsePptxSlideWithWasm(
   rels?: ReadonlyMap<string, string>,
   forceWasm = false,
 ): PptxSlide | null {
-  if (!getOfficeWasmModule()) return null;
+  if (!isOfficeWasmPathAllowed()) return null;
   if (!forceWasm && slideXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
-  if (PPTX_COMPLEX_FEATURE_RE.test(slideXml)) return null;
+  if (hasUnsupportedPptxWasmFeatures(slideXml)) return null;
   const routed = runOoxmlWithWasmFallback(
     slideXml,
     (mod) => parsePptxSlideWithWasm(slideIndex, slideXml, mod),

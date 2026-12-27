@@ -3,29 +3,15 @@
 pub use crate::ooxml_stream_types::{
     DocxStreamBlock, DocxStreamDocument, StreamRun, StreamRunStyle,
 };
-use crate::ooxml_stream_types::{is_toggle_on, parse_docx_heading, parse_emu_pt, parse_twips_pt};
+use crate::ooxml_stream_types::{
+    TablePos, TextPos, empty_paragraph_block, is_toggle_on, parse_docx_heading, parse_emu_pt,
+    parse_twips_pt,
+};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
 
 const MAX_BLOCKS: usize = 50_000;
-
-#[derive(Default, PartialEq, Eq)]
-enum TextPos {
-    #[default]
-    Outside,
-    InParagraph,
-    InRun,
-    InText,
-}
-
-#[derive(Default, PartialEq, Eq)]
-enum TablePos {
-    #[default]
-    Outside,
-    InRow,
-    InCell,
-}
 
 #[derive(Default)]
 struct DocxState {
@@ -46,12 +32,14 @@ struct DocxState {
     runs: Vec<StreamRun>,
     run_text: String,
     run_style: StreamRunStyle,
+    run_vanished: bool,
     image_refs: Vec<String>,
     image_sizes: Vec<(f64, f64)>,
     last_extent: Option<(f64, f64)>,
     table_rows: Vec<Vec<String>>,
     current_row: Vec<String>,
     cell_text: String,
+    cell_para_sep_pending: bool,
     entity_budget: usize,
 }
 
@@ -75,10 +63,18 @@ impl DocxState {
     }
 
     fn flush_run(&mut self) {
+        if self.run_vanished {
+            self.run_text.clear();
+            return;
+        }
         if self.run_text.is_empty() {
             return;
         }
         if self.tbl_depth > 0 && self.table_pos == TablePos::InCell {
+            if self.cell_para_sep_pending && !self.cell_text.is_empty() {
+                self.cell_text.push('\n');
+            }
+            self.cell_para_sep_pending = false;
             self.cell_text.push_str(&self.run_text);
         } else {
             self.runs.push(StreamRun {
@@ -95,17 +91,7 @@ impl DocxState {
             *truncated = true;
             return;
         }
-        blocks.push(DocxStreamBlock::Paragraph {
-            runs: Vec::new(),
-            heading_level: None,
-            align: "left".to_string(),
-            image_refs: Vec::new(),
-            image_sizes: Vec::new(),
-            indent_left: None,
-            first_line_indent: None,
-            space_before: None,
-            space_after: None,
-        });
+        blocks.push(empty_paragraph_block());
     }
 
     fn flush_paragraph(
@@ -178,6 +164,7 @@ impl DocxState {
             "i" if self.in_run() => self.run_style.italic = is_toggle_on(attrs_raw),
             "u" if self.in_run() => self.run_style.underline = is_toggle_on(attrs_raw),
             "strike" if self.in_run() => self.run_style.strike = is_toggle_on(attrs_raw),
+            "vanish" | "webHidden" if self.in_run() => self.run_vanished = is_toggle_on(attrs_raw),
             "sz" if self.in_run() => {
                 self.run_style.font_size = find_attr(attrs_raw, "val")
                     .and_then(|v| v.parse::<f64>().ok())
@@ -273,6 +260,7 @@ impl DocxState {
             "tc" if self.tbl_depth == 1 && self.table_pos == TablePos::InRow && !self_closing => {
                 self.table_pos = TablePos::InCell;
                 self.cell_text.clear();
+                self.cell_para_sep_pending = false;
             }
             "p" if self_closing && self.tbl_depth == 0 => Self::push_empty_para(blocks, truncated),
             "p" if !self_closing => {
@@ -282,6 +270,7 @@ impl DocxState {
             "r" if self.text_pos != TextPos::Outside && !self_closing => {
                 self.text_pos = TextPos::InRun;
                 self.run_text.clear();
+                self.run_vanished = false;
                 self.run_style = StreamRunStyle {
                     italic: self.omath_depth > 0,
                     ..StreamRunStyle::default()
@@ -326,11 +315,18 @@ impl DocxState {
             }
             "p" if self.text_pos != TextPos::Outside => {
                 self.flush_paragraph(blocks, truncated, true);
+                if self.tbl_depth == 1
+                    && self.table_pos == TablePos::InCell
+                    && !self.cell_text.is_empty()
+                {
+                    self.cell_para_sep_pending = true;
+                }
                 self.text_pos = TextPos::Outside;
             }
             "tc" if self.tbl_depth == 1 && self.table_pos == TablePos::InCell => {
                 self.current_row.push(self.cell_text.trim().to_string());
                 self.cell_text.clear();
+                self.cell_para_sep_pending = false;
                 self.table_pos = TablePos::InRow;
             }
             "tr" if self.tbl_depth == 1 && self.table_pos != TablePos::Outside => {
@@ -369,11 +365,15 @@ pub fn parse_docx_stream_xml(title: &str, xml: &str) -> Result<DocxStreamDocumen
                 self_closing,
             } => st.on_start(name, attrs_raw, self_closing, &mut blocks, &mut truncated),
             XmlToken::EndElement { name } => st.on_end(name, &mut blocks, &mut truncated),
-            XmlToken::Text(t) if st.skip_depth == 0 && st.text_pos == TextPos::InText => {
+            XmlToken::Text(t)
+                if st.skip_depth == 0 && !st.run_vanished && st.text_pos == TextPos::InText =>
+            {
                 st.run_text
                     .push_str(&decode_entities_bounded(t, &mut st.entity_budget)?);
             }
-            XmlToken::CData(t) if st.skip_depth == 0 && st.text_pos == TextPos::InText => {
+            XmlToken::CData(t)
+                if st.skip_depth == 0 && !st.run_vanished && st.text_pos == TextPos::InText =>
+            {
                 st.run_text.push_str(t);
             }
             XmlToken::Text(_) | XmlToken::CData(_) => {}

@@ -300,6 +300,8 @@ export interface DocxParsedDocument {
   footnotes?: DocxFootnote[];
   endnotes?: DocxFootnote[];
   warnings?: string[];
+  /** Which parser path produced this document (`"ts"` or `"wasm"`) (#1181). */
+  parserPath?: "ts" | "wasm";
 }
 
 export const DEFAULT_RUN_STYLE: DocxRunStyle = {
