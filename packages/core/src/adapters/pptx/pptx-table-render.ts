@@ -1,3 +1,4 @@
+import { clampPptxTableSpan } from "./pptx-helpers.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
 import { estimatePptxTextWidth, wrapPptxCellText } from "./pptx-wrap.js";
 
@@ -38,9 +39,9 @@ export function resolvePptxTableGeometry(table: PptxTable): {
 }
 
 function sumSpan(sizes: number[], start: number, span: number, fallback: number): number {
-  const count = Math.max(1, span);
+  const end = Math.min(sizes.length, start + Math.max(1, span));
   let total = 0;
-  for (let i = start; i < start + count; i++) {
+  for (let i = start; i < end; i++) {
     total += sizes[i] ?? fallback;
   }
   return total;
@@ -286,13 +287,15 @@ export function drawPptxTable(
     for (let c = 0; c < colWs.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
+      const colSpan = clampPptxTableSpan(cell.colSpan, c, colWs.length);
+      const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
       drawOneTableCell(
         ctx,
         cell,
         colXs[c] ?? table.x,
         rowYs[r] ?? table.y,
-        sumSpan(colWs, c, cell.colSpan ?? 1, 60),
-        sumSpan(rowHs, r, cell.rowSpan ?? 1, 24),
+        sumSpan(colWs, c, colSpan, 60),
+        sumSpan(rowHs, r, rowSpan, 24),
         isHeader,
         isBanded,
         palette,
@@ -314,8 +317,10 @@ export function pushPptxTableSpans(
     for (let c = 0; c < row.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
-      const w = sumSpan(colWs, c, cell.colSpan ?? 1, tbl.width);
-      const h = sumSpan(rowHs, r, cell.rowSpan ?? 1, tbl.height);
+      const colSpan = clampPptxTableSpan(cell.colSpan, c, colWs.length);
+      const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
+      const w = sumSpan(colWs, c, colSpan, tbl.width);
+      const h = sumSpan(rowHs, r, rowSpan, tbl.height);
       pushSpan(cell.text, colXs[c] ?? tbl.x, rowYs[r] ?? tbl.y, w, h, cell.fontSize ?? 11);
     }
   }

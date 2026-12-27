@@ -1,6 +1,12 @@
 import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
-import type { DocxAlign, DocxPageSetup, DocxParagraphBorders } from "./docx-types.js";
+import type {
+  DocxAlign,
+  DocxPageSetup,
+  DocxParagraphBorders,
+  DocxTableBorders,
+  DocxTextDirection,
+} from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
@@ -24,6 +30,9 @@ export interface LayoutCell {
   shading?: string;
   borderColor?: string;
   borderSizePt?: number;
+  borders?: DocxTableBorders;
+  textDirection?: DocxTextDirection;
+  floatRect?: { x: number; y: number; width: number; height: number };
   lines: LayoutLine[];
 }
 

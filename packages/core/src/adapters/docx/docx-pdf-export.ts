@@ -25,6 +25,7 @@ import {
   serializePdfObjects,
   splitMixedRunChunks,
 } from "./docx-pdf-text.js";
+import { isVerticalTextDirection, pushCellBordersPdf } from "./docx-table-borders.js";
 import type { DocxParsedDocument, DocxRunStyle } from "./docx-types.js";
 
 const encoder = new TextEncoder();
@@ -107,6 +108,35 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfE
   }
 }
 
+function drawVerticalCellLinesPdf(
+  cmds: string[],
+  cell: LayoutCell,
+  pageH: number,
+  ctx: PdfExportCtx,
+): void {
+  const pad = 6;
+  const dir = cell.textDirection;
+  const baseLineY = cell.lines[0]?.y ?? cell.y + pad;
+  for (const line of cell.lines) {
+    const colOffset = line.y - baseLineY;
+    for (const run of line.runs) {
+      const effSize = getEffectiveFontSize(run.style);
+      const [r, g, b] = hexToRgb01(run.hyperlink ? "#2563eb" : run.style.color);
+      const tm =
+        dir === "btLr"
+          ? `0 1 -1 0 ${(cell.x + pad + colOffset + effSize).toFixed(2)} ${(pageH - cell.y - cell.height + pad + run.x).toFixed(2)}`
+          : `0 -1 1 0 ${(cell.x + cell.width - pad - colOffset - effSize).toFixed(2)} ${(pageH - cell.y - pad - run.x).toFixed(2)}`;
+      const display = getRunDisplayText(run.text, run.style);
+      const font = selectAsciiPdfFont(run.style);
+      const isAscii = /^[\x20-\x7e]*$/.test(display);
+      const body = isAscii
+        ? `${font} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${tm} Tm (${pdfEscapeAscii(display)}) Tj`
+        : `/F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${tm} Tm ${encodePdfTextRun(display, ctx)}`;
+      cmds.push(`BT ${body} ET`);
+    }
+  }
+}
+
 function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfExportCtx): void {
   const y = pageH - cell.y - cell.height;
   if (cell.shading) {
@@ -115,10 +145,12 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
       `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${cell.x.toFixed(2)} ${y.toFixed(2)} ${cell.width.toFixed(2)} ${cell.height.toFixed(2)} re f`,
     );
   }
-  cmds.push(
-    `0.796 0.835 0.882 RG 0.75 w ${cell.x.toFixed(2)} ${y.toFixed(2)} ${cell.width.toFixed(2)} ${cell.height.toFixed(2)} re S`,
-  );
-  for (const line of cell.lines) drawLineCmds(cmds, line, pageH, ctx);
+  pushCellBordersPdf(cmds, cell, pageH, hexToRgb01);
+  if (isVerticalTextDirection(cell.textDirection)) {
+    drawVerticalCellLinesPdf(cmds, cell, pageH, ctx);
+  } else {
+    for (const line of cell.lines) drawLineCmds(cmds, line, pageH, ctx);
+  }
 }
 
 function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number, ctx: PdfExportCtx): void {

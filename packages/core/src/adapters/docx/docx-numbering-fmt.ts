@@ -43,8 +43,26 @@ const CIRCLED = [
   "⑳",
 ];
 
+export const DOCX_MAX_LVL_TEXT_LENGTH = 64;
+export const DOCX_MAX_LIST_MARKER_LENGTH = 128;
+
+/** Truncates a numbering template/marker to `maxCodePoints` without splitting surrogate pairs (#1394). */
+export function clampNumberingText(text: string, maxCodePoints: number): string {
+  if (text.length <= maxCodePoints) return text;
+  let count = 0;
+  let end = 0;
+  while (end < text.length && count < maxCodePoints) {
+    const cp = text.codePointAt(end) ?? 0;
+    end += cp > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return text.slice(0, end);
+}
+
 function toRoman(num: number): string {
-  if (num <= 0 || num >= 4000) return String(num);
+  if (!Number.isFinite(num)) return String(num);
+  const intNum = Math.trunc(num);
+  if (intNum <= 0 || intNum >= 4000) return String(intNum);
   const pairs: Array<[number, string]> = [
     [1000, "M"],
     [900, "CM"],
@@ -60,7 +78,7 @@ function toRoman(num: number): string {
     [4, "IV"],
     [1, "I"],
   ];
-  let rem = num;
+  let rem = intNum;
   let out = "";
   for (const [val, sym] of pairs) {
     while (rem >= val) {
@@ -72,8 +90,8 @@ function toRoman(num: number): string {
 }
 
 function toAlpha(num: number): string {
-  if (num <= 0) return String(num);
-  let n = num;
+  if (!Number.isFinite(num) || num <= 0 || num > 1_000_000) return String(num);
+  let n = Math.trunc(num);
   let out = "";
   while (n > 0) {
     n -= 1;
@@ -146,6 +164,13 @@ function pushUniqueWarning(warnings: string[] | undefined, msg: string): void {
 
 /** Formats a 1-based list counter according to OOXML `w:numFmt` values. */
 export function formatNumValue(value: number, numFmt: string, warnings?: string[]): string {
+  return clampNumberingText(
+    formatNumValueRaw(value, numFmt, warnings),
+    DOCX_MAX_LIST_MARKER_LENGTH,
+  );
+}
+
+function formatNumValueRaw(value: number, numFmt: string, warnings?: string[]): string {
   switch (numFmt) {
     case "decimal":
       return String(value);

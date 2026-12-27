@@ -85,6 +85,39 @@ export interface DocxParagraph {
 
 export type DocxCellMediaBlock = DocxImageBlock | DocxShapeBlock | DocxChartBlock;
 
+export type DocxBorderStyle = "single" | "dashed" | "dotted" | "double" | "none" | "nil";
+
+export interface DocxTableBorderSide {
+  style: DocxBorderStyle;
+  color: string;
+  sizePt: number;
+}
+
+export interface DocxTableBorders {
+  top?: DocxTableBorderSide;
+  bottom?: DocxTableBorderSide;
+  left?: DocxTableBorderSide;
+  right?: DocxTableBorderSide;
+}
+
+export type DocxTextDirection = "lrTb" | "btLr" | "tbRl" | "tbLrV";
+
+export interface DocxTableRowHeight {
+  heightPt: number;
+  rule: "auto" | "atLeast" | "exact";
+}
+
+export interface DocxTableFloatProps {
+  xPt: number;
+  yPt: number;
+  horzAnchor?: "page" | "margin" | "text";
+  vertAnchor?: "page" | "margin" | "text";
+  leftFromTextPt?: number;
+  rightFromTextPt?: number;
+  topFromTextPt?: number;
+  bottomFromTextPt?: number;
+}
+
 export interface DocxTableCell {
   paragraphs: DocxParagraph[];
   media?: DocxCellMediaBlock[];
@@ -93,6 +126,8 @@ export interface DocxTableCell {
   shading?: string;
   borderColor?: string;
   borderSizePt?: number;
+  borders?: DocxTableBorders;
+  textDirection?: DocxTextDirection;
 }
 
 export interface DocxTable {
@@ -102,6 +137,12 @@ export interface DocxTable {
   styleId?: string;
   firstRow?: boolean;
   bandRow?: boolean;
+  align?: DocxAlign;
+  indentPt?: number;
+  rowHeights?: Array<DocxTableRowHeight | undefined>;
+  rowGridBefore?: number[];
+  floating?: DocxTableFloatProps;
+  borders?: DocxTableBorders;
 }
 
 export interface DocxImageBlock {
