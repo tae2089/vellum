@@ -1,0 +1,49 @@
+import { VellumError } from "./errors.js";
+
+/** Maximum pixel count shared by WASM and TS visual diff paths (matches Rust `MAX_DIFF_PIXELS`). */
+export const MAX_DIFF_PIXELS = 32_000_000;
+
+/** Maximum token/line count per side shared by WASM and TS text diff paths (matches Rust `MAX_DIFF_TOKENS`). */
+export const MAX_DIFF_TOKENS = 20_000;
+
+/**
+ * Counts newline-delimited lines using Rust `str::lines()` semantics
+ * (CRLF normalized, a single trailing newline does not add an empty line).
+ */
+export function countDiffLines(text: string): number {
+  if (!text) return 0;
+  const norm = text.replace(/\r\n/g, "\n");
+  const lines = norm.split("\n");
+  return lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+}
+
+/** Validates pixel dimensions against `MAX_DIFF_PIXELS`, throwing `VellumError` without fallback. */
+export function assertDiffPixelLimit(width: number, height: number): number {
+  const safeW = Math.max(0, Math.floor(width));
+  const safeH = Math.max(0, Math.floor(height));
+  const totalPixels = safeW * safeH;
+  if (
+    !Number.isSafeInteger(totalPixels) ||
+    !Number.isSafeInteger(totalPixels * 4) ||
+    totalPixels > MAX_DIFF_PIXELS
+  ) {
+    throw new VellumError(
+      "OFFICE_FALLBACK_LIMIT",
+      `Visual diff pixel count (${totalPixels}) exceeds limit (${MAX_DIFF_PIXELS}).`,
+      { details: { kind: "pixels", limit: MAX_DIFF_PIXELS, actual: totalPixels } },
+    );
+  }
+  return totalPixels;
+}
+
+/** Validates per-side line/token counts against `MAX_DIFF_TOKENS`, throwing `VellumError` without fallback. */
+export function assertDiffTokenLimit(beforeCount: number, afterCount: number): void {
+  const maxCount = Math.max(beforeCount, afterCount);
+  if (maxCount > MAX_DIFF_TOKENS) {
+    throw new VellumError(
+      "OFFICE_FALLBACK_LIMIT",
+      `Text diff token count (${maxCount}) exceeds limit (${MAX_DIFF_TOKENS}).`,
+      { details: { kind: "tokens", limit: MAX_DIFF_TOKENS, actual: maxCount } },
+    );
+  }
+}
