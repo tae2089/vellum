@@ -1,3 +1,4 @@
+import type { XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import { formatXlsxNumberWithColor, formatXlsxText } from "./xlsx-format.js";
 import type { XlsxCell } from "./xlsx-types.js";
@@ -10,7 +11,7 @@ export function conditionalCell(
 ) {
   if (!cell || !style) return cell;
   const { bgColor, textColor, dataBar, borders, numFmt, ...font } = style;
-  const result = { ...cell, ...font };
+  const result: XlsxDisplayCell = { ...cell, ...font };
   if (dataBar?.hideValue) return { ...result, value: "", runs: undefined };
   if (!numFmt) return result;
   const { id, code } = numFmt;
@@ -21,6 +22,8 @@ export function conditionalCell(
       ? formatXlsxText(cell.value, id, formats)
       : formatXlsxNumberWithColor(String(cell.rawNumericValue), id, formats, date1904);
   if (display.text !== cell.value) result.runs = undefined;
+  // The rule's own format replaces General, so its number is no longer shortened to fit.
+  result.generalFormat = undefined;
   result.value = display.text;
   result.color = display.color ?? cell.color;
   return result;

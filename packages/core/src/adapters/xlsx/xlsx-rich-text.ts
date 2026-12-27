@@ -1,6 +1,7 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { lookupOrFormatSharedString } from "./xlsx-caps.js";
+import type { XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { resolveColorTag } from "./xlsx-colors.js";
 import {
   colIndexToLetters,
@@ -154,6 +155,18 @@ function readRawCellValue(
   return { rawValue: sharedStrings[idx] ?? "", sharedStringIndex: idx };
 }
 
+/** Marks a number that has no format of its own, or one spelled `General` (#2923). */
+function generalFormatFlag(
+  rawType: XlsxCellRawType,
+  numFmtId: number | undefined,
+  customFormats: ReadonlyMap<number, string>,
+): Pick<XlsxDisplayCell, "generalFormat"> {
+  if (rawType !== "n") return {};
+  const general =
+    numFmtId === undefined || customFormats.get(numFmtId)?.toLowerCase() === "general";
+  return general ? { generalFormat: true } : {};
+}
+
 /** Parses an OOXML `<c>` block applying number/text formats, `[Color]` directives, and rich runs. */
 export function parseXlsxCellBlock(
   header: string,
@@ -165,7 +178,7 @@ export function parseXlsxCellBlock(
   date1904: boolean,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
   formattedSharedCache?: Map<string, { text: string; color?: string }>,
-): XlsxCell {
+): XlsxDisplayCell {
   const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(fallbackCol)}${fallbackRow + 1}`;
   const { row, col } = parseCellRef(refAttr);
   const tAttr = getXmlAttr(header, "t");
@@ -202,6 +215,7 @@ export function parseXlsxCellBlock(
         ? disp.dateSerial
         : Number.NaN;
   return {
+    ...generalFormatFlag(rawType, style?.numFmtId, styles.customFormats),
     row,
     col,
     ref: refAttr,
