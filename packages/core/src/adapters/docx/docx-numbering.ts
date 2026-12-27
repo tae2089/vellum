@@ -238,6 +238,14 @@ export function resolveDocxListMarker(
   state.stats.resolutions += 1;
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
   if (!lvl) return "•";
+
+  // Even a level without a numeric label starts a new parent group.
+  const localLevels = state.byList.get(ref.numId);
+  resetDeeperLevels(localLevels, ref.ilvl, state.stats, numbering, ref.numId);
+  const sharedId = lvl.hasStartOverride ? undefined : lvl.abstractNumId;
+  const sharedLevels = sharedId ? state.byAbstract.get(sharedId) : undefined;
+  resetDeeperLevels(sharedLevels, ref.ilvl, state.stats, numbering, ref.numId);
+
   if (lvl.numFmt === "none") return undefined;
   if (lvl.numFmt === "bullet") {
     if (!isPrintableBullet(lvl.lvlText)) return "•";
@@ -249,13 +257,10 @@ export function resolveDocxListMarker(
     return clipped;
   }
 
-  const listMap = getOrCreateLevelMap(state.byList, ref.numId);
-  resetDeeperLevels(listMap, ref.ilvl, state.stats, numbering, ref.numId);
-  const sharedMap =
-    !lvl.hasStartOverride && lvl.abstractNumId
-      ? getOrCreateLevelMap(state.byAbstract, lvl.abstractNumId)
-      : undefined;
-  if (sharedMap) resetDeeperLevels(sharedMap, ref.ilvl, state.stats, numbering, ref.numId);
+  const listMap = localLevels ?? getOrCreateLevelMap(state.byList, ref.numId);
+  const sharedMap = sharedId
+    ? (sharedLevels ?? getOrCreateLevelMap(state.byAbstract, sharedId))
+    : undefined;
 
   const primaryMap = sharedMap ?? listMap;
   const prev = primaryMap.get(ref.ilvl);
