@@ -10,6 +10,11 @@ export interface PdfLayer {
   objNum: number;
 }
 
+export interface PdfLayerMetadata {
+  pdfLayers: PdfLayer[];
+  pdfLayerLimitExceeded?: boolean;
+}
+
 export interface PdfLayerWarning {
   code: "PDF_LAYER_LIMIT_EXCEEDED";
   limit: number;

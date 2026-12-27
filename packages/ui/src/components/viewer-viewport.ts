@@ -304,6 +304,7 @@ export function renderViewerViewport(
             props.disableForms,
           )}
           ${renderAnnotationLayer({
+            mimeType: doc.mimeType,
             pageIndex: page.pageIndex,
             pageRotation: page.rotation,
             pageWidth: page.width,

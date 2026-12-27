@@ -13,6 +13,7 @@ import {
 } from "./xlsx-layout.js";
 import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
 import {
+  appendShapeSpans,
   buildConditionalFillMap,
   computeXlsxOverflowWidth,
   drawSheetCharts,
@@ -242,7 +243,13 @@ function cellRect(
 
 export { bucketXlsxCellsByPage } from "./xlsx-cols.js";
 
-function appendObjectSpans(sheet: XlsxSheet, spans: TextSpan[], startText: string): string {
+function appendObjectSpans(
+  sheet: XlsxSheet,
+  spans: TextSpan[],
+  startText: string,
+  layout: XlsxGridLayout,
+  fontFamily?: string,
+): string {
   let fullText = startText;
   const pushLabel = (label: string | undefined, fontSize: number) => {
     if (!label) return;
@@ -257,7 +264,7 @@ function appendObjectSpans(sheet: XlsxSheet, spans: TextSpan[], startText: strin
     });
   };
   for (const ch of sheet.charts ?? []) pushLabel(ch.chart?.title ?? ch.fallbackLabel, 12);
-  for (const sh of sheet.shapes ?? []) pushLabel(sh.text, 12);
+  fullText = appendShapeSpans(sheet, layout, spans, fullText, fontFamily);
   for (const ctrl of sheet.controls ?? []) pushLabel(ctrl.label, 11);
   return fullText;
 }
@@ -267,6 +274,7 @@ export function buildXlsxPageSpans(
   layout: XlsxGridLayout,
   pageCells?: XlsxCell[],
   sheetIndex = 0,
+  fontFamily?: string,
 ): { spans: TextSpan[]; fullText: string } {
   const spans: TextSpan[] = [];
   let fullText = sheet.name;
@@ -308,7 +316,7 @@ export function buildXlsxPageSpans(
       charEnd: fullText.length,
     });
   }
-  fullText = appendObjectSpans(sheet, spans, fullText);
+  fullText = appendObjectSpans(sheet, spans, fullText, layout, fontFamily);
   return { spans, fullText };
 }
 
