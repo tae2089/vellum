@@ -185,10 +185,19 @@ export interface XlsxFormControl {
   kind: "checkbox" | "radio";
   label: string;
   checked: boolean;
+  /** Neither checked nor cleared; `checked` is false then. */
+  mixed?: boolean;
   fromCol: number;
   fromRow: number;
   toCol: number;
   toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  /** Without an end offset the control covers its whole last column or row. */
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  /** Position of the glyph and label within the control area; top when absent. */
+  vAlign?: "center" | "bottom";
 }
 
 export interface XlsxDxfStyle

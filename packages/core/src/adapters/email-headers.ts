@@ -4,6 +4,7 @@ import {
   decodeRfc2047Word,
   extractRfc2231Param,
 } from "./email-mime-decode.js";
+import { readQuotedString } from "./email-quoted-string.js";
 
 export interface EmailHeaderOptions {
   /** Maximum characters kept per unfolded header line (default `MAX_EMAIL_HEADER_LINE_CHARS`). */
@@ -84,14 +85,8 @@ function readParamValue(
 ): { value: string; next: number } {
   let i = skipHws(s, pos, onStep);
   if (s.charCodeAt(i) === 34) {
-    i += 1;
-    const valStart = i;
-    while (i < s.length && s.charCodeAt(i) !== 34) {
-      onStep?.();
-      i += 1;
-    }
-    const value = s.slice(valStart, i);
-    if (i < s.length) i += 1;
+    const { value, next } = readQuotedString(s, i, onStep);
+    i = next;
     while (i < s.length && s.charCodeAt(i) !== 59) {
       onStep?.();
       i += 1;
@@ -160,13 +155,19 @@ export function extractBoundary(contentType: string): string | undefined {
   return extractHeaderParamLinear(contentType, "boundary") || undefined;
 }
 
-export function extractFilename(headers: ReadonlyMap<string, string>): string | undefined {
-  const disp = headers.get("content-disposition") ?? "";
-  const ct = headers.get("content-type") ?? "";
-  const ext = extractRfc2231Param(disp, "filename") ?? extractRfc2231Param(ct, "name");
-  if (ext) return ext;
-  const plain = extractHeaderParamLinear(disp, "filename") ?? extractHeaderParamLinear(ct, "name");
+function extractNameParam(headerValue: string, paramName: string): string | undefined {
+  const extended = extractRfc2231Param(headerValue, paramName);
+  if (extended) return extended;
+  const plain = extractHeaderParamLinear(headerValue, paramName);
   return plain ? decodeRfc2047Word(plain) : undefined;
+}
+
+/** `Content-Disposition` wins regardless of how either name is encoded (#2541). */
+export function extractFilename(headers: ReadonlyMap<string, string>): string | undefined {
+  return (
+    extractNameParam(headers.get("content-disposition") ?? "", "filename") ??
+    extractNameParam(headers.get("content-type") ?? "", "name")
+  );
 }
 
 function appendContinuation(

@@ -75,17 +75,17 @@ export class VellumToolsHubElement extends LitElement {
     .hub-trigger {
       padding: 5px 10px;
       border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      color: #0f172a;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
+      background: var(--vellum-tool-raised, #f8fafc);
+      color: var(--vellum-tool-text, #0f172a);
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
     }
     .hub-trigger[aria-expanded="true"] {
-      background: #dbeafe;
+      background: var(--vellum-tool-info-bg, #dbeafe);
       border-color: #2563eb;
-      color: #1d4ed8;
+      color: var(--vellum-tool-accent, #1d4ed8);
     }
     .hub-drawer {
       position: fixed;
@@ -96,10 +96,10 @@ export class VellumToolsHubElement extends LitElement {
       max-height: calc(100vh - 68px);
       overflow-y: auto;
       z-index: 50;
-      border: 1px solid #cbd5e1;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 10px;
-      background: #ffffff;
-      color: #0f172a;
+      background: var(--vellum-tool-surface, #ffffff);
+      color: var(--vellum-tool-text, #0f172a);
       box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
       padding: 12px;
     }
@@ -117,15 +117,15 @@ export class VellumToolsHubElement extends LitElement {
       flex-wrap: wrap;
       gap: 4px;
       margin-bottom: 12px;
-      border-bottom: 1px solid #e2e8f0;
+      border-bottom: 1px solid var(--vellum-tool-divider, #e2e8f0);
       padding-bottom: 8px;
     }
     .hub-tab {
       padding: 4px 8px;
       border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      color: #334155;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
+      background: var(--vellum-tool-raised, #f8fafc);
+      color: var(--vellum-tool-muted, #334155);
       font-size: 12px;
       cursor: pointer;
     }
@@ -142,8 +142,8 @@ export class VellumToolsHubElement extends LitElement {
     .hub-close {
       padding: 3px 8px;
       border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
+      background: var(--vellum-tool-raised, #f8fafc);
       font-size: 12px;
       cursor: pointer;
     }
@@ -151,9 +151,9 @@ export class VellumToolsHubElement extends LitElement {
       margin-bottom: 8px;
       padding: 8px 10px;
       border-radius: 6px;
-      border: 1px solid #fde68a;
-      background: #fffbeb;
-      color: #92400e;
+      border: 1px solid var(--vellum-tool-warn-border, #fde68a);
+      background: var(--vellum-tool-warn-bg, #fffbeb);
+      color: var(--vellum-tool-warn-text, #92400e);
       font-size: 12px;
     }
     .hub-status {
@@ -162,14 +162,14 @@ export class VellumToolsHubElement extends LitElement {
       font-size: 12px;
     }
     .hub-status.ok {
-      border: 1px solid #bbf7d0;
-      background: #f0fdf4;
-      color: #166534;
+      border: 1px solid var(--vellum-tool-ok-border, #bbf7d0);
+      background: var(--vellum-tool-ok-bg, #f0fdf4);
+      color: var(--vellum-tool-ok-text, #166534);
     }
     .hub-status.err {
-      border: 1px solid #fecaca;
-      background: #fef2f2;
-      color: #991b1b;
+      border: 1px solid var(--vellum-tool-err-border, #fecaca);
+      background: var(--vellum-tool-err-bg, #fef2f2);
+      color: var(--vellum-tool-err-text, #991b1b);
     }
   `;
 
