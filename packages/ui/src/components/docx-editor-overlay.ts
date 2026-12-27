@@ -1,5 +1,6 @@
 import { type DocxParagraphEdit, getMessages, type VellumLocale } from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
+import { cloneDocxParagraphs, DocxEditorHistory } from "./docx-editor-history.js";
 
 export type DocxParagraphAlign = "left" | "center" | "right";
 
@@ -10,10 +11,6 @@ export interface DocxEditorParagraphItem {
   italic?: boolean;
   underline?: boolean;
   align?: DocxParagraphAlign;
-}
-
-function cloneParagraphs(items: readonly DocxEditorParagraphItem[]): DocxEditorParagraphItem[] {
-  return items.map((p) => ({ ...p }));
 }
 
 export class VellumDocxEditorOverlayElement extends LitElement {
@@ -126,8 +123,7 @@ export class VellumDocxEditorOverlayElement extends LitElement {
   private initialParagraphs: DocxEditorParagraphItem[] = [];
   private internalUpdate = false;
   locale: VellumLocale = "en";
-  private undoStack: DocxEditorParagraphItem[][] = [];
-  private redoStack: DocxEditorParagraphItem[][] = [];
+  private history = new DocxEditorHistory();
 
   get paragraphs(): DocxEditorParagraphItem[] {
     return this._paragraphs;
@@ -135,11 +131,10 @@ export class VellumDocxEditorOverlayElement extends LitElement {
 
   set paragraphs(next: DocxEditorParagraphItem[]) {
     if (!this.internalUpdate) {
-      this.undoStack = [];
-      this.redoStack = [];
-      this.initialParagraphs = cloneParagraphs(next);
+      this.history.reset();
+      this.initialParagraphs = cloneDocxParagraphs(next);
     }
-    this._paragraphs = cloneParagraphs(next);
+    this._paragraphs = cloneDocxParagraphs(next);
     this.requestUpdate?.();
   }
 
@@ -154,38 +149,35 @@ export class VellumDocxEditorOverlayElement extends LitElement {
   }
 
   private commitSnapshot(next: DocxEditorParagraphItem[]): void {
-    this.undoStack.push(cloneParagraphs(this._paragraphs));
-    if (this.undoStack.length > 50) this.undoStack.shift();
-    this.redoStack = [];
+    this.history.recordSnapshot(this._paragraphs, next);
     this.setInternalParagraphs(next);
   }
 
   get canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return this.history.canUndo;
   }
 
   get canRedo(): boolean {
-    return this.redoStack.length > 0;
+    return this.history.canRedo;
   }
 
   undo(): boolean {
-    const prev = this.undoStack.pop();
+    const prev = this.history.undo(this._paragraphs);
     if (!prev) return false;
-    this.redoStack.push(cloneParagraphs(this._paragraphs));
     this.setInternalParagraphs(prev);
     return true;
   }
 
   redo(): boolean {
-    const next = this.redoStack.pop();
+    const next = this.history.redo(this._paragraphs);
     if (!next) return false;
-    this.undoStack.push(cloneParagraphs(this._paragraphs));
     this.setInternalParagraphs(next);
     return true;
   }
 
   updateParagraphText(index: number, text: string): void {
-    this.commitSnapshot(this._paragraphs.map((p) => (p.index === index ? { ...p, text } : p)));
+    const next = this.history.recordTextEdit(this._paragraphs, index, text);
+    if (next) this.setInternalParagraphs(next);
   }
 
   toggleParagraphStyle(index: number, style: "bold" | "italic" | "underline"): void {
