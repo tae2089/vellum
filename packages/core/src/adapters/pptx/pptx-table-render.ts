@@ -1,3 +1,4 @@
+import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
 import {
   buildPptxTableCellTextBox,
@@ -7,54 +8,16 @@ import {
   type PptxRichTableCell,
   resolveCellVertAngle,
 } from "./pptx-table-cell.js";
-import { getPptxSpanMeasurer } from "./pptx-text-render.js";
+import { cellLeft, cellRole, resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
+import { createPptxTextMeasurer, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
-import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
+import {
+  layoutPptxTextBoxLines,
+  type PptxLaidOutLine,
+  type PptxTextMeasurer,
+} from "./pptx-wrap.js";
 
-function scaleAxisSizes(raw: number[] | undefined, count: number, total: number): number[] {
-  if (raw && raw.length >= count) {
-    const slice = raw.slice(0, count).map((v) => Math.max(0, v));
-    const sum = slice.reduce((a, b) => a + b, 0);
-    if (sum > 0) return slice.map((v) => (v / sum) * total);
-  }
-  const even = total / Math.max(1, count);
-  return Array.from({ length: Math.max(1, count) }, () => even);
-}
-
-/** Computes exact column X/width and row Y/height coordinates respecting `a:gridCol` and `a:tr/@h`. */
-export function resolvePptxTableGeometry(table: PptxTable): {
-  colXs: number[];
-  colWs: number[];
-  rowYs: number[];
-  rowHs: number[];
-} {
-  const rowCount = Math.max(1, table.rows.length);
-  const colCount = Math.max(1, ...table.rows.map((r) => r.length), table.colWidths?.length ?? 0);
-  const colWs = scaleAxisSizes(table.colWidths, colCount, table.width);
-  const rowHs = scaleAxisSizes(table.rowHeights, rowCount, table.height);
-  const colXs: number[] = [];
-  let cx = table.x;
-  for (const w of colWs) {
-    colXs.push(cx);
-    cx += w;
-  }
-  const rowYs: number[] = [];
-  let ry = table.y;
-  for (const h of rowHs) {
-    rowYs.push(ry);
-    ry += h;
-  }
-  return { colXs, colWs, rowYs, rowHs };
-}
-
-function sumSpan(sizes: number[], start: number, span: number, fallback: number): number {
-  const end = Math.min(sizes.length, start + Math.max(1, span));
-  let total = 0;
-  for (let i = start; i < end; i++) {
-    total += sizes[i] ?? fallback;
-  }
-  return total;
-}
+export { resolvePptxTableGeometry } from "./pptx-table-geometry.js";
 
 interface PptxTablePalette {
   headerFill: string;
@@ -138,10 +101,12 @@ function drawCellBorderSide(
   if (side === null) return;
   ctx.strokeStyle = side?.color ?? defaultColor;
   ctx.lineWidth = side?.width ?? defaultWidth;
+  if (side?.dashStyle) applyLineDash(ctx, side.dashStyle, ctx.lineWidth);
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.stroke();
+  if (side?.dashStyle) ctx.setLineDash?.([]);
 }
 
 function drawCellBorders(
@@ -159,6 +124,10 @@ function drawCellBorders(
     ctx.strokeRect(x, y, w, h);
     return;
   }
+  if (cell.borders.diagonalDown)
+    drawCellBorderSide(ctx, cell.borders.diagonalDown, fallbackColor, 0.75, x, y, x + w, y + h);
+  if (cell.borders.diagonalUp)
+    drawCellBorderSide(ctx, cell.borders.diagonalUp, fallbackColor, 0.75, x, y + h, x + w, y);
   // Use palette fallback (not cell.borderColor) for unspecified sides so single-side borders don't bleed (#1587).
   drawCellBorderSide(ctx, cell.borders.top, fallbackColor, 0.75, x, y, x + w, y);
   drawCellBorderSide(ctx, cell.borders.right, fallbackColor, 0.75, x + w, y, x + w, y + h);
@@ -177,6 +146,7 @@ function drawOneTableCell(
   isBanded: boolean,
   palette: PptxTablePalette,
   fontStack: string,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const richCell = cell as PptxRichTableCell;
   const hasParas = Boolean(richCell.paragraphs && richCell.paragraphs.length > 0);
@@ -189,26 +159,18 @@ function drawOneTableCell(
     : isBanded
       ? palette.bandFill
       : palette.defaultFill;
-  ctx.fillStyle = cell.fillColor ?? defaultFill;
-  ctx.fillRect(x, y, w, h);
+  const image = cell.fillImagePath ? bitmapByPath?.get(cell.fillImagePath) : undefined;
+  if (image) ctx.drawImage(image, x, y, w, h);
+  else {
+    ctx.fillStyle = cell.fillGradient
+      ? resolveLinearGradientFill(ctx, cell.fillGradient, x, y, w, h)
+      : (cell.fillColor ?? defaultFill);
+    ctx.fillRect(x, y, w, h);
+  }
   drawCellBorders(ctx, cell, x, y, w, h, palette.borderColor);
-  const textColor = hasParas
-    ? isHeader
-      ? palette.headerText
-      : "#0f172a"
-    : (cell.color ?? (isHeader ? palette.headerText : "#0f172a"));
+  const fallbackText = isHeader ? palette.headerText : "#0f172a";
+  const textColor = hasParas ? fallbackText : (cell.color ?? fallbackText);
   drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
-}
-
-function resolveRowRole(
-  r: number,
-  useFirstRow: boolean,
-  useBandRow: boolean,
-): { isHeader: boolean; isBanded: boolean } {
-  return {
-    isHeader: useFirstRow && r === 0,
-    isBanded: useBandRow && (useFirstRow ? r > 0 && r % 2 === 0 : r % 2 === 1),
-  };
 }
 
 /**
@@ -219,26 +181,28 @@ export function drawPptxTable(
   ctx: CanvasRenderingContext2D,
   table: PptxTable,
   fontStack: string,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(table);
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(
+    table,
+    createPptxTextMeasurer(ctx, fontStack),
+  );
   const palette = resolvePptxTablePalette(table.tableStyleId);
-  const useFirstRow = Boolean(table.firstRow);
-  const useBandRow = Boolean(table.bandRow);
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (let r = 0; r < table.rows.length; r++) {
     const row = table.rows[r] ?? [];
     const metaRow = table.cells?.[r];
-    const { isHeader, isBanded } = resolveRowRole(r, useFirstRow, useBandRow);
     for (let c = 0; c < colWs.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
       const colSpan = clampPptxTableSpan(cell.colSpan, c, colWs.length);
       const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
+      const { isHeader, isBanded } = cellRole(table, r, c, rowSpan, colSpan, colWs.length);
       drawOneTableCell(
         ctx,
         cell,
-        colXs[c] ?? table.x,
+        cellLeft(table, colXs, c, colSpan),
         rowYs[r] ?? table.y,
         sumSpan(colWs, c, colSpan, 60),
         sumSpan(rowHs, r, rowSpan, 24),
@@ -246,6 +210,7 @@ export function drawPptxTable(
         isBanded,
         palette,
         fontStack,
+        bitmapByPath,
       );
     }
   }
@@ -293,12 +258,17 @@ function emitCellSpans(
   w: number,
   h: number,
   isHeader: boolean,
-  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
+  measurer: PptxTextMeasurer,
+  pushSpan: (
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fontSize: number,
+    line?: PptxLaidOutLine,
+  ) => void,
 ): void {
-  if (!hasRichPptxTableCell(cell)) {
-    pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
-    return;
-  }
   const hasParas = Boolean(cell.paragraphs && cell.paragraphs.length > 0);
   const fs = hasParas
     ? DEFAULT_PPTX_CELL_FONT_SIZE
@@ -306,8 +276,14 @@ function emitCellSpans(
   const bold = hasParas ? isHeader : (cell.bold ?? isHeader);
   const color = hasParas ? "#0f172a" : (cell.color ?? "#0f172a");
   const box = buildPptxTableCellTextBox(cell, x, y, w, h, fs, bold, color);
-  const measurer = getPptxSpanMeasurer();
-  for (const line of layoutPptxTextBoxLines(box, measurer)) {
+
+  const lines = layoutPptxTextBoxLines(box, measurer);
+  // Preserve the established cell rectangle for plain single-line spans (#1389).
+  if (lines.length <= 1 && !hasRichPptxTableCell(cell)) {
+    pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
+    return;
+  }
+  for (const line of lines) {
     if (!line.text.trim()) continue;
     const r = transformCellLineRect(
       line.x,
@@ -318,7 +294,15 @@ function emitCellSpans(
       y + h / 2,
       cell.vert,
     );
-    pushSpan(line.text, r.x, r.y, r.w, r.h, Math.max(1, ...line.runs.map((run) => run.fontSize)));
+    pushSpan(
+      line.text,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      Math.max(1, ...line.runs.map((run) => run.fontSize)),
+      line,
+    );
   }
 }
 
@@ -334,15 +318,14 @@ export function pushPptxTableSpans(
     fontSize: number,
     row: number,
     column: number,
+    line?: PptxLaidOutLine,
   ) => void,
+  measurer = getPptxSpanMeasurer(),
 ): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
-  const useFirstRow = Boolean(tbl.firstRow);
-  const useBandRow = Boolean(tbl.bandRow);
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl, measurer);
   for (let r = 0; r < tbl.rows.length; r++) {
     const row = tbl.rows[r] ?? [];
     const metaRow = tbl.cells?.[r];
-    const { isHeader } = resolveRowRole(r, useFirstRow, useBandRow);
     for (let c = 0; c < row.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
@@ -350,14 +333,16 @@ export function pushPptxTableSpans(
       const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
       const w = sumSpan(colWs, c, colSpan, tbl.width);
       const h = sumSpan(rowHs, r, rowSpan, tbl.height);
+      const { isHeader } = cellRole(tbl, r, c, rowSpan, colSpan, colWs.length);
       emitCellSpans(
         cell as PptxRichTableCell,
-        colXs[c] ?? tbl.x,
+        cellLeft(tbl, colXs, c, colSpan),
         rowYs[r] ?? tbl.y,
         w,
         h,
         isHeader,
-        (...args) => pushSpan(...args, r, c),
+        measurer,
+        (text, x, y, w, h, size, line) => pushSpan(text, x, y, w, h, size, r, c, line),
       );
     }
   }

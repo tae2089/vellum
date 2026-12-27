@@ -7,6 +7,7 @@ import {
   type PdfSignatureReport,
   type RedactionResult,
   type SaveDocumentOptions,
+  type SearchMatch,
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
@@ -16,7 +17,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { bindDocumentSelection } from "./document-selection.js";
-import { formatLoadErrorNotice, type LoadFailure } from "./load-failure.js";
+import { describeLoadError, type LoadErrorText, type LoadFailure } from "./load-failure.js";
 import type { SearchController } from "./search-controller.js";
 import type { UiCustomizationRegistry } from "./ui-customization.js";
 import {
@@ -29,7 +30,7 @@ import { buildViewerPropsFromState } from "./viewer-shell-props.js";
 import { restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
-export interface ViewerRenderSnapshot {
+export interface ViewerRenderSnapshot extends LoadErrorText {
   viewerState: ViewerState;
   locale: VellumLocale;
   sidebarOpen: boolean;
@@ -45,7 +46,6 @@ export interface ViewerRenderSnapshot {
   encryptError: string;
   passwordModalOpen: boolean;
   passwordError: string;
-  loadErrorNotice: string | null;
   clearLoadError: () => void;
   replyDrafts: Map<string, string>;
   warningsExpanded: boolean;
@@ -89,7 +89,7 @@ export function buildViewerSnapshotFromElement(
     encryptError: key && key !== "encryptSaveSuccess" ? ui[key] : "",
     passwordModalOpen: v.passwordModalOpen as boolean,
     passwordError: v.passwordError as string,
-    loadErrorNotice: formatLoadErrorNotice(locale, v.loadFailure as LoadFailure | null),
+    ...describeLoadError(locale, v.loadFailure as LoadFailure | null),
     clearLoadError: () => {
       v.loadFailure = null;
       deps.requestUpdate();
@@ -201,6 +201,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       passwordModalOpen: s.passwordModalOpen,
       passwordError: s.passwordError,
       loadErrorNotice: s.loadErrorNotice,
+      loadErrorTitle: s.loadErrorTitle,
       replyDrafts: s.replyDrafts,
       onDismissLoadError: s.clearLoadError,
       onReplyDraftChange: (parentId: string, value: string) => {
@@ -246,6 +247,7 @@ export function wireViewerElement(
     pdfLayers(): PdfLayer[];
     pendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
     patch(n: Record<string, unknown>): void;
+    goToMatch(match: SearchMatch): void;
     runPageMutation(op: () => Promise<unknown>): Promise<void>;
     refreshAfterChange(): void;
     triggerRerender(align?: "fit"): void;
@@ -276,6 +278,7 @@ export function wireViewerElement(
     importXfdf: (x) => el.importXfdf(x),
     applyRedactions: () => el.applyRedactions(),
     goToPage: (p) => el.goToPage(p),
+    goToMatch: get.goToMatch,
     runPageMutation: get.runPageMutation,
     refreshAfterChange: get.refreshAfterChange,
     triggerRerender: get.triggerRerender,
@@ -308,6 +311,7 @@ export interface ViewerHostDelegates {
   importXfdf(xml: string): Promise<number>;
   applyRedactions(): Promise<RedactionResult>;
   goToPage(page: number): void;
+  goToMatch(match: SearchMatch): void;
   runPageMutation(op: () => Promise<unknown>): Promise<void>;
   refreshAfterChange(): void;
   triggerRerender(align?: "fit"): void;
@@ -337,6 +341,7 @@ export function createHostShellActions(d: ViewerHostDelegates): ViewerShellActio
     importXfdf: d.importXfdf,
     applyRedactions: d.applyRedactions,
     goToPage: d.goToPage,
+    goToMatch: d.goToMatch,
     runPageMutation: d.runPageMutation,
     refreshAfterChange: d.refreshAfterChange,
     triggerRerender: d.triggerRerender,

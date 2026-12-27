@@ -1,5 +1,6 @@
 import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PptxResolvedLink } from "./pptx-links.js";
 
 export interface PptxTabStop {
   posPt: number;
@@ -92,7 +93,7 @@ export interface PptxCustomGeom {
   warning?: string;
 }
 
-export interface PptxTextBox {
+export interface PptxTextBox extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;
@@ -136,7 +137,7 @@ export interface PptxConnector {
   adjustments?: Record<string, number>;
 }
 
-export interface PptxImage {
+export interface PptxImage extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;
@@ -156,11 +157,14 @@ export interface PptxImage {
 }
 
 export interface PptxTableBorderSide {
+  dashStyle?: string;
   color: string;
   width: number;
 }
 
 export interface PptxTableBorders {
+  diagonalDown?: PptxTableBorderSide | null;
+  diagonalUp?: PptxTableBorderSide | null;
   left?: PptxTableBorderSide | null;
   right?: PptxTableBorderSide | null;
   top?: PptxTableBorderSide | null;
@@ -168,6 +172,8 @@ export interface PptxTableBorders {
 }
 
 export interface PptxTableCell {
+  fillGradient?: PptxGradientFill;
+  fillImagePath?: string;
   text: string;
   fontSize?: number;
   color?: string;
@@ -195,7 +201,12 @@ export interface PptxTable {
   cells?: PptxTableCell[][];
   colWidths?: number[];
   rowHeights?: number[];
+  rtl?: boolean;
   firstRow?: boolean;
+  lastRow?: boolean;
+  firstCol?: boolean;
+  lastCol?: boolean;
+  bandCol?: boolean;
   bandRow?: boolean;
   tableStyleId?: string;
 }
