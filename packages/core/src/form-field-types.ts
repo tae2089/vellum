@@ -17,7 +17,7 @@ export interface FormField {
   maxLength?: number;
   multiline?: boolean;
   password?: boolean;
-  choiceKind?: "list" | "combo";
+  choiceKind?: "list" | "combo" | "editableCombo";
   multiple?: boolean;
   selectedValues?: string[];
 }
