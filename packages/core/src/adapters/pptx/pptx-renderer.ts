@@ -179,7 +179,7 @@ export function buildPptxSlideSpans(
     const sep = fullText && !noJoinSpace ? " " : "";
     const charStart = fullText.length + sep.length;
     fullText = `${fullText}${sep}${clean}`;
-    const span = {
+    const span: TextSpan = {
       text: clean,
       rect: { left: x / slideW, top: y / slideH, width: w / slideW, height: h / slideH },
       fontSize,
@@ -209,7 +209,12 @@ export function buildPptxSlideSpans(
       }
     }
   }
-  for (const tbl of slide.tables) pushPptxTableSpans(tbl, pushSpan);
+  slide.tables.forEach((tbl, tableIndex) => {
+    pushPptxTableSpans(tbl, (text, x, y, w, h, fontSize, row, column) => {
+      const span = pushSpan(text, x, y, w, h, fontSize);
+      if (span) span.tableCell = { tableIndex, row, column };
+    });
+  });
   for (const ch of slide.charts ?? []) {
     if (ch.chart.title) pushSpan(ch.chart.title, ch.x, ch.y, ch.width, 18, 12);
   }

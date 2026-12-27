@@ -184,7 +184,10 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       const spanW = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
       const startX = baseStartX + colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
       colIdx += cell.colSpan;
-      return buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
+      for (const line of pending.lines) line.tableCell = coordinates;
+      return pending;
     });
     const contentH = Math.max(...cells.map((c) => c.height), 22);
     const rowHeight =
