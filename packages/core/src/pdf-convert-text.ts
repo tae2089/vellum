@@ -1,15 +1,18 @@
+import {
+  type ConvertScanStats,
+  type FormattedTextLine,
+  parseInlineMarkdownRuns,
+  stripInlineMarkdown,
+  type TextRun,
+} from "./pdf-convert-inline.js";
 import { decodeXmlNumericEntity } from "./xml-entities.js";
 
-export interface TextRun {
-  text: string;
-  bold?: boolean;
-}
+export type { ConvertScanStats, FormattedTextLine, TextRun };
+export { parseInlineMarkdownRuns, stripInlineMarkdown };
 
-export interface FormattedTextLine {
-  text: string;
-  size: number;
-  bold?: boolean;
-  runs?: TextRun[];
+export interface DecodeHtmlEntitiesOptions {
+  /** Keep invalid numeric character references verbatim instead of replacing with `U+FFFD` (#1220). */
+  preserveInvalidNumeric?: boolean;
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -27,43 +30,35 @@ const NAMED_ENTITIES: Record<string, string> = {
   hellip: "...",
 };
 
-/** Decodes named HTML entities and numeric character references via the shared XML validator (#802, #990, #1333). */
-export function decodeHtmlEntities(input: string): string {
+function isValidXmlCodePoint(codePoint: number): boolean {
+  return (
+    Number.isInteger(codePoint) &&
+    codePoint >= 0 &&
+    codePoint <= 0x10ffff &&
+    !(codePoint >= 0xd800 && codePoint <= 0xdfff) &&
+    codePoint !== 0xfffe &&
+    codePoint !== 0xffff &&
+    (codePoint >= 0x20 || codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0d)
+  );
+}
+
+function decodeNumericEntity(full: string, entity: string, preserveInvalid: boolean): string {
+  const isHex = entity.startsWith("#x") || entity.startsWith("#X");
+  const code = Number.parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+  if (preserveInvalid) return isValidXmlCodePoint(code) ? String.fromCodePoint(code) : full;
+  return decodeXmlNumericEntity(code);
+}
+
+/**
+ * Decodes named HTML entities and numeric character references via the shared XML validator (#802, #990, #1333).
+ * When `preserveInvalidNumeric` is enabled, invalid numeric refs stay literal text instead of `U+FFFD` (#1220).
+ */
+export function decodeHtmlEntities(input: string, options?: DecodeHtmlEntitiesOptions): string {
+  const preserveInvalid = Boolean(options?.preserveInvalidNumeric);
   return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      return decodeXmlNumericEntity(Number.parseInt(entity.slice(2), 16));
-    }
-    if (entity.startsWith("#")) {
-      return decodeXmlNumericEntity(Number.parseInt(entity.slice(1), 10));
-    }
+    if (entity.startsWith("#")) return decodeNumericEntity(full, entity, preserveInvalid);
     return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
   });
-}
-
-const ESCAPABLE_MD_CHARS = new Set(["\\", "#", "*", "_", "`"]);
-
-function isEscapedAt(line: string, index: number): boolean {
-  let slashes = 0;
-  for (let k = index - 1; k >= 0 && line[k] === "\\"; k--) slashes += 1;
-  return slashes % 2 === 1;
-}
-
-function readInlineCodeEnd(line: string, start: number): number {
-  return line.indexOf("`", start + 1);
-}
-
-function readEmphasisEnd(line: string, start: number, marker: string): number {
-  const after = line[start + marker.length];
-  if (!after || /\s/.test(after)) return -1;
-  let from = start + marker.length + 1;
-  while (from <= line.length - marker.length) {
-    const end = line.indexOf(marker, from);
-    if (end < 0) return -1;
-    const prev = line[end - 1];
-    if (prev && !/\s/.test(prev) && !isEscapedAt(line, end)) return end;
-    from = end + 1;
-  }
-  return -1;
 }
 
 function pushRun(runs: TextRun[], text: string, bold: boolean): void {
@@ -74,68 +69,6 @@ function pushRun(runs: TextRun[], text: string, bold: boolean): void {
   } else {
     runs.push(bold ? { text, bold: true } : { text });
   }
-}
-
-function tryConsumeInlineToken(line: string, i: number, runs: TextRun[]): number {
-  const ch = line[i] ?? "";
-  const next = line[i + 1];
-  if (ch === "\\" && next && ESCAPABLE_MD_CHARS.has(next)) {
-    pushRun(runs, next, false);
-    return i + 2;
-  }
-  if (ch === "`") {
-    const end = readInlineCodeEnd(line, i);
-    if (end > i + 1) {
-      pushRun(runs, line.slice(i + 1, end), false);
-      return end + 1;
-    }
-  }
-  if (line.startsWith("**", i) || line.startsWith("__", i)) {
-    const end = readEmphasisEnd(line, i, line.slice(i, i + 2));
-    if (end > i + 2) {
-      pushRun(runs, line.slice(i + 2, end), true);
-      return end + 2;
-    }
-  }
-  if (ch === "*") {
-    const end = readEmphasisEnd(line, i, "*");
-    if (end > i + 1) {
-      pushRun(runs, line.slice(i + 1, end), false);
-      return end + 1;
-    }
-  }
-  return -1;
-}
-
-/**
- * Parses inline Markdown into bold/plain runs while preserving code spans verbatim
- * (e.g. `` `a*b*c` ``), multiplication operators (`2 * 3 * 4`), and CommonMark escapes (#994, #1000, #1417).
- */
-export function parseInlineMarkdownRuns(line: string): TextRun[] {
-  const runs: TextRun[] = [];
-  let i = 0;
-  while (i < line.length) {
-    const nextIdx = tryConsumeInlineToken(line, i, runs);
-    if (nextIdx > i) {
-      i = nextIdx;
-      continue;
-    }
-    pushRun(runs, line[i] ?? "", false);
-    i += 1;
-  }
-  return runs;
-}
-
-/** Strips inline Markdown markers (`**bold**`, `__bold__`, `*italic*`, `` `code` ``) preserving runs (#802, #994, #1000). */
-export function stripInlineMarkdown(line: string): {
-  text: string;
-  bold: boolean;
-  runs: TextRun[];
-} {
-  const runs = parseInlineMarkdownRuns(line);
-  const text = runs.map((r) => r.text).join("");
-  const allBold = runs.length > 0 && runs.every((r) => r.bold);
-  return { text, bold: allBold, runs };
 }
 
 /**
@@ -164,7 +97,7 @@ export function widthOfString(s: string, fontSize: number): number {
 
 function breakLineAtLimit(cur: string, ch: string): { head: string; tail: string } {
   const lastSpace = ch === " " ? -1 : cur.lastIndexOf(" ");
-  if (lastSpace > 0) {
+  if (lastSpace > 0 && cur.slice(0, lastSpace).trim().length > 0) {
     return { head: cur.slice(0, lastSpace).trimEnd(), tail: cur.slice(lastSpace + 1) + ch };
   }
   return { head: cur.trimEnd(), tail: ch === " " ? "" : ch };
