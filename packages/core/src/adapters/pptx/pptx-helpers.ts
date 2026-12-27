@@ -2,6 +2,11 @@ import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
+import {
+  type PptxRichTableCell,
+  parsePptxTableCellMargins,
+  parsePptxTableCellParagraphs,
+} from "./pptx-table-cell.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type {
   PptxTable,
@@ -136,22 +141,6 @@ export function collectSlidePathsWithCount(
   return { slidePaths, duplicateCount };
 }
 
-function parseCellText(tcBody: string): string {
-  return matchTagBlocks(tcBody, "a:p")
-    .map((p) =>
-      matchBalancedTags(p.body, ["a:r", "a:fld", "a:br"])
-        .map((n) =>
-          n.tag === "a:br"
-            ? "\n"
-            : matchTagBlocks(n.body, "a:t")
-                .map((t) => decodeXmlEntities(t.body))
-                .join(""),
-        )
-        .join(""),
-    )
-    .join("\n");
-}
-
 function isBoolAttrTrue(header: string, name: string): boolean {
   const val = getXmlAttr(header, name)?.toLowerCase();
   return val === "1" || val === "true";
@@ -248,14 +237,31 @@ function parseCellLayoutAttrs(tcPrHeader: string): Pick<PptxTableCell, "anchor" 
   return { ...(anchor ? { anchor } : {}), ...(vert ? { vert } : {}) };
 }
 
-function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColors): PptxTableCell {
-  const text = parseCellText(body);
+function parseCellMergeAttrs(
+  header: string,
+): Pick<PptxTableCell, "colSpan" | "rowSpan" | "hMerge" | "vMerge"> {
   const gridSpan = Number.parseInt(getXmlAttr(header, "gridSpan") ?? "1", 10);
   const rowSpan = Number.parseInt(getXmlAttr(header, "rowSpan") ?? "1", 10);
   const hMerge = isBoolAttrTrue(header, "hMerge");
   const vMerge = isBoolAttrTrue(header, "vMerge");
+  return {
+    ...(Number.isFinite(gridSpan) && gridSpan > 1 ? { colSpan: gridSpan } : {}),
+    ...(Number.isFinite(rowSpan) && rowSpan > 1 ? { rowSpan } : {}),
+    ...(hMerge ? { hMerge: true } : {}),
+    ...(vMerge ? { vMerge: true } : {}),
+  };
+}
+
+function parseTableCellMeta(
+  header: string,
+  body: string,
+  theme?: PptxThemeColors,
+): PptxRichTableCell {
+  const palette = theme ?? FALLBACK_THEME;
+  const content = parsePptxTableCellParagraphs(body, palette);
   const tcPrBlock = matchTagBlocks(body, "a:tcPr")[0];
   const tcPr = tcPrBlock?.body ?? "";
+  const insets = parsePptxTableCellMargins(tcPrBlock?.header ?? "");
   const directNodes = matchBalancedTags(tcPr, [
     "a:lnL",
     "a:lnR",
@@ -271,16 +277,17 @@ function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColor
   const firstBorder =
     borders?.left ?? borders?.right ?? borders?.top ?? borders?.bottom ?? undefined;
   return {
-    text,
+    text: content.text,
+    ...(content.paragraphs.length > 0
+      ? { paragraphs: content.paragraphs, runOverrides: content.runOverrides }
+      : {}),
+    ...(insets ? { insets } : {}),
     ...parseCellRunProps(body, theme),
     ...parseCellLayoutAttrs(tcPrBlock?.header ?? ""),
     ...(fillColor ? { fillColor } : {}),
     ...(firstBorder ? { borderColor: firstBorder.color, borderWidth: firstBorder.width } : {}),
     ...(borders ? { borders } : {}),
-    ...(Number.isFinite(gridSpan) && gridSpan > 1 ? { colSpan: gridSpan } : {}),
-    ...(Number.isFinite(rowSpan) && rowSpan > 1 ? { rowSpan } : {}),
-    ...(hMerge ? { hMerge: true } : {}),
-    ...(vMerge ? { vMerge: true } : {}),
+    ...parseCellMergeAttrs(header),
   };
 }
 
