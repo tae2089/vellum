@@ -226,7 +226,9 @@ export function expandHeaderFooterTemplate(
   return template
     .replaceAll("\uE000UPPERROMAN\uE001", formatPageNumber(pageNumber, "upperRoman"))
     .replaceAll("\uE000LOWERROMAN\uE001", formatPageNumber(pageNumber, "lowerRoman"))
-    .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, formatPageNumber(totalPages, pageNumberFormat))
+    .replaceAll("\uE000TOTALUPPERROMAN\uE001", formatPageNumber(totalPages, "upperRoman"))
+    .replaceAll("\uE000TOTALLOWERROMAN\uE001", formatPageNumber(totalPages, "lowerRoman"))
+    .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, formatPageNumber(totalPages))
     .replaceAll(DOCX_FIELD_PAGE_TOKEN, formatPageNumber(pageNumber, pageNumberFormat));
 }
 

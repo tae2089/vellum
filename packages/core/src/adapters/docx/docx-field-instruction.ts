@@ -4,7 +4,9 @@ export function classifyFieldInstr(instr: string): string | null {
   const name = /^\s*(NUMPAGES|PAGE|SECTIONPAGES|SECTION)\b/i.exec(instr)?.[1].toUpperCase();
   if (!name) return null;
   const roman = /\\\*\s*(ROMAN|roman)\b/.exec(instr)?.[1];
-  if (name === "PAGE" && roman)
-    return roman === "ROMAN" ? "\uE000UPPERROMAN\uE001" : "\uE000LOWERROMAN\uE001";
+  if ((name === "PAGE" || name === "NUMPAGES") && roman) {
+    const total = name === "NUMPAGES" ? "TOTAL" : "";
+    return `\uE000${total}${roman === "ROMAN" ? "UPPERROMAN" : "LOWERROMAN"}\uE001`;
+  }
   return `\uE000${name}\uE001`;
 }
