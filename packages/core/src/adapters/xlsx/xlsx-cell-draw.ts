@@ -18,6 +18,7 @@ import {
 import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
 import type { XlsxCell, XlsxCellBorders, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 import { drawUnderline } from "./xlsx-underline.js";
+import { visibleCell } from "./xlsx-view-value.js";
 
 /** Draws explicit XLSX cell borders (including double & diagonal) on top of grid lines (#670, #1586). */
 export function drawXlsxCellBorders(
@@ -312,7 +313,8 @@ function drawSingleCellFg(
   const key = `${r}:${c}`;
   if (layout.hiddenCells.has(key)) return;
   const cf = cfMap.get(key);
-  const cell = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
+  const source = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
+  const cell = visibleCell(sheet, source);
   const band = resolveXlsxBandStyle(sheet, r, c);
   if (!cell && !band?.borders && !cf?.borders) return;
   const merge = layout.mergeByOrigin.get(key);
