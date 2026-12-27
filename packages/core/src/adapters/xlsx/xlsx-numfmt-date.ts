@@ -1,3 +1,5 @@
+import { eraToken } from "./xlsx-locale.js";
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -72,7 +74,7 @@ function readDateWordToken(section: string, i: number): { token: DateToken; next
     };
   }
   const ch = section[i] ?? "";
-  if (/[ymdhsa]/i.test(ch)) {
+  if (/[ymdhsage]/i.test(ch)) {
     const lc = ch.toLowerCase();
     let j = i + 1;
     while (j < section.length && (section[j] ?? "").toLowerCase() === lc) j += 1;
@@ -299,6 +301,13 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     : Date.UTC(1900, 0, 1) + Math.round(((serial >= 60 ? serial - 1 : serial) - 1) * 86_400_000);
   const dt = new Date(epochMs);
   const tokens = tokenizeDateFormat(code);
+  const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
+  const japanese =
+    /\[\$-(?:0*411|ja-JP)\]/i.test(code) ||
+    tokens.some((t) => t.kind === "code" && t.lower.startsWith("g"));
+  for (const tok of tokens) {
+    if (tok.kind === "code" && korean && tok.lower === "am/pm") tok.lower = "오전/오후";
+  }
   const hasAmPm = tokens.some(
     (t) =>
       t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p" || t.lower === "오전/오후"),
@@ -307,7 +316,27 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     .map((tok, idx) =>
       tok.kind === "lit"
         ? tok.text
-        : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, dt),
+        : /^[eg]/.test(tok.lower)
+          ? eraToken(tok.lower, dt, japanese)
+          : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, dt),
     )
     .join("");
+}
+
+const DATE_FMT_IDS = new Set([
+  14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51,
+  52, 53, 54, 55, 56, 57, 58,
+]);
+
+export function isDateOrTimeFormat(
+  numFmtId: number,
+  stripped: string,
+  rawSection: string,
+): boolean {
+  if (DATE_FMT_IDS.has(numFmtId) || /^[^#0?%a-z]*g{0,3}e{1,4}(?![a-z])/i.test(stripped))
+    return true;
+  if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
+  if (/aaa|오전\/오후/i.test(stripped)) return true;
+  const noFracSec = stripped.replace(/\.0+/g, "");
+  return /[ymdhs]/i.test(noFracSec) && !/[#0?%e]/i.test(noFracSec);
 }
