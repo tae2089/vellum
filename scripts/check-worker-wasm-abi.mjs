@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
 /**
  * Dual-WASM Worker ABI contract (#1293).
@@ -236,43 +236,57 @@ export function probeCoreModule(mod) {
   return result;
 }
 
-function runWorkerProbe(wasmDir) {
-  const scriptUrl = import.meta.url;
+async function loadAndProbeInWorker(wasmDir) {
+  const pdfiumWasmBytes = readFileSync(resolve(wasmDir, "pdfium.wasm"));
+  const coreWasmBytes = readFileSync(resolve(wasmDir, "vellum_core.wasm"));
+  const pdfiumFactory = (await import(pathToFileURL(resolve(wasmDir, "pdfium.mjs")).href)).default;
+  const coreFactory = (await import(pathToFileURL(resolve(wasmDir, "vellum_core.mjs")).href))
+    .default;
+
+  const pdfium = await new Promise((res, rej) => {
+    const cfg = {
+      wasmBinary: pdfiumWasmBytes,
+      locateFile: (f) => resolve(wasmDir, f),
+      onRuntimeInitialized: () => res(cfg),
+      onAbort: (r) => rej(new Error(String(r))),
+    };
+    Promise.resolve(pdfiumFactory(cfg)).catch(rej);
+  });
+
+  const coreCompiled = await WebAssembly.compile(coreWasmBytes);
+  const core = await coreFactory({
+    locateFile: (f) => resolve(wasmDir, f),
+    instantiateWasm: (imports, receive) =>
+      receive(new WebAssembly.Instance(coreCompiled, imports), coreCompiled),
+  });
+
+  return {
+    pdfium: probePdfiumModule(pdfium),
+    core: probeCoreModule(core),
+  };
+}
+
+export function runWorkerProbe(wasmDir) {
   return new Promise((resolvePromise, rejectPromise) => {
-    const workerCode = `
-      import { parentPort, workerData } from "node:worker_threads";
-      import { pathToFileURL } from "node:url";
-      import { resolve } from "node:path";
-      const { probeCoreModule, probePdfiumModule } = await import(workerData.scriptUrl);
-      const pdfiumFactory = (await import(pathToFileURL(resolve(workerData.wasmDir, "pdfium.mjs")).href)).default;
-      const coreFactory = (await import(pathToFileURL(resolve(workerData.wasmDir, "vellum_core.mjs")).href)).default;
-      const pdfium = await new Promise((res, rej) => {
-        const cfg = {
-          locateFile: (f) => resolve(workerData.wasmDir, f),
-          onRuntimeInitialized: () => res(cfg),
-          onAbort: (r) => rej(new Error(String(r))),
-        };
-        Promise.resolve(pdfiumFactory(cfg)).catch(rej);
-      });
-      const core = await coreFactory({
-        locateFile: (f) => resolve(workerData.wasmDir, f),
-      });
-      parentPort.postMessage({
-        pdfium: probePdfiumModule(pdfium),
-        core: probeCoreModule(core),
-      });
-    `;
-    const worker = new Worker(workerCode, {
-      eval: true,
-      workerData: { wasmDir, scriptUrl },
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { wasmDir, vellumAbiProbe: true },
     });
+    let settled = false;
     worker.once("message", (msg) => {
+      settled = true;
       void worker.terminate();
-      resolvePromise(msg);
+      if (msg?.error) rejectPromise(new Error(msg.error));
+      else resolvePromise(msg);
     });
     worker.once("error", (err) => {
+      settled = true;
       void worker.terminate();
       rejectPromise(err);
+    });
+    worker.once("exit", (code) => {
+      if (!settled && code !== 0) {
+        rejectPromise(new Error(`ABI probe worker exited with code ${code}`));
+      }
     });
   });
 }
@@ -351,7 +365,17 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (!isMainThread && workerData?.vellumAbiProbe === true && parentPort) {
+  loadAndProbeInWorker(workerData.wasmDir)
+    .then((result) => parentPort?.postMessage(result))
+    .catch((err) =>
+      parentPort?.postMessage({ error: err instanceof Error ? err.message : String(err) }),
+    );
+} else if (
+  isMainThread &&
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   main().catch((err) => {
     console.error(`[worker-wasm-abi] FAIL: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
