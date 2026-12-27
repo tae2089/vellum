@@ -3,6 +3,7 @@ import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { isSafeExternalUrl } from "./docx-link-target.js";
 import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
+import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import type {
@@ -13,7 +14,6 @@ import type {
   DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
-
 export function pushLineArtifacts(
   page: DocxLayoutPage,
   line: LayoutLine,
@@ -65,7 +65,6 @@ export function pushLineArtifacts(
   }
   return `${sep}${parts.join("")}`;
 }
-
 /** Resolves contextual spacing suppression and keep-lines/keep-next overflow requirement (#1699, #1700). */
 export function resolveParaFlowMetrics(
   block: DocxParagraph,
@@ -211,7 +210,10 @@ function buildDocxLayoutLine(
   const runs = tabbed
     ? entry.runs
     : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
-  const width = para.align === "justify" && !isLast ? Math.max(entry.width, availW) : entry.width;
+  const width =
+    (para.align === "justify" && !isLast) || para.align === "distribute"
+      ? Math.max(entry.width, availW)
+      : entry.width;
   const marker =
     idx === 0 && para.listMarker
       ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
@@ -235,10 +237,13 @@ export function layoutParagraphIntoLines(
   y: number,
   maxWidth: number,
 ): { lines: LayoutLine[]; totalHeight: number } {
+  const { bars, tabs, runs } = positionTabs(para, maxWidth);
   if (para.runs.length === 0 && !para.listMarker) {
     const emptyHeight = computeDocxLineHeight(para.defaultFontSize ?? 11, para.lineSpacing);
     return {
-      lines: [{ x, y, width: 0, height: emptyHeight, align: para.align, runs: [] }],
+      lines: [
+        { x, y, width: 0, height: emptyHeight, align: para.align, runs: [], barOffsets: bars },
+      ],
       totalHeight: emptyHeight,
     };
   }
@@ -262,10 +267,10 @@ export function layoutParagraphIntoLines(
   const restWidth = Math.max(40, maxWidth - baseIndent - rightIndent);
   const firstWidth = Math.max(40, maxWidth - firstIndent - rightIndent);
   const tabbed =
-    para.tabs && para.tabs.length > 0
+    tabs.length || runs !== para.runs
       ? layoutTabbedParagraphLines(
-          para.runs,
-          para.tabs,
+          runs,
+          tabs,
           firstIndent,
           baseIndent,
           firstWidth,
@@ -295,6 +300,7 @@ export function layoutParagraphIntoLines(
     );
     curY += entry.height;
   });
+  if (bars.length) for (const line of lines) line.barOffsets = bars.map((pos) => pos + x - line.x);
   return { lines, totalHeight: curY - y };
 }
 

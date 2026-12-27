@@ -2,7 +2,7 @@ import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
 import type { DocxAnchor } from "./docx-anchor.js";
 
-export type DocxAlign = "left" | "center" | "right" | "justify";
+export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
 export interface DocxBorderEdge {
   color: string;
@@ -28,9 +28,13 @@ export interface DocxRunStyle {
   underlineColor?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   shading?: string;
   charSpacingPt?: number;
   charScalePct?: number;
+  fitWidthPt?: number;
   positionPt?: number;
   textBorder?: DocxBorderEdge;
   fontSize: number;
@@ -43,6 +47,7 @@ export interface DocxRunStyle {
 }
 
 export interface DocxTabStop {
+  bar?: boolean;
   posPt: number;
   align: "left" | "center" | "right" | "decimal";
   leader?: "none" | "dot" | "hyphen" | "underscore";
@@ -51,6 +56,8 @@ export interface DocxTabStop {
 import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
 
 export interface DocxRun {
+  positionTab?: Omit<DocxTabStop, "posPt"> & { indent: boolean };
+  resolvedTab?: DocxTabStop;
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
@@ -229,6 +236,12 @@ export interface DocxComment {
 }
 
 export interface DocxPageSetup {
+  lineNumbering?: {
+    countBy: number;
+    start: number;
+    distance: number;
+    restart: "newSection" | "newPage" | "continuous";
+  };
   widthPt: number;
   heightPt: number;
   marginTop: number;
@@ -264,6 +277,9 @@ export interface DocxStyleDef {
   shading?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   charSpacingPt?: number;
   charScalePct?: number;
   positionPt?: number;

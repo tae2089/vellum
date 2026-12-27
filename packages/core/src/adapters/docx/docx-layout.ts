@@ -13,7 +13,9 @@ import {
   resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
+import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
@@ -159,6 +161,7 @@ function emitLaidLines(
   let outlineRecorded = false;
   for (const line of lines) {
     if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+    rememberStyle(st.current, block);
     if (block.headingLevel !== null && !outlineRecorded) {
       st.outline.push({
         title: block.runs.map((r) => r.text).join(""),
@@ -362,11 +365,13 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
 
   st.balance.finish(st);
   for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
+  assignLineNumbers(st.pages, doc.pageSetup);
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  indexPageFields(st.pages, doc);
   resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }

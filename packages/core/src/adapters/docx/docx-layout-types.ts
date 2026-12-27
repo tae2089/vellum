@@ -12,6 +12,7 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  barOffsets?: number[];
   bidi?: boolean;
   tableCell?: TextSpan["tableCell"];
   x: number;
@@ -22,6 +23,7 @@ export interface LayoutLine {
   runs: PositionedRun[];
   listMarker?: string;
   listMarkerOffset?: number;
+  lineNumber?: number;
   /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
   joinBefore?: "\n" | " " | "";
   /** True when this line belongs to a repeated `w:tblHeader` row (excluded from search/copy, #1219). */
@@ -83,6 +85,7 @@ export interface LayoutParagraphBox {
 }
 
 export interface DocxLayoutPage {
+  fields?: import("./docx-page-fields.js").Fields;
   pageIndex: number;
   sectionPageNumber?: number;
   displayPageNumber?: number;

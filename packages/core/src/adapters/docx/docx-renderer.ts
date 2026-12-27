@@ -7,7 +7,9 @@ import { paintPicture } from "../office-picture.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
+import { resolvePageFields } from "./docx-page-fields.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -43,6 +45,10 @@ function drawStyledLine(
   const baselineY = line.y + lineTextOffset(line) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  for (const offset of line.barOffsets ?? []) {
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(line.x + offset, line.y, 0.8, line.height);
+  }
   if (line.bidi) {
     ctx.direction = "rtl";
     ctx.textAlign = "left";
@@ -78,7 +84,7 @@ function drawStyledLine(
       ctx.fillText(rt.text, rx + run.width / 2, ry - rt.raise, run.width);
       ctx.restore();
     }
-    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
+    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink), run.text);
   }
   ctx.restore();
 }
@@ -86,7 +92,7 @@ function drawStyledLine(
 function drawHeaderFooterLines(
   ctx: CanvasRenderingContext2D,
   text: string,
-  align: "left" | "center" | "right" | "justify",
+  align: "left" | "center" | "right" | "justify" | "distribute",
   ps: DocxParsedDocument["pageSetup"],
   pageWidth: number,
   startY: number,
@@ -184,6 +190,8 @@ function drawHeaderFooter(
     secPageNo,
     ps.pageNumberFormat,
   );
+  header.text = resolvePageFields(header.text, page);
+  footer.text = resolvePageFields(footer.text, page);
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
   if (header.text) {
@@ -365,6 +373,7 @@ export async function renderDocxPageToCanvas(
   };
   drawImages(true);
   drawPageLayers(ctx, page, fontOptions);
+  drawLineNumbers(ctx, page, doc.pageSetup);
 
   if (page.footnoteDividerY !== undefined) {
     const ps = page.pageSetup ?? doc.pageSetup;

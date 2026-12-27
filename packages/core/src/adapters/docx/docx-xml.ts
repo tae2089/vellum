@@ -65,8 +65,9 @@ export function parseAlign(value: string | null, bidi = false): DocxAlign | unde
     case "right":
       return "right";
     case "both":
-    case "distribute":
       return "justify";
+    case "distribute":
+      return "distribute";
     case "start":
       return bidi ? "right" : "left";
     case "left":
@@ -127,6 +128,26 @@ function parsePageBordersXml(sectBody: string): DocxPageSetup["pageBorders"] | u
   };
 }
 
+function parseLineNumbers(sectBody: string): Partial<DocxPageSetup> {
+  const header = matchTagBlocks(sectBody, "w:lnNumType")[0]?.header;
+  if (!header) return {};
+  const attr = (key: string, fallback: number) => {
+    const val = Number.parseInt(getXmlAttr(header, `w:${key}`) ?? "", 10);
+    return Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+  };
+  const restart = getXmlAttr(header, "w:restart");
+  const countBy = attr("countBy", 1);
+  if (!countBy) return {};
+  return {
+    lineNumbering: {
+      start: attr("start", 1),
+      countBy,
+      distance: attr("distance", 180) / 20,
+      restart: restart === "continuous" || restart === "newSection" ? restart : "newPage",
+    },
+  };
+}
+
 function parseSectPrExtras(sectBody: string): Partial<DocxPageSetup> {
   const pgNumBlock = matchTagBlocks(sectBody, "w:pgNumType")[0];
   const pgStartRaw = pgNumBlock
@@ -176,6 +197,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
     ...(colsRaw > 1 && Number.isFinite(gap) && gap >= 0 ? { columnGap: gap / 20 } : {}),
     ...parseSectPrExtras(sectBody),
+    ...parseLineNumbers(sectBody),
     ...(sectionType ? { sectionType } : {}),
   };
 }
@@ -213,7 +235,12 @@ function parseSingleTabStop(header: string): DocxTabStop | null {
     rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
       ? rawLeader
       : "none";
-  return { posPt: rawPos / 20, align, ...(leader !== "none" ? { leader } : {}) };
+  return {
+    posPt: rawPos / 20,
+    align,
+    ...(val === "bar" ? { bar: true } : {}),
+    ...(leader !== "none" ? { leader } : {}),
+  };
 }
 
 export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {
@@ -260,8 +287,10 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
   const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
   const extra = applyExtraRunProps(rPrXml, styleDef);
+  const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
   return {
     ...extra,
+    ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: extra.underline ?? Boolean(styleDef?.underline),
@@ -275,4 +304,13 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
     ...(caps ? { caps: true } : {}),
     ...(smallCaps ? { smallCaps: true } : {}),
   };
+}
+
+/** Word outline levels are zero-based. Level 9 explicitly marks body text. */
+export function directHeadingLevel(pPr: string, fallback: number | null): number | null {
+  const level = getXmlAttr(matchTagBlocks(pPr, "w:outlineLvl")[0]?.header ?? "", "w:val");
+  if (level === null || !/^\d+$/.test(level)) return fallback;
+  const n = Number(level);
+  if (n === 9) return null;
+  return n < 9 ? n + 1 : fallback;
 }

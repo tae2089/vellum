@@ -44,6 +44,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
+  loadErrorTitle?: string;
   replyDrafts?: ReadonlyMap<string, string>;
   onDismissLoadError?: () => void;
   onReplyDraftChange?: (parentId: string, value: string) => void;
@@ -139,6 +140,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     passwordModalOpen: host.passwordModalOpen,
     passwordError: host.passwordError,
     loadErrorNotice: host.loadErrorNotice,
+    loadErrorTitle: host.loadErrorTitle,
     replyDrafts: host.replyDrafts,
     onDismissLoadError: host.onDismissLoadError,
     onReplyDraftChange: host.onReplyDraftChange,
@@ -327,6 +329,7 @@ export function buildViewerPropsFromState(
     passwordModalOpen: boolean;
     passwordError: string;
     loadErrorNotice?: string | null;
+    loadErrorTitle?: string;
     replyDrafts?: ReadonlyMap<string, string>;
     onDismissLoadError?: () => void;
     onReplyDraftChange?: (parentId: string, value: string) => void;
