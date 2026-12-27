@@ -209,7 +209,10 @@ function buildDocxLayoutLine(
   const runs = tabbed
     ? entry.runs
     : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
-  const width = para.align === "justify" && !isLast ? Math.max(entry.width, availW) : entry.width;
+  const width =
+    (para.align === "justify" && !isLast) || para.align === "distribute"
+      ? Math.max(entry.width, availW)
+      : entry.width;
   const marker =
     idx === 0 && para.listMarker
       ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }

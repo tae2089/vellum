@@ -64,8 +64,9 @@ export function parseAlign(value: string | null): DocxAlign | undefined {
     case "end":
       return "right";
     case "both":
-    case "distribute":
       return "justify";
+    case "distribute":
+      return "distribute";
     case "left":
     case "start":
       return "left";
@@ -256,8 +257,10 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
   const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
   const extra = applyExtraRunProps(rPrXml, styleDef);
+  const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
   return {
     ...extra,
+    ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: extra.underline ?? Boolean(styleDef?.underline),

@@ -67,7 +67,7 @@ function drawStyledLine(
 function drawHeaderFooterLines(
   ctx: CanvasRenderingContext2D,
   text: string,
-  align: "left" | "center" | "right" | "justify",
+  align: "left" | "center" | "right" | "justify" | "distribute",
   ps: DocxParsedDocument["pageSetup"],
   pageWidth: number,
   startY: number,
