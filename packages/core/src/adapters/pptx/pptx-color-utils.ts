@@ -1,3 +1,4 @@
+import { parseScrgbChannels } from "./pptx-shape/linear-color.js";
 import type { PptxPatternFill } from "./pptx-types.js";
 
 /** OOXML DrawingML `ST_PresetColorVal` mapping (lowercase keys) (#1668). */
@@ -246,17 +247,14 @@ export function resolveHslColor(
   return toHex(r, g, b);
 }
 
-/** Converts OOXML `<a:scrgbClr r="..." g="..." b="..."/>` (1/1000% units) to `#rrggbb` (#1668). */
+/** Converts linear scRGB to an sRGB hex color. */
 export function resolveScrgbColor(
-  rRaw: string | null,
-  gRaw: string | null,
-  bRaw: string | null,
+  r: string | null,
+  g: string | null,
+  b: string | null,
 ): string | null {
-  const r = rRaw !== null ? Number.parseFloat(rRaw) : Number.NaN;
-  const g = gRaw !== null ? Number.parseFloat(gRaw) : Number.NaN;
-  const b = bRaw !== null ? Number.parseFloat(bRaw) : Number.NaN;
-  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
-  return toHex(clamp01(r / 100000), clamp01(g / 100000), clamp01(b / 100000));
+  const rgb = parseScrgbChannels(r, g, b);
+  return rgb ? toHex(...rgb) : null;
 }
 
 function parseColorRgba(color: string): [number, number, number, number] {
