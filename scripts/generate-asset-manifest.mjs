@@ -14,7 +14,7 @@ export const REQUIRED_WASM_MANIFEST_PATHS = Object.freeze([
   "wasm/rhwp_bg.wasm",
 ]);
 
-export function buildAssetManifest(wasmDir, sdkVersion = "0.2.0") {
+export function buildAssetManifest(wasmDir, sdkVersion = "0.3.0") {
   if (!existsSync(wasmDir)) return { schemaVersion: 1, sdkVersion, assets: [] };
   const files = readdirSync(wasmDir)
     .filter((f) => !f.startsWith(".") && /\.(wasm|js|mjs)$/.test(f))
@@ -85,7 +85,7 @@ function runCli(argv) {
     console.error("[asset-manifest] Missing WASM asset directory.");
     process.exit(1);
   }
-  const manifest = buildAssetManifest(wasmDir, pkg.version ?? "0.2.0");
+  const manifest = buildAssetManifest(wasmDir, pkg.version ?? "0.3.0");
   const errors = validateAssetManifest(manifest);
   if (errors.length > 0) {
     console.error(`[asset-manifest] FAILED with ${errors.length} error(s):`);

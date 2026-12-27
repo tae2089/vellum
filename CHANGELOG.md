@@ -4,11 +4,20 @@ All notable changes to **Vellum** will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Breaking changes
 
 - React and Vue Viewer callbacks now receive the original CustomEvent. Use `event.detail.page` for page changes and `event.detail` for loaded document information. Error and diagnostic handlers follow the same rule. See the [migration guide](docs/wrapper-migration.md).
 - The generated Viewer and Workspace handles share the web components’ methods, including optional load arguments. Wrapper subscriptions end immediately on removal. Capture results before unmounting.
 - Angular 21/22 and Svelte 5.40+ now have Viewer and Workspace packages. The [component reference](docs/viewer-reference.md) covers all four frameworks.
+
+### Fixed
+
+- Protect unsaved edits during file replacement. Saving keeps the current document open until the user selects the next file again.
+- Preserve edited annotations during page extraction, keep imported marks out of undo history, and restore watermark settings and image signatures when reopening new saves.
+- Keep checkbox marks and Korean form text visible after flattening. Rasterized lines may no longer support search or copying.
+- Improve comment threads, multiline editing, validation, localization, mobile toolbar scrolling and zoom limits (#2258–#2270).
 
 ### Added
 
