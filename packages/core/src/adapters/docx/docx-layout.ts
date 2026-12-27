@@ -2,6 +2,7 @@ import type { OutlineItem } from "../../types.js";
 import { anchoredImage } from "./docx-anchor.js";
 import { resolveBookmarks } from "./docx-bookmarks.js";
 import { ColumnBalance, columnGeometry } from "./docx-columns.js";
+import { FootnoteSpace } from "./docx-footnote-space.js";
 import { addPictureLinks } from "./docx-inline.js";
 import {
   applyPageVerticalAlign,
@@ -21,7 +22,6 @@ import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-flo
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxChartBlock,
-  DocxFootnote,
   DocxImageBlock,
   DocxPageSetup,
   DocxParagraph,
@@ -55,6 +55,7 @@ export interface LayoutState {
   columnIndex: number;
   columnGap: number;
   columnWidth: number;
+  noteSpace: FootnoteSpace;
   bottomLimit: number;
   sectionTopY: number;
   sectionMaxY: number;
@@ -91,6 +92,8 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, st.pageSetup);
   st.current.sectionPageNumber = st.sectionPageNumber;
   st.current.displayPageNumber = st.displayPageNumber;
+  st.noteSpace.reset();
+  st.bottomLimit = st.heightPt - st.pageSetup.marginBottom;
   st.curTexts = [];
   st.textCursor.value = 0;
   st.pages.push(st.current);
@@ -157,7 +160,7 @@ function emitLaidLines(
 ): void {
   let outlineRecorded = false;
   for (const line of lines) {
-    if (st.y + line.height > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
+    st.noteSpace.fitLine(st, line, () => advanceFlow(st));
     rememberStyle(st.current, block);
     if (block.headingLevel !== null && !outlineRecorded) {
       st.outline.push({
@@ -231,19 +234,6 @@ function layoutParagraphBlock(
   st.y += effAfter;
 }
 
-function appendNotes(st: LayoutState, footnotes: DocxFootnote[], endnotes: DocxFootnote[]): void {
-  layoutDocxFootnotesAndEndnotes(
-    st.pages,
-    st.textBuffers,
-    st.pageSetup,
-    footnotes,
-    endnotes,
-    st.textCursor,
-    st.linkCounter,
-    pushLineArtifacts,
-  );
-}
-
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.balance.finish(st);
   recordMaxY(st);
@@ -257,7 +247,7 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.marginLeft = next.marginLeft;
   st.contentWidth = contentWidth;
   Object.assign(st, columnGeometry(next, contentWidth));
-  st.bottomLimit = next.heightPt - next.marginBottom;
+  st.bottomLimit = next.heightPt - next.marginBottom - st.noteSpace.reserved;
   st.columnIndex = 0;
   if (!brk.continuous || !sameSize) {
     const nextParity = st.pages.length + 1;
@@ -295,7 +285,9 @@ function dispatchDocxBlock(
       getStartX: () => columnLeft(st),
       contentWidth: st.columnWidth,
       marginTop: st.marginTop,
-      bottomLimit: st.bottomLimit,
+      get bottomLimit() {
+        return st.bottomLimit;
+      },
       getY: () => st.y,
       setY: (y) => {
         st.y = y;
@@ -346,6 +338,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     ...columnGeometry(doc.pageSetup, contentWidth),
     columnIndex: 0,
     balance: new ColumnBalance(),
+    noteSpace: new FootnoteSpace(doc.footnotes ?? []),
     bottomLimit: heightPt - marginBottom,
     sectionTopY: marginTop,
     sectionMaxY: marginTop,
@@ -363,7 +356,16 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   st.balance.finish(st);
   for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
   assignLineNumbers(st.pages, doc.pageSetup);
-  appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
+  layoutDocxFootnotesAndEndnotes(
+    st.pages,
+    st.textBuffers,
+    st.pageSetup,
+    doc.footnotes ?? [],
+    doc.endnotes ?? [],
+    st.textCursor,
+    st.linkCounter,
+    pushLineArtifacts,
+  );
   for (let i = 0; i < st.pages.length; i++) {
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
