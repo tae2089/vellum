@@ -16,9 +16,16 @@ import {
   type TiffPageDescriptor,
 } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
+import { resolveTiffDisplaySize } from "./tiff-resolution.js";
 import { decodeTiffRgbaAsync, decodeTiffRgbaSync } from "./tiff-tiles.js";
 
-export { applyTiffOrientationRgba, isTiffMagic, parseTiffIfdDescriptors, type TiffPageDescriptor };
+export {
+  applyTiffOrientationRgba,
+  isTiffMagic,
+  parseTiffIfdDescriptors,
+  resolveTiffDisplaySize,
+  type TiffPageDescriptor,
+};
 
 export const MAX_TIFF_CACHE_PAGES = 16;
 
@@ -105,11 +112,11 @@ export class TiffDocumentAdapter implements DocumentAdapter {
       mimeType: source.mimeType || "image/tiff",
       pageCount: descriptors.length,
       pages: descriptors.map((p, idx) => {
-        const swap = p.orientation >= 5 && p.orientation <= 8;
+        const display = resolveTiffDisplaySize(p);
         return {
           pageIndex: idx,
-          width: swap ? p.height : p.width,
-          height: swap ? p.width : p.height,
+          width: display.width,
+          height: display.height,
           rotation: 0,
         };
       }),
@@ -140,7 +147,13 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     if (cached) {
       this.pageCache.delete(pageIndex);
       this.pageCache.set(pageIndex, cached);
-      return { width: page.width, height: page.height, rgba: cached };
+      // Cached buffers hold orientation-applied pixel dimensions (not DPI-scaled page size).
+      const swap = desc.orientation >= 5 && desc.orientation <= 8;
+      return {
+        width: swap ? desc.height : desc.width,
+        height: swap ? desc.width : desc.height,
+        rgba: cached,
+      };
     }
     const decoded = await decodeTiffPageDescriptorAsync(this.sourceBytes, desc);
     if (desc !== this.descriptors[pageIndex]) return decoded;
@@ -161,10 +174,11 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     const render = Symbol();
     this.renders.set(canvas, render);
     if (desc?.unsupportedReason) {
+      const display = resolveTiffDisplaySize(desc);
       const dpr =
         options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-      const cssW = Math.max(1, Math.round(desc.width * options.scale));
-      const cssH = Math.max(1, Math.round(desc.height * options.scale));
+      const cssW = Math.max(1, Math.round(display.width * options.scale));
+      const cssH = Math.max(1, Math.round(display.height * options.scale));
       canvas.style.width = `${cssW}px`;
       canvas.style.height = `${cssH}px`;
       canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -186,12 +200,15 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     }
     const page = await this.getOrDecodePageRgba(pageIndex);
     if (desc !== this.descriptors[pageIndex] || this.renders.get(canvas) !== render) return;
+    const display = desc
+      ? resolveTiffDisplaySize(desc)
+      : { width: page.width, height: page.height };
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
     const swap = rotation === 90 || rotation === 270;
-    const cssW = Math.max(1, Math.round((swap ? page.height : page.width) * options.scale));
-    const cssH = Math.max(1, Math.round((swap ? page.width : page.height) * options.scale));
+    const cssW = Math.max(1, Math.round((swap ? display.height : display.width) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? display.width : display.height) * options.scale));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -211,8 +228,8 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
-    const drawW = page.width * options.scale * dpr;
-    const drawH = page.height * options.scale * dpr;
+    const drawW = display.width * options.scale * dpr;
+    const drawH = display.height * options.scale * dpr;
     ctx.drawImage(temp, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
   }
