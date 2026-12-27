@@ -1,5 +1,5 @@
 import { VellumError } from "./errors.js";
-import { buildClassicTrailer, readIncrementalSource } from "./pdf-classic-xref.js";
+import { buildClassicTrailer } from "./pdf-classic-xref.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { decodePdfStringBytes } from "./pdf-dict-strip.js";
 import { editDictionary, updateDictionary } from "./pdf-edit-array.js";
@@ -16,14 +16,24 @@ import {
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
-import { resolveOrderedPages } from "./searchable-pdf-writer.js";
+import {
+  DEFAULT_SIGNER_TIMEOUT_MS,
+  runWithAbortAndTimeout,
+  validateDerSignatureBytes,
+} from "./pdf-signing-guards.js";
+import { assertDocumentStatePreserved, capturePdfDocumentState } from "./pdf-signing-integrity.js";
 
 const DEFAULT_PLACEHOLDER_BYTES = 4096;
 const BYTE_RANGE_SLOT = "[0000000000 0000000000 0000000000 0000000000]";
 
+export interface ExternalSignerContext {
+  signal?: AbortSignal;
+}
+
 export type ExternalPdfSigner = (
   digestSha256: Uint8Array,
   signedBytes: Uint8Array,
+  context?: ExternalSignerContext,
 ) => Promise<Uint8Array> | Uint8Array;
 
 export interface PdfSignOptions {
@@ -35,6 +45,10 @@ export interface PdfSignOptions {
   pageIndex?: number;
   rect?: [number, number, number, number];
   placeholderBytes?: number;
+  /** Optional timeout (ms) for externalSigner before failing (default: 30000). */
+  signerTimeoutMs?: number;
+  /** Optional AbortSignal to cancel external signing. */
+  signal?: AbortSignal;
   /** Callback (e.g., KMS/HSM/WebCrypto PKCS#7 builder) returning DER-encoded CMS signature bytes. */
   externalSigner: ExternalPdfSigner;
 }
@@ -72,25 +86,6 @@ function encodePdfTextString(value: string): string {
 
 function formatPdfDate(date: Date): string {
   return `D:${date.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
-}
-
-function findTargetPageObject(
-  objects: ReturnType<typeof parseIndirectObjects>,
-  rootObjNum: number,
-  pageIndex: number,
-): ReturnType<typeof parseIndirectObjects>[number] | null {
-  const objMap = new Map<number, string>();
-  for (const obj of objects) {
-    const sp = splitObjectStream(obj.bodyBytes);
-    objMap.set(
-      obj.objectNumber,
-      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
-    );
-  }
-  const ordered = resolveOrderedPages(rootObjNum, objMap);
-  const chosen = ordered[pageIndex] ?? ordered[0];
-  if (!chosen) return null;
-  return objects.find((o) => o.objectNumber === chosen.objNum) ?? null;
 }
 
 function collectUsedFieldNames(objects: ReturnType<typeof parseIndirectObjects>): Set<string> {
@@ -144,6 +139,9 @@ function validateSignInput(pdfBytes: Uint8Array, options: PdfSignOptions): void 
       "signPdfBytes cannot incrementally update an encrypted PDF; decrypt the document first.",
     );
   }
+  if (options.signal?.aborted) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "Signing was aborted before starting.");
+  }
 }
 
 function buildSignatureDict(options: PdfSignOptions, placeholderHex: string): string {
@@ -159,18 +157,6 @@ function buildSignatureDict(options: PdfSignOptions, placeholderHex: string): st
   if (options.reason) sigMeta.push(`/Reason ${encodePdfTextString(options.reason)}`);
   if (options.location) sigMeta.push(`/Location ${encodePdfTextString(options.location)}`);
   return `<< ${sigMeta.join(" ")} >>`;
-}
-
-function buildObjDictMap(objects: ReturnType<typeof parseIndirectObjects>): Map<number, string> {
-  const objMap = new Map<number, string>();
-  for (const obj of objects) {
-    const sp = splitObjectStream(obj.bodyBytes);
-    objMap.set(
-      obj.objectNumber,
-      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
-    );
-  }
-  return objMap;
 }
 
 function appendSignatureStructureObjects(
@@ -239,20 +225,28 @@ export async function signPdfBytes(
   options: PdfSignOptions,
 ): Promise<PdfSignResult> {
   validateSignInput(pdfBytes, options);
-  const { objects, rootObjNum, generations, fields, trailer, size } =
-    readIncrementalSource(pdfBytes);
-  if (objects.length === 0 || !fields.has("Root")) {
-    throw new VellumError("UNSUPPORTED_FORMAT", "Cannot sign PDF without valid catalog root.");
+  const before = capturePdfDocumentState(pdfBytes);
+  const { objects, generations, trailer, size } = before.source;
+  const rootObjNum = before.rootObjNum;
+  const targetPageIdx = options.pageIndex ?? 0;
+  if (targetPageIdx < 0 || targetPageIdx >= before.pageCount) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Cannot sign PDF: pageIndex ${targetPageIdx} is out of range (0..${Math.max(0, before.pageCount - 1)}).`,
+    );
   }
+  const targetPage = before.pages[targetPageIdx];
+  const pageObj = targetPage
+    ? objects.find((o) => o.objectNumber === targetPage.objNum)
+    : undefined;
   const catalogObj = objects.find((o) => o.objectNumber === rootObjNum);
-  const pageObj = findTargetPageObject(objects, rootObjNum, options.pageIndex ?? 0);
   if (!catalogObj || !pageObj) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot sign PDF: catalog or target page is not directly accessible (compressed /ObjStm).",
     );
   }
-  const objMap = buildObjDictMap(objects);
+  const objMap = before.objMap;
   let nextObjNum = size;
   const allocObj = () => nextObjNum++;
   const sigObjNum = allocObj();
@@ -343,19 +337,16 @@ export async function signPdfBytes(
     out.subarray(br[2], br[2] + br[3]),
   ]);
   const digest = sha256Bytes(signedBytes);
-  const rawSig = await options.externalSigner(digest, signedBytes);
-  if (!(rawSig instanceof Uint8Array) || rawSig.length === 0) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "externalSigner returned empty signature bytes.",
-    );
-  }
-  if (rawSig.length > placeholderBytes) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Signature length (${rawSig.length}) exceeds placeholderBytes (${placeholderBytes}).`,
-    );
-  }
+  const rawSig = await runWithAbortAndTimeout(
+    (signal) => options.externalSigner(digest, signedBytes, { signal }),
+    {
+      timeoutMs: options.signerTimeoutMs ?? DEFAULT_SIGNER_TIMEOUT_MS,
+      signal: options.signal,
+      label: "externalSigner",
+      errorCode: "PAGE_OPERATION_FAILED",
+    },
+  );
+  validateDerSignatureBytes(rawSig, "externalSigner", placeholderBytes);
   writeAsciiAt(
     out,
     contentsOpenIdx + 1,
@@ -363,6 +354,11 @@ export async function signPdfBytes(
       .toUpperCase()
       .padEnd(placeholderBytes * 2, "0"),
   );
+  const after = capturePdfDocumentState(
+    out,
+    before.strictXref ? undefined : before.source.trailer.prevXref,
+  );
+  assertDocumentStatePreserved(before, after, pdfBytes, out, "signPdfBytes");
   return {
     bytes: out,
     byteRange: br,
