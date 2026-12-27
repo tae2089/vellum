@@ -11,6 +11,7 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  barOffsets?: number[];
   x: number;
   y: number;
   width: number;
