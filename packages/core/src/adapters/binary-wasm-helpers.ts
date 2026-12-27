@@ -220,6 +220,16 @@ function mapWasmDxfEntity(raw: Record<string, unknown>): DxfEntity | null {
       endParam: asNumber(raw.endParam, Math.PI * 2),
     };
   }
+  if (kind === "hatch" && Array.isArray(raw.loops)) {
+    const loops = raw.loops
+      .filter((l): l is unknown[] => Array.isArray(l))
+      .map((l) =>
+        l
+          .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
+          .map((p) => ({ x: asNumber(p.x), y: asNumber(p.y) })),
+      );
+    return { kind: "hatch", ...meta, loops, solid: Boolean(raw.solid) };
+  }
   if (kind === "lwpolyline" && Array.isArray(raw.points)) {
     const points = raw.points
       .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)

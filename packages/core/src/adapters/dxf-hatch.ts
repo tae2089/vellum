@@ -1,7 +1,26 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
 import { buildEntityMeta } from "./dxf-entity-build.js";
+import {
+  buildHatchFillLines,
+  HATCH_COORD_LIMIT_WARNING,
+  hasValidHatchCoords,
+  isValidHatchArcParams,
+  MAX_DXF_HATCH_COORD,
+  MAX_DXF_HATCH_FILL_ITERATIONS,
+  MAX_DXF_HATCH_FILL_LINES,
+  pushHatchWarningOnce,
+  scanHatchFillLines,
+} from "./dxf-hatch-fill.js";
 import type { DxfEntity, DxfPoint } from "./dxf-parser.js";
 import { type DxfCursor, type EntityFields, nextDxfPair } from "./dxf-scanner.js";
+
+export {
+  buildHatchFillLines,
+  MAX_DXF_HATCH_COORD,
+  MAX_DXF_HATCH_FILL_ITERATIONS,
+  MAX_DXF_HATCH_FILL_LINES,
+  scanHatchFillLines,
+};
 
 function applyCommonMeta(header: EntityFields, code: number, raw: string): boolean {
   if (code === 8 && !header.layer) {
@@ -27,75 +46,6 @@ function applyCommonMeta(header: EntityFields, code: number, raw: string): boole
   return false;
 }
 
-function scanlineIntersectionsX(rot: readonly DxfPoint[], y: number): number[] {
-  const xs: number[] = [];
-  for (let i = 0; i < rot.length; i++) {
-    const a = rot[i];
-    const b = rot[(i + 1) % rot.length];
-    if (!a || !b || a.y === b.y) continue;
-    if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
-      xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
-    }
-  }
-  return xs;
-}
-
-function rotatedBounds(rotLoops: readonly (readonly DxfPoint[])[]) {
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  for (const rot of rotLoops) {
-    for (const p of rot) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-  }
-  return { minX, maxX, minY, maxY };
-}
-
-function buildHatchFillLines(
-  loops: readonly (readonly DxfPoint[])[],
-  angleDeg: number,
-  spacing: number,
-  meta: { layer?: string; colorIndex?: number },
-): DxfEntity[] {
-  const valid = loops.filter((l) => l.length >= 3);
-  if (valid.length === 0) return [];
-  const rad = (-angleDeg * Math.PI) / 180;
-  const c = Math.cos(rad);
-  const s = Math.sin(rad);
-  const rotLoops = valid.map((loop) =>
-    loop.map((p) => ({ x: p.x * c - p.y * s, y: p.x * s + p.y * c })),
-  );
-  const b = rotatedBounds(rotLoops);
-  const step = Math.max(spacing, Math.max(b.maxX - b.minX, b.maxY - b.minY, 1) / 24);
-  const out: DxfEntity[] = [];
-  const ic = Math.cos(-rad);
-  const is = Math.sin(-rad);
-  for (let y = b.minY + step * 0.5; y < b.maxY && out.length < 64; y += step) {
-    // Combine outer and inner hole loops under even-odd rule so holes stay unfilled (#831).
-    const xs: number[] = [];
-    for (const rot of rotLoops) xs.push(...scanlineIntersectionsX(rot, y));
-    xs.sort((u, v) => u - v);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      const x1 = xs[k] ?? 0;
-      const x2 = xs[k + 1] ?? 0;
-      out.push({
-        kind: "line",
-        x1: x1 * ic - y * is,
-        y1: x1 * is + y * ic,
-        x2: x2 * ic - y * is,
-        y2: x2 * is + y * ic,
-        ...meta,
-      });
-    }
-  }
-  return out;
-}
-
 interface HatchLoop {
   points: DxfPoint[];
   isOuter: boolean;
@@ -114,29 +64,46 @@ interface HatchScan {
   arcRadius: number | null;
   arcStartDeg: number;
   arcEndDeg: number;
+  arcCcw: boolean;
+  hasArcEnd: boolean;
   angleDeg: number;
   scale: number;
+  patternName: string;
+  solidFlag: number;
+  hasSolidFlag: boolean;
   warnings: string[];
   inSeedSection: boolean;
 }
 
-function flushArcEdge(state: HatchScan): void {
-  if (state.px === null || state.py === null || state.arcRadius === null || state.arcRadius <= 0) {
-    return;
-  }
-  const cx = state.px;
-  const cy = state.py;
-  const r = state.arcRadius;
-  let sweep = state.arcEndDeg - state.arcStartDeg;
-  if (sweep <= 0) sweep += 360;
-  const steps = Math.max(12, Math.min(48, Math.round(sweep / 15)));
-  for (let i = 0; i <= steps; i++) {
-    const rad = ((state.arcStartDeg + (sweep * i) / steps) * Math.PI) / 180;
-    state.current.push({ x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r });
-  }
+function resetArcState(state: HatchScan): void {
   state.px = null;
   state.py = null;
   state.arcRadius = null;
+  state.arcStartDeg = 0;
+  state.arcEndDeg = 360;
+  state.arcCcw = true;
+  state.hasArcEnd = false;
+}
+
+function flushArcEdge(state: HatchScan): void {
+  const { px: cx, py: cy, arcRadius: r, arcStartDeg, arcEndDeg, arcCcw } = state;
+  resetArcState(state);
+  if (cx === null || cy === null || r === null || r <= 0) return;
+  if (!isValidHatchArcParams(cx, cy, r, arcStartDeg, arcEndDeg)) {
+    pushHatchWarningOnce(state.warnings, HATCH_COORD_LIMIT_WARNING);
+    return;
+  }
+  let sweep = arcEndDeg - arcStartDeg;
+  if (sweep <= 0) sweep += 360;
+  if (sweep > 360) sweep = 360;
+  const steps = Math.max(12, Math.min(48, Math.round(sweep / 15)));
+  // DXF clockwise arcs (code 73=0) store negated angles and sweep clockwise (#1651).
+  const start = arcCcw ? arcStartDeg : -arcStartDeg;
+  const dir = arcCcw ? 1 : -1;
+  for (let i = 0; i <= steps; i++) {
+    const rad = ((start + (dir * sweep * i) / steps) * Math.PI) / 180;
+    state.current.push({ x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r });
+  }
 }
 
 function flushHatchLoop(state: HatchScan): void {
@@ -156,19 +123,19 @@ function flushHatchLoop(state: HatchScan): void {
   state.expectedVerts = -1;
   state.edgeMode = false;
   state.edgeType = 0;
-  state.px = null;
-  state.py = null;
-  state.arcRadius = null;
+  resetArcState(state);
 }
 
 function applyHatchEdgeCode(state: HatchScan, code: number, v: number): boolean {
   if (code === 72 && state.edgeMode) {
     if (state.edgeType === 2) flushArcEdge(state);
     state.edgeType = v;
-    if (v === 3 || v === 4) state.warnings.push(`Unsupported DXF hatch edge type ${v}.`);
+    if (v === 3 || v === 4) {
+      pushHatchWarningOnce(state.warnings, `Unsupported DXF hatch edge type ${v}.`);
+    }
     return true;
   }
-  if (state.edgeType !== 2) return false;
+  if (!state.edgeMode || state.edgeType !== 2) return false;
   if (code === 40) {
     state.arcRadius = v;
     return true;
@@ -179,7 +146,12 @@ function applyHatchEdgeCode(state: HatchScan, code: number, v: number): boolean 
   }
   if (code === 51) {
     state.arcEndDeg = v;
-    flushArcEdge(state);
+    state.hasArcEnd = true;
+    return true;
+  }
+  if (code === 73) {
+    state.arcCcw = v !== 0;
+    if (state.hasArcEnd) flushArcEdge(state);
     return true;
   }
   return false;
@@ -188,6 +160,7 @@ function applyHatchEdgeCode(state: HatchScan, code: number, v: number): boolean 
 function applyHatchCoordCode(state: HatchScan, code: number, v: number): void {
   if (state.inSeedSection) return;
   if (code === 10) {
+    if (state.edgeMode && state.edgeType === 2 && state.hasArcEnd) flushArcEdge(state);
     state.px = v;
     return;
   }
@@ -204,7 +177,10 @@ function applyHatchCoordCode(state: HatchScan, code: number, v: number): void {
 }
 
 function applyHatchCode(state: HatchScan, code: number, v: number): void {
-  if (code === 92) {
+  if (code === 70) {
+    state.solidFlag = Math.trunc(v);
+    state.hasSolidFlag = true;
+  } else if (code === 92) {
     flushHatchLoop(state);
     state.pathFlags = v;
     state.edgeMode = (v & 2) === 0;
@@ -220,7 +196,7 @@ function applyHatchCode(state: HatchScan, code: number, v: number): void {
   else if (!applyHatchEdgeCode(state, code, v)) applyHatchCoordCode(state, code, v);
 }
 
-/** Reads a DXF `HATCH` entity boundary loops respecting vertex counts, arc edges, holes, and seed points (#735, #831). */
+/** Reads a DXF `HATCH` entity boundary loops, CW/CCW arcs, solid fills, and bounded scanlines (#735, #831, #1512, #1651, #1652). */
 export function readHatchEntity(
   cursor: DxfCursor,
   header: EntityFields,
@@ -239,8 +215,13 @@ export function readHatchEntity(
     arcRadius: null,
     arcStartDeg: 0,
     arcEndDeg: 360,
+    arcCcw: true,
+    hasArcEnd: false,
     angleDeg: 45,
     scale: 1,
+    patternName: "",
+    solidFlag: 0,
+    hasSolidFlag: false,
     warnings: [],
     inSeedSection: false,
   };
@@ -249,21 +230,38 @@ export function readHatchEntity(
       cursor.hasPeek = true;
       break;
     }
+    if (cursor.code === 2) {
+      state.patternName = cursor.value.trim().toUpperCase();
+      continue;
+    }
     if (applyCommonMeta(header, cursor.code, cursor.value)) continue;
     const v = Number.parseFloat(cursor.value);
     if (Number.isFinite(v)) applyHatchCode(state, cursor.code, v);
   }
   flushHatchLoop(state);
-  if (warningsOut && state.warnings.length > 0) warningsOut.push(...state.warnings);
 
   const meta = buildEntityMeta(header);
-  const out: DxfEntity[] = state.loops.map((loop) => ({
-    kind: "lwpolyline",
-    points: loop.points,
-    closed: true,
-    ...meta,
-  }));
-  const fillLoops = state.loops.map((l) => l.points);
-  out.push(...buildHatchFillLines(fillLoops, state.angleDeg, Math.max(4, state.scale * 6), meta));
+  const fillLoops = state.loops.map((l) => l.points).filter((pts) => pts.length >= 3);
+  const isSolid = state.hasSolidFlag ? state.solidFlag === 1 : state.patternName === "SOLID";
+  const out: DxfEntity[] = [];
+  if (fillLoops.length > 0 && !hasValidHatchCoords(fillLoops)) {
+    pushHatchWarningOnce(state.warnings, HATCH_COORD_LIMIT_WARNING);
+  } else if (isSolid && fillLoops.length > 0) {
+    out.push({ kind: "hatch", loops: fillLoops, solid: true, ...meta });
+  } else if (fillLoops.length > 0) {
+    out.push(
+      ...buildHatchFillLines(
+        fillLoops,
+        state.angleDeg,
+        Math.max(4, state.scale * 6),
+        meta,
+        state.warnings,
+      ),
+    );
+  }
+  for (const loop of state.loops) {
+    out.push({ kind: "lwpolyline", points: loop.points, closed: true, ...meta });
+  }
+  if (warningsOut && state.warnings.length > 0) warningsOut.push(...state.warnings);
   return out;
 }

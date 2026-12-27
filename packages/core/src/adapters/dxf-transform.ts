@@ -164,6 +164,13 @@ function transformEntity(
     const p2 = applyAffine(m, e.x2, e.y2);
     return withMeta({ kind: "line" as const, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
   }
+  if (e.kind === "hatch") {
+    return withMeta({
+      kind: "hatch" as const,
+      loops: e.loops.map((loop) => loop.map((p) => applyAffine(m, p.x, p.y))),
+      solid: e.solid,
+    });
+  }
   if (e.kind === "lwpolyline") {
     return withMeta({
       kind: "lwpolyline" as const,

@@ -160,7 +160,7 @@ impl EntityBuilder {
         }
     }
 
-    fn flush(&mut self) -> Vec<RawDxfItem> {
+    fn flush(&mut self, warnings: &mut Vec<String>) -> Vec<RawDxfItem> {
         let kind = std::mem::take(&mut self.kind);
         let layer = std::mem::take(&mut self.layer);
         let color_index = self.color_index;
@@ -174,12 +174,9 @@ impl EntityBuilder {
                     .collect();
             }
             "HATCH" => {
-                return self
-                    .hatch
-                    .flush()
-                    .into_iter()
-                    .map(RawDxfItem::Entity)
-                    .collect();
+                let (items, hatch_warnings) = self.hatch.flush();
+                warnings.extend(hatch_warnings);
+                return items.into_iter().map(RawDxfItem::Entity).collect();
             }
             "LINE" => DxfStreamEntity::Line {
                 layer,
@@ -263,8 +260,9 @@ fn push_flushed(
     section: &Section,
     cur_block: &mut Option<(String, DxfBlockDef)>,
     raw_entities: &mut Vec<RawDxfItem>,
+    warnings: &mut Vec<String>,
 ) {
-    let items = builder.flush();
+    let items = builder.flush(warnings);
     if items.is_empty() {
         return;
     }
@@ -285,6 +283,7 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
     let mut lines = input.lines();
     let mut blocks: BTreeMap<String, DxfBlockDef> = BTreeMap::new();
     let mut raw_entities: Vec<RawDxfItem> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     let mut cur_block: Option<(String, DxfBlockDef)> = None;
     let mut in_block_header = false;
     let mut section = if !input.contains("ENTITIES") && !input.contains("BLOCKS") {
@@ -312,7 +311,13 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
             continue;
         }
         if code == 0 {
-            push_flushed(&mut builder, &section, &mut cur_block, &mut raw_entities);
+            push_flushed(
+                &mut builder,
+                &section,
+                &mut cur_block,
+                &mut raw_entities,
+                &mut warnings,
+            );
             in_block_header = false;
             if val == "ENDSEC" || val == "EOF" {
                 if let Some((name, def)) = cur_block.take() {
@@ -347,7 +352,13 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
             builder.apply_pair(code, val);
         }
     }
-    push_flushed(&mut builder, &section, &mut cur_block, &mut raw_entities);
+    push_flushed(
+        &mut builder,
+        &section,
+        &mut cur_block,
+        &mut raw_entities,
+        &mut warnings,
+    );
 
     let (entities, truncated) = expand_insert_items(&raw_entities, &blocks);
     let layer_set: BTreeSet<String> = entities.iter().map(|e| e.layer().to_string()).collect();
@@ -355,5 +366,6 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
         entities,
         layers: layer_set.into_iter().collect(),
         truncated,
+        warnings,
     })
 }

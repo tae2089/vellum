@@ -66,6 +66,13 @@ export type DxfEntity =
       closed: boolean;
     }
   | {
+      kind: "hatch";
+      layer?: string;
+      colorIndex?: number;
+      loops: DxfPoint[][];
+      solid: boolean;
+    }
+  | {
       kind: "text";
       layer?: string;
       colorIndex?: number;
