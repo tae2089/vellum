@@ -3,11 +3,29 @@ import {
   FormBuilderController,
   type FormBuilderFieldType,
   type FormFieldDraft,
+  getMessages,
+  type VellumLocale,
   type VellumUiMessages,
   type XfaFieldItem,
 } from "@vellum/core";
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
+import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { formBuilderStyles } from "../styles/form-builder-styles.js";
+import {
+  type BuilderNotice,
+  type FormBuilderImportApplyResult,
+  type PendingDialogState,
+  runDeleteFieldConfirmation,
+  runImportJsonConfirmation,
+} from "./form-builder-dialogs.js";
+import { renderSelectedFieldEditor } from "./form-builder-editor.js";
+import {
+  areStringArraysEqual,
+  getListItemTabIndex,
+  handleFieldListKeydown,
+  nextFieldSequence,
+  parseOptionsText,
+} from "./form-builder-helpers.js";
 
 const FIELD_TYPES: readonly FormBuilderFieldType[] = [
   "text",
@@ -21,27 +39,39 @@ export class VellumFormBuilderElement extends LitElement {
   static properties = {
     selectedId: { state: true },
     drafts: { state: true },
+    layoutWarning: { state: true },
+    importNotice: { state: true },
     pageIndex: { type: Number },
+    locale: { type: String },
     xfaFields: { attribute: false },
     messages: { attribute: false },
   };
 
-  static styles = formBuilderStyles;
+  static styles = [actionConfirmationStyles, formBuilderStyles];
 
   readonly controller = new FormBuilderController();
   pageIndex = 0;
+  locale?: VellumLocale;
   selectedId: string | null = null;
   drafts: FormFieldDraft[] = [];
+  layoutWarning: string | null = null;
+  importNotice: BuilderNotice | null = null;
   xfaFields: XfaFieldItem[] = [];
   messages: VellumUiMessages = enMessages.ui;
+  pendingDialog: PendingDialogState | null = null;
   private nextSeq = 1;
   private unsubscribe: (() => void) | null = null;
+  private optionsDraftFieldId: string | null = null;
+  private optionsDraftText: string | null = null;
 
   private ensureSubscribed(): void {
     if (this.unsubscribe) return;
     this.drafts = this.controller.listFields();
     this.unsubscribe = this.controller.subscribe((list) => {
       this.drafts = list;
+      if (this.pendingDialog && !this.pendingDialog.isCurrent()) {
+        this.pendingDialog.controller.abort();
+      }
       this.dispatchEvent(
         new CustomEvent<FormFieldDraft[]>("vellum-form-builder-change", {
           detail: list,
@@ -63,37 +93,113 @@ export class VellumFormBuilderElement extends LitElement {
   }
 
   disconnectedCallback(): void {
+    this.pendingDialog?.controller.abort();
     super.disconnectedCallback();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }
 
-  addFieldOfType(type: FormBuilderFieldType): FormFieldDraft {
-    const existing = this.controller.listFields();
-    const existingIds = new Set(existing.map((f) => f.id));
-    let maxSeq = 0;
-    for (const f of existing) {
-      const m = /^field-(\d+)$/.exec(f.id);
-      if (m?.[1]) maxSeq = Math.max(maxSeq, Number.parseInt(m[1], 10));
+  clearOptionsDraft(): void {
+    this.optionsDraftFieldId = null;
+    this.optionsDraftText = null;
+  }
+
+  asAnchor(): HTMLElement {
+    return this;
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    if (changed.has("locale") && this.locale) {
+      const isInitialDefaultMessages =
+        changed.has("messages") &&
+        changed.get("messages") === undefined &&
+        this.messages === enMessages.ui;
+      if (!changed.has("messages") || isInitialDefaultMessages) {
+        this.messages = getMessages(this.locale).ui;
+      }
     }
-    let seq = Math.max(this.nextSeq, maxSeq + 1);
-    while (existingIds.has(`field-${seq}`)) seq += 1;
+    if (changed.has("pageIndex")) {
+      this.layoutWarning = null;
+    }
+    if (changed.has("selectedId") && this.optionsDraftFieldId !== this.selectedId) {
+      this.optionsDraftFieldId = null;
+      this.optionsDraftText = null;
+    }
+    const pending = this.pendingDialog;
+    if (
+      pending &&
+      (changed.has("selectedId") ||
+        changed.has("xfaFields") ||
+        changed.has("drafts") ||
+        changed.has("messages") ||
+        changed.has("locale") ||
+        !pending.isCurrent())
+    ) {
+      pending.controller.abort();
+    }
+  }
+
+  /** Finds an open non-overlapping slot on the current page, or warns when full (#1526). */
+  addFieldOfType(type: FormBuilderFieldType): FormFieldDraft | null {
+    const existing = this.controller.listFields();
+    const onPage = existing.filter((f) => f.pageIndex === this.pageIndex);
+    const rect = FormBuilderController.findNextAvailableRect(onPage);
+    if (!rect) {
+      this.layoutWarning = this.messages.formBuilderPageFull.replace(
+        "{page}",
+        String(this.pageIndex + 1),
+      );
+      return null;
+    }
+    this.layoutWarning = null;
+    this.importNotice = null;
+    const seq = nextFieldSequence(existing, this.nextSeq);
     this.nextSeq = seq + 1;
     const draft = this.controller.addField({
       id: `field-${seq}`,
       pageIndex: this.pageIndex,
       type,
       name: `${type}_${seq}`,
-      rect: {
-        left: 0.1,
-        top: Math.min(0.85, 0.1 + existing.length * 0.08),
-        width: 0.3,
-        height: 0.05,
-      },
+      rect,
       ...(type === "select" ? { options: ["Option 1", "Option 2"] } : {}),
     });
     this.selectedId = draft.id;
     return draft;
+  }
+
+  /** Normalizes and commits any in-progress raw choice options text (#1369). */
+  commitPendingOptions(input?: HTMLInputElement): void {
+    const fieldId = this.optionsDraftFieldId;
+    const raw = this.optionsDraftText;
+    this.optionsDraftFieldId = null;
+    this.optionsDraftText = null;
+    if (fieldId !== null && raw !== null) {
+      const parsed = parseOptionsText(raw);
+      const current = this.controller.getField(fieldId);
+      if (current && !areStringArraysEqual(parsed, current.options)) {
+        this.controller.updateField(fieldId, { options: parsed });
+      }
+      if (input) input.value = parsed.join(", ");
+      return;
+    }
+    if (input && this.selectedId) {
+      const current = this.controller.getField(this.selectedId);
+      if (current) input.value = (current.options ?? []).join(", ");
+    }
+  }
+
+  /** Confirms field deletion showing only page number and localized type (#1240). */
+  requestDeleteField(target: FormFieldDraft, trigger: HTMLElement): Promise<boolean> {
+    return runDeleteFieldConfirmation(this, target, trigger);
+  }
+
+  /** Previews and atomically applies form design JSON with diff counts only (#1241). */
+  requestImportJson(
+    json: string,
+    trigger?: HTMLElement,
+    pageCount?: number,
+  ): Promise<FormBuilderImportApplyResult> {
+    return runImportJsonConfirmation(this, json, trigger, pageCount);
   }
 
   private renderXfaReadOnly(): TemplateResult {
@@ -112,165 +218,35 @@ export class VellumFormBuilderElement extends LitElement {
     `;
   }
 
-  private renderSelectedEditor(selected: FormFieldDraft): TemplateResult {
+  private renderImportControl(): TemplateResult {
     return html`
-      <div class="props" data-editing-field=${selected.id}>
-        <label>
-          <span>${this.messages.fieldName}</span>
-          <input
-            type="text"
-            .value=${selected.name}
-            @input=${(e: Event) =>
-              this.controller.updateField(selected.id, {
-                name: (e.target as HTMLInputElement).value,
-              })}
-          />
-        </label>
-        <label>
-          <span>${this.messages.fieldValue}</span>
-          <input
-            type="text"
-            .value=${selected.defaultValue ?? ""}
-            @input=${(e: Event) =>
-              this.controller.updateField(selected.id, {
-                defaultValue: (e.target as HTMLInputElement).value,
-              })}
-          />
-        </label>
-        ${
-          selected.type === "select"
-            ? html`
-                <label>
-                  <span>${this.messages.fieldOptions}</span>
-                  <input
-                    type="text"
-                    .value=${(selected.options ?? []).join(", ")}
-                    @input=${(e: Event) => {
-                      const opts = (e.target as HTMLInputElement).value
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-                      this.controller.updateField(selected.id, { options: opts });
-                    }}
-                  />
-                </label>
-              `
-            : nothing
-        }
-        <div class="coords">
-          <label>
-            <span>X</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              max="1"
-              .value=${String(selected.rect.left)}
-              @change=${(e: Event) => {
-                const input = e.target as HTMLInputElement;
-                const next = this.controller.moveField(
-                  selected.id,
-                  Number(input.value),
-                  selected.rect.top,
-                );
-                if (next) input.value = String(next.rect.left);
-              }}
-            />
-          </label>
-          <label>
-            <span>Y</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              max="1"
-              .value=${String(selected.rect.top)}
-              @change=${(e: Event) => {
-                const input = e.target as HTMLInputElement;
-                const next = this.controller.moveField(
-                  selected.id,
-                  selected.rect.left,
-                  Number(input.value),
-                );
-                if (next) input.value = String(next.rect.top);
-              }}
-            />
-          </label>
-          <label>
-            <span>W</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              max="1"
-              .value=${String(selected.rect.width)}
-              @change=${(e: Event) => {
-                const input = e.target as HTMLInputElement;
-                const next = this.controller.resizeField(
-                  selected.id,
-                  Number(input.value),
-                  selected.rect.height,
-                );
-                if (next) input.value = String(next.rect.width);
-              }}
-            />
-          </label>
-          <label>
-            <span>H</span>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              max="1"
-              .value=${String(selected.rect.height)}
-              @change=${(e: Event) => {
-                const input = e.target as HTMLInputElement;
-                const next = this.controller.resizeField(
-                  selected.id,
-                  selected.rect.width,
-                  Number(input.value),
-                );
-                if (next) input.value = String(next.rect.height);
-              }}
-            />
-          </label>
-        </div>
-        <div class="flags">
-          <label>
-            <input
-              type="checkbox"
-              .checked=${Boolean(selected.required)}
-              @change=${(e: Event) =>
-                this.controller.updateField(selected.id, {
-                  required: (e.target as HTMLInputElement).checked,
-                })}
-            />
-            ${this.messages.fieldRequired}
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              .checked=${Boolean(selected.readOnly)}
-              @change=${(e: Event) =>
-                this.controller.updateField(selected.id, {
-                  readOnly: (e.target as HTMLInputElement).checked,
-                })}
-            />
-            ${this.messages.fieldReadOnly}
-          </label>
-          <button
-            type="button"
-            class="danger"
-            data-action="delete-field"
-            @click=${() => {
-              this.controller.removeField(selected.id);
-              this.selectedId = null;
-            }}
-          >
-            ${this.messages.deleteField}
-          </button>
-        </div>
-      </div>
+      <button
+        type="button"
+        data-action="import-json"
+        @click=${() => {
+          this.shadowRoot
+            ?.querySelector<HTMLInputElement>('input[data-input="import-json-file"]')
+            ?.click();
+        }}
+      >
+        ${this.messages.importFormJson}
+      </button>
+      <input
+        type="file"
+        accept=".json,application/json"
+        class="hidden-file-input"
+        data-input="import-json-file"
+        @change=${async (e: Event) => {
+          const input = e.target as HTMLInputElement;
+          const file = input.files?.[0];
+          input.value = "";
+          if (!file) return;
+          const trigger =
+            this.shadowRoot?.querySelector<HTMLElement>('button[data-action="import-json"]') ??
+            undefined;
+          await this.requestImportJson(await file.text(), trigger);
+        }}
+      />
     `;
   }
 
@@ -281,7 +257,10 @@ export class VellumFormBuilderElement extends LitElement {
     const selected = this.drafts.find((d) => d.id === this.selectedId) ?? null;
     return html`
       <div class="panel" data-mode="acroform-builder">
-        <h4>${this.messages.formBuilderTitle}</h4>
+        <div class="header-row">
+          <h4>${this.messages.formBuilderTitle}</h4>
+          ${this.renderImportControl()}
+        </div>
         <div class="palette">
           ${FIELD_TYPES.map(
             (type) => html`
@@ -295,24 +274,63 @@ export class VellumFormBuilderElement extends LitElement {
             `,
           )}
         </div>
-        <div class="list">
+        ${
+          this.layoutWarning
+            ? html`<div class="notice warning" role="alert" data-notice="page-full">${this.layoutWarning}</div>`
+            : nothing
+        }
+        ${
+          this.importNotice
+            ? html`<div class="notice ${this.importNotice.kind}" role="alert" data-notice="import-status">${this.importNotice.text}</div>`
+            : nothing
+        }
+        <div class="list" role="listbox" aria-label=${this.messages.formBuilderFieldList}>
           ${this.drafts.map(
-            (field) => html`
-              <div
+            (field, index) => html`
+              <button
+                type="button"
                 class="list-item"
+                role="option"
                 data-field-id=${field.id}
                 data-selected=${field.id === this.selectedId ? "true" : "false"}
+                aria-selected=${field.id === this.selectedId ? "true" : "false"}
+                tabindex=${getListItemTabIndex(field.id, index, this.selectedId, this.drafts)}
                 @click=${() => {
                   this.selectedId = field.id;
                 }}
+                @keydown=${(e: KeyboardEvent) =>
+                  handleFieldListKeydown(e, this.drafts, index, this.shadowRoot, (id) => {
+                    this.selectedId = id;
+                  })}
               >
                 <span><strong>${field.name}</strong> · ${field.type}</span>
                 <span>p.${field.pageIndex + 1}</span>
-              </div>
+              </button>
             `,
           )}
         </div>
-        ${selected ? this.renderSelectedEditor(selected) : nothing}
+        ${
+          selected
+            ? renderSelectedFieldEditor(this.controller, this.messages, selected, {
+                getOptionsValue: (f) =>
+                  this.optionsDraftFieldId === f.id && this.optionsDraftText !== null
+                    ? this.optionsDraftText
+                    : (f.options ?? []).join(", "),
+                onOptionsInput: (f, raw) => {
+                  this.optionsDraftFieldId = f.id;
+                  this.optionsDraftText = raw;
+                  const parsed = parseOptionsText(raw);
+                  if (!areStringArraysEqual(parsed, f.options)) {
+                    this.controller.updateField(f.id, { options: parsed });
+                  }
+                },
+                onOptionsCommit: (input) => this.commitPendingOptions(input),
+                onDelete: (f, trigger) => {
+                  void this.requestDeleteField(f, trigger);
+                },
+              })
+            : nothing
+        }
       </div>
     `;
   }

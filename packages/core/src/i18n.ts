@@ -1,5 +1,6 @@
 import type { VellumErrorCode } from "./errors.js";
 import { enMessages } from "./i18n-en.js";
+import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
 import { koMessages } from "./i18n-ko.js";
 
 export { enMessages } from "./i18n-en.js";
@@ -7,7 +8,7 @@ export { koMessages } from "./i18n-ko.js";
 
 export type VellumLocale = "ko" | "en";
 
-export interface VellumUiMessages {
+export interface VellumUiMessages extends FormBuilderUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;

@@ -1,5 +1,6 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
+import { formBuilderKoUi } from "./i18n-form-builder.js";
 
 const regexLimitExceeded =
   "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.";
@@ -393,5 +394,6 @@ export const koMessages: VellumMessages = {
     contentEditImageInvalid:
       "위치와 크기에 유효한 숫자를 입력해 주세요. 너비와 높이는 0보다 커야 합니다.",
     contentEditApplyImage: "이미지 적용",
+    ...formBuilderKoUi,
   },
 };

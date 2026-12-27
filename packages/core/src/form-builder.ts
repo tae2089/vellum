@@ -1,3 +1,9 @@
+import {
+  type FormBuilderImportApplyResult,
+  type FormBuilderImportPreview,
+  parseAndValidateImportJson,
+} from "./form-builder-import.js";
+import { findNextAvailableFieldRect, rectsOverlap } from "./form-builder-layout.js";
 import { encodePdfNameToken } from "./form-pdf-radio.js";
 import type { NormalizedRect } from "./types.js";
 
@@ -138,7 +144,28 @@ export function validateFormFieldDrafts(
 
 export class FormBuilderController {
   private drafts: FormFieldDraft[] = [];
+  private revision = 0;
+  private importTokenSeq = 1;
+  private readonly pendingImports = new Map<
+    string,
+    { drafts: FormFieldDraft[]; baseRevision: number }
+  >();
   private readonly listeners = new Set<(drafts: FormFieldDraft[]) => void>();
+
+  static rectsOverlap(a: NormalizedRect, b: NormalizedRect): boolean {
+    return rectsOverlap(a, b);
+  }
+
+  static findNextAvailableRect(
+    fieldsOnPage: readonly FormFieldDraft[],
+    size?: { width?: number; height?: number },
+  ): NormalizedRect | null {
+    return findNextAvailableFieldRect(fieldsOnPage, size);
+  }
+
+  getRevision(): number {
+    return this.revision;
+  }
 
   addField(draft: FormFieldDraft): FormFieldDraft {
     const normalized: FormFieldDraft = {
@@ -148,6 +175,7 @@ export class FormBuilderController {
       ...(draft.options ? { options: [...draft.options] } : {}),
     };
     this.drafts = [...this.drafts.filter((d) => d.id !== normalized.id), normalized];
+    this.bumpRevision();
     this.notify();
     return normalized;
   }
@@ -169,6 +197,7 @@ export class FormBuilderController {
           : {}),
     };
     this.drafts = [...this.drafts.slice(0, idx), next, ...this.drafts.slice(idx + 1)];
+    this.bumpRevision();
     this.notify();
     return next;
   }
@@ -189,7 +218,10 @@ export class FormBuilderController {
     const prevLen = this.drafts.length;
     this.drafts = this.drafts.filter((d) => d.id !== id);
     const removed = this.drafts.length !== prevLen;
-    if (removed) this.notify();
+    if (removed) {
+      this.bumpRevision();
+      this.notify();
+    }
     return removed;
   }
 
@@ -215,6 +247,64 @@ export class FormBuilderController {
     return JSON.stringify(this.listFields());
   }
 
+  /**
+   * Validates incoming JSON and computes diff counts without mutating drafts (#1241).
+   * The returned preview omits field names, values, options, and raw JSON.
+   */
+  previewImportJson(json: string, pageCount?: number): FormBuilderImportPreview {
+    const token = `import-${this.importTokenSeq++}`;
+    const { preview, candidates } = parseAndValidateImportJson(
+      json,
+      this.drafts,
+      this.revision,
+      token,
+      pageCount,
+    );
+    if (preview.ok && candidates) {
+      this.pendingImports.set(token, {
+        drafts: candidates.map((d) => ({
+          ...d,
+          rect: { ...d.rect },
+          ...(d.options ? { options: [...d.options] } : {}),
+        })),
+        baseRevision: this.revision,
+      });
+    }
+    return preview;
+  }
+
+  /** Applies a previously validated import preview atomically if the draft is unchanged (#1241). */
+  applyImportPreview(preview: FormBuilderImportPreview): FormBuilderImportApplyResult {
+    const entry = this.pendingImports.get(preview.token);
+    this.pendingImports.delete(preview.token);
+    if (!preview.ok) {
+      return { applied: false, reason: "validation_failed", drafts: this.listFields() };
+    }
+    if (preview.baseRevision !== this.revision) {
+      return { applied: false, reason: "stale_preview", drafts: this.listFields() };
+    }
+    if (!entry) {
+      return { applied: false, reason: "validation_failed", drafts: this.listFields() };
+    }
+    if (entry.baseRevision !== this.revision) {
+      return { applied: false, reason: "stale_preview", drafts: this.listFields() };
+    }
+    this.drafts = entry.drafts.map((d) => ({
+      ...d,
+      name: d.name.trim(),
+      rect: clampRect(d.rect),
+      ...(d.options ? { options: [...d.options] } : {}),
+    }));
+    this.bumpRevision();
+    this.notify();
+    return { applied: true, drafts: this.listFields() };
+  }
+
+  /** Discards a pending import preview without changing drafts or notifying listeners (#1241). */
+  cancelImportPreview(preview: FormBuilderImportPreview): void {
+    this.pendingImports.delete(preview.token);
+  }
+
   fromJson(json: string): FormFieldDraft[] {
     const parsed = JSON.parse(json) as unknown;
     if (!Array.isArray(parsed)) {
@@ -229,6 +319,7 @@ export class FormBuilderController {
         ...(Array.isArray(d.options) ? { options: d.options.map(String) } : {}),
       };
     });
+    this.bumpRevision();
     this.notify();
     return this.listFields();
   }
@@ -240,6 +331,11 @@ export class FormBuilderController {
     };
   }
 
+  private bumpRevision(): void {
+    this.revision += 1;
+    this.pendingImports.clear();
+  }
+
   private notify(): void {
     const snapshot = this.listFields();
     for (const listener of this.listeners) {
@@ -248,4 +344,17 @@ export class FormBuilderController {
   }
 }
 
+export type {
+  FormBuilderImportApplyResult,
+  FormBuilderImportDiffCounts,
+  FormBuilderImportIssueCode,
+  FormBuilderImportPreview,
+  FormBuilderImportValidationIssue,
+} from "./form-builder-import.js";
+export {
+  DEFAULT_FIELD_HEIGHT,
+  DEFAULT_FIELD_WIDTH,
+  findNextAvailableFieldRect,
+  rectsOverlap,
+} from "./form-builder-layout.js";
 export { appendAcroFormFieldsToPdf } from "./form-pdf-writer.js";
