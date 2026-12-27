@@ -144,8 +144,8 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onReviewFilterStatusChange: (value: string) => void;
   onReviewFilterAuthorChange: (value: string) => void;
   onJumpToAnnotation: (annot: Annotation) => void;
-  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => void;
-  onSubmitReply: (parentId: string, contents: string) => void;
+  onSetAnnotationStatus: (id: string, status: AnnotationStatus) => unknown;
+  onSubmitReply: (parentId: string, contents: string) => unknown;
   onSignatureApply: (dataUrl: string) => void;
   onSignatureClose: () => void;
   onToggleSignaturePanel: () => void;
