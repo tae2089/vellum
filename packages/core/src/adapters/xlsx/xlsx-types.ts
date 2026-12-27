@@ -1,6 +1,7 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 import type { PictureStyle } from "./xlsx-picture.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
+import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
@@ -17,11 +18,21 @@ export interface XlsxCellBorders {
   diagonal?: XlsxBorderSide;
   diagonalUp?: boolean;
   diagonalDown?: boolean;
+  /** Lines between cells; only differential formats of table styles carry them. */
+  horizontal?: XlsxBorderSide;
+  vertical?: XlsxBorderSide;
 }
 
 export interface XlsxGradientFill {
   degree: number;
   stops: Array<{ position: number; color: string }>;
+}
+
+export interface XlsxPatternFill {
+  /** Lower-cased `ST_PatternType`, never `none` or `solid`. */
+  type: string;
+  fg: string;
+  bg: string;
 }
 
 export interface XlsxCellComment {
@@ -32,6 +43,7 @@ export interface XlsxCellComment {
 export interface XlsxBandStyle {
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   borders?: XlsxCellBorders;
 }
 
@@ -65,6 +77,7 @@ export interface XlsxCell {
   wrapText?: boolean;
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
@@ -159,19 +172,32 @@ export interface XlsxSparkline {
   row: number;
   col: number;
   type: "line" | "column" | "stacked";
-  values: number[];
-  color: string;
-  negativeColor?: string;
+  /** One slot per source cell; `null` marks a cell without a number. */
+  values: Array<number | null>;
+  /** Range or defined name the values come from. */
+  source: string;
+  displayHidden: boolean;
+  /** Shared by all sparklines of one group. */
+  style: XlsxSparklineStyle;
 }
 
 export interface XlsxFormControl {
   kind: "checkbox" | "radio";
   label: string;
   checked: boolean;
+  /** Neither checked nor cleared; `checked` is false then. */
+  mixed?: boolean;
   fromCol: number;
   fromRow: number;
   toCol: number;
   toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  /** Without an end offset the control covers its whole last column or row. */
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  /** Position of the glyph and label within the control area; top when absent. */
+  vAlign?: "center" | "bottom";
 }
 
 export interface XlsxDxfStyle
@@ -190,6 +216,30 @@ export interface XlsxDxfStyle
   numFmt?: { id: number; code?: string };
 }
 
+export type XlsxTableElementFormat = Omit<XlsxDxfStyle, "numFmt">;
+
+type XlsxTableElementType =
+  | "wholeTable"
+  | "headerRow"
+  | "totalRow"
+  | `${"first" | "last"}${"Column" | "HeaderCell" | "TotalCell"}`
+  | `${"first" | "second"}${"Row" | "Column"}Stripe`;
+
+export type XlsxTableStyleElements = Partial<Record<XlsxTableElementType, XlsxTableElementFormat>>;
+
+export interface XlsxTableStyle {
+  elements: XlsxTableStyleElements;
+  stripeSizes?: Partial<Record<XlsxTableElementType, number>>;
+}
+
+export interface XlsxTableStyleCatalog {
+  /** Workbook-defined styles by lower-cased name. */
+  custom: Map<string, XlsxTableStyle>;
+  defaultName?: string;
+  /** Text colour of the workbook's default cell format. */
+  normalColor?: string;
+}
+
 export interface XlsxSheet {
   name: string;
   rows: number;
@@ -206,6 +256,7 @@ export interface XlsxSheet {
   showZeros?: boolean;
   showFormulas?: boolean;
   showGridLines?: boolean;
+  gridColor?: string;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
   defaultColWidth?: number;
@@ -215,6 +266,7 @@ export interface XlsxSheet {
   colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
   conditionalRules?: XlsxConditionalRule[];
   dxfs?: XlsxDxfStyle[];
+  tableStyles?: XlsxTableStyleCatalog;
   date1904?: boolean;
   charts?: XlsxSheetChart[];
   images?: XlsxSheetImage[];

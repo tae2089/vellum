@@ -156,8 +156,8 @@ export class VellumMeasurementLayerElement extends LitElement {
       width: 100%;
       height: 100%;
       font-family: system-ui, -apple-system, sans-serif;
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
+      background: var(--vellum-tool-raised, #f8fafc);
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 8px;
       overflow: hidden;
     }
