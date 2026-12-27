@@ -65,7 +65,7 @@ function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMess
       const error = field.form?.querySelector<HTMLElement>('[role="alert"]');
       if (error) error.hidden = true;
     }} .defaultValue=${original}></textarea></label>
-    <div id="annotation-edit-error" role="alert" hidden>${messages.annotationEditFailed}</div>
+    <div id="annotation-edit-error" role="alert" hidden></div>
     <footer>
      <button type="button" data-action="cancel-annotation-edit" @click=${cancel}>${messages.cancel}</button>
      <button type="submit" data-action="apply-annotation-edit">${messages.saveAnnotationEdit}</button>
