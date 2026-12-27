@@ -12,7 +12,15 @@ import {
 import { findEntry } from "./pptx-helpers.js";
 import type { PptxSlide } from "./pptx-types.js";
 
+const LFH_SIGNATURE = 0x04034b50;
+const METHOD_STORED = 0;
+const METHOD_DEFLATE = 8;
 const UNRENDERED_AV_RE = /\.(?:mp4|mov|avi|wmv|mkv|webm|m4v|mp3|wav|m4a|ogg|flac)$/i;
+
+export interface LoadReferencedMediaOptions {
+  maxEntryBytes?: number;
+  maxTotalBytes?: number;
+}
 
 export function assertPptxArchiveBudget(entries: readonly ZipEntryMeta[]): void {
   let total = 0;
@@ -26,6 +34,131 @@ export function assertPptxArchiveBudget(entries: readonly ZipEntryMeta[]): void 
       );
     }
   }
+}
+
+function totalBudgetError(budget: ZipReadBudget, maxTotalBytes: number): VellumError {
+  return new VellumError(
+    budget.useFallbackLimits ? "OFFICE_FALLBACK_LIMIT" : "DOCUMENT_OPEN_FAILED",
+    `ZIP archive exceeds maximum decompressed size limit (${maxTotalBytes} bytes).`,
+    { details: { remainingBytes: 0, limit: maxTotalBytes } },
+  );
+}
+
+function isEntryLimitError(err: unknown): boolean {
+  return (
+    err instanceof VellumError &&
+    err.code === "DOCUMENT_OPEN_FAILED" &&
+    err.message.includes("maximum decompressed size limit")
+  );
+}
+
+function getLocalPayloadSlice(bytes: Uint8Array, entry: ZipEntryMeta): Uint8Array | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const offset = entry.localHeaderOffset;
+  if (offset + 30 > bytes.length || view.getUint32(offset, true) !== LFH_SIGNATURE) {
+    return null;
+  }
+  const nameLen = view.getUint16(offset + 26, true);
+  const extraLen = view.getUint16(offset + 28, true);
+  const dataStart = offset + 30 + nameLen + extraLen;
+  if (dataStart > bytes.length) return null;
+  const dataEnd = Math.min(bytes.length, dataStart + entry.compressedSize);
+  return bytes.subarray(dataStart, dataEnd);
+}
+
+function toArrayBufferView(compressed: Uint8Array): Uint8Array<ArrayBuffer> {
+  const isShared =
+    typeof SharedArrayBuffer !== "undefined" && compressed.buffer instanceof SharedArrayBuffer;
+  if (!isShared && compressed.buffer instanceof ArrayBuffer) {
+    return compressed as Uint8Array<ArrayBuffer>;
+  }
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  return copy;
+}
+
+async function countDeflateBytesUpTo(
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+  limit: number,
+): Promise<{ consumed: number; exceededLimit: boolean }> {
+  if (typeof DecompressionStream === "undefined") {
+    return { consumed: 0, exceededLimit: false };
+  }
+  const raw = getLocalPayloadSlice(bytes, entry);
+  if (!raw || raw.byteLength === 0) return { consumed: 0, exceededLimit: false };
+  const chunkView = toArrayBufferView(raw);
+  const stream = new DecompressionStream("deflate-raw");
+  const readable = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) {
+      controller.enqueue(chunkView);
+      controller.close();
+    },
+  }).pipeThrough(stream);
+  const reader = readable.getReader();
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        return { consumed: total, exceededLimit: true };
+      }
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+  }
+  return { consumed: total, exceededLimit: false };
+}
+
+function accountSkippedLimitFailure(
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+  budget: ZipReadBudget,
+  beforeRemaining: number,
+  maxEntryBytes: number,
+  maxTotalBytes: number,
+): void {
+  const entryLimit = Math.min(maxEntryBytes, beforeRemaining);
+  if (entry.method === METHOD_STORED) {
+    const raw = getLocalPayloadSlice(bytes, entry);
+    const consumed = raw ? raw.byteLength : entryLimit + 1;
+    if (consumed > beforeRemaining) {
+      budget.remainingBytes = 0;
+      throw totalBudgetError(budget, maxTotalBytes);
+    }
+    budget.remainingBytes = Math.max(0, beforeRemaining - consumed);
+    return;
+  }
+  if (entry.method === METHOD_DEFLATE) {
+    // collectInflatedBytes only throws on limit when decompressed bytes strictly exceed entryLimit.
+    const consumed = entryLimit + 1;
+    if (consumed > beforeRemaining) {
+      budget.remainingBytes = 0;
+      throw totalBudgetError(budget, maxTotalBytes);
+    }
+    budget.remainingBytes = Math.max(0, beforeRemaining - consumed);
+  }
+}
+
+async function accountSkippedCorruptMedia(
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+  budget: ZipReadBudget,
+  beforeRemaining: number,
+  maxEntryBytes: number,
+  maxTotalBytes: number,
+): Promise<void> {
+  if (entry.method !== METHOD_DEFLATE || budget.remainingBytes !== beforeRemaining) return;
+  const entryLimit = Math.min(maxEntryBytes, beforeRemaining);
+  const { consumed, exceededLimit } = await countDeflateBytesUpTo(bytes, entry, entryLimit);
+  if (consumed > beforeRemaining || (exceededLimit && entryLimit >= beforeRemaining)) {
+    budget.remainingBytes = 0;
+    throw totalBudgetError(budget, maxTotalBytes);
+  }
+  budget.remainingBytes = Math.max(0, beforeRemaining - consumed);
 }
 
 function collectOversizedUnreferencedWarnings(
@@ -58,25 +191,62 @@ function collectPresentationMediaPaths(slides: readonly PptxSlide[]): Set<string
   return referenced;
 }
 
+async function handleSkippedMediaError(
+  err: unknown,
+  bytes: Uint8Array,
+  entry: ZipEntryMeta,
+  budget: ZipReadBudget,
+  beforeRemaining: number,
+  maxEntryBytes: number,
+  maxTotalBytes: number,
+): Promise<string> {
+  if (err instanceof VellumError && err.code === "OFFICE_FALLBACK_LIMIT") throw err;
+  if (isEntryLimitError(err)) {
+    accountSkippedLimitFailure(bytes, entry, budget, beforeRemaining, maxEntryBytes, maxTotalBytes);
+  } else {
+    await accountSkippedCorruptMedia(
+      bytes,
+      entry,
+      budget,
+      beforeRemaining,
+      maxEntryBytes,
+      maxTotalBytes,
+    );
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Loads referenced PPTX media while charging skipped/unreadable entries to the total budget (#1725). */
 export async function loadReferencedMedia(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
   slides: readonly PptxSlide[],
   budget: ZipReadBudget,
+  options?: LoadReferencedMediaOptions,
 ): Promise<{ media: Map<string, Uint8Array>; warnings: string[] }> {
+  const maxEntryBytes = options?.maxEntryBytes ?? ZIP_MAX_ENTRY_BYTES;
+  const maxTotalBytes = options?.maxTotalBytes ?? ZIP_MAX_TOTAL_BYTES;
   const referencedMedia = collectPresentationMediaPaths(slides);
   const media = new Map<string, Uint8Array>();
   const warnings: string[] = [];
   for (const path of referencedMedia) {
     const entry = findEntry(entries, path);
     if (!entry) continue;
+    const beforeRemaining = budget.remainingBytes;
     try {
-      const data = await readZipEntryBytes(bytes, entry, { budget });
+      const data = await readZipEntryBytes(bytes, entry, { budget, maxBytes: maxEntryBytes });
       media.set(entry.name, data);
       if (entry.name !== path) media.set(path, data);
     } catch (err) {
-      if (err instanceof VellumError && err.code === "OFFICE_FALLBACK_LIMIT") throw err;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = await handleSkippedMediaError(
+        err,
+        bytes,
+        entry,
+        budget,
+        beforeRemaining,
+        maxEntryBytes,
+        maxTotalBytes,
+      );
       warnings.push(`Skipped media "${path}": ${msg}`);
     }
   }
