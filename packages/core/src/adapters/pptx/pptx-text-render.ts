@@ -1,4 +1,6 @@
-import type { PptxTextBox } from "./pptx-types.js";
+import { buildPptxFontStack } from "./pptx-font-utils.js";
+import { countCodePoints } from "./pptx-text-layout.js";
+import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import {
   estimatePptxTextWidth,
   layoutPptxTextBoxLines,
@@ -10,15 +12,19 @@ function runFont(fontSize: number, bold: boolean, italic: boolean | undefined, f
   return `${italic ? "italic " : ""}${bold ? "700" : "400"} ${fontSize}px ${fontStack}`;
 }
 
-/** Creates a font-aware width measurer backed by Canvas `measureText` when available (#1588, #1612). */
+/** Creates a font-aware width measurer backed by Canvas `measureText` when available (#1588, #1612, #1677). */
 export function createPptxTextMeasurer(
   ctx: CanvasRenderingContext2D | null,
   fontStack: string,
 ): PptxTextMeasurer {
   if (!ctx || typeof ctx.measureText !== "function") return estimatePptxTextWidth;
-  return (text, fontSize, bold, italic) => {
+  return (text, fontSize, bold, italic, runFontFamily, runEaFont) => {
+    const resolvedStack =
+      runFontFamily || runEaFont
+        ? buildPptxFontStack(runFontFamily, runEaFont, text, fontStack)
+        : fontStack;
     const prev = ctx.font;
-    ctx.font = runFont(fontSize, bold, italic, fontStack);
+    ctx.font = runFont(fontSize, bold, italic, resolvedStack);
     const w = ctx.measureText(text).width;
     ctx.font = prev;
     return Number.isFinite(w) ? w : estimatePptxTextWidth(text, fontSize, bold);
@@ -64,6 +70,29 @@ function drawRunDecorations(
   }
 }
 
+function drawRunGlyphs(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fallbackTotalW: number,
+  spacing: number,
+  extraSpacePerGap: number,
+): void {
+  if (spacing === 0 && !(extraSpacePerGap > 0 && text.includes(" "))) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  const hasMeasure = typeof ctx.measureText === "function";
+  const avgW = fallbackTotalW / Math.max(1, countCodePoints(text));
+  let cx = x;
+  for (const ch of text) {
+    ctx.fillText(ch, cx, y);
+    cx += (hasMeasure ? ctx.measureText(ch).width : avgW) + spacing;
+    if (ch === " ") cx += extraSpacePerGap;
+  }
+}
+
 function drawSingleRun(
   ctx: CanvasRenderingContext2D,
   run: PptxPositionedRun,
@@ -80,28 +109,25 @@ function drawSingleRun(
     : isSub
       ? lineBaselineY + run.fontSize * 0.2
       : lineBaselineY;
-  ctx.font = runFont(sz, run.bold, run.italic, fontStack);
-  const measure = (s: string) =>
-    typeof ctx.measureText === "function" ? ctx.measureText(s).width : run.width;
-  const w = measure(run.text) + extraSpacePerGap * (run.text.match(/ /g)?.length ?? 0);
+  const resolvedStack =
+    run.fontFamily || run.eastAsiaFont
+      ? buildPptxFontStack(run.fontFamily, run.eastAsiaFont, run.text, fontStack)
+      : fontStack;
+  ctx.font = runFont(sz, run.bold, run.italic, resolvedStack);
+  const rawW = typeof ctx.measureText === "function" ? ctx.measureText(run.text).width : run.width;
+  const spacing = run.letterSpacingPt ?? 0;
+  const w = Math.max(
+    0,
+    rawW +
+      spacing * countCodePoints(run.text) +
+      extraSpacePerGap * (run.text.match(/ /g)?.length ?? 0),
+  );
   if (run.highlightColor) {
     ctx.fillStyle = run.highlightColor;
     ctx.fillRect(x, y - sz * 0.88, w, sz * 1.18);
   }
   ctx.fillStyle = run.color;
-  if (extraSpacePerGap > 0 && run.text.includes(" ")) {
-    let cx = x;
-    const parts = run.text.split(" ");
-    parts.forEach((part, idx) => {
-      if (part) {
-        ctx.fillText(part, cx, y);
-        cx += measure(part);
-      }
-      if (idx < parts.length - 1) cx += measure(" ") + extraSpacePerGap;
-    });
-  } else {
-    ctx.fillText(run.text, x, y);
-  }
+  drawRunGlyphs(ctx, run.text, x, y, run.width, spacing, extraSpacePerGap);
   drawRunDecorations(ctx, run, x, y, w, sz);
   return w;
 }
@@ -122,7 +148,59 @@ function computeJustifyExtraGap(line: {
   return gaps > 0 ? Math.max(0, (line.justifyTargetWidth - line.width) / gaps) : 0;
 }
 
-/** Renders all laid-out lines of a PPTX text box including vertical rotation, highlight, underline, strike, super/subscript & justify (#1474, #1574, #1588). */
+/** Forwards paragraph-level warnings (e.g. math fallback) to the render warning callback (#1679). */
+export function emitPptxTextWarnings(
+  slide: PptxSlide,
+  onWarning?: (warning: string) => void,
+): void {
+  if (!onWarning) return;
+  for (const box of slide.textBoxes) {
+    for (const para of box.paragraphs) {
+      if (para.warning) onWarning(para.warning);
+    }
+  }
+}
+
+/** Transforms a line bounding rect through a text box's rotation and flip flags. */
+export function transformPptxLineRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  box: PptxTextBox,
+): { x: number; y: number; w: number; h: number } {
+  if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const rad = ((box.rot ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const sx = box.flipH ? -1 : 1;
+  const sy = box.flipV ? -1 : 1;
+  const corners = [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ];
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const [px, py] of corners) {
+    const dx = ((px ?? 0) - cx) * sx;
+    const dy = ((py ?? 0) - cy) * sy;
+    const rx = cx + dx * cos - dy * sin;
+    const ry = cy + dx * sin + dy * cos;
+    minX = Math.min(minX, rx);
+    minY = Math.min(minY, ry);
+    maxX = Math.max(maxX, rx);
+    maxY = Math.max(maxY, ry);
+  }
+  return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+}
+
+/** Renders all laid-out lines of a PPTX text box including fonts, spacing, tabs, vertical rotation, highlight, underline, strike, super/subscript & justify (#1474, #1574, #1588, #1671, #1677, #1680). */
 export function drawPptxBoxTextLines(
   ctx: CanvasRenderingContext2D,
   box: PptxTextBox,
@@ -151,6 +229,7 @@ export function drawPptxBoxTextLines(
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;
     for (const run of line.runs) {
+      if (line.hasTabs) runX = line.x + run.x;
       runX += drawSingleRun(ctx, run, runX, lineBaselineY, fontStack, extraPerGap);
     }
   }

@@ -2,8 +2,17 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { clampPptxStartAt, formatPptxAutoNumber } from "./pptx-autonum.js";
 import { parsePptxRunLink } from "./pptx-links.js";
+import {
+  buildInheritedRunStyle,
+  extractPptxMathText,
+  mergeRunFontsWithFallback,
+  parseLetterSpacingPt,
+  parsePptxTabStops,
+  resolveInlineMathAlternateContent,
+  resolveRunColorNoHighlight,
+} from "./pptx-text-layout.js";
 import type { PptxLevelStyle } from "./pptx-text-styles.js";
-import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
+import type { PptxThemeColors } from "./pptx-theme.js";
 import type { PptxParagraph, PptxRun } from "./pptx-types.js";
 
 function parseRunFlags(header: string, fallbackBold: boolean, fallbackItalic: boolean) {
@@ -22,23 +31,6 @@ function parseRunFlags(header: string, fallbackBold: boolean, fallbackItalic: bo
     baseline: Number.isFinite(blRaw) && blRaw !== 0 ? blRaw : undefined,
     capAll: getXmlAttr(header, "cap")?.toLowerCase() === "all",
   };
-}
-
-function resolveRunColorNoHighlight(
-  body: string,
-  theme: PptxThemeColors,
-): { color: string | null; highlightColor?: string } {
-  // Parse <a:highlight> separately so highlight color never overrides text color (#1574).
-  const hlBlock = matchTagBlocks(body, "a:highlight")[0];
-  const highlightColor = hlBlock
-    ? (resolveDrawingColor(hlBlock.body, theme) ?? undefined)
-    : undefined;
-  const bodyNoHl = hlBlock ? `${body.slice(0, hlBlock.start)}${body.slice(hlBlock.end)}` : body;
-  const solidFill = matchTagBlocks(bodyNoHl, "a:solidFill")[0];
-  const color = solidFill
-    ? resolveDrawingColor(solidFill.body, theme)
-    : resolveDrawingColor(bodyNoHl, theme);
-  return { color, ...(highlightColor ? { highlightColor } : {}) };
 }
 
 function pickRunColor(
@@ -62,18 +54,11 @@ function parseRunStyle(
   const baseFont = (fallback.fontSize ?? 16) * fontScale;
   const rPr = matchTagBlocks(runBody, "a:rPr")[0];
   if (!rPr) {
-    return {
-      style: {
-        fontSize: baseFont,
-        bold: Boolean(fallback.bold),
-        ...(fallback.italic ? { italic: true } : {}),
-        color: fallback.color ?? "#0f172a",
-      },
-      capAll: false,
-    };
+    return { style: buildInheritedRunStyle(fallback, fontScale), capAll: false };
   }
   const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
   const fontSize = sz > 0 ? (sz / 100) * fontScale : baseFont;
+  const letterSpacingPt = parseLetterSpacingPt(rPr.header, fontScale);
   const flags = parseRunFlags(rPr.header, Boolean(fallback.bold), Boolean(fallback.italic));
   const colors = resolveRunColorNoHighlight(rPr.body, theme);
   const link = parsePptxRunLink(rPr.body, rels);
@@ -87,6 +72,8 @@ function parseRunStyle(
       ...(flags.strike ? { strike: true } : {}),
       ...(flags.baseline !== undefined ? { baseline: flags.baseline } : {}),
       ...(colors.highlightColor ? { highlightColor: colors.highlightColor } : {}),
+      ...mergeRunFontsWithFallback(rPr.body, theme, fallback),
+      ...(letterSpacingPt !== undefined ? { letterSpacingPt } : {}),
       ...(link.hyperlink ? { hyperlink: link.hyperlink } : {}),
       ...(link.destSlidePath ? { destSlidePath: link.destSlidePath } : {}),
       color: pickRunColor(colors.color, hasLink, theme, fallback.color),
@@ -224,6 +211,9 @@ function resolveParaLayoutProps(
   const lnSpc = pPr ? parseSpacingValue(pPr.body, "a:lnSpc", refFontSize) : {};
   const spcBef = pPr ? parseSpacingValue(pPr.body, "a:spcBef", refFontSize) : {};
   const spcAft = pPr ? parseSpacingValue(pPr.body, "a:spcAft", refFontSize) : {};
+  const tabStops = (pPr ? parsePptxTabStops(pPr.body) : undefined) ?? inherited.tabStops;
+  const rawDefTabSz = parseIntAttrOrUndefined(pPr?.header, "defTabSz") ?? inherited.defTabSz;
+  const defTabSz = rawDefTabSz !== undefined && rawDefTabSz > 0 ? rawDefTabSz : undefined;
   return {
     align: parseParaAlign(pPr, inherited.align),
     marginLeft: parseIntAttrOrUndefined(pPr?.header, "marL") ?? inherited.marginLeft ?? lvl * 18,
@@ -233,8 +223,58 @@ function resolveParaLayoutProps(
       ...(lnSpc.pct === undefined && lnSpc.pts !== undefined ? { lineSpacingPts: lnSpc.pts } : {}),
       ...(spcBef.pts !== undefined ? { spaceBefore: spcBef.pts } : {}),
       ...(spcAft.pts !== undefined ? { spaceAfter: spcAft.pts } : {}),
+      ...(tabStops ? { tabStops } : {}),
+      ...(defTabSz !== undefined ? { defTabSz } : {}),
     },
   };
+}
+
+const PARA_INLINE_TAGS = [
+  "a:r",
+  "a:br",
+  "a:fld",
+  "mc:AlternateContent",
+  "a14:m",
+  "m:oMathPara",
+  "m:oMath",
+] as const;
+
+function appendStyledFallbackRuns(
+  altBody: string,
+  runs: PptxRun[],
+  parseStyledRun: (rBody: string) => { style: Omit<PptxRun, "text">; capAll: boolean },
+): boolean {
+  const fbBody = matchTagBlocks(altBody, "mc:Fallback")[0]?.body ?? "";
+  const fbRuns = matchBalancedTags(fbBody, ["a:r"]);
+  if (fbRuns.length === 0) return false;
+  for (const r of fbRuns) {
+    const parsed = parseStyledRun(r.body);
+    const rawText = readInlineText(r.body);
+    const text = parsed.capAll ? rawText.toUpperCase() : rawText;
+    if (text) runs.push({ text, ...parsed.style });
+  }
+  return true;
+}
+
+function appendAlternateOrMathNode(
+  node: { tag: string; body: string },
+  lastStyle: Omit<PptxRun, "text">,
+  runs: PptxRun[],
+  parseStyledRun: (rBody: string) => { style: Omit<PptxRun, "text">; capAll: boolean },
+): string | undefined {
+  if (node.tag === "mc:AlternateContent") {
+    const resolved = resolveInlineMathAlternateContent(node.body);
+    if (resolved.usedFallback && appendStyledFallbackRuns(node.body, runs, parseStyledRun)) {
+      return resolved.warning;
+    }
+    if (resolved.text) runs.push({ text: resolved.text, ...lastStyle });
+    return resolved.warning;
+  }
+  const math = extractPptxMathText(node.body);
+  if (math.text) runs.push({ text: math.text, ...lastStyle });
+  return math.partial
+    ? "PPTX math equation (a14:m) contains partially unsupported syntax."
+    : undefined;
 }
 
 function collectParagraphRuns(
@@ -244,26 +284,27 @@ function collectParagraphRuns(
   inherited: PptxLevelStyle,
   fontScale = 1,
   rels?: ReadonlyMap<string, string>,
-): { runs: PptxRun[]; lastColor: string } {
+): { runs: PptxRun[]; lastColor: string; warning?: string } {
   const runs: PptxRun[] = [];
-  let lastStyle: Omit<PptxRun, "text"> = {
-    fontSize: (inherited.fontSize ?? 16) * fontScale,
-    bold: Boolean(inherited.bold),
-    ...(inherited.italic ? { italic: true } : {}),
-    color: inherited.color ?? "#0f172a",
-  };
-  for (const node of matchBalancedTags(xml, ["a:r", "a:br", "a:fld"])) {
+  let lastStyle = buildInheritedRunStyle(inherited, fontScale);
+  let warning: string | undefined;
+  const parseStyledRun = (rBody: string) => parseRunStyle(rBody, theme, inherited, fontScale, rels);
+  for (const node of matchBalancedTags(xml, PARA_INLINE_TAGS)) {
     if (node.tag === "a:br") {
       runs.push({ text: "\n", ...lastStyle });
       continue;
     }
-    const parsed = parseRunStyle(node.body, theme, inherited, fontScale, rels);
+    if (node.tag === "mc:AlternateContent" || node.tag === "a14:m" || node.tag.startsWith("m:")) {
+      warning ??= appendAlternateOrMathNode(node, lastStyle, runs, parseStyledRun);
+      continue;
+    }
+    const parsed = parseStyledRun(node.body);
     lastStyle = parsed.style;
     const rawText = resolveFieldOrRunText(node.tag, node.full, node.body, slideNumber);
     const text = parsed.capAll ? rawText.toUpperCase() : rawText;
     if (text) runs.push({ text, ...lastStyle });
   }
-  return { runs, lastColor: lastStyle.color };
+  return { runs, lastColor: lastStyle.color, ...(warning ? { warning } : {}) };
 }
 
 function buildEmptyParagraph(
@@ -313,7 +354,7 @@ export function parsePptxParagraph(
   const lvl = Number.isFinite(lvlRaw) && lvlRaw >= 0 ? lvlRaw : 0;
   const inherited = getInheritedStyle?.(lvl) ?? {};
   const listMarker = parseBulletMarker(pPr?.body ?? "", lvl, autoCounters, inherited, autoTypes);
-  const { runs, lastColor } = collectParagraphRuns(
+  const { runs, lastColor, warning } = collectParagraphRuns(
     xml,
     theme,
     slideNumber,
@@ -328,6 +369,7 @@ export function parsePptxParagraph(
     return {
       ...buildEmptyParagraph(xml, inherited, lastColor, layout.align, layout.marginLeft),
       ...layout.spacing,
+      ...(warning ? { warning } : {}),
     };
   }
   const first = runs[0];
@@ -342,5 +384,6 @@ export function parsePptxParagraph(
     ...(layout.marginLeft > 0 ? { marginLeft: layout.marginLeft } : {}),
     ...(layout.indent !== undefined ? { indent: layout.indent } : {}),
     ...layout.spacing,
+    ...(warning ? { warning } : {}),
   };
 }

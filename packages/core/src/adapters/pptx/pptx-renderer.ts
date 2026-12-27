@@ -15,7 +15,12 @@ import {
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
 import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
-import { drawPptxBoxTextLines, getPptxSpanMeasurer } from "./pptx-text-render.js";
+import {
+  drawPptxBoxTextLines,
+  emitPptxTextWarnings,
+  getPptxSpanMeasurer,
+  transformPptxLineRect,
+} from "./pptx-text-render.js";
 import type {
   PptxImage,
   PptxLayerElement,
@@ -130,44 +135,6 @@ function drawTextBox(
   );
 }
 
-function transformLineRect(
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  box: PptxTextBox,
-): { x: number; y: number; w: number; h: number } {
-  if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  const rad = ((box.rot ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const sx = box.flipH ? -1 : 1;
-  const sy = box.flipV ? -1 : 1;
-  const corners = [
-    [x, y],
-    [x + w, y],
-    [x + w, y + h],
-    [x, y + h],
-  ];
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const [px, py] of corners) {
-    const dx = ((px ?? 0) - cx) * sx;
-    const dy = ((py ?? 0) - cy) * sy;
-    const rx = cx + dx * cos - dy * sin;
-    const ry = cy + dx * sin + dy * cos;
-    minX = Math.min(minX, rx);
-    minY = Math.min(minY, ry);
-    maxX = Math.max(maxX, rx);
-    maxY = Math.max(maxY, ry);
-  }
-  return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
-}
-
 export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
@@ -203,7 +170,7 @@ export function buildPptxSlideSpans(
 
   for (const box of slide.textBoxes) {
     for (const line of layoutPptxTextBoxLines(box, measurer)) {
-      const r = transformLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
+      const r = transformPptxLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
       pushSpan(
         line.text,
         r.x,
@@ -375,6 +342,7 @@ export async function renderPptxSlideToCanvas(
   );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   for (const w of batch.warnings) onWarning?.(w);
+  emitPptxTextWarnings(slide, onWarning);
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
 
   ctx.save();
