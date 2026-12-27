@@ -1,0 +1,204 @@
+{
+  "scenario": "thread-page-history",
+  "epsilon": 0.00001,
+  "pageCount": 3,
+  "records": {
+    "first": {
+      "id": "thread",
+      "pageIndex": 0,
+      "rect": [0.12, 0.14, 0.18, 0.1],
+      "inReplyTo": null,
+      "text": "초안"
+    },
+    "reply": {
+      "id": "response",
+      "pageIndex": 0,
+      "rect": [0.54, 0.43, 0.12, 0.08],
+      "inReplyTo": "thread",
+      "text": "답글"
+    },
+    "edited": {
+      "id": "thread",
+      "pageIndex": 0,
+      "rect": [0.32, 0.2, 0.16, 0.09],
+      "inReplyTo": null,
+      "text": "수정"
+    },
+    "merged": {
+      "id": "thread",
+      "pageIndex": 0,
+      "rect": [0.2, 0.6, 0.2, 0.15],
+      "inReplyTo": null,
+      "text": "병합"
+    },
+    "other": {
+      "id": "extra",
+      "pageIndex": 1,
+      "rect": [0.5, 0.25, 0.25, 0.125],
+      "inReplyTo": null,
+      "text": "검토"
+    },
+    "moved": {
+      "id": "thread",
+      "pageIndex": 2,
+      "rect": [0.2, 0.6, 0.2, 0.15],
+      "inReplyTo": null,
+      "text": "병합"
+    },
+    "replyMoved": {
+      "id": "response",
+      "pageIndex": 2,
+      "rect": [0.54, 0.43, 0.12, 0.08],
+      "inReplyTo": "thread",
+      "text": "답글"
+    },
+    "otherMoved": {
+      "id": "extra",
+      "pageIndex": 0,
+      "rect": [0.5, 0.25, 0.25, 0.125],
+      "inReplyTo": null,
+      "text": "검토"
+    },
+    "turned": {
+      "id": "thread",
+      "pageIndex": 2,
+      "rect": [0.25, 0.2, 0.15, 0.2],
+      "inReplyTo": null,
+      "text": "병합"
+    },
+    "replyTurned": {
+      "id": "response",
+      "pageIndex": 2,
+      "rect": [0.49, 0.54, 0.08, 0.12],
+      "inReplyTo": "thread",
+      "text": "답글"
+    },
+    "editedTurned": {
+      "id": "thread",
+      "pageIndex": 2,
+      "rect": [0.71, 0.32, 0.09, 0.16],
+      "inReplyTo": null,
+      "text": "수정"
+    },
+    "firstTurned": {
+      "id": "thread",
+      "pageIndex": 2,
+      "rect": [0.76, 0.12, 0.1, 0.18],
+      "inReplyTo": null,
+      "text": "초안"
+    }
+  },
+  "steps": [
+    {
+      "op": "add",
+      "record": "first",
+      "expected": ["first"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "add",
+      "record": "reply",
+      "expected": ["first", "reply"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "update",
+      "record": "edited",
+      "expected": ["edited", "reply"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "merge",
+      "xfdf": "<xfdf xmlns=\"http://ns.adobe.com/xfdf/\"><annots><text page=\"0\" name=\"thread\" rect=\"122.4,198,244.8,316.8\"><contents>병합</contents></text><text page=\"1\" name=\"extra\" rect=\"306,495,459,594\"><contents>검토</contents></text></annots></xfdf>",
+      "expected": ["merged", "reply", "other"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "move",
+      "from": 0,
+      "to": 2,
+      "expected": ["moved", "replyMoved", "otherMoved"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "rotate",
+      "pageIndex": 2,
+      "degrees": 90,
+      "expected": ["turned", "replyTurned", "otherMoved"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "undo",
+      "expected": ["editedTurned", "replyTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "undo",
+      "expected": ["firstTurned", "replyTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "undo",
+      "expected": ["firstTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "undo",
+      "expected": [],
+      "canUndo": false,
+      "canRedo": true
+    },
+    {
+      "op": "redo",
+      "expected": ["firstTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "redo",
+      "expected": ["firstTurned", "replyTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "redo",
+      "expected": ["editedTurned", "replyTurned"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "redo",
+      "expected": ["turned", "replyTurned", "otherMoved"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "remove",
+      "id": "thread",
+      "expected": ["otherMoved"],
+      "canUndo": true,
+      "canRedo": false
+    },
+    {
+      "op": "undo",
+      "expected": ["turned", "replyTurned", "otherMoved"],
+      "canUndo": true,
+      "canRedo": true
+    },
+    {
+      "op": "redo",
+      "expected": ["otherMoved"],
+      "canUndo": true,
+      "canRedo": false
+    }
+  ]
+}

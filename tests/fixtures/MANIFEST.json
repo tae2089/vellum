@@ -9,6 +9,13 @@
       "piiReview": "approved-synthetic"
     },
     {
+      "file": "annotation-history.json",
+      "purpose": "Shared Rust and PDF Worker annotation history expectations (#1299)",
+      "source": "Synthetic notes, reply, XFDF and expected geometry",
+      "redistribution": "MIT (synthetic)",
+      "piiReview": "approved-synthetic"
+    },
+    {
       "file": "encrypted-sample.pdf",
       "purpose": "Password modal & encrypted PDF E2E",
       "source": "Synthetic PDF generated for Vellum tests",
