@@ -1,16 +1,9 @@
-import {
-  attachmentDictionary,
-  attachmentReference,
-  findPdfEntry,
-  pdfDictionaryEntries,
-} from "./pdf-attachment-values.js";
 import type { PdfColorWork } from "./pdf-color-work.js";
 import { drawingOperators, numericOperands } from "./pdf-drawing-operators.js";
+import { drawingText, resourceNames } from "./pdf-drawing-resources.js";
 import { addPageContents, getObjDict } from "./pdf-flatten-bg.js";
 import { pdfNameBytes } from "./pdf-name-entries.js";
-import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
-import { stripPdfComments } from "./pdf-page-tree-parse.js";
-import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { PdfTraversal } from "./pdf-traversal.js";
 
 type Objects = ReadonlyMap<number, ParsedIndirectObject>;
@@ -75,13 +68,7 @@ function eventFor(op: string, operands: string[]): Event | undefined {
 }
 
 function readEvents(obj: ParsedIndirectObject, work: PdfColorWork): Event[] | null {
-  const split = splitObjectStream(obj.bodyBytes);
-  if (!split) return null;
-  const dict = decodeRawLatin1(obj.bodyBytes.subarray(0, split.dictEnd));
-  const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1] ?? "";
-  if (filter && filter !== "/FlateDecode") return null;
-  const raw = obj.bodyBytes.subarray(split.dataStart, split.dataEnd);
-  const text = work.content(raw, filter === "/FlateDecode");
+  const text = drawingText(obj, work);
   if (text === null) return null;
   const events: Event[] = [];
   for (const { op, operands } of drawingOperators(text, work)) {
@@ -101,33 +88,6 @@ function mergeBackdrop(index: Map<number, Backdrop>, id: number, next: Backdrop)
   if (old && next.kind === "solid" && old.rgb.some((v, i) => v !== next.rgb[i])) {
     index.set(id, { kind: "unknown", reason: "image reused over different backdrop colors" });
   } else index.set(id, next);
-}
-
-function resourceNames(dict: string, objects: Objects, work: PdfColorWork) {
-  function resolve(text: string, key: string) {
-    const value = findPdfEntry(text, key)?.value;
-    if (value?.startsWith("<<")) return value;
-    const obj = attachmentReference(value, objects);
-    if (!obj) return "";
-    work.spend("resourceBytes", obj.bodyBytes.length);
-    return attachmentDictionary(obj);
-  }
-  const parents = new PdfTraversal();
-  let owner = stripPdfComments(dict).trim();
-  let depth = 0;
-  while (owner && !findPdfEntry(owner, "Resources")) {
-    const parent = findPdfEntry(owner, "Parent")?.value;
-    if (!parent || !parents.enter(parent, ++depth)) break;
-    owner = resolve(owner, "Parent");
-  }
-  const resources = resolve(owner, "Resources");
-  const names = new Map<string, number>();
-  for (const entry of pdfDictionaryEntries(resolve(resources, "XObject"))) {
-    work.spend("steps");
-    const image = attachmentReference(entry.value, objects);
-    if (image) names.set(pdfNameBytes(entry.name), image.objectNumber);
-  }
-  return names;
 }
 
 class PaintState {

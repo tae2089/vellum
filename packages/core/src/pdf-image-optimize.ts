@@ -1,7 +1,9 @@
 import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync, zlibInflateAsync } from "./pdf-flate.js";
+import { collectPlacedImageSizes, type ImagePlacements } from "./pdf-image-placement.js";
+import { namedPdfFields, rewritePdfEntries } from "./pdf-name-entries.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
+import { verifiedStreamSplit } from "./pdf-optimizer-gc.js";
 import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfResourceReferences } from "./pdf-reference-scan.js";
@@ -73,34 +75,33 @@ interface ImageCandidateMeta {
   payload: Uint8Array;
 }
 
-function parseIntKey(dict: string, key: string): number | null {
-  const m = new RegExp(`/${key}\\s+(\\d+)`).exec(dict);
-  if (!m?.[1]) return null;
-  const v = Number.parseInt(m[1], 10);
-  return Number.isFinite(v) && v > 0 ? v : null;
-}
-
-function inspectImageObject(bodyBytes: Uint8Array): ImageCandidateMeta | null {
-  const stream = splitObjectStream(bodyBytes);
+function inspectImageObject(
+  obj: ParsedIndirectObject,
+  objects: ReadonlyMap<number, ParsedIndirectObject>,
+): ImageCandidateMeta | null {
+  const { bodyBytes } = obj;
+  const stream = verifiedStreamSplit(obj, objects);
   if (!stream) return null;
   const dictText = decodeRawLatin1(bodyBytes.subarray(0, stream.dictEnd));
-  if (!/\/Subtype\s*\/Image\b/.test(dictText)) return null;
-  if (/\/(?:SMask|Mask|Decode|ImageMask\s+true)\b/.test(dictText)) return null;
-  if (parseIntKey(dictText, "BitsPerComponent") !== 8) return null;
-
-  let channels = 0;
-  if (/\/ColorSpace\s*\/DeviceRGB\b/.test(dictText)) channels = 3;
-  else if (/\/ColorSpace\s*\/DeviceGray\b/.test(dictText)) channels = 1;
-  else return null;
-
-  const filterMatch = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dictText);
-  const filterVal = filterMatch?.[1]?.trim() ?? "";
+  const fields = namedPdfFields(dictText);
+  if (fields.get("Subtype") !== "/Image" || fields.get("BitsPerComponent") !== "8") return null;
+  if (
+    fields.has("SMask") ||
+    fields.has("Mask") ||
+    fields.has("Decode") ||
+    fields.get("ImageMask") === "true"
+  )
+    return null;
+  const space = fields.get("ColorSpace");
+  const channels = space === "/DeviceRGB" ? 3 : space === "/DeviceGray" ? 1 : 0;
+  if (!channels) return null;
+  const filterVal = fields.get("Filter");
   const isFlate = filterVal === "/FlateDecode";
   if (filterVal && !isFlate) return null;
-
-  const width = parseIntKey(dictText, "Width");
-  const height = parseIntKey(dictText, "Height");
-  if (!width || !height) return null;
+  const width = Number(fields.get("Width"));
+  const height = Number(fields.get("Height"));
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0)
+    return null;
   const predictor = isFlate ? parseImagePredictor(dictText) : 1;
   if (predictor === null) return null;
   return {
@@ -114,53 +115,20 @@ function inspectImageObject(bodyBytes: Uint8Array): ImageCandidateMeta | null {
   };
 }
 
-function collectPlacedImageSizes(objects: readonly ParsedIndirectObject[]): Map<string, number> {
-  const sizes = new Map<string, number>();
-  const drawRe =
-    /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+cm[\s\S]{0,60}?\/([A-Za-z0-9_.-]+)\s+Do/g;
-  for (const obj of objects) {
-    const stream = splitObjectStream(obj.bodyBytes);
-    if (!stream) continue;
-    const dict = decodeRawLatin1(obj.bodyBytes.subarray(0, stream.dictEnd));
-    if (/\/Subtype\s*\/Image\b/.test(dict)) continue;
-    const text = decodeRawLatin1(obj.bodyBytes.subarray(stream.dataStart, stream.dataEnd));
-    for (const m of text.matchAll(drawRe)) {
-      const w = Math.hypot(Number(m[1]), Number(m[2]));
-      const h = Math.hypot(Number(m[3]), Number(m[4]));
-      const name = m[5] ?? "";
-      const maxPt = Math.max(w, h);
-      if (name && maxPt > 0) sizes.set(name, Math.max(sizes.get(name) ?? 0, maxPt));
-    }
-  }
-  return sizes;
-}
-
-function mapXObjectNames(objects: readonly ParsedIndirectObject[]): Map<number, string> {
-  const out = new Map<number, string>();
-  for (const obj of objects) {
-    const dict = decodeRawLatin1(obj.bodyBytes);
-    const xobjMatch = /\/XObject\s*<<([\s\S]*?)>>/.exec(dict);
-    if (!xobjMatch?.[1]) continue;
-    for (const { name, objectNumber } of pdfResourceReferences(xobjMatch[1])) {
-      // Use the same name subset as the placement reader in collectPlacedImageSizes.
-      if (/^[A-Za-z0-9_.-]+$/.test(name)) out.set(objectNumber, name);
-    }
-  }
-  return out;
-}
-
 function computeTargetDims(
   meta: ImageCandidateMeta,
-  placedPt: number | undefined,
+  placed: ImagePlacements,
+  id: number,
   downsampleDpi: number,
 ): { dstW: number; dstH: number } | null {
-  const maxSrc = Math.max(meta.width, meta.height);
-  const scale = placedPt
-    ? Math.min(1, ((placedPt / 72) * downsampleDpi) / maxSrc)
-    : Math.min(1, downsampleDpi / 150);
-  if (scale >= 0.95) return null;
-  const dstW = Math.max(8, Math.round(meta.width * scale));
-  const dstH = Math.max(8, Math.round(meta.height * scale));
+  const size = placed?.get(id);
+  if (placed !== undefined && !size) return null;
+  const scale = size
+    ? (Math.max(size.widthPt / meta.width, size.heightPt / meta.height) * downsampleDpi) / 72
+    : downsampleDpi / 150;
+  if (!(scale > 0 && scale < 0.95)) return null;
+  const dstW = Math.min(meta.width, Math.max(8, Math.round(meta.width * scale)));
+  const dstH = Math.min(meta.height, Math.max(8, Math.round(meta.height * scale)));
   if (dstW >= meta.width && dstH >= meta.height) return null;
   return { dstW, dstH };
 }
@@ -171,14 +139,19 @@ function rewriteImageObject(
   dstH: number,
   compressed: Uint8Array,
 ): Uint8Array {
-  let dict = stripBalancedPdfDictEntry(meta.dictText, "/DecodeParms").text;
-  dict = dict
-    .replace(/\/Width\s+\d+/, `/Width ${dstW}`)
-    .replace(/\/Height\s+\d+/, `/Height ${dstH}`)
-    .replace(/\/Length\s+\d+/, `/Length ${compressed.byteLength}`);
-  if (!/\/Filter\s*\/FlateDecode\b/.test(dict)) {
-    dict = dict.replace(/>>\s*$/, " /Filter /FlateDecode >>");
-  }
+  // Replace complete top-level entries, including an indirect /Length N G R.
+  // Preserve nested dictionaries and original shared length objects.
+  const dict = rewritePdfEntries(
+    meta.dictText,
+    ({ key, depth }) => {
+      if (depth !== 1) return;
+      if (key === "Width") return `/Width ${dstW}`;
+      if (key === "Height") return `/Height ${dstH}`;
+      if (key === "Length" || key === "DecodeParms" || key === "Filter") return "";
+      return undefined;
+    },
+    `/Filter /FlateDecode /Length ${compressed.byteLength}`,
+  );
   return concatBytes([
     encodeRawLatin1(`${dict}\nstream\n`),
     compressed,
@@ -209,20 +182,16 @@ export function downsampleImageXObjects(
 ): { objects: ParsedIndirectObject[]; downsampledImageCount: number } {
   if (!(downsampleDpi > 0)) return { objects: [...objects], downsampledImageCount: 0 };
   const placed = collectPlacedImageSizes(objects);
-  const objNames = mapXObjectNames(objects);
+  const byId = new Map(objects.map((obj) => [obj.objectNumber, obj]));
   const excludedMasks = collectExcludedMaskObjects(objects);
   let count = 0;
   const out = objects.map((obj) => {
     if (excludedMasks.has(obj.objectNumber)) return obj;
-    const meta = inspectImageObject(obj.bodyBytes);
+    const meta = inspectImageObject(obj, byId);
     if (!meta || meta.isFlate) return obj;
     const expected = meta.width * meta.height * meta.channels;
     if (meta.payload.byteLength < expected) return obj;
-    const dims = computeTargetDims(
-      meta,
-      placed.get(objNames.get(obj.objectNumber) ?? ""),
-      downsampleDpi,
-    );
+    const dims = computeTargetDims(meta, placed, obj.objectNumber, downsampleDpi);
     if (!dims) return obj;
     const resized = bilinearDownsample(
       meta.payload.subarray(0, expected),
@@ -285,8 +254,8 @@ async function decodeImagePayloadCapped(
 async function tryDownsampleOneImage(
   obj: ParsedIndirectObject,
   excludedMasks: ReadonlySet<number>,
-  placed: ReadonlyMap<string, number>,
-  objNames: ReadonlyMap<number, string>,
+  placed: ImagePlacements,
+  byId: ReadonlyMap<number, ParsedIndirectObject>,
   downsampleDpi: number,
   maxImageInflateBytes: number,
   remainingBudget: number,
@@ -298,7 +267,7 @@ async function tryDownsampleOneImage(
   downsampled: boolean;
   skipped: boolean;
 }> {
-  const meta = excludedMasks.has(obj.objectNumber) ? null : inspectImageObject(obj.bodyBytes);
+  const meta = excludedMasks.has(obj.objectNumber) ? null : inspectImageObject(obj, byId);
   if (!meta) return { obj, inflated: 0, downsampled: false, skipped: false };
   const expected = meta.width * meta.height * meta.channels;
   const raw = await decodeImagePayloadCapped(
@@ -318,7 +287,7 @@ async function tryDownsampleOneImage(
       : raw;
   const dims =
     pixels && pixels.byteLength >= expected
-      ? computeTargetDims(meta, placed.get(objNames.get(obj.objectNumber) ?? ""), downsampleDpi)
+      ? computeTargetDims(meta, placed, obj.objectNumber, downsampleDpi)
       : null;
   if (!pixels || !dims) return { obj, inflated, downsampled: false, skipped: false };
   const resized = bilinearDownsample(
@@ -358,7 +327,7 @@ export async function downsampleImageXObjectsAsync(
     };
   }
   const placed = collectPlacedImageSizes(objects);
-  const objNames = mapXObjectNames(objects);
+  const byId = new Map(objects.map((obj) => [obj.objectNumber, obj]));
   const excludedMasks = collectExcludedMaskObjects(objects);
   let count = 0;
   let skippedOversizedImageCount = 0;
@@ -370,7 +339,7 @@ export async function downsampleImageXObjectsAsync(
       obj,
       excludedMasks,
       placed,
-      objNames,
+      byId,
       downsampleDpi,
       maxImageBytes,
       Math.max(0, maxTotalBytes - totalInflated),
