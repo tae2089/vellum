@@ -27,6 +27,8 @@ export interface AnnotationImageFallbackWarning {
 }
 
 export interface SaveDocumentOptions {
+  /** @internal Restore the imported baseline before replaying live edits in a workspace tab. */
+  workspaceBaseline?: boolean;
   /** Include SDK annotations (defaults to true when flattening, false otherwise). */
   includeAnnotations?: boolean;
   /** Flatten existing PDF annotations and, unless includeAnnotations is false, SDK marks. Does not apply redactions. */

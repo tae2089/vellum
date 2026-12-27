@@ -53,16 +53,32 @@ export async function executeWorkerSaveDocumentWithReport(
   assertCurrent: () => void,
 ): Promise<SaveDocumentBufferResult> {
   runtime.assertNotCorrupted?.("save document");
-  const options = checkedSaveOptions(requestedOptions);
+  const { core, storeHandle } = runtime.requireStore();
+  // Updating an imported mark removes its live PDFium appearance. A dirty form
+  // snapshot must still open with the original thread as its Undo floor.
+  const baseline = requestedOptions?.workspaceBaseline
+    ? JOURNALS.get(storeHandle)?.base
+    : undefined;
+  const tracker = getImportedPdfAnnotations(storeHandle);
+  // Never reintroduce removed annotations or rewrite an untouched PDF layer.
+  let base: typeof baseline;
+  if (baseline?.length && baseline.some((a) => !tracker?.entries.has(a.id))) {
+    const live = new Set(listStoreAnnotations(core, storeHandle).map((a) => a.id));
+    const retained = baseline.filter((a) => live.has(a.id));
+    if (retained.some((a) => !tracker?.entries.has(a.id))) base = retained;
+  }
+  const options = checkedSaveOptions(
+    base?.length ? { ...requestedOptions, includeAnnotations: true } : requestedOptions,
+  );
   const { pdfium, docHandle, pages } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) {
     setLastSaveImageFallbackWarning(null);
     return { pdfBytes: passthrough, imageFallbackWarning: null, deduplicatedImageCount: 0 };
   }
-  const { core, storeHandle } = runtime.requireStore();
-  const annotations =
-    options?.includeAnnotations === true ? listStoreAnnotations(core, storeHandle) : [];
+  const annotations = options?.includeAnnotations
+    ? (base ?? listStoreAnnotations(core, storeHandle))
+    : [];
   const hasBudgetOptions =
     options?.maxImagePixels !== undefined ||
     options?.maxTotalImagePixels !== undefined ||
@@ -97,7 +113,7 @@ export async function executeWorkerSaveDocumentWithReport(
         options,
         runtime.getPassword(),
         imgs,
-        getImportedPdfAnnotations(storeHandle),
+        tracker,
       );
       imageFallbackWarning = report.imageFallbackWarning;
       deduplicatedImageCount = Math.max(deduplicatedImageCount, report.deduplicatedImageCount);

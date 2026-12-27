@@ -43,3 +43,38 @@ for (const action of ["edit", "delete", "status"]) {
     await verify();
   });
 }
+
+test("undo after mixed form and status edits preserves imported thread #2367", async ({
+  page: p,
+}, info) => {
+  await openFile(p, await thread(p, info), true);
+  await nameField(p).fill("form-edit");
+  const check = p.locator('[data-field-name="agree_terms"]');
+  await check.check();
+  await comments(p);
+  const status = p.locator("[data-action=set-status]");
+  await status.selectOption("rejected");
+  await expect(status).toHaveValue("rejected");
+  await button(p, "+ Tab").click();
+  await expect(p.locator(".empty-state")).toBeVisible();
+  await p.locator(".tab-bar [role=tab]").first().click();
+  await expect(status).toHaveValue("rejected");
+  await button(p, "Undo").click();
+  async function verify() {
+    await expect(status).toHaveValue("accepted");
+    await expect(p.locator(".review-preview")).toHaveText("Root QA");
+    await expect(p.locator(".review-reply")).toContainText("Child QA");
+    await expect(nameField(p)).toHaveValue("form-edit");
+    await expect(check).toBeChecked();
+    await expect(button(p, "Undo")).toBeDisabled();
+  }
+  await verify();
+  await button(p, "Redo").click();
+  await expect(status).toHaveValue("rejected");
+  await button(p, "Undo").click();
+  await verify();
+  await openFile(p, await save(p, info, "undone.pdf"));
+  await comments(p);
+  await verify();
+  await evidence(p, 2367);
+});
