@@ -22,7 +22,7 @@ test("File, options, original events, synchronous cancellation and teardown", as
       const loaded = new Promise<void>((resolve) =>
         el.addEventListener("document-load", () => resolve(), { once: true }),
       );
-      app.update({ src: file, readOnly: true });
+      await app.update({ src: file, readOnly: true });
       if (!el.readOnly) throw Error("options missing");
       await loaded;
       const options = el.readOnly;

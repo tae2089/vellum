@@ -1,0 +1,10 @@
+{
+  "name": "@vellum/host-react18",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@vellum/react": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

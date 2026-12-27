@@ -1,19 +1,21 @@
 import { defineConfig } from "@playwright/test";
+import { address, targets } from "./targets.mjs";
 
-const targets = ["angular21", "angular22", "svelte"];
+const mode = process.env.VELLUM_HOST_MODE === "preview" ? "preview" : "dev";
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
-  timeout: 25000,
-  workers: 2,
-  projects: targets.map((name, i) => ({
+  timeout: 35000,
+  workers: 3,
+  projects: targets.map((name: string) => ({
     name,
     grepInvert: name === "svelte" ? undefined : /Svelte replaces/,
-    use: { baseURL: `http://localhost:${5280 + i}`, browserName: "chromium" },
+    use: { baseURL: address(name).url, browserName: "chromium" },
   })),
-  webServer: targets.map((name, i) => ({
-    command: `node tests/hosts/serve.mjs ${name} ${5280 + i}`,
+  webServer: targets.map((name: string) => ({
+    command: `node tests/hosts/serve.mjs ${name} ${mode}`,
     cwd: process.cwd(),
-    url: `http://localhost:${5280 + i}`,
+    url: address(name).url,
+    timeout: 120000,
   })),
 });
