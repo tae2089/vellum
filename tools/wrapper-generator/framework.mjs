@@ -39,7 +39,7 @@ export function model(c) {
  else if(!src&&previous.src&&typeof previous.src!=="string")el.clearDocument();
  }`
     : "";
-  const code = `import {getMessages,VellumError} from "${path}";
+  const code = `import {getMessages,VellumError${c.isolateChildren ? `,own${name}Listener` : ""}} from "${path}";
  import type {${element},${name}Events${properties.src ? ",DocumentSource" : ""}} from "${path}";
  export type * from "${path}";
  export type {TrustedTypesPolicyLike} from "@vellum/ui/viewer";
@@ -63,7 +63,7 @@ export function model(c) {
  }
  function listen(el:${element},callbacks:Callbacks){
  const listeners:Record<string,EventListener|undefined>={
- ${callbacks.map(([key, cb]) => `"${key}":callbacks.${cb} as EventListener|undefined,`).join("\n")}
+ ${callbacks.map(([key, cb]) => `"${key}":${c.isolateChildren ? `own${name}Listener(el,` : ""}callbacks.${cb} as EventListener|undefined${c.isolateChildren ? ")" : ""},`).join("\n")}
  };
  for(const [key,listener] of Object.entries(listeners))if(listener)el.addEventListener(key,listener);
  return ()=>{for(const [key,listener] of Object.entries(listeners))if(listener)el.removeEventListener(key,listener);};
