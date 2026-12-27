@@ -2,24 +2,17 @@ import { sanitizeDisplayName } from "../display-name-policy.js";
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import { validateGltfExtensions } from "./model3d-gltf-accessors.js";
 import {
-  type GltfAccessorLike,
-  type GltfBufferViewLike,
-  readGltfIndices,
-  readGltfPositions,
-  validateGltfExtensions,
-} from "./model3d-gltf-accessors.js";
-import {
-  assert3dLimits,
-  buildMeshBounds,
-  type GltfNode,
-  IDENTITY_MAT4,
-  MAX_3D_BYTES,
-  type Mat4,
-  multiplyMat4,
-  nodeLocalMatrix,
-  transformVec3,
-} from "./model3d-transform.js";
+  type GltfMeshParts,
+  type GltfSceneDocument,
+  MAX_GLTF_NODE_DEPTH,
+  MAX_GLTF_NODE_VISITS,
+  populateGltfMeshParts,
+} from "./model3d-gltf-scene.js";
+import { assert3dLimits, buildMeshBounds, MAX_3D_BYTES } from "./model3d-transform.js";
+
+export { MAX_GLTF_NODE_DEPTH, MAX_GLTF_NODE_VISITS };
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
@@ -45,22 +38,11 @@ interface GltfBuffer {
   byteLength?: number;
 }
 
-interface GltfPrimitive {
-  attributes?: Record<string, number>;
-  indices?: number;
-}
-
-interface GltfDocument {
+interface GltfDocument extends GltfSceneDocument {
   asset?: { version?: string };
   extensionsRequired?: string[];
   buffers?: GltfBuffer[];
   images?: Array<{ uri?: string }>;
-  bufferViews?: GltfBufferViewLike[];
-  accessors?: GltfAccessorLike[];
-  meshes?: Array<{ primitives?: GltfPrimitive[] }>;
-  nodes?: GltfNode[];
-  scene?: number;
-  scenes?: Array<{ nodes?: number[] }>;
 }
 
 function decodeDataUri(uri: string): Uint8Array | null {
@@ -105,104 +87,6 @@ function resolveGltfBuffers(
   return resolved;
 }
 
-interface GltfMeshParts {
-  vertices: Vec3[];
-  faces: TriFace[];
-  warnings: Set<string>;
-}
-
-function appendPrimitive(
-  prim: GltfPrimitive,
-  doc: GltfDocument,
-  buffers: readonly Uint8Array[],
-  parts: GltfMeshParts,
-  worldMatrix: Mat4,
-): void {
-  const { vertices, faces, warnings } = parts;
-  const incomplete = () => {
-    warnings.add(documentWarnings.gltfGeometry);
-  };
-  const views = doc.bufferViews ?? [];
-  const accessors = doc.accessors ?? [];
-  const posIdx = prim.attributes?.POSITION;
-  const posAcc = posIdx === undefined ? undefined : accessors[posIdx];
-  if (!posAcc) {
-    incomplete();
-    return;
-  }
-  const baseVertex = vertices.length;
-  const pts = readGltfPositions(posAcc, views, buffers);
-  if (pts.length !== posAcc.count || !pts.length) incomplete();
-  // Push iteratively to avoid call-stack overflow on large meshes (300k+ verts, #805).
-  for (const pt of pts) {
-    vertices.push(worldMatrix === IDENTITY_MAT4 ? pt : transformVec3(pt, worldMatrix));
-  }
-  assert3dLimits(0, vertices.length, faces.length);
-
-  if (prim.indices !== undefined) {
-    const idxAcc = accessors[prim.indices];
-    const indices = idxAcc ? readGltfIndices(idxAcc, views, buffers) : [];
-    if (!indices.length || indices.length !== idxAcc?.count || indices.length % 3) incomplete();
-    appendTriangles(parts, indices, baseVertex, pts.length);
-    return;
-  }
-  if (pts.length % 3) incomplete();
-  for (let i = 0; i + 2 < pts.length; i += 3) {
-    faces.push([baseVertex + i, baseVertex + i + 1, baseVertex + i + 2]);
-  }
-}
-
-function appendTriangles(parts: GltfMeshParts, indices: number[], base: number, count: number) {
-  for (let i = 0; i + 2 < indices.length; i += 3) {
-    const a = indices[i] ?? count;
-    const b = indices[i + 1] ?? count;
-    const c = indices[i + 2] ?? count;
-    if (Math.max(a, b, c) >= count) {
-      parts.warnings.add(documentWarnings.gltfGeometry);
-      continue;
-    }
-    parts.faces.push([base + a, base + b, base + c]);
-  }
-}
-
-function visitGltfNode(
-  nodeIndex: number,
-  parentMatrix: Mat4,
-  doc: GltfDocument,
-  buffers: readonly Uint8Array[],
-  parts: GltfMeshParts,
-  visiting: Set<number>,
-): void {
-  const node = doc.nodes?.[nodeIndex];
-  if (!node || visiting.has(nodeIndex)) {
-    parts.warnings.add(documentWarnings.gltfGeometry);
-    return;
-  }
-  visiting.add(nodeIndex);
-  const world = multiplyMat4(parentMatrix, nodeLocalMatrix(node));
-  if (node.mesh !== undefined) {
-    const mesh = doc.meshes?.[node.mesh];
-    if (!mesh?.primitives?.length) parts.warnings.add(documentWarnings.gltfGeometry);
-    for (const prim of mesh?.primitives ?? []) {
-      appendPrimitive(prim, doc, buffers, parts, world);
-    }
-  }
-  for (const childIdx of node.children ?? []) {
-    visitGltfNode(childIdx, world, doc, buffers, parts, visiting);
-  }
-  visiting.delete(nodeIndex);
-}
-
-function resolveRootNodes(doc: GltfDocument): number[] {
-  const sceneRoots = doc.scenes?.[doc.scene ?? 0]?.nodes;
-  if (sceneRoots && sceneRoots.length > 0) return sceneRoots;
-  const childSet = new Set<number>();
-  for (const n of doc.nodes ?? []) {
-    for (const c of n.children ?? []) childSet.add(c);
-  }
-  return (doc.nodes ?? []).map((_n, i) => i).filter((i) => !childSet.has(i));
-}
-
 function buildMeshFromGltf(
   doc: GltfDocument,
   binChunk: Uint8Array | null,
@@ -217,19 +101,7 @@ function buildMeshFromGltf(
   if (doc.buffers?.some((buffer, i) => (buffer.byteLength ?? 0) > (buffers[i]?.byteLength ?? 0))) {
     parts.warnings.add(documentWarnings.gltfGeometry);
   }
-  if (doc.nodes && doc.nodes.length > 0) {
-    const visiting = new Set<number>();
-    for (const rootIdx of resolveRootNodes(doc)) {
-      visitGltfNode(rootIdx, IDENTITY_MAT4, doc, buffers, parts, visiting);
-    }
-  } else {
-    for (const mesh of doc.meshes ?? []) {
-      if (!mesh.primitives?.length) parts.warnings.add(documentWarnings.gltfGeometry);
-      for (const prim of mesh.primitives ?? []) {
-        appendPrimitive(prim, doc, buffers, parts, IDENTITY_MAT4);
-      }
-    }
-  }
+  populateGltfMeshParts(doc, buffers, parts);
   const result = buildMeshBounds(parts.vertices, parts.faces);
   if (parts.warnings.size) result.warnings = [...parts.warnings];
   return result;
