@@ -10,6 +10,7 @@ import {
 } from "./xlsx-cell-style-draw.js";
 import { conditionalCell } from "./xlsx-cf-style.js";
 import { resolveXlsxBandStyle } from "./xlsx-cols.js";
+import { drawXlsxDataBar } from "./xlsx-data-bar.js";
 import {
   type computeXlsxOverflowWidth,
   resolveContrastingTextColor,
@@ -291,10 +292,7 @@ function drawSingleCellBg(
     ? { fill: cf.bgColor }
     : (cell ?? resolveXlsxBandStyle(sheet, r, c) ?? {});
   fillXlsxCellBackground(ctx, rect, look);
-  if (cf?.dataBar && cf.dataBar.ratio > 0) {
-    ctx.fillStyle = cf.dataBar.color;
-    ctx.fillRect(rect.x + 2, rect.y + 3, (rect.w - 4) * cf.dataBar.ratio, Math.max(4, rect.h - 6));
-  }
+  drawXlsxDataBar(ctx, cf?.dataBar, rect);
   if (sheet.showGridLines !== false) ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
 }
 

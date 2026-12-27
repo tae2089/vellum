@@ -59,6 +59,7 @@ import {
   unescapeOoxmlHex,
 } from "./xlsx-rich-text.js";
 import { applyStoredRowSizes } from "./xlsx-rows.js";
+import { resolveWorkbookSparklines } from "./xlsx-sparkline.js";
 import type {
   XlsxBandStyle,
   XlsxCell,
@@ -315,6 +316,7 @@ async function loadWorkbookSheets(
     sheets.push(parsed.sheet);
   }
   resolveWorkbookHyperlinkTargets(sheets, wbXml);
+  resolveWorkbookSparklines(sheets, wbXml, warnings);
   return sheets;
 }
 
