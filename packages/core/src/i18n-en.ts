@@ -16,6 +16,7 @@ export const enMessages: VellumMessages = {
     FETCH_FAILED: "Failed to fetch document.",
     UNSUPPORTED_FORMAT: "Unsupported document format.",
     INVALID_PASSWORD: "Invalid document password.",
+    OFFICE_ENCRYPTED_UNSUPPORTED: "Password-protected Office files are not supported.",
     DOCUMENT_OPEN_FAILED: "Failed to open document (corrupted file or invalid password).",
     SANDBOX_CONFIGURATION: "Check the sandboxed viewer URL and origin settings.",
     SANDBOX_DISCONNECTED: "The sandboxed viewer was disconnected.",
