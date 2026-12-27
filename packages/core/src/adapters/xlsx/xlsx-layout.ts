@@ -348,6 +348,8 @@ export function attachDrawnObjectsToSheet(
 }
 
 export function parseSheetViewFlags(xml: string): {
+  showZeros?: boolean;
+  showFormulas?: boolean;
   showGridLines?: boolean;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
@@ -355,9 +357,9 @@ export function parseSheetViewFlags(xml: string): {
   defaultRowHeight?: number;
 } {
   const view = matchTagBlocks(xml, "sheetView")[0];
-  const gl = view ? getXmlAttr(view.header, "showGridLines")?.toLowerCase() : undefined;
-  const hdr = view ? getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase() : undefined;
-  const rtl = view ? getXmlAttr(view.header, "rightToLeft")?.toLowerCase() : undefined;
+  const flag = (key: string) => getXmlAttr(view?.header ?? "", key)?.toLowerCase();
+  const enabled = (key: string) => ["1", "true"].includes(flag(key) ?? "");
+  const disabled = (key: string) => ["0", "false"].includes(flag(key) ?? "");
   const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
   const dcw = fmtPr
     ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
@@ -366,9 +368,11 @@ export function parseSheetViewFlags(xml: string): {
     ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
     : Number.NaN;
   return {
-    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
-    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
-    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
+    ...(disabled("showZeros") ? { showZeros: false } : {}),
+    ...(enabled("showFormulas") ? { showFormulas: true } : {}),
+    ...(disabled("showGridLines") ? { showGridLines: false } : {}),
+    ...(disabled("showRowColHeaders") ? { showRowColHeaders: false } : {}),
+    ...(enabled("rightToLeft") ? { rightToLeft: true } : {}),
     ...(Number.isFinite(dcw) && dcw > 0
       ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
       : {}),
@@ -380,13 +384,7 @@ export function parseSheetViewFlags(xml: string): {
 
 export function attachXlsxBandAndViewFlags(
   sheet: XlsxSheet,
-  viewFlags: {
-    showGridLines?: boolean;
-    showRowColHeaders?: boolean;
-    rightToLeft?: boolean;
-    defaultColWidth?: number;
-    defaultRowHeight?: number;
-  },
+  viewFlags: ReturnType<typeof parseSheetViewFlags>,
   colMeta: {
     colStyles: Map<number, XlsxBandStyle>;
     colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;

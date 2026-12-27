@@ -226,3 +226,63 @@ describe("Phase 32.4 — Outlook .msg OLE2 CFBF parser", () => {
     expect(parsed.subject).toBe("broken.msg");
   });
 });
+
+describe("MSG attachment name fallback (#2544)", () => {
+  const folder = "__attach_version1.0_#00000000";
+  const parseNames = (...names: Array<[id: string, value: string]>): string[] => {
+    const msg = buildSyntheticMsg([
+      ...names.map(([id, value]) => ({
+        folder,
+        name: `__substg1.0_${id}001F`,
+        data: encodeUtf16LeZ(value),
+      })),
+      { folder, name: "__substg1.0_37010102", data: new Uint8Array(3) },
+    ]);
+    return parseEmailBytes(msg, "names.msg").attachments.map((a) => a.filename);
+  };
+
+  it("keeps the short name when the long name is empty", () => {
+    expect(parseNames(["3704", "REVIEW~1.TXT"], ["3707", ""])).toEqual(["REVIEW~1.TXT"]);
+    expect(parseNames(["3707", ""], ["3704", "REVIEW~1.TXT"])).toEqual(["REVIEW~1.TXT"]);
+  });
+
+  it("prefers a real long name in either property order", () => {
+    const short: [string, string] = ["3704", "REVIEW~1.TXT"];
+    const long: [string, string] = ["3707", "review notes.txt"];
+    expect(parseNames(short, long)).toEqual(["review notes.txt"]);
+    expect(parseNames(long, short)).toEqual(["review notes.txt"]);
+  });
+
+  it("uses the display name only when both file names are missing", () => {
+    expect(parseNames(["3001", "notes.txt"])).toEqual(["notes.txt"]);
+    expect(parseNames(["3001", "Display"], ["3704", "REVIEW~1.TXT"])).toEqual(["REVIEW~1.TXT"]);
+  });
+});
+
+describe("MSG delegated sender (#2531)", () => {
+  const parseFrom = (props: Record<string, string>): string =>
+    parseEmailBytes(
+      buildSyntheticMsg(
+        Object.entries(props).map(([id, value]) => ({
+          name: `__substg1.0_${id}001F`,
+          data: encodeUtf16LeZ(value),
+        })),
+      ),
+      "sender.msg",
+    ).from;
+  const delegated = { "0C1A": "Assistant", "0042": "Manager", "0065": "manager@example.org" };
+
+  it("does not pair the sender's name with the represented person's address", () => {
+    expect(parseFrom(delegated)).toBe("Assistant");
+  });
+
+  it("shows the sender's own address when present", () => {
+    expect(parseFrom({ ...delegated, "0C1F": "a@example.org" })).toBe("Assistant <a@example.org>");
+  });
+
+  it("still uses the represented address when both names are the same person", () => {
+    expect(parseFrom({ ...delegated, "0042": "Assistant" })).toBe(
+      "Assistant <manager@example.org>",
+    );
+  });
+});
