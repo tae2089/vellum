@@ -102,6 +102,7 @@ export interface WasmPptxStreamSlide {
 }
 
 export type OoxmlEngineSource = "wasm" | "ts-fallback";
+export type ParserPath = "ts" | "wasm";
 
 export interface OoxmlRouteResult<T> {
   source: OoxmlEngineSource;
@@ -110,14 +111,58 @@ export interface OoxmlRouteResult<T> {
 }
 
 let registeredModule: OoxmlWasmExports | null = null;
+let pendingInit: Promise<boolean> | null = null;
+let lockedOfficePath: ParserPath | null = null;
 const textEncoder = new TextEncoder();
 
 export function setOfficeWasmModule(mod: OoxmlWasmExports | null): void {
   registeredModule = mod;
+  pendingInit = null;
+  lockedOfficePath = null;
 }
 
 export function getOfficeWasmModule(): OoxmlWasmExports | null {
   return registeredModule;
+}
+
+/**
+ * Registers the in-flight Office Worker WASM initialization promise so document
+ * parsing waits for readiness instead of picking TS on open #1 and WASM on open #2 (#1181).
+ */
+export function registerOfficeWasmInit(initPromise: Promise<boolean> | null): void {
+  pendingInit = initPromise;
+}
+
+/**
+ * Waits for any registered WASM initialization promise to settle before choosing
+ * a deterministic parser path for the document. Resolves immediately when none is pending.
+ */
+export async function waitForOfficeWasmReady(): Promise<boolean> {
+  const init = pendingInit;
+  if (init) {
+    try {
+      const loaded = await init;
+      return loaded && registeredModule !== null;
+    } catch {
+      return false;
+    } finally {
+      if (pendingInit === init) pendingInit = null;
+    }
+  }
+  return registeredModule !== null;
+}
+
+export function getLockedOfficeParserPath(): ParserPath | null {
+  return lockedOfficePath;
+}
+
+export function lockOfficeParserPath(path: ParserPath): ParserPath {
+  if (lockedOfficePath === null) lockedOfficePath = path;
+  return lockedOfficePath;
+}
+
+export function isOfficeWasmPathAllowed(): boolean {
+  return registeredModule !== null && lockedOfficePath !== "ts";
 }
 
 export function shouldUseOoxmlWasm(

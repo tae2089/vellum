@@ -9,7 +9,11 @@ import {
 } from "../document-diff.js";
 import { toVellumError, VellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
-import { type OoxmlWasmExports, setOfficeWasmModule } from "./office-wasm-bridge.js";
+import {
+  type OoxmlWasmExports,
+  registerOfficeWasmInit,
+  setOfficeWasmModule,
+} from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
 import { acceptScriptPolicy } from "./script-approval.js";
 
@@ -57,19 +61,24 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
   const req = event.data;
   try {
     if (req.kind === "init-wasm") {
-      try {
-        const mod = await loadVellumCoreModule(req.wasmBaseUrl, req.assetIntegrity);
-        setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
-        setBinaryWasmModule(mod as unknown as BinaryWasmExports);
-        workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: true });
-      } catch {
-        setOfficeWasmModule(null);
-        setBinaryWasmModule(null);
-        if (req.assetIntegrity) {
-          throw new VellumError("WASM_LOAD_FAILED", "Office asset verification failed.");
-        }
-        workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded: false });
+      const initPromise = loadVellumCoreModule(req.wasmBaseUrl, req.assetIntegrity).then(
+        (mod) => {
+          setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
+          setBinaryWasmModule(mod as unknown as BinaryWasmExports);
+          return true;
+        },
+        () => {
+          setOfficeWasmModule(null);
+          setBinaryWasmModule(null);
+          return false;
+        },
+      );
+      registerOfficeWasmInit(initPromise);
+      const loaded = await initPromise;
+      if (!loaded && req.assetIntegrity) {
+        throw new VellumError("WASM_LOAD_FAILED", "Office asset verification failed.");
       }
+      workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded });
       return;
     }
     if (req.kind === "diff-rgba") {
