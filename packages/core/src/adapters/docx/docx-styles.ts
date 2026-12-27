@@ -9,20 +9,15 @@ import { DOCX_MAX_STYLE_DEPTH, resolveStyleMap } from "./docx-style-resolve.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
+  isOnValue,
   matchTagBlocks,
   normalizeHexColor,
   parseAlign,
+  readToggle,
   type XmlBlock,
 } from "./docx-xml.js";
 
 export { DOCX_MAX_STYLE_DEPTH };
-
-function parseToggleFlag(xml: string, tag: string): boolean | undefined {
-  const block = matchTagBlocks(xml, tag)[0];
-  if (!block) return undefined;
-  const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none";
-}
 
 function parseIntAttr(xml: string, tag: string, attr: string): number {
   const block = matchTagBlocks(xml, tag)[0];
@@ -34,8 +29,8 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const szNum = parseIntAttr(rPr, "w:sz", "w:val");
   const colorBlock = matchTagBlocks(rPr, "w:color")[0];
   const color = normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null);
-  const bold = parseToggleFlag(rPr, "w:b");
-  const italic = parseToggleFlag(rPr, "w:i");
+  const bold = readToggle(rPr, "w:b");
+  const italic = readToggle(rPr, "w:i");
   const fontBlock = matchTagBlocks(rPr, "w:rFonts")[0];
   const fontFamily = fontBlock
     ? (getXmlAttr(fontBlock.header, "w:eastAsia") ??
@@ -45,8 +40,8 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const vaBlock = matchTagBlocks(rPr, "w:vertAlign")[0];
   const vaVal = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
   const vertAlign = vaVal === "superscript" || vaVal === "subscript" ? vaVal : undefined;
-  const caps = parseToggleFlag(rPr, "w:caps");
-  const smallCaps = parseToggleFlag(rPr, "w:smallCaps");
+  const caps = readToggle(rPr, "w:caps");
+  const smallCaps = readToggle(rPr, "w:smallCaps");
   return {
     ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: Math.max(6, szNum / 2) } : {}),
     ...(bold !== undefined ? { bold } : {}),
@@ -124,7 +119,7 @@ function parseSingleStyleBlock(
   if (!id) return null;
   const styleType = getXmlAttr(block.header, "w:type")?.toLowerCase();
   const isDefaultRaw = getXmlAttr(block.header, "w:default")?.toLowerCase();
-  const isDefault = isDefaultRaw === "1" || isDefaultRaw === "true";
+  const isDefault = isDefaultRaw !== undefined && isOnValue(isDefaultRaw);
   const nameBlock = matchTagBlocks(block.body, "w:name")[0];
   const name = nameBlock ? (getXmlAttr(nameBlock.header, "w:val") ?? "") : "";
   const basedOnBlock = matchTagBlocks(block.body, "w:basedOn")[0];
