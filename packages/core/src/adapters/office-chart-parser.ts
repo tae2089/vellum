@@ -36,6 +36,8 @@ export interface OoxmlChartSeries {
   values: number[];
   /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
   seriesType?: OoxmlChartType;
+  /** Clustered bar plot overlap percentage (`c:overlap`, −100 to 100). */
+  barOverlap?: number;
   /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */
   axis?: "primary" | "secondary";
   /** X values for scatter charts when present. */
@@ -275,6 +277,13 @@ function parseSeriesInBlock(
   );
 }
 
+function parseBarOverlap(plotXml: string): number | undefined {
+  const raw = /<c:overlap\b[^>]*\bval\s*=\s*["']([+-]?\d+)["']/.exec(plotXml)?.[1];
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  return value >= -100 && value <= 100 ? value : undefined;
+}
+
 function parsePlotsInArea(
   plots: ReturnType<typeof matchBalancedTags>,
   secondaryAxIds: Set<string>,
@@ -300,9 +309,11 @@ function parsePlotsInArea(
     const isSecondary =
       secondaryAxIds.size > 0 && extractAxIds(plot.body).some((id) => secondaryAxIds.has(id));
     const parsed = parseSeriesInBlock(plot.body, mapped.type, budget, isSecondary);
+    const overlap = mapped.type === "bar" ? parseBarOverlap(plot.body) : undefined;
     if (isSecondary && parsed.length > 0) hasSecondaryAxis = true;
-    if (!isCombo) {
-      for (const s of parsed) delete s.seriesType;
+    for (const item of parsed) {
+      if (!isCombo) delete item.seriesType;
+      if (overlap !== undefined) item.barOverlap = overlap;
     }
     series.push(...parsed);
   }

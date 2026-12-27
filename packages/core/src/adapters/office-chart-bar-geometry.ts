@@ -14,6 +14,8 @@ interface BarGeometryParams {
   groupSize: number;
   basePos: number;
   barThickness: number;
+  seriesStep: number;
+  clusterInset: number;
 }
 
 function normalizeBarVal(raw: number, percentStacked: boolean, absSum: number): number | null {
@@ -46,9 +48,7 @@ function makeSingleBarRect(
   const barEnd = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart + rawLen));
   const size = Math.max(0, barEnd - barStart);
   const baseCoord = p.catStart + catIdx * p.groupSize;
-  const primaryCoord = p.stacked
-    ? baseCoord + p.groupSize * 0.18
-    : baseCoord + p.groupSize * 0.14 + seriesIdx * p.barThickness;
+  const primaryCoord = baseCoord + p.clusterInset + (p.stacked ? 0 : seriesIdx * p.seriesStep);
   const color =
     item.series.pointColors?.[catIdx] ?? resolveSeriesColor(item.series, item.colorIndex);
   return {
@@ -112,6 +112,11 @@ export function computeBarGroupGeometry(
   const basePos = horizontal
     ? plot.x + ((baseVal - range.minVal) / span) * plot.w
     : plot.y + ((range.maxVal - baseVal) / span) * plot.h;
+  const seriesGaps = items.length - 1;
+  const stepRatio = 1 - (items[0]?.series.barOverlap ?? 0) / 100;
+  const barThickness = stacked
+    ? Math.max(2, groupSize * 0.64)
+    : (groupSize * 0.72) / (1 + seriesGaps * stepRatio);
   const params: BarGeometryParams = {
     horizontal,
     stacked,
@@ -123,9 +128,9 @@ export function computeBarGroupGeometry(
     catStart: horizontal ? plot.y : plot.x,
     groupSize,
     basePos,
-    barThickness: stacked
-      ? Math.max(2, groupSize * 0.64)
-      : Math.max(2, (groupSize * 0.72) / items.length),
+    barThickness,
+    seriesStep: barThickness * stepRatio,
+    clusterInset: groupSize * (stacked ? 0.18 : 0.14),
   };
   const bars: ChartBarRect[] = [];
   for (let i = 0; i < count; i++) {
