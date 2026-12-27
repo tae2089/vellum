@@ -332,6 +332,14 @@ function clampTableCellSpans(cellsMatrix: PptxTableCell[][], colCount: number): 
   }
 }
 
+function tableStyleFlags(header: string) {
+  const flags: Partial<PptxTable> = {};
+  for (const key of ["firstRow", "bandRow", "firstCol", "lastCol", "lastRow", "bandCol"] as const) {
+    if (isBoolAttrTrue(header, key)) flags[key] = true;
+  }
+  return flags;
+}
+
 export function parseGraphicTable(
   frameXml: string,
   box: { x: number; y: number; width: number; height: number },
@@ -340,8 +348,6 @@ export function parseGraphicTable(
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
   const tblPr = matchTagBlocks(tbl.body, "a:tblPr")[0];
-  const firstRow = tblPr ? isBoolAttrTrue(tblPr.header, "firstRow") : false;
-  const bandRow = tblPr ? isBoolAttrTrue(tblPr.header, "bandRow") : false;
   const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
   const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
@@ -376,8 +382,7 @@ export function parseGraphicTable(
     ...box,
     rows,
     cells: cellsMatrix,
-    ...(firstRow ? { firstRow: true } : {}),
-    ...(bandRow ? { bandRow: true } : {}),
+    ...tableStyleFlags(tblPr?.header ?? ""),
     ...(tableStyleId ? { tableStyleId } : {}),
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
