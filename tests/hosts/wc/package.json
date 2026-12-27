@@ -1,0 +1,8 @@
+{
+  "name": "@vellum/host-wc",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@vellum/ui": "workspace:*"
+  }
+}

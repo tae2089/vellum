@@ -1,9 +1,21 @@
 import { resolve } from "node:path";
-import { createServer } from "vite";
+import { build, createServer, preview } from "vite";
+import { address, targets } from "./targets.mjs";
 
-const [target, port] = process.argv.slice(2);
+const [target, mode = "dev"] = process.argv.slice(2);
+if (!targets.includes(target)) throw Error("Unknown demo");
 const root = resolve("tests/hosts", target);
-const server = await createServer({
+const { host, port } = address(target);
+const options = {
+  host,
+  port,
+  strictPort: true,
+  headers: {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+  },
+};
+const config = {
   root,
   publicDir: resolve("apps/demo-react/public"),
   resolve: {
@@ -19,14 +31,19 @@ const server = await createServer({
       "svelte",
     ],
   },
-  server: {
-    port: Number(port),
-    strictPort: true,
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
+  server: options,
+  preview: options,
+  build: {
+    outDir: "dist/site",
+    target: "esnext",
+    rollupOptions: { input: [resolve(root, "index.html"), resolve(root, "workspace.html")] },
   },
-});
-await server.listen();
-server.printUrls();
+};
+if (mode === "preview") {
+  await build(config);
+  (await preview(config)).printUrls();
+} else {
+  const server = await createServer(config);
+  await server.listen();
+  server.printUrls();
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@vellum/host-vue34",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@vellum/vue": "workspace:*",
+    "vue": "~3.4.38"
+  }
+}
