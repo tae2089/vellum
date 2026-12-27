@@ -15,6 +15,7 @@ const legacy = {
 };
 // @ts-expect-error Page change receives the native event.
 export const legacyReact: ReactProps = legacy;
+// @ts-expect-error Page change receives the native event.
 export const legacyVue: VueProps = legacy;
 export function legacyMethods(viewer: VellumViewerHandle, ws: ReactWorkspace | VueWorkspace) {
   viewer.goToPage(2);
@@ -32,10 +33,8 @@ export function elementMethods(el: VellumViewerElement, file: File) {
 }
 // Each missing capability must be made positive as its target migrates.
 export type ReactCache = ReactProps["maxCachedPages"];
-// @ts-expect-error Vue does not yet expose maxCachedPages.
 export type VueCache = VueProps["maxCachedPages"];
 export const futureReact: ReactProps = desired;
-// @ts-expect-error Vue currently extracts the numeric page.
 export const futureVue: VueProps = desired;
 export function missingOptions(viewer: VellumViewerHandle, file: File) {
   return viewer.loadDocument(file, {});

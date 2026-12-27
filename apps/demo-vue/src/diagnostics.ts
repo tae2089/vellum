@@ -7,7 +7,7 @@ const DiagnosticPane = defineComponent({
   setup(props) {
     const count = ref(0);
     const summary = shallowRef<VellumDiagnosticSummary>();
-    const onDiagnostic = (next: VellumDiagnosticSummary) => {
+    const onDiagnostic = ({ detail: next }: CustomEvent<VellumDiagnosticSummary>) => {
       count.value++;
       summary.value = next;
     };

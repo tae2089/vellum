@@ -6,5 +6,7 @@
   "packages/ui/src/viewer.ts",
   "packages/ui/src/workspace.ts",
   "packages/viewer-contract/generated/components.ts",
+  "packages/vue/src/index.ts",
+  "packages/vue/src/viewer-runtime.ts",
   "tests/contract/generated/binding.ts"
 ]

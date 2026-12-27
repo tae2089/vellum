@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { FormField } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -228,15 +226,10 @@ describe("Phase 91-5 form-layer UI (#1174, #1379, #1604, #1605)", () => {
     expect(getActiveFormLayerOptions()).toEqual({});
   });
 
-  it("#1174 uses opaque masked backgrounds and exposes props on @vellum/vue", () => {
+  it("#1174 uses opaque masked backgrounds", () => {
     const cssText = formLayerStyles.cssText;
     expect(cssText).toContain("background: #e2e8f0;");
     expect(cssText).toContain("container-type: size;");
-
-    const vueSrc = fs.readFileSync(path.resolve("packages/vue/src/index.ts"), "utf8");
-    expect(vueSrc).toContain("maskFormValues: { type: Boolean, default: false }");
-    expect(vueSrc).toContain('"mask-form-values": props.maskFormValues ? "" : undefined');
-    expect(vueSrc).toContain("mask-form-values-change");
   });
 
   it("#1379 rotates form layer with unrotated field coords for 90/180/270 degrees", () => {
