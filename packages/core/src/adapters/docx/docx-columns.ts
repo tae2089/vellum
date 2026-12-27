@@ -64,6 +64,7 @@ export class ColumnBalance {
     // A table, floating object or decorated paragraph must move together with its text.
     if (
       page.cells.length ||
+      page.frameRects?.length ||
       page.images.length ||
       page.shapes.length ||
       page.charts?.length ||
