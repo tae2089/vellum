@@ -194,6 +194,7 @@ export interface PptxTable {
   cells?: PptxTableCell[][];
   colWidths?: number[];
   rowHeights?: number[];
+  rtl?: boolean;
   firstRow?: boolean;
   lastRow?: boolean;
   firstCol?: boolean;
