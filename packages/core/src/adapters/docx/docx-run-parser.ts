@@ -1,4 +1,6 @@
-import type { DocxRun, DocxRunStyle } from "./docx-types.js";
+import type { DocxRunBudget } from "./docx-run-limits.js";
+import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
+import type { DocxBlock, DocxRun, DocxRunStyle } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
@@ -100,12 +102,14 @@ function appendRunText(
   style: DocxRunStyle,
   hyperlink: string | undefined,
   currentRuns: DocxRun[],
+  budget?: DocxRunBudget,
 ): void {
   const text = textParts.join("");
   textParts.length = 0;
-  if (text.length > 0) {
-    currentRuns.push({ text, style, ...(hyperlink ? { hyperlink } : {}) });
-  }
+  if (text.length === 0) return;
+  if (budget && !budget.tryConsumeRun()) return;
+  const sharedLink = hyperlink && budget ? budget.internHyperlink(hyperlink) : hyperlink;
+  currentRuns.push({ text, style, ...(sharedLink ? { hyperlink: sharedLink } : {}) });
 }
 
 function pushNoteReferenceRun(
@@ -115,12 +119,14 @@ function pushNoteReferenceRun(
   style: DocxRunStyle,
   hyperlink: string | undefined,
   getCurrentRuns: () => DocxRun[],
+  budget?: DocxRunBudget,
 ): void {
   const refId = getXmlAttr(attrs, "w:id");
   if (!refId || refId === "-1" || refId === "0") return;
   const customMark = getXmlAttr(attrs, "w:customMarkFollows")?.toLowerCase();
   const skipMark = customMark === "1" || customMark === "true";
-  appendRunText(textParts, style, hyperlink, getCurrentRuns());
+  appendRunText(textParts, style, hyperlink, getCurrentRuns(), budget);
+  if (budget && !budget.tryConsumeRun()) return;
   getCurrentRuns().push({
     text: skipMark ? "" : `[${refId}]`,
     style: { ...style, fontSize: Math.max(7, style.fontSize * 0.78) },
@@ -136,6 +142,7 @@ function handleFldCharToken(
   getCurrentRuns: () => DocxRun[],
   hyperlink: string | undefined,
   fieldState: ParagraphFieldFrame[] | undefined,
+  budget?: DocxRunBudget,
 ): void {
   const fldType = getXmlAttr(attrs, "w:fldCharType")?.toLowerCase();
   if (fldType === "begin") {
@@ -146,7 +153,8 @@ function handleFldCharToken(
     const top = fieldState?.at(-1);
     if (top) {
       top.inResult = true;
-      top.href = parseHyperlinkFieldInstr(top.instr);
+      const rawHref = parseHyperlinkFieldInstr(top.instr);
+      top.href = rawHref && budget ? budget.internHyperlink(rawHref) : rawHref;
     }
   } else if (fldType === "end") {
     appendRunText(
@@ -154,6 +162,7 @@ function handleFldCharToken(
       style,
       hyperlink ?? activeFieldHyperlink(fieldState),
       getCurrentRuns(),
+      budget,
     );
     fieldState?.pop();
   }
@@ -178,6 +187,7 @@ function handleInlineRunMatch(
   getCurrentRuns: () => DocxRun[],
   segments: ParagraphSegment[],
   fieldState?: ParagraphFieldFrame[],
+  budget?: DocxRunBudget,
 ): void {
   const simple = toSimpleInlineText(tag, attrs, body);
   if (simple !== null) {
@@ -187,13 +197,25 @@ function handleInlineRunMatch(
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
   if (tag === "instrText") {
     const top = fieldState?.at(-1);
-    if (top && !top.inResult) top.instr += decodeXmlTextWithCdata(body ?? "");
+    const maxLen = budget?.maxFieldInstrLength ?? 4096;
+    if (top && !top.inResult && top.instr.length < maxLen) {
+      top.instr += decodeXmlTextWithCdata(body ?? "").slice(0, maxLen - top.instr.length);
+    }
   } else if (tag === "fldChar") {
-    handleFldCharToken(attrs, body, textParts, style, getCurrentRuns, hyperlink, fieldState);
+    handleFldCharToken(
+      attrs,
+      body,
+      textParts,
+      style,
+      getCurrentRuns,
+      hyperlink,
+      fieldState,
+      budget,
+    );
   } else if (tag === "footnoteReference" || tag === "endnoteReference") {
-    pushNoteReferenceRun(tag, attrs, textParts, style, effLink, getCurrentRuns);
+    pushNoteReferenceRun(tag, attrs, textParts, style, effLink, getCurrentRuns, budget);
   } else if (tag === "br" && getXmlAttr(attrs, "w:type") === "page") {
-    appendRunText(textParts, style, effLink, getCurrentRuns());
+    appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
     segments.push({ kind: "pageBreak" });
   } else if (tag === "br") textParts.push("\n");
 }
@@ -206,6 +228,7 @@ export function parseSingleRunBody(
   getCurrentRuns: () => DocxRun[],
   segments: ParagraphSegment[],
   fieldState?: ParagraphFieldFrame[],
+  budget?: DocxRunBudget,
 ): void {
   const inlinePattern =
     /<w:(t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
@@ -222,10 +245,17 @@ export function parseSingleRunBody(
       getCurrentRuns,
       segments,
       fieldState,
+      budget,
     );
     match = inlinePattern.exec(runBody);
   }
-  appendRunText(textParts, style, hyperlink ?? activeFieldHyperlink(fieldState), getCurrentRuns());
+  appendRunText(
+    textParts,
+    style,
+    hyperlink ?? activeFieldHyperlink(fieldState),
+    getCurrentRuns(),
+    budget,
+  );
 }
 
 export function stripAlternateContentFallbacks(xml: string): string {
@@ -256,4 +286,29 @@ export function stripBalancedXmlTags(
     cursor = m.end;
   }
   return out + xml.slice(cursor);
+}
+
+/** Converts parsed run/page-break segments into DOCX paragraph and pageBreak blocks. */
+export function buildParagraphBlocksFromSegments(
+  segments: ParagraphSegment[],
+  meta: ParagraphMeta,
+  hasExtras: boolean,
+): DocxBlock[] {
+  const results: DocxBlock[] = [];
+  let isFirstPara = true;
+  for (const seg of segments) {
+    if (seg.kind === "pageBreak") {
+      results.push({ kind: "pageBreak" });
+      continue;
+    }
+    if (seg.runs.length === 0 && !(isFirstPara && meta.listMarker)) continue;
+    results.push(createParagraphFromMeta(seg.runs, meta, isFirstPara));
+    isFirstPara = false;
+  }
+  if (isFirstPara && !hasExtras && results.length === 0) {
+    results.push(createParagraphFromMeta([], meta, true));
+  } else if (isFirstPara && meta.listMarker) {
+    results.push(createParagraphFromMeta([], meta, true));
+  }
+  return results;
 }
