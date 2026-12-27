@@ -1,6 +1,7 @@
+import { VellumError } from "../errors.js";
 import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
+import { hasPdfDictKeyEntry, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { zlibDeflateSync } from "../pdf-flate.js";
 import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import {
@@ -64,20 +65,17 @@ export function extractTextInBoxes(
         boxPtr + 24,
       );
       if (!ok) continue;
-      const left = pdfium.HEAPF64[boxPtr >> 3];
-      const right = pdfium.HEAPF64[(boxPtr + 8) >> 3];
-      const bottom = pdfium.HEAPF64[(boxPtr + 16) >> 3];
-      const top = pdfium.HEAPF64[(boxPtr + 24) >> 3];
-      const hit = boxes.some(
-        (b) => left < b.right && right > b.left && bottom < b.top && top > b.bottom,
-      );
-      if (hit) {
+      const [left, right, bottom, top] = [
+        pdfium.HEAPF64[boxPtr >> 3],
+        pdfium.HEAPF64[(boxPtr + 8) >> 3],
+        pdfium.HEAPF64[(boxPtr + 16) >> 3],
+        pdfium.HEAPF64[(boxPtr + 24) >> 3],
+      ];
+      if (boxes.some((b) => left < b.right && right > b.left && bottom < b.top && top > b.bottom)) {
         const ch = pdfium._FPDFText_GetUnicode(textPage, i);
         if (ch > 0) current += String.fromCharCode(ch);
-      } else if (current.trim().length >= 2) {
-        out.add(current.trim());
-        current = "";
       } else {
+        if (current.trim().length >= 2) out.add(current.trim());
         current = "";
       }
     }
@@ -90,14 +88,7 @@ export function extractTextInBoxes(
 }
 
 function isAsciiWordChar(ch: string | undefined): boolean {
-  if (!ch) return false;
-  const code = ch.charCodeAt(0);
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    ch === "_"
-  );
+  return ch !== undefined && /[0-9A-Za-z_]/.test(ch);
 }
 
 /**
@@ -320,6 +311,19 @@ function scrubSingleIndirectObject(
   };
 }
 
+function assertNoRemainingThumbEntries(bytes: Uint8Array): void {
+  for (const obj of parseIndirectObjects(bytes)) {
+    const sp = splitObjectStream(obj.bodyBytes);
+    const dict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
+    if (hasPdfDictKeyEntry(dict, "/Thumb")) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Page thumbnail (/Thumb) remained in object ${obj.objectNumber} after redaction cleanup.`,
+      );
+    }
+  }
+}
+
 /**
  * Scrubs non-body PDF side copies (`/Thumb`, `/PieceInfo`, matching `/Alt`/`/ActualText`/`/E`),
  * marked-content properties inside plain or `/FlateDecode` content streams, drops unreachable
@@ -336,16 +340,19 @@ export function scrubRedactedSideCopies(
     scrubbedPieceInfoCount: 0,
     scrubbedAltCount: 0,
   };
-  if (isPdfEncryptedOrUnknown(pdfBytes)) return empty;
+  if (isPdfEncryptedOrUnknown(pdfBytes))
+    return {
+      ...empty,
+      warnings: ["Encrypted or unparseable PDF detected; side-copy scrub skipped."],
+    };
   if (
     (hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef")) &&
     hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))
-  ) {
+  )
     return {
       ...empty,
       warnings: ["Compressed /ObjStm PDF detected; side-copy metadata scrub skipped."],
     };
-  }
   const tail = decodeTrailerTail(pdfBytes);
   const rootMatch = /\/Root\s+(\d+)\s+\d+\s+R\b/.exec(tail);
   const infoMatch = /\/Info\s+(\d+)\s+\d+\s+R\b/.exec(tail);
@@ -371,6 +378,7 @@ export function scrubRedactedSideCopies(
   const finalBytes = counters.changed
     ? rebuildPdfFromEntries(reachable, rootObjNum, infoObjNum)
     : pdfBytes;
+  assertNoRemainingThumbEntries(finalBytes);
   if (counters.scrubbedAltCount > 0) {
     warnings.push(
       `Scrubbed ${counters.scrubbedAltCount} accessibility Alt/ActualText metadata entr${counters.scrubbedAltCount === 1 ? "y" : "ies"} matching redacted text.`,
