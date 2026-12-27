@@ -161,7 +161,7 @@ function drawOneTableCell(
       : palette.defaultFill;
   const image = cell.fillImagePath ? bitmapByPath?.get(cell.fillImagePath) : undefined;
   if (image) ctx.drawImage(image, x, y, w, h);
-  else {
+  else if (!cell.noFill) {
     ctx.fillStyle = cell.fillGradient
       ? resolveLinearGradientFill(ctx, cell.fillGradient, x, y, w, h)
       : (cell.fillColor ?? defaultFill);

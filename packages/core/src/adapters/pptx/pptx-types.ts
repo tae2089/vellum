@@ -184,6 +184,8 @@ export interface PptxTableBorders {
 }
 
 export interface PptxTableCell {
+  /** Suppresses the inherited table style fill, unlike an absent cell fill. */
+  noFill?: boolean;
   fillGradient?: PptxGradientFill;
   fillImagePath?: string;
   text: string;
