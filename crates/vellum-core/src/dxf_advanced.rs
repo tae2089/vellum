@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 
 use crate::dxf_affine::{Affine2D, tessellate_arc, tessellate_ellipse, transform_angle};
 use crate::dxf_stream::{DxfStreamEntity, MAX_DXF_ENTITIES};
+pub(crate) use crate::dxf_types::{DxfBlockDef, RawDxfItem};
 
 const MAX_INSERT_DEPTH: usize = 16;
 const MAX_ARRAY_INSTANCES: usize = 4096;
@@ -25,34 +26,6 @@ fn count_entity_points(e: &DxfStreamEntity) -> usize {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct DxfInsertRef {
-    pub block_name: String,
-    pub layer: String,
-    pub x: f64,
-    pub y: f64,
-    pub scale_x: f64,
-    pub scale_y: f64,
-    pub rotation_deg: f64,
-    pub col_count: usize,
-    pub row_count: usize,
-    pub col_spacing: f64,
-    pub row_spacing: f64,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum RawDxfItem {
-    Entity(DxfStreamEntity),
-    Insert(DxfInsertRef),
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct DxfBlockDef {
-    pub base_x: f64,
-    pub base_y: f64,
-    pub items: Vec<RawDxfItem>,
-}
-
 fn pick_layer(own: &str, fallback: Option<&str>) -> String {
     if !own.is_empty() && own != "0" {
         own.to_string()
@@ -61,8 +34,16 @@ fn pick_layer(own: &str, fallback: Option<&str>) -> String {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn transform_entity(
+    e: &DxfStreamEntity,
+    m: Affine2D,
+    fallback_layer: Option<&str>,
+) -> DxfStreamEntity {
+    transform_entity_inner(e, m, fallback_layer).with_true_color(e.true_color())
+}
+
+#[allow(clippy::too_many_lines)]
+fn transform_entity_inner(
     e: &DxfStreamEntity,
     m: Affine2D,
     fallback_layer: Option<&str>,
@@ -71,6 +52,16 @@ fn transform_entity(
     let sy = m.c.hypot(m.d);
     let uniform = (sx - sy).abs() <= 1e-3;
     let det = m.a * m.d - m.b * m.c;
+    let true_color = None;
+    let layer_of = |l: &str| pick_layer(l, fallback_layer);
+    let make_poly =
+        |layer: String, color_index: Option<i32>, points, closed| DxfStreamEntity::LwPolyline {
+            layer,
+            color_index,
+            true_color,
+            points,
+            closed,
+        };
     match e {
         DxfStreamEntity::Line {
             layer,
@@ -79,12 +70,13 @@ fn transform_entity(
             y1,
             x2,
             y2,
+            ..
         } => {
-            let p1 = m.apply(*x1, *y1);
-            let p2 = m.apply(*x2, *y2);
+            let (p1, p2) = (m.apply(*x1, *y1), m.apply(*x2, *y2));
             DxfStreamEntity::Line {
-                layer: pick_layer(layer, fallback_layer),
+                layer: layer_of(layer),
                 color_index: *color_index,
+                true_color,
                 x1: p1.x,
                 y1: p1.y,
                 x2: p2.x,
@@ -96,26 +88,32 @@ fn transform_entity(
             color_index,
             points,
             closed,
-        } => DxfStreamEntity::LwPolyline {
-            layer: pick_layer(layer, fallback_layer),
-            color_index: *color_index,
-            points: points.iter().map(|p| m.apply(p.x, p.y)).collect(),
-            closed: *closed,
-        },
+            ..
+        } => make_poly(
+            layer_of(layer),
+            *color_index,
+            points.iter().map(|p| m.apply(p.x, p.y)).collect(),
+            *closed,
+        ),
         DxfStreamEntity::Hatch {
             layer,
             color_index,
             loops,
             solid,
-        } => DxfStreamEntity::Hatch {
-            layer: pick_layer(layer, fallback_layer),
-            color_index: *color_index,
-            loops: loops
+            ..
+        } => {
+            let mapped = loops
                 .iter()
                 .map(|pts| pts.iter().map(|p| m.apply(p.x, p.y)).collect())
-                .collect(),
-            solid: *solid,
-        },
+                .collect();
+            DxfStreamEntity::Hatch {
+                layer: layer_of(layer),
+                color_index: *color_index,
+                true_color,
+                loops: mapped,
+                solid: *solid,
+            }
+        }
         DxfStreamEntity::Text {
             layer,
             color_index,
@@ -123,11 +121,13 @@ fn transform_entity(
             y,
             height,
             text,
+            ..
         } => {
             let p = m.apply(*x, *y);
             DxfStreamEntity::Text {
-                layer: pick_layer(layer, fallback_layer),
+                layer: layer_of(layer),
                 color_index: *color_index,
+                true_color,
                 x: p.x,
                 y: p.y,
                 height: *height * sy,
@@ -140,24 +140,26 @@ fn transform_entity(
             cx,
             cy,
             r,
+            ..
         } => {
-            let l = pick_layer(layer, fallback_layer);
+            let l = layer_of(layer);
             if uniform {
                 let c = m.apply(*cx, *cy);
                 DxfStreamEntity::Circle {
                     layer: l,
                     color_index: *color_index,
+                    true_color,
                     cx: c.x,
                     cy: c.y,
                     r: *r * sx,
                 }
             } else {
-                DxfStreamEntity::LwPolyline {
-                    layer: l,
-                    color_index: *color_index,
-                    points: tessellate_arc(*cx, *cy, *r, 0.0, 360.0, m, true),
-                    closed: true,
-                }
+                make_poly(
+                    l,
+                    *color_index,
+                    tessellate_arc(*cx, *cy, *r, 0.0, 360.0, m, true),
+                    true,
+                )
             }
         }
         DxfStreamEntity::Arc {
@@ -168,15 +170,16 @@ fn transform_entity(
             r,
             start_deg,
             end_deg,
+            ..
         } => {
-            let l = pick_layer(layer, fallback_layer);
+            let l = layer_of(layer);
             if uniform {
                 let c = m.apply(*cx, *cy);
-                let sd = transform_angle(*start_deg, m);
-                let ed = transform_angle(*end_deg, m);
+                let (sd, ed) = (transform_angle(*start_deg, m), transform_angle(*end_deg, m));
                 DxfStreamEntity::Arc {
                     layer: l,
                     color_index: *color_index,
+                    true_color,
                     cx: c.x,
                     cy: c.y,
                     r: *r * sx,
@@ -184,12 +187,12 @@ fn transform_entity(
                     end_deg: if det < 0.0 { sd } else { ed },
                 }
             } else {
-                DxfStreamEntity::LwPolyline {
-                    layer: l,
-                    color_index: *color_index,
-                    points: tessellate_arc(*cx, *cy, *r, *start_deg, *end_deg, m, false),
-                    closed: false,
-                }
+                make_poly(
+                    l,
+                    *color_index,
+                    tessellate_arc(*cx, *cy, *r, *start_deg, *end_deg, m, false),
+                    false,
+                )
             }
         }
         DxfStreamEntity::Ellipse {
@@ -202,12 +205,14 @@ fn transform_entity(
             ratio,
             start_param,
             end_param,
+            ..
         } => {
-            let l = pick_layer(layer, fallback_layer);
+            let l = layer_of(layer);
             if m.is_identity() {
                 DxfStreamEntity::Ellipse {
                     layer: l,
                     color_index: *color_index,
+                    true_color,
                     cx: *cx,
                     cy: *cy,
                     major_x: *major_x,
@@ -227,12 +232,7 @@ fn transform_entity(
                     *end_param,
                     m,
                 );
-                DxfStreamEntity::LwPolyline {
-                    layer: l,
-                    color_index: *color_index,
-                    points,
-                    closed,
-                }
+                make_poly(l, *color_index, points, closed)
             }
         }
     }

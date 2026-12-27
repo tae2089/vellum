@@ -8,11 +8,13 @@ use crate::dxf_hatch_fill::{
     push_warning_once,
 };
 use crate::dxf_stream::{DxfPoint, DxfStreamEntity};
+use crate::dxf_types::parse_true_color;
 
 #[derive(Default)]
 pub(crate) struct HatchBuilder {
     pub layer: String,
     pub color_index: Option<i32>,
+    pub true_color: Option<u32>,
     loops: Vec<Vec<DxfPoint>>,
     current: Vec<DxfPoint>,
     expected_verts: Option<usize>,
@@ -37,6 +39,7 @@ impl HatchBuilder {
         self.layer.clear();
         self.layer.push('0');
         self.color_index = None;
+        self.true_color = None;
         self.loops.clear();
         self.current.clear();
         self.expected_verts = None;
@@ -198,6 +201,12 @@ impl HatchBuilder {
                 self.color_index = val.parse::<i32>().ok();
                 return;
             }
+            420 => {
+                if let Some(tc) = parse_true_color(val) {
+                    self.true_color = Some(tc);
+                }
+                return;
+            }
             _ => {}
         }
         let Ok(v) = val.parse::<f64>() else { return };
@@ -234,6 +243,7 @@ impl HatchBuilder {
         self.flush_loop();
         let layer = std::mem::take(&mut self.layer);
         let color_index = self.color_index;
+        let true_color = self.true_color;
         let loops = std::mem::take(&mut self.loops);
         let mut warnings = std::mem::take(&mut self.warnings);
         let fill_loops: Vec<Vec<DxfPoint>> =
@@ -249,23 +259,29 @@ impl HatchBuilder {
             out.push(DxfStreamEntity::Hatch {
                 layer: layer.clone(),
                 color_index,
+                true_color,
                 loops: fill_loops,
                 solid: true,
             });
         } else if !fill_loops.is_empty() {
-            out.extend(build_hatch_fill_lines(
-                &fill_loops,
-                self.angle_deg,
-                (self.scale * 6.0).max(4.0),
-                &layer,
-                color_index,
-                &mut warnings,
-            ));
+            out.extend(
+                build_hatch_fill_lines(
+                    &fill_loops,
+                    self.angle_deg,
+                    (self.scale * 6.0).max(4.0),
+                    &layer,
+                    color_index,
+                    &mut warnings,
+                )
+                .into_iter()
+                .map(|e| e.with_true_color(true_color)),
+            );
         }
         for pts in loops {
             out.push(DxfStreamEntity::LwPolyline {
                 layer: layer.clone(),
                 color_index,
+                true_color,
                 points: pts,
                 closed: true,
             });

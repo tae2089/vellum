@@ -30,6 +30,7 @@ fn parses_blocks_insert_ellipse_spline_hatch_and_camel_case_json() {
             y1,
             x2,
             y2,
+            ..
         } => {
             assert_eq!(layer, "STRUCT");
             assert_eq!(*color_index, Some(3));

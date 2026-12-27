@@ -1,12 +1,13 @@
 import { parseDxfEntitiesWithFallback } from "./binary-wasm-helpers.js";
 import { readHatchEntity, readLeaderEntity, readSplineEntity } from "./dxf-advanced.js";
-import { decodeDxfBytes, expandPolylineBulges } from "./dxf-bulge.js";
+import { decodeDxfBytes } from "./dxf-bulge.js";
 import {
   applyDxfNumericCode,
   buildDimensionItems,
   buildEntityFromFields,
   buildEntityMeta,
 } from "./dxf-entity-build.js";
+import { readPolylineSequence } from "./dxf-polyline.js";
 import {
   createEntityFields,
   type DxfCursor,
@@ -31,16 +32,26 @@ export type DxfEntity =
       kind: "line";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       x1: number;
       y1: number;
       x2: number;
       y2: number;
     }
-  | { kind: "circle"; layer?: string; colorIndex?: number; cx: number; cy: number; r: number }
+  | {
+      kind: "circle";
+      layer?: string;
+      colorIndex?: number;
+      trueColor?: number;
+      cx: number;
+      cy: number;
+      r: number;
+    }
   | {
       kind: "arc";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       cx: number;
       cy: number;
       r: number;
@@ -51,6 +62,7 @@ export type DxfEntity =
       kind: "ellipse";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       cx: number;
       cy: number;
       majorX: number;
@@ -63,6 +75,7 @@ export type DxfEntity =
       kind: "lwpolyline";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       points: DxfPoint[];
       closed: boolean;
     }
@@ -70,6 +83,7 @@ export type DxfEntity =
       kind: "hatch";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       loops: DxfPoint[][];
       solid: boolean;
     }
@@ -77,6 +91,7 @@ export type DxfEntity =
       kind: "text";
       layer?: string;
       colorIndex?: number;
+      trueColor?: number;
       x: number;
       y: number;
       x2?: number;
@@ -93,6 +108,7 @@ export interface DxfInsertRef {
   blockName: string;
   layer?: string;
   colorIndex?: number;
+  trueColor?: number;
   x: number;
   y: number;
   scaleX: number;
@@ -179,28 +195,6 @@ function readEntityFields(cursor: DxfCursor, f: EntityFields): void {
   }
 }
 
-function readPolylineSequence(cursor: DxfCursor, header: EntityFields): DxfEntity {
-  const closed = (header.flags & 1) === 1;
-  const vertices: DxfPoint[] = [];
-  const bulges: number[] = [];
-  const vf = createEntityFields();
-  while (nextDxfPair(cursor)) {
-    if (cursor.code !== 0) continue;
-    readEntityFields(cursor, vf);
-    if (vf.kind === "SEQEND") break;
-    if (vf.kind === "VERTEX") {
-      vertices.push({ x: vf.x1, y: vf.y1 });
-      bulges.push(vf.bulge);
-    }
-  }
-  return {
-    kind: "lwpolyline" as const,
-    points: expandPolylineBulges(vertices, bulges, closed),
-    closed,
-    ...buildEntityMeta(header),
-  };
-}
-
 interface PendingDimension {
   target: RawDxfItem[];
   fields: EntityFields;
@@ -230,7 +224,18 @@ function handleTablesTag(state: DxfScanState, f: EntityFields): boolean {
     return true;
   }
   if (state.inLayerTable && f.kind === "LAYER" && f.name) {
-    state.layers[f.name] = buildLayerInfo(f.name, f.hasColor ? f.colorIndex : 7, f.flags);
+    const upper = f.name.toUpperCase();
+    for (const existing of Object.keys(state.layers)) {
+      if (existing !== f.name && existing.toUpperCase() === upper) {
+        delete state.layers[existing];
+      }
+    }
+    state.layers[f.name] = buildLayerInfo(
+      f.name,
+      f.hasColor ? f.colorIndex : 7,
+      f.flags,
+      f.hasTrueColor ? f.trueColor : undefined,
+    );
   }
   return true;
 }
@@ -321,7 +326,7 @@ function dispatchDxfEntity(
   cursor: DxfCursor,
   f: EntityFields,
 ): void {
-  if (f.kind === "POLYLINE") target.push(readPolylineSequence(cursor, f));
+  if (f.kind === "POLYLINE") target.push(...readPolylineSequence(cursor, f, state.hatchWarnings));
   else recordParsedEntity(state, target, f);
 }
 

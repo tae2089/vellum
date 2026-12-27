@@ -1,6 +1,7 @@
 export interface DxfLayerInfo {
   name: string;
   colorIndex: number;
+  trueColor?: number;
   colorHex: string;
   off: boolean;
   frozen: boolean;
@@ -61,14 +62,51 @@ export function aciToHex(aci: number, fallback = "#1d4ed8"): string {
   return hsvToHex(hueDeg, sat, val);
 }
 
-export function buildLayerInfo(name: string, rawColor: number, flags: number): DxfLayerInfo {
+/** Converts a DXF group code 420 24-bit RGB integer (`0x00RRGGBB`) to a CSS hex color (#1647). */
+export function trueColorToHex(rgb: number): string {
+  const clamped = Math.trunc(rgb) & 0x00ff_ffff;
+  return `#${clamped.toString(16).padStart(6, "0")}`;
+}
+
+/** Parses a DXF group code 420 truecolor integer string, rejecting out-of-range/non-finite values. */
+export function parseTrueColor(raw: string): number | undefined {
+  const intVal = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(intVal) || intVal < 0 || intVal > 0x00ff_ffff) return undefined;
+  return intVal;
+}
+
+/** Looks up a DXF layer definition case-insensitively (#1665). */
+export function findLayerInfo(
+  layers: Readonly<Record<string, DxfLayerInfo>>,
+  name: string | undefined,
+): DxfLayerInfo | undefined {
+  const target = name ?? "0";
+  if (Object.hasOwn(layers, target)) return layers[target];
+  const upper = target.toUpperCase();
+  for (const [key, info] of Object.entries(layers)) {
+    if (key.toUpperCase() === upper) return info;
+  }
+  return undefined;
+}
+
+export function buildLayerInfo(
+  name: string,
+  rawColor: number,
+  flags: number,
+  trueColor?: number,
+): DxfLayerInfo {
   const off = rawColor < 0;
   const frozen = (flags & 1) === 1;
   const colorIndex = rawColor === 0 ? 7 : Math.abs(rawColor);
+  const validTrueColor =
+    trueColor !== undefined && Number.isFinite(trueColor) && trueColor >= 0 && trueColor <= 0xffffff
+      ? Math.trunc(trueColor)
+      : undefined;
   return {
     name,
     colorIndex,
-    colorHex: aciToHex(colorIndex),
+    ...(validTrueColor !== undefined ? { trueColor: validTrueColor } : {}),
+    colorHex: validTrueColor !== undefined ? trueColorToHex(validTrueColor) : aciToHex(colorIndex),
     off,
     frozen,
     visible: !off && !frozen,

@@ -1,12 +1,52 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
 import type { DxfBlockDef, RawDxfItem } from "./dxf-parser.js";
 import type { EntityFields } from "./dxf-scanner.js";
+import { parseTrueColor } from "./dxf-tables.js";
 import {
   cleanDxfText,
   cleanMtext,
   MAX_DXF_TEXT_LENGTH,
   resolveMtextAttachment,
 } from "./dxf-text.js";
+
+export interface DxfEntityMeta {
+  layer?: string;
+  colorIndex?: number;
+  trueColor?: number;
+}
+
+/** Applies common entity metadata codes (layer `8`, invisibility `60`, ACI `62`, paper space `67`, truecolor `420`). */
+export function applyDxfCommonMeta(header: EntityFields, code: number, raw: string): boolean {
+  if (code === 8 && !header.layer) {
+    header.layer = raw.trim();
+    return true;
+  }
+  if (code === 62) {
+    const c = Number.parseInt(raw.trim(), 10);
+    if (Number.isFinite(c)) {
+      header.colorIndex = c;
+      header.hasColor = true;
+    }
+    return true;
+  }
+  if (code === 420) {
+    const tc = parseTrueColor(raw);
+    if (tc !== undefined) {
+      header.trueColor = tc;
+      header.hasTrueColor = true;
+    }
+    return true;
+  }
+  if (code === 60) {
+    header.isInvisible = Number.parseInt(raw.trim(), 10) !== 0;
+    return true;
+  }
+  if (code === 67) {
+    header.inPaperSpace = Number.parseInt(raw.trim(), 10) !== 0;
+    return true;
+  }
+  return false;
+}
 
 function resolveTextRotation(f: EntityFields, isMtext: boolean, isTwoPointAlign: boolean): number {
   if (isTwoPointAlign) return (Math.atan2(f.y2 - f.y1, f.x2 - f.x1) * 180) / Math.PI;
@@ -35,6 +75,7 @@ function buildTextProps(f: EntityFields, text: string) {
     ...(align.hAlign !== 0 ? { hAlign: align.hAlign } : {}),
     ...(align.vAlign !== 0 ? { vAlign: align.vAlign } : {}),
     ...(f.hasColor ? { colorIndex: f.colorIndex } : {}),
+    ...(f.hasTrueColor ? { trueColor: f.trueColor } : {}),
   };
 }
 
@@ -151,13 +192,8 @@ export function buildDimensionItems(
 }
 
 export function buildEntityFromFields(f: EntityFields, warningsOut?: string[]): RawDxfItem | null {
-  const layer = f.layer || undefined;
-  const colorIndex = f.hasColor ? f.colorIndex : undefined;
-  const withMeta = <T extends object>(base: T) => ({
-    ...base,
-    ...(layer ? { layer } : {}),
-    ...(colorIndex !== undefined ? { colorIndex } : {}),
-  });
+  const meta = buildEntityMeta(f);
+  const withMeta = <T extends object>(base: T) => ({ ...base, ...meta });
   switch (f.kind) {
     case "LINE":
       return withMeta({ kind: "line" as const, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2 });
@@ -206,43 +242,48 @@ export function buildEntityFromFields(f: EntityFields, warningsOut?: string[]): 
   }
 }
 
+function applyDxfIntCode(f: EntityFields, code: number, intVal: number): boolean {
+  switch (code) {
+    case 60:
+      f.isInvisible = intVal !== 0;
+      return true;
+    case 62:
+      f.colorIndex = intVal;
+      f.hasColor = true;
+      return true;
+    case 420:
+      if (intVal >= 0 && intVal <= 0x00ff_ffff) {
+        f.trueColor = intVal;
+        f.hasTrueColor = true;
+      }
+      return true;
+    case 67:
+      f.inPaperSpace = intVal !== 0;
+      return true;
+    case 70:
+      f.flags = intVal;
+      return true;
+    case 71:
+      f.rows = intVal;
+      return true;
+    case 72:
+      f.hAlign = intVal;
+      return true;
+    case 73:
+      f.vAlign = intVal;
+      return true;
+    default:
+      return false;
+  }
+}
+
 export function applyDxfNumericCode(
   f: EntityFields,
   code: number,
   num: number,
   intVal: number,
 ): void {
-  if (Number.isFinite(intVal)) {
-    if (code === 60) {
-      f.isInvisible = intVal !== 0;
-      return;
-    }
-    if (code === 62) {
-      f.colorIndex = intVal;
-      f.hasColor = true;
-      return;
-    }
-    if (code === 67) {
-      f.inPaperSpace = intVal !== 0;
-      return;
-    }
-    if (code === 70) {
-      f.flags = intVal;
-      return;
-    }
-    if (code === 71) {
-      f.rows = intVal;
-      return;
-    }
-    if (code === 72) {
-      f.hAlign = intVal;
-      return;
-    }
-    if (code === 73) {
-      f.vAlign = intVal;
-      return;
-    }
-  }
+  if (Number.isFinite(intVal) && applyDxfIntCode(f, code, intVal)) return;
   if (!Number.isFinite(num)) return;
   applyDxfFloatCode(f, code, num);
 }
@@ -314,9 +355,10 @@ function applyDxfFloatCode(f: EntityFields, code: number, num: number): void {
   }
 }
 
-export function buildEntityMeta(f: EntityFields): { layer?: string; colorIndex?: number } {
+export function buildEntityMeta(f: EntityFields): DxfEntityMeta {
   return {
     ...(f.layer ? { layer: f.layer } : {}),
     ...(f.hasColor ? { colorIndex: f.colorIndex } : {}),
+    ...(f.hasTrueColor ? { trueColor: f.trueColor } : {}),
   };
 }

@@ -92,7 +92,7 @@ function emitScanlineSegments(
   y: number,
   ic: number,
   is: number,
-  meta: { layer?: string; colorIndex?: number },
+  meta: { layer?: string; colorIndex?: number; trueColor?: number },
   out: DxfEntity[],
 ): void {
   const xs: number[] = [];
@@ -119,7 +119,7 @@ export function scanHatchFillLines(
   step: number,
   ic: number,
   is: number,
-  meta: { layer?: string; colorIndex?: number },
+  meta: { layer?: string; colorIndex?: number; trueColor?: number },
   warningsOut?: string[],
 ): DxfEntity[] {
   if (!Number.isFinite(step) || step <= 0) {
@@ -146,7 +146,7 @@ export function buildHatchFillLines(
   loops: readonly (readonly DxfPoint[])[],
   angleDeg: number,
   spacing: number,
-  meta: { layer?: string; colorIndex?: number },
+  meta: { layer?: string; colorIndex?: number; trueColor?: number },
   warningsOut?: string[],
 ): DxfEntity[] {
   const valid = loops.filter((l) => l.length >= 3);
