@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { parseCellMargins, parseCellSpacing } from "./docx-cell-spacing.js";
 import { horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
@@ -156,6 +157,7 @@ function regionToRunOverride(
 }
 
 interface TableParseCtx {
+  margins?: DocxTableCell["margins"];
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[];
   tblStyle: DocxTableStyleDef | undefined;
   tblBorderLegacy: { borderColor?: string; borderSizePt?: number };
@@ -226,6 +228,7 @@ function parseTableCell(
     region,
     tctx,
   );
+  const margins = parseCellMargins(tcPr, "w:tcMar", tctx.margins);
   const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
   const { paragraphs, media } = collectCellBlocks(
@@ -242,6 +245,7 @@ function parseTableCell(
     ...(borderColor ? { borderColor } : {}),
     ...(borderSizePt !== undefined ? { borderSizePt } : {}),
     ...(borders !== undefined ? { borders } : {}),
+    ...(margins ? { margins } : {}),
     ...(textDirection ? { textDirection } : {}),
   };
 }
@@ -322,7 +326,9 @@ export function parseDocxTable(
   if (trBlocks.length > DOCX_MAX_TABLE_ROWS) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX table rows exceed ${DOCX_MAX_TABLE_ROWS}.`);
   }
+  const cellSpacing = parseCellSpacing(tblPr);
   const tctx: TableParseCtx = {
+    margins: parseCellMargins(tblPr, "w:tblCellMar"),
     parseBlocks,
     tblStyle,
     tblBorderLegacy,
@@ -350,6 +356,7 @@ export function parseDocxTable(
     ...(rowGridBefore.some((g) => g > 0) ? { rowGridBefore } : {}),
     ...(headerRowCount > 0 ? { headerRowCount } : {}),
     ...(floating ? { floating } : {}),
+    cellSpacing,
     ...(tblBorders ? { borders: tblBorders } : {}),
   };
 }

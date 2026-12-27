@@ -118,7 +118,9 @@ export interface DocxTableFloatProps {
   bottomFromTextPt?: number;
 }
 
+export type DocxCellMargins = Partial<Record<"left" | "right" | "top" | "bottom", number>>;
 export interface DocxTableCell {
+  margins?: DocxCellMargins;
   paragraphs: DocxParagraph[];
   media?: DocxCellMediaBlock[];
   colSpan: number;
@@ -131,6 +133,7 @@ export interface DocxTableCell {
 }
 
 export interface DocxTable {
+  cellSpacing?: number;
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];
