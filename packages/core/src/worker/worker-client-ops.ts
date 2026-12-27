@@ -154,8 +154,11 @@ export async function sendClearAnnotations(send: WorkerSendFn) {
   const res = await send({ type: "clearAnnotations" });
   return res.type === "clearAnnotations" ? res.changed : false;
 }
-export async function sendListAnnotations(send: WorkerSendFn): Promise<Annotation[]> {
-  const res = await send({ type: "listAnnotations" });
+export async function sendListAnnotations(
+  send: WorkerSendFn,
+  order?: "workspace",
+): Promise<Annotation[]> {
+  const res = await send({ type: "listAnnotations", ...(order && { order }) });
   return res.type === "listAnnotations" ? res.annotations : [];
 }
 export async function sendUndo(send: WorkerSendFn) {

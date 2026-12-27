@@ -200,3 +200,24 @@ export function remapJournalForRotatePage(
     a.pageIndex === pageIndex ? rotateAnnotationForHistory(a, deltaDegrees) : a,
   );
 }
+
+// Workspace restores one final value per id. Keep new marks in insertion order
+// (a parent must precede its replies), but replay edits to existing marks at
+// their last applied command. Normal list/render order must never change.
+export function workspaceReplayOrder(annotations: Annotation[], journal?: StoreJournal) {
+  if (!journal?.undo.length) return annotations;
+  const rank = new Map<string, number>();
+  const added = new Set<string>();
+  journal.undo.forEach((entry, index) => {
+    if (entry.type === "replaceAll") {
+      rank.clear();
+      added.clear();
+    } else if (entry.type === "add") {
+      added.add(entry.annotation.id);
+      rank.set(entry.annotation.id, index);
+    } else if (entry.type === "update" && !added.has(entry.next.id)) {
+      rank.set(entry.next.id, index);
+    }
+  });
+  return [...annotations].sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1));
+}

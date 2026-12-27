@@ -232,8 +232,8 @@ export class PdfWorkerClient {
   clearAnnotations(): Promise<boolean> {
     return ops.sendClearAnnotations((p) => this.send(p));
   }
-  listAnnotations(): Promise<Annotation[]> {
-    return ops.sendListAnnotations((p) => this.send(p));
+  listAnnotations(order?: "workspace"): Promise<Annotation[]> {
+    return ops.sendListAnnotations((p) => this.send(p), order);
   }
   undo(): Promise<boolean> {
     return ops.sendUndo((p) => this.send(p));

@@ -114,7 +114,7 @@ export async function captureTabSnapshot(
   const password = viewer.getLastLoadedOptions?.()?.password;
   const readAnnotations = async () =>
     state?.loaded && engine?.listAnnotations
-      ? (await engine.listAnnotations()).map(cloneAnnotation)
+      ? (await engine.listAnnotations("workspace")).map(cloneAnnotation)
       : [];
   // A failed save must not discard annotations, or vice versa.
   const [list, file] = await Promise.allSettled([

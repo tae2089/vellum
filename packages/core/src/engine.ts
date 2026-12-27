@@ -239,8 +239,8 @@ export class VellumEngine {
     this.edits.annotation(this.requireAdapter().updateAnnotation?.(a));
   clearAnnotations = async (): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().clearAnnotations?.());
-  listAnnotations = async (): Promise<Annotation[]> =>
-    (await this.requireAdapter().listAnnotations?.()) ?? [];
+  listAnnotations = async (order?: "workspace"): Promise<Annotation[]> =>
+    (await this.requireAdapter().listAnnotations?.(order)) ?? [];
   undo = async (): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().undo?.() ?? Promise.resolve(false));
   redo = async (): Promise<boolean> =>

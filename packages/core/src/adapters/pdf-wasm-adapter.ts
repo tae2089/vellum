@@ -264,9 +264,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   async clearAnnotations(): Promise<boolean> {
     return this.edit((worker) => worker.clearAnnotations());
   }
-  async listAnnotations(): Promise<Annotation[]> {
+  async listAnnotations(order?: "workspace"): Promise<Annotation[]> {
     this.ensureLoaded();
-    return this.workerClient.listAnnotations();
+    return this.workerClient.listAnnotations(order);
   }
   async undo(): Promise<boolean> {
     return this.edit((worker) => worker.undo());
