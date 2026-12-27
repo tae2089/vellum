@@ -16,6 +16,7 @@ export interface LoadFailure {
   empty: boolean;
   tooLarge?: boolean;
   incompleteDicomPixels?: boolean;
+  imageTooLarge?: boolean;
   cancelled?: boolean;
   /** Set when the open document was kept and only the added file failed. */
   operation?: "merge";
@@ -49,13 +50,14 @@ export function describeLoadSource(source: DocumentSource): Pick<LoadFailure, "n
 
 export function loadFailureReason(
   err: unknown,
-): Pick<LoadFailure, "code" | "tooLarge" | "incompleteDicomPixels"> {
+): Pick<LoadFailure, "code" | "tooLarge" | "incompleteDicomPixels" | "imageTooLarge"> {
   const { code, details } = toVellumError(err);
   const overLimit = code === "DOCUMENT_OPEN_FAILED" && typeof details?.limit === "number";
   return {
     code: overLimit ? "OFFICE_FALLBACK_LIMIT" : code,
     incompleteDicomPixels:
       code === "DOCUMENT_OPEN_FAILED" && details?.reason === "DICOM_PIXELS_INCOMPLETE",
+    imageTooLarge: code === "RENDER_FAILED" && details?.reason === "IMAGE_TOO_LARGE",
     tooLarge: code === "FETCH_FAILED" && typeof details?.maxDocumentBytes === "number",
   };
 }
@@ -102,6 +104,7 @@ export function formatLoadErrorNotice(
   const ui = getMessages(locale).ui;
   let reason = formatErrorMessage(code, locale);
   if (failure.incompleteDicomPixels) reason = ui.incompleteDicomPixels ?? reason;
+  if (failure.imageTooLarge) reason = ui.imageTooLarge ?? reason;
   if (failure.tooLarge) reason = ui.fileTooLarge;
   if (failure.empty) reason = ui.emptyFile;
   if (failure.cancelled) reason = ui.fileReadCancelled;

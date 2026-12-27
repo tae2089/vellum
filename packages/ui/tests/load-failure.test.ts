@@ -34,6 +34,14 @@ describe("document load notices", () => {
     structuredClone(bytes, { transfer: [bytes.buffer] });
     expect(label.empty).toBe(false);
   });
+  it("tells the user an oversized image can be reopened at a lower resolution (#2579)", () => {
+    const err = new VellumError("RENDER_FAILED", "internal detail", {
+      details: { reason: "IMAGE_TOO_LARGE", width: 6000, height: 4000, pixels: 24_000_000 },
+    });
+    const failure = { ...describeLoadSource("big.jpg"), ...loadFailureReason(err) };
+    expect(formatLoadErrorNotice("en", failure)).toMatch(/^big\.jpg — .*lower resolution/);
+    expect(formatLoadErrorNotice("ko", failure)).toMatch(/^big\.jpg — .*해상도를 낮/);
+  });
   it("keeps native failures out of localized notices and available to the host", () => {
     const err = new Error("Native failure");
     const failure = { ...describeLoadSource("bad.png"), ...loadFailureReason(err) };
