@@ -1,4 +1,6 @@
 [
+  "packages/angular/src/index.ts",
+  "packages/angular/src/viewer-runtime.ts",
   "packages/react/src/index.ts",
   "packages/ui/src/generated/properties.ts",
   "packages/ui/src/generated/viewer-api.ts",
