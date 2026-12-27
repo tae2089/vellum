@@ -1,4 +1,6 @@
 import type { OutlineItem } from "../../types.js";
+import { resolveBookmarks } from "./docx-bookmarks.js";
+import { ColumnBalance, columnGeometry } from "./docx-columns.js";
 import { addPictureLinks } from "./docx-inline.js";
 import {
   applyPageVerticalAlign,
@@ -29,6 +31,7 @@ export type * from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
 
 interface LayoutState {
+  balance: ColumnBalance;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
   textBuffers: string[][];
@@ -192,6 +195,7 @@ function emitLaidLines(
       origX,
     );
     st.y = p.nextY;
+    st.balance.record(st, p.positioned, block);
     st.current.lines.push(p.positioned);
     st.curTexts.push(pushLineArtifacts(st.current, p.positioned, st.textCursor, st.linkCounter));
     st.y += line.height;
@@ -262,11 +266,10 @@ function appendNotes(st: LayoutState, footnotes: DocxFootnote[], endnotes: DocxF
 }
 
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
+  st.balance.finish(st);
   recordMaxY(st);
   const next = brk.pageSetup;
   const sameSize = next.widthPt === st.widthPt && next.heightPt === st.heightPt;
-  const colCount = Math.max(1, next.columnCount ?? 1);
-  const colGap = colCount > 1 ? 18 : 0;
   const contentWidth = Math.max(100, next.widthPt - next.marginLeft - next.marginRight);
   st.pageSetup = next;
   st.widthPt = next.widthPt;
@@ -274,9 +277,7 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.marginTop = next.marginTop;
   st.marginLeft = next.marginLeft;
   st.contentWidth = contentWidth;
-  st.columnCount = colCount;
-  st.columnGap = colGap;
-  st.columnWidth = (contentWidth - colGap * (colCount - 1)) / colCount;
+  Object.assign(st, columnGeometry(next, contentWidth));
   st.bottomLimit = next.heightPt - next.marginBottom;
   st.columnIndex = 0;
   st.floatBottomY = 0;
@@ -343,9 +344,6 @@ function dispatchDocxBlock(
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
-  const columnCount = Math.max(1, doc.pageSetup.columnCount ?? 1);
-  const columnGap = columnCount > 1 ? 18 : 0;
-  const columnWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
   const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
   const startNum = doc.pageSetup.pageNumberStart ?? 1;
   firstPage.sectionPageNumber = 1;
@@ -366,10 +364,9 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     marginTop,
     marginLeft,
     contentWidth,
-    columnCount,
+    ...columnGeometry(doc.pageSetup, contentWidth),
     columnIndex: 0,
-    columnGap,
-    columnWidth,
+    balance: new ColumnBalance(),
     bottomLimit: heightPt - marginBottom,
     sectionTopY: marginTop,
     sectionMaxY: marginTop,
@@ -386,11 +383,13 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     if (blk) dispatchDocxBlock(st, blk, doc.blocks[i - 1], doc.blocks[i + 1]);
   }
 
+  st.balance.finish(st);
   for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }

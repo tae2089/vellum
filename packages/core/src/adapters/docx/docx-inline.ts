@@ -1,8 +1,8 @@
-import { isSafeExternalUrl } from "../../url-policy.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import { pictureLinkBounds } from "../office-picture.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout-types.js";
+import { isSafeExternalUrl } from "./docx-link-target.js";
 import {
   extractChartFromRun,
   extractImageFromRun,
@@ -86,7 +86,7 @@ function linkedImage(obj: { body: string; full: string }, ctx: Context, hyperlin
 export function addPictureLinks(page: DocxLayoutPage) {
   for (const [i, image] of page.images.entries()) {
     const uri = image.pictureStyle?.href;
-    if (!uri || !(isSafeExternalUrl(uri) || (uri.startsWith("#") && uri.length > 1))) continue;
+    if (!uri || !isSafeExternalUrl(uri)) continue;
     const { x, y, width, height } = pictureLinkBounds(image, image.pictureStyle?.rot);
     page.links.push({
       id: `docx-picture-${page.pageIndex}-${i}`,
