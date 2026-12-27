@@ -1,4 +1,5 @@
 import {
+  exportMediaTimestampsJson,
   formatTimecode,
   getMessages,
   type MediaTimecodeAnnotation,
@@ -7,8 +8,15 @@ import {
 import { html, LitElement, type TemplateResult } from "lit";
 import { HotkeyRegistry } from "../controllers/hotkey-manager.js";
 import { mediaViewerStyles } from "../styles/media-viewer-styles.js";
-
-const MARKER_COLORS = ["#38bdf8", "#f59e0b", "#4ade80", "#a78bfa", "#f472b6"] as const;
+import {
+  captureMediaFrameCanvas,
+  computeCaptureDimensions,
+  getMediaViewerLabels,
+  MARKER_COLORS,
+  mediaViewerExtraStyles,
+  renderMediaNoteRows,
+  resolveMediaErrorMessage,
+} from "./media-viewer-helpers.js";
 
 export class VellumMediaViewerElement extends LitElement {
   static properties = {
@@ -17,24 +25,44 @@ export class VellumMediaViewerElement extends LitElement {
     duration: { type: Number },
     currentTime: { type: Number },
     playing: { type: Boolean },
+    pauseOnHiddenTab: { type: Boolean, attribute: "pause-on-hidden-tab" },
     annotations: { attribute: false },
     waveformPeaks: { attribute: false },
     locale: { type: String },
     draftNote: { state: true },
+    mediaError: { state: true },
+    frameReady: { state: true },
   };
 
-  static styles = mediaViewerStyles;
+  static styles = [mediaViewerStyles, mediaViewerExtraStyles];
 
   src = "";
   mediaType: "video" | "audio" = "video";
   duration = 60;
   currentTime = 0;
   playing = false;
+  /**
+   * Opt-in (default `false`): pauses playback when `document.visibilityState === "hidden"`
+   * (switching tabs, minimizing, or locking the screen) while keeping `currentTime` and review
+   * notes intact (#1239). Remains paused on return until the user manually resumes. Unlike
+   * `window` `blur`, mere window focus moves (e.g., DevTools or side-by-side windows) do not pause.
+   */
+  pauseOnHiddenTab = false;
   annotations: MediaTimecodeAnnotation[] = [];
   waveformPeaks: number[] = [];
   locale: VellumLocale = "en";
   private draftNote = "";
+  private mediaError: string | null = null;
+  private frameReady = false;
+  private visibilityListening = false;
+  private readonly draftNotesBySrc = new Map<string, string>();
   readonly hotkeys = new HotkeyRegistry();
+
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.pauseOnHiddenTab || typeof document === "undefined") return;
+    if (document.visibilityState !== "hidden") return;
+    this.pauseForHiddenTab();
+  };
 
   constructor() {
     super();
@@ -48,13 +76,79 @@ export class VellumMediaViewerElement extends LitElement {
     return (this.shadowRoot?.querySelector("video, audio") as HTMLMediaElement | null) ?? null;
   }
 
+  private hasValidDuration(): boolean {
+    if (Number.isFinite(this.duration) && this.duration > 0) return true;
+    const media = this.getMediaEl();
+    if (media && Number.isFinite(media.duration) && media.duration > 0) {
+      this.duration = media.duration;
+      return true;
+    }
+    return false;
+  }
+
+  private isVideoFrameReady(): boolean {
+    const video = this.shadowRoot?.querySelector("video") as HTMLVideoElement | null;
+    if (!video || video.readyState < 2) return false;
+    return computeCaptureDimensions(video.videoWidth, video.videoHeight) !== null;
+  }
+
+  private canAddNote(): boolean {
+    return !this.src || (!this.mediaError && this.hasValidDuration());
+  }
+
+  private canCaptureFrame(): boolean {
+    if (!this.src) return true;
+    if (this.mediaError || !this.hasValidDuration()) return false;
+    return this.mediaType !== "video" || this.frameReady || this.isVideoFrameReady();
+  }
+
+  private applyMediaError(errorCode?: number): void {
+    const message = resolveMediaErrorMessage(errorCode, this.locale);
+    this.mediaError = message;
+    this.playing = false;
+    this.frameReady = false;
+    this.duration = 0;
+    this.currentTime = 0;
+    this.dispatchEvent(
+      new CustomEvent("vellum-media-error", {
+        detail: { code: errorCode ?? 0, message, src: this.src },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private pauseForHiddenTab(): void {
+    const media = this.getMediaEl();
+    if (!this.playing && !(media && !media.paused && !media.ended)) return;
+    media?.pause?.();
+    this.playing = false;
+    this.dispatchEvent(
+      new CustomEvent("vellum-media-toggle", {
+        detail: { playing: false, currentTime: this.currentTime, reason: "visibility-hidden" },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  /** Exports selected review notes as a non-restorable timestamp-only JSON summary (#1200). */
+  exportTimestampSummaryJson(selectedIds?: readonly string[]): string {
+    return exportMediaTimestampsJson(this.annotations, selectedIds);
+  }
+
   togglePlay(): void {
+    if (this.src && this.mediaError) {
+      this.playing = false;
+      return;
+    }
     const media = this.getMediaEl();
     if (media && this.src) {
       if (media.paused) {
         this.playing = true;
         void Promise.resolve(media.play?.()).catch(() => {
           this.playing = false;
+          if (media.error) this.applyMediaError(media.error.code);
         });
       } else {
         media.pause?.();
@@ -73,7 +167,13 @@ export class VellumMediaViewerElement extends LitElement {
   }
 
   seekTo(seconds: number): void {
-    const safe = Math.max(0, Math.min(Math.max(0.1, this.duration), seconds));
+    const validDur = this.hasValidDuration();
+    if (this.src && (!validDur || this.mediaError)) {
+      this.currentTime = 0;
+      return;
+    }
+    const upper = validDur ? this.duration : 0;
+    const safe = Number.isFinite(seconds) ? Math.max(0, Math.min(upper, seconds)) : 0;
     this.currentTime = safe;
     const media = this.getMediaEl();
     if (media && this.src) media.currentTime = safe;
@@ -86,59 +186,52 @@ export class VellumMediaViewerElement extends LitElement {
     );
   }
 
-  /** Draws the current video frame (or synthetic preview banner) to a canvas and returns a PNG data URL. */
+  /** Captures the current video frame preserving native aspect ratio (#1371, #1622). */
   captureFrameSnapshot(): string | null {
-    if (typeof document === "undefined") return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = 320;
-    canvas.height = 180;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    const video = this.shadowRoot?.querySelector("video");
-    if (video && video.readyState >= 2) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    } else {
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "bold 18px monospace";
-      ctx.fillText(`SNAPSHOT ${formatTimecode(this.currentTime)}`, 44, 88);
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "12px system-ui, sans-serif";
-      ctx.fillText(`${this.mediaType.toUpperCase()} Review Frame`, 88, 114);
-    }
-    const dataUrl = canvas.toDataURL("image/png");
+    if (!this.canCaptureFrame()) return null;
+    const video = (this.shadowRoot?.querySelector("video") as HTMLVideoElement | null) ?? null;
+    const detail = captureMediaFrameCanvas({
+      video,
+      hasSrc: Boolean(this.src),
+      mediaType: this.mediaType,
+      currentTime: this.currentTime,
+    });
+    if (!detail) return null;
     this.dispatchEvent(
-      new CustomEvent("vellum-frame-captured", {
-        detail: { dataUrl, timecodeSec: this.currentTime },
-        bubbles: true,
-        composed: true,
-      }),
+      new CustomEvent("vellum-frame-captured", { detail, bubbles: true, composed: true }),
     );
-    return dataUrl;
+    return detail.dataUrl;
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (!this.visibilityListening && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+      this.visibilityListening = true;
+    }
   }
 
   override disconnectedCallback(): void {
+    if (this.visibilityListening && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+      this.visibilityListening = false;
+    }
     this.stopPlayback();
     super.disconnectedCallback();
   }
 
-  private readonly draftNotesBySrc = new Map<string, string>();
-
   override willUpdate(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("src")) {
-      const prevSrc = changed.get("src");
-      if (prevSrc !== undefined) {
-        if (typeof prevSrc === "string") {
-          this.draftNotesBySrc.set(prevSrc, this.draftNote);
-        }
-        this.stopPlayback();
-        // Reset clock/duration and isolate unsent note drafts per media source (#1308).
-        this.currentTime = 0;
-        this.duration = 0;
-        this.draftNote = this.draftNotesBySrc.get(this.src) ?? "";
-      }
-    }
+    if (!changed.has("src")) return;
+    const prevSrc = changed.get("src");
+    if (prevSrc === undefined) return;
+    if (typeof prevSrc === "string") this.draftNotesBySrc.set(prevSrc, this.draftNote);
+    this.stopPlayback();
+    // Reset clock/duration, readiness/error state, and isolate unsent drafts (#1308, #1622).
+    this.currentTime = 0;
+    this.duration = 0;
+    this.mediaError = null;
+    this.frameReady = false;
+    this.draftNote = this.draftNotesBySrc.get(this.src) ?? "";
   }
 
   stopPlayback(): void {
@@ -155,21 +248,14 @@ export class VellumMediaViewerElement extends LitElement {
   }
 
   override updated(): void {
-    this.drawWaveform();
-  }
-
-  private drawWaveform(): void {
     const canvas = this.shadowRoot?.querySelector("canvas.wave") as HTMLCanvasElement | null;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const { width: w, height: h } = canvas;
     ctx.clearRect(0, 0, w, h);
     if (this.waveformPeaks.length === 0) {
       // Never fabricate fake audio peaks when no waveform data is provided (#803).
       ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, h / 2);
       ctx.lineTo(w, h / 2);
@@ -182,17 +268,17 @@ export class VellumMediaViewerElement extends LitElement {
       return;
     }
     const barW = w / this.waveformPeaks.length;
-    const progress = this.duration > 0 ? this.currentTime / this.duration : 0;
+    const progress = this.hasValidDuration() ? this.currentTime / this.duration : 0;
     this.waveformPeaks.forEach((peak, i) => {
       const bh = Math.max(4, Math.min(1, peak) * (h - 10));
-      const x = i * barW;
       ctx.fillStyle = i / this.waveformPeaks.length <= progress ? "#38bdf8" : "#475569";
-      ctx.fillRect(x + 1, (h - bh) / 2, Math.max(1.5, barW - 2), bh);
+      ctx.fillRect(i * barW + 1, (h - bh) / 2, Math.max(1.5, barW - 2), bh);
     });
   }
 
   private handleSubmitNote(e: Event): void {
     e.preventDefault();
+    if (!this.canAddNote()) return;
     const content = this.draftNote.trim();
     if (!content) return;
     this.dispatchEvent(
@@ -205,127 +291,97 @@ export class VellumMediaViewerElement extends LitElement {
     this.draftNote = "";
   }
 
-  private onLoadedMetadata(e: Event): void {
-    const el = e.target as HTMLMediaElement;
-    if (Number.isFinite(el.duration) && el.duration > 0) this.duration = el.duration;
+  private handleNoteKeyDown(e: KeyboardEvent, startSec: number): void {
+    if (e.key !== "Enter" && e.key !== " " && e.key !== "Spacebar") return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.seekTo(startSec);
   }
 
-  private renderMediaElement(): TemplateResult | string {
-    if (this.mediaType === "video") {
-      return html`<div class="stage">
-        ${
-          this.src
-            ? html`<video
-                src=${this.src}
-                @loadedmetadata=${(e: Event) => this.onLoadedMetadata(e)}
-                @timeupdate=${(e: Event) => {
-                  this.currentTime = (e.target as HTMLVideoElement).currentTime;
-                }}
-                @play=${() => {
-                  this.playing = true;
-                }}
-                @pause=${() => {
-                  this.playing = false;
-                }}
-                @ended=${() => {
-                  this.playing = false;
-                }}
-              ></video>`
-            : html`<div style="color:#38bdf8;font-family:monospace;font-size:15px;">
-                ${getMessages(this.locale).ui.mediaTimecodeReview} ·
-                ${formatTimecode(this.currentTime)}
-              </div>`
-        }
-      </div>`;
+  private onLoadedMetadata(e: Event): void {
+    const el = e.target as HTMLMediaElement;
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      this.duration = el.duration;
+      this.mediaError = null;
     }
-    return this.src
-      ? html`<audio
-          src=${this.src}
-          @loadedmetadata=${(e: Event) => this.onLoadedMetadata(e)}
-          @timeupdate=${(e: Event) => {
-            this.currentTime = (e.target as HTMLAudioElement).currentTime;
-          }}
-          @play=${() => {
-            this.playing = true;
-          }}
-          @pause=${() => {
-            this.playing = false;
-          }}
-          @ended=${() => {
-            this.playing = false;
-          }}
-        ></audio>`
-      : "";
+    const isVideo =
+      this.mediaType === "video" ||
+      (typeof HTMLVideoElement !== "undefined" && el instanceof HTMLVideoElement);
+    if (isVideo) {
+      const video = el as HTMLVideoElement;
+      if (video.readyState >= 2 && computeCaptureDimensions(video.videoWidth, video.videoHeight)) {
+        this.frameReady = true;
+      }
+    }
+  }
+
+  private onMediaError(e: Event): void {
+    this.applyMediaError((e.target as HTMLMediaElement | null)?.error?.code);
+  }
+
+  private renderMediaElement(): TemplateResult {
+    const bindMedia = (e: Event) => this.onLoadedMetadata(e);
+    const onError = (e: Event) => this.onMediaError(e);
+    const onTime = (e: Event) => {
+      this.currentTime = (e.target as HTMLMediaElement).currentTime;
+    };
+    const onPlay = () => {
+      this.playing = true;
+    };
+    const onPause = () => {
+      this.playing = false;
+    };
+    if (this.mediaType === "video") {
+      return html`<div class="stage">${this.src ? html`<video src=${this.src} ?hidden=${Boolean(this.mediaError)} @loadedmetadata=${bindMedia} @durationchange=${bindMedia} @loadeddata=${bindMedia} @canplay=${bindMedia} @error=${onError} @timeupdate=${onTime} @play=${onPlay} @pause=${onPause} @ended=${onPause}></video>` : html`<div style="color:#38bdf8;font-family:monospace;font-size:15px;">${getMessages(this.locale).ui.mediaTimecodeReview} · ${formatTimecode(this.currentTime)}</div>`}${this.mediaError ? html`<div class="media-error" role="alert">${this.mediaError}</div>` : ""}</div>`;
+    }
+    return html`${this.mediaError ? html`<div class="media-error media-error--inline" role="alert">${this.mediaError}</div>` : ""}${this.src ? html`<audio src=${this.src} @loadedmetadata=${bindMedia} @durationchange=${bindMedia} @error=${onError} @timeupdate=${onTime} @play=${onPlay} @pause=${onPause} @ended=${onPause}></audio>` : ""}`;
   }
 
   override render(): TemplateResult {
     const ui = getMessages(this.locale).ui;
-    const safeDur = Math.max(0.1, this.duration);
-    const pct = Math.max(0, Math.min(100, (this.currentTime / safeDur) * 100));
+    const labels = getMediaViewerLabels(this.locale);
+    const validDur = this.hasValidDuration();
+    const safeDur = validDur ? this.duration : 0;
+    const pct = safeDur > 0 ? Math.max(0, Math.min(100, (this.currentTime / safeDur) * 100)) : 0;
+    const durationLabel = validDur ? formatTimecode(this.duration) : labels.unknownDuration;
+
     return html`
-      <div
-        class="media-root"
-        tabindex="0"
-        @keydown=${(e: KeyboardEvent) => this.hotkeys.handleKeyDown(e)}
-      >
+      <div class="media-root" tabindex="0" @keydown=${(e: KeyboardEvent) => this.hotkeys.handleKeyDown(e)}>
         ${this.renderMediaElement()}
         <div class="waveform-wrap">
           <canvas class="wave" width="600" height="58"></canvas>
           ${this.annotations.map((ann, idx) => {
+            if (safeDur <= 0) return "";
             const left = (ann.startSec / safeDur) * 100;
             const span = ((ann.endSec ?? ann.startSec + 2) - ann.startSec) / safeDur;
             const color = MARKER_COLORS[idx % MARKER_COLORS.length] ?? "#38bdf8";
-            return html`<div
-              class="marker"
-              style="left:${left}%;width:${Math.max(1.5, span * 100)}%;background:${color};"
-            ></div>`;
+            return html`<div class="marker" style="left:${left}%;width:${Math.max(1.5, span * 100)}%;background:${color};"></div>`;
           })}
           <div class="playhead" style="left:${pct}%;"></div>
         </div>
         <div class="controls">
-          <button type="button" class="primary" @click=${() => this.togglePlay()}>
+          <button type="button" class="primary" ?disabled=${Boolean(this.src && this.mediaError)} @click=${() => this.togglePlay()}>
             ${this.playing ? ui.cinePause : ui.mediaPlay}
           </button>
-          <input
-            type="range"
-            min="0"
-            max=${safeDur}
-            step="0.1"
-            .value=${String(this.currentTime)}
-            @input=${(e: Event) => this.seekTo(Number.parseFloat((e.target as HTMLInputElement).value))}
-          />
-          <span class="time">${formatTimecode(this.currentTime)} / ${formatTimecode(safeDur)}</span>
-          <button type="button" @click=${() => this.captureFrameSnapshot()}>
+          <input type="range" min="0" max=${safeDur} step="0.1" ?disabled=${Boolean(this.src && (!validDur || this.mediaError))} .value=${String(this.currentTime)} @input=${(e: Event) => this.seekTo(Number.parseFloat((e.target as HTMLInputElement).value))} />
+          <span class="time">${formatTimecode(this.currentTime)} / ${durationLabel}</span>
+          <button type="button" ?disabled=${!this.canCaptureFrame()} @click=${() => this.captureFrameSnapshot()}>
             ${ui.captureFrame}
           </button>
         </div>
         <div class="notes">
-          ${this.annotations.map(
-            (ann, idx) => html`
-              <div
-                class="note-row"
-                style="border-left-color:${MARKER_COLORS[idx % MARKER_COLORS.length] ?? "#38bdf8"};"
-                @click=${() => this.seekTo(ann.startSec)}
-              >
-                <b style="font-family:monospace;color:#38bdf8;">${formatTimecode(ann.startSec)}</b>
-                <b> ${ann.author}</b>: ${ann.content}
-                <div style="margin-top:2px;">
-                  ${ann.mentions.map((m) => html`<span class="mention">@${m}</span>`)}
-                </div>
-              </div>
-            `,
-          )}
+          ${renderMediaNoteRows({
+            annotations: this.annotations,
+            noteSeekHint: labels.noteSeekHint,
+            onSeek: (startSec) => this.seekTo(startSec),
+            onKeyDown: (e, startSec) => this.handleNoteKeyDown(e, startSec),
+          })}
         </div>
         <form class="note-form" @submit=${this.handleSubmitNote}>
-          <input
-            type="text"
-            .value=${this.draftNote}
-            @input=${(e: Event) => {
-              this.draftNote = (e.target as HTMLInputElement).value;
-            }}
-            placeholder=${ui.addTimecodeNote}
-          />
-          <button type="submit">+</button>
+          <input type="text" .value=${this.draftNote} @input=${(e: Event) => {
+            this.draftNote = (e.target as HTMLInputElement).value;
+          }} placeholder=${ui.addTimecodeNote} />
+          <button type="submit" ?disabled=${!this.canAddNote()}>+</button>
         </form>
       </div>
     `;
