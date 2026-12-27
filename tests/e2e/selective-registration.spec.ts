@@ -8,8 +8,17 @@ for (const name of ["viewer", "workspace"]) {
     await page.goto("/registration.html");
     const elements = await page.evaluate(async (entry) => {
       await import(`/tests/register-${entry}.ts`);
-      return ["vellum-viewer", "vellum-workspace"].map((tag) => !!customElements.get(tag));
+      const viewer = customElements.get("vellum-viewer");
+      const workspace = customElements.get("vellum-workspace");
+      const other = entry === "viewer" ? "workspace" : "viewer";
+      await import(`/tests/register-${other}.ts`);
+      return [
+        !!viewer,
+        !!workspace,
+        viewer === customElements.get("vellum-viewer"),
+        !!customElements.get("vellum-workspace"),
+      ];
     }, name);
-    expect(elements).toEqual([true, name === "workspace"]);
+    expect(elements).toEqual([true, name === "workspace", true, true]);
   });
 }
