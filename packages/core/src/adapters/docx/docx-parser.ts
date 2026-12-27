@@ -7,12 +7,7 @@ import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
-import {
-  extractChartFromRun,
-  extractImageFromRun,
-  extractShapeFromRun,
-  extractVmlImageFromRun,
-} from "./docx-notes.js";
+import { parseRunContent } from "./docx-inline.js";
 import {
   createDocxNumberingState,
   type DocxNumberingMap,
@@ -21,6 +16,7 @@ import {
   resolveDocxListIndent,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
   buildParagraphBlocksFromSegments,
@@ -28,7 +24,6 @@ import {
   type ParagraphSegment,
   parseSingleRunBody,
   stripAlternateContentFallbacks,
-  stripBalancedXmlTags,
   stripHiddenRevisionBlocks,
 } from "./docx-run-parser.js";
 import {
@@ -84,17 +79,6 @@ interface ParseContext {
   warnings: string[];
 }
 
-function pushRunMediaAndShape(body: string, ctx: ParseContext, target: DocxBlock[]): boolean {
-  const img =
-    extractImageFromRun(body, ctx.rels) ?? extractVmlImageFromRun(body, ctx.rels, ctx.warnings);
-  if (img) target.push(img);
-  const chart = extractChartFromRun(body, ctx.rels, ctx.charts);
-  if (chart) target.push(chart);
-  const shape = extractShapeFromRun(body);
-  if (shape) target.push(shape);
-  return Boolean(shape);
-}
-
 function parseRunItems(
   xml: string,
   ctx: ParseContext,
@@ -112,7 +96,11 @@ function parseRunItems(
     segments.push({ kind: "runs", runs: next });
     return next;
   };
-  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), ["w:r", "m:oMath"])) {
+  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), [
+    "w:r",
+    "m:oMath",
+    "w:ruby",
+  ])) {
     if (node.tag === "m:oMath") {
       const text = formatOmmlToPlainText(parseOmmlMath(node.full)).trim();
       if (text && ctx.runBudget.tryConsumeRun()) {
@@ -120,7 +108,8 @@ function parseRunItems(
       }
       continue;
     }
-    const rPrXml = matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "";
+    const runXml = rubyRunXml(node);
+    const rPrXml = matchTagBlocks(runXml.split("<w:ruby", 1)[0] ?? "", "w:rPr")[0]?.body ?? "";
     if (resolveToggle(rPrXml, "w:vanish")) continue;
     if (!ctx.runBudget.canConsumeRun()) {
       ctx.runBudget.tryConsumeRun();
@@ -128,19 +117,17 @@ function parseRunItems(
     }
     const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
-    const hasShape = pushRunMediaAndShape(node.body, ctx, target);
-    const runBodyForText = hasShape
-      ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
-      : node.body;
-    parseSingleRunBody(
-      runBodyForText,
-      style,
-      hyperlink,
-      getCurrentRuns,
-      segments,
-      fieldState,
-      ctx.runBudget,
-    );
+    parseRunContent(runXml, ctx, target, style, getCurrentRuns, (xml) => {
+      parseSingleRunBody(
+        xml,
+        style,
+        hyperlink,
+        getCurrentRuns,
+        segments,
+        fieldState,
+        ctx.runBudget,
+      );
+    });
   }
 }
 

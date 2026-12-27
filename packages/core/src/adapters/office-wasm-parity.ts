@@ -6,7 +6,7 @@
  */
 
 export const DOCX_UNSUPPORTED_FEATURE_RE =
-  /<(?:w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
+  /<(?:w:ruby|w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
 
 const DOCX_UNSUPPORTED_ATTR_RE =
   /<w:hyperlink\b[^>]*\bw:anchor\s*=|<w:spacing\b[^>]*\bw:line(?:Rule)?\s*=|<w:ind\b[^>]*\bw:(?:right|end)\s*=/i;
@@ -97,7 +97,7 @@ function hasMultiParagraphDocxCell(tableSlice: string): boolean {
 export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = false): boolean {
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
-  if (hasRichDocxTableContent(bodyXml)) return true;
+  if (bodyXml.includes("<wp:inline") || hasRichDocxTableContent(bodyXml)) return true;
   if (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml)) return true;
   if (bodyXml.includes("<pic:pic") && /<a:(?:xfrm|ln|srcRect|grayscl|alphaModFix)\b/.test(bodyXml))
     return true;

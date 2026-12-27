@@ -314,7 +314,7 @@ export function layoutTabbedParagraphLines(
   metrics?: DocxTabLayoutMetrics,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
   if (!runs.some((r) => r.text.includes("\t")) || tabs.length === 0) return null;
-  if (runs.some((r) => r.text.includes("\n"))) return null;
+  if (runs.some((r) => r.text.includes("\n") || r.style.inline)) return null;
   const sortedTabs = ensureSortedTabs(tabs);
   const st: TabWrapState = {
     lines: [],

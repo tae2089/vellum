@@ -16,6 +16,8 @@ export interface DocxParagraphBorders {
 }
 
 export interface DocxRunStyle {
+  inline?: DocxImageBlock | DocxShapeBlock;
+  ruby?: { text: string; fontSize: number; raise: number; color: string; fontFamily: string };
   bold: boolean;
   italic: boolean;
   underline: boolean;

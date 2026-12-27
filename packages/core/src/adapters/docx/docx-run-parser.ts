@@ -1,3 +1,4 @@
+import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
 import type { DocxBlock, DocxRun, DocxRunStyle } from "./docx-types.js";
@@ -195,7 +196,11 @@ function handleInlineRunMatch(
     return;
   }
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
-  if (tag === "instrText") {
+  if (tag === "ruby") {
+    appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
+    const ruby = parseRuby(body ?? "", style);
+    appendRunText([ruby.text], ruby.style, effLink, getCurrentRuns(), budget);
+  } else if (tag === "instrText") {
     const top = fieldState?.at(-1);
     const maxLen = budget?.maxFieldInstrLength ?? 4096;
     if (top && !top.inResult && top.instr.length < maxLen) {
@@ -231,7 +236,7 @@ export function parseSingleRunBody(
   budget?: DocxRunBudget,
 ): void {
   const inlinePattern =
-    /<w:(t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+    /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
   let match = inlinePattern.exec(runBody);
   while (match !== null) {
@@ -299,6 +304,12 @@ export function buildParagraphBlocksFromSegments(
   for (const seg of segments) {
     if (seg.kind === "pageBreak") {
       results.push({ kind: "pageBreak" });
+      continue;
+    }
+    const standalone = seg.runs[0]?.style.inline;
+    if (standalone && seg.runs.length === 1 && !meta.listMarker) {
+      results.push(standalone.kind === "image" ? { ...standalone, align: meta.align } : standalone);
+      isFirstPara = false;
       continue;
     }
     if (seg.runs.length === 0 && !(isFirstPara && meta.listMarker)) continue;

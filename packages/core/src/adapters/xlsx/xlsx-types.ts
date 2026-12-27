@@ -35,11 +35,13 @@ export interface XlsxBandStyle {
   borders?: XlsxCellBorders;
 }
 
+export type XlsxUnderline = boolean | "double" | "doubleAccounting";
+
 export interface XlsxTextRun {
   text: string;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
+  underline?: XlsxUnderline;
   strike?: boolean;
   color?: string;
   fontSize?: number;
@@ -58,7 +60,7 @@ export interface XlsxCell {
   hasCachedValue?: boolean;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
+  underline?: XlsxUnderline;
   strike?: boolean;
   wrapText?: boolean;
   fill?: string;
@@ -171,10 +173,20 @@ export interface XlsxFormControl {
   toRow: number;
 }
 
-export interface XlsxDxfStyle {
-  fill?: string;
-  color?: string;
-  bold?: boolean;
+export interface XlsxDxfStyle
+  extends Pick<
+    XlsxCell,
+    | "fill"
+    | "color"
+    | "bold"
+    | "italic"
+    | "underline"
+    | "strike"
+    | "fontSize"
+    | "fontVertAlign"
+    | "borders"
+  > {
+  numFmt?: { id: number; code?: string };
 }
 
 export interface XlsxSheet {
@@ -200,6 +212,7 @@ export interface XlsxSheet {
   colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
   conditionalRules?: XlsxConditionalRule[];
   dxfs?: XlsxDxfStyle[];
+  date1904?: boolean;
   charts?: XlsxSheetChart[];
   images?: XlsxSheetImage[];
   shapes?: XlsxSheetShape[];
