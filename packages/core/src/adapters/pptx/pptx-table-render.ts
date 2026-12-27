@@ -325,7 +325,16 @@ function emitCellSpans(
 /** Emits searchable/selectable text spans respecting merged PPTX cells, margins, bullets & rich paragraphs (#726, #1389, #1678). */
 export function pushPptxTableSpans(
   tbl: PptxTable,
-  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
+  pushSpan: (
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fontSize: number,
+    row: number,
+    column: number,
+  ) => void,
 ): void {
   const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
   const useFirstRow = Boolean(tbl.firstRow);
@@ -348,7 +357,7 @@ export function pushPptxTableSpans(
         w,
         h,
         isHeader,
-        pushSpan,
+        (...args) => pushSpan(...args, r, c),
       );
     }
   }
