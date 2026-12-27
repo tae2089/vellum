@@ -1,3 +1,4 @@
+import { resolveOfficeAlternates } from "../office-alternates.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
 import type { DocxBlock, DocxRun, DocxRunStyle } from "./docx-types.js";
@@ -261,13 +262,7 @@ export function parseSingleRunBody(
 }
 
 export function stripAlternateContentFallbacks(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
-  );
+  return resolveOfficeAlternates(xml, "docx");
 }
 
 export function stripHiddenRevisionBlocks(xml: string): string {
