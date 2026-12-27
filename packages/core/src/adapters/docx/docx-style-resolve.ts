@@ -1,4 +1,4 @@
-import type { DocxStyleDef } from "./docx-types.js";
+import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 
 export const DOCX_MAX_STYLE_DEPTH = 32;
 
@@ -131,4 +131,48 @@ export function resolveStyleMap(
   };
   for (const id of raw.keys()) resolveStyleIteratively(ctx, id);
   return ctx.resolved;
+}
+
+function mergeRegion(
+  parent: DocxTableStyleRegion | undefined,
+  child: DocxTableStyleRegion | undefined,
+): DocxTableStyleRegion | undefined {
+  return parent || child ? { ...parent, ...child } : undefined;
+}
+
+function mergeTableStyle(parent: DocxTableStyleDef, child: DocxTableStyleDef): DocxTableStyleDef {
+  const firstRow = mergeRegion(parent.firstRow, child.firstRow);
+  const band1H = mergeRegion(parent.band1H, child.band1H);
+  return { ...parent, ...child, ...(firstRow ? { firstRow } : {}), ...(band1H ? { band1H } : {}) };
+}
+
+/** Applies `w:basedOn` to table styles, region by region, with the same depth cap (#2784). */
+export function resolveTableStyleMap(
+  raw: ReadonlyMap<string, DocxTableStyleDef>,
+  maxDepth: number,
+  warnings: string[],
+): Map<string, DocxTableStyleDef> {
+  const resolved = new Map<string, DocxTableStyleDef>();
+  for (const [id, own] of raw) {
+    const chain = [own];
+    const seen = new Set([id]);
+    let parentId = own.basedOn;
+    let parent = parentId === undefined ? undefined : raw.get(parentId);
+    while (parentId !== undefined && parent) {
+      if (seen.has(parentId) || chain.length > maxDepth) {
+        const reason = seen.has(parentId) ? "cycle" : `depth over ${maxDepth}`;
+        pushUniqueStyleWarning(
+          warnings,
+          `DOCX table style inheritance ${reason} at "${parentId}".`,
+        );
+        break;
+      }
+      seen.add(parentId);
+      chain.push(parent);
+      parentId = parent.basedOn;
+      parent = parentId === undefined ? undefined : raw.get(parentId);
+    }
+    resolved.set(id, chain.reduceRight(mergeTableStyle));
+  }
+  return resolved;
 }

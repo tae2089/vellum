@@ -335,6 +335,7 @@ export interface DocxTableStyleRegion {
 
 export interface DocxTableStyleDef {
   id: string;
+  basedOn?: string;
   shading?: string;
   borderColor?: string;
   borderSizePt?: number;
