@@ -132,6 +132,7 @@ export interface DocxTableFloatProps {
 
 export type DocxCellMargins = Partial<Record<"left" | "right" | "top" | "bottom", number>>;
 export interface DocxTableCell {
+  nestedTables?: Array<{ before: number; table: DocxTable }>;
   margins?: DocxCellMargins;
   paragraphs: DocxParagraph[];
   media?: DocxCellMediaBlock[];

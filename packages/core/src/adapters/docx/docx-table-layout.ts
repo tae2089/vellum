@@ -47,15 +47,42 @@ function layoutCellContent(
   isVertical: boolean,
   explicitRowH: number | undefined,
   cb: TableLayoutCallbacks,
-): { lines: LayoutLine[]; media: PositionedCellMedia[]; cy: number } {
+): { lines: LayoutLine[]; media: PositionedCellMedia[]; nested: LayoutCell[]; cy: number } {
+  const nested: LayoutCell[] = [];
   let cy = pad.top;
   const lines: LayoutLine[] = [];
   const media: PositionedCellMedia[] = [];
-  if (cell.vMerge === "continue") return { lines, media, cy };
+  if (cell.vMerge === "continue") return { lines, media, nested, cy };
   const mW = Math.max(12, spanW - pad.left - pad.right);
   const verticalSpace = (explicitRowH ?? 0) - pad.top - pad.bottom;
   const innerW = isVertical ? (verticalSpace > 0 ? Math.max(12, verticalSpace) : 1000) : mW;
-  for (const para of cell.paragraphs) {
+  let next = 0;
+  for (let index = 0; index <= cell.paragraphs.length; index++) {
+    while (cell.nestedTables?.[next]?.before === index) {
+      const child = cell.nestedTables[next++];
+      if (!child) break;
+      // Defer page/column translation until the outer row has a final position.
+      layoutDocxTable(
+        { ...child.table, floating: undefined },
+        {
+          startX: startX + pad.left,
+          contentWidth: mW,
+          marginTop: 0,
+          bottomLimit: Number.MAX_SAFE_INTEGER,
+          getY: () => cy,
+          setY: (y) => {
+            cy = y;
+          },
+          newPage: () => {},
+          pushCell: (c) => nested.push(c),
+          recordLines: (ls) => lines.push(...ls),
+          positionMedia: (m) => media.push(m),
+          layoutParagraph: cb.layoutParagraph,
+        },
+      );
+    }
+    const para = cell.paragraphs[index];
+    if (!para) continue;
     const laid = cb.layoutParagraph(para, startX + pad.left, cy, innerW);
     lines.push(...laid.lines);
     cy += laid.totalHeight;
@@ -68,7 +95,7 @@ function layoutCellContent(
     media.push({ block: blk, relX: startX + pad.left, relY: cy, width: drawW, height: drawH });
     cy += drawH + 4;
   }
-  return { lines, media, cy };
+  return { lines, media, nested, cy };
 }
 
 function buildPendingCell(
@@ -82,7 +109,7 @@ function buildPendingCell(
 ): PendingCell {
   const pad = { top: cellPad, bottom: cellPad, left: cellPad, right: cellPad, ...cell.margins };
   const isVertical = isVerticalTextDirection(cell.textDirection);
-  const { lines, media, cy } = layoutCellContent(
+  const { lines, media, nested, cy } = layoutCellContent(
     cell,
     startX,
     spanW,
@@ -106,6 +133,7 @@ function buildPendingCell(
     ...(cell.textDirection ? { textDirection: cell.textDirection } : {}),
     vMerge: cell.vMerge,
     lines,
+    nested,
     media,
     height,
   };

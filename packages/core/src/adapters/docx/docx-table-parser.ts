@@ -1,7 +1,8 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import { parseCellMargins, parseCellSpacing } from "./docx-cell-spacing.js";
-import { horizontalCells } from "./docx-horizontal-merge.js";
+import { directProperty, horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
@@ -38,18 +39,24 @@ function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
 
 function collectCellBlocks(
   tcXml: string,
+  parseNested: (xml: string) => DocxTable,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
   cellStyleOverride?: Partial<DocxStyleDef>,
-): { paragraphs: DocxParagraph[]; media: DocxCellMediaBlock[] } {
+) {
+  const nestedTables: NonNullable<DocxTableCell["nestedTables"]> = [];
   const paragraphs: DocxParagraph[] = [];
   const media: DocxCellMediaBlock[] = [];
-  for (const p of matchTagBlocks(tcXml, "w:p")) {
+  for (const p of matchBalancedTags(tcXml, ["w:p", "w:tbl"])) {
+    if (p.tag === "w:tbl") {
+      nestedTables.push({ before: paragraphs.length, table: parseNested(p.full) });
+      continue;
+    }
     for (const blk of parseBlocks(p.full, cellStyleOverride)) {
       if (blk.kind === "paragraph") paragraphs.push(blk);
       else if (isCellMediaBlock(blk)) media.push(blk);
     }
   }
-  return { paragraphs, media };
+  return { paragraphs, media, nestedTables };
 }
 
 function parseTableLookFlags(
@@ -172,6 +179,7 @@ function regionToRunOverride(
 }
 
 interface TableParseCtx {
+  parseNested: (xml: string) => DocxTable;
   margins?: DocxTableCell["margins"];
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[];
   tblStyle: DocxTableStyleDef | undefined;
@@ -230,7 +238,7 @@ function parseTableCell(
   region: DocxTableStyleRegion | undefined,
   tctx: TableParseCtx,
 ): DocxTableCell {
-  const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
+  const tcPr = directProperty(tcXml, "w:tcPr", "w:tbl");
   const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
   const explicitShading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
@@ -246,13 +254,15 @@ function parseTableCell(
   const margins = parseCellMargins(tcPr, "w:tcMar", tctx.margins);
   const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
-  const { paragraphs, media } = collectCellBlocks(
+  const { paragraphs, media, nestedTables } = collectCellBlocks(
     tcXml,
+    tctx.parseNested,
     tctx.parseBlocks,
     regionToRunOverride(region),
   );
   return {
     paragraphs,
+    ...(nestedTables.length ? { nestedTables } : {}),
     ...(media.length > 0 ? { media } : {}),
     colSpan,
     ...(vMerge ? { vMerge } : {}),
@@ -300,7 +310,7 @@ function collectParsedRows(
   for (let r = 0; r < trBlocks.length; r++) {
     const tr = trBlocks[r];
     if (!tr) continue;
-    const trPr = matchTagBlocks(tr.body, "w:trPr")[0]?.body ?? "";
+    const trPr = directProperty(tr.body, "w:trPr", "w:tc");
     const height = parseRowHeight(trPr);
     const gridBefore = parseGridBefore(trPr);
     const isTblHeader = parseTableHeaderFlag(trPr);
@@ -320,8 +330,9 @@ export function parseDocxTable(
   tblXml: string,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
   tableStyles?: ReadonlyMap<string, DocxTableStyleDef>,
+  countNested?: () => void,
 ): DocxTable {
-  const tblPr = matchTagBlocks(tblXml, "w:tblPr")[0]?.body ?? "";
+  const tblPr = directProperty(tblXml, "w:tblPr", "w:tr");
   const styleId =
     getXmlAttr(matchTagBlocks(tblPr, "w:tblStyle")[0]?.header ?? "", "w:val") ?? undefined;
   const tblStyle = styleId ? tableStyles?.get(styleId) : undefined;
@@ -332,7 +343,7 @@ export function parseDocxTable(
   const align = parseAlign(getXmlAttr(matchTagBlocks(tblPr, "w:jc")[0]?.header ?? "", "w:val"));
   const indentPt = parseTableIndentPt(tblPr);
   const floating = parseTableFloatProps(tblPr);
-  const grid = matchTagBlocks(tblXml, "w:tblGrid")[0]?.body ?? "";
+  const grid = directProperty(tblXml, "w:tblGrid", "w:tr");
   const colWidths = matchTagBlocks(grid, "w:gridCol").map((col) => {
     const raw = Number.parseInt(getXmlAttr(col.header, "w:w") ?? "0", 10);
     return raw > 0 ? raw / 20 : 120;
@@ -343,6 +354,10 @@ export function parseDocxTable(
   }
   const cellSpacing = parseCellSpacing(tblPr);
   const tctx: TableParseCtx = {
+    parseNested(xml) {
+      countNested?.();
+      return parseDocxTable(xml, parseBlocks, tableStyles, countNested);
+    },
     margins: parseCellMargins(tblPr, "w:tblCellMar"),
     parseBlocks,
     tblStyle,

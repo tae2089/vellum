@@ -38,16 +38,14 @@ function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
       if (name) families.add(name);
     }
   };
-  for (const block of parsed.blocks) {
+  const blocks = [...parsed.blocks];
+  for (const block of blocks) {
     if (block.kind === "paragraph") {
       addRuns(block.runs);
     } else if (block.kind === "table") {
-      for (const row of block.rows) {
-        for (const cell of row) {
-          for (const para of cell.paragraphs) {
-            addRuns(para.runs);
-          }
-        }
+      for (const cell of block.rows.flat()) {
+        for (const child of cell.nestedTables ?? []) blocks.push(child.table);
+        for (const para of cell.paragraphs) addRuns(para.runs);
       }
     }
   }
