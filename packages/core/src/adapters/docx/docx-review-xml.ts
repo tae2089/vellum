@@ -1,11 +1,41 @@
+import { VellumError } from "../../errors.js";
 import { assertOfficeXmlDepth } from "../office-limits.js";
 import { type BalancedTagMatch, matchBalancedTags } from "../office-xml-balance.js";
 import type { StoredZipFile } from "./docx-serializer.js";
+import { escapeXml } from "./docx-xml-utils.js";
 
 const COMMENTS_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
 const COMMENTS_REL_TYPE =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const COMMENT_ID_RE = /^(?:0|[1-9]\d*)$/;
+const MAX_DOCX_COMMENT_ID = 0x7fffffff;
+
+const CHANGE_TAGS = ["w:ins", "w:del", "w:moveFrom", "w:moveTo"] as const;
+const CHANGE_TAG_MAP: Record<string, RawChangeTag> = {
+  "w:ins": "ins",
+  "w:del": "del",
+  "w:moveFrom": "moveFrom",
+  "w:moveTo": "moveTo",
+};
+
+/** Validates that a DOCX comment ID is a canonical non-negative 32-bit decimal integer (#1396). */
+export function assertValidDocxCommentId(id: string): string {
+  if (!COMMENT_ID_RE.test(id)) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Invalid DOCX comment ID: expected a non-negative integer.",
+    );
+  }
+  const numeric = Number(id);
+  if (!Number.isSafeInteger(numeric) || numeric < 0 || numeric > MAX_DOCX_COMMENT_ID) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Invalid DOCX comment ID: value exceeds OOXML 32-bit integer range.",
+    );
+  }
+  return id;
+}
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
@@ -113,7 +143,7 @@ export function findNextChangeSpan(xml: string, from: number): RawChangeSpan | n
 }
 
 function toChangeSpan(m: BalancedTagMatch): RawChangeSpan {
-  const tag = m.tag === "w:del" ? "del" : "ins";
+  const tag = CHANGE_TAG_MAP[m.tag] ?? "ins";
   return {
     start: m.start,
     end: m.end,
@@ -125,17 +155,17 @@ function toChangeSpan(m: BalancedTagMatch): RawChangeSpan {
   };
 }
 
-/** Collects all top-level tracked change spans in a single O(n) pass (#1289). */
+/** Collects all top-level tracked change spans in a single O(n) pass (#1157, #1289). */
 export function findTopLevelChangeSpans(xml: string): RawChangeSpan[] {
-  return matchBalancedTags(xml, ["w:ins", "w:del"]).map(toChangeSpan);
+  return matchBalancedTags(xml, CHANGE_TAGS).map(toChangeSpan);
 }
 
-/** Collects all tracked change spans recursively, including nested `<w:del>` inside `<w:ins>` (#828, #1289). */
+/** Collects all tracked change spans recursively, including nested changes and moves (#828, #1157, #1289). */
 export function findAllChangeSpans(xml: string): RawChangeSpan[] {
   const out: RawChangeSpan[] = [];
   const walk = (base: number, slice: string, depth: number) => {
     assertOfficeXmlDepth(depth);
-    for (const m of matchBalancedTags(slice, ["w:ins", "w:del"])) {
+    for (const m of matchBalancedTags(slice, CHANGE_TAGS)) {
       const next = toChangeSpan(m);
       out.push({
         ...next,
@@ -158,7 +188,7 @@ function registerCommentsContentType(files: StoredZipFile[]): void {
   if (idx < 0 || !files[idx]) return;
   const xml = utf8Dec.decode(files[idx].data);
   if (xml.includes('/word/comments.xml"')) return;
-  const override = `<Override PartName="/word/comments.xml" ContentType="${COMMENTS_CONTENT_TYPE}"/>`;
+  const override = `<Override PartName="/word/comments.xml" ContentType="${escapeXml(COMMENTS_CONTENT_TYPE)}"/>`;
   const closeIdx = xml.lastIndexOf("</Types>");
   const next =
     closeIdx >= 0
@@ -185,13 +215,13 @@ function registerCommentsRelationship(files: StoredZipFile[]): void {
     const newRels =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      `<Relationship Id="rId1" Type="${COMMENTS_REL_TYPE}" Target="comments.xml"/></Relationships>`;
+      `<Relationship Id="rId1" Type="${escapeXml(COMMENTS_REL_TYPE)}" Target="comments.xml"/></Relationships>`;
     files.push({ name: "word/_rels/document.xml.rels", data: utf8Enc.encode(newRels) });
     return;
   }
   const xml = utf8Dec.decode(files[idx].data);
   if (xml.includes("relationships/comments")) return;
-  const rel = `<Relationship Id="${nextRelId(xml)}" Type="${COMMENTS_REL_TYPE}" Target="comments.xml"/>`;
+  const rel = `<Relationship Id="${escapeXml(nextRelId(xml))}" Type="${escapeXml(COMMENTS_REL_TYPE)}" Target="comments.xml"/>`;
   const closeIdx = xml.lastIndexOf("</Relationships>");
   const next =
     closeIdx >= 0
@@ -208,28 +238,34 @@ function ensureCommentAnchorsInDocument(
   commentIds: readonly string[],
 ): void {
   if (commentIds.length === 0) return;
+  const validatedIds = commentIds.map((id) => assertValidDocxCommentId(id));
   const idx = files.findIndex((f) => f.name === "word/document.xml");
   if (idx < 0 || !files[idx]) return;
   let xml = utf8Dec.decode(files[idx].data);
-  const missing = commentIds.filter((id) => !xml.includes(`commentReference w:id="${id}"`));
+  const missing = validatedIds.filter(
+    (id) => !xml.includes(`commentReference w:id="${escapeXml(id)}"`),
+  );
   if (missing.length === 0) return;
   const markers = missing
-    .map(
-      (id) =>
-        `<w:commentRangeStart w:id="${id}"/><w:commentRangeEnd w:id="${id}"/>` +
-        `<w:r><w:commentReference w:id="${id}"/></w:r>`,
-    )
+    .map((id) => {
+      const escaped = escapeXml(id);
+      return (
+        `<w:commentRangeStart w:id="${escaped}"/><w:commentRangeEnd w:id="${escaped}"/>` +
+        `<w:r><w:commentReference w:id="${escaped}"/></w:r>`
+      );
+    })
     .join("");
   const lastPClose = xml.lastIndexOf("</w:p>");
   xml = lastPClose >= 0 ? `${xml.slice(0, lastPClose)}${markers}${xml.slice(lastPClose)}` : xml;
   files[idx] = { name: "word/document.xml", data: utf8Enc.encode(xml) };
 }
 
-/** Registers `word/comments.xml` in `[Content_Types].xml`, `document.xml.rels`, and anchors comment IDs (#828). */
+/** Registers `word/comments.xml` in `[Content_Types].xml`, `document.xml.rels`, and anchors comment IDs (#828, #1396). */
 export function ensureDocxCommentsRegistered(
   files: StoredZipFile[],
   commentIds: readonly string[],
 ): void {
+  for (const id of commentIds) assertValidDocxCommentId(id);
   registerCommentsContentType(files);
   registerCommentsRelationship(files);
   ensureCommentAnchorsInDocument(files, commentIds);
