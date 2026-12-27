@@ -167,6 +167,7 @@ export function pickCellStyleProps(
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
+        specialAlign?: "fill" | "distributed" | "centerContinuous";
         vertAlign?: "top" | "center" | "bottom";
         textRotation?: number;
         indent?: number;
@@ -187,6 +188,7 @@ export function pickCellStyleProps(
     ...(style.gradientFill ? { gradientFill: style.gradientFill } : {}),
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
+    ...(style.specialAlign ? { specialAlign: style.specialAlign } : {}),
     ...(style.align ? { align: style.align } : {}),
     ...(style.vertAlign ? { vertAlign: style.vertAlign } : {}),
     ...(style.textRotation ? { textRotation: style.textRotation } : {}),
