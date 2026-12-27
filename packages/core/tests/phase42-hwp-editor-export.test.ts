@@ -164,6 +164,7 @@ describe("Phase 42: @rhwp/core HWP editing, export & PDF conversion", () => {
         format: "hwpx",
         bytes: new Uint8Array([9, 8]),
         contentLoss: null,
+        encrypted: false,
       }),
       dispose: () => {},
     });

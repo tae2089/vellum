@@ -4,11 +4,13 @@ import {
   type HwpExportFormat,
   type HwpExportOptions,
   type HwpExportResult,
+  isHwpEncryptionSupportedFormat,
   type VellumLocale,
 } from "@vellum/core";
-import { css, html, LitElement, type PropertyValues } from "lit";
+import { html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";
+import { hwpEditorStyles } from "../styles/hwp-editor-styles.js";
 
 export interface HwpExportEventDetail extends HwpExportOptions {
   requestId: number;
@@ -21,31 +23,23 @@ export interface HwpExportEventDetail extends HwpExportOptions {
  */
 @customElement("vellum-hwp-editor")
 export class VellumHwpEditorElement extends LitElement {
-  static styles = css`
-    :host { display: flex; flex-direction: column; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #0f172a; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; align-items: center; }
-    .toolbar button { padding: 4px 9px; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; font-size: 12px; cursor: pointer; }
-    .toolbar button:hover { background: #eff6ff; border-color: #3b82f6; }
-    .toolbar button.apply-btn { background: #2563eb; color: #fff; border-color: #1d4ed8; font-weight: 600; }
-    .toolbar button.apply-btn:disabled { opacity: 0.45; cursor: default; }
-    .toolbar input { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; }
-    .banner { padding: 8px 10px; background: #fef3c7; color: #92400e; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; border-bottom: 1px solid #fde68a; }
-    .banner[role="status"] { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
-    .canvas-area { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-    textarea { width: 100%; min-height: 120px; box-sizing: border-box; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; line-height: 1.5; }
-  `;
+  static styles = hwpEditorStyles;
 
   @property({ type: String }) locale: VellumLocale = "ko";
   @property({ type: String }) paragraphText = "";
   @property({ type: Number }) sectionIndex = 0;
   @property({ type: Number }) paraIndex = 0;
+  @property({ type: String }) exportFormat: HwpExportFormat = "hwp";
 
   private nextRequestId = 0;
   private pendingExport?: number;
   private warnings: string[] = [];
   @state() private reportState: "idle" | "reported" | "unavailable" = "idle";
+  @state() private encryptionStatus: "idle" | "encrypted" | "plaintext" = "idle";
+  @state() private passwordError: "none" | "mismatch" | "unsupported-hml" = "none";
+  @state() private exportErrorMessage = "";
 
-  /** Legacy warning-only input. Use setExportReport to distinguish empty and absent reports. */
+  /** Legacy warning-only input. Use setExportResult/setExportReport to distinguish empty and absent reports. */
   @property({ type: Array })
   get contentLossWarnings(): string[] {
     return this.warnings;
@@ -60,8 +54,30 @@ export class VellumHwpEditorElement extends LitElement {
   /** Apply the report from the matching hwp-export event, ignoring superseded requests. */
   setExportReport(requestId: number, contentLoss: HwpExportResult["contentLoss"]): void {
     if (this.pendingExport === undefined || this.pendingExport !== requestId) return;
+    this.clearPasswords();
     this.contentLossWarnings = contentLoss ? [...contentLoss.items] : [];
     this.reportState = contentLoss ? "reported" : "unavailable";
+    this.exportErrorMessage = "";
+  }
+
+  /** Apply report and encryption metadata from the matching hwp-export event (#1183). */
+  setExportResult(
+    requestId: number,
+    result: Pick<HwpExportResult, "contentLoss" | "encrypted">,
+  ): void {
+    if (this.pendingExport === undefined || this.pendingExport !== requestId) return;
+    this.setExportReport(requestId, result.contentLoss);
+    this.encryptionStatus = result.encrypted ? "encrypted" : "plaintext";
+  }
+
+  /** Record a failed export, clear password fields, and invalidate the pending request (#1183). */
+  setExportError(requestId: number, message?: string): void {
+    if (this.pendingExport === undefined || this.pendingExport !== requestId) return;
+    this.clearPasswords();
+    this.pendingExport = undefined;
+    this.reportState = "idle";
+    this.encryptionStatus = "idle";
+    this.exportErrorMessage = message ?? getMessages(this.locale).ui.hwpExportFailedNotice ?? "";
   }
 
   @state() private draftText = "";
@@ -72,20 +88,36 @@ export class VellumHwpEditorElement extends LitElement {
     if (changed.has("paragraphText") && !this.dirty) {
       this.draftText = this.paragraphText;
     }
+    if (changed.has("exportFormat") && !isHwpEncryptionSupportedFormat(this.exportFormat)) {
+      this.clearPasswords();
+    }
   }
 
-  // Keep the input as the only source of the password, outside Lit's reactive state.
+  // Keep password inputs as the only source of secret values, outside Lit's reactive state.
   private get passwordInput() {
-    return this.shadowRoot?.querySelector<HTMLInputElement>('input[type="password"]');
+    return this.shadowRoot?.querySelector<HTMLInputElement>('input[name="exportPassword"]');
   }
 
-  private clearPassword(): void {
-    const input = this.passwordInput;
-    if (input) input.value = "";
+  private get confirmPasswordInput() {
+    return this.shadowRoot?.querySelector<HTMLInputElement>('input[name="confirmExportPassword"]');
+  }
+
+  private clearPasswords(): void {
+    const pw = this.passwordInput;
+    const confirm = this.confirmPasswordInput;
+    if (pw) pw.value = "";
+    if (confirm) confirm.value = "";
+  }
+
+  private resetExportNotices(): void {
+    this.contentLossWarnings = [];
+    this.encryptionStatus = "idle";
+    this.passwordError = "none";
+    this.exportErrorMessage = "";
   }
 
   override disconnectedCallback(): void {
-    this.clearPassword();
+    this.clearPasswords();
     super.disconnectedCallback();
   }
 
@@ -107,8 +139,47 @@ export class VellumHwpEditorElement extends LitElement {
     this.unsavedWarning = false;
   }
 
+  private handleFormatChange(event: Event): void {
+    const format = (event.target as HTMLSelectElement).value as HwpExportFormat;
+    this.exportFormat = format;
+    this.passwordError = "none";
+    this.exportErrorMessage = "";
+    if (!isHwpEncryptionSupportedFormat(format)) {
+      this.clearPasswords();
+    }
+  }
+
+  private readValidatedPassword(
+    format: HwpExportFormat,
+  ): { ok: true; password?: string } | { ok: false } {
+    const pw = this.passwordInput?.value ?? "";
+    const confirm = this.confirmPasswordInput?.value ?? "";
+    const hasAny = pw.length > 0 || confirm.length > 0;
+    if (!isHwpEncryptionSupportedFormat(format)) {
+      if (hasAny) {
+        this.exportFormat = format;
+        this.clearPasswords();
+        this.passwordError = "unsupported-hml";
+        return { ok: false };
+      }
+      return { ok: true };
+    }
+    if (hasAny && pw !== confirm) {
+      this.passwordError = "mismatch";
+      return { ok: false };
+    }
+    return pw.length > 0 ? { ok: true, password: pw } : { ok: true };
+  }
+
   private emitExport(format: HwpExportFormat): void {
-    this.contentLossWarnings = [];
+    const checked = this.readValidatedPassword(format);
+    if (!checked.ok) {
+      this.encryptionStatus = "idle";
+      this.exportErrorMessage = "";
+      return;
+    }
+    this.exportFormat = format;
+    this.resetExportNotices();
     this.pendingExport = ++this.nextRequestId;
     if (this.dirty) {
       this.unsavedWarning = true;
@@ -116,17 +187,17 @@ export class VellumHwpEditorElement extends LitElement {
     const detail: HwpExportEventDetail = {
       requestId: this.pendingExport,
       format,
-      password: this.passwordInput?.value || undefined,
+      password: checked.password,
       includeReport: true,
       hasUnappliedChanges: this.dirty,
     };
-    this.clearPassword();
+    this.clearPasswords();
     dispatchLocalDetail<HwpExportEventDetail>(this, "hwp-export", detail);
   }
 
   private emitPdfExport(): void {
-    this.clearPassword();
-    this.contentLossWarnings = [];
+    this.clearPasswords();
+    this.resetExportNotices();
     if (this.dirty) {
       this.unsavedWarning = true;
     }
@@ -186,10 +257,54 @@ export class VellumHwpEditorElement extends LitElement {
           type="button"
           @click=${() => this.emitEdit({ op: "insertParagraph", sectionIndex: this.sectionIndex, paraIndex: this.paraIndex, text: this.draftText })}
         >${ui.hwpInsertParagraph ?? "+Para"}</button>
+      </div>
+    `;
+  }
+
+  private renderExportBar(ui: ReturnType<typeof getMessages>["ui"]) {
+    const encryptionSupported = isHwpEncryptionSupportedFormat(this.exportFormat);
+    const mismatch = this.passwordError === "mismatch";
+    const formatLabel = ui.hwpExportFormatLabel ?? "Export format";
+    const passwordLabel = ui.hwpPasswordPlaceholder ?? "Password";
+    const confirmLabel = ui.hwpPasswordConfirmPlaceholder ?? "Confirm password";
+    return html`
+      <div class="export-bar" role="group" aria-label=${formatLabel}>
+        <label class="format-label">
+          <span>${formatLabel}</span>
+          <select
+            name="exportFormat"
+            aria-label=${formatLabel}
+            .value=${this.exportFormat}
+            @change=${this.handleFormatChange}
+          >
+            <option value="hwp">HWP</option>
+            <option value="hwpx">HWPX</option>
+            <option value="hml">HML</option>
+          </select>
+        </label>
         <input
           type="password"
+          name="exportPassword"
           autocomplete="new-password"
-          placeholder=${ui.hwpPasswordPlaceholder ?? "Password"}
+          aria-label=${passwordLabel}
+          placeholder=${passwordLabel}
+          ?disabled=${!encryptionSupported}
+          aria-invalid=${mismatch ? "true" : "false"}
+          @input=${() => {
+            if (this.passwordError === "mismatch") this.passwordError = "none";
+          }}
+        />
+        <input
+          type="password"
+          name="confirmExportPassword"
+          autocomplete="new-password"
+          aria-label=${confirmLabel}
+          placeholder=${confirmLabel}
+          ?disabled=${!encryptionSupported}
+          aria-invalid=${mismatch ? "true" : "false"}
+          @input=${() => {
+            if (this.passwordError === "mismatch") this.passwordError = "none";
+          }}
         />
         <button type="button" @click=${() => this.emitExport("hwp")}>${ui.hwpExportHwp ?? "HWP"}</button>
         <button type="button" @click=${() => this.emitExport("hwpx")}>${ui.hwpExportHwpx ?? "HWPX"}</button>
@@ -197,6 +312,40 @@ export class VellumHwpEditorElement extends LitElement {
         <button type="button" @click=${() => this.emitPdfExport()}>${ui.hwpExportPdf ?? "PDF"}</button>
       </div>
     `;
+  }
+
+  private renderEncryptionNotices(ui: ReturnType<typeof getMessages>["ui"]) {
+    const hmlUnsupported = !isHwpEncryptionSupportedFormat(this.exportFormat);
+    const notices = [];
+    if (this.passwordError === "unsupported-hml") {
+      notices.push(
+        html`<div class="encryption-notice error-banner" role="alert">${ui.hwpPasswordUnsupportedHml}</div>`,
+      );
+    } else if (hmlUnsupported) {
+      notices.push(
+        html`<div class="encryption-notice" role="note">${ui.hwpPasswordUnsupportedHml}</div>`,
+      );
+    }
+    if (this.passwordError === "mismatch") {
+      notices.push(
+        html`<div class="banner error-banner" role="alert">${ui.hwpPasswordMismatchError}</div>`,
+      );
+    }
+    if (this.exportErrorMessage) {
+      notices.push(
+        html`<div class="banner error-banner" role="alert">${this.exportErrorMessage}</div>`,
+      );
+    }
+    if (this.encryptionStatus === "encrypted") {
+      notices.push(
+        html`<div class="encryption-status encrypted" role="status">${ui.hwpExportEncryptedNotice}</div>`,
+      );
+    } else if (this.encryptionStatus === "plaintext") {
+      notices.push(
+        html`<div class="encryption-status" role="status">${ui.hwpExportPlaintextNotice}</div>`,
+      );
+    }
+    return notices;
   }
 
   private renderReport(ui: ReturnType<typeof getMessages>["ui"]) {
@@ -216,6 +365,8 @@ export class VellumHwpEditorElement extends LitElement {
     const ui = getMessages(this.locale).ui;
     return html`
       ${this.renderToolbar(ui)}
+      ${this.renderExportBar(ui)}
+      ${this.renderEncryptionNotices(ui)}
       ${
         this.unsavedWarning
           ? html`<div class="banner unsaved-warning" role="alert">

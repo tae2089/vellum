@@ -1,15 +1,30 @@
 import type { VellumErrorCode } from "./errors.js";
-import { enMessages } from "./i18n-en.js";
+import { enMessages as baseEnMessages } from "./i18n-en.js";
 import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
-import { koMessages } from "./i18n-ko.js";
+import {
+  type HwpEncryptionUiMessages,
+  hwpEncryptionEnUi,
+  hwpEncryptionKoUi,
+} from "./i18n-hwp-encryption.js";
+import { koMessages as baseKoMessages } from "./i18n-ko.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
-export { enMessages } from "./i18n-en.js";
-export { koMessages } from "./i18n-ko.js";
+export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
+export const enMessages: VellumMessages = {
+  ...baseEnMessages,
+  ui: { ...baseEnMessages.ui, ...hwpEncryptionEnUi },
+};
+export const koMessages: VellumMessages = {
+  ...baseKoMessages,
+  ui: { ...baseKoMessages.ui, ...hwpEncryptionKoUi },
+};
 
 export type VellumLocale = "ko" | "en";
 
-export interface VellumUiMessages extends FormBuilderUiMessages, SignerWorkflowUiMessages {
+export interface VellumUiMessages
+  extends FormBuilderUiMessages,
+    SignerWorkflowUiMessages,
+    HwpEncryptionUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;
