@@ -42,6 +42,14 @@ function drawStyledLine(
   const baselineY = line.y + rubyExtra(line.runs) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  for (const offset of line.barOffsets ?? []) {
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(line.x + offset, line.y, 0.8, line.height);
+  }
+  if (line.bidi) {
+    ctx.direction = "rtl";
+    ctx.textAlign = "left";
+  }
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;

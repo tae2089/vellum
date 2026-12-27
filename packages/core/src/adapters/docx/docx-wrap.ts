@@ -11,6 +11,7 @@ export interface PositionedRun {
   width: number;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -91,6 +92,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
   if (
     last &&
     last.style === run.style &&
+    last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
@@ -103,6 +105,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
       x: st.curX,
       width,
       style: run.style,
+      ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),

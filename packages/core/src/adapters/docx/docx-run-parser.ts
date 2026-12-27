@@ -83,7 +83,9 @@ export function extractLegacyFormFieldText(fldCharBody: string): string {
   return "";
 }
 
-function parseHyperlinkFieldInstr(instr: string): string | undefined {
+export function parseHyperlinkFieldInstr(instr: string): string | undefined {
+  const ref = /^\s*(?:PAGE)?REF\s+(?:"([^"]+)"|([^\s\\]+))(?=\s).*?\\h(?:\s|$)/is.exec(instr);
+  if (ref) return `#${ref[1] ?? ref[2]}`;
   const anchor = /\bHYPERLINK\s+\\l\s+"([^"]+)"/i.exec(instr)?.[1];
   if (anchor) return `#${anchor}`;
   const url = /\bHYPERLINK\s+"([^"]+)"/i.exec(instr)?.[1];
@@ -179,6 +181,20 @@ function toSimpleInlineText(tag: string | undefined, attrs: string, body?: strin
   return null;
 }
 
+function isPositionTab(tag: string | undefined, attrs: string) {
+  return tag === "ptab" && Boolean(getXmlAttr(attrs, "w:alignment"));
+}
+
+function parsePositionTab(attrs: string): DocxRun["positionTab"] {
+  const align = getXmlAttr(attrs, "w:alignment");
+  const leader = getXmlAttr(attrs, "w:leader");
+  return {
+    align: align === "right" || align === "center" ? align : "left",
+    indent: getXmlAttr(attrs, "w:relativeTo") === "indent",
+    leader: leader === "dot" || leader === "hyphen" || leader === "underscore" ? leader : "none",
+  };
+}
+
 function handleInlineRunMatch(
   tag: string | undefined,
   attrs: string,
@@ -191,6 +207,13 @@ function handleInlineRunMatch(
   fieldState?: ParagraphFieldFrame[],
   budget?: DocxRunBudget,
 ): void {
+  if (isPositionTab(tag, attrs)) {
+    const runs = getCurrentRuns();
+    appendRunText(textParts, style, hyperlink ?? activeFieldHyperlink(fieldState), runs, budget);
+    if (budget?.tryConsumeRun() !== false)
+      runs.push({ text: "\t", style, positionTab: parsePositionTab(attrs) });
+    return;
+  }
   const simple = toSimpleInlineText(tag, attrs, body);
   if (simple !== null) {
     textParts.push(simple);
