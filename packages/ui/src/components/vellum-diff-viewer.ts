@@ -23,6 +23,50 @@ export function formatDiffSummary(
   return parts.join(" · ") || "No diff loaded";
 }
 
+export interface AlignedSideBySideLines {
+  left: Array<PageTextDiffResult["ops"][number] | null>;
+  right: Array<PageTextDiffResult["ops"][number] | null>;
+}
+
+/** Pairs consecutive delete/insert hunks with spacers so equal lines stay aligned row-for-row. */
+export function alignSideBySideLines(ops: PageTextDiffResult["ops"]): AlignedSideBySideLines {
+  const left: Array<PageTextDiffResult["ops"][number] | null> = [];
+  const right: Array<PageTextDiffResult["ops"][number] | null> = [];
+  let i = 0;
+  while (i < ops.length) {
+    const op = ops[i];
+    if (!op) break;
+    if (op.kind === "equal") {
+      left.push(op);
+      right.push(op);
+      i += 1;
+      continue;
+    }
+    const deletes: PageTextDiffResult["ops"] = [];
+    const inserts: PageTextDiffResult["ops"] = [];
+    while (i < ops.length && ops[i]?.kind !== "equal") {
+      const current = ops[i];
+      if (current?.kind === "delete") deletes.push(current);
+      else if (current?.kind === "insert") inserts.push(current);
+      i += 1;
+    }
+    const maxLen = Math.max(deletes.length, inserts.length);
+    for (let k = 0; k < maxLen; k++) {
+      left.push(deletes[k] ?? null);
+      right.push(inserts[k] ?? null);
+    }
+  }
+  return { left, right };
+}
+
+function renderAlignedLines(ops: Array<PageTextDiffResult["ops"][number] | null>) {
+  return ops.map((op) =>
+    op
+      ? html`<div class="line op-${op.kind}">${op.value || "\u00A0"}</div>`
+      : html`<div class="line op-spacer" aria-hidden="true">\u00A0</div>`,
+  );
+}
+
 export function renderDiffContent(
   mode: DiffViewMode,
   textDiff: PageTextDiffResult | null,
@@ -49,17 +93,18 @@ export function renderDiffContent(
     `;
   }
 
-  const leftOps = textDiff.ops.filter((op) => op.kind !== "insert");
-  const rightOps = textDiff.ops.filter((op) => op.kind !== "delete");
+  const aligned = isLineMode ? alignSideBySideLines(textDiff.ops) : null;
+  const leftOps = aligned ? null : textDiff.ops.filter((op) => op.kind !== "insert");
+  const rightOps = aligned ? null : textDiff.ops.filter((op) => op.kind !== "delete");
   return html`
     <div class="side-by-side" data-mode="side-by-side" data-diff-unit=${isLineMode ? "line" : "word"}>
       <section class="diff-col" data-side="before">
         <header>${beforeLabel}</header>
-        <div class="col-body">${renderOps(leftOps)}</div>
+        <div class="col-body">${aligned ? renderAlignedLines(aligned.left) : renderOps(leftOps ?? [])}</div>
       </section>
       <section class="diff-col" data-side="after">
         <header>${afterLabel}</header>
-        <div class="col-body">${renderOps(rightOps)}</div>
+        <div class="col-body">${aligned ? renderAlignedLines(aligned.right) : renderOps(rightOps ?? [])}</div>
       </section>
     </div>
   `;
@@ -71,6 +116,7 @@ export class VellumDiffViewerElement extends LitElement {
     :host {
       display: flex;
       flex-direction: column;
+      box-sizing: border-box;
       width: 100%;
       height: 100%;
       font-family: system-ui, -apple-system, sans-serif;
@@ -81,6 +127,7 @@ export class VellumDiffViewerElement extends LitElement {
       color: #0f172a;
     }
     .header {
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -134,9 +181,11 @@ export class VellumDiffViewerElement extends LitElement {
     }
     .side-by-side {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       flex: 1;
       min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
     }
     .diff-col {
       display: flex;
@@ -148,19 +197,34 @@ export class VellumDiffViewerElement extends LitElement {
       border-right: none;
     }
     .diff-col header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      flex-shrink: 0;
       padding: 6px 10px;
       font-size: 11px;
       font-weight: 600;
       background: #f8fafc;
       border-bottom: 1px solid #e2e8f0;
     }
-    .col-body,
+    .col-body {
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+    }
     .overlay-diff {
+      flex: 1;
+      min-height: 0;
       padding: 10px 12px;
       font-family: ui-monospace, SFMono-Regular, monospace;
       font-size: 12px;
       line-height: 1.5;
       overflow: auto;
+    }
+    .op-spacer {
+      background: #f8fafc;
+      user-select: none;
     }
     .op-insert {
       background: #dcfce7;
@@ -180,9 +244,11 @@ export class VellumDiffViewerElement extends LitElement {
     }
     .word-flow {
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     .line {
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
       min-height: 1.5em;
     }
     .empty {
