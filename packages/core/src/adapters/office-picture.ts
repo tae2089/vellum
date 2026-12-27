@@ -1,33 +1,39 @@
-import { isSafeExternalUrl } from "../../url-policy.js";
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { drawImageWithSrcRect } from "../pptx/pptx-geometry.js";
+import { isSafeExternalUrl } from "../url-policy.js";
+import { getXmlAttr, matchTagBlocks } from "./docx/docx-xml.js";
+import { drawImageWithSrcRect } from "./pptx/pptx-geometry.js";
 import {
   type PptxTransformMeta,
   parseSrcRect,
   parseTransformMeta,
-} from "../pptx/pptx-style-refs.js";
-import { normalizeArgb } from "./xlsx-colors.js";
+} from "./pptx/pptx-style-refs.js";
+import { normalizeArgb } from "./xlsx/xlsx-colors.js";
 
 export interface PictureStyle extends PptxTransformMeta {
   crop?: ReturnType<typeof parseSrcRect>;
   gray?: boolean;
+  opacity?: number;
   border?: { color: string; width: number };
   href?: string;
 }
 export type PictureBounds = { x: number; y: number; width: number; height: number };
 
-export function parsePictureStyle(xml: string, rels: Map<string, string>): PictureStyle {
-  const props = matchTagBlocks(xml, "xdr:spPr")[0]?.body ?? "";
+export function parsePictureStyle(
+  xml: string,
+  rels?: Map<string, string>,
+  emuPerUnit = 9525,
+): PictureStyle {
+  const props = matchTagBlocks(xml, "spPr")[0]?.body ?? "";
   const line = matchTagBlocks(props, "a:ln")[0];
   const colorTag = line && matchTagBlocks(line.body, "a:srgbClr")[0];
   const color = colorTag && normalizeArgb(getXmlAttr(colorTag.header, "val"));
-  const width = line ? Number.parseFloat(getXmlAttr(line.header, "w") ?? "9525") / 9525 : 1;
+  const width = line ? Number.parseFloat(getXmlAttr(line.header, "w") ?? "9525") / emuPerUnit : 1;
   const click = matchTagBlocks(xml, "a:hlinkClick")[0];
   const id = click && getXmlAttr(click.header, "r:id");
-  const href = id && rels.get(id);
+  const href = id && rels?.get(id);
   return {
     ...parseTransformMeta(props),
     crop: parseSrcRect(xml),
+    ...parseOpacity(xml),
     gray: matchTagBlocks(xml, "a:grayscl").length > 0,
     ...(line && !line.body.includes("<a:noFill")
       ? {
@@ -93,7 +99,17 @@ export function paintPicture(
   b: PictureBounds,
   style?: PictureStyle,
 ) {
-  if (!style || !(style.rot || style.flipH || style.flipV || style.gray || style.border)) {
+  if (
+    !style ||
+    !(
+      style.rot ||
+      style.flipH ||
+      style.flipV ||
+      style.gray ||
+      style.opacity !== undefined ||
+      style.border
+    )
+  ) {
     drawImageWithSrcRect(ctx, bitmap, b.x, b.y, b.width, b.height, style?.crop);
     return;
   }
@@ -105,8 +121,11 @@ export function paintPicture(
     if (style.rot) ctx.rotate((style.rot * Math.PI) / 180);
     if (style.flipH || style.flipV) ctx.scale(style.flipH ? -1 : 1, style.flipV ? -1 : 1);
     ctx.translate(-x, -y);
+    const previousAlpha = ctx.globalAlpha;
+    if (style.opacity !== undefined) ctx.globalAlpha *= style.opacity;
     if (style.gray) paintGray(ctx, bitmap, b, style);
     else drawImageWithSrcRect(ctx, bitmap, b.x, b.y, b.width, b.height, style.crop);
+    ctx.globalAlpha = previousAlpha;
     if (style.border) {
       ctx.strokeStyle = style.border.color;
       ctx.lineWidth = style.border.width;
@@ -115,4 +134,12 @@ export function paintPicture(
   } finally {
     ctx.restore();
   }
+}
+
+function parseOpacity(xml: string) {
+  const alpha = matchTagBlocks(xml, "a:alphaModFix")[0];
+  const opacity = alpha
+    ? Number.parseFloat(getXmlAttr(alpha.header, "amt") ?? "100000") / 100000
+    : 1;
+  return Number.isFinite(opacity) && opacity < 1 ? { opacity: Math.max(0, opacity) } : {};
 }

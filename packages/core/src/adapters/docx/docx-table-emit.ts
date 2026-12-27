@@ -115,7 +115,7 @@ function emitCellMedia(
       continue;
     }
     if (m.block.kind === "image") {
-      cb.pushImage?.({ mediaPath: m.block.mediaPath, x, y, width: m.width, height: m.height });
+      cb.pushImage?.({ ...m.block, x, y, width: m.width, height: m.height });
     } else if (m.block.kind === "shape") {
       cb.pushShape?.({
         shapeType: m.block.shapeType,

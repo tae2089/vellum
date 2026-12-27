@@ -1,5 +1,5 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
-import type { PictureStyle } from "./xlsx-picture.js";
+import type { PictureStyle } from "../office-picture.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
 

@@ -3,6 +3,7 @@ import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { paintPicture } from "../office-picture.js";
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
@@ -367,7 +368,7 @@ export async function renderDocxPageToCanvas(
   for (const img of page.images) {
     const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
     if (bitmap) {
-      ctx.drawImage(bitmap, img.x, img.y, img.width, img.height);
+      paintPicture(ctx, bitmap, img, img.pictureStyle);
     } else {
       drawMissingImagePlaceholder(
         ctx,
