@@ -47,6 +47,8 @@ export const enMessages: VellumMessages = {
       "A character code is outside the supported range or the document's font mappings exceed the processing limit. Font embedding and PDF/A conversion stopped. The original file is unchanged.",
     PDF_DATA_LIMIT_EXCEEDED:
       "The operation stopped because PDF objects or XFA form data exceeded the processing limit.",
+    PDF_COLOR_LIMIT_EXCEEDED:
+      "The operation stopped because PDF color or transparency processing exceeded the limit. The original file is unchanged.",
     HWP_PAGE_LIMIT:
       "HWP documents support up to 10,000 pages. If an edit exceeds the limit, unsaved edits may be lost. Reopen the original document.",
     DOCUMENT_NOT_LOADED: "No document loaded.",

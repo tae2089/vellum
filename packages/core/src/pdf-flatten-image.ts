@@ -1,3 +1,4 @@
+import type { PdfColorWork } from "./pdf-color-work.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
 import {
@@ -8,10 +9,6 @@ import {
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { parseImagePredictor, unfilterPngRows } from "./pdf-png-predictor.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
-
-export interface ImageDecodeBudget {
-  remainingBytes: number;
-}
 
 export function parseIntPdfKey(dict: string, key: string): number | null {
   const m = new RegExp(`/${key}\\s+(\\d+)`).exec(dict);
@@ -45,20 +42,21 @@ function readImageMeta(dict: string): { width: number; height: number; channels:
 export function decodeImagePixelsBounded(
   dict: string,
   raw: Uint8Array,
-  budget?: ImageDecodeBudget,
+  budget?: PdfColorWork,
 ): { pixels: Uint8Array; width: number; height: number; channels: number } | null {
   const meta = readImageMeta(dict);
   if (!meta) return null;
   const { width, height, channels } = meta;
   const expectedMax = Math.min(width * height * channels + height, MAX_IMAGE_DECODED_BYTES);
-  if (budget && expectedMax > budget.remainingBytes) return null;
   const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1]?.trim() ?? "";
   if (filter && filter !== "/FlateDecode") return null;
   const pred = filter === "/FlateDecode" ? (parseImagePredictor(dict) ?? 0) : 1;
   if (pred === 0) return null;
+  // Reserve the maximum decode work before each attempt, including shared
+  // masks. A failed decode still consumes part of the document budget.
+  budget?.spend("imageBytes", filter === "/FlateDecode" ? expectedMax : raw.byteLength);
   const inflated = filter === "/FlateDecode" ? zlibInflateSync(raw, expectedMax) : raw;
   if (!inflated) return null;
-  if (budget) budget.remainingBytes -= inflated.byteLength;
   const pixels = pred >= 10 ? unfilterPngRows(inflated, width, height, channels) : inflated;
   return pixels && pixels.byteLength >= width * height * channels
     ? { pixels: pixels.subarray(0, width * height * channels), width, height, channels }
@@ -91,13 +89,14 @@ export function tryFlattenImageSmaskBounded(
   streamData: Uint8Array | null,
   objMap: ReadonlyMap<number, ParsedIndirectObject>,
   backdropRgb: readonly [number, number, number],
-  budget: ImageDecodeBudget,
+  budget: PdfColorWork,
 ): { dict: string; streamData: Uint8Array | null } | null {
   if (!streamData) return null;
   const smaskRef = /\/SMask\s+(\d+)\s+\d+\s+R\b/.exec(dict)?.[1];
   if (!smaskRef) return null;
   const smaskObj = objMap.get(Number.parseInt(smaskRef, 10));
   if (!smaskObj) return null;
+  budget.spend("resourceBytes", smaskObj.bodyBytes.byteLength);
   const sp = splitObjectStream(smaskObj.bodyBytes);
   if (!sp) return null;
   const smaskDict = decodeRawLatin1(smaskObj.bodyBytes.subarray(0, sp.dictEnd));

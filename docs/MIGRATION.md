@@ -371,3 +371,16 @@ In a saved copy, local links keep their target when that page is included. If th
 After a successful extraction, check `engine.getState().document?.warnings` on the source document. The viewer displays the warning in the document banner. A later successful extraction replaces the previous omission warning and retains unrelated warnings. Direct `PdfWorkerClient` users can supply a callback as the second argument of `extractPages(indices, onWarning)`.
 
 The optional `OutlineItem.uri` field exposes HTTP and HTTPS bookmarks. The viewer applies `allowedLinkDomains` and dispatches the cancellable `vellum-external-link` event before navigating. For a document-level bookmark, the event's zero-based `pageIndex` identifies the current page. Blocked bookmarks keep their titles.
+
+## PDF color conversion and transparency limits (#1404)
+
+`convertPdfColorSpace` and `flattenPdfTransparency` track work per document. They throw `VellumError` with code `PDF_COLOR_LIMIT_EXCEEDED` and numeric `details.limit` when a limit is exceeded. Keep the original bytes and retry with a smaller document. No partial output is returned.
+
+| `details.kind`                | Maximum per call                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| `inputBytes`, `objects`       | 128 MiB input, 262,144 objects                                                         |
+| `streamBytes`, `contentBytes` | 16 MiB per decoded page or Form stream, 64 MiB combined                                |
+| `resourceBytes`, `imageBytes` | 64 MiB of indirect resource and mask reads, 128 MiB of image decode work               |
+| `steps`, `events`             | 2,097,152 tokens, references and replay steps combined, 262,144 cached painting events |
+
+Shared drawing streams are decoded once and replayed in page order with each page's resources. Image work includes the reserved decoded size for each compressed image or mask attempt. Existing per-image format and dimension restrictions still produce warnings. If a solid backdrop cannot be determined the original soft mask is retained. These are work limits. Elapsed time varies by device.

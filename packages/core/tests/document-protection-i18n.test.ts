@@ -175,6 +175,19 @@ describe("Document protection messages (#1103)", () => {
     }
   });
 
+  it("explains the color and transparency processing limit without document data (#1404)", () => {
+    const ko = koMessages.errors.PDF_COLOR_LIMIT_EXCEEDED;
+    const en = enMessages.errors.PDF_COLOR_LIMIT_EXCEEDED;
+    expect(ko).toMatch(/PDF 색상 또는 투명도.*처리 한도.*작업을 중단.*원본 파일은 변경되지/);
+    expect(en).toMatch(
+      /operation stopped.*PDF color or transparency.*limit.*original file is unchanged/,
+    );
+    for (const message of [ko, en]) {
+      expect(placeholders(message)).toBe("");
+      expect(message).not.toMatch(/\d/);
+    }
+  });
+
   it("names image coordinates and requires positive dimensions in both locales (#1631)", () => {
     const labels = (ui: VellumUiMessages) => [
       ui.contentEditImageLeft,
