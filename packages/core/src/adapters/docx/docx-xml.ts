@@ -101,7 +101,13 @@ export function parseComments(xml: string): DocxComment[] {
   for (const block of matchTagBlocks(xml, "w:comment")) {
     const id = getXmlAttr(block.header, "w:id") ?? String(comments.length);
     const author = getXmlAttr(block.header, "w:author") ?? "Word";
-    const text = extractPlainText(block.body);
+    const paragraphs = matchTagBlocks(block.body, "w:p");
+    const text = paragraphs.length
+      ? paragraphs
+          .map((p) => extractPlainText(p.body))
+          .join("\n")
+          .trim()
+      : extractPlainText(block.body);
     if (text) {
       comments.push({ id, author, text });
     }
