@@ -20,8 +20,8 @@ import { isWasmTrap, PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
 import {
   executeWorkerDeletePage,
-  executeWorkerExtractPages,
   executeWorkerMergeDocument,
+  extractCurrentPages,
 } from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import { extractPageFormFields, updatePageFormFieldWithRepair } from "./pdfium-forms.js";
@@ -122,7 +122,7 @@ function executeWorkerRedactions(
 
 function guardRequest(request: WorkerRequest) {
   const current = progressive.guardRequest(request.type);
-  if (request.type !== "saveDocument") return current;
+  if (request.type !== "saveDocument" && request.type !== "extractPages") return current;
   // Capture before the full download and image decoding. In-place edits often
   // keep the same PDFium handle and may start with the dirty bit already set.
   const content = runtime.getContentRevision();
@@ -325,7 +325,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "extractPages": {
         runtime.assertNotCorrupted("extract pages");
-        const result = executeWorkerExtractPages(runtime, request.pageIndices);
+        const result = await extractCurrentPages(
+          runtime,
+          request.pageIndices,
+          redactedFieldNames,
+          current,
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", ...result }, [
           result.pdfBytes,
         ]);

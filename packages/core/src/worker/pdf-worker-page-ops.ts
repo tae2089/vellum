@@ -1,16 +1,21 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
-import { remapStoreAnnotationsForDeletePage } from "./annotation-store-bridge.js";
+import {
+  listStoreAnnotations,
+  remapStoreAnnotationsForDeletePage,
+} from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
+import { executeWorkerSaveDocument } from "./pdf-worker-annot.js";
 import {
   decryptToPlainBytes,
   finalizeEncryptedMergeBytes,
   pruneDeletedPageForms,
   resolveScrubReEncryptOptions,
 } from "./pdf-worker-save.js";
+import { getImportedPdfAnnotations } from "./pdfium-annot-sync.js";
 import { collectOutline } from "./pdfium-outline.js";
 import {
   deletePdfPage,
@@ -20,6 +25,7 @@ import {
 } from "./pdfium-page-ops.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 /**
  * Deletes a page and prunes orphaned AcroForm fields (decrypting and re-encrypting
@@ -149,4 +155,47 @@ export function executeWorkerExtractPages(
     finalBytes.byteOffset + finalBytes.byteLength,
   ) as ArrayBuffer;
   return { pdfBytes, ...outcome };
+}
+
+// Extract from a private saved copy when a selected page has overlay edits.
+// Never bake into the open document or mutate its annotation history.
+export async function extractCurrentPages(
+  runtime: PdfiumRuntime,
+  indices: number[],
+  redacted: Set<string>,
+  current: () => void,
+) {
+  const { core, storeHandle } = runtime.requireStore();
+  const selected = new Set(indices);
+  const tracker = getImportedPdfAnnotations(storeHandle);
+  const changed =
+    listStoreAnnotations(core, storeHandle).some((a) => selected.has(a.pageIndex)) ||
+    tracker?.pagesChanged ||
+    (tracker && [...tracker.entries.values()].some((a) => selected.has(a.pageIndex)));
+  if (!changed) return executeWorkerExtractPages(runtime, indices, redacted);
+  const data = await executeWorkerSaveDocument(
+    runtime,
+    { includeAnnotations: true },
+    redacted,
+    current,
+  );
+  current();
+  const { pdfium, pageCount } = runtime.requireDoc();
+  const password = runtime.getPassword();
+  return withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
+    const src = new Uint8Array(data);
+    const doc = pdfium._FPDF_LoadMemDocument(
+      bytes(src, "extract snapshot"),
+      src.length,
+      password ? utf8(password, "extract password") : 0,
+    );
+    if (!doc) throw new VellumError("PAGE_OPERATION_FAILED", "Cannot open extraction snapshot.");
+    try {
+      const outcome = { omittedLinks: false };
+      const pdfBytes = extractPdfPages(pdfium, doc, indices, pageCount, src, outcome);
+      return { pdfBytes, ...outcome };
+    } finally {
+      pdfium._FPDF_CloseDocument(doc);
+    }
+  });
 }
