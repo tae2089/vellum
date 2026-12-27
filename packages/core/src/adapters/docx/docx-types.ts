@@ -3,11 +3,13 @@ import type { OoxmlChart } from "../office-charts-omml.js";
 export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
 export interface DocxBorderEdge {
+  style?: string;
   color: string;
   sizePt: number;
 }
 
 export interface DocxParagraphBorders {
+  between?: DocxBorderEdge;
   top?: DocxBorderEdge;
   bottom?: DocxBorderEdge;
   left?: DocxBorderEdge;

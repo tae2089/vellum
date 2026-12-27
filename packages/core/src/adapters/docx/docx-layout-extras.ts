@@ -95,26 +95,7 @@ export function resolveParaFlowMetrics(
   return { effBefore, effAfter, needKeepHeight: 0 };
 }
 
-export function pushParagraphBox(
-  boxPage: DocxLayoutPage,
-  block: DocxParagraph,
-  colLeft: number,
-  effWidth: number,
-  startY: number,
-  endY: number,
-): void {
-  if (!boxPage.paraBoxes) boxPage.paraBoxes = [];
-  const boxX = colLeft + block.indentLeft;
-  const boxW = Math.max(40, effWidth - block.indentLeft - (block.indentRight ?? 0));
-  boxPage.paraBoxes.push({
-    x: boxX,
-    y: startY - 1,
-    width: boxW,
-    height: endY - startY + 2,
-    ...(block.shading ? { shading: block.shading } : {}),
-    ...(block.borders ? { borders: block.borders } : {}),
-  });
-}
+export { pushParagraphBox } from "./docx-paragraph-borders.js";
 
 function computePageContentBottom(page: DocxLayoutPage, marginTop: number): number {
   let maxBottom = marginTop;

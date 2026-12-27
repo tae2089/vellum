@@ -59,7 +59,7 @@ export function parseBorderEdge(xml: string, tag: string): DocxBorderEdge | unde
   const color = normalizeHexColor(rawColor) ?? "#111827";
   const szRaw = Number.parseInt(getXmlAttr(edge.header, "w:sz") ?? "4", 10);
   const sizePt = Number.isFinite(szRaw) && szRaw > 0 ? Math.max(0.5, szRaw / 8) : 0.75;
-  return { color, sizePt };
+  return { color, sizePt, ...(val !== "single" ? { style: val } : {}) };
 }
 
 export function parseParagraphBorders(pPrXml: string): DocxParagraphBorders | undefined {
@@ -69,8 +69,10 @@ export function parseParagraphBorders(pPrXml: string): DocxParagraphBorders | un
   const bottom = parseBorderEdge(bdr, "w:bottom");
   const left = parseBorderEdge(bdr, "w:left") ?? parseBorderEdge(bdr, "w:start");
   const right = parseBorderEdge(bdr, "w:right") ?? parseBorderEdge(bdr, "w:end");
-  if (!top && !bottom && !left && !right) return undefined;
+  const between = parseBorderEdge(bdr, "w:between");
+  if (!top && !bottom && !left && !right && !between) return undefined;
   return {
+    ...(between ? { between } : {}),
     ...(top ? { top } : {}),
     ...(bottom ? { bottom } : {}),
     ...(left ? { left } : {}),
