@@ -92,6 +92,7 @@ export interface VellumUiMessages
   saveAnnotationEdit: string;
   moveAnnotation: string;
   moveAnnotationHint: string;
+  annotationTextRequired: string;
   annotationEditFailed: string;
   deleteAnnotation: string;
   clearAnnotations: string;

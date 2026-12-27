@@ -8,6 +8,7 @@ export function openAnnotationEditor(root: ParentNode, id: string) {
   if (!dialog || dialog.open || dialog.dataset.for !== id) return;
   dialog.showModal();
   const field = dialog.querySelector("textarea");
+  field?.removeAttribute("aria-invalid");
   field?.focus();
   field?.select();
 }
@@ -22,7 +23,15 @@ function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMess
     const field = form.querySelector("textarea");
     const error = form.querySelector<HTMLElement>('[role="alert"]');
     const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-    if (!field || !error || !button || button.disabled || !field.value.trim()) return;
+    if (!field || !error || !button || button.disabled) return;
+    if (!field.value.trim()) {
+      error.textContent = messages.annotationTextRequired;
+      error.hidden = false;
+      field.setAttribute("aria-invalid", "true");
+      field.focus();
+      return;
+    }
+    error.textContent = messages.annotationEditFailed;
     if (field.value === original) return cancel(event);
     button.disabled = true;
     field.readOnly = true;
@@ -48,8 +57,15 @@ function editor(mark: Annotation, edits: AnnotationEdits, messages: VellumUiMess
   }}>
    <form @submit=${submit}>
     <h2 id="edit-annotation-heading">${messages.editAnnotation}</h2>
-    <label>${label}<textarea required rows="5" .defaultValue=${original}></textarea></label>
-    <div role="alert" hidden>${messages.annotationEditFailed}</div>
+    <label>${label}<textarea required rows="5" aria-describedby="annotation-edit-error" @input=${(
+      event: Event,
+    ) => {
+      const field = event.currentTarget as HTMLTextAreaElement;
+      field.removeAttribute("aria-invalid");
+      const error = field.form?.querySelector<HTMLElement>('[role="alert"]');
+      if (error) error.hidden = true;
+    }} .defaultValue=${original}></textarea></label>
+    <div id="annotation-edit-error" role="alert" hidden>${messages.annotationEditFailed}</div>
     <footer>
      <button type="button" data-action="cancel-annotation-edit" @click=${cancel}>${messages.cancel}</button>
      <button type="submit" data-action="apply-annotation-edit">${messages.saveAnnotationEdit}</button>
