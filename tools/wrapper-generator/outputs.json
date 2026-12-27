@@ -1,1 +1,5 @@
-["packages/viewer-contract/generated/components.ts", "tests/contract/generated/binding.ts"]
+[
+  "packages/ui/src/generated/properties.ts",
+  "packages/viewer-contract/generated/components.ts",
+  "tests/contract/generated/binding.ts"
+]

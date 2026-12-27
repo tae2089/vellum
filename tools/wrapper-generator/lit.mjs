@@ -1,0 +1,59 @@
+import { pascal, typeSources } from "./validate.mjs";
+
+export function imports(body) {
+  return Object.entries(typeSources)
+    .map(([path, names]) => {
+      const used = names.filter((name) => new RegExp(`\\b${name}\\b`).test(body));
+      return used.length ? `import type {${used.join(",")}} from "${path}";` : "";
+    })
+    .join("\n");
+}
+
+function field([name, p]) {
+  const type = p.type === "boolean" ? "Boolean" : p.type === "number" ? "Number" : "String";
+  const converter =
+    p.converter === "elements"
+      ? "converter:(value)=>readOptionList(value)??[]"
+      : p.converter
+        ? "converter:readOptionList"
+        : p.attribute === false
+          ? ""
+          : `type:${type}`;
+  const decorator = `@property({attribute:${JSON.stringify(p.attribute)},reflect:${!!p.reflect},${converter}})`;
+  const initial = p.initial === undefined ? "" : `=${JSON.stringify(p.initial)}`;
+  const valueType = p.type + (initial ? "" : " | undefined");
+  const declaration = `${name}${initial ? "" : "?"}:${p.type}${initial};`;
+  if (!p.accessor) return `${decorator} ${declaration}`;
+  const key = pascal(name);
+  return `${
+    p.shared
+      ? `private stored${key}:${valueType}${initial};`
+      : `protected abstract read${key}():${valueType};
+ protected abstract write${key}(value:${valueType}):void;`
+  }
+ ${decorator}
+ get ${name}():${valueType}{return this.${p.shared ? `stored${key}` : `read${key}()`};}
+ set ${name}(value:${valueType}){${p.shared ? `this.stored${key}=value;this.syncViewerOption?.(viewer=>{viewer.${name}=value;});` : `this.write${key}(value);`}}`;
+}
+export function litProperties(components) {
+  const shared = Object.entries(components[0].properties).filter(([, p]) => p.shared);
+  const body = `export abstract class ViewerOptionsElement extends LitElement {
+ protected syncViewerOption?(update:(viewer:ViewerOptionsElement)=>void):void;
+ ${shared.map(field).join("\n")}
+ }
+ ${components
+   .map(
+     (c) => `export abstract class ${c.name}Properties extends ViewerOptionsElement{
+ ${Object.entries(c.properties)
+   .filter(([, p]) => !p.shared)
+   .map(field)
+   .join("\n")}
+ }`,
+   )
+   .join("\n")}`;
+  return `${imports(body)}
+ import {LitElement} from "lit";
+ import {property} from "lit/decorators.js";
+ import {readOptionList} from "../components/option-list.js";
+ ${body}`;
+}

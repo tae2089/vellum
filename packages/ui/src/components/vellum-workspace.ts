@@ -1,6 +1,6 @@
-import { getMessages, type VellumLocale } from "@vellum/core";
+import { getMessages } from "@vellum/core";
 import { html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { customElement, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
@@ -10,10 +10,11 @@ import type {
   WorkspaceProblem,
   WorkspaceTabSnapshot,
 } from "../controllers/workspace-tab-snapshot.js";
+import { WorkspaceProperties } from "../generated/properties.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
-import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
+import type { VellumViewerElement } from "../vellum-viewer.js";
 
-import { ViewerOptionsElement } from "./viewer-options.js";
+import type { ViewerOptionsElement } from "./viewer-options.js";
 import {
   renderWorkspaceNotice,
   reportWorkspaceError,
@@ -30,14 +31,8 @@ declare global {
 }
 
 @customElement("vellum-workspace")
-export class VellumWorkspaceElement extends ViewerOptionsElement {
+export class VellumWorkspaceElement extends WorkspaceProperties {
   static styles = workspaceStyles;
-
-  @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
-  @property({ type: String }) locale: VellumLocale = "en";
-  @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
-  /** Masks document titles across tabs, close aria-labels, and split view headers (#936). */
-  @property({ type: Boolean, attribute: "mask-titles" }) maskTitles = false;
 
   @state() private readonly ws = new WorkspaceState();
   private readonly maskedSlots = new Map<string, number>();
@@ -234,12 +229,11 @@ export class VellumWorkspaceElement extends ViewerOptionsElement {
     return changed;
   }
 
-  @property({ type: Boolean, attribute: "split-mode", reflect: true })
-  get splitMode(): boolean {
+  protected readSplitMode(): boolean {
     return this.ws.splitMode;
   }
 
-  set splitMode(enabled: boolean) {
+  protected writeSplitMode(enabled: boolean) {
     if (enabled === this.ws.splitMode) return;
     const captured = enabled ? null : this.edits.leaveSecondary(this.getViewerElement("secondary"));
     if (!enabled) this.secondary.select("", null);
