@@ -68,6 +68,7 @@ export interface XlsxCell {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  specialAlign?: "fill" | "distributed" | "centerContinuous";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;
@@ -202,6 +203,8 @@ export interface XlsxSheet {
   hiddenCols?: Set<number>;
   colWidthRanges?: XlsxColWidthRange[];
   hiddenColRanges?: XlsxColHiddenRange[];
+  showZeros?: boolean;
+  showFormulas?: boolean;
   showGridLines?: boolean;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;

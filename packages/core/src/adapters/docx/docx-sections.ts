@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { resolveOfficeAlternates } from "../office-alternates.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
@@ -57,21 +58,6 @@ function toParsedSection(
     ...(sectionType === "continuous" ? { continuous: true } : {}),
     ...(sectionType ? { sectionType } : {}),
   };
-}
-
-function stripAlternateContentBalanced(xml: string): string {
-  const matches = matchBalancedTags(xml, ["mc:AlternateContent"]);
-  if (matches.length === 0) return xml;
-  let out = "";
-  let cursor = 0;
-  for (const m of matches) {
-    out += xml.slice(cursor, m.start);
-    const choice = matchBalancedTags(m.body, ["mc:Choice"])[0];
-    const fallback = matchBalancedTags(m.body, ["mc:Fallback"])[0];
-    out += stripAlternateContentBalanced(choice?.body ?? fallback?.body ?? "");
-    cursor = m.end;
-  }
-  return out + xml.slice(cursor);
 }
 
 function splitParagraphWithTableTextboxes(pXml: string): {
@@ -164,7 +150,7 @@ export function parseBodySections(
       flushSect(deferredSect.sectPr, deferredSect.sectPrXml);
     }
   };
-  parseContainerNodes(stripAlternateContentBalanced(bodyXml));
+  parseContainerNodes(resolveOfficeAlternates(bodyXml, "docx"));
   if (currentBlocks.length > 0 || sections.length === 0) {
     sections.push(toParsedSection(currentBlocks, finalSetup, finalSectPrXml));
   }

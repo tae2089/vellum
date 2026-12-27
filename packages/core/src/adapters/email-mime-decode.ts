@@ -153,14 +153,13 @@ function findNextRfc2047(value: string, scan: number): Rfc2047Match | "stop" | {
   const innerQ = value.indexOf("?", q2 + 1);
   if (innerQ >= 0 && innerQ < end) return { skipTo: innerQ };
   const payload = value.slice(q2 + 1, end);
+  // RFC 2231 allows a language suffix: `=?EUC-KR*ko?B?...?=` (#2543).
+  const [charset = ""] = value.slice(start + 2, q1).split("*");
   if (!payload) return { skipTo: end + 2 };
   return {
     start,
     end: end + 2,
-    charset: value
-      .slice(start + 2, q1)
-      .trim()
-      .toLowerCase(),
+    charset: charset.trim().toLowerCase(),
     isBase64: enc === 66 || enc === 98,
     payload,
     nextScan: end + 2,
