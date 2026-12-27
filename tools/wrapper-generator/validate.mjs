@@ -95,10 +95,7 @@ function validateMembers({ name, properties, methods, events }, targets) {
 }
 export function implementationTargets() {
   const targets = new Map();
-  for (const [key, file] of [
-    ["Viewer", "vellum-viewer"],
-    ["Workspace", "components/vellum-workspace"],
-  ]) {
+  for (const { name: key, module: file } of components) {
     const path = `packages/ui/src/${file}.ts`;
     const source = ts.createSourceFile(
       path,

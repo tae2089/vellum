@@ -2,6 +2,8 @@
   "packages/ui/src/generated/properties.ts",
   "packages/ui/src/generated/viewer-api.ts",
   "packages/ui/src/generated/workspace-api.ts",
+  "packages/ui/src/viewer.ts",
+  "packages/ui/src/workspace.ts",
   "packages/viewer-contract/generated/components.ts",
   "tests/contract/generated/binding.ts"
 ]
