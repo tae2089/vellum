@@ -6,6 +6,7 @@ import type {
 } from "./annotation-types.js";
 import type { PdfComplianceReport } from "./compliance.js";
 import type { VellumErrorCode } from "./errors.js";
+import type { FormField } from "./form-field-types.js";
 import type { VellumLocale } from "./i18n.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
 import type { SaveDocumentOptions } from "./save-types.js";
@@ -116,26 +117,8 @@ export interface SearchResult {
   query: string;
   matches: SearchMatch[];
 }
-export type FormFieldType = "text" | "checkbox" | "radio" | "select" | "signature" | "unknown";
 
-export interface FormField {
-  id: string;
-  pageIndex: number;
-  annotIndex: number;
-  name: string;
-  type: FormFieldType;
-  rect: NormalizedRect;
-  value: string;
-  checked: boolean;
-  options: string[];
-  optionItems?: Array<{ value: string; label: string }>;
-  readOnly: boolean;
-  maxLength?: number;
-  multiline?: boolean;
-  password?: boolean;
-  multiple?: boolean;
-  selectedValues?: string[];
-}
+export type { FormField, FormFieldType } from "./form-field-types.js";
 
 export interface PageLink {
   id: string;
