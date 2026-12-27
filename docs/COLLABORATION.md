@@ -106,3 +106,13 @@ function createGuardedCollabSession(
   return { bridge, requestClose };
 }
 ```
+
+## 3. Remote Delete Validation & Sequential Ordering (`#1320`, `#1607`)
+
+`AnnotationCollabBridge.applyRemote()` validates incoming remote events before queuing or touching the document target:
+
+- **Target ID validation (`missing-target`)**: Remote `delete` events require a non-empty `annotationId` (trimmed non-empty, `<= 256` chars). Missing or empty target IDs are rejected without calling `importXfdf(..., { mode: "replace" })`.
+- **Timestamp & future skew validation (`invalid-timestamp`, `future-timestamp`)**: Timestamps must be valid ISO-8601 datetimes with an explicit timezone (`Z` or `±HH:MM`) representing a valid calendar date, non-negative epoch time, and within `maxFutureSkewMs` (default `MAX_COLLAB_FUTURE_SKEW_MS`, 24 hours).
+- **Message size & history bounds (`message-too-large`)**: Event payloads are checked in UTF-8 bytes against `maxMessageBytes` (default `MAX_COLLAB_MESSAGE_BYTES`, 256 KiB). Per-bridge version, tombstone, and birth maps are bounded by `maxHistorySize` (default `MAX_COLLAB_HISTORY_SIZE`, 10,000 entries) using O(1) LRU eviction.
+- **Host failure notifications (`onRemoteError`)**: Validation rejections and target apply failures invoke `onRemoteError({ reason, message, eventType, annotationId, cause })`. Failed changes never record versions, tombstones, or births and never invoke `onRemoteApplied`.
+- **Sequential ordering & non-regressing versions**: Accepted remote events are applied strictly sequentially so overlapping arrivals compare against previously completed results. Recorded versions never regress to older timestamps, and mixed single-item (`add`/`update`/`delete`) and bulk (`import`) updates converge identically regardless of arrival order. Concurrent `delete` vs `update` preserves the `#707` delete-wins-over-update invariant while keeping the highest recorded version clock.

@@ -1,192 +1,67 @@
-import type { Annotation } from "./annotation-types.js";
-import type { ImportXfdfOptions } from "./types.js";
+import {
+  type AnnotationCollabBridgeOptions,
+  type AnnotationPermissionConfig,
+  type AnnotationSyncEvent,
+  type AnnotationSyncEventType,
+  type AnnotationSyncPendingStatus,
+  type AnnotationSyncTarget,
+  type AnnotationSyncTransport,
+  canCreateAnnotation,
+  canEditAnnotation,
+} from "./collaboration-types.js";
+import {
+  type AnnotationRemoteError,
+  type AnnotationRemoteErrorReason,
+  advanceVersionStamp,
+  compareVersion,
+  filterOutIds,
+  MAX_COLLAB_FUTURE_SKEW_MS,
+  MAX_COLLAB_HISTORY_SIZE,
+  MAX_COLLAB_MESSAGE_BYTES,
+  scopeXfdfForMutation,
+  type VersionStamp,
+  validateRemoteEvent,
+} from "./collaboration-validation.js";
 
-export interface AnnotationPermissionConfig {
-  currentUser?: string | null;
-  readOnly?: boolean;
-  restrictToOwnAuthor?: boolean;
+export {
+  type AnnotationCollabBridgeOptions,
+  type AnnotationPermissionConfig,
+  type AnnotationRemoteError,
+  type AnnotationRemoteErrorReason,
+  type AnnotationSyncEvent,
+  type AnnotationSyncEventType,
+  type AnnotationSyncPendingStatus,
+  type AnnotationSyncTarget,
+  type AnnotationSyncTransport,
+  canCreateAnnotation,
+  canEditAnnotation,
+  MAX_COLLAB_FUTURE_SKEW_MS,
+  MAX_COLLAB_HISTORY_SIZE,
+  MAX_COLLAB_MESSAGE_BYTES,
+};
+
+interface QueuedRemoteTask {
+  event: AnnotationSyncEvent;
+  incoming: VersionStamp;
+  resolve: (count: number) => void;
+  reject: (err: unknown) => void;
 }
 
-export function canCreateAnnotation(config: AnnotationPermissionConfig): boolean {
-  return !config.readOnly;
-}
-
-export function canEditAnnotation(
-  annotation: Pick<Annotation, "author">,
-  config: AnnotationPermissionConfig,
-): boolean {
-  if (config.readOnly) return false;
-  if (!config.restrictToOwnAuthor) return true;
-  const user = config.currentUser?.trim();
-  return !!user && annotation.author?.trim().toLowerCase() === user.toLowerCase();
-}
-
-export type AnnotationSyncEventType = "add" | "update" | "delete" | "import";
-
-export interface AnnotationSyncEvent {
-  type: AnnotationSyncEventType;
-  annotationId?: string;
-  xfdf: string;
-  author: string | null;
-  peerId?: string;
-  timestamp: string;
-}
-
-export interface AnnotationSyncTransport {
-  send(event: AnnotationSyncEvent): void;
-  onReceive(handler: (event: AnnotationSyncEvent) => void): () => void;
-}
-
-export interface AnnotationSyncTarget {
-  exportXfdf(): Promise<string>;
-  importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number>;
-  removeAnnotation?(id: string): Promise<boolean>;
-}
-
-/**
- * Privacy-safe, per-connection local sync counters (#1257).
- *
- * Excludes annotation IDs, content/XFDF, author names, and peer identifiers.
- * `handedOffCount` tracks calls passed to `transport.send()` without throwing;
- * it does NOT represent server acknowledgment or persistence.
- */
-export interface AnnotationSyncPendingStatus {
-  /** Local operations queued while remote updates are being applied (#443). */
-  queuedCount: number;
-  /** Local operations currently preparing payloads (`exportXfdf()`) before transport handoff. */
-  preparingCount: number;
-  /** Total local operations not yet handed off (`queuedCount + preparingCount`). */
-  unsentCount: number;
-  /** True when `unsentCount > 0`. */
-  hasUnsentChanges: boolean;
-  /** Operations passed to `transport.send()` without throwing (NOT server ack). */
-  handedOffCount: number;
-  /** Operations that failed during `exportXfdf()` or synchronous `transport.send()`. */
-  failedCount: number;
-  /** Operations cancelled by `dispose()` before transport handoff (#524). */
-  cancelledCount: number;
-  /** Whether this bridge connection has been disposed. */
-  disposed: boolean;
-}
-
-const ANNOTS_BLOCK_RE = /<annots(?:\s[^>]*)?>([\s\S]*?)<\/annots>/i;
-const EMPTY_ANNOTS_RE = /<annots(?:\s[^>]*)?\/>/i;
-const ANNOT_EL_RE = /<([a-zA-Z][\w:-]*)(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/\1>)/g;
-
-function extractAnnotId(attrs: string): string | null {
-  const nameMatch = /\bname\s*=\s*"([^"]+)"/.exec(attrs) ?? /\bname\s*=\s*'([^']+)'/.exec(attrs);
-  if (nameMatch?.[1]) return nameMatch[1];
-  const idMatch = /\bid\s*=\s*"([^"]+)"/.exec(attrs) ?? /\bid\s*=\s*'([^']+)'/.exec(attrs);
-  return idMatch?.[1] ?? null;
-}
-
-function parseAnnotElements(xfdf: string): {
-  prefix: string;
-  suffix: string;
-  elements: Array<{ id: string | null; raw: string }>;
-} | null {
-  const match = ANNOTS_BLOCK_RE.exec(xfdf);
-  if (match && match.index !== undefined) {
-    const inner = match[1] ?? "";
-    const openEnd = match[0].indexOf(">") + 1;
-    const closeStart = match[0].lastIndexOf("</");
-    const prefix = xfdf.slice(0, match.index) + match[0].slice(0, openEnd);
-    const suffix = match[0].slice(closeStart) + xfdf.slice(match.index + match[0].length);
-    const elements: Array<{ id: string | null; raw: string }> = [];
-    for (const elMatch of inner.matchAll(ANNOT_EL_RE)) {
-      elements.push({ id: extractAnnotId(elMatch[2] ?? ""), raw: elMatch[0] });
-    }
-    return { prefix, suffix, elements };
-  }
-  const emptyMatch = EMPTY_ANNOTS_RE.exec(xfdf);
-  if (emptyMatch && emptyMatch.index !== undefined) {
-    return {
-      prefix: `${xfdf.slice(0, emptyMatch.index)}<annots>`,
-      suffix: `</annots>${xfdf.slice(emptyMatch.index + emptyMatch[0].length)}`,
-      elements: [],
-    };
-  }
-  return null;
-}
-
-function filterOutIds(xfdf: string, idsToRemove: ReadonlySet<string>): string | null {
-  const parsed = parseAnnotElements(xfdf);
-  if (!parsed) return null;
-  const kept = parsed.elements.filter((el) => !el.id || !idsToRemove.has(el.id));
-  return `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`;
-}
-
-interface VersionStamp {
-  timestamp: string;
-  author: string;
-  peerId: string;
-  deleted: boolean;
+interface ApplyOutcome {
+  applied: boolean;
+  count: number;
 }
 
 let nextAutoPeerSeq = 1;
 
-function toVersionStamp(event: AnnotationSyncEvent, fallbackPeerId: string): VersionStamp {
-  return {
-    timestamp: event.timestamp,
-    author: event.author ?? "",
-    peerId: event.peerId ?? fallbackPeerId,
-    deleted: event.type === "delete",
-  };
+function resolvePositiveLimit(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1
+    ? Math.floor(value)
+    : fallback;
 }
 
-function compareTimestamp(a: string, b: string): number {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
-  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
-}
-
-function compareVersion(a: VersionStamp, b: VersionStamp): number {
-  const tsCmp = compareTimestamp(a.timestamp, b.timestamp);
-  if (tsCmp !== 0) return tsCmp;
-  if (a.author !== b.author) return a.author < b.author ? -1 : 1;
-  if (a.peerId !== b.peerId) return a.peerId < b.peerId ? -1 : 1;
-  return 0;
-}
-
-function scopeXfdfForMutation(
-  xfdf: string,
-  annotationId: string | undefined,
-  tombstones: ReadonlyMap<string, VersionStamp>,
-  versions: ReadonlyMap<string, VersionStamp>,
-  incoming: VersionStamp,
-  eventType: AnnotationSyncEventType,
-): { xfdf: string; emptyAfterFilter: boolean; keptIds: string[] } {
-  const parsed = parseAnnotElements(xfdf);
-  if (!parsed) return { xfdf, emptyAfterFilter: false, keptIds: [] };
-  if (annotationId) {
-    const match = parsed.elements.filter((el) => el.id === annotationId);
-    if (match.length > 0) {
-      return {
-        xfdf: `${parsed.prefix}${match.map((el) => el.raw).join("")}${parsed.suffix}`,
-        emptyAfterFilter: false,
-        keptIds: match.map((el) => el.id).filter((id): id is string => Boolean(id)),
-      };
-    }
-  }
-  if (parsed.elements.length === 0) return { xfdf, emptyAfterFilter: false, keptIds: [] };
-  const kept = parsed.elements.filter((el) => {
-    if (!el.id) return true;
-    const tomb = tombstones.get(el.id);
-    if (tomb) {
-      if (eventType === "update") return false;
-      if (compareVersion(incoming, tomb) <= 0) return false;
-    }
-    const ver = versions.get(el.id);
-    return !ver || compareVersion(incoming, ver) >= 0;
-  });
-  if (kept.length === 0) return { xfdf: "", emptyAfterFilter: true, keptIds: [] };
-  return {
-    xfdf: `${parsed.prefix}${kept.map((el) => el.raw).join("")}${parsed.suffix}`,
-    emptyAfterFilter: false,
-    keptIds: kept.map((el) => el.id).filter((id): id is string => Boolean(id)),
-  };
+function resolveNonNegativeLimit(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
 export class AnnotationCollabBridge {
@@ -195,11 +70,19 @@ export class AnnotationCollabBridge {
   private readonly author: string | null;
   private readonly peerId: string;
   private readonly onRemoteApplied?: () => void;
+  private readonly onRemoteError?: (error: AnnotationRemoteError) => void;
+  private readonly maxFutureSkewMs: number;
+  private readonly maxMessageBytes: number;
+  private readonly maxHistorySize: number;
+  private readonly now: () => number;
   private readonly unsubscribe: () => void;
   private activeRemoteCount = 0;
+  private activeRemoteInFlight = false;
   private disposed = false;
   private readonly tombstones = new Map<string, VersionStamp>();
   private readonly versions = new Map<string, VersionStamp>();
+  private readonly births = new Map<string, VersionStamp>();
+  private readonly remoteQueue: QueuedRemoteTask[] = [];
   private readonly pendingQueue: Array<{ type: AnnotationSyncEventType; annotationId?: string }> =
     [];
   private readonly preparingOps = new Set<object>();
@@ -210,33 +93,53 @@ export class AnnotationCollabBridge {
   constructor(
     target: AnnotationSyncTarget,
     transport: AnnotationSyncTransport,
-    options?: { author?: string | null; peerId?: string; onRemoteApplied?: () => void },
+    options?: AnnotationCollabBridgeOptions,
   ) {
     this.target = target;
     this.transport = transport;
     this.author = options?.author ?? null;
     this.peerId = options?.peerId ?? `peer-${nextAutoPeerSeq++}`;
     this.onRemoteApplied = options?.onRemoteApplied;
+    this.onRemoteError = options?.onRemoteError;
+    this.maxFutureSkewMs = resolveNonNegativeLimit(
+      options?.maxFutureSkewMs,
+      MAX_COLLAB_FUTURE_SKEW_MS,
+    );
+    this.maxMessageBytes = resolvePositiveLimit(options?.maxMessageBytes, MAX_COLLAB_MESSAGE_BYTES);
+    this.maxHistorySize = resolvePositiveLimit(options?.maxHistorySize, MAX_COLLAB_HISTORY_SIZE);
+    this.now = options?.now ?? (() => Date.now());
     this.unsubscribe = this.transport.onReceive((event) => {
-      void this.applyRemote(event);
+      void this.applyRemote(event).catch(() => {});
     });
+  }
+
+  private notifyRemoteError(error: AnnotationRemoteError): void {
+    if (this.disposed) return;
+    this.onRemoteError?.(error);
   }
 
   private recordLocalVersion(
     type: AnnotationSyncEventType,
     annotationId: string | undefined,
     timestamp: string,
+    tsMs: number,
   ): void {
     if (!annotationId) return;
     const stamp: VersionStamp = {
       timestamp,
+      tsMs,
       author: this.author ?? "",
       peerId: this.peerId,
       deleted: type === "delete",
     };
-    this.versions.set(annotationId, stamp);
-    if (type === "delete") this.tombstones.set(annotationId, stamp);
-    else if (type === "add") this.tombstones.delete(annotationId);
+    advanceVersionStamp(this.versions, annotationId, stamp, this.maxHistorySize);
+    if (type === "delete") {
+      advanceVersionStamp(this.tombstones, annotationId, stamp, this.maxHistorySize);
+    } else if (type === "add" || type === "import") {
+      advanceVersionStamp(this.births, annotationId, stamp, this.maxHistorySize);
+      const tomb = this.tombstones.get(annotationId);
+      if (tomb && compareVersion(stamp, tomb) > 0) this.tombstones.delete(annotationId);
+    }
   }
 
   /**
@@ -271,8 +174,9 @@ export class AnnotationCollabBridge {
 
   async broadcast(type: AnnotationSyncEventType, annotationId?: string): Promise<void> {
     if (this.disposed) return;
-    const timestamp = new Date().toISOString();
-    this.recordLocalVersion(type, annotationId, timestamp);
+    const tsMs = this.now();
+    const timestamp = new Date(tsMs).toISOString();
+    this.recordLocalVersion(type, annotationId, timestamp, tsMs);
     if (this.activeRemoteCount > 0) {
       this.pendingQueue.push({ type, annotationId });
       return;
@@ -299,22 +203,31 @@ export class AnnotationCollabBridge {
     });
   }
 
-  private async applyRemoteDelete(event: AnnotationSyncEvent): Promise<number> {
-    const id = event.annotationId;
-    const stamp = toVersionStamp(event, "");
-    if (id) {
-      this.tombstones.set(id, stamp);
-      this.versions.set(id, stamp);
-      if (this.target.removeAnnotation) {
-        return (await this.target.removeAnnotation(id)) ? 1 : 0;
-      }
+  private shouldRejectRemoteDelete(id: string, incoming: VersionStamp): boolean {
+    const tomb = this.tombstones.get(id);
+    if (tomb && compareVersion(incoming, tomb) <= 0) return true;
+    const birth = this.births.get(id);
+    return Boolean(birth && compareVersion(incoming, birth) < 0);
+  }
+
+  private async applyRemoteDelete(id: string, incoming: VersionStamp): Promise<ApplyOutcome> {
+    if (this.shouldRejectRemoteDelete(id, incoming)) return { applied: false, count: 0 };
+    let count = 0;
+    if (this.target.removeAnnotation) {
+      count = (await this.target.removeAnnotation(id)) ? 1 : 0;
+    } else {
       const localXfdf = await this.target.exportXfdf();
       const filtered = filterOutIds(localXfdf, new Set([id]));
-      if (filtered !== null) {
-        return this.target.importXfdf(filtered, { mode: "replace" });
+      if (filtered === null) {
+        throw new Error("Unable to parse local XFDF for remote delete.");
       }
+      count = await this.target.importXfdf(filtered, { mode: "replace" });
     }
-    return this.target.importXfdf(event.xfdf, { mode: "replace" });
+    if (this.disposed) return { applied: false, count: 0 };
+    // Record tombstone and version ONLY after delete succeeds without regressing versions (#1320, #1607).
+    advanceVersionStamp(this.tombstones, id, incoming, this.maxHistorySize);
+    advanceVersionStamp(this.versions, id, incoming, this.maxHistorySize);
+    return { applied: true, count };
   }
 
   private shouldRejectSingleEvent(event: AnnotationSyncEvent, incoming: VersionStamp): boolean {
@@ -324,10 +237,47 @@ export class AnnotationCollabBridge {
     if (tomb) {
       if (event.type === "update") return true;
       if (compareVersion(incoming, tomb) <= 0) return true;
-      if (event.type === "add") this.tombstones.delete(id);
     }
     const localVer = this.versions.get(id);
     return Boolean(localVer && compareVersion(incoming, localVer) < 0);
+  }
+
+  private recordAppliedMutation(
+    event: AnnotationSyncEvent,
+    incoming: VersionStamp,
+    keptIds: readonly string[],
+  ): void {
+    const ids = new Set<string>(keptIds);
+    if (event.annotationId) ids.add(event.annotationId);
+    for (const id of ids) {
+      advanceVersionStamp(this.versions, id, incoming, this.maxHistorySize);
+      if (event.type === "add" || event.type === "import") {
+        advanceVersionStamp(this.births, id, incoming, this.maxHistorySize);
+        const tomb = this.tombstones.get(id);
+        if (tomb && compareVersion(incoming, tomb) > 0) this.tombstones.delete(id);
+      }
+    }
+  }
+
+  private async applyRemoteMutation(
+    event: AnnotationSyncEvent,
+    incoming: VersionStamp,
+  ): Promise<ApplyOutcome> {
+    if (this.shouldRejectSingleEvent(event, incoming)) return { applied: false, count: 0 };
+    const scoped = scopeXfdfForMutation(
+      event.xfdf,
+      event.annotationId,
+      this.tombstones,
+      this.versions,
+      incoming,
+      event.type,
+    );
+    if (scoped.emptyAfterFilter) return { applied: false, count: 0 };
+    const count = await this.target.importXfdf(scoped.xfdf, { mode: "merge" });
+    if (this.disposed) return { applied: false, count: 0 };
+    // Record versions & clear superseded tombstones ONLY after import succeeds (#1337, #1607).
+    this.recordAppliedMutation(event, incoming, scoped.keptIds);
+    return { applied: true, count };
   }
 
   private async flushPendingQueue(): Promise<void> {
@@ -342,40 +292,81 @@ export class AnnotationCollabBridge {
     }
   }
 
-  async applyRemote(event: AnnotationSyncEvent): Promise<number> {
-    if (this.disposed) return 0;
-    this.activeRemoteCount += 1;
+  private drainDisposedRemoteQueue(): void {
+    const pending = this.remoteQueue.splice(0, this.remoteQueue.length);
+    this.activeRemoteCount = 0;
+    for (const task of pending) task.resolve(0);
+  }
+
+  private startRemoteTask(task: QueuedRemoteTask): void {
+    this.activeRemoteInFlight = true;
+    void this.runRemoteTask(task);
+  }
+
+  private async runRemoteTask(task: QueuedRemoteTask): Promise<void> {
+    let settledOk = false;
+    let count = 0;
+    let failure: unknown = null;
     try {
-      let count = 0;
-      if (event.type === "delete") {
-        count = await this.applyRemoteDelete(event);
-      } else {
-        const incoming = toVersionStamp(event, "");
-        if (this.shouldRejectSingleEvent(event, incoming)) return 0;
-        const scoped = scopeXfdfForMutation(
-          event.xfdf,
-          event.annotationId,
-          this.tombstones,
-          this.versions,
-          incoming,
-          event.type,
-        );
-        if (scoped.emptyAfterFilter) return 0;
-        count = await this.target.importXfdf(scoped.xfdf, { mode: "merge" });
-        // Record versions for every annotation ID applied by single or bulk import (#1337).
-        if (event.annotationId) this.versions.set(event.annotationId, incoming);
-        for (const id of scoped.keptIds) {
-          this.versions.set(id, incoming);
-        }
-      }
-      if (!this.disposed) this.onRemoteApplied?.();
-      return count;
-    } finally {
-      this.activeRemoteCount = Math.max(0, this.activeRemoteCount - 1);
-      if (!this.disposed && this.activeRemoteCount === 0 && this.pendingQueue.length > 0) {
-        await this.flushPendingQueue();
-      }
+      const result =
+        task.event.type === "delete"
+          ? await this.applyRemoteDelete(task.event.annotationId as string, task.incoming)
+          : await this.applyRemoteMutation(task.event, task.incoming);
+      count = result.count;
+      settledOk = true;
+      if (!this.disposed && result.applied) this.onRemoteApplied?.();
+    } catch (err) {
+      failure = err;
+      this.notifyRemoteError({
+        reason: "apply-failed",
+        message: err instanceof Error ? err.message : "Failed to apply remote annotation event.",
+        eventType: task.event.type,
+        annotationId: task.event.annotationId,
+        cause: err,
+      });
     }
+
+    this.activeRemoteCount = Math.max(0, this.activeRemoteCount - 1);
+    this.activeRemoteInFlight = false;
+    if (this.disposed) {
+      this.drainDisposedRemoteQueue();
+    } else if (this.remoteQueue.length > 0) {
+      const next = this.remoteQueue.shift();
+      if (next) this.startRemoteTask(next);
+    } else if (this.activeRemoteCount === 0 && this.pendingQueue.length > 0) {
+      await this.flushPendingQueue();
+    }
+
+    if (settledOk) task.resolve(count);
+    else task.reject(failure);
+  }
+
+  applyRemote(event: AnnotationSyncEvent): Promise<number> {
+    if (this.disposed) return Promise.resolve(0);
+    const validation = validateRemoteEvent(
+      event,
+      this.now(),
+      this.maxFutureSkewMs,
+      this.maxMessageBytes,
+    );
+    if (!validation.ok) {
+      this.notifyRemoteError(validation.error);
+      return Promise.resolve(0);
+    }
+    return new Promise<number>((resolve, reject) => {
+      const task: QueuedRemoteTask = {
+        event: validation.value.event,
+        incoming: validation.value.incoming,
+        resolve,
+        reject,
+      };
+      this.activeRemoteCount += 1;
+      if (this.activeRemoteInFlight) {
+        this.remoteQueue.push(task);
+      } else {
+        this.startRemoteTask(task);
+      }
+    });
   }
 
   dispose(): void {
@@ -383,10 +374,12 @@ export class AnnotationCollabBridge {
       this.cancelledCount += this.pendingQueue.length + this.preparingOps.size;
     }
     this.disposed = true;
+    this.drainDisposedRemoteQueue();
     this.pendingQueue.length = 0;
     this.preparingOps.clear();
     this.tombstones.clear();
     this.versions.clear();
+    this.births.clear();
     this.unsubscribe();
   }
 }
