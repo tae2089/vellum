@@ -1,6 +1,8 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { XLSX_MAX_ANCHOR_EMPTY_PAGES, XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { normalizeArgb } from "./xlsx-colors.js";
+import { parsePictureStyle } from "./xlsx-picture.js";
+import { parseShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 const EMU_PER_PX = 9525;
@@ -222,25 +224,6 @@ function extractShapeFillOrStroke(xml: string): {
   };
 }
 
-function extractShapeText(spBody: string): string {
-  const txBody = firstTag(spBody, ["xdr:txBody", "txBody", "a:txBody"]);
-  if (!txBody) return "";
-  const paras = matchTagBlocks(txBody.body, "a:p");
-  if (paras.length === 0) {
-    return matchTagBlocks(txBody.body, "a:t")
-      .map((t) => t.body)
-      .join("");
-  }
-  return paras
-    .map((p) =>
-      matchTagBlocks(p.body, "a:t")
-        .map((t) => t.body)
-        .join(""),
-    )
-    .join("\n")
-    .trim();
-}
-
 function readChildRelativeGeom(
   parent: ParsedAnchorGeometry,
   childXml: string,
@@ -336,17 +319,17 @@ export function extractAnchorPicsAndShapes(
       return;
     }
     const g = grp ? computeChildGeom(geom, pic.body, idx, { ...grpXf, count: totalCount }) : geom;
-    images.push({ ...g, mediaPath });
+    images.push({ ...g, mediaPath, style: parsePictureStyle(pic.body, drawRels) });
   });
 
   spBlocks.forEach((sp, idx) => {
-    const text = extractShapeText(sp.body);
+    const shape = parseShapeStyle(sp.body);
     const style = extractShapeFillOrStroke(sp.body);
-    if (!text && !style.fill && !style.stroke) return;
+    if (!shape.text && !shape.gradient && !style.fill && !style.stroke) return;
     const g = grp
       ? computeChildGeom(geom, sp.body, picBlocks.length + idx, { ...grpXf, count: totalCount })
       : geom;
-    shapes.push({ ...g, text, ...style });
+    shapes.push({ ...g, ...shape, ...style });
   });
 
   const cxn = firstTag(scope, ["xdr:cxnSp", "cxnSp"]);

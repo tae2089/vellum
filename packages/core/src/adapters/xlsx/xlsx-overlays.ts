@@ -1,11 +1,13 @@
-import type { TextSpan } from "../../types.js";
+import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
-import { getPptxSpanMeasurer } from "../pptx/pptx-text-render.js";
+import { getPptxSpanMeasurer, transformPptxLineRect } from "../pptx/pptx-text-render.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { type PictureStyle, paintPicture, pictureLinkBounds } from "./xlsx-picture.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
+import { paintShape, positionShapeRuns } from "./xlsx-shape.js";
 import type { XlsxSheet } from "./xlsx-types.js";
 
 export { buildConditionalFillMap, type XlsxConditionalStyle };
@@ -190,7 +192,35 @@ function lookupMediaBytes(
   return undefined;
 }
 
+export function appendPictureLinks(
+  links: PageLink[],
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  pageIndex: number,
+) {
+  for (const img of sheet.images ?? []) {
+    const uri = img.style?.href;
+    if (!uri) continue;
+    const bounds = resolveAnchorBounds(img, layout, 24, 24);
+    if (!bounds) continue;
+    const b = pictureLinkBounds(bounds, img.style?.rot);
+    links.push({
+      id: `xlsx-image-${pageIndex}-${links.length}`,
+      pageIndex,
+      uri,
+      destPageIndex: null,
+      rect: {
+        left: b.x / layout.width,
+        top: b.y / layout.height,
+        width: b.width / layout.width,
+        height: b.height / layout.height,
+      },
+    });
+  }
+}
+
 interface SheetImage {
+  style?: PictureStyle;
   bounds: NonNullable<ReturnType<typeof resolveAnchorBounds>>;
   mediaPath: string;
   bitmap: ImageBitmap | null;
@@ -205,11 +235,11 @@ export async function prepareSheetImages(
   cache: Map<string, ImageBitmap | null>,
   onWarning?: (warning: string) => void,
 ): Promise<SheetImage[]> {
-  const placed: Array<{ bounds: SheetImage["bounds"]; mediaPath: string }> = [];
+  const placed: Array<Pick<SheetImage, "bounds" | "style" | "mediaPath">> = [];
   for (const img of sheet.images ?? []) {
     const bounds = resolveAnchorBounds(img, layout, 24, 24);
     if (!bounds) continue;
-    placed.push({ bounds, mediaPath: img.mediaPath });
+    placed.push({ bounds, mediaPath: img.mediaPath, style: img.style });
   }
   if (placed.length === 0) return [];
   const batch = await decodeOfficeImagesBatch(
@@ -219,11 +249,12 @@ export async function prepareSheetImages(
   );
   if (OfficeBitmapCache.isDisposed(cache)) return [];
   for (const w of batch.warnings) onWarning?.(w);
-  return placed.map(({ bounds, mediaPath }) => {
+  return placed.map(({ bounds, mediaPath, style }) => {
     const reason = batch.reasons.get(mediaPath);
     return {
       bounds,
       mediaPath,
+      style,
       bitmap: batch.bitmaps.get(mediaPath) ?? null,
       ...(reason ? { reason } : {}),
     };
@@ -232,8 +263,8 @@ export async function prepareSheetImages(
 
 /** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
 export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImage[]): void {
-  for (const { bounds, bitmap, mediaPath, reason } of images) {
-    if (bitmap) ctx.drawImage(bitmap, bounds.x, bounds.y, bounds.width, bounds.height);
+  for (const { bounds, bitmap, mediaPath, reason, style } of images) {
+    if (bitmap) paintPicture(ctx, bitmap, bounds, style);
     else
       drawMissingImagePlaceholder(
         ctx,
@@ -245,17 +276,6 @@ export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImag
         reason,
       );
   }
-}
-
-function shapeLines(text: string, bounds: { x: number; y: number; width: number; height: number }) {
-  const lines = text.split("\n");
-  const centerX = bounds.x + bounds.width / 2;
-  const centerY = bounds.y + bounds.height / 2;
-  return lines.map((text, i) => ({
-    text,
-    x: centerX,
-    y: centerY + (i - (lines.length - 1) / 2) * 16,
-  }));
 }
 
 export function appendShapeSpans(
@@ -273,21 +293,27 @@ export function appendShapeSpans(
     const bounds = resolveAnchorBounds(sh, layout, 24, 18);
     if (!bounds) continue;
     fullText += " ";
-    let charStart = fullText.length;
+    const start = fullText.length;
     fullText += sh.text;
-    for (const { text, x, y } of shapeLines(sh.text, bounds)) {
-      const width = measure(text, 12, false);
-      if (text && width > 0) {
-        const rect = {
-          left: (x - width / 2) / layout.width,
-          top: (y - 8) / layout.height,
-          width: width / layout.width,
-          height: 16 / layout.height,
-        };
-        spans.push({ text, rect, fontSize: 12, charStart, charEnd: charStart + text.length });
-        registerSearchWidths(rect, () => runOffsets(text, (ch) => measure(ch, 12, false)));
-      }
-      charStart += text.length + 1;
+    for (const run of positionShapeRuns(sh, bounds, measure)) {
+      const { text, width, height, x, y, fontSize, bold, italic } = run;
+      if (!text || width <= 0) continue;
+      const charStart = start + run.offset;
+      const box = transformPptxLineRect(x - width / 2, y - height / 2, width, height, {
+        ...bounds,
+        rot: sh.rot,
+        paragraphs: [],
+      });
+      const rect = {
+        left: box.x / layout.width,
+        top: box.y / layout.height,
+        width: box.w / layout.width,
+        height: box.h / layout.height,
+      };
+      spans.push({ text, rect, fontSize, charStart, charEnd: charStart + text.length });
+      registerSearchWidths(rect, () =>
+        runOffsets(text, (ch) => measure(ch, fontSize, bold, italic)),
+      );
     }
   }
   return fullText;
@@ -303,44 +329,12 @@ export function drawSheetShapes(
   for (const sh of sheet.shapes ?? []) {
     const bounds = resolveAnchorBounds(sh, layout, 24, 18);
     if (!bounds) continue;
-    ctx.save();
-    const isEllipse = sh.prstGeom === "ellipse" || sh.prstGeom === "oval";
-    if (isEllipse) {
-      ctx.beginPath();
-      ctx.ellipse(
-        bounds.x + bounds.width / 2,
-        bounds.y + bounds.height / 2,
-        bounds.width / 2,
-        bounds.height / 2,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      if (sh.fill) {
-        ctx.fillStyle = sh.fill;
-        ctx.fill();
-      }
-      ctx.strokeStyle = sh.stroke ?? "#64748b";
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else {
-      if (sh.fill) {
-        ctx.fillStyle = sh.fill;
-        ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
-      }
-      ctx.strokeStyle = sh.stroke ?? "#64748b";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
-    }
-    if (sh.text) {
-      ctx.fillStyle = sh.textColor ?? resolveContrastingTextColor(undefined, sh.fill);
-      ctx.font = `400 12px ${fontStack}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      shapeLines(sh.text, bounds).forEach(({ text, x, y }) => {
-        ctx.fillText(text, x, y);
-      });
-    }
-    ctx.restore();
+    paintShape(
+      ctx,
+      sh,
+      bounds,
+      fontStack,
+      sh.textColor ?? resolveContrastingTextColor(undefined, sh.fill),
+    );
   }
 }

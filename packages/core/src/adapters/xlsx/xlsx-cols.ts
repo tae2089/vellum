@@ -159,7 +159,7 @@ export function pickCellStyleProps(
     | {
         bold?: boolean;
         italic?: boolean;
-        underline?: boolean;
+        underline?: XlsxCell["underline"];
         strike?: boolean;
         wrapText?: boolean;
         fill?: string;
@@ -167,6 +167,7 @@ export function pickCellStyleProps(
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
+        specialAlign?: "fill" | "distributed" | "centerContinuous";
         vertAlign?: "top" | "center" | "bottom";
         textRotation?: number;
         indent?: number;
@@ -180,13 +181,14 @@ export function pickCellStyleProps(
   return {
     ...(style.bold ? { bold: true } : {}),
     ...(style.italic ? { italic: true } : {}),
-    ...(style.underline ? { underline: true } : {}),
+    ...(style.underline ? { underline: style.underline } : {}),
     ...(style.strike ? { strike: true } : {}),
     ...(style.wrapText ? { wrapText: true } : {}),
     ...(style.fill ? { fill: style.fill } : {}),
     ...(style.gradientFill ? { gradientFill: style.gradientFill } : {}),
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
+    ...(style.specialAlign ? { specialAlign: style.specialAlign } : {}),
     ...(style.align ? { align: style.align } : {}),
     ...(style.vertAlign ? { vertAlign: style.vertAlign } : {}),
     ...(style.textRotation ? { textRotation: style.textRotation } : {}),
