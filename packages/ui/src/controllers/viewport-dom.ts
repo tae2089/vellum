@@ -35,48 +35,78 @@ export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
   }
 }
 
+/** The other page of a facing spread: pages pair up as 1-2, 3-4 and so on. */
+const spreadPartner = (pageIndex: number) => pageIndex ^ 1;
+const FACING_GAP_PX = 20;
+
+const isFacing = (viewport: HTMLElement) => viewport.classList.contains("view-facing");
+
 /** A wider sibling can keep the viewport horizontally scrolled after a fit. */
 export function alignFittedPage(viewport: HTMLElement, slot: HTMLElement): void {
-  const left = slot.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
-  const margin = Math.max(0, (viewport.clientWidth - slot.offsetWidth) / 2);
-  viewport.scrollLeft += left - viewport.clientLeft - margin;
+  const partner = isFacing(viewport)
+    ? viewport.querySelector(`.page-slot[data-page="${spreadPartner(Number(slot.dataset.page))}"]`)
+    : null;
+  const own = slot.getBoundingClientRect();
+  const other = partner?.getBoundingClientRect() ?? own;
+  let left = Math.min(own.left, other.left);
+  let width = Math.max(own.right, other.right) - left;
+  // At the minimum zoom a spread can stay too wide; then the current page wins.
+  if (width > viewport.clientWidth) {
+    left = own.left;
+    width = own.width;
+  }
+  const margin = Math.max(0, (viewport.clientWidth - width) / 2);
+  const offset = left - viewport.getBoundingClientRect().left;
+  viewport.scrollLeft += offset - viewport.clientLeft - margin;
 }
 
 export function computeFitWidthZoom(
   root: ParentNode,
   page: { width: number; height: number },
   rotation: number,
+  gap = 0,
 ): number | null {
   const viewport = root.querySelector<HTMLElement>(".viewport");
   if (!viewport) return null;
   const base = rotation % 180 !== 0 ? page.height : page.width;
-  return Math.max(200, viewport.clientWidth - 64) / base;
+  return Math.max(200, viewport.clientWidth - 64 - gap) / base;
 }
 
 export function computeFitPageZoom(
   root: ParentNode,
   page: { width: number; height: number },
   rotation: number,
+  gap = 0,
 ): number | null {
   const viewport = root.querySelector<HTMLElement>(".viewport");
   if (!viewport) return null;
   const swapped = rotation % 180 !== 0;
   const w = swapped ? page.height : page.width;
   const h = swapped ? page.width : page.height;
-  const zx = Math.max(200, viewport.clientWidth - 64) / w;
+  const zx = Math.max(200, viewport.clientWidth - 64 - gap) / w;
   const zy = Math.max(200, viewport.clientHeight - 64) / h;
   return Math.min(zx, zy);
 }
 
+/** Zoom that fits a page, or in facing view the page's whole spread (#2588). */
 export function computeFitZoom(
   root: ParentNode,
-  page: { width: number; height: number },
+  pages: readonly { width: number; height: number }[],
+  pageIndex: number,
   rotation: number,
   mode: "width" | "page",
 ): number | null {
-  return mode === "page"
-    ? computeFitPageZoom(root, page, rotation)
-    : computeFitWidthZoom(root, page, rotation);
+  const compute = mode === "page" ? computeFitPageZoom : computeFitWidthZoom;
+  const viewport = root.querySelector<HTMLElement>(".viewport");
+  const page = pages[pageIndex];
+  if (!viewport || !page) return null;
+  const partner = isFacing(viewport) ? pages[spreadPartner(pageIndex)] : undefined;
+  if (!partner) return compute(root, page, rotation);
+  const [a, b] = [page, partner].map((p) =>
+    rotation % 180 !== 0 ? { width: p.height, height: p.width } : p,
+  );
+  const spread = { width: a.width + b.width, height: Math.max(a.height, b.height) };
+  return compute(root, spread, 0, FACING_GAP_PX);
 }
 
 const searchOrigins = new WeakMap<HTMLInputElement, HTMLElement>();

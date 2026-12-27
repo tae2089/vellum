@@ -51,7 +51,6 @@ export function orderAnchors(blocks: DocxBlock[], extras: DocxBlock[]) {
   return [...before, ...blocks, ...after];
 }
 
-const floats = new WeakMap<DocxLayoutPage, LayoutImage[]>();
 interface Frame {
   current: DocxLayoutPage;
   widthPt: number;
@@ -81,21 +80,14 @@ export function anchoredImage(
     bottom = a?.bottom ?? 6;
   const left = a?.left ?? 10,
     right = a?.right ?? 10;
-  image.floatRect = {
+  frame.current.frameRects ??= [];
+  frame.current.frameRects.push({
     x: a?.wrap === "topBottom" ? columnLeft : x - left,
     y: y - top,
     width: a?.wrap === "topBottom" ? frame.columnWidth : width + left + right,
     height: height + top + bottom,
-  };
-  const group = floats.get(frame.current) ?? [];
-  group.push(image);
-  floats.set(frame.current, group);
+  });
   return image;
-}
-
-export function obstacles(page: DocxLayoutPage) {
-  const images = floats.get(page);
-  return images ? [...page.cells, ...images] : page.cells;
 }
 
 function horizontalOffset(a: DocxAnchor | undefined, free: number) {

@@ -1,4 +1,5 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
+import { classifyFieldInstr } from "./docx-field-instruction.js";
 import { resolveWordPath } from "./docx-notes.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
@@ -116,12 +117,6 @@ export function formatPageNumber(num: number, fmt?: string): string {
   return String(n);
 }
 
-function classifyFieldInstr(instr: string): string | null {
-  if (/\bNUMPAGES\b/i.test(instr)) return DOCX_FIELD_NUMPAGES_TOKEN;
-  if (/\bPAGE\b/i.test(instr)) return DOCX_FIELD_PAGE_TOKEN;
-  return null;
-}
-
 interface FieldFrame {
   instr: string;
   inResult: boolean;
@@ -229,6 +224,8 @@ export function expandHeaderFooterTemplate(
   pageNumberFormat?: string,
 ): string {
   return template
+    .replaceAll("\uE000UPPERROMAN\uE001", formatPageNumber(pageNumber, "upperRoman"))
+    .replaceAll("\uE000LOWERROMAN\uE001", formatPageNumber(pageNumber, "lowerRoman"))
     .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, formatPageNumber(totalPages, pageNumberFormat))
     .replaceAll(DOCX_FIELD_PAGE_TOKEN, formatPageNumber(pageNumber, pageNumberFormat));
 }

@@ -56,6 +56,7 @@ import type {
 } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
+  directHeadingLevel,
   getXmlAttr,
   matchTagBlocks,
   parseAlign,
@@ -180,6 +181,7 @@ function buildParagraphMeta(
   const hMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
   const headingLevel =
     styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
+  const bidi = resolveToggle(pPr, "w:bidi");
   const jc = matchTagBlocks(pPr, "w:jc")[0];
   const tabs = parseTabStops(pPr);
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
@@ -193,8 +195,12 @@ function buildParagraphMeta(
     styleDef,
     meta: {
       ...(styleId ? { styleId } : {}),
-      headingLevel,
-      align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
+      headingLevel: directHeadingLevel(pPr, headingLevel),
+      ...(bidi ? { bidi } : {}),
+      align:
+        parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??
+        styleDef.align ??
+        (bidi ? "right" : "left"),
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
       ...boxProps,
