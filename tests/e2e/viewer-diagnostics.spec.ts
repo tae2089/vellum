@@ -128,7 +128,7 @@ for (const [framework, url] of [
       return accesses;
     });
     expect(calls).toHaveLength(1);
-    expect(reads).toBe(framework === "React" ? 0 : 1);
+    expect(reads).toBe(0);
   });
 
   test(`${framework} reports one localized diagnostic per failure only to its own viewer (#1251)`, async ({

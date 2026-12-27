@@ -4,9 +4,11 @@ import { renderFiles, syncFiles } from "./files.mjs";
 import { react } from "./framework.mjs";
 import { litApi, litEntry, litProperties } from "./lit.mjs";
 import { validateContract } from "./validate.mjs";
+import { vue } from "./vue.mjs";
 
 validateContract();
 const outputs = {
+  ...vue(components[0]),
   "packages/react/src/index.ts": react(components[0]),
   ...Object.fromEntries(
     components.map((c) => [`packages/ui/src/${c.name.toLowerCase()}.ts`, litEntry(c)]),

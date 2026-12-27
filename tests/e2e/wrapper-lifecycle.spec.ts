@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 
-for (const [name, url] of [["React", "/"]] as const) {
+for (const [name, url] of [
+  ["React", "/"],
+  ["Vue", "http://localhost:5174/"],
+] as const) {
   test(`${name} changes URL to File, clears, detaches and remounts`, async ({ page }) => {
     await page.route("**/sample.pdf", (route) =>
       route.fulfill({ path: "tests/fixtures/korean-sample.pdf", contentType: "application/pdf" }),

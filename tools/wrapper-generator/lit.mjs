@@ -87,7 +87,7 @@ export function litApi(c) {
 export function litEntry({ name, module, register = [] }) {
   const related = {
     viewer:
-      'export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum/core";export type {ViewerTheme} from "./vellum-viewer.js";',
+      'export type {ExternalLinkClickDetail} from "./components/link-layer.js";export type {PrintResult} from "./controllers/print-types.js";export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum/core";export type {ViewerTheme} from "./vellum-viewer.js";',
     workspace: `export type { VellumLocale } from "@vellum/core";
  export { WorkspaceState,type WorkspaceTab } from "./components/vellum-workspace.js";
  export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
