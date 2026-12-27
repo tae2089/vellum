@@ -314,7 +314,7 @@ async function loadWorkbookSheets(
     attachDrawnObjectsToSheet(parsed.sheet, drawn, warnings, expandSheetBoundsForAnchors);
     sheets.push(parsed.sheet);
   }
-  resolveWorkbookHyperlinkTargets(sheets);
+  resolveWorkbookHyperlinkTargets(sheets, wbXml);
   return sheets;
 }
 

@@ -76,6 +76,7 @@ export interface XlsxCell {
   hyperlink?: string;
   hyperlinkLocation?: string;
   hyperlinkSheetIndex?: number;
+  hyperlinkCell?: { row: number; col: number };
 }
 
 export interface XlsxMergeRange {
