@@ -118,6 +118,11 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
   const u = parseUnderlineDetails(rPrXml);
   const strike = parseFlag(rPrXml, "w:strike");
   const doubleStrike = parseFlag(rPrXml, "w:dstrike");
+  const effects: Partial<DocxStyleDef> = {};
+  for (const flag of ["emboss", "imprint", "shadow"] as const) {
+    const value = parseFlag(rPrXml, `w:${flag}`);
+    if (value !== undefined) effects[flag] = value;
+  }
   const outline = parseFlag(rPrXml, "w:outline");
   const hlRaw = getXmlAttr(
     matchTagBlocks(rPrXml, "w:highlight")[0]?.header ?? "",
@@ -127,6 +132,7 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
   const shading = parseShadingFill(rPrXml);
   return {
     ...u,
+    ...effects,
     ...(strike !== undefined ? { strike } : {}),
     ...(doubleStrike !== undefined ? { doubleStrike } : {}),
     ...(outline !== undefined ? { outline } : {}),
@@ -159,6 +165,9 @@ export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Par
     strike: e.strike ?? Boolean(s?.strike),
     highlight: e.highlight ?? s?.highlight ?? null,
   };
+  for (const flag of ["emboss", "imprint", "shadow"] as const) {
+    if (e[flag] ?? s?.[flag]) out[flag] = true;
+  }
   if (doubleStrike) out.doubleStrike = true;
   if (underlineStyle) out.underlineStyle = underlineStyle;
   if (underlineColor) out.underlineColor = underlineColor;
@@ -215,6 +224,30 @@ export function parseDropCap(pPrXml: string): { lines: number } | undefined {
   return { lines: Number.isFinite(linesRaw) && linesRaw > 0 ? linesRaw : 3 };
 }
 
+function parseFrame(xml: string): DocxParagraph["frame"] {
+  const header = matchTagBlocks(xml, "w:framePr")[0]?.header;
+  if (!header || parseDropCap(xml)) return;
+  const pt = (attr: string, fallback = 0) => {
+    const raw = Number.parseInt(getXmlAttr(header, attr) ?? "", 10);
+    return Number.isFinite(raw) ? raw / 20 : fallback;
+  };
+  const width = pt("w:w");
+  if (width <= 0) return;
+  const horizontal = getXmlAttr(header, "w:hAnchor"),
+    vertical = getXmlAttr(header, "w:vAnchor");
+  return {
+    width,
+    height: Math.max(0, pt("w:h")),
+    x: pt("w:x"),
+    y: pt("w:y"),
+    horizontal: horizontal === "page" || horizontal === "text" ? horizontal : "margin",
+    vertical: vertical === "page" || vertical === "margin" ? vertical : "text",
+    horizontalSpace: Math.max(0, pt("w:hSpace", 6)),
+    verticalSpace: Math.max(0, pt("w:vSpace", 4)),
+    wrap: getXmlAttr(header, "w:wrap") !== "none",
+  };
+}
+
 /** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
 export function parseParaFlowFlags(
   pPrXml: string,
@@ -224,12 +257,15 @@ export function parseParaFlowFlags(
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  frame?: DocxParagraph["frame"];
 } {
+  const frame = parseFrame(pPrXml);
   const pb = parseFlag(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
   const kn = parseFlag(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
   const kl = parseFlag(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
   const cs = parseFlag(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
   return {
+    ...(frame ? { frame } : {}),
     ...(pb ? { pageBreakBefore: true } : {}),
     ...(kn ? { keepNext: true } : {}),
     ...(kl ? { keepLines: true } : {}),
@@ -252,6 +288,7 @@ export interface ParagraphMeta {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  frame?: DocxParagraph["frame"];
   dropCap?: DocxParagraph["dropCap"];
   shading?: string;
   borders?: DocxParagraph["borders"];

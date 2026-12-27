@@ -84,6 +84,7 @@ export interface LayoutParagraphBox {
 }
 
 export interface DocxLayoutPage {
+  fields?: import("./docx-page-fields.js").Fields;
   pageIndex: number;
   sectionPageNumber?: number;
   displayPageNumber?: number;
@@ -91,6 +92,7 @@ export interface DocxLayoutPage {
   height: number;
   pageSetup?: DocxPageSetup;
   paraBoxes?: LayoutParagraphBox[];
+  frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];
