@@ -1,8 +1,8 @@
-import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 import { koReview } from "./i18n-annotation.js";
 import { formBuilderKoUi } from "./i18n-form-builder.js";
 import { signerWorkflowKoUi } from "./i18n-signer-workflow.js";
+import { koreanWarnings } from "./i18n-warnings-ko.js";
 
 const regexLimitExceeded =
   "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.";
@@ -270,29 +270,7 @@ export const koMessages: VellumMessages = {
     zoomOut: "축소",
     viewModeLabel: "보기 모드",
     documentToolbar: "문서 도구 모음",
-    documentWarningMessages: {
-      [documentWarnings.omittedPageLinks]:
-        "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
-      [documentWarnings.fontIntegrity]:
-        "일부 사용자 지정 글꼴을 검증하지 못해 건너뛰었습니다. 대체 글꼴이 사용되거나 일부 글자가 표시되지 않을 수 있습니다.",
-      [documentWarnings.fontIntegrityFallback]:
-        "일부 사용자 지정 글꼴을 검증하지 못해 검증된 대체 글꼴을 선택했습니다.",
-      [documentWarnings.pdfMissingFont]:
-        "PDF 글꼴 “{font}”의 대체 글꼴을 찾지 못해 일부 글자가 표시되지 않을 수 있습니다.",
-      [documentWarnings.ifcEntity]: "IFC 항목을 끝까지 읽지 못해 모델 일부가 누락될 수 있습니다.",
-      [documentWarnings.dicomMetadata]: "DICOM 메타데이터 일부를 읽지 못했습니다.",
-      [documentWarnings.dicomFrameCount]: "실제 DICOM 프레임 수가 파일에 기록된 수와 다릅니다.",
-      [documentWarnings.emailDepth]: "이메일의 중첩 단계가 한도를 넘어 일부 내용을 건너뛰었습니다.",
-      [documentWarnings.emailIncomplete]:
-        "이메일의 구분선이 누락되어 일부 내용이나 첨부 파일이 빠졌을 수 있습니다.",
-      [documentWarnings.tiffTiles]: "일부 TIFF 타일이 누락되었거나 불완전합니다.",
-      [documentWarnings.tiffPages]: "TIFF 페이지 목록이 불완전해 일부 페이지가 누락될 수 있습니다.",
-      [documentWarnings.tiffJpeg]: "일부 TIFF 페이지가 지원하지 않는 JPEG 압축을 사용합니다.",
-      [documentWarnings.tiffCompression]:
-        "일부 TIFF 페이지가 지원하지 않는 압축 방식을 사용합니다.",
-      [documentWarnings.gltfGeometry]: "glTF 메시 데이터가 불완전해 일부 형상을 건너뛰었습니다.",
-      [documentWarnings.gltfImages]: "glTF 모델이 참조하는 외부 이미지를 불러올 수 없습니다.",
-    },
+    documentWarningMessages: koreanWarnings,
     documentWarningsTitle: "문서 변환 경고",
     documentWarningsShow: "자세히 보기",
     documentWarningsHide: "접기",
