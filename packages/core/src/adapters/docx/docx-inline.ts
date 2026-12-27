@@ -1,4 +1,6 @@
+import { isSafeExternalUrl } from "../../url-policy.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import { pictureLinkBounds } from "../office-picture.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout-types.js";
 import {
@@ -11,6 +13,7 @@ import { rubyExtra } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import type { DocxBlock, DocxRelationship, DocxRun, DocxRunStyle } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
+import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
 interface Context {
   rels: Map<string, DocxRelationship>;
@@ -25,6 +28,7 @@ export function parseRunContent(
   ctx: Context,
   target: DocxBlock[],
   style: DocxRunStyle,
+  hyperlink: string | undefined,
   current: () => DocxRun[],
   append: (xml: string) => void,
 ) {
@@ -37,9 +41,7 @@ export function parseRunContent(
   for (const obj of objects) {
     if (obj.start > start) append(body.slice(start, obj.start));
     start = obj.end;
-    const image =
-      extractImageFromRun(obj.body, ctx.rels) ??
-      extractVmlImageFromRun(obj.full, ctx.rels, ctx.warnings);
+    const image = linkedImage(obj, ctx, hyperlink);
     const drawing = image ?? extractShapeFromRun(obj.full);
     const chart = extractChartFromRun(obj.body, ctx.rels, ctx.charts);
     if (chart) target.push(chart);
@@ -67,4 +69,36 @@ export function placeInline(page: DocxLayoutPage, line: LayoutLine, run: Positio
   const box = { x: line.x + run.x, y: line.y + line.height - height, width: run.width, height };
   if (obj.kind === "image") page.images.push({ ...obj, ...box });
   else page.shapes.push({ ...obj, ...box });
+}
+function linkedImage(obj: { body: string; full: string }, ctx: Context, hyperlink?: string) {
+  const image =
+    extractImageFromRun(obj.body, ctx.rels) ??
+    extractVmlImageFromRun(obj.full, ctx.rels, ctx.warnings);
+  if (image) {
+    const click = matchTagBlocks(obj.body, "a:hlinkClick")[0];
+    const id = click && getXmlAttr(click.header, "r:id");
+    const href = id ? ctx.runBudget.internHyperlink(ctx.rels.get(id)?.target) : hyperlink;
+    if (href) image.pictureStyle = { ...image.pictureStyle, href };
+  }
+  return image;
+}
+
+export function addPictureLinks(page: DocxLayoutPage) {
+  for (const [i, image] of page.images.entries()) {
+    const uri = image.pictureStyle?.href;
+    if (!uri || !(isSafeExternalUrl(uri) || (uri.startsWith("#") && uri.length > 1))) continue;
+    const { x, y, width, height } = pictureLinkBounds(image, image.pictureStyle?.rot);
+    page.links.push({
+      id: `docx-picture-${page.pageIndex}-${i}`,
+      pageIndex: page.pageIndex,
+      uri,
+      destPageIndex: null,
+      rect: {
+        left: x / page.width,
+        top: y / page.height,
+        width: width / page.width,
+        height: height / page.height,
+      },
+    });
+  }
 }

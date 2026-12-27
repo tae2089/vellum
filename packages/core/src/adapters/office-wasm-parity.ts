@@ -99,7 +99,10 @@ export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = fals
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
   if (bodyXml.includes("<wp:inline") || hasRichDocxTableContent(bodyXml)) return true;
   if (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml)) return true;
-  if (bodyXml.includes("<pic:pic") && /<a:(?:xfrm|ln|srcRect|grayscl|alphaModFix)\b/.test(bodyXml))
+  if (
+    bodyXml.includes("<pic:pic") &&
+    /<a:(?:xfrm|ln|srcRect|grayscl|alphaModFix|hlinkClick)\b/.test(bodyXml)
+  )
     return true;
   return false;
 }

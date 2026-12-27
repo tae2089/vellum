@@ -1,4 +1,5 @@
 import type { OutlineItem } from "../../types.js";
+import { addPictureLinks } from "./docx-inline.js";
 import {
   applyPageVerticalAlign,
   createEmptyDocxPage,
@@ -388,6 +389,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
   appendNotes(st, doc.footnotes ?? [], doc.endnotes ?? []);
   for (let i = 0; i < st.pages.length; i++) {
+    addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
   return { pages: st.pages, outline: st.outline };

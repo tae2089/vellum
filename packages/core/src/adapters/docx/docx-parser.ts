@@ -117,7 +117,7 @@ function parseRunItems(
     }
     const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
-    parseRunContent(runXml, ctx, target, style, getCurrentRuns, (xml) => {
+    parseRunContent(runXml, ctx, target, style, hyperlink, getCurrentRuns, (xml) => {
       parseSingleRunBody(
         xml,
         style,
