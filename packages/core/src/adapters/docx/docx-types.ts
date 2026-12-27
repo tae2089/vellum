@@ -241,6 +241,12 @@ export interface DocxComment {
 }
 
 export interface DocxPageSetup {
+  lineNumbering?: {
+    countBy: number;
+    start: number;
+    distance: number;
+    restart: "newSection" | "newPage" | "continuous";
+  };
   widthPt: number;
   heightPt: number;
   marginTop: number;
