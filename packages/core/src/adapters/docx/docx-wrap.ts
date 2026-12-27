@@ -163,6 +163,16 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
   }
 }
 
+function fitRun(run: DocxRun): DocxRun {
+  const target = run.style.fitWidthPt;
+  if (!target || !run.text) return run;
+  const style = { ...run.style, charScalePct: 100, charSpacingPt: 0 };
+  const natural = estimateTextWidth(run.text, style);
+  if (natural <= 0) return run;
+  style.charScalePct = (100 * target) / natural;
+  return { ...run, style };
+}
+
 export function wrapRuns(
   runs: DocxRun[],
   maxWidth: number,
@@ -186,7 +196,8 @@ export function wrapRuns(
     ...(lineSpacing ? { lineSpacing } : {}),
   };
 
-  for (const run of runs) {
+  for (const source of runs) {
+    const run = fitRun(source);
     for (const token of run.style.ruby ? [run.text] : tokenizeWrapText(run.text)) {
       processWrapToken(st, token, run);
     }
