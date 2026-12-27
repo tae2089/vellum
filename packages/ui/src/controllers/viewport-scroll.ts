@@ -61,6 +61,7 @@ export class ViewportScrollSync {
   private onPageDetected: ((page: number) => void) | null = null;
   private fallbackEstimator: ScrollPageFallback | null = null;
   private pendingTargetPage: number | null = null;
+  private targetReached: (() => boolean) | null = null;
   private targetTimer: ReturnType<typeof setTimeout> | null = null;
   private rafId: number | null = null;
   private enabled = true;
@@ -90,6 +91,7 @@ export class ViewportScrollSync {
   private reachedExplicitTarget(): boolean {
     const viewport = this.viewport;
     const page = this.pendingTargetPage;
+    if (page !== null && this.targetReached) return this.targetReached();
     if (
       !viewport ||
       page === null ||
@@ -114,9 +116,11 @@ export class ViewportScrollSync {
     this.enabled = enabled;
   }
 
-  lockTarget(pageNumber: number): void {
+  /** `reached` replaces the page-top check for targets inside a page, such as a search match. */
+  lockTarget(pageNumber: number, reached?: () => boolean): void {
     this.clearTargetLock();
     this.pendingTargetPage = pageNumber;
+    this.targetReached = reached ?? null;
     this.refreshTargetTimeout();
   }
 
@@ -158,6 +162,7 @@ export class ViewportScrollSync {
   }
 
   private clearTargetLock(): void {
+    this.targetReached = null;
     this.pendingTargetPage = null;
     if (this.targetTimer !== null) {
       clearTimeout(this.targetTimer);
