@@ -1,6 +1,7 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 import type { PictureStyle } from "./xlsx-picture.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
+import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
@@ -164,8 +165,8 @@ export interface XlsxSparkline {
   /** Range or defined name the values come from. */
   source: string;
   displayHidden: boolean;
-  color: string;
-  negativeColor?: string;
+  /** Shared by all sparklines of one group. */
+  style: XlsxSparklineStyle;
 }
 
 export interface XlsxFormControl {

@@ -1,5 +1,5 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { DEFAULT_THEME_SLOTS, resolveColorTag } from "./xlsx-colors.js";
+import { DEFAULT_THEME_SLOTS } from "./xlsx-colors.js";
 import { isColHidden, isTruthyXmlAttr } from "./xlsx-cols.js";
 import {
   parseXlsxDefinedNames,
@@ -7,6 +7,7 @@ import {
   resolveXlsxRangeRef,
   type XlsxRangeRef,
 } from "./xlsx-range-ref.js";
+import { parseSparklineStyle } from "./xlsx-sparkline-style.js";
 import type { XlsxCell, XlsxSheet, XlsxSparkline } from "./xlsx-types.js";
 
 const MAX_SPARKLINE_CELLS = 1000;
@@ -22,10 +23,7 @@ function parseSingleSparklineGroup(
   const rawType = (getXmlAttr(grp.header, "type") ?? "line").toLowerCase();
   const type: XlsxSparkline["type"] =
     rawType === "column" || rawType === "stacked" ? rawType : "line";
-  const colorOf = (tag: string) =>
-    resolveColorTag(matchTagBlocks(grp.body, tag)[0]?.header, themeSlots);
-  const color = colorOf("colorSeries") ?? "#2563eb";
-  const negativeColor = colorOf("colorNegative") ?? "#dc2626";
+  const style = parseSparklineStyle(grp, themeSlots);
   const displayHidden = isTruthyXmlAttr(getXmlAttr(grp.header, "displayHidden"));
   const out: XlsxSparkline[] = [];
   for (const sp of matchTagBlocks(grp.body, "sparkline")) {
@@ -39,8 +37,7 @@ function parseSingleSparklineGroup(
       values: [],
       source: f,
       displayHidden,
-      color,
-      negativeColor,
+      style,
     });
     sheet.rows = Math.max(sheet.rows, target.startRow + 1);
     sheet.cols = Math.max(sheet.cols, target.startCol + 1);
