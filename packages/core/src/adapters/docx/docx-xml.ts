@@ -56,18 +56,21 @@ export function normalizeHexColor(value: string | null): string | null {
   return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toLowerCase()}` : null;
 }
 
-export function parseAlign(value: string | null): DocxAlign | undefined {
+export function parseAlign(value: string | null, bidi = false): DocxAlign | undefined {
   switch (value?.toLowerCase()) {
     case "center":
       return "center";
-    case "right":
     case "end":
+      return bidi ? "left" : "right";
+    case "right":
       return "right";
     case "both":
-    case "distribute":
       return "justify";
-    case "left":
+    case "distribute":
+      return "distribute";
     case "start":
+      return bidi ? "right" : "left";
+    case "left":
       return "left";
     default:
       return undefined;
@@ -189,7 +192,7 @@ export function resolveToggle(xml: string, tag: string, inherited = false): bool
   const block = matchTagBlocks(xml, tag)[0];
   if (!block) return inherited;
   const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none";
+  return val !== "false" && val !== "0" && val !== "none" && val !== "off";
 }
 
 export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: number): number {
@@ -211,7 +214,12 @@ function parseSingleTabStop(header: string): DocxTabStop | null {
     rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
       ? rawLeader
       : "none";
-  return { posPt: rawPos / 20, align, ...(leader !== "none" ? { leader } : {}) };
+  return {
+    posPt: rawPos / 20,
+    align,
+    ...(val === "bar" ? { bar: true } : {}),
+    ...(leader !== "none" ? { leader } : {}),
+  };
 }
 
 export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {
@@ -258,8 +266,10 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
   const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
   const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
   const extra = applyExtraRunProps(rPrXml, styleDef);
+  const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
   return {
     ...extra,
+    ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: extra.underline ?? Boolean(styleDef?.underline),

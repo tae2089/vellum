@@ -12,6 +12,9 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  barOffsets?: number[];
+  bidi?: boolean;
+  tableCell?: TextSpan["tableCell"];
   x: number;
   y: number;
   width: number;
