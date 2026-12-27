@@ -1,6 +1,7 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 import type { PictureStyle } from "./xlsx-picture.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
+import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
@@ -159,9 +160,13 @@ export interface XlsxSparkline {
   row: number;
   col: number;
   type: "line" | "column" | "stacked";
-  values: number[];
-  color: string;
-  negativeColor?: string;
+  /** One slot per source cell; `null` marks a cell without a number. */
+  values: Array<number | null>;
+  /** Range or defined name the values come from. */
+  source: string;
+  displayHidden: boolean;
+  /** Shared by all sparklines of one group. */
+  style: XlsxSparklineStyle;
 }
 
 export interface XlsxFormControl {
