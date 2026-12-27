@@ -1,5 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
+import { lookupOrFormatSharedString } from "./xlsx-caps.js";
 import { resolveColorTag } from "./xlsx-colors.js";
 import {
   colIndexToLetters,
@@ -227,6 +228,8 @@ function resolveCellDisplay(
   numFmtId: number | undefined,
   date1904: boolean,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
+  sharedStringIndex?: number,
+  formattedSharedCache?: Map<string, { text: string; color?: string }>,
 ) {
   const dateSerial = rawType === "d" ? parseIsoDateToSerial(rawValue, date1904) : null;
   if (rawType === "n" || dateSerial !== null) {
@@ -243,16 +246,32 @@ function resolveCellDisplay(
   }
   const isText = rawType === "s" || rawType === "str" || rawType === "inlineStr";
   if (!isText) return { value: rawValue, fmtColor: undefined, dateSerial: null, runs: undefined };
-  const fmt = formatXlsxText(rawValue, numFmtId, styles.customFormats, styles.indexedColors);
+  const fmt =
+    rawType === "s"
+      ? lookupOrFormatSharedString(numFmtId, sharedStringIndex, formattedSharedCache, () =>
+          formatXlsxText(rawValue, numFmtId, styles.customFormats, styles.indexedColors),
+        )
+      : formatXlsxText(rawValue, numFmtId, styles.customFormats, styles.indexedColors);
   const unchanged = fmt.text === rawValue;
   const runs = !unchanged
     ? undefined
-    : rawType === "s"
-      ? sharedStringRuns.get(Number.parseInt(matchTagBlocks(body, "v")[0]?.body ?? "", 10))
+    : rawType === "s" && sharedStringIndex !== undefined
+      ? sharedStringRuns.get(sharedStringIndex)
       : rawType === "inlineStr"
         ? parseXlsxRichRuns(body, styles.themeSlots, styles.indexedColors)
         : undefined;
   return { value: fmt.text, fmtColor: fmt.color, dateSerial: null, runs };
+}
+
+function readRawCellValue(
+  rawType: XlsxCellRawType,
+  body: string,
+  sharedStrings: string[],
+): { rawValue: string; sharedStringIndex?: number } {
+  if (rawType !== "s") return { rawValue: resolveCellValue(rawType, body, sharedStrings) };
+  const idx = Number.parseInt(matchTagBlocks(body, "v")[0]?.body ?? "", 10);
+  if (!Number.isFinite(idx) || idx < 0) return { rawValue: "" };
+  return { rawValue: sharedStrings[idx] ?? "", sharedStringIndex: idx };
 }
 
 /** Parses an OOXML `<c>` block applying number/text formats, `[Color]` directives, and rich runs. */
@@ -265,6 +284,7 @@ export function parseXlsxCellBlock(
   styles: XlsxParsedStyles,
   date1904: boolean,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
+  formattedSharedCache?: Map<string, { text: string; color?: string }>,
 ): XlsxCell {
   const refAttr = getXmlAttr(header, "r") ?? `${colIndexToLetters(fallbackCol)}${fallbackRow + 1}`;
   const { row, col } = parseCellRef(refAttr);
@@ -281,7 +301,7 @@ export function parseXlsxCellBlock(
   const sAttr = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
   const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
   const formulaBlock = matchTagBlocks(body, "f")[0];
-  const rawValue = resolveCellValue(rawType, body, sharedStrings);
+  const { rawValue, sharedStringIndex } = readRawCellValue(rawType, body, sharedStrings);
   const safeRawValue = rawType === "n" && !rawValue.trim() ? "" : rawValue;
   const hasCachedValue = detectXlsxCellHasCachedValue(rawType, body, rawValue);
   const disp = resolveCellDisplay(
@@ -292,6 +312,8 @@ export function parseXlsxCellBlock(
     style?.numFmtId,
     date1904,
     sharedStringRuns,
+    sharedStringIndex,
+    formattedSharedCache,
   );
   const rawNumeric =
     rawType === "n" && safeRawValue
@@ -306,6 +328,7 @@ export function parseXlsxCellBlock(
     value: disp.value,
     rawType,
     hasCachedValue,
+    ...(sharedStringIndex !== undefined ? { sharedStringIndex } : {}),
     ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
     ...(formulaBlock ? { formula: decodeXmlEntities(formulaBlock.body.trim()) } : {}),
     ...pickCellStyleProps(style),
@@ -336,56 +359,4 @@ export function recordXlsxRowMeta(
   }
 }
 
-export function parseSheetViewFlags(xml: string): {
-  showGridLines?: boolean;
-  showRowColHeaders?: boolean;
-  rightToLeft?: boolean;
-  defaultColWidth?: number;
-  defaultRowHeight?: number;
-} {
-  const view = matchTagBlocks(xml, "sheetView")[0];
-  const gl = view ? getXmlAttr(view.header, "showGridLines")?.toLowerCase() : undefined;
-  const hdr = view ? getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase() : undefined;
-  const rtl = view ? getXmlAttr(view.header, "rightToLeft")?.toLowerCase() : undefined;
-  const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
-  const dcw = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
-    : Number.NaN;
-  const drh = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
-    : Number.NaN;
-  return {
-    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
-    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
-    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
-    ...(Number.isFinite(dcw) && dcw > 0
-      ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
-      : {}),
-    ...(Number.isFinite(drh) && drh > 0
-      ? { defaultRowHeight: Math.max(16, Math.round(drh * 1.333)) }
-      : {}),
-  };
-}
-
-export function attachXlsxBandAndViewFlags(
-  sheet: import("./xlsx-types.js").XlsxSheet,
-  viewFlags: {
-    showGridLines?: boolean;
-    showRowColHeaders?: boolean;
-    rightToLeft?: boolean;
-    defaultColWidth?: number;
-    defaultRowHeight?: number;
-  },
-  colMeta: {
-    colStyles: Map<number, import("./xlsx-types.js").XlsxBandStyle>;
-    colStyleRanges: Array<{
-      minCol: number;
-      maxCol: number;
-      style: import("./xlsx-types.js").XlsxBandStyle;
-    }>;
-  },
-): void {
-  Object.assign(sheet, viewFlags);
-  if (colMeta.colStyles.size > 0) sheet.colStyles = colMeta.colStyles;
-  if (colMeta.colStyleRanges.length > 0) sheet.colStyleRanges = colMeta.colStyleRanges;
-}
+export { attachXlsxBandAndViewFlags, parseSheetViewFlags } from "./xlsx-layout.js";

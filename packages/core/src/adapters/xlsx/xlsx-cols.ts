@@ -2,6 +2,11 @@ import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS } from "../office-limits.js";
+import {
+  countUniqueHiddenCols,
+  isColInSortedHiddenRanges,
+  mergeColHiddenRanges,
+} from "./xlsx-caps.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
 import type {
@@ -69,7 +74,8 @@ export function isColHidden(
   col: number,
 ): boolean {
   if (hiddenCols.has(col)) return true;
-  return hiddenRanges.some((r) => col >= r.minCol && col <= r.maxCol);
+  if (hiddenRanges.length === 0) return false;
+  return isColInSortedHiddenRanges(hiddenRanges, col);
 }
 
 export function isTruthyXmlAttr(value: string | null): boolean {
@@ -348,17 +354,19 @@ export function parseColMeta(
     const w = Number.parseFloat(getXmlAttr(col.header, "width") ?? "0");
     if (min <= 0 || max < min) continue;
     if (isTruthyXmlAttr(getXmlAttr(col.header, "hidden"))) {
-      hiddenColCount += recordHiddenColRange(min - 1, max - 1, hiddenCols, hiddenRanges);
+      recordHiddenColRange(min - 1, max - 1, hiddenCols, hiddenRanges);
     } else if (w > 0) {
       recordColWidthRange(min - 1, max - 1, w, widths, widthRanges);
     }
     recordColBandStyle(min, max, getXmlAttr(col.header, "style"), xfs, colStyles, colStyleRanges);
   }
+  const mergedHiddenRanges = mergeColHiddenRanges(hiddenRanges);
+  hiddenColCount = countUniqueHiddenCols(hiddenCols, mergedHiddenRanges);
   return {
     widths,
     widthRanges,
     hiddenCols,
-    hiddenRanges,
+    hiddenRanges: mergedHiddenRanges,
     hiddenColCount,
     colStyles,
     colStyleRanges,

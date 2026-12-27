@@ -19,6 +19,16 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
+import {
+  accountSheetCellChars,
+  buildInternedSharedStrings,
+  consumeXlsxCellChars,
+  createXlsxCharBudget,
+  readWorkbookMediaEntries,
+  resolveSheetRowIndex,
+  type XlsxCharBudget,
+  type XlsxParseLimitOptions,
+} from "./xlsx-caps.js";
 import { parseXlsxSheetCharts } from "./xlsx-charts.js";
 import {
   colIndexToLetters,
@@ -33,6 +43,7 @@ import {
   resolveXlsxColWidth,
   toBandStyle,
 } from "./xlsx-cols.js";
+import { attachDrawnObjectsToSheet } from "./xlsx-layout.js";
 import { applyWorkbookSheetHyperlinks, resolveWorkbookHyperlinkTargets } from "./xlsx-links.js";
 import { applyWorkbookSheetExtras } from "./xlsx-objects.js";
 
@@ -58,6 +69,7 @@ import type {
 } from "./xlsx-types.js";
 
 function parseWorksheetCells(
+  name: string,
   rowBlock: { header: string; body: string },
   nextRow: number,
   sharedStrings: string[],
@@ -69,16 +81,9 @@ function parseWorksheetCells(
   cells: Map<string, XlsxCell>,
   hiddenCells: Map<string, XlsxCell>,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
+  charBudget: XlsxCharBudget,
 ): { rowIdx: number; maxRow: number; maxCol: number } {
-  const rowIdxAttr = getXmlAttr(rowBlock.header, "r");
-  const parsedRow = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) : Number.NaN;
-  const rowIdx = Number.isFinite(parsedRow) && parsedRow > 0 ? parsedRow - 1 : nextRow;
-  if (rowIdx >= XLSX_MAX_ROWS) {
-    throw new VellumError(
-      "DOCUMENT_OPEN_FAILED",
-      `XLSX row index (${rowIdx + 1}) exceeds Excel limit (${XLSX_MAX_ROWS}).`,
-    );
-  }
+  const rowIdx = resolveSheetRowIndex(rowBlock.header, nextRow, getXmlAttr, XLSX_MAX_ROWS);
   let maxRow = rowIdx;
   let maxCol = 0;
   let nextCol = 0;
@@ -96,6 +101,7 @@ function parseWorksheetCells(
       styles,
       date1904,
       sharedStringRuns,
+      charBudget.formattedSharedCache,
     );
     if (cell.row >= XLSX_MAX_ROWS || cell.col >= XLSX_MAX_COLS) {
       throw new VellumError(
@@ -103,6 +109,7 @@ function parseWorksheetCells(
         `XLSX cell "${cell.ref}" exceeds Excel row/column limits.`,
       );
     }
+    consumeXlsxCellChars(charBudget, cell.value.length, name);
     nextCol = cell.col + 1;
     if (isColHidden(hiddenCols, hiddenRanges, cell.col)) {
       hiddenCells.set(`${cell.row}:${cell.col}`, cell);
@@ -126,6 +133,7 @@ function parseWorksheet(
   sheetCap: number,
   hiddenSummary: XlsxHiddenSummary,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
+  charBudget: XlsxCharBudget,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const colMeta = parseColMeta(xml, styles.xfs);
   const viewFlags = parseSheetViewFlags(xml);
@@ -141,6 +149,7 @@ function parseWorksheet(
     hiddenSummary,
   );
   if (wasmSheet) {
+    accountSheetCellChars(wasmSheet.sheet, charBudget);
     attachXlsxBandAndViewFlags(wasmSheet.sheet, viewFlags, colMeta);
     return wasmSheet;
   }
@@ -163,6 +172,7 @@ function parseWorksheet(
     }
     recordXlsxRowMeta(rowBlock.header, rowIdx, styles.xfs, rowHeights, rowStyles, toBandStyle);
     const res = parseWorksheetCells(
+      name,
       rowBlock,
       nextRow,
       sharedStrings,
@@ -174,6 +184,7 @@ function parseWorksheet(
       cells,
       hiddenCells,
       sharedStringRuns,
+      charBudget,
     );
     nextRow = res.rowIdx + 1;
     maxRow = Math.max(maxRow, res.maxRow);
@@ -214,26 +225,6 @@ function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | unde
   return entries.find((e) => e.name.toLowerCase() === lower);
 }
 
-function attachDrawnObjects(
-  sheet: XlsxSheet,
-  drawn: Awaited<ReturnType<typeof parseXlsxSheetCharts>>,
-  warnings: string[],
-): void {
-  if (drawn.charts.length > 0) {
-    sheet.charts = drawn.charts;
-    expandSheetBoundsForAnchors(sheet, drawn.charts);
-  }
-  if (drawn.images.length > 0) {
-    sheet.images = drawn.images;
-    expandSheetBoundsForAnchors(sheet, drawn.images);
-  }
-  if (drawn.shapes.length > 0) {
-    sheet.shapes = drawn.shapes;
-    expandSheetBoundsForAnchors(sheet, drawn.shapes);
-  }
-  warnings.push(...drawn.warnings);
-}
-
 async function loadWorkbookSheets(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
@@ -245,6 +236,7 @@ async function loadWorkbookSheets(
   warnings: string[],
   budget: ZipReadBudget,
   sharedStringRuns: ReadonlyMap<number, XlsxTextRun[]>,
+  charBudget: XlsxCharBudget,
 ): Promise<XlsxSheet[]> {
   const sheetTags = matchTagBlocks(wbXml, "sheet");
   if (sheetTags.length > XLSX_MAX_SHEETS) {
@@ -287,6 +279,7 @@ async function loadWorkbookSheets(
       sheetCap,
       hiddenSummary,
       sharedStringRuns,
+      charBudget,
     );
     remainingTotal = Math.max(0, remainingTotal - parsed.usedCells);
     await applyWorkbookSheetHyperlinks(
@@ -316,7 +309,7 @@ async function loadWorkbookSheets(
       );
     }
     const drawn = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget);
-    attachDrawnObjects(parsed.sheet, drawn, warnings);
+    attachDrawnObjectsToSheet(parsed.sheet, drawn, warnings, expandSheetBoundsForAnchors);
     sheets.push(parsed.sheet);
   }
   resolveWorkbookHyperlinkTargets(sheets);
@@ -327,15 +320,14 @@ export async function parseXlsxArchive(
   bytes: Uint8Array,
   fileName: string,
   useFallbackLimits = false,
+  limitOptions?: XlsxParseLimitOptions,
 ): Promise<XlsxParsedWorkbook> {
   const { entries, budget } = openOfficeArchive(bytes, useFallbackLimits);
+  const charBudget = createXlsxCharBudget(limitOptions);
   const title = fileName.replace(/\.xlsx$/i, "") || "Workbook";
-  const media = new Map<string, Uint8Array>();
-  for (const entry of entries) {
-    if (entry.name.toLowerCase().startsWith("xl/media/")) {
-      media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
-    }
-  }
+  const media = await readWorkbookMediaEntries(entries, (entry) =>
+    readZipEntryBytes(bytes, entry, { budget }),
+  );
   const sharedEntry = findEntry(entries, "xl/sharedStrings.xml");
   const stylesEntry = findEntry(entries, "xl/styles.xml");
   const themeEntry = findEntry(entries, "xl/theme/theme1.xml");
@@ -353,9 +345,12 @@ export async function parseXlsxArchive(
   const styles: XlsxParsedStyles = stylesXml
     ? parseXlsxStyles(stylesXml, themeXml || undefined)
     : { xfs: [], customFormats: new Map() };
-  const sharedStrings = sharedXml
-    ? parseXlsxSharedStringsWithFallback(sharedXml).map(unescapeOoxmlHex)
-    : [];
+  const sharedStrings = buildInternedSharedStrings(
+    sharedXml,
+    parseXlsxSharedStringsWithFallback,
+    unescapeOoxmlHex,
+    charBudget,
+  );
   const sharedStringRuns = sharedXml
     ? parseSharedStringRuns(sharedXml, styles.themeSlots, styles.indexedColors)
     : new Map();
@@ -378,6 +373,7 @@ export async function parseXlsxArchive(
         warnings,
         budget,
         sharedStringRuns,
+        charBudget,
       )
     : [];
   const lowerMedia = new Map<string, Uint8Array>();
@@ -390,6 +386,7 @@ export async function parseXlsxArchive(
     title,
     sheets,
     hiddenSummary,
+    ...(sharedStrings.length > 0 ? { sharedStrings } : {}),
     ...(media.size > 0 ? { media } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };

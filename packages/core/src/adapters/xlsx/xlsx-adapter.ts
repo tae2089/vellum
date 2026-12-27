@@ -19,6 +19,20 @@ import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
+import {
+  computeSheetPageRanges,
+  consumeXlsxPages,
+  createXlsxLayoutBudget,
+  type XlsxLayoutBudget,
+  type XlsxLayoutLimitOptions,
+  type XlsxLayoutStats,
+} from "./xlsx-caps.js";
+import {
+  bucketCellsByPageRanges,
+  bucketMergesByPageRanges,
+  computeXlsxColumnLayout,
+  type XlsxColumnLayout,
+} from "./xlsx-layout.js";
 import { buildXlsxPageLinks } from "./xlsx-links.js";
 import {
   buildXlsxPageSpans,
@@ -44,44 +58,38 @@ interface SheetPageState {
   bucketCells: XlsxCell[];
   width: number;
   height: number;
+  colLayout: XlsxColumnLayout;
   layout: XlsxGridLayout | null;
   spans: TextSpan[] | null;
   links: PageLink[] | null;
   fullText: string | null;
 }
 
-function computeSheetPageRanges(sheet: XlsxSheet): Array<[number, number]> {
-  const totalRows = Math.max(1, sheet.rows);
-  const areaStartRow = sheet.printArea ? Math.max(0, sheet.printArea.startRow) : 0;
-  const areaEndRow = sheet.printArea ? Math.min(totalRows, sheet.printArea.endRow + 1) : totalRows;
-  // Split sheets with print settings into readable ~40-row pages while preserving 400-row pagination for plain large sheets (#213, #1711).
-  const hasPrintSettings = Boolean(sheet.printArea || sheet.manualRowBreaks?.length);
-  const rowsPerPage = hasPrintSettings ? 40 : XLSX_MAX_ROWS_PER_PAGE;
-  const breakSet = new Set(
-    (sheet.manualRowBreaks ?? []).filter((b) => b > areaStartRow && b < areaEndRow),
-  );
-  const pageRanges: Array<[number, number]> = [];
-  let cursor = areaStartRow;
-  while (cursor < areaEndRow) {
-    const autoEnd = Math.min(areaEndRow, cursor + rowsPerPage);
-    let nextBreak = autoEnd;
-    for (const brk of breakSet) {
-      if (brk > cursor && brk < nextBreak) nextBreak = brk;
-    }
-    const end = Math.max(cursor + 1, nextBreak);
-    pageRanges.push([cursor, end]);
-    cursor = end;
-  }
-  return pageRanges.length > 0 ? pageRanges : [[0, totalRows]];
-}
-
-function buildSheetPages(sheet: XlsxSheet, sheetIndex: number): SheetPageState[] {
+function buildSheetPages(
+  sheet: XlsxSheet,
+  sheetIndex: number,
+  layoutBudget: XlsxLayoutBudget,
+): SheetPageState[] {
+  const pageRanges = computeSheetPageRanges(sheet, layoutBudget, XLSX_MAX_ROWS_PER_PAGE);
+  consumeXlsxPages(layoutBudget, pageRanges.length, sheet.name);
+  const colLayout = computeXlsxColumnLayout(sheet, undefined, layoutBudget);
+  const cellBuckets = bucketCellsByPageRanges(sheet.cells, pageRanges);
+  const mergeBuckets = bucketMergesByPageRanges(sheet.merges, pageRanges, sheet.name, layoutBudget);
   const pages: SheetPageState[] = [];
-  for (const [rowStart, rowEnd] of computeSheetPageRanges(sheet)) {
-    const bucketCells = [...sheet.cells.values()]
-      .filter((c) => c.row >= rowStart && c.row < rowEnd)
-      .sort((a, b) => a.row - b.row || a.col - b.col);
-    const layout = computeXlsxGridLayout(sheet, rowStart, rowEnd);
+  for (let i = 0; i < pageRanges.length; i++) {
+    const range = pageRanges[i];
+    if (!range) continue;
+    const [rowStart, rowEnd] = range;
+    const bucketCells = cellBuckets[i] ?? [];
+    const layout = computeXlsxGridLayout(
+      sheet,
+      rowStart,
+      rowEnd,
+      colLayout,
+      bucketCells,
+      mergeBuckets[i] ?? [],
+      layoutBudget,
+    );
     pages.push({
       sheet,
       sheetIndex,
@@ -90,6 +98,7 @@ function buildSheetPages(sheet: XlsxSheet, sheetIndex: number): SheetPageState[]
       bucketCells,
       width: layout.width,
       height: layout.height,
+      colLayout,
       layout,
       spans: null,
       links: null,
@@ -102,6 +111,13 @@ function buildSheetPages(sheet: XlsxSheet, sheetIndex: number): SheetPageState[]
 export class XlsxDocumentAdapter implements DocumentAdapter {
   readonly id = "xlsx";
   private readonly fontLoader: WebFontLoader;
+  private readonly layoutLimits?: XlsxLayoutLimitOptions;
+  private lastLayoutStats: XlsxLayoutStats = {
+    totalPages: 0,
+    layoutWork: 0,
+    columnLayoutComputes: 0,
+    hiddenRangeProbes: 0,
+  };
   private pages: SheetPageState[] = [];
   private sheetStartPages = new Map<number, number>();
   private media: Map<string, Uint8Array> | undefined;
@@ -135,8 +151,16 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     return summarizeXlsxSheetsFormulaReview(sheets);
   }
 
-  constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
+  getLastLayoutStats(): XlsxLayoutStats {
+    return { ...this.lastLayoutStats };
+  }
+
+  constructor(
+    fontLoader: WebFontLoader = defaultWebFontLoader,
+    layoutLimits?: XlsxLayoutLimitOptions,
+  ) {
     this.fontLoader = fontLoader;
+    this.layoutLimits = layoutLimits;
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -155,7 +179,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     fullText: string;
   } {
     if (!page.layout) {
-      page.layout = computeXlsxGridLayout(page.sheet, page.rowStart, page.rowEnd);
+      page.layout = computeXlsxGridLayout(
+        page.sheet,
+        page.rowStart,
+        page.rowEnd,
+        page.colLayout,
+        page.bucketCells,
+      );
     }
     if (!page.spans || page.fullText === null) {
       const built = buildXlsxPageSpans(page.sheet, page.layout, page.bucketCells, page.sheetIndex);
@@ -203,12 +233,13 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       const outline: DocumentInfo["outline"] = [];
       const nextPages: SheetPageState[] = [];
       const nextSheetStartPages = new Map<number, number>();
+      const layoutBudget = createXlsxLayoutBudget(this.layoutLimits);
       for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
         const sheet = wb.sheets[sIdx];
         if (!sheet) continue;
         nextSheetStartPages.set(sIdx, nextPages.length);
         outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-        nextPages.push(...buildSheetPages(sheet, sIdx));
+        nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget));
       }
 
       const info: DocumentInfo = {
@@ -234,6 +265,12 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.sheetStartPages = nextSheetStartPages;
         this.media = wb.media;
         this.hiddenSummary = wb.hiddenSummary;
+        this.lastLayoutStats = {
+          totalPages: layoutBudget.totalPages,
+          layoutWork: layoutBudget.layoutWork,
+          columnLayoutComputes: layoutBudget.columnLayoutComputes,
+          hiddenRangeProbes: layoutBudget.hiddenRangeProbes,
+        };
       });
       return info;
     } catch (error) {

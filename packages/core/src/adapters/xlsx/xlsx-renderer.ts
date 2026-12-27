@@ -1,9 +1,15 @@
 import { VellumError } from "../../errors.js";
 import type { RenderOptions, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { consumeXlsxLayoutWork, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
 import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import {
+  computeXlsxColumnLayout,
+  MAX_XLSX_CANVAS_DIM,
+  type XlsxColumnLayout,
+} from "./xlsx-layout.js";
 import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
 import {
   buildConditionalFillMap,
@@ -24,17 +30,15 @@ function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditio
   return computed;
 }
 
-import { colIndexToLetters, resolveXlsxColWidth } from "./xlsx-parser.js";
+import { colIndexToLetters } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 
-const ROW_HEADER_W = 42;
-const COL_HEADER_H = 26;
 const BANNER_H = 34;
 const ROW_H = 26;
 const DEFAULT_COL_W = 104;
 
 export const XLSX_MAX_ROWS_PER_PAGE = 400;
-export const MAX_XLSX_CANVAS_DIM = 16384;
+export { computeXlsxColumnLayout, MAX_XLSX_CANVAS_DIM, type XlsxColumnLayout };
 
 export interface XlsxGridLayout {
   width: number;
@@ -53,37 +57,56 @@ export interface XlsxGridLayout {
   hiddenCells: Set<string>;
 }
 
-function isHiddenColumn(sheet: XlsxSheet, col: number): boolean {
-  if (sheet.hiddenCols?.has(col)) return true;
-  return (sheet.hiddenColRanges ?? []).some((r) => col >= r.minCol && col <= r.maxCol);
-}
-
-function collectMergeVisibility(
-  merges: XlsxMergeRange[],
+function markMergeHiddenCells(
+  merge: XlsxMergeRange,
   safeStart: number,
   safeEnd: number,
   maxRenderedCol: number,
-): { mergeByOrigin: Map<string, XlsxMergeRange>; hiddenCells: Set<string> } {
-  const mergeByOrigin = new Map<string, XlsxMergeRange>();
-  const hiddenCells = new Set<string>();
-  for (const m of merges) {
-    if (m.endRow < safeStart || m.startRow >= safeEnd || m.startCol > maxRenderedCol) continue;
-    mergeByOrigin.set(`${m.startRow}:${m.startCol}`, m);
-    const startR = Math.max(m.startRow, safeStart);
-    const endR = Math.min(m.endRow, safeEnd - 1);
-    const endC = Math.min(m.endCol, maxRenderedCol);
-    if ((endR - startR + 1) * (endC - m.startCol + 1) > 50_000) continue;
-    for (let r = startR; r <= endR; r++) {
-      for (let c = m.startCol; c <= endC; c++) {
-        if (r !== m.startRow || c !== m.startCol) hiddenCells.add(`${r}:${c}`);
+  hiddenCells: Set<string>,
+): number {
+  const startR = Math.max(merge.startRow, safeStart);
+  const endR = Math.min(merge.endRow, safeEnd - 1);
+  const endC = Math.min(merge.endCol, maxRenderedCol);
+  if ((endR - startR + 1) * (endC - merge.startCol + 1) > 50_000) return 0;
+  let added = 0;
+  for (let r = startR; r <= endR; r++) {
+    for (let c = merge.startCol; c <= endC; c++) {
+      if (r !== merge.startRow || c !== merge.startCol) {
+        hiddenCells.add(`${r}:${c}`);
+        added += 1;
       }
     }
   }
+  return added;
+}
+
+function collectMergeVisibility(
+  merges: readonly XlsxMergeRange[],
+  safeStart: number,
+  safeEnd: number,
+  maxRenderedCol: number,
+  sheetName: string,
+  budget?: XlsxLayoutBudget,
+): { mergeByOrigin: Map<string, XlsxMergeRange>; hiddenCells: Set<string> } {
+  const mergeByOrigin = new Map<string, XlsxMergeRange>();
+  const hiddenCells = new Set<string>();
+  let pendingWork = 0;
+  for (const m of merges) {
+    if (m.endRow < safeStart || m.startRow >= safeEnd || m.startCol > maxRenderedCol) continue;
+    mergeByOrigin.set(`${m.startRow}:${m.startCol}`, m);
+    pendingWork += 1 + markMergeHiddenCells(m, safeStart, safeEnd, maxRenderedCol, hiddenCells);
+    if (budget && pendingWork >= 10_000) {
+      consumeXlsxLayoutWork(budget, pendingWork, sheetName);
+      pendingWork = 0;
+    }
+  }
+  if (budget && pendingWork > 0) consumeXlsxLayoutWork(budget, pendingWork, sheetName);
   return { mergeByOrigin, hiddenCells };
 }
 
 function computeRowHeightMap(
   sheet: XlsxSheet,
+  cells: Iterable<XlsxCell>,
   safeStart: number,
   safeEnd: number,
   colWidths: number[],
@@ -91,7 +114,7 @@ function computeRowHeightMap(
   defaultRowH: number,
 ): Map<number, number> {
   const heightByRow = new Map<number, number>();
-  for (const cell of sheet.cells.values()) {
+  for (const cell of cells) {
     if (cell.row < safeStart || cell.row >= safeEnd) continue;
     const fSize = cell.fontSize ?? 12;
     const explicitH = sheet.rowHeights?.get(cell.row);
@@ -112,45 +135,28 @@ export function computeXlsxGridLayout(
   sheet: XlsxSheet,
   rowStart = 0,
   rowEnd = sheet.rows,
+  sharedColLayout?: XlsxColumnLayout,
+  pageCells?: readonly XlsxCell[],
+  pageMerges?: readonly XlsxMergeRange[],
+  layoutBudget?: XlsxLayoutBudget,
 ): XlsxGridLayout {
-  const colCount = Math.max(1, sheet.cols);
   const safeStart = Math.max(0, rowStart);
   const safeEnd = Math.max(safeStart + 1, rowEnd);
   const defaultColW = sheet.defaultColWidth ?? DEFAULT_COL_W;
   const defaultRowH = sheet.defaultRowHeight ?? ROW_H;
-  const showHeaders = sheet.showRowColHeaders !== false;
-  const rowHeaderW = showHeaders ? ROW_HEADER_W : 0;
-  const colHeaderH = showHeaders ? COL_HEADER_H : 0;
-  const colWidths: number[] = [];
-  const colOffsets: number[] = [];
-  let contentW = 0;
-  let truncatedCols = false;
-
-  for (let c = 0; c < colCount; c++) {
-    const w = isHiddenColumn(sheet, c) ? 0 : resolveXlsxColWidth(sheet, c, defaultColW);
-    if (c > 0 && rowHeaderW + contentW + w + 16 > MAX_XLSX_CANVAS_DIM) {
-      truncatedCols = true;
-      break;
-    }
-    colOffsets.push(contentW);
-    colWidths.push(w);
-    contentW += w;
-  }
-
-  const width = Math.max(842, rowHeaderW + contentW + 16);
-  const rowHeaderX = sheet.rightToLeft ? width - rowHeaderW : 0;
-  const colXs = colOffsets.map((off, idx) =>
-    sheet.rightToLeft ? rowHeaderX - (off + (colWidths[idx] ?? 0)) : rowHeaderW + off,
-  );
+  const colLayout = sharedColLayout ?? computeXlsxColumnLayout(sheet, defaultColW, layoutBudget);
+  const { width, rowHeaderW, colHeaderH, rowHeaderX, colXs, colWidths, truncatedCols } = colLayout;
 
   const heightByRow = computeRowHeightMap(
     sheet,
+    pageCells ?? sheet.cells.values(),
     safeStart,
     safeEnd,
     colWidths,
     defaultColW,
     defaultRowH,
   );
+  if (layoutBudget) consumeXlsxLayoutWork(layoutBudget, safeEnd - safeStart, sheet.name);
   const rowYs: number[] = [];
   const rowHeights: number[] = [];
   let cursorY = BANNER_H + colHeaderH;
@@ -164,10 +170,12 @@ export function computeXlsxGridLayout(
   }
 
   const { mergeByOrigin, hiddenCells } = collectMergeVisibility(
-    sheet.merges,
+    pageMerges ?? sheet.merges,
     safeStart,
     safeEnd,
     colWidths.length - 1,
+    sheet.name,
+    layoutBudget,
   );
 
   return {
