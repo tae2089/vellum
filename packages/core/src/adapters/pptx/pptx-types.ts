@@ -1,3 +1,4 @@
+import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 
 export interface PptxTabStop {
@@ -227,6 +228,7 @@ export type PptxLayerElement =
   | { kind: "connector"; item: PptxConnector };
 
 export interface PptxSlide {
+  comments?: Annotation[];
   slideIndex: number;
   title: string;
   backgroundColor: string;

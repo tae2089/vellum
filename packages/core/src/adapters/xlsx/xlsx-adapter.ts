@@ -34,6 +34,7 @@ import {
   computeXlsxColumnLayout,
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
+import { appendPictureLinks } from "./xlsx-overlays.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
 import {
   buildXlsxPageSpans,
@@ -197,6 +198,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     if (!page.links) {
       const layout = page.layout;
       page.links = buildXlsxPageLinks(layout, page.bucketCells, pageIndex, this.pages);
+      appendPictureLinks(page.links, page.sheet, layout, pageIndex);
     }
     return {
       layout: page.layout,
