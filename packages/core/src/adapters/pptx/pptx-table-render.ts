@@ -7,54 +7,16 @@ import {
   type PptxRichTableCell,
   resolveCellVertAngle,
 } from "./pptx-table-cell.js";
-import { getPptxSpanMeasurer } from "./pptx-text-render.js";
+import { resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
+import { createPptxTextMeasurer, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
-import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
+import {
+  layoutPptxTextBoxLines,
+  type PptxLaidOutLine,
+  type PptxTextMeasurer,
+} from "./pptx-wrap.js";
 
-function scaleAxisSizes(raw: number[] | undefined, count: number, total: number): number[] {
-  if (raw && raw.length >= count) {
-    const slice = raw.slice(0, count).map((v) => Math.max(0, v));
-    const sum = slice.reduce((a, b) => a + b, 0);
-    if (sum > 0) return slice.map((v) => (v / sum) * total);
-  }
-  const even = total / Math.max(1, count);
-  return Array.from({ length: Math.max(1, count) }, () => even);
-}
-
-/** Computes exact column X/width and row Y/height coordinates respecting `a:gridCol` and `a:tr/@h`. */
-export function resolvePptxTableGeometry(table: PptxTable): {
-  colXs: number[];
-  colWs: number[];
-  rowYs: number[];
-  rowHs: number[];
-} {
-  const rowCount = Math.max(1, table.rows.length);
-  const colCount = Math.max(1, ...table.rows.map((r) => r.length), table.colWidths?.length ?? 0);
-  const colWs = scaleAxisSizes(table.colWidths, colCount, table.width);
-  const rowHs = scaleAxisSizes(table.rowHeights, rowCount, table.height);
-  const colXs: number[] = [];
-  let cx = table.x;
-  for (const w of colWs) {
-    colXs.push(cx);
-    cx += w;
-  }
-  const rowYs: number[] = [];
-  let ry = table.y;
-  for (const h of rowHs) {
-    rowYs.push(ry);
-    ry += h;
-  }
-  return { colXs, colWs, rowYs, rowHs };
-}
-
-function sumSpan(sizes: number[], start: number, span: number, fallback: number): number {
-  const end = Math.min(sizes.length, start + Math.max(1, span));
-  let total = 0;
-  for (let i = start; i < end; i++) {
-    total += sizes[i] ?? fallback;
-  }
-  return total;
-}
+export { resolvePptxTableGeometry } from "./pptx-table-geometry.js";
 
 interface PptxTablePalette {
   headerFill: string;
@@ -220,7 +182,10 @@ export function drawPptxTable(
   table: PptxTable,
   fontStack: string,
 ): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(table);
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(
+    table,
+    createPptxTextMeasurer(ctx, fontStack),
+  );
   const palette = resolvePptxTablePalette(table.tableStyleId);
   const useFirstRow = Boolean(table.firstRow);
   const useBandRow = Boolean(table.bandRow);
@@ -293,12 +258,17 @@ function emitCellSpans(
   w: number,
   h: number,
   isHeader: boolean,
-  pushSpan: (text: string, x: number, y: number, w: number, h: number, fontSize: number) => void,
+  measurer: PptxTextMeasurer,
+  pushSpan: (
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fontSize: number,
+    line?: PptxLaidOutLine,
+  ) => void,
 ): void {
-  if (!hasRichPptxTableCell(cell)) {
-    pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
-    return;
-  }
   const hasParas = Boolean(cell.paragraphs && cell.paragraphs.length > 0);
   const fs = hasParas
     ? DEFAULT_PPTX_CELL_FONT_SIZE
@@ -306,8 +276,14 @@ function emitCellSpans(
   const bold = hasParas ? isHeader : (cell.bold ?? isHeader);
   const color = hasParas ? "#0f172a" : (cell.color ?? "#0f172a");
   const box = buildPptxTableCellTextBox(cell, x, y, w, h, fs, bold, color);
-  const measurer = getPptxSpanMeasurer();
-  for (const line of layoutPptxTextBoxLines(box, measurer)) {
+
+  const lines = layoutPptxTextBoxLines(box, measurer);
+  // Preserve the established cell rectangle for plain single-line spans (#1389).
+  if (lines.length <= 1 && !hasRichPptxTableCell(cell)) {
+    pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
+    return;
+  }
+  for (const line of lines) {
     if (!line.text.trim()) continue;
     const r = transformCellLineRect(
       line.x,
@@ -318,7 +294,15 @@ function emitCellSpans(
       y + h / 2,
       cell.vert,
     );
-    pushSpan(line.text, r.x, r.y, r.w, r.h, Math.max(1, ...line.runs.map((run) => run.fontSize)));
+    pushSpan(
+      line.text,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      Math.max(1, ...line.runs.map((run) => run.fontSize)),
+      line,
+    );
   }
 }
 
@@ -334,9 +318,11 @@ export function pushPptxTableSpans(
     fontSize: number,
     row: number,
     column: number,
+    line?: PptxLaidOutLine,
   ) => void,
+  measurer = getPptxSpanMeasurer(),
 ): void {
-  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl);
+  const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl, measurer);
   const useFirstRow = Boolean(tbl.firstRow);
   const useBandRow = Boolean(tbl.bandRow);
   for (let r = 0; r < tbl.rows.length; r++) {
@@ -357,7 +343,8 @@ export function pushPptxTableSpans(
         w,
         h,
         isHeader,
-        (...args) => pushSpan(...args, r, c),
+        measurer,
+        (text, x, y, w, h, size, line) => pushSpan(text, x, y, w, h, size, r, c, line),
       );
     }
   }
