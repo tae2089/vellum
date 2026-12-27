@@ -13,11 +13,16 @@ import {
   decodeTiffPageRgbaWithWasm,
   diffRgbaHeatmapWithWasm,
 } from "../worker/binary-wasm-extra.js";
+import {
+  hasSkippedTiffThumbnailIfd,
+  hasUnsupportedDxfWasmFeatures,
+  isTiffPageSupportedByWasm,
+} from "./binary-wasm-parity.js";
 import type { DxfEntity } from "./dxf-parser.js";
 import type { TiffPageDescriptor } from "./tiff-ifd.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 
-const DXF_COMPLEX_RE = /\b(?:DIMENSION|LEADER|POLYLINE)\b/;
+export { hasSkippedTiffThumbnailIfd, hasUnsupportedDxfWasmFeatures, isTiffPageSupportedByWasm };
 
 export function diffRgbaBuffersWithFallback(
   before: Uint8ClampedArray | Uint8Array,
@@ -67,16 +72,16 @@ export function diffTextLinesWithFallback(
   ).data;
 }
 
-export function decodeTiffPageWithFallback(
+export function decodeTiffPageWithMetadata(
   bytes: Uint8Array,
   desc: TiffPageDescriptor,
   pageIndex: number,
   tsFallback: () => { width: number; height: number; rgba: Uint8ClampedArray },
-): { width: number; height: number; rgba: Uint8ClampedArray } {
-  if (!getBinaryWasmModule() || desc.compression !== 1) {
-    return tsFallback();
+): { width: number; height: number; rgba: Uint8ClampedArray; parserPath: "ts" | "wasm" } {
+  if (!getBinaryWasmModule() || !isTiffPageSupportedByWasm(desc, bytes)) {
+    return { ...tsFallback(), parserPath: "ts" };
   }
-  return runBinaryWithWasmFallback(
+  const routed = runBinaryWithWasmFallback(
     bytes.byteLength,
     (mod) => {
       const raw = decodeTiffPageRgbaWithWasm(bytes, pageIndex, mod);
@@ -89,7 +94,18 @@ export function decodeTiffPageWithFallback(
       return applyTiffOrientationRgba(rgba, decoded.width, decoded.height, desc.orientation);
     },
     tsFallback,
-  ).data;
+  );
+  return { ...routed.data, parserPath: routed.source === "wasm" ? "wasm" : "ts" };
+}
+
+export function decodeTiffPageWithFallback(
+  bytes: Uint8Array,
+  desc: TiffPageDescriptor,
+  pageIndex: number,
+  tsFallback: () => { width: number; height: number; rgba: Uint8ClampedArray },
+): { width: number; height: number; rgba: Uint8ClampedArray } {
+  const { width, height, rgba } = decodeTiffPageWithMetadata(bytes, desc, pageIndex, tsFallback);
+  return { width, height, rgba };
 }
 
 export function applyDicomLut16WithFallback(
@@ -214,14 +230,14 @@ function mapWasmDxfEntity(raw: Record<string, unknown>): DxfEntity | null {
   return null;
 }
 
-export function parseDxfEntitiesWithFallback(
+export function parseDxfEntitiesWithMetadata(
   dxfText: string,
   tsFallback: () => DxfEntity[],
-): DxfEntity[] {
-  if (!getBinaryWasmModule() || DXF_COMPLEX_RE.test(dxfText)) {
-    return tsFallback();
+): { entities: DxfEntity[]; parserPath: "ts" | "wasm" } {
+  if (!getBinaryWasmModule() || hasUnsupportedDxfWasmFeatures(dxfText)) {
+    return { entities: tsFallback(), parserPath: "ts" };
   }
-  return runBinaryWithWasmFallback(
+  const routed = runBinaryWithWasmFallback(
     dxfText.length,
     (mod) => {
       const doc = parseDxfStreamWithWasm(dxfText, mod);
@@ -234,7 +250,15 @@ export function parseDxfEntitiesWithFallback(
       return entities;
     },
     tsFallback,
-  ).data;
+  );
+  return { entities: routed.data, parserPath: routed.source === "wasm" ? "wasm" : "ts" };
+}
+
+export function parseDxfEntitiesWithFallback(
+  dxfText: string,
+  tsFallback: () => DxfEntity[],
+): DxfEntity[] {
+  return parseDxfEntitiesWithMetadata(dxfText, tsFallback).entities;
 }
 
 export function rc4TransformWithWasmFallback(

@@ -1,0 +1,161 @@
+import { decodeXmlEntities } from "../xml-entities.js";
+import { extractSolidFillHex } from "./office-chart-format.js";
+import type { OoxmlChartAxis } from "./office-chart-parser.js";
+import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
+
+function parseBoolTagVal(body: string, tag: string): boolean | undefined {
+  const re = new RegExp(`<${tag}\\b([^>]*)\\/?>`);
+  const match = re.exec(body);
+  if (!match) return undefined;
+  const val = /\bval\s*=\s*["']([^"']+)["']/i.exec(match[1] ?? "")?.[1]?.toLowerCase();
+  if (val === undefined) return true;
+  if (val === "1" || val === "true") return true;
+  if (val === "0" || val === "false") return false;
+  return undefined;
+}
+
+/** Extracts direct `<c:spPr>` fill/line color hex from a series or data point XML block. */
+export function extractDirectSpPrColor(xml: string, preferLine: boolean): string | undefined {
+  const direct = matchBalancedTags(xml, ["c:spPr", "c:dPt", "c:marker", "c:dLbls"]).find(
+    (n) => n.tag === "c:spPr",
+  );
+  if (!direct) return undefined;
+  const lineFill = matchBalancedTags(direct.body, ["a:ln"])[0]?.body;
+  const solidBlocks = matchBalancedTags(direct.body, ["a:solidFill", "a:ln"]).filter(
+    (n) => n.tag === "a:solidFill",
+  );
+  const fillHex = solidBlocks[0] ? extractSolidFillHex(solidBlocks[0].body) : undefined;
+  const lineHex = lineFill ? extractSolidFillHex(lineFill) : undefined;
+  return preferLine ? (lineHex ?? fillHex) : (fillHex ?? lineHex);
+}
+
+/** Extracts `<c:dPt>` per-point fill colors keyed by validated point index (#1600). */
+export function parseSeriesPointColors(
+  serXml: string,
+  validateIndex: (attrs: string, fallbackIdx: number) => number,
+): Record<number, string> | undefined {
+  const dPts = matchBalancedTags(serXml, ["c:dPt"]);
+  if (dPts.length === 0) return undefined;
+  const colors: Record<number, string> = {};
+  let found = false;
+  for (let i = 0; i < dPts.length; i++) {
+    const pt = dPts[i];
+    if (!pt) continue;
+    const idxNodeAttrs = /<c:idx\b([^>]*)\/?>/.exec(pt.body)?.[1] ?? "";
+    const idxVal = /\bval\s*=\s*["']([^"']+)["']/.exec(idxNodeAttrs)?.[1];
+    const idx = validateIndex(idxVal !== undefined ? `idx="${idxVal}"` : "", i);
+    const color = extractDirectSpPrColor(pt.body, false);
+    if (color) {
+      colors[idx] = color;
+      found = true;
+    }
+  }
+  return found ? colors : undefined;
+}
+
+/** Extracts `showVal` from a `<c:dLbls>` block (respecting `<c:delete val="1"/>`). */
+export function parseShowValFlag(xml: string, directChild: boolean): boolean | undefined {
+  const node = directChild
+    ? matchBalancedTags(xml, ["c:dLbls", "c:ser"]).find((n) => n.tag === "c:dLbls")
+    : matchBalancedTags(xml, ["c:dLbls"])[0];
+  if (!node) return undefined;
+  if (parseBoolTagVal(node.body, "c:delete") === true) return false;
+  return parseBoolTagVal(node.body, "c:showVal");
+}
+
+/** Extracts `<c:formatCode>` from a series `c:val` or `c:cat` block. */
+export function extractFormatCode(block: string | undefined): string | undefined {
+  if (!block) return undefined;
+  const raw = extractAllTagBodies(block, "c:formatCode")[0]?.trim();
+  if (!raw || raw.toLowerCase() === "general") return undefined;
+  return decodeXmlEntities(raw);
+}
+
+function parseSingleAxis(body: string): OoxmlChartAxis {
+  const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body;
+  const minRaw = scaling
+    ? /<c:min\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1]
+    : undefined;
+  const maxRaw = scaling
+    ? /<c:max\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1]
+    : undefined;
+  const min = minRaw !== undefined ? Number.parseFloat(minRaw) : undefined;
+  const max = maxRaw !== undefined ? Number.parseFloat(maxRaw) : undefined;
+  const titleNode = matchBalancedTags(body, ["c:title"])[0];
+  const titleText = titleNode
+    ? extractAllTagBodies(titleNode.body, "a:t").join("").trim() ||
+      extractAllTagBodies(titleNode.body, "c:v").join("").trim()
+    : "";
+  const numFmtRaw = /<c:numFmt\b[^>]*\bformatCode\s*=\s*["']([^"']+)["']/i.exec(body)?.[1];
+  const numFmt =
+    numFmtRaw && numFmtRaw.trim().toLowerCase() !== "general"
+      ? decodeXmlEntities(numFmtRaw.trim())
+      : undefined;
+  return {
+    ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
+    ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
+    ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
+    ...(numFmt ? { numFmt } : {}),
+  };
+}
+
+function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
+  return Boolean(
+    ax &&
+      (ax.min !== undefined ||
+        ax.max !== undefined ||
+        ax.title !== undefined ||
+        ax.numFmt !== undefined),
+  );
+}
+
+/** Parses category/date axis and primary/secondary value axis metadata from `c:plotArea`. */
+export function parseChartAxesMeta(
+  plotArea: string,
+  secondaryValAxIds: ReadonlySet<string>,
+): {
+  catAxis?: OoxmlChartAxis;
+  valAxis?: OoxmlChartAxis;
+  secondaryValAxis?: OoxmlChartAxis;
+} {
+  const catNode = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
+  const catAxis = catNode ? parseSingleAxis(catNode.body) : undefined;
+  let valAxis: OoxmlChartAxis | undefined;
+  let secondaryValAxis: OoxmlChartAxis | undefined;
+  for (const axNode of matchBalancedTags(plotArea, ["c:valAx"])) {
+    const id = /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(axNode.body)?.[1];
+    const parsed = parseSingleAxis(axNode.body);
+    if (id && secondaryValAxIds.has(id)) {
+      if (!secondaryValAxis) secondaryValAxis = parsed;
+    } else if (!valAxis) {
+      valAxis = parsed;
+    }
+  }
+  return {
+    ...(hasAxisMeta(catAxis) ? { catAxis } : {}),
+    ...(hasAxisMeta(valAxis) ? { valAxis } : {}),
+    ...(hasAxisMeta(secondaryValAxis) ? { secondaryValAxis } : {}),
+  };
+}
+
+/**
+ * Parses legend visibility and position from `<c:chart>`.
+ * Bare plot snippets without `<c:chart>` return `{}` (backward-compatible default: shown).
+ * Charts WITH `<c:chart>` and no `<c:legend>` (or `<c:delete val="1"/>`) return `showLegend: false`.
+ */
+export function parseLegendMeta(xml: string): { showLegend?: boolean; legendPos?: string } {
+  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
+  if (!chartNode) return {};
+  const legendNode = matchBalancedTags(chartNode.body, ["c:legend", "c:plotArea", "c:title"]).find(
+    (n) => n.tag === "c:legend",
+  );
+  if (!legendNode) return { showLegend: false };
+  if (parseBoolTagVal(legendNode.body, "c:delete") === true) return { showLegend: false };
+  const pos = /<c:legendPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/i.exec(legendNode.body)?.[1];
+  return pos ? { legendPos: pos } : {};
+}
+
+/** Parses optional `<c:date1904>` epoch flag from `<c:chartSpace>`. */
+export function parseDate1904Flag(xml: string): boolean {
+  return parseBoolTagVal(xml, "c:date1904") === true;
+}

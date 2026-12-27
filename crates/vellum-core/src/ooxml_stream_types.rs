@@ -100,3 +100,34 @@ pub(crate) fn parse_emu_pt(attrs_raw: &str, name: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && *v > 0.0)
         .map(|emu| (emu / 12_700.0 * 100.0).round() / 100.0)
 }
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) enum TextPos {
+    #[default]
+    Outside,
+    InParagraph,
+    InRun,
+    InText,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) enum TablePos {
+    #[default]
+    Outside,
+    InRow,
+    InCell,
+}
+
+pub(crate) fn empty_paragraph_block() -> DocxStreamBlock {
+    DocxStreamBlock::Paragraph {
+        runs: Vec::new(),
+        heading_level: None,
+        align: "left".to_string(),
+        image_refs: Vec::new(),
+        image_sizes: Vec::new(),
+        indent_left: None,
+        first_line_indent: None,
+        space_before: None,
+        space_after: None,
+    }
+}
