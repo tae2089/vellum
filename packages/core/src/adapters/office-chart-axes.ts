@@ -38,6 +38,9 @@ export interface AxisDrawOptions {
   bounds?: { x: number; y: number; width: number; height: number };
   hasLegend?: boolean;
   catLayout?: CategoryLabelLayout;
+  hideCategoryLabels?: boolean;
+  hideValueLabels?: boolean;
+  hideSecondaryValueLabels?: boolean;
 }
 
 export function isStackedGrouping(grouping: string | undefined): boolean {
@@ -211,18 +214,24 @@ export function drawVerticalAxes(
   const pMid = (primaryRange.maxVal + primaryRange.minVal) / 2;
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
-  ctx.textAlign = "right";
-  ctx.fillText(
-    formatAxisTick(primaryRange.maxVal, percentStacked, options?.valFmt, pStep),
-    x - 4,
-    y + 6,
-  );
-  ctx.fillText(formatAxisTick(pMid, percentStacked, options?.valFmt, pStep), x - 4, y + h / 2 + 3);
-  ctx.fillText(
-    formatAxisTick(primaryRange.minVal, percentStacked, options?.valFmt, pStep),
-    x - 4,
-    y + h,
-  );
+  if (!options?.hideValueLabels) {
+    ctx.textAlign = "right";
+    ctx.fillText(
+      formatAxisTick(primaryRange.maxVal, percentStacked, options?.valFmt, pStep),
+      x - 4,
+      y + 6,
+    );
+    ctx.fillText(
+      formatAxisTick(pMid, percentStacked, options?.valFmt, pStep),
+      x - 4,
+      y + h / 2 + 3,
+    );
+    ctx.fillText(
+      formatAxisTick(primaryRange.minVal, percentStacked, options?.valFmt, pStep),
+      x - 4,
+      y + h,
+    );
+  }
 
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
@@ -236,7 +245,7 @@ export function drawVerticalAxes(
   }
   ctx.stroke();
 
-  if (secondaryRange) {
+  if (secondaryRange && !options?.hideSecondaryValueLabels) {
     const sStep = (secondaryRange.maxVal - secondaryRange.minVal) / 2;
     const sMid = (secondaryRange.maxVal + secondaryRange.minVal) / 2;
     ctx.textAlign = "left";
@@ -253,7 +262,7 @@ export function drawVerticalAxes(
     );
   }
 
-  if (cats.length > 0) {
+  if (cats.length > 0 && !options?.hideCategoryLabels) {
     const layout =
       options?.catLayout ??
       planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx);
@@ -284,16 +293,22 @@ export function drawHorizontalAxes(
   const mid = (range.maxVal + range.minVal) / 2;
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.fillText(formatAxisTick(range.minVal, percentStacked, options?.valFmt, step), x, y + h + 11);
-  ctx.fillText(formatAxisTick(mid, percentStacked, options?.valFmt, step), x + w / 2, y + h + 11);
-  ctx.fillText(
-    formatAxisTick(range.maxVal, percentStacked, options?.valFmt, step),
-    x + w,
-    y + h + 11,
-  );
+  if (!options?.hideValueLabels) {
+    ctx.textAlign = "center";
+    ctx.fillText(
+      formatAxisTick(range.minVal, percentStacked, options?.valFmt, step),
+      x,
+      y + h + 11,
+    );
+    ctx.fillText(formatAxisTick(mid, percentStacked, options?.valFmt, step), x + w / 2, y + h + 11);
+    ctx.fillText(
+      formatAxisTick(range.maxVal, percentStacked, options?.valFmt, step),
+      x + w,
+      y + h + 11,
+    );
+  }
 
-  if (cats.length > 0) {
+  if (cats.length > 0 && !options?.hideCategoryLabels) {
     ctx.textAlign = "right";
     const catStep = h / cats.length;
     const maxW = Math.max(18, x - (options?.bounds?.x ?? 0) - 8);

@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { type Annotation, enMessages, koMessages } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
+import { targets } from "../../../tests/hosts/targets.mjs";
 import { renderAnnotationReviewPanel } from "../src/components/annotation-review-panel.js";
 import { DEFAULT_FILE_ACCEPT } from "../src/components/viewer-toolbar.js";
 
@@ -78,9 +79,10 @@ describe("viewer UI feedback", () => {
 
   it("gives every host page a mobile viewport (#2463)", () => {
     const hosts = new URL("../../../tests/hosts/", import.meta.url);
-    const pages = readdirSync(hosts, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .flatMap(({ name }) => [`${name}/index.html`, `${name}/workspace.html`]);
+    const pages = targets.flatMap((name: string) => [
+      `${name}/index.html`,
+      `${name}/workspace.html`,
+    ]);
     expect(pages.length).toBeGreaterThan(0);
     const missing = pages.filter(
       (page) =>
