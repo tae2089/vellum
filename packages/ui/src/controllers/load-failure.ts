@@ -51,8 +51,9 @@ export function loadFailureReason(
   err: unknown,
 ): Pick<LoadFailure, "code" | "tooLarge" | "incompleteDicomPixels"> {
   const { code, details } = toVellumError(err);
+  const overLimit = code === "DOCUMENT_OPEN_FAILED" && typeof details?.limit === "number";
   return {
-    code,
+    code: overLimit ? "OFFICE_FALLBACK_LIMIT" : code,
     incompleteDicomPixels:
       code === "DOCUMENT_OPEN_FAILED" && details?.reason === "DICOM_PIXELS_INCOMPLETE",
     tooLarge: code === "FETCH_FAILED" && typeof details?.maxDocumentBytes === "number",

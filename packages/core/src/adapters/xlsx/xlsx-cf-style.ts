@@ -11,6 +11,7 @@ export function conditionalCell(
   if (!cell || !style) return cell;
   const { bgColor, textColor, dataBar, borders, numFmt, ...font } = style;
   const result = { ...cell, ...font };
+  if (dataBar?.hideValue) return { ...result, value: "", runs: undefined };
   if (!numFmt) return result;
   const { id, code } = numFmt;
   const formats = new Map<number, string>();
