@@ -11,13 +11,27 @@ import { appendFlattenedText } from "./pdfium-flatten-text.js";
 import { extractPageFormFields } from "./pdfium-forms.js";
 import { collectPageObjects } from "./pdfium-page-objects.js";
 
-export function readFlattenFields(pdfium: ExtendedAnnotPdfiumModule, doc: number, info: PageInfo) {
+export function readFlattenFields(
+  pdfium: ExtendedAnnotPdfiumModule,
+  doc: number,
+  info: PageInfo,
+  bytes?: Uint8Array,
+) {
   if (!pdfium._FPDFDOC_InitFormFillEnvironment || !pdfium._FPDFAnnot_GetFormFieldType) return [];
-  return extractPageFormFields(pdfium, doc, info.pageIndex, info.width, info.height).filter(
-    (field) =>
+  const fields = extractPageFormFields(pdfium, doc, info.pageIndex, info.width, info.height, bytes);
+  const result: typeof fields = [];
+  for (const field of fields) {
+    if (field.type === "select" && !field.multiple) {
+      const option = field.optionItems?.find((item) => item.value === field.value);
+      if (option && option.label !== field.value)
+        result.push({ ...field, type: "text", value: option.label });
+    } else if (
       field.type === "checkbox" ||
-      (field.type === "text" && !field.password && /[\u0080-\uffff]/.test(field.value)),
-  );
+      (field.type === "text" && !field.password && /[\u0080-\uffff]/.test(field.value))
+    )
+      result.push(field);
+  }
+  return result;
 }
 
 // PDFium can flatten the widget background without drawing its checked appearance.
@@ -79,8 +93,8 @@ export function drawFlattenFields(
 }
 
 // Clear only the temporary widget appearance before indices change. Avoid
-// drawing a second Latin-only copy behind the worker's Unicode rendering.
-export function clearUnicodeAppearances(
+// drawing an export code or Latin-only copy behind the replacement text.
+export function clearRedrawnTextAppearances(
   pdfium: ExtendedAnnotPdfiumModule,
   page: number,
   fields: ReturnType<typeof readFlattenFields>,
