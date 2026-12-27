@@ -292,6 +292,7 @@ async function loadWorkbookSheets(
       parsed.sheet.cells,
       budget,
     );
+    if (styles.tableStyles) parsed.sheet.tableStyles = styles.tableStyles;
     await applyWorkbookSheetExtras(
       bytes,
       entries,

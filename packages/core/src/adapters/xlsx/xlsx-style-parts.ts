@@ -94,17 +94,21 @@ export function parseBorderEntry(
   const bottom = parseBorderSide(body, "bottom", themeSlots, indexedColors);
   const left = parseBorderSide(body, "left", themeSlots, indexedColors);
   const diagonal = parseBorderSide(body, "diagonal", themeSlots, indexedColors);
+  const horizontal = parseBorderSide(body, "horizontal", themeSlots, indexedColors);
+  const vertical = parseBorderSide(body, "vertical", themeSlots, indexedColors);
   const diagUpRaw = getXmlAttr(borderHeader, "diagonalUp")?.toLowerCase();
   const diagDownRaw = getXmlAttr(borderHeader, "diagonalDown")?.toLowerCase();
   const diagonalUp = diagUpRaw === "1" || diagUpRaw === "true";
   const diagonalDown = diagDownRaw === "1" || diagDownRaw === "true";
-  if (!top && !right && !bottom && !left && !diagonal) return undefined;
+  if (![top, right, bottom, left, diagonal, horizontal, vertical].some(Boolean)) return undefined;
   return {
     ...(top ? { top } : {}),
     ...(right ? { right } : {}),
     ...(bottom ? { bottom } : {}),
     ...(left ? { left } : {}),
     ...(diagonal ? { diagonal } : {}),
+    ...(horizontal ? { horizontal } : {}),
+    ...(vertical ? { vertical } : {}),
     ...(diagonalUp ? { diagonalUp: true } : {}),
     ...(diagonalDown ? { diagonalDown: true } : {}),
   };

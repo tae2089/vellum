@@ -14,10 +14,12 @@ import {
   parseFillEntry,
   parseFontEntry,
 } from "./xlsx-style-parts.js";
+import { parseTableStyleCatalog } from "./xlsx-table-styles.js";
 import type {
   XlsxCellBorders,
   XlsxDxfStyle,
   XlsxGradientFill,
+  XlsxTableStyleCatalog,
   XlsxUnderline,
 } from "./xlsx-types.js";
 
@@ -46,6 +48,7 @@ export interface XlsxParsedStyles {
   xfs: XlsxStyleInfo[];
   customFormats: Map<number, string>;
   dxfs?: XlsxDxfStyle[];
+  tableStyles?: XlsxTableStyleCatalog;
   themeSlots?: string[];
   indexedColors?: string[];
   rejectedNumFmtCount?: number;
@@ -242,6 +245,7 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
     customFormats,
     themeSlots,
     indexedColors,
+    tableStyles: parseTableStyleCatalog(xml, dxfs, xfs[0]?.color),
     ...styleMeta,
     ...(dxfs.length > 0 ? { dxfs } : {}),
   };
