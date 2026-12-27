@@ -65,6 +65,7 @@ interface WrapLineState {
   firstMax: number;
   restMax: number;
   curJoinBefore: "\n" | " " | "";
+  trailingBreakFont?: number;
   lineSpacing?: DocxLineSpacing;
 }
 
@@ -72,14 +73,15 @@ function currentSafeMax(st: WrapLineState): number {
   return st.lines.length === 0 ? st.firstMax : st.restMax;
 }
 
-function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
-  if (st.curRuns.length === 0) return;
+function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: number): void {
+  if (st.curRuns.length === 0 && emptyFont === undefined) return;
+  const font = st.curRuns.length > 0 ? st.curMaxFont : (emptyFont ?? st.curMaxFont);
   st.lines.push({
     runs: st.curRuns,
     width: st.curX,
     height: st.curRuns.reduce(
       (h, r) => Math.max(h, inlineHeight(r)),
-      computeDocxLineHeight(st.curMaxFont, st.lineSpacing) + rubyExtra(st.curRuns),
+      computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
     ),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
@@ -92,6 +94,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
 
 function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
+  st.trailingBreakFont = undefined;
   const last = st.curRuns.at(-1);
   if (
     last &&
@@ -138,17 +141,8 @@ function breakOversizedToken(st: WrapLineState, token: string, run: DocxRun): vo
 
 function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void {
   if (token === "\n") {
-    if (st.curRuns.length > 0) flushWrapLine(st, true);
-    else {
-      st.lines.push({
-        runs: [],
-        width: 0,
-        height: run.style.fontSize * 1.45,
-        explicitBreak: true,
-        joinBefore: st.curJoinBefore,
-      });
-      st.curJoinBefore = "\n";
-    }
+    flushWrapLine(st, true, run.style.fontSize);
+    st.trailingBreakFont = run.style.fontSize;
     return;
   }
   const tokenW = estimateTextWidth(token, run.style);
@@ -212,6 +206,7 @@ export function wrapRuns(
       processWrapToken(st, token, run);
     }
   }
-  flushWrapLine(st, true);
+  // A terminal manual break starts a line for the paragraph mark, even without text.
+  flushWrapLine(st, true, st.trailingBreakFont);
   return st.lines;
 }
