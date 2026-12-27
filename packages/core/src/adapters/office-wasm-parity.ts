@@ -96,6 +96,7 @@ function hasMultiParagraphDocxCell(tableSlice: string): boolean {
  */
 export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = false): boolean {
   if (/<w:(?:bidi|bidiVisual)\b/i.test(bodyXml)) return true;
+  if (bodyXml.includes("<w:bookmarkStart")) return true;
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
   if (hasRichDocxTableContent(bodyXml)) return true;

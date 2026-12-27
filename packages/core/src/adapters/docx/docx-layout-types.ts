@@ -96,6 +96,7 @@ export interface DocxLayoutPage {
   spans: TextSpan[];
   /** Serializable run styles for partial search matches across the layout worker boundary. */
   searchStyles?: Map<TextSpan["rect"], DocxRunStyle>;
+  bookmarks?: Map<string, TextSpan["rect"]>;
   links: PageLink[];
   fullText: string;
 }
