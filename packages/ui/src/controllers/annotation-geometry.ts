@@ -125,3 +125,10 @@ export function markupLine(type: "underline" | "strikeOut", rotation: Rotation, 
   const offset = type === "strikeOut" ? 0.5 : rotation === 90 || rotation === 180 ? 0 : 1;
   return { vertical, offset, thickness: 2 * scale };
 }
+
+// Annotation rectangles already account for PDF /Rotate. The bitmap itself
+// remains in PDF user space until it is painted on screen or on paper.
+export function signatureRotation(view: Rotation, page: Rotation = 0) {
+  const angle = (view + page) % 360;
+  return { angle, swapped: angle === 90 || angle === 270 };
+}

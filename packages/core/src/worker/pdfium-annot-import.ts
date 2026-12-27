@@ -120,6 +120,7 @@ export function resolveAnnotColor(
 }
 
 export type ImportedPdfAnnotationEntry = {
+  renderedSignature?: boolean;
   id: string;
   hasNm: boolean;
   pageIndex: number;

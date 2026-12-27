@@ -128,10 +128,13 @@ export const annotationStyles = css`
   }
 
   .annot-signature {
+    container-type: size;
     display: flex;
     align-items: center;
     justify-content: center;
   }
+
+  .annot-signature > img { flex: none; object-fit: fill; }
 
   .annot-signature-img {
     width: 100%;

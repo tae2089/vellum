@@ -2,6 +2,7 @@ import {
   type Annotation,
   type AnnotationColor,
   type AnnotationPoint,
+  hasRenderedSignature,
   isSafeAnnotationImageDataUrl,
   layoutFreeText,
   type Rotation,
@@ -17,7 +18,11 @@ import {
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
-import { draftInkWidth, markupLine } from "../controllers/annotation-geometry.js";
+import {
+  draftInkWidth,
+  markupLine,
+  signatureRotation,
+} from "../controllers/annotation-geometry.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
   editByClick,
@@ -31,6 +36,7 @@ import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
   pageIndex: number;
+  pageRotation?: Rotation;
   pageWidth: number;
   pageHeight: number;
   annotations: Annotation[];
@@ -109,6 +115,16 @@ function renderInk(
       })}
     </svg>
   `;
+}
+
+function signatureImageStyle(annot: Annotation, props: AnnotationLayerProps) {
+  const { angle, swapped } = signatureRotation(props.rotation, props.pageRotation);
+  return {
+    visibility: hasRenderedSignature(annot) ? "hidden" : undefined,
+    width: swapped ? "100cqh" : undefined,
+    height: swapped ? "100cqw" : undefined,
+    transform: `rotate(${angle}deg)`,
+  };
 }
 
 function renderAnnotationItem(
@@ -252,7 +268,7 @@ function renderAnnotationItem(
             src=${annot.kind.imageDataUrl}
             alt="Signature"
             draggable="false"
-            ${elementStyle({ transform: `rotate(${rotation}deg)` })}
+            ${elementStyle(signatureImageStyle(annot, props))}
           />
         </div>
       `;

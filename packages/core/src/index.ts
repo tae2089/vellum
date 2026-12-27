@@ -37,10 +37,7 @@ export {
   type TiffPageData,
 } from "./adapters/tiff-adapter.js";
 export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
-export {
-  isSafeAnnotationImageDataUrl,
-  MAX_ANNOTATION_IMAGE_DATA_URL_LEN,
-} from "./annotation-image.js";
+export * from "./annotation-image.js";
 export { resolveStrokeWidthPt } from "./annotation-stroke.js";
 export { layoutFreeText } from "./annotation-text-layout.js";
 export type {
@@ -282,6 +279,7 @@ export {
   type SearchablePdfOptions,
   type WasmOcrRuntime,
 } from "./searchable-pdf.js";
+export { hasRenderedSignature } from "./signature-appearance.js";
 export {
   appendPadesLtvDssIncrement,
   enrichSignatureReportWithLtv,
