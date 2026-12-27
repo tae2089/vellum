@@ -13,6 +13,8 @@ test("open tabs keep separate unsubmitted replies for identical documents #2377"
   await button(p, "+ Tab").click();
   await expect(p.locator(".empty-state")).toBeVisible();
   await p.locator("#file-picker").setInputFiles(file);
+  await expect(button(p, "Page 1")).toBeVisible();
+  await comments(p);
   await expect(draft).toHaveValue("");
   await draft.fill("Second tab draft");
   await tabs.first().click();
