@@ -14,6 +14,7 @@ import {
 } from "./pdfium-annot-objects.js";
 import { finalizeSavedReplyLinks } from "./pdfium-annot-reply-save.js";
 import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
+import { drawFlattenFields, readFlattenFields } from "./pdfium-flatten-fields.js";
 import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -248,6 +249,7 @@ function applyPageExport(
   const exportableAnnots = pageAnnots.filter((a) => a.kind.type !== "redact");
   const shouldRemoveReplaced = hasReplacedOnPage(replacedAnnotations, pageInfo.pageIndex);
   if (exportableAnnots.length === 0 && !flatten && !shouldRemoveReplaced) return;
+  const fields = flatten ? readFlattenFields(pdfium, tempDoc, pageInfo) : [];
   const page = pdfium._FPDF_LoadPage(tempDoc, pageInfo.pageIndex);
   if (!page) {
     throw new VellumError(
@@ -262,6 +264,7 @@ function applyPageExport(
     if (exportableAnnots.length === 0 && !flatten && removed === 0) return;
     if (flatten) {
       pdfium._FPDFPage_Flatten(page, FLAT_NORMALDISPLAY);
+      drawFlattenFields(pdfium, page, pageInfo, fields);
       for (const annot of exportableAnnots) {
         mapSubtype(annot.kind.type);
         for (const obj of createTrackedAnnotationObjects(
