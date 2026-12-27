@@ -80,13 +80,13 @@ export class VellumWorkspaceElement extends WorkspaceApi {
 
   @state() private closingSplit = false;
   @state() private session = 0;
+  private masks = { primary: false, secondary: false };
   private readonly reset = new WorkspaceReset(
     this.ws,
     { primary: this.primary, secondary: this.secondary },
     (name) => this.getViewerElement(name),
     this.tabSources,
   );
-
   private layoutObserver?: ResizeObserver;
   connectedCallback(): void {
     super.connectedCallback();
@@ -115,6 +115,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
   protected async implResetWorkspace(options: WorkspaceResetOptions = {}): Promise<boolean> {
     const cleared = await this.reset.run(options, () => {
       this.session++;
+      this.masks = { primary: false, secondary: false };
       this.ws.reset();
       this.primary.reset(this.ws.activeTabId);
       this.secondary.reset("");
@@ -161,7 +162,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       const tab = this.ws.getTab(nextTabId);
       const viewer = this.getViewerElement("primary");
       if (!tab || !viewer || !current()) return;
-      await this.primary.restore(viewer, null, tab, nextTabId, this.tabSources, current, true);
+      const sources = this.tabSources;
+      await this.primary.restore(viewer, null, tab, nextTabId, sources, current, true, this.theme);
     });
   }
   protected implAddTab(title?: string, src = ""): WorkspaceTab {
@@ -273,6 +275,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
+    const viewer = event.currentTarget as VellumViewerElement;
+    if (this.ws.updateFileTitle(viewer.getLastLoadedSource())) this.requestUpdate();
     this.tabSources.delete(this.ws.activeTabId);
     this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
@@ -299,6 +303,17 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const session = this.session;
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
+    const primaryLoad = (event: Event) => {
+      if (session !== this.session) return;
+      this.onPrimaryLoad(event);
+      fitLoadedPane(event.currentTarget as VellumViewerElement);
+    };
+    const secondaryLoad = (event: Event) => {
+      if (session !== this.session || !secondaryTab) return;
+      const pane = event.currentTarget as VellumViewerElement;
+      this.secondary.onLoad(pane, secondaryTab.id);
+      fitLoadedPane(pane);
+    };
     const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;
     return html`
@@ -349,11 +364,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
               ? html`<div class="pane-header"><span>${ui.workspacePrimary}: ${primaryTab ? this.getDisplayTitle(primaryTab) : ""}</span></div>`
               : nothing
           }
-          ${renderWorkspaceViewer(this, "primary", (event) => {
-            if (session !== this.session) return;
-            this.onPrimaryLoad(event);
-            fitLoadedPane(event.currentTarget as VellumViewerElement);
-          })}
+          ${renderWorkspaceViewer(this, "primary", primaryLoad, this.masks)}
         </div>
 
         ${
@@ -376,12 +387,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
                       )}
                     </select>
                   </div>
-                  ${renderWorkspaceViewer(this, "secondary", (event) => {
-                    if (session !== this.session || !secondaryTab) return;
-                    const pane = event.currentTarget as VellumViewerElement;
-                    this.secondary.onLoad(pane, secondaryTab.id);
-                    fitLoadedPane(pane);
-                  })}
+                  ${renderWorkspaceViewer(this, "secondary", secondaryLoad, this.masks)}
                 </div>
               `
             : nothing

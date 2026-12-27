@@ -7,6 +7,7 @@ import {
   type WebFontLoader,
 } from "../fonts/font-loader.js";
 import { FontScope } from "../fonts/font-scope.js";
+import { assertSaveEncryptionSupported } from "../save-options.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -15,6 +16,7 @@ import type {
   PageInfo,
   PageTextContent,
   RenderOptions,
+  SaveDocumentOptions,
   SearchOptions,
   SearchResult,
 } from "../types.js";
@@ -278,7 +280,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     return convertHwpPagesToPdfBytes(pdfPages);
   }
 
-  async saveDocument(): Promise<Uint8Array> {
+  async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
+    assertSaveEncryptionSupported(options);
     const res = await this.exportDocument({ format: "hwpx" });
     return res.bytes;
   }

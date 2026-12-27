@@ -31,6 +31,7 @@ import { bakeAnnotationsAndSaveWithReport } from "./pdfium-annot-export.js";
 import {
   getImportedPdfAnnotations,
   markImportedAnnotPagesChanged,
+  renderedSignatureIds,
   syncLivePdfAnnotationsRemoved,
 } from "./pdfium-annot-sync.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
@@ -252,6 +253,7 @@ export function handleAnnotationWorkerRequest(
   switch (request.type) {
     case "listAnnotations":
       return {
+        ...renderedSignatureIds(storeHandle),
         id: request.id,
         ok: true,
         type: "listAnnotations",

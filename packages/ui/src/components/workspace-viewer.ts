@@ -6,6 +6,7 @@ export function renderWorkspaceViewer(
   host: VellumWorkspaceElement,
   pane: "primary" | "secondary",
   onLoad: (event: Event) => void,
+  masks: Record<"primary" | "secondary", boolean> = { primary: false, secondary: false },
 ) {
   return html`
     <vellum-viewer
@@ -32,6 +33,10 @@ export function renderWorkspaceViewer(
       .disableTextSelection=${host.disableTextSelection}
       .disableContextMenu=${host.disableContextMenu}
       .keepSelectedTool=${host.keepSelectedTool}
+      .maskAuthors=${masks[pane]}
+      @mask-authors-change=${(event: CustomEvent<{ maskAuthors: boolean }>) => {
+        masks[pane] = event.detail.maskAuthors;
+      }}
       @document-load=${onLoad}
     ></vellum-viewer>
   `;

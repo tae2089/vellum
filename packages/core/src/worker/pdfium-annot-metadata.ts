@@ -58,6 +58,9 @@ export function writeAnnotationMetadata(
     setAnnotString(pdfium, annot, "VellumImage", kind.imageDataUrl);
   }
   if (annotation.id) setAnnotString(pdfium, annot, "NM", annotation.id);
+  // An ISO /IRT link needs an indirect object. Keep the id as well so
+  // detached replies can survive extraction and a subsequent PDF save.
+  if (annotation.inReplyTo) setAnnotString(pdfium, annot, "VellumInReplyTo", annotation.inReplyTo);
   if (annotation.author) setAnnotString(pdfium, annot, "T", annotation.author);
   if (annotation.createdAt?.trim()) {
     const pdfDate = toPdfDateString(annotation.createdAt);

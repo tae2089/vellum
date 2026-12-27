@@ -9,6 +9,7 @@ import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import type { FormFieldDraft } from "../form-builder.js";
 import type { PdfAConvertOptions } from "../pdfa-converter.js";
+import { markRenderedSignatures } from "../signature-appearance.js";
 import type {
   DocumentInfo,
   FormField,
@@ -159,7 +160,9 @@ export async function sendListAnnotations(
   order?: "workspace",
 ): Promise<Annotation[]> {
   const res = await send({ type: "listAnnotations", ...(order && { order }) });
-  return res.type === "listAnnotations" ? res.annotations : [];
+  if (res.type !== "listAnnotations") return [];
+  markRenderedSignatures(res.annotations, res.renderedSignatureIds);
+  return res.annotations;
 }
 export async function sendUndo(send: WorkerSendFn) {
   const res = await send({ type: "undo" });

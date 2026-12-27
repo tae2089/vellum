@@ -225,6 +225,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
               .layerLimitExceeded=${props.pdfLayerLimitExceeded ?? false}
               .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}
               .attachments=${props.pdfAttachments ?? []}
+              .encryptionAvailable=${doc?.mimeType === "application/pdf" && !viewerState?.loading}
               .encryptStatus=${props.encryptStatus ?? ""}
               .encryptError=${props.encryptError ?? ""}
               @layer-toggle=${(e: CustomEvent<{ id: string; visible: boolean }>) =>

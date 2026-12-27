@@ -10,6 +10,7 @@ function narrow(viewer: VellumViewerElement): boolean {
 
 function fit(viewer: VellumViewerElement): void {
   if (!narrow(viewer) || !viewer.clientWidth) return;
+  viewer.sidebarOpen = false;
   const state = viewer.viewerState;
   const page = state?.document?.pages[state.currentPage - 1];
   if (!page || !state) return;
@@ -34,8 +35,6 @@ export function observeWorkspaceWidth(host: HTMLElement): ResizeObserver | undef
     if (!entry || width === entry.contentRect.width) return;
     width = entry.contentRect.width;
     for (const pane of host.shadowRoot?.querySelectorAll("vellum-viewer") ?? []) {
-      if (!narrow(pane)) continue;
-      pane.sidebarOpen = false;
       fit(pane);
     }
   });

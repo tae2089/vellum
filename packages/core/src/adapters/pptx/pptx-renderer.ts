@@ -3,6 +3,7 @@ import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { resolvePatternFillStyle } from "./pptx-color-utils.js";
 import { drawConnectorPath } from "./pptx-connector.js";
 import { traceCustomPath } from "./pptx-custom-geom.js";
@@ -15,6 +16,7 @@ import {
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
 import { drawPptxTable, pushPptxTableSpans } from "./pptx-table-render.js";
+import { measurePptxRunText } from "./pptx-text-layout.js";
 import {
   drawPptxBoxTextLines,
   emitPptxTextWarnings,
@@ -28,7 +30,7 @@ import type {
   PptxSlide,
   PptxTextBox,
 } from "./pptx-types.js";
-import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
+import { layoutPptxTextBoxLines, type PptxLaidOutLine } from "./pptx-wrap.js";
 
 function paintShapeFill(
   ctx: CanvasRenderingContext2D,
@@ -135,6 +137,24 @@ function drawTextBox(
   );
 }
 
+function lineSearchOffsets(
+  line: PptxLaidOutLine,
+  span: TextSpan,
+  measurer: ReturnType<typeof getPptxSpanMeasurer>,
+) {
+  const offsets = [0];
+  let x = 0;
+  for (const run of line.runs) {
+    const size = run.baseline ? run.fontSize * 0.65 : run.fontSize;
+    const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, run, measurer));
+    if (xs.length !== run.text.length + 1) return [];
+    for (let i = 1; i < xs.length; i++) offsets.push((x + xs[i] * run.width) / line.width);
+    x += run.width;
+  }
+  const start = line.text.length - line.text.trimStart().length;
+  return offsets.slice(start, start + span.text.length + 1);
+}
+
 export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
@@ -159,19 +179,21 @@ export function buildPptxSlideSpans(
     const sep = fullText && !noJoinSpace ? " " : "";
     const charStart = fullText.length + sep.length;
     fullText = `${fullText}${sep}${clean}`;
-    spans.push({
+    const span = {
       text: clean,
       rect: { left: x / slideW, top: y / slideH, width: w / slideW, height: h / slideH },
       fontSize,
       charStart,
       charEnd: fullText.length,
-    });
+    };
+    spans.push(span);
+    return span;
   };
 
   for (const box of slide.textBoxes) {
     for (const line of layoutPptxTextBoxLines(box, measurer)) {
       const r = transformPptxLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
-      pushSpan(
+      const span = pushSpan(
         line.text,
         r.x,
         r.y,
@@ -180,6 +202,11 @@ export function buildPptxSlideSpans(
         line.runs[0]?.fontSize ?? 14,
         Boolean(line.softWrap && !line.droppedSpaceBefore),
       );
+      if (span && !line.hasTabs && line.width > 0) {
+        registerSearchWidths(span.rect, () => {
+          return lineSearchOffsets(line, span, measurer);
+        });
+      }
     }
   }
   for (const tbl of slide.tables) pushPptxTableSpans(tbl, pushSpan);

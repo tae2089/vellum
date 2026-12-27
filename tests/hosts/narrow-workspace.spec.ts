@@ -49,6 +49,7 @@ test("narrow workspace keeps tabs, sidebar and Office documents usable #2388", a
     await tabs.nth(i).click({ position: { x: 30, y: 10 } });
     await expect(first.locator(".text-layer")).toHaveText(texts[i]);
     await fits();
+    await expect(p.locator(".sidebar")).toBeHidden();
   }
   if (process.env.VELLUM_EVIDENCE && ["wc", "wc-chromium"].includes(info.project.name))
     await p.screenshot({ path: `${process.env.VELLUM_EVIDENCE}/2388.png` });

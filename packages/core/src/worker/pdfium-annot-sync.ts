@@ -45,6 +45,24 @@ function indexPageAnnotations(
   return { indexToId, indexHasNm };
 }
 
+// PDFium renders a stamp appearance with FPDF_ANNOT. A fallback label or
+// missing appearance still needs the editor's signature bitmap.
+function rendersSignature(pdfium: PdfiumModule, annot: number): boolean {
+  const hidden = 2 | 32; // Hidden or NoView
+  if ((pdfium._FPDFAnnot_GetFlags?.(annot) ?? 0) & hidden) return false;
+  if (pdfium._FPDFAnnot_GetObjectCount?.(annot) !== 1) return false;
+  const object = pdfium._FPDFAnnot_GetObject?.(annot, 0);
+  return !!object && pdfium._FPDFPageObj_GetType(object) === 3; // FPDF_PAGEOBJ_IMAGE
+}
+
+export function renderedSignatureIds(storeHandle: number) {
+  const ids: string[] = [];
+  for (const entry of TRACKERS.get(storeHandle)?.entries.values() ?? []) {
+    if (entry.renderedSignature) ids.push(entry.id);
+  }
+  return ids.length ? { renderedSignatureIds: ids } : {};
+}
+
 function readSingleAnnotation(
   pdfium: PdfiumModule,
   page: number,
@@ -118,6 +136,9 @@ export function readPageAnnotations(
         indexHasNm.get(i) === true,
       );
       if (read) {
+        if (read.annotation.kind.type === "signature" && rendersSignature(pdfium, annot)) {
+          read.entry.renderedSignature = true;
+        }
         annotations.push(read.annotation);
         entries.push(read.entry);
       }

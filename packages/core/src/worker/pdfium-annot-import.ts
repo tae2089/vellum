@@ -96,7 +96,8 @@ export function readAnnotReplyParentId(
     if (!pdfium._FPDFAnnot_HasKey?.(annot, keyPtr)) return 0;
     return pdfium._FPDFAnnot_GetLinkedAnnot?.(annot, keyPtr) ?? 0;
   });
-  if (!linked) return null;
+  // Prefer the actual linked parent, including ids reassigned during a merge.
+  if (!linked) return readAnnotString(pdfium, annot, "VellumInReplyTo").trim() || null;
   try {
     const parentNm = readAnnotString(pdfium, linked, "NM").trim();
     if (parentNm) return parentNm;
@@ -120,6 +121,7 @@ export function resolveAnnotColor(
 }
 
 export type ImportedPdfAnnotationEntry = {
+  renderedSignature?: boolean;
   id: string;
   hasNm: boolean;
   pageIndex: number;
