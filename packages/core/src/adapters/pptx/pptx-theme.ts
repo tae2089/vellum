@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   blendColors,
   hslToRgb,
@@ -60,48 +61,73 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function readColorModifier(body: string, tag: string): number | null {
-  const block = matchTagBlocks(body, tag)[0];
-  if (!block) return null;
-  const raw = getXmlAttr(block.header, "val");
-  const n = raw !== null ? Number.parseFloat(raw) : Number.NaN;
-  return Number.isFinite(n) ? n / 100000 : null;
+type Rgb = [number, number, number];
+const modifiers = [
+  "a:lumMod",
+  "a:lumOff",
+  "a:tint",
+  "a:shade",
+  "a:satMod",
+  "a:satOff",
+  "a:hueOff",
+  "a:hueMod",
+  "a:comp",
+  "a:gray",
+  "a:alpha",
+];
+
+function transformColor(rgb: Rgb, tag: string, amount: number): Rgb {
+  const [r, g, b] = rgb;
+  if (tag === "a:gray") {
+    const gray = 0.22 * r + 0.72 * g + 0.06 * b;
+    return [gray, gray, gray];
+  }
+  const [h, s, l] = rgbToHsl(r, g, b);
+  if (tag === "a:comp") return hslToRgb((h + 0.5) % 1, s, l);
+  if (!Number.isFinite(amount)) return rgb;
+  switch (tag) {
+    case "a:shade":
+      return [r * amount, g * amount, b * amount];
+    case "a:tint":
+      return [1 - (1 - r) * amount, 1 - (1 - g) * amount, 1 - (1 - b) * amount];
+    case "a:satMod":
+      return hslToRgb(h, clamp01(s * amount), l);
+    case "a:satOff":
+      return hslToRgb(h, clamp01(s + amount), l);
+    case "a:lumMod":
+      return hslToRgb(h, s, clamp01(l * amount));
+    case "a:lumOff":
+      return hslToRgb(h, s, clamp01(l + amount));
+    case "a:hueOff":
+      return hslToRgb((((h + amount) % 1) + 1) % 1, s, l);
+    case "a:hueMod":
+      return hslToRgb((((h * amount) % 1) + 1) % 1, s, l);
+    default:
+      return rgb;
+  }
 }
 
-/** Applies OOXML `lumMod`, `lumOff`, `tint`, `shade`, and `alpha` color transforms (#1456, #1572). */
-function applyColorModifiers(baseHex: string, body: string): string {
-  const r0 = Number.parseInt(baseHex.slice(1, 3), 16) / 255;
-  const g0 = Number.parseInt(baseHex.slice(3, 5), 16) / 255;
-  const b0 = Number.parseInt(baseHex.slice(5, 7), 16) / 255;
-  let r = r0;
-  let g = g0;
-  let b = b0;
-  const lumMod = readColorModifier(body, "a:lumMod");
-  const lumOff = readColorModifier(body, "a:lumOff");
-  if (lumMod !== null || lumOff !== null) {
-    const [h, s, l] = rgbToHsl(r, g, b);
-    const nextL = clamp01(l * (lumMod ?? 1) + (lumOff ?? 0));
-    [r, g, b] = hslToRgb(h, s, nextL);
+/** DrawingML operations are ordered. Hue offsets use 60,000 units per degree. */
+function applyColorModifiers(baseHex: string, body: string) {
+  let rgb: Rgb = [
+    Number.parseInt(baseHex.slice(1, 3), 16) / 255,
+    Number.parseInt(baseHex.slice(3, 5), 16) / 255,
+    Number.parseInt(baseHex.slice(5, 7), 16) / 255,
+  ];
+  let alpha = 1;
+  for (const node of matchBalancedTags(body, modifiers)) {
+    const raw = getXmlAttr(node.attrs, "val") ?? "";
+    const scale = node.tag === "a:hueOff" ? 21600000 : raw.endsWith("%") ? 100 : 100000;
+    const amount = Number.parseFloat(raw) / scale;
+    if (node.tag === "a:alpha" && Number.isFinite(amount)) alpha = amount;
+    else rgb = transformColor(rgb, node.tag, amount);
   }
-  const shade = readColorModifier(body, "a:shade");
-  if (shade !== null) {
-    const f = clamp01(shade);
-    r *= f;
-    g *= f;
-    b *= f;
-  }
-  const tint = readColorModifier(body, "a:tint");
-  if (tint !== null) {
-    const f = clamp01(tint);
-    r = r * f + (1 - f);
-    g = g * f + (1 - f);
-    b = b * f + (1 - f);
-  }
+  const [r, g, b] = rgb;
   const r8 = Math.round(clamp01(r) * 255);
   const g8 = Math.round(clamp01(g) * 255);
   const b8 = Math.round(clamp01(b) * 255);
-  const alpha = readColorModifier(body, "a:alpha");
-  if (alpha !== null && alpha < 1 - 1e-4) {
+
+  if (alpha < 1 - 1e-4) {
     const a = Number(clamp01(alpha).toFixed(4));
     return `rgba(${r8}, ${g8}, ${b8}, ${a})`;
   }
