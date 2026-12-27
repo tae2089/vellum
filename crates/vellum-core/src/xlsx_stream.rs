@@ -1,5 +1,9 @@
 //! Streaming byte-slice XLSX XML parser (`sharedStrings.xml` and `sheet*.xml`).
 
+pub use crate::xlsx_merge_caps::{
+    XLSX_MAX_MERGE_SPAN_CELLS, XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET,
+};
+use crate::xlsx_merge_caps::{filter_and_cap_merges, parse_merge_ref};
 pub use crate::xlsx_stream_types::{XlsxStreamCell, XlsxStreamMerge, XlsxStreamSheet};
 use crate::xml_stream::{
     XmlStreamError, XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
@@ -42,23 +46,6 @@ pub fn parse_cell_ref(cell_ref: &str) -> (u32, u32) {
         }
     }
     (row.saturating_sub(1), col.saturating_sub(1))
-}
-
-fn parse_merge_ref(raw: &str) -> Option<XlsxStreamMerge> {
-    let (a, b) = raw.split_once(':')?;
-    let (r1, c1) = parse_cell_ref(a);
-    let (r2, c2) = parse_cell_ref(b);
-    let end_row = r1.max(r2);
-    let end_col = c1.max(c2);
-    if end_row >= XLSX_MAX_ROWS || end_col >= XLSX_MAX_COLS {
-        return None;
-    }
-    Some(XlsxStreamMerge {
-        start_row: r1.min(r2),
-        start_col: c1.min(c2),
-        end_row,
-        end_col,
-    })
 }
 
 /// Streams `xl/sharedStrings.xml`, skipping phonetic runs (`<rPh>`) and capping total strings.
@@ -225,6 +212,7 @@ struct SheetCursor {
     max_col: u32,
     truncated_cells: bool,
     omitted_cell_count: usize,
+    omitted_merge_count: usize,
     cell: CellBuilder,
 }
 
@@ -285,10 +273,12 @@ impl SheetCursor {
             "t" if self.cell.in_inline && self.cell.rph_depth == 0 && !self_closing => {
                 self.cell.section = CellSection::InlineText;
             }
-            "mergeCell" if self.merges.len() < XLSX_MAX_MERGES_PER_SHEET => {
-                if let Some(m) = find_attr(attrs_raw, "ref").and_then(parse_merge_ref) {
-                    self.max_row = self.max_row.max(m.end_row + 1);
-                    self.max_col = self.max_col.max(m.end_col + 1);
+            "mergeCell" => {
+                if self.merges.len() >= XLSX_MAX_MERGES_PER_SHEET {
+                    self.omitted_merge_count += 1;
+                } else if let Some(m) = find_attr(attrs_raw, "ref")
+                    .and_then(|r| parse_merge_ref(r, XLSX_MAX_ROWS, XLSX_MAX_COLS, parse_cell_ref))
+                {
                     self.merges.push(m);
                 }
             }
@@ -351,6 +341,7 @@ pub fn parse_xlsx_sheet_xml(
         max_col: 0,
         truncated_cells: false,
         omitted_cell_count: 0,
+        omitted_merge_count: 0,
         cell: CellBuilder::default(),
     };
     while let Some(token) = tok.next_token()? {
@@ -369,14 +360,31 @@ pub fn parse_xlsx_sheet_xml(
             XmlToken::Text(_) | XmlToken::CData(_) => {}
         }
     }
+    let filtered = filter_and_cap_merges(
+        cur.merges,
+        XLSX_MAX_MERGES_PER_SHEET,
+        XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET,
+        XLSX_MAX_MERGE_SPAN_CELLS,
+    );
+    let rows = filtered
+        .merges
+        .iter()
+        .fold(cur.max_row, |acc, m| acc.max(m.end_row + 1));
+    let cols = filtered
+        .merges
+        .iter()
+        .fold(cur.max_col, |acc, m| acc.max(m.end_col + 1));
     Ok(XlsxStreamSheet {
-        rows: cur.max_row,
-        cols: cur.max_col,
+        rows,
+        cols,
         cells: cur.cells,
-        merges: cur.merges,
+        merges: filtered.merges,
         hidden_rows: cur.hidden_rows,
         row_heights: cur.row_heights,
         truncated_cells: cur.truncated_cells,
         omitted_cell_count: cur.omitted_cell_count,
+        omitted_merge_count: cur.omitted_merge_count + filtered.omitted_merge_count,
+        overlapping_merge_count: filtered.overlapping_merge_count,
+        total_merged_cells: filtered.total_merged_cells,
     })
 }

@@ -42,6 +42,9 @@ export interface WasmXlsxStreamSheet {
   rowHeights?: Array<[number, number]>;
   truncatedCells: boolean;
   omittedCellCount: number;
+  omittedMergeCount?: number;
+  overlappingMergeCount?: number;
+  totalMergedCells?: number;
 }
 
 export interface WasmDocxStreamRun {

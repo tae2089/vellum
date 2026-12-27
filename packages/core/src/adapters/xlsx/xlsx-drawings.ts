@@ -1,6 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_ANCHOR_EMPTY_PAGES, XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { normalizeArgb } from "./xlsx-colors.js";
-import type { XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
+import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 const EMU_PER_PX = 9525;
 const DEFAULT_COL_PX = 104;
@@ -19,6 +20,7 @@ export interface ParsedAnchorGeometry {
   heightPx?: number;
   absX?: number;
   absY?: number;
+  outOfBounds?: boolean;
 }
 
 function firstTag(xml: string, names: readonly string[]) {
@@ -38,16 +40,22 @@ function readOffPx(xml: string, names: readonly string[]): number {
 function readCoordWithOff(
   xml: string,
   tagNames: readonly string[],
-): { col: number; row: number; colOffPx: number; rowOffPx: number } | null {
+): { col: number; row: number; colOffPx: number; rowOffPx: number; outOfBounds: boolean } | null {
   const block = firstTag(xml, tagNames);
   if (!block) return null;
   const colRaw = firstTag(block.body, ["xdr:col", "col"])?.body ?? "0";
   const rowRaw = firstTag(block.body, ["xdr:row", "row"])?.body ?? "0";
+  const colNum = Number.parseInt(colRaw.trim(), 10);
+  const rowNum = Number.parseInt(rowRaw.trim(), 10);
+  const col = Number.isFinite(colNum) ? colNum : 0;
+  const row = Number.isFinite(rowNum) ? rowNum : 0;
+  const outOfBounds = col < 0 || col >= XLSX_MAX_COLS || row < 0 || row >= XLSX_MAX_ROWS;
   return {
-    col: Math.max(0, Number.parseInt(colRaw.trim(), 10) || 0),
-    row: Math.max(0, Number.parseInt(rowRaw.trim(), 10) || 0),
+    col,
+    row,
     colOffPx: readOffPx(block.body, ["xdr:colOff", "colOff"]),
     rowOffPx: readOffPx(block.body, ["xdr:rowOff", "rowOff"]),
+    outOfBounds,
   };
 }
 
@@ -65,22 +73,25 @@ function readExtPx(xml: string): { widthPx: number; heightPx: number } | null {
 
 function parseAbsoluteAnchor(anchorBody: string): ParsedAnchorGeometry {
   const pos = firstTag(anchorBody, ["xdr:pos", "pos"]);
-  const absX = pos
-    ? Math.round((Number.parseFloat(getXmlAttr(pos.header, "x") ?? "0") || 0) / EMU_PER_PX)
-    : 0;
-  const absY = pos
-    ? Math.round((Number.parseFloat(getXmlAttr(pos.header, "y") ?? "0") || 0) / EMU_PER_PX)
-    : 0;
+  const rawX = pos ? Number.parseFloat(getXmlAttr(pos.header, "x") ?? "0") : 0;
+  const rawY = pos ? Number.parseFloat(getXmlAttr(pos.header, "y") ?? "0") : 0;
+  const finitePos = Number.isFinite(rawX) && Number.isFinite(rawY) && rawX >= 0 && rawY >= 0;
+  const absX = finitePos ? Math.round(rawX / EMU_PER_PX) : 0;
+  const absY = finitePos ? Math.round(rawY / EMU_PER_PX) : 0;
   const ext = readExtPx(anchorBody) ?? { widthPx: 120, heightPx: 80 };
+  const toCol = Math.max(0, Math.ceil((absX + ext.widthPx) / DEFAULT_COL_PX) - 1);
+  const toRow = Math.max(0, Math.ceil((absY + ext.heightPx) / DEFAULT_ROW_PX) - 1);
+  const outOfBounds = !finitePos || toCol >= XLSX_MAX_COLS || toRow >= XLSX_MAX_ROWS;
   return {
     fromCol: 0,
     fromRow: 0,
-    toCol: Math.max(0, Math.ceil((absX + ext.widthPx) / DEFAULT_COL_PX) - 1),
-    toRow: Math.max(0, Math.ceil((absY + ext.heightPx) / DEFAULT_ROW_PX) - 1),
+    toCol,
+    toRow,
     absX,
     absY,
     widthPx: ext.widthPx,
     heightPx: ext.heightPx,
+    ...(outOfBounds ? { outOfBounds: true } : {}),
   };
 }
 
@@ -92,6 +103,7 @@ export function parseAnchorGeometry(anchorBody: string, isAbsolute: boolean): Pa
     row: 0,
     colOffPx: 0,
     rowOffPx: 0,
+    outOfBounds: false,
   };
   const explicitTo = readCoordWithOff(anchorBody, ["xdr:to", "to"]);
   const ext = readExtPx(anchorBody);
@@ -103,6 +115,13 @@ export function parseAnchorGeometry(anchorBody: string, isAbsolute: boolean): Pa
     ? Math.max(from.row, explicitTo.row)
     : from.row +
       Math.max(0, Math.ceil(((ext?.heightPx ?? 120) + from.rowOffPx) / DEFAULT_ROW_PX) - 1);
+  const outOfBounds =
+    from.outOfBounds ||
+    Boolean(explicitTo?.outOfBounds) ||
+    toCol < 0 ||
+    toCol >= XLSX_MAX_COLS ||
+    toRow < 0 ||
+    toRow >= XLSX_MAX_ROWS;
   return {
     fromCol: from.col,
     fromRow: from.row,
@@ -113,7 +132,71 @@ export function parseAnchorGeometry(anchorBody: string, isAbsolute: boolean): Pa
     ...(explicitTo && explicitTo.colOffPx > 0 ? { toColOffPx: explicitTo.colOffPx } : {}),
     ...(explicitTo && explicitTo.rowOffPx > 0 ? { toRowOffPx: explicitTo.rowOffPx } : {}),
     ...(!explicitTo && ext ? ext : {}),
+    ...(outOfBounds ? { outOfBounds: true } : {}),
   };
+}
+
+/** Returns whether an anchor lies strictly within Excel row/column limits (#1391). */
+export function isAnchorWithinExcelBounds(geom: ParsedAnchorGeometry): boolean {
+  return (
+    !geom.outOfBounds &&
+    geom.fromCol >= 0 &&
+    geom.fromCol < XLSX_MAX_COLS &&
+    geom.toCol >= 0 &&
+    geom.toCol < XLSX_MAX_COLS &&
+    geom.fromRow >= 0 &&
+    geom.fromRow < XLSX_MAX_ROWS &&
+    geom.toRow >= 0 &&
+    geom.toRow < XLSX_MAX_ROWS
+  );
+}
+
+/** Computes the maximum row allowed for anchor expansion based on content rows (#1391). */
+export function computeMaxAnchorRow(sheet: XlsxSheet): number {
+  const rowsPerPage = sheet.printArea || sheet.manualRowBreaks?.length ? 40 : 400;
+  const contentPages = Math.ceil(Math.max(1, sheet.rows) / rowsPerPage);
+  return Math.min(
+    XLSX_MAX_ROWS - 1,
+    (contentPages + XLSX_MAX_ANCHOR_EMPTY_PAGES) * rowsPerPage - 1,
+  );
+}
+
+/** Filters out anchors exceeding Excel limits or empty-page expansion caps with warnings (#1391). */
+export function filterAnchorsForSheetBounds<
+  T extends { fromCol: number; fromRow: number; toCol: number; toRow: number },
+>(
+  sheetName: string,
+  items: readonly T[],
+  label: string,
+  maxAllowedRow: number,
+  warnings: string[],
+): T[] {
+  const kept: T[] = [];
+  for (const item of items) {
+    const outOfExcel =
+      item.fromCol < 0 ||
+      item.toCol < 0 ||
+      item.fromCol >= XLSX_MAX_COLS ||
+      item.toCol >= XLSX_MAX_COLS ||
+      item.fromRow < 0 ||
+      item.toRow < 0 ||
+      item.fromRow >= XLSX_MAX_ROWS ||
+      item.toRow >= XLSX_MAX_ROWS;
+    if (outOfExcel) {
+      warnings.push(
+        `Sheet "${sheetName}": skipped ${label} outside Excel limits (${XLSX_MAX_COLS} cols, ${XLSX_MAX_ROWS} rows).`,
+      );
+      continue;
+    }
+    if (item.fromRow > maxAllowedRow || item.toRow > maxAllowedRow) {
+      warnings.push(
+        `Sheet "${sheetName}": skipped ${label} at row ${item.toRow + 1} (exceeds empty-page expansion cap at row ${maxAllowedRow + 1}).`,
+      );
+      continue;
+    }
+    kept.push(item);
+  }
+  return kept;
 }
 
 function extractShapeFillOrStroke(xml: string): {
