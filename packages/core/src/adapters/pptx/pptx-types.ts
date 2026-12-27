@@ -105,6 +105,7 @@ export interface PptxTextBox {
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
+  adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   customGeom?: PptxCustomGeom;
   rot?: number;
   flipH?: boolean;
@@ -147,6 +148,7 @@ export interface PptxImage {
   /** Normalized `[0..1]` crop insets from `<a:srcRect>` (`1/100000` percent units) (#1026). */
   srcRect?: { l: number; t: number; r: number; b: number };
   shapeType?: string;
+  adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   strokeColor?: string;
   strokeWidth?: number;
   dashStyle?: string;
