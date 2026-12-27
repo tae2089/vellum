@@ -2,6 +2,7 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
+import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { parseXlsxSparklines } from "./xlsx-sparkline.js";
@@ -178,6 +179,7 @@ export async function applyWorkbookSheetExtras(
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
+  warnings.push(...formulaResultWarnings(sheet));
 }
 
 function drawControlGlyph(
