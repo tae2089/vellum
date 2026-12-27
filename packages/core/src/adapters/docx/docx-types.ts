@@ -26,6 +26,9 @@ export interface DocxRunStyle {
   underlineColor?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   shading?: string;
   charSpacingPt?: number;
   charScalePct?: number;
@@ -66,7 +69,20 @@ export interface DocxLineSpacing {
   rule: "auto" | "exact" | "atLeast";
 }
 
+export interface DocxParagraphFrame {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  horizontal: "page" | "margin" | "text";
+  vertical: "page" | "margin" | "text";
+  horizontalSpace: number;
+  verticalSpace: number;
+  wrap: boolean;
+}
+
 export interface DocxParagraph {
+  frame?: DocxParagraphFrame;
   bidi?: boolean;
   kind: "paragraph";
   runs: DocxRun[];
@@ -223,6 +239,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
@@ -250,6 +267,9 @@ export interface DocxStyleDef {
   shading?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   charSpacingPt?: number;
   charScalePct?: number;
   positionPt?: number;
