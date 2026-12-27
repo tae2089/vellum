@@ -103,7 +103,7 @@ export class VellumViewerElement extends ViewerApi {
   private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
-  private readonly search = new SearchController();
+  /** @internal */ readonly search = new SearchController();
   private readonly annotations = new AnnotationController(
     viewerAnnotationPermissions(this),
     () => viewerAccess(this).permissions.canModify,

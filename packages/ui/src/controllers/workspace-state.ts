@@ -10,6 +10,18 @@ export class WorkspaceState {
   secondaryTabId = "";
   splitMode = false;
   private seq = 1;
+  private readonly automaticTitles = new WeakMap<WorkspaceTab, string>();
+
+  updateFileTitle(source: unknown): boolean {
+    const tab = this.getTab(this.activeTabId);
+    if (!tab || typeof File === "undefined" || !(source instanceof File)) return false;
+    const fallback = this.automaticTitles.get(tab);
+    if (!fallback) return false;
+    const title = /\.(docx|xlsx|pptx|hwp|hwpx)$/i.test(source.name) ? source.name : fallback;
+    if (title === tab.title) return false;
+    tab.title = title;
+    return true;
+  }
 
   constructor(initialTabs?: WorkspaceTab[]) {
     if (initialTabs && initialTabs.length > 0) {
@@ -24,6 +36,7 @@ export class WorkspaceState {
       this.seq = Math.max(this.tabs.length, maxNum) + 1;
     } else {
       const first = this.createTab("Document 1", "");
+      this.automaticTitles.set(first, first.title);
       this.tabs = [first];
       this.activeTabId = first.id;
       this.secondaryTabId = first.id;
@@ -45,6 +58,7 @@ export class WorkspaceState {
   /** Keep ids unique across account changes so an old handle cannot select a new tab. */
   reset(): void {
     const blank = this.createTab("Document 1");
+    this.automaticTitles.set(blank, blank.title);
     this.tabs = [blank];
     this.activeTabId = blank.id;
     this.secondaryTabId = blank.id;
@@ -53,6 +67,7 @@ export class WorkspaceState {
 
   addTab(title?: string, src = ""): WorkspaceTab {
     const tab = this.createTab(title, src);
+    if (!title?.trim()) this.automaticTitles.set(tab, tab.title);
     this.tabs = [...this.tabs, tab];
     this.activeTabId = tab.id;
     if (!this.secondaryTabId || (!this.splitMode && this.tabs.length === 2)) {

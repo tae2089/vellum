@@ -1,5 +1,5 @@
 import type { DocumentSource } from "@vellum/core";
-import type { VellumViewerElement } from "../vellum-viewer.js";
+import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 import type { WorkspaceTab } from "./workspace-state.js";
 import {
   captureStableSnapshot,
@@ -8,6 +8,7 @@ import {
   type WorkspaceProblem,
   type WorkspaceTabSnapshot,
 } from "./workspace-tab-snapshot.js";
+import { resetView } from "./workspace-view.js";
 
 type Sources = Map<string, WorkspaceTabSnapshot | Promise<WorkspaceTabSnapshot>>;
 type Binding = {
@@ -239,6 +240,7 @@ export class WorkspacePane {
     sources: Sources,
     current: () => boolean,
     clear: boolean,
+    defaultTheme: ViewerTheme = "light",
   ): Promise<void> {
     // Only wait for this pane's worker. A different pane can be saved in parallel.
     if (this.pending) await this.pending.saved;
@@ -247,6 +249,7 @@ export class WorkspacePane {
       if (viewer.getLoadEpoch() !== this.previousRequest) return;
       this.allowEditing(viewer);
       viewer.clearDocument();
+      resetView(viewer, defaultTheme);
     }
     let binding: Pick<Binding, "source" | "mirrored" | "modified"> | null = null;
     try {
