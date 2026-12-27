@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use crate::cms_verify::CmsVerifyOutcome;
 use crate::signature_verify::PdfSignatureInfo;
 
+pub const MAX_COMPARED_INCREMENT_OBJECTS: usize = 1_024;
+
 pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || from >= haystack.len() || haystack.len() - from < needle.len() {
         return None;
@@ -36,272 +38,237 @@ fn parse_uint(bytes: &[u8], mut i: usize) -> Option<(u32, usize)> {
     Some((val, i))
 }
 
+#[path = "signature_increment_classify.rs"]
+mod increment_classify;
 #[path = "signature_increment_parse.rs"]
 mod increment_parse;
+#[path = "signature_increment_policy.rs"]
+mod increment_policy;
+#[path = "signature_prev_index.rs"]
+mod prev_index;
 #[path = "signature_xref_verify.rs"]
 mod xref_verify;
 
+use increment_classify::{ObjectClassification, classify_object, collect_dss_stream_refs};
 use increment_parse::{
-    DictEntries, collect_indirect_refs_in_body, entries_equal_except, get_entry, has_entry,
-    parse_increment_objects, parse_top_level_dict_entries,
+    ParseIncrementResult, parse_increment_objects_capped, parse_top_level_dict_entries,
 };
+pub use increment_policy::{
+    IncrementChangeCategory, IncrementClassification, IncrementPolicyOutcome,
+};
+use increment_policy::{
+    indeterminate_classification, is_sig_dict, push_unique_category, rejected_classification,
+};
+use prev_index::PrevObjectIndex;
 use xref_verify::{XrefVerifyStatus, verify_increment_xref_integrity};
 
-fn find_latest_object_body(prev_pdf: &[u8], obj_num: u32) -> Option<&[u8]> {
-    let header = format!("{obj_num} 0 obj");
-    let needle = header.as_bytes();
-    let mut last = None;
-    let mut from = 0;
-    while let Some(pos) = find_subslice(prev_pdf, needle, from) {
-        let prev_ok = pos == 0 || is_ws(prev_pdf[pos - 1]);
-        let next_ok = is_boundary(prev_pdf.get(pos + needle.len()).copied());
-        if prev_ok && next_ok {
-            let start = pos + needle.len();
-            if let Some(end) = find_subslice(prev_pdf, b"endobj", start) {
-                last = Some(prev_pdf[start..end].trim_ascii());
-            }
-        }
-        from = pos + needle.len();
-    }
-    last
+#[derive(Default)]
+struct IncrementTally {
+    categories: Vec<IncrementChangeCategory>,
+    affects_visual: bool,
+    has_form_fill: bool,
+    has_sig_or_dss: bool,
 }
 
-fn is_sig_dict(entries: &DictEntries<'_>, has_stream: bool) -> bool {
-    let obj_type = get_entry(entries, b"/Type");
-    !has_stream
-        && matches!(obj_type, Some(b"/Sig" | b"/DocTimeStamp"))
-        && has_entry(entries, b"/ByteRange")
-        && has_entry(entries, b"/Contents")
-}
-
-fn is_sig_widget(entries: &DictEntries<'_>, has_stream: bool) -> bool {
-    // Reject signature widgets carrying custom /AP appearance streams that could mask content (#467).
-    !has_stream
-        && get_entry(entries, b"/Subtype") == Some(b"/Widget")
-        && !has_entry(entries, b"/AP")
-        && get_entry(entries, b"/FT") == Some(b"/Sig")
-}
-
-fn is_dss_or_vri(entries: &DictEntries<'_>, has_stream: bool) -> bool {
-    let obj_type = get_entry(entries, b"/Type");
-    !has_stream
-        && matches!(obj_type, None | Some(b"/DSS"))
-        && (has_entry(entries, b"/Certs")
-            || has_entry(entries, b"/OCSPs")
-            || has_entry(entries, b"/CRLs")
-            || has_entry(entries, b"/VRI"))
-}
-
-fn is_allowed_catalog_update(prev_pdf: &[u8], obj_num: u32, entries: &DictEntries<'_>) -> bool {
-    for forbidden in [b"/OpenAction".as_slice(), b"/JS", b"/JavaScript", b"/AA"] {
-        if has_entry(entries, forbidden) {
-            return false;
-        }
-    }
-    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
-        return false;
-    };
-    let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
-        return false;
-    };
-    entries_equal_except(&prev_entries, entries, &[b"/DSS", b"/AcroForm", b"/Perms"])
-}
-
-fn is_allowed_page_update(prev_pdf: &[u8], obj_num: u32, entries: &DictEntries<'_>) -> bool {
-    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
-        return false;
-    };
-    let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
-        return false;
-    };
-    entries_equal_except(&prev_entries, entries, &[b"/Annots"])
-}
-
-fn is_allowed_acroform_update(
+fn finalize_increment_check(
     prev_pdf: &[u8],
-    obj_num: u32,
-    entries: &DictEntries<'_>,
-    has_stream: bool,
-) -> bool {
-    if has_stream || !has_entry(entries, b"/Fields") {
-        return false;
-    }
-    if has_entry(entries, b"/V") || has_entry(entries, b"/DV") || has_entry(entries, b"/RV") {
-        return false;
-    }
-    if let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) {
-        return parse_top_level_dict_entries(prev_body).is_some_and(
-            |(prev_entries, prev_stream)| {
-                prev_stream.is_none() && has_entry(&prev_entries, b"/Fields")
+    gap: &[u8],
+    index: &PrevObjectIndex,
+    parsed: &increment_parse::ParsedIncrement<'_>,
+    tally: IncrementTally,
+) -> (XrefVerifyStatus, IncrementClassification) {
+    let compared = parsed.objects.len();
+    if tally.has_form_fill {
+        return (
+            XrefVerifyStatus::Tampered,
+            IncrementClassification {
+                outcome: IncrementPolicyOutcome::VisualReviewRequired,
+                categories: tally.categories,
+                affects_visual: true,
+                requires_review: true,
+                reason: Some("form_fill_visual_change".to_string()),
+                compared_objects: compared,
+                object_limit_exceeded: false,
             },
         );
     }
-    has_entry(entries, b"/SigFlags")
-}
-
-fn is_allowed_xref_stream(
-    prev_pdf: &[u8],
-    obj_num: u32,
-    obj_abs_offset: usize,
-    entries: &DictEntries<'_>,
-    has_stream: bool,
-    startxref_offsets: &HashSet<usize>,
-) -> bool {
-    // Reject spoofed /Type /XRef objects that overwrite existing objects or aren't at startxref (#642).
-    has_stream
-        && find_latest_object_body(prev_pdf, obj_num).is_none()
-        && startxref_offsets.contains(&obj_abs_offset)
-        && has_entry(entries, b"/Size")
-        && has_entry(entries, b"/W")
-        && has_entry(entries, b"/Root")
-        && has_entry(entries, b"/Length")
-}
-
-fn collect_dss_stream_refs(objs: &[(u32, usize, &[u8])]) -> HashSet<u32> {
-    let mut refs = HashSet::new();
-    for &(_, _, body) in objs {
-        if let Some((entries, stream_start)) = parse_top_level_dict_entries(body)
-            && is_dss_or_vri(&entries, stream_start.is_some())
-        {
-            collect_indirect_refs_in_body(body, &mut refs);
-        }
-    }
-    refs
-}
-
-fn is_allowed_dss_stream(
-    prev_pdf: &[u8],
-    obj_num: u32,
-    body: &[u8],
-    stream_start: usize,
-    entries: &DictEntries<'_>,
-    dss_refs: &HashSet<u32>,
-) -> bool {
-    // Never allow overwriting an existing object or unreferenced streams as LTV material (#467).
-    if find_latest_object_body(prev_pdf, obj_num).is_some() || !dss_refs.contains(&obj_num) {
-        return false;
-    }
-    if has_entry(entries, b"/Filter") {
-        return false;
-    }
-    // Raw X.509 / OCSP / CRL DER objects begin with ASN.1 SEQUENCE tag (0x30).
-    body.get(stream_start) == Some(&0x30)
-}
-
-fn is_allowed_sig_widget_update(prev_pdf: &[u8], obj_num: u32) -> bool {
-    let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) else {
-        return true;
-    };
-    parse_top_level_dict_entries(prev_body).is_some_and(|(prev_entries, prev_stream)| {
-        prev_stream.is_none()
-            && is_sig_widget(&prev_entries, false)
-            && !has_entry(&prev_entries, b"/V")
-    })
-}
-
-fn is_allowed_object(
-    prev_pdf: &[u8],
-    obj_num: u32,
-    obj_abs_offset: usize,
-    body: &[u8],
-    dss_refs: &HashSet<u32>,
-    startxref_offsets: &HashSet<usize>,
-) -> bool {
-    let Some((entries, stream_start)) = parse_top_level_dict_entries(body) else {
-        return false;
-    };
-    let has_stream = stream_start.is_some();
-    let obj_type = get_entry(&entries, b"/Type");
-    if obj_type == Some(b"/Pages") {
-        return false;
-    }
-    if obj_type == Some(b"/Catalog") {
-        return !has_stream && is_allowed_catalog_update(prev_pdf, obj_num, &entries);
-    }
-    if obj_type == Some(b"/Page") {
-        return !has_stream && is_allowed_page_update(prev_pdf, obj_num, &entries);
-    }
-    if obj_type == Some(b"/XRef") {
-        return is_allowed_xref_stream(
-            prev_pdf,
-            obj_num,
-            obj_abs_offset,
-            &entries,
-            has_stream,
-            startxref_offsets,
+    if !tally.has_sig_or_dss {
+        return (
+            XrefVerifyStatus::Tampered,
+            rejected_classification("missing_sig_or_dss_anchor", compared, tally.affects_visual),
         );
     }
-    if is_sig_dict(&entries, has_stream) {
-        return find_latest_object_body(prev_pdf, obj_num).is_none();
-    }
-    if is_sig_widget(&entries, has_stream) {
-        return is_allowed_sig_widget_update(prev_pdf, obj_num);
-    }
-    if is_dss_or_vri(&entries, has_stream) {
-        if let Some(prev_body) = find_latest_object_body(prev_pdf, obj_num) {
-            let Some((prev_entries, None)) = parse_top_level_dict_entries(prev_body) else {
-                return false;
+    let prev_root = index.last_trailer_root(prev_pdf);
+    match verify_increment_xref_integrity(prev_pdf.len(), prev_root, gap, parsed) {
+        XrefVerifyStatus::Valid => {
+            let (outcome, requires_review, reason) = if tally.affects_visual {
+                (
+                    IncrementPolicyOutcome::VisualReviewRequired,
+                    true,
+                    Some("visual_annotation_link_review".to_string()),
+                )
+            } else {
+                (IncrementPolicyOutcome::Allowed, false, None)
             };
-            return is_dss_or_vri(&prev_entries, false);
+            (
+                XrefVerifyStatus::Valid,
+                IncrementClassification {
+                    outcome,
+                    categories: tally.categories,
+                    affects_visual: tally.affects_visual,
+                    requires_review,
+                    reason,
+                    compared_objects: compared,
+                    object_limit_exceeded: false,
+                },
+            )
         }
-        return true;
+        XrefVerifyStatus::Unverifiable => (
+            XrefVerifyStatus::Unverifiable,
+            indeterminate_classification("unverifiable_xref_stream", compared, false),
+        ),
+        XrefVerifyStatus::Tampered => (
+            XrefVerifyStatus::Tampered,
+            rejected_classification("invalid_xref_integrity", compared, tally.affects_visual),
+        ),
     }
-    if is_allowed_acroform_update(prev_pdf, obj_num, &entries, has_stream) {
-        return true;
-    }
-    stream_start
-        .is_some_and(|ds| is_allowed_dss_stream(prev_pdf, obj_num, body, ds, &entries, dss_refs))
 }
 
-/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592, #642, #956).
-/// Distinguishes valid, tampered, and unverifiable compressed xref streams.
-pub(crate) fn verify_signature_only_increment_against(
+fn verify_increment_with_index(
     prev_pdf: &[u8],
     gap: &[u8],
-) -> XrefVerifyStatus {
-    let Some(parsed) = parse_increment_objects(gap) else {
-        return XrefVerifyStatus::Tampered;
+    index: &PrevObjectIndex,
+    max_objects: usize,
+) -> (XrefVerifyStatus, IncrementClassification) {
+    let parsed = match parse_increment_objects_capped(gap, max_objects) {
+        ParseIncrementResult::Parsed(p) => p,
+        ParseIncrementResult::LimitExceeded(count) => {
+            return (
+                XrefVerifyStatus::Unverifiable,
+                indeterminate_classification("object_limit_exceeded", count, true),
+            );
+        }
+        ParseIncrementResult::Malformed => {
+            return (
+                XrefVerifyStatus::Tampered,
+                rejected_classification("malformed_increment", 0, false),
+            );
+        }
     };
     if parsed.objects.is_empty() {
-        return XrefVerifyStatus::Tampered;
+        return (
+            XrefVerifyStatus::Tampered,
+            rejected_classification("empty_increment", 0, false),
+        );
     }
-    let has_sig_or_dss = parsed.objects.iter().any(|(_, _, body)| {
-        parse_top_level_dict_entries(body).is_some_and(|(entries, stream_start)| {
-            let has_stream = stream_start.is_some();
-            is_sig_dict(&entries, has_stream)
-                || has_entry(&entries, b"/DSS")
-                || is_dss_or_vri(&entries, has_stream)
-        })
-    });
-    if !has_sig_or_dss {
-        return XrefVerifyStatus::Tampered;
-    }
+    let compared = parsed.objects.len();
     let dss_refs = collect_dss_stream_refs(&parsed.objects);
     let mut seen_new = HashSet::new();
+    let mut tally = IncrementTally::default();
     for &(obj_num, rel_offset, body) in &parsed.objects {
         let is_sig = parse_top_level_dict_entries(body)
             .is_some_and(|(entries, stream_start)| is_sig_dict(&entries, stream_start.is_some()));
         if !seen_new.insert(obj_num) && !is_sig {
-            return XrefVerifyStatus::Tampered;
+            return (
+                XrefVerifyStatus::Tampered,
+                rejected_classification("duplicate_object_update", compared, false),
+            );
         }
-        if !is_allowed_object(
+        match classify_object(
             prev_pdf,
+            index,
             obj_num,
             prev_pdf.len() + rel_offset,
             body,
             &dss_refs,
             &parsed.startxref_offsets,
         ) {
-            return XrefVerifyStatus::Tampered;
+            ObjectClassification::Allowed {
+                category,
+                affects_visual: obj_visual,
+            } => {
+                if matches!(
+                    category,
+                    IncrementChangeCategory::LtvDss | IncrementChangeCategory::SubsequentSignature
+                ) {
+                    tally.has_sig_or_dss = true;
+                }
+                tally.affects_visual |= obj_visual;
+                push_unique_category(&mut tally.categories, category);
+            }
+            ObjectClassification::FormFillReview => {
+                tally.has_form_fill = true;
+                tally.affects_visual = true;
+                push_unique_category(&mut tally.categories, IncrementChangeCategory::FormFill);
+            }
+            ObjectClassification::Unclassified {
+                affects_visual: obj_visual,
+            } => {
+                return (
+                    XrefVerifyStatus::Tampered,
+                    rejected_classification("unclassified_object_change", compared, obj_visual),
+                );
+            }
         }
     }
-    verify_increment_xref_integrity(prev_pdf, gap, &parsed)
+    finalize_increment_check(prev_pdf, gap, index, &parsed, tally)
+}
+
+/// Object-level fail-closed allowlist for sequential PDF signature / DSS increments (#467, #592, #642, #956, #1275, #1278).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn verify_signature_only_increment_against(
+    prev_pdf: &[u8],
+    gap: &[u8],
+) -> XrefVerifyStatus {
+    let index = PrevObjectIndex::build_once(prev_pdf);
+    verify_increment_with_index(prev_pdf, gap, &index, MAX_COMPARED_INCREMENT_OBJECTS).0
+}
+
+/// Test/benchmark helper returning `(classification, prev_bytes_scanned, indexed_objects)`.
+#[must_use]
+pub fn classify_signature_increment_with_limit(
+    prev_pdf: &[u8],
+    gap: &[u8],
+    max_objects: usize,
+) -> (IncrementClassification, usize, usize) {
+    let index = PrevObjectIndex::build_once(prev_pdf);
+    let (_, classification) = verify_increment_with_index(prev_pdf, gap, &index, max_objects);
+    (classification, index.bytes_scanned, index.objects_indexed)
+}
+
+fn apply_increment_result(
+    sig: &mut PdfSignatureInfo,
+    outcome: Option<&CmsVerifyOutcome>,
+    indeterminate_signer: bool,
+    status: XrefVerifyStatus,
+    classification: IncrementClassification,
+) {
+    match status {
+        XrefVerifyStatus::Valid => {
+            if indeterminate_signer {
+                sig.status = "unverifiable".to_string();
+                sig.cryptographically_verified = false;
+            } else if outcome == Some(&CmsVerifyOutcome::Verified) {
+                sig.status = "valid".to_string();
+                sig.cryptographically_verified = true;
+            } else {
+                sig.status = "unverified".to_string();
+            }
+        }
+        XrefVerifyStatus::Unverifiable => {
+            sig.status = "unverifiable".to_string();
+            sig.cryptographically_verified = false;
+        }
+        XrefVerifyStatus::Tampered => {}
+    }
+    sig.increment_classification = Some(classification);
 }
 
 pub(crate) fn reconcile_multi_signatures(
     pdf_bytes: &[u8],
     signatures: &mut [PdfSignatureInfo],
     outcomes: &[CmsVerifyOutcome],
+    indeterminate_signers: &[bool],
 ) {
     if signatures.is_empty() {
         return;
@@ -311,67 +278,64 @@ pub(crate) fn reconcile_multi_signatures(
     let Some(&last_idx) = order.last() else {
         return;
     };
-    // Allow trailing LTV /DSS-only increment after the final signature (#469).
+    let mut prev_index = PrevObjectIndex::new();
     let last_end = signatures[last_idx].byte_range[2] + signatures[last_idx].byte_range[3];
+    if signatures.len() > 1
+        && (signatures[last_idx].covers_whole_document
+            || signatures[last_idx].status != "modified_after_signing")
+        && signatures[last_idx].has_pkcs7_payload
+    {
+        for pair in order.windows(2) {
+            let cur_i = pair[0];
+            let next_i = pair[1];
+            if signatures[cur_i].status != "modified_after_signing" {
+                continue;
+            }
+            let cur_end = signatures[cur_i].byte_range[2] + signatures[cur_i].byte_range[3];
+            let next_end = signatures[next_i].byte_range[2] + signatures[next_i].byte_range[3];
+            if cur_end < next_end
+                && next_end <= pdf_bytes.len()
+                && signatures[cur_i].has_pkcs7_payload
+            {
+                prev_index.extend_to(pdf_bytes, cur_end);
+                let (status, classification) = verify_increment_with_index(
+                    &pdf_bytes[..cur_end],
+                    &pdf_bytes[cur_end..next_end],
+                    &prev_index,
+                    MAX_COMPARED_INCREMENT_OBJECTS,
+                );
+                apply_increment_result(
+                    &mut signatures[cur_i],
+                    outcomes.get(cur_i),
+                    indeterminate_signers.get(cur_i).copied().unwrap_or(false),
+                    status,
+                    classification,
+                );
+            }
+        }
+    }
+    // Allow trailing LTV /DSS-only increment after the final signature (#469).
     if signatures[last_idx].status == "modified_after_signing"
         && signatures[last_idx].has_pkcs7_payload
         && last_end < pdf_bytes.len()
     {
-        match verify_signature_only_increment_against(
+        prev_index.extend_to(pdf_bytes, last_end);
+        let (status, classification) = verify_increment_with_index(
             &pdf_bytes[..last_end],
             &pdf_bytes[last_end..],
-        ) {
-            XrefVerifyStatus::Valid => {
-                if outcomes.get(last_idx) == Some(&CmsVerifyOutcome::Verified) {
-                    signatures[last_idx].status = "valid".to_string();
-                    signatures[last_idx].cryptographically_verified = true;
-                } else {
-                    signatures[last_idx].status = "unverified".to_string();
-                }
-            }
-            XrefVerifyStatus::Unverifiable => {
-                signatures[last_idx].status = "unverifiable".to_string();
-            }
-            XrefVerifyStatus::Tampered => {}
-        }
-    }
-    if signatures.len() <= 1 {
-        return;
-    }
-    if (!signatures[last_idx].covers_whole_document
-        && signatures[last_idx].status == "modified_after_signing")
-        || !signatures[last_idx].has_pkcs7_payload
-    {
-        return;
-    }
-    for pair in order.windows(2) {
-        let cur_i = pair[0];
-        let next_i = pair[1];
-        if signatures[cur_i].status != "modified_after_signing" {
-            continue;
-        }
-        let cur_end = signatures[cur_i].byte_range[2] + signatures[cur_i].byte_range[3];
-        let next_end = signatures[next_i].byte_range[2] + signatures[next_i].byte_range[3];
-        if cur_end < next_end && next_end <= pdf_bytes.len() && signatures[cur_i].has_pkcs7_payload
-        {
-            match verify_signature_only_increment_against(
-                &pdf_bytes[..cur_end],
-                &pdf_bytes[cur_end..next_end],
-            ) {
-                XrefVerifyStatus::Valid => {
-                    if outcomes.get(cur_i) == Some(&CmsVerifyOutcome::Verified) {
-                        signatures[cur_i].status = "valid".to_string();
-                        signatures[cur_i].cryptographically_verified = true;
-                    } else {
-                        signatures[cur_i].status = "unverified".to_string();
-                    }
-                }
-                XrefVerifyStatus::Unverifiable => {
-                    signatures[cur_i].status = "unverifiable".to_string();
-                }
-                XrefVerifyStatus::Tampered => {}
-            }
-        }
+            &prev_index,
+            MAX_COMPARED_INCREMENT_OBJECTS,
+        );
+        apply_increment_result(
+            &mut signatures[last_idx],
+            outcomes.get(last_idx),
+            indeterminate_signers
+                .get(last_idx)
+                .copied()
+                .unwrap_or(false),
+            status,
+            classification,
+        );
     }
 }
 
@@ -390,5 +354,6 @@ pub(crate) fn invalid_byte_range_info(index: usize, byte_range: [usize; 4]) -> P
         chain_status: "no_certificate".to_string(),
         revocation_status: "not_checked".to_string(),
         ltv_enabled: false,
+        increment_classification: None,
     }
 }

@@ -225,36 +225,10 @@ pub(super) fn has_entry(entries: &[(&[u8], &[u8])], key: &[u8]) -> bool {
     entries.iter().any(|(k, _)| *k == key)
 }
 
-pub(super) fn entries_equal_except(
-    prev: &[(&[u8], &[u8])],
-    cur: &[(&[u8], &[u8])],
-    ignored: &[&[u8]],
-) -> bool {
-    for &(k, v) in prev {
-        if ignored.contains(&k) {
-            continue;
-        }
-        if get_entry(cur, k) != Some(v) {
-            return false;
-        }
-    }
-    for &(k, v) in cur {
-        if ignored.contains(&k) {
-            continue;
-        }
-        if get_entry(prev, k) != Some(v) {
-            return false;
-        }
-    }
-    true
-}
-
 fn find_obj_end(gap: &[u8], body_start: usize) -> Option<usize> {
     let mut scan = body_start;
     while let Some(end_pos) = find_subslice(gap, b"endobj", scan) {
-        if let Some(stream_pos) = find_subslice(gap, b"stream", scan)
-            && stream_pos < end_pos
-        {
+        if let Some(stream_pos) = find_subslice(&gap[..end_pos], b"stream", scan) {
             let es = find_subslice(gap, b"endstream", stream_pos + 6)?;
             scan = es + 9;
             continue;
@@ -284,6 +258,12 @@ pub(super) struct ParsedIncrement<'a> {
     pub(super) startxref_offsets: HashSet<usize>,
 }
 
+pub(super) enum ParseIncrementResult<'a> {
+    Parsed(ParsedIncrement<'a>),
+    LimitExceeded(usize),
+    Malformed,
+}
+
 fn skip_xref_trailer_section(gap: &[u8], mut i: usize) -> Option<(usize, usize)> {
     if gap[i..].starts_with(b"xref") {
         i = skip_xref_table_body(gap, i + 4)?;
@@ -305,9 +285,12 @@ fn skip_xref_trailer_section(gap: &[u8], mut i: usize) -> Option<(usize, usize)>
     None
 }
 
-/// Strictly parses ALL incremental object updates across `xref/trailer/startxref/%%EOF` (#467, #592, #642).
-/// Rejects hidden objects between `startxref` and `%%EOF` and records `startxref` targets.
-pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<ParsedIncrement<'_>> {
+/// Strictly parses ALL incremental object updates across `xref/trailer/startxref/%%EOF` (#467, #592, #642),
+/// capping the number of parsed objects so callers stay bounded in linear time (#1278).
+pub(super) fn parse_increment_objects_capped(
+    gap: &[u8],
+    max_objects: usize,
+) -> ParseIncrementResult<'_> {
     let mut objects = Vec::new();
     let mut startxref_offsets = HashSet::new();
     let mut i = 0;
@@ -330,50 +313,37 @@ pub(super) fn parse_increment_objects(gap: &[u8]) -> Option<ParsedIncrement<'_>>
             || gap[i..].starts_with(b"trailer")
             || gap[i..].starts_with(b"startxref")
         {
-            let (next_i, xref_offset) = skip_xref_trailer_section(gap, i)?;
+            let Some((next_i, xref_offset)) = skip_xref_trailer_section(gap, i) else {
+                return ParseIncrementResult::Malformed;
+            };
             startxref_offsets.insert(xref_offset);
             i = next_i;
             continue;
         }
         let obj_offset = i;
-        let (obj_num, i1) = parse_uint(gap, i)?;
+        let Some((obj_num, i1)) = parse_uint(gap, i) else {
+            return ParseIncrementResult::Malformed;
+        };
         let i2 = skip_ws(gap, i1);
-        let (_gen, i3) = parse_uint(gap, i2)?;
+        let Some((_gen, i3)) = parse_uint(gap, i2) else {
+            return ParseIncrementResult::Malformed;
+        };
         let i4 = skip_ws(gap, i3);
         if !gap[i4..].starts_with(b"obj") || !is_boundary(gap.get(i4 + 3).copied()) {
-            return None;
+            return ParseIncrementResult::Malformed;
         }
         let body_start = i4 + 3;
-        let end_pos = find_obj_end(gap, body_start)?;
+        let Some(end_pos) = find_obj_end(gap, body_start) else {
+            return ParseIncrementResult::Malformed;
+        };
+        if objects.len() >= max_objects {
+            return ParseIncrementResult::LimitExceeded(objects.len() + 1);
+        }
         objects.push((obj_num, obj_offset, gap[body_start..end_pos].trim_ascii()));
         i = end_pos + 6;
     }
-    Some(ParsedIncrement {
+    ParseIncrementResult::Parsed(ParsedIncrement {
         objects,
         startxref_offsets,
     })
-}
-
-pub(super) fn collect_indirect_refs_in_body(body: &[u8], out: &mut HashSet<u32>) {
-    let mut i = 0;
-    while i < body.len() {
-        if body[i].is_ascii_digit()
-            && (i == 0 || !body[i - 1].is_ascii_alphanumeric())
-            && let Some((num, i1)) = parse_uint(body, i)
-        {
-            let i2 = skip_ws(body, i1);
-            if i2 > i1
-                && let Some((_, i3)) = parse_uint(body, i2)
-            {
-                let i4 = skip_ws(body, i3);
-                if i4 > i3 && body.get(i4) == Some(&b'R') && is_boundary(body.get(i4 + 1).copied())
-                {
-                    out.insert(num);
-                    i = i4 + 1;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
 }
