@@ -1,4 +1,4 @@
-import { createApp, h, nextTick, shallowRef } from "vue";
+import { createApp, h, nextTick, shallowRef, version } from "vue";
 export function start(Component) {
   const props = shallowRef({});
   const ref = shallowRef(null);
@@ -11,6 +11,7 @@ export function start(Component) {
   const app = createApp({ render: () => h(Component, { ref, ...callbacks, ...props.value }) });
   app.mount("main");
   window.fixture = {
+    version,
     getHandle: () => ref.value,
     update: (next) => {
       props.value = next;

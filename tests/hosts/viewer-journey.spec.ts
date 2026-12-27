@@ -5,6 +5,11 @@ test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF"
   page,
 }, info) => {
   await page.goto("/");
+  if (info.project.name.split("-")[0] === "vue34") {
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, "fixture")?.version))
+      .toMatch(/^3[.]4[.]/);
+  }
   const viewer = page.locator("vellum-viewer");
   const picker = viewer.locator("#file-picker");
   await picker.setInputFiles({
