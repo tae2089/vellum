@@ -1,11 +1,14 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
+import { readLayerMetadata } from "../pdf-layer-reader.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
+import { PdfToolObjects } from "../pdf-tool-objects.js";
 import {
   listStoreAnnotations,
   remapStoreAnnotationsForDeletePage,
 } from "./annotation-store-bridge.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
+import { restoreImportedLayers } from "./pdf-import-layers.js";
 import { appendMergedAnnotations } from "./pdf-merge-annotations.js";
 import { ensureAcroFormInPdf } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
@@ -84,6 +87,14 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
     mutated = true;
     const combinedOutlines = [...destOutlines, ...deferred.outlines];
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+    let mergedLayers: ReturnType<typeof readLayerMetadata> | undefined;
+    const restoreImports = (plain: Uint8Array) => {
+      const repaired = repairExtractedParentFields(plain, srcBytes, { minPageIndex: pageCount });
+      const linked = deferred.restoreLinks(ensureAcroFormInPdf(repaired));
+      const updated = restoreImportedLayers(linked, srcBytes, { offset: pageCount });
+      if (updated !== linked) mergedLayers = readLayerMetadata(new PdfToolObjects(updated));
+      return updated;
+    };
     if (isEncrypted) {
       const reEnc = finalizeEncryptedMergeBytes(
         pdfium,
@@ -92,17 +103,11 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
         preMergeBytes,
         runtime.getPassword(),
         combinedOutlines,
-        (plain) =>
-          deferred.restoreLinks(
-            ensureAcroFormInPdf(
-              repairExtractedParentFields(plain, srcBytes, { minPageIndex: pageCount }),
-            ),
-          ),
+        restoreImports,
       );
       runtime.reloadPdfBytesPreservingState(reEnc);
     } else {
-      let merged = repairExtractedParentFields(saved, srcBytes, { minPageIndex: pageCount });
-      merged = deferred.restoreLinks(ensureAcroFormInPdf(merged));
+      let merged = restoreImports(saved);
       if (combinedOutlines.length > 0) merged = injectOutlinesIntoPdf(merged, combinedOutlines);
       runtime.reloadPdfBytesPreservingState(merged);
     }
@@ -110,7 +115,7 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
     appendMergedAnnotations(runtime, pageCount);
     runtime.markDirty();
     runtime.invalidateSearchIndex();
-    return info;
+    return mergedLayers ? { ...info, mergedLayers } : info;
   } catch (err) {
     if (mutated) runtime.reloadPdfBytesPreservingState(preMergeBytes);
     throw err;

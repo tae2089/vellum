@@ -4,7 +4,7 @@ import {
   attachmentValue,
   type PdfObjectMap,
 } from "./pdf-attachment-values.js";
-import type { PdfLayer, PdfLayerWarning } from "./pdf-layers.js";
+import type { PdfLayer, PdfLayerMetadata, PdfLayerWarning } from "./pdf-layers.js";
 import { findDictionaryEnd, skipSpaceOrComments } from "./pdf-object-bounds.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { findCatalogObjNumAcrossXref } from "./pdf-objstm.js";
@@ -221,10 +221,7 @@ export function readPdfLayers(
   return Array.from(layers.values(), (entry) => entry.layer);
 }
 
-export function readLayerMetadata(input: PdfToolObjects): {
-  pdfLayers: PdfLayer[];
-  pdfLayerLimitExceeded?: boolean;
-} {
+export function readLayerMetadata(input: PdfToolObjects): PdfLayerMetadata {
   let exceeded = false;
   const pdfLayers = readPdfLayers(input, () => {
     exceeded = true;

@@ -10,6 +10,25 @@ import { computeVisiblePageNumber } from "./viewport-scroll.js";
 
 const readers = new WeakMap<ViewportRenderController, AbortController>();
 
+// A delayed initial metadata read must still deliver attachments after a merge.
+const obsoleteLayers = new WeakSet<AbortController>();
+export async function mergeViewerDocument(
+  source: DocumentSource,
+  getEngine: () => VellumEngine,
+  renderer: ViewportRenderController,
+  patch: (meta: Record<string, unknown>) => void,
+) {
+  const engine = getEngine();
+  const doc = await engine.mergeDocument(source);
+  if (!doc.mergedLayers || engine !== getEngine() || engine.getState().document !== doc) return;
+  patch({
+    pdfLayers: doc.mergedLayers.pdfLayers,
+    pdfLayerLimitExceeded: !!doc.mergedLayers.pdfLayerLimitExceeded,
+  });
+  const reader = readers.get(renderer);
+  if (reader) obsoleteLayers.add(reader);
+}
+
 export function cancelPdfMetadata(renderer: ViewportRenderController): void {
   readers.get(renderer)?.abort();
   readers.delete(renderer);
@@ -39,7 +58,10 @@ export async function extractPdfToolsMetadata(
       });
       result = await openPdfMetadataInWorker(snapshot, options);
     }
-    if (result && result !== "encrypted" && !reader.signal.aborted) patch(result);
+    if (result && result !== "encrypted" && !reader.signal.aborted) {
+      if (obsoleteLayers.has(reader)) patch({ pdfAttachments: result.pdfAttachments });
+      else patch(result);
+    }
   } catch (error) {
     if (!reader.signal.aborted) report(error);
   }
