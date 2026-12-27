@@ -338,7 +338,8 @@ export async function parseDocxArchive(
     charts,
     warnings: sharedWarnings,
   };
-  const rawBodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
+  const selected = stripAlternateContentFallbacks(docXml);
+  const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
