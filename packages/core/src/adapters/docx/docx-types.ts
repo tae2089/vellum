@@ -59,7 +59,20 @@ export interface DocxLineSpacing {
   rule: "auto" | "exact" | "atLeast";
 }
 
+export interface DocxParagraphFrame {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  horizontal: "page" | "margin" | "text";
+  vertical: "page" | "margin" | "text";
+  horizontalSpace: number;
+  verticalSpace: number;
+  wrap: boolean;
+}
+
 export interface DocxParagraph {
+  frame?: DocxParagraphFrame;
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
