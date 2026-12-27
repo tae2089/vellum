@@ -59,6 +59,7 @@ export interface PptxGradientStop {
 }
 
 export interface PptxGradientFill {
+  path?: { kind: "circle" | "rect"; l: number; t: number; r: number; b: number };
   angleDeg: number;
   stops: PptxGradientStop[];
 }
