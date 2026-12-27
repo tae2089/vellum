@@ -21,7 +21,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +33,56 @@ jobs:
 
       - name: Verify security PR path coverage and docs-only skip rule (#1270)
         run: node scripts/check-pr-path-coverage.mjs --step-summary
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Read pinned Rust toolchain version (#1273)
+        id: wasm_toolchain
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("native/wasm-toolchain.json", "utf8"));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `rust=${cfg.rustVersion}\n`);
+          '
+
+      - name: Setup Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
+        with:
+          toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: native
+
+      - name: Verify MSRV compatibility (#1376)
+        run: node scripts/check-msrv-compat.mjs
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run mechanical verification
+        run: pnpm verify
+
+      - name: Verify E2E fixtures manifest (#858, #1272)
+        run: node scripts/verify-fixtures-manifest.mjs
+
+  wasm-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -59,11 +109,12 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
         with:
           toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
-          components: rustfmt, clippy
           targets: ${{ steps.wasm_toolchain.outputs.target }}
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: wasm
 
       - name: Setup Emscripten (pinned)
         uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
@@ -78,8 +129,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run mechanical verification
-        run: pnpm verify
+      - name: Build SDK packages
+        run: pnpm build
 
       - name: Build Dual-WASM artifacts (#1272)
         run: bash native/build-wasm.sh
@@ -99,33 +150,168 @@ jobs:
           trap 'rm -f "$OUT_FILE"' EXIT
           node scripts/generate-asset-manifest.mjs --out "$OUT_FILE"
 
-      - name: Verify E2E fixtures manifest (#858, #1272)
-        run: node scripts/verify-fixtures-manifest.mjs
+      - name: Upload built WASM runtime assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm-assets-${{ github.sha }}
+          path: packages/core/assets/wasm
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-consumers:
+    needs: wasm-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built WASM runtime assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-assets-${{ github.sha }}
+          path: packages/core/assets/wasm
+
+      - name: Build SDK packages
+        run: pnpm build
 
       - name: Verify installed SDK tarballs
         run: pnpm verify:consumers
 
-      - name: Install Chromium
-        if: github.event_name == 'pull_request'
-        run: pnpm exec playwright install --with-deps chromium
+  browser-journeys-pr:
+    needs: wasm-build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built WASM runtime assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-assets-${{ github.sha }}
+          path: packages/core/assets/wasm
+
+      - name: Build workspace packages
+        run: pnpm build:all
+
+      - name: Cache Playwright Chromium
+        id: pw_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+
+      - name: Install Chromium system dependencies
+        run: pnpm exec playwright install-deps chromium
+
+      - name: Install Chromium browser
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
 
       - name: Require all 16 Chromium journeys
-        if: github.event_name == 'pull_request'
         run: pnpm test:matrix
-
-      - name: Install release browsers
-        if: github.event_name != 'pull_request'
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-
-      - name: Require all 48 release journeys on the checked-out commit
-        if: github.event_name != 'pull_request'
-        run: pnpm test:release
 
       - name: Save browser results and failure traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: browser-results-${{ github.sha }}
+          name: browser-results-pr-${{ github.sha }}
+          path: |
+            .cache/matrix-*/results.json
+            test-results/**/trace.zip
+            test-results/**/test-failed-*.png
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn
+
+  browser-journeys-release:
+    needs: wasm-build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built WASM runtime assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-assets-${{ github.sha }}
+          path: packages/core/assets/wasm
+
+      - name: Build workspace packages
+        run: pnpm build:all
+
+      - name: Cache Playwright browser (${{ matrix.browser }})
+        id: pw_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+
+      - name: Install ${{ matrix.browser }} system dependencies
+        run: pnpm exec playwright install-deps ${{ matrix.browser }}
+
+      - name: Install ${{ matrix.browser }} browser
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install ${{ matrix.browser }}
+
+      - name: Require all 16 ${{ matrix.browser }} release journeys
+        run: node scripts/check-matrix.mjs --full --browser=${{ matrix.browser }}
+
+      - name: Save browser results and failure traces (${{ matrix.browser }})
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-results-${{ matrix.browser }}-${{ github.sha }}
           path: |
             .cache/matrix-*/results.json
             test-results/**/trace.zip
