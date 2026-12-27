@@ -149,19 +149,14 @@ export const annotationStyles = css`
     color: #b91c1c;
   }
 
-  .annot-underline {
-    border-bottom: 2px solid currentColor;
-  }
-
-  .annot-strikeout {
+  .annot-underline, .annot-strikeout {
     display: flex;
-    align-items: center;
+    direction: ltr;
   }
 
-  .annot-strikeout::after {
+  .annot-underline::after, .annot-strikeout::after {
     content: "";
-    width: 100%;
-    height: 2px;
+    flex: 0 1 var(--markup-thickness);
     background: currentColor;
   }
 
