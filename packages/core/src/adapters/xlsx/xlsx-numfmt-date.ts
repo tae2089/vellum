@@ -153,25 +153,53 @@ function formatAmPm(raw: string, lower: string, hour24: number): string | null {
   return raw === lower ? label.toLowerCase() : label;
 }
 
-function formatDayOrAmPm(tok: DateToken & { kind: "code" }, dt: Date): string | null {
-  const { raw, lower } = tok;
-  if (lower.startsWith("d")) {
-    if (lower.length >= 4) return DAY_LONG[dt.getUTCDay()] ?? "";
-    if (lower.length === 3) return DAY_SHORT[dt.getUTCDay()] ?? "";
-    return lower.length === 2 ? pad2(dt.getUTCDate()) : String(dt.getUTCDate());
+const DAY_MS = 86_400_000;
+
+/** `day` and `weekday` are kept apart from `dt` because the 1900 system has days no calendar has. */
+interface SerialDate {
+  dt: Date;
+  day: number;
+  weekday: number;
+}
+
+/**
+ * Resolves a non-negative serial. The 1900 system counts from the display-only "January 0"
+ * (serial 0) and includes February 29, 1900 (serial 60); its weekdays run unbroken through both.
+ */
+function resolveSerialDate(serial: number, date1904: boolean): SerialDate {
+  const totalMs = Math.round(serial * DAY_MS);
+  if (date1904) {
+    const dt = new Date(Date.UTC(1904, 0, 1) + totalMs);
+    return { dt, day: dt.getUTCDate(), weekday: dt.getUTCDay() };
   }
-  if (lower === "aaa") return KO_DAY_SHORT[dt.getUTCDay()] ?? "";
-  if (lower === "aaaa") return KO_DAY_LONG[dt.getUTCDay()] ?? "";
-  return formatAmPm(raw, lower, dt.getUTCHours());
+  const days = Math.floor(totalMs / DAY_MS);
+  const realDay = days === 0 ? 1 : days >= 60 ? days - 1 : days;
+  const dt = new Date(Date.UTC(1900, 0, realDay) + (totalMs - days * DAY_MS));
+  const day = days === 0 ? 0 : days === 60 ? 29 : dt.getUTCDate();
+  return { dt, day, weekday: (days + 6) % 7 };
+}
+
+function formatDayOrAmPm(tok: DateToken & { kind: "code" }, date: SerialDate): string | null {
+  const { raw, lower } = tok;
+  const { day, weekday } = date;
+  if (lower.startsWith("d")) {
+    if (lower.length >= 4) return DAY_LONG[weekday] ?? "";
+    if (lower.length === 3) return DAY_SHORT[weekday] ?? "";
+    return lower.length === 2 ? pad2(day) : String(day);
+  }
+  if (lower === "aaa") return KO_DAY_SHORT[weekday] ?? "";
+  if (lower === "aaaa") return KO_DAY_LONG[weekday] ?? "";
+  return formatAmPm(raw, lower, date.dt.getUTCHours());
 }
 
 function formatSingleDateToken(
   tok: DateToken & { kind: "code" },
   isMinute: boolean,
   hasAmPm: boolean,
-  dt: Date,
+  date: SerialDate,
 ): string {
   const { raw, lower } = tok;
+  const { dt } = date;
   if (lower.startsWith(".0")) {
     const digits = Math.max(1, Math.min(3, lower.length - 1));
     const msStr = String(dt.getUTCMilliseconds()).padStart(3, "0");
@@ -192,7 +220,7 @@ function formatSingleDateToken(
   if (lower.startsWith("s")) {
     return lower.length >= 2 ? pad2(dt.getUTCSeconds()) : String(dt.getUTCSeconds());
   }
-  return formatDayOrAmPm(tok, dt) ?? raw;
+  return formatDayOrAmPm(tok, date) ?? raw;
 }
 
 function computeElapsedParts(
@@ -253,16 +281,15 @@ function formatElapsedToken(
 
 function formatElapsedTime(serial: number, code: string): string {
   const tokens = tokenizeDateFormat(code, true);
-  const { wholeSec, fracVal, fracDigits } = computeElapsedParts(Math.abs(serial) * 86_400, tokens);
+  const { wholeSec, fracVal, fracDigits } = computeElapsedParts(serial * 86_400, tokens);
   const hasBracketH = tokens.some((t) => t.kind === "code" && /^\[h+\]$/.test(t.lower));
-  const body = tokens
+  return tokens
     .map((tok) =>
       tok.kind === "lit"
         ? tok.text
         : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits, hasBracketH),
     )
     .join("");
-  return serial < 0 ? `-${body}` : body;
 }
 
 /** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
@@ -292,14 +319,15 @@ export function parseIsoDateToSerial(rawValue: string, date1904: boolean): numbe
  * literals, weekday/month names, AM/PM 12-hour clocks, seconds, and elapsed time (#706).
  */
 export function formatExcelDate(serial: number, code: string, date1904: boolean): string {
+  if (serial < 0) {
+    // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
+    return date1904 ? `-${formatExcelDate(-serial, code, date1904)}` : "####";
+  }
   const lowerBracket = code.toLowerCase();
   if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
     return formatElapsedTime(serial, code);
   }
-  const epochMs = date1904
-    ? Date.UTC(1904, 0, 1) + Math.round(serial * 86_400_000)
-    : Date.UTC(1900, 0, 1) + Math.round(((serial >= 60 ? serial - 1 : serial) - 1) * 86_400_000);
-  const dt = new Date(epochMs);
+  const date = resolveSerialDate(serial, date1904);
   const tokens = tokenizeDateFormat(code);
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
   const japanese =
@@ -317,8 +345,8 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
       tok.kind === "lit"
         ? tok.text
         : /^[eg]/.test(tok.lower)
-          ? eraToken(tok.lower, dt, japanese)
-          : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, dt),
+          ? eraToken(tok.lower, date.dt, japanese)
+          : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, date),
     )
     .join("");
 }

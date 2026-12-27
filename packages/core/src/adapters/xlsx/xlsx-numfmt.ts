@@ -285,8 +285,9 @@ export function formatXlsxNumberWithColor(
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
+    const serial = date1904 && negativeHandledBySection ? Math.abs(num) : num;
     return {
-      text: dbNumber(section, formatExcelDate(num, section, date1904)),
+      text: dbNumber(section, formatExcelDate(serial, section, date1904)),
       ...(color ? { color } : {}),
     };
   }
