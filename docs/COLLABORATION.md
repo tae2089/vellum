@@ -9,11 +9,7 @@ This guide covers the optional tombstone-only CRDT snapshot format (`#1256`) and
 By default, `map.snapshot()` keeps the legacy format (including `payload` on deleted records). To omit deleted annotation body text from **newly generated** snapshots, pass `{ omitDeletedPayload: true }`:
 
 ```ts
-import {
-  LwwAnnotationMap,
-  isTombstoneOnlyRecord,
-  toTombstoneSnapshot,
-} from "@vellum/core";
+import { LwwAnnotationMap, isTombstoneOnlyRecord, toTombstoneSnapshot } from "@vellum/core";
 
 const map = new LwwAnnotationMap<{ text: string }>("replica-a");
 map.upsert("note-1", { text: "Keep this comment" }, 100);
@@ -49,16 +45,16 @@ const sanitizedCopy = toTombstoneSnapshot(map.snapshot());
 
 The returned `AnnotationSyncPendingStatus` contains **only counts and boolean state** — never annotation IDs, XFDF/content text, author names, or peer IDs:
 
-| Field | Meaning |
-| --- | --- |
-| `queuedCount` | Local ops waiting behind active remote `applyRemote()` calls (`#443`). |
-| `preparingCount` | Local ops currently awaiting `target.exportXfdf()` before `transport.send()`. |
-| `unsentCount` | `queuedCount + preparingCount`. |
-| `hasUnsentChanges` | `true` when `unsentCount > 0`. |
-| `handedOffCount` | Ops passed to `transport.send()` without throwing. |
-| `failedCount` | Ops that threw during `exportXfdf()` or synchronous `transport.send()`. |
-| `cancelledCount` | Queued or preparing ops cancelled when `dispose()` ran (`#524`). |
-| `disposed` | Whether `dispose()` has already closed this bridge. |
+| Field              | Meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `queuedCount`      | Local ops waiting behind active remote `applyRemote()` calls (`#443`).        |
+| `preparingCount`   | Local ops currently awaiting `target.exportXfdf()` before `transport.send()`. |
+| `unsentCount`      | `queuedCount + preparingCount`.                                               |
+| `hasUnsentChanges` | `true` when `unsentCount > 0`.                                                |
+| `handedOffCount`   | Ops passed to `transport.send()` without throwing.                            |
+| `failedCount`      | Ops that threw during `exportXfdf()` or synchronous `transport.send()`.       |
+| `cancelledCount`   | Queued or preparing ops cancelled when `dispose()` ran (`#524`).              |
+| `disposed`         | Whether `dispose()` has already closed this bridge.                           |
 
 ### Transport Handoff vs. Server Acknowledgment
 
