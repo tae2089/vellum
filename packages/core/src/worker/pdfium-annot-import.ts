@@ -124,6 +124,8 @@ export type ImportedPdfAnnotationEntry = {
   hasNm: boolean;
   pageIndex: number;
   annotIndex: number;
+  /** The original square used dictionary colors without an appearance stream. */
+  squareWithoutAppearance?: boolean;
 };
 
 export type ImportedPdfAnnotationTracker = {
