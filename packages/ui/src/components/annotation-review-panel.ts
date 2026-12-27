@@ -174,6 +174,7 @@ function renderReviewItem(
         <span class="review-type-badge">${messages[annot.kind.type]}</span>
         <span class="review-page-badge">${messages.page} ${annot.pageIndex + 1}</span>
       </button>
+      ${annot.inReplyTo ? html`<span>${messages.detachedReply}</span>` : nothing}
       ${displayAuthor ? html`<div class="review-author">${displayAuthor}</div>` : nothing}
       ${preview ? html`<div class="review-preview">${preview}</div>` : nothing}
       <div class="review-controls">
