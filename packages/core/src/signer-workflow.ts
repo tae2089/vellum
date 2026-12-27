@@ -1,4 +1,9 @@
 import { VellumError } from "./errors.js";
+import {
+  DEFAULT_SIGNER_TIMEOUT_MS,
+  runWithAbortAndTimeout,
+  validatePkcs7HexSignature,
+} from "./pdf-signing-guards.js";
 import type { NormalizedRect } from "./types.js";
 
 export interface SignerRole {
@@ -30,6 +35,7 @@ export interface Pkcs7SignRequest {
   field: SignerField;
   payload: Uint8Array;
   signedAt: string;
+  signal?: AbortSignal;
 }
 
 export interface Pkcs7SignResult {
@@ -47,6 +53,10 @@ export interface CompleteFieldOptions {
   documentBytes?: Uint8Array;
   pkcs7Hook?: Pkcs7SignerHook;
   signedAt?: string;
+  /** Optional timeout (ms) for pkcs7Hook before failing and allowing retry (default: 30000). */
+  timeoutMs?: number;
+  /** Optional AbortSignal to cancel in-flight external signing and allow retry. */
+  signal?: AbortSignal;
 }
 
 export interface SignerWorkflowSnapshot {
@@ -159,6 +169,49 @@ export class SignerWorkflowController {
     return active !== null && active.id === signerId;
   }
 
+  private async invokePkcs7Hook(
+    fieldId: string,
+    signer: SignerRole,
+    target: SignerField,
+    signedAt: string,
+    options: CompleteFieldOptions,
+  ): Promise<string> {
+    const hook = options.pkcs7Hook;
+    if (!hook) return "";
+    const docBytes = options.documentBytes;
+    if (!docBytes || docBytes.byteLength === 0) {
+      throw new VellumError("ANNOTATION_FAILED", "Document bytes are required for PKCS#7 signing.");
+    }
+    this.inFlightFieldIds.add(fieldId);
+    try {
+      const result = await runWithAbortAndTimeout(
+        (signal) =>
+          hook({
+            signer: { ...signer },
+            field: { ...target },
+            payload: docBytes,
+            signedAt,
+            signal,
+          }),
+        {
+          timeoutMs: options.timeoutMs ?? DEFAULT_SIGNER_TIMEOUT_MS,
+          signal: options.signal,
+          label: `External PKCS#7 signing for field "${fieldId}"`,
+          errorCode: "ANNOTATION_FAILED",
+        },
+      );
+      if (!result || typeof result !== "object") {
+        throw new VellumError(
+          "ANNOTATION_FAILED",
+          `External signer returned an invalid response for field "${fieldId}".`,
+        );
+      }
+      return validatePkcs7HexSignature(result.pkcs7Hex, `External signer for field "${fieldId}"`);
+    } finally {
+      this.inFlightFieldIds.delete(fieldId);
+    }
+  }
+
   async completeField(
     fieldId: string,
     value: string,
@@ -184,33 +237,21 @@ export class SignerWorkflowController {
     if (!signer) {
       throw new VellumError("ANNOTATION_FAILED", `Signer "${target.signerId}" not found.`);
     }
+    if (options.signal?.aborted) {
+      throw new VellumError("ANNOTATION_FAILED", `Signing for field "${fieldId}" was aborted.`);
+    }
 
     const signedAt = options.signedAt ?? new Date().toISOString();
-    let pkcs7Hex: string | undefined;
-    if (options.pkcs7Hook) {
-      if (!options.documentBytes || options.documentBytes.byteLength === 0) {
-        throw new VellumError(
-          "ANNOTATION_FAILED",
-          "Document bytes are required for PKCS#7 signing.",
-        );
-      }
-      this.inFlightFieldIds.add(fieldId);
-      try {
-        const result = await options.pkcs7Hook({
-          signer: { ...signer },
-          field: { ...target },
-          payload: options.documentBytes,
-          signedAt,
-        });
-        pkcs7Hex = result.pkcs7Hex;
-      } finally {
-        this.inFlightFieldIds.delete(fieldId);
-      }
+    const pkcs7Hex = options.pkcs7Hook
+      ? await this.invokePkcs7Hook(fieldId, signer, target, signedAt, options)
+      : undefined;
+
+    if (options.signal?.aborted) {
+      throw new VellumError("ANNOTATION_FAILED", `Signing for field "${fieldId}" was aborted.`);
     }
 
     // Guard against concurrent removeField() or assignField() replacement during async signing (#235).
-    const currentIdx = this.fields.indexOf(target);
-    if (currentIdx === -1) {
+    if (!this.fields.includes(target)) {
       throw new VellumError(
         "ANNOTATION_FAILED",
         `Signature field "${fieldId}" was removed or replaced during signing.`,

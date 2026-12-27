@@ -1,4 +1,11 @@
+import { VellumError } from "./errors.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
+import {
+  DEFAULT_TSA_TIMEOUT_MS,
+  extractRfc3161MessageImprint,
+  runWithAbortAndTimeout,
+  validateDerSignatureBytes,
+} from "./pdf-signing-guards.js";
 import type {
   PdfSignatureInfo,
   RevocationSource,
@@ -26,12 +33,20 @@ export type TimestampDigestAlgorithm = "SHA-256" | "SHA-384" | "SHA-512";
 
 export interface TimestampToken extends SignatureTimestampInfo {
   digestAlgorithm: TimestampDigestAlgorithm;
+  /** Optional echoed hex digest or RFC 3161 message imprint for verification against requested digest. */
+  digestHex?: string;
+  messageImprintHex?: string;
+}
+
+export interface TimestampRequestContext {
+  signal?: AbortSignal;
 }
 
 export interface TimestampProvider {
   requestTimestamp(
     digestHex: string,
     digestAlgorithm: TimestampDigestAlgorithm,
+    context?: TimestampRequestContext,
   ): Promise<TimestampToken>;
 }
 
@@ -46,6 +61,18 @@ export interface LtvEnrichOptions {
   hasDss?: boolean;
   /** Optional timeout (ms) for revocation provider requests before returning `unknown` (#987). */
   revocationTimeoutMs?: number;
+  /** Optional timeout (ms) for RFC 3161 TSA timestamp requests (default: 15000, #1329). */
+  timestampTimeoutMs?: number;
+  /** Optional AbortSignal to cancel TSA timestamp requests (#1329). */
+  signal?: AbortSignal;
+  /** When true, rejects TSA tokens that lack a verifiable digest match against the request (#1329). */
+  requireTimestampDigestMatch?: boolean;
+  /** Optional host verifier for cryptographic RFC 3161 token validation (#1329). */
+  verifyTimestampToken?: (
+    token: TimestampToken,
+    expectedDigestHex: string,
+    digestAlgorithm: TimestampDigestAlgorithm,
+  ) => boolean;
   /** When true, only signatures with `revocationStatus === "good"` remain verified (#987). */
   requireRevocationCheck?: boolean;
   /** Optional minimum RSA key bit length threshold for weak-key marking (default: 2048, #902). */
@@ -119,6 +146,84 @@ async function computeTimestampDigest(
   return { digestHex: bytesToHex(hashed) };
 }
 
+function normalizeHex(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function verifyTokenDerImprint(
+  tokenDer: Uint8Array,
+  expected: string,
+  expectedAlg: TimestampDigestAlgorithm,
+): { ok: true; matched: boolean } | { ok: false; error: string } {
+  try {
+    validateDerSignatureBytes(tokenDer, "TSA tokenDer");
+  } catch {
+    return { ok: false, error: "tsa_malformed_token" };
+  }
+  const imprint = extractRfc3161MessageImprint(tokenDer);
+  if (!imprint) return { ok: true, matched: false };
+  if (imprint.digestAlgorithm && imprint.digestAlgorithm !== expectedAlg) {
+    return { ok: false, error: "tsa_digest_algorithm_mismatch" };
+  }
+  if (normalizeHex(imprint.hashedMessageHex) !== expected) {
+    return { ok: false, error: "tsa_digest_mismatch" };
+  }
+  return { ok: true, matched: true };
+}
+
+function validateTokenShape(
+  token: unknown,
+  expectedAlg: TimestampDigestAlgorithm,
+): { ok: true; token: TimestampToken } | { ok: false; error: string } {
+  if (!token || typeof token !== "object") return { ok: false, error: "tsa_malformed_token" };
+  const candidate = token as Partial<TimestampToken>;
+  if (typeof candidate.genTime !== "string" || candidate.genTime.trim().length === 0) {
+    return { ok: false, error: "tsa_missing_gentime" };
+  }
+  if (
+    typeof candidate.digestAlgorithm !== "string" ||
+    candidate.digestAlgorithm.toUpperCase() !== expectedAlg.toUpperCase()
+  ) {
+    return { ok: false, error: "tsa_digest_algorithm_mismatch" };
+  }
+  return { ok: true, token: candidate as TimestampToken };
+}
+
+export function validateTimestampTokenForDigest(
+  token: unknown,
+  expectedDigestHex: string,
+  expectedAlg: TimestampDigestAlgorithm,
+  options: Pick<LtvEnrichOptions, "requireTimestampDigestMatch" | "verifyTimestampToken"> = {},
+): { valid: true; token: TimestampToken } | { valid: false; error: string } {
+  const shaped = validateTokenShape(token, expectedAlg);
+  if (!shaped.ok) return { valid: false, error: shaped.error };
+  const candidate = shaped.token;
+  const expected = normalizeHex(expectedDigestHex);
+  let digestVerified = false;
+  const echoed = candidate.messageImprintHex ?? candidate.digestHex;
+  if (echoed !== undefined) {
+    if (typeof echoed !== "string" || normalizeHex(echoed) !== expected) {
+      return { valid: false, error: "tsa_digest_mismatch" };
+    }
+    digestVerified = true;
+  }
+  if (candidate.tokenDer !== undefined) {
+    const der = verifyTokenDerImprint(candidate.tokenDer, expected, expectedAlg);
+    if (!der.ok) return { valid: false, error: der.error };
+    digestVerified = digestVerified || der.matched;
+  }
+  if (options.verifyTimestampToken) {
+    if (!options.verifyTimestampToken(candidate, expected, expectedAlg)) {
+      return { valid: false, error: "tsa_verification_failed" };
+    }
+    digestVerified = true;
+  }
+  if (options.requireTimestampDigestMatch && !digestVerified) {
+    return { valid: false, error: "tsa_digest_unverified" };
+  }
+  return { valid: true, token: candidate };
+}
+
 export async function resolveTimestamp(
   sig: PdfSignatureInfo,
   options: LtvEnrichOptions,
@@ -132,8 +237,24 @@ export async function resolveTimestamp(
     return { token: null, error: digest.error };
   }
   try {
-    return { token: await options.timestampProvider.requestTimestamp(digest.digestHex, alg) };
+    const provider = options.timestampProvider;
+    const rawToken = await runWithAbortAndTimeout(
+      (signal) => provider.requestTimestamp(digest.digestHex ?? "", alg, { signal }),
+      {
+        timeoutMs: options.timestampTimeoutMs ?? DEFAULT_TSA_TIMEOUT_MS,
+        signal: options.signal,
+        label: "TSA request",
+        errorCode: "PAGE_OPERATION_FAILED",
+      },
+    );
+    const checked = validateTimestampTokenForDigest(rawToken, digest.digestHex, alg, options);
+    if (!checked.valid) return { token: null, error: checked.error };
+    return { token: checked.token };
   } catch (err) {
+    if (err instanceof VellumError) {
+      if (err.message.includes("timed out")) return { token: null, error: "tsa_timeout" };
+      if (err.message.includes("aborted")) return { token: null, error: "tsa_aborted" };
+    }
     const reason = err instanceof Error ? err.message : "tsa_request_failed";
     return { token: null, error: reason };
   }
