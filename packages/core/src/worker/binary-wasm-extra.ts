@@ -1,4 +1,5 @@
 import type { VisualDiffResult } from "../document-diff.js";
+import { assertDiffPixelLimit } from "../document-diff-limits.js";
 import { type BinaryWasmExports, getBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
@@ -69,6 +70,7 @@ export function diffRgbaHeatmapWithWasm(
   threshold = 16,
   mod: BinaryWasmExtraExports | null = getBinaryWasmModule() as BinaryWasmExtraExports | null,
 ): VisualDiffResult | null {
+  assertDiffPixelLimit(width, height);
   const diff = mod?._vellum_rs_diff_rgba_heatmap;
   const freeBytes = mod?._vellum_rs_free_bytes;
   if (!mod || !diff || !freeBytes || before.byteLength !== after.byteLength) return null;

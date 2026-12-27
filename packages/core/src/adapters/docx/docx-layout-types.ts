@@ -20,6 +20,8 @@ export interface LayoutLine {
   listMarkerOffset?: number;
   /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
   joinBefore?: "\n" | " " | "";
+  /** True when this line belongs to a repeated `w:tblHeader` row (excluded from search/copy, #1219). */
+  isRepeatedHeader?: boolean;
 }
 
 export interface LayoutCell {
@@ -33,6 +35,8 @@ export interface LayoutCell {
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
   floatRect?: { x: number; y: number; width: number; height: number };
+  /** True when this cell was repeated on a subsequent page via `w:tblHeader` (#1219). */
+  isRepeatedHeader?: boolean;
   lines: LayoutLine[];
 }
 

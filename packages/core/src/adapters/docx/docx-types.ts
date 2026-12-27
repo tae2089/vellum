@@ -141,6 +141,8 @@ export interface DocxTable {
   indentPt?: number;
   rowHeights?: Array<DocxTableRowHeight | undefined>;
   rowGridBefore?: number[];
+  /** Number of leading contiguous rows with `w:tblHeader` enabled (#1219). */
+  headerRowCount?: number;
   floating?: DocxTableFloatProps;
   borders?: DocxTableBorders;
 }
