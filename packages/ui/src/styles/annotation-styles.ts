@@ -249,6 +249,7 @@ export const annotationStyles = css`
   }
 
   .review-preview {
+    white-space: pre-wrap;
     word-break: break-word;
   }
 
