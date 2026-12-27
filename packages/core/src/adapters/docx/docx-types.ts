@@ -50,6 +50,7 @@ export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -59,7 +60,21 @@ export interface DocxLineSpacing {
   rule: "auto" | "exact" | "atLeast";
 }
 
+export interface DocxParagraphFrame {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  horizontal: "page" | "margin" | "text";
+  vertical: "page" | "margin" | "text";
+  horizontalSpace: number;
+  verticalSpace: number;
+  wrap: boolean;
+}
+
 export interface DocxParagraph {
+  frame?: DocxParagraphFrame;
+  bidi?: boolean;
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
@@ -131,6 +146,7 @@ export interface DocxTableCell {
 }
 
 export interface DocxTable {
+  bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];
@@ -214,6 +230,7 @@ export interface DocxPageSetup {
   marginBottom: number;
   marginLeft: number;
   columnCount?: number;
+  columnGap?: number;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
