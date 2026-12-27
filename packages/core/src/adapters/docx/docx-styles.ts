@@ -5,7 +5,11 @@ import {
   parseParagraphBorders,
   parseShadingFill,
 } from "./docx-style-props.js";
-import { DOCX_MAX_STYLE_DEPTH, resolveStyleMap } from "./docx-style-resolve.js";
+import {
+  DOCX_MAX_STYLE_DEPTH,
+  resolveStyleMap,
+  resolveTableStyleMap,
+} from "./docx-style-resolve.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -206,8 +210,10 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
     if (type === "firstrow") firstRow = parseTableStyleRegion(pr.body);
     else if (type === "band1horz" || type === "band1h") band1H = parseTableStyleRegion(pr.body);
   }
+  const basedOn = getXmlAttr(matchTagBlocks(block.body, "w:basedOn")[0]?.header ?? "", "w:val");
   return {
     id,
+    ...(basedOn ? { basedOn } : {}),
     ...(shading ? { shading } : {}),
     ...border,
     ...(firstRow ? { firstRow } : {}),
@@ -279,7 +285,11 @@ export function parseStylesWithDefaults(
   );
   return {
     styles,
-    tableStyles,
+    tableStyles: resolveTableStyleMap(
+      tableStyles,
+      options.maxDepth ?? DOCX_MAX_STYLE_DEPTH,
+      warnings,
+    ),
     docDefaults,
     ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
