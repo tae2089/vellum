@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
 import { VellumViewer } from "@vellum/vue";
 import { createApp, h } from "vue";
 import { Diagnostics } from "./diagnostics";
+
+const assetsPath = `${(import.meta.env.BASE_URL || "/").replace(/\/$/, "")}/vellum-assets`;
 
 const App = {
   render() {
@@ -8,7 +11,7 @@ const App = {
       "div",
       { style: { width: "100vw", height: "100vh" } },
       h(VellumViewer, {
-        assetsPath: "/vellum-assets",
+        assetsPath,
         theme: "light",
         onDocumentLoad: () => {
           console.info("[demo-vue] Document loaded");
