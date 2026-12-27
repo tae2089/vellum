@@ -21,8 +21,10 @@
     "format:ts": "biome check --write .",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "verify:boundaries": "node scripts/check-boundaries.mjs",
-    "verify": "pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm test:ts && pnpm typecheck",
-    "clean": "rm -rf packages/*/dist apps/*/dist .cache/cargo-target"
+    "verify": "pnpm verify:generated && pnpm verify:boundaries && pnpm lint:ts && pnpm lint:rust && pnpm test:rust && pnpm build:all && pnpm test:ts && pnpm typecheck",
+    "clean": "rm -rf packages/*/dist apps/*/dist .cache/cargo-target",
+    "generate": "node tools/wrapper-generator/index.mjs",
+    "verify:generated": "pnpm generate --check"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
