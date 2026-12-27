@@ -12,6 +12,7 @@ import {
   isOnValue,
   matchTagBlocks,
   normalizeHexColor,
+  parseMeasure,
   readToggle,
 } from "./docx-xml.js";
 
@@ -35,10 +36,9 @@ export const WORD_HIGHLIGHT_MAP: Record<string, string> = {
   white: "#ffffff",
 };
 
-function parseIntXml(xml: string, tag: string, attr: string): number {
+function parseIntXml(xml: string, tag: string, attr: string, perPoint?: number): number {
   const block = matchTagBlocks(xml, tag)[0];
-  const raw = block ? getXmlAttr(block.header, attr) : null;
-  return raw !== null ? Number.parseInt(raw, 10) : Number.NaN;
+  return parseMeasure(block ? getXmlAttr(block.header, attr) : null, perPoint);
 }
 
 export function parseShadingFill(xml: string): string | undefined {
@@ -99,7 +99,7 @@ function parseUnderlineDetails(rPrXml: string): {
 function parseRunMetricsProps(rPrXml: string): Partial<DocxStyleDef> {
   const spRaw = parseIntXml(rPrXml, "w:spacing", "w:val");
   const scaleRaw = parseIntXml(rPrXml, "w:w", "w:val");
-  const posRaw = parseIntXml(rPrXml, "w:position", "w:val");
+  const posRaw = parseIntXml(rPrXml, "w:position", "w:val", 2);
   const textBorder = parseBorderEdge(rPrXml, "w:bdr");
   const emRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:em")[0]?.header ?? "", "w:val")?.toLowerCase();
   const emphasisMark = emRaw && emRaw !== "none" ? emRaw : undefined;
@@ -198,7 +198,7 @@ export function mergeRunCharStyle(
 export function parseLineSpacing(pPrXml: string): DocxLineSpacing | undefined {
   const sp = matchTagBlocks(pPrXml, "w:spacing")[0];
   if (!sp) return undefined;
-  const lineRaw = Number.parseInt(getXmlAttr(sp.header, "w:line") ?? "", 10);
+  const lineRaw = parseMeasure(getXmlAttr(sp.header, "w:line"));
   if (!Number.isFinite(lineRaw) || lineRaw <= 0) return undefined;
   const ruleRaw = getXmlAttr(sp.header, "w:lineRule")?.toLowerCase();
   const rule: DocxLineSpacing["rule"] =
@@ -229,7 +229,7 @@ function parseFrame(xml: string): DocxParagraph["frame"] {
   const header = matchTagBlocks(xml, "w:framePr")[0]?.header;
   if (!header || parseDropCap(xml)) return;
   const pt = (attr: string, fallback = 0) => {
-    const raw = Number.parseInt(getXmlAttr(header, attr) ?? "", 10);
+    const raw = parseMeasure(getXmlAttr(header, attr));
     return Number.isFinite(raw) ? raw / 20 : fallback;
   };
   const width = pt("w:w");
