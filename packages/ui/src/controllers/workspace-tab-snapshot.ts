@@ -1,4 +1,4 @@
-import type { Annotation, DocumentSource, Rotation } from "@vellum/core";
+import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
 import { hasFileEdits, restoreDownloadState } from "./document-io.js";
@@ -275,11 +275,35 @@ async function loadPaneSource(
   if (!canRestore()) return false;
   if (!saved?.source) return true;
   restoreTabViewport(viewer, saved);
+  // A snapshot without a captured edit state (e.g. a source-only tab)
+  // cannot authoritatively delete annotations from the loaded document.
+  if (!saved.annotations.length && saved.unsavedDownload === undefined) return true;
   const restored = await restoreTabAnnotations(viewer, saved.annotations, canRestore, report);
   if (restored && canRestore() && saved.unsavedDownload !== undefined) {
     restoreDownloadState(viewer.getEngine(), saved.unsavedDownload);
   }
   return restored;
+}
+
+// The captured list represents the whole tab, including deletions. Removing
+// a parent can cascade, so read back the actual survivors before upserting.
+async function retainedAnnotations(
+  engine: ReturnType<VellumViewerElement["getEngine"]>,
+  annotations: readonly Annotation[],
+  active: () => boolean,
+) {
+  const wanted = new Set(annotations.map((a) => a.id));
+  const loaded = await engine.listAnnotations();
+  const stale = loaded.filter((a) => !wanted.has(a.id));
+  if (!stale.length) return loaded;
+  for (const item of stale) {
+    if (!active()) return [];
+    await engine.removeAnnotation(item.id);
+  }
+  const survivors = await engine.listAnnotations();
+  if (survivors.some((a) => !wanted.has(a.id)))
+    throw new VellumError("ANNOTATION_FAILED", "Incomplete workspace annotation removal");
+  return survivors;
 }
 
 /** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
@@ -290,17 +314,20 @@ export async function restoreTabAnnotations(
   report?: ReportProblem,
 ): Promise<boolean> {
   if (!isStillActive()) return false;
-  if (annotations.length === 0) return true;
+
   const engine = viewer.getEngine();
   let complete = true;
   try {
-    const existing = await engine.listAnnotations();
-    const existingIds = new Set(existing.map((a) => a.id));
+    const existing = await retainedAnnotations(engine, annotations, isStillActive);
+    const byId = new Map(existing.map((a) => [a.id, a]));
     for (const annot of annotations) {
       if (!isStillActive()) return false;
-      if (existingIds.has(annot.id)) continue;
+      const previous = byId.get(annot.id);
       try {
-        await engine.addAnnotation(cloneAnnotation(annot));
+        if (!previous) await engine.addAnnotation(cloneAnnotation(annot));
+        else if (JSON.stringify(previous) !== JSON.stringify(annot)) {
+          if (!(await engine.updateAnnotation(cloneAnnotation(annot)))) complete = false;
+        }
       } catch {
         complete = false;
       }
