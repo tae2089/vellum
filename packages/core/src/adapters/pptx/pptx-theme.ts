@@ -16,6 +16,7 @@ import {
 } from "./pptx-font-utils.js";
 import { parseGradientPath } from "./pptx-gradient-path.js";
 import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
+import { resolveSystemColor } from "./pptx-shape/system-color.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
 
 export { getThemeFontScheme, type PptxFontScheme, type PptxThemeFontGroup };
@@ -184,7 +185,10 @@ function resolveNonSchemeColor(xml: string): string | null {
   const srgbHex = normalizeHex(srgb ? getXmlAttr(srgb.header, "val") : null);
   if (srgb && srgbHex) return applyColorModifiers(srgbHex, srgb.body);
   const sys = matchTagBlocks(xml, "a:sysClr")[0];
-  const sysHex = normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
+  const sysHex = sys
+    ? (normalizeHex(getXmlAttr(sys.header, "lastClr")) ??
+      resolveSystemColor(getXmlAttr(sys.header, "val")))
+    : null;
   if (sys && sysHex) return applyColorModifiers(sysHex, sys.body);
   const prst = matchTagBlocks(xml, "a:prstClr")[0];
   const prstHex = prst ? resolvePresetColor(getXmlAttr(prst.header, "val")) : null;
