@@ -13,7 +13,20 @@ export async function applyWorkbookSheetHyperlinks(
   cells: Map<string, XlsxCell>,
   budget: ZipReadBudget,
 ): Promise<void> {
-  if (!sheetXml.includes("<hyperlink")) return;
+  if (sheetXml.includes("<hyperlink")) {
+    await applyExplicitLinks(bytes, entries, sheetPath, sheetXml, cells, budget);
+  }
+  applyFormulaHyperlinks(cells);
+}
+
+async function applyExplicitLinks(
+  bytes: Uint8Array,
+  entries: readonly ZipEntryMeta[],
+  sheetPath: string,
+  sheetXml: string,
+  cells: Map<string, XlsxCell>,
+  budget: ZipReadBudget,
+): Promise<void> {
   const slash = sheetPath.lastIndexOf("/");
   const dir = slash >= 0 ? sheetPath.slice(0, slash) : "xl/worksheets";
   const file = slash >= 0 ? sheetPath.slice(slash + 1) : sheetPath;
@@ -73,6 +86,22 @@ function applyLinkToCell(
   }
   if (!cell.color) cell.color = "#2563eb";
   cell.underline = true;
+}
+
+// Read literal strings only. Never evaluate expressions, cell references or nested formulas.
+const literalLink =
+  /^=?\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"((?:[^"]|"")*)"\s*(?:[,;]\s*"((?:[^"]|"")*)"\s*)?\)$/i;
+
+export function applyFormulaHyperlinks(cells: ReadonlyMap<string, XlsxCell>): void {
+  for (const cell of cells.values()) {
+    if (!cell.formula || cell.hyperlink || cell.hyperlinkLocation) continue;
+    const match = literalLink.exec(cell.formula.trim());
+    if (!match?.[1]) continue;
+    const target = match[1].replaceAll('""', '"').trim();
+    if (target.startsWith("#")) applyLinkToCell(cell, undefined, target.slice(1));
+    else applyLinkToCell(cell, target, null);
+    if (!cell.hasCachedValue && !cell.value) cell.value = match[2]?.replaceAll('""', '"') ?? target;
+  }
 }
 
 /** Applies `<hyperlinks>` definitions from worksheet XML onto parsed cells (#1597). */

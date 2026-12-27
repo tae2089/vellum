@@ -1,6 +1,10 @@
 import { css } from "lit";
 
 export const responsiveStyles = css`
+  /* The pages of a facing spread meet at the gutter. */
+  .viewport.view-facing > :nth-child(odd of .page-slot) {
+    justify-self: end;
+  }
   /* Each split pane has its own available width. Let the groups move
      together first, then wrap their controls if a group alone is wider. */
   @media (min-width: 769px) {

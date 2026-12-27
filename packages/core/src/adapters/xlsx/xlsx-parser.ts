@@ -58,6 +58,8 @@ import {
   recordXlsxRowMeta,
   unescapeOoxmlHex,
 } from "./xlsx-rich-text.js";
+import { applyStoredRowSizes } from "./xlsx-rows.js";
+import { resolveWorkbookSparklines } from "./xlsx-sparkline.js";
 import type {
   XlsxBandStyle,
   XlsxCell,
@@ -84,7 +86,7 @@ function parseWorksheetCells(
   charBudget: XlsxCharBudget,
 ): { rowIdx: number; maxRow: number; maxCol: number } {
   const rowIdx = resolveSheetRowIndex(rowBlock.header, nextRow, getXmlAttr, XLSX_MAX_ROWS);
-  let maxRow = rowIdx;
+  let maxRow = 0;
   let maxCol = 0;
   let nextCol = 0;
   for (const c of matchTagBlocks(rowBlock.body, "c")) {
@@ -137,7 +139,7 @@ function parseWorksheet(
   charBudget: XlsxCharBudget,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const colMeta = parseColMeta(xml, styles.xfs);
-  const viewFlags = parseSheetViewFlags(xml);
+  const viewFlags = parseSheetViewFlags(xml, styles.indexedColors);
   hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
   const wasmSheet = tryParseXlsxSheetWithWasm(
     name,
@@ -152,13 +154,13 @@ function parseWorksheet(
   if (wasmSheet) {
     accountSheetCellChars(wasmSheet.sheet, charBudget);
     attachXlsxBandAndViewFlags(wasmSheet.sheet, viewFlags, colMeta);
+    applyStoredRowSizes(wasmSheet.sheet, xml, hiddenSummary);
     return wasmSheet;
   }
   const cells = new Map<string, XlsxCell>();
   const hiddenCells = new Map<string, XlsxCell>();
   const rowHeights = new Map<number, number>();
   const rowStyles = new Map<number, XlsxBandStyle>();
-  const hiddenRows = new Set<number>();
   const mergeRes = parseSheetMerges(xml, name);
   let { merges, maxRow, maxCol } = mergeRes;
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
@@ -167,8 +169,6 @@ function parseWorksheet(
     const parsedR = Number.parseInt(getXmlAttr(rowBlock.header, "r") ?? "", 10);
     const rowIdx = Number.isFinite(parsedR) && parsedR > 0 ? parsedR - 1 : nextRow;
     if (isTruthyXmlAttr(getXmlAttr(rowBlock.header, "hidden"))) {
-      hiddenSummary.hiddenRowCount += 1;
-      hiddenRows.add(rowIdx);
       nextRow = rowIdx + 1;
       continue;
     }
@@ -203,17 +203,17 @@ function parseWorksheet(
     colWidths: colMeta.widths,
     ...(rowHeights.size > 0 ? { rowHeights } : {}),
     ...(rowStyles.size > 0 ? { rowStyles } : {}),
-    ...(hiddenRows.size > 0 ? { hiddenRows } : {}),
     ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
     ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
     ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
     ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
-    ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
+    ...(styles.dxfs?.length ? { dxfs: styles.dxfs, date1904 } : {}),
     ...(budget.omittedCells > 0
       ? { truncatedCells: true, omittedCellCount: budget.omittedCells }
       : {}),
   };
   attachXlsxBandAndViewFlags(sheet, viewFlags, colMeta);
+  applyStoredRowSizes(sheet, xml, hiddenSummary);
   return {
     usedCells: budget.usedCells,
     omittedCells: budget.omittedCells,
@@ -292,6 +292,7 @@ async function loadWorkbookSheets(
       parsed.sheet.cells,
       budget,
     );
+    if (styles.tableStyles) parsed.sheet.tableStyles = styles.tableStyles;
     await applyWorkbookSheetExtras(
       bytes,
       entries,
@@ -315,6 +316,7 @@ async function loadWorkbookSheets(
     sheets.push(parsed.sheet);
   }
   resolveWorkbookHyperlinkTargets(sheets, wbXml);
+  resolveWorkbookSparklines(sheets, wbXml, warnings);
   return sheets;
 }
 

@@ -1,8 +1,6 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { consumeXlsxLayoutWork, mergeColHiddenRanges, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import { computeMaxAnchorRow, filterAnchorsForSheetBounds } from "./xlsx-drawings.js";
 import type {
-  XlsxBandStyle,
   XlsxCell,
   XlsxColHiddenRange,
   XlsxColWidthRange,
@@ -154,6 +152,48 @@ function resolveColWidthAtCursor(
   return cur && col >= cur.minCol && col <= cur.maxCol ? cur.width : defaultColW;
 }
 
+/** Columns are never squeezed below this width to fit the canvas limit. */
+const FITTED_COL_W = 320;
+
+function widestColumn(sheet: XlsxSheet, defaultColW: number): number {
+  let widest = defaultColW;
+  for (const w of sheet.colWidths.values()) widest = Math.max(widest, w);
+  for (const r of sheet.colWidthRanges ?? []) widest = Math.max(widest, r.width);
+  return widest;
+}
+
+function sweepColumns(
+  sheet: XlsxSheet,
+  mergedHidden: readonly XlsxColHiddenRange[],
+  widthRanges: readonly XlsxColWidthRange[],
+  defaultColW: number,
+  availableW: number,
+  maxColW: number,
+) {
+  const colWidths: number[] = [];
+  const colOffsets: number[] = [];
+  const cursor: SweepCursor = { hiddenCursor: 0, widthCursor: 0, probes: 0 };
+  const colCount = Math.max(1, sheet.cols);
+  let contentW = 0;
+  let evaluated = 0;
+  let truncated = false;
+  for (let c = 0; c < colCount; c++) {
+    evaluated += 1;
+    const hidden = isColHiddenAtCursor(sheet, mergedHidden, c, cursor);
+    const w = hidden
+      ? 0
+      : Math.min(maxColW, resolveColWidthAtCursor(sheet, widthRanges, c, defaultColW, cursor));
+    if (c > 0 && contentW + w > availableW) {
+      truncated = true;
+      break;
+    }
+    colOffsets.push(contentW);
+    colWidths.push(w);
+    contentW += w;
+  }
+  return { colWidths, colOffsets, contentW, evaluated, truncated, probes: cursor.probes };
+}
+
 /**
  * Computes column positions/widths once per sheet using sorted, merged hidden-column
  * ranges and a linear monotonic cursor instead of rescanning ranges per column (#1688).
@@ -163,7 +203,6 @@ export function computeXlsxColumnLayout(
   defaultColW = sheet.defaultColWidth ?? DEFAULT_COL_W,
   budget?: XlsxLayoutBudget,
 ): XlsxColumnLayout {
-  const colCount = Math.max(1, sheet.cols);
   const showHeaders = sheet.showRowColHeaders !== false;
   const rowHeaderW = showHeaders ? ROW_HEADER_W : 0;
   const colHeaderH = showHeaders ? COL_HEADER_H : 0;
@@ -176,30 +215,28 @@ export function computeXlsxColumnLayout(
     consumeXlsxLayoutWork(budget, prepWork, sheet.name);
   }
 
-  const colWidths: number[] = [];
-  const colOffsets: number[] = [];
-  const cursor: SweepCursor = { hiddenCursor: 0, widthCursor: 0, probes: 0 };
-  let contentW = 0;
-  let truncatedCols = false;
+  const availableW = MAX_XLSX_CANVAS_DIM - rowHeaderW - 16;
+  let maxColW = widestColumn(sheet, defaultColW);
+  let probes = 0;
   let columnsEvaluated = 0;
-
-  for (let c = 0; c < colCount; c++) {
-    columnsEvaluated += 1;
-    const hidden = isColHiddenAtCursor(sheet, mergedHidden, c, cursor);
-    const w = hidden ? 0 : resolveColWidthAtCursor(sheet, widthRanges, c, defaultColW, cursor);
-    if (c > 0 && rowHeaderW + contentW + w + 16 > MAX_XLSX_CANVAS_DIM) {
-      truncatedCols = true;
-      break;
-    }
-    colOffsets.push(contentW);
-    colWidths.push(w);
-    contentW += w;
+  const sweep = () => {
+    const result = sweepColumns(sheet, mergedHidden, widthRanges, defaultColW, availableW, maxColW);
+    probes += result.probes;
+    columnsEvaluated += result.evaluated;
+    return result;
+  };
+  let swept = sweep();
+  // Narrow the widest columns before giving up on the ones that do not fit (#2682).
+  while (swept.truncated && maxColW > FITTED_COL_W) {
+    maxColW = Math.max(FITTED_COL_W, Math.floor(maxColW * 0.8));
+    swept = sweep();
   }
+  const { colWidths, colOffsets, contentW } = swept;
 
-  const workUnits = prepWork + columnsEvaluated + cursor.probes;
+  const workUnits = prepWork + columnsEvaluated + probes;
   if (budget) {
-    budget.hiddenRangeProbes += cursor.probes;
-    consumeXlsxLayoutWork(budget, columnsEvaluated + cursor.probes, sheet.name);
+    budget.hiddenRangeProbes += probes;
+    consumeXlsxLayoutWork(budget, columnsEvaluated + probes, sheet.name);
   }
 
   const width = Math.max(842, rowHeaderW + contentW + 16);
@@ -214,10 +251,10 @@ export function computeXlsxColumnLayout(
     rowHeaderX,
     colXs,
     colWidths,
-    truncatedCols,
+    truncatedCols: swept.truncated,
     rawHiddenRangeCount: rawHidden.length,
     mergedHiddenRangeCount: mergedHidden.length,
-    hiddenRangeProbes: cursor.probes,
+    hiddenRangeProbes: probes,
     workUnits,
   };
 }
@@ -347,52 +384,4 @@ export function attachDrawnObjectsToSheet(
   warnings.push(...drawn.warnings);
 }
 
-export function parseSheetViewFlags(xml: string): {
-  showGridLines?: boolean;
-  showRowColHeaders?: boolean;
-  rightToLeft?: boolean;
-  defaultColWidth?: number;
-  defaultRowHeight?: number;
-} {
-  const view = matchTagBlocks(xml, "sheetView")[0];
-  const gl = view ? getXmlAttr(view.header, "showGridLines")?.toLowerCase() : undefined;
-  const hdr = view ? getXmlAttr(view.header, "showRowColHeaders")?.toLowerCase() : undefined;
-  const rtl = view ? getXmlAttr(view.header, "rightToLeft")?.toLowerCase() : undefined;
-  const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
-  const dcw = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
-    : Number.NaN;
-  const drh = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
-    : Number.NaN;
-  return {
-    ...(gl === "0" || gl === "false" ? { showGridLines: false } : {}),
-    ...(hdr === "0" || hdr === "false" ? { showRowColHeaders: false } : {}),
-    ...(rtl === "1" || rtl === "true" ? { rightToLeft: true } : {}),
-    ...(Number.isFinite(dcw) && dcw > 0
-      ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
-      : {}),
-    ...(Number.isFinite(drh) && drh > 0
-      ? { defaultRowHeight: Math.max(16, Math.round(drh * 1.333)) }
-      : {}),
-  };
-}
-
-export function attachXlsxBandAndViewFlags(
-  sheet: XlsxSheet,
-  viewFlags: {
-    showGridLines?: boolean;
-    showRowColHeaders?: boolean;
-    rightToLeft?: boolean;
-    defaultColWidth?: number;
-    defaultRowHeight?: number;
-  },
-  colMeta: {
-    colStyles: Map<number, XlsxBandStyle>;
-    colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
-  },
-): void {
-  Object.assign(sheet, viewFlags);
-  if (colMeta.colStyles.size > 0) sheet.colStyles = colMeta.colStyles;
-  if (colMeta.colStyleRanges.length > 0) sheet.colStyleRanges = colMeta.colStyleRanges;
-}
+export { attachXlsxBandAndViewFlags, parseSheetViewFlags } from "./xlsx-sheet-meta.js";
