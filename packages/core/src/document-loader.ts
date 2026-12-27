@@ -54,12 +54,17 @@ function sniffOfficeMimeType(bytes: Uint8Array): string {
   return "";
 }
 
+/** Macro, template and slide show types share their base format's parts, so the content decides. */
+const OFFICE_VARIANT_MIME =
+  /^application\/vnd\.(?:ms-.+\.macroenabled\.12|openxmlformats-officedocument\..+\.(?:template|slideshow))$/;
+
 export function resolveMimeType(rawMime: string | null | undefined, bytes: Uint8Array): string {
   const base = (rawMime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const imageType = sniffImageMimeType(bytes);
   if (imageType && base.startsWith("image/")) return imageType;
   if (base && base !== "application/octet-stream" && base !== "binary/octet-stream") {
-    return rawMime?.trim() || base;
+    const office = OFFICE_VARIANT_MIME.test(base) ? sniffOfficeMimeType(bytes) : "";
+    return office || rawMime?.trim() || base;
   }
   const sniffed = imageType || sniffOfficeMimeType(bytes);
   if (sniffed) return sniffed;

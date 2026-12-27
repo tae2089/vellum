@@ -1,26 +1,28 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import {
-  parseIndexedColors,
-  parseXlsxGradientFill,
-  parseXlsxThemeSlots,
-  resolveColorTag,
-  resolvePatternFillColor,
-} from "./xlsx-colors.js";
-import { differentialFont, differentialFormat } from "./xlsx-dxf.js";
+import { parseIndexedColors, parseXlsxThemeSlots } from "./xlsx-colors.js";
 import {
   formatXlsxNumber as formatXlsxNumberImpl,
   formatXlsxNumberWithColor as formatXlsxNumberWithColorImpl,
   formatXlsxText as formatXlsxTextImpl,
 } from "./xlsx-numfmt.js";
 import { parseValidatedCustomNumFmts } from "./xlsx-numfmt-limits.js";
+import {
+  buildFontFlags,
+  type ParsedFillEntry,
+  parseBorderEntry,
+  parseDxfs,
+  parseFillEntry,
+  parseFontEntry,
+} from "./xlsx-style-parts.js";
+import { parseTableStyleCatalog } from "./xlsx-table-styles.js";
 import type {
-  XlsxBorderSide,
   XlsxCellBorders,
   XlsxDxfStyle,
   XlsxGradientFill,
+  XlsxPatternFill,
+  XlsxTableStyleCatalog,
   XlsxUnderline,
 } from "./xlsx-types.js";
-import { parseUnderline } from "./xlsx-underline.js";
 
 export interface XlsxStyleInfo {
   bold?: boolean;
@@ -30,9 +32,11 @@ export interface XlsxStyleInfo {
   wrapText?: boolean;
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  specialAlign?: "fill" | "distributed" | "centerContinuous";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;
@@ -46,6 +50,7 @@ export interface XlsxParsedStyles {
   xfs: XlsxStyleInfo[];
   customFormats: Map<number, string>;
   dxfs?: XlsxDxfStyle[];
+  tableStyles?: XlsxTableStyleCatalog;
   themeSlots?: string[];
   indexedColors?: string[];
   rejectedNumFmtCount?: number;
@@ -148,152 +153,6 @@ export function formatXlsxText(
 
 export { stripPhoneticRuns } from "./xlsx-phonetic.js";
 
-function hasEnabledFlag(body: string, tag: string): boolean {
-  const block = matchTagBlocks(body, tag)[0];
-  if (!block) return false;
-  const val = getXmlAttr(block.header, "val")?.toLowerCase();
-  return val !== "0" && val !== "false" && val !== "none";
-}
-
-function parseFontEntry(body: string, themeSlots: string[], indexedColors: readonly string[]) {
-  const szTag = matchTagBlocks(body, "sz")[0];
-  const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
-  const colorTag = matchTagBlocks(body, "color")[0];
-  const vaTag = matchTagBlocks(body, "vertAlign")[0];
-  const vaRaw = vaTag ? getXmlAttr(vaTag.header, "val")?.toLowerCase() : null;
-  const fontVertAlign: "superscript" | "subscript" | undefined =
-    vaRaw === "superscript" || vaRaw === "subscript" ? vaRaw : undefined;
-  return {
-    bold: hasEnabledFlag(body, "b"),
-    italic: hasEnabledFlag(body, "i"),
-    underline: parseUnderline(body),
-    strike: hasEnabledFlag(body, "strike"),
-    ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
-    ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots, indexedColors) } : {}),
-    ...(fontVertAlign ? { fontVertAlign } : {}),
-  };
-}
-
-interface ParsedFillEntry {
-  fill?: string;
-  gradientFill?: XlsxGradientFill;
-}
-
-function parseFillEntry(
-  body: string,
-  themeSlots: string[],
-  indexedColors: readonly string[],
-): ParsedFillEntry {
-  const pat = matchTagBlocks(body, "patternFill")[0];
-  if (pat) {
-    const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
-    const fg = resolveColorTag(
-      matchTagBlocks(pat.body, "fgColor")[0]?.header,
-      themeSlots,
-      indexedColors,
-    );
-    const bg = resolveColorTag(
-      matchTagBlocks(pat.body, "bgColor")[0]?.header,
-      themeSlots,
-      indexedColors,
-    );
-    const color = resolvePatternFillColor(patType, fg, bg);
-    return color ? { fill: color } : {};
-  }
-  return parseXlsxGradientFill(body, themeSlots, indexedColors) ?? {};
-}
-
-function parseBorderSide(
-  body: string,
-  tag: string,
-  themeSlots: string[],
-  indexedColors: readonly string[],
-): XlsxBorderSide | undefined {
-  const block = matchTagBlocks(body, tag)[0];
-  if (!block) return undefined;
-  const style = (getXmlAttr(block.header, "style") ?? "").toLowerCase();
-  if (!style || style === "none") return undefined;
-  const colorTag = matchTagBlocks(block.body, "color")[0];
-  const color = resolveColorTag(colorTag?.header, themeSlots, indexedColors);
-  return { style, ...(color ? { color } : {}) };
-}
-
-function parseBorderEntry(
-  borderHeader: string,
-  body: string,
-  themeSlots: string[],
-  indexedColors: readonly string[],
-): XlsxCellBorders | undefined {
-  const top = parseBorderSide(body, "top", themeSlots, indexedColors);
-  const right = parseBorderSide(body, "right", themeSlots, indexedColors);
-  const bottom = parseBorderSide(body, "bottom", themeSlots, indexedColors);
-  const left = parseBorderSide(body, "left", themeSlots, indexedColors);
-  const diagonal = parseBorderSide(body, "diagonal", themeSlots, indexedColors);
-  const diagUpRaw = getXmlAttr(borderHeader, "diagonalUp")?.toLowerCase();
-  const diagDownRaw = getXmlAttr(borderHeader, "diagonalDown")?.toLowerCase();
-  const diagonalUp = diagUpRaw === "1" || diagUpRaw === "true";
-  const diagonalDown = diagDownRaw === "1" || diagDownRaw === "true";
-  if (!top && !right && !bottom && !left && !diagonal) return undefined;
-  return {
-    ...(top ? { top } : {}),
-    ...(right ? { right } : {}),
-    ...(bottom ? { bottom } : {}),
-    ...(left ? { left } : {}),
-    ...(diagonal ? { diagonal } : {}),
-    ...(diagonalUp ? { diagonalUp: true } : {}),
-    ...(diagonalDown ? { diagonalDown: true } : {}),
-  };
-}
-
-function parseDxfs(
-  xml: string,
-  formats: ReadonlyMap<number, string>,
-  themeSlots: string[],
-  indexedColors: readonly string[],
-): XlsxDxfStyle[] {
-  const block = matchTagBlocks(xml, "dxfs")[0];
-  if (!block) return [];
-  return matchTagBlocks(block.body, "dxf").map((dxf) => {
-    const fontBlock = matchTagBlocks(dxf.body, "font")[0];
-    const fillBlock = matchTagBlocks(dxf.body, "fill")[0];
-    const font = fontBlock ? parseFontEntry(fontBlock.body, themeSlots, indexedColors) : undefined;
-    const fill = fillBlock
-      ? parseFillEntry(fillBlock.body, themeSlots, indexedColors).fill
-      : undefined;
-    const pat = fillBlock ? matchTagBlocks(fillBlock.body, "patternFill")[0] : undefined;
-    const dxfBg = pat
-      ? resolveColorTag(matchTagBlocks(pat.body, "bgColor")[0]?.header, themeSlots, indexedColors)
-      : undefined;
-    const resolvedFill = fill ?? dxfBg;
-    const border = matchTagBlocks(dxf.body, "border")[0];
-    const borders = border
-      ? parseBorderEntry(border.header, border.body, themeSlots, indexedColors)
-      : undefined;
-    const fmt = matchTagBlocks(dxf.body, "numFmt")[0];
-    const numFmt = differentialFormat(fmt?.header, formats);
-    const flags = buildFontFlags(font);
-    return {
-      ...(resolvedFill ? { fill: resolvedFill } : {}),
-      ...differentialFont(flags, fontBlock?.body),
-      ...(borders ? { borders } : {}),
-      ...(numFmt ? { numFmt } : {}),
-    };
-  });
-}
-
-function buildFontFlags(font: ReturnType<typeof parseFontEntry> | undefined): XlsxStyleInfo {
-  if (!font) return {};
-  return {
-    ...(font.bold ? { bold: true } : {}),
-    ...(font.italic ? { italic: true } : {}),
-    ...(font.underline ? { underline: font.underline } : {}),
-    ...(font.strike ? { strike: true } : {}),
-    ...(font.fontSize ? { fontSize: font.fontSize } : {}),
-    ...(font.color ? { color: font.color } : {}),
-    ...(font.fontVertAlign ? { fontVertAlign: font.fontVertAlign } : {}),
-  };
-}
-
 function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
   const alignBlock = matchTagBlocks(body, "alignment")[0];
   if (!alignBlock) return {};
@@ -307,6 +166,8 @@ function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
   return {
     ...(wrapAttr === "1" || wrapAttr === "true" ? { wrapText: true } : {}),
     ...(shrinkAttr === "1" || shrinkAttr === "true" ? { shrinkToFit: true } : {}),
+    ...(h === "centercontinuous" ? { align: "center", specialAlign: "centerContinuous" } : {}),
+    ...(h === "distributed" || h === "fill" ? { align: "left", specialAlign: h } : {}),
     ...(h === "center" || h === "right" || h === "left" ? { align: h } : {}),
     ...(v === "top" || v === "center" || v === "bottom" ? { vertAlign: v } : {}),
     ...(Number.isFinite(rotRaw) && rotRaw > 0 ? { textRotation: rotRaw } : {}),
@@ -329,6 +190,7 @@ function buildXfStyle(
     ...parseXfAlignment(xf.body),
     ...(fillEntry?.fill ? { fill: fillEntry.fill } : {}),
     ...(fillEntry?.gradientFill ? { gradientFill: fillEntry.gradientFill } : {}),
+    ...(fillEntry?.patternFill ? { patternFill: fillEntry.patternFill } : {}),
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
   };
@@ -386,6 +248,7 @@ export function parseXlsxStyles(xml: string, themeXml?: string): XlsxParsedStyle
     customFormats,
     themeSlots,
     indexedColors,
+    tableStyles: parseTableStyleCatalog(xml, dxfs, xfs[0]?.color),
     ...styleMeta,
     ...(dxfs.length > 0 ? { dxfs } : {}),
   };

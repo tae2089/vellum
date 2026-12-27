@@ -1,3 +1,5 @@
+import { resolveOfficeAlternates } from "../office-alternates.js";
+import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
 import type { DocxBlock, DocxRun, DocxRunStyle } from "./docx-types.js";
@@ -81,7 +83,9 @@ export function extractLegacyFormFieldText(fldCharBody: string): string {
   return "";
 }
 
-function parseHyperlinkFieldInstr(instr: string): string | undefined {
+export function parseHyperlinkFieldInstr(instr: string): string | undefined {
+  const ref = /^\s*(?:PAGE)?REF\s+(?:"([^"]+)"|([^\s\\]+))(?=\s).*?\\h(?:\s|$)/is.exec(instr);
+  if (ref) return `#${ref[1] ?? ref[2]}`;
   const anchor = /\bHYPERLINK\s+\\l\s+"([^"]+)"/i.exec(instr)?.[1];
   if (anchor) return `#${anchor}`;
   const url = /\bHYPERLINK\s+"([^"]+)"/i.exec(instr)?.[1];
@@ -195,7 +199,11 @@ function handleInlineRunMatch(
     return;
   }
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
-  if (tag === "instrText") {
+  if (tag === "ruby") {
+    appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
+    const ruby = parseRuby(body ?? "", style);
+    appendRunText([ruby.text], ruby.style, effLink, getCurrentRuns(), budget);
+  } else if (tag === "instrText") {
     const top = fieldState?.at(-1);
     const maxLen = budget?.maxFieldInstrLength ?? 4096;
     if (top && !top.inResult && top.instr.length < maxLen) {
@@ -231,7 +239,7 @@ export function parseSingleRunBody(
   budget?: DocxRunBudget,
 ): void {
   const inlinePattern =
-    /<w:(t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+    /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
   let match = inlinePattern.exec(runBody);
   while (match !== null) {
@@ -259,13 +267,7 @@ export function parseSingleRunBody(
 }
 
 export function stripAlternateContentFallbacks(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) =>
-      /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1] ??
-      /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1] ??
-      "",
-  );
+  return resolveOfficeAlternates(xml, "docx");
 }
 
 export function stripHiddenRevisionBlocks(xml: string): string {

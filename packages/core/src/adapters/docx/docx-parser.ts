@@ -6,6 +6,7 @@ import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
+import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import {
   extractChartFromRun,
@@ -21,6 +22,7 @@ import {
   resolveDocxListIndent,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
   buildParagraphBlocksFromSegments,
@@ -72,6 +74,7 @@ import {
 } from "./docx-xml.js";
 
 interface ParseContext {
+  pendingBookmarks?: string[];
   rels: Map<string, DocxRelationship>;
   styles: Map<string, DocxStyleDef>;
   tableStyles: Map<string, DocxTableStyleDef>;
@@ -112,7 +115,11 @@ function parseRunItems(
     segments.push({ kind: "runs", runs: next });
     return next;
   };
-  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), ["w:r", "m:oMath"])) {
+  for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), [
+    "w:r",
+    "m:oMath",
+    "w:ruby",
+  ])) {
     if (node.tag === "m:oMath") {
       const text = formatOmmlToPlainText(parseOmmlMath(node.full)).trim();
       if (text && ctx.runBudget.tryConsumeRun()) {
@@ -120,7 +127,8 @@ function parseRunItems(
       }
       continue;
     }
-    const rPrXml = matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "";
+    const runXml = rubyRunXml(node);
+    const rPrXml = matchTagBlocks(runXml.split("<w:ruby", 1)[0] ?? "", "w:rPr")[0]?.body ?? "";
     if (resolveToggle(rPrXml, "w:vanish")) continue;
     if (!ctx.runBudget.canConsumeRun()) {
       ctx.runBudget.tryConsumeRun();
@@ -131,7 +139,7 @@ function parseRunItems(
     const hasShape = pushRunMediaAndShape(node.body, ctx, target);
     const runBodyForText = hasShape
       ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
-      : node.body;
+      : runXml;
     parseSingleRunBody(
       runBodyForText,
       style,
@@ -161,17 +169,7 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
       postBreakExtras,
       fieldState,
     );
-  let cursor = 0;
-  for (const link of matchTagBlocks(cleanP, "w:hyperlink")) {
-    if (link.start > cursor) parseSlice(cleanP.slice(cursor, link.start));
-    const rId = getXmlAttr(link.header, "r:id");
-    const anchor = getXmlAttr(link.header, "w:anchor");
-    const rawHref = rId ? ctx.rels.get(rId)?.target : anchor ? `#${anchor}` : undefined;
-    const href = ctx.runBudget.internHyperlink(rawHref);
-    parseSlice(link.body, href);
-    cursor = link.end;
-  }
-  if (cursor < cleanP.length) parseSlice(cleanP.slice(cursor));
+  parseLinkedRuns(cleanP, ctx, segments, parseSlice);
   return { segments, preBreakExtras, postBreakExtras };
 }
 
@@ -200,6 +198,7 @@ function buildParagraphMeta(
   const hMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
   const headingLevel =
     styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
+  const bidi = resolveToggle(pPr, "w:bidi");
   const jc = matchTagBlocks(pPr, "w:jc")[0];
   const tabs = parseTabStops(pPr);
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
@@ -214,7 +213,11 @@ function buildParagraphMeta(
     meta: {
       ...(styleId ? { styleId } : {}),
       headingLevel,
-      align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
+      ...(bidi ? { bidi } : {}),
+      align:
+        parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??
+        styleDef.align ??
+        (bidi ? "right" : "left"),
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
       ...boxProps,
@@ -332,7 +335,8 @@ export async function parseDocxArchive(
     charts,
     warnings: sharedWarnings,
   };
-  const rawBodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
+  const selected = stripAlternateContentFallbacks(docXml);
+  const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
@@ -356,6 +360,7 @@ export async function parseDocxArchive(
         (pXml) => parseParagraphBlocks(pXml, ctx),
         (tblXml) => parseTable(tblXml, ctx),
         lastSect?.body,
+        (attrs) => noteBookmark(ctx, attrs),
       );
   const { blocks, firstPageSetup, sections } = parsedBody;
   await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
