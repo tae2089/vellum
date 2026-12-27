@@ -73,6 +73,28 @@ export function handleExternalClick(
   }
 }
 
+function revealDestination(viewport: HTMLElement, index: number, rect: PageLink["rect"]): void {
+  const slot = viewport.querySelector<HTMLElement>(`.page-slot[data-page="${index}"]`);
+  if (!viewport.isConnected || !slot) return;
+  const page = slot.getBoundingClientRect();
+  const view = viewport.getBoundingClientRect();
+  viewport.scrollTo({
+    behavior: "instant",
+    left:
+      viewport.scrollLeft +
+      page.left -
+      view.left +
+      page.width * (rect.left + rect.width / 2) -
+      viewport.clientWidth / 2,
+    top:
+      viewport.scrollTop +
+      page.top -
+      view.top +
+      page.height * (rect.top + rect.height / 2) -
+      viewport.clientHeight / 2,
+  });
+}
+
 export function renderLinkLayer(
   links: PageLink[] | undefined,
   rotation: Rotation,
@@ -95,7 +117,16 @@ export function renderLinkLayer(
               data-dest-page=${destPage}
               aria-label=${`Go to page ${destPage + 1}`}
               ${linkStyle(link, rotation)}
-              @click=${() => onGoToPage(destPage + 1)}
+              @click=${(event: MouseEvent) => {
+                const viewport =
+                  link.destRect &&
+                  (event.currentTarget as HTMLElement).closest<HTMLElement>(".viewport");
+                onGoToPage(destPage + 1);
+                if (viewport && link.destRect) {
+                  const rect = rotateNormalizedRect(link.destRect, rotation);
+                  requestAnimationFrame(() => revealDestination(viewport, destPage, rect));
+                }
+              }}
             ></button>
           `;
         }
