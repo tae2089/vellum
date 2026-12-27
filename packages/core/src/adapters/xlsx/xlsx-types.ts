@@ -18,11 +18,21 @@ export interface XlsxCellBorders {
   diagonal?: XlsxBorderSide;
   diagonalUp?: boolean;
   diagonalDown?: boolean;
+  /** Lines between cells; only differential formats of table styles carry them. */
+  horizontal?: XlsxBorderSide;
+  vertical?: XlsxBorderSide;
 }
 
 export interface XlsxGradientFill {
   degree: number;
   stops: Array<{ position: number; color: string }>;
+}
+
+export interface XlsxPatternFill {
+  /** Lower-cased `ST_PatternType`, never `none` or `solid`. */
+  type: string;
+  fg: string;
+  bg: string;
 }
 
 export interface XlsxCellComment {
@@ -33,6 +43,7 @@ export interface XlsxCellComment {
 export interface XlsxBandStyle {
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   borders?: XlsxCellBorders;
 }
 
@@ -66,6 +77,7 @@ export interface XlsxCell {
   wrapText?: boolean;
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
@@ -195,6 +207,30 @@ export interface XlsxDxfStyle
   numFmt?: { id: number; code?: string };
 }
 
+export type XlsxTableElementFormat = Omit<XlsxDxfStyle, "numFmt">;
+
+type XlsxTableElementType =
+  | "wholeTable"
+  | "headerRow"
+  | "totalRow"
+  | `${"first" | "last"}${"Column" | "HeaderCell" | "TotalCell"}`
+  | `${"first" | "second"}${"Row" | "Column"}Stripe`;
+
+export type XlsxTableStyleElements = Partial<Record<XlsxTableElementType, XlsxTableElementFormat>>;
+
+export interface XlsxTableStyle {
+  elements: XlsxTableStyleElements;
+  stripeSizes?: Partial<Record<XlsxTableElementType, number>>;
+}
+
+export interface XlsxTableStyleCatalog {
+  /** Workbook-defined styles by lower-cased name. */
+  custom: Map<string, XlsxTableStyle>;
+  defaultName?: string;
+  /** Text colour of the workbook's default cell format. */
+  normalColor?: string;
+}
+
 export interface XlsxSheet {
   name: string;
   rows: number;
@@ -211,6 +247,7 @@ export interface XlsxSheet {
   showZeros?: boolean;
   showFormulas?: boolean;
   showGridLines?: boolean;
+  gridColor?: string;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
   defaultColWidth?: number;
@@ -220,6 +257,7 @@ export interface XlsxSheet {
   colStyleRanges?: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
   conditionalRules?: XlsxConditionalRule[];
   dxfs?: XlsxDxfStyle[];
+  tableStyles?: XlsxTableStyleCatalog;
   date1904?: boolean;
   charts?: XlsxSheetChart[];
   images?: XlsxSheetImage[];
