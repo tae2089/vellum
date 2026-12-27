@@ -37,3 +37,18 @@ test("whitespace errors return focus and allow correction #2259", async ({ page 
   await v.locator("[data-action=apply-annotation-edit]").click();
   await expect(v.locator(".annot-freetext")).toHaveText("Revised");
 });
+test("closing an unchanged editor keeps Lit updates live #2259-lit", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const v = await edit(page);
+  await v.locator("[data-action=apply-annotation-edit]").click();
+  const mark = v.locator(".annot-freetext");
+  const before = await mark.boundingBox();
+  await v.locator(".annotation-move").press("ArrowDown");
+  await expect
+    .poll(async () => Math.round((await mark.boundingBox())?.y ?? 0))
+    .toBe(Math.round((before?.y ?? 0) + 1));
+  expect(errors).toEqual([]);
+  if (process.env.VELLUM_EVIDENCE)
+    await page.screenshot({ path: `${process.env.VELLUM_EVIDENCE}/2259-lit.png` });
+});
