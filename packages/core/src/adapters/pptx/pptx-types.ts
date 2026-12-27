@@ -155,11 +155,14 @@ export interface PptxImage {
 }
 
 export interface PptxTableBorderSide {
+  dashStyle?: string;
   color: string;
   width: number;
 }
 
 export interface PptxTableBorders {
+  diagonalDown?: PptxTableBorderSide | null;
+  diagonalUp?: PptxTableBorderSide | null;
   left?: PptxTableBorderSide | null;
   right?: PptxTableBorderSide | null;
   top?: PptxTableBorderSide | null;
@@ -167,6 +170,8 @@ export interface PptxTableBorders {
 }
 
 export interface PptxTableCell {
+  fillGradient?: PptxGradientFill;
+  fillImagePath?: string;
   text: string;
   fontSize?: number;
   color?: string;

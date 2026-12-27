@@ -215,7 +215,7 @@ function drawElement(
       reasons?.get(el.item.mediaPath),
     );
   } else if (el.kind === "table") {
-    drawPptxTable(ctx, el.item, fontStack);
+    drawPptxTable(ctx, el.item, fontStack, bitmapByPath);
   } else if (el.kind === "chart") {
     renderOoxmlChartToCanvas(ctx, el.item.chart, {
       x: el.item.x,
@@ -236,7 +236,7 @@ function drawLegacySlideOrder(
 ): void {
   for (const img of slide.images)
     drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack, reasons, onWarning);
-  for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack);
+  for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack, bitmapByPath);
   for (const ch of slide.charts ?? []) {
     renderOoxmlChartToCanvas(ctx, ch.chart, {
       x: ch.x,
