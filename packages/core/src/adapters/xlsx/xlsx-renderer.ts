@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
 import type { RenderOptions, TextSpan } from "../../types.js";
+import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { consumeXlsxLayoutWork, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
@@ -316,33 +317,22 @@ export async function renderXlsxSheetToCanvas(
   fontFamily?: string,
   media?: Map<string, Uint8Array>,
   bitmapCache: Map<string, ImageBitmap | null> = new Map(),
+  onWarning?: (warning: string) => void,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const rotation = options.rotation ?? 0;
-  const swapped = rotation === 90 || rotation === 270;
-  const cssWidth = Math.max(
-    1,
-    Math.round((swapped ? layout.height : layout.width) * options.scale),
+  const renderSize = applyCanvasRenderSize(
+    canvas,
+    resolveCanvasRenderSize(layout.width, layout.height, options.scale, dpr, rotation, "XLSX"),
   );
-  const cssHeight = Math.max(
-    1,
-    Math.round((swapped ? layout.width : layout.height) * options.scale),
-  );
-  const rawW = Math.max(1, Math.round(cssWidth * dpr));
-  const rawH = Math.max(1, Math.round(cssHeight * dpr));
-  const clampRatio = Math.min(MAX_XLSX_CANVAS_DIM / rawW, MAX_XLSX_CANVAS_DIM / rawH, 1);
-
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
-  canvas.width = Math.max(1, Math.round(rawW * clampRatio));
-  canvas.height = Math.max(1, Math.round(rawH * clampRatio));
+  if (renderSize.warning) onWarning?.(renderSize.warning);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
   }
-  const images = await prepareSheetImages(sheet, layout, media, bitmapCache);
+  const images = await prepareSheetImages(sheet, layout, media, bitmapCache, onWarning);
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
   const cfMap = getCachedConditionalFillMap(sheet);
@@ -352,10 +342,18 @@ export async function renderXlsxSheetToCanvas(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(options.scale * dpr * clampRatio, options.scale * dpr * clampRatio);
+  ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-layout.width / 2, -layout.height / 2);
 
-  drawXlsxSheetHeaders(ctx, sheet, layout, fontStack, BANNER_H, clampRatio < 1, colIndexToLetters);
+  drawXlsxSheetHeaders(
+    ctx,
+    sheet,
+    layout,
+    fontStack,
+    BANNER_H,
+    renderSize.clamped,
+    colIndexToLetters,
+  );
   drawXlsxGridCells(
     ctx,
     sheet,

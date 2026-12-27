@@ -27,6 +27,11 @@ import {
 } from "../worker/hwp-export-ops.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
 
+import {
+  applyCanvasRenderSize,
+  clampDocumentPages,
+  resolveCanvasRenderSize,
+} from "./canvas-limits.js";
 import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -59,24 +64,17 @@ async function rasterizeSvgToCanvas(
   pageInfo: PageInfo,
   options: RenderOptions,
   current: () => boolean,
+  onWarning?: (warning: string) => void,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const rotation = options.rotation ?? 0;
   const swapped = rotation === 90 || rotation === 270;
-  const cssWidth = Math.max(
-    1,
-    Math.round((swapped ? pageInfo.height : pageInfo.width) * options.scale),
+  const renderSize = applyCanvasRenderSize(
+    canvas,
+    resolveCanvasRenderSize(pageInfo.width, pageInfo.height, options.scale, dpr, rotation, "HWP"),
   );
-  const cssHeight = Math.max(
-    1,
-    Math.round((swapped ? pageInfo.width : pageInfo.height) * options.scale),
-  );
-
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
-  canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-  canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+  if (renderSize.warning) onWarning?.(renderSize.warning);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
@@ -170,6 +168,11 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         return worker.open(source.bytes, source.fileName, options.password);
       },
       (worker, info) => {
+        const clamped = clampDocumentPages(info.pages, "HWP");
+        if (clamped.warnings.length > 0) {
+          info.pages = clamped.pages;
+          info.warnings = [...(info.warnings ?? []), ...clamped.warnings];
+        }
         this.fontScope?.release();
         this.fontScope = new FontScope();
         this.workerClient = worker;
@@ -221,7 +224,10 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         );
       }
     }
-    await rasterizeSvgToCanvas(svg, canvas, pageInfo, options, current);
+    await rasterizeSvgToCanvas(svg, canvas, pageInfo, options, current, (warning) => {
+      if (!this.documentInfo || this.documentInfo.warnings?.includes(warning)) return;
+      this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), warning];
+    });
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {

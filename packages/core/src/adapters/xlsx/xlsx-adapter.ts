@@ -15,6 +15,7 @@ import type {
   TextSpan,
 } from "../../types.js";
 import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
+import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
@@ -123,6 +124,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   private media: Map<string, Uint8Array> | undefined;
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
+  private documentInfo?: DocumentInfo;
   private hiddenSummary: XlsxHiddenSummary = {
     hiddenSheets: [],
     hiddenRowCount: 0,
@@ -242,18 +244,23 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget));
       }
 
+      const clamped = clampDocumentPages(
+        nextPages.map((p, pageIndex) => ({
+          pageIndex,
+          width: p.width,
+          height: p.height,
+          rotation: 0 as const,
+        })),
+        "XLSX",
+      );
+      const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
       const info: DocumentInfo = {
         title: wb.title,
         mimeType: XLSX_MIME,
         pageCount: nextPages.length,
-        pages: nextPages.map((p, pageIndex) => ({
-          pageIndex,
-          width: p.width,
-          height: p.height,
-          rotation: 0,
-        })),
+        pages: clamped.pages,
         outline,
-        ...(wb.warnings?.length ? { warnings: wb.warnings } : {}),
+        ...(mergedWarnings.length ? { warnings: mergedWarnings } : {}),
       };
       appendFontWarnings(info, fontWarnings);
       commit(() => {
@@ -265,6 +272,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.sheetStartPages = nextSheetStartPages;
         this.media = wb.media;
         this.hiddenSummary = wb.hiddenSummary;
+        this.documentInfo = info;
         this.lastLayoutStats = {
           totalPages: layoutBudget.totalPages,
           layoutWork: layoutBudget.layoutWork,
@@ -299,6 +307,11 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       this.mappedFont,
       this.media,
       this.bitmapCache,
+      (w) => {
+        if (this.documentInfo && !this.documentInfo.warnings?.includes(w)) {
+          this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), w];
+        }
+      },
     );
   }
 
@@ -377,6 +390,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.pages = [];
     this.sheetStartPages.clear();
     this.mappedFont = undefined;
+    this.documentInfo = undefined;
     this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
   }
 }
