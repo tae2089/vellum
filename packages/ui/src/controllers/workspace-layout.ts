@@ -1,0 +1,44 @@
+import type { VellumViewerElement } from "../vellum-viewer.js";
+import { computeFitWidthZoom } from "./viewport-dom.js";
+
+function narrow(viewer: VellumViewerElement): boolean {
+  return (
+    viewer.isConnected &&
+    viewer.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches === true
+  );
+}
+
+function fit(viewer: VellumViewerElement): void {
+  if (!narrow(viewer) || !viewer.clientWidth) return;
+  const state = viewer.viewerState;
+  const page = state?.document?.pages[state.currentPage - 1];
+  if (!page || !state) return;
+  const zoom = computeFitWidthZoom(viewer.renderRoot, page, state.rotation);
+  if (zoom && zoom < state.zoom) viewer.getEngine().setZoom(zoom);
+}
+
+// A tab can restore a desktop zoom just after document-load. Fit once after
+// restoration, leaving subsequent manual zoom and sidebar controls alone.
+export function fitLoadedPane(viewer: VellumViewerElement): void {
+  if (!narrow(viewer)) return;
+  const document = viewer.viewerState?.document;
+  requestAnimationFrame(() => {
+    if (viewer.viewerState?.document === document) fit(viewer);
+  });
+}
+
+export function observeWorkspaceWidth(host: HTMLElement): ResizeObserver | undefined {
+  if (typeof ResizeObserver === "undefined") return;
+  let width = 0;
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry || width === entry.contentRect.width) return;
+    width = entry.contentRect.width;
+    for (const pane of host.shadowRoot?.querySelectorAll("vellum-viewer") ?? []) {
+      if (!narrow(pane)) continue;
+      pane.sidebarOpen = false;
+      fit(pane);
+    }
+  });
+  observer.observe(host);
+  return observer;
+}
