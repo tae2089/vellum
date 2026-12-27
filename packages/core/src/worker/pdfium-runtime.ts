@@ -11,6 +11,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import type { PdfWorkerGuard } from "./pdf-worker-guard.js";
+import { clearImportedPdfAnnotations } from "./pdfium-annot-sync.js";
 import {
   type PdfDocumentHandle,
   type PermissionInfo,
@@ -290,6 +291,7 @@ export class PdfiumRuntime {
       this.docBytesLength = 0;
     }
     if (this.core && this.storeHandle) {
+      clearImportedPdfAnnotations(this.storeHandle);
       this.core._vellum_rs_store_destroy(this.storeHandle);
       this.storeHandle = 0;
     }

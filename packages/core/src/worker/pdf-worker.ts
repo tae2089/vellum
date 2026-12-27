@@ -1,12 +1,14 @@
 import { VellumError } from "../errors.js";
-import { optimizePdfBytes } from "../pdf-optimizer.js";
-import { checkedSaveOptions } from "../save-options.js";
 import {
-  listStoreAnnotations,
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
-import { changedAnnotations, handleAnnotationWorkerRequest } from "./pdf-worker-annot.js";
+import {
+  changedAnnotations,
+  executeWorkerSaveDocument,
+  handleAnnotationWorkerRequest,
+  markImportedAnnotPagesChanged,
+} from "./pdf-worker-annot.js";
 import { handleContentEditWorkerRequest } from "./pdf-worker-edit.js";
 import { isWasmTrap, PdfWorkerGuard } from "./pdf-worker-guard.js";
 import { handlePdfWorkerOffloadOp } from "./pdf-worker-ops.js";
@@ -16,15 +18,11 @@ import {
   executeWorkerMergeDocument,
 } from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
-import { resolveSignedPdfSaveBytes, runWorkerSaveDocument } from "./pdf-worker-save.js";
-import { prepareAnnotationImages } from "./pdfium-annot-appearance.js";
-import { bakeAnnotationsAndSave } from "./pdfium-annot-export.js";
 import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
 import { movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
-import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -245,6 +243,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
       case "deletePage": {
         const document = executeWorkerDeletePage(runtime, request.pageIndex);
+        markImportedAnnotPagesChanged(runtime.requireStore().storeHandle);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
@@ -271,6 +270,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           runtime.markDirty();
           const { core, storeHandle } = runtime.requireStore();
           remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
+          markImportedAnnotPagesChanged(storeHandle);
           runtime.invalidateSearchIndex();
         }
         const document = runtime.refreshDocumentInfo();
@@ -283,44 +283,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "saveDocument": {
-        const options = checkedSaveOptions(request.options);
-        const { pdfium, docHandle, pages } = runtime.requireDoc();
-        const passthrough = resolveSignedPdfSaveBytes(
-          runtime.readDocBytes(),
-          runtime.isDirty(),
-          options,
-        );
-        if (passthrough) {
-          workerSelf.postMessage(
-            { id: request.id, ok: true, type: "saveDocument", pdfBytes: passthrough },
-            [passthrough],
-          );
-          return;
-        }
-        const annotations =
-          options?.includeAnnotations === true
-            ? listStoreAnnotations(runtime.requireStore().core, runtime.requireStore().storeHandle)
-            : [];
-        const imgs = await prepareAnnotationImages(annotations);
-        current();
-        if (runtime.requireDoc().docHandle !== docHandle)
-          throw new VellumError("DOCUMENT_NOT_LOADED", "PDF was reloaded while preparing images.");
-        const pdfBytes = runWorkerSaveDocument(
+        const pdfBytes = await executeWorkerSaveDocument(
           runtime,
-          options,
-          () =>
-            bakeAnnotationsAndSave(
-              pdfium,
-              docHandle,
-              pages,
-              annotations,
-              options,
-              runtime.getPassword(),
-              imgs,
-            ),
-          (b) =>
-            redactedFieldNames.size > 0 ? scrubRedactedFieldValues(b, redactedFieldNames) : b,
-          (b, opt) => optimizePdfBytes(b, opt).bytes,
+          request.options,
+          redactedFieldNames,
+          current,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "saveDocument", pdfBytes }, [
           pdfBytes,

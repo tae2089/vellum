@@ -158,10 +158,40 @@ export interface PdfiumModule {
   _FORM_OnBeforeClosePage(page: number, formHandle: number): void;
   _FPDFPage_GetAnnotCount(page: number): number;
   _FPDFPage_GetAnnot(page: number, index: number): number;
+  _FPDFPage_GetAnnotIndex?(page: number, annot: number): number;
+  _FPDFPage_RemoveAnnot?(page: number, index: number): number;
   _FPDFPage_CloseAnnot(annot: number): void;
   _FPDFPage_CreateAnnot(page: number, subtype: number): number;
   _FPDFPage_Flatten(page: number, nFlag: number): number;
   _FPDFAnnot_GetSubtype(annot: number): number;
+  _FPDFAnnot_HasKey?(annot: number, keyPtr: number): number;
+  _FPDFAnnot_GetStringValue?(annot: number, keyPtr: number, bufPtr: number, bufLen: number): number;
+  _FPDFAnnot_GetColor?(
+    annot: number,
+    type: number,
+    rPtr: number,
+    gPtr: number,
+    bPtr: number,
+    aPtr: number,
+  ): number;
+  _FPDFAnnot_GetBorder?(
+    annot: number,
+    hRadiusPtr: number,
+    vRadiusPtr: number,
+    widthPtr: number,
+  ): number;
+  _FPDFAnnot_GetLinkedAnnot?(annot: number, keyPtr: number): number;
+  _FPDFAnnot_CountAttachmentPoints?(annot: number): number;
+  _FPDFAnnot_GetAttachmentPoints?(annot: number, quadIndex: number, quadPointsPtr: number): number;
+  _FPDFAnnot_GetInkListCount?(annot: number): number;
+  _FPDFAnnot_GetInkListPath?(
+    annot: number,
+    pathIndex: number,
+    bufPtr: number,
+    length: number,
+  ): number;
+  _FPDFAnnot_GetVertices?(annot: number, bufPtr: number, length: number): number;
+  _FPDFAnnot_GetLine?(annot: number, startPtr: number, endPtr: number): number;
   _FPDFAnnot_GetRect(annot: number, rectPtr: number): number;
   _FPDFAnnot_SetRect(annot: number, rectPtr: number): number;
   _FPDFAnnot_SetBorder?: (

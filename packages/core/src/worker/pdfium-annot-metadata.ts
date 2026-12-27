@@ -1,5 +1,6 @@
 import type { Annotation, AnnotationStatus } from "../annotation-types.js";
-import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { formatClassicXref, parseRewriteObjects } from "../pdf-classic-xref.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
@@ -107,6 +108,7 @@ function parseTrailerFields(pdfText: string): {
   size: number;
   rootRef: string | null;
   infoRef: string | null;
+  idArray: string | null;
   prevStartXref: number | null;
 } {
   const sxMatches = [...pdfText.matchAll(/startxref\s+(\d+)\s+%%EOF/g)];
@@ -117,10 +119,12 @@ function parseTrailerFields(pdfText: string): {
   const sizeMatch = /\/Size\s+(\d+)/.exec(trailerSlice);
   const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
   const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
+  const idMatch = /\/ID\s*(\[[^\]]*\])/.exec(trailerSlice);
   return {
     size: sizeMatch ? Number.parseInt(sizeMatch[1] ?? "0", 10) : 0,
     rootRef: rootMatch ? rootMatch[1] : null,
     infoRef: infoMatch ? infoMatch[1] : null,
+    idArray: idMatch ? idMatch[1] : null,
     prevStartXref,
   };
 }
@@ -128,10 +132,23 @@ function parseTrailerFields(pdfText: string): {
 interface IncrementalObjUpdate {
   objNum: number;
   gen: number;
+  patchedBody: string;
   content: string;
 }
 
-function collectReplyUpdates(pdfText: string, replies: Annotation[]): IncrementalObjUpdate[] {
+export interface ReplyLinkResult {
+  bytes: Uint8Array;
+  linkedCount: number;
+  alreadyLinkedCount: number;
+  unlinkedReplyIds: string[];
+}
+
+export interface ReplyLinkOptions {
+  /** Rewrite objects cleanly (single occurrence per object number) for re-encryption. */
+  rewriteSingleObjects?: boolean;
+}
+
+function indexObjectsByNm(pdfText: string): Map<string, ParsedPdfObj> {
   const nmToObj = new Map<string, ParsedPdfObj>();
   const objRe = /(?:^|[\r\n])(\d+)\s+(\d+)\s+obj\b([\s\S]*?)endobj/g;
   for (const m of pdfText.matchAll(objRe)) {
@@ -141,23 +158,60 @@ function collectReplyUpdates(pdfText: string, replies: Annotation[]): Incrementa
     const nm = extractNmFromObj(body);
     if (nm && objNum > 0) nmToObj.set(nm, { objNum, gen, body });
   }
+  return nmToObj;
+}
+
+function buildReplyUpdate(
+  childObj: ParsedPdfObj,
+  parentObj: ParsedPdfObj,
+): IncrementalObjUpdate | null {
+  const closeIdx = childObj.body.lastIndexOf(">>");
+  if (closeIdx < 0) return null;
+  const patchedBody =
+    `${childObj.body.slice(0, closeIdx)}/IRT ${parentObj.objNum} ${parentObj.gen} R /RT /R ` +
+    childObj.body.slice(closeIdx);
+  return {
+    objNum: childObj.objNum,
+    gen: childObj.gen,
+    patchedBody,
+    content: `${childObj.objNum} ${childObj.gen} obj${patchedBody}endobj\n`,
+  };
+}
+
+function collectReplyUpdates(
+  pdfText: string,
+  replies: Annotation[],
+  exportableIds: ReadonlySet<string>,
+): {
+  updates: IncrementalObjUpdate[];
+  alreadyLinkedCount: number;
+  unlinkedReplyIds: string[];
+} {
+  const nmToObj = indexObjectsByNm(pdfText);
   const updates: IncrementalObjUpdate[] = [];
+  const unlinkedReplyIds: string[] = [];
+  let alreadyLinkedCount = 0;
   for (const reply of replies) {
+    const parentId = reply.inReplyTo;
+    if (!parentId) continue;
     const childObj = nmToObj.get(reply.id);
-    const parentObj = reply.inReplyTo ? nmToObj.get(reply.inReplyTo) : undefined;
-    if (!childObj || !parentObj || /\/IRT\s+\d+\s+\d+\s+R\b/.test(childObj.body)) continue;
-    const closeIdx = childObj.body.lastIndexOf(">>");
-    if (closeIdx < 0) continue;
-    const patchedBody =
-      `${childObj.body.slice(0, closeIdx)}/IRT ${parentObj.objNum} ${parentObj.gen} R /RT /R ` +
-      childObj.body.slice(closeIdx);
-    updates.push({
-      objNum: childObj.objNum,
-      gen: childObj.gen,
-      content: `${childObj.objNum} ${childObj.gen} obj${patchedBody}endobj\n`,
-    });
+    if (childObj && /\/IRT\s+\d+\s+\d+\s+R\b/.test(childObj.body)) {
+      alreadyLinkedCount += 1;
+      continue;
+    }
+    const parentObj = nmToObj.get(parentId);
+    const update = childObj && parentObj ? buildReplyUpdate(childObj, parentObj) : null;
+    if (update) {
+      updates.push(update);
+    } else if (exportableIds.has(parentId)) {
+      unlinkedReplyIds.push(reply.id);
+    }
   }
-  return updates.sort((a, b) => a.objNum - b.objNum);
+  return {
+    updates: updates.sort((a, b) => a.objNum - b.objNum),
+    alreadyLinkedCount,
+    unlinkedReplyIds,
+  };
 }
 
 function appendIncrementalUpdate(
@@ -189,13 +243,99 @@ function appendIncrementalUpdate(
     `trailer\n<< /Size ${trailer.size} /Root ${trailer.rootRef}${infoPart} /Prev ${trailer.prevStartXref} >>\n`,
   );
   parts.push(`startxref\n${xrefOffset}\n%%EOF\n`);
-  const tailStr = parts.join("");
-  const tailBytes = new Uint8Array(tailStr.length);
-  for (let i = 0; i < tailStr.length; i++) tailBytes[i] = tailStr.charCodeAt(i) & 0xff;
+  const tailBytes = encodeRawLatin1(parts.join(""));
   const combined = new Uint8Array(pdfBytes.byteLength + tailBytes.byteLength);
   combined.set(pdfBytes, 0);
   combined.set(tailBytes, pdfBytes.byteLength);
   return combined;
+}
+
+function rewriteWithPatchedObjects(
+  pdfBytes: Uint8Array,
+  trailer: ReturnType<typeof parseTrailerFields>,
+  updates: IncrementalObjUpdate[],
+): Uint8Array {
+  const parsed = parseRewriteObjects(pdfBytes);
+  const byNum = new Map<number, { gen: number; body: Uint8Array }>();
+  for (const obj of parsed) {
+    byNum.set(obj.objectNumber, { gen: obj.generationNumber, body: obj.bodyBytes });
+  }
+  for (const u of updates) {
+    byNum.set(u.objNum, { gen: u.gen, body: encodeRawLatin1(u.patchedBody) });
+  }
+  const objNums = [...byNum.keys()].sort((a, b) => a - b);
+  const maxObjNum = objNums.at(-1) ?? 0;
+  const header = encodeRawLatin1("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  const chunks: Uint8Array[] = [header];
+  const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
+  let cursor = header.byteLength;
+  for (const num of objNums) {
+    const entry = byNum.get(num);
+    if (!entry) continue;
+    offsets.set(num, cursor);
+    generations.set(num, entry.gen);
+    const prefix = encodeRawLatin1(`${num} ${entry.gen} obj\n`);
+    const suffix = encodeRawLatin1("\nendobj\n");
+    chunks.push(prefix, entry.body, suffix);
+    cursor += prefix.byteLength + entry.body.byteLength + suffix.byteLength;
+  }
+  const xrefOffset = cursor;
+  const infoPart = trailer.infoRef ? ` /Info ${trailer.infoRef}` : "";
+  const idPart = trailer.idArray ? ` /ID ${trailer.idArray}` : "";
+  const tail = encodeRawLatin1(
+    `${formatClassicXref(offsets, generations)}trailer\n<< /Size ${Math.max(trailer.size, maxObjNum + 1)} /Root ${trailer.rootRef}${infoPart}${idPart} >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+  );
+  chunks.push(tail);
+  const totalLen = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Links reply annotations via ISO PDF `/IRT <parent> 0 R /RT /R` and reports any
+ * expected replies whose relationships could not be written (#559, #1561).
+ */
+export function linkReplyAnnotationsDetailed(
+  pdfBytes: Uint8Array,
+  annotations: Annotation[],
+  options?: ReplyLinkOptions,
+): ReplyLinkResult {
+  const exportable = annotations.filter((a) => a.kind.type !== "redact");
+  const exportableIds = new Set(exportable.map((a) => a.id));
+  const replies = exportable.filter((a) => Boolean(a.inReplyTo));
+  if (replies.length === 0) {
+    return { bytes: pdfBytes, linkedCount: 0, alreadyLinkedCount: 0, unlinkedReplyIds: [] };
+  }
+  const pdfText = decodeRawLatin1(pdfBytes);
+  const trailer = parseTrailerFields(pdfText);
+  if (!trailer.rootRef || trailer.prevStartXref === null || trailer.size <= 0) {
+    return {
+      bytes: pdfBytes,
+      linkedCount: 0,
+      alreadyLinkedCount: 0,
+      unlinkedReplyIds: replies
+        .filter((r) => r.inReplyTo && exportableIds.has(r.inReplyTo))
+        .map((r) => r.id),
+    };
+  }
+  const { updates, alreadyLinkedCount, unlinkedReplyIds } = collectReplyUpdates(
+    pdfText,
+    replies,
+    exportableIds,
+  );
+  if (updates.length === 0) {
+    return { bytes: pdfBytes, linkedCount: 0, alreadyLinkedCount, unlinkedReplyIds };
+  }
+  const bytes = options?.rewriteSingleObjects
+    ? rewriteWithPatchedObjects(pdfBytes, trailer, updates)
+    : appendIncrementalUpdate(pdfBytes, trailer, updates);
+  return { bytes, linkedCount: updates.length, alreadyLinkedCount, unlinkedReplyIds };
 }
 
 /**
@@ -206,11 +346,5 @@ export function linkReplyAnnotationsInPdf(
   pdfBytes: Uint8Array,
   annotations: Annotation[],
 ): Uint8Array {
-  const replies = annotations.filter((a) => a.inReplyTo && a.kind.type !== "redact");
-  if (replies.length === 0) return pdfBytes;
-  const pdfText = decodeRawLatin1(pdfBytes);
-  const trailer = parseTrailerFields(pdfText);
-  if (!trailer.rootRef || trailer.prevStartXref === null || trailer.size <= 0) return pdfBytes;
-  const updates = collectReplyUpdates(pdfText, replies);
-  return updates.length > 0 ? appendIncrementalUpdate(pdfBytes, trailer, updates) : pdfBytes;
+  return linkReplyAnnotationsDetailed(pdfBytes, annotations).bytes;
 }
