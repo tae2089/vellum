@@ -22,6 +22,7 @@ import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { isZipBuffer } from "../office-zip.js";
+import { pageNumberFormatWarnings } from "./docx-header-footer.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { estimateTextWidth } from "./docx-metrics.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
@@ -138,7 +139,11 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         })),
         "DOCX",
       );
-      const mergedWarnings = [...(parsed.warnings ?? []), ...clampedPages.warnings];
+      const mergedWarnings = [
+        ...(parsed.warnings ?? []),
+        ...pageNumberFormatWarnings(pages.map((p) => p.pageSetup)),
+        ...clampedPages.warnings,
+      ];
       const info: DocumentInfo = {
         title: parsed.title,
         mimeType: DOCX_MIME,
