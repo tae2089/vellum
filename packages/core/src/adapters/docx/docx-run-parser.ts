@@ -195,6 +195,18 @@ function parsePositionTab(attrs: string): DocxRun["positionTab"] {
   };
 }
 
+function appendInstruction(
+  body: string | undefined,
+  fieldState?: ParagraphFieldFrame[],
+  budget?: DocxRunBudget,
+) {
+  const top = fieldState?.at(-1);
+  const maxLen = budget?.maxFieldInstrLength ?? 4096;
+  if (top && !top.inResult && top.instr.length < maxLen) {
+    top.instr += decodeXmlTextWithCdata(body ?? "").slice(0, maxLen - top.instr.length);
+  }
+}
+
 function handleInlineRunMatch(
   tag: string | undefined,
   attrs: string,
@@ -225,11 +237,7 @@ function handleInlineRunMatch(
     const ruby = parseRuby(body ?? "", style);
     appendRunText([ruby.text], ruby.style, effLink, getCurrentRuns(), budget);
   } else if (tag === "instrText") {
-    const top = fieldState?.at(-1);
-    const maxLen = budget?.maxFieldInstrLength ?? 4096;
-    if (top && !top.inResult && top.instr.length < maxLen) {
-      top.instr += decodeXmlTextWithCdata(body ?? "").slice(0, maxLen - top.instr.length);
-    }
+    appendInstruction(body, fieldState, budget);
   } else if (tag === "fldChar") {
     handleFldCharToken(
       attrs,
