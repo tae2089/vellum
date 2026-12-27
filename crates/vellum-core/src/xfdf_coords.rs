@@ -51,8 +51,9 @@ fn needs_pdf_normalization(annot: &Annotation) -> bool {
     }
 }
 
-pub(crate) fn normalize_stroke_width(w: &mut f32, page_width: f32) {
-    if *w >= 1.0 && page_width > 0.0 {
+pub(crate) fn normalize_stroke_width(w: &mut f32, page_width: f32, is_pdf_coords: bool) {
+    let is_point_width = if is_pdf_coords { *w > 0.0 } else { *w >= 1.0 };
+    if w.is_finite() && is_point_width && page_width > 0.0 {
         *w = (*w / page_width).clamp(0.0, 1.0);
     }
 }
@@ -158,14 +159,14 @@ fn norm_rect_geom(rect: Rect, geom: PdfPageGeometry) -> Rect {
     }
 }
 
-fn normalize_kind_stroke_widths(kind: &mut AnnotationKind, page_width: f32) {
+fn normalize_kind_stroke_widths(kind: &mut AnnotationKind, page_width: f32, is_pdf_coords: bool) {
     match kind {
         AnnotationKind::Rectangle { stroke_width, .. }
         | AnnotationKind::Cloud { stroke_width }
         | AnnotationKind::Ink { stroke_width, .. }
         | AnnotationKind::Arrow { stroke_width, .. }
         | AnnotationKind::Polygon { stroke_width, .. } => {
-            normalize_stroke_width(stroke_width, page_width);
+            normalize_stroke_width(stroke_width, page_width, is_pdf_coords);
         }
         _ => {}
     }
@@ -183,7 +184,7 @@ pub(crate) fn normalize_annotation_coords_geom(annot: &mut Annotation, geom: Pdf
     let [cx0, cy0, cx1, cy1] = geom.crop_box;
     let pw = cx1 - cx0;
     let ph = cy1 - cy0;
-    if pw <= 0.0 || ph <= 0.0 {
+    if !pw.is_finite() || !ph.is_finite() || pw <= 0.0 || ph <= 0.0 {
         return;
     }
     let visual_w = if matches!(geom.rotation % 360, 90 | 270) {
@@ -191,8 +192,9 @@ pub(crate) fn normalize_annotation_coords_geom(annot: &mut Annotation, geom: Pdf
     } else {
         pw
     };
-    normalize_kind_stroke_widths(&mut annot.kind, visual_w);
-    if !needs_pdf_normalization(annot) {
+    let is_pdf_coords = needs_pdf_normalization(annot);
+    normalize_kind_stroke_widths(&mut annot.kind, visual_w, is_pdf_coords);
+    if !is_pdf_coords {
         return;
     }
     annot.rect = norm_rect_geom(annot.rect, geom);
