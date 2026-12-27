@@ -1,14 +1,14 @@
 import type { Annotation } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
+import { decodeXmlEntities } from "./xml-entities.js";
 
 const ANNOT_TAG_RE = /<([a-zA-Z][\w:-]*)(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/\1>)/g;
 const ANNOTS_BLOCK_RE = /<annots(?:\s[^>]*)?>([\s\S]*?)<\/annots>/i;
 
 function readAttr(attrs: string, name: string): string | null {
-  const m =
-    new RegExp(`\\b${name}\\s*=\\s*"([^"]+)"`).exec(attrs) ??
-    new RegExp(`\\b${name}\\s*=\\s*'([^']+)'`).exec(attrs);
-  return m?.[1] ?? null;
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]+)"|'([^']+)')`).exec(attrs);
+  const raw = m?.[1] ?? m?.[2];
+  return raw !== undefined ? decodeXmlEntities(raw) : null;
 }
 
 /**
