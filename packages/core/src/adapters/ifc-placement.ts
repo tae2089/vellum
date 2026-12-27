@@ -16,12 +16,50 @@ export interface IfcPlacementMaps {
 const IDENTITY_TRANSFORM: IfcTransform2D = { x: 0, y: 0, cos: 1, sin: 0 };
 
 export function parseStepRefs(arg: string): number[] {
-  return [...arg.matchAll(/#(\d+)/g)].map((m) => Number.parseInt(m[1] ?? "0", 10));
+  const refs: number[] = [];
+  const len = arg.length;
+  let i = 0;
+  while (i < len) {
+    if (arg.charCodeAt(i) !== 35) {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    let num = 0;
+    while (j < len) {
+      const code = arg.charCodeAt(j);
+      if (code < 48 || code > 57) break;
+      num = num * 10 + (code - 48);
+      j += 1;
+    }
+    if (j > i + 1) refs.push(num);
+    i = j;
+  }
+  return refs;
+}
+
+function isTupleNumberChar(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    code === 45 || // '-'
+    code === 43 || // '+'
+    code === 46 || // '.'
+    code === 44 || // ','
+    code === 101 || // 'e'
+    code === 69 || // 'E'
+    code <= 32
+  );
 }
 
 function parseTuple2D(rawArgs: string): readonly [number, number] | undefined {
-  const inner = /\(([-\d.eE+\s,]+)\)/.exec(rawArgs)?.[1];
-  if (!inner) return undefined;
+  const open = rawArgs.indexOf("(");
+  if (open < 0) return undefined;
+  const close = rawArgs.indexOf(")", open + 1);
+  if (close < 0) return undefined;
+  const inner = rawArgs.slice(open + 1, close);
+  for (let i = 0; i < inner.length; i++) {
+    if (!isTupleNumberChar(inner.charCodeAt(i))) return undefined;
+  }
   const nums = inner.split(",").map((s) => Number.parseFloat(s.trim()));
   return nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])
     ? [nums[0] ?? 0, nums[1] ?? 0]

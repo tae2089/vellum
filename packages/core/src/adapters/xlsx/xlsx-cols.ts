@@ -7,6 +7,7 @@ import {
   isColInSortedHiddenRanges,
   mergeColHiddenRanges,
 } from "./xlsx-caps.js";
+import { MAX_XLSX_CF_FORMULA_CHARS, XLSX_CF_FORMULA_TRUNCATED_WARNING } from "./xlsx-cf-formula.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import { parseSheetMergesWithCaps } from "./xlsx-merge-caps.js";
 import { unescapeOoxmlHex } from "./xlsx-rich-text.js";
@@ -102,7 +103,7 @@ export function extractTagText(xml: string, tag: string): string {
 }
 
 export function parseSharedStrings(xml: string): string[] {
-  return matchTagBlocks(xml, "si").map((si) => extractTagText(stripPhoneticRuns(si.body), "t"));
+  return matchTagBlocks(xml, "si").map((si) => extractTagText(si.body, "t"));
 }
 
 export function parseWorkbookRels(xml: string): Map<string, string> {
@@ -231,6 +232,8 @@ export function collectCfWarnings(
       pushUnique(
         `Sheet "${name}": unsupported conditional formatting operator "${rule.operator}".`,
       );
+    } else if (rule.formulas?.some((f) => f.trim().length > MAX_XLSX_CF_FORMULA_CHARS)) {
+      pushUnique(XLSX_CF_FORMULA_TRUNCATED_WARNING);
     } else if (rule.type === "expression" && !SIMPLE_CF_EXPR_RE.test(rule.formulas?.[0] ?? "")) {
       pushUnique(
         `Sheet "${name}": unsupported conditional formatting expression "${rule.formulas?.[0] ?? ""}".`,

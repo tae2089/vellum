@@ -3,6 +3,8 @@ import {
   evaluateCfNumericFormula,
   getNumericCellValue,
   lookupSheetCell,
+  MAX_XLSX_CF_FORMULA_CHARS,
+  XLSX_CF_FORMULA_TRUNCATED_WARNING,
 } from "./xlsx-cf-formula.js";
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
@@ -112,7 +114,10 @@ function evaluateCellIsNumeric(
   const raw0 = (formulas[0] ?? "").trim();
   const f0 = evaluateCfNumericFormula(raw0, sheet, targetRow, targetCol, anchorRow, anchorCol);
   if (f0 === null) {
-    if (raw0) warnOnce(sheet, `Unsupported cellIs conditional formula: "${raw0}"`);
+    const formulaLen = raw0.startsWith("=") ? raw0.length - 1 : raw0.length;
+    if (raw0 && formulaLen <= MAX_XLSX_CF_FORMULA_CHARS) {
+      warnOnce(sheet, `Unsupported cellIs conditional formula: "${raw0}"`);
+    }
     return false;
   }
   if (operator === "between" || operator === "notBetween") {
@@ -173,7 +178,11 @@ interface ParsedRefExpr {
   rhsRaw: string;
 }
 
-function parseRefExpression(expr: string): ParsedRefExpr | null {
+function parseRefExpression(expr: string, sheet?: XlsxSheet): ParsedRefExpr | null {
+  if (expr.length > MAX_XLSX_CF_FORMULA_CHARS) {
+    if (sheet) warnOnce(sheet, XLSX_CF_FORMULA_TRUNCATED_WARNING);
+    return null;
+  }
   const m = EXPR_RE.exec(expr);
   if (!m?.[2] || !m[4] || !m[5] || m[6] === undefined) return null;
   const { row, col } = parseCellRef(`${m[2]}${m[4]}`);
@@ -296,7 +305,7 @@ function applyCellIsOrExprRule(
   const dxf = rule.dxfId !== undefined ? sheet.dxfs?.[rule.dxfId] : undefined;
   if (!dxf) return;
   const parsedExpr =
-    rule.type === "expression" ? parseRefExpression(rule.formulas?.[0] ?? "") : null;
+    rule.type === "expression" ? parseRefExpression(rule.formulas?.[0] ?? "", sheet) : null;
   if (rule.type === "expression" && !parsedExpr) return;
   for (const rect of parseSqrefRects(rule.sqref)) {
     evaluateRuleRect(sheet, rule, rect, parsedExpr, dxf, map, stopped);

@@ -15,6 +15,9 @@ export const MAX_EMAIL_PAGES = 50;
 /** Maximum characters kept for a single unfolded email header line (#1626). */
 export const MAX_EMAIL_HEADER_LINE_CHARS = 1_024;
 
+/** Maximum characters kept for a non-body Outlook MSG MAPI string property (#1657). */
+export const MAX_MSG_PROPERTY_CHARS = 4_096;
+
 /** Maximum characters processed per header block (top-level or MIME part) (#1626). */
 export const MAX_EMAIL_HEADER_BLOCK_CHARS = 16_384;
 
@@ -37,4 +40,6 @@ export const EMAIL_WARNINGS = {
   msgCorrupt:
     "The Outlook MSG file structure is invalid or corrupted and could not be read reliably.",
   msgReadLimit: "Some Outlook MSG data was skipped because the read limit was exceeded.",
+  msgPropertyTruncated:
+    "Some Outlook MSG property values were truncated because they exceeded the length limit.",
 } as const;

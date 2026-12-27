@@ -7,9 +7,27 @@ import {
   parseStepRefs,
   resolvePlacementCoord,
 } from "./ifc-placement.js";
+import {
+  collapseStepNewlines,
+  extractIfcHeaderValueWithStats,
+  extractPropertySingleValueWithStats,
+  extractStepStringsLinear,
+  findMatchingParenQuoteAware,
+  IFC_VALUE_TRUNCATED_WARNING,
+  MAX_IFC_HEADER_VALUE_CHARS,
+  MAX_IFC_PROPERTY_VALUE_CHARS,
+  truncateIfcString,
+} from "./ifc-text.js";
 
+export { IFC_VALUE_TRUNCATED_WARNING, MAX_IFC_HEADER_VALUE_CHARS, MAX_IFC_PROPERTY_VALUE_CHARS };
 export const MAX_IFC_BYTES = 20 * 1024 * 1024;
 export const MAX_IFC_ENTITIES = 200_000;
+
+export interface IfcParseOptions {
+  maxHeaderValueChars?: number;
+  maxPropertyValueChars?: number;
+  onStep?: () => void;
+}
 
 export interface IfcEntity {
   id: number;
@@ -56,106 +74,37 @@ const BIM_TYPES = new Set([
   "IFCSPACE",
 ]);
 
-function decodeStepString(raw: string): string {
-  const unescaped = raw.replaceAll("''", "'");
-  return unescaped
-    .replace(/\\X2\\([0-9A-Fa-f]+)\\X0\\/g, (_m, hex: string) => {
-      let out = "";
-      for (let i = 0; i + 3 < hex.length; i += 4) {
-        const code = Number.parseInt(hex.slice(i, i + 4), 16);
-        if (Number.isFinite(code)) out += String.fromCharCode(code);
-      }
-      return out;
-    })
-    .replace(/\\X\\([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    );
+interface IfcParseState {
+  truncatedValue: boolean;
+  steps: number;
+  maxHeaderChars: number;
+  maxPropertyChars: number;
+  onStep?: () => void;
 }
 
-function findMatchingParenQuoteAware(text: string, openIdx: number): number {
-  let j = openIdx + 1;
-  let depth = 1;
-  let inQuote = false;
-  while (j < text.length && depth > 0) {
-    const ch = text[j];
-    if (inQuote) {
-      if (ch === "'" && text[j + 1] === "'") j += 1;
-      else if (ch === "'") inQuote = false;
-    } else if (ch === "'") inQuote = true;
-    else if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    j += 1;
-  }
-  return depth === 0 ? j : -1;
-}
-
-function extractPropertySingleValue(rawArgs: string): string {
-  const match = /IFC[A-Z0-9_]+\s*\(/.exec(rawArgs);
-  if (!match) return "";
-  const openIdx = match.index + match[0].length - 1;
-  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx);
-  if (endIdx < 0) return "";
-  const inner = rawArgs.slice(openIdx + 1, endIdx - 1).trim();
-  if (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2) {
-    return decodeStepString(inner.slice(1, -1));
-  }
-  return decodeStepString(inner);
-}
-
-function extractStepStrings(rawArgs: string): string[] {
-  const strings: string[] = [];
-  let i = 0;
-  while (i < rawArgs.length) {
-    if (rawArgs[i] !== "'") {
-      i += 1;
-      continue;
-    }
-    let j = i + 1;
-    let buf = "";
-    while (j < rawArgs.length) {
-      if (rawArgs[j] === "'" && rawArgs[j + 1] === "'") {
-        buf += "'";
-        j += 2;
-        continue;
-      }
-      if (rawArgs[j] === "'") break;
-      buf += rawArgs[j] ?? "";
-      j += 1;
-    }
-    strings.push(decodeStepString(buf));
-    i = j + 1;
-  }
-  return strings;
-}
-
-function extractHeaderValue(text: string, key: string): string {
-  const raw = new RegExp(`${key}\\s*\\(([^;]+)\\)`, "i").exec(text)?.[1] ?? "";
-  return extractStepStrings(raw)[0] ?? raw.trim();
-}
-
-function readEntityName(rawArgs: string): string {
-  const strings = extractStepStrings(rawArgs);
-  return strings[1] ?? strings[0] ?? "";
+function readEntityName(rawArgs: string, state: IfcParseState): string {
+  const strings = extractStepStringsLinear(rawArgs, () => {
+    state.steps += 1;
+    state.onStep?.();
+  });
+  const raw = strings[1] ?? strings[0] ?? "";
+  const capped = truncateIfcString(raw, state.maxPropertyChars);
+  if (capped.truncated) state.truncatedValue = true;
+  return capped.value;
 }
 
 function parseRelationArgs(type: string, rawArgs: string): IfcRelation | null {
-  const listMatch = /\((#[0-9,\s#]+)\)\s*,\s*#(\d+)/.exec(rawArgs);
-  if (listMatch?.[1] && listMatch[2]) {
-    return {
-      type,
-      childIds: parseStepRefs(listMatch[1]),
-      parentId: Number.parseInt(listMatch[2], 10),
-    };
-  }
-  const aggMatch = /#(\d+)\s*,\s*\((#[0-9,\s#]+)\)/.exec(rawArgs);
-  if (aggMatch?.[1] && aggMatch[2]) {
-    return {
-      type,
-      parentId: Number.parseInt(aggMatch[1], 10),
-      childIds: parseStepRefs(aggMatch[2]),
-    };
-  }
-  return null;
+  const openIdx = rawArgs.indexOf("(");
+  if (openIdx < 0) return null;
+  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx);
+  if (endIdx < 0) return null;
+  const childIds = parseStepRefs(rawArgs.slice(openIdx + 1, endIdx - 1));
+  if (childIds.length === 0) return null;
+  const beforeRefs = parseStepRefs(rawArgs.slice(0, openIdx));
+  const afterRefs = parseStepRefs(rawArgs.slice(endIdx));
+  const parentId = afterRefs[0] ?? beforeRefs[beforeRefs.length - 1];
+  if (parentId === undefined) return null;
+  return { type, parentId, childIds };
 }
 
 const PLACEMENT_SKIP_TYPES = new Set([
@@ -188,12 +137,35 @@ const DIAGNOSTIC_TYPES = new Set([
   "IFCPILE",
 ]);
 
+function ingestPropertySingleValue(
+  id: number,
+  rawArgs: string,
+  doc: IfcDocument,
+  state: IfcParseState,
+): void {
+  const tick = () => {
+    state.steps += 1;
+    state.onStep?.();
+  };
+  const rawName = extractStepStringsLinear(rawArgs, tick)[0] ?? `prop_${id}`;
+  const cappedName = truncateIfcString(rawName, state.maxPropertyChars);
+  if (cappedName.truncated) state.truncatedValue = true;
+  const valRes = extractPropertySingleValueWithStats(rawArgs, {
+    maxChars: state.maxPropertyChars,
+    onStep: state.onStep,
+  });
+  state.steps += valRes.steps;
+  if (valRes.truncated) state.truncatedValue = true;
+  doc.properties.push({ name: cappedName.value, value: valRes.value });
+}
+
 function ingestIfcLine(
   id: number,
   type: string,
   rawArgs: string,
   doc: IfcDocument,
   maps: IfcPlacementMaps,
+  state: IfcParseState,
 ): void {
   if (ingestPlacementLine(id, type, rawArgs, maps)) return;
   if (type === "IFCSIUNIT") {
@@ -202,14 +174,17 @@ function ingestIfcLine(
     return;
   }
   if (type === "IFCPROPERTYSINGLEVALUE") {
-    const name = extractStepStrings(rawArgs)[0] ?? `prop_${id}`;
-    const value = extractPropertySingleValue(rawArgs);
-    doc.properties.push({ name, value });
+    ingestPropertySingleValue(id, rawArgs, doc, state);
   } else if (type === "IFCRELAGGREGATES" || type === "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
     const rel = parseRelationArgs(type, rawArgs);
     if (rel) doc.relations.push(rel);
   } else if (BIM_TYPES.has(type)) {
-    doc.entities.push({ id, type, name: readEntityName(rawArgs) || `${type}#${id}`, rawArgs });
+    doc.entities.push({
+      id,
+      type,
+      name: readEntityName(rawArgs, state) || `${type}#${id}`,
+      rawArgs,
+    });
   } else if (!PLACEMENT_SKIP_TYPES.has(type)) {
     const label = DIAGNOSTIC_TYPES.has(type) ? type : "";
     maps.unsupportedCounts.set(label, (maps.unsupportedCounts.get(label) ?? 0) + 1);
@@ -274,25 +249,44 @@ function scanIfcStatements(
     onStatement(
       header.id,
       header.type,
-      text.slice(header.argsStart, end - 1).replace(/\r?\n/g, " "),
+      collapseStepNewlines(text.slice(header.argsStart, end - 1)),
     );
     pos = end;
   }
   return complete;
 }
 
-/** Parses an IFC STEP (`ISO-10303-21`) text document in linear time with size/entity limits (#830, #864). */
-export function parseIfcStepDocument(text: string): IfcDocument {
+/** Parses an IFC STEP text document with deterministic step count for linearity verification (#1657). */
+export function parseIfcStepDocumentWithStats(
+  text: string,
+  options?: IfcParseOptions,
+): { doc: IfcDocument; steps: number } {
   if (text.length > MAX_IFC_BYTES) {
     throw new VellumError(
       "DOCUMENT_OPEN_FAILED",
       `IFC document size (${text.length} chars) exceeds limit (${MAX_IFC_BYTES}).`,
     );
   }
+  const state: IfcParseState = {
+    truncatedValue: false,
+    steps: 0,
+    maxHeaderChars: options?.maxHeaderValueChars ?? MAX_IFC_HEADER_VALUE_CHARS,
+    maxPropertyChars: options?.maxPropertyValueChars ?? MAX_IFC_PROPERTY_VALUE_CHARS,
+    onStep: options?.onStep,
+  };
+  const readHeader = (key: string): string => {
+    const res = extractIfcHeaderValueWithStats(text, key, {
+      maxChars: state.maxHeaderChars,
+      onStep: state.onStep,
+    });
+    state.steps += res.steps;
+    if (res.truncated) state.truncatedValue = true;
+    return res.value;
+  };
   const doc: IfcDocument = {
-    schema: extractHeaderValue(text, "FILE_SCHEMA"),
-    description: extractHeaderValue(text, "FILE_DESCRIPTION"),
-    fileName: extractHeaderValue(text, "FILE_NAME"),
+    schema: readHeader("FILE_SCHEMA"),
+    description: readHeader("FILE_DESCRIPTION"),
+    fileName: readHeader("FILE_NAME"),
     entities: [],
     relations: [],
     properties: [],
@@ -305,7 +299,7 @@ export function parseIfcStepDocument(text: string): IfcDocument {
     unsupportedCounts: new Map(),
   };
   const complete = scanIfcStatements(text, (id, type, rawArgs) => {
-    ingestIfcLine(id, type, rawArgs, doc, maps);
+    ingestIfcLine(id, type, rawArgs, doc, maps, state);
   });
   for (const ent of doc.entities) {
     const hit = parseStepRefs(ent.rawArgs)
@@ -314,11 +308,17 @@ export function parseIfcStepDocument(text: string): IfcDocument {
     if (hit) ent.point = hit;
   }
   const warnings: string[] = complete ? [] : [documentWarnings.ifcEntity];
+  if (state.truncatedValue) warnings.push(IFC_VALUE_TRUNCATED_WARNING);
   for (const [type, count] of maps.unsupportedCounts) {
     warnings.push(
       type ? `Unsupported IFC entity ${type}: ${count}` : `Unsupported IFC entity: ${count}`,
     );
   }
   if (warnings.length) doc.warnings = warnings;
-  return doc;
+  return { doc, steps: state.steps };
+}
+
+/** Parses an IFC STEP (`ISO-10303-21`) text document in linear time with size/entity limits (#830, #864, #1657). */
+export function parseIfcStepDocument(text: string, options?: IfcParseOptions): IfcDocument {
+  return parseIfcStepDocumentWithStats(text, options).doc;
 }
