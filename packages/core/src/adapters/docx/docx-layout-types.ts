@@ -47,6 +47,7 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
+  behindDoc?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;

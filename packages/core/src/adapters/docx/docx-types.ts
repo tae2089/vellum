@@ -1,5 +1,6 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
+import type { DocxAnchor } from "./docx-anchor.js";
 
 export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
@@ -191,6 +192,7 @@ export interface DocxImageBlock {
   heightPt: number;
   alt?: string;
   floating?: boolean;
+  anchor?: DocxAnchor;
   align?: DocxAlign;
 }
 

@@ -1,5 +1,6 @@
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
+import { parseAnchor } from "./docx-anchor.js";
 import type {
   DocxChartBlock,
   DocxFootnote,
@@ -41,7 +42,7 @@ export function extractImageFromRun(
     widthPt,
     heightPt,
     alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
-    ...(floating ? { floating: true } : {}),
+    ...(floating ? { floating: true, anchor: parseAnchor(runXml) } : {}),
   };
 }
 

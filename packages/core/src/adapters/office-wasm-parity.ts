@@ -99,7 +99,7 @@ export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = fals
   if (bodyXml.includes("<w:bookmarkStart")) return true;
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
-  if (bodyXml.includes("<wp:inline") || hasRichDocxTableContent(bodyXml)) return true;
+  if (/<wp:(?:inline|anchor)\b/.test(bodyXml) || hasRichDocxTableContent(bodyXml)) return true;
   if (hasStyles && /<(?:w:pStyle|w:rStyle)\b/i.test(bodyXml)) return true;
   if (
     bodyXml.includes("<pic:pic") &&

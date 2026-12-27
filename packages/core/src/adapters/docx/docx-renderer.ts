@@ -352,6 +352,26 @@ export async function renderDocxPageToCanvas(
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawPageWatermark(ctx, page, doc);
   drawHeaderFooter(ctx, page, doc, totalPages);
+  const drawImages = (behind: boolean) => {
+    for (const img of page.images) {
+      if (Boolean(img.behindDoc) !== behind) continue;
+      const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
+      if (bitmap) {
+        paintPicture(ctx, bitmap, img, img.pictureStyle);
+      } else {
+        drawMissingImagePlaceholder(
+          ctx,
+          img.x,
+          img.y,
+          img.width,
+          img.height,
+          img.mediaPath,
+          batch.reasons.get(img.mediaPath),
+        );
+      }
+    }
+  };
+  drawImages(true);
   drawPageLayers(ctx, page, fontOptions);
   drawLineNumbers(ctx, page, doc.pageSetup);
 
@@ -365,21 +385,6 @@ export async function renderDocxPageToCanvas(
     ctx.stroke();
   }
 
-  for (const img of page.images) {
-    const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
-    if (bitmap) {
-      paintPicture(ctx, bitmap, img, img.pictureStyle);
-    } else {
-      drawMissingImagePlaceholder(
-        ctx,
-        img.x,
-        img.y,
-        img.width,
-        img.height,
-        img.mediaPath,
-        batch.reasons.get(img.mediaPath),
-      );
-    }
-  }
+  drawImages(false);
   ctx.restore();
 }
