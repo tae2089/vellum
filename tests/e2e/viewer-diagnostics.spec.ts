@@ -109,6 +109,10 @@ for (const [framework, url] of [
     await page.goto(url.split("?")[0]);
     const viewer = page.locator("vellum-viewer");
     await expect(viewer).toBeVisible();
+    const calls: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.text() === `[demo-${framework.toLowerCase()}] Viewer error`) calls.push(msg.text());
+    });
     const reads = await viewer.evaluate((el) => {
       let accesses = 0;
       el.dispatchEvent(
@@ -123,7 +127,8 @@ for (const [framework, url] of [
       );
       return accesses;
     });
-    expect(reads).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(reads).toBe(framework === "React" ? 0 : 1);
   });
 
   test(`${framework} reports one localized diagnostic per failure only to its own viewer (#1251)`, async ({

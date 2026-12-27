@@ -15,7 +15,8 @@ for (const [framework, url] of [
       const received: DocumentInfo[] = [];
       const fixture = await mountViewer({
         assetsPath: "/vellum-assets",
-        onDocumentLoad: (doc: DocumentInfo) => received.push(doc),
+        onDocumentLoad: (doc: DocumentInfo | CustomEvent<DocumentInfo>) =>
+          received.push(doc instanceof CustomEvent ? doc.detail : doc),
       });
       try {
         const viewer = document.querySelector<VellumViewerElement>("vellum-viewer");

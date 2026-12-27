@@ -261,16 +261,8 @@ describe("#1627 author alias tracking, filtering, and wrapper wiring", () => {
     expect(koHtml).not.toContain("SYNTH_ALPHA");
   });
 
-  it("exposes maskAuthors and mask-authors-change on @vellum/react and @vellum/vue wrappers", async () => {
+  it("exposes maskAuthors and mask-authors-change on @vellum/vue wrappers", async () => {
     const fs = await import("node:fs/promises");
-    const reactSrc = await fs.readFile(
-      new URL("../../react/src/index.ts", import.meta.url),
-      "utf8",
-    );
-    expect(reactSrc).toContain("maskAuthors?: boolean");
-    expect(reactSrc).toContain('"mask-authors": props.maskAuthors ? "" : undefined');
-    expect(reactSrc).toContain("mask-authors-change");
-
     const vueSrc = await fs.readFile(new URL("../../vue/src/index.ts", import.meta.url), "utf8");
     expect(vueSrc).toContain("maskAuthors: { type: Boolean, default: false }");
     expect(vueSrc).toContain('"mask-authors": props.maskAuthors ? "" : undefined');

@@ -228,15 +228,10 @@ describe("Phase 91-5 form-layer UI (#1174, #1379, #1604, #1605)", () => {
     expect(getActiveFormLayerOptions()).toEqual({});
   });
 
-  it("#1174 uses opaque masked backgrounds and exposes props on @vellum/react and @vellum/vue", () => {
+  it("#1174 uses opaque masked backgrounds and exposes props on @vellum/vue", () => {
     const cssText = formLayerStyles.cssText;
     expect(cssText).toContain("background: #e2e8f0;");
     expect(cssText).toContain("container-type: size;");
-
-    const reactSrc = fs.readFileSync(path.resolve("packages/react/src/index.ts"), "utf8");
-    expect(reactSrc).toContain("maskFormValues?: boolean");
-    expect(reactSrc).toContain('"mask-form-values": props.maskFormValues ? "" : undefined');
-    expect(reactSrc).toContain("mask-form-values-change");
 
     const vueSrc = fs.readFileSync(path.resolve("packages/vue/src/index.ts"), "utf8");
     expect(vueSrc).toContain("maskFormValues: { type: Boolean, default: false }");

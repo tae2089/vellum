@@ -8,7 +8,7 @@ function DiagnosticPane({ locale }: { locale: VellumLocale }) {
     count: number;
     summary?: VellumDiagnosticSummary;
   }>({ count: 0 });
-  const onDiagnostic = useCallback((summary: VellumDiagnosticSummary) => {
+  const onDiagnostic = useCallback(({ detail: summary }: CustomEvent<VellumDiagnosticSummary>) => {
     setLatest(({ count }) => ({ count: count + 1, summary }));
   }, []);
 

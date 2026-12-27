@@ -7,6 +7,8 @@ export type {
   VellumDiagnosticSummary,
   VellumLocale,
 } from "@vellum/core";
+export { getMessages, VellumError } from "@vellum/core";
 export type { ViewerEvents } from "./generated/viewer-api.js";
 export type { ViewerTheme } from "./vellum-viewer.js";
+
 export { VellumViewerElement } from "./vellum-viewer.js";
