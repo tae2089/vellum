@@ -7,7 +7,7 @@ import {
   type PptxRichTableCell,
   resolveCellVertAngle,
 } from "./pptx-table-cell.js";
-import { cellRole, resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
+import { cellLeft, cellRole, resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
 import { createPptxTextMeasurer, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
 import {
@@ -190,7 +190,7 @@ export function drawPptxTable(
       drawOneTableCell(
         ctx,
         cell,
-        colXs[c] ?? table.x,
+        cellLeft(table, colXs, c, colSpan),
         rowYs[r] ?? table.y,
         sumSpan(colWs, c, colSpan, 60),
         sumSpan(rowHs, r, rowSpan, 24),
@@ -323,7 +323,7 @@ export function pushPptxTableSpans(
       const { isHeader } = cellRole(tbl, r, c, rowSpan, colSpan, colWs.length);
       emitCellSpans(
         cell as PptxRichTableCell,
-        colXs[c] ?? tbl.x,
+        cellLeft(tbl, colXs, c, colSpan),
         rowYs[r] ?? tbl.y,
         w,
         h,

@@ -103,7 +103,7 @@ export function resolvePptxTableGeometry(
   const colXs: number[] = [];
   let cx = table.x;
   for (const w of colWs) {
-    colXs.push(cx);
+    colXs.push(table.rtl ? table.x + table.width - (cx - table.x) - w : cx);
     cx += w;
   }
   const rowYs: number[] = [];
@@ -122,4 +122,9 @@ export function sumSpan(sizes: number[], start: number, span: number, fallback: 
     total += sizes[i] ?? fallback;
   }
   return total;
+}
+
+// Spans extend toward the left in a right-to-left table.
+export function cellLeft(table: PptxTable, colXs: number[], column: number, colSpan: number) {
+  return colXs[table.rtl ? column + colSpan - 1 : column] ?? table.x;
 }

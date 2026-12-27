@@ -334,7 +334,15 @@ function clampTableCellSpans(cellsMatrix: PptxTableCell[][], colCount: number): 
 
 function tableStyleFlags(header: string) {
   const flags: Partial<PptxTable> = {};
-  for (const key of ["firstRow", "bandRow", "firstCol", "lastCol", "lastRow", "bandCol"] as const) {
+  for (const key of [
+    "firstRow",
+    "bandRow",
+    "firstCol",
+    "lastCol",
+    "lastRow",
+    "bandCol",
+    "rtl",
+  ] as const) {
     if (isBoolAttrTrue(header, key)) flags[key] = true;
   }
   return flags;
