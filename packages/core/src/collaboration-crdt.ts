@@ -112,11 +112,16 @@ function isValidClock(clock: unknown, nowMs: number): clock is LwwClock {
   );
 }
 
+const textEncoder = new TextEncoder();
+
 function isValidRemotePayload<T>(remote: CrdtSyncRecord<T>): boolean {
   if (isTombstoneOnlyRecord(remote)) return true;
   try {
     const payload = (remote as { payload?: unknown }).payload ?? null;
-    return JSON.stringify(payload).length <= MAX_CRDT_PAYLOAD_BYTES;
+    const serialized = JSON.stringify(payload);
+    if (serialized.length > MAX_CRDT_PAYLOAD_BYTES) return false;
+    if (serialized.length * 3 <= MAX_CRDT_PAYLOAD_BYTES) return true;
+    return textEncoder.encode(serialized).byteLength <= MAX_CRDT_PAYLOAD_BYTES;
   } catch {
     return false;
   }
@@ -194,7 +199,11 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
 
   /** Applies a validated remote record (legacy or tombstone-only); returns `true` when it supersedes local state (#948, #1256). */
   applyRemote(remote: CrdtSyncRecord<T>, nowMs = Date.now()): boolean {
-    if (!isValidRemoteRecord(remote, nowMs)) return false;
+    if (!isValidRemoteRecord(remote, nowMs)) {
+      this.lastRejectedCount = 1;
+      return false;
+    }
+    this.lastRejectedCount = 0;
     return this.applyValidatedRemote(remote);
   }
 
