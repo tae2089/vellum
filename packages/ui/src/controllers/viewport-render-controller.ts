@@ -45,7 +45,7 @@ export class ViewportRenderController {
   private readonly inflightTexts = new Set<number>();
   private readonly visiblePages = new Set<number>();
   private readonly renderedThumbs = new Map<number, HTMLCanvasElement>();
-  private readonly inflightThumbs = new Set<number>();
+  private readonly inflightThumbs = new Map<number, HTMLCanvasElement>();
   private renderEpoch = 0;
   private textEpoch = 0;
   private ignoreThumbScrollUntil = 0;
@@ -335,7 +335,7 @@ export class ViewportRenderController {
   ): Promise<void> {
     const idx = Number(canvas.dataset.page);
     const page = doc.pages[idx];
-    if (!page || this.inflightThumbs.has(idx)) return;
+    if (!page || this.inflightThumbs.get(idx) === canvas) return;
     if (isThumbCanvasCached(this.renderedThumbs, idx, canvas)) {
       touchMapKey(this.renderedThumbs, idx);
       return;
@@ -345,7 +345,7 @@ export class ViewportRenderController {
     abortTracked(this.thumbAbortControllers, idx);
     const controller = new AbortController();
     this.thumbAbortControllers.set(idx, controller);
-    this.inflightThumbs.add(idx);
+    this.inflightThumbs.set(idx, canvas);
     try {
       await engine.renderPage(idx, canvas, {
         scale: thumbnailScale(page, rotation),
@@ -365,7 +365,7 @@ export class ViewportRenderController {
       if (this.thumbAbortControllers.get(idx) === controller) {
         this.thumbAbortControllers.delete(idx);
       }
-      if (epoch === this.renderEpoch) {
+      if (epoch === this.renderEpoch && this.inflightThumbs.get(idx) === canvas) {
         this.inflightThumbs.delete(idx);
       }
     }
