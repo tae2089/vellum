@@ -7,7 +7,24 @@ export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
     const targetTop = Math.max(0, slot.offsetTop - 24);
     const distance = Math.abs(targetTop - viewport.scrollTop);
     const farThreshold = Math.max(1200, viewport.clientHeight * 2);
-    viewport.scrollTo({ top: targetTop, behavior: distance > farThreshold ? "auto" : "smooth" });
+    const options: ScrollToOptions = {
+      top: targetTop,
+      behavior: distance > farThreshold ? "auto" : "smooth",
+    };
+    if (
+      viewport.classList?.contains("view-facing") &&
+      viewport.scrollWidth > viewport.clientWidth
+    ) {
+      const x =
+        slot.getBoundingClientRect().left -
+        viewport.getBoundingClientRect().left -
+        viewport.clientLeft;
+      if (x < 0 || x + slot.offsetWidth > viewport.clientWidth) {
+        const margin = Math.max(0, (viewport.clientWidth - slot.offsetWidth) / 2);
+        options.left = Math.max(0, viewport.scrollLeft + x - margin);
+      }
+    }
+    viewport.scrollTo(options);
   }
 }
 
