@@ -17,6 +17,7 @@ export interface HwpExportResult {
   format: HwpExportFormat;
   bytes: Uint8Array;
   contentLoss: HwpContentLossReport | null;
+  encrypted: boolean;
 }
 
 export interface RhwpDocumentExportHandle {
@@ -28,11 +29,18 @@ export interface RhwpDocumentExportHandle {
 export interface RhwpExportableDocument {
   exportHwp?(): Uint8Array;
   exportHwpWithPassword?(password: string): Uint8Array;
+  exportHwpWithPasswordAndReport?(password: string): RhwpDocumentExportHandle;
   exportHwpWithReport?(): RhwpDocumentExportHandle;
   exportHwpx?(): Uint8Array;
   exportHwpxWithPassword?(password: string): Uint8Array;
+  exportHwpxWithPasswordAndReport?(password: string): RhwpDocumentExportHandle;
   exportHwpxWithReport?(): RhwpDocumentExportHandle;
   exportHml?(): Uint8Array | string;
+}
+
+/** Formats whose writer supports password encryption in `@rhwp/core`. */
+export function isHwpEncryptionSupportedFormat(format: HwpExportFormat): boolean {
+  return format === "hwp" || format === "hwpx";
 }
 
 function parseContentLoss(rawJson: string): HwpContentLossReport {
@@ -74,28 +82,58 @@ function readExportHandle(handle: RhwpDocumentExportHandle): {
   }
 }
 
+interface FormatExportHandlers {
+  plain?: (() => Uint8Array) | undefined;
+  withPassword?: ((password: string) => Uint8Array) | undefined;
+  withPasswordAndReport?: ((password: string) => RhwpDocumentExportHandle) | undefined;
+  withReport?: (() => RhwpDocumentExportHandle) | undefined;
+}
+
+function exportWithPassword(
+  format: "hwp" | "hwpx",
+  password: string,
+  includeReport: boolean,
+  handlers: FormatExportHandlers,
+): HwpExportResult {
+  const label = format === "hwp" ? "Hwp" : "Hwpx";
+  if (includeReport && typeof handlers.withPasswordAndReport === "function") {
+    const { bytes, contentLoss } = readExportHandle(handlers.withPasswordAndReport(password));
+    return { format, bytes, contentLoss, encrypted: true };
+  }
+  if (typeof handlers.withPassword === "function") {
+    return {
+      format,
+      bytes: new Uint8Array(handlers.withPassword(password)),
+      contentLoss: null,
+      encrypted: true,
+    };
+  }
+  if (typeof handlers.withPasswordAndReport === "function") {
+    const { bytes } = readExportHandle(handlers.withPasswordAndReport(password));
+    return { format, bytes, contentLoss: null, encrypted: true };
+  }
+  // Fail closed: never downgrade an encrypted export request to plaintext (#1183).
+  throw new VellumError(
+    "PAGE_OPERATION_FAILED",
+    `Encrypted ${format.toUpperCase()} export is unavailable: @rhwp/core does not expose export${label}WithPassword() or export${label}WithPasswordAndReport().`,
+  );
+}
+
 function exportViaHandlers(
   format: "hwp" | "hwpx",
   options: HwpExportOptions,
-  handlers: {
-    plain?: (() => Uint8Array) | undefined;
-    withPassword?: ((password: string) => Uint8Array) | undefined;
-    withReport?: (() => RhwpDocumentExportHandle) | undefined;
-  },
+  handlers: FormatExportHandlers,
 ): HwpExportResult {
-  if (options.password && typeof handlers.withPassword === "function") {
-    return {
-      format,
-      bytes: new Uint8Array(handlers.withPassword(options.password)),
-      contentLoss: null,
-    };
+  const password = options.password;
+  if (password !== undefined && password.length > 0) {
+    return exportWithPassword(format, password, Boolean(options.includeReport), handlers);
   }
   if (options.includeReport && typeof handlers.withReport === "function") {
     const { bytes, contentLoss } = readExportHandle(handlers.withReport());
-    return { format, bytes, contentLoss };
+    return { format, bytes, contentLoss, encrypted: false };
   }
   if (typeof handlers.plain === "function") {
-    return { format, bytes: new Uint8Array(handlers.plain()), contentLoss: null };
+    return { format, bytes: new Uint8Array(handlers.plain()), contentLoss: null, encrypted: false };
   }
   throw new VellumError(
     "PAGE_OPERATION_FAILED",
@@ -124,8 +162,9 @@ function wrapHwpExportError(err: unknown, format: HwpExportFormat): VellumError 
 }
 
 /**
- * Exports an `@rhwp/core` document as HWP 5.0, HWPX, or HML with optional password
- * encryption and guaranteed `DocumentExport.free()` cleanup (#1048, #1549).
+ * Exports an `@rhwp/core` document as HWP 5.0, HWPX, or HML with fail-closed password
+ * encryption, `encrypted` result metadata, and guaranteed `DocumentExport.free()` cleanup
+ * (#1048, #1183, #1549).
  */
 export function exportHwpDocument(
   doc: RhwpExportableDocument,
@@ -133,23 +172,31 @@ export function exportHwpDocument(
 ): HwpExportResult {
   try {
     if (options.format === "hml") {
+      if (options.password !== undefined && options.password.length > 0) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          "HML export does not support password encryption. Choose HWP or HWPX, or export without a password.",
+        );
+      }
       if (typeof doc.exportHml !== "function") {
         throw new VellumError("PAGE_OPERATION_FAILED", "@rhwp/core does not expose exportHml().");
       }
       const raw = doc.exportHml();
       const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : new Uint8Array(raw);
-      return { format: "hml", bytes, contentLoss: null };
+      return { format: "hml", bytes, contentLoss: null, encrypted: false };
     }
     if (options.format === "hwp") {
       return exportViaHandlers("hwp", options, {
         plain: doc.exportHwp?.bind(doc),
         withPassword: doc.exportHwpWithPassword?.bind(doc),
+        withPasswordAndReport: doc.exportHwpWithPasswordAndReport?.bind(doc),
         withReport: doc.exportHwpWithReport?.bind(doc),
       });
     }
     return exportViaHandlers("hwpx", options, {
       plain: doc.exportHwpx?.bind(doc),
       withPassword: doc.exportHwpxWithPassword?.bind(doc),
+      withPasswordAndReport: doc.exportHwpxWithPasswordAndReport?.bind(doc),
       withReport: doc.exportHwpxWithReport?.bind(doc),
     });
   } catch (err) {
