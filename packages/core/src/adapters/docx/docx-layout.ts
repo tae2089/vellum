@@ -1,5 +1,5 @@
 import type { OutlineItem } from "../../types.js";
-import { anchoredImage, obstacles } from "./docx-anchor.js";
+import { anchoredImage } from "./docx-anchor.js";
 import { resolveBookmarks } from "./docx-bookmarks.js";
 import { ColumnBalance, columnGeometry } from "./docx-columns.js";
 import { addPictureLinks } from "./docx-inline.js";
@@ -14,6 +14,7 @@ import {
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
@@ -31,13 +32,14 @@ import { estimateTextWidth, type PositionedRun, toAlignedOffset } from "./docx-w
 export type * from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
 
-interface LayoutState {
+export interface LayoutState {
   balance: ColumnBalance;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
   textBuffers: string[][];
   textCursor: { value: number };
   linkCounter: { value: number };
+  tableCount: number;
   current: DocxLayoutPage;
   curTexts: string[];
   y: number;
@@ -148,17 +150,6 @@ function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
   st.y += drawH + 8;
 }
 
-function applyDropCapBlock(st: LayoutState, block: DocxParagraph): void {
-  const dropX = columnLeft(st);
-  const first = layoutParagraphIntoLines(block, dropX, st.y, st.columnWidth).lines[0];
-  if (!first || !block.dropCap) return;
-  const pos: LayoutLine = { ...first, x: dropX, y: st.y };
-  st.current.lines.push(pos);
-  st.curTexts.push(pushLineArtifacts(st.current, pos, st.textCursor, st.linkCounter));
-  st.dropCapBottomY = st.y + Math.max(first.height, block.dropCap.lines * 16);
-  st.dropCapIndentX = Math.max(20, first.width + 6);
-}
-
 function emitLaidLines(
   st: LayoutState,
   block: DocxParagraph,
@@ -178,14 +169,7 @@ function emitLaidLines(
     }
     const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
     const base = columnLeft(st) + drop;
-    const p = positionLineAroundFloats(
-      obstacles(st.current),
-      line,
-      st.y,
-      base,
-      st.columnWidth - drop,
-      origX,
-    );
+    const p = positionLineAroundFloats(st.current, line, st.y, base, st.columnWidth - drop, origX);
     st.y = p.nextY;
     st.balance.record(st, p.positioned, block);
     st.current.lines.push(p.positioned);
@@ -201,6 +185,10 @@ function layoutParagraphBlock(
   nextBlock?: DocxParsedDocument["blocks"][number],
 ): void {
   if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
+  if (block.frame) {
+    layoutFrame(st, block, block.frame, columnLeft(st));
+    return;
+  }
   if (st.dropCapBottomY > 0 && st.y >= st.dropCapBottomY) {
     st.dropCapBottomY = 0;
     st.dropCapIndentX = 0;
@@ -218,7 +206,7 @@ function layoutParagraphBlock(
   st.y += effBefore;
   if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
   if (block.dropCap) {
-    applyDropCapBlock(st, block);
+    applyDropCapBlock(st, block, columnLeft(st));
     return;
   }
   const pageCap = st.bottomLimit - st.marginTop;
@@ -230,7 +218,7 @@ function layoutParagraphBlock(
   ) {
     advanceFlow(st);
   }
-  const fBand = resolveParaFloatBand(obstacles(st.current), st.y, columnLeft(st) + drop, maxW);
+  const fBand = resolveParaFloatBand(st.current, st.y, columnLeft(st) + drop, maxW);
   st.y = fBand.y;
   const { x: origX, width: effWidth } = fBand;
   const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
@@ -302,6 +290,7 @@ function dispatchDocxBlock(
   else if (block.kind === "paragraph") layoutParagraphBlock(st, block, prevBlock, nextBlock);
   else {
     layoutDocxTable(block, {
+      tableIndex: st.tableCount++,
       startX: columnLeft(st),
       getStartX: () => columnLeft(st),
       contentWidth: st.columnWidth,
@@ -344,6 +333,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     textBuffers: [firstTexts],
     textCursor: { value: 0 },
     linkCounter: { value: 0 },
+    tableCount: 0,
     current: firstPage,
     curTexts: firstTexts,
     y: marginTop,

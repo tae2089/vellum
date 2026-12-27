@@ -12,6 +12,8 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  bidi?: boolean;
+  tableCell?: TextSpan["tableCell"];
   x: number;
   y: number;
   width: number;
@@ -43,7 +45,6 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
-  floatRect?: LayoutCell["floatRect"];
   behindDoc?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
@@ -89,6 +90,7 @@ export interface DocxLayoutPage {
   height: number;
   pageSetup?: DocxPageSetup;
   paraBoxes?: LayoutParagraphBox[];
+  frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];
