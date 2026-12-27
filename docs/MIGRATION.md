@@ -1,5 +1,7 @@
 # Migrating to Vellum from Commercial PDF Viewers
 
+For existing Vellum apps, see the [breaking wrapper API changes](wrapper-migration.md).
+
 This guide maps common commercial web PDF viewer options (e.g. Nutrient / PSPDFKit / Apryse WebViewer) to Vellum's open-source SDK (`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`).
 
 ## 1. Non-COOP/COEP Default Mode (`#1036`)

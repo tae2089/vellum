@@ -68,7 +68,7 @@ const events = {
 const lines = [
   "# Vellum 공개 API 전환 기준",
   "",
-  "기준 커밋 1b51c81 · S1.1 · #2273. UI 빌드 후 node tools/wrapper-generator/inventory.mjs 로 대조한다. 이 목록은 이전 버전의 동작을 비교하기 위한 기록이다.",
+  "기준 커밋 1b51c81 · S1.1 · #2273. 이전 선언은 #2273 브랜치에서 UI 빌드 후 node tools/wrapper-generator/inventory.mjs 로 대조한다. 현재 선언은 pnpm verify:api 로 검사한다. 이 목록은 이전 버전의 동작을 비교하기 위한 기록이다.",
   "",
   "## 공개 경로",
   "",

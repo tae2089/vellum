@@ -11,7 +11,7 @@ Vellum is a multi-framework, high-performance web document viewer SDK inspired b
 | **Core Engine**             | **Dual WASM inside Dedicated Web Worker**: prebuilt PDFium (`pdfium.js` + `pdfium.wasm`) + Rust (`vellum_core.mjs` + `vellum_core.wasm`) | Fast reproducible builds tracking latest PDFium binaries while keeping Rust domain/XFDF/search logic isolated in WASM |
 | **Threading Model**         | **Dedicated Web Worker + Transferable / `SharedArrayBuffer`**                                                                            | Non-blocking UI thread; ready for multi-worker pool scaling; host apps serve COOP/COEP headers when SAB is enabled    |
 | **Document Formats**        | PDF + **HWP 5.0/HWPX/HML** (lazy Worker `@rhwp/core`) + **DOCX** (`OfficeDocumentAdapter`) + Images (`PNG`, `JPG`, `WebP`, `GIF`)        | Keeps PDF-only apps lightweight while delivering full Korean HWP layout fidelity via MIT `@rhwp/core`                 |
-| **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + thin `@vellum/react` & `@vellum/vue` wrappers                    | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
+| **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + generated React, Vue, Angular and Svelte wrappers                | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
 | **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export  | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                    |
 | **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                                | 100% offline and air-gapped / intranet compatible                                                                     |
 | **WASM Build Pipeline**     | Reproducible **Docker** builder + local `emsdk`/`rustup` script                                                                          | Consistent CI/team builds with fast local iteration                                                                   |
@@ -37,6 +37,9 @@ vellum/
 │   ├── core/                # @vellum/core: Headless SDK, Worker/SAB bridge, DocumentAdapters
 │   ├── ui/                  # @vellum/ui: Lit Shadow DOM <vellum-viewer>
 │   ├── react/               # @vellum/react: React wrapper
+│   ├── viewer-contract/     # Build-only component API
+│   ├── angular/             # Generated standalone components
+│   ├── svelte/              # Generated Svelte components
 │   └── vue/                 # @vellum/vue: Vue 3 wrapper
 └── apps/
     ├── demo-react/          # React + Vite demo with COOP/COEP headers
