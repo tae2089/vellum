@@ -35,8 +35,7 @@ export function renderFiles(outputs) {
   try {
     const paths = Object.keys(outputs).sort();
     for (const path of paths) save(owned(dir, path), `${header(path)}\n${outputs[path].trim()}\n`);
-    const ts = paths.filter((path) => !path.endsWith(".md"));
-    if (ts.length)
+    if (paths.length)
       execFileSync(
         "node_modules/.bin/biome",
         [
@@ -44,7 +43,7 @@ export function renderFiles(outputs) {
           "--write",
           "--unsafe",
           "--config-path=biome.json",
-          ...ts.map((path) => join(dir, path)),
+          ...paths.map((path) => join(dir, path)),
         ],
         { stdio: "pipe" },
       );

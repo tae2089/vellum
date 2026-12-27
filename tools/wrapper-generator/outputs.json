@@ -1,4 +1,5 @@
 [
+  "docs/viewer-reference.md",
   "packages/angular/src/index.ts",
   "packages/angular/src/viewer-runtime.ts",
   "packages/angular/src/workspace-runtime.ts",
@@ -23,5 +24,6 @@
   "packages/vue/src/viewer-runtime.ts",
   "packages/vue/src/workspace-runtime.ts",
   "packages/vue/src/workspace.ts",
-  "tests/contract/generated/binding.ts"
+  "tests/contract/generated/binding.ts",
+  "tests/contract/generated/examples.ts"
 ]

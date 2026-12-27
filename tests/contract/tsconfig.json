@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "noEmit": true, "skipLibCheck": false, "types": [] },
-  "include": ["*.ts"]
+  "include": ["*.ts", "generated/examples.ts"]
 }
