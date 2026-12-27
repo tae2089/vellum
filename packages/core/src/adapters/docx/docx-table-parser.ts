@@ -282,7 +282,8 @@ function parseTableRow(
   tctx: TableParseCtx,
 ): DocxTableCell[] {
   const isHeader = look.firstRow && r === 0;
-  const isBanded = look.bandRow && (look.firstRow ? r > 0 && r % 2 === 1 : r % 2 === 1);
+  const bodyIndex = look.firstRow ? r - 1 : r;
+  const isBanded = look.bandRow && bodyIndex >= 0 && bodyIndex % 2 === 0;
   const region = isHeader ? tctx.tblStyle?.firstRow : isBanded ? tctx.tblStyle?.band1H : undefined;
   let colIdx = gridBefore;
   const cells = horizontalCells(trBody).map((tc) => {
