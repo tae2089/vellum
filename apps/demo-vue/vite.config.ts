@@ -13,6 +13,9 @@ export default defineConfig({
     }),
     workerIsolation,
   ],
+  server: {
+    headers: coopCoepHeaders,
+  },
   preview: {
     headers: coopCoepHeaders,
   },
