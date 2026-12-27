@@ -40,6 +40,14 @@ export function decodeHtmlEntities(input: string): string {
   });
 }
 
+const ESCAPABLE_MD_CHARS = new Set(["\\", "#", "*", "_", "`"]);
+
+function isEscapedAt(line: string, index: number): boolean {
+  let slashes = 0;
+  for (let k = index - 1; k >= 0 && line[k] === "\\"; k--) slashes += 1;
+  return slashes % 2 === 1;
+}
+
 function readInlineCodeEnd(line: string, start: number): number {
   return line.indexOf("`", start + 1);
 }
@@ -52,7 +60,7 @@ function readEmphasisEnd(line: string, start: number, marker: string): number {
     const end = line.indexOf(marker, from);
     if (end < 0) return -1;
     const prev = line[end - 1];
-    if (prev && !/\s/.test(prev)) return end;
+    if (prev && !/\s/.test(prev) && !isEscapedAt(line, end)) return end;
     from = end + 1;
   }
   return -1;
@@ -68,41 +76,51 @@ function pushRun(runs: TextRun[], text: string, bold: boolean): void {
   }
 }
 
+function tryConsumeInlineToken(line: string, i: number, runs: TextRun[]): number {
+  const ch = line[i] ?? "";
+  const next = line[i + 1];
+  if (ch === "\\" && next && ESCAPABLE_MD_CHARS.has(next)) {
+    pushRun(runs, next, false);
+    return i + 2;
+  }
+  if (ch === "`") {
+    const end = readInlineCodeEnd(line, i);
+    if (end > i + 1) {
+      pushRun(runs, line.slice(i + 1, end), false);
+      return end + 1;
+    }
+  }
+  if (line.startsWith("**", i) || line.startsWith("__", i)) {
+    const end = readEmphasisEnd(line, i, line.slice(i, i + 2));
+    if (end > i + 2) {
+      pushRun(runs, line.slice(i + 2, end), true);
+      return end + 2;
+    }
+  }
+  if (ch === "*") {
+    const end = readEmphasisEnd(line, i, "*");
+    if (end > i + 1) {
+      pushRun(runs, line.slice(i + 1, end), false);
+      return end + 1;
+    }
+  }
+  return -1;
+}
+
 /**
  * Parses inline Markdown into bold/plain runs while preserving code spans verbatim
- * (e.g. `` `a*b*c` ``) and space-surrounded multiplication operators (`2 * 3 * 4`) (#994, #1000).
+ * (e.g. `` `a*b*c` ``), multiplication operators (`2 * 3 * 4`), and CommonMark escapes (#994, #1000, #1417).
  */
 export function parseInlineMarkdownRuns(line: string): TextRun[] {
   const runs: TextRun[] = [];
   let i = 0;
   while (i < line.length) {
-    const ch = line[i] ?? "";
-    if (ch === "`") {
-      const end = readInlineCodeEnd(line, i);
-      if (end > i + 1) {
-        pushRun(runs, line.slice(i + 1, end), false);
-        i = end + 1;
-        continue;
-      }
+    const nextIdx = tryConsumeInlineToken(line, i, runs);
+    if (nextIdx > i) {
+      i = nextIdx;
+      continue;
     }
-    if (line.startsWith("**", i) || line.startsWith("__", i)) {
-      const marker = line.slice(i, i + 2);
-      const end = readEmphasisEnd(line, i, marker);
-      if (end > i + 2) {
-        pushRun(runs, line.slice(i + 2, end), true);
-        i = end + 2;
-        continue;
-      }
-    }
-    if (ch === "*") {
-      const end = readEmphasisEnd(line, i, "*");
-      if (end > i + 1) {
-        pushRun(runs, line.slice(i + 1, end), false);
-        i = end + 1;
-        continue;
-      }
-    }
-    pushRun(runs, ch, false);
+    pushRun(runs, line[i] ?? "", false);
     i += 1;
   }
   return runs;
