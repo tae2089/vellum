@@ -1,17 +1,29 @@
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import {
+  collectRangeIdsForMoveIds,
+  type DocxFormatChangeInfo,
+  findRemainingFormatChanges,
+  pairMoveSpans,
+  resolvePairedMoveIds,
+  stripMoveRangeMarkers,
+  transformRunPropChanges,
+} from "./docx-review-moves.js";
+import {
   ensureDocxCommentsRegistered,
   findAllChangeSpans,
   findTopLevelChangeSpans,
   type RawChangeSpan,
+  type RawChangeTag,
 } from "./docx-review-xml.js";
 import { buildStoredZip, type StoredZipFile } from "./docx-serializer.js";
 import { decodeXml, escapeXml } from "./docx-xml-utils.js";
 
+export { type DocxFormatChangeInfo, findRemainingFormatChanges };
+
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8");
 
-export type DocxChangeType = "insert" | "delete";
+export type DocxChangeType = "insert" | "delete" | "move" | "format";
 export type DocxChangeStatus = "pending" | "accepted" | "rejected";
 export type DocxChangeDecision = "accept" | "reject";
 
@@ -22,6 +34,10 @@ export interface DocxTrackedChange {
   date: string;
   text: string;
   status: DocxChangeStatus;
+  moveName?: string;
+  moveFromId?: string;
+  moveToId?: string;
+  formatTag?: DocxFormatChangeInfo["tag"];
 }
 
 export interface DocxComment {
@@ -59,37 +75,93 @@ function convertDelTextToText(innerXml: string): string {
   return innerXml.replace(/<w:delText(\s[^>]*)?>/g, "<w:t$1>").replace(/<\/w:delText>/g, "</w:t>");
 }
 
+function readSpanText(xml: string, span: RawChangeSpan): string {
+  if (span.selfClosing) return "";
+  const inner = xml.slice(span.openEnd, span.closeStart);
+  return span.tag === "del" || span.tag === "moveFrom"
+    ? extractTagText(inner, "w:delText") || extractTagText(inner, "w:t")
+    : extractTagText(inner, "w:t");
+}
+
+function toMoveChangeItem(
+  documentXml: string,
+  pair: ReturnType<typeof pairMoveSpans>[number],
+): { offset: number; change: DocxTrackedChange } | null {
+  const primary = pair.from ?? pair.to;
+  if (!primary) return null;
+  const fromId = pair.from ? readAttr(pair.from.attrs, "w:id") : undefined;
+  const toId = pair.to ? readAttr(pair.to.attrs, "w:id") : undefined;
+  const text = readSpanText(documentXml, pair.to ?? primary);
+  return {
+    offset: Math.min(pair.from?.start ?? Infinity, pair.to?.start ?? Infinity),
+    change: {
+      id: fromId || toId || "",
+      type: "move",
+      author: readAttr(primary.attrs, "w:author"),
+      date: readAttr(primary.attrs, "w:date"),
+      text,
+      status: "pending",
+      ...(pair.moveName ? { moveName: pair.moveName } : {}),
+      ...(fromId ? { moveFromId: fromId } : {}),
+      ...(toId ? { moveToId: toId } : {}),
+    },
+  };
+}
+
 /**
- * Parses `<w:ins>` and `<w:del>` tracked changes from `word/document.xml`,
- * handling self-closing paragraph-mark marks (#794) and nested changes (#828).
+ * Parses `<w:ins>`, `<w:del>`, paired `<w:moveFrom>`/`<w:moveTo>`, and `<w:rPrChange>`
+ * tracked changes from `word/document.xml` (#794, #828, #1157).
  */
 export function parseDocxTrackedChanges(documentXml: string): DocxTrackedChange[] {
   const spans = findAllChangeSpans(documentXml);
-  return spans.map((span) => {
-    const type: DocxChangeType = span.tag === "del" ? "delete" : "insert";
-    const inner = span.selfClosing ? "" : documentXml.slice(span.openEnd, span.closeStart);
-    const text = span.selfClosing
-      ? ""
-      : type === "delete"
-        ? extractTagText(inner, "w:delText") || extractTagText(inner, "w:t")
-        : extractTagText(inner, "w:t");
-    return {
-      id: readAttr(span.attrs, "w:id"),
-      type,
-      author: readAttr(span.attrs, "w:author"),
-      date: readAttr(span.attrs, "w:date"),
-      text,
-      status: "pending",
-    };
-  });
+  const items: Array<{ offset: number; change: DocxTrackedChange }> = [];
+
+  for (const span of spans) {
+    if (span.tag === "moveFrom" || span.tag === "moveTo") continue;
+    items.push({
+      offset: span.start,
+      change: {
+        id: readAttr(span.attrs, "w:id"),
+        type: span.tag === "del" ? "delete" : "insert",
+        author: readAttr(span.attrs, "w:author"),
+        date: readAttr(span.attrs, "w:date"),
+        text: readSpanText(documentXml, span),
+        status: "pending",
+      },
+    });
+  }
+
+  for (const pair of pairMoveSpans(documentXml, spans)) {
+    const moveItem = toMoveChangeItem(documentXml, pair);
+    if (moveItem) items.push(moveItem);
+  }
+
+  for (const fmt of findRemainingFormatChanges(documentXml)) {
+    if (fmt.tag !== "rPrChange") continue;
+    items.push({
+      offset: fmt.start,
+      change: {
+        id: fmt.id,
+        type: "format",
+        author: fmt.author,
+        date: fmt.date,
+        text: "",
+        status: "pending",
+        formatTag: fmt.tag,
+      },
+    });
+  }
+
+  items.sort((a, b) => a.offset - b.offset);
+  return items.map((entry) => entry.change);
 }
 
 function resolveChangeReplacement(
-  type: DocxChangeType,
+  tag: RawChangeTag,
   inner: string,
   decision: DocxChangeDecision,
 ): string {
-  if (type === "insert") {
+  if (tag === "ins" || tag === "moveTo") {
     return decision === "accept" ? inner : "";
   }
   return decision === "accept" ? "" : convertDelTextToText(inner);
@@ -109,12 +181,9 @@ function transformTrackedChanges(
     const transformedInner = span.selfClosing ? "" : transformTrackedChanges(inner, decide);
     const decision = decide(span);
     if (decision !== null) {
-      if (span.selfClosing) {
-        out.push("");
-      } else {
-        const type: DocxChangeType = span.tag === "del" ? "delete" : "insert";
-        out.push(resolveChangeReplacement(type, transformedInner, decision));
-      }
+      out.push(
+        span.selfClosing ? "" : resolveChangeReplacement(span.tag, transformedInner, decision),
+      );
     } else if (span.selfClosing) {
       out.push(xml.slice(span.start, span.end));
     } else {
@@ -126,25 +195,41 @@ function transformTrackedChanges(
   return out.join("");
 }
 
-/** Accepts or rejects a single tracked change identified by `w:id` in `word/document.xml` (#794, #828). */
+/**
+ * Accepts or rejects a single tracked change identified by `w:id` (or paired move name/id)
+ * including `<w:moveFrom>`/`<w:moveTo>` range markers and `<w:rPrChange>` (#794, #828, #1157).
+ */
 export function applyTrackedChangeDecision(
   documentXml: string,
   changeId: string,
   decision: DocxChangeDecision,
 ): string {
-  return transformTrackedChanges(documentXml, (span) =>
-    readAttr(span.attrs, "w:id") === changeId ? decision : null,
-  );
+  const allSpans = findAllChangeSpans(documentXml);
+  const moveIds = resolvePairedMoveIds(documentXml, allSpans, changeId);
+  const rangeIds = collectRangeIdsForMoveIds(documentXml, allSpans, moveIds);
+  const updated = transformTrackedChanges(documentXml, (span) => {
+    const id = readAttr(span.attrs, "w:id");
+    if (span.tag === "moveFrom" || span.tag === "moveTo") {
+      return moveIds.has(id) ? decision : null;
+    }
+    return id === changeId ? decision : null;
+  });
+  const withoutMarkers = rangeIds.size > 0 ? stripMoveRangeMarkers(updated, rangeIds) : updated;
+  return transformRunPropChanges(withoutMarkers, (id) => (id === changeId ? decision : null));
 }
 
-/** Accepts all `<w:ins>` and `<w:del>` tracked changes including nested ones (#794, #828). */
+/** Accepts all tracked changes including paired moves, range markers, and `<w:rPrChange>` (#794, #828, #1157). */
 export function acceptAllTrackedChanges(documentXml: string): string {
-  return transformTrackedChanges(documentXml, () => "accept");
+  const resolved = transformTrackedChanges(documentXml, () => "accept");
+  const withoutMarkers = stripMoveRangeMarkers(resolved);
+  return transformRunPropChanges(withoutMarkers, () => "accept");
 }
 
-/** Rejects all `<w:ins>` and `<w:del>` tracked changes including nested ones (#794, #828). */
+/** Rejects all tracked changes including paired moves, range markers, and `<w:rPrChange>` (#794, #828, #1157). */
 export function rejectAllTrackedChanges(documentXml: string): string {
-  return transformTrackedChanges(documentXml, () => "reject");
+  const resolved = transformTrackedChanges(documentXml, () => "reject");
+  const withoutMarkers = stripMoveRangeMarkers(resolved);
+  return transformRunPropChanges(withoutMarkers, () => "reject");
 }
 
 const COMMENT_RE = /<w:comment(\s[^>]*)>([\s\S]*?)<\/w:comment>/g;
