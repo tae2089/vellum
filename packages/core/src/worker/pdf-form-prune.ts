@@ -1,9 +1,30 @@
+import { VellumError } from "../errors.js";
 import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
+import { MAX_PDF_TREE_DEPTH } from "../pdf-traversal.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
+
+export const MAX_FORM_PRUNE_DEPTH = MAX_PDF_TREE_DEPTH;
+export const MAX_FORM_PRUNE_ITERATIONS = 10_000;
+
+export interface FormPruneLimits {
+  maxDepth?: number;
+  maxIterations?: number;
+}
+
+interface PruneContext {
+  liveAnnots: ReadonlySet<number>;
+  byNum: Map<number, string>;
+  modified: Set<number>;
+  removed: Set<number>;
+  state: Map<number, "visiting" | boolean>;
+  iterations: number;
+  maxDepth: number;
+  maxIterations: number;
+}
 
 function readRefArrayEntry(
   dictBody: string,
@@ -106,34 +127,56 @@ function updateArrayObj(
   }
 }
 
-function pruneFieldNode(
-  fieldNum: number,
-  liveAnnots: ReadonlySet<number>,
-  byNum: Map<number, string>,
-  modified: Set<number>,
-  removed: Set<number>,
-): boolean {
-  const body = byNum.get(fieldNum);
-  if (!body) return false;
-  const kidsEntry = readRefArrayEntry(body, "Kids", byNum);
+function pruneFieldNode(fieldNum: number, ctx: PruneContext, depth: number): boolean {
+  const prev = ctx.state.get(fieldNum);
+  if (prev === "visiting") {
+    throw new VellumError(
+      "PDF_STRUCTURE_LIMIT_EXCEEDED",
+      `Cycle detected while pruning AcroForm field object ${fieldNum}.`,
+      { details: { fieldNum, kind: "cycle" } },
+    );
+  }
+  if (prev !== undefined) return prev;
+  ctx.iterations += 1;
+  if (ctx.iterations > ctx.maxIterations) {
+    throw new VellumError(
+      "PDF_STRUCTURE_LIMIT_EXCEEDED",
+      `AcroForm field pruning exceeded iteration limit (${ctx.maxIterations}).`,
+      { details: { limit: ctx.maxIterations, kind: "iterations" } },
+    );
+  }
+  if (depth > ctx.maxDepth) {
+    throw new VellumError(
+      "PDF_STRUCTURE_LIMIT_EXCEEDED",
+      `AcroForm field pruning exceeded depth limit (${ctx.maxDepth}).`,
+      { details: { limit: ctx.maxDepth, kind: "depth" } },
+    );
+  }
+  ctx.state.set(fieldNum, "visiting");
+  const body = ctx.byNum.get(fieldNum);
+  if (!body) {
+    ctx.state.set(fieldNum, false);
+    return false;
+  }
+  const kidsEntry = readRefArrayEntry(body, "Kids", ctx.byNum);
   if (!kidsEntry) {
     // Keep non-visual / calculation fields that have no /Subtype /Widget binding (#703).
-    if (!/\/Subtype\s*\/Widget\b/.test(body)) return true;
-    if (liveAnnots.has(fieldNum)) return true;
-    removed.add(fieldNum);
-    return false;
+    const keep = !/\/Subtype\s*\/Widget\b/.test(body) || ctx.liveAnnots.has(fieldNum);
+    if (!keep) ctx.removed.add(fieldNum);
+    ctx.state.set(fieldNum, keep);
+    return keep;
   }
-  const keptKids = kidsEntry.refs.filter((k) =>
-    pruneFieldNode(k, liveAnnots, byNum, modified, removed),
-  );
+  const keptKids = kidsEntry.refs.filter((k) => pruneFieldNode(k, ctx, depth + 1));
   if (keptKids.length === 0) {
-    if (kidsEntry.refs.length === 0 && !/\/Subtype\s*\/Widget\b/.test(body)) return true;
-    removed.add(fieldNum);
-    return false;
+    const keep = kidsEntry.refs.length === 0 && !/\/Subtype\s*\/Widget\b/.test(body);
+    if (!keep) ctx.removed.add(fieldNum);
+    ctx.state.set(fieldNum, keep);
+    return keep;
   }
   if (keptKids.length !== kidsEntry.refs.length) {
-    updateArrayObj(fieldNum, body, "Kids", kidsEntry, keptKids, byNum, modified);
+    updateArrayObj(fieldNum, body, "Kids", kidsEntry, keptKids, ctx.byNum, ctx.modified);
   }
+  ctx.state.set(fieldNum, true);
   return true;
 }
 
@@ -148,29 +191,24 @@ function markOrphanWidgets(
   }
 }
 
-function pruneAcroFormFieldsList(
-  afTargetNum: number,
-  afBody: string,
-  liveAnnots: ReadonlySet<number>,
-  byNum: Map<number, string>,
-  modified: Set<number>,
-  removed: Set<number>,
-): void {
-  const fieldsEntry = readRefArrayEntry(afBody, "Fields", byNum);
+function pruneAcroFormFieldsList(afTargetNum: number, afBody: string, ctx: PruneContext): void {
+  const fieldsEntry = readRefArrayEntry(afBody, "Fields", ctx.byNum);
   if (!fieldsEntry) return;
-  const keptFields = fieldsEntry.refs.filter((f) =>
-    pruneFieldNode(f, liveAnnots, byNum, modified, removed),
-  );
+  const keptFields = fieldsEntry.refs.filter((f) => pruneFieldNode(f, ctx, 1));
   if (keptFields.length === fieldsEntry.refs.length) return;
-  updateArrayObj(afTargetNum, afBody, "Fields", fieldsEntry, keptFields, byNum, modified);
+  updateArrayObj(afTargetNum, afBody, "Fields", fieldsEntry, keptFields, ctx.byNum, ctx.modified);
 }
 
 /**
  * Removes orphaned AcroForm fields and dead widget objects (and their `/V` values)
- * that belonged solely to deleted pages, while dereferencing indirect `/Kids`/`/Fields`/`/Annots`
- * and preserving non-visual calculation fields (#659, #703).
+ * that belonged solely to deleted pages, while dereferencing indirect `/Kids`/`/Fields`/`/Annots`,
+ * preserving non-visual calculation fields (#659, #703), and guarding against cycles,
+ * deep nesting, and excessive traversal (#1343).
  */
-export function pruneOrphanAcroFormFields(pdfBytes: Uint8Array): Uint8Array {
+export function pruneOrphanAcroFormFields(
+  pdfBytes: Uint8Array,
+  limits: FormPruneLimits = {},
+): Uint8Array {
   const fullText = decodeRawLatin1(pdfBytes);
   if (hasTrailerEncryptEntry(fullText) || !/\/AcroForm\b/.test(fullText)) return pdfBytes;
   const objects = parseIndirectObjects(pdfBytes);
@@ -185,16 +223,31 @@ export function pruneOrphanAcroFormFields(pdfBytes: Uint8Array): Uint8Array {
   if (!catalogBody) return pdfBytes;
 
   const liveAnnots = collectLiveAnnots(rootObjNum, byNum);
-  const modified = new Set<number>();
-  const removed = new Set<number>();
+  const ctx: PruneContext = {
+    liveAnnots,
+    byNum,
+    modified: new Set<number>(),
+    removed: new Set<number>(),
+    state: new Map<number, "visiting" | boolean>(),
+    iterations: 0,
+    maxDepth: limits.maxDepth ?? MAX_FORM_PRUNE_DEPTH,
+    maxIterations: limits.maxIterations ?? MAX_FORM_PRUNE_ITERATIONS,
+  };
   const afInd = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(catalogBody)?.[1];
   const afTargetNum = afInd ? Number.parseInt(afInd, 10) : rootObjNum;
   const afBody = byNum.get(afTargetNum);
   if (!afBody) return pdfBytes;
 
-  pruneAcroFormFieldsList(afTargetNum, afBody, liveAnnots, byNum, modified, removed);
-  markOrphanWidgets(byNum, liveAnnots, removed);
+  pruneAcroFormFieldsList(afTargetNum, afBody, ctx);
+  markOrphanWidgets(byNum, liveAnnots, ctx.removed);
 
-  if (removed.size === 0 && modified.size === 0) return pdfBytes;
-  return rebuildPdfWithoutObjects(objects, byNum, modified, removed, rootObjNum, infoMatch?.[1]);
+  if (ctx.removed.size === 0 && ctx.modified.size === 0) return pdfBytes;
+  return rebuildPdfWithoutObjects(
+    objects,
+    byNum,
+    ctx.modified,
+    ctx.removed,
+    rootObjNum,
+    infoMatch?.[1],
+  );
 }

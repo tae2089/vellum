@@ -6,7 +6,6 @@ import {
   resolvePageGeometry,
 } from "./form-pdf-geometry.js";
 import { appendRadioGroup } from "./form-pdf-radio.js";
-import { attachmentFields } from "./pdf-attachment-values.js";
 import {
   assertPdfObjectNumber,
   buildClassicTrailer,
@@ -16,6 +15,12 @@ import {
 import { encodePdfUnicodeString } from "./pdf-dict-strip.js";
 import { appendPdfArrayValues, editDictionary, updateDictionary } from "./pdf-edit-array.js";
 import { joinPdfEdit, PdfEditBudget } from "./pdf-edit-budget.js";
+import {
+  appendUniquePdfRefs,
+  collectAcroFormFieldNames,
+  pickUniqueFieldName,
+  resolveCatalogAcroFormDict,
+} from "./pdf-form-fields-array.js";
 import { hasTrailerEncryptEntry } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 
@@ -124,24 +129,52 @@ function mergeCatalogAcroForm(
   generations: ReadonlyMap<number, number>,
 ): void {
   const catalog = editDictionary(rootBody);
-  const form = attachmentFields(catalog).get("AcroForm");
-  const ref = form && /^(\d+)\s+(\d+)\s+R$/.exec(form);
-  const id = ref ? Number(ref[1]) : null;
-  if (ref && generations.get(Number(ref[1])) !== Number(ref[2])) {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot resolve the existing AcroForm.");
-  }
-  const body = id === null ? (!form || form === "null" ? "<<>>" : form) : (objMap.get(id) ?? "");
-  const dict = editDictionary(body);
-  const fields = attachmentFields(dict);
-  if (fields.has("Type") && fields.get("Type") !== "/AcroForm") {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Cannot preserve the existing AcroForm.");
-  }
-  let updated = appendPdfArrayValues(dict, "Fields", newFieldRefs, objMap, generations);
+  const { objNum, dict, fields } = resolveCatalogAcroFormDict(catalog, objMap, generations);
+  const result = appendUniquePdfRefs(
+    dict,
+    "Fields",
+    newFieldRefs,
+    objMap,
+    generations,
+    pushObj,
+    "AcroForm /Fields",
+  );
+  let updated = result.dict;
+  let dictChanged = result.updatedInline;
   if (!fields.has("NeedAppearances")) {
     updated = updateDictionary(updated, new Map([["NeedAppearances", "true"]]));
+    dictChanged = true;
   }
-  if (id !== null) pushObj(id, updated);
+  if (!dictChanged) return;
+  if (objNum !== null) pushObj(objNum, updated);
   else pushObj(rootObjNum, updateDictionary(catalog, new Map([["AcroForm", updated]])));
+}
+
+function deduplicateDraftsAgainstExisting(
+  drafts: readonly FormFieldDraft[],
+  rootBody: string,
+  objMap: ReadonlyMap<number, string>,
+  generations: ReadonlyMap<number, number>,
+): FormFieldDraft[] {
+  const catalog = editDictionary(rootBody);
+  const acro = resolveCatalogAcroFormDict(catalog, objMap, generations);
+  const usedNames = acro.exists
+    ? collectAcroFormFieldNames(acro.dict, objMap, generations)
+    : new Set<string>();
+  const reserved = new Set(drafts.map((d) => d.name));
+  const nextSuffix = new Map<string, number>();
+  const radioGroupNames = new Map<string, string>();
+  return drafts.map((draft) => {
+    if (draft.type === "radio") {
+      const existingGroupName = radioGroupNames.get(draft.name);
+      if (existingGroupName !== undefined) return { ...draft, name: existingGroupName };
+      const unique = pickUniqueFieldName(draft.name, usedNames, reserved, nextSuffix);
+      radioGroupNames.set(draft.name, unique);
+      return unique === draft.name ? draft : { ...draft, name: unique };
+    }
+    const unique = pickUniqueFieldName(draft.name, usedNames, reserved, nextSuffix);
+    return unique === draft.name ? draft : { ...draft, name: unique };
+  });
 }
 
 function validateDraftsAndGroupRadios(
@@ -302,8 +335,9 @@ export function appendAcroFormFieldsToPdf(
     chunks.push(raw);
     cursor += raw.byteLength;
   };
+  const uniqueDrafts = deduplicateDraftsAgainstExisting(drafts, rootBody, objMap, generations);
   const fieldRefs = appendFormWidgetsAndAnnots(
-    drafts,
+    uniqueDrafts,
     pageObjNums,
     pageSizes,
     objMap,
