@@ -149,6 +149,7 @@ function readFiletimeDate(raw: Uint8Array | null): string {
 
 interface AttachmentState {
   filename: string;
+  displayName: string;
   contentType: string;
   size: number;
   hasEmbeddedMsg: boolean;
@@ -208,9 +209,11 @@ function applyAttachmentProp(
     MAX_MSG_PROPERTY_CHARS,
     () => warnings.add(EMAIL_WARNINGS.msgPropertyTruncated),
   );
+  if (!value) return;
   if (propId === "3707") state.filename = value;
   else if (propId === "3704" && !state.filename) state.filename = value;
-  else if (propId === "370E" && value) state.contentType = value;
+  else if (propId === "3001") state.displayName = value;
+  else if (propId === "370E") state.contentType = value;
 }
 
 function parseAttachmentGroup(
@@ -221,6 +224,7 @@ function parseAttachmentGroup(
 ): ParsedEmailAttachment | null {
   const state: AttachmentState = {
     filename: "",
+    displayName: "",
     contentType: "application/octet-stream",
     size: 0,
     hasEmbeddedMsg: false,
@@ -229,16 +233,17 @@ function parseAttachmentGroup(
   };
   for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset, warnings);
   if (state.hasEmbeddedMsg && !state.filename) {
-    const subj = state.embeddedSubject || "attached-message";
+    const subj = state.embeddedSubject || state.displayName || "attached-message";
     return {
       filename: subj.toLowerCase().endsWith(".msg") ? subj : `${subj}.msg`,
       contentType: "message/rfc822",
       size: state.embeddedSize,
     };
   }
-  return state.filename || state.size > 0
+  const filename = state.filename || state.displayName;
+  return filename || state.size > 0
     ? {
-        filename: state.filename || "attachment.bin",
+        filename: filename || "attachment.bin",
         contentType: state.hasEmbeddedMsg ? "message/rfc822" : state.contentType,
         size: state.size || state.embeddedSize,
       }
@@ -297,7 +302,11 @@ function resolveMsgBodyText(
 function resolveMsgSender(props: ReadonlyMap<string, string>): string {
   const senderName = props.get("0C1A") ?? "";
   const addrType = (props.get("0C1E") ?? props.get("0064") ?? "").toUpperCase();
-  const candidates = [props.get("5D01") ?? "", props.get("0C1F") ?? "", props.get("0065") ?? ""];
+  // 0065 belongs to the represented person (0042), who differs from the sender on delegated mail.
+  const representedName = props.get("0042") ?? "";
+  const isDelegated = !!senderName && !!representedName && representedName !== senderName;
+  const representedEmail = isDelegated ? "" : (props.get("0065") ?? "");
+  const candidates = [props.get("5D01") ?? "", props.get("0C1F") ?? "", representedEmail];
   const smtpEmail = candidates.find((c) => c.includes("@") && !c.startsWith("/")) ?? "";
   const rawEmail = smtpEmail || (addrType === "EX" ? "" : (candidates.find(Boolean) ?? ""));
   const senderEmail = rawEmail.startsWith("/O=") || rawEmail.startsWith("/o=") ? "" : rawEmail;
