@@ -61,6 +61,7 @@ export {
   type AnnotationPermissionConfig,
   type AnnotationSyncEvent,
   type AnnotationSyncEventType,
+  type AnnotationSyncPendingStatus,
   type AnnotationSyncTarget,
   type AnnotationSyncTransport,
   canCreateAnnotation,
