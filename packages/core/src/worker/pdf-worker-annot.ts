@@ -3,6 +3,7 @@ import { hasPdfByteToken } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { SaveDocumentBufferResult } from "../types.js";
+import { JOURNALS } from "./annotation-history-journal.js";
 import {
   recordJournalAdd,
   recordJournalRedo,
@@ -223,6 +224,9 @@ export function handleAnnotationWorkerRequest(
 ): WorkerResponse | null {
   if (!ANNOTATION_TYPES.has(request.type)) return null;
   const { core, storeHandle } = runtime.requireStore();
+  // Rust also records adds used to seed an imported document. Only commands
+  // above the journal baseline belong to this editing session.
+  const atBaseline = JOURNALS.get(storeHandle)?.undo.length === 0;
   const mutated = runStoreMutation(runtime, core, storeHandle, request);
   if (mutated) return mutated;
   switch (request.type) {
@@ -234,7 +238,7 @@ export function handleAnnotationWorkerRequest(
         annotations: listStoreAnnotations(core, storeHandle),
       };
     case "undo": {
-      const changed = undoStore(core, storeHandle);
+      const changed = !atBaseline && undoStore(core, storeHandle);
       if (changed) recordJournalUndo(storeHandle);
       return { id: request.id, ok: true, type: "undo", changed };
     }
@@ -248,7 +252,10 @@ export function handleAnnotationWorkerRequest(
         id: request.id,
         ok: true,
         type: "getHistoryState",
-        history: getStoreHistoryState(core, storeHandle),
+        history: {
+          ...getStoreHistoryState(core, storeHandle),
+          ...(atBaseline ? { canUndo: false } : {}),
+        },
       };
     case "exportXfdf":
       runtime.assertNotCorrupted?.("export XFDF");
