@@ -140,6 +140,14 @@ export class ViewportScrollSync {
 
   private handleScroll(): void {
     if (!this.enabled || !this.viewport || !this.onPageDetected) return;
+    // When every row fits, a scroll reset from the previous document (or a
+    // horizontal pan) cannot identify a new page. Facing spreads still can.
+    if (
+      this.viewport.clientHeight > 0 &&
+      this.viewport.scrollHeight <= this.viewport.clientHeight &&
+      !this.viewport.classList?.contains("view-facing")
+    )
+      return;
     const detected = computeVisiblePageNumber(this.viewport, this.fallbackEstimator);
     if (detected === null) return;
     if (this.pendingTargetPage !== null) {

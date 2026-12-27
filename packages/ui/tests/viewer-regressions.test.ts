@@ -202,6 +202,33 @@ describe("UI viewer regressions", () => {
     clearActiveViewerHost(viewerB);
   });
 
+  it("#2369 ignores scroll resets when all rows fit and resumes after resizing", () => {
+    const listeners = new Map<string, () => void>();
+    const viewport = {
+      scrollTop: 0,
+      scrollHeight: 900,
+      clientHeight: 900,
+      querySelectorAll: () =>
+        [0, 1].map((i) => ({
+          dataset: { page: String(i) },
+          offsetHeight: 400,
+          offsetTop: i * 450,
+        })),
+      addEventListener: (name: string, fn: () => void) => listeners.set(name, fn),
+      removeEventListener: (name: string) => listeners.delete(name),
+    };
+    const sync = new ViewportScrollSync();
+    const detected: number[] = [];
+    sync.attach(viewport as unknown as HTMLElement, (p) => detected.push(p));
+    sync.lockTarget(2);
+    listeners.get("scrollend")?.();
+    expect(detected).toEqual([]);
+    viewport.clientHeight = 420;
+    listeners.get("scrollend")?.();
+    expect(detected).toEqual([1]);
+    sync.detach();
+  });
+
   it("#209: ViewportScrollSync updates current page on scroll and suppresses goToPage jitter", () => {
     const listeners = new Map<string, () => void>();
     const slots = Array.from({ length: 6 }, (_, i) => ({
