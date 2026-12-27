@@ -1,9 +1,8 @@
-import type { PageLink } from "../../types.js";
 import { isSafeExternalUrl } from "../../url-policy.js";
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { normalizeZipPath, parseCellRef } from "./xlsx-cols.js";
-import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
 
 /** Loads worksheet `.rels` and applies `<hyperlinks>` to parsed cells (#1597). */
 export async function applyWorkbookSheetHyperlinks(
@@ -124,92 +123,54 @@ export function applySheetHyperlinks(
   }
 }
 
-function extractSheetNameFromLocation(location: string): string {
-  const trimmed = location.trim();
-  const bang = trimmed.lastIndexOf("!");
-  const raw = bang >= 0 ? trimmed.slice(0, bang) : trimmed;
-  return raw.replace(/^'(.*)'$/, "$1").replace(/''/g, "'");
+function definedTargets(xml: string) {
+  const names = new Map<string, string>();
+  const sheets = matchTagBlocks(xml, "sheet");
+  for (const tag of matchTagBlocks(xml, "definedName")) {
+    const name = getXmlAttr(tag.header, "name")?.toLowerCase();
+    if (!name) continue;
+    const scope = getXmlAttr(tag.header, "localSheetId");
+    const sheet =
+      scope === null ? "" : getXmlAttr(sheets[Number(scope)]?.header ?? "", "name")?.toLowerCase();
+    if (sheet !== undefined) names.set(`${sheet}!${name}`, decodeXmlEntities(tag.body).trim());
+  }
+  return names;
 }
 
-/** Resolves internal `hyperlinkLocation` sheet names to visible 0-based sheet indices (#1597). */
-export function resolveWorkbookHyperlinkTargets(sheets: readonly XlsxSheet[]): void {
-  const indexByName = new Map<string, number>();
-  for (let i = 0; i < sheets.length; i++) {
-    const name = sheets[i]?.name;
-    if (name) indexByName.set(name.toLowerCase(), i);
-  }
+/** Resolve only visible sheets and direct A1 ranges, never evaluate workbook formulas. */
+export function resolveWorkbookHyperlinkTargets(sheets: readonly XlsxSheet[], xml = ""): void {
+  const names = definedTargets(xml);
+  const index = new Map(sheets.map((sheet, i) => [sheet.name.toLowerCase(), i]));
   for (const sheet of sheets) {
+    const source = sheet.name.toLowerCase();
     for (const cell of sheet.cells.values()) {
       if (!cell.hyperlinkLocation) continue;
-      const targetName = extractSheetNameFromLocation(cell.hyperlinkLocation).toLowerCase();
-      const idx = indexByName.get(targetName);
-      if (idx !== undefined) cell.hyperlinkSheetIndex = idx;
+      const raw = cell.hyperlinkLocation.trim().replace(/^#/, "").toLowerCase();
+      const target = (names.get(`${source}!${raw}`) ?? names.get(`!${raw}`) ?? raw).toLowerCase();
+      assignDestination(cell, source, target, index);
     }
   }
 }
 
-export interface XlsxLinkLayout {
-  width: number;
-  height: number;
-  colWidths: number[];
-  hiddenCells: Set<string>;
-  mergeByOrigin: Map<string, XlsxMergeRange>;
-}
-
-function cellToPageLink(
+function assignDestination(
   cell: XlsxCell,
-  layout: XlsxLinkLayout,
-  pageIndex: number,
-  linkIdx: number,
-  sheetStartPages: ReadonlyMap<number, number>,
-  getRect: (
-    r: number,
-    c: number,
-    merge?: XlsxMergeRange,
-  ) => { x: number; y: number; w: number; h: number },
-): PageLink | null {
-  if (!cell.hyperlink && cell.hyperlinkSheetIndex === undefined) return null;
-  if (cell.col >= layout.colWidths.length || layout.hiddenCells.has(`${cell.row}:${cell.col}`)) {
-    return null;
-  }
-  const destPageIndex =
-    cell.hyperlinkSheetIndex !== undefined
-      ? (sheetStartPages.get(cell.hyperlinkSheetIndex) ?? null)
-      : null;
-  const uri = destPageIndex !== null ? null : (cell.hyperlink ?? null);
-  if (destPageIndex === null && (!uri || !isSafeExternalUrl(uri))) return null;
-  const rect = getRect(cell.row, cell.col, layout.mergeByOrigin.get(`${cell.row}:${cell.col}`));
-  if (rect.w <= 0 || rect.h <= 0) return null;
-  return {
-    id: `xlsx-link-${pageIndex}-${linkIdx}`,
-    pageIndex,
-    rect: {
-      left: rect.x / layout.width,
-      top: rect.y / layout.height,
-      width: rect.w / layout.width,
-      height: rect.h / layout.height,
-    },
-    uri,
-    destPageIndex,
-  };
-}
-
-/** Builds normalized `PageLink` hit regions for a rendered XLSX sheet page (#1597). */
-export function buildXlsxPageLinks(
-  layout: XlsxLinkLayout,
-  pageCells: readonly XlsxCell[],
-  pageIndex: number,
-  sheetStartPages: ReadonlyMap<number, number>,
-  getRect: (
-    r: number,
-    c: number,
-    merge?: XlsxMergeRange,
-  ) => { x: number; y: number; w: number; h: number },
-): PageLink[] {
-  const links: PageLink[] = [];
-  for (const cell of pageCells) {
-    const link = cellToPageLink(cell, layout, pageIndex, links.length, sheetStartPages, getRect);
-    if (link) links.push(link);
-  }
-  return links;
+  source: string,
+  target: string,
+  index: ReadonlyMap<string, number>,
+): void {
+  const bang = target.lastIndexOf("!");
+  const name =
+    bang < 0
+      ? source
+      : target
+          .slice(0, bang)
+          .replace(/^'(.*)'$/, "$1")
+          .replace(/''/g, "'");
+  const address = target.slice(bang + 1).replaceAll("$", "");
+  const idx = index.get(name);
+  if (idx === undefined) return;
+  if (/^[a-z]{1,3}[1-9]\d{0,6}(:[a-z]{1,3}[1-9]\d{0,6})?$/.test(address)) {
+    cell.hyperlinkSheetIndex = idx;
+    cell.hyperlinkCell = parseCellRef(address.split(":")[0] ?? address);
+  } else if (bang < 0 && index.has(target)) cell.hyperlinkSheetIndex = index.get(target);
 }

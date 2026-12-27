@@ -1,0 +1,11 @@
+import type { Annotation } from "@vellum/core";
+
+// The worksheet renderer already paints a red corner on the page bitmap.
+// Preserve the interactive note without painting a second sticky note.
+export function isWorksheetComment(annotation: Annotation, mimeType?: string): boolean {
+  return (
+    mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" &&
+    annotation.kind.type === "note" &&
+    annotation.id.startsWith("xlsx-comment-")
+  );
+}
