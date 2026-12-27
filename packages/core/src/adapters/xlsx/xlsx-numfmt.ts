@@ -1,4 +1,5 @@
 import { extractNumFmtColor } from "./xlsx-colors.js";
+import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
@@ -8,11 +9,6 @@ import {
   tryFormatDigitMask,
   tryFormatFraction,
 } from "./xlsx-numfmt-special.js";
-
-function cleanFloatText(n: number): string {
-  if (!Number.isFinite(n)) return "";
-  return String(Number(n.toPrecision(15)));
-}
 
 function stripFormatDirectives(code: string): string {
   return code
@@ -133,15 +129,6 @@ function findLastNumericTokenIndex(section: string): number {
     i += 1;
   }
   return last;
-}
-
-function formatScientific(num: number, decimals: number): string {
-  if (num === 0) return `0${decimals > 0 ? `.${"0".repeat(decimals)}` : ""}E+00`;
-  const expStr = Math.abs(num).toExponential(decimals);
-  const [mant = "0", expPart = "0"] = expStr.split("e");
-  const expNum = Number.parseInt(expPart, 10);
-  const expSign = expNum >= 0 ? "+" : "-";
-  return `${mant}E${expSign}${String(Math.abs(expNum)).padStart(2, "0")}`;
 }
 
 function extractFractionAffixes(section: string): { prefix: string; suffix: string } | null {
@@ -268,7 +255,7 @@ function formatNumericBody(
   const scaleCommas = countTrailingScaleCommas(stripped);
   const cleanSuffix = scaleCommas > 0 ? suffix.replace(/^,+/, "") : suffix;
   if (/E[+-]0/i.test(stripped)) {
-    return `${leadingSign}${prefix}${formatScientific(absVal, countFractionDigits(stripped))}${cleanSuffix}`;
+    return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
   }
   const maskResult = tryFormatDigitMask(absVal, section, leadingSign);
   if (maskResult !== null) return maskResult;
@@ -325,7 +312,7 @@ export function formatXlsxNumberWithColor(
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return { text: rawValue };
   const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
-  if (!code || numFmtId === undefined) return { text: cleanFloatText(num) };
+  if (!code || numFmtId === undefined) return { text: generalNumber(num) };
 
   const { section: mask, negativeHandledBySection } = pickFormatSection(
     splitFormatSections(code),
@@ -344,7 +331,7 @@ export function formatXlsxNumberWithColor(
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
     ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatGeneralOrAtSection(section, cleanFloatText(Math.abs(num)), leadingSign)
+      ? formatGeneralOrAtSection(section, generalNumber(Math.abs(num)), leadingSign)
       : extractSectionAffixText(section)
     : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
   return { text: dbNumber(section, text), ...(color ? { color } : {}) };
