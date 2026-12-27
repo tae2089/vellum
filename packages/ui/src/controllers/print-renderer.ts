@@ -1,6 +1,7 @@
 import type { PageInfo, Rotation, VellumEngine } from "@vellum/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 import type { PrintPartialReason, PrintProgressEvent } from "./print-types.js";
+import { isWorksheetComment } from "./worksheet-comment.js";
 
 export interface EncodedPrintImage {
   url: string;
@@ -183,9 +184,12 @@ async function renderSinglePrintPage(args: {
     return { status: "budget-capped" };
   }
   if (ctx && includeAnnotations) {
-    const pageAnnots = args.allAnnotations.filter((a) => a.pageIndex === pageIdx && !a.inReplyTo);
+    const doc = engine.getState().document;
+    const pageAnnots = args.allAnnotations.filter(
+      (a) => a.pageIndex === pageIdx && !a.inReplyTo && !isWorksheetComment(a, doc?.mimeType),
+    );
     if (pageAnnots.length > 0) {
-      const page = engine.getState().document?.pages?.[pageIdx];
+      const page = doc?.pages?.[pageIdx];
       await drawAnnotationsOnCanvas(
         ctx,
         pageAnnots,
