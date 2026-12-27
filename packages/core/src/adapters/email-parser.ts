@@ -1,18 +1,25 @@
 import { documentWarnings } from "../document-warnings.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
-import { stripHtmlToText } from "./email-html.js";
 import {
-  decodeBytesWithCharset,
-  decodeHeaderValueWithCharset,
-  decodePartBody,
-  decodeRfc2047Word,
-  extractRfc2231Param,
-  splitMultipartBody,
-} from "./email-mime-decode.js";
+  extractBoundary,
+  extractCharset,
+  extractFilename,
+  parseEmailHeaders,
+  splitHeaderAndBody,
+} from "./email-headers.js";
+import { sanitizeEmailHtml, stripHtmlToText } from "./email-html.js";
+import { EMAIL_WARNINGS, MAX_EMAIL_PAGES } from "./email-limits.js";
+import { decodeBytesWithCharset, decodePartBody, splitMultipartBody } from "./email-mime-decode.js";
 import { parseMsgBytes } from "./msg-parser.js";
 
-export { decodeBytesWithCharset, stripHtmlToText };
+export {
+  decodeBytesWithCharset,
+  EMAIL_WARNINGS,
+  parseEmailHeaders,
+  sanitizeEmailHtml,
+  stripHtmlToText,
+};
 
 export interface ParsedEmailAttachment {
   filename: string;
@@ -34,6 +41,20 @@ export interface ParsedEmail {
   warnings?: string[];
 }
 
+export interface EmailDisplayOptions {
+  /** Omit address headers (From, To, Cc, Bcc, Reply-To) from display, text, and search (#920). */
+  hideAddressHeaders?: boolean;
+  /**
+   * Show only the total attachment count instead of individual filenames/sizes across
+   * rendered pages, extracted text, and search results (#1247).
+   * Independent from `hideAddressHeaders`; does NOT modify filenames in the message body
+   * or the original email bytes.
+   */
+  showAttachmentCountOnly?: boolean;
+  /** Maximum pages produced during pagination (default `MAX_EMAIL_PAGES`, #1290). */
+  maxPages?: number;
+}
+
 const MAX_MIME_DEPTH = 10;
 
 interface MimeContext {
@@ -41,61 +62,10 @@ interface MimeContext {
   warnings: Set<string>;
 }
 
-function trimAsciiWhitespace(raw: string): string {
-  // Never use String.trim() on raw latin1-decoded UTF-8 bytes: 0xA0 is the trailing byte of '토' (#526).
-  return raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-}
-
-function parseHeaders(headerBlock: string): Map<string, string> {
-  const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, " ");
-  const rawEntries: Array<[string, string]> = [];
-  let ctCharset: string | undefined;
-  for (const line of unfolded.split(/\r?\n/)) {
-    const sep = line.indexOf(":");
-    if (sep <= 0) continue;
-    const key = trimAsciiWhitespace(line.slice(0, sep)).toLowerCase();
-    const rawVal = trimAsciiWhitespace(line.slice(sep + 1));
-    rawEntries.push([key, rawVal]);
-    if (key === "content-type") ctCharset = extractCharset(rawVal);
-  }
-  const map = new Map<string, string>();
-  for (const [key, rawVal] of rawEntries) {
-    map.set(key, decodeHeaderValueWithCharset(rawVal, ctCharset));
-  }
-  return map;
-}
-
-function splitHeaderAndBody(raw: string): [string, string] {
-  if (raw.startsWith("\r\n")) return ["", raw.slice(2)];
-  if (raw.startsWith("\n")) return ["", raw.slice(1)];
-  const crlfIdx = raw.indexOf("\r\n\r\n");
-  if (crlfIdx >= 0) return [raw.slice(0, crlfIdx), raw.slice(crlfIdx + 4)];
-  const lfIdx = raw.indexOf("\n\n");
-  if (lfIdx >= 0) return [raw.slice(0, lfIdx), raw.slice(lfIdx + 2)];
-  return [raw, ""];
-}
-
-function extractCharset(contentType: string): string | undefined {
-  const match = /charset="?([^";\s]+)"?/i.exec(contentType);
-  return match?.[1]?.trim();
-}
-
-function extractBoundary(contentType: string): string | undefined {
-  const match = /;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
-  return match?.[1] ?? match?.[2];
-}
-
-function extractFilename(headers: Map<string, string>): string | undefined {
-  const disp = headers.get("content-disposition") ?? "";
-  const ct = headers.get("content-type") ?? "";
-  const ext = extractRfc2231Param(disp, "filename") ?? extractRfc2231Param(ct, "name");
-  if (ext) return ext;
-  const match =
-    /filename="([^"]+)"/i.exec(disp) ??
-    /filename=([^;\r\n]+)/i.exec(disp) ??
-    /name="([^"]+)"/i.exec(ct) ??
-    /name=([^;\r\n]+)/i.exec(ct);
-  return match?.[1] ? decodeRfc2047Word(match[1].trim()) : undefined;
+function parseHeadersTracked(headerBlock: string, context: MimeContext): Map<string, string> {
+  const parsed = parseEmailHeaders(headerBlock);
+  if (parsed.truncated) context.warnings.add(EMAIL_WARNINGS.headerTruncated);
+  return parsed.headers;
 }
 
 function detectHtmlMetaCharset(bytes: Uint8Array): string | undefined {
@@ -106,9 +76,9 @@ function detectHtmlMetaCharset(bytes: Uint8Array): string | undefined {
   return m?.[1]?.trim();
 }
 
-function extractNestedSubjectFilename(rawBody: string): string {
+function extractNestedSubjectFilename(rawBody: string, context: MimeContext): string {
   const [nestedHdr] = splitHeaderAndBody(rawBody);
-  const subject = parseHeaders(nestedHdr).get("subject")?.trim();
+  const subject = parseHeadersTracked(nestedHdr, context).get("subject")?.trim();
   if (!subject) return "attached-message.eml";
   const safe = subject.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
   return safe.toLowerCase().endsWith(".eml") ? safe : `${safe}.eml`;
@@ -125,7 +95,7 @@ function collectAlternativeBody(
     if (chunk.startsWith("--")) break;
     const trimmed = chunk.replace(/^\r?\n/, "");
     const [subRawHeaders, subRawBody] = splitHeaderAndBody(trimmed);
-    const subHeaders = parseHeaders(subRawHeaders);
+    const subHeaders = parseHeadersTracked(subRawHeaders, context);
     const subCt = (subHeaders.get("content-type") ?? "text/plain").toLowerCase();
     const bucket: string[] = [];
     parseMimeNode(subHeaders, subRawBody.replace(/\r?\n$/, ""), context, bucket, depth + 1);
@@ -157,7 +127,7 @@ function handleMultipartNode(
   for (const chunk of chunks) {
     const [subRawHeaders, subRawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
     parseMimeNode(
-      parseHeaders(subRawHeaders),
+      parseHeadersTracked(subRawHeaders, context),
       subRawBody.replace(/\r?\n$/, ""),
       context,
       bodyParts,
@@ -172,12 +142,12 @@ function pushBodyOrAttachment(
   disp: string,
   filename: string | undefined,
   decodedBytes: Uint8Array,
-  attachments: ParsedEmailAttachment[],
+  context: MimeContext,
   bodyParts: string[],
 ): void {
   if (lowerCt.startsWith("message/rfc822")) {
-    attachments.push({
-      filename: filename ?? extractNestedSubjectFilename(decodeRawLatin1(decodedBytes)),
+    context.attachments.push({
+      filename: filename ?? extractNestedSubjectFilename(decodeRawLatin1(decodedBytes), context),
       contentType: "message/rfc822",
       size: decodedBytes.byteLength,
     });
@@ -189,7 +159,7 @@ function pushBodyOrAttachment(
     disp.includes("attachment") ||
     (!isRenderableText && decodedBytes.byteLength > 0)
   ) {
-    attachments.push({
+    context.attachments.push({
       filename: filename ?? "attachment.bin",
       contentType: ct.split(";")[0]?.trim() || "application/octet-stream",
       size: decodedBytes.byteLength,
@@ -201,7 +171,9 @@ function pushBodyOrAttachment(
     bodyParts.push(decodeBytesWithCharset(decodedBytes, charset));
   } else if (lowerCt.startsWith("text/html")) {
     const htmlCharset = charset ?? detectHtmlMetaCharset(decodedBytes);
-    bodyParts.push(stripHtmlToText(decodeBytesWithCharset(decodedBytes, htmlCharset)));
+    const sanitized = sanitizeEmailHtml(decodeBytesWithCharset(decodedBytes, htmlCharset));
+    if (sanitized.truncated) context.warnings.add(EMAIL_WARNINGS.htmlTruncated);
+    bodyParts.push(sanitized.text);
   }
 }
 
@@ -235,7 +207,7 @@ function parseMimeNode(
     disp,
     extractFilename(headers),
     decodedBytes,
-    context.attachments,
+    context,
     bodyParts,
   );
 }
@@ -244,16 +216,16 @@ export function isCfbfMsgMagic(bytes: Uint8Array): boolean {
   return isCfbfMagic(bytes);
 }
 
-/** Parses RFC 5322 `.eml` MIME emails or Outlook `.msg` OLE2 CFBF containers (#734). */
+/** Parses RFC 5322 `.eml` MIME emails or Outlook `.msg` OLE2 CFBF containers (#734, #1286, #1290, #1626). */
 export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): ParsedEmail {
   if (isCfbfMsgMagic(bytes) || fileName.toLowerCase().endsWith(".msg")) {
-    return parseMsgBytes(bytes, fileName, stripHtmlToText);
+    return parseMsgBytes(bytes, fileName);
   }
 
   const rawLatin1 = decodeRawLatin1(bytes);
   const [headerBlock, bodyBlock] = splitHeaderAndBody(rawLatin1);
-  const headers = parseHeaders(headerBlock);
   const context: MimeContext = { attachments: [], warnings: new Set() };
+  const headers = parseHeadersTracked(headerBlock, context);
   const bodyParts: string[] = [];
   parseMimeNode(headers, bodyBlock, context, bodyParts, 0);
   const bodyText = bodyParts.join("\n\n").trim();
@@ -342,11 +314,20 @@ export function wrapEmailLine(line: string, maxUnits = 74): string[] {
   return wrapEmailLineDetailed(line, maxUnits).map((seg) => seg.text);
 }
 
-function buildEmailHeaderLines(
-  email: ParsedEmail,
-  options?: { hideAddressHeaders?: boolean },
+function formatAttachmentsHeader(
+  attachments: readonly ParsedEmailAttachment[],
+  countOnly: boolean,
 ): string[] {
+  if (countOnly) {
+    return [`Attachments: ${attachments.length}`];
+  }
+  if (attachments.length === 0) return [];
+  return [`Attachments: ${attachments.map((a) => `${a.filename} (${a.size} B)`).join(", ")}`];
+}
+
+function buildEmailHeaderLines(email: ParsedEmail, options?: EmailDisplayOptions): string[] {
   const hide = Boolean(options?.hideAddressHeaders);
+  const countOnly = Boolean(options?.showAttachmentCountOnly);
   return [
     `Subject: ${email.subject}`,
     ...(!hide && email.from ? [`From: ${email.from}`] : []),
@@ -355,33 +336,64 @@ function buildEmailHeaderLines(
     ...(!hide && email.bcc ? [`Bcc: ${email.bcc}`] : []),
     ...(!hide && email.replyTo ? [`Reply-To: ${email.replyTo}`] : []),
     ...(email.date ? [`Date: ${email.date}`] : []),
-    ...(email.attachments.length > 0
-      ? [`Attachments: ${email.attachments.map((a) => `${a.filename} (${a.size} B)`).join(", ")}`]
-      : []),
+    ...formatAttachmentsHeader(email.attachments, countOnly),
     "---",
   ];
+}
+
+export interface PaginatedEmailResult {
+  pages: WrappedEmailLine[][];
+  truncated: boolean;
+}
+
+/**
+ * Paginates an email into wrapped lines while enforcing the shared `MAX_EMAIL_PAGES` cap (#1290).
+ */
+export function paginateEmailWithStats(
+  email: ParsedEmail,
+  linesPerPage: number,
+  options?: EmailDisplayOptions,
+): PaginatedEmailResult {
+  const safePerPage = Math.max(1, linesPerPage);
+  const maxPages = Math.max(1, options?.maxPages ?? MAX_EMAIL_PAGES);
+  const maxLines = maxPages * safePerPage;
+  const wrapped: WrappedEmailLine[] = [];
+  let truncated = false;
+
+  const sourceLines = [...buildEmailHeaderLines(email, options), ...email.bodyText.split(/\r?\n/)];
+  for (const line of sourceLines) {
+    const segs = wrapEmailLineDetailed(line);
+    if (wrapped.length + segs.length > maxLines) {
+      const remaining = maxLines - wrapped.length;
+      if (remaining > 0) wrapped.push(...segs.slice(0, remaining));
+      truncated = true;
+      break;
+    }
+    wrapped.push(...segs);
+  }
+
+  const pages: WrappedEmailLine[][] = [];
+  for (let i = 0; i < wrapped.length; i += safePerPage) {
+    pages.push(wrapped.slice(i, i + safePerPage));
+  }
+  return {
+    pages: pages.length > 0 ? pages : [[{ text: email.subject, joinBefore: "\n" }]],
+    truncated,
+  };
 }
 
 export function paginateEmailWrappedLines(
   email: ParsedEmail,
   linesPerPage: number,
-  options?: { hideAddressHeaders?: boolean },
+  options?: EmailDisplayOptions,
 ): WrappedEmailLine[][] {
-  const wrapped: WrappedEmailLine[] = [];
-  for (const line of [...buildEmailHeaderLines(email, options), ...email.bodyText.split(/\r?\n/)]) {
-    wrapped.push(...wrapEmailLineDetailed(line));
-  }
-  const pages: WrappedEmailLine[][] = [];
-  for (let i = 0; i < wrapped.length; i += linesPerPage) {
-    pages.push(wrapped.slice(i, i + linesPerPage));
-  }
-  return pages.length > 0 ? pages : [[{ text: email.subject, joinBefore: "\n" }]];
+  return paginateEmailWithStats(email, linesPerPage, options).pages;
 }
 
 export function paginateEmailLines(
   email: ParsedEmail,
   linesPerPage: number,
-  options?: { hideAddressHeaders?: boolean },
+  options?: EmailDisplayOptions,
 ): string[][] {
   return paginateEmailWrappedLines(email, linesPerPage, options).map((p) => p.map((l) => l.text));
 }
