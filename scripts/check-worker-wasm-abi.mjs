@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
@@ -237,9 +238,15 @@ export function probeCoreModule(mod) {
 }
 
 async function loadAndProbeInWorker(wasmDir) {
+  // Prebuilt pdfium.mjs wraps CJS pdfium.js whose Node branch calls require/__dirname/__filename.
+  const pdfiumEntry = join(wasmDir, "pdfium.mjs");
+  globalThis.require = createRequire(pathToFileURL(pdfiumEntry).href);
+  globalThis.__dirname = wasmDir;
+  globalThis.__filename = pdfiumEntry;
+
   const pdfiumWasmBytes = readFileSync(resolve(wasmDir, "pdfium.wasm"));
   const coreWasmBytes = readFileSync(resolve(wasmDir, "vellum_core.wasm"));
-  const pdfiumFactory = (await import(pathToFileURL(resolve(wasmDir, "pdfium.mjs")).href)).default;
+  const pdfiumFactory = (await import(pathToFileURL(pdfiumEntry).href)).default;
   const coreFactory = (await import(pathToFileURL(resolve(wasmDir, "vellum_core.mjs")).href))
     .default;
 

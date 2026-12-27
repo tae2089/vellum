@@ -32,6 +32,13 @@ describe("Phase 109-3: Worker ABI probe worker_threads ESM execution (#1293)", (
       join(wasmDir, "pdfium.mjs"),
       `export default function createPdfiumModule(config) {
         const mod = config || {};
+        const nodePath = require("path");
+        if (typeof __dirname !== "string" || typeof __filename !== "string") {
+          throw new Error("Missing CJS globals");
+        }
+        if (nodePath.dirname(__filename) !== __dirname) {
+          throw new Error("Mismatched __dirname and __filename");
+        }
         mod.HEAPU8 = new Uint8Array(64);
         mod.addFunction = () => 1;
         mod.removeFunction = () => undefined;
