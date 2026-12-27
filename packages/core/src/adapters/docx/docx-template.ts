@@ -5,9 +5,33 @@ import {
   findNextTemplateBlock,
   pickDocxTemplateData,
 } from "./docx-template-blocks.js";
+import {
+  createMissingFieldsError,
+  type DocxTemplateMissingItem,
+  type DocxTemplatePartKind,
+  type DocxTemplateRequiredSpec,
+  type DocxTemplateValidationResult,
+  validateDocxTemplateArchive,
+  validateDocxTemplateParts,
+} from "./docx-template-validate.js";
 import { decodeXml, escapeXml } from "./docx-xml-utils.js";
 
-export { type DocxTemplateFieldAllowlist, pickDocxTemplateData };
+export {
+  type DocxTemplateFieldAllowlist,
+  type DocxTemplateMissingItem,
+  type DocxTemplatePartKind,
+  type DocxTemplateRequiredSpec,
+  type DocxTemplateValidationResult,
+  pickDocxTemplateData,
+  validateDocxTemplateParts,
+};
+
+/** Optional settings for `renderDocxTemplate` (validation is strictly opt-in, #1255). */
+export interface RenderDocxTemplateOptions {
+  requiredFields?: readonly DocxTemplateRequiredSpec[];
+  blockOnMissing?: boolean;
+  onValidation?: (result: DocxTemplateValidationResult) => void;
+}
 
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
@@ -250,11 +274,24 @@ export function renderDocxTemplateXml(xml: string, data: DocxTemplateData): stri
 
 const TEMPLATE_XML_PART_RE = /^word\/(?:document|header\d*|footer\d*)\.xml$/i;
 
-/** Generates a filled `.docx` archive from a template DOCX and structured JSON data (#738). */
+/** Generates a filled `.docx` archive from a template DOCX and structured JSON data (#738, #1255). */
 export async function renderDocxTemplate(
   templateDocxBytes: Uint8Array,
   data: DocxTemplateData,
+  options?: RenderDocxTemplateOptions,
 ): Promise<Uint8Array> {
+  if (options?.requiredFields && options.requiredFields.length > 0) {
+    const result = await validateDocxTemplateArchive(
+      templateDocxBytes,
+      data,
+      options.requiredFields,
+      { stitchRuns: stitchSplitRuns, isTruthy },
+    );
+    options.onValidation?.(result);
+    if (!result.valid && (options.blockOnMissing ?? true)) {
+      throw createMissingFieldsError(result);
+    }
+  }
   const entries = listZipEntries(templateDocxBytes);
   const budget = createZipReadBudget();
   const rebuilt: StoredZipFile[] = [];
@@ -270,4 +307,16 @@ export async function renderDocxTemplate(
   }
 
   return buildStoredZip(rebuilt);
+}
+
+/** Validates host-specified required fields in a DOCX template archive without generating output (#1255). */
+export function validateDocxTemplate(
+  templateDocxBytes: Uint8Array,
+  data: DocxTemplateData,
+  requiredFields: readonly DocxTemplateRequiredSpec[],
+): Promise<DocxTemplateValidationResult> {
+  return validateDocxTemplateArchive(templateDocxBytes, data, requiredFields, {
+    stitchRuns: stitchSplitRuns,
+    isTruthy,
+  });
 }

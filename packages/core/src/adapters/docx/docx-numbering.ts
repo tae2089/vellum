@@ -112,21 +112,47 @@ export function parseNumbering(xml: string): DocxNumberingMap {
   return numMap;
 }
 
-function resetDeeperCounters(
-  counters: Map<string, number>,
-  numId: string,
+export interface DocxNumberingStats {
+  resolutions: number;
+  resetSteps: number;
+}
+
+/** Partitioned numbering state avoiding cross-list counter scans (#1659). */
+export interface DocxNumberingState {
+  byList: Map<string, Map<number, number>>;
+  byAbstract: Map<string, Map<number, number>>;
+  stats: DocxNumberingStats;
+}
+
+export function createDocxNumberingState(): DocxNumberingState {
+  return {
+    byList: new Map(),
+    byAbstract: new Map(),
+    stats: { resolutions: 0, resetSteps: 0 },
+  };
+}
+
+function getOrCreateLevelMap(
+  container: Map<string, Map<number, number>>,
+  id: string,
+): Map<number, number> {
+  let map = container.get(id);
+  if (!map) {
+    map = new Map();
+    container.set(id, map);
+  }
+  return map;
+}
+
+function resetDeeperLevels(
+  levels: Map<number, number> | undefined,
   ilvl: number,
-  abstractNumId?: string,
+  stats: DocxNumberingStats,
 ): void {
-  const prefixes = [`${numId}:`];
-  if (abstractNumId) prefixes.push(`abs:${abstractNumId}:`);
-  for (const key of counters.keys()) {
-    for (const prefix of prefixes) {
-      if (key.startsWith(prefix) && Number.parseInt(key.slice(prefix.length), 10) > ilvl) {
-        counters.delete(key);
-        break;
-      }
-    }
+  if (!levels || levels.size === 0) return;
+  for (const level of levels.keys()) {
+    stats.resetSteps += 1;
+    if (level > ilvl) levels.delete(level);
   }
 }
 
@@ -155,16 +181,17 @@ function extractNumPr(
   return { numId, ilvl: Number.isFinite(parsedIlvl) && parsedIlvl >= 0 ? parsedIlvl : 0 };
 }
 
-/** Resolves the rendered list marker for a paragraph, falling back to style numbering if inherited. */
+/** Resolves the rendered list marker for a paragraph using per-list partitioned state (#1659). */
 export function resolveDocxListMarker(
   pPr: string,
   styleDef: DocxStyleDef | undefined,
   numbering: DocxNumberingMap,
-  counters: Map<string, number>,
+  state: DocxNumberingState,
   warnings?: string[],
 ): string | undefined {
   const ref = extractNumPr(pPr, styleDef);
   if (!ref) return undefined;
+  state.stats.resolutions += 1;
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
   if (!lvl) return "•";
   if (lvl.numFmt === "none") return undefined;
@@ -172,19 +199,19 @@ export function resolveDocxListMarker(
     return isPrintableBullet(lvl.lvlText) ? lvl.lvlText : "•";
   }
 
-  resetDeeperCounters(
-    counters,
-    ref.numId,
-    ref.ilvl,
-    lvl.hasStartOverride ? undefined : lvl.abstractNumId,
-  );
-  const sharedKey =
+  const listMap = getOrCreateLevelMap(state.byList, ref.numId);
+  resetDeeperLevels(listMap, ref.ilvl, state.stats);
+  const sharedMap =
     !lvl.hasStartOverride && lvl.abstractNumId
-      ? `abs:${lvl.abstractNumId}:${ref.ilvl}`
-      : `${ref.numId}:${ref.ilvl}`;
-  const current = counters.has(sharedKey) ? (counters.get(sharedKey) ?? lvl.start) + 1 : lvl.start;
-  counters.set(sharedKey, current);
-  counters.set(`${ref.numId}:${ref.ilvl}`, current);
+      ? getOrCreateLevelMap(state.byAbstract, lvl.abstractNumId)
+      : undefined;
+  if (sharedMap) resetDeeperLevels(sharedMap, ref.ilvl, state.stats);
+
+  const primaryMap = sharedMap ?? listMap;
+  const prev = primaryMap.get(ref.ilvl);
+  const current = prev !== undefined ? prev + 1 : lvl.start;
+  primaryMap.set(ref.ilvl, current);
+  listMap.set(ref.ilvl, current);
 
   return lvl.lvlText.replace(/%([1-9])/g, (_m, digit: string) => {
     const targetLvl = Number.parseInt(digit, 10) - 1;
@@ -194,11 +221,11 @@ export function resolveDocxListMarker(
       lvlText: "",
       start: 1,
     };
-    const tKey =
+    const tAbsMap =
       !def.hasStartOverride && def.abstractNumId
-        ? `abs:${def.abstractNumId}:${targetLvl}`
-        : `${ref.numId}:${targetLvl}`;
-    const val = counters.get(tKey) ?? counters.get(`${ref.numId}:${targetLvl}`) ?? def.start;
+        ? state.byAbstract.get(def.abstractNumId)
+        : undefined;
+    const val = tAbsMap?.get(targetLvl) ?? listMap.get(targetLvl) ?? def.start;
     return formatNumValue(val, def.numFmt, warnings);
   });
 }

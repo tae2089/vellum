@@ -13,12 +13,16 @@ import {
   extractVmlImageFromRun,
 } from "./docx-notes.js";
 import {
+  createDocxNumberingState,
   type DocxNumberingMap,
+  type DocxNumberingState,
   parseNumbering,
   resolveDocxListIndent,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
+  buildParagraphBlocksFromSegments,
   type ParagraphFieldFrame,
   type ParagraphSegment,
   parseSingleRunBody,
@@ -36,7 +40,6 @@ import {
   resolvePageBackground,
 } from "./docx-sections.js";
 import {
-  createParagraphFromMeta,
   mergeRunCharStyle,
   type ParagraphMeta,
   parseParaFlowFlags,
@@ -74,7 +77,8 @@ interface ParseContext {
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
   numbering: DocxNumberingMap;
-  listCounters: Map<string, number>;
+  listCounters: DocxNumberingState;
+  runBudget: DocxRunBudget;
   charts: Map<string, OoxmlChart>;
   warnings: string[];
 }
@@ -110,18 +114,32 @@ function parseRunItems(
   for (const node of matchBalancedTags(stripAlternateContentFallbacks(xml), ["w:r", "m:oMath"])) {
     if (node.tag === "m:oMath") {
       const text = formatOmmlToPlainText(parseOmmlMath(node.full)).trim();
-      if (text) getCurrentRuns().push({ text, style: { ...DEFAULT_RUN_STYLE, italic: true } });
+      if (text && ctx.runBudget.tryConsumeRun()) {
+        getCurrentRuns().push({ text, style: { ...DEFAULT_RUN_STYLE, italic: true } });
+      }
       continue;
     }
     const rPrXml = matchTagBlocks(node.body, "w:rPr")[0]?.body ?? "";
     if (resolveToggle(rPrXml, "w:vanish")) continue;
+    if (!ctx.runBudget.canConsumeRun()) {
+      ctx.runBudget.tryConsumeRun();
+      break;
+    }
     const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
     const hasShape = pushRunMediaAndShape(node.body, ctx, target);
     const runBodyForText = hasShape
       ? stripBalancedXmlTags(node.body, matchBalancedTags(node.body, ["w:drawing", "w:pict"]))
       : node.body;
-    parseSingleRunBody(runBodyForText, style, hyperlink, getCurrentRuns, segments, fieldState);
+    parseSingleRunBody(
+      runBodyForText,
+      style,
+      hyperlink,
+      getCurrentRuns,
+      segments,
+      fieldState,
+      ctx.runBudget,
+    );
   }
 }
 
@@ -147,36 +165,13 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
     if (link.start > cursor) parseSlice(cleanP.slice(cursor, link.start));
     const rId = getXmlAttr(link.header, "r:id");
     const anchor = getXmlAttr(link.header, "w:anchor");
-    const href = rId ? ctx.rels.get(rId)?.target : anchor ? `#${anchor}` : undefined;
+    const rawHref = rId ? ctx.rels.get(rId)?.target : anchor ? `#${anchor}` : undefined;
+    const href = ctx.runBudget.internHyperlink(rawHref);
     parseSlice(link.body, href);
     cursor = link.end;
   }
   if (cursor < cleanP.length) parseSlice(cleanP.slice(cursor));
   return { segments, preBreakExtras, postBreakExtras };
-}
-
-function buildParagraphBlocksFromSegments(
-  segments: ParagraphSegment[],
-  meta: ParagraphMeta,
-  hasExtras: boolean,
-): DocxBlock[] {
-  const results: DocxBlock[] = [];
-  let isFirstPara = true;
-  for (const seg of segments) {
-    if (seg.kind === "pageBreak") {
-      results.push({ kind: "pageBreak" });
-      continue;
-    }
-    if (seg.runs.length === 0 && !(isFirstPara && meta.listMarker)) continue;
-    results.push(createParagraphFromMeta(seg.runs, meta, isFirstPara));
-    isFirstPara = false;
-  }
-  if (isFirstPara && !hasExtras && results.length === 0) {
-    results.push(createParagraphFromMeta([], meta, true));
-  } else if (isFirstPara && meta.listMarker) {
-    results.push(createParagraphFromMeta([], meta, true));
-  }
-  return results;
 }
 
 function resolveParagraphStyle(pPr: string, ctx: ParseContext) {
@@ -323,6 +318,7 @@ export async function parseDocxArchive(
   const ps: ReturnType<typeof parseStylesWithDefaults> = stylesXml
     ? parseStylesWithDefaults(stylesXml)
     : { styles: new Map(), tableStyles: new Map(), docDefaults: { headingLevel: null } };
+  const sharedWarnings: string[] = [];
   const ctx: ParseContext = {
     rels,
     styles: ps.styles,
@@ -330,9 +326,10 @@ export async function parseDocxArchive(
     docDefaults: ps.docDefaults,
     defaultParagraphStyleId: ps.defaultParagraphStyleId,
     numbering: numberingXml ? parseNumbering(numberingXml) : new Map(),
-    listCounters: new Map(),
+    listCounters: createDocxNumberingState(),
+    runBudget: createDocxRunBudget({ warnings: sharedWarnings }),
     charts,
-    warnings: [],
+    warnings: sharedWarnings,
   };
   const rawBodyXml = matchTagBlocks(docXml, "w:body")[0]?.body ?? docXml;
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);

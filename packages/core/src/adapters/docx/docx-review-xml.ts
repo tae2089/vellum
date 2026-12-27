@@ -10,12 +10,14 @@ const COMMENTS_REL_TYPE =
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder("utf-8");
 
+export type RawChangeTag = "ins" | "del" | "moveFrom" | "moveTo";
+
 export interface RawChangeSpan {
   start: number;
   end: number;
   openEnd: number;
   closeStart: number;
-  tag: "ins" | "del";
+  tag: RawChangeTag;
   attrs: string;
   selfClosing: boolean;
 }
@@ -38,7 +40,7 @@ function isBoundary(ch: string | undefined): boolean {
   return !ch || ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === ">" || ch === "/";
 }
 
-function findChangeMatchClose(xml: string, tag: "ins" | "del", from: number): number | null {
+function findChangeMatchClose(xml: string, tag: RawChangeTag, from: number): number | null {
   const openTok = `<w:${tag}`;
   const closeTok = `</w:${tag}>`;
   let depth = 1;
@@ -73,11 +75,13 @@ function findChangeMatchClose(xml: string, tag: "ins" | "del", from: number): nu
  * paragraph-mark insertions without swallowing following body text, #794).
  */
 export function findNextChangeSpan(xml: string, from: number): RawChangeSpan | null {
-  const re = /<w:(ins|del)(?=[\s/>])/g;
+  const re = /<w:(ins|del|moveFrom|moveTo)(?=[\s/>])/g;
   re.lastIndex = from;
   const m = re.exec(xml);
   if (!m || m.index === undefined) return null;
-  const tag = m[1] === "del" ? "del" : "ins";
+  const tag = (
+    m[1] === "del" || m[1] === "moveFrom" || m[1] === "moveTo" ? m[1] : "ins"
+  ) as RawChangeTag;
   const openIdx = m.index;
   const afterName = openIdx + m[0].length;
   const hdr = findOpenTagClose(xml, afterName);
