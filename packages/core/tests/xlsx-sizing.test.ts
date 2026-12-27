@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
+import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
+import { buildXlsx } from "./helpers/xlsx-package.js";
+
+function openBook(inner: string) {
+  const bytes = buildXlsx({ sheetXml: `<worksheet>${inner}</worksheet>` });
+  return parseXlsxArchive(bytes, "sizing.xlsx");
+}
+
+async function openSheet(inner: string): Promise<XlsxSheet> {
+  const sheet = (await openBook(inner)).sheets[0];
+  if (!sheet) throw new Error("missing sheet");
+  return sheet;
+}
+
+const ONE_ROW = `<sheetData><row r="1">${["A", "B", "C", "D"]
+  .map((c) => `<c r="${c}1"><v>1</v></c>`)
+  .join("")}</row></sheetData>`;
+
+describe("XLSX column widths", () => {
+  it("#2552: baseColWidth sizes columns when the sheet has no defaultColWidth", async () => {
+    const width = async (attrs: string) =>
+      computeXlsxGridLayout(await openSheet(`<sheetFormatPr ${attrs}/>${ONE_ROW}`)).colWidths[0];
+    const twenty = await width(`baseColWidth="20" defaultRowHeight="15"`);
+    // 20 characters plus the padding every column carries.
+    expect(twenty).toBeGreaterThanOrEqual(150);
+    expect(twenty).toBeLessThan(165);
+    expect(await width(`baseColWidth="20" defaultColWidth="30"`)).toBe(225);
+  });
+
+  it("#2676: a column of width 0 is hidden and a thin column stays thin", async () => {
+    const { sheets, hiddenSummary } =
+      await openBook(`<cols><col min="2" max="2" width="0" customWidth="1"/>
+      <col min="3" max="3"/><col min="4" max="4" width="0.5" customWidth="1"/></cols>${ONE_ROW}`);
+    const { colWidths } = computeXlsxGridLayout(sheets[0] as XlsxSheet);
+    expect(colWidths[1]).toBe(0);
+    expect(colWidths[2]).toBe(colWidths[0]);
+    expect(colWidths[3]).toBe(4);
+    expect(hiddenSummary.hiddenColCount).toBe(1);
+  });
+
+  it("#2682: a wide column keeps the width the file gives it", async () => {
+    const sheet = await openSheet(
+      `<cols><col min="1" max="1" width="90" customWidth="1"/></cols>${ONE_ROW}`,
+    );
+    expect(computeXlsxGridLayout(sheet).colWidths[0]).toBe(675);
+    const byDefault = await openSheet(`<sheetFormatPr defaultColWidth="60"/>${ONE_ROW}`);
+    expect(computeXlsxGridLayout(byDefault).colWidths[0]).toBe(450);
+  });
+
+  it("#2682: widths past Excel's 255 characters are bounded", async () => {
+    const sheet = await openSheet(`<cols><col min="1" max="1" width="99999"/></cols>${ONE_ROW}`);
+    expect(computeXlsxGridLayout(sheet).colWidths[0]).toBe(1913);
+  });
+
+  it("#2682: wide columns shrink rather than push later columns off the canvas limit", async () => {
+    const sheet = await openSheet(`<cols><col min="1" max="30" width="200"/></cols>
+      <sheetData><row r="1"><c r="A1"><v>1</v></c><c r="AD1"><v>1</v></c></row></sheetData>`);
+    const layout = computeXlsxGridLayout(sheet);
+    expect(layout.colWidths).toHaveLength(30);
+    expect(layout.truncatedCols).toBe(false);
+    expect(layout.width).toBeLessThanOrEqual(16384);
+  });
+});

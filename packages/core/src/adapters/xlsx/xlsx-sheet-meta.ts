@@ -10,6 +10,24 @@ import type {
   XlsxSheet,
 } from "./xlsx-types.js";
 
+/** Excel's widest column, in characters; also keeps one column well inside the canvas limit. */
+const MAX_COL_CHARS = 255;
+const PX_PER_CHAR = 7.5;
+
+/** Narrow columns get slightly more room per character, up to 48px, so short values stay legible. */
+function columnWidthPx(chars: number): number {
+  const narrow = Math.min(48, Math.round(chars * 8));
+  return Math.max(1, narrow, Math.round(Math.min(MAX_COL_CHARS, chars) * PX_PER_CHAR));
+}
+
+/** `baseColWidth` counts characters only: a 7px-digit column adds 5px of padding (ECMA-376 18.3.1.81). */
+function resolveDefaultColWidth(fmtPr: string): number | undefined {
+  const explicit = Number.parseFloat(getXmlAttr(fmtPr, "defaultColWidth") ?? "");
+  if (explicit > 0) return columnWidthPx(explicit);
+  const base = Number.parseInt(getXmlAttr(fmtPr, "baseColWidth") ?? "", 10);
+  return base > 0 ? columnWidthPx(base + 5 / 7) : undefined;
+}
+
 function recordColWidthRange(
   minCol: number,
   maxCol: number,
@@ -17,7 +35,7 @@ function recordColWidthRange(
   widths: Map<number, number>,
   ranges: XlsxColWidthRange[],
 ): void {
-  const px = Math.max(48, Math.min(320, Math.round(width * 7.5)));
+  const px = columnWidthPx(width);
   if (maxCol - minCol <= 64) {
     for (let i = minCol; i <= maxCol; i++) widths.set(i, px);
   } else {
@@ -83,9 +101,9 @@ export function parseColMeta(
       XLSX_MAX_COLS,
       Number.parseInt(getXmlAttr(col.header, "max") ?? String(min), 10),
     );
-    const w = Number.parseFloat(getXmlAttr(col.header, "width") ?? "0");
+    const w = Number.parseFloat(getXmlAttr(col.header, "width") ?? "");
     if (min <= 0 || max < min) continue;
-    if (isTruthyXmlAttr(getXmlAttr(col.header, "hidden"))) {
+    if (w === 0 || isTruthyXmlAttr(getXmlAttr(col.header, "hidden"))) {
       recordHiddenColRange(min - 1, max - 1, hiddenCols, hiddenRanges);
     } else if (w > 0) {
       recordColWidthRange(min - 1, max - 1, w, widths, widthRanges);
@@ -128,9 +146,7 @@ export function parseSheetViewFlags(
     : Number.NaN;
   const gridColor = gridColorId < 64 ? indexedColors[gridColorId] : undefined;
   const fmtPr = matchTagBlocks(xml, "sheetFormatPr")[0];
-  const dcw = fmtPr
-    ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultColWidth") ?? "")
-    : Number.NaN;
+  const defaultColWidth = fmtPr ? resolveDefaultColWidth(fmtPr.header) : undefined;
   const drh = fmtPr
     ? Number.parseFloat(getXmlAttr(fmtPr.header, "defaultRowHeight") ?? "")
     : Number.NaN;
@@ -141,9 +157,7 @@ export function parseSheetViewFlags(
     ...(disabled("showGridLines") ? { showGridLines: false } : {}),
     ...(disabled("showRowColHeaders") ? { showRowColHeaders: false } : {}),
     ...(enabled("rightToLeft") ? { rightToLeft: true } : {}),
-    ...(Number.isFinite(dcw) && dcw > 0
-      ? { defaultColWidth: Math.max(48, Math.min(320, Math.round(dcw * 7.5))) }
-      : {}),
+    ...(defaultColWidth ? { defaultColWidth } : {}),
     ...(Number.isFinite(drh) && drh > 0
       ? { defaultRowHeight: Math.max(16, Math.round(drh * 1.333)) }
       : {}),
