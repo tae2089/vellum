@@ -1,3 +1,13 @@
+import {
+  applyCfFunction,
+  type CfRect,
+  type CfStats,
+  cfRangeStats,
+  emptyCfStats,
+  isCfFunction,
+  mergeCfStats,
+  singleCfStats,
+} from "./xlsx-cf-aggregate.js";
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
 
@@ -37,7 +47,9 @@ type CfToken =
   | { kind: "num"; value: number }
   | { kind: "ref"; absCol: boolean; col: number; absRow: boolean; row: number }
   | { kind: "op"; value: "+" | "-" | "*" | "/" }
-  | { kind: "paren"; value: "(" | ")" };
+  | { kind: "func"; name: string }
+  | { kind: "paren"; value: "(" | ")" }
+  | { kind: "sep"; value: ":" | "," };
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -49,6 +61,22 @@ function isAsciiDigit(code: number): boolean {
 
 function isJsWs(code: number): boolean {
   return code === 32 || (code >= 9 && code <= 13);
+}
+
+/** Reads a function name; the opening parenthesis after it stays in the input. */
+function readFuncToken(
+  expr: string,
+  start: number,
+  tick: () => void,
+): { token: CfToken; next: number } | null {
+  let pos = start;
+  while (isAsciiLetter(expr.charCodeAt(pos))) {
+    tick();
+    pos += 1;
+  }
+  const name = expr.slice(start, pos).toUpperCase();
+  if (expr[pos] !== "(" || !isCfFunction(name)) return null;
+  return { token: { kind: "func", name }, next: pos };
 }
 
 function readRefToken(
@@ -119,7 +147,7 @@ function readCfToken(
     return { token: null, next: i + 1 };
   }
   if (code === 36 || isAsciiLetter(code)) {
-    return readRefToken(expr, i, tick);
+    return readRefToken(expr, i, tick) ?? readFuncToken(expr, i, tick);
   }
   if (isAsciiDigit(code) || code === 46) {
     return readNumToken(expr, i, tick);
@@ -131,6 +159,10 @@ function readCfToken(
   if (code === 40 || code === 41) {
     tick();
     return { token: { kind: "paren", value: expr[i] as "(" | ")" }, next: i + 1 };
+  }
+  if (code === 58 || code === 44) {
+    tick();
+    return { token: { kind: "sep", value: expr[i] as ":" | "," }, next: i + 1 };
   }
   return null;
 }
@@ -147,16 +179,49 @@ function tokenizeCfFormula(expr: string, tick: () => void): CfToken[] | null {
   return tokens;
 }
 
+/** Where a formula takes its cell values from. */
+interface CfCellSource {
+  cell(ref: CfToken & { kind: "ref" }): number | null;
+  range(from: CfToken & { kind: "ref" }, to: CfToken & { kind: "ref" }): CfStats | null;
+}
+
+function sheetCellSource(
+  sheet: XlsxSheet,
+  targetRow: number,
+  targetCol: number,
+  anchorRow: number,
+  anchorCol: number,
+): CfCellSource {
+  const row = (ref: CfToken & { kind: "ref" }) =>
+    ref.absRow ? ref.row : ref.row + (targetRow - anchorRow);
+  const col = (ref: CfToken & { kind: "ref" }) =>
+    ref.absCol ? ref.col : ref.col + (targetCol - anchorCol);
+  return {
+    cell: (ref) => getNumericCellValue(lookupSheetCell(sheet, `${row(ref)}:${col(ref)}`)),
+    range: (from, to) => {
+      const rect: CfRect = {
+        r0: Math.min(row(from), row(to)),
+        r1: Math.max(row(from), row(to)),
+        c0: Math.min(col(from), col(to)),
+        c1: Math.max(col(from), col(to)),
+      };
+      return cfRangeStats(sheet, rect);
+    },
+  };
+}
+
+/** Gives every reference its own number, so only a formula that cannot be read yields `null`. */
+const SYNTAX_PROBE: CfCellSource = {
+  cell: (ref) => 1 + ref.row * 0.37 + ref.col * 0.0113,
+  range: (from, to) => singleCfStats(2 + from.row * 0.41 + to.row * 0.29 + to.col * 0.0171),
+};
+
 class CfExprParser {
   private pos = 0;
   private depth = 0;
   constructor(
     private readonly tokens: readonly CfToken[],
-    private readonly sheet: XlsxSheet,
-    private readonly targetRow: number,
-    private readonly targetCol: number,
-    private readonly anchorRow: number,
-    private readonly anchorCol: number,
+    private readonly source: CfCellSource,
   ) {}
 
   parse(): number | null {
@@ -193,35 +258,76 @@ class CfExprParser {
     return tok?.kind === "op" && (tok.value === a || tok.value === b);
   }
 
-  private resolveRef(tok: CfToken & { kind: "ref" }): number | null {
-    const r = tok.absRow ? tok.row : tok.row + (this.targetRow - this.anchorRow);
-    const c = tok.absCol ? tok.col : tok.col + (this.targetCol - this.anchorCol);
-    return getNumericCellValue(lookupSheetCell(this.sheet, `${r}:${c}`));
+  private isSeparator(offset: number, value: ":" | ","): boolean {
+    const tok = this.tokens[this.pos + offset];
+    return tok?.kind === "sep" && tok.value === value;
+  }
+
+  private parseArgument(): CfStats | null {
+    const from = this.tokens[this.pos];
+    if (from?.kind !== "ref") {
+      const value = this.parseAdd();
+      return value === null ? null : singleCfStats(value);
+    }
+    const to = this.isSeparator(1, ":") ? this.tokens[this.pos + 2] : from;
+    if (to?.kind !== "ref") return null;
+    const end = this.tokens[this.pos + (to === from ? 1 : 3)];
+    const isWholeArgument = end?.kind === "sep" || (end?.kind === "paren" && end.value === ")");
+    if (isWholeArgument) {
+      this.pos += to === from ? 1 : 3;
+      return this.source.range(from, to);
+    }
+    const value = this.parseAdd();
+    return value === null ? null : singleCfStats(value);
+  }
+
+  private parseCall(name: string): number | null {
+    this.pos += 1;
+    if (++this.depth > 32) return null;
+    const total = emptyCfStats();
+    for (;;) {
+      const arg = this.parseArgument();
+      if (!arg) return null;
+      mergeCfStats(total, arg);
+      if (!this.isSeparator(0, ",")) break;
+      this.pos += 1;
+    }
+    this.depth -= 1;
+    const close = this.tokens[this.pos++];
+    return close?.kind === "paren" && close.value === ")" ? applyCfFunction(name, total) : null;
   }
 
   private parsePrimary(): number | null {
     const tok = this.tokens[this.pos++];
     if (!tok) return null;
     if (tok.kind === "num") return tok.value;
-    if (tok.kind === "ref") return this.resolveRef(tok);
+    if (tok.kind === "ref") return this.source.cell(tok);
+    if (tok.kind === "func") return this.parseCall(tok.name);
     if (tok.kind === "op" && (tok.value === "-" || tok.value === "+")) {
       const inner = this.parsePrimary();
       return inner === null ? null : tok.value === "-" ? -inner : inner;
     }
-    if (tok.kind === "paren" && tok.value === "(") {
-      if (++this.depth > 32) return null;
-      const inner = this.parseAdd();
-      this.depth -= 1;
-      const close = this.tokens[this.pos++];
-      return close?.kind === "paren" && close.value === ")" ? inner : null;
-    }
-    return null;
+    return tok.kind === "paren" && tok.value === "(" ? this.parseGroup() : null;
+  }
+
+  private parseGroup(): number | null {
+    if (++this.depth > 32) return null;
+    const inner = this.parseAdd();
+    this.depth -= 1;
+    const close = this.tokens[this.pos++];
+    return close?.kind === "paren" && close.value === ")" ? inner : null;
   }
 }
 
 function pushCfWarningOnce(sheet: XlsxSheet, msg: string): void {
   if (!sheet.warnings) sheet.warnings = [];
   if (!sheet.warnings.includes(msg)) sheet.warnings.push(msg);
+}
+
+/** Whether a threshold formula uses only syntax that {@link evaluateCfNumericFormula} can read. */
+export function isReadableCfFormula(raw: string): boolean {
+  const tokens = tokenizeCfFormula(raw.trim().replace(/^=/, ""), () => {});
+  return tokens !== null && new CfExprParser(tokens, SYNTAX_PROBE).parse() !== null;
 }
 
 /**
@@ -252,13 +358,16 @@ export function evaluateCfNumericFormulaWithStats(
   };
   const tokens = tokenizeCfFormula(trimmed, tick);
   if (!tokens || tokens.length === 0) return { value: null, truncated: false, steps };
-  const value = new CfExprParser(tokens, sheet, targetRow, targetCol, anchorRow, anchorCol).parse();
+  const value = new CfExprParser(
+    tokens,
+    sheetCellSource(sheet, targetRow, targetCol, anchorRow, anchorCol),
+  ).parse();
   return { value, truncated: false, steps };
 }
 
 /**
  * Safely evaluates numeric `cellIs` threshold formulas (literals, arithmetic `+ - * / ( )`,
- * and relative/absolute cell references including hidden columns) without `parseFloat` prefix traps (#893, #894, #1657).
+ * `AVERAGE`/`COUNT`/`MAX`/`MIN`/`SUM`, and relative/absolute cell references including hidden columns) without `parseFloat` prefix traps (#893, #894, #1657).
  */
 export function evaluateCfNumericFormula(
   raw: string,
