@@ -10,6 +10,7 @@ import {
   type PptxBox,
 } from "./pptx-group.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
+import { parseObjectLink } from "./pptx-links.js";
 import { pictureEffects } from "./pptx-picture-effects.js";
 import {
   consumeShapeBudget,
@@ -49,14 +50,12 @@ import type {
   PptxTable,
   PptxTextBox,
 } from "./pptx-types.js";
-
 export interface PlaceholderBoxMap {
   byIdx: Map<string, PptxBox>;
   byType: Map<string, PptxBox>;
 }
 
 const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
-
 export function parseOptionalTransform(xml: string): PptxBox | null {
   const xfrm = matchTagBlocks(xml, "a:xfrm")[0] ?? matchTagBlocks(xml, "p:xfrm")[0];
   if (!xfrm) return null;
@@ -185,9 +184,12 @@ function parseShapeBox(
         )
         .filter((p): p is PptxParagraph => p !== null)
     : [];
+  const link = parseObjectLink(spXml, ctx.rels);
   const hasVisibleText = paragraphs.some((p) => p.text.trim().length > 0);
   if (
     !hasVisibleText &&
+    !link.hyperlink &&
+    !link.destSlidePath &&
     !style.fillColor &&
     !style.fillGradient &&
     !style.fillPattern &&
@@ -199,6 +201,7 @@ function parseShapeBox(
   }
   return {
     ...box,
+    ...link,
     paragraphs: hasVisibleText ? paragraphs : [],
     ...style,
     ...meta,
@@ -315,6 +318,7 @@ function walkPicture(
   const img: PptxImage = {
     ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
     mediaPath,
+    ...parseObjectLink(body, ctx.rels),
     ...meta,
     ...(srcRect ? { srcRect } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
