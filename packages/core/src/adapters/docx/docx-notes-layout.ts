@@ -3,6 +3,7 @@ import { createEmptyDocxPage } from "./docx-layout-extras.js";
 import type { DocxFootnote, DocxPageSetup, DocxRunStyle } from "./docx-types.js";
 import { wrapRuns } from "./docx-wrap.js";
 
+const NOTE_GAP = 12;
 const NOTE_LINE_HEIGHT = 12.5;
 const NOTE_FONT_STYLE: DocxRunStyle = {
   bold: false,
@@ -37,6 +38,10 @@ function wrapNotesToLines(
     }
   }
   return out;
+}
+
+export function measureFootnote(note: DocxFootnote, width: number, first: boolean): number {
+  return (first ? NOTE_GAP : 0) + wrapNotesToLines([note], width).length * NOTE_LINE_HEIGHT;
 }
 
 function collectPageFootnoteIds(page: DocxLayoutPage): string[] {
@@ -157,7 +162,7 @@ function placeNotesOnPage(
 ): LayoutLine[] {
   const bottomLimit = setup.heightPt - setup.marginBottom;
   const bodyBottomY = computeBodyBottomY(page, setup.marginTop);
-  const minStartY = Math.max(setup.marginTop, bodyBottomY + 12);
+  const minStartY = Math.max(setup.marginTop, bodyBottomY + NOTE_GAP);
   const availableHeight = bottomLimit - minStartY;
   const totalHeight = noteLines.length * NOTE_LINE_HEIGHT;
   if (availableHeight < NOTE_LINE_HEIGHT) return noteLines;
