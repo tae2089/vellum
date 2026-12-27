@@ -278,7 +278,7 @@ export interface DocumentAdapter {
   removeAnnotation?(id: string): Promise<boolean>;
   updateAnnotation?(annotation: Annotation): Promise<boolean>;
   clearAnnotations?(): Promise<boolean>;
-  listAnnotations?(): Promise<Annotation[]>;
+  listAnnotations?(order?: "workspace"): Promise<Annotation[]>;
   undo?(): Promise<boolean>;
   redo?(): Promise<boolean>;
   getHistoryState?(): Promise<AnnotationHistoryState>;

@@ -69,7 +69,7 @@ export type WorkerRequest =
   | { id: number; type: "removeAnnotation"; annotationId: string }
   | { id: number; type: "updateAnnotation"; annotation: Annotation }
   | { id: number; type: "clearAnnotations" }
-  | { id: number; type: "listAnnotations" }
+  | { id: number; type: "listAnnotations"; order?: "workspace" }
   | { id: number; type: "undo" }
   | { id: number; type: "redo" }
   | { id: number; type: "getHistoryState" }

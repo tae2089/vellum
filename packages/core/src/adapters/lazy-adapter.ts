@@ -129,10 +129,10 @@ export class LazyDocumentAdapter implements DocumentAdapter {
     return adapter.getPageLinks(pageIndex);
   }
 
-  async listAnnotations(): Promise<Annotation[]> {
+  async listAnnotations(order?: "workspace"): Promise<Annotation[]> {
     const adapter = this.instance;
     if (!adapter?.listAnnotations) return [];
-    return adapter.listAnnotations();
+    return adapter.listAnnotations(order);
   }
 
   async addAnnotation(annotation: Annotation): Promise<string> {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Annotation } from "../src/annotation-types.js";
 import { VellumEngine } from "../src/engine.js";
 import type { DocumentAdapter } from "../src/types.js";
+import { workspaceReplayOrder } from "../src/worker/annotation-history-journal.js";
 import {
   addStoreAnnotation,
   clearStoreAnnotations,
@@ -290,4 +291,38 @@ describe("VellumEngine annotation API", () => {
       code: "ANNOTATION_FAILED",
     });
   });
+});
+
+it("orders only workspace copies by applied edits without moving new parents behind replies", () => {
+  const parent = { ...sampleInk, id: "parent" };
+  const child = { ...sampleInk, id: "child" };
+  const edited = { ...sampleInk, author: "edited" };
+  const list = [edited, parent, child];
+  const order = workspaceReplayOrder(list, {
+    base: [sampleInk],
+    undo: [
+      { type: "add", annotation: parent },
+      { type: "add", annotation: child },
+      { type: "update", previous: sampleInk, next: edited },
+      { type: "update", previous: parent, next: { ...parent, author: "new" } },
+    ],
+    redo: [{ type: "remove", removed: [child] }],
+  });
+  expect(order).toEqual([parent, child, edited]);
+  expect(list).toEqual([edited, parent, child]);
+});
+
+it("keeps a status change before a later reply even when the store lists the reply first", () => {
+  const reply = { ...sampleInk, id: "reply" };
+  const updated = { ...sampleInk, author: "updated" };
+  expect(
+    workspaceReplayOrder([reply, updated], {
+      base: [sampleInk],
+      undo: [
+        { type: "update", previous: sampleInk, next: updated },
+        { type: "add", annotation: reply },
+      ],
+      redo: [{ type: "update", previous: updated, next: sampleInk }],
+    }),
+  ).toEqual([updated, reply]);
 });

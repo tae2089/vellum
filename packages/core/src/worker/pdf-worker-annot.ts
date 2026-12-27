@@ -3,7 +3,7 @@ import { hasPdfByteToken } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { SaveDocumentBufferResult } from "../types.js";
-import { JOURNALS } from "./annotation-history-journal.js";
+import { JOURNALS, workspaceReplayOrder } from "./annotation-history-journal.js";
 import {
   recordJournalAdd,
   recordJournalRedo,
@@ -255,7 +255,13 @@ export function handleAnnotationWorkerRequest(
         id: request.id,
         ok: true,
         type: "listAnnotations",
-        annotations: listStoreAnnotations(core, storeHandle),
+        annotations:
+          request.order === "workspace"
+            ? workspaceReplayOrder(
+                listStoreAnnotations(core, storeHandle),
+                JOURNALS.get(storeHandle),
+              )
+            : listStoreAnnotations(core, storeHandle),
       };
     case "undo": {
       const changed = !atBaseline && undoStore(core, storeHandle);

@@ -78,3 +78,39 @@ test("undo after mixed form and status edits preserves imported thread #2367", a
   await verify();
   await evidence(p, 2367);
 });
+
+for (const formEdit of [false, true]) {
+  test(`undo preserves reply before status after tab switch (form: ${formEdit}) #2374`, async ({
+    page: p,
+  }, info) => {
+    await openFile(p, await thread(p, info), true);
+    if (formEdit) await p.locator('[data-field-name="agree_terms"]').check();
+    await comments(p);
+    const status = p.locator("[data-action=set-status]");
+    const replies = p.locator(".review-reply");
+    await expect(status).toHaveValue("accepted");
+    await p.locator(".reply-input").fill("QA Second");
+    await button(p, "Reply").click();
+    await expect(replies).toHaveCount(2);
+    await status.selectOption("completed");
+    await expect(status).toHaveValue("completed");
+    await button(p, "+ Tab").click();
+    await expect(p.locator(".empty-state")).toBeVisible();
+    await p.locator(".tab-bar [role=tab]").first().click();
+    await expect(status).toHaveValue("completed");
+    await expect(replies).toHaveCount(2);
+    await button(p, "Undo").click();
+    await expect(status).toHaveValue("accepted");
+    await expect(replies).toContainText(["Child QA", "QA Second"]);
+    if (formEdit) await evidence(p, 2374);
+    await button(p, "Undo").click();
+    await expect(replies).toHaveCount(1);
+    await button(p, "Redo").click();
+    await expect(replies).toHaveCount(2);
+    await openFile(p, await save(p, info, "status-undone.pdf"));
+    await comments(p);
+    await expect(status).toHaveValue("accepted");
+    await expect(replies).toContainText(["Child QA", "QA Second"]);
+    if (formEdit) await expect(p.locator('[data-field-name="agree_terms"]')).toBeChecked();
+  });
+}
