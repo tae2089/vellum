@@ -73,6 +73,22 @@ async function boxLook(spec: ControlSpec) {
   };
 }
 
+/** Rows are 20 tall and columns 100 wide, so B2 starts at (100, 20). */
+const GRID = {
+  rowStart: 0,
+  rowEnd: 6,
+  colXs: [0, 100, 200, 300],
+  colWidths: [100, 100, 100, 100],
+  rowYs: [0, 20, 40, 60, 80, 100],
+  rowHeights: [20, 20, 20, 20, 20, 20],
+} as unknown as XlsxGridLayout;
+
+async function boxAt(spec: ControlSpec, layout = GRID) {
+  const box = paint(await sheetWith([spec]), layout).find((o) => o.op === "strokeRect");
+  if (!box) throw new Error("no checkbox was drawn");
+  return { x: box.x, midY: box.y + box.h / 2 };
+}
+
 describe("xlsx form control state (#2636)", () => {
   it.each([
     ["VML", { data: "<x:Checked>2</x:Checked>" }],
@@ -117,5 +133,60 @@ describe("xlsx hidden form controls (#2638)", () => {
     const sheet = await sheetWith([{ style: "visibility:hidden", anchor: "30,0,50,0,31,0,51,0" }]);
     expect(sheet.rows).toBeLessThan(50);
     expect(sheet.cols).toBeLessThan(30);
+  });
+});
+
+describe("xlsx form control placement (#2639)", () => {
+  it("moves the control by its anchor offsets", async () => {
+    const base = await boxAt({});
+    const moved = await boxAt({ anchor: "1,70,1,9,3,0,4,0" });
+    expect(moved.x - base.x).toBe(70);
+    expect(moved.midY - base.midY).toBe(9);
+  });
+
+  it("keeps an offset inside its column and row", async () => {
+    const base = await boxAt({});
+    const moved = await boxAt({ anchor: "1,900,1,900,3,0,4,0" });
+    expect(moved.x - base.x).toBe(100);
+    expect(moved.midY - base.midY).toBe(20);
+  });
+
+  it("measures the column offset from the right edge on a right-to-left sheet", async () => {
+    const rtl = { ...GRID, colXs: [300, 200, 100, 0] } as XlsxGridLayout;
+    const base = await boxAt({ anchor: "1,0,1,0,2,50,4,0" }, rtl);
+    const moved = await boxAt({ anchor: "1,0,1,0,2,80,4,0" }, rtl);
+    expect(moved.x - base.x).toBe(-30);
+  });
+
+  it("stays at its start column when it ends past the last drawn column", async () => {
+    const wide = await boxAt({ anchor: "2,10,1,0,9,0,4,0" });
+    const narrow = await boxAt({ anchor: "2,10,1,0,3,0,4,0" });
+    expect(wide).toEqual(narrow);
+  });
+
+  it.each([
+    ["ClientData", (v: string) => ({ data: `<x:TextVAlign>${v}</x:TextVAlign>` })],
+    [
+      "ctrlProp",
+      (v: string) => ({ prop: `objectType="CheckBox" textVAlign="${v.toLowerCase()}"` }),
+    ],
+  ])("applies the vertical alignment from %s within the control area", async (_source, spec) => {
+    const top = await boxAt(spec("Top"));
+    const center = await boxAt(spec("Center"));
+    const bottom = await boxAt(spec("Bottom"));
+    // Rows 2-4 span y 20..80.
+    expect(center.midY).toBe(50);
+    expect(top.midY).toBeLessThan(40);
+    expect(bottom.midY).toBeGreaterThan(60);
+    expect(top.midY - 20).toBe(80 - bottom.midY);
+  });
+
+  it("aligns to the top when no vertical alignment is given", async () => {
+    expect(await boxAt({})).toEqual(await boxAt({ data: "<x:TextVAlign>Top</x:TextVAlign>" }));
+  });
+
+  it("does not repeat a control on the next page when it ends at the page break", async () => {
+    const nextPage = { ...GRID, rowStart: 4, rowEnd: 10 } as XlsxGridLayout;
+    expect(paint(await sheetWith([{}]), nextPage)).toEqual([]);
   });
 });

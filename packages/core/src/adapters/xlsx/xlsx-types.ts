@@ -179,6 +179,13 @@ export interface XlsxFormControl {
   fromRow: number;
   toCol: number;
   toRow: number;
+  fromColOffPx?: number;
+  fromRowOffPx?: number;
+  /** Without an end offset the control covers its whole last column or row. */
+  toColOffPx?: number;
+  toRowOffPx?: number;
+  /** Position of the glyph and label within the control area; top when absent. */
+  vAlign?: "center" | "bottom";
 }
 
 export interface XlsxDxfStyle
