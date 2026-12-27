@@ -24,6 +24,8 @@ export interface EmailHtmlOptions {
 
 export interface SanitizedEmailHtml {
   text: string;
+  /** Zero-based indexes of `<pre>` lines within `text` (#2501). */
+  monospaceLines: number[];
   truncated: boolean;
   steps: number;
 }
@@ -114,8 +116,8 @@ function consumeTextRun(
   }
   if (st.visibility.hidden) return i;
   const rawText = html.slice(start, i);
-  const normalized = st.inPre ? rawText.replace(/\r\n/g, "\n") : rawText;
-  builder.emitText(decodeHtmlEntities(normalized, step), st.inPre);
+  const text = decodeHtmlEntities(rawText, step);
+  builder.emitText(st.inPre ? text.replace(/\r\n?/g, "\n") : text, st.inPre);
   return i;
 }
 
@@ -196,7 +198,7 @@ export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): San
     : [];
   const builder = new HtmlTextBuilder(options?.maxOutputChars ?? MAX_EMAIL_BODY_CHARS);
   runHtmlPass(html, limit, builder, itemCounts, step);
-  return { text: builder.finish(), truncated: html.length > maxInput || builder.truncated, steps };
+  return { ...builder.finish(), truncated: html.length > maxInput || builder.truncated, steps };
 }
 
 /**

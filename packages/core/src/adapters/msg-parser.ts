@@ -207,24 +207,25 @@ function resolveMsgBodyText(
   ansiCharset: string,
   warnings: Set<string>,
   customStripHtml?: (html: string) => string,
-): string {
+): Pick<ParsedEmail, "bodyText" | "monospaceLines"> {
   const plainBody = top.props.get("1000") ?? "";
-  if (plainBody) return plainBody;
+  if (plainBody) return { bodyText: plainBody };
   const htmlStr =
     top.props.get("1013") ||
     (top.htmlBinary
       ? decodeBytesWithCharset(top.htmlBinary, detectMsgHtmlCharset(top.htmlBinary, ansiCharset))
       : "");
   if (htmlStr) {
-    if (customStripHtml) return customStripHtml(htmlStr);
+    if (customStripHtml) return { bodyText: customStripHtml(htmlStr) };
     const sanitized = sanitizeEmailHtml(htmlStr);
     if (sanitized.truncated) warnings.add(EMAIL_WARNINGS.htmlTruncated);
-    return sanitized.text;
+    const { text, monospaceLines } = sanitized;
+    return { bodyText: text, ...(monospaceLines.length > 0 ? { monospaceLines } : {}) };
   }
   if (top.hasRtfCompressed) {
-    return "[Compressed RTF body is not supported; please view in Outlook.]";
+    return { bodyText: "[Compressed RTF body is not supported; please view in Outlook.]" };
   }
-  return "";
+  return { bodyText: "" };
 }
 
 function resolveMsgSender(props: ReadonlyMap<string, string>): string {
@@ -259,7 +260,7 @@ export function parseMsgBytes(
     const top = readTopLevelProps(doc, ansiCharset, warnings);
     const { props } = top;
     const from = resolveMsgSender(props);
-    const bodyText = resolveMsgBodyText(top, ansiCharset, warnings, stripHtmlToText);
+    const body = resolveMsgBodyText(top, ansiCharset, warnings, stripHtmlToText);
     const attachments = readAttachments(doc, ansiCharset, warnings);
     const { to, cc, bcc } = readMsgRecipients(
       doc,
@@ -279,7 +280,7 @@ export function parseMsgBytes(
       ...(cc ? { cc } : {}),
       ...(bcc ? { bcc } : {}),
       date: readFiletimeDate(propsRaw),
-      bodyText,
+      ...body,
       attachments,
       ...(warnings.size > 0 ? { warnings: [...warnings] } : {}),
     };

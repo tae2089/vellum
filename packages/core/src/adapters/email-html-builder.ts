@@ -9,12 +9,19 @@ interface ActiveMark {
   written: boolean;
 }
 
+export interface FinishedHtmlText {
+  text: string;
+  /** Zero-based indexes of preformatted lines within `text`. */
+  monospaceLines: number[];
+}
+
 export class HtmlTextBuilder {
   private readonly maxChars: number;
   private out = "";
   private pendingSpace = false;
   private suppressSpace = true;
   private marks: ActiveMark[] = [];
+  private readonly preformattedAt: number[] = [];
   truncated = false;
 
   constructor(maxChars: number) {
@@ -82,7 +89,10 @@ export class HtmlTextBuilder {
         this.suspendMarks();
         this.appendRaw("\n");
       }
-      if (line.trim()) this.writeMarks();
+      if (line.trim()) {
+        this.preformattedAt.push(this.out.length);
+        this.writeMarks();
+      }
       this.appendRaw(line);
     });
   }
@@ -131,8 +141,23 @@ export class HtmlTextBuilder {
     this.suppressSpace = suppressAfter;
   }
 
-  finish(): string {
+  /** Collapses blank line runs and trims, except the indentation of a first preformatted line. */
+  finish(): FinishedHtmlText {
     this.suspendMarks();
-    return this.out.replace(/\n{3,}/g, "\n\n").trim();
+    const lines: string[] = [];
+    const monospaceLines: number[] = [];
+    let offset = 0;
+    let next = 0;
+    for (const line of this.out.split("\n")) {
+      const end = offset + line.length;
+      const first = next;
+      while ((this.preformattedAt[next] ?? Number.POSITIVE_INFINITY) <= end) next += 1;
+      offset = end + 1;
+      const isLeadingBlank = lines.length === 0 && !line.trim();
+      if (isLeadingBlank || (!line && lines[lines.length - 1] === "")) continue;
+      if (next > first) monospaceLines.push(lines.length);
+      lines.push(lines.length === 0 && next === first ? line.trimStart() : line);
+    }
+    return { text: lines.join("\n").trimEnd(), monospaceLines };
   }
 }

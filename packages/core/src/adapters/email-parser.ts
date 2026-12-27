@@ -1,6 +1,7 @@
 import { documentWarnings } from "../document-warnings.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
+import { type EmailBodyPart, joinEmailBodyParts } from "./email-body-parts.js";
 import { applyPlainTextFormat } from "./email-flowed.js";
 import {
   extractBoundary,
@@ -50,16 +51,13 @@ export interface ParsedEmail {
   replyTo?: string;
   date: string;
   bodyText: string;
+  /** Zero-based indexes of `bodyText` lines to draw in a fixed-width font (#2501). */
+  monospaceLines?: readonly number[];
   attachments: ParsedEmailAttachment[];
   warnings?: string[];
 }
 
 const MAX_MIME_DEPTH = 10;
-
-interface EmailBodyPart {
-  text: string;
-  isHtml: boolean;
-}
 
 interface MimeContext {
   attachments: ParsedEmailAttachment[];
@@ -211,7 +209,11 @@ function pushBodyOrAttachment(
     const htmlCharset = charset ?? detectMsgHtmlCharset(decodedBytes, "utf-8");
     const sanitized = sanitizeEmailHtml(decodeBytesWithCharset(decodedBytes, htmlCharset));
     if (sanitized.truncated) context.warnings.add(EMAIL_WARNINGS.htmlTruncated);
-    bodyParts.push({ text: sanitized.text, isHtml: true });
+    bodyParts.push({
+      text: sanitized.text,
+      isHtml: true,
+      monospaceLines: sanitized.monospaceLines,
+    });
   }
 }
 
@@ -278,10 +280,7 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
   const headers = parseHeadersTracked(headerBlock, context);
   const bodyParts: EmailBodyPart[] = [];
   parseMimeNode(headers, bodyBlock, context, bodyParts, 0);
-  const bodyText = bodyParts
-    .map((part) => part.text)
-    .join("\n\n")
-    .trim();
+  const { bodyText, monospaceLines } = joinEmailBodyParts(bodyParts);
 
   const cc = headers.get("cc") ?? "";
   const bcc = headers.get("bcc") ?? "";
@@ -296,6 +295,7 @@ export function parseEmailBytes(bytes: Uint8Array, fileName = "message.eml"): Pa
     ...(replyTo ? { replyTo } : {}),
     date: headers.get("date") ?? "",
     bodyText,
+    ...(monospaceLines.length > 0 ? { monospaceLines } : {}),
     attachments: context.attachments,
     ...(context.warnings.size ? { warnings: [...context.warnings] } : {}),
   };
