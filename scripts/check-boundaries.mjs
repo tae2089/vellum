@@ -169,7 +169,7 @@ const rustSourceFiles = collectSubdirFiles(join(ROOT, "crates"), "src", isRustFi
 const nativeSourceFiles = walkFiles(join(ROOT, "native"), isNativeFile);
 
 for (const file of tsJsSourceFiles) {
-  const stem = basename(file, extname(file)).replace(/\.(test|spec)$/, "");
+  const stem = basename(file, extname(file)).replace(/\.(test|spec|svelte\.d)$/, "");
   if (!kebabCaseRegex.test(stem)) {
     errors.push(`[file-naming-ts] ${rel(file)} — filename stem "${stem}" must be kebab-case`);
   }

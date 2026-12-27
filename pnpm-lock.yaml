@@ -238,6 +238,15 @@ importers:
         specifier: ~6.0.2
         version: 6.0.3
 
+  tests/hosts/svelte:
+    devDependencies:
+      '@vellum/svelte':
+        specifier: workspace:*
+        version: link:../../../packages/svelte
+      svelte:
+        specifier: ^5.40.0
+        version: 5.62.0
+
 packages:
 
   '@angular/common@21.2.28':
