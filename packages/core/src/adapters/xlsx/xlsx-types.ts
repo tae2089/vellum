@@ -33,11 +33,13 @@ export interface XlsxBandStyle {
   borders?: XlsxCellBorders;
 }
 
+export type XlsxUnderline = boolean | "double" | "doubleAccounting";
+
 export interface XlsxTextRun {
   text: string;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
+  underline?: XlsxUnderline;
   strike?: boolean;
   color?: string;
   fontSize?: number;
@@ -56,7 +58,7 @@ export interface XlsxCell {
   hasCachedValue?: boolean;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
+  underline?: XlsxUnderline;
   strike?: boolean;
   wrapText?: boolean;
   fill?: string;

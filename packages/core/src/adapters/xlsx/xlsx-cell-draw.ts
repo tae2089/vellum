@@ -16,6 +16,7 @@ import {
 } from "./xlsx-overlays.js";
 import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
 import type { XlsxCell, XlsxCellBorders, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
+import { drawUnderline } from "./xlsx-underline.js";
 
 /** Draws explicit XLSX cell borders (including double & diagonal) on top of grid lines (#670, #1586). */
 export function drawXlsxCellBorders(
@@ -143,11 +144,7 @@ function drawLineDecoration(
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(0.75, fontSize / 15);
   if (cell.underline) {
-    const uy = ly + fontSize * 0.48;
-    ctx.beginPath();
-    ctx.moveTo(startX, uy);
-    ctx.lineTo(startX + textW, uy);
-    ctx.stroke();
+    drawUnderline(ctx, startX, ly + fontSize * 0.48, textW, cell.underline);
   }
   if (cell.strike) {
     ctx.beginPath();
