@@ -69,8 +69,8 @@ function resolveTwoCellSize(
   return {
     x: Math.min(x, toEdgeX),
     y,
-    width: Math.max(minW, Math.abs(toEdgeX - x)),
-    height: Math.max(minH, endY - y),
+    width: Math.max(anchor.toColOffPx === undefined ? minW : 1, Math.abs(toEdgeX - x)),
+    height: Math.max(anchor.toRowOffPx === undefined ? minH : 1, endY - y),
   };
 }
 

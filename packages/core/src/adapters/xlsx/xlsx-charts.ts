@@ -47,8 +47,14 @@ async function parseSingleChartAnchor(
   if (!chartTag) return {};
   const base = {
     ...geom,
-    toCol: Math.min(XLSX_MAX_COLS - 1, Math.max(geom.fromCol + 2, geom.toCol)),
-    toRow: Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
+    toCol:
+      geom.toColOffPx !== undefined
+        ? geom.toCol
+        : Math.min(XLSX_MAX_COLS - 1, Math.max(geom.fromCol + 2, geom.toCol)),
+    toRow:
+      geom.toRowOffPx !== undefined
+        ? geom.toRow
+        : Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
   };
   const rId = getXmlAttr(chartTag[0], "r:id");
   const chartPath = rId ? drawRels.get(rId) : undefined;
