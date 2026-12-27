@@ -74,6 +74,7 @@ export interface DocxParagraphFrame {
 
 export interface DocxParagraph {
   frame?: DocxParagraphFrame;
+  bidi?: boolean;
   kind: "paragraph";
   runs: DocxRun[];
   headingLevel: number | null;
@@ -145,6 +146,7 @@ export interface DocxTableCell {
 }
 
 export interface DocxTable {
+  bidiVisual?: boolean;
   kind: "table";
   colWidths: number[];
   rows: DocxTableCell[][];

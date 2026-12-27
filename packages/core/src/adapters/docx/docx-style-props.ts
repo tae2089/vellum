@@ -265,6 +265,7 @@ export function parseParaFlowFlags(
 }
 
 export interface ParagraphMeta {
+  bidi?: boolean;
   headingLevel: number | null;
   align: DocxParagraph["align"];
   styleId?: string;
