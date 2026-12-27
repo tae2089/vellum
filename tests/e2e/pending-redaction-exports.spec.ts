@@ -81,11 +81,15 @@ test("replacing a document discards its pending export and any late approval (#1
   await addMarks(viewer);
   await openWarning();
   const previous = await confirm.evaluateHandle((button) => button as HTMLButtonElement);
-  await replaceDocument(viewer, {
-    name: "next.pdf",
-    mimeType: "application/pdf",
-    buffer: buildTextPdf(1),
-  });
+  // The modal makes the file picker inert. A host application can still
+  // replace the document through the public API while approval is pending.
+  await viewer.evaluate(
+    async (el, bytes) => {
+      const file = new File([new Uint8Array(bytes)], "next.pdf", { type: "application/pdf" });
+      await (el as VellumViewerElement).loadDocument(file);
+    },
+    Array.from(buildTextPdf(1)),
+  );
   await expect(viewer.locator(".page-input + span")).toHaveText("/ 1");
   await expect(dialog).toBeHidden();
   await previous.evaluate((button) => button.click());

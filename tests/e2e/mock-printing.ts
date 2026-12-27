@@ -5,6 +5,7 @@ export interface PrintSnapshot {
   title: string;
   pageCount: number;
   sources: string[];
+  renderedPages: number;
 }
 
 /** Intercept native print only. The real iframe, page rendering and title remain intact. */
@@ -19,6 +20,9 @@ export async function mockPrinting(page: Page) {
           title: doc.title,
           pageCount: doc.querySelectorAll(".print-page").length,
           sources: Array.from(images, (img) => img.src),
+          renderedPages: Array.from(images).filter(
+            (img) => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0,
+          ).length,
         };
         window.top?.dispatchEvent(new CustomEvent("test-print", { detail }));
       };

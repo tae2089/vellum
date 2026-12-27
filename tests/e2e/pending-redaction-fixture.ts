@@ -47,8 +47,11 @@ function observeExports(viewer: Locator) {
       log.push(xfdf.includes("<xfdf") ? "xfdf-ready" : "invalid-xfdf");
     });
     window.addEventListener("test-print", (event) => {
-      const { sources } = (event as CustomEvent<PrintSnapshot>).detail;
-      log.push(`print:${sources.filter((src) => src.startsWith("data:image/png")).length}`);
+      const { sources, renderedPages, inFrame } = (event as CustomEvent<PrintSnapshot>).detail;
+      const valid =
+        inFrame &&
+        sources.every((src) => src.startsWith("data:image/png") || src.startsWith("blob:"));
+      log.push(valid ? `print:${renderedPages}` : "invalid-print");
     });
     host.addEventListener("viewer-error", () => log.push("viewer-error"));
 
