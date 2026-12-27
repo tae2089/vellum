@@ -1,5 +1,6 @@
 import { extractNumFmtColor } from "./xlsx-colors.js";
-import { formatExcelDate } from "./xlsx-numfmt-date.js";
+import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
+import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
 import {
   extractSectionAffixText,
@@ -257,19 +258,6 @@ function formatWithCommasAndZeros(
   return fracPart.length > 0 ? `${intOut}.${fracPart}` : intOut;
 }
 
-const DATE_FMT_IDS = new Set([
-  14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51,
-  52, 53, 54, 55, 56, 57, 58,
-]);
-
-function isDateOrTimeFormat(numFmtId: number, stripped: string, rawSection: string): boolean {
-  if (DATE_FMT_IDS.has(numFmtId)) return true;
-  if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
-  if (/aaa|오전\/오후/i.test(stripped)) return true;
-  const noFracSec = stripped.replace(/\.0+/g, "");
-  return /[ymdhs]/i.test(noFracSec) && !/[#0?%e]/i.test(noFracSec);
-}
-
 function formatNumericBody(
   absVal: number,
   section: string,
@@ -339,12 +327,19 @@ export function formatXlsxNumberWithColor(
   const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
   if (!code || numFmtId === undefined) return { text: cleanFloatText(num) };
 
-  const { section, negativeHandledBySection } = pickFormatSection(splitFormatSections(code), num);
+  const { section: mask, negativeHandledBySection } = pickFormatSection(
+    splitFormatSections(code),
+    num,
+  );
+  const section = normalizeLocaleMask(mask);
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
-    return { text: formatExcelDate(num, section, date1904), ...(color ? { color } : {}) };
+    return {
+      text: dbNumber(section, formatExcelDate(num, section, date1904)),
+      ...(color ? { color } : {}),
+    };
   }
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
@@ -352,7 +347,7 @@ export function formatXlsxNumberWithColor(
       ? formatGeneralOrAtSection(section, cleanFloatText(Math.abs(num)), leadingSign)
       : extractSectionAffixText(section)
     : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
-  return { text, ...(color ? { color } : {}) };
+  return { text: dbNumber(section, text), ...(color ? { color } : {}) };
 }
 
 /**
