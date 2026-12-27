@@ -1,7 +1,8 @@
 import type { RenderOptions, TextSpan } from "../../types.js";
+import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
-import { decodeOfficeImageBitmap, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import {
   applyLineDash,
   collectSlideMediaPaths,
@@ -165,15 +166,6 @@ export function buildPptxSlideSpans(
   return { spans, fullText };
 }
 
-async function getBitmap(
-  mediaPath: string,
-  pres: PptxParsedPresentation,
-  cache: Map<string, ImageBitmap | null>,
-): Promise<ImageBitmap | null> {
-  const { bitmap } = await decodeOfficeImageBitmap(mediaPath, pres.media.get(mediaPath), cache);
-  return bitmap;
-}
-
 function withBoxTransform(
   ctx: CanvasRenderingContext2D,
   box: {
@@ -250,6 +242,7 @@ function drawElement(
   el: PptxLayerElement,
   bitmapByPath: Map<string, ImageBitmap | null>,
   fontStack: string,
+  reasons?: Map<string, string>,
 ): void {
   if (el.kind === "textBox") {
     drawTextBox(ctx, el.item, fontStack, bitmapByPath);
@@ -269,6 +262,7 @@ function drawElement(
           el.item.width,
           el.item.height,
           el.item.mediaPath,
+          reasons?.get(el.item.mediaPath),
         );
     });
   } else if (el.kind === "table") {
@@ -288,9 +282,10 @@ function drawLegacySlideOrder(
   slide: PptxSlide,
   bitmapByPath: Map<string, ImageBitmap | null>,
   fontStack: string,
+  reasons?: Map<string, string>,
 ): void {
   for (const img of slide.images)
-    drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack);
+    drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack, reasons);
   for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack);
   for (const ch of slide.charts ?? []) {
     renderOoxmlChartToCanvas(ctx, ch.chart, {
@@ -311,34 +306,34 @@ export async function renderPptxSlideToCanvas(
   options: RenderOptions,
   bitmapCache: Map<string, ImageBitmap | null>,
   fontFamily?: string,
+  onWarning?: (warning: string) => void,
 ): Promise<void> {
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const rotation = options.rotation ?? 0;
-  const swapped = rotation === 90 || rotation === 270;
-  const cssW = Math.max(
-    1,
-    Math.round((swapped ? pres.slideHeightPt : pres.slideWidthPt) * options.scale),
+  const renderSize = applyCanvasRenderSize(
+    canvas,
+    resolveCanvasRenderSize(
+      pres.slideWidthPt,
+      pres.slideHeightPt,
+      options.scale,
+      dpr,
+      rotation,
+      "PPTX",
+    ),
   );
-  const cssH = Math.max(
-    1,
-    Math.round((swapped ? pres.slideWidthPt : pres.slideHeightPt) * options.scale),
-  );
-  canvas.style.width = `${cssW}px`;
-  canvas.style.height = `${cssH}px`;
-  canvas.width = Math.max(1, Math.round(cssW * dpr));
-  canvas.height = Math.max(1, Math.round(cssH * dpr));
+  if (renderSize.warning) onWarning?.(renderSize.warning);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const bitmapByPath = new Map<string, ImageBitmap | null>();
-  await Promise.all(
-    collectSlideMediaPaths(slide).map(async (path) => {
-      bitmapByPath.set(path, await getBitmap(path, pres, bitmapCache));
-    }),
+  const batch = await decodeOfficeImagesBatch(
+    collectSlideMediaPaths(slide),
+    (path) => pres.media.get(path),
+    bitmapCache,
   );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
+  for (const w of batch.warnings) onWarning?.(w);
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
 
   ctx.save();
@@ -346,14 +341,14 @@ export async function renderPptxSlideToCanvas(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(options.scale * dpr, options.scale * dpr);
+  ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-pres.slideWidthPt / 2, -pres.slideHeightPt / 2);
-  drawSlideBackground(ctx, slide, pres, bitmapByPath);
+  drawSlideBackground(ctx, slide, pres, batch.bitmaps);
 
   if (slide.elements?.length) {
-    for (const el of slide.elements) drawElement(ctx, el, bitmapByPath, fontStack);
+    for (const el of slide.elements) drawElement(ctx, el, batch.bitmaps, fontStack, batch.reasons);
   } else {
-    drawLegacySlideOrder(ctx, slide, bitmapByPath, fontStack);
+    drawLegacySlideOrder(ctx, slide, batch.bitmaps, fontStack, batch.reasons);
   }
   ctx.restore();
 }

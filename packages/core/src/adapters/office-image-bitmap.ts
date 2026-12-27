@@ -1,4 +1,12 @@
+import { MAX_RENDER_PIXELS } from "./canvas-limits.js";
 import { OfficeBitmapCache } from "./office-bitmap-cache.js";
+import {
+  computeMediaContentKey,
+  DEFAULT_OFFICE_IMAGE_MAX_CONCURRENT_DECODES,
+  mapWithConcurrency,
+  type OfficeImageBatchResult,
+  validateOfficeImageBeforeDecode,
+} from "./office-image-cache.js";
 
 function isEmfBytes(bytes: Uint8Array): boolean {
   return (
@@ -67,8 +75,6 @@ function sniffRasterMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-const EXT_EXPECTED_MIME_UNUSED = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
-
 /** Detects a browser-renderable image MIME type via magic bytes, returning `null` for EMF/WMF or corrupt data (#1461). */
 export function detectOfficeImageMime(mediaPath: string, bytes: Uint8Array): string | null {
   const lower = mediaPath.toLowerCase();
@@ -76,10 +82,7 @@ export function detectOfficeImageMime(mediaPath: string, bytes: Uint8Array): str
     return null;
   }
   if (lower.endsWith(".svg")) return "image/svg+xml";
-  const sniffed = sniffRasterMime(bytes);
-  if (sniffed) return sniffed;
-  void EXT_EXPECTED_MIME_UNUSED;
-  return null;
+  return sniffRasterMime(bytes);
 }
 
 /** Collects human-readable warnings for missing, EMF/WMF, or corrupt referenced Office media. */
@@ -109,19 +112,72 @@ export function collectUnrenderableMediaWarnings(
   return warnings;
 }
 
-/** Safely decodes an Office image into an `ImageBitmap`, caching failures as `null`. */
-export async function decodeOfficeImageBitmap(
+export interface DecodeOfficeImageOptions {
+  protectedKeys?: ReadonlySet<string>;
+  contentKey?: string;
+}
+
+interface DecodeOutcome {
+  bitmap: ImageBitmap | null;
+  error?: string;
+  reason?: string;
+}
+
+function lookupCachedBitmap(
+  mediaPath: string,
+  contentKey: string | undefined,
+  cache: Map<string, ImageBitmap | null>,
+): DecodeOutcome | null {
+  if (cache instanceof OfficeBitmapCache) {
+    const direct = cache.resolveEntry(mediaPath);
+    if (direct.found) {
+      if (direct.bitmap) {
+        cache.lru.cacheHits += 1;
+        return { bitmap: direct.bitmap };
+      }
+      const reason = cache.getReason(mediaPath);
+      return {
+        bitmap: null,
+        error: `Unrenderable image: ${mediaPath}`,
+        ...(reason ? { reason } : {}),
+      };
+    }
+    if (contentKey) {
+      const shared = cache.findByContentKey(contentKey);
+      if (shared) {
+        cache.lru.registerAlias(mediaPath, shared.canonical);
+        cache.lru.dedupHits += 1;
+        return { bitmap: shared.bitmap };
+      }
+    }
+    return null;
+  }
+  if (!cache.has(mediaPath)) return null;
+  const cached = cache.get(mediaPath) ?? null;
+  return cached ? { bitmap: cached } : { bitmap: null, error: `Unrenderable image: ${mediaPath}` };
+}
+
+function recordDecodeRejection(
+  cache: Map<string, ImageBitmap | null>,
+  mediaPath: string,
+  reason: string,
+  warning: string,
+  cacheNull: boolean,
+): DecodeOutcome {
+  if (cache instanceof OfficeBitmapCache) {
+    cache.lru.capRejections += 1;
+    cache.lru.setReason(mediaPath, reason);
+    cache.lru.recordWarning(warning);
+  }
+  if (cacheNull) cache.set(mediaPath, null);
+  return { bitmap: null, error: warning, reason };
+}
+
+function prepareImageForDecode(
   mediaPath: string,
   raw: Uint8Array | undefined,
   cache: Map<string, ImageBitmap | null>,
-): Promise<{ bitmap: ImageBitmap | null; error?: string }> {
-  if (OfficeBitmapCache.isDisposed(cache)) return { bitmap: null };
-  if (cache.has(mediaPath)) {
-    const cached = cache.get(mediaPath) ?? null;
-    return cached
-      ? { bitmap: cached }
-      : { bitmap: null, error: `Unrenderable image: ${mediaPath}` };
-  }
+): { mime: string; bytes: Uint8Array } | DecodeOutcome {
   if (!raw || typeof createImageBitmap === "undefined") {
     cache.set(mediaPath, null);
     return { bitmap: null, error: `Missing image data: ${mediaPath}` };
@@ -131,20 +187,178 @@ export async function decodeOfficeImageBitmap(
     cache.set(mediaPath, null);
     return { bitmap: null, error: `Unsupported or corrupt image: ${mediaPath}` };
   }
+  const maxPixels =
+    cache instanceof OfficeBitmapCache ? cache.lru.maxTotalPixels : MAX_RENDER_PIXELS;
+  const check = validateOfficeImageBeforeDecode(mediaPath, raw, maxPixels);
+  if (!check.ok) {
+    return recordDecodeRejection(cache, mediaPath, check.reason, check.warning, true);
+  }
+  return { mime, bytes: raw };
+}
+
+/**
+ * Safely validates image header bounds and decodes an Office image into an `ImageBitmap`,
+ * enforcing the per-document LRU pixel budget and byte-content deduplication (#1288, #1611).
+ */
+export async function decodeOfficeImageBitmap(
+  mediaPath: string,
+  raw: Uint8Array | undefined,
+  cache: Map<string, ImageBitmap | null>,
+  options?: DecodeOfficeImageOptions,
+): Promise<DecodeOutcome> {
+  if (OfficeBitmapCache.isDisposed(cache)) return { bitmap: null };
+  const contentKey = options?.contentKey ?? (raw ? computeMediaContentKey(raw) : undefined);
+  const hit = lookupCachedBitmap(mediaPath, contentKey, cache);
+  if (hit) return hit;
+
+  const prep = prepareImageForDecode(mediaPath, raw, cache);
+  if (!("mime" in prep)) return prep;
+
+  const lru = cache instanceof OfficeBitmapCache ? cache.lru : null;
+  lru?.enterDecode();
   try {
-    const copy = new Uint8Array(raw.byteLength);
-    copy.set(raw);
-    const bitmap = await createImageBitmap(new Blob([copy], { type: mime }));
-    return { bitmap: OfficeBitmapCache.store(cache, mediaPath, bitmap) };
+    const copy = new Uint8Array(prep.bytes.byteLength);
+    copy.set(prep.bytes);
+    const bitmap = await createImageBitmap(new Blob([copy], { type: prep.mime }));
+    const stored = OfficeBitmapCache.store(cache, mediaPath, bitmap, {
+      ...(contentKey ? { contentKey } : {}),
+      ...(options?.protectedKeys ? { protectedKeys: options.protectedKeys } : {}),
+    });
+    if (!stored && cache instanceof OfficeBitmapCache) {
+      const reason = cache.getReason(mediaPath) ?? "memory limit";
+      return { bitmap: null, error: `Image memory cap reached: ${mediaPath}`, reason };
+    }
+    return { bitmap: stored };
   } catch (err) {
     const cached = OfficeBitmapCache.store(cache, mediaPath, null);
     if (cached) return { bitmap: cached };
     const msg = err instanceof Error ? err.message : String(err);
     return { bitmap: null, error: `Failed to decode image ${mediaPath}: ${msg}` };
+  } finally {
+    lru?.exitDecode();
   }
 }
 
-/** Draws a dashed placeholder box for an unrenderable or missing Office image. */
+interface PendingImageGroup {
+  canonicalPath: string;
+  contentKey: string | undefined;
+  raw: Uint8Array | undefined;
+  aliases: string[];
+}
+
+interface BatchPlanState {
+  bitmaps: Map<string, ImageBitmap | null>;
+  reasons: Map<string, string>;
+  warnings: Set<string>;
+  protectedKeys: Set<string>;
+  pendingByPath: Map<string, PendingImageGroup>;
+  pendingByContent: Map<string, PendingImageGroup>;
+}
+
+function recordDedupHit(cache: Map<string, ImageBitmap | null>): void {
+  if (cache instanceof OfficeBitmapCache) cache.lru.dedupHits += 1;
+}
+
+function enqueueBatchPath(
+  path: string,
+  getBytes: (mediaPath: string) => Uint8Array | undefined,
+  cache: Map<string, ImageBitmap | null>,
+  state: BatchPlanState,
+): void {
+  if (state.bitmaps.has(path) || state.pendingByPath.has(path)) {
+    recordDedupHit(cache);
+    return;
+  }
+  const raw = getBytes(path);
+  const contentKey = raw ? computeMediaContentKey(raw) : undefined;
+  const hit = lookupCachedBitmap(path, contentKey, cache);
+  if (hit) {
+    state.bitmaps.set(path, hit.bitmap);
+    if (hit.reason) state.reasons.set(path, hit.reason);
+    if (hit.bitmap && cache instanceof OfficeBitmapCache) {
+      state.protectedKeys.add(cache.lru.resolveCanonical(path));
+    }
+    return;
+  }
+  const sameContent = contentKey ? state.pendingByContent.get(contentKey) : undefined;
+  if (sameContent) {
+    sameContent.aliases.push(path);
+    state.pendingByPath.set(path, sameContent);
+    recordDedupHit(cache);
+    return;
+  }
+  const group: PendingImageGroup = { canonicalPath: path, contentKey, raw, aliases: [path] };
+  state.pendingByPath.set(path, group);
+  if (contentKey) state.pendingByContent.set(contentKey, group);
+  state.protectedKeys.add(path);
+}
+
+function planImageBatch(
+  mediaPaths: readonly string[],
+  getBytes: (mediaPath: string) => Uint8Array | undefined,
+  cache: Map<string, ImageBitmap | null>,
+) {
+  const state: BatchPlanState = {
+    bitmaps: new Map(),
+    reasons: new Map(),
+    warnings: new Set(),
+    protectedKeys: new Set(),
+    pendingByPath: new Map(),
+    pendingByContent: new Map(),
+  };
+  for (const path of mediaPaths) enqueueBatchPath(path, getBytes, cache, state);
+  return {
+    bitmaps: state.bitmaps,
+    reasons: state.reasons,
+    warnings: state.warnings,
+    pending: [...new Set(state.pendingByPath.values())],
+    protectedKeys: state.protectedKeys,
+  };
+}
+
+/**
+ * Decodes all image references on a single Office page with:
+ * 1. Repeated-path and identical-byte deduplication (decode once, share bitmap)
+ * 2. Pre-decode header size validation (#1288)
+ * 3. Bounded concurrent decoding (`maxConcurrentDecodes`, default 4) (#1611)
+ * 4. Page-scoped LRU protection so images needed on the current page aren't evicted mid-render.
+ */
+export async function decodeOfficeImagesBatch(
+  mediaPaths: readonly string[],
+  getBytes: (mediaPath: string) => Uint8Array | undefined,
+  cache: Map<string, ImageBitmap | null>,
+): Promise<OfficeImageBatchResult> {
+  if (OfficeBitmapCache.isDisposed(cache) || mediaPaths.length === 0) {
+    return { bitmaps: new Map(), reasons: new Map(), warnings: [] };
+  }
+  const plan = planImageBatch(mediaPaths, getBytes, cache);
+  const limit =
+    cache instanceof OfficeBitmapCache
+      ? cache.lru.maxConcurrentDecodes
+      : DEFAULT_OFFICE_IMAGE_MAX_CONCURRENT_DECODES;
+
+  await mapWithConcurrency(plan.pending, limit, async (group) => {
+    const res = await decodeOfficeImageBitmap(group.canonicalPath, group.raw, cache, {
+      ...(group.contentKey ? { contentKey: group.contentKey } : {}),
+      protectedKeys: plan.protectedKeys,
+    });
+    if (res.error && res.reason) plan.warnings.add(res.error);
+    for (const alias of group.aliases) {
+      plan.bitmaps.set(alias, res.bitmap);
+      if (res.reason) plan.reasons.set(alias, res.reason);
+      if (res.bitmap && cache instanceof OfficeBitmapCache && alias !== group.canonicalPath) {
+        cache.lru.registerAlias(alias, group.canonicalPath);
+      }
+    }
+  });
+
+  if (cache instanceof OfficeBitmapCache) {
+    for (const w of cache.getWarnings()) plan.warnings.add(w);
+  }
+  return { bitmaps: plan.bitmaps, reasons: plan.reasons, warnings: [...plan.warnings] };
+}
+
+/** Draws a dashed placeholder box for an unrenderable, missing, or memory-capped Office image. */
 export function drawMissingImagePlaceholder(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -152,21 +366,24 @@ export function drawMissingImagePlaceholder(
   width: number,
   height: number,
   mediaPath: string,
+  reason?: string,
 ): void {
   const baseName = mediaPath.split("/").pop() || mediaPath;
   ctx.save();
   ctx.fillStyle = "#f1f5f9";
   ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = "#94a3b8";
+  ctx.strokeStyle = reason ? "#d97706" : "#94a3b8";
   ctx.lineWidth = 1;
   if (typeof ctx.setLineDash === "function") ctx.setLineDash([4, 3]);
   ctx.strokeRect(x, y, width, height);
   if (typeof ctx.setLineDash === "function") ctx.setLineDash([]);
-  ctx.fillStyle = "#475569";
+  ctx.fillStyle = reason ? "#92400e" : "#475569";
   ctx.font = "400 10px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const label = `[Image unavailable: ${baseName}]`;
+  const label = reason
+    ? `[Image unavailable (${reason}): ${baseName}]`
+    : `[Image unavailable: ${baseName}]`;
   ctx.fillText(label, x + width / 2, y + height / 2, Math.max(20, width - 8));
   ctx.restore();
 }
