@@ -11,6 +11,7 @@ import {
   resolveCachedAncestorElements,
   type SlideAncestors,
 } from "./pptx-ancestor-cache.js";
+import { readCommentAuthors, readSlideComments } from "./pptx-comments.js";
 import { supportedShape } from "./pptx-extra-presets.js";
 import { collectSlidePathsWithCount, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
@@ -225,6 +226,8 @@ function appendPptxSummaryWarnings(
 }
 
 async function parseSingleSlide(params: {
+  authors: ReadonlyMap<string, string>;
+  size: { width: number; height: number };
   bytes: Uint8Array;
   entries: ZipEntryMeta[];
   path: string;
@@ -288,6 +291,15 @@ async function parseSingleSlide(params: {
     stats: params.stats,
     forceWasmDeck: params.forceWasmDeck,
   });
+  const comments = await readSlideComments(
+    (path) => getCachedZipXml(params.bytes, params.entries, path, params.cache.xml, params.budget),
+    relsXml,
+    rels,
+    params.authors,
+    params.slideIndex,
+    params.size,
+  );
+  if (comments.length) built.slide.comments = comments;
   return { status: "ok", ...built };
 }
 
@@ -314,6 +326,14 @@ export async function parsePptxArchive(
     budget,
   );
   const presRels = presRelsXml ? parsePptxRels(presRelsXml, "ppt") : new Map<string, string>();
+  const authors = await readCommentAuthors(
+    bytes,
+    entries,
+    budget,
+    cache.xml,
+    presRelsXml,
+    presRels,
+  );
   const { slidePaths, duplicateCount } = collectSlidePathsWithCount(presXml, presRels, entries);
   const slides: PptxSlide[] = [];
   const visibleIndexByPath = new Map<string, number>();
@@ -324,6 +344,8 @@ export async function parsePptxArchive(
   for (let rawIdx = 0; rawIdx < slidePaths.length; rawIdx++) {
     const path = slidePaths[rawIdx] ?? "";
     const result = await parseSingleSlide({
+      authors,
+      size,
       bytes,
       entries,
       path,
