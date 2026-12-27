@@ -90,15 +90,12 @@ function toRoman(num: number): string {
 }
 
 function toAlpha(num: number): string {
-  if (!Number.isFinite(num) || num <= 0 || num > 1_000_000) return String(num);
-  let n = Math.trunc(num);
-  let out = "";
-  while (n > 0) {
-    n -= 1;
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26);
-  }
-  return out;
+  const index = Math.trunc(num) - 1;
+  if (!Number.isFinite(num) || index < 0 || num > 1_000_000) return String(num);
+  const letter = String.fromCharCode(65 + (index % 26));
+  // OOXML repeats the same letter, not an Excel-style column name.
+  const count = Math.min(Math.floor(index / 26) + 1, DOCX_MAX_LIST_MARKER_LENGTH);
+  return letter.repeat(count);
 }
 
 function toKoreanSino(num: number): string {

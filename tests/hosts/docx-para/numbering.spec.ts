@@ -1,0 +1,31 @@
+import { expect, test } from "@playwright/test";
+import { captureTable } from "../docx-table-fixture";
+import {
+  definition,
+  instance,
+  item,
+  level,
+  openNumbering,
+  readTextPaint,
+  recordTextPaint,
+} from "./paint-fixture";
+
+test("DOCX paints repeated letters after Z #2808", async ({ page }, info) => {
+  const groups = ["lowerLetter", "upperLetter"].map((format, i) => {
+    const id = i + 1;
+    return {
+      numbering: definition(id, level(0, format, "%1.", 25)) + instance(id),
+      body: [1, 2, 3, 4].map((n) => item(id, 0, `${format} item ${n}`)).join(""),
+    };
+  });
+  await recordTextPaint(page);
+  await openNumbering(
+    page,
+    groups.map((group) => group.numbering).join(""),
+    groups.map((group) => group.body).join(""),
+  );
+  const paint = await readTextPaint(page);
+  const markers = paint.map(({ text }) => text).filter((text) => /^[a-z]+\.$/i.test(text));
+  expect(markers.slice(0, 8)).toEqual(["y.", "z.", "aa.", "bb.", "Y.", "Z.", "AA.", "BB."]);
+  await captureTable(page, info, 2808);
+});
