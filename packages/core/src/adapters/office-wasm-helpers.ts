@@ -34,6 +34,7 @@ import {
   pickCellStyleProps,
 } from "./xlsx/xlsx-cols.js";
 import { formatXlsxNumber, type XlsxParsedStyles } from "./xlsx/xlsx-format.js";
+import { collectMergeCapWarnings, filterAndCapSheetMerges } from "./xlsx/xlsx-merge-caps.js";
 import type {
   XlsxCell,
   XlsxColHiddenRange,
@@ -103,16 +104,32 @@ function mapWasmXlsxCells(
       ...(rc.formula ? { formula: rc.formula } : {}),
       ...pickCellStyleProps(style),
     };
+    // Hidden-column cells still count toward the sheet/workbook cell cap (#1392).
+    usedCells += 1;
     if (isColHidden(colMeta.hiddenCols, colMeta.hiddenRanges, cell.col)) {
       hiddenCells.set(`${cell.row}:${cell.col}`, cell);
       continue;
     }
     cells.set(`${cell.row}:${cell.col}`, cell);
-    usedCells += 1;
     maxRow = Math.max(maxRow, cell.row);
     maxCol = Math.max(maxCol, cell.col);
   }
   return { cells, hiddenCells, maxRow, maxCol, usedCells };
+}
+
+function resolveWasmSheetMerges(
+  name: string,
+  raw: import("../worker/office-wasm-bridge.js").WasmXlsxStreamSheet,
+): { merges: XlsxMergeRange[]; warnings: string[] } {
+  const filtered = filterAndCapSheetMerges(raw.merges);
+  return {
+    merges: filtered.merges,
+    warnings: collectMergeCapWarnings(
+      name,
+      (raw.omittedMergeCount ?? 0) + filtered.omittedMergeCount,
+      (raw.overlappingMergeCount ?? 0) + filtered.overlappingMergeCount,
+    ),
+  };
 }
 
 export function tryParseXlsxSheetWithWasm(
@@ -140,12 +157,7 @@ export function tryParseXlsxSheetWithWasm(
 
   const raw = routed.data;
   const mapped = mapWasmXlsxCells(raw.cells, styles, date1904, colMeta);
-  const merges: XlsxMergeRange[] = raw.merges.map((m) => ({
-    startRow: m.startRow,
-    startCol: m.startCol,
-    endRow: m.endRow,
-    endCol: m.endCol,
-  }));
+  const { merges, warnings: mergeWarnings } = resolveWasmSheetMerges(name, raw);
   let { maxRow, maxCol } = mapped;
   for (const m of merges) {
     maxRow = Math.max(maxRow, m.endRow);
@@ -158,7 +170,7 @@ export function tryParseXlsxSheetWithWasm(
   return {
     usedCells: mapped.usedCells,
     omittedCells: raw.omittedCellCount,
-    warnings: collectCfWarnings(name, conditionalRules),
+    warnings: [...mergeWarnings, ...collectCfWarnings(name, conditionalRules)],
     sheet: {
       name,
       rows: Math.max(1, maxRow + 1),

@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { consumeXlsxLayoutWork, mergeColHiddenRanges, type XlsxLayoutBudget } from "./xlsx-caps.js";
+import { computeMaxAnchorRow, filterAnchorsForSheetBounds } from "./xlsx-drawings.js";
 import type {
   XlsxBandStyle,
   XlsxCell,
@@ -309,17 +310,39 @@ export function attachDrawnObjectsToSheet(
   warnings: string[],
   expandBounds: (s: XlsxSheet, items: ReadonlyArray<{ toRow: number; toCol: number }>) => void,
 ): void {
-  if (drawn.charts.length > 0) {
-    sheet.charts = drawn.charts;
-    expandBounds(sheet, drawn.charts);
+  const maxAllowedRow = computeMaxAnchorRow(sheet);
+  const charts = filterAnchorsForSheetBounds(
+    sheet.name,
+    drawn.charts,
+    "chart",
+    maxAllowedRow,
+    warnings,
+  );
+  const images = filterAnchorsForSheetBounds(
+    sheet.name,
+    drawn.images,
+    "image",
+    maxAllowedRow,
+    warnings,
+  );
+  const shapes = filterAnchorsForSheetBounds(
+    sheet.name,
+    drawn.shapes,
+    "shape",
+    maxAllowedRow,
+    warnings,
+  );
+  if (charts.length > 0) {
+    sheet.charts = charts;
+    expandBounds(sheet, charts);
   }
-  if (drawn.images.length > 0) {
-    sheet.images = drawn.images;
-    expandBounds(sheet, drawn.images);
+  if (images.length > 0) {
+    sheet.images = images;
+    expandBounds(sheet, images);
   }
-  if (drawn.shapes.length > 0) {
-    sheet.shapes = drawn.shapes;
-    expandBounds(sheet, drawn.shapes);
+  if (shapes.length > 0) {
+    sheet.shapes = shapes;
+    expandBounds(sheet, shapes);
   }
   warnings.push(...drawn.warnings);
 }

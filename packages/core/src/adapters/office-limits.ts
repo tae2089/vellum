@@ -6,6 +6,16 @@ export const XLSX_MAX_SHEETS = 256;
 export const XLSX_MAX_TOTAL_CELLS = 200_000;
 export const XLSX_MAX_MERGES_PER_SHEET = 20_000;
 export const XLSX_MAX_MERGE_SPAN_CELLS = 50_000;
+/** Per-sheet cap on total effective merged cell span (after deduplication and single-span capping, #1392). */
+export const XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET = 200_000;
+/** Maximum XLSX number format code length per Excel specification (#1388). */
+export const XLSX_MAX_NUMFMT_LENGTH = 255;
+/** Maximum integer placeholder digit count per format section (#1388). */
+export const XLSX_MAX_NUMFMT_INT_DIGITS = 30;
+/** Maximum fractional placeholder digit count per format section (#1388). */
+export const XLSX_MAX_NUMFMT_FRAC_DIGITS = 30;
+/** Maximum extra blank pages added by drawing/image/chart anchors beyond content (#1391). */
+export const XLSX_MAX_ANCHOR_EMPTY_PAGES = 10;
 
 export const DOCX_MAX_GRID_SPAN = 64;
 export const DOCX_MAX_TABLE_COLS = 64;
