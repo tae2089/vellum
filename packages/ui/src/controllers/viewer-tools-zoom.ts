@@ -12,7 +12,19 @@ const readers = new WeakMap<ViewportRenderController, AbortController>();
 
 // A delayed initial metadata read must still deliver attachments after a merge.
 const obsoleteLayers = new WeakSet<AbortController>();
-export function invalidateInitialLayers(renderer: ViewportRenderController) {
+export async function mergeViewerDocument(
+  source: DocumentSource,
+  getEngine: () => VellumEngine,
+  renderer: ViewportRenderController,
+  patch: (meta: Record<string, unknown>) => void,
+) {
+  const engine = getEngine();
+  const doc = await engine.mergeDocument(source);
+  if (!doc.mergedLayers || engine !== getEngine() || engine.getState().document !== doc) return;
+  patch({
+    pdfLayers: doc.mergedLayers.pdfLayers,
+    pdfLayerLimitExceeded: !!doc.mergedLayers.pdfLayerLimitExceeded,
+  });
   const reader = readers.get(renderer);
   if (reader) obsoleteLayers.add(reader);
 }

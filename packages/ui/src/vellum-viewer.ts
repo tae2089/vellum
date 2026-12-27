@@ -62,7 +62,7 @@ import {
   attachViewerSignaturePolicy,
   syncViewerSignaturePolicy,
 } from "./controllers/viewer-signature-policy.js";
-import { invalidateInitialLayers } from "./controllers/viewer-tools-zoom.js";
+import { mergeViewerDocument } from "./controllers/viewer-tools-zoom.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
 import { ViewerApi } from "./generated/viewer-api.js";
@@ -236,15 +236,9 @@ export class VellumViewerElement extends ViewerApi {
   protected implExtractPages = (pageIndices: number[]) => this.engine.extractPages(pageIndices);
   /** On failure, emits viewer-error once and rejects with the original error. */
   protected implMergeDocument = (source: DocumentSource) =>
-    this.runPageMutation(async () => {
-      const engine = this.engine;
-      const doc = await engine.mergeDocument(source);
-      if (doc.mergedLayers && engine === this.engine && engine.getState().document === doc) {
-        invalidateInitialLayers(this.renderer);
-        this.pdfLayers = doc.mergedLayers.pdfLayers;
-        this.pdfLayerLimitExceeded = !!doc.mergedLayers.pdfLayerLimitExceeded;
-      }
-    });
+    this.runPageMutation(() =>
+      mergeViewerDocument(source, () => this.engine, this.renderer, this.patch),
+    );
   protected implApplyRedactions = (): Promise<RedactionResult> =>
     applyViewerRedactions(
       this.annotations,
