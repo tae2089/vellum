@@ -1,3 +1,4 @@
+import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
@@ -12,6 +13,27 @@ import type {
 const EMU_PER_PT = 12700;
 const DEFAULT_SLIDE_W_PT = 720;
 const DEFAULT_SLIDE_H_PT = 405;
+
+export const PPTX_MAX_SLIDES = 512;
+export const PPTX_MAX_TABLE_CELLS = 10_000;
+
+export interface CollectSlidePathsOptions {
+  maxSlides?: number;
+  onDuplicate?: (target: string, rId: string | null) => void;
+}
+
+/** Clamps a PPTX table colSpan/rowSpan to remaining columns/rows from `index` (#1389). */
+export function clampPptxTableSpan(
+  rawSpan: number | undefined,
+  index: number,
+  total: number,
+): number {
+  const remaining = Math.max(1, total - Math.max(0, index));
+  if (rawSpan === undefined || !Number.isFinite(rawSpan)) return 1;
+  const intSpan = Math.trunc(rawSpan);
+  if (intSpan <= 1) return 1;
+  return Math.min(intSpan, remaining);
+}
 
 export function emuToPt(raw: string | null, fallback = 0): number {
   if (!raw) return fallback;
@@ -43,22 +65,75 @@ export function parseSlideSize(presXml: string): { width: number; height: number
   };
 }
 
+function assertSlideLimit(count: number, maxSlides: number): void {
+  if (count > maxSlides) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `PPTX slide count (${count}) exceeds safety limit (${maxSlides}).`,
+      { details: { slideCount: count, limit: maxSlides } },
+    );
+  }
+}
+
+function normalizeSlideTargetKey(target: string): string {
+  const cleaned = target.replace(/\\/g, "/").replace(/^\/+/, "");
+  return normalizeZipPath("", cleaned).toLowerCase();
+}
+
 export function collectSlidePaths(
   presXml: string,
   presRels: Map<string, string>,
   entries: ZipEntryMeta[],
+  options?: CollectSlidePathsOptions,
 ): string[] {
+  const maxSlides = options?.maxSlides ?? PPTX_MAX_SLIDES;
   const paths: string[] = [];
+  const seen = new Set<string>();
   for (const sldId of matchTagBlocks(presXml, "p:sldId")) {
     const rId = getXmlAttr(sldId.header, "r:id");
     const target = rId ? presRels.get(rId) : undefined;
-    if (target) paths.push(target);
+    if (!target) continue;
+    const key = normalizeSlideTargetKey(target);
+    if (seen.has(key)) {
+      options?.onDuplicate?.(target, rId);
+      continue;
+    }
+    assertSlideLimit(paths.length + 1, maxSlides);
+    seen.add(key);
+    paths.push(target);
   }
   if (paths.length > 0) return paths;
-  return entries
+  const fallback = entries
     .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name))
     .map((entry) => entry.name)
     .sort();
+  for (const name of fallback) {
+    const key = normalizeSlideTargetKey(name);
+    if (seen.has(key)) {
+      options?.onDuplicate?.(name, null);
+      continue;
+    }
+    assertSlideLimit(paths.length + 1, maxSlides);
+    seen.add(key);
+    paths.push(name);
+  }
+  return paths;
+}
+
+export function collectSlidePathsWithCount(
+  presXml: string,
+  presRels: Map<string, string>,
+  entries: ZipEntryMeta[],
+  maxSlides = PPTX_MAX_SLIDES,
+): { slidePaths: string[]; duplicateCount: number } {
+  let duplicateCount = 0;
+  const slidePaths = collectSlidePaths(presXml, presRels, entries, {
+    maxSlides,
+    onDuplicate: () => {
+      duplicateCount += 1;
+    },
+  });
+  return { slidePaths, duplicateCount };
 }
 
 function parseCellText(tcBody: string): string {
@@ -209,6 +284,47 @@ function parseTableCellMeta(header: string, body: string, theme?: PptxThemeColor
   };
 }
 
+function assertTableCellLimit(count: number): void {
+  if (count > PPTX_MAX_TABLE_CELLS) {
+    throw new VellumError(
+      "DOCUMENT_OPEN_FAILED",
+      `PPTX table cell count (${count}) exceeds safety limit (${PPTX_MAX_TABLE_CELLS}).`,
+      { details: { cellCount: count, limit: PPTX_MAX_TABLE_CELLS } },
+    );
+  }
+}
+
+function clampSingleCellSpans(
+  cell: PptxTableCell,
+  r: number,
+  c: number,
+  rowCount: number,
+  colCount: number,
+): void {
+  if (cell.colSpan !== undefined) {
+    const clamped = clampPptxTableSpan(cell.colSpan, c, colCount);
+    if (clamped > 1) cell.colSpan = clamped;
+    else delete cell.colSpan;
+  }
+  if (cell.rowSpan !== undefined) {
+    const clamped = clampPptxTableSpan(cell.rowSpan, r, rowCount);
+    if (clamped > 1) cell.rowSpan = clamped;
+    else delete cell.rowSpan;
+  }
+}
+
+function clampTableCellSpans(cellsMatrix: PptxTableCell[][], colCount: number): void {
+  const rowCount = cellsMatrix.length;
+  for (let r = 0; r < rowCount; r++) {
+    const row = cellsMatrix[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c];
+      if (cell) clampSingleCellSpans(cell, r, c, rowCount, colCount);
+    }
+  }
+}
+
 export function parseGraphicTable(
   frameXml: string,
   box: { x: number; y: number; width: number; height: number },
@@ -222,23 +338,33 @@ export function parseGraphicTable(
   const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
   const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
-  const colWidths = grid
-    ? matchTagBlocks(grid.body, "a:gridCol").map((c) => emuToPt(getXmlAttr(c.header, "w"), 0))
-    : [];
+  const gridCols = grid ? matchTagBlocks(grid.body, "a:gridCol") : [];
+  assertTableCellLimit(gridCols.length);
+  const colWidths = gridCols.map((c) => emuToPt(getXmlAttr(c.header, "w"), 0));
+  const trBlocks = matchTagBlocks(tbl.body, "a:tr");
+  assertTableCellLimit(trBlocks.length);
   const rows: string[][] = [];
   const cellsMatrix: PptxTableCell[][] = [];
   const rowHeights: number[] = [];
-  for (const tr of matchTagBlocks(tbl.body, "a:tr")) {
+  let totalParsedCells = 0;
+  for (const tr of trBlocks) {
     rowHeights.push(emuToPt(getXmlAttr(tr.header, "h"), 0));
-    const parsedCells = matchTagBlocks(tr.body, "a:tc").map((tc) =>
-      parseTableCellMeta(tc.header, tc.body, theme),
-    );
+    const tcBlocks = matchTagBlocks(tr.body, "a:tc");
+    totalParsedCells += tcBlocks.length;
+    assertTableCellLimit(totalParsedCells);
+    const parsedCells = tcBlocks.map((tc) => parseTableCellMeta(tc.header, tc.body, theme));
     if (parsedCells.length > 0) {
       rows.push(parsedCells.map((c) => c.text));
       cellsMatrix.push(parsedCells);
     }
   }
   if (rows.length === 0) return null;
+  let colCount = Math.max(1, colWidths.length);
+  for (const row of rows) {
+    if (row.length > colCount) colCount = row.length;
+  }
+  assertTableCellLimit(rows.length * colCount);
+  clampTableCellSpans(cellsMatrix, colCount);
   return {
     ...box,
     rows,

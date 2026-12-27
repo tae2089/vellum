@@ -274,7 +274,12 @@ export async function summarizePptxSpeakerNotes(
   );
   if (presRes.error || presRelsRes.error) return buildUnverifiedPptxSummary();
   const presRels = presRelsRes.text ? parsePresentationRels(presRelsRes.text) : new Map();
-  const slidePaths = collectSlidePaths(presRes.text ?? "", presRels, entries);
+  let slidePaths: string[];
+  try {
+    slidePaths = collectSlidePaths(presRes.text ?? "", presRels, entries);
+  } catch {
+    return buildUnverifiedPptxSummary();
+  }
   const linkedNotesLower = new Set<string>();
   const counts = {
     totalSlideCount: slidePaths.length,

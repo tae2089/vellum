@@ -1,4 +1,9 @@
-import { formatNumValue } from "./docx-numbering-fmt.js";
+import {
+  clampNumberingText,
+  DOCX_MAX_LIST_MARKER_LENGTH,
+  DOCX_MAX_LVL_TEXT_LENGTH,
+  formatNumValue,
+} from "./docx-numbering-fmt.js";
 import type { DocxStyleDef } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
@@ -6,6 +11,7 @@ export interface DocxNumLevel {
   ilvl: number;
   numFmt: string;
   lvlText: string;
+  lvlTextTruncated?: boolean;
   start: number;
   abstractNumId?: string;
   hasStartOverride?: boolean;
@@ -13,7 +19,12 @@ export interface DocxNumLevel {
 }
 
 export type DocxNumberingMap = Map<string, DocxNumLevel>;
-export { formatNumValue };
+export {
+  clampNumberingText,
+  DOCX_MAX_LIST_MARKER_LENGTH,
+  DOCX_MAX_LVL_TEXT_LENGTH,
+  formatNumValue,
+};
 
 function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const ilvlRaw = Number.parseInt(getXmlAttr(header, "w:ilvl") ?? "0", 10);
@@ -36,10 +47,14 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
     10,
   );
   const indentLeft = Number.isFinite(leftRaw) && leftRaw >= 0 ? leftRaw / 20 : undefined;
+  const unclippedText = rawText ?? defaultLvlText;
+  const lvlText = clampNumberingText(unclippedText, DOCX_MAX_LVL_TEXT_LENGTH);
+  const lvlTextTruncated = lvlText.length < unclippedText.length;
   return {
     ilvl,
     numFmt,
-    lvlText: rawText ?? defaultLvlText,
+    lvlText,
+    ...(lvlTextTruncated ? { lvlTextTruncated: true } : {}),
     start,
     ...(indentLeft !== undefined ? { indentLeft } : {}),
   };
@@ -181,6 +196,12 @@ function extractNumPr(
   return { numId, ilvl: Number.isFinite(parsedIlvl) && parsedIlvl >= 0 ? parsedIlvl : 0 };
 }
 
+function pushTruncatedMarkerWarning(warnings: string[] | undefined, truncated: boolean): void {
+  if (!truncated || !warnings) return;
+  const msg = `DOCX list marker truncated to ${DOCX_MAX_LIST_MARKER_LENGTH} characters.`;
+  if (!warnings.includes(msg)) warnings.push(msg);
+}
+
 /** Resolves the rendered list marker for a paragraph using per-list partitioned state (#1659). */
 export function resolveDocxListMarker(
   pPr: string,
@@ -196,7 +217,13 @@ export function resolveDocxListMarker(
   if (!lvl) return "•";
   if (lvl.numFmt === "none") return undefined;
   if (lvl.numFmt === "bullet") {
-    return isPrintableBullet(lvl.lvlText) ? lvl.lvlText : "•";
+    if (!isPrintableBullet(lvl.lvlText)) return "•";
+    const clipped = clampNumberingText(lvl.lvlText, DOCX_MAX_LIST_MARKER_LENGTH);
+    pushTruncatedMarkerWarning(
+      warnings,
+      Boolean(lvl.lvlTextTruncated) || clipped.length < lvl.lvlText.length,
+    );
+    return clipped;
   }
 
   const listMap = getOrCreateLevelMap(state.byList, ref.numId);
@@ -213,7 +240,8 @@ export function resolveDocxListMarker(
   primaryMap.set(ref.ilvl, current);
   listMap.set(ref.ilvl, current);
 
-  return lvl.lvlText.replace(/%([1-9])/g, (_m, digit: string) => {
+  const template = clampNumberingText(lvl.lvlText, DOCX_MAX_LVL_TEXT_LENGTH);
+  const expanded = template.replace(/%([1-9])/g, (_m, digit: string) => {
     const targetLvl = Number.parseInt(digit, 10) - 1;
     const def = numbering.get(`${ref.numId}:${targetLvl}`) ?? {
       ilvl: targetLvl,
@@ -228,6 +256,14 @@ export function resolveDocxListMarker(
     const val = tAbsMap?.get(targetLvl) ?? listMap.get(targetLvl) ?? def.start;
     return formatNumValue(val, def.numFmt, warnings);
   });
+  const finalMarker = clampNumberingText(expanded, DOCX_MAX_LIST_MARKER_LENGTH);
+  pushTruncatedMarkerWarning(
+    warnings,
+    Boolean(lvl.lvlTextTruncated) ||
+      template.length < lvl.lvlText.length ||
+      finalMarker.length < expanded.length,
+  );
+  return finalMarker;
 }
 
 /** Resolves effective list left indent from numbering level definitions (#1466). */

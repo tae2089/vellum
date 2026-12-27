@@ -12,7 +12,7 @@ import {
   type ZipEntryMeta,
   type ZipReadBudget,
 } from "../office-zip.js";
-import { collectSlidePaths, findEntry, parseSlideSize } from "./pptx-helpers.js";
+import { collectSlidePathsWithCount, findEntry, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
 import { collectPlaceholderBoxes, type PlaceholderBoxMap, walkShapeTree } from "./pptx-shapes.js";
 import { buildPptxTextStyleCascade } from "./pptx-text-styles.js";
@@ -341,7 +341,7 @@ export async function parsePptxArchive(
     budget,
   );
   const presRels = presRelsXml ? parsePptxRels(presRelsXml, "ppt") : new Map<string, string>();
-  const slidePaths = collectSlidePaths(presXml, presRels, entries);
+  const { slidePaths, duplicateCount } = collectSlidePathsWithCount(presXml, presRels, entries);
   const xmlCache = new Map<string, string>();
   const slides: PptxSlide[] = [];
   const visibleIndexByPath = new Map<string, number>();
@@ -387,6 +387,7 @@ export async function parsePptxArchive(
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
   warnings.push(...chartWarnings);
   if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
+  if (duplicateCount > 0) warnings.push(`Skipped ${duplicateCount} duplicate slide reference(s).`);
   return {
     title,
     slideWidthPt: size.width,
