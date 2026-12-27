@@ -278,6 +278,8 @@ export function parseShapeFillStroke(
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
   strokeColor?: string;
+  strokeGradient?: PptxGradientFill;
+  doubleStroke?: boolean;
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
@@ -296,13 +298,7 @@ export function parseShapeFillStroke(
   const ln = matchTagBlocks(spPr, "a:ln")[0];
   const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
   const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
-  const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
   const styleRefs = parsePStyleRefs(spXml, theme);
-  const strokeColor =
-    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
-    (hasExplicitLnNoFill ? undefined : styleRefs.strokeColor);
-  const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
-  const dashStyle = parseDashStyle(ln?.body);
   return {
     ...resolveShapeFillProps(
       spPrBody,
@@ -312,8 +308,7 @@ export function parseShapeFillStroke(
       styleRefs.fillColor,
       groupFill,
     ),
-    ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
-    ...(dashStyle ? { dashStyle } : {}),
+    ...shapeStroke(ln, theme, styleRefs.strokeColor),
     ...(shapeType ? { shapeType } : {}),
     ...presetAdjustments(prstBlock?.body),
     ...(customGeom ? { customGeom } : {}),
@@ -334,4 +329,27 @@ export function presetAdjustments(xml?: string) {
       adjustments[name] = Math.max(0, Number(value[1]) / 100000);
   }
   return Object.keys(adjustments).length ? { adjustments } : {};
+}
+
+function shapeStroke(
+  ln: ReturnType<typeof matchTagBlocks>[number] | undefined,
+  theme: PptxThemeColors,
+  fallback?: string,
+) {
+  const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
+
+  const strokeGradient = ln && !hasExplicitLnNoFill ? parseGradientFill(ln.body, theme) : null;
+  const doubleStroke = ln && getXmlAttr(ln.header, "cmpd") === "dbl";
+  const strokeColor =
+    strokeGradient?.stops[0]?.color ??
+    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
+    (hasExplicitLnNoFill ? undefined : fallback);
+  const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
+  const dashStyle = parseDashStyle(ln?.body);
+  return {
+    ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
+    ...(strokeGradient ? { strokeGradient } : {}),
+    ...(doubleStroke ? { doubleStroke: true } : {}),
+    ...(dashStyle ? { dashStyle } : {}),
+  };
 }
