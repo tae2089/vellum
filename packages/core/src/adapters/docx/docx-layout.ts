@@ -1,4 +1,5 @@
 import type { OutlineItem } from "../../types.js";
+import { resolveBookmarks } from "./docx-bookmarks.js";
 import { ColumnBalance, columnGeometry } from "./docx-columns.js";
 import {
   applyPageVerticalAlign,
@@ -387,5 +388,6 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }
