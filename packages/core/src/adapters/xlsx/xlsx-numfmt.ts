@@ -205,7 +205,8 @@ function formatWithCommasAndZeros(
   minIntZeros: number,
 ): string {
   const [rawInt, rawFrac] = roundDecimalHalfUp(absVal, maxDecimals);
-  const paddedInt = rawInt.length < minIntZeros ? rawInt.padStart(minIntZeros, "0") : rawInt;
+  // `#` and `?` show no digit for an integer part of zero, so `#.##` turns 0.47 into `.47`.
+  const paddedInt = rawInt === "0" && minIntZeros === 0 ? "" : rawInt.padStart(minIntZeros, "0");
   const intOut = useCommas ? paddedInt.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : paddedInt;
   if (maxDecimals === 0 || rawFrac === "") return intOut;
   let fracPart = rawFrac;
@@ -246,9 +247,6 @@ function formatNumericBody(
   // Each `%` scales by 100; the sign itself is a literal kept in place by the affixes.
   const percentScale = 100 ** (stripped.split("%").length - 1);
   const scaled = (absVal * percentScale) / 1000 ** scaleCommas;
-  if (scaled === 0 && !stripped.includes("0")) {
-    return `${leadingSign}${prefix}${cleanSuffix}`;
-  }
   const body = formatWithCommasAndZeros(
     scaled,
     maxDigits,
