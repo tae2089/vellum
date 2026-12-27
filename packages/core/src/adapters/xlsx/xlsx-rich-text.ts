@@ -15,6 +15,7 @@ import { resolveContrastingTextColor } from "./xlsx-overlays.js";
 import { stripPhoneticRuns } from "./xlsx-phonetic.js";
 import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxCellRawType, XlsxTextRun } from "./xlsx-types.js";
+import { drawUnderline, parseUnderline } from "./xlsx-underline.js";
 
 /** Decodes OOXML `_xHHHH_` escape sequences and normalizes CRLF/CR to LF (#1459). */
 export function unescapeOoxmlHex(text: string): string {
@@ -40,11 +41,12 @@ function parseRunProps(
   const szTag = matchTagBlocks(rPrBody, "sz")[0];
   const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
   const colorTag = matchTagBlocks(rPrBody, "color")[0];
+  const underline = parseUnderline(rPrBody);
   const color = colorTag ? resolveColorTag(colorTag.header, themeSlots, indexedColors) : undefined;
   return {
     ...(hasEnabledRunFlag(rPrBody, "b") ? { bold: true } : {}),
     ...(hasEnabledRunFlag(rPrBody, "i") ? { italic: true } : {}),
-    ...(hasEnabledRunFlag(rPrBody, "u") ? { underline: true } : {}),
+    ...(underline !== undefined ? { underline } : {}),
     ...(hasEnabledRunFlag(rPrBody, "strike") ? { strike: true } : {}),
     ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
     ...(color ? { color } : {}),
@@ -72,7 +74,7 @@ export function parseXlsxRichRuns(
     if (
       props.bold ||
       props.italic ||
-      props.underline ||
+      props.underline !== undefined ||
       props.strike ||
       props.color ||
       props.fontSize
@@ -139,17 +141,14 @@ function drawRichRunDecoration(
   size: number,
   color: string,
 ): void {
-  const underline = run.underline ?? Boolean(cell.underline);
+  const underline = run.underline ?? cell.underline;
   const strike = run.strike ?? Boolean(cell.strike);
   if (!underline && !strike) return;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(0.8, size * 0.08);
   if (underline) {
-    ctx.beginPath();
-    ctx.moveTo(x, ly + size * 0.45);
-    ctx.lineTo(x + w, ly + size * 0.45);
-    ctx.stroke();
+    drawUnderline(ctx, x, ly + size * 0.45, w, underline);
   }
   if (strike) {
     ctx.beginPath();

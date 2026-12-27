@@ -4,6 +4,7 @@ import { customElement, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import { closeFromButton } from "../controllers/workspace-close.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
+import { fitLoadedPane, observeWorkspaceWidth } from "../controllers/workspace-layout.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceReset, type WorkspaceResetOptions } from "../controllers/workspace-reset.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
@@ -86,9 +87,10 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     (name) => this.getViewerElement(name),
     this.tabSources,
   );
-
+  private layoutObserver?: ResizeObserver;
   connectedCallback(): void {
     super.connectedCallback();
+    this.layoutObserver = observeWorkspaceWidth(this);
     // Existing children will restore their documents in their own connectedCallback.
     // Flush pending host changes before those loads snapshot the viewer options.
     if (this.hasUpdated && this.isUpdatePending) this.performUpdate();
@@ -102,6 +104,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     this.closeLifetime = new AbortController();
     this.primary.preserveOnDisconnect();
     this.secondary.preserveOnDisconnect();
+    this.layoutObserver?.disconnect();
     super.disconnectedCallback();
   }
   protected implHasUnsavedChanges(): boolean {
@@ -159,7 +162,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       const tab = this.ws.getTab(nextTabId);
       const viewer = this.getViewerElement("primary");
       if (!tab || !viewer || !current()) return;
-      await this.primary.restore(viewer, null, tab, nextTabId, this.tabSources, current, true);
+      const sources = this.tabSources;
+      await this.primary.restore(viewer, null, tab, nextTabId, sources, current, true, this.theme);
     });
   }
   protected implAddTab(title?: string, src = ""): WorkspaceTab {
@@ -271,6 +275,8 @@ export class VellumWorkspaceElement extends WorkspaceApi {
   private onPrimaryLoad(event: Event): void {
     if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
       return;
+    const viewer = event.currentTarget as VellumViewerElement;
+    if (this.ws.updateFileTitle(viewer.getLastLoadedSource())) this.requestUpdate();
     this.tabSources.delete(this.ws.activeTabId);
     this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
@@ -298,11 +304,15 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
     const primaryLoad = (event: Event) => {
-      if (session === this.session) this.onPrimaryLoad(event);
+      if (session !== this.session) return;
+      this.onPrimaryLoad(event);
+      fitLoadedPane(event.currentTarget as VellumViewerElement);
     };
     const secondaryLoad = (event: Event) => {
-      if (session === this.session && secondaryTab)
-        this.secondary.onLoad(event.currentTarget as VellumViewerElement, secondaryTab.id);
+      if (session !== this.session || !secondaryTab) return;
+      const pane = event.currentTarget as VellumViewerElement;
+      this.secondary.onLoad(pane, secondaryTab.id);
+      fitLoadedPane(pane);
     };
     const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;

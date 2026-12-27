@@ -1,7 +1,7 @@
 import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
-
 import { type DownloadState, downloadState, restoreDownloadState } from "./document-io.js";
+import { captureView, restoreView } from "./workspace-view.js";
 
 export type WorkspaceProblem = "save" | "capture-annotations" | "restore-annotations" | "source";
 type ReportProblem = (reason: WorkspaceProblem) => void;
@@ -15,6 +15,7 @@ export interface WorkspaceTabSnapshot {
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
   password?: string;
+  view?: ReturnType<typeof captureView>;
   currentPage?: number;
   zoom?: number;
   rotation?: Rotation;
@@ -109,7 +110,12 @@ export async function captureTabSnapshot(
   const engine = viewer.getEngine?.();
   const state = engine?.getState();
   const viewport = state?.loaded
-    ? { currentPage: state.currentPage, zoom: state.zoom, rotation: state.rotation }
+    ? {
+        view: captureView(viewer),
+        currentPage: state.currentPage,
+        zoom: state.zoom,
+        rotation: state.rotation,
+      }
     : {};
   const password = viewer.getLastLoadedOptions?.()?.password;
   const readAnnotations = async () =>
@@ -251,7 +257,7 @@ export async function restorePaneDocument(
     return false;
   }
   onStart?.(source, mirrored, !mirrored && !!saved?.modified);
-  return loadPaneSource(viewer, source, saved, isCurrent, report);
+  return loadPaneSource(viewer, source, saved, isCurrent, report, mirrored);
 }
 
 async function loadPaneSource(
@@ -259,7 +265,8 @@ async function loadPaneSource(
   source: DocumentSource,
   saved: WorkspaceTabSnapshot | undefined,
   isCurrent: () => boolean,
-  report?: ReportProblem,
+  report: ReportProblem | undefined,
+  mirrored: boolean,
 ): Promise<boolean> {
   if (saved?.source) {
     const opts = saved.password !== undefined ? { password: saved.password } : undefined;
@@ -274,6 +281,7 @@ async function loadPaneSource(
   const canRestore = paneDocumentGuard(viewer, isCurrent, source);
   if (!canRestore()) return false;
   if (!saved?.source) return true;
+  if (!mirrored) restoreView(viewer, saved.view);
   restoreTabViewport(viewer, saved);
   // A snapshot without a captured edit state (e.g. a source-only tab)
   // cannot authoritatively delete annotations from the loaded document.

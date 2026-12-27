@@ -208,7 +208,7 @@ function parseWorksheet(
     ...(colMeta.widthRanges.length > 0 ? { colWidthRanges: colMeta.widthRanges } : {}),
     ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
     ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
-    ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
+    ...(styles.dxfs?.length ? { dxfs: styles.dxfs, date1904 } : {}),
     ...(budget.omittedCells > 0
       ? { truncatedCells: true, omittedCellCount: budget.omittedCells }
       : {}),
@@ -314,7 +314,7 @@ async function loadWorkbookSheets(
     attachDrawnObjectsToSheet(parsed.sheet, drawn, warnings, expandSheetBoundsForAnchors);
     sheets.push(parsed.sheet);
   }
-  resolveWorkbookHyperlinkTargets(sheets);
+  resolveWorkbookHyperlinkTargets(sheets, wbXml);
   return sheets;
 }
 

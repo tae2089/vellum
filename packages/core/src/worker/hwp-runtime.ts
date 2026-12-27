@@ -1,4 +1,5 @@
 import { buildOfficeSearchRegex, findPageTextMatches } from "../adapters/office-adapter.js";
+import { registerHwpWidths } from "../adapters/office-search-widths.js";
 import { type AssetIntegrityMap, verifiedAsset } from "../asset-integrity.js";
 import { VellumError } from "../errors.js";
 import type {
@@ -173,7 +174,7 @@ export function parseRhwpTextLayout(
     const text = run.text ?? "";
     if (!text) continue;
     const h = Math.max(1, toNumber(run.h, 12));
-    spans.push({
+    const span = {
       text,
       rect: {
         left: toNumber(run.x, 0) / safeW,
@@ -184,7 +185,9 @@ export function parseRhwpTextLayout(
       fontSize: toPositive(run.fontSize, h),
       charStart: cursor,
       charEnd: cursor + text.length,
-    });
+    };
+    registerHwpWidths(span, run.charX);
+    spans.push(span);
     cursor += text.length + 1;
   }
   return spans;

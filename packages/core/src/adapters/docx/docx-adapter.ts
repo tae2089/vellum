@@ -20,8 +20,10 @@ import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
+import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { isZipBuffer } from "../office-zip.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
+import { estimateTextWidth } from "./docx-metrics.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -91,6 +93,16 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         options,
       );
       check();
+      for (const page of pages) {
+        for (const span of page.spans) {
+          const style = page.searchStyles?.get(span.rect);
+          if (style)
+            registerSearchWidths(span.rect, () =>
+              runOffsets(span.text, (ch) => estimateTextWidth(ch, style)),
+            );
+        }
+        page.searchStyles?.clear();
+      }
       let nextFontMap = new Map<string, string>();
       let nextEmbeddedFont: Uint8Array | undefined;
       let fontWarnings: string[] | undefined;

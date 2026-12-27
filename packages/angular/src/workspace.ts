@@ -25,8 +25,7 @@ export type * from "./workspace-runtime.js";
   selector: "ng-vellum-workspace",
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  template:
-    '<vellum-workspace #host style="display:block;width:100%;height:100%"></vellum-workspace>',
+  template: "<vellum-workspace #host></vellum-workspace>",
   styles: [":host{display:block;width:100%;height:100%}"],
 })
 export class VellumWorkspace implements OnChanges, OnDestroy, AfterViewInit {

@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { OutlineItem } from "../types.js";
 import { repairExtractedParentFields } from "./pdf-extract-parents.js";
+import { restoreImportedLayers } from "./pdf-import-layers.js";
 import { restoreImportedLinks } from "./pdf-import-links.js";
 import {
   ensureAcroFormInPdf,
@@ -209,6 +210,7 @@ export function extractPdfPages(
     const remapped = remapOutlineForExtractedPages(srcOutlines, pageIndices);
     if (remapped.length > 0) bytes = injectOutlinesIntoPdf(bytes, remapped);
     bytes = restorePageInfo(bytes, sourceForParents);
+    bytes = restoreImportedLayers(bytes, sourceForParents, { selection: pageIndices });
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   } finally {
     if (idxPtr) pdfium._free(idxPtr);

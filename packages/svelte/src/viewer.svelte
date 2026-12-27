@@ -51,4 +51,4 @@ $effect(() => {
   });
 });
 </script>
-<vellum-viewer bind:this={el} style="display:block;width:100%;height:100%"></vellum-viewer>
+<vellum-viewer bind:this={el}></vellum-viewer>

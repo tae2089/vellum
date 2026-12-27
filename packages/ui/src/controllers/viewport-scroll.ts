@@ -1,3 +1,5 @@
+import { pageSlotScrollTop } from "./viewport-dom.js";
+
 export type ScrollPageFallback = (scrollTop: number, clientHeight: number) => number | null;
 
 function findMostVisibleSlotPage(
@@ -65,6 +67,7 @@ export class ViewportScrollSync {
 
   private readonly onScroll = () => {
     if (!this.enabled || !this.viewport || !this.onPageDetected) return;
+    if (this.pendingTargetPage !== null) this.refreshTargetTimeout();
     if (typeof requestAnimationFrame !== "function") {
       this.handleScroll();
       return;
@@ -77,9 +80,28 @@ export class ViewportScrollSync {
   };
   private readonly onScrollEnd = () => {
     this.cancelPendingRaf();
+    const reached = this.reachedExplicitTarget();
     this.clearTargetLock();
-    this.handleScroll();
+    if (!reached) this.handleScroll();
   };
+
+  // A short target may never win the visible-area comparison. Keep it when
+  // the requested scroll completed, including at a clamped document end.
+  private reachedExplicitTarget(): boolean {
+    const viewport = this.viewport;
+    const page = this.pendingTargetPage;
+    if (
+      !viewport ||
+      page === null ||
+      viewport.scrollHeight <= viewport.clientHeight ||
+      viewport.classList?.contains("view-facing")
+    )
+      return false;
+    const slot = viewport.querySelector<HTMLElement>(`.page-slot[data-page="${page - 1}"]`);
+    if (!slot) return false;
+    const limit = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    return Math.abs(Math.min(pageSlotScrollTop(slot), limit) - viewport.scrollTop) <= 1;
+  }
 
   private cancelPendingRaf(): void {
     if (this.rafId !== null && typeof cancelAnimationFrame === "function") {
@@ -95,6 +117,11 @@ export class ViewportScrollSync {
   lockTarget(pageNumber: number): void {
     this.clearTargetLock();
     this.pendingTargetPage = pageNumber;
+    this.refreshTargetTimeout();
+  }
+
+  private refreshTargetTimeout(): void {
+    if (this.targetTimer !== null) clearTimeout(this.targetTimer);
     this.targetTimer = setTimeout(() => {
       this.pendingTargetPage = null;
       this.targetTimer = null;
@@ -152,7 +179,7 @@ export class ViewportScrollSync {
     if (detected === null) return;
     if (this.pendingTargetPage !== null) {
       if (detected !== this.pendingTargetPage) return;
-      this.clearTargetLock();
+      if (this.viewport.classList?.contains("view-facing")) this.clearTargetLock();
     }
     this.onPageDetected(detected);
   }

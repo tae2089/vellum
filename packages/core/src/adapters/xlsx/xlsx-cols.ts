@@ -159,7 +159,7 @@ export function pickCellStyleProps(
     | {
         bold?: boolean;
         italic?: boolean;
-        underline?: boolean;
+        underline?: XlsxCell["underline"];
         strike?: boolean;
         wrapText?: boolean;
         fill?: string;
@@ -181,7 +181,7 @@ export function pickCellStyleProps(
   return {
     ...(style.bold ? { bold: true } : {}),
     ...(style.italic ? { italic: true } : {}),
-    ...(style.underline ? { underline: true } : {}),
+    ...(style.underline ? { underline: style.underline } : {}),
     ...(style.strike ? { strike: true } : {}),
     ...(style.wrapText ? { wrapText: true } : {}),
     ...(style.fill ? { fill: style.fill } : {}),

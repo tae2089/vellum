@@ -14,7 +14,7 @@ export function angular(c) {
  import {Component,Input,Output,EventEmitter,ViewChild,ElementRef,CUSTOM_ELEMENTS_SCHEMA,type OnChanges,type OnDestroy,type AfterViewInit} from "@angular/core";
  import {applyInputs,handle,listen,type Inputs,type ${element},type ${c.name}Events} from "./${path}-runtime.js";
  export type * from "./${path}-runtime.js";
- @Component({selector:"ng-${tag}",standalone:true,schemas:[CUSTOM_ELEMENTS_SCHEMA],template:'<${tag} #host style="display:block;width:100%;height:100%"></${tag}>',styles:[":host{display:block;width:100%;height:100%}"]})
+ @Component({selector:"ng-${tag}",standalone:true,schemas:[CUSTOM_ELEMENTS_SCHEMA],template:'<${tag} #host></${tag}>',styles:[":host{display:block;width:100%;height:100%}"]})
  export class ${component} implements OnChanges,OnDestroy,AfterViewInit{
  @ViewChild("host",{static:true})private host?:ElementRef<${element}>;
  ${Object.keys(c.properties)
