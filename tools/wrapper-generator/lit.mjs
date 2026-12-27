@@ -93,7 +93,8 @@ export function litEntry({ name, module, register = [] }) {
  export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
  export type { VellumViewerElement, ViewerTheme } from "./vellum-viewer.js";`,
   };
-  return `${register.map((path) => `import "./${path}.js";`).join("\n")}
+  return `export {VellumError,getMessages} from "@vellum/core";
+ ${register.map((path) => `import "./${path}.js";`).join("\n")}
  export {Vellum${name}Element} from "./${module}.js";
  export type {${name}Events} from "./generated/${name.toLowerCase()}-api.js";
  ${related[name.toLowerCase()] ?? ""}`;
