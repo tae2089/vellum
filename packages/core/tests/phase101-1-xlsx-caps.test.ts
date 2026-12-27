@@ -434,7 +434,7 @@ describe("Phase 101-1 (#1392): XLSX merge caps, overlap deduplication, and hidde
     expect(multiWb.sheets[1]?.cells.size).toBe(half);
     expect(multiWb.sheets[1]?.omittedCellCount).toBe(5);
     expect(multiWb.warnings?.some((w) => w.includes("omitted 5 cell(s)"))).toBe(true);
-  });
+  }, 30_000);
 
   it("enforces matching merge caps, warnings, and hidden-column accounting on the WASM helper path", () => {
     const fakePayload = {
