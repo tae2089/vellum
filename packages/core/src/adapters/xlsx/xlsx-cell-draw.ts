@@ -290,7 +290,7 @@ function drawSingleCellBg(
   const look = cf?.bgColor
     ? { fill: cf.bgColor }
     : (cell ?? resolveXlsxBandStyle(sheet, r, c) ?? {});
-  fillXlsxCellBackground(ctx, rect, look.fill, look.gradientFill);
+  fillXlsxCellBackground(ctx, rect, look);
   if (cf?.dataBar && cf.dataBar.ratio > 0) {
     ctx.fillStyle = cf.dataBar.color;
     ctx.fillRect(rect.x + 2, rect.y + 3, (rect.w - 4) * cf.dataBar.ratio, Math.max(4, rect.h - 6));

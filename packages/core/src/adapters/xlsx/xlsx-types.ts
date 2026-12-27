@@ -27,6 +27,13 @@ export interface XlsxGradientFill {
   stops: Array<{ position: number; color: string }>;
 }
 
+export interface XlsxPatternFill {
+  /** Lower-cased `ST_PatternType`, never `none` or `solid`. */
+  type: string;
+  fg: string;
+  bg: string;
+}
+
 export interface XlsxCellComment {
   author: string;
   text: string;
@@ -35,6 +42,7 @@ export interface XlsxCellComment {
 export interface XlsxBandStyle {
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   borders?: XlsxCellBorders;
 }
 
@@ -68,6 +76,7 @@ export interface XlsxCell {
   wrapText?: boolean;
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";

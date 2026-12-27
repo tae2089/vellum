@@ -159,6 +159,7 @@ export function pickCellStyleProps(
         wrapText?: boolean;
         fill?: string;
         gradientFill?: XlsxCell["gradientFill"];
+        patternFill?: XlsxCell["patternFill"];
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
@@ -179,8 +180,6 @@ export function pickCellStyleProps(
     ...(style.underline ? { underline: style.underline } : {}),
     ...(style.strike ? { strike: true } : {}),
     ...(style.wrapText ? { wrapText: true } : {}),
-    ...(style.fill ? { fill: style.fill } : {}),
-    ...(style.gradientFill ? { gradientFill: style.gradientFill } : {}),
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
     ...(style.specialAlign ? { specialAlign: style.specialAlign } : {}),
@@ -190,7 +189,7 @@ export function pickCellStyleProps(
     ...(style.indent ? { indent: style.indent } : {}),
     ...(style.shrinkToFit ? { shrinkToFit: true } : {}),
     ...(style.fontVertAlign ? { fontVertAlign: style.fontVertAlign } : {}),
-    ...(style.borders ? { borders: style.borders } : {}),
+    ...toBandStyle(style),
   };
 }
 
@@ -250,15 +249,12 @@ export function expandSheetBoundsForAnchors(
   }
 }
 
-export function toBandStyle(
-  xf:
-    | { fill?: string; gradientFill?: XlsxCell["gradientFill"]; borders?: XlsxCell["borders"] }
-    | undefined,
-): XlsxBandStyle | undefined {
+export function toBandStyle(xf: XlsxBandStyle | undefined): XlsxBandStyle | undefined {
   if (!xf?.fill && !xf?.gradientFill && !xf?.borders) return undefined;
   return {
     ...(xf.fill ? { fill: xf.fill } : {}),
     ...(xf.gradientFill ? { gradientFill: xf.gradientFill } : {}),
+    ...(xf.patternFill ? { patternFill: xf.patternFill } : {}),
     ...(xf.borders ? { borders: xf.borders } : {}),
   };
 }

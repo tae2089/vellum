@@ -19,6 +19,7 @@ import type {
   XlsxCellBorders,
   XlsxDxfStyle,
   XlsxGradientFill,
+  XlsxPatternFill,
   XlsxTableStyleCatalog,
   XlsxUnderline,
 } from "./xlsx-types.js";
@@ -31,6 +32,7 @@ export interface XlsxStyleInfo {
   wrapText?: boolean;
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
@@ -188,6 +190,7 @@ function buildXfStyle(
     ...parseXfAlignment(xf.body),
     ...(fillEntry?.fill ? { fill: fillEntry.fill } : {}),
     ...(fillEntry?.gradientFill ? { gradientFill: fillEntry.gradientFill } : {}),
+    ...(fillEntry?.patternFill ? { patternFill: fillEntry.patternFill } : {}),
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
   };

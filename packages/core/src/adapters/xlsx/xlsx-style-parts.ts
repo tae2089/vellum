@@ -6,6 +6,7 @@ import type {
   XlsxCellBorders,
   XlsxDxfStyle,
   XlsxGradientFill,
+  XlsxPatternFill,
 } from "./xlsx-types.js";
 import { parseUnderline } from "./xlsx-underline.js";
 
@@ -42,6 +43,7 @@ export function parseFontEntry(
 export interface ParsedFillEntry {
   fill?: string;
   gradientFill?: XlsxGradientFill;
+  patternFill?: XlsxPatternFill;
 }
 
 export function parseFillEntry(
@@ -52,18 +54,22 @@ export function parseFillEntry(
   const pat = matchTagBlocks(body, "patternFill")[0];
   if (pat) {
     const patType = (getXmlAttr(pat.header, "patternType") ?? "").toLowerCase();
-    const fg = resolveColorTag(
-      matchTagBlocks(pat.body, "fgColor")[0]?.header,
-      themeSlots,
-      indexedColors,
-    );
-    const bg = resolveColorTag(
-      matchTagBlocks(pat.body, "bgColor")[0]?.header,
-      themeSlots,
-      indexedColors,
-    );
-    const color = resolvePatternFillColor(patType, fg, bg);
-    return color ? { fill: color } : {};
+    const fgTag = matchTagBlocks(pat.body, "fgColor")[0]?.header;
+    const bgTag = matchTagBlocks(pat.body, "bgColor")[0]?.header;
+    const fg = resolveColorTag(fgTag, themeSlots, indexedColors);
+    const bg = resolveColorTag(bgTag, themeSlots, indexedColors);
+    const solid = !patType || patType === "none" || patType === "solid";
+    // Fill #1 of every workbook is a bare `gray125` that is reserved rather than chosen.
+    const reserved = patType === "gray125" && !fgTag && !bgTag;
+    if (solid || reserved) {
+      const color = resolvePatternFillColor(patType, fg, bg);
+      return color ? { fill: color } : {};
+    }
+    const patternFill = { type: patType, fg: fg ?? "#000000", bg: bg ?? "#ffffff" };
+    return {
+      fill: resolvePatternFillColor(patType, patternFill.fg, patternFill.bg),
+      patternFill,
+    };
   }
   return parseXlsxGradientFill(body, themeSlots, indexedColors) ?? {};
 }

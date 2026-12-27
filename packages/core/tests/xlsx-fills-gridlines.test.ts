@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 import { drawCells } from "./helpers/xlsx-drawing.js";
@@ -72,5 +72,77 @@ describe("XLSX gridline colour", () => {
     const standard = await gridColors(`<sheetView workbookViewId="0"/>`);
     expect(await gridColors(`<sheetView colorId="10"/>`)).toEqual(standard);
     expect(await gridColors(`<sheetView defaultGridColor="0" colorId="64"/>`)).toEqual(standard);
+  });
+});
+
+/** Stands in for the browser canvas and keeps the pixels painted on it. */
+class TileCanvas {
+  pixels: string[][];
+  constructor(width: number, height: number) {
+    this.pixels = Array.from({ length: height }, () => Array<string>(width).fill(""));
+  }
+  getContext() {
+    const pixels = this.pixels;
+    return {
+      fillStyle: "",
+      fillRect(x: number, y: number, w: number, h: number) {
+        for (let r = y; r < y + h; r++)
+          for (let c = x; c < x + w; c++) (pixels[r] as string[])[c] = this.fillStyle;
+      },
+    };
+  }
+}
+
+describe("XLSX pattern fills", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const TYPES = [
+    "gray0625 gray125 lightGray mediumGray darkGray",
+    "darkHorizontal darkVertical darkDown darkUp darkGrid darkTrellis",
+    "lightHorizontal lightVertical lightDown lightUp lightGrid lightTrellis",
+  ].flatMap((line) => line.split(" "));
+
+  async function drawPatterns(fills: string[]) {
+    const stylesXml = `<styleSheet><fonts><font/></fonts>
+      <fills><fill><patternFill patternType="none"/></fill>${fills.map((f) => `<fill>${f}</fill>`).join("")}</fills>
+      <borders><border/></borders>
+      <cellXfs><xf/>${fills.map((_, i) => `<xf fillId="${i + 1}"/>`).join("")}</cellXfs></styleSheet>`;
+    const rows = fills.map((_, i) => `<row r="${i + 1}"><c r="A${i + 1}" s="${i + 1}"/></row>`);
+    const sheet = await openSheet(`<sheetData>${rows.join("")}</sheetData>`, stylesXml);
+    const { fillsAt } = drawCells(sheet);
+    return fills.map((_, i) => fillsAt(i, 0).at(-1));
+  }
+  const tilePixels = (style: unknown) => (style as { tile: TileCanvas }).tile.pixels;
+
+  it("#2804: draws each pattern type as its own two-colour pattern", async () => {
+    vi.stubGlobal("OffscreenCanvas", TileCanvas);
+    const drawn = await drawPatterns(
+      TYPES.map(
+        (t) =>
+          `<patternFill patternType="${t}"><fgColor rgb="FFFF0000"/><bgColor rgb="FFFFFF00"/></patternFill>`,
+      ),
+    );
+    const tiles = drawn.map(tilePixels);
+    for (const tile of tiles)
+      expect([...new Set(tile.flat())].sort()).toEqual(["#ff0000", "#ffff00"]);
+    expect(new Set(tiles.map((tile) => JSON.stringify(tile))).size).toBe(TYPES.length);
+  });
+
+  it("#2804: a pattern without its own colours is black on white", async () => {
+    vi.stubGlobal("OffscreenCanvas", TileCanvas);
+    const drawn = await drawPatterns([
+      `<patternFill patternType="lightGray"/>`,
+      `<patternFill patternType="gray125"><fgColor auto="1"/><bgColor auto="1"/></patternFill>`,
+    ]);
+    for (const style of drawn)
+      expect([...new Set(tilePixels(style).flat())].sort()).toEqual(["#000000", "#ffffff"]);
+  });
+
+  it("#2804: falls back to a blended colour where tiles cannot be painted", async () => {
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    const [style] = await drawPatterns([
+      `<patternFill patternType="mediumGray"><fgColor rgb="FF000000"/><bgColor rgb="FFFFFFFF"/></patternFill>`,
+    ]);
+    expect(style).toBe("#808080");
   });
 });
