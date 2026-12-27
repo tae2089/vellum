@@ -2,11 +2,7 @@ import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
-import {
-  countUniqueHiddenCols,
-  isColInSortedHiddenRanges,
-  mergeColHiddenRanges,
-} from "./xlsx-caps.js";
+import { isColInSortedHiddenRanges } from "./xlsx-caps.js";
 import { MAX_XLSX_CF_FORMULA_CHARS, XLSX_CF_FORMULA_TRUNCATED_WARNING } from "./xlsx-cf-formula.js";
 import { stripPhoneticRuns } from "./xlsx-format.js";
 import { parseSheetMergesWithCaps } from "./xlsx-merge-caps.js";
@@ -16,7 +12,6 @@ import type {
   XlsxCell,
   XlsxCellRawType,
   XlsxColHiddenRange,
-  XlsxColWidthRange,
   XlsxMergeRange,
   XlsxSheet,
 } from "./xlsx-types.js";
@@ -164,6 +159,7 @@ export function pickCellStyleProps(
         wrapText?: boolean;
         fill?: string;
         gradientFill?: XlsxCell["gradientFill"];
+        patternFill?: XlsxCell["patternFill"];
         color?: string;
         fontSize?: number;
         align?: "left" | "center" | "right";
@@ -184,8 +180,6 @@ export function pickCellStyleProps(
     ...(style.underline ? { underline: style.underline } : {}),
     ...(style.strike ? { strike: true } : {}),
     ...(style.wrapText ? { wrapText: true } : {}),
-    ...(style.fill ? { fill: style.fill } : {}),
-    ...(style.gradientFill ? { gradientFill: style.gradientFill } : {}),
     ...(style.color ? { color: style.color } : {}),
     ...(style.fontSize ? { fontSize: style.fontSize } : {}),
     ...(style.specialAlign ? { specialAlign: style.specialAlign } : {}),
@@ -195,7 +189,7 @@ export function pickCellStyleProps(
     ...(style.indent ? { indent: style.indent } : {}),
     ...(style.shrinkToFit ? { shrinkToFit: true } : {}),
     ...(style.fontVertAlign ? { fontVertAlign: style.fontVertAlign } : {}),
-    ...(style.borders ? { borders: style.borders } : {}),
+    ...toBandStyle(style),
   };
 }
 
@@ -255,46 +249,20 @@ export function expandSheetBoundsForAnchors(
   }
 }
 
-function recordColWidthRange(
-  minCol: number,
-  maxCol: number,
-  width: number,
-  widths: Map<number, number>,
-  ranges: XlsxColWidthRange[],
-): void {
-  const px = Math.max(48, Math.min(320, Math.round(width * 7.5)));
-  if (maxCol - minCol <= 64) {
-    for (let i = minCol; i <= maxCol; i++) widths.set(i, px);
-  } else {
-    ranges.push({ minCol, maxCol, width: px });
-  }
-}
-
-function recordHiddenColRange(
-  minCol: number,
-  maxCol: number,
-  hiddenCols: Set<number>,
-  hiddenRanges: XlsxColHiddenRange[],
-): number {
-  if (maxCol - minCol <= 64) {
-    for (let i = minCol; i <= maxCol; i++) hiddenCols.add(i);
-  } else {
-    hiddenRanges.push({ minCol, maxCol });
-  }
-  return maxCol - minCol + 1;
-}
-
-export function toBandStyle(
-  xf:
-    | { fill?: string; gradientFill?: XlsxCell["gradientFill"]; borders?: XlsxCell["borders"] }
-    | undefined,
-): XlsxBandStyle | undefined {
+export function toBandStyle(xf: XlsxBandStyle | undefined): XlsxBandStyle | undefined {
   if (!xf?.fill && !xf?.gradientFill && !xf?.borders) return undefined;
   return {
     ...(xf.fill ? { fill: xf.fill } : {}),
     ...(xf.gradientFill ? { gradientFill: xf.gradientFill } : {}),
+    ...(xf.patternFill ? { patternFill: xf.patternFill } : {}),
     ...(xf.borders ? { borders: xf.borders } : {}),
   };
+}
+
+/** An empty cell the file does not store, looking the way its row or column makes it look (#2782). */
+export function createUnstoredCell(sheet: XlsxSheet, row: number, col: number): XlsxCell {
+  const ref = `${colIndexToLetters(col)}${row + 1}`;
+  return { row, col, ref, value: "", rawType: "s", ...resolveXlsxBandStyle(sheet, row, col) };
 }
 
 /** Resolves row-over-column band style (fill/borders) for missing cells (#1730). */
@@ -313,71 +281,7 @@ export function resolveXlsxBandStyle(
   return undefined;
 }
 
-function recordColBandStyle(
-  min: number,
-  max: number,
-  styleAttr: string | null,
-  xfs: ReadonlyArray<{ fill?: string; borders?: XlsxCell["borders"] }>,
-  colStyles: Map<number, XlsxBandStyle>,
-  colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>,
-): void {
-  const sIdx = Number.parseInt(styleAttr ?? "-1", 10);
-  const band = sIdx >= 0 ? toBandStyle(xfs[sIdx]) : undefined;
-  if (!band) return;
-  if (max - min <= 64) {
-    for (let i = min - 1; i <= max - 1; i++) colStyles.set(i, band);
-  } else {
-    colStyleRanges.push({ minCol: min - 1, maxCol: max - 1, style: band });
-  }
-}
-
-export function parseColMeta(
-  xml: string,
-  xfs: ReadonlyArray<{ fill?: string; borders?: XlsxCell["borders"] }> = [],
-): {
-  widths: Map<number, number>;
-  widthRanges: XlsxColWidthRange[];
-  hiddenCols: Set<number>;
-  hiddenRanges: XlsxColHiddenRange[];
-  hiddenColCount: number;
-  colStyles: Map<number, XlsxBandStyle>;
-  colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>;
-} {
-  const widths = new Map<number, number>();
-  const widthRanges: XlsxColWidthRange[] = [];
-  const hiddenCols = new Set<number>();
-  const hiddenRanges: XlsxColHiddenRange[] = [];
-  const colStyles = new Map<number, XlsxBandStyle>();
-  const colStyleRanges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }> = [];
-  let hiddenColCount = 0;
-
-  for (const col of matchTagBlocks(xml, "col")) {
-    const min = Number.parseInt(getXmlAttr(col.header, "min") ?? "0", 10);
-    const max = Math.min(
-      XLSX_MAX_COLS,
-      Number.parseInt(getXmlAttr(col.header, "max") ?? String(min), 10),
-    );
-    const w = Number.parseFloat(getXmlAttr(col.header, "width") ?? "0");
-    if (min <= 0 || max < min) continue;
-    if (isTruthyXmlAttr(getXmlAttr(col.header, "hidden"))) {
-      recordHiddenColRange(min - 1, max - 1, hiddenCols, hiddenRanges);
-    } else if (w > 0) {
-      recordColWidthRange(min - 1, max - 1, w, widths, widthRanges);
-    }
-    recordColBandStyle(min, max, getXmlAttr(col.header, "style"), xfs, colStyles, colStyleRanges);
-  }
-  const mergedHiddenRanges = mergeColHiddenRanges(hiddenRanges);
-  hiddenColCount = countUniqueHiddenCols(hiddenCols, mergedHiddenRanges);
-  return {
-    widths,
-    widthRanges,
-    hiddenCols,
-    hiddenRanges: mergedHiddenRanges,
-    hiddenColCount,
-    colStyles,
-    colStyleRanges,
-  };
-}
+export { parseColMeta } from "./xlsx-sheet-meta.js";
 
 export function parseSheetMerges(xml: string, name: string) {
   return parseSheetMergesWithCaps(xml, name, matchTagBlocks, getXmlAttr, parseMergeRange);
