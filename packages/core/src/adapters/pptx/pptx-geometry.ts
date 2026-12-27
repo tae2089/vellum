@@ -322,7 +322,7 @@ export function resolveLinearGradientFill(
 /** Draws an image honoring large (`>50%`) and negative `<a:srcRect>` crop/inset values (#1475). */
 export function drawImageWithSrcRect(
   ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap,
+  bmp: ImageBitmap | HTMLCanvasElement | OffscreenCanvas,
   x: number,
   y: number,
   width: number,

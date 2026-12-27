@@ -140,6 +140,7 @@ export interface PptxConnector {
 }
 
 export interface PptxImage {
+  corrections?: import("./pptx-picture-effects.js").PictureEffect[];
   x: number;
   y: number;
   width: number;
