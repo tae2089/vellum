@@ -31,6 +31,8 @@ async function openPdf(page: Page, viewer: Locator, source: string | Buffer) {
           buffer: source,
         },
   );
+  if (typeof source !== "string")
+    await viewer.getByRole("button", { name: "Discard and open" }).click();
   await ready.evaluate(({ loaded }) => loaded);
   await ready.dispose();
   await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();

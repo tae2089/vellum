@@ -13,6 +13,12 @@ export async function replaceDocument(
   }));
   try {
     await viewer.locator("#file-picker").setInputFiles(file);
+    // Replacement scenarios intentionally leave the previous session. Accept
+    // only the file-switch prompt, never another operation's confirmation.
+    const discard = viewer
+      .locator('dialog[data-action="confirm-dialog"] [data-action="confirm"]')
+      .filter({ hasText: /^(Discard and open|버리고 열기)$/ });
+    if (await discard.isVisible()) await discard.click();
     await signal.evaluate(({ loaded }) => loaded);
   } finally {
     await signal.dispose();

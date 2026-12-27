@@ -2,6 +2,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { confirmViewerAction } from "./confirm-viewer-action";
+import { replaceDocument } from "./replace-document";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -48,7 +49,7 @@ test("manipulates PDF pages, reloads saved binary, and round-trips signature pad
   const header = Buffer.from(savedBytes.slice(0, 5)).toString("ascii");
   expect(header).toBe("%PDF-");
 
-  await viewer.locator("#file-picker").setInputFiles({
+  await replaceDocument(viewer, {
     name: "edited.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(savedBytes),
