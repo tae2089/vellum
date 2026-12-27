@@ -16,6 +16,8 @@ export const documentWarnings = {
   ifcEntity: "An IFC entity could not be read completely. Some model data may be missing.",
   emailDepth: "Some email parts were skipped because the MIME nesting limit was exceeded.",
   emailIncomplete: "Some email parts may be missing because the multipart message is incomplete.",
+  imageFirstFrame:
+    "Only the first frame of this animated image is shown. The remaining frames are not displayed.",
   tiffTiles: "Some TIFF tiles are missing or incomplete.",
   tiffPages: "Some TIFF pages may be missing because the page list is incomplete.",
   tiffJpeg: "Some TIFF pages use unsupported JPEG compression.",

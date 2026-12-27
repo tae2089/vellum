@@ -1,4 +1,6 @@
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
+import { hasMultipleImageFrames } from "../image-frames.js";
 import { sniffImageMimeType } from "../image-mime.js";
 import type {
   DocumentAdapter,
@@ -94,6 +96,9 @@ export class ImageDocumentAdapter implements DocumentAdapter {
         },
       ],
       outline: [],
+      ...(hasMultipleImageFrames(source.bytes)
+        ? { warnings: [documentWarnings.imageFirstFrame] }
+        : {}),
     };
     check.commit(
       () => {
