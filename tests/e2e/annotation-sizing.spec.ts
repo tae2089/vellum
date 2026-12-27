@@ -25,3 +25,15 @@ test("multiline edits expand the saved rectangle in one undo step #2258", async 
   await expect(mark).toHaveText(text);
   expect(await mark.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
 });
+test("whitespace errors return focus and allow correction #2259", async ({ page }) => {
+  const v = await edit(page);
+  const input = v.locator("dialog textarea");
+  await input.fill("   ");
+  await v.locator("[data-action=apply-annotation-edit]").press("Enter");
+  await expect(input).toBeFocused();
+  await expect(v.locator("dialog [role=alert]")).toContainText("whitespace");
+  await evidence(page, 2259);
+  await input.fill("Revised");
+  await v.locator("[data-action=apply-annotation-edit]").click();
+  await expect(v.locator(".annot-freetext")).toHaveText("Revised");
+});

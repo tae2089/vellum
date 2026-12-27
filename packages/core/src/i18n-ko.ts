@@ -1,5 +1,6 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
+import { koReview } from "./i18n-annotation.js";
 import { formBuilderKoUi } from "./i18n-form-builder.js";
 import { signerWorkflowKoUi } from "./i18n-signer-workflow.js";
 
@@ -132,6 +133,7 @@ export const koMessages: VellumMessages = {
     saveAnnotationEdit: "변경 적용",
     moveAnnotation: "주석 이동",
     moveAnnotationHint: "끌거나 방향키로 이동합니다. Shift를 누르면 10픽셀씩 이동합니다.",
+    annotationTextRequired: "공백 이외의 문자를 입력해 주세요.",
     annotationEditFailed: "변경을 적용하지 못했습니다. 주석과 권한을 확인해 주세요.",
     deleteAnnotation: "주석 삭제",
     clearAnnotations: "주석 전체 삭제",
@@ -190,11 +192,7 @@ export const koMessages: VellumMessages = {
     algRc4128: "RC4-128 (레거시)",
     comments: "주석",
     allTypes: "모든 유형",
-    allStatuses: "모든 상태",
-    statusAccepted: "승인됨",
-    statusRejected: "반려됨",
-    statusCompleted: "완료됨",
-    statusNone: "미지정",
+    ...koReview,
     replyPlaceholder: "답글 입력...",
     addReply: "답글",
     noAnnotations: "표시할 주석이 없습니다",

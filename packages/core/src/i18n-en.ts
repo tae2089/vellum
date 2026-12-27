@@ -1,5 +1,6 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
+import { enReview } from "./i18n-annotation.js";
 import { formBuilderEnUi } from "./i18n-form-builder.js";
 import { signerWorkflowEnUi } from "./i18n-signer-workflow.js";
 
@@ -133,6 +134,7 @@ export const enMessages: VellumMessages = {
     saveAnnotationEdit: "Apply changes",
     moveAnnotation: "Move annotation",
     moveAnnotationHint: "Drag or use the arrow keys to move. Hold Shift to move 10 pixels.",
+    annotationTextRequired: "Enter text other than whitespace.",
     annotationEditFailed: "Could not apply changes. Check the annotation and your permissions.",
     deleteAnnotation: "Delete Annotation",
     clearAnnotations: "Clear Annotations",
@@ -191,11 +193,7 @@ export const enMessages: VellumMessages = {
     algRc4128: "RC4-128 (Legacy)",
     comments: "Comments",
     allTypes: "All Types",
-    allStatuses: "All Statuses",
-    statusAccepted: "Accepted",
-    statusRejected: "Rejected",
-    statusCompleted: "Completed",
-    statusNone: "None",
+    ...enReview,
     replyPlaceholder: "Write a reply...",
     addReply: "Reply",
     noAnnotations: "No annotations to show",
