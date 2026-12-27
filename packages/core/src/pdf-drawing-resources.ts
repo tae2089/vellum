@@ -12,7 +12,12 @@ import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { PdfTraversal } from "./pdf-traversal.js";
 
 type Objects = ReadonlyMap<number, ParsedIndirectObject>;
-export function resourceNames(dict: string, objects: Objects, work: PdfColorWork) {
+export function drawingResourceDictionary(
+  dict: string,
+  objects: Objects,
+  work: PdfColorWork,
+  key: string,
+) {
   function resolve(text: string, key: string) {
     const value = findPdfEntry(text, key)?.value;
     if (value?.startsWith("<<")) return value;
@@ -30,8 +35,14 @@ export function resourceNames(dict: string, objects: Objects, work: PdfColorWork
     owner = resolve(owner, "Parent");
   }
   const resources = resolve(owner, "Resources");
+  return resolve(resources, key);
+}
+
+export function resourceNames(dict: string, objects: Objects, work: PdfColorWork) {
   const names = new Map<string, number>();
-  for (const entry of pdfDictionaryEntries(resolve(resources, "XObject"))) {
+  for (const entry of pdfDictionaryEntries(
+    drawingResourceDictionary(dict, objects, work, "XObject"),
+  )) {
     work.spend("steps");
     const image = attachmentReference(entry.value, objects);
     if (image) names.set(pdfNameBytes(entry.name), image.objectNumber);

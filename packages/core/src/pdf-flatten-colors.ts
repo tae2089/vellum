@@ -1,5 +1,6 @@
 import { type PdfComplianceReport, validatePdfCompliance } from "./compliance.js";
 import { appendPdfA3Attachments, type PdfA3AttachmentInput } from "./pdf-a3-names.js";
+import type { PdfObjectMap } from "./pdf-attachment-values.js";
 import { imageBackdrops } from "./pdf-backdrop-index.js";
 import {
   buildClassicTrailer,
@@ -9,16 +10,12 @@ import {
 } from "./pdf-classic-xref.js";
 import { PdfColorWork } from "./pdf-color-work.js";
 import { concatBytes } from "./pdf-crypto.js";
-import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibDeflateSync } from "./pdf-flate.js";
-import {
-  collectContentStreamIds,
-  convertStreamOperators,
-  rgbToCmykVals,
-  rgbToGrayVal,
-} from "./pdf-flatten-bg.js";
+import { collectContentStreamIds, convertStreamToCmyk, rgbToCmykVals } from "./pdf-flatten-bg.js";
 import { decodeImagePixelsBounded, tryFlattenImageSmaskBounded } from "./pdf-flatten-image.js";
-import { updateStreamLength } from "./pdf-name-entries.js";
+import { deviceCmyk, deviceGray, deviceRgb, graySpace } from "./pdf-gray-space.js";
+import { grayDrawings } from "./pdf-grayscale.js";
+import { namedPdfFields, rewritePdfEntries, updateStreamLength } from "./pdf-name-entries.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -151,23 +148,49 @@ export function flattenPdfTransparency(pdfBytes: Uint8Array): {
   };
 }
 
-function convertImageColorSpace(
+function convertImageEntry(
+  id: number,
   dict: string,
   streamData: Uint8Array,
   target: "grayscale" | "cmyk",
+  warnings: string[],
   budget: PdfColorWork,
-): { dict: string; streamData: Uint8Array } | null {
-  if (!/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) return null;
-  const dec = decodeImagePixelsBounded(dict, streamData, budget);
-  if (dec?.channels !== 3) return null;
+  objects: PdfObjectMap,
+) {
+  const fields = namedPdfFields(dict);
+  const value = fields.get("ColorSpace") ?? "";
+  const space = graySpace(value, objects, budget);
+  const keep = { dict, streamData, converted: 0 };
+  if (
+    space === deviceGray ||
+    fields.get("ImageMask") === "true" ||
+    (space === deviceCmyk && target === "cmyk")
+  )
+    return keep;
+  // Channel layouts in a /Decode array or color-key mask would no longer match.
+  if (
+    !space ||
+    (target === "cmyk" && space !== deviceRgb) ||
+    fields.has("Decode") ||
+    fields.has("Mask")
+  ) {
+    warnings.push(`Object ${id}: unsupported image color space, decode or mask left unconverted.`);
+    return keep;
+  }
+  const dec = decodeImagePixelsBounded(dict, streamData, budget, space.channels);
+  if (!dec) {
+    warnings.push(`Object ${id}: unsupported image encoding or size left unconverted.`);
+    return keep;
+  }
   const pxCount = dec.width * dec.height;
   const out = new Uint8Array(target === "grayscale" ? pxCount : pxCount * 4);
   for (let i = 0; i < pxCount; i++) {
-    const r = (dec.pixels[i * 3] ?? 0) / 255;
-    const g = (dec.pixels[i * 3 + 1] ?? 0) / 255;
-    const b = (dec.pixels[i * 3 + 2] ?? 0) / 255;
+    const offset = i * dec.channels;
+    const r = dec.pixels[offset] / 255;
+    const g = (dec.pixels[offset + 1] ?? 0) / 255;
+    const b = (dec.pixels[offset + 2] ?? 0) / 255;
     if (target === "grayscale") {
-      out[i] = Math.round(rgbToGrayVal(r, g, b) * 255);
+      out[i] = Math.round(space.gray(r, g, b, (dec.pixels[offset + 3] ?? 0) / 255) * 255);
     } else {
       const [c, m, y, k] = rgbToCmykVals(r, g, b);
       out[i * 4] = Math.round(c * 255);
@@ -176,78 +199,45 @@ function convertImageColorSpace(
       out[i * 4 + 3] = Math.round(k * 255);
     }
   }
-  let outDict = stripBalancedPdfDictEntry(dict, "/DecodeParms").text;
-  outDict = stripBalancedPdfDictEntry(outDict, "/Filter").text;
-  outDict = outDict
-    .replace(
-      /\/ColorSpace\s*\/DeviceRGB\b/,
-      target === "grayscale" ? "/ColorSpace /DeviceGray" : "/ColorSpace /DeviceCMYK",
-    )
-    .replace(/>>\s*$/, " /Filter /FlateDecode >>");
-  return { dict: outDict, streamData: zlibDeflateSync(out) };
+  const name = target === "grayscale" ? "/DeviceGray" : "/DeviceCMYK";
+  const outDict = rewritePdfEntries(
+    dict,
+    ({ key, depth }) =>
+      depth === 1 && ["ColorSpace", "DecodeParms", "Filter"].includes(key) ? "" : undefined,
+    `/ColorSpace ${name} /Filter /FlateDecode`,
+  );
+  return { dict: outDict, streamData: zlibDeflateSync(out), converted: 1 };
 }
 
-function convertContentStreamColor(
+function convertContentToCmyk(
   work: PdfColorWork,
   id: number,
   dict: string,
   streamData: Uint8Array,
-  target: "grayscale" | "cmyk",
   warnings: string[],
-): { dict: string; streamData: Uint8Array; converted: number; unconverted: number } {
+): { dict: string; streamData: Uint8Array; converted: number } {
   const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1]?.trim() ?? "";
   if (filter && filter !== "/FlateDecode") {
     warnings.push(`Object ${id}: stream filter ${filter} left unconverted.`);
-    return { dict, streamData, converted: 0, unconverted: 1 };
+    return { dict, streamData, converted: 0 };
   }
   const text = work.content(streamData, filter === "/FlateDecode");
   if (text === null) {
     warnings.push(`Object ${id}: failed to inflate stream for color conversion.`);
-    return { dict, streamData, converted: 0, unconverted: 1 };
+    return { dict, streamData, converted: 0 };
   }
-  const conv = convertStreamOperators(text, target, work);
-  if (conv.count === 0) return { dict, streamData, converted: 0, unconverted: 0 };
+  const conv = convertStreamToCmyk(text, work);
+  if (conv.count === 0) return { dict, streamData, converted: 0 };
   const encoded = encodeRawLatin1(conv.text);
   return {
     dict,
     streamData: filter === "/FlateDecode" ? zlibDeflateSync(encoded) : encoded,
     converted: conv.count,
-    unconverted: 0,
   };
 }
 
-function convertImageEntry(
-  id: number,
-  dict: string,
-  streamData: Uint8Array,
-  target: "grayscale" | "cmyk",
-  warnings: string[],
-  budget: PdfColorWork,
-): { dict: string; streamData: Uint8Array; converted: number; unconverted: number } {
-  if (/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
-    return { dict, streamData, converted: 0, unconverted: 0 };
-  }
-  if (target === "cmyk" && /\/ColorSpace\s*\/DeviceCMYK\b/.test(dict)) {
-    return { dict, streamData, converted: 0, unconverted: 0 };
-  }
-  if (!/\/ColorSpace\s*\/DeviceRGB\b/.test(dict)) {
-    const cs = /\/ColorSpace\s*(\/[A-Za-z0-9]+|\[[^\]]*\]|\d+\s+\d+\s+R)/.exec(dict)?.[1];
-    warnings.push(`Object ${id}: image color space ${cs ?? "unknown"} left unconverted.`);
-    return { dict, streamData, converted: 0, unconverted: 1 };
-  }
-  const imgRes = convertImageColorSpace(dict, streamData, target, budget);
-  if (imgRes) return { ...imgRes, converted: 1, unconverted: 0 };
-  warnings.push(
-    `Object ${id}: image color space could not be converted (unsupported or exceeds size limit).`,
-  );
-  return { dict, streamData, converted: 0, unconverted: 1 };
-}
-
-/**
- * Converts RGB operators ONLY in page/form content streams (leaving embedded files, fonts, and
- * metadata byte-for-byte untouched) and converts 8-bpc `/DeviceRGB` Image XObjects to Grayscale
- * or CMYK, reporting unconverted ICC/Indexed/shading objects (#759, #825, #1030, #1015).
- */
+/** Rewrites page and Form drawing colors, plus supported image XObjects.
+ * Check warnings for unsupported color spaces, filters and ambiguous shared streams. */
 export function convertPdfColorSpace(
   pdfBytes: Uint8Array,
   target: "grayscale" | "cmyk",
@@ -258,30 +248,31 @@ export function convertPdfColorSpace(
   warnings: string[];
 } {
   let convertedOperatorCount = 0;
-  let unconvertedCount = 0;
+  let gray: ReturnType<typeof grayDrawings> | undefined;
   const warnings: string[] = [];
   let contentStreamIds: Set<number> | null = null;
 
   const work = new PdfColorWork();
   const bytes = rebuildPdfWithTransform(pdfBytes, work, (id, dict, streamData, objMap) => {
-    if (!contentStreamIds) contentStreamIds = collectContentStreamIds(objMap, work);
+    if (target === "grayscale") gray ??= grayDrawings(objMap, work, warnings);
+    else contentStreamIds ??= collectContentStreamIds(objMap, work);
     if (/\/ShadingType\s+\d+\b/.test(dict) && !/\/ColorSpace\s*\/DeviceGray\b/.test(dict)) {
-      unconvertedCount += 1;
       warnings.push(`Object ${id}: shading (gradient) left unconverted.`);
       return { dict, streamData };
     }
     if (!streamData) return { dict, streamData };
     const res = /\/Subtype\s*\/Image\b/.test(dict)
-      ? convertImageEntry(id, dict, streamData, target, warnings, work)
-      : contentStreamIds.has(id)
-        ? convertContentStreamColor(work, id, dict, streamData, target, warnings)
-        : null;
+      ? convertImageEntry(id, dict, streamData, target, warnings, work, objMap)
+      : gray
+        ? gray(id, dict)
+        : contentStreamIds?.has(id)
+          ? convertContentToCmyk(work, id, dict, streamData, warnings)
+          : null;
     if (!res) return { dict, streamData };
     convertedOperatorCount += res.converted;
-    unconvertedCount += res.unconverted;
     return { dict: res.dict, streamData: res.streamData };
   });
-  return { bytes, convertedOperatorCount, unconvertedCount, warnings };
+  return { bytes, convertedOperatorCount, unconvertedCount: warnings.length, warnings };
 }
 
 /**

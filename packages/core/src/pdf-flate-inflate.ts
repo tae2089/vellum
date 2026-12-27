@@ -1,5 +1,6 @@
 // Pure-TS synchronous RFC 1950/1951 zlib/Deflate decoder (stored, fixed, and dynamic Huffman).
 // Supports DecompressionStream-free execution in Node, browsers, and Dedicated Web Workers.
+import { adler32 } from "./pdf-flate.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
 import { inflateZlibWithWasm } from "./worker/binary-wasm-extra.js";
 
@@ -291,15 +292,37 @@ export function zlibInflateSync(
   maxBytes = 16 * 1024 * 1024,
   onFailure?: (decoded: number, exceeded: boolean) => void,
 ): Uint8Array | null {
-  if (data.length < 6) return null;
+  if (!validHeader(data)) return null;
+  return decode(data, maxBytes, onFailure)?.bytes ?? null;
+}
+
+function validHeader(data: Uint8Array) {
+  if (data.length < 6) return false;
   const cmf = data[0] ?? 0;
   const flg = data[1] ?? 0;
-  if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0 || (flg & 0x20) !== 0) return null;
+  return (cmf & 0x0f) === 8 && ((cmf << 8) | flg) % 31 === 0 && (flg & 0x20) === 0;
+}
 
-  if (data.byteLength >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
+/** Inline images have no separate stream /Length. Only accept a complete
+ * zlib stream, returning its exact byte boundary including the checksum. */
+export function zlibInflatePrefix(data: Uint8Array, maxBytes: number) {
+  if (!validHeader(data)) return null;
+  const result = decode(data, maxBytes, undefined, true);
+  if (!result || result.consumed > data.length) return null;
+  const checksum = new DataView(data.buffer, data.byteOffset + result.consumed - 4, 4).getUint32(0);
+  return checksum === adler32(result.bytes) ? result : null;
+}
+
+function decode(
+  data: Uint8Array,
+  maxBytes: number,
+  onFailure?: (decoded: number, exceeded: boolean) => void,
+  requireLength = false,
+) {
+  if (!requireLength && data.byteLength >= DEFAULT_BINARY_WASM_THRESHOLD_BYTES) {
     try {
       const wasmOut = inflateZlibWithWasm(data, maxBytes);
-      if (wasmOut !== null) return wasmOut;
+      if (wasmOut !== null) return { bytes: wasmOut, consumed: data.length };
     } catch {
       // Fall back to pure-TS decoder on WASM trap or memory error.
     }
@@ -316,5 +339,6 @@ export function zlibInflateSync(
       return null;
     }
   }
-  return out.buf.slice(0, out.len);
+  // Huffman table lookups can read ahead by one or more full bytes.
+  return { bytes: out.buf.slice(0, out.len), consumed: br.pos - Math.floor(br.bitCount / 8) + 4 };
 }
