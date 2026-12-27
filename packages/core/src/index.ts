@@ -134,6 +134,7 @@ export {
   type VellumMessages,
   type VellumUiMessages,
 } from "./i18n.js";
+export { createJpegStampCopy } from "./jpeg-stamp-copy.js";
 export {
   calibrateScaleFromReference,
   computeMeasurementValue,

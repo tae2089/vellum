@@ -59,6 +59,8 @@ export const enMessages: VellumMessages = {
     SEARCH_FAILED: "Search failed.",
     COPY_FAILED: "Could not copy all the text in the document. Please try again.",
     ANNOTATION_FAILED: "Failed to process annotation operation.",
+    JPEG_STAMP_COPY_FAILED:
+      "Could not create a JPEG copy for the stamp. The original image was not used as a fallback.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
     PAGE_OPERATION_FAILED: "Failed to complete page operation or save PDF.",
     UNKNOWN: "An unknown error occurred.",

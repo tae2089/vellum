@@ -109,6 +109,16 @@ describe("Document protection messages (#1103)", () => {
     expect(enMessages.ui.genericPrintTitle).toBe("Document");
   });
 
+  it("explains that a failed JPEG stamp copy never substitutes the original image (#1138)", () => {
+    const ko = koMessages.errors.JPEG_STAMP_COPY_FAILED;
+    const en = enMessages.errors.JPEG_STAMP_COPY_FAILED;
+    expect(ko).toMatch(/도장.*JPEG 사본.*만들지 못.*원본 이미지.*대신 사용하지 않/);
+    expect(en).toMatch(
+      /Could not create a JPEG copy.*stamp.*original image.*not used as a fallback/,
+    );
+    for (const message of [ko, en]) expect(placeholders(message)).toBe("");
+  });
+
   it("explains why editing stopped and that the original PDF is unchanged (#1403)", () => {
     const ko = koMessages.errors.PDF_TRAILER_LIMIT_EXCEEDED;
     const en = enMessages.errors.PDF_TRAILER_LIMIT_EXCEEDED;
