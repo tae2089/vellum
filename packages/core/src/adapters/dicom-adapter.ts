@@ -8,14 +8,21 @@ import type {
 import { AdapterLoad } from "./adapter-load.js";
 import { applyDicomLut16WithFallback } from "./binary-wasm-helpers.js";
 import { type DicomFrameDecoderFn, decodeCompressedDicomFrame } from "./dicom-compressed.js";
+import { compositeDicomOverlays, computeDicomDisplaySize } from "./dicom-overlay.js";
 import {
   type DicomImageData,
   isDicomPart10Magic,
   parseDicomPart10,
   parseDicomPart10Async,
+  parseDicomPart10WithSources,
 } from "./dicom-parse.js";
 import { renderDicomFrameRgba } from "./dicom-pixel.js";
 import { type DicomTagEntry, extractDicomMetadataTags } from "./dicom-rle.js";
+import {
+  DICOM_DISPLAY_ONLY_WARNING,
+  type DicomBaseWindow,
+  remapDisplayRgbaWindowLevel,
+} from "./dicom-voi-lut.js";
 
 export { type DicomImageData, isDicomPart10Magic, parseDicomPart10, parseDicomPart10Async };
 
@@ -34,11 +41,16 @@ export function applyDicomWindowLevel(
     | "samplesPerPixel"
     | "photometricInterpretation"
   > &
-    Partial<Pick<DicomImageData, "bitsAllocated" | "planarConfiguration" | "palette">>,
+    Partial<
+      Pick<
+        DicomImageData,
+        "bitsAllocated" | "planarConfiguration" | "palette" | "voiLut" | "voiLutFunction"
+      >
+    >,
   windowCenter: number,
   windowWidth: number,
 ): Uint8ClampedArray {
-  return applyDicomLut16WithFallback(image.rawPixels, image, windowCenter, windowWidth, () =>
+  const renderTs = () =>
     renderDicomFrameRgba(
       image.rawPixels,
       {
@@ -51,11 +63,15 @@ export function applyDicomWindowLevel(
         rescaleSlope: image.rescaleSlope,
         rescaleIntercept: image.rescaleIntercept,
         ...(image.palette ? { palette: image.palette } : {}),
+        ...(image.voiLut ? { voiLut: image.voiLut } : {}),
+        ...(image.voiLutFunction ? { voiLutFunction: image.voiLutFunction } : {}),
       },
       windowCenter,
       windowWidth,
-    ),
-  );
+    );
+  // WASM 16-bit LUT only supports linear Window/Level; bypass for VOI LUT or SIGMOID (#1686).
+  if (image.voiLut || image.voiLutFunction === "SIGMOID") return renderTs();
+  return applyDicomLut16WithFallback(image.rawPixels, image, windowCenter, windowWidth, renderTs);
 }
 
 /** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)` on `frameIndex`. Returns `null` for color images or unparseable functional groups (#489, #679, #1683). */
@@ -103,36 +119,12 @@ export function readDicomHounsfieldUnit(
   return raw * slope + intercept;
 }
 
-function clampLutByte(value: number, low: number, inv: number): number {
-  const mapped = (value - low) * inv;
-  if (mapped <= 0) return 0;
-  if (mapped >= 255) return 255;
-  return Math.round(mapped);
-}
-
-function remapRgbaWindowLevel(
-  source: Uint8ClampedArray,
-  windowCenter: number,
-  windowWidth: number,
-): Uint8ClampedArray {
-  const safeWidth = Math.max(1e-6, windowWidth);
-  const low = windowCenter - safeWidth / 2;
-  const inv = 255 / safeWidth;
-  const out = new Uint8ClampedArray(source.length);
-  for (let i = 0; i < source.length; i += 4) {
-    out[i] = clampLutByte(source[i] ?? 0, low, inv);
-    out[i + 1] = clampLutByte(source[i + 1] ?? 0, low, inv);
-    out[i + 2] = clampLutByte(source[i + 2] ?? 0, low, inv);
-    out[i + 3] = source[i + 3] ?? 255;
-  }
-  return out;
-}
-
 export class DicomDocumentAdapter implements DocumentAdapter {
   readonly id = "dicom";
   private readonly loads = new AdapterLoad();
   private image: DicomImageData | null = null;
   private sourceDecodedRgbaFrames: Uint8ClampedArray[] | null = null;
+  private baseCompressedWindows: DicomBaseWindow[] | null = null;
   private metadataTags: DicomTagEntry[] = [];
   private customFrameDecoder?: DicomFrameDecoderFn;
 
@@ -171,34 +163,70 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     return this.image;
   }
 
+  /**
+   * Adjusts Window Center/Width. For compressed display-only images (`displayOnlyPixels: true`),
+   * re-windows relative to the file's original WC/WW so reapplying the same values leaves pixels
+   * unchanged; clipped/quantized original modality units cannot be recovered (#1635).
+   */
   setWindowLevel(windowCenter: number, windowWidth: number): void {
     if (!this.image) return;
     const safeWidth = Math.max(1e-6, windowWidth);
-    if (this.sourceDecodedRgbaFrames && this.sourceDecodedRgbaFrames.length > 0) {
-      // Apply non-destructive Window/Level ramp to compressed decoded RGBA frames (#1497).
-      const remapped = this.sourceDecodedRgbaFrames.map((frame) =>
-        remapRgbaWindowLevel(frame, windowCenter, safeWidth),
-      );
-      this.image = {
-        ...this.image,
-        windowCenter,
-        windowWidth: safeWidth,
-        decodedRgbaFrames: remapped,
-        rgba: remapped[0] ?? this.image.rgba,
-      };
-      return;
-    }
     const frameTransforms = this.image.frameTransforms?.map((tf) => ({
       ...tf,
       windowCenter,
       windowWidth: safeWidth,
     }));
+    if (this.sourceDecodedRgbaFrames && this.sourceDecodedRgbaFrames.length > 0) {
+      const invert = this.image.photometricInterpretation === "MONOCHROME1";
+      const useSigmoid = this.image.voiLutFunction === "SIGMOID";
+      const remapped = this.sourceDecodedRgbaFrames.map((frame, i) => {
+        const base = this.baseCompressedWindows?.[i] ??
+          this.baseCompressedWindows?.[0] ?? {
+            windowCenter: this.image?.windowCenter ?? 128,
+            windowWidth: this.image?.windowWidth ?? 256,
+          };
+        const windowed = remapDisplayRgbaWindowLevel(
+          frame,
+          base,
+          windowCenter,
+          safeWidth,
+          invert,
+          useSigmoid,
+        );
+        return compositeDicomOverlays(
+          windowed,
+          this.image?.columns ?? 1,
+          this.image?.rows ?? 1,
+          this.image?.overlays,
+        );
+      });
+      const warnings = this.image.warnings.includes(DICOM_DISPLAY_ONLY_WARNING)
+        ? this.image.warnings
+        : [...this.image.warnings, DICOM_DISPLAY_ONLY_WARNING];
+      this.image = {
+        ...this.image,
+        windowCenter,
+        windowWidth: safeWidth,
+        ...(frameTransforms ? { frameTransforms } : {}),
+        decodedRgbaFrames: remapped,
+        rgba: remapped[0] ?? this.image.rgba,
+        warnings,
+      };
+      return;
+    }
+    const { voiLut: _ignoredVoiLut, ...withoutVoiLut } = this.image;
+    const rendered = applyDicomWindowLevel(withoutVoiLut, windowCenter, safeWidth);
     this.image = {
-      ...this.image,
+      ...withoutVoiLut,
       windowCenter,
       windowWidth: safeWidth,
       ...(frameTransforms ? { frameTransforms } : {}),
-      rgba: applyDicomWindowLevel(this.image, windowCenter, safeWidth),
+      rgba: compositeDicomOverlays(
+        rendered,
+        this.image.columns,
+        this.image.rows,
+        this.image.overlays,
+      ),
     };
   }
 
@@ -209,21 +237,28 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const decode = this.customFrameDecoder ?? decodeCompressedDicomFrame;
-    const image = await parseDicomPart10Async(source.bytes, (frame, codec) => {
-      check();
-      return decode(frame, codec);
-    });
+    const { image, rawDecodedRgbaFrames } = await parseDicomPart10WithSources(
+      source.bytes,
+      (frame, codec) => {
+        check();
+        return decode(frame, codec);
+      },
+    );
     check();
     const metadataTags = extractDicomMetadataTags(source.bytes);
     check.commit(() => {
-      this.sourceDecodedRgbaFrames =
-        image.decodedRgbaFrames?.map((f) => new Uint8ClampedArray(f)) ?? null;
+      this.sourceDecodedRgbaFrames = rawDecodedRgbaFrames;
+      this.baseCompressedWindows = rawDecodedRgbaFrames
+        ? (image.frameTransforms?.map((tf) => ({
+            windowCenter: tf.windowCenter,
+            windowWidth: tf.windowWidth,
+          })) ?? [{ windowCenter: image.windowCenter, windowWidth: image.windowWidth }])
+        : null;
       this.metadataTags = metadataTags;
       this.image = image;
     });
     const pageCount = Math.max(1, image.numberOfFrames);
-    const w = image.columns;
-    const h = image.rows;
+    const { width: w, height: h } = computeDicomDisplaySize(image);
     return {
       title: source.fileName || "DICOM Study",
       mimeType: source.mimeType || "application/dicom",
@@ -251,24 +286,30 @@ export class DicomDocumentAdapter implements DocumentAdapter {
       predecoded ??
       (pageIndex === 0
         ? this.image.rgba
-        : applyDicomWindowLevel(
-            {
-              ...this.image,
-              rawPixels: this.image.frames[pageIndex] ?? this.image.rawPixels,
-              ...(tf
-                ? { rescaleSlope: tf.rescaleSlope, rescaleIntercept: tf.rescaleIntercept }
-                : {}),
-            },
-            tf?.windowCenter ?? this.image.windowCenter,
-            tf?.windowWidth ?? this.image.windowWidth,
+        : compositeDicomOverlays(
+            applyDicomWindowLevel(
+              {
+                ...this.image,
+                rawPixels: this.image.frames[pageIndex] ?? this.image.rawPixels,
+                ...(tf
+                  ? { rescaleSlope: tf.rescaleSlope, rescaleIntercept: tf.rescaleIntercept }
+                  : {}),
+              },
+              tf?.windowCenter ?? this.image.windowCenter,
+              tf?.windowWidth ?? this.image.windowWidth,
+            ),
+            this.image.columns,
+            this.image.rows,
+            this.image.overlays,
           ));
     const { columns: w, rows: h } = this.image;
+    const { width: displayW, height: displayH } = computeDicomDisplaySize(this.image);
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
     const swap = rotation === 90 || rotation === 270;
-    const cssW = Math.max(1, Math.round((swap ? h : w) * options.scale));
-    const cssH = Math.max(1, Math.round((swap ? w : h) * options.scale));
+    const cssW = Math.max(1, Math.round((swap ? displayH : displayW) * options.scale));
+    const cssH = Math.max(1, Math.round((swap ? displayW : displayH) * options.scale));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -286,8 +327,8 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rotation * Math.PI) / 180);
-    const drawW = w * options.scale * dpr;
-    const drawH = h * options.scale * dpr;
+    const drawW = displayW * options.scale * dpr;
+    const drawH = displayH * options.scale * dpr;
     ctx.drawImage(temp, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
   }
@@ -296,6 +337,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     this.loads.invalidate();
     this.image = null;
     this.sourceDecodedRgbaFrames = null;
+    this.baseCompressedWindows = null;
     this.metadataTags = [];
   }
 }
