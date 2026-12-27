@@ -14,6 +14,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import type { StampPreset } from "../controllers/annotation-presets.js";
+import type { LoadErrorProps } from "../controllers/load-failure.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { copyPageSelection } from "../controllers/selection-copy.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
@@ -41,7 +42,7 @@ import {
 } from "./viewer-toolbar.js";
 import { renderViewerViewport } from "./viewer-viewport.js";
 import { renderDocumentWarningsBanner } from "./warning-banner.js";
-export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState {
+export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState, LoadErrorProps {
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -59,8 +60,6 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   onEncryptSave?: ViewerToolbarProps["onEncryptSave"];
   passwordModalOpen: boolean;
   passwordError: string;
-  loadErrorNotice?: string | null;
-  loadErrorTitle?: string;
   renderInterruption?: string;
   onDismissLoadError?: () => void;
   replyDrafts?: ReadonlyMap<string, string>;

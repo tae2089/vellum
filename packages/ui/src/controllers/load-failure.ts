@@ -112,8 +112,19 @@ export function formatLoadErrorTitle(locale: VellumLocale, failure: LoadFailure 
   return (failure?.operation === "merge" && ui.mergeFileFailed) || ui.openFileFailed;
 }
 
-/** The parts of the failure banner, recomputed when the locale changes. */
-export function describeLoadError(locale: VellumLocale, failure: LoadFailure | null) {
+/** The parts of the failure banner. */
+export interface LoadErrorText {
+  loadErrorNotice: string | null;
+  loadErrorTitle: string;
+}
+
+export type LoadErrorProps = Partial<LoadErrorText>;
+
+/** Recomputed when the locale changes. */
+export function describeLoadError(
+  locale: VellumLocale,
+  failure: LoadFailure | null,
+): LoadErrorText {
   return {
     loadErrorNotice: formatLoadErrorNotice(locale, failure),
     loadErrorTitle: formatLoadErrorTitle(locale, failure),

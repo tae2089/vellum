@@ -337,7 +337,6 @@ export const viewerStyles = css`
     align-content: start;
     gap: 20px;
   }
-  .viewport.view-facing > :nth-child(odd of .page-slot) { justify-self: end; } /* Meet at the gutter. */
 
   .view-mode-select {
     height: 30px;

@@ -17,7 +17,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { bindDocumentSelection } from "./document-selection.js";
-import { describeLoadError, type LoadFailure } from "./load-failure.js";
+import { describeLoadError, type LoadErrorText, type LoadFailure } from "./load-failure.js";
 import type { SearchController } from "./search-controller.js";
 import type { UiCustomizationRegistry } from "./ui-customization.js";
 import {
@@ -30,7 +30,7 @@ import { buildViewerPropsFromState } from "./viewer-shell-props.js";
 import { restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
-export interface ViewerRenderSnapshot {
+export interface ViewerRenderSnapshot extends LoadErrorText {
   viewerState: ViewerState;
   locale: VellumLocale;
   sidebarOpen: boolean;
@@ -46,8 +46,6 @@ export interface ViewerRenderSnapshot {
   encryptError: string;
   passwordModalOpen: boolean;
   passwordError: string;
-  loadErrorNotice: string | null;
-  loadErrorTitle: string;
   clearLoadError: () => void;
   replyDrafts: Map<string, string>;
   warningsExpanded: boolean;
