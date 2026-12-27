@@ -9,9 +9,9 @@ import { appendPdfArrayValues } from "./pdf-edit-array.js";
 import { joinPdfEdit } from "./pdf-edit-budget.js";
 import type { PdfEditTrailerReader } from "./pdf-edit-trailer.js";
 import {
+  assertPdfUnencrypted,
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
-  hasTrailerEncryptBytes,
   type ParsedIndirectObject,
   splitObjectStream,
 } from "./pdf-object-parser.js";
@@ -185,14 +185,9 @@ function walkPageTree(
   return pages;
 }
 
-/** Throws `PAGE_OPERATION_FAILED` if `pdfBytes` is encrypted so editors never strip `/Encrypt` (#815). */
+/** Throws `PAGE_OPERATION_FAILED` if `pdfBytes` is encrypted or undecidable so editors never strip `/Encrypt` (#815). */
 export function assertUnencryptedPdf(pdfBytes: Uint8Array, operation: string): void {
-  if (hasTrailerEncryptBytes(pdfBytes) || hasPdfByteToken(pdfBytes, "/Encrypt <<")) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Cannot ${operation}: PDF is password-protected/encrypted. Decrypt it before editing.`,
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, operation);
 }
 
 /**

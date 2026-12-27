@@ -1,4 +1,4 @@
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
@@ -181,7 +181,7 @@ export function repairExtractedParentFields(
   options?: { minPageIndex?: number },
 ): Uint8Array {
   const destParsed = readPageOperationSource(destPdfBytes);
-  if (!destParsed || hasTrailerEncryptBytes(srcPdfBytes)) return destPdfBytes;
+  if (!destParsed || isPdfEncryptedOrUnknown(srcPdfBytes)) return destPdfBytes;
 
   const { objects, byNum: destByNum, rootObjNum, infoRef, idArray } = destParsed;
   const widgets = collectTargetWidgetNums(rootObjNum, destByNum, options?.minPageIndex);

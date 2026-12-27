@@ -1,7 +1,7 @@
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { inspectPdfEncryption, isOpenedWithOwnerPassword } from "../pdf-encryption-inspect.js";
-import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState, hasPdfByteToken } from "../pdf-object-parser.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
 import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
@@ -38,7 +38,7 @@ export function decryptToPlainBytes(
     // Prefer FPDF_REMOVE_SECURITY directly so /OCProperties, /EmbeddedFiles, /AcroForm,
     // /PageLabels, and /Outlines stay intact across password changes (#605).
     const directSaved = new Uint8Array(savePdfDocument(pdfium, srcDoc, FPDF_REMOVE_SECURITY));
-    if (!hasTrailerEncryptBytes(directSaved)) {
+    if (detectPdfEncryptionState(directSaved) === "unencrypted") {
       return directSaved;
     }
 
@@ -149,7 +149,14 @@ export function runWorkerSaveDocument(
   if (passthrough) return passthrough;
   const rawBytes = new Uint8Array(bakeFn());
   const pwd = runtime.getPassword();
-  const isEncrypted = hasTrailerEncryptBytes(rawBytes);
+  const encState = detectPdfEncryptionState(rawBytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot save document: PDF encryption status could not be determined.",
+    );
+  }
+  const isEncrypted = encState === "encrypted";
   if (options?.removeSecurity && isEncrypted) {
     const decrypted = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
     return decrypted.buffer.slice(
@@ -221,9 +228,17 @@ export function exportWithOptionalEncryption(
 ): ArrayBuffer {
   if (!options?.encryption) return rawPdfBytes;
   const rawBytes = new Uint8Array(rawPdfBytes);
-  const plainBytes = hasTrailerEncryptBytes(rawBytes)
-    ? decryptToPlainBytes(pdfium, docHandle, rawBytes, existingPassword)
-    : rawBytes;
+  const encState = detectPdfEncryptionState(rawBytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot export PDF: PDF encryption status could not be determined.",
+    );
+  }
+  const plainBytes =
+    encState === "encrypted"
+      ? decryptToPlainBytes(pdfium, docHandle, rawBytes, existingPassword)
+      : rawBytes;
   return encryptPdfBytes(plainBytes, options.encryption).bytes.buffer as ArrayBuffer;
 }
 
@@ -266,8 +281,14 @@ export function pruneDeletedPageForms(
   saved: Uint8Array,
   pwd: string | undefined,
 ): Uint8Array | null {
-  const isEncrypted = hasTrailerEncryptBytes(saved);
-  if (!isEncrypted) {
+  const encState = detectPdfEncryptionState(saved);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot prune form fields: PDF encryption status could not be determined.",
+    );
+  }
+  if (encState === "unencrypted") {
     const pruned = pruneOrphanAcroFormFields(saved);
     return pruned !== saved ? pruned : null;
   }

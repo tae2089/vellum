@@ -9,12 +9,12 @@ import {
   resolveCatalogAcroFormDict,
 } from "./pdf-form-fields-array.js";
 import {
-  hasTrailerEncryptEntry,
+  assertPdfUnencrypted,
   type parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
-import { decodeRawLatin1, decodeTrailerTail, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { sha256Bytes } from "./pdf-sha.js";
 import {
   DEFAULT_SIGNER_TIMEOUT_MS,
@@ -133,12 +133,7 @@ function validateSignInput(pdfBytes: Uint8Array, options: PdfSignOptions): void 
       "An externalSigner callback is required to embed a cryptographic PKCS#7/CMS signature.",
     );
   }
-  if (hasTrailerEncryptEntry(decodeTrailerTail(pdfBytes))) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "signPdfBytes cannot incrementally update an encrypted PDF; decrypt the document first.",
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, "sign PDF");
   if (options.signal?.aborted) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Signing was aborted before starting.");
   }

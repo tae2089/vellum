@@ -26,7 +26,9 @@ describe("unavailable PDF checks (#1148)", () => {
 stream
 3C3E>
 endstream
-endobj`);
+endobj
+trailer << /Root 1 0 R >>
+%%EOF`);
     const ts = validatePdfCompliance(input);
     expect(ts.hasXmpMetadata).toBe(false);
     const legacy = { ...ts, unavailableChecks: undefined };
@@ -41,7 +43,9 @@ endobj`);
   });
 
   it("does not confuse literal names with unreadable objects", () => {
-    const input = bytes("%PDF-1.7\n1 0 obj << /Title (Examples /ObjStm /Filter /XML) >> endobj");
+    const input = bytes(
+      "%PDF-1.7\n1 0 obj << /Title (Examples /ObjStm /Filter /XML) >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF",
+    );
     expect(summarizePdfCompliance(validatePdfCompliance(input)).counts.unknown).toBe(0);
   });
 

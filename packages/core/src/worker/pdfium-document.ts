@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
 import { getDocumentPermissionSummary } from "../pdf-encryption-inspect.js";
-import { hasPdfByteToken } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import type { DocumentInfo, PageInfo } from "../types.js";
 import { clearImportedPdfAnnotations, importPdfAnnotationsIntoStore } from "./pdfium-annot-sync.js";
 import { collectOutline } from "./pdfium-outline.js";
@@ -23,8 +23,8 @@ export function readPermissionInfo(
   bytes: Uint8Array,
   password?: string,
 ): PermissionInfo | undefined {
-  // Skip full inspection for ordinary PDFs without allocating a decoded copy.
-  if (!hasPdfByteToken(bytes, "/Encrypt")) return;
+  // Skip full inspection only when encryption state is definitively unencrypted.
+  if (detectPdfEncryptionState(bytes) === "unencrypted") return;
   try {
     const summary = getDocumentPermissionSummary(bytes, password);
     if (!summary) return;

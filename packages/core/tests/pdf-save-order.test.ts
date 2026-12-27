@@ -172,6 +172,9 @@ async function setup() {
     updated[3] = 1;
     return updated;
   });
+  // Mock 5-byte PDFium stub payloads are not full PDFs; bypass fail-closed trailer inspection here.
+  const encryptDetect = await import("../src/pdf-encrypt-detect.js");
+  vi.spyOn(encryptDetect, "detectPdfEncryptionState").mockReturnValue("unencrypted");
   const appearance = await import("../src/worker/pdfium-annot-appearance.js");
   const prepare = vi.spyOn(appearance, "prepareAnnotationImages").mockResolvedValue(new Map());
   const saves = await import("../src/worker/pdf-worker-save.js");

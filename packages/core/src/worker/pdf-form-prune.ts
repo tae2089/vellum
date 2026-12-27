@@ -1,7 +1,7 @@
 import { VellumError } from "../errors.js";
 import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
-import { hasTrailerEncryptEntry, parseIndirectObjects } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
 import { MAX_PDF_TREE_DEPTH } from "../pdf-traversal.js";
@@ -210,7 +210,7 @@ export function pruneOrphanAcroFormFields(
   limits: FormPruneLimits = {},
 ): Uint8Array {
   const fullText = decodeRawLatin1(pdfBytes);
-  if (hasTrailerEncryptEntry(fullText) || !/\/AcroForm\b/.test(fullText)) return pdfBytes;
+  if (isPdfEncryptedOrUnknown(pdfBytes) || !/\/AcroForm\b/.test(fullText)) return pdfBytes;
   const objects = parseIndirectObjects(pdfBytes);
   const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
   if (objects.length === 0 || !rootMatch?.[1]) return pdfBytes;

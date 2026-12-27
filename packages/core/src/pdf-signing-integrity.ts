@@ -4,7 +4,7 @@ import { readActiveSource, readClassicSource, readIncrementalSource } from "./pd
 import { bytesToHex } from "./pdf-crypto.js";
 import { editDictionary } from "./pdf-edit-array.js";
 import {
-  hasTrailerEncryptBytes,
+  assertPdfUnencrypted,
   type ParsedIndirectObject,
   parseIndirectObjects,
   splitObjectStream,
@@ -244,12 +244,7 @@ export function capturePdfDocumentState(
       "Input bytes do not start with a valid %PDF- header.",
     );
   }
-  if (hasTrailerEncryptBytes(pdfBytes)) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot incrementally update an encrypted PDF; decrypt the document first.",
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, "incrementally update PDF");
   const active = readActiveSource(pdfBytes);
   const source = readIncrementalSource(pdfBytes);
   let xref: ClassicXrefState | null = null;

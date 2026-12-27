@@ -1,5 +1,5 @@
 import { decodePdfDocUtf8 } from "../form-pdf-radio.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import type { FormField, FormFieldType } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import {
@@ -212,7 +212,7 @@ export function updatePageFormFieldWithRepair(
     docBytes,
     formHandle,
   );
-  if (updated && choiceTarget && canRewriteBytes && !hasTrailerEncryptBytes(docBytes)) {
+  if (updated && choiceTarget && canRewriteBytes && !isPdfEncryptedOrUnknown(docBytes)) {
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     const repaired = repairChoiceAppearanceInPdf(saved, choiceTarget);
     if (repaired !== saved) {

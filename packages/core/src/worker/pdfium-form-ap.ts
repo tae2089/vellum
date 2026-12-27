@@ -8,7 +8,7 @@ import {
 import { encodePdfUnicodeString } from "../pdf-dict-strip.js";
 import { editDictionary, updateDictionary } from "../pdf-edit-array.js";
 import { joinPdfEdit } from "../pdf-edit-budget.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 
 export interface ChoiceAppearanceTarget {
@@ -207,7 +207,7 @@ export function repairChoiceAppearanceInPdf(
   pdfBytes: Uint8Array,
   target: ChoiceAppearanceTarget,
 ): Uint8Array {
-  if (pdfBytes.byteLength === 0 || hasTrailerEncryptBytes(pdfBytes)) return pdfBytes;
+  if (pdfBytes.byteLength === 0 || isPdfEncryptedOrUnknown(pdfBytes)) return pdfBytes;
   let source: ReturnType<typeof readIncrementalSource>;
   try {
     source = readIncrementalSource(pdfBytes);
