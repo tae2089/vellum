@@ -1,3 +1,5 @@
+import { tryDecodeStepX2, tryDecodeStepX4 } from "./ifc-step-scan.js";
+
 /** Maximum characters kept for an extracted IFC STEP header value (#1657). */
 export const MAX_IFC_HEADER_VALUE_CHARS = 4_096;
 
@@ -8,9 +10,14 @@ export const MAX_IFC_PROPERTY_VALUE_CHARS = 4_096;
 export const IFC_VALUE_TRUNCATED_WARNING =
   "Some IFC property or header values were truncated because they exceeded the length limit.";
 
+/** Privacy-safe warning emitted when unsupported STEP `\P` code-page directives appear (#1663). */
+export const IFC_CODE_PAGE_WARNING =
+  "Some IFC strings contain unsupported STEP code-page directives (\\P) and may not decode accurately.";
+
 export interface IfcTextScanOptions {
   maxChars?: number;
   onStep?: () => void;
+  onUnsupportedCodePage?: () => void;
 }
 
 export interface IfcTextResult {
@@ -52,50 +59,12 @@ export function truncateIfcString(
   return { value: value.slice(0, end), truncated: true };
 }
 
-function tryDecodeX2(
-  raw: string,
-  start: number,
-  tick: () => void,
-): { decoded: string; next: number } | null {
-  const len = raw.length;
-  let pos = start + 4;
-  while (pos < len) {
-    tick();
-    const code = raw.charCodeAt(pos);
-    if (code === 92 && raw.startsWith("\\X0\\", pos)) {
-      if (pos === start + 4) return null;
-      let decoded = "";
-      for (let k = start + 4; k + 3 < pos; k += 4) {
-        const val =
-          (hexDigitValue(raw.charCodeAt(k)) << 12) |
-          (hexDigitValue(raw.charCodeAt(k + 1)) << 8) |
-          (hexDigitValue(raw.charCodeAt(k + 2)) << 4) |
-          hexDigitValue(raw.charCodeAt(k + 3));
-        if (val >= 0) decoded += String.fromCharCode(val);
-      }
-      return { decoded, next: pos + 4 };
-    }
-    if (hexDigitValue(code) < 0) {
-      // Stop at the first non-hex char so unclosed \X2\ runs stay strictly O(n).
-      return { decoded: raw.slice(start, pos), next: pos };
-    }
-    pos += 1;
-  }
-  return { decoded: raw.slice(start), next: len };
-}
-
-function tryDecodeStepEscape(
+function tryDecodeShortStepEscape(
   raw: string,
   i: number,
   tick: () => void,
+  onUnsupportedCodePage?: () => void,
 ): { decoded: string; next: number } | null {
-  const ch = raw.charCodeAt(i);
-  if (ch === 39 && raw.charCodeAt(i + 1) === 39) {
-    tick();
-    return { decoded: "'", next: i + 2 };
-  }
-  if (ch !== 92) return null;
-  if (raw.startsWith("\\X2\\", i)) return tryDecodeX2(raw, i, tick);
   if (i + 5 <= raw.length && raw.startsWith("\\X\\", i)) {
     const hi = hexDigitValue(raw.charCodeAt(i + 3));
     const lo = hexDigitValue(raw.charCodeAt(i + 4));
@@ -104,13 +73,54 @@ function tryDecodeStepEscape(
       return { decoded: String.fromCharCode((hi << 4) | lo), next: i + 5 };
     }
   }
+  if (i + 4 <= raw.length && raw.startsWith("\\S\\", i)) {
+    const shifted = raw.charCodeAt(i + 3);
+    if (shifted >= 0x20 && shifted <= 0x7f) {
+      tick();
+      return { decoded: String.fromCharCode(shifted + 128), next: i + 4 };
+    }
+  }
+  if (i + 4 <= raw.length && raw.charCodeAt(i + 1) === 80 && raw.charCodeAt(i + 3) === 92) {
+    const cp = raw.charCodeAt(i + 2);
+    if (cp >= 65 && cp <= 73) {
+      tick();
+      onUnsupportedCodePage?.();
+      return { decoded: raw.slice(i, i + 4), next: i + 4 };
+    }
+  }
+  if (raw.charCodeAt(i + 1) === 92) {
+    tick();
+    return { decoded: "\\", next: i + 2 };
+  }
   return null;
 }
 
+function tryDecodeStepEscape(
+  raw: string,
+  i: number,
+  tick: () => void,
+  onUnsupportedCodePage?: () => void,
+): { decoded: string; next: number } | null {
+  const ch = raw.charCodeAt(i);
+  if (ch === 39 && raw.charCodeAt(i + 1) === 39) {
+    tick();
+    return { decoded: "'", next: i + 2 };
+  }
+  if (ch !== 92) return null;
+  if (raw.startsWith("\\X2\\", i)) return tryDecodeStepX2(raw, i, hexDigitValue, tick);
+  if (raw.startsWith("\\X4\\", i)) return tryDecodeStepX4(raw, i, hexDigitValue, tick);
+  return tryDecodeShortStepEscape(raw, i, tick, onUnsupportedCodePage);
+}
+
 /**
- * Decodes IFC STEP strings (`''`, `\X2\...\X0\`, `\X\HH`) in a single linear O(n) pass (#1657).
+ * Decodes IFC STEP strings (`''`, `\X2\...\X0\`, `\X4\...\X0\`, `\X\HH`, `\S\c`, `\\`)
+ * in a single linear O(n) pass (#1657, #1663).
  */
-export function decodeStepStringLinear(raw: string, onStep?: () => void): string {
+export function decodeStepStringLinear(
+  raw: string,
+  onStep?: () => void,
+  onUnsupportedCodePage?: () => void,
+): string {
   const len = raw.length;
   let out = "";
   let chunkStart = 0;
@@ -119,7 +129,7 @@ export function decodeStepStringLinear(raw: string, onStep?: () => void): string
     onStep?.();
   };
   while (i < len) {
-    const esc = tryDecodeStepEscape(raw, i, tick);
+    const esc = tryDecodeStepEscape(raw, i, tick, onUnsupportedCodePage);
     if (esc) {
       if (i > chunkStart) out += raw.slice(chunkStart, i);
       out += esc.decoded;
@@ -158,7 +168,11 @@ export function findMatchingParenQuoteAware(
 }
 
 /** Extracts single-quoted STEP string literals from `rawArgs` in linear time. */
-export function extractStepStringsLinear(rawArgs: string, onStep?: () => void): string[] {
+export function extractStepStringsLinear(
+  rawArgs: string,
+  onStep?: () => void,
+  onUnsupportedCodePage?: () => void,
+): string[] {
   const strings: string[] = [];
   let i = 0;
   const len = rawArgs.length;
@@ -180,7 +194,7 @@ export function extractStepStringsLinear(rawArgs: string, onStep?: () => void): 
       }
       j += 1;
     }
-    strings.push(decodeStepStringLinear(rawArgs.slice(i + 1, j), onStep));
+    strings.push(decodeStepStringLinear(rawArgs.slice(i + 1, j), onStep, onUnsupportedCodePage));
     i = j + 1;
   }
   return strings;
@@ -239,7 +253,7 @@ export function extractPropertySingleValueWithStats(
   const inner = rawArgs.slice(openIdx + 1, endIdx - 1).trim();
   const unwrapped =
     inner.length >= 2 && inner.startsWith("'") && inner.endsWith("'") ? inner.slice(1, -1) : inner;
-  const decoded = decodeStepStringLinear(unwrapped, tick);
+  const decoded = decodeStepStringLinear(unwrapped, tick, options?.onUnsupportedCodePage);
   const capped = truncateIfcString(decoded, maxChars);
   return { value: capped.value, truncated: capped.truncated, steps };
 }
