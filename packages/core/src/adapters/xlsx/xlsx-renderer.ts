@@ -21,6 +21,7 @@ import {
   drawSheetShapes,
   prepareSheetImages,
 } from "./xlsx-overlays.js";
+import { visibleCell } from "./xlsx-view-value.js";
 
 const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
 
@@ -106,6 +107,8 @@ function collectMergeVisibility(
   return { mergeByOrigin, hiddenCells };
 }
 
+const MIN_TEXT_ROW_H = 16;
+
 function computeRowHeightMap(
   sheet: XlsxSheet,
   cells: Iterable<XlsxCell>,
@@ -116,7 +119,8 @@ function computeRowHeightMap(
   defaultRowH: number,
 ): Map<number, number> {
   const heightByRow = new Map<number, number>();
-  for (const cell of cells) {
+  for (const source of cells) {
+    const cell = visibleCell(sheet, source);
     if (cell.row < safeStart || cell.row >= safeEnd) continue;
     const fSize = cell.fontSize ?? 12;
     const explicitH = sheet.rowHeights?.get(cell.row);
@@ -127,6 +131,11 @@ function computeRowHeightMap(
         ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText), Boolean(cell.bold))
             .length
         : 1;
+    // A row stored thinner than the smallest text row is thin on purpose (#2676).
+    if (explicitH !== undefined && explicitH < MIN_TEXT_ROW_H) {
+      heightByRow.set(cell.row, explicitH);
+      continue;
+    }
     const needed = Math.max(base, lineCount * Math.ceil(fSize * 1.32) + 8);
     if (needed > (heightByRow.get(cell.row) ?? 0)) heightByRow.set(cell.row, needed);
   }
@@ -282,7 +291,8 @@ export function buildXlsxPageSpans(
       .filter((c) => c.row >= layout.rowStart && c.row < layout.rowEnd)
       .sort((a, b) => a.row - b.row || a.col - b.col);
 
-  for (const cell of sorted) {
+  for (const source of sorted) {
+    const cell = visibleCell(sheet, source);
     if (
       !cell.value ||
       cell.col >= layout.colWidths.length ||

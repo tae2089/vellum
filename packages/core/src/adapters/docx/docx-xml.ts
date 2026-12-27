@@ -56,18 +56,20 @@ export function normalizeHexColor(value: string | null): string | null {
   return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toLowerCase()}` : null;
 }
 
-export function parseAlign(value: string | null): DocxAlign | undefined {
+export function parseAlign(value: string | null, bidi = false): DocxAlign | undefined {
   switch (value?.toLowerCase()) {
     case "center":
       return "center";
-    case "right":
     case "end":
+      return bidi ? "left" : "right";
+    case "right":
       return "right";
     case "both":
     case "distribute":
       return "justify";
-    case "left":
     case "start":
+      return bidi ? "right" : "left";
+    case "left":
       return "left";
     default:
       return undefined;
@@ -162,6 +164,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     [widthPt, heightPt] = [heightPt, widthPt];
   }
   const colsRaw = colsBlock ? Number.parseInt(getXmlAttr(colsBlock.header, "w:num") ?? "", 10) : 0;
+  const gap = Number.parseInt(getXmlAttr(colsBlock?.header ?? "", "w:space") ?? "", 10);
   const sectionType = typeBlock ? (getXmlAttr(typeBlock.header, "w:val") ?? undefined) : undefined;
   return {
     widthPt,
@@ -171,6 +174,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
+    ...(colsRaw > 1 && Number.isFinite(gap) && gap >= 0 ? { columnGap: gap / 20 } : {}),
     ...parseSectPrExtras(sectBody),
     ...(sectionType ? { sectionType } : {}),
   };
@@ -187,7 +191,7 @@ export function resolveToggle(xml: string, tag: string, inherited = false): bool
   const block = matchTagBlocks(xml, tag)[0];
   if (!block) return inherited;
   const val = getXmlAttr(block.header, "w:val")?.toLowerCase();
-  return val !== "false" && val !== "0" && val !== "none";
+  return val !== "false" && val !== "0" && val !== "none" && val !== "off";
 }
 
 export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: number): number {
