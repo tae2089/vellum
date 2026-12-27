@@ -140,14 +140,11 @@ function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
   const drawH = shape.heightPt * scale;
   if (st.y + drawH > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
   st.current.shapes.push({
-    shapeType: shape.shapeType,
+    ...shape,
     x: columnLeft(st),
     y: st.y,
     width: drawW,
     height: drawH,
-    ...(shape.fill ? { fill: shape.fill } : {}),
-    ...(shape.stroke ? { stroke: shape.stroke } : {}),
-    ...(shape.text ? { text: shape.text } : {}),
   });
   st.y += drawH + 8;
 }

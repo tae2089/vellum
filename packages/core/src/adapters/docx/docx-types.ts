@@ -1,6 +1,7 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
 import type { DocxAnchor } from "./docx-anchor.js";
+import type { ShapeProperties } from "./docx-drawing-shape.js";
 
 export type DocxAlign = "left" | "center" | "right" | "justify" | "distribute";
 
@@ -196,9 +197,9 @@ export interface DocxImageBlock {
   align?: DocxAlign;
 }
 
-export interface DocxShapeBlock {
+export interface DocxShapeBlock extends ShapeProperties {
   kind: "shape";
-  shapeType: "rect" | "roundRect" | "ellipse";
+  shapeType: string;
   widthPt: number;
   heightPt: number;
   fill?: string;

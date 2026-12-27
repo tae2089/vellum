@@ -227,7 +227,7 @@ function parseParagraphBlocks(
   ctx: ParseContext,
   cellStyleOverride?: Partial<DocxStyleDef>,
 ) {
-  const pPr = matchTagBlocks(pXml, "w:pPr")[0]?.body ?? "";
+  const pPr = matchTagBlocks(pXml.split(/<w:(?:drawing|pict)\b/, 1)[0], "w:pPr")[0]?.body ?? "";
   const sectBlock = matchTagBlocks(pPr, "w:sectPr")[0];
   const sectPr = sectBlock ? parseSectPrElement(sectBlock.body) : undefined;
   const { meta, styleDef } = buildParagraphMeta(pPr, ctx);
