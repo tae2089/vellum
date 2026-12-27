@@ -12,6 +12,7 @@ import {
   type SlideAncestors,
 } from "./pptx-ancestor-cache.js";
 import { readCommentAuthors, readSlideComments } from "./pptx-comments.js";
+import { hasAncestorEffects, hasUnsupportedEffects } from "./pptx-effects.js";
 import { supportedShape } from "./pptx-extra-presets.js";
 import { collectSlidePathsWithCount, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
@@ -293,6 +294,14 @@ async function parseSingleSlide(params: {
     stats: params.stats,
     forceWasmDeck: params.forceWasmDeck,
   });
+  const inherited =
+    shouldShowSlideMasterShapes(slideXml) &&
+    (!ancestors.layout.xml || ancestors.layout.showMasterShapes);
+  if (
+    hasUnsupportedEffects(slideXml) ||
+    (inherited && [ancestors.layout, ancestors.master].some(hasAncestorEffects))
+  )
+    built.slide.hasUnsupportedEffects = true;
   const comments = await readSlideComments(
     (path) => getCachedZipXml(params.bytes, params.entries, path, params.cache.xml, params.budget),
     relsXml,
@@ -372,6 +381,8 @@ export async function parsePptxArchive(
   resolvePptxSlideJumpTargets(slides, visibleIndexByPath);
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
   appendPptxSummaryWarnings(warnings, chartWarnings, duplicateCount, hiddenCount);
+  if (slides.some((slide) => slide.hasUnsupportedEffects))
+    warnings.push(documentWarnings.pptxEffects);
   if (slides.some((s) => [...s.textBoxes, ...s.images].some((b) => !supportedShape(b.shapeType))))
     warnings.push(documentWarnings.pptxPreset);
   return {
