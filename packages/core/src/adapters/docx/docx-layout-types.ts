@@ -11,6 +11,7 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  bidi?: boolean;
   x: number;
   y: number;
   width: number;

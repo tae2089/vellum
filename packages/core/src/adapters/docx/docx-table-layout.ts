@@ -182,7 +182,9 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
     const cells = row.map((cell) => {
       const colStart = colIdx;
       const spanW = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
-      const startX = baseStartX + colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      const offset = colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      // Keep logical column indices for merges and reading order.
+      const startX = baseStartX + (table.bidiVisual ? tableWidth - offset - spanW : offset);
       colIdx += cell.colSpan;
       return buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
     });

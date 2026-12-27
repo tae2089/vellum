@@ -220,7 +220,8 @@ function buildDocxLayoutLine(
     width,
     height: entry.height,
     align: para.align,
-    runs,
+    ...(para.bidi ? { bidi: true } : {}),
+    runs: para.bidi ? runs.map((run) => ({ ...run, x: width - run.x - run.width })) : runs,
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };
