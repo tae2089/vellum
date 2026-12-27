@@ -93,6 +93,7 @@ export async function renderEnginePageTiles(
     devicePixelRatio: overrides?.devicePixelRatio,
     priority: overrides?.priority,
     signal: overrides?.signal,
+    print: overrides?.print,
   };
   if (viewport && adapter.renderPageTiles) {
     return adapter.renderPageTiles(pageIndex, canvas, viewport, opts);

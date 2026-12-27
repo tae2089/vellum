@@ -1,0 +1,189 @@
+import { VellumError } from "../../errors.js";
+import type { RenderOptions } from "../../types.js";
+import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
+import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { drawXlsxGridCells } from "./xlsx-cell-draw.js";
+import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
+import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
+import {
+  buildConditionalFillMap,
+  computeXlsxOverflowWidth,
+  drawSheetCharts,
+  drawSheetImages,
+  drawSheetShapes,
+  prepareSheetImages,
+} from "./xlsx-overlays.js";
+import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
+import { colIndexToLetters } from "./xlsx-parser.js";
+import {
+  buildXlsxPrintPage,
+  drawXlsxPrintHeadings,
+  enterXlsxPrintPane,
+  type XlsxPrintPage,
+} from "./xlsx-print-page.js";
+import {
+  resolveXlsxCellRect,
+  XLSX_BANNER_H,
+  XLSX_DEFAULT_COL_W,
+  type XlsxGridLayout,
+} from "./xlsx-renderer.js";
+import type { XlsxSheet } from "./xlsx-types.js";
+
+const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
+
+export function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
+  const cached = cfMapCache.get(sheet);
+  if (cached) return cached;
+  const computed = buildConditionalFillMap(sheet);
+  cfMapCache.set(sheet, computed);
+  return computed;
+}
+
+/** Leaves out the headings of columns that are on another page. */
+function columnHeadingLayout(layout: XlsxGridLayout, [start, end]: XlsxColumnWindow) {
+  return {
+    ...layout,
+    colWidths: layout.colWidths.map((w, c) => (c >= start && c < end ? w : 0)),
+  };
+}
+
+/** Hides cells and drawings of other pages. The last page also shows what lies past the data. */
+function clipToColumns(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  window: XlsxColumnWindow,
+): void {
+  let [left, right] = columnExtent(layout, window);
+  if (window[1] >= layout.colWidths.length) {
+    if (sheet.rightToLeft) left = 0;
+    else right = layout.width;
+  }
+  ctx.beginPath();
+  ctx.rect(left, 0, right - left, layout.height);
+  ctx.clip();
+}
+
+type DrawPart = (sheet: XlsxSheet, layout: XlsxGridLayout, drawings: boolean) => void;
+
+/** Draws a page as it goes on paper. */
+function drawPrintPage(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  page: XlsxPrintPage,
+  fontStack: string,
+  drawPart: DrawPart,
+): void {
+  const printed = { ...sheet, showGridLines: Boolean(sheet.printSettings?.gridLines) };
+  for (const pane of page.panes) {
+    ctx.save();
+    enterXlsxPrintPane(ctx, pane);
+    drawPart(printed, pane.layout, pane.drawings);
+    ctx.restore();
+  }
+  drawXlsxPrintHeadings(ctx, page, fontStack, colIndexToLetters);
+}
+
+function drawScreenPage(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  fontStack: string,
+  clamped: boolean,
+  drawPart: DrawPart,
+): void {
+  const visibleCols = layout.visibleCols;
+  const heading = visibleCols ? columnHeadingLayout(layout, visibleCols) : layout;
+  drawXlsxSheetHeaders(ctx, sheet, heading, fontStack, XLSX_BANNER_H, clamped, colIndexToLetters);
+  if (visibleCols) clipToColumns(ctx, sheet, layout, visibleCols);
+  drawPart(sheet, layout, true);
+}
+
+/** Tells the caller where the screen page lies on the printed canvas, for marks placed on it. */
+function reportPageArea(
+  options: RenderOptions,
+  canvas: HTMLCanvasElement,
+  page: XlsxPrintPage,
+  layout: XlsxGridLayout,
+  scale: number,
+): void {
+  const body = page.panes[0];
+  if (!body || !options.print?.onPageArea) return;
+  const turns = ((((options.rotation ?? 0) / 90) % 4) + 4) % 4;
+  const width = layout.width * scale;
+  const height = layout.height * scale;
+  // Centre of the screen page, measured from the centre of the printed page.
+  let cx = (body.dx + layout.width / 2 - page.width / 2) * scale;
+  let cy = (body.dy + layout.height / 2 - page.height / 2) * scale;
+  for (let i = 0; i < turns; i++) [cx, cy] = [-cy, cx];
+  const [w, h] = turns % 2 ? [height, width] : [width, height];
+  options.print.onPageArea({
+    x: canvas.width / 2 + cx - w / 2,
+    y: canvas.height / 2 + cy - h / 2,
+    width: w,
+    height: h,
+  });
+}
+
+export async function renderXlsxSheetToCanvas(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  canvas: HTMLCanvasElement,
+  options: RenderOptions,
+  fontFamily?: string,
+  media?: Map<string, Uint8Array>,
+  bitmapCache: Map<string, ImageBitmap | null> = new Map(),
+  onWarning?: (warning: string) => void,
+): Promise<void> {
+  const printPage = options.print ? buildXlsxPrintPage(sheet, layout) : undefined;
+  const { width, height } = printPage ?? layout;
+  const dpr =
+    options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
+  const rotation = options.rotation ?? 0;
+  const renderSize = applyCanvasRenderSize(
+    canvas,
+    resolveCanvasRenderSize(width, height, options.scale, dpr, rotation, "XLSX"),
+  );
+  if (renderSize.warning) onWarning?.(renderSize.warning);
+  if (printPage) reportPageArea(options, canvas, printPage, layout, renderSize.effectiveScale);
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
+  }
+  const images = await prepareSheetImages(sheet, layout, media, bitmapCache, onWarning);
+  if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
+  const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
+  const cfMap = getCachedConditionalFillMap(sheet);
+
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
+  ctx.translate(-width / 2, -height / 2);
+
+  const drawPart: DrawPart = (part, grid, drawings) => {
+    drawXlsxGridCells(
+      ctx,
+      part,
+      grid,
+      fontStack,
+      cfMap,
+      (r, c, m) => resolveXlsxCellRect(grid, r, c, m),
+      part.defaultColWidth ?? XLSX_DEFAULT_COL_W,
+      computeXlsxOverflowWidth,
+    );
+    if (!drawings) return;
+    drawSheetSparklines(ctx, part, grid);
+    drawSheetCharts(ctx, part, grid);
+    drawSheetImages(ctx, images);
+    drawSheetShapes(ctx, part, grid, fontStack);
+    drawSheetControls(ctx, part, grid, fontStack);
+  };
+  if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
+  else drawScreenPage(ctx, sheet, layout, fontStack, renderSize.clamped, drawPart);
+  ctx.restore();
+}

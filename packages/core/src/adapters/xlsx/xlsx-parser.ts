@@ -303,7 +303,6 @@ async function loadWorkbookSheets(
       warnings,
       budget,
       wbXml,
-      i,
     );
     warnings.push(...parsed.warnings);
     if (parsed.omittedCells > 0) {

@@ -78,12 +78,12 @@ function rowsXml(rows: NonNullable<FixtureSheet["rows"]>): string {
     .join("");
 }
 
-/** Builds a minimal workbook and parses it through the real XLSX parser. */
-export function parseFixtureWorkbook(
+/** Builds the bytes of a minimal workbook. */
+export function fixtureWorkbookBytes(
   sheets: FixtureSheet[],
   definedNames = "",
   parts: Array<{ name: string; data: string }> = [],
-): Promise<XlsxParsedWorkbook> {
+): Uint8Array {
   const tags = sheets.map(
     (s, i) =>
       `<sheet name="${s.name}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.state ? ` state="${s.state}"` : ""}/>`,
@@ -91,7 +91,7 @@ export function parseFixtureWorkbook(
   const rels = sheets.map(
     (_, i) => `<Relationship Id="rId${i + 1}" Type="ws" Target="worksheets/sheet${i + 1}.xml"/>`,
   );
-  const bytes = createStoredZip([
+  return createStoredZip([
     {
       name: "xl/workbook.xml",
       data: `<workbook ${NS}><sheets>${tags.join("")}</sheets><definedNames>${definedNames}</definedNames></workbook>`,
@@ -104,7 +104,15 @@ export function parseFixtureWorkbook(
     })),
     ...parts,
   ]);
-  return parseXlsxArchive(bytes, "fixture.xlsx");
+}
+
+/** Builds a minimal workbook and parses it through the real XLSX parser. */
+export function parseFixtureWorkbook(
+  sheets: FixtureSheet[],
+  definedNames = "",
+  parts: Array<{ name: string; data: string }> = [],
+): Promise<XlsxParsedWorkbook> {
+  return parseXlsxArchive(fixtureWorkbookBytes(sheets, definedNames, parts), "fixture.xlsx");
 }
 
 export interface PaintOp {
@@ -151,4 +159,110 @@ export function recordingContext(): { ctx: CanvasRenderingContext2D; ops: PaintO
     },
   });
   return { ctx: ctx as unknown as CanvasRenderingContext2D, ops };
+}
+
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface VisibleOp {
+  kind: "text" | "fill" | "line";
+  text: string;
+  color: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Canvas stand-in that keeps only what ends up visible, in canvas pixels. It follows
+ * translate, scale, right-angle rotation and rectangular clips.
+ */
+export function visibleCanvas(): { canvas: HTMLCanvasElement; seen: VisibleOp[] } {
+  const seen: VisibleOp[] = [];
+  const everything: Box = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
+  let now = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, clip: everything };
+  const stack: Array<typeof now> = [];
+  let path: Array<[number, number]> = [];
+  const style: Record<string, unknown> = { fillStyle: "", strokeStyle: "" };
+  const at = (x: number, y: number): [number, number] => [
+    now.a * x + now.c * y + now.e,
+    now.b * x + now.d * y + now.f,
+  ];
+  const box = (points: Array<[number, number]>): Box => ({
+    left: Math.min(...points.map((p) => p[0])),
+    right: Math.max(...points.map((p) => p[0])),
+    top: Math.min(...points.map((p) => p[1])),
+    bottom: Math.max(...points.map((p) => p[1])),
+  });
+  const see = (kind: VisibleOp["kind"], [x, y]: [number, number], color: unknown, text = "") => {
+    const { left, right, top, bottom } = now.clip;
+    if (x < left || x > right || y < top || y > bottom) return;
+    seen.push({ kind, text, color: String(color), x, y });
+  };
+  const addRect = (x: number, y: number, w: number, h: number) =>
+    path.push(at(x, y), at(x + w, y + h));
+  const seeLine = () => {
+    const b = box(path);
+    see("line", [(b.left + b.right) / 2, (b.top + b.bottom) / 2], style.strokeStyle);
+  };
+  const target: Record<string, unknown> = {
+    save: () => stack.push({ ...now }),
+    restore: () => {
+      now = stack.pop() ?? now;
+    },
+    translate: (x: number, y: number) => {
+      [now.e, now.f] = at(x, y);
+    },
+    scale: (x: number, y: number) => {
+      now = { ...now, a: now.a * x, b: now.b * x, c: now.c * y, d: now.d * y };
+    },
+    rotate: (r: number) => {
+      const [cos, sin] = [Math.round(Math.cos(r)), Math.round(Math.sin(r))];
+      const { a, b, c, d } = now;
+      now = {
+        ...now,
+        a: a * cos + c * sin,
+        b: b * cos + d * sin,
+        c: c * cos - a * sin,
+        d: d * cos - b * sin,
+      };
+    },
+    beginPath: () => {
+      path = [];
+    },
+    rect: addRect,
+    moveTo: (x: number, y: number) => path.push(at(x, y)),
+    lineTo: (x: number, y: number) => path.push(at(x, y)),
+    stroke: () => path.length && seeLine(),
+    clip: () => {
+      const b = box(path);
+      now.clip = {
+        left: Math.max(now.clip.left, b.left),
+        right: Math.min(now.clip.right, b.right),
+        top: Math.max(now.clip.top, b.top),
+        bottom: Math.min(now.clip.bottom, b.bottom),
+      };
+    },
+    strokeRect: (x: number, y: number, w: number, h: number) => {
+      path = [];
+      addRect(x, y, w, h);
+      seeLine();
+    },
+    fillRect: (x: number, y: number, w: number, h: number) =>
+      see("fill", at(x + w / 2, y + h / 2), style.fillStyle),
+    fillText: (text: string, x: number, y: number) => see("text", at(x, y), style.fillStyle, text),
+    measureText: (text: string) => ({ width: text.length * 6 }),
+  };
+  const ctx = new Proxy(target, {
+    get: (t, key) => (key in t ? t[key as string] : key in style ? style[key as string] : () => {}),
+    set: (_t, key, value) => {
+      style[key as string] = value;
+      return true;
+    },
+  });
+  const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx };
+  return { canvas: canvas as unknown as HTMLCanvasElement, seen };
 }

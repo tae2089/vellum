@@ -1,8 +1,10 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
-import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
+import { applyWorkbookSheetComments } from "./xlsx-comments.js";
+import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { parseXlsxSparklines } from "./xlsx-sparkline.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";
@@ -222,14 +224,14 @@ export async function applyWorkbookSheetExtras(
   warnings: string[],
   budget: ZipReadBudget,
   wbXml = "",
-  sheetIdx = 0,
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
-  if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
+  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet);
+  warnings.push(...formulaResultWarnings(sheet));
 }
 
 const MIXED_FILL = "#94a3b8";
