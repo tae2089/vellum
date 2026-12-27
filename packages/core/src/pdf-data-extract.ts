@@ -87,24 +87,36 @@ function groupSpansIntoRows(
   return rows;
 }
 
+const URL_SCHEME_BEFORE_RE = /(?:^|[\s(<"'])[a-z][a-z0-9+.-]*$/i;
+const MAILTO_BEFORE_RE = /(?:^|[\s(<"'])mailto$/i;
+const TIME_BEFORE_RE = /(?:^|[\s([,/-]|\d{4}-\d{2}-\d{2}T)(?:[01]?\d|2[0-4])$/;
+const TIME_AFTER_RE = /^[0-5]\d(?:[:\uFF1A][0-5]\d)?(?:$|[^\d])/;
+
+function isNonKvColon(txt: string, colonIdx: number): boolean {
+  const before = txt.slice(0, colonIdx);
+  const after = txt.slice(colonIdx + 1);
+  if (URL_SCHEME_BEFORE_RE.test(before) && after.startsWith("//")) return true;
+  if (MAILTO_BEFORE_RE.test(before) && /^[^\s]+@[^\s]+/.test(after)) return true;
+  return TIME_BEFORE_RE.test(before) && TIME_AFTER_RE.test(after);
+}
+
+function tryExtractSingleCellKv(pageIndex: number, txt: string): ExtractedKeyValue | null {
+  const match = /[:\uFF1A]/.exec(txt);
+  if (!match || match.index <= 0 || match.index >= txt.length - 1) return null;
+  if (isNonKvColon(txt, match.index)) return null;
+  const key = txt.slice(0, match.index).trim();
+  const value = txt.slice(match.index + 1).trim();
+  return key && value ? { pageIndex, key, value } : null;
+}
+
 function tryExtractKeyValue(row: GroupedRow): ExtractedKeyValue | null {
-  if (row.cells.length === 1) {
-    const txt = row.cells[0]?.text ?? "";
-    const match = /[:\uFF1A]/.exec(txt);
-    if (match && match.index > 0 && match.index < txt.length - 1) {
-      const key = txt.slice(0, match.index).trim();
-      const value = txt.slice(match.index + 1).trim();
-      if (key && value) return { pageIndex: row.pageIndex, key, value };
-    }
-  }
-  if (row.cells.length === 2) {
-    const left = row.cells[0]?.text ?? "";
-    const right = row.cells[1]?.text ?? "";
-    if ((left.endsWith(":") || left.endsWith("\uFF1A")) && right) {
-      return { pageIndex: row.pageIndex, key: left.slice(0, -1).trim(), value: right.trim() };
-    }
-  }
-  return null;
+  if (row.cells.length === 1)
+    return tryExtractSingleCellKv(row.pageIndex, row.cells[0]?.text ?? "");
+  if (row.cells.length !== 2) return null;
+  const [left, right] = [row.cells[0]?.text ?? "", row.cells[1]?.text ?? ""];
+  if ((!left.endsWith(":") && !left.endsWith("\uFF1A")) || !right) return null;
+  if (isNonKvColon(`${left}${right}`, left.length - 1)) return null;
+  return { pageIndex: row.pageIndex, key: left.slice(0, -1).trim(), value: right.trim() };
 }
 
 function cellDistanceToHeader(
@@ -192,16 +204,18 @@ function measureTableRun(
   rows: readonly GroupedRow[],
   startIdx: number,
   alignTol: number,
+  headersOverride?: readonly { x: number; endX: number }[],
 ): { endIdx: number; dataRows: string[][] } {
   const cur = rows[startIdx];
-  if (!cur || cur.cells.length < 2) return { endIdx: startIdx + 1, dataRows: [] };
+  const anchor = headersOverride ?? cur?.cells;
+  if (!anchor || anchor.length < 2) return { endIdx: startIdx + 1, dataRows: [] };
   const dataRows: string[][] = [];
-  let j = startIdx + 1;
+  let j = headersOverride ? startIdx : startIdx + 1;
   while (j < rows.length) {
     const next = rows[j];
-    if (!next || next.pageIndex !== cur.pageIndex || next.cells.length < 2) break;
+    if (!next || next.pageIndex !== cur?.pageIndex || next.cells.length < 2) break;
     if (tryExtractKeyValue(next)) break;
-    const aligned = alignRowToHeaders(cur.cells, next.cells, alignTol);
+    const aligned = alignRowToHeaders(anchor, next.cells, alignTol);
     if (!aligned) break;
     dataRows.push(aligned);
     j += 1;
@@ -209,9 +223,26 @@ function measureTableRun(
   return { endIdx: j, dataRows };
 }
 
+function tryMeasureEmptyTopLeftTable(
+  rows: readonly GroupedRow[],
+  startIdx: number,
+  alignTol: number,
+): { endIdx: number; headers: string[]; dataRows: string[][] } | null {
+  const cur = rows[startIdx];
+  const next = rows[startIdx + 1];
+  if (!cur || !next || cur.pageIndex !== next.pageIndex) return null;
+  if (cur.cells.length < 2 || next.cells.length <= cur.cells.length) return null;
+  if (tryExtractKeyValue(next)) return null;
+  const alignedHeader = alignRowToHeaders(next.cells, cur.cells, alignTol);
+  if (alignedHeader?.[0] !== "") return null;
+  const run = measureTableRun(rows, startIdx + 1, alignTol, next.cells);
+  if (run.dataRows.length < 1) return null;
+  return { endIdx: run.endIdx, headers: alignedHeader, dataRows: run.dataRows };
+}
+
 /**
- * Extracts aligned multi-column tables (including sparse rows with blank cells) and
- * `Key: Value` / `키：값` pairs from positioned text spans (#833).
+ * Extracts aligned multi-column tables (including sparse rows and empty top-left headers)
+ * and `Key: Value` / `키：값` pairs while skipping timestamps/URLs (#833, #1433).
  */
 export function extractStructuredData(
   spans: readonly TextSpanBox[],
@@ -243,6 +274,16 @@ export function extractStructuredData(
         rows: run.dataRows,
       });
       i = run.endIdx;
+      continue;
+    }
+    const emptyCorner = tryMeasureEmptyTopLeftTable(rows, i, alignTol);
+    if (emptyCorner) {
+      tables.push({
+        pageIndex: cur.pageIndex,
+        headers: emptyCorner.headers,
+        rows: emptyCorner.dataRows,
+      });
+      i = emptyCorner.endIdx;
       continue;
     }
     ungroupedRows.push({ pageIndex: cur.pageIndex, text: cur.cells.map((c) => c.text).join(" ") });

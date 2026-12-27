@@ -178,17 +178,27 @@ export function extractPdfToReflowHtml(pages: readonly PageTextContent[]): strin
   return `<article class="vellum-reflow">\n${sections.join("\n")}\n</article>`;
 }
 
-/** Exports extracted PDF text pages to Markdown (#760). */
+/** Escapes body Markdown metacharacters (`#` heading prefixes, `*`, `\`) so literal text stays plain (#1417). */
+function escapeMarkdownBody(text: string): string {
+  const escaped = text.replaceAll("\\", "\\\\").replaceAll("*", "\\*");
+  return escaped.replace(/^(\s*)(#+)(?=\s|$)/, "$1\\$2");
+}
+
+/** Exports extracted PDF text pages to Markdown (#760, #1417). */
 export function extractPdfToMarkdown(pages: readonly PageTextContent[]): string {
   return pages
     .map((p) => {
-      const lines = p.spans.map((s) => ((s.fontSize ?? 12) >= 16 ? `## ${s.text}` : s.text));
+      const lines = p.spans.map((s) =>
+        (s.fontSize ?? 12) >= 16
+          ? `## ${s.text.replaceAll("\\", "\\\\").replaceAll("*", "\\*")}`
+          : escapeMarkdownBody(s.text),
+      );
       return lines.join("\n\n");
     })
     .join("\n\n---\n\n");
 }
 
-/** Exports a single PDF text page to positioned SVG vector markup (#760). */
+/** Exports a single PDF text page to positioned SVG vector markup preserving spaces (#760, #1416). */
 export function extractPdfToSvg(page: PageTextContent): string {
   const w = Math.max(1, page.pageWidth);
   const h = Math.max(1, page.pageHeight);
@@ -196,7 +206,7 @@ export function extractPdfToSvg(page: PageTextContent): string {
     const x = (s.rect.left * w).toFixed(1);
     const y = ((s.rect.top + s.rect.height) * h).toFixed(1);
     const fs = (s.fontSize ?? 12).toFixed(1);
-    return `  <text x="${x}" y="${y}" font-size="${fs}" font-family="sans-serif" fill="#0f172a">${escapeHtml(s.text)}</text>`;
+    return `  <text x="${x}" y="${y}" font-size="${fs}" font-family="sans-serif" fill="#0f172a" xml:space="preserve" style="white-space: pre">${escapeHtml(s.text)}</text>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">\n  <rect width="${w}" height="${h}" fill="#ffffff"/>\n${texts.join("\n")}\n</svg>`;
 }
