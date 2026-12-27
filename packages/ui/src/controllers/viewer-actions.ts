@@ -164,9 +164,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   };
   const fit = (mode: "width" | "page") => {
     const st = ctx.getViewerState();
-    const page = st?.document?.pages[st.currentPage - 1];
-    if (!page) return;
-    const zoom = computeFitZoom(ctx.renderRoot(), page, st.rotation, mode);
+    if (!st?.document) return;
+    const { pages } = st.document;
+    const zoom = computeFitZoom(ctx.renderRoot(), pages, st.currentPage - 1, st.rotation, mode);
     if (zoom === null) return;
     // Fitting should bring the current page back into view, even after scrolling
     // down a magnified page. Normal zoom keeps the pointer/viewport anchor.
