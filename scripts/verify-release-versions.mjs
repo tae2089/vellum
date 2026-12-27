@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { wrappers } from "./sdk-packages.mjs";
 
 const VERDICT_KO = {
   match: "일치",
@@ -10,8 +11,7 @@ const VERDICT_KO = {
 export const RELEASE_ARTIFACTS = [
   "sdk-core",
   "sdk-ui",
-  "sdk-react",
-  "sdk-vue",
+  ...wrappers.map((name) => `sdk-${name}`),
   "asset-manifest",
   "sbom",
 ];
@@ -98,8 +98,7 @@ function parseCliArgs(argv) {
     root: getFlag("--root") ?? process.cwd(),
     corePkg: getFlag("--core-pkg"),
     uiPkg: getFlag("--ui-pkg"),
-    reactPkg: getFlag("--react-pkg"),
-    vuePkg: getFlag("--vue-pkg"),
+    ...Object.fromEntries(wrappers.map((name) => [`${name}Pkg`, getFlag(`--${name}-pkg`)])),
     manifest: getFlag("--manifest"),
     sbom: getFlag("--sbom"),
     json: argv.includes("--json"),
@@ -114,8 +113,12 @@ function runCli() {
   const artifacts = {
     "sdk-core": readJsonOptional(args.corePkg ?? join(args.root, "packages/core/package.json")),
     "sdk-ui": readJsonOptional(args.uiPkg ?? join(args.root, "packages/ui/package.json")),
-    "sdk-react": readJsonOptional(args.reactPkg ?? join(args.root, "packages/react/package.json")),
-    "sdk-vue": readJsonOptional(args.vuePkg ?? join(args.root, "packages/vue/package.json")),
+    ...Object.fromEntries(
+      wrappers.map((name) => [
+        `sdk-${name}`,
+        readJsonOptional(args[`${name}Pkg`] ?? join(args.root, `packages/${name}/package.json`)),
+      ]),
+    ),
     "asset-manifest": readJsonOptional(args.manifest),
     sbom: readJsonOptional(args.sbom),
   };

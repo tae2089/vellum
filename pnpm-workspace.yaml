@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
   - "apps/*"
+  - "tests/hosts/*"
 
 # Require newly published npm packages to age 7 days (10080 minutes) before resolution (#1274).
 # Matches .github/dependabot.yml cooldown.default-days: 7.
