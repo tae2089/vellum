@@ -5,6 +5,10 @@ for (const entry of ["index", "workspace"]) {
     page.on("pageerror", (e) => console.error(e.message));
     await page.goto(`/${entry}.html`);
     expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+    if (info.project.name.split("-")[0] === "vue34")
+      expect(await page.evaluate(() => Reflect.get(window, "fixture")?.version)).toMatch(
+        /^3[.]4[.]/,
+      );
     const viewer = page.locator("vellum-viewer").first();
     await viewer
       .locator("#file-picker")
