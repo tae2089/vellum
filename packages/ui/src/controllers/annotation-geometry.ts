@@ -106,3 +106,11 @@ export function boundingRectFromPoints(points: AnnotationPoint[]): AnnotationRec
     height: Math.max(MIN_RECT_SIZE, maxY - minY),
   };
 }
+
+/** Position within the displayed quad, measured along the axis across the line.
+ * The bottom of a clockwise-rotated glyph moves to the left, top, then right. */
+export function markupLine(type: "underline" | "strikeOut", rotation: Rotation, scale: number) {
+  const vertical = rotation === 90 || rotation === 270;
+  const offset = type === "strikeOut" ? 0.5 : rotation === 90 || rotation === 180 ? 0 : 1;
+  return { vertical, offset, thickness: 2 * scale };
+}

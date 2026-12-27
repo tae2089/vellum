@@ -1,4 +1,10 @@
-import { getMessages, type Rotation, type VellumEngine, type VellumLocale } from "@vellum/core";
+import {
+  getMessages,
+  type PageInfo,
+  type Rotation,
+  type VellumEngine,
+  type VellumLocale,
+} from "@vellum/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 
 export const DEFAULT_PRINT_SCALE = 2;
@@ -42,6 +48,18 @@ export function buildPrintDocumentHtml(
 </html>`;
 }
 
+// The engine may reduce the requested scale to fit its canvas limits. Page
+// dimensions already reflect the PDF's own rotation, before viewer rotation.
+export function printAnnotationScale(
+  page: PageInfo | undefined,
+  canvasHeight: number,
+  rotation: Rotation,
+  requested: number,
+): number {
+  const points = rotation === 90 || rotation === 270 ? page?.width : page?.height;
+  return points && points > 0 && canvasHeight > 0 ? canvasHeight / points : requested;
+}
+
 async function renderPrintPages(
   engine: VellumEngine,
   pageIndices: readonly number[],
@@ -66,7 +84,15 @@ async function renderPrintPages(
       if (ctx && includeAnnotations) {
         const pageAnnots = allAnnotations.filter((a) => a.pageIndex === pageIdx && !a.inReplyTo);
         if (pageAnnots.length > 0) {
-          await drawAnnotationsOnCanvas(ctx, pageAnnots, canvas.width, canvas.height, rotation);
+          const page = engine.getState().document?.pages?.[pageIdx];
+          await drawAnnotationsOnCanvas(
+            ctx,
+            pageAnnots,
+            canvas.width,
+            canvas.height,
+            rotation,
+            printAnnotationScale(page, canvas.height, rotation, scale),
+          );
         }
       }
       orientations.push(canvas.width > canvas.height ? "landscape" : "portrait");

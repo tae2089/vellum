@@ -15,6 +15,7 @@ import {
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
+import { markupLine } from "../controllers/annotation-geometry.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
   editByClick,
@@ -98,6 +99,7 @@ function renderAnnotationItem(
       const quads = annot.kind.quads.length > 0 ? annot.kind.quads : [annot.rect];
       const cls = annot.kind.type === "underline" ? "annot-underline" : "annot-strikeout";
       const type = annot.kind.type;
+      const { vertical, offset, thickness } = markupLine(type, rotation, zoom);
       return html`${quads.map((quad) => {
         const display = toDisplayRect(quad, rotation);
         return html`
@@ -106,7 +108,14 @@ function renderAnnotationItem(
             tabindex="-1"
             data-annot-id=${annot.id}
             data-annot-type=${type}
-            ${elementStyle({ ...rectStyle(display), color: toRgba(annot.color) })}
+            ${elementStyle({
+              ...rectStyle(display),
+              color: toRgba(annot.color),
+              "flex-direction": vertical ? "row" : "column",
+              "justify-content":
+                offset === 0.5 ? "center" : offset === 0 ? "flex-start" : "flex-end",
+              "--markup-thickness": `${thickness}px`,
+            })}
             @click=${selectClick}
           ></div>
         `;

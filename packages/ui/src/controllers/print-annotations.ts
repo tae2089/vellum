@@ -1,12 +1,12 @@
 import { type Annotation, isSafeAnnotationImageDataUrl, type Rotation } from "@vellum/core";
-import { toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
+import { markupLine, toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
 import {
   drawArrowAnnotation,
   drawCalloutAnnotation,
   drawCloudAnnotation,
-  drawMultilineText,
   drawNoteAnnotation,
   drawPolygonAnnotation,
+  drawTextBox,
   rgba,
 } from "./print-annotation-shapes.js";
 
@@ -26,6 +26,7 @@ function drawMarkup(
   w: number,
   h: number,
   rotation: Rotation,
+  scale: number,
 ): void {
   if (
     annot.kind.type !== "highlight" &&
@@ -45,13 +46,11 @@ function drawMarkup(
       ctx.fillStyle = rgba(annot.color);
       ctx.fillRect(x, y, rw, rh);
     } else {
-      ctx.strokeStyle = rgba(annot.color);
-      ctx.lineWidth = Math.max(1.5, h * 0.0025);
-      const lineY = annot.kind.type === "underline" ? y + rh : y + rh / 2;
-      ctx.beginPath();
-      ctx.moveTo(x, lineY);
-      ctx.lineTo(x + rw, lineY);
-      ctx.stroke();
+      const { vertical, offset, thickness } = markupLine(annot.kind.type, rotation, scale);
+      const size = Math.min(thickness, vertical ? rw : rh);
+      ctx.fillStyle = rgba(annot.color);
+      if (vertical) ctx.fillRect(x + (rw - size) * offset, y, size, rh);
+      else ctx.fillRect(x, y + (rh - size) * offset, rw, size);
     }
   }
 }
@@ -93,6 +92,7 @@ function drawFreeTextOrWatermark(
   w: number,
   h: number,
   rotation: Rotation,
+  scale: number,
 ): boolean {
   const r = toDisplayRect(annot.rect, rotation);
   const x = r.x * w;
@@ -100,10 +100,8 @@ function drawFreeTextOrWatermark(
   const rw = r.width * w;
   const rh = r.height * h;
   if (annot.kind.type === "freeText") {
-    const px = Math.max(8, (annot.kind.fontSize / 792) * h);
     ctx.fillStyle = rgba(annot.color);
-    ctx.font = `${px.toFixed(1)}px system-ui, -apple-system, sans-serif`;
-    drawMultilineText(ctx, annot.kind.text, x + 2, y + 2, rw - 4, px);
+    drawTextBox(ctx, annot.kind.text, x, y, rw, rh, annot.kind.fontSize, scale);
     return true;
   }
   if (annot.kind.type === "watermark") {
@@ -182,12 +180,13 @@ async function drawSingleAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
+  scale: number,
 ): Promise<boolean> {
   switch (annot.kind.type) {
     case "highlight":
     case "underline":
     case "strikeOut":
-      drawMarkup(ctx, annot, w, h, rotation);
+      drawMarkup(ctx, annot, w, h, rotation, scale);
       return true;
     case "rectangle":
     case "redact":
@@ -209,7 +208,7 @@ async function drawSingleAnnotation(
       drawNoteAnnotation(ctx, annot, w, h, rotation);
       return true;
     case "callout":
-      drawCalloutAnnotation(ctx, annot, w, h, rotation);
+      drawCalloutAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "stamp":
       await drawStampAnnotation(ctx, annot, w, h, rotation);
@@ -223,7 +222,7 @@ async function drawSingleAnnotation(
       return true;
     }
     default:
-      return drawFreeTextOrWatermark(ctx, annot, w, h, rotation);
+      return drawFreeTextOrWatermark(ctx, annot, w, h, rotation, scale);
   }
 }
 
@@ -242,13 +241,14 @@ export async function drawAnnotationsOnCanvas(
   w: number,
   h: number,
   rotation: Rotation,
+  scale = 1,
 ): Promise<PrintAnnotationsResult> {
   let drawnCount = 0;
   const skippedTypes: string[] = [];
   for (const annot of annotations) {
     if (annot.inReplyTo) continue;
     ctx.save();
-    const drawn = await drawSingleAnnotation(ctx, annot, w, h, rotation);
+    const drawn = await drawSingleAnnotation(ctx, annot, w, h, rotation, scale);
     ctx.restore();
     if (drawn) {
       drawnCount += 1;

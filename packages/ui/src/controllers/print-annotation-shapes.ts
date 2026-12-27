@@ -93,6 +93,28 @@ export function drawMultilineText(
   }
 }
 
+/** Match the visible area of .annot-freetext, including border and padding. */
+export function drawTextBox(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fontSize: number,
+  scale: number,
+): void {
+  if (width <= 2 * scale || height <= 2 * scale) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + scale, y + scale, width - 2 * scale, height - 2 * scale);
+  ctx.clip();
+  const px = Math.max(6, fontSize || 13) * scale;
+  ctx.font = `${px.toFixed(2)}px system-ui, -apple-system, sans-serif`;
+  drawMultilineText(ctx, text, x + 5 * scale, y + 3 * scale, width - 10 * scale, px);
+  ctx.restore();
+}
+
 function drawArrowHead(
   ctx: CanvasRenderingContext2D,
   fromX: number,
@@ -267,6 +289,7 @@ export function drawCalloutAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
+  scale = 1,
 ): void {
   if (annot.kind.type !== "callout") return;
   const r = toDisplayRect(annot.rect, rotation);
@@ -298,8 +321,6 @@ export function drawCalloutAnnotation(
   ctx.fillRect(x, y, rw, rh);
   ctx.strokeRect(x, y, rw, rh);
 
-  const px = Math.max(8, (13 / 792) * h);
   ctx.fillStyle = color;
-  ctx.font = `${px.toFixed(1)}px system-ui, -apple-system, sans-serif`;
-  drawMultilineText(ctx, annot.kind.text, x + 4, y + 3, rw - 8, px);
+  drawTextBox(ctx, annot.kind.text, x, y, rw, rh, 13, scale);
 }

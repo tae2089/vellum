@@ -23,6 +23,8 @@ function makeCtxSpy() {
     stroke: rec("stroke"),
     fill: rec("fill"),
     fillRect: rec("fillRect"),
+    rect: rec("rect"),
+    clip: rec("clip"),
     strokeRect: rec("strokeRect"),
     fillText: rec("fillText"),
     drawImage: rec("drawImage"),
