@@ -488,7 +488,7 @@ describe("Batch 2: Format adapters regression suite", () => {
     expect(l2.x2).toBeCloseTo(2001, 3);
     // POLYLINE + MTEXT parsed
     expect(parsed.entities[2]).toMatchObject({ kind: "lwpolyline", closed: true, layer: "Frame" });
-    expect(parsed.entities[3]).toMatchObject({ kind: "text", text: "Hello World°" });
+    expect(parsed.entities[3]).toMatchObject({ kind: "text", text: "Hello\nWorld°" });
     // Unsupported WIPEOUT tracked (HATCH is now supported as of Phase 32.5 #735)
     expect(parsed.unsupportedEntities.WIPEOUT).toBe(1);
     expect(Object.keys(parsed.unsupportedEntities)).toEqual(["WIPEOUT"]);

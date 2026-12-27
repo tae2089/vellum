@@ -1,5 +1,6 @@
 import type { DxfEntity, DxfLayerInfo, DxfPoint } from "./dxf-parser.js";
 import { aciToHex } from "./dxf-tables.js";
+import { drawDxfText } from "./dxf-text-render.js";
 
 /** Resolves the effective stroke/fill hex color for a DXF entity given layer definitions. */
 export function resolveEntityColor(
@@ -11,38 +12,6 @@ export function resolveEntityColor(
     return aciToHex(e.colorIndex, layerColor);
   }
   return layerColor;
-}
-
-function resolveTextAlign(hAlign: number | undefined): CanvasTextAlign {
-  if (hAlign === 1 || hAlign === 4) return "center";
-  if (hAlign === 2) return "right";
-  return "left";
-}
-
-function resolveTextBaseline(vAlign: number | undefined): CanvasTextBaseline {
-  if (vAlign === 3) return "top";
-  if (vAlign === 2) return "middle";
-  if (vAlign === 1) return "bottom";
-  return "alphabetic";
-}
-
-function drawDxfText(
-  ctx: CanvasRenderingContext2D,
-  e: Extract<DxfEntity, { kind: "text" }>,
-  color: string,
-  mapX: (x: number) => number,
-  mapY: (y: number) => number,
-  fitScale: number,
-): void {
-  ctx.save();
-  ctx.translate(mapX(e.x), mapY(e.y));
-  if (e.rotationDeg) ctx.rotate((-e.rotationDeg * Math.PI) / 180);
-  ctx.font = `${Math.max(9, Math.round(e.height * fitScale))}px system-ui, sans-serif`;
-  ctx.fillStyle = color;
-  ctx.textAlign = resolveTextAlign(e.hAlign);
-  ctx.textBaseline = resolveTextBaseline(e.vAlign);
-  ctx.fillText(e.text, 0, 0);
-  ctx.restore();
 }
 
 function tracePolylinePoints(
@@ -62,7 +31,7 @@ function tracePolylinePoints(
   if (closed) ctx.closePath();
 }
 
-/** Draws a single parsed DXF entity (including even-odd solid hatches) onto a 2D canvas context. */
+/** Draws a single parsed DXF entity (including even-odd solid hatches and proportional text) onto a 2D canvas context. */
 export function drawDxfEntity(
   ctx: CanvasRenderingContext2D,
   e: DxfEntity,
@@ -70,9 +39,10 @@ export function drawDxfEntity(
   mapX: (x: number) => number,
   mapY: (y: number) => number,
   fitScale: number,
+  renderScale = 1,
 ): void {
   if (e.kind === "text") {
-    drawDxfText(ctx, e, color, mapX, mapY, fitScale);
+    drawDxfText(ctx, e, color, mapX, mapY, fitScale, renderScale);
     return;
   }
   ctx.strokeStyle = color;

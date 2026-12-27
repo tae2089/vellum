@@ -3,6 +3,29 @@ import { buildEntityMeta } from "./dxf-entity-build.js";
 import type { DxfEntity, DxfPoint } from "./dxf-parser.js";
 import { type DxfCursor, type EntityFields, nextDxfPair } from "./dxf-scanner.js";
 
+/** Maximum control points accepted for a single DXF `SPLINE` entity (#1291). */
+export const MAX_DXF_SPLINE_CONTROL_POINTS = 2_048;
+/** Maximum knots accepted for a single DXF `SPLINE` entity (#1291). */
+export const MAX_DXF_SPLINE_KNOTS = 2_056;
+/** Maximum fit points accepted for a single DXF `SPLINE` entity (#1291). */
+export const MAX_DXF_SPLINE_FIT_POINTS = 2_048;
+/** Maximum tessellated samples generated for a single DXF `SPLINE` entity (#1291). */
+export const MAX_DXF_SPLINE_SAMPLES = 4_096;
+
+function findKnotSpan(degree: number, n: number, t: number, knots: readonly number[]): number {
+  if (t >= (knots[n + 1] ?? Number.POSITIVE_INFINITY)) return n;
+  if (t <= (knots[degree] ?? Number.NEGATIVE_INFINITY)) return degree;
+  let low = degree;
+  let high = n;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (t < (knots[mid] ?? Number.NEGATIVE_INFINITY)) high = mid - 1;
+    else if (t >= (knots[mid + 1] ?? Number.POSITIVE_INFINITY)) low = mid + 1;
+    else return mid;
+  }
+  return Math.max(degree, Math.min(n, low));
+}
+
 function evalDeBoor(
   degree: number,
   t: number,
@@ -10,8 +33,7 @@ function evalDeBoor(
   knots: readonly number[],
 ): DxfPoint {
   const n = control.length - 1;
-  let span = degree;
-  while (span < n && (knots[span + 1] ?? Number.POSITIVE_INFINITY) <= t) span += 1;
+  const span = findKnotSpan(degree, n, t, knots);
   const d: DxfPoint[] = [];
   for (let j = 0; j <= degree; j++) {
     const pt = control[span - degree + j];
@@ -71,30 +93,45 @@ interface SplineScan {
   fit: DxfPoint[];
   px: number | null;
   fx: number | null;
+  controlCapped: boolean;
+  knotsCapped: boolean;
+  fitCapped: boolean;
 }
 
 function applySplineCode(s: SplineScan, code: number, v: number): void {
   if (code === 70) s.flags = Math.trunc(v);
   else if (code === 71) s.degree = Math.max(1, Math.min(5, Math.trunc(v)));
-  else if (code === 40) s.knots.push(v);
-  else if (code === 10) s.px = v;
+  else if (code === 40) {
+    if (s.knots.length < MAX_DXF_SPLINE_KNOTS) s.knots.push(v);
+    else s.knotsCapped = true;
+  } else if (code === 10) s.px = v;
   else if (code === 20 && s.px !== null) {
-    s.control.push({ x: s.px, y: v });
+    if (s.control.length < MAX_DXF_SPLINE_CONTROL_POINTS) s.control.push({ x: s.px, y: v });
+    else s.controlCapped = true;
     s.px = null;
   } else if (code === 11) s.fx = v;
   else if (code === 21 && s.fx !== null) {
-    s.fit.push({ x: s.fx, y: v });
+    if (s.fit.length < MAX_DXF_SPLINE_FIT_POINTS) s.fit.push({ x: s.fx, y: v });
+    else s.fitCapped = true;
     s.fx = null;
   }
 }
 
-function tessellateSpline(s: SplineScan): DxfPoint[] {
+function tessellateSpline(s: SplineScan, warningsOut?: string[]): DxfPoint[] {
   const validBspline =
     s.control.length > s.degree && s.knots.length >= s.control.length + s.degree + 1;
-  if (!validBspline) return s.fit.length >= 2 ? sampleCatmullRom(s.fit) : s.control;
+  if (!validBspline) {
+    if (s.fit.length < 2) return s.control;
+    const segs = Math.max(1, Math.min(8, Math.floor(MAX_DXF_SPLINE_SAMPLES / (s.fit.length - 1))));
+    return sampleCatmullRom(s.fit, segs);
+  }
   const tMin = s.knots[s.degree] ?? 0;
   const tMax = s.knots[s.control.length] ?? 1;
-  const steps = Math.max(16, s.control.length * 8);
+  const rawSteps = Math.max(16, s.control.length * 8);
+  const steps = Math.min(rawSteps, MAX_DXF_SPLINE_SAMPLES);
+  if (rawSteps > MAX_DXF_SPLINE_SAMPLES && warningsOut) {
+    warningsOut.push(`DXF SPLINE curve samples capped at ${MAX_DXF_SPLINE_SAMPLES}.`);
+  }
   const points: DxfPoint[] = [];
   for (let i = 0; i <= steps; i++) {
     const t = tMin + ((tMax - tMin) * i) / steps;
@@ -127,8 +164,12 @@ function applyCommonMetaCode(header: EntityFields, code: number, raw: string): b
   return false;
 }
 
-/** Reads a DXF `SPLINE` entity and tessellates it into a smooth `lwpolyline` (#735). */
-export function readSplineEntity(cursor: DxfCursor, header: EntityFields): DxfEntity[] {
+/** Reads a DXF `SPLINE` entity and tessellates it into a smooth `lwpolyline` (#735, #1291). */
+export function readSplineEntity(
+  cursor: DxfCursor,
+  header: EntityFields,
+  warningsOut?: string[],
+): DxfEntity[] {
   const s: SplineScan = {
     degree: 3,
     flags: header.flags,
@@ -137,6 +178,9 @@ export function readSplineEntity(cursor: DxfCursor, header: EntityFields): DxfEn
     fit: [],
     px: null,
     fx: null,
+    controlCapped: false,
+    knotsCapped: false,
+    fitCapped: false,
   };
   while (nextDxfPair(cursor)) {
     if (cursor.code === 0) {
@@ -147,7 +191,16 @@ export function readSplineEntity(cursor: DxfCursor, header: EntityFields): DxfEn
     const v = Number.parseFloat(cursor.value);
     if (Number.isFinite(v)) applySplineCode(s, cursor.code, v);
   }
-  const points = tessellateSpline(s);
+  if (s.controlCapped && warningsOut) {
+    warningsOut.push(`DXF SPLINE control points capped at ${MAX_DXF_SPLINE_CONTROL_POINTS}.`);
+  }
+  if (s.knotsCapped && warningsOut) {
+    warningsOut.push(`DXF SPLINE knots capped at ${MAX_DXF_SPLINE_KNOTS}.`);
+  }
+  if (s.fitCapped && warningsOut) {
+    warningsOut.push(`DXF SPLINE fit points capped at ${MAX_DXF_SPLINE_FIT_POINTS}.`);
+  }
+  const points = tessellateSpline(s, warningsOut);
   if (points.length < 2) return [];
   return [{ kind: "lwpolyline", points, closed: (s.flags & 1) === 1, ...buildEntityMeta(header) }];
 }

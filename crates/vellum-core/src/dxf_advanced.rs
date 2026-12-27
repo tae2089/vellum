@@ -8,6 +8,22 @@ use crate::dxf_stream::{DxfStreamEntity, MAX_DXF_ENTITIES};
 
 const MAX_INSERT_DEPTH: usize = 16;
 const MAX_ARRAY_INSTANCES: usize = 4096;
+pub(crate) const MAX_BLOCK_EXPANSIONS: usize = 150_000;
+pub(crate) const MAX_EXPANDED_POINTS: usize = 500_000;
+
+struct ExpandBudget {
+    expansions: usize,
+    points: usize,
+}
+
+fn count_entity_points(e: &DxfStreamEntity) -> usize {
+    match e {
+        DxfStreamEntity::Line { .. } => 2,
+        DxfStreamEntity::LwPolyline { points, .. } => points.len(),
+        DxfStreamEntity::Hatch { loops, .. } => loops.iter().map(Vec::len).sum(),
+        _ => 1,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct DxfInsertRef {
@@ -232,6 +248,8 @@ fn expand_recursive(
     stack: &mut BTreeSet<String>,
     depth: usize,
     truncated: &mut bool,
+    budget: &mut ExpandBudget,
+    warnings: &mut Vec<String>,
 ) {
     if depth > MAX_INSERT_DEPTH || *truncated {
         return;
@@ -240,10 +258,28 @@ fn expand_recursive(
         match item {
             RawDxfItem::Entity(e) => {
                 if out.len() >= MAX_DXF_ENTITIES {
+                    if !*truncated {
+                        warnings.push(format!(
+                            "DXF block expansion exceeds maximum allowed entity limit ({MAX_DXF_ENTITIES})."
+                        ));
+                    }
                     *truncated = true;
                     return;
                 }
-                out.push(transform_entity(e, matrix, fallback_layer));
+                let transformed = transform_entity(e, matrix, fallback_layer);
+                budget.points = budget
+                    .points
+                    .saturating_add(count_entity_points(&transformed));
+                if budget.points > MAX_EXPANDED_POINTS {
+                    if !*truncated {
+                        warnings.push(format!(
+                            "DXF block expansion exceeds maximum allowed point limit ({MAX_EXPANDED_POINTS})."
+                        ));
+                    }
+                    *truncated = true;
+                    return;
+                }
+                out.push(transformed);
             }
             RawDxfItem::Insert(ins) => {
                 let Some(def) = blocks.get(&ins.block_name) else {
@@ -254,6 +290,12 @@ fn expand_recursive(
                 }
                 let cols = ins.col_count.max(1);
                 let rows = ins.row_count.max(1);
+                if cols.saturating_mul(rows) > MAX_ARRAY_INSTANCES {
+                    warnings.push(format!(
+                        "DXF array INSERT \"{}\" ({cols}x{rows}) capped at {MAX_ARRAY_INSTANCES} instances.",
+                        ins.block_name
+                    ));
+                }
                 let (rot_sin, rot_cos) = (ins.rotation_deg * PI / 180.0).sin_cos();
                 let next_layer = if !ins.layer.is_empty() && ins.layer != "0" {
                     Some(ins.layer.as_str())
@@ -265,6 +307,14 @@ fn expand_recursive(
                     for c in 0..cols {
                         if emitted >= MAX_ARRAY_INSTANCES || *truncated {
                             break;
+                        }
+                        budget.expansions = budget.expansions.saturating_add(1);
+                        if budget.expansions > MAX_BLOCK_EXPANSIONS {
+                            warnings.push(format!(
+                                "DXF block expansion exceeds maximum allowed expansion count ({MAX_BLOCK_EXPANSIONS})."
+                            ));
+                            *truncated = true;
+                            return;
                         }
                         emitted += 1;
                         #[allow(clippy::cast_precision_loss)]
@@ -292,6 +342,8 @@ fn expand_recursive(
                             stack,
                             depth + 1,
                             truncated,
+                            budget,
+                            warnings,
                         );
                         stack.remove(&ins.block_name);
                     }
@@ -304,10 +356,15 @@ fn expand_recursive(
 pub(crate) fn expand_insert_items(
     items: &[RawDxfItem],
     blocks: &BTreeMap<String, DxfBlockDef>,
+    warnings: &mut Vec<String>,
 ) -> (Vec<DxfStreamEntity>, bool) {
     let mut out = Vec::new();
     let mut stack = BTreeSet::new();
     let mut truncated = false;
+    let mut budget = ExpandBudget {
+        expansions: 0,
+        points: 0,
+    };
     expand_recursive(
         items,
         blocks,
@@ -317,6 +374,8 @@ pub(crate) fn expand_insert_items(
         &mut stack,
         0,
         &mut truncated,
+        &mut budget,
+        warnings,
     );
     (out, truncated)
 }

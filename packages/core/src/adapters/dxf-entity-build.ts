@@ -1,21 +1,34 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
 import type { DxfBlockDef, RawDxfItem } from "./dxf-parser.js";
 import type { EntityFields } from "./dxf-scanner.js";
-import { cleanDxfText, cleanMtext, resolveMtextAttachment } from "./dxf-text.js";
+import {
+  cleanDxfText,
+  cleanMtext,
+  MAX_DXF_TEXT_LENGTH,
+  resolveMtextAttachment,
+} from "./dxf-text.js";
+
+function resolveTextRotation(f: EntityFields, isMtext: boolean, isTwoPointAlign: boolean): number {
+  if (isTwoPointAlign) return (Math.atan2(f.y2 - f.y1, f.x2 - f.x1) * 180) / Math.PI;
+  if (isMtext && f.hasPt2 && (Math.abs(f.x2) > 1e-6 || Math.abs(f.y2) > 1e-6)) {
+    return (Math.atan2(f.y2, f.x2) * 180) / Math.PI;
+  }
+  return f.startDeg;
+}
 
 function buildTextProps(f: EntityFields, text: string) {
   const isMtext = f.kind === "MTEXT";
-  const rotationDeg =
-    isMtext && f.hasPt2 && (Math.abs(f.x2) > 1e-6 || Math.abs(f.y2) > 1e-6)
-      ? (Math.atan2(f.y2, f.x2) * 180) / Math.PI
-      : f.startDeg;
   // MTEXT code 71 is attachment point (1..9); code 72 is drawing direction, not alignment (#1492).
   const align = isMtext ? resolveMtextAttachment(f.rows) : { hAlign: f.hAlign, vAlign: f.vAlign };
-  const hasAlignPt = !isMtext && f.hasPt2 && (align.hAlign !== 0 || align.vAlign !== 0);
+  const isTwoPointAlign = !isMtext && f.hasPt2 && (align.hAlign === 3 || align.hAlign === 5);
+  const hasAlignPt =
+    !isMtext && !isTwoPointAlign && f.hasPt2 && (align.hAlign !== 0 || align.vAlign !== 0);
+  const rotationDeg = resolveTextRotation(f, isMtext, isTwoPointAlign);
   return {
     kind: "text" as const,
     x: hasAlignPt ? f.x2 : f.x1,
     y: hasAlignPt ? f.y2 : f.y1,
+    ...(isTwoPointAlign ? { x2: f.x2, y2: f.y2 } : {}),
     height: f.hasR && f.r > 0 ? f.r : 12,
     text,
     ...(Math.abs(rotationDeg) > 1e-6 ? { rotationDeg } : {}),
@@ -65,6 +78,7 @@ export function buildDimensionItems(
   f: EntityFields,
   blocks: ReadonlyMap<string, DxfBlockDef>,
   withMeta: <T extends object>(base: T) => T,
+  warningsOut?: string[],
 ): RawDxfItem[] {
   const blockKey = f.name ? f.name.toUpperCase() : "";
   if (f.name && (blocks.has(blockKey) || blocks.has(f.name))) {
@@ -118,7 +132,9 @@ export function buildDimensionItems(
     withMeta({ kind: "line" as const, x1: q1x, y1: q1y, x2: q2x, y2: q2y }),
   ];
   const formatted = dist.toFixed(dist < 10 ? 2 : 1);
-  const label = f.text ? cleanMtext(f.text.replaceAll("<>", formatted)) : formatted;
+  const label = f.text
+    ? cleanMtext(f.text.replaceAll("<>", formatted), warningsOut, "DIMENSION")
+    : formatted;
   const tx = f.hasPt2 ? f.x2 : (q1x + q2x) / 2;
   const ty = f.hasPt2 ? f.y2 : (q1y + q2y) / 2;
   items.push(
@@ -134,7 +150,7 @@ export function buildDimensionItems(
   return items;
 }
 
-export function buildEntityFromFields(f: EntityFields): RawDxfItem | null {
+export function buildEntityFromFields(f: EntityFields, warningsOut?: string[]): RawDxfItem | null {
   const layer = f.layer || undefined;
   const colorIndex = f.hasColor ? f.colorIndex : undefined;
   const withMeta = <T extends object>(base: T) => ({
@@ -173,9 +189,16 @@ export function buildEntityFromFields(f: EntityFields): RawDxfItem | null {
       });
     }
     case "TEXT":
-      return withMeta(buildTextProps(f, cleanDxfText(f.text)));
-    case "MTEXT":
-      return withMeta(buildTextProps(f, cleanMtext(f.textChunks.join(""))));
+      return withMeta(buildTextProps(f, cleanDxfText(f.text, warningsOut, "TEXT")));
+    case "MTEXT": {
+      const textWarnings = f.textTruncated ? undefined : warningsOut;
+      if (f.textTruncated && warningsOut) {
+        warningsOut.push(
+          `DXF MTEXT text exceeded maximum length (${MAX_DXF_TEXT_LENGTH}) and was truncated.`,
+        );
+      }
+      return withMeta(buildTextProps(f, cleanMtext(f.textChunks.join(""), textWarnings, "MTEXT")));
+    }
     case "INSERT":
       return buildInsertFromFields(f, withMeta);
     default:

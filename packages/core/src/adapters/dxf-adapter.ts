@@ -25,6 +25,7 @@ import {
   parseDxfEntities,
 } from "./dxf-parser.js";
 import { drawDxfEntity, resolveEntityColor } from "./dxf-render.js";
+import { computeTextEntityBounds, expandTextBounds } from "./dxf-text-render.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
 export {
@@ -89,10 +90,7 @@ export function computeEntityBounds(e: DxfEntity): {
     return Number.isFinite(b.minX) ? b : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   }
   if (e.kind === "lwpolyline" && e.points.length > 0) return computePolyBounds(e.points);
-  if (e.kind === "text") {
-    const estW = Math.max(e.height, e.text.length * e.height * 0.65);
-    return { minX: e.x - estW, minY: e.y - estW, maxX: e.x + estW, maxY: e.y + estW };
-  }
+  if (e.kind === "text") return computeTextEntityBounds(e);
   return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 }
 
@@ -111,37 +109,6 @@ export function cullDxfEntities(
     out.push(e);
   }
   return out;
-}
-
-function estimateTextWidth(e: Extract<DxfEntity, { kind: "text" }>): number {
-  let units = 0;
-  for (let i = 0; i < e.text.length; i++) {
-    units += e.text.charCodeAt(i) > 0x7f ? 1.05 : 0.72;
-  }
-  return Math.max(e.height, units * e.height);
-}
-
-function expandTextBounds(
-  e: Extract<DxfEntity, { kind: "text" }>,
-  expand: (x: number, y: number) => void,
-): void {
-  const w = estimateTextWidth(e);
-  const h = Math.max(e.height, 1e-6);
-  const x0 = e.hAlign === 1 || e.hAlign === 4 ? -w / 2 : e.hAlign === 2 ? -w : 0;
-  const x1 = x0 + w;
-  const y0 = e.vAlign === 3 ? -h : e.vAlign === 2 ? -h / 2 : 0;
-  const y1 = y0 + h;
-  const rad = ((e.rotationDeg ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  for (const [lx, ly] of [
-    [x0, y0],
-    [x1, y0],
-    [x1, y1],
-    [x0, y1],
-  ] as const) {
-    expand(e.x + lx * cos - ly * sin, e.y + lx * sin + ly * cos);
-  }
 }
 
 function computeDxfBounds(entities: readonly DxfEntity[]) {
@@ -289,8 +256,17 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(0, 0, DXF_W, DXF_H);
     ctx.lineWidth = 1.5;
+    const renderScale = options.scale * dpr;
     for (const entity of toDraw) {
-      drawDxfEntity(ctx, entity, resolveEntityColor(entity, this.layers), mapX, mapY, fitScale);
+      drawDxfEntity(
+        ctx,
+        entity,
+        resolveEntityColor(entity, this.layers),
+        mapX,
+        mapY,
+        fitScale,
+        renderScale,
+      );
     }
     ctx.restore();
   }
