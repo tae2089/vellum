@@ -1,100 +1,72 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { normalizeArgb } from "./xlsx-colors.js";
-import { parseCellRef } from "./xlsx-cols.js";
+import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
+import { parseXlsxSparklines } from "./xlsx-sparkline.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";
-import type { XlsxFormControl, XlsxSheet, XlsxSparkline } from "./xlsx-types.js";
+import type { XlsxFormControl, XlsxSheet } from "./xlsx-types.js";
 
-function stripSheetPrefix(ref: string): string {
-  const bang = ref.lastIndexOf("!");
-  return (bang >= 0 ? ref.slice(bang + 1) : ref).replace(/\$/g, "").trim();
-}
-
-function readRangeNumbers(rangeRef: string, sheet: XlsxSheet): number[] {
-  const clean = stripSheetPrefix(rangeRef);
-  if (!clean) return [];
-  const [a = "", b = a] = clean.split(":");
-  const s = parseCellRef(a);
-  const e = parseCellRef(b);
-  const r0 = Math.min(s.row, e.row);
-  const r1 = Math.max(s.row, e.row);
-  const c0 = Math.min(s.col, e.col);
-  const c1 = Math.max(s.col, e.col);
-  if ((r1 - r0 + 1) * (c1 - c0 + 1) > 1000) return [];
-  const out: number[] = [];
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const cell = sheet.cells.get(`${r}:${c}`);
-      const num =
-        cell?.rawNumericValue !== undefined
-          ? cell.rawNumericValue
-          : cell?.value
-            ? Number(cell.value.replace(/,/g, ""))
-            : Number.NaN;
-      if (Number.isFinite(num)) out.push(num);
-    }
-  }
-  return out;
-}
+export { drawSheetSparklines } from "./xlsx-sparkline-draw.js";
 
 function firstTagOf(xml: string, a: string, b: string) {
   return matchTagBlocks(xml, a)[0] ?? matchTagBlocks(xml, b)[0];
 }
 
-function parseSingleSparklineGroup(
-  grp: { header: string; body: string },
-  sheet: XlsxSheet,
-): XlsxSparkline[] {
-  const rawType = (getXmlAttr(grp.header, "type") ?? "line").toLowerCase();
-  const type: XlsxSparkline["type"] =
-    rawType === "column" || rawType === "stacked" ? rawType : "line";
-  const seriesTag = firstTagOf(grp.body, "x14:colorSeries", "colorSeries");
-  const negTag = firstTagOf(grp.body, "x14:colorNegative", "colorNegative");
-  const color =
-    (seriesTag ? normalizeArgb(getXmlAttr(seriesTag.header, "rgb")) : undefined) ?? "#2563eb";
-  const negativeColor = negTag ? normalizeArgb(getXmlAttr(negTag.header, "rgb")) : "#dc2626";
-  const items = matchTagBlocks(grp.body, "sparkline");
-  const out: XlsxSparkline[] = [];
-  for (const sp of items) {
-    const f = firstTagOf(sp.body, "xm:f", "f")?.body.trim();
-    const sqref = firstTagOf(sp.body, "xm:sqref", "sqref")?.body.trim();
-    if (!f || !sqref) continue;
-    const target = parseCellRef(stripSheetPrefix(sqref));
-    out.push({
-      row: target.row,
-      col: target.col,
-      type,
-      values: readRangeNumbers(f, sheet),
-      color,
-      ...(negativeColor ? { negativeColor } : {}),
-    });
-    sheet.rows = Math.max(sheet.rows, target.row + 1);
-    sheet.cols = Math.max(sheet.cols, target.col + 1);
-  }
-  return out;
+type ControlAnchor = Omit<XlsxFormControl, "kind" | "label" | "checked" | "mixed" | "vAlign">;
+type ControlState = Pick<XlsxFormControl, "checked" | "mixed">;
+
+interface CtrlProp extends ControlState {
+  kind: string;
+  name: string;
+  vAlign: string | null;
 }
 
-/** Parses OOXML `<x14:sparklineGroups>` (line, column, stacked win/loss) into `sheet.sparklines` (#1696). */
-export function parseXlsxSparklines(sheetXml: string, sheet: XlsxSheet): void {
-  if (!sheetXml.includes("sparkline")) return;
-  const groups = matchTagBlocks(sheetXml, "sparklineGroup");
-  const out = groups.flatMap((grp) => parseSingleSparklineGroup(grp, sheet));
-  if (out.length > 0) sheet.sparklines = out;
+function toControlVAlign(value: string | null | undefined): XlsxFormControl["vAlign"] {
+  const align = value?.trim().toLowerCase();
+  // One distributed line sits in the middle.
+  if (align === "center" || align === "distributed") return "center";
+  return align === "bottom" ? "bottom" : undefined;
 }
 
-function parseVmlAnchor(
-  text: string,
-): { fromCol: number; fromRow: number; toCol: number; toRow: number } | null {
+/** Reads `x:Checked`: 0 is cleared, 2 is mixed and anything else is checked. */
+function parseVmlCheckState(clientData: string): ControlState {
+  const tag = firstTagOf(clientData, "x:Checked", "Checked");
+  const value = tag?.body.trim();
+  if (value === "2") return { checked: false, mixed: true };
+  return { checked: value !== undefined && value !== "0" };
+}
+
+/** Reads `x:Anchor`: left column, offset, top row, offset, right column, offset, bottom row, offset. */
+function parseVmlAnchor(text: string): ControlAnchor | null {
   const nums = text.split(",").map((p) => Number.parseInt(p.trim(), 10));
   if (nums.length < 7 || nums.some((n) => !Number.isFinite(n))) return null;
   const fromCol = Math.max(0, nums[0] ?? 0);
   const fromRow = Math.max(0, nums[2] ?? 0);
   const toCol = Math.max(fromCol, nums[4] ?? fromCol);
   const toRow = Math.max(fromRow, nums[6] ?? fromRow);
-  return { fromCol, fromRow, toCol, toRow };
+  const offset = (i: number) => Math.max(0, nums[i] ?? 0);
+  return {
+    fromCol,
+    fromRow,
+    toCol,
+    toRow,
+    fromColOffPx: offset(1),
+    fromRowOffPx: offset(3),
+    toColOffPx: offset(5),
+    toRowOffPx: offset(7),
+  };
+}
+
+/** True when the shape's own VML style sets `visibility:hidden`. */
+function isVmlShapeHidden(header: string): boolean {
+  let visibility = "";
+  for (const declaration of (getXmlAttr(header, "style") ?? "").split(";")) {
+    const [name, value] = declaration.split(":");
+    if (name?.trim().toLowerCase() === "visibility") visibility = value?.trim().toLowerCase() ?? "";
+  }
+  return visibility === "hidden";
 }
 
 function extractVmlControlText(shapeBody: string): string {
@@ -106,9 +78,9 @@ function extractVmlControlText(shapeBody: string): string {
 }
 
 function parseSingleVmlShape(
-  sh: { body: string },
+  sh: { header: string; body: string },
   propIdx: number,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): { control?: XlsxFormControl; consumed: boolean } {
@@ -116,6 +88,8 @@ function parseSingleVmlShape(
   if (!cd) return { consumed: false };
   const objType = (getXmlAttr(cd.header, "ObjectType") ?? "").toLowerCase();
   if (objType === "note") return { consumed: false };
+  // A hidden control still uses up its ctrlProp, so later controls keep their own.
+  if (isVmlShapeHidden(sh.header)) return { consumed: true };
   if (objType !== "checkbox" && objType !== "radio") {
     warnings.push(`Sheet "${sheetName}": unsupported form control "${objType || "unknown"}".`);
     return { consumed: true };
@@ -127,23 +101,26 @@ function parseSingleVmlShape(
     toCol: 2,
     toRow: propIdx,
   };
-  const checkedTag = firstTagOf(cd.body, "x:Checked", "Checked");
-  const vmlChecked = Boolean(checkedTag && checkedTag.body.trim() !== "0");
   const matched = ctrlProps[propIdx];
   return {
     consumed: true,
     control: {
       kind: objType === "radio" ? "radio" : "checkbox",
       label: extractVmlControlText(sh.body) || matched?.name || "",
-      checked: matched ? matched.checked : vmlChecked,
+      ...(matched
+        ? { checked: matched.checked, mixed: matched.mixed }
+        : parseVmlCheckState(cd.body)),
       ...anchor,
+      vAlign: toControlVAlign(
+        matched?.vAlign ?? firstTagOf(cd.body, "x:TextVAlign", "TextVAlign")?.body,
+      ),
     },
   };
 }
 
 function parseVmlControls(
   vmlXml: string,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): XlsxFormControl[] {
@@ -163,8 +140,8 @@ async function readCtrlProps(
   sheetXml: string,
   rels: Map<string, string>,
   budget: ZipReadBudget,
-): Promise<Array<{ kind: string; checked: boolean; name: string }>> {
-  const ctrlProps: Array<{ kind: string; checked: boolean; name: string }> = [];
+): Promise<CtrlProp[]> {
+  const ctrlProps: CtrlProp[] = [];
   for (const ctrl of matchTagBlocks(sheetXml, "control")) {
     const rId = getXmlAttr(ctrl.header, "r:id");
     const target = rId ? rels.get(rId)?.toLowerCase() : undefined;
@@ -176,7 +153,9 @@ async function readCtrlProps(
     ctrlProps.push({
       kind,
       checked: checkedAttr === "checked",
+      mixed: checkedAttr === "mixed",
       name: getXmlAttr(ctrl.header, "name") ?? "",
+      vAlign: fp ? getXmlAttr(fp.header, "textVAlign") : null,
     });
   }
   return ctrlProps;
@@ -217,6 +196,8 @@ async function applyWorkbookSheetControls(
           kind: p.kind.toLowerCase() === "radio" ? "radio" : "checkbox",
           label: p.name,
           checked: p.checked,
+          mixed: p.mixed,
+          vAlign: toControlVAlign(p.vAlign),
           fromCol: 0,
           fromRow: i,
           toCol: 2,
@@ -230,7 +211,7 @@ async function applyWorkbookSheetControls(
   }
 }
 
-/** Runs table styles, comments, sparklines, and form controls post-processing for a worksheet (#1603, #1694, #1696, #1712). */
+/** Runs table styles, comments, conditional formatting details, sparklines, and form controls post-processing for a worksheet (#1603, #1694, #1696, #1712). */
 export async function applyWorkbookSheetExtras(
   bytes: Uint8Array,
   entries: readonly ZipEntryMeta[],
@@ -245,72 +226,13 @@ export async function applyWorkbookSheetExtras(
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
-  parseXlsxSparklines(sheetXml, sheet);
+  applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
+  parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);
 }
 
-function drawSparklineBars(
-  ctx: CanvasRenderingContext2D,
-  sp: XlsxSparkline,
-  px: number,
-  py: number,
-  pw: number,
-  ph: number,
-): void {
-  const vals = sp.values;
-  const barW = Math.max(2, pw / vals.length - 1);
-  const midY = py + ph / 2;
-  const maxAbs = Math.max(...vals.map(Math.abs), 1);
-  vals.forEach((v, i) => {
-    const bx = px + i * (pw / vals.length);
-    ctx.fillStyle = v < 0 ? (sp.negativeColor ?? "#dc2626") : sp.color;
-    if (sp.type === "stacked") {
-      ctx.fillRect(bx, v >= 0 ? py + 1 : midY + 1, barW, Math.max(2, ph / 2 - 2));
-      return;
-    }
-    const bh = Math.max(2, (Math.abs(v) / maxAbs) * (ph - 2));
-    ctx.fillRect(bx, v >= 0 ? py + ph - bh : midY, barW, bh);
-  });
-}
-
-/** Draws cell sparklines (line, column, stacked win/loss) inside target cell bounds (#1696). */
-export function drawSheetSparklines(
-  ctx: CanvasRenderingContext2D,
-  sheet: XlsxSheet,
-  layout: XlsxGridLayout,
-): void {
-  for (const sp of sheet.sparklines ?? []) {
-    if (sp.row < layout.rowStart || sp.row >= layout.rowEnd || sp.values.length === 0) continue;
-    const x = layout.colXs[sp.col];
-    const y = layout.rowYs[sp.row - layout.rowStart];
-    const w = layout.colWidths[sp.col] ?? 0;
-    const h = layout.rowHeights[sp.row - layout.rowStart] ?? 0;
-    if (x === undefined || y === undefined || w < 10 || h < 8) continue;
-    const px = x + 3;
-    const py = y + 3;
-    const pw = w - 6;
-    const ph = h - 6;
-    ctx.save();
-    if (sp.type === "line") {
-      const min = Math.min(...sp.values);
-      const span = Math.max(...sp.values) - min || 1;
-      ctx.strokeStyle = sp.color;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      sp.values.forEach((v, i) => {
-        const vx = px + (sp.values.length === 1 ? pw / 2 : (i / (sp.values.length - 1)) * pw);
-        const vy = py + ph - ((v - min) / span) * ph;
-        if (i === 0) ctx.moveTo(vx, vy);
-        else ctx.lineTo(vx, vy);
-      });
-      ctx.stroke();
-    } else {
-      drawSparklineBars(ctx, sp, px, py, pw, ph);
-    }
-    ctx.restore();
-  }
-}
+const MIXED_FILL = "#94a3b8";
 
 function drawControlGlyph(
   ctx: CanvasRenderingContext2D,
@@ -324,15 +246,15 @@ function drawControlGlyph(
     ctx.beginPath();
     ctx.arc(x + 6, cy, 5.5, 0, Math.PI * 2);
     ctx.stroke();
-    if (ctrl.checked) {
-      ctx.fillStyle = "#2563eb";
+    if (ctrl.checked || ctrl.mixed) {
+      ctx.fillStyle = ctrl.mixed ? MIXED_FILL : "#2563eb";
       ctx.beginPath();
       ctx.arc(x + 6, cy, 3, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
-  ctx.fillStyle = ctrl.checked ? "#2563eb" : "#ffffff";
+  ctx.fillStyle = ctrl.mixed ? MIXED_FILL : ctrl.checked ? "#2563eb" : "#ffffff";
   ctx.fillRect(x, cy - 5.5, 11, 11);
   ctx.strokeRect(x, cy - 5.5, 11, 11);
   if (!ctrl.checked) return;
@@ -345,6 +267,48 @@ function drawControlGlyph(
   ctx.stroke();
 }
 
+const CONTROL_INSET_X = 6;
+const CONTROL_LINE_H = 16;
+
+/** X of an anchor edge. Offsets run in reading direction and stay inside their column. */
+function controlEdgeX(layout: XlsxGridLayout, col: number, off: number | undefined): number {
+  const last = Math.max(0, layout.colXs.length - 1);
+  const x = layout.colXs[Math.min(col, last)] ?? 42;
+  const w = layout.colWidths[Math.min(col, last)] ?? 0;
+  const within = col > last ? w : Math.min(off ?? w, w);
+  const rtl = layout.colXs.length >= 2 && (layout.colXs[0] ?? 0) > (layout.colXs[1] ?? 0);
+  return rtl ? x + w - within : x + within;
+}
+
+function controlEdgeY(layout: XlsxGridLayout, row: number, off: number | undefined): number {
+  const h = layout.rowHeights[row] ?? 0;
+  return (layout.rowYs[row] ?? 60) + Math.min(off ?? h, h);
+}
+
+/** Left edge and vertical middle of a control's line, or null when this page shows none of it. */
+function placeControl(
+  ctrl: XlsxFormControl,
+  layout: XlsxGridLayout,
+): { x: number; cy: number } | null {
+  if (ctrl.toRow < layout.rowStart || ctrl.fromRow >= layout.rowEnd) return null;
+  const startsHere = ctrl.fromRow >= layout.rowStart;
+  const top = startsHere
+    ? controlEdgeY(layout, ctrl.fromRow - layout.rowStart, ctrl.fromRowOffPx ?? 0)
+    : controlEdgeY(layout, 0, 0);
+  const bottom =
+    ctrl.toRow < layout.rowEnd
+      ? controlEdgeY(layout, ctrl.toRow - layout.rowStart, ctrl.toRowOffPx)
+      : controlEdgeY(layout, layout.rowEnd - layout.rowStart - 1, undefined);
+  if (!startsHere && bottom <= top) return null;
+  const left = Math.min(
+    controlEdgeX(layout, ctrl.fromCol, ctrl.fromColOffPx ?? 0),
+    controlEdgeX(layout, ctrl.toCol, ctrl.toColOffPx),
+  );
+  const slack = Math.max(0, bottom - top - CONTROL_LINE_H);
+  const shift = ctrl.vAlign === "center" ? slack / 2 : ctrl.vAlign === "bottom" ? slack : 0;
+  return { x: left + CONTROL_INSET_X, cy: top + shift + CONTROL_LINE_H / 2 };
+}
+
 /** Draws legacy worksheet form controls (checkboxes & radio buttons) (#1712). */
 export function drawSheetControls(
   ctx: CanvasRenderingContext2D,
@@ -353,9 +317,9 @@ export function drawSheetControls(
   fontStack: string,
 ): void {
   for (const ctrl of sheet.controls ?? []) {
-    if (ctrl.toRow < layout.rowStart || ctrl.fromRow >= layout.rowEnd) continue;
-    const x = (layout.colXs[ctrl.fromCol] ?? 42) + 6;
-    const cy = (layout.rowYs[Math.max(0, ctrl.fromRow - layout.rowStart)] ?? 60) + 12;
+    const place = placeControl(ctrl, layout);
+    if (!place) continue;
+    const { x, cy } = place;
     ctx.save();
     drawControlGlyph(ctx, ctrl, x, cy);
     if (ctrl.label) {

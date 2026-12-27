@@ -1,4 +1,5 @@
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { rubyExtra } from "./docx-ruby.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxAlign, DocxLineSpacing, DocxRun, DocxRunStyle } from "./docx-types.js";
 
@@ -10,6 +11,7 @@ export interface PositionedRun {
   width: number;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -74,7 +76,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false): void {
   st.lines.push({
     runs: st.curRuns,
     width: st.curX,
-    height: computeDocxLineHeight(st.curMaxFont, st.lineSpacing),
+    height: computeDocxLineHeight(st.curMaxFont, st.lineSpacing) + rubyExtra(st.curRuns),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
   });
@@ -90,6 +92,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
   if (
     last &&
     last.style === run.style &&
+    last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
@@ -102,6 +105,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
       x: st.curX,
       width,
       style: run.style,
+      ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
@@ -152,7 +156,7 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
       return;
     }
   }
-  if (tokenW > currentSafeMax(st) && token.length > 1) {
+  if (!run.style.ruby && tokenW > currentSafeMax(st) && token.length > 1) {
     breakOversizedToken(st, token, run);
   } else {
     appendRunFragment(st, token, tokenW, run);
@@ -183,7 +187,7 @@ export function wrapRuns(
   };
 
   for (const run of runs) {
-    for (const token of tokenizeWrapText(run.text)) {
+    for (const token of run.style.ruby ? [run.text] : tokenizeWrapText(run.text)) {
       processWrapToken(st, token, run);
     }
   }

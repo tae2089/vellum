@@ -6,6 +6,7 @@ import type {
   PdfSignatureReport,
   RedactionResult,
   SaveDocumentOptions,
+  SearchMatch,
   VellumEngine,
   ViewerState,
 } from "@vellum/core";
@@ -128,6 +129,7 @@ export class VellumViewerElement extends ViewerApi {
     pdfLayers: () => this.pdfLayers,
     pendingPasswordSource: () => this.pendingPasswordSource,
     patch: this.patch,
+    goToMatch: (match) => this.implGoToPage(match.pageIndex + 1, match),
     runPageMutation: (op) => this.runPageMutation(op),
     refreshAfterChange: () => this.refreshAfterDocumentChange(),
     triggerRerender: (align) => this.triggerRerender(align),
@@ -271,7 +273,7 @@ export class VellumViewerElement extends ViewerApi {
       emitError: (err) => dispatchViewerError(this, this.locale, err),
     });
   }
-  protected implGoToPage(pageNumber: number): void {
+  protected implGoToPage(pageNumber: number, match?: SearchMatch): void {
     goToViewerPage(
       pageNumber,
       this.engine,
@@ -283,6 +285,7 @@ export class VellumViewerElement extends ViewerApi {
       (page) => this.emit("page-change", { page }),
       () => this.updateComplete,
       () => this.setupObserver(false),
+      match,
     );
   }
   private emit(name: string, detail: unknown): void {

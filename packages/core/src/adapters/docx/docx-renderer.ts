@@ -6,6 +6,7 @@ import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-
 import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
+import { rubyExtra } from "./docx-ruby.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -38,9 +39,13 @@ function drawStyledLine(
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
   const maxFont = Math.max(1, ...line.runs.map((r) => r.style.fontSize));
-  const baselineY = line.y + maxFont * 0.85;
+  const baselineY = line.y + rubyExtra(line.runs) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
+  if (line.bidi) {
+    ctx.direction = "rtl";
+    ctx.textAlign = "left";
+  }
   if (line.listMarker) {
     const firstFont = line.runs[0]?.style.fontSize ?? 11;
     ctx.font = `400 ${firstFont}px sans-serif`;
@@ -59,6 +64,18 @@ function drawStyledLine(
           : baselineY) - (style.positionPt ?? 0);
     ctx.font = formatCanvasFont(style, fontOptions);
     drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
+    if (style.ruby && run.width > 0) {
+      const rt = style.ruby;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = formatCanvasFont(
+        { ...style, fontSize: rt.fontSize, fontFamily: rt.fontFamily },
+        fontOptions,
+      );
+      ctx.fillStyle = rt.color;
+      ctx.fillText(rt.text, rx + run.width / 2, ry - rt.raise, run.width);
+      ctx.restore();
+    }
     drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
   }
   ctx.restore();
