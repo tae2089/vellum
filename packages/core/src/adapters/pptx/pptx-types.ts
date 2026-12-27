@@ -1,5 +1,6 @@
 import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PptxResolvedLink } from "./pptx-links.js";
 
 export interface PptxTabStop {
   posPt: number;
@@ -92,7 +93,7 @@ export interface PptxCustomGeom {
   warning?: string;
 }
 
-export interface PptxTextBox {
+export interface PptxTextBox extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;
@@ -136,7 +137,7 @@ export interface PptxConnector {
   adjustments?: Record<string, number>;
 }
 
-export interface PptxImage {
+export interface PptxImage extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;

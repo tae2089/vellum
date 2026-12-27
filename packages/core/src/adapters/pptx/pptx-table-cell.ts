@@ -63,6 +63,7 @@ export function hasRichPptxTableCell(cell: PptxRichTableCell): boolean {
   if (cell.paragraphs.length > 1) return true;
   const p = cell.paragraphs[0];
   if (!p) return false;
+  if (p.runs?.some((run) => run.hyperlink || run.destSlidePath)) return true;
   return Boolean(p.listMarker || (p.runs && p.runs.length > 1) || p.align !== "left");
 }
 
@@ -114,7 +115,11 @@ function collectParagraphRunOverrides(
 }
 
 /** Parses all paragraphs, runs, bullets/numbering, and alignments inside a table cell (#1678). */
-export function parsePptxTableCellParagraphs(tcBody: string, theme: PptxThemeColors) {
+export function parsePptxTableCellParagraphs(
+  tcBody: string,
+  theme: PptxThemeColors,
+  rels?: ReadonlyMap<string, string>,
+) {
   const txBody = matchTagBlocks(tcBody, "a:txBody")[0]?.body ?? tcBody;
   const autoCounters = new Map<string, number>();
   const autoTypes = new Map<string, string>();
@@ -127,7 +132,16 @@ export function parsePptxTableCellParagraphs(tcBody: string, theme: PptxThemeCol
     align: "left" as const,
   });
   for (const p of matchTagBlocks(txBody, "a:p")) {
-    const parsed = parsePptxParagraph(p.full, theme, 1, autoCounters, baseStyle, 1, autoTypes);
+    const parsed = parsePptxParagraph(
+      p.full,
+      theme,
+      1,
+      autoCounters,
+      baseStyle,
+      1,
+      autoTypes,
+      rels,
+    );
     if (!parsed) continue;
     paragraphs.push(parsed);
     runOverrides.push(collectParagraphRunOverrides(p.body, theme));

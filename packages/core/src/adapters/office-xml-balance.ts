@@ -221,7 +221,21 @@ function materializeSpan(xml: string, span: RawTagSpan): BalancedTagMatch {
   };
 }
 
+type TagVisitor = (
+  tag: string,
+  attrs: string,
+  start: number,
+  closing: boolean,
+  selfClosing: boolean,
+) => void;
+
+/** Reuse the balanced scanner for namespace scopes, skipping comments and CDATA. */
+export function visitOfficeTags(xml: string, visit: TagVisitor) {
+  collectTopLevelSpans(xml, new Set(), false, OFFICE_MAX_XML_DEPTH, undefined, visit);
+}
+
 interface ScanContext {
+  visit?: TagVisitor;
   xml: string;
   targetSet: ReadonlySet<string>;
   allowPrefix: boolean;
@@ -290,6 +304,7 @@ function stepTagAt(ctx: ScanContext, lt: number): number {
 
   const tagName = xml.slice(nameStart, nameEnd);
   const nextPos = tagEnd.gt + 1;
+  ctx.visit?.(tagName, xml.slice(nameEnd, tagEnd.attrsEnd), lt, isClose, tagEnd.selfClosing);
   if (matchesTarget(tagName, ctx.targetSet, ctx.allowPrefix)) {
     if (isClose) {
       handleClosingTag(tagName, nextPos, lt, ctx.stack, ctx.openCounts, ctx.topLevel);
@@ -306,8 +321,10 @@ function collectTopLevelSpans(
   allowPrefix: boolean,
   maxDepth: number,
   stats?: XmlTagMatchStats,
+  visit?: TagVisitor,
 ): RawTagSpan[] {
   const ctx: ScanContext = {
+    visit,
     xml,
     targetSet,
     allowPrefix,

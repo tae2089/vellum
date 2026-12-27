@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { formatXlsxNumber } from "../src/adapters/xlsx/xlsx-format.js";
+
+const fmt = (value: number | string, code: string, date1904 = false) =>
+  formatXlsxNumber(String(value), 164, new Map([[164, code]]), date1904);
+describe("XLSX date serial edges (#2713)", () => {
+  it.each([
+    [-1, "yyyy-mm-dd", "####"],
+    [-0.5, "h:mm", "####"],
+    [-1.5, "[h]:mm", "####"],
+    [0, "yyyy-mm-dd", "1900-01-00"],
+    [0, "m/d/yy", "1/0/00"],
+    [0, "h:mm", "0:00"],
+    [0.5, "yyyy-mm-dd hh:mm", "1900-01-00 12:00"],
+    [1, "yyyy-mm-dd", "1900-01-01"],
+    [59, "yyyy-mm-dd", "1900-02-28"],
+    [59.75, "yyyy-mm-dd hh:mm", "1900-02-28 18:00"],
+    [60, "yyyy-mm-dd", "1900-02-29"],
+    [60.25, "mmm d hh:mm", "Feb 29 06:00"],
+    [61, "yyyy-mm-dd", "1900-03-01"],
+    [45292, "yyyy-mm-dd", "2024-01-01"],
+  ])("1900 system: %s with %s", (serial, code, shown) => {
+    expect(fmt(serial, code)).toBe(shown);
+  });
+
+  it("uses Excel's weekdays before the fake leap day", () => {
+    expect([0, 1, 59, 60, 61].map((serial) => fmt(serial, "ddd"))).toEqual([
+      "Sat",
+      "Sun",
+      "Tue",
+      "Wed",
+      "Thu",
+    ]);
+  });
+
+  it.each([
+    [0, "yyyy-mm-dd", "1904-01-01"],
+    [60, "yyyy-mm-dd", "1904-03-01"],
+    [-1, "yyyy-mm-dd", "-1904-01-02"],
+    [-1.5, "[h]:mm", "-36:00"],
+    [-1, "yyyy-mm-dd;(yyyy-mm-dd)", "(1904-01-02)"],
+  ])("1904 system: %s with %s", (serial, code, shown) => {
+    expect(fmt(serial, code, true)).toBe(shown);
+  });
+
+  it("keeps a literal negative section", () => {
+    expect(fmt(-1, 'yyyy-mm-dd;"없음"')).toBe("없음");
+  });
+});
