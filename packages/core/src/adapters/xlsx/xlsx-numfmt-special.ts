@@ -154,91 +154,63 @@ export function tryFormatFraction(
   return `${sign}${prefix}${body}${suffix}`;
 }
 
-interface MaskSlot {
-  kind: "digit" | "lit";
-  ch: string;
-}
+type MaskSlot = { kind: "digit"; ch: "0" | "#" | "?" } | { kind: "lit"; ch: string };
 
-const DISQUALIFYING_MASK_CHARS = new Set(["#", ".", ",", "?", "%", "/"]);
+const DISQUALIFYING_MASK_CHARS = new Set([".", ",", "%", "/"]);
 
-function readMaskStep(
-  section: string,
-  i: number,
-  slots: MaskSlot[],
-): { next: number; kind: "skip" | "digit" | "lit" | "invalid" } {
-  const ch = section[i] ?? "";
-  if (ch === "[") {
-    const end = section.indexOf("]", i + 1);
-    return { next: end >= 0 ? end + 1 : section.length, kind: "skip" };
-  }
-  if (ch === '"') {
-    const end = section.indexOf('"', i + 1);
-    const lit = end >= 0 ? section.slice(i + 1, end) : section.slice(i + 1);
-    for (const lc of lit) slots.push({ kind: "lit", ch: lc });
-    return { next: end >= 0 ? end + 1 : section.length, kind: "lit" };
-  }
-  if (ch === "\\") {
-    slots.push({ kind: "lit", ch: section[i + 1] ?? "" });
-    return { next: i + 2, kind: "lit" };
-  }
-  if (ch === "_" || ch === "*") return { next: i + 2, kind: "skip" };
-  if (ch === "0") {
-    slots.push({ kind: "digit", ch: "0" });
-    return { next: i + 1, kind: "digit" };
-  }
-  if (DISQUALIFYING_MASK_CHARS.has(ch)) return { next: i + 1, kind: "invalid" };
-  slots.push({ kind: "lit", ch });
-  return { next: i + 1, kind: "lit" };
-}
-
+/** Reads an integer mask, or `null` when no literal sits between its digit placeholders. */
 function tokenizeDigitMask(section: string): MaskSlot[] | null {
   const slots: MaskSlot[] = [];
   let i = 0;
-  let digitCount = 0;
-  let hasInnerLit = false;
-  let seenDigit = false;
-  let seenLitAfterDigit = false;
   while (i < section.length) {
-    const step = readMaskStep(section, i, slots);
-    if (step.kind === "invalid") return null;
-    if (step.kind === "digit") {
-      if (seenLitAfterDigit) hasInnerLit = true;
-      seenDigit = true;
-      digitCount += 1;
-    } else if (step.kind === "lit" && seenDigit) {
-      seenLitAfterDigit = true;
+    const ch = section[i] ?? "";
+    if (DISQUALIFYING_MASK_CHARS.has(ch)) return null;
+    if (ch === "0" || ch === "#" || ch === "?") {
+      slots.push({ kind: "digit", ch });
+      i += 1;
+      continue;
     }
+    const step = readAffixToken(section, i);
+    if (step.text) slots.push({ kind: "lit", ch: step.text });
     i = step.next;
   }
-  return hasInnerLit && digitCount > 0 ? slots : null;
+  const kinds = slots.map((s) => s.kind);
+  const first = kinds.indexOf("digit");
+  const last = kinds.lastIndexOf("digit");
+  return slots.slice(first + 1, last).some((s) => s.kind === "lit") ? slots : null;
+}
+
+/** What a placeholder shows when the number has no digit for it. */
+function emptyPlaceholder(ch: "0" | "#" | "?"): string {
+  if (ch === "0") return "0";
+  return ch === "?" ? " " : "";
 }
 
 /**
- * Formats integer digit masks containing literal separators between `0` groups,
- * such as `000-0000-0000` (phone) or `000000"-"0000000` (RRN) (#706).
+ * Formats integer masks containing literals between digit placeholders, such as
+ * `000-0000-0000` (phone), `000000"-"0000000` (RRN) (#706) or `(###) ###-####` (#2817).
+ * Digits fill the placeholders from the right and every literal is kept. `integer` holds
+ * the rounded number's digits.
  */
-export function tryFormatDigitMask(absVal: number, section: string, sign: string): string | null {
-  if (!Number.isInteger(absVal)) return null;
+export function tryFormatDigitMask(integer: string, section: string, sign: string): string | null {
   const slots = tokenizeDigitMask(section);
   if (!slots) return null;
-  const totalSlots = slots.filter((s) => s.kind === "digit").length;
-  const digits = String(Math.trunc(absVal)).padStart(totalSlots, "0");
-  let digitIdx = digits.length - 1;
-  const out: string[] = new Array(slots.length);
-  for (let i = slots.length - 1; i >= 0; i--) {
-    const slot = slots[i];
-    if (!slot) continue;
+  const digitSlots = slots.filter((s) => s.kind === "digit");
+  const firstZero = digitSlots.findIndex((s) => s.ch === "0");
+  const minDigits = firstZero < 0 ? 0 : digitSlots.length - firstZero;
+  const digits = (integer === "0" ? "" : integer).padStart(minDigits, "0");
+  // Digits beyond the mask go in front of its first placeholder.
+  let next = digits.length - digitSlots.length;
+  let extra = digits.slice(0, Math.max(0, next));
+  let out = sign;
+  for (const slot of slots) {
     if (slot.kind === "lit") {
-      out[i] = slot.ch;
-    } else if (digitIdx >= 0) {
-      out[i] = digits[digitIdx] ?? "0";
-      digitIdx -= 1;
-    } else {
-      out[i] = "0";
+      out += slot.ch;
+      continue;
     }
+    out += extra + (digits[next] ?? emptyPlaceholder(slot.ch));
+    extra = "";
+    next += 1;
   }
-  const extra = digitIdx >= 0 ? digits.slice(0, digitIdx + 1) : "";
-  const firstDigitPos = slots.findIndex((s) => s.kind === "digit");
-  if (extra && firstDigitPos >= 0) out[firstDigitPos] = `${extra}${out[firstDigitPos] ?? ""}`;
-  return `${sign}${out.join("")}`;
+  return out;
 }

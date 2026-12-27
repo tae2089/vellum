@@ -227,7 +227,7 @@ function formatNumericBody(
   if (/E[+-]0/i.test(stripped)) {
     return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
   }
-  const maskResult = tryFormatDigitMask(absVal, section, leadingSign);
+  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, leadingSign);
   if (maskResult !== null) return maskResult;
 
   const fracAffixes = extractFractionAffixes(section);
