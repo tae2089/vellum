@@ -182,14 +182,10 @@ export class VellumEngine {
     }
   }
 
-  async renderPage(
-    page: number,
-    canvas: HTMLCanvasElement,
-    options?: Partial<RenderOptions>,
-  ): Promise<void> {
+  async renderPage(p: number, c: HTMLCanvasElement, o?: Partial<RenderOptions>): Promise<void> {
     const doc = this.state.document;
     const warnings = doc?.warnings;
-    await renderEnginePage(this.activeAdapter, this.state, page, canvas, undefined, options);
+    await renderEnginePage(this.activeAdapter, this.state, p, c, undefined, o);
     // HWP can discover font warnings only after loading a page's SVG.
     if (doc && doc === this.state.document && doc.warnings !== warnings)
       this.setState({ document: doc });
@@ -224,6 +220,10 @@ export class VellumEngine {
     if (!query.trim() || !this.activeAdapter.search) return { query, matches: [] };
     return this.activeAdapter.search(query, options);
   }
+  async clearSearchIndex(): Promise<void> {
+    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+    await this.requireAdapter().clearSearchIndex?.();
+  }
   private requireAdapter(): DocumentAdapter {
     if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
     return this.activeAdapter instanceof LazyDocumentAdapter
@@ -255,10 +255,11 @@ export class VellumEngine {
 
   private applyDocumentUpdate(docInfo: DocumentInfo): DocumentInfo {
     this.edits.documentChanged();
-    this.setState({
-      document: docInfo,
-      currentPage: Math.min(Math.max(1, this.state.currentPage), Math.max(1, docInfo.pageCount)),
-    });
+    const currentPage = Math.min(
+      Math.max(1, this.state.currentPage),
+      Math.max(1, docInfo.pageCount),
+    );
+    this.setState({ document: docInfo, currentPage });
     return docInfo;
   }
 
@@ -332,9 +333,8 @@ export class VellumEngine {
     pdfOps.runEngineConvertToPdfA2b(this.requireAdapter(), options, this.options);
   getFormFields = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getFormFields?.(p, opts)) ?? [];
-  async setFormFieldValue(p: number, a: number, v: string | boolean): Promise<boolean> {
-    return this.edits.form(this.requireAdapter().setFormFieldValue?.(p, a, v));
-  }
+  setFormFieldValue = (p: number, a: number, v: string | boolean): Promise<boolean> =>
+    this.edits.form(this.requireAdapter().setFormFieldValue?.(p, a, v));
   getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
   async extractPages(i: number[]): Promise<Uint8Array> {
@@ -345,9 +345,8 @@ export class VellumEngine {
       this.setState({ document: doc });
     return bytes;
   }
-  async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
-    return this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
-  }
+  setLayerVisibility = (hiddenObjNums: number[]): Promise<void> =>
+    this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
   supportsRedaction(): boolean {
     if (!this.activeAdapter || !this.state.loaded || this.state.loading) return false;
     return typeof this.requireAdapter().applyRedactions === "function";

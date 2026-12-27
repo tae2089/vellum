@@ -197,7 +197,8 @@ export class PdfiumRuntime {
     try {
       const content = extractPageText(pdfium, page, pageIndex, pageInfo.width, pageInfo.height);
       if (this.core && this.searchIndexHandle && !this.indexedPages.has(pageIndex)) {
-        setSearchIndexPage(this.core, this.searchIndexHandle, pageIndex, content.fullText);
+        const rawText = readPageTextString(pdfium, this.docHandle, pageIndex);
+        setSearchIndexPage(this.core, this.searchIndexHandle, pageIndex, rawText);
         this.indexedPages.add(pageIndex);
       }
       return content;
@@ -236,6 +237,12 @@ export class PdfiumRuntime {
     return searchDocument(pdfium, this.docHandle, this.pages, query, options);
   }
 
+  /** Logically clears the Rust search index and indexed-page set for this document only (#1310). */
+  clearSearchIndex(): void {
+    this.requireDoc();
+    this.indexedPages.clear();
+    if (this.core && this.searchIndexHandle) clearSearchIndex(this.core, this.searchIndexHandle);
+  }
   invalidateSearchIndex(pageIndices?: number[]): void {
     this.contentRevision++;
     if (!pageIndices) {

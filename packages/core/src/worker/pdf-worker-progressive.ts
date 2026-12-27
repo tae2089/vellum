@@ -32,6 +32,7 @@ const requirements = {
   importXfdf: "store",
   exportAnnotationsJson: "store",
   search: "full",
+  clearSearchIndex: "store",
   extractPages: "full",
   getPageLinks: "full",
   getTextObjects: "full",

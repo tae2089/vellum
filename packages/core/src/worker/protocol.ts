@@ -64,6 +64,7 @@ export type WorkerRequest =
   | ({ id: number; type: "renderTile" } & TileRenderRequest)
   | { id: number; type: "getPageText"; pageIndex: number }
   | { id: number; type: "search"; query: string; options?: SearchOptions }
+  | { id: number; type: "clearSearchIndex" }
   | { id: number; type: "addAnnotation"; annotation: Annotation }
   | { id: number; type: "removeAnnotation"; annotationId: string }
   | { id: number; type: "updateAnnotation"; annotation: Annotation }
@@ -123,6 +124,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "renderTile"; width: number; height: number; pixels: ArrayBuffer }
   | { id: number; ok: true; type: "getPageText"; content: PageTextContent }
   | { id: number; ok: true; type: "search"; result: SearchResult }
+  | { id: number; ok: true; type: "clearSearchIndex" }
   | { id: number; ok: true; type: "addAnnotation"; annotationId: string }
   | { id: number; ok: true; type: "removeAnnotation"; changed: boolean }
   | { id: number; ok: true; type: "updateAnnotation"; changed: boolean }

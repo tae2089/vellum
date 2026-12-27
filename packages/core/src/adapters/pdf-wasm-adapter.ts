@@ -234,6 +234,10 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     return this.workerClient.search(query, options);
   }
+  async clearSearchIndex(): Promise<void> {
+    this.ensureLoaded();
+    return this.workerClient.clearSearchIndex();
+  }
 
   private async edit<T>(run: PdfEdit<T>, publish?: (result: T) => void) {
     this.ensureLoaded();
@@ -293,25 +297,15 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     });
   }
 
-  deletePage(pageIndex: number) {
-    return this.editPages((worker) => worker.deletePage(pageIndex));
-  }
-
-  rotatePage(pageIndex: number, deltaDegrees: 90 | 180 | 270) {
-    return this.editPages((worker) => worker.rotatePage(pageIndex, deltaDegrees));
-  }
-
-  movePage(fromIndex: number, toIndex: number) {
-    return this.editPages((worker) => worker.movePage(fromIndex, toIndex));
-  }
-
-  mergeDocument(bytes: Uint8Array, fileName?: string) {
-    return this.editPages((worker) => worker.mergeDocument(bytes, fileName));
-  }
-
-  saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {
-    return this.edit((worker) => worker.saveDocument(options));
-  }
+  deletePage = (pageIndex: number) => this.editPages((worker) => worker.deletePage(pageIndex));
+  rotatePage = (pageIndex: number, deltaDegrees: 90 | 180 | 270) =>
+    this.editPages((worker) => worker.rotatePage(pageIndex, deltaDegrees));
+  movePage = (fromIndex: number, toIndex: number) =>
+    this.editPages((worker) => worker.movePage(fromIndex, toIndex));
+  mergeDocument = (bytes: Uint8Array, fileName?: string) =>
+    this.editPages((worker) => worker.mergeDocument(bytes, fileName));
+  saveDocument = (options?: SaveDocumentOptions): Promise<Uint8Array> =>
+    this.edit((worker) => worker.saveDocument(options));
 
   async getFormFields(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]> {
     this.ensureLoaded();
