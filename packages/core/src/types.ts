@@ -110,7 +110,6 @@ export interface SearchResult {
   query: string;
   matches: SearchMatch[];
 }
-
 export type FormFieldType = "text" | "checkbox" | "radio" | "select" | "signature" | "unknown";
 
 export interface FormField {
@@ -125,6 +124,7 @@ export interface FormField {
   options: string[];
   optionItems?: Array<{ value: string; label: string }>;
   readOnly: boolean;
+  maxLength?: number;
   multiline?: boolean;
   password?: boolean;
   multiple?: boolean;

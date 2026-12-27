@@ -185,7 +185,7 @@ function renderTextControl(
   if (field.multiline) {
     return html`
       <textarea
-        class="form-field-input"
+        class="form-field-input" maxlength=${field.maxLength ?? nothing}
         data-field-name=${field.name}
         data-annot-index=${field.annotIndex}
         .value=${field.value}
@@ -201,7 +201,7 @@ function renderTextControl(
   }
   return html`
     <input
-      class="form-field-input"
+      class="form-field-input" maxlength=${field.maxLength ?? nothing}
       type=${field.password ? "password" : "text"}
       data-field-name=${field.name}
       data-annot-index=${field.annotIndex}

@@ -18,6 +18,7 @@ import {
 } from "./pdfium-form-update.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { textLimit } from "./pdfium-widget-limit.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 export { buildChoiceRepairTarget, resetFormDocCache, updatePageFormFieldValue };
@@ -173,6 +174,7 @@ function readWidgetField(
     options: choice?.options ?? [],
     ...(choice && choice.optionItems.length > 0 ? { optionItems: choice.optionItems } : {}),
     readOnly: (flags & FORM_FLAG_READONLY) !== 0,
+    ...(type === "text" ? { maxLength: textLimit(pdfium, annot) } : {}),
     ...(type === "text" && (flags & FORM_FLAG_MULTILINE) !== 0 ? { multiline: true } : {}),
     ...(type === "text" && (flags & FORM_FLAG_PASSWORD) !== 0 ? { password: true } : {}),
     ...(choice?.multiSelect ? { multiple: true, selectedValues: choice.selectedValues ?? [] } : {}),
