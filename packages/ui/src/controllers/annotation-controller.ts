@@ -28,6 +28,7 @@ import {
 import {
   boundingRectFromPoints,
   clamp01,
+  draftInkWidth,
   MIN_RECT_SIZE,
   normalizeMarkupRect,
   rectFromPoints,
@@ -40,7 +41,6 @@ import {
   createWatermarkAnnotation,
   type StampPreset,
 } from "./annotation-presets.js";
-import { scaleInkStrokeWidth } from "./touch-gesture-controller.js";
 
 export { rectFromPoints, toDisplayPoint, toDisplayRect, toUnrotatedPoint };
 
@@ -59,6 +59,7 @@ export type AnnotationTool =
 
 export interface DraftAnnotation {
   pointerId?: number;
+  touchInk?: boolean;
   pageIndex: number;
   tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "stamp" | "signature">;
   start: AnnotationPoint;
@@ -183,9 +184,10 @@ export class AnnotationController {
   moveDraft(displayPoint: AnnotationPoint, rotation: Rotation, pressure?: number): boolean {
     if (!this.draft) return false;
     const point = toUnrotatedPoint(displayPoint, rotation);
+    const previous = this.draft.current;
     this.draft.current = point;
     if (this.draft.tool === "ink") {
-      this.draft.points.push(point);
+      if (point.x !== previous.x || point.y !== previous.y) this.draft.points.push(point);
       if (pressure !== undefined) {
         this.draft.pressures = this.draft.pressures ?? [];
         this.draft.pressures.push(pressure);
@@ -201,19 +203,16 @@ export class AnnotationController {
     const now = new Date().toISOString();
 
     if (active.tool === "ink") {
-      if (active.points.length < 2) return null;
+      if (!active.points.length) return null;
+      const strokeWidth = draftInkWidth(active.pressures);
       return {
         id: createAnnotationId("ink"),
         pageIndex: active.pageIndex,
-        rect: boundingRectFromPoints(active.points),
+        rect: boundingRectFromPoints(active.points, strokeWidth),
         color: DEFAULT_COLORS.ink,
         author: null,
         createdAt: now,
-        kind: {
-          type: "ink",
-          strokes: [active.points],
-          strokeWidth: scaleInkStrokeWidth(0.004, active.pressures ?? []),
-        },
+        kind: { type: "ink", strokes: [active.points], strokeWidth },
       };
     }
 

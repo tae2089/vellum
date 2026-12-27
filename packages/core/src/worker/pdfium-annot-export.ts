@@ -1,4 +1,5 @@
-import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
+import { resolveStrokeWidthPt } from "../annotation-stroke.js";
+import type { Annotation, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { PageInfo, SaveDocumentOptions } from "../types.js";
@@ -15,6 +16,7 @@ import {
   toPdfBox,
   toPdfPoint,
 } from "./pdfium-annot-objects.js";
+import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
@@ -76,14 +78,23 @@ function appendQuadPoints(
 }
 
 function writeInkStrokes(
-  pdfium: PdfiumModule,
+  pdfium: ExtendedAnnotPdfiumModule,
   page: number,
   annot: number,
   pageInfo: PageInfo,
-  strokes: AnnotationPoint[][],
+  annotation: Annotation,
 ): void {
-  for (const stroke of strokes) {
-    if (stroke.length < 2) continue;
+  if (annotation.kind.type !== "ink") return;
+  if (hasInkDot(annotation)) {
+    const width = resolveStrokeWidthPt(annotation.kind.strokeWidth, pageInfo.width);
+    if (
+      !pdfium._FPDFAnnot_AppendObject ||
+      (pdfium._FPDFAnnot_SetBorder && !pdfium._FPDFAnnot_SetBorder(annot, 0, 0, width))
+    )
+      throw inkError();
+  }
+  for (const stroke of annotation.kind.strokes) {
+    if (!stroke.length) continue;
     const ptsPtr = checkedMalloc(pdfium, stroke.length * 8, "ink stroke points");
     try {
       const pBase = ptsPtr >> 2;
@@ -92,9 +103,38 @@ function writeInkStrokes(
         pdfium.HEAPF32[pBase + i * 2] = pt.x;
         pdfium.HEAPF32[pBase + i * 2 + 1] = pt.y;
       }
-      pdfium._FPDFAnnot_AddInkStroke(annot, ptsPtr, stroke.length);
+      if (pdfium._FPDFAnnot_AddInkStroke(annot, ptsPtr, stroke.length) < 0) throw inkError();
     } finally {
       pdfium._free(ptsPtr);
+    }
+  }
+}
+
+function appendAppearance(
+  pdfium: ExtendedAnnotPdfiumModule,
+  docHandle: number,
+  page: number,
+  annot: number,
+  pageInfo: PageInfo,
+  annotation: Annotation,
+  decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
+): void {
+  if (typeof pdfium._FPDFAnnot_AppendObject === "function") {
+    const objects = createAnnotationPageObjects(
+      pdfium,
+      docHandle,
+      page,
+      pageInfo,
+      annotation,
+      decodedImages,
+      "annotation",
+    );
+    for (const [index, obj] of objects.entries()) {
+      if (!pdfium._FPDFAnnot_AppendObject(annot, obj) && annotation.kind.type === "ink") {
+        // Only objects successfully appended so far are owned by the PDF.
+        for (let i = index; i < objects.length; i++) pdfium._FPDFPageObj_Destroy(objects[i]);
+        throw inkError();
+      }
     }
   }
 }
@@ -118,9 +158,10 @@ function writeAnnotationOnPage(
   try {
     withWasmBuffers(pdfium, ({ malloc }) => {
       const rectPtr = malloc(16, "annot rect");
-      const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
+      const bounds = toPdfBox(pdfium, page, annotation.rect, pageInfo);
+      const box = inkBounds(pdfium, page, pageInfo, annotation, bounds);
       pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
-      pdfium._FPDFAnnot_SetRect(annot, rectPtr);
+      if (!pdfium._FPDFAnnot_SetRect(annot, rectPtr) && hasInkDot(annotation)) throw inkError();
     });
     if (annotation.kind.type === "freeText") {
       // FreeText `/C` paints an opaque background box in PDFium; use `/DA` for colored text on transparent bg (#395).
@@ -157,22 +198,10 @@ function writeAnnotationOnPage(
         annotation.kind.quads.length > 0 ? annotation.kind.quads : [annotation.rect],
       );
     } else if (annotation.kind.type === "ink") {
-      writeInkStrokes(pdfium, page, annot, pageInfo, annotation.kind.strokes);
+      writeInkStrokes(pdfium, page, annot, pageInfo, annotation);
     }
 
-    if (typeof pdfium._FPDFAnnot_AppendObject === "function") {
-      for (const obj of createAnnotationPageObjects(
-        pdfium,
-        docHandle,
-        page,
-        pageInfo,
-        annotation,
-        decodedImages,
-        "annotation",
-      )) {
-        pdfium._FPDFAnnot_AppendObject(annot, obj);
-      }
-    }
+    appendAppearance(pdfium, docHandle, page, annot, pageInfo, annotation, decodedImages);
   } finally {
     pdfium._FPDFPage_CloseAnnot(annot);
   }

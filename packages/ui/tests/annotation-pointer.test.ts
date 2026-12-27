@@ -69,6 +69,49 @@ function setup(tool: AnnotationTool) {
 }
 
 describe("annotation draft pointer ownership (#1253)", () => {
+  it("commits a single ink tap only once and keeps it across undo and redo (#1424)", async () => {
+    const { bind, annotations, engine, addAnnotation, settle } = setup("ink");
+    const page = bind(1);
+    expect(page.onPointerStart(1, start, undefined, 4)).toBe(true);
+    page.onPointerEnd(false, 4);
+    page.onPointerEnd(false, 4);
+    page.onPointerEnd(true, 4);
+    await settle();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    expect(annotations.annotations).toMatchObject([
+      { pageIndex: 1, kind: { type: "ink", strokes: [[start]], strokeWidth: 0.004 } },
+    ]);
+    const before = structuredClone(annotations.annotations);
+    expect(annotations.tool).toBe("select");
+    expect(await annotations.undo(engine)).toBe(true);
+    expect(annotations.annotations).toEqual([]);
+    expect(await annotations.redo(engine)).toBe(true);
+    expect(annotations.annotations).toEqual(before);
+  });
+
+  it("drops cancelled taps and records pressure-only motion as a single dot (#1424)", async () => {
+    const { bind, annotations, addAnnotation, emitMutation, settle } = setup("ink");
+    const page = bind(0);
+    page.onPointerStart(0, start, 0.3, 5);
+    page.onPointerEnd(true, 5);
+    page.onPointerEnd(false, 5);
+    expect(annotations.draft).toBeNull();
+    expect(annotations.tool).toBe("ink");
+    expect(addAnnotation).not.toHaveBeenCalled();
+    expect(emitMutation).not.toHaveBeenCalled();
+    const edge = { x: 1, y: 0 };
+    page.onPointerStart(0, edge, 0.8, 6);
+    page.onPointerMove(edge, 1, 6);
+    page.onPointerEnd(false, 6);
+    await settle();
+    const [mark] = annotations.annotations;
+    expect(mark.kind).toMatchObject({ type: "ink", strokes: [[edge]], strokeWidth: 0.00664 });
+    expect(mark.rect.x + mark.rect.width).toBeCloseTo(1);
+    expect(mark.rect.y).toBe(0);
+    expect(mark.rect.height).toBeGreaterThan(0);
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["highlight", "underline", "strikeOut", "rectangle", "redact"] as const)(
     "cancels a pen %s synchronously and permits a fresh gesture on the same page",
     async (tool) => {
