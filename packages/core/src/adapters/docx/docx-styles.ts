@@ -204,7 +204,7 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
   for (const pr of matchTagBlocks(block.body, "w:tblStylePr")) {
     const type = getXmlAttr(pr.header, "w:type")?.toLowerCase();
     if (type === "firstrow") firstRow = parseTableStyleRegion(pr.body);
-    else if (type === "band1h") band1H = parseTableStyleRegion(pr.body);
+    else if (type === "band1horz" || type === "band1h") band1H = parseTableStyleRegion(pr.body);
   }
   return {
     id,
