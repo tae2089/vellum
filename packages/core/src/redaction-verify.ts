@@ -1,51 +1,80 @@
-import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { detectPdfEncryptionState, parseIndirectObjects } from "./pdf-object-parser.js";
+import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { extractPdfVerificationText } from "./redaction-verify-stream.js";
 
-const SENSITIVE_INFO_KEYS = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer"];
+export { scrubPdfMetadataBytes } from "./redaction-verify-metadata.js";
+
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
+
+export type RedactionVerificationStatus = "clean" | "leaked" | "unverified";
 
 export interface RedactionIntegrityReport {
+  status: RedactionVerificationStatus;
   clean: boolean;
   leakedTerms: string[];
   hasIncrementalUpdates: boolean;
+  unverifiedReasons: string[];
+  inspectedStreams: number;
+  uninspectedStreams: number;
 }
 
 /**
- * Scrubs sensitive `/Info` dictionary string values and XMP `<x:xmpmeta>` metadata blocks
- * inside a PDF binary (non-incremental byte-preserving overwrite so xref offsets stay valid) (#1043).
- */
-export function scrubPdfMetadataBytes(pdfBytes: Uint8Array): Uint8Array {
-  let raw = decodeRawLatin1(pdfBytes);
-  for (const key of SENSITIVE_INFO_KEYS) {
-    const pattern = new RegExp(`(/${key}\\s*)\\((?:\\\\.|[^\\\\)])*\\)`, "g");
-    raw = raw.replace(pattern, (_full, prefix: string) => `${prefix}()`);
-  }
-  raw = raw.replace(/<x:xmpmeta[\s\S]*?<\/x:xmpmeta>/gi, (match) => " ".repeat(match.length));
-  return encodeRawLatin1(raw);
-}
-
-/**
- * Verifies that redacted terms no longer appear anywhere inside a saved PDF binary
- * (checking decoded text/annotations/form values) and reports incremental-update markers (#1043).
+ * Verifies that redacted terms no longer appear anywhere inside a saved PDF — inspecting raw
+ * bytes, UTF-8 text, dictionary strings (literal/hex/UTF-16), decompressed streams
+ * (`/FlateDecode`, `/ASCIIHexDecode`), `/ObjStm` payloads, `TJ` arrays, and `/ToUnicode` CMaps.
+ * Reports `status: "unverified"` (with `clean: false`) whenever any region cannot be inspected
+ * (encrypted, unknown structure, unsupported filter, failed inflate, unmapped CID font, or
+ * incremental updates) (#1043, #1161).
  */
 export function verifyRedactionIntegrity(
   savedPdfBytes: Uint8Array,
   redactedTerms: readonly string[],
 ): RedactionIntegrityReport {
   const raw = decodeRawLatin1(savedPdfBytes);
-  const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(savedPdfBytes);
+  const utf8 = UTF8_DECODER.decode(savedPdfBytes);
   const eofMatches = raw.match(/%%EOF/g) ?? [];
   const hasIncrementalUpdates = eofMatches.length > 1;
-  const leakedTerms: string[] = [];
+  const unverifiedReasons: string[] = [];
 
+  const encState = detectPdfEncryptionState(savedPdfBytes);
+  if (encState === "encrypted") {
+    unverifiedReasons.push("Document is encrypted; contents could not be verified.");
+  } else if (encState === "unknown") {
+    unverifiedReasons.push("Document structure or encryption state could not be determined.");
+  }
+  if (hasIncrementalUpdates) {
+    unverifiedReasons.push(
+      "Document contains incremental updates (multiple %%EOF markers); earlier revisions may retain data.",
+    );
+  }
+
+  const objects = encState === "encrypted" ? [] : parseIndirectObjects(savedPdfBytes);
+  const extracted = extractPdfVerificationText(objects);
+  unverifiedReasons.push(...extracted.unverifiedReasons);
+
+  const haystack = [raw, utf8, ...extracted.corpus];
+  const leakedTerms: string[] = [];
   for (const rawTerm of redactedTerms) {
     const term = rawTerm.trim();
     if (!term) continue;
-    if (raw.includes(term) || utf8.includes(term)) {
+    if (haystack.some((chunk) => chunk.includes(term))) {
       leakedTerms.push(term);
     }
   }
+
+  const dedupedReasons = [...new Set(unverifiedReasons)];
+  const hasUnverified =
+    dedupedReasons.length > 0 || extracted.uninspectedStreams > 0 || hasIncrementalUpdates;
+  const status: RedactionVerificationStatus =
+    leakedTerms.length > 0 ? "leaked" : hasUnverified ? "unverified" : "clean";
+
   return {
-    clean: leakedTerms.length === 0 && !hasIncrementalUpdates,
+    status,
+    clean: status === "clean",
     leakedTerms,
     hasIncrementalUpdates,
+    unverifiedReasons: dedupedReasons,
+    inspectedStreams: extracted.inspectedStreams,
+    uninspectedStreams: extracted.uninspectedStreams,
   };
 }

@@ -1,5 +1,47 @@
 function isPdfDelimiterOrSpace(ch: string | undefined): boolean {
-  return ch === undefined || /[\s/<>[\]()]/.test(ch);
+  return ch === undefined || /[\s/<>[\]()%]/.test(ch);
+}
+
+function skipPdfComment(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length && text[i] !== "\n" && text[i] !== "\r") i += 1;
+  return i;
+}
+
+function skipSpaceAndComments(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "%") {
+      i = skipPdfComment(text, i);
+      continue;
+    }
+    if (ch !== undefined && /\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function skipPdfHexString(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length && text[i] !== ">") i += 1;
+  return i < text.length ? i + 1 : i;
+}
+
+function skipPdfName(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length && !isPdfDelimiterOrSpace(text[i])) i += 1;
+  return i;
+}
+
+function decodePdfNameKey(rawName: string): string {
+  if (!rawName.includes("#")) return rawName;
+  return rawName.replace(/#([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
 }
 
 function skipBalancedParens(text: string, start: number): number {
@@ -24,6 +66,7 @@ function stepBalancedToken(
   state: { dictDepth: number; arrDepth: number },
 ): number {
   const ch = text[i];
+  if (ch === "%") return skipPdfComment(text, i);
   if (ch === "(") return skipBalancedParens(text, i);
   if (ch === "<" && text[i + 1] === "<") {
     state.dictDepth += 1;
@@ -33,11 +76,7 @@ function stepBalancedToken(
     state.dictDepth -= 1;
     return i + 2;
   }
-  if (ch === "<") {
-    let j = i + 1;
-    while (j < text.length && text[j] !== ">") j += 1;
-    return j + 1;
-  }
+  if (ch === "<") return skipPdfHexString(text, i);
   if (ch === "[") state.arrDepth += 1;
   else if (ch === "]") state.arrDepth -= 1;
   return i + 1;
@@ -54,89 +93,156 @@ function skipBalancedDictOrArray(text: string, start: number): number {
 }
 
 export function skipPdfValue(text: string, start: number): number {
-  let i = start;
-  while (i < text.length && /\s/.test(text[i] ?? "")) i += 1;
+  let i = skipSpaceAndComments(text, start);
   if (i >= text.length) return i;
   const ch = text[i];
   if (ch === "(") return skipBalancedParens(text, i);
   if (ch === "[" || (ch === "<" && text[i + 1] === "<")) {
     return skipBalancedDictOrArray(text, i);
   }
-  if (ch === "<") {
-    i += 1;
-    while (i < text.length && text[i] !== ">") i += 1;
-    return i < text.length ? i + 1 : i;
-  }
-  const refMatch = /^\d+\s+\d+\s+R(?=$|[\s/<>[\]()])/.exec(text.slice(i));
+  if (ch === "<") return skipPdfHexString(text, i);
+  const refMatch = /^\d+\s+\d+\s+R(?=$|[\s/<>[\]()%])/.exec(text.slice(i));
   if (refMatch) return i + refMatch[0].length;
-  if (ch === "/") i += 1;
+  if (ch === "/") return skipPdfName(text, i);
   while (i < text.length && !isPdfDelimiterOrSpace(text[i])) i += 1;
   return i;
 }
 
+export interface PdfDictEntrySpan {
+  key: string;
+  decodedKey: string;
+  keyStart: number;
+  keyEnd: number;
+  valueStart: number;
+  valueEnd: number;
+}
+
+function advanceNonKeyToken(text: string, pos: number): number {
+  const ch = text[pos];
+  if (ch === "(") return skipBalancedParens(text, pos);
+  if (ch === "<" && text[pos + 1] === "<") return skipBalancedDictOrArray(text, pos);
+  if (ch === "<") return skipPdfHexString(text, pos);
+  if (ch === "[") return skipBalancedDictOrArray(text, pos);
+  return pos + 1;
+}
+
+/**
+ * Scans top-level key/value spans of a PDF dictionary (or bare dictionary body fragment).
+ * Works with compact PDFium notation (`0/Thumb 4 0 R`, `/Type/Page/PieceInfo<</A 1>>`)
+ * while ignoring matching text inside literal strings, hex strings, comments, and values (#1164).
+ */
+export function scanPdfDictEntries(dictText: string): PdfDictEntrySpan[] {
+  const entries: PdfDictEntrySpan[] = [];
+  let i = skipSpaceAndComments(dictText, 0);
+  const hasOuterDict = dictText[i] === "<" && dictText[i + 1] === "<";
+  if (hasOuterDict) i += 2;
+  while (i < dictText.length) {
+    i = skipSpaceAndComments(dictText, i);
+    if (i >= dictText.length) break;
+    if (hasOuterDict && dictText[i] === ">" && dictText[i + 1] === ">") break;
+    if (dictText[i] !== "/") {
+      i = advanceNonKeyToken(dictText, i);
+      continue;
+    }
+    const keyStart = i;
+    const keyEnd = skipPdfName(dictText, keyStart);
+    const key = dictText.slice(keyStart, keyEnd);
+    const valueStart = skipSpaceAndComments(dictText, keyEnd);
+    const valueEnd = skipPdfValue(dictText, valueStart);
+    entries.push({
+      key,
+      decodedKey: decodePdfNameKey(key),
+      keyStart,
+      keyEnd,
+      valueStart,
+      valueEnd,
+    });
+    i = Math.max(valueEnd, keyEnd);
+  }
+  return entries;
+}
+
+function hasDictKeyRecursive(dictText: string, target: string): boolean {
+  for (const entry of scanPdfDictEntries(dictText)) {
+    if (entry.decodedKey === target) return true;
+    const val = dictText.slice(entry.valueStart, entry.valueEnd);
+    if (val.startsWith("<<") && val.endsWith(">>") && hasDictKeyRecursive(val, target)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true if `key` appears as a dictionary key entry at top level or inside nested
+ * `<< ... >>` dictionaries (ignoring string literals, hex strings, comments, and value
+ * positions, and handling `#XX` name escapes) (#1164).
+ */
+export function hasPdfDictKeyEntry(dictText: string, key: string): boolean {
+  return hasDictKeyRecursive(dictText, decodePdfNameKey(key));
+}
+
+function stripDictKeyRecursive(
+  dictText: string,
+  target: string,
+): { text: string; removed: number } {
+  const entries = scanPdfDictEntries(dictText);
+  if (entries.length === 0) return { text: dictText, removed: 0 };
+  let out = "";
+  let cursor = 0;
+  let removed = 0;
+  for (const e of entries) {
+    if (e.decodedKey === target) {
+      out += dictText.slice(cursor, e.keyStart);
+      cursor = e.valueEnd;
+      removed += 1;
+      continue;
+    }
+    const val = dictText.slice(e.valueStart, e.valueEnd);
+    if (val.startsWith("<<") && val.endsWith(">>")) {
+      const inner = stripDictKeyRecursive(val, target);
+      if (inner.removed > 0) {
+        out += dictText.slice(cursor, e.valueStart) + inner.text;
+        cursor = e.valueEnd;
+        removed += inner.removed;
+      }
+    }
+  }
+  if (removed === 0) return { text: dictText, removed: 0 };
+  out += dictText.slice(cursor);
+  return { text: out, removed };
+}
+
 /**
  * Removes every occurrence of `key` and its full balanced PDF value (including nested
- * `<< ... >>`, `[ ... ]`, escaped `(...)`, `<...>`, `N G R`, or `/Name`) (#418).
+ * `<< ... >>`, `[ ... ]`, escaped `(...)`, `<...>`, `N G R`, or `/Name`), regardless of
+ * preceding whitespace/character (e.g. PDFium's compact `0/Thumb 4 0 R`) (#418, #1164).
  */
 export function stripBalancedPdfDictEntry(
   dictText: string,
   key: string,
 ): { text: string; removed: number } {
-  let out = "";
-  let i = 0;
-  let removed = 0;
-  while (i < dictText.length) {
-    const ch = dictText[i];
-    if (ch === "(") {
-      const end = skipBalancedParens(dictText, i);
-      out += dictText.slice(i, end);
-      i = end;
-      continue;
-    }
-    if (
-      dictText.startsWith(key, i) &&
-      (i === 0 || isPdfDelimiterOrSpace(dictText[i - 1])) &&
-      isPdfDelimiterOrSpace(dictText[i + key.length])
-    ) {
-      const valueEnd = skipPdfValue(dictText, i + key.length);
-      removed += 1;
-      i = valueEnd;
-      continue;
-    }
-    out += ch ?? "";
-    i += 1;
-  }
-  return { text: out, removed };
+  return stripDictKeyRecursive(dictText, decodePdfNameKey(key));
 }
 
 /**
- * Finds the balanced `<< ... >>` dictionary value for `key` (ignoring nested dicts/strings) (#473).
+ * Finds the balanced `<< ... >>` dictionary value for `key` (ignoring nested dicts/strings/values) (#473, #1164).
  */
 export function findBalancedDictRange(
   text: string,
   key: string,
 ): { start: number; end: number; dictStart: number; dictEnd: number } | null {
-  let i = 0;
-  while (i < text.length) {
-    if (text[i] === "(") {
-      i = skipBalancedParens(text, i);
-      continue;
+  const target = decodePdfNameKey(key);
+  for (const entry of scanPdfDictEntries(text)) {
+    if (entry.decodedKey !== target) continue;
+    if (text[entry.valueStart] === "<" && text[entry.valueStart + 1] === "<") {
+      return {
+        start: entry.keyStart,
+        end: entry.valueEnd,
+        dictStart: entry.valueStart,
+        dictEnd: entry.valueEnd,
+      };
     }
-    if (
-      text.startsWith(key, i) &&
-      (i === 0 || isPdfDelimiterOrSpace(text[i - 1])) &&
-      isPdfDelimiterOrSpace(text[i + key.length])
-    ) {
-      let j = i + key.length;
-      while (j < text.length && /\s/.test(text[j] ?? "")) j += 1;
-      if (text[j] === "<" && text[j + 1] === "<") {
-        const dictEnd = skipBalancedDictOrArray(text, j);
-        return { start: i, end: dictEnd, dictStart: j, dictEnd };
-      }
-      i = j;
-      continue;
-    }
-    i += 1;
   }
   return null;
 }

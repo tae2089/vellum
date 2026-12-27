@@ -84,12 +84,22 @@ Update the host and frame together.
 The following exported helpers require an explicit call. The engine does not
 automatically run them on redaction or save.
 
-- `verifyRedactionIntegrity(bytes, terms)` is a diagnostic for literal strings
-  and multiple end markers. It does not inspect all compressed or encoded
-  content. A clean result does not certify a redaction.
-- `scrubPdfMetadataBytes(bytes)` is a legacy byte-level helper with known
-  limitations (#1154, #1161). It may leave metadata or invalidate document
-  structure. Do not rely on it for publication or sensitive documents.
+- `verifyRedactionIntegrity(bytes, terms)` returns `status: "clean" | "leaked" | "unverified"`,
+  `clean`, `leakedTerms`, `hasIncrementalUpdates`, `unverifiedReasons`,
+  `inspectedStreams`, and `uninspectedStreams`. It inspects raw bytes, UTF-8 text,
+  dictionary strings (literal/hex/UTF-16), decompressed `/FlateDecode` and
+  `/ASCIIHexDecode` streams, `/ObjStm` payloads, `TJ` arrays, and `/ToUnicode`
+  CMaps. Whenever any region cannot be inspected (encryption, unknown structure,
+  unsupported filters, failed decompression, unmapped CID fonts, or incremental
+  updates), it reports `status: "unverified"` with `clean: false`. Image pixel
+  content is not OCR-scanned.
+- `scrubPdfMetadataBytes(bytes)` scrubs only the active trailer `/Info` dictionary
+  (literal, hex, and unshared indirect string references) and XMP `/Metadata`
+  streams, leaving bookmarks and other objects intact. It space-pads values in
+  place to preserve exact byte offsets and xref validity (rebuilding xref only if
+  a compressed `/FlateDecode` XMP stream changes length). It throws `VellumError`
+  (`PAGE_OPERATION_FAILED`) on encrypted, unknown-state, `/ObjStm`, `/XRef`, or
+  unsupported metadata stream inputs rather than returning original bytes.
 
 ### Annotation store limits
 
