@@ -8,8 +8,14 @@ on:
     paths:
       - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/audit.toml"
+      - ".github/dependabot.yml"
+      - "scripts/audit-exceptions.json"
+      - "scripts/check-audit-exceptions.mjs"
+      - "scripts/security-audit-summary.mjs"
       - "tests/e2e/security-regressions.spec.ts"
       - ".github/workflows/security-audit.yml"
 
@@ -35,19 +41,66 @@ jobs:
         with:
           node-version: 24
 
+      - name: Check audit exception expirations (#1105)
+        id: exceptions
+        run: |
+          set +e
+          node scripts/check-audit-exceptions.mjs
+          CODE=$?
+          echo "executed=true" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+
       - name: Run npm dependency audit (high+)
-        run: pnpm audit --audit-level=high || true
+        id: js_audit
+        if: always()
+        run: |
+          set +e
+          OUT_FILE="$RUNNER_TEMP/pnpm-audit.json"
+          pnpm audit --audit-level=high --json > "$OUT_FILE" 2>/dev/null
+          CODE=$?
+          echo "executed=true" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "report_file=$OUT_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust toolchain
+        if: always()
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Check Cargo advisories (when cargo-audit installed)
+        id: rust_audit
+        if: always()
         run: |
-          if command -v cargo-audit >/dev/null 2>&1; then
-            cargo audit
-          else
-            cargo install --locked cargo-audit && cargo audit
+          set +e
+          OUT_FILE="$RUNNER_TEMP/cargo-audit.json"
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit >/dev/null 2>&1
+            INSTALL_CODE=$?
+            if [ "$INSTALL_CODE" -ne 0 ]; then
+              echo "executed=true" >> "$GITHUB_OUTPUT"
+              echo "exit_code=$INSTALL_CODE" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+          cargo audit --json > "$OUT_FILE" 2>/dev/null
+          CODE=$?
+          echo "executed=true" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "report_file=$OUT_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish privacy-safe security audit summary (#1106)
+        if: always()
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/pnpm-audit.json" "$RUNNER_TEMP/cargo-audit.json"' EXIT
+          node scripts/security-audit-summary.mjs \
+            --js-executed "${{ steps.js_audit.outputs.executed || 'false' }}" \
+            --js-exit "${{ steps.js_audit.outputs.exit_code }}" \
+            --js-file "${{ steps.js_audit.outputs.report_file }}" \
+            --rust-executed "${{ steps.rust_audit.outputs.executed || 'false' }}" \
+            --rust-exit "${{ steps.rust_audit.outputs.exit_code }}" \
+            --rust-file "${{ steps.rust_audit.outputs.report_file }}" \
+            --exceptions-executed "${{ steps.exceptions.outputs.executed || 'false' }}" \
+            --exceptions-exit "${{ steps.exceptions.outputs.exit_code }}" \
+            --step-summary
 
   security-e2e:
     runs-on: ubuntu-latest
