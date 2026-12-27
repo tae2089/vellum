@@ -48,6 +48,34 @@ export interface PptxGradientFill {
   stops: PptxGradientStop[];
 }
 
+export interface PptxPatternFill {
+  preset: string;
+  fgColor: string;
+  bgColor: string;
+}
+
+export type PptxPathCommand =
+  | { cmd: "moveTo"; x: number; y: number }
+  | { cmd: "lnTo"; x: number; y: number }
+  | { cmd: "cubicBezTo"; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+  | { cmd: "quadBezTo"; x1: number; y1: number; x: number; y: number }
+  | { cmd: "arcTo"; wR: number; hR: number; stAng: number; swAng: number }
+  | { cmd: "close" };
+
+export interface PptxCustomPath {
+  w?: number;
+  h?: number;
+  fill?: string;
+  stroke?: boolean;
+  commands: PptxPathCommand[];
+}
+
+export interface PptxCustomGeom {
+  paths: PptxCustomPath[];
+  invalid?: boolean;
+  warning?: string;
+}
+
 export interface PptxTextBox {
   x: number;
   y: number;
@@ -56,11 +84,13 @@ export interface PptxTextBox {
   paragraphs: PptxParagraph[];
   fillColor?: string;
   fillGradient?: PptxGradientFill;
+  fillPattern?: PptxPatternFill;
   fillImagePath?: string;
   strokeColor?: string;
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
+  customGeom?: PptxCustomGeom;
   rot?: number;
   flipH?: boolean;
   flipV?: boolean;
@@ -86,6 +116,8 @@ export interface PptxConnector {
   flipV?: boolean;
   headEnd?: string;
   tailEnd?: string;
+  connectorType?: string;
+  adjustments?: Record<string, number>;
 }
 
 export interface PptxImage {
@@ -99,6 +131,12 @@ export interface PptxImage {
   flipV?: boolean;
   /** Normalized `[0..1]` crop insets from `<a:srcRect>` (`1/100000` percent units) (#1026). */
   srcRect?: { l: number; t: number; r: number; b: number };
+  shapeType?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  dashStyle?: string;
+  /** `[0..1]` opacity from `<a:alphaModFix amt="..."/>` (`1/100000` units) (#1674). */
+  opacity?: number;
 }
 
 export interface PptxTableBorderSide {

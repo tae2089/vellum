@@ -1,12 +1,26 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
   parseGradientFill,
+  parsePatternFill,
   resolveDrawingColor,
 } from "./pptx-theme.js";
-import type { PptxConnector, PptxGradientFill } from "./pptx-types.js";
+import type {
+  PptxConnector,
+  PptxCustomGeom,
+  PptxGradientFill,
+  PptxPatternFill,
+} from "./pptx-types.js";
+
+export interface GroupFillContext {
+  fillColor?: string;
+  fillGradient?: PptxGradientFill;
+  fillPattern?: PptxPatternFill;
+  fillImagePath?: string;
+}
 
 export function stripPptxAlternateContent(xml: string): string {
   return xml.replace(
@@ -94,37 +108,60 @@ export function parsePStyleRefs(spXml: string, theme: PptxThemeColors): PptxStyl
   };
 }
 
-/** Parses a PPTX `<p:cxnSp>` connector with stroke color, width, rotation, flips, and arrow ends. (#668) */
+function parseAdjustments(prstBody: string): Record<string, number> | undefined {
+  const avLst = matchTagBlocks(prstBody, "a:avLst")[0];
+  if (!avLst) return undefined;
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const gd of matchTagBlocks(avLst.body, "a:gd")) {
+    const name = getXmlAttr(gd.header, "name");
+    const fmla = getXmlAttr(gd.header, "fmla");
+    if (!name || !fmla) continue;
+    const m = /^val\s+(-?\d+(?:\.\d+)?)$/.exec(fmla.trim());
+    if (!m?.[1]) continue;
+    out[name] = Number.parseFloat(m[1]) / 100000;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function readConnectorEnd(lnBody: string | undefined, tag: string): string | undefined {
+  const el = lnBody ? matchTagBlocks(lnBody, tag)[0] : undefined;
+  const val = el ? getXmlAttr(el.header, "type") : null;
+  return val && val !== "none" ? val : undefined;
+}
+
+/** Parses a PPTX `<p:cxnSp>` connector with geometry, adjustments, rotation, flips, and arrow ends. (#668, #1673) */
 export function parsePptxConnector(
   cxnXml: string,
   box: { x: number; y: number; width: number; height: number },
   theme: PptxThemeColors,
 ): PptxConnector {
   const spPr = matchTagBlocks(cxnXml, "p:spPr")[0]?.body ?? "";
+  const prstBlock = matchTagBlocks(spPr, "a:prstGeom")[0];
+  const connectorType = prstBlock ? (getXmlAttr(prstBlock.header, "prst") ?? undefined) : undefined;
+  const adjustments = prstBlock ? parseAdjustments(prstBlock.body) : undefined;
   const ln = matchTagBlocks(spPr, "a:ln")[0];
   const refs = parsePStyleRefs(cxnXml, theme);
-  const lnSolid = ln ? matchTagBlocks(ln.body, "a:solidFill")[0] : undefined;
   const strokeColor =
-    (lnSolid ? resolveDrawingColor(lnSolid.body, theme) : null) ??
+    (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
     refs.strokeColor ??
     theme.get("accent1") ??
     "#1e293b";
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
-  const strokeWidth = lnW > 0 ? Math.max(0.75, lnW) : 1.5;
-  const headEndTag = ln ? matchTagBlocks(ln.body, "a:headEnd")[0] : undefined;
-  const tailEndTag = ln ? matchTagBlocks(ln.body, "a:tailEnd")[0] : undefined;
-  const headEnd = headEndTag ? (getXmlAttr(headEndTag.header, "type") ?? undefined) : undefined;
-  const tailEnd = tailEndTag ? (getXmlAttr(tailEndTag.header, "type") ?? undefined) : undefined;
+  const headEnd = readConnectorEnd(ln?.body, "a:headEnd");
+  const tailEnd = readConnectorEnd(ln?.body, "a:tailEnd");
   const dashStyle = parseDashStyle(ln?.body);
-  const meta = parseTransformMeta(spPr);
   return {
     ...box,
     strokeColor,
-    strokeWidth,
+    strokeWidth: lnW > 0 ? Math.max(0.75, lnW) : 1.5,
     ...(dashStyle ? { dashStyle } : {}),
-    ...meta,
-    ...(headEnd && headEnd !== "none" ? { headEnd } : {}),
-    ...(tailEnd && tailEnd !== "none" ? { tailEnd } : {}),
+    ...parseTransformMeta(spPr),
+    ...(headEnd ? { headEnd } : {}),
+    ...(tailEnd ? { tailEnd } : {}),
+    ...(connectorType ? { connectorType } : {}),
+    ...(adjustments ? { adjustments } : {}),
   };
 }
 
@@ -135,44 +172,118 @@ export function isPptxNodeHidden(body: string): boolean {
   return hidden === "1" || hidden === "true";
 }
 
+/** Parses normalized `<a:srcRect>` `[0..1]` crop/inset values (`1/100000` units) (#1026, #1475). */
+export function parseSrcRect(
+  body: string,
+): { l: number; t: number; r: number; b: number } | undefined {
+  const m = /<a:srcRect\b([^>]*?)\/?>/.exec(body);
+  if (!m?.[1]) return undefined;
+  const read = (attr: string) => {
+    const raw = getXmlAttr(m[1] ?? "", attr);
+    const n = raw !== null ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(n) ? n / 100000 : 0;
+  };
+  const l = read("l");
+  const t = read("t");
+  const r = read("r");
+  const b = read("b");
+  if (l + r >= 1 || t + b >= 1) return undefined;
+  return l !== 0 || t !== 0 || r !== 0 || b !== 0 ? { l, t, r, b } : undefined;
+}
+
+/** Extracts `[0..1]` picture opacity from `<a:alphaModFix amt="..."/>` inside `<a:blip>` / `<a:blipFill>` (#1674). */
+export function parseBlipOpacity(picBody: string): number | undefined {
+  const blip = matchTagBlocks(picBody, "a:blip")[0];
+  const blipFill = matchTagBlocks(picBody, "a:blipFill")[0];
+  const alpha =
+    (blip ? matchTagBlocks(blip.body, "a:alphaModFix")[0] : undefined) ??
+    (blipFill ? matchTagBlocks(blipFill.body, "a:alphaModFix")[0] : undefined);
+  const raw = alpha ? getXmlAttr(alpha.header, "amt") : null;
+  const n = raw !== null ? Number.parseFloat(raw) : Number.NaN;
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(0, Math.min(1, n / 100000));
+}
+
+function resolveFillFromBody(
+  spPrBody: string,
+  hasExplicitNoFill: boolean,
+  theme: PptxThemeColors,
+  rels: ReadonlyMap<string, string> | undefined,
+): GroupFillContext | null {
+  if (hasExplicitNoFill) return null;
+  const fillGradient = parseGradientFill(spPrBody, theme);
+  const fillImagePath = parseBlipFillImagePath(spPrBody, rels);
+  const patt = parsePatternFill(spPrBody, theme);
+  const solid = extractSolidFillColor(spPrBody, theme);
+  const fillColor = solid ?? fillGradient?.stops[0]?.color ?? patt?.blendedColor;
+  if (!fillColor && !fillGradient && !fillImagePath && !patt) return null;
+  return {
+    ...(fillColor ? { fillColor } : {}),
+    ...(fillGradient ? { fillGradient } : {}),
+    ...(patt ? { fillPattern: patt.pattern } : {}),
+    ...(fillImagePath ? { fillImagePath } : {}),
+  };
+}
+
+/** Resolves effective inheritable group fill from `<p:grpSpPr>` (#1676). */
+export function resolveGroupFill(
+  grpSpPrBody: string,
+  theme: PptxThemeColors,
+  rels: ReadonlyMap<string, string> | undefined,
+  parent: GroupFillContext | null,
+): GroupFillContext | null {
+  if (!grpSpPrBody) return parent;
+  const ln = matchTagBlocks(grpSpPrBody, "a:ln")[0];
+  const body = ln ? `${grpSpPrBody.slice(0, ln.start)}${grpSpPrBody.slice(ln.end)}` : grpSpPrBody;
+  if (matchTagBlocks(body, "a:noFill").length > 0) return null;
+  if (matchTagBlocks(body, "a:grpFill").length > 0) return parent;
+  const own = resolveFillFromBody(body, false, theme, rels);
+  return own ?? parent;
+}
+
 function resolveShapeFillProps(
   spPrBody: string,
   hasExplicitNoFill: boolean,
   theme: PptxThemeColors,
   rels: ReadonlyMap<string, string> | undefined,
   styleFillColor: string | undefined,
-) {
-  const fillGradient = hasExplicitNoFill ? null : parseGradientFill(spPrBody, theme);
-  const fillImagePath = hasExplicitNoFill ? undefined : parseBlipFillImagePath(spPrBody, rels);
-  const fillColor =
-    extractSolidFillColor(spPrBody, theme) ??
-    fillGradient?.stops[0]?.color ??
-    (hasExplicitNoFill || fillImagePath ? undefined : styleFillColor);
-  return {
-    ...(fillColor ? { fillColor } : {}),
-    ...(fillGradient ? { fillGradient } : {}),
-    ...(fillImagePath ? { fillImagePath } : {}),
-  };
+  groupFill: GroupFillContext | null | undefined,
+): GroupFillContext {
+  if (hasExplicitNoFill) return {};
+  if (matchTagBlocks(spPrBody, "a:grpFill").length > 0 && groupFill) {
+    return { ...groupFill };
+  }
+  const own = resolveFillFromBody(spPrBody, false, theme, rels);
+  if (own) return own;
+  return styleFillColor ? { fillColor: styleFillColor } : {};
 }
 
-/** Resolves fill, gradient, picture fill, stroke, dash style, preset geometry, and font color reference. */
+/** Resolves fill, gradient, pattern, group fill, custom geom, stroke, dash style, preset geometry, and font color reference. */
 export function parseShapeFillStroke(
   spXml: string,
   theme: PptxThemeColors,
   rels?: ReadonlyMap<string, string>,
+  groupFill?: GroupFillContext | null,
 ): {
   fillColor?: string;
   fillGradient?: PptxGradientFill;
+  fillPattern?: PptxPatternFill;
   fillImagePath?: string;
   strokeColor?: string;
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
+  customGeom?: PptxCustomGeom;
   fontRefColor?: string;
 } {
   const spPr = matchTagBlocks(spXml, "p:spPr")[0]?.body ?? "";
   const prstBlock = matchTagBlocks(spPr, "a:prstGeom")[0];
-  const shapeType = prstBlock ? (getXmlAttr(prstBlock.header, "prst") ?? undefined) : undefined;
+  const customGeom = parseCustomGeom(spPr);
+  const shapeType = customGeom
+    ? "custom"
+    : prstBlock
+      ? (getXmlAttr(prstBlock.header, "prst") ?? undefined)
+      : undefined;
   const ln = matchTagBlocks(spPr, "a:ln")[0];
   const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
   const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
@@ -184,10 +295,18 @@ export function parseShapeFillStroke(
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
   const dashStyle = parseDashStyle(ln?.body);
   return {
-    ...resolveShapeFillProps(spPrBody, hasExplicitNoFill, theme, rels, styleRefs.fillColor),
+    ...resolveShapeFillProps(
+      spPrBody,
+      hasExplicitNoFill,
+      theme,
+      rels,
+      styleRefs.fillColor,
+      groupFill,
+    ),
     ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
     ...(dashStyle ? { dashStyle } : {}),
     ...(shapeType ? { shapeType } : {}),
+    ...(customGeom ? { customGeom } : {}),
     ...(styleRefs.fontColor ? { fontRefColor: styleRefs.fontColor } : {}),
   };
 }

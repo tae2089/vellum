@@ -1,5 +1,13 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import type { PptxGradientFill, PptxGradientStop } from "./pptx-types.js";
+import {
+  blendColors,
+  hslToRgb,
+  parsePatternFgRatio,
+  resolveHslColor,
+  resolvePresetColor,
+  resolveScrgbColor,
+} from "./pptx-color-utils.js";
+import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
 
 export type PptxThemeColors = Map<string, string>;
 
@@ -36,23 +44,6 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   else if (max === g) h = (b - r) / d + 2;
   else h = (r - g) / d + 4;
   return [h / 6, s, l];
-}
-
-function hue2rgb(p: number, q: number, tRaw: number): number {
-  let t = tRaw;
-  if (t < 0) t += 1;
-  if (t > 1) t -= 1;
-  if (t < 1 / 6) return p + (q - p) * 6 * t;
-  if (t < 1 / 2) return q;
-  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-  return p;
-}
-
-function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-  if (s === 0) return [l, l, l];
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
 }
 
 function clamp01(v: number): number {
@@ -136,11 +127,7 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
     while (m !== null) {
       const slot = (m[1] ?? "").toLowerCase();
       const body = m[2] ?? "";
-      const srgb = matchTagBlocks(body, "a:srgbClr")[0];
-      const sys = matchTagBlocks(body, "a:sysClr")[0];
-      const hex =
-        normalizeHex(srgb ? getXmlAttr(srgb.header, "val") : null) ??
-        normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
+      const hex = resolveNonSchemeColor(body);
       if (hex) theme.set(slot, hex);
       m = slotPattern.exec(scheme.body);
     }
@@ -149,20 +136,70 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
   return theme;
 }
 
-/** Resolves `<a:srgbClr>`, `<a:schemeClr>`, or `<a:sysClr>` with color modifiers (`lumMod`/`lumOff`/`tint`/`shade`/`alpha`). */
-export function resolveDrawingColor(xml: string, theme: PptxThemeColors): string | null {
+function resolveNonSchemeColor(xml: string): string | null {
   const srgb = matchTagBlocks(xml, "a:srgbClr")[0];
   const srgbHex = normalizeHex(srgb ? getXmlAttr(srgb.header, "val") : null);
   if (srgb && srgbHex) return applyColorModifiers(srgbHex, srgb.body);
+  const sys = matchTagBlocks(xml, "a:sysClr")[0];
+  const sysHex = normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
+  if (sys && sysHex) return applyColorModifiers(sysHex, sys.body);
+  const prst = matchTagBlocks(xml, "a:prstClr")[0];
+  const prstHex = prst ? resolvePresetColor(getXmlAttr(prst.header, "val")) : null;
+  if (prst && prstHex) return applyColorModifiers(prstHex, prst.body);
+  const hsl = matchTagBlocks(xml, "a:hslClr")[0];
+  const hslHex = hsl
+    ? resolveHslColor(
+        getXmlAttr(hsl.header, "hue"),
+        getXmlAttr(hsl.header, "sat"),
+        getXmlAttr(hsl.header, "lum"),
+      )
+    : null;
+  if (hsl && hslHex) return applyColorModifiers(hslHex, hsl.body);
+  const scrgb = matchTagBlocks(xml, "a:scrgbClr")[0];
+  const scrgbHex = scrgb
+    ? resolveScrgbColor(
+        getXmlAttr(scrgb.header, "r"),
+        getXmlAttr(scrgb.header, "g"),
+        getXmlAttr(scrgb.header, "b"),
+      )
+    : null;
+  return scrgb && scrgbHex ? applyColorModifiers(scrgbHex, scrgb.body) : null;
+}
+
+/** Resolves `srgbClr`, `schemeClr`, `sysClr`, `prstClr`, `hslClr`, or `scrgbClr` with modifiers (#1456, #1572, #1668). */
+export function resolveDrawingColor(xml: string, theme: PptxThemeColors): string | null {
   const scheme = matchTagBlocks(xml, "a:schemeClr")[0];
+  const srgb = matchTagBlocks(xml, "a:srgbClr")[0];
+  if (srgb) {
+    const srgbHex = normalizeHex(getXmlAttr(srgb.header, "val"));
+    if (srgbHex) return applyColorModifiers(srgbHex, srgb.body);
+  }
   const schemeVal = scheme ? getXmlAttr(scheme.header, "val")?.toLowerCase() : null;
   if (scheme && schemeVal) {
     const mapped = theme.get(schemeVal);
     if (mapped) return applyColorModifiers(mapped, scheme.body);
   }
-  const sys = matchTagBlocks(xml, "a:sysClr")[0];
-  const sysHex = normalizeHex(sys ? getXmlAttr(sys.header, "lastClr") : null);
-  return sys && sysHex ? applyColorModifiers(sysHex, sys.body) : null;
+  return resolveNonSchemeColor(xml);
+}
+
+/** Extracts `<a:pattFill prst="...">` foreground/background colors and blended fallback (#1670). */
+export function parsePatternFill(
+  xml: string,
+  theme: PptxThemeColors,
+): { pattern: PptxPatternFill; blendedColor: string } | null {
+  const patt = matchTagBlocks(xml, "a:pattFill")[0];
+  if (!patt) return null;
+  const preset = getXmlAttr(patt.header, "prst") ?? "pct50";
+  const fgBlock = matchTagBlocks(patt.body, "a:fgClr")[0];
+  const bgBlock = matchTagBlocks(patt.body, "a:bgClr")[0];
+  const fgColor =
+    (fgBlock ? resolveDrawingColor(fgBlock.body, theme) : null) ?? theme.get("dk1") ?? "#0f172a";
+  const bgColor =
+    (bgBlock ? resolveDrawingColor(bgBlock.body, theme) : null) ?? theme.get("lt1") ?? "#ffffff";
+  return {
+    pattern: { preset, fgColor, bgColor },
+    blendedColor: blendColors(fgColor, bgColor, parsePatternFgRatio(preset)),
+  };
 }
 
 /** Extracts `<a:gradFill>` stops and linear angle (#1456). */
@@ -224,6 +261,8 @@ export function parseSlideBackgroundRich(
     }
     const gradient = parseGradientFill(bgPr.body, theme);
     if (gradient) return { color: gradient.stops[0]?.color, gradient };
+    const patt = parsePatternFill(bgPr.body, theme);
+    if (patt) return { color: patt.blendedColor };
   }
   const bgRef = matchTagBlocks(bg.body, "p:bgRef")[0];
   if (bgRef) {

@@ -11,10 +11,14 @@ import {
 } from "./pptx-group.js";
 import { emuToPt, parseGraphicTable } from "./pptx-helpers.js";
 import {
+  type GroupFillContext,
   isPptxNodeHidden,
+  parseBlipOpacity,
   parsePptxConnector,
   parseShapeFillStroke,
+  parseSrcRect,
   parseTransformMeta,
+  resolveGroupFill,
   stripPptxAlternateContent,
 } from "./pptx-style-refs.js";
 
@@ -138,9 +142,10 @@ function parseShapeBox(
   spXml: string,
   ctx: WalkShapeContext,
   group?: GroupTransform | null,
+  groupFill?: GroupFillContext | null,
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels);
+  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels, groupFill);
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml),
     group,
@@ -179,7 +184,15 @@ function parseShapeBox(
         .filter((p): p is PptxParagraph => p !== null)
     : [];
   const hasVisibleText = paragraphs.some((p) => p.text.trim().length > 0);
-  if (!hasVisibleText && !style.fillColor && !style.strokeColor && !style.fillImagePath) {
+  if (
+    !hasVisibleText &&
+    !style.fillColor &&
+    !style.fillGradient &&
+    !style.fillPattern &&
+    !style.strokeColor &&
+    !style.fillImagePath &&
+    !style.customGeom
+  ) {
     return null;
   }
   return {
@@ -278,23 +291,6 @@ function walkGraphicFrame(
   out.elements.push({ kind: "textBox", item: tb });
 }
 
-function parseSrcRect(body: string): PptxImage["srcRect"] | undefined {
-  const m = /<a:srcRect\b([^>]*?)\/?>/.exec(body);
-  if (!m?.[1]) return undefined;
-  const read = (attr: string) => {
-    const raw = getXmlAttr(m[1] ?? "", attr);
-    const n = raw !== null ? Number.parseInt(raw, 10) : 0;
-    return Number.isFinite(n) ? n / 100000 : 0;
-  };
-  const l = read("l");
-  const t = read("t");
-  const r = read("r");
-  const b = read("b");
-  // Allow crops >=50% and negative insets as long as visible span stays positive (#1475).
-  if (l + r >= 1 || t + b >= 1) return undefined;
-  return l !== 0 || t !== 0 || r !== 0 || b !== 0 ? { l, t, r, b } : undefined;
-}
-
 function walkPicture(
   body: string,
   ctx: WalkShapeContext,
@@ -304,46 +300,55 @@ function walkPicture(
   const blip = matchTagBlocks(body, "a:blip")[0];
   const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
   const mediaPath = rId ? ctx.rels.get(rId) : undefined;
-  if (mediaPath) {
-    const meta = applyGroupMeta(
-      parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body),
-      group,
-    );
-    const srcRect = parseSrcRect(body);
-    const img: PptxImage = {
-      ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
-      mediaPath,
-      ...meta,
-      ...(srcRect ? { srcRect } : {}),
-    };
-    out.images.push(img);
-    out.elements.push({ kind: "image", item: img });
-  }
+  if (!mediaPath) return;
+  const meta = applyGroupMeta(
+    parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body),
+    group,
+  );
+  const srcRect = parseSrcRect(body);
+  const st = parseShapeFillStroke(body, ctx.theme, ctx.rels);
+  const opacity = parseBlipOpacity(body);
+  const img: PptxImage = {
+    ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
+    mediaPath,
+    ...meta,
+    ...(srcRect ? { srcRect } : {}),
+    ...(st.shapeType ? { shapeType: st.shapeType } : {}),
+    ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
+    ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
+  };
+  out.images.push(img);
+  out.elements.push({ kind: "image", item: img });
 }
 
 const TREE_TAGS = ["p:grpSp", "p:sp", "p:cxnSp", "p:pic", "p:graphicFrame"] as const;
+const GRP_SCAN_TAGS = ["p:grpSpPr", ...TREE_TAGS] as const;
 
 function walkNode(
   tag: string,
   body: string,
   ctx: WalkShapeContext,
   group: GroupTransform | null,
+  groupFill: GroupFillContext | null,
   out: SlideElements,
   depth: number,
 ): void {
   assertOfficeXmlDepth(depth);
   if (isPptxNodeHidden(body)) return;
   if (tag === "p:grpSp") {
-    const nextGroup = composeGroupTransform(
-      group,
-      matchTagBlocks(body, "p:grpSpPr")[0]?.body ?? "",
-    );
-    for (const child of matchBalancedTags(body, TREE_TAGS)) {
-      walkNode(child.tag, child.body, ctx, nextGroup, out, depth + 1);
+    const grpNodes = matchBalancedTags(body, GRP_SCAN_TAGS);
+    const grpSpPr = grpNodes.find((n) => n.tag === "p:grpSpPr")?.body ?? "";
+    const nextGroup = composeGroupTransform(group, grpSpPr);
+    const nextFill = resolveGroupFill(grpSpPr, ctx.theme, ctx.rels, groupFill);
+    for (const child of grpNodes) {
+      if (child.tag !== "p:grpSpPr") {
+        walkNode(child.tag, child.body, ctx, nextGroup, nextFill, out, depth + 1);
+      }
     }
   } else if (tag === "p:sp") {
     if (ctx.skipPlaceholders && extractPlaceholderRef(body)) return;
-    const tb = parseShapeBox(body, ctx, group);
+    const tb = parseShapeBox(body, ctx, group, groupFill);
     if (tb) {
       out.textBoxes.push(tb);
       out.elements.push({ kind: "textBox", item: tb });
@@ -374,7 +379,7 @@ export function walkShapeTree(xml: string, ctx: WalkShapeContext): SlideElements
     elements: [],
   };
   for (const node of matchBalancedTags(spTree, TREE_TAGS)) {
-    walkNode(node.tag, node.body, ctx, null, out, 1);
+    walkNode(node.tag, node.body, ctx, null, null, out, 1);
   }
   return out;
 }
