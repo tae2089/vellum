@@ -1,8 +1,14 @@
 import { VellumError } from "../errors.js";
 import {
+  remapJournalForDeletePage,
+  remapJournalForMovePage,
+  remapJournalForRotatePage,
+} from "./annotation-history-scrub.js";
+import {
   remapStoreAnnotationsForMovePage,
   remapStoreAnnotationsForRotatePage,
 } from "./annotation-store-bridge.js";
+import { isPreMutationEditError, withEditRollback } from "./edit-rollback.js";
 import {
   changedAnnotations,
   executeWorkerSaveDocument,
@@ -20,13 +26,12 @@ import {
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import { extractPageFormFields, updatePageFormFieldWithRepair } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
-import { movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
-import { applyPdfRedactions } from "./pdfium-redaction.js";
-import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
+import { movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 import { acceptScriptPolicy } from "./script-approval.js";
+import { executeWorkerRedactionsAtomic } from "./worker-redaction-exec.js";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -38,6 +43,7 @@ const workerSelf = new PdfWorkerGuard((message, transfer) => scope.postMessage(m
 const runtime = new PdfiumRuntime(workerSelf);
 const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
+const redactedAnnotNames = new Set<string>();
 // Store edits invalidate exports without marking the original PDF bytes as modified.
 let annotationRevision = 0;
 
@@ -60,20 +66,23 @@ function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
     return { id: request.id, ok: true, type: "getFormFields", fields };
   }
   if (request.type === "setFormFieldValue") {
-    const { pdfium, docHandle } = runtime.requireDoc();
-    const formHandle = runtime.getOrCreateFormHandle();
-    const updated = updatePageFormFieldWithRepair(
-      pdfium,
-      docHandle,
-      request.pageIndex,
-      request.annotIndex,
-      request.value,
-      runtime.readDocBytes(),
-      formHandle || undefined,
-      runtime.getPassword() === undefined,
-      (bytes) => runtime.reloadPdfBytesPreservingState(bytes),
-    );
-    if (updated) runtime.markDirty();
+    const updated = withEditRollback(runtime, "update form field", () => {
+      const { pdfium, docHandle } = runtime.requireDoc();
+      const formHandle = runtime.getOrCreateFormHandle();
+      const didUpdate = updatePageFormFieldWithRepair(
+        pdfium,
+        docHandle,
+        request.pageIndex,
+        request.annotIndex,
+        request.value,
+        runtime.readDocBytes(),
+        formHandle || undefined,
+        runtime.getPassword() === undefined,
+        (bytes) => runtime.reloadPdfBytesPreservingState(bytes),
+      );
+      if (didUpdate) runtime.markDirty();
+      return didUpdate;
+    });
     return { id: request.id, ok: true, type: "setFormFieldValue", updated };
   }
   return null;
@@ -88,55 +97,27 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
   return (
     handleContentEditWorkerRequest(runtime, request) ??
     runFormFieldOp(request) ??
-    (await progressive.handleRequest(runtime, request, () => redactedFieldNames.clear()))
+    (await progressive.handleRequest(runtime, request, () => {
+      redactedFieldNames.clear();
+      redactedAnnotNames.clear();
+    }))
   );
 }
 
 function executeWorkerRedactions(
   regions: Extract<WorkerRequest, { type: "applyRedactions" }>["regions"],
 ) {
-  runtime.assertNotCorrupted("apply redactions");
-  const { pdfium, docHandle, pages } = runtime.requireDoc();
-  // Copy out of WASM linear memory so heap growth during redaction cannot detach the rollback snapshot (#954).
-  const beforeBytes = new Uint8Array(runtime.readDocBytes());
-  const beforeFields = new Set(redactedFieldNames);
-  try {
-    const redactedTokens = new Set<string>();
-    const result = applyPdfRedactions(
-      pdfium,
-      docHandle,
-      pages,
-      regions,
+  return executeWorkerRedactionsAtomic(
+    {
+      runtime,
       redactedFieldNames,
-      beforeBytes,
-      redactedTokens,
-    );
-    if (result.pagesModified > 0) {
-      const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-      const side = scrubRedactedSideCopies(saved, [...redactedTokens]);
-      if (side.bytes !== saved) runtime.reloadPdfBytesPreservingState(side.bytes);
-      if (side.warnings.length > 0) {
-        result.warnings = [...(result.warnings ?? []), ...side.warnings];
-      }
-      runtime.markDirty();
-      runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
-    }
-    return result;
-  } catch (err) {
-    redactedFieldNames.clear();
-    for (const f of beforeFields) redactedFieldNames.add(f);
-    try {
-      runtime.reloadPdfBytesPreservingState(beforeBytes);
-    } catch (rollbackErr) {
-      runtime.markCorrupted();
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Redaction failed and the previous document state could not be restored. Reopen the document before saving. (${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)})`,
-        { cause: err },
-      );
-    }
-    throw err;
-  }
+      redactedAnnotNames,
+      onAnnotationsChanged: () => {
+        annotationRevision++;
+      },
+    },
+    regions,
+  );
 }
 
 function guardRequest(request: WorkerRequest) {
@@ -188,6 +169,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         );
         progressive.close();
         redactedFieldNames.clear();
+        redactedAnnotNames.clear();
         workerSelf.postMessage({ id: request.id, ok: true, type: "open", document });
         return;
       }
@@ -244,43 +226,71 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "deletePage": {
-        const document = executeWorkerDeletePage(runtime, request.pageIndex);
-        markImportedAnnotPagesChanged(runtime.requireStore().storeHandle);
+        const document = withEditRollback(
+          runtime,
+          "delete page",
+          () => executeWorkerDeletePage(runtime, request.pageIndex),
+          { isPreMutation: (err) => isPreMutationEditError(err, "deletePage") },
+        );
+        const storeHandle = runtime.requireStore().storeHandle;
+        remapJournalForDeletePage(storeHandle, request.pageIndex);
+        markImportedAnnotPagesChanged(storeHandle);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
       case "rotatePage": {
-        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        rotatePdfPage(pdfium, docHandle, request.pageIndex, request.deltaDegrees, pageCount);
-        runtime.markDirty();
-        const { core, storeHandle } = runtime.requireStore();
-        remapStoreAnnotationsForRotatePage(
-          core,
-          storeHandle,
-          request.pageIndex,
-          request.deltaDegrees,
+        const document = withEditRollback(
+          runtime,
+          "rotate page",
+          () => {
+            const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+            rotatePdfPage(pdfium, docHandle, request.pageIndex, request.deltaDegrees, pageCount);
+            runtime.markDirty();
+            const { core, storeHandle } = runtime.requireStore();
+            remapStoreAnnotationsForRotatePage(
+              core,
+              storeHandle,
+              request.pageIndex,
+              request.deltaDegrees,
+            );
+            remapJournalForRotatePage(storeHandle, request.pageIndex, request.deltaDegrees);
+            return runtime.refreshDocumentInfo();
+          },
+          { isPreMutation: (err) => isPreMutationEditError(err, "rotatePage") },
         );
-        const document = runtime.refreshDocumentInfo();
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
       case "movePage": {
-        const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-        const { fromIndex, toIndex } = request;
-        movePdfPage(pdfium, docHandle, fromIndex, toIndex, pageCount);
-        if (fromIndex !== toIndex) {
-          runtime.markDirty();
-          const { core, storeHandle } = runtime.requireStore();
-          remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
-          markImportedAnnotPagesChanged(storeHandle);
-          runtime.invalidateSearchIndex();
-        }
-        const document = runtime.refreshDocumentInfo();
+        const document = withEditRollback(
+          runtime,
+          "move page",
+          () => {
+            const { pdfium, docHandle, pageCount } = runtime.requireDoc();
+            const { fromIndex, toIndex } = request;
+            movePdfPage(pdfium, docHandle, fromIndex, toIndex, pageCount);
+            if (fromIndex !== toIndex) {
+              runtime.markDirty();
+              const { core, storeHandle } = runtime.requireStore();
+              remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
+              remapJournalForMovePage(storeHandle, fromIndex, toIndex);
+              markImportedAnnotPagesChanged(storeHandle);
+              runtime.invalidateSearchIndex();
+            }
+            return runtime.refreshDocumentInfo();
+          },
+          { isPreMutation: (err) => isPreMutationEditError(err, "movePage") },
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
       case "mergeDocument": {
-        const document = executeWorkerMergeDocument(runtime, request.bytes);
+        const document = withEditRollback(
+          runtime,
+          "merge document",
+          () => executeWorkerMergeDocument(runtime, request.bytes),
+          { isPreMutation: (err) => isPreMutationEditError(err, "mergeDocument") },
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
       }
@@ -309,6 +319,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "extractPages": {
+        runtime.assertNotCorrupted("extract pages");
         const result = executeWorkerExtractPages(runtime, request.pageIndices);
         workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", ...result }, [
           result.pdfBytes,
@@ -344,6 +355,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         runtime.close();
         progressive.close();
         redactedFieldNames.clear();
+        redactedAnnotNames.clear();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
         return;
       }

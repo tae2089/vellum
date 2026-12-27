@@ -1,5 +1,6 @@
 import type { Annotation } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
+import { clearStoreHistoryJournal, seedStoreHistoryBase } from "./annotation-history-scrub.js";
 import { addStoreAnnotation } from "./annotation-store-bridge.js";
 import {
   createAnnotationKindFromPdf,
@@ -157,6 +158,7 @@ export function importPdfAnnotationsIntoStore(
 ): number {
   if (!docHandle || !storeHandle || !canReadPdfAnnotations(pdfium)) return 0;
   const tracker: ImportedPdfAnnotationTracker = { entries: new Map(), pagesChanged: false };
+  const importedAnnotations: Annotation[] = [];
   let imported = 0;
   for (const pageInfo of pages) {
     const remaining = MAX_IMPORTED_ANNOTATIONS - imported;
@@ -164,12 +166,12 @@ export function importPdfAnnotationsIntoStore(
     const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
     if (!page) continue;
     try {
-      const batch = addImportedPageBatch(
-        core,
-        storeHandle,
-        readPageAnnotations(pdfium, page, pageInfo, remaining),
-        tracker,
-      );
+      const batchData = readPageAnnotations(pdfium, page, pageInfo, remaining);
+      const batch = addImportedPageBatch(core, storeHandle, batchData, tracker);
+      for (let i = 0; i < batch.added; i++) {
+        const annot = batchData.annotations[i];
+        if (annot) importedAnnotations.push(annot);
+      }
       imported += batch.added;
       if (batch.limitHit) break;
     } finally {
@@ -177,6 +179,7 @@ export function importPdfAnnotationsIntoStore(
     }
   }
   if (tracker.entries.size > 0) TRACKERS.set(storeHandle, tracker);
+  seedStoreHistoryBase(storeHandle, importedAnnotations);
   return imported;
 }
 
@@ -188,6 +191,42 @@ export function getImportedPdfAnnotations(
 
 export function clearImportedPdfAnnotations(storeHandle: number): void {
   TRACKERS.delete(storeHandle);
+  clearStoreHistoryJournal(storeHandle);
+}
+
+export function cloneImportedPdfAnnotations(
+  storeHandle: number,
+): ImportedPdfAnnotationTracker | null {
+  const tracker = TRACKERS.get(storeHandle);
+  if (!tracker) return null;
+  return {
+    pagesChanged: tracker.pagesChanged,
+    entries: new Map([...tracker.entries.entries()].map(([k, v]) => [k, { ...v }])),
+  };
+}
+
+export function restoreImportedPdfAnnotations(
+  storeHandle: number,
+  snapshot: ImportedPdfAnnotationTracker | null,
+): void {
+  if (snapshot) TRACKERS.set(storeHandle, snapshot);
+  else TRACKERS.delete(storeHandle);
+}
+
+export function migrateImportedPdfAnnotations(
+  oldStoreHandle: number,
+  newStoreHandle: number,
+  removedIds: ReadonlySet<string>,
+): void {
+  const oldTracker = TRACKERS.get(oldStoreHandle);
+  if (!oldTracker) return;
+  const nextEntries = new Map<string, ImportedPdfAnnotationEntry>();
+  for (const [id, entry] of oldTracker.entries) {
+    if (!removedIds.has(id)) nextEntries.set(id, { ...entry });
+  }
+  if (nextEntries.size > 0) {
+    TRACKERS.set(newStoreHandle, { entries: nextEntries, pagesChanged: oldTracker.pagesChanged });
+  }
 }
 
 export function markImportedAnnotPagesChanged(storeHandle: number): void {

@@ -4,6 +4,14 @@ import { optimizePdfBytes } from "../pdf-optimizer.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { SaveDocumentBufferResult } from "../types.js";
 import {
+  recordJournalAdd,
+  recordJournalRedo,
+  recordJournalRemove,
+  recordJournalReplaceAll,
+  recordJournalUndo,
+  recordJournalUpdate,
+} from "./annotation-history-scrub.js";
+import {
   addStoreAnnotation,
   clearStoreAnnotations,
   exportStoreJson,
@@ -43,6 +51,7 @@ export async function executeWorkerSaveDocumentWithReport(
   redactedFieldNames: Set<string>,
   assertCurrent: () => void,
 ): Promise<SaveDocumentBufferResult> {
+  runtime.assertNotCorrupted?.("save document");
   const options = checkedSaveOptions(requestedOptions);
   const { pdfium, docHandle, pages } = runtime.requireDoc();
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
@@ -162,52 +171,61 @@ function syncRemovedLiveAnnotations(
   }
 }
 
+function runStoreMutation(
+  runtime: PdfiumRuntime,
+  core: ReturnType<PdfiumRuntime["requireStore"]>["core"],
+  storeHandle: number,
+  request: WorkerRequest,
+): WorkerResponse | null {
+  switch (request.type) {
+    case "addAnnotation": {
+      const before = listStoreAnnotations(core, storeHandle);
+      const annotationId = addStoreAnnotation(core, storeHandle, request.annotation);
+      recordJournalAdd(core, storeHandle, before, { ...request.annotation, id: annotationId });
+      return { id: request.id, ok: true, type: "addAnnotation", annotationId };
+    }
+    case "removeAnnotation": {
+      const before = listStoreAnnotations(core, storeHandle);
+      const changed = removeStoreAnnotation(core, storeHandle, request.annotationId);
+      if (changed) {
+        recordJournalRemove(core, storeHandle, before, listStoreAnnotations(core, storeHandle));
+        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotationId]));
+      }
+      return { id: request.id, ok: true, type: "removeAnnotation", changed };
+    }
+    case "updateAnnotation": {
+      const before = listStoreAnnotations(core, storeHandle);
+      const previous = before.find((a) => a.id === request.annotation.id);
+      const changed = updateStoreAnnotation(core, storeHandle, request.annotation);
+      if (changed) {
+        if (previous) recordJournalUpdate(core, storeHandle, before, previous, request.annotation);
+        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotation.id]));
+      }
+      return { id: request.id, ok: true, type: "updateAnnotation", changed };
+    }
+    case "clearAnnotations": {
+      const before = listStoreAnnotations(core, storeHandle);
+      const changed = clearStoreAnnotations(core, storeHandle);
+      if (changed) {
+        recordJournalReplaceAll(core, storeHandle, before, []);
+        syncRemovedLiveAnnotations(runtime, storeHandle, "all");
+      }
+      return { id: request.id, ok: true, type: "clearAnnotations", changed };
+    }
+    default:
+      return null;
+  }
+}
+
 export function handleAnnotationWorkerRequest(
   runtime: PdfiumRuntime,
   request: WorkerRequest,
 ): WorkerResponse | null {
   if (!ANNOTATION_TYPES.has(request.type)) return null;
   const { core, storeHandle } = runtime.requireStore();
+  const mutated = runStoreMutation(runtime, core, storeHandle, request);
+  if (mutated) return mutated;
   switch (request.type) {
-    case "addAnnotation":
-      return {
-        id: request.id,
-        ok: true,
-        type: "addAnnotation",
-        annotationId: addStoreAnnotation(core, storeHandle, request.annotation),
-      };
-    case "removeAnnotation": {
-      const changed = removeStoreAnnotation(core, storeHandle, request.annotationId);
-      if (changed)
-        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotationId]));
-      return {
-        id: request.id,
-        ok: true,
-        type: "removeAnnotation",
-        changed,
-      };
-    }
-    case "updateAnnotation": {
-      const changed = updateStoreAnnotation(core, storeHandle, request.annotation);
-      if (changed)
-        syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotation.id]));
-      return {
-        id: request.id,
-        ok: true,
-        type: "updateAnnotation",
-        changed,
-      };
-    }
-    case "clearAnnotations": {
-      const changed = clearStoreAnnotations(core, storeHandle);
-      if (changed) syncRemovedLiveAnnotations(runtime, storeHandle, "all");
-      return {
-        id: request.id,
-        ok: true,
-        type: "clearAnnotations",
-        changed,
-      };
-    }
     case "listAnnotations":
       return {
         id: request.id,
@@ -215,10 +233,16 @@ export function handleAnnotationWorkerRequest(
         type: "listAnnotations",
         annotations: listStoreAnnotations(core, storeHandle),
       };
-    case "undo":
-      return { id: request.id, ok: true, type: "undo", changed: undoStore(core, storeHandle) };
-    case "redo":
-      return { id: request.id, ok: true, type: "redo", changed: redoStore(core, storeHandle) };
+    case "undo": {
+      const changed = undoStore(core, storeHandle);
+      if (changed) recordJournalUndo(storeHandle);
+      return { id: request.id, ok: true, type: "undo", changed };
+    }
+    case "redo": {
+      const changed = redoStore(core, storeHandle);
+      if (changed) recordJournalRedo(storeHandle);
+      return { id: request.id, ok: true, type: "redo", changed };
+    }
     case "getHistoryState":
       return {
         id: request.id,
@@ -227,26 +251,29 @@ export function handleAnnotationWorkerRequest(
         history: getStoreHistoryState(core, storeHandle),
       };
     case "exportXfdf":
+      runtime.assertNotCorrupted?.("export XFDF");
       return {
         id: request.id,
         ok: true,
         type: "exportXfdf",
         xfdf: exportStoreXfdf(core, storeHandle, safeDocPages(runtime)),
       };
-    case "importXfdf":
-      return {
-        id: request.id,
-        ok: true,
-        type: "importXfdf",
-        count: importStoreXfdf(
-          core,
-          storeHandle,
-          request.xfdf,
-          safeDocPages(runtime),
-          request.mode ? { mode: request.mode } : undefined,
-        ),
-      };
+    case "importXfdf": {
+      const before = listStoreAnnotations(core, storeHandle);
+      const count = importStoreXfdf(
+        core,
+        storeHandle,
+        request.xfdf,
+        safeDocPages(runtime),
+        request.mode ? { mode: request.mode } : undefined,
+      );
+      if (count > 0 || request.mode === "replace") {
+        recordJournalReplaceAll(core, storeHandle, before, listStoreAnnotations(core, storeHandle));
+      }
+      return { id: request.id, ok: true, type: "importXfdf", count };
+    }
     case "exportAnnotationsJson":
+      runtime.assertNotCorrupted?.("export annotations JSON");
       return {
         id: request.id,
         ok: true,

@@ -87,7 +87,9 @@ function mockModules() {
     _FPDFDOC_ExitFormFillEnvironment: vi.fn(),
     _FORM_OnAfterLoadPage: vi.fn(),
     _FORM_OnBeforeClosePage: vi.fn(),
+    _FPDFPage_GetAnnotCount: () => 0,
     _FPDFPage_GetAnnot: () => 11,
+    _FPDFAnnot_GetRect: () => 0,
     _FPDFAnnot_GetSubtype: () => 20,
     _FPDFAnnot_GetFormFieldType: () => 6,
     _FPDFAnnot_SetStringValue: (annot: number) => {

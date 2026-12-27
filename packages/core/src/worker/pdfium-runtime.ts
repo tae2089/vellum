@@ -335,24 +335,20 @@ export class PdfiumRuntime {
     return this.corrupted;
   }
   assertNotCorrupted(operation: string): void {
-    if (this.corrupted) {
+    if (this.corrupted)
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
         `Cannot ${operation}: document state could not be restored after an error. Please reopen the document.`,
       );
-    }
   }
-  requirePdfiumModule(): PdfiumModule {
-    return this.requireModules().pdfium;
-  }
-  hasFullDocBytes(): boolean {
-    return this.docBytesPtr !== 0 && this.docBytesLength > 0;
-  }
-  getPassword(): string | undefined {
-    return this.docPassword;
-  }
-  getCore(): VellumCoreModule | null {
-    return this.core;
+  requirePdfiumModule = (): PdfiumModule => this.requireModules().pdfium;
+  hasFullDocBytes = (): boolean => this.docBytesPtr !== 0 && this.docBytesLength > 0;
+  getPassword = (): string | undefined => this.docPassword;
+  getCore = (): VellumCoreModule | null => this.core;
+  replaceStoreHandle(next: number): number {
+    const prev = this.storeHandle;
+    this.storeHandle = next;
+    return prev;
   }
   readDocBytes(): Uint8Array {
     const { pdfium } = this.requireModules();
@@ -360,16 +356,12 @@ export class PdfiumRuntime {
       throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
     return pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
   }
-  getContentRevision(): number {
-    return this.contentRevision;
-  }
+  getContentRevision = (): number => this.contentRevision;
   markDirty(): void {
     this.contentRevision++;
     this.dirty = true;
   }
-  isDirty(): boolean {
-    return this.dirty;
-  }
+  isDirty = (): boolean => this.dirty;
   verifySignatures(options?: import("../types.js").SignatureVerifyOptions): PdfSignatureReport {
     return verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes(), options);
   }

@@ -44,6 +44,9 @@ function createMockPdfium() {
     _FPDFPath_SetDrawMode: vi.fn(() => 1),
     _FPDFPage_InsertObject: vi.fn(),
     _FPDFPage_GenerateContent: vi.fn(() => 1),
+    _FPDFPage_GetAnnotCount: vi.fn(() => 0),
+    _FPDFPage_GetAnnot: vi.fn(() => 0),
+    _FPDFAnnot_GetRect: vi.fn(() => 0),
   } as unknown as PdfiumModule;
   // biome-ignore-end lint/style/useNamingConvention: Mock matches external C ABI symbols
 

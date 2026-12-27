@@ -61,7 +61,9 @@ export class VellumEngine {
   private state: ViewerState;
   private readonly loads = new EngineLoads();
   private disposed = false;
-  private readonly edits = new EngineEdits();
+  private readonly edits = new EngineEdits((e) =>
+    this.setState({ error: e.message, errorCode: e.code }),
+  );
 
   constructor(options: SignatureEngineOptions = {}) {
     this.options = options;
@@ -371,12 +373,9 @@ export class VellumEngine {
   };
   rotateClockwise = (): void =>
     this.setState({ rotation: ((this.state.rotation + 90) % 360) as Rotation });
-  setCurrentPage = (pageNumber: number): void => {
-    const clamped = Math.min(
-      this.state.document?.pageCount ?? 1,
-      Math.max(1, Math.floor(pageNumber)),
-    );
-    if (clamped !== this.state.currentPage) this.setState({ currentPage: clamped });
+  setCurrentPage = (page: number): void => {
+    const n = Math.min(this.state.document?.pageCount ?? 1, Math.max(1, Math.floor(page)));
+    if (n !== this.state.currentPage) this.setState({ currentPage: n });
   };
   /** Closes the active document and resets viewer state so stale calls throw `DOCUMENT_NOT_LOADED` (#421). */
   clear(): void {

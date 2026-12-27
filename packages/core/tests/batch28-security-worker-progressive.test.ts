@@ -126,6 +126,9 @@ describe("Batch 28 — Security, redaction, worker races & progressive loader (#
       _FPDFPage_GenerateContent: () => 1,
       _FPDFText_LoadPage: () => 0,
       _FPDFText_ClosePage: () => {},
+      _FPDFPage_GetAnnotCount: () => 0,
+      _FPDFPage_GetAnnot: () => 0,
+      _FPDFAnnot_GetRect: () => 0,
     } as unknown as PdfiumModule;
     // biome-ignore-end lint/style/useNamingConvention: Mock PDFium C ABI symbols
 
