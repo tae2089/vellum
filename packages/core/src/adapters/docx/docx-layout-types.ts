@@ -11,6 +11,9 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  barOffsets?: number[];
+  bidi?: boolean;
+  tableCell?: TextSpan["tableCell"];
   x: number;
   y: number;
   width: number;
@@ -79,6 +82,7 @@ export interface LayoutParagraphBox {
 }
 
 export interface DocxLayoutPage {
+  fields?: import("./docx-page-fields.js").Fields;
   pageIndex: number;
   sectionPageNumber?: number;
   displayPageNumber?: number;
@@ -86,6 +90,7 @@ export interface DocxLayoutPage {
   height: number;
   pageSetup?: DocxPageSetup;
   paraBoxes?: LayoutParagraphBox[];
+  frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];
@@ -95,6 +100,7 @@ export interface DocxLayoutPage {
   spans: TextSpan[];
   /** Serializable run styles for partial search matches across the layout worker boundary. */
   searchStyles?: Map<TextSpan["rect"], DocxRunStyle>;
+  bookmarks?: Map<string, TextSpan["rect"]>;
   links: PageLink[];
   fullText: string;
 }
