@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - "packages/**"
+      - "crates/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -16,6 +18,9 @@ on:
       - "scripts/audit-exceptions.json"
       - "scripts/check-audit-exceptions.mjs"
       - "scripts/security-audit-summary.mjs"
+      - "scripts/security-browser-summary.mjs"
+      - "scripts/check-pr-path-coverage.mjs"
+      - "scripts/rust-release-summary.mjs"
       - "tests/e2e/security-regressions.spec.ts"
       - ".github/workflows/security-audit.yml"
 
@@ -105,6 +110,7 @@ jobs:
             --step-summary
 
   security-e2e:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -162,17 +168,155 @@ jobs:
       - name: Build packages
         run: pnpm build:all
 
-      - name: Run security regression E2E with non-zero assertion
+      - name: Run PR security regression E2E (Chromium, #816, #1270)
         run: |
-          OUT_JSON=$(mktemp)
-          PLAYWRIGHT_JSON_OUTPUT_NAME="$OUT_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium --reporter=list,json
+          set +e
+          OUT_JSON="$RUNNER_TEMP/pw-pr-chromium.json"
+          trap 'rm -f "$OUT_JSON"' EXIT
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$OUT_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium --trace=off --reporter=json >/dev/null 2>&1
+          CODE=$?
+          node scripts/security-browser-summary.mjs \
+            --required chromium \
+            --result "chromium=$OUT_JSON" \
+            --exit "chromium=$CODE" \
+            --heading "Security Regression PR Check (Chromium)" \
+            --step-summary
+
+  security-e2e-scheduled:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Read pinned WASM toolchain versions (#1273)
+        id: wasm_toolchain
+        run: |
           node -e '
             const fs = require("node:fs");
-            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            const stats = data.stats || {};
-            const expected = stats.expected || 0;
-            const unexpected = stats.unexpected || 0;
-            const skipped = stats.skipped || 0;
-            console.log({ expected, unexpected, skipped });
-            if (expected === 0 || unexpected > 0) process.exit(1);
-          ' "$OUT_JSON"
+            const cfg = JSON.parse(fs.readFileSync("native/wasm-toolchain.json", "utf8"));
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `rust=${cfg.rustVersion}\ntarget=${cfg.rustTarget}\nemsdk=${cfg.emscriptenVersion}\n`,
+            );
+          '
+
+      - name: Setup Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
+        with:
+          toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
+          targets: ${{ steps.wasm_toolchain.outputs.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Setup Emscripten (pinned)
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: ${{ steps.wasm_toolchain.outputs.emsdk }}
+
+      - name: Install dependencies and Playwright browsers
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium webkit firefox
+
+      - name: Build Dual-WASM artifacts
+        run: bash native/build-wasm.sh
+
+      - name: Verify built Dual-WASM Worker ABI (#1293)
+        run: node scripts/check-worker-wasm-abi.mjs --require-artifacts
+
+      - name: Build packages
+        run: pnpm build:all
+
+      - name: Run security regression E2E across Chromium, WebKit, Firefox (#1209)
+        run: |
+          set +e
+          CHROMIUM_JSON="$RUNNER_TEMP/pw-chromium.json"
+          WEBKIT_JSON="$RUNNER_TEMP/pw-webkit.json"
+          FIREFOX_JSON="$RUNNER_TEMP/pw-firefox.json"
+          trap 'rm -f "$CHROMIUM_JSON" "$WEBKIT_JSON" "$FIREFOX_JSON"' EXIT
+
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$CHROMIUM_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium --trace=off --reporter=json >/dev/null 2>&1
+          CHROMIUM_CODE=$?
+
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$WEBKIT_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=webkit --trace=off --reporter=json >/dev/null 2>&1
+          WEBKIT_CODE=$?
+
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$FIREFOX_JSON" pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=firefox --trace=off --reporter=json >/dev/null 2>&1
+          FIREFOX_CODE=$?
+
+          node scripts/security-browser-summary.mjs \
+            --required chromium,webkit,firefox \
+            --result "chromium=$CHROMIUM_JSON" \
+            --result "webkit=$WEBKIT_JSON" \
+            --result "firefox=$FIREFOX_JSON" \
+            --exit "chromium=$CHROMIUM_CODE" \
+            --exit "webkit=$WEBKIT_CODE" \
+            --exit "firefox=$FIREFOX_CODE" \
+            --heading "Security Regression Scheduled Matrix (Chromium, WebKit, Firefox)" \
+            --step-summary
+
+  rust-release-tests:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Read pinned Rust toolchain version (#1273)
+        id: wasm_toolchain
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("native/wasm-toolchain.json", "utf8"));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `rust=${cfg.rustVersion}\n`);
+          '
+
+      - name: Setup Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
+        with:
+          toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run Rust workspace release tests and publish privacy-safe summary (#1297)
+        run: |
+          set +e
+          OUT_FILE="$RUNNER_TEMP/cargo-release.out"
+          ERR_FILE="$RUNNER_TEMP/cargo-release.err"
+          META_FILE="$RUNNER_TEMP/cargo-release.meta.jsonl"
+          trap 'rm -f "$OUT_FILE" "$ERR_FILE" "$META_FILE"' EXIT
+
+          cargo test --workspace --release --locked --no-fail-fast 1>"$OUT_FILE" 2>"$ERR_FILE"
+          TEST_CODE=$?
+          cargo test --workspace --release --locked --no-run --message-format=json 1>"$META_FILE" 2>/dev/null
+
+          node scripts/rust-release-summary.mjs \
+            --profile release \
+            --exit-code "$TEST_CODE" \
+            --stdout "$OUT_FILE" \
+            --stderr "$ERR_FILE" \
+            --metadata "$META_FILE" \
+            --step-summary

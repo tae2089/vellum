@@ -26,6 +26,9 @@ jobs:
       - name: Verify workflow pinning and checkout settings (#1208)
         run: node scripts/check-workflows.mjs
 
+      - name: Verify security PR path coverage and docs-only skip rule (#1270)
+        run: node scripts/check-pr-path-coverage.mjs --step-summary
+
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
