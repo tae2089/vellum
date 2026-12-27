@@ -216,7 +216,7 @@ describe("Phase 93-4: Signer workflow localization & switching (#1227, #1525)", 
     const hookB = makeDeferred();
     panel.pkcs7Hook = async () => {
       await hookB.promise;
-      return { pkcs7Hex: "3001" };
+      return { pkcs7Hex: "30020500" };
     };
     const firstB = requireSignerField(wfB, 0);
     const pendingB = panel.completeField(firstB.signer, firstB.field);
@@ -241,7 +241,7 @@ describe("Phase 93-4: Signer workflow localization & switching (#1227, #1525)", 
     const failB = makeDeferred();
     panel.pkcs7Hook = async () => {
       await failB.promise;
-      return { pkcs7Hex: "3001" };
+      return { pkcs7Hex: "30020500" };
     };
     const secondB = requireSignerField(wfB, 1);
     const failingB = panel.completeField(secondB.signer, secondB.field);
