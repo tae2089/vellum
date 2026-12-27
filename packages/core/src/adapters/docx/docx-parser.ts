@@ -62,6 +62,7 @@ import type {
 } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
+  directHeadingLevel,
   getXmlAttr,
   matchTagBlocks,
   parseAlign,
@@ -213,7 +214,7 @@ function buildParagraphMeta(
     styleDef,
     meta: {
       ...(styleId ? { styleId } : {}),
-      headingLevel,
+      headingLevel: directHeadingLevel(pPr, headingLevel),
       ...(bidi ? { bidi } : {}),
       align:
         parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??

@@ -284,3 +284,12 @@ export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunS
     ...(smallCaps ? { smallCaps: true } : {}),
   };
 }
+
+/** Word outline levels are zero-based. Level 9 explicitly marks body text. */
+export function directHeadingLevel(pPr: string, fallback: number | null): number | null {
+  const level = getXmlAttr(matchTagBlocks(pPr, "w:outlineLvl")[0]?.header ?? "", "w:val");
+  if (level === null || !/^\d+$/.test(level)) return fallback;
+  const n = Number(level);
+  if (n === 9) return null;
+  return n < 9 ? n + 1 : fallback;
+}
