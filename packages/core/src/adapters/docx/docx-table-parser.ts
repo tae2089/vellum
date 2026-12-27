@@ -1,5 +1,7 @@
 import { VellumError } from "../../errors.js";
-import { DOCX_MAX_GRID_SPAN, DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { DOCX_MAX_TABLE_COLS, DOCX_MAX_TABLE_ROWS } from "../office-limits.js";
+import { parseCellMargins, parseCellSpacing } from "./docx-cell-spacing.js";
+import { horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
@@ -22,7 +24,13 @@ import type {
   DocxTableStyleDef,
   DocxTableStyleRegion,
 } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks, normalizeHexColor, parseAlign } from "./docx-xml.js";
+import {
+  getXmlAttr,
+  matchTagBlocks,
+  normalizeHexColor,
+  parseAlign,
+  resolveToggle,
+} from "./docx-xml.js";
 
 function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
   return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
@@ -164,6 +172,7 @@ function regionToRunOverride(
 }
 
 interface TableParseCtx {
+  margins?: DocxTableCell["margins"];
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[];
   tblStyle: DocxTableStyleDef | undefined;
   tblBorderLegacy: { borderColor?: string; borderSizePt?: number };
@@ -215,18 +224,13 @@ function resolveCellBorderFields(
 
 function parseTableCell(
   tcXml: string,
+  colSpan: number,
   rowIdx: number,
   colStart: number,
   region: DocxTableStyleRegion | undefined,
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = matchTagBlocks(tcXml, "w:tcPr")[0]?.body ?? "";
-  const spanBlock = matchTagBlocks(tcPr, "w:gridSpan")[0];
-  const rawSpan = spanBlock ? (getXmlAttr(spanBlock.header, "w:val") ?? "1") : "1";
-  const colSpan = Math.max(1, Number.parseInt(rawSpan, 10) || 1);
-  if (colSpan > DOCX_MAX_GRID_SPAN) {
-    throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX gridSpan exceeds ${DOCX_MAX_GRID_SPAN}.`);
-  }
   const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
   const explicitShading =
     normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
@@ -239,6 +243,7 @@ function parseTableCell(
     region,
     tctx,
   );
+  const margins = parseCellMargins(tcPr, "w:tcMar", tctx.margins);
   const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
   const { paragraphs, media } = collectCellBlocks(
@@ -255,6 +260,7 @@ function parseTableCell(
     ...(borderColor ? { borderColor } : {}),
     ...(borderSizePt !== undefined ? { borderSizePt } : {}),
     ...(borders !== undefined ? { borders } : {}),
+    ...(margins ? { margins } : {}),
     ...(textDirection ? { textDirection } : {}),
   };
 }
@@ -270,8 +276,8 @@ function parseTableRow(
   const isBanded = look.bandRow && (look.firstRow ? r > 0 && r % 2 === 1 : r % 2 === 1);
   const region = isHeader ? tctx.tblStyle?.firstRow : isBanded ? tctx.tblStyle?.band1H : undefined;
   let colIdx = gridBefore;
-  const cells = matchTagBlocks(trBody, "w:tc").map((tc) => {
-    const cell = parseTableCell(tc.body, r, colIdx, region, tctx);
+  const cells = horizontalCells(trBody).map((tc) => {
+    const cell = parseTableCell(tc.body, tc.colSpan, r, colIdx, region, tctx);
     colIdx += cell.colSpan;
     return cell;
   });
@@ -335,7 +341,9 @@ export function parseDocxTable(
   if (trBlocks.length > DOCX_MAX_TABLE_ROWS) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX table rows exceed ${DOCX_MAX_TABLE_ROWS}.`);
   }
+  const cellSpacing = parseCellSpacing(tblPr);
   const tctx: TableParseCtx = {
+    margins: parseCellMargins(tblPr, "w:tblCellMar"),
     parseBlocks,
     tblStyle,
     tblBorderLegacy,
@@ -353,6 +361,7 @@ export function parseDocxTable(
   return {
     kind: "table",
     widthRatio: tableWidthRatio(tblPr),
+    bidiVisual: resolveToggle(tblPr, "w:bidiVisual"),
     colWidths,
     rows,
     ...(styleId ? { styleId } : {}),
@@ -364,6 +373,7 @@ export function parseDocxTable(
     ...(rowGridBefore.some((g) => g > 0) ? { rowGridBefore } : {}),
     ...(headerRowCount > 0 ? { headerRowCount } : {}),
     ...(floating ? { floating } : {}),
+    cellSpacing,
     ...(tblBorders ? { borders: tblBorders } : {}),
   };
 }

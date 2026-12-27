@@ -38,11 +38,13 @@ export interface PendingCell {
 }
 
 export interface PendingRow {
+  gap?: number;
   rowHeight: number;
   cells: PendingCell[];
 }
 
 export interface TableLayoutCallbacks {
+  tableIndex?: number;
   startX: number;
   getStartX?: () => number;
   contentWidth: number;
@@ -185,7 +187,11 @@ export function emitWholeRow(
   maybeBreakBeforeRow(row.rowHeight, cb, activeVMerge, opts);
   const y = opts.fixedY ?? cb.getY();
   const colShift = opts.fixedShift ?? (cb.getStartX?.() ?? cb.startX) - cb.startX;
-  for (const c of row.cells) emitRowCell(c, row.rowHeight, y, colShift, cb, activeVMerge, opts);
+  const gap = row.gap ?? 0;
+  for (const c of row.cells) {
+    const height = c.vMerge === "continue" ? row.rowHeight : row.rowHeight - gap;
+    emitRowCell(c, height, y + gap / 2, colShift, cb, activeVMerge, opts);
+  }
   if (opts.fixedY === undefined) cb.setY(y + row.rowHeight);
 }
 

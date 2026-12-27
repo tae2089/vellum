@@ -117,3 +117,20 @@ describe("formatSelection", () => {
     );
   });
 });
+
+it("keeps runs together in each table cell but separates adjacent tables and pages", () => {
+  const table = (text: string, tableIndex: number, column: number, page = 0) => {
+    const part = run(text, 0.1, page);
+    part.span.tableCell = { tableIndex, row: 0, column };
+    return part;
+  };
+  expect(
+    formatSelection([
+      table("a", 0, 0),
+      table("b", 0, 0),
+      table("c", 0, 2),
+      table("d", 1, 2),
+      table("e", 1, 2, 1),
+    ]),
+  ).toBe("ab\t\tc\nd\ne");
+});

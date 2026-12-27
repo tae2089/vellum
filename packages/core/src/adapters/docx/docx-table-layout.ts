@@ -12,7 +12,7 @@ import {
   type TableLayoutCallbacks,
 } from "./docx-table-emit.js";
 import { buildFloatTableRect } from "./docx-table-float.js";
-import type { DocxTable } from "./docx-types.js";
+import type { DocxCellMargins, DocxTable } from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
 
@@ -39,43 +39,33 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
   return Array.from({ length: totalCols }, () => available / totalCols);
 }
 
-function resolveCellInnerWidth(
-  isVertical: boolean,
-  spanW: number,
-  cellPad: number,
-  explicitRowH: number | undefined,
-): number {
-  if (!isVertical) return Math.max(12, spanW - cellPad * 2);
-  return explicitRowH && explicitRowH > cellPad * 2
-    ? Math.max(12, explicitRowH - cellPad * 2)
-    : 1000;
-}
-
 function layoutCellContent(
   cell: DocxTable["rows"][number][number],
   startX: number,
   spanW: number,
-  cellPad: number,
+  pad: Required<DocxCellMargins>,
   isVertical: boolean,
   explicitRowH: number | undefined,
   cb: TableLayoutCallbacks,
 ): { lines: LayoutLine[]; media: PositionedCellMedia[]; cy: number } {
-  let cy = cellPad;
+  let cy = pad.top;
   const lines: LayoutLine[] = [];
   const media: PositionedCellMedia[] = [];
   if (cell.vMerge === "continue") return { lines, media, cy };
-  const innerW = resolveCellInnerWidth(isVertical, spanW, cellPad, explicitRowH);
+  const mW = Math.max(12, spanW - pad.left - pad.right);
+  const verticalSpace = (explicitRowH ?? 0) - pad.top - pad.bottom;
+  const innerW = isVertical ? (verticalSpace > 0 ? Math.max(12, verticalSpace) : 1000) : mW;
   for (const para of cell.paragraphs) {
-    const laid = cb.layoutParagraph(para, startX + cellPad, cy, innerW);
+    const laid = cb.layoutParagraph(para, startX + pad.left, cy, innerW);
     lines.push(...laid.lines);
     cy += laid.totalHeight;
   }
-  const mW = Math.max(12, spanW - cellPad * 2);
+
   for (const blk of cell.media ?? []) {
     const scale = blk.widthPt > mW ? mW / blk.widthPt : 1;
     const drawW = blk.widthPt * scale;
     const drawH = blk.heightPt * scale;
-    media.push({ block: blk, relX: startX + cellPad, relY: cy, width: drawW, height: drawH });
+    media.push({ block: blk, relX: startX + pad.left, relY: cy, width: drawW, height: drawH });
     cy += drawH + 4;
   }
   return { lines, media, cy };
@@ -90,19 +80,20 @@ function buildPendingCell(
   explicitRowH: number | undefined,
   cb: TableLayoutCallbacks,
 ): PendingCell {
+  const pad = { top: cellPad, bottom: cellPad, left: cellPad, right: cellPad, ...cell.margins };
   const isVertical = isVerticalTextDirection(cell.textDirection);
   const { lines, media, cy } = layoutCellContent(
     cell,
     startX,
     spanW,
-    cellPad,
+    pad,
     isVertical,
     explicitRowH,
     cb,
   );
   const height = isVertical
-    ? Math.max(22, ...lines.map((l) => l.width + cellPad * 2))
-    : Math.max(22, cy + cellPad);
+    ? Math.max(22, ...lines.map((l) => l.width + pad.top + pad.bottom))
+    : Math.max(22, cy + pad.bottom);
   return {
     colStart,
     colSpan: cell.colSpan,
@@ -177,20 +168,28 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
   const tableWidth = colWidths.reduce((s, w) => s + w, 0);
   const baseStartX = resolveTableOriginX(table, cb, tableWidth);
   const cellPad = 6;
+  const gap = Math.min(table.cellSpacing ?? 0, Math.max(0, Math.min(...colWidths) - 1));
   const rows: PendingRow[] = table.rows.map((row, rIdx) => {
     const rh = table.rowHeights?.[rIdx];
     let colIdx = table.rowGridBefore?.[rIdx] ?? 0;
     const cells = row.map((cell) => {
       const colStart = colIdx;
-      const spanW = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
-      const startX = baseStartX + colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      const gridWidth = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
+      const spanW = gridWidth - gap;
+      const offset = colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
+      // Mirror the full grid cell, then inset half of the gap on either side.
+      const startX =
+        baseStartX + gap / 2 + (table.bidiVisual ? tableWidth - offset - gridWidth : offset);
       colIdx += cell.colSpan;
-      return buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
+      for (const line of pending.lines) line.tableCell = coordinates;
+      return pending;
     });
     const contentH = Math.max(...cells.map((c) => c.height), 22);
     const rowHeight =
       rh?.rule === "exact" && rh.heightPt > 0 ? rh.heightPt : Math.max(contentH, rh?.heightPt ?? 0);
-    return { rowHeight, cells };
+    return { rowHeight: rowHeight + gap, cells, gap };
   });
 
   const activeVMerge = new Map<number, LayoutCell>();

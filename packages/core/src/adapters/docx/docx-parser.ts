@@ -6,6 +6,7 @@ import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
+import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import {
   extractChartFromRun,
@@ -72,6 +73,7 @@ import {
 } from "./docx-xml.js";
 
 interface ParseContext {
+  pendingBookmarks?: string[];
   rels: Map<string, DocxRelationship>;
   styles: Map<string, DocxStyleDef>;
   tableStyles: Map<string, DocxTableStyleDef>;
@@ -161,17 +163,7 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
       postBreakExtras,
       fieldState,
     );
-  let cursor = 0;
-  for (const link of matchTagBlocks(cleanP, "w:hyperlink")) {
-    if (link.start > cursor) parseSlice(cleanP.slice(cursor, link.start));
-    const rId = getXmlAttr(link.header, "r:id");
-    const anchor = getXmlAttr(link.header, "w:anchor");
-    const rawHref = rId ? ctx.rels.get(rId)?.target : anchor ? `#${anchor}` : undefined;
-    const href = ctx.runBudget.internHyperlink(rawHref);
-    parseSlice(link.body, href);
-    cursor = link.end;
-  }
-  if (cursor < cleanP.length) parseSlice(cleanP.slice(cursor));
+  parseLinkedRuns(cleanP, ctx, segments, parseSlice);
   return { segments, preBreakExtras, postBreakExtras };
 }
 
@@ -200,6 +192,7 @@ function buildParagraphMeta(
   const hMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
   const headingLevel =
     styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
+  const bidi = resolveToggle(pPr, "w:bidi");
   const jc = matchTagBlocks(pPr, "w:jc")[0];
   const tabs = parseTabStops(pPr);
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
@@ -214,7 +207,11 @@ function buildParagraphMeta(
     meta: {
       ...(styleId ? { styleId } : {}),
       headingLevel,
-      align: parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null) ?? styleDef.align ?? "left",
+      ...(bidi ? { bidi } : {}),
+      align:
+        parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??
+        styleDef.align ??
+        (bidi ? "right" : "left"),
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
       ...boxProps,
@@ -356,6 +353,7 @@ export async function parseDocxArchive(
         (pXml) => parseParagraphBlocks(pXml, ctx),
         (tblXml) => parseTable(tblXml, ctx),
         lastSect?.body,
+        (attrs) => noteBookmark(ctx, attrs),
       );
   const { blocks, firstPageSetup, sections } = parsedBody;
   await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
