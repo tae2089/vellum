@@ -1,16 +1,5 @@
+import { graphemes } from "../graphemes.js";
 import { helveticaWidth1000 } from "../pdf-helvetica-width.js";
-
-let segmenter: Intl.Segmenter | undefined;
-
-function* graphemes(token: string): Iterable<string> {
-  // Avoid segmenter overhead for ASCII words. Older runtimes still keep code points intact.
-  if (/^[ -~]+$/.test(token) || typeof Intl === "undefined" || !Intl.Segmenter) {
-    yield* token;
-    return;
-  }
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  for (const { segment } of segmenter.segment(token)) yield segment;
-}
 
 const minLatinWidth = 550;
 

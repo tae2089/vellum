@@ -207,6 +207,8 @@ describe("Batch 15: save annotations, print layout, readOnly, freeText zoom, rep
       kind: { type: "note", contents: "Reply" },
     };
     const tpl100 = renderAnnotationLayer({
+      pageWidth: 612,
+      pageHeight: 792,
       pageIndex: 0,
       annotations: [freeText, reply],
       selectedId: null,
@@ -223,6 +225,8 @@ describe("Batch 15: save annotations, print layout, readOnly, freeText zoom, rep
     expect(JSON.stringify(tpl100)).not.toContain("rep-1");
 
     const tpl300 = renderAnnotationLayer({
+      pageWidth: 612,
+      pageHeight: 792,
       pageIndex: 0,
       annotations: [freeText],
       selectedId: null,

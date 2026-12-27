@@ -17,6 +17,8 @@ import {
   type VisualAnnotPdfiumModule,
 } from "./pdfium-annot-visuals.js";
 import { normalizedPointToPdf, normalizedRectToPdfBox } from "./pdfium-coords.js";
+import { appendFlattenedText } from "./pdfium-flatten-text.js";
+import { appendFlattenedWatermark } from "./pdfium-flatten-watermark.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { appendFlattenedStamp } from "./pdfium-stamp.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -358,6 +360,19 @@ export function createAnnotationPageObjects(
   // Replies never render directly on page content when flattened (#558).
   if (annotation.inReplyTo) return [];
   const { kind } = annotation;
+  if (target === "page" && kind.type === "watermark") {
+    return collectPageObjects(pdfium, (objects) =>
+      appendFlattenedWatermark(pdfium, docHandle, page, pageInfo, annotation, objects),
+    );
+  }
+  if (target === "page" && kind.type === "freeText") {
+    return collectPageObjects(pdfium, (objects) => {
+      const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
+      const border = createStrokedRectObj(pdfium, box, annotation.color, 1);
+      if (border) objects.push(border);
+      appendFlattenedText(pdfium, docHandle, page, pageInfo, annotation, objects);
+    });
+  }
   if (
     target === "page" &&
     kind.type === "stamp" &&

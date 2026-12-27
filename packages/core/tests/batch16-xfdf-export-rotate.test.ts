@@ -143,6 +143,10 @@ function makeVisualPdfium() {
     _FPDFPageObj_SetFillColor: () => 1,
     _FPDFPath_SetDrawMode: () => {},
     _FPDFPageObj_NewTextObj: () => 99,
+    _FPDFPageObj_GetBounds: (_obj: number, ptr: number) => {
+      new Float32Array(mem.buffer, ptr, 4).set([1, -1, 348, 34]);
+      return 1;
+    },
     _FPDFText_SetText: (_obj: number, ptr: number) => {
       textCalls.push(readUtf16(ptr));
       return 1;

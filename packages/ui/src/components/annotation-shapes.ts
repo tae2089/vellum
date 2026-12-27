@@ -48,6 +48,9 @@ export function renderExtendedShape(
     }
     case "watermark": {
       const color = toRgba(annot.color, Math.max(0.05, Math.min(1, annot.kind.opacity)));
+      // The container fills the displayed page. The physical limits scale with zoom.
+      const fontSize = `clamp(${24 * zoom}px, 8cqmin, ${72 * zoom}px)`;
+      const transform = `rotate(${annot.kind.rotationDeg + rotation}deg)`;
       return html`
         <div
           class="annot-item annot-watermark ${selectedClass}"
@@ -56,7 +59,7 @@ export function renderExtendedShape(
           ${elementStyle({ left: "0", top: "0", width: "100%", height: "100%", color })}
           @click=${selectClick}
         >
-          <span ${elementStyle({ transform: `rotate(${annot.kind.rotationDeg + rotation}deg)` })}>${annot.kind.text}</span>
+          <span ${elementStyle({ transform, "font-size": fontSize })}>${annot.kind.text}</span>
         </div>
       `;
     }

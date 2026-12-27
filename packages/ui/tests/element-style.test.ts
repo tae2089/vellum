@@ -32,6 +32,8 @@ describe("viewer CSSOM bindings (#1165)", () => {
     );
     const quad = { ...box, x: rect.left, y: rect.top };
     const highlight = renderAnnotationLayer({
+      pageWidth: 612,
+      pageHeight: 792,
       pageIndex: 0,
       annotations: [
         {
