@@ -9,6 +9,25 @@ import { getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable } from "./pptx-types.js";
 import { layoutPptxTextBoxLines, type PptxTextMeasurer } from "./pptx-wrap.js";
 
+export function cellRole(
+  table: PptxTable,
+  r: number,
+  c: number,
+  rows: number,
+  cols: number,
+  columnCount: number,
+) {
+  const isHeader = Boolean(
+    (table.firstRow && r === 0) ||
+      (table.lastRow && r + rows === table.rows.length) ||
+      (table.firstCol && c === 0) ||
+      (table.lastCol && c + cols === columnCount),
+  );
+  const rowBand = table.bandRow && (r - (table.firstRow ? 1 : 0)) % 2 === 1;
+  const colBand = table.bandCol && (c - (table.firstCol ? 1 : 0)) % 2 === 1;
+  return { isHeader, isBanded: !isHeader && Boolean(rowBand || colBand) };
+}
+
 function minimumHeight(
   cell: PptxRichTableCell,
   width: number,
@@ -43,7 +62,12 @@ function expandRows(
       const cols = clampPptxTableSpan(cell.colSpan, c, widths.length);
       const rows = clampPptxTableSpan(cell.rowSpan, r, heights.length);
       const width = sumSpan(widths, c, cols, table.width);
-      const required = minimumHeight(cell, width, Boolean(table.firstRow && r === 0), measure);
+      const required = minimumHeight(
+        cell,
+        width,
+        cellRole(table, r, c, rows, cols, widths.length).isHeader,
+        measure,
+      );
       const extra = required - sumSpan(heights, r, rows, 0);
       const end = r + rows - 1;
       if (extra > 0) heights[end] = (heights[end] ?? 0) + extra;

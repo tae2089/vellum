@@ -7,7 +7,7 @@ import {
   type PptxRichTableCell,
   resolveCellVertAngle,
 } from "./pptx-table-cell.js";
-import { resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
+import { cellRole, resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
 import { createPptxTextMeasurer, getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
 import {
@@ -162,17 +162,6 @@ function drawOneTableCell(
   drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
 }
 
-function resolveRowRole(
-  r: number,
-  useFirstRow: boolean,
-  useBandRow: boolean,
-): { isHeader: boolean; isBanded: boolean } {
-  return {
-    isHeader: useFirstRow && r === 0,
-    isBanded: useBandRow && (useFirstRow ? r > 0 && r % 2 === 0 : r % 2 === 1),
-  };
-}
-
 /**
  * Renders a PPTX table applying per-cell fill, independent per-side borders, vertical
  * anchor/text, `firstRow`/`bandRow` table styles, and cell merges (#726, #1587, #1596).
@@ -187,19 +176,17 @@ export function drawPptxTable(
     createPptxTextMeasurer(ctx, fontStack),
   );
   const palette = resolvePptxTablePalette(table.tableStyleId);
-  const useFirstRow = Boolean(table.firstRow);
-  const useBandRow = Boolean(table.bandRow);
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (let r = 0; r < table.rows.length; r++) {
     const row = table.rows[r] ?? [];
     const metaRow = table.cells?.[r];
-    const { isHeader, isBanded } = resolveRowRole(r, useFirstRow, useBandRow);
     for (let c = 0; c < colWs.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
       const colSpan = clampPptxTableSpan(cell.colSpan, c, colWs.length);
       const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
+      const { isHeader, isBanded } = cellRole(table, r, c, rowSpan, colSpan, colWs.length);
       drawOneTableCell(
         ctx,
         cell,
@@ -323,12 +310,9 @@ export function pushPptxTableSpans(
   measurer = getPptxSpanMeasurer(),
 ): void {
   const { colXs, colWs, rowYs, rowHs } = resolvePptxTableGeometry(tbl, measurer);
-  const useFirstRow = Boolean(tbl.firstRow);
-  const useBandRow = Boolean(tbl.bandRow);
   for (let r = 0; r < tbl.rows.length; r++) {
     const row = tbl.rows[r] ?? [];
     const metaRow = tbl.cells?.[r];
-    const { isHeader } = resolveRowRole(r, useFirstRow, useBandRow);
     for (let c = 0; c < row.length; c++) {
       const cell: PptxTableCell = metaRow?.[c] ?? { text: row[c] ?? "" };
       if (cell.hMerge || cell.vMerge) continue;
@@ -336,6 +320,7 @@ export function pushPptxTableSpans(
       const rowSpan = clampPptxTableSpan(cell.rowSpan, r, rowHs.length);
       const w = sumSpan(colWs, c, colSpan, tbl.width);
       const h = sumSpan(rowHs, r, rowSpan, tbl.height);
+      const { isHeader } = cellRole(tbl, r, c, rowSpan, colSpan, colWs.length);
       emitCellSpans(
         cell as PptxRichTableCell,
         colXs[c] ?? tbl.x,

@@ -195,6 +195,10 @@ export interface PptxTable {
   colWidths?: number[];
   rowHeights?: number[];
   firstRow?: boolean;
+  lastRow?: boolean;
+  firstCol?: boolean;
+  lastCol?: boolean;
+  bandCol?: boolean;
   bandRow?: boolean;
   tableStyleId?: string;
 }
