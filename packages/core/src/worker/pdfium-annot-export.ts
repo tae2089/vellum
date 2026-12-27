@@ -15,7 +15,7 @@ import {
 import { finalizeSavedReplyLinks } from "./pdfium-annot-reply-save.js";
 import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
 import {
-  clearUnicodeAppearances,
+  clearRedrawnTextAppearances,
   drawFlattenFields,
   readFlattenFields,
   reloadFlattenedPage,
@@ -248,6 +248,7 @@ function applyPageExport(
   tempDoc: number,
   pageInfo: PageInfo,
   pageAnnots: Annotation[],
+  baseBytes: Uint8Array,
   flatten: boolean,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   replacedAnnotations?: ImportedPdfAnnotationTracker | null,
@@ -257,11 +258,11 @@ function applyPageExport(
   const exportableAnnots = pageAnnots.filter((a) => a.kind.type !== "redact");
   const shouldRemoveReplaced = hasReplacedOnPage(replacedAnnotations, pageInfo.pageIndex);
   if (exportableAnnots.length === 0 && !flatten && !shouldRemoveReplaced) return;
-  const fields = flatten ? readFlattenFields(pdfium, tempDoc, pageInfo) : [];
+  const fields = flatten ? readFlattenFields(pdfium, tempDoc, pageInfo, baseBytes) : [];
   let page = pdfium._FPDF_LoadPage(tempDoc, pageInfo.pageIndex);
   requireExportPage(page);
   try {
-    clearUnicodeAppearances(pdfium, page, fields);
+    clearRedrawnTextAppearances(pdfium, page, fields);
     const removed = shouldRemoveReplaced
       ? removeTrackedAnnotationsFromPage(pdfium, page, pageInfo.pageIndex, replacedAnnotations)
       : 0;
@@ -343,6 +344,7 @@ export function bakeAnnotationsAndSaveWithReport(
           tempDoc,
           pageInfo,
           pageAnnots,
+          baseBytes,
           Boolean(options.flatten),
           decodedImages,
           replacedAnnotations,
