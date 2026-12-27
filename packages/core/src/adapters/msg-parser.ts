@@ -1,4 +1,3 @@
-import { VellumError } from "../errors.js";
 import type { CfbfDirEntry, CfbfDocument } from "./cfbf-reader.js";
 import { sanitizeEmailHtml } from "./email-html.js";
 import {
@@ -10,72 +9,19 @@ import {
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
 import { type MsgCfbfOptions, parseMsgCfbf } from "./msg-cfbf-guard.js";
+import {
+  decodeMapiString,
+  isReadLimitError,
+  readCodepage,
+  readFiletimeDate,
+  readPropsRaw,
+  SUBSTG_RE,
+} from "./msg-properties.js";
 import { cleanMsgTextWithStats, detectMsgHtmlCharset } from "./msg-text.js";
 
 export { cleanMsgTextWithStats, detectMsgHtmlCharset };
 
-const utf16Decoder = new TextDecoder("utf-16le", { fatal: false });
-
-const SUBSTG_RE = /^__substg1\.0_([0-9A-Fa-f]{4})([0-9A-Fa-f]{4})$/;
 const ATTACH_DIR_RE = /^__attach_version1\.0_#[0-9A-Fa-f]+$/i;
-const EPOCH_DIFF_MS = 11_644_473_600_000;
-
-const CODEPAGE_MAP: Record<number, string> = {
-  949: "euc-kr",
-  51949: "euc-kr",
-  932: "shift_jis",
-  936: "gbk",
-  950: "big5",
-  1250: "windows-1250",
-  1251: "windows-1251",
-  1252: "windows-1252",
-  1253: "windows-1253",
-  1254: "windows-1254",
-  28591: "iso-8859-1",
-  28592: "iso-8859-2",
-  20127: "utf-8",
-  65001: "utf-8",
-};
-
-function readPropsRaw(doc: CfbfDocument): Uint8Array | null {
-  const propEntry = doc.entries.find(
-    (e) =>
-      e.type === 2 && !e.path.includes("/") && e.name.toLowerCase() === "__properties_version1.0",
-  );
-  return propEntry ? doc.readStream(propEntry) : null;
-}
-
-function readCodepage(raw: Uint8Array | null): string {
-  if (!raw) return "utf-8";
-  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  let fallbackCp: number | null = null;
-  for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
-    const tag = view.getUint32(off, true);
-    const id = tag >>> 16;
-    const type = tag & 0xffff;
-    if (type !== 0x0003) continue;
-    const val = view.getUint32(off + 8, true);
-    if (id === 0x3fde) return CODEPAGE_MAP[val] ?? "utf-8";
-    if (id === 0x3ffd) fallbackCp = val;
-  }
-  return fallbackCp !== null ? (CODEPAGE_MAP[fallbackCp] ?? "utf-8") : "utf-8";
-}
-
-function decodeMapiString(
-  raw: Uint8Array,
-  typeCode: string,
-  ansiCharset: string,
-  maxChars: number,
-  onTruncate?: () => void,
-): string {
-  const upper = typeCode.toUpperCase();
-  const decoded =
-    upper === "001F" ? utf16Decoder.decode(raw) : decodeBytesWithCharset(raw, ansiCharset);
-  const cleaned = cleanMsgTextWithStats(decoded, maxChars);
-  if (cleaned.truncated) onTruncate?.();
-  return cleaned.text;
-}
-
 interface TopLevelProps {
   props: Map<string, string>;
   htmlBinary: Uint8Array | null;
@@ -126,25 +72,6 @@ function readTopLevelProps(
   const out: TopLevelProps = { props: new Map(), htmlBinary: null, hasRtfCompressed: false };
   for (const entry of doc.entries) recordTopLevelEntry(doc, entry, ansiCharset, out, warnings);
   return out;
-}
-
-function readFiletimeDate(raw: Uint8Array | null): string {
-  if (!raw) return "";
-  // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
-  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
-    const tag = view.getUint32(off, true);
-    const id = tag >>> 16;
-    const type = tag & 0xffff;
-    if (type === 0x0040 && (id === 0x0039 || id === 0x0e06)) {
-      const lo = view.getUint32(off + 8, true);
-      const hi = view.getUint32(off + 12, true);
-      const ticks = hi * 0x100000000 + lo;
-      const ms = ticks / 10_000 - EPOCH_DIFF_MS;
-      if (Number.isFinite(ms) && ms > 0) return new Date(ms).toUTCString();
-    }
-  }
-  return "";
 }
 
 interface AttachmentState {
@@ -314,15 +241,6 @@ function resolveMsgSender(props: ReadonlyMap<string, string>): string {
     return `${senderName} <${senderEmail}>`;
   }
   return senderName || senderEmail;
-}
-
-function isReadLimitError(err: unknown): boolean {
-  return (
-    err instanceof VellumError &&
-    typeof err.details === "object" &&
-    err.details !== null &&
-    (err.details as { reason?: unknown }).reason === "read_limit"
-  );
 }
 
 /** Parses an Outlook `.msg` OLE2 CFBF message into `ParsedEmail` (#734, #804, #1286, #1290, #1483). */
