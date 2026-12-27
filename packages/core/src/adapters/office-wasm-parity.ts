@@ -6,7 +6,7 @@
  */
 
 export const DOCX_UNSUPPORTED_FEATURE_RE =
-  /<(?:w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
+  /<(?:w:ruby|w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
 
 const DOCX_UNSUPPORTED_ATTR_RE =
   /<w:hyperlink\b[^>]*\bw:anchor\s*=|<w:spacing\b[^>]*\bw:line(?:Rule)?\s*=|<w:ind\b[^>]*\bw:(?:right|end)\s*=/i;
@@ -95,6 +95,7 @@ function hasMultiParagraphDocxCell(tableSlice: string): boolean {
  * multi-paragraph/nested tables, or styled runs/paragraphs when `hasStyles` is true).
  */
 export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = false): boolean {
+  if (/<w:(?:bidi|bidiVisual)\b/i.test(bodyXml)) return true;
   if (bodyXml.includes("<w:bookmarkStart")) return true;
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
@@ -106,7 +107,7 @@ export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = fals
 // Route slides using features unsupported by the minimal streaming WASM parser
 // straight to the full TS parser so <64KB and >=64KB render identically (#1179, #1181, #1546, #1562-#1566).
 export const PPTX_UNSUPPORTED_FEATURE_RE =
-  /<(?:c:chart|p:ph|a:br|a:tab|a:fld|a:hlinkClick|a:hlinkHover|a:pPr|a:bodyPr|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:solidFill|a:gradFill|a:pattFill|a:noFill|a:prstDash|a:prstGeom|a:rPr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\b(?:algn|rot)\s*=|\br:link\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
+  /<(?:c:chart|p:ph|a:grayscl|a:duotone|a:lum|a:br|a:tab|a:fld|a:hlinkClick|a:hlinkHover|a:pPr|a:bodyPr|a:buChar|a:buAutoNum|a:tbl|a:gridSpan|a:rowSpan|a:vMerge|a:hMerge|a:schemeClr|a:solidFill|a:gradFill|a:pattFill|a:noFill|a:prstDash|a:prstGeom|a:rPr|a:headEnd|a:tailEnd|a:extLst)\b|\b(?:hidden|flipH|flipV)\s*=\s*["'](?:1|true)["']|\b(?:algn|rot)\s*=|\br:link\s*=|<a:p\b[^>]*>\s*(?:<a:endParaRPr[^>]*\/>)?\s*<\/a:p>/i;
 
 export function hasUnsupportedPptxWasmFeatures(slideXml: string): boolean {
   return PPTX_UNSUPPORTED_FEATURE_RE.test(slideXml);

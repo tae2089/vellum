@@ -1,3 +1,4 @@
+import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
@@ -62,6 +63,7 @@ export interface PptxGradientStop {
 }
 
 export interface PptxGradientFill {
+  path?: { kind: "circle" | "rect"; l: number; t: number; r: number; b: number };
   angleDeg: number;
   stops: PptxGradientStop[];
 }
@@ -105,6 +107,8 @@ export interface PptxTextBox extends PptxResolvedLink {
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
   strokeColor?: string;
+  strokeGradient?: PptxGradientFill;
+  doubleStroke?: boolean;
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
@@ -140,6 +144,7 @@ export interface PptxConnector {
 }
 
 export interface PptxImage extends PptxResolvedLink {
+  corrections?: import("./pptx-picture-effects.js").PictureEffect[];
   x: number;
   y: number;
   width: number;
@@ -153,6 +158,8 @@ export interface PptxImage extends PptxResolvedLink {
   shapeType?: string;
   adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   strokeColor?: string;
+  strokeGradient?: PptxGradientFill;
+  doubleStroke?: boolean;
   strokeWidth?: number;
   dashStyle?: string;
   /** `[0..1]` opacity from `<a:alphaModFix amt="..."/>` (`1/100000` units) (#1674). */
@@ -231,6 +238,7 @@ export type PptxLayerElement =
 
 export interface PptxSlide {
   hasUnsupportedEffects?: boolean;
+  comments?: Annotation[];
   slideIndex: number;
   title: string;
   backgroundColor: string;

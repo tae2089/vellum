@@ -9,13 +9,18 @@ export const fill = (color: string) => `<a:solidFill><a:srgbClr val="${color}"/>
 export const table = (body: string, widths: number[], height: number, props = "<a:tblPr/>") =>
   `<p:graphicFrame><p:xfrm><a:off x="508000" y="508000"/><a:ext cx="${widths.reduce((a, b) => a + b, 0) * 12700}" cy="${height * 12700}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>${props}<a:tblGrid>${widths.map((w) => `<a:gridCol w="${w * 12700}"/>`).join("")}</a:tblGrid>${body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 
-export async function openSlide(p: Page, content: string, files: Record<string, Uint8Array> = {}) {
+export async function openSlide(
+  p: Page,
+  content: string,
+  files: Record<string, Uint8Array> = {},
+  background = "",
+) {
   const xml: Record<string, string> = {
     "ppt/presentation.xml":
       '<p:presentation><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="256" r:id="r1"/></p:sldIdLst></p:presentation>',
     "ppt/_rels/presentation.xml.rels":
       '<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/></Relationships>',
-    "ppt/slides/slide1.xml": `<p:sld><p:cSld><p:spTree>${content}</p:spTree></p:cSld></p:sld>`,
+    "ppt/slides/slide1.xml": `<p:sld><p:cSld>${background}<p:spTree>${content}</p:spTree></p:cSld></p:sld>`,
   };
   const buffer = Buffer.from(
     buildStoredZip(
