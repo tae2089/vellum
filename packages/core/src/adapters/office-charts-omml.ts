@@ -1,7 +1,7 @@
-import { decodeXmlEntities } from "./docx/docx-xml.js";
+import { decodeXmlEntities } from "../xml-entities.js";
 import { renderOoxmlChartToCanvas } from "./office-chart-render.js";
 import { formatOmmlToPlainText, type OmmlNode, parseOmmlMath } from "./office-omml.js";
-import { matchBalancedTags } from "./office-xml-balance.js";
+import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
 export type { OmmlNode };
 export { formatOmmlToPlainText, parseOmmlMath, renderOoxmlChartToCanvas };
@@ -44,17 +44,6 @@ export interface XlsxConditionalRule {
 }
 
 export type PptxPresetShapeType = "rect" | "roundRect" | "ellipse" | "triangle" | "rightArrow";
-
-function extractAllTagBodies(xml: string, tag: string): string[] {
-  const regex = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
-  const results: string[] = [];
-  let match = regex.exec(xml);
-  while (match !== null) {
-    results.push(match[1] ?? "");
-    match = regex.exec(xml);
-  }
-  return results;
-}
 
 function extractFirstTagBody(xml: string, tag: string): string | undefined {
   return extractAllTagBodies(xml, tag)[0];
@@ -253,19 +242,11 @@ function parseSingleCfRule(sqref: string, ruleTag: string, ruleBody: string): Xl
 /** Parses XLSX `<conditionalFormatting>` rules (`colorScale`, `dataBar`, `cellIs`, `expression`). (#522, #672) */
 export function parseConditionalFormatting(sheetXml: string): XlsxConditionalRule[] {
   const rules: XlsxConditionalRule[] = [];
-  const blockRegex = /<conditionalFormatting\b([^>]*)>([\s\S]*?)<\/conditionalFormatting>/g;
-  let block = blockRegex.exec(sheetXml);
-  while (block !== null) {
-    const attrs = block[1] ?? "";
-    const inner = block[2] ?? "";
-    const sqref = /sqref\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1] ?? "";
-    const cfRegex = /<cfRule\b([^>]*?)(?:\/>|>([\s\S]*?)<\/cfRule>)/g;
-    let cf = cfRegex.exec(inner);
-    while (cf !== null) {
-      rules.push(parseSingleCfRule(sqref, cf[1] ?? "", cf[2] ?? ""));
-      cf = cfRegex.exec(inner);
+  for (const block of matchBalancedTags(sheetXml, ["conditionalFormatting"])) {
+    const sqref = /sqref\s*=\s*["']([^"']+)["']/.exec(block.attrs)?.[1] ?? "";
+    for (const cf of matchBalancedTags(block.body, ["cfRule"])) {
+      rules.push(parseSingleCfRule(sqref, cf.attrs, cf.body));
     }
-    block = blockRegex.exec(sheetXml);
   }
   return rules;
 }

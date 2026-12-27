@@ -1,10 +1,4 @@
-const ENTITY_MAP: Record<string, string> = {
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  amp: "&",
-};
+import { decodeXmlEntities } from "../../xml-entities.js";
 
 // Strips XML 1.0 disallowed control chars; converts vertical tab (\v) to \n (#929).
 export function sanitizeXmlText(value: string): string {
@@ -39,24 +33,10 @@ export function escapeXml(value: string): string {
 }
 
 /**
- * Single-pass XML entity decoder supporting numeric character references (`&#x...;`, `&#...;`)
- * without double-unescaping literal entity text like `&amp;#xD55C;` (#938).
+ * Single-pass XML entity decoder shared with XFDF and all Office adapters (#938, #1282).
  */
 export function decodeXml(value: string): string {
-  return value.replace(
-    /&(#x[0-9a-fA-F]+|#[0-9]+|lt|gt|quot|apos|amp);/g,
-    (full, entity: string) => {
-      if (entity.startsWith("#x")) {
-        const cp = Number.parseInt(entity.slice(2), 16);
-        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
-      }
-      if (entity.startsWith("#")) {
-        const cp = Number.parseInt(entity.slice(1), 10);
-        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
-      }
-      return ENTITY_MAP[entity] ?? full;
-    },
-  );
+  return decodeXmlEntities(value);
 }
 
 /**

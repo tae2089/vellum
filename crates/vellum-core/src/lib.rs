@@ -44,6 +44,7 @@ mod xfdf_import;
 mod xfdf_parse;
 pub mod xlsx_stream;
 mod xlsx_stream_types;
+pub mod xml_entities;
 pub mod xml_stream;
 pub mod zlib_inflate;
 
@@ -100,8 +101,10 @@ pub use xlsx_stream::{
     XlsxStreamCell, XlsxStreamMerge, XlsxStreamSheet, col_index_to_letters, parse_cell_ref,
     parse_xlsx_shared_strings_xml, parse_xlsx_sheet_xml,
 };
-pub use xml_stream::{
-    MAX_XML_DEPTH, MAX_XML_ENTITY_EXPANSIONS, XmlStreamError, XmlStreamTokenizer, XmlToken,
+pub use xml_entities::{
+    InvalidXmlCharPolicy, MAX_XML_ENTITY_EXPANSIONS, MAX_XML_ENTITY_LEN, decode_entities_bounded,
+    decode_xml_entities, decode_xml_entities_with_stats, is_valid_xml_char,
 };
+pub use xml_stream::{MAX_XML_DEPTH, XmlStreamError, XmlStreamTokenizer, XmlToken};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

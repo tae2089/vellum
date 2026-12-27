@@ -7,6 +7,20 @@ const NAMED_XML_ENTITIES: Record<string, string> = {
 };
 
 /**
+ * Maximum body length (characters between `&` and `;`) inspected for an XML
+ * character reference (#1282). Covers predefined entities, `&#1114111;`,
+ * `&#x10FFFF;`, and zero-padded numeric references up to 11 digits.
+ */
+export const MAX_XML_ENTITY_LENGTH = 12;
+
+export interface XmlEntityDecodeStats {
+  /** Total character probes performed during decoding (deterministic linearity metric). */
+  scannedChars: number;
+  /** Number of valid character references decoded. */
+  decodedCount: number;
+}
+
+/**
  * Validates a Unicode code point for XML 1.0 text content.
  * Returns the replacement character (`U+FFFD`) for out-of-range values,
  * unpaired UTF-16 surrogates, non-characters `U+FFFE`/`U+FFFF`, and
@@ -28,18 +42,116 @@ export function decodeXmlNumericEntity(codePoint: number): string {
   return String.fromCodePoint(codePoint);
 }
 
+function isAsciiDigits(text: string, start: number): boolean {
+  if (start >= text.length) return false;
+  for (let i = start; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
+function isAsciiHexDigits(text: string, start: number): boolean {
+  if (start >= text.length) return false;
+  for (let i = start; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isUpper = code >= 65 && code <= 70;
+    const isLower = code >= 97 && code <= 102;
+    if (!isDigit && !isUpper && !isLower) return false;
+  }
+  return true;
+}
+
+function parseEntityBody(entity: string): string | null {
+  if (entity.startsWith("#x") || entity.startsWith("#X")) {
+    return isAsciiHexDigits(entity, 2)
+      ? decodeXmlNumericEntity(Number.parseInt(entity.slice(2), 16))
+      : null;
+  }
+  if (entity.startsWith("#")) {
+    return isAsciiDigits(entity, 1)
+      ? decodeXmlNumericEntity(Number.parseInt(entity.slice(1), 10))
+      : null;
+  }
+  return Object.hasOwn(NAMED_XML_ENTITIES, entity) ? (NAMED_XML_ENTITIES[entity] ?? null) : null;
+}
+
+function findEntityEndBounded(raw: string, afterAmp: number): { semi: number; probed: number } {
+  const limit = Math.min(raw.length, afterAmp + MAX_XML_ENTITY_LENGTH + 1);
+  for (let i = afterAmp; i < limit; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 59 /* ; */) {
+      return {
+        semi: i > afterAmp && i - afterAmp <= MAX_XML_ENTITY_LENGTH ? i : -1,
+        probed: i - afterAmp + 1,
+      };
+    }
+    if (code === 38 /* & */) {
+      return { semi: -1, probed: i - afterAmp + 1 };
+    }
+  }
+  return { semi: -1, probed: limit - afterAmp };
+}
+
 /**
  * Decodes named (`&lt;`, `&gt;`, `&quot;`, `&apos;`, `&amp;`) and numeric
- * (`&#123;`, `&#x7B;`) XML character references safely without throwing (#990).
+ * (`&#123;`, `&#x7B;`) XML character references in a single O(n) pass with a
+ * bounded end-of-entity search window and returns deterministic scan stats (#1282).
+ */
+export function decodeXmlEntitiesWithStats(raw: string): {
+  text: string;
+  stats: XmlEntityDecodeStats;
+} {
+  const stats: XmlEntityDecodeStats = { scannedChars: 0, decodedCount: 0 };
+  const text = decodeXmlEntitiesCore(raw, stats);
+  return { text, stats };
+}
+
+/**
+ * Decodes named (`&lt;`, `&gt;`, `&quot;`, `&apos;`, `&amp;`) and numeric
+ * (`&#123;`, `&#x7B;`) XML character references in a single O(n) pass with a
+ * bounded end-of-entity search window (#990, #1282).
+ *
+ * Shared by both Office adapters and XFDF processing so decoding rules never diverge.
  */
 export function decodeXmlEntities(raw: string): string {
-  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      return decodeXmlNumericEntity(Number.parseInt(entity.slice(2), 16));
+  return decodeXmlEntitiesCore(raw);
+}
+
+function decodeXmlEntitiesCore(raw: string, stats?: XmlEntityDecodeStats): string {
+  const firstAmp = raw.indexOf("&");
+  if (firstAmp < 0) {
+    if (stats) stats.scannedChars += raw.length;
+    return raw;
+  }
+
+  let out = "";
+  let cursor = 0;
+  let amp = firstAmp;
+  while (amp >= 0) {
+    out += raw.slice(cursor, amp);
+    if (stats) stats.scannedChars += amp - cursor + 1;
+
+    const { semi, probed } = findEntityEndBounded(raw, amp + 1);
+    if (stats) stats.scannedChars += probed;
+
+    if (semi >= 0) {
+      const decoded = parseEntityBody(raw.slice(amp + 1, semi));
+      if (decoded !== null) {
+        out += decoded;
+        if (stats) stats.decodedCount += 1;
+        cursor = semi + 1;
+        amp = raw.indexOf("&", cursor);
+        continue;
+      }
     }
-    if (entity.startsWith("#")) {
-      return decodeXmlNumericEntity(Number.parseInt(entity.slice(1), 10));
-    }
-    return NAMED_XML_ENTITIES[entity] ?? full;
-  });
+
+    out += "&";
+    cursor = amp + 1;
+    amp = raw.indexOf("&", cursor);
+  }
+  out += raw.slice(cursor);
+  if (stats) stats.scannedChars += raw.length - cursor;
+  return out;
 }
