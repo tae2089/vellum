@@ -11,6 +11,7 @@ import type {
   ViewerState,
 } from "@vellum/core";
 import { customElement, property, state } from "lit/decorators.js";
+import { withHostFormLayer } from "./components/form-layer-options.js";
 import { viewerLinkOptions } from "./components/link-layer.js";
 import { ViewerOptionsElement } from "./components/viewer-options.js";
 import type { SidebarTab } from "./components/viewer-sidebar.js";
@@ -80,6 +81,7 @@ export class VellumViewerElement extends ViewerOptionsElement {
   @property({ type: String, reflect: true }) theme: ViewerTheme = "light";
   @property({ type: String }) locale: VellumLocale = "en";
   @property({ type: Boolean, attribute: "mask-authors", reflect: true }) maskAuthors = false;
+  @property({ type: Boolean, attribute: "mask-form-values", reflect: true }) maskFormValues = false;
   @property({ type: Number, attribute: "max-cached-pages" }) maxCachedPages =
     DEFAULT_MAX_CACHED_PAGES;
   @property({ type: String, attribute: "assets-path" }) assetsPath = "/vellum-assets";
@@ -372,18 +374,20 @@ export class VellumViewerElement extends ViewerOptionsElement {
     void promise.catch(this.emitError).finally(() => this.requestUpdate());
   }
   render() {
-    return renderViewerElement(this, {
-      renderer: this.renderer,
-      search: this.search,
-      annotations: this.annotations,
-      engine: this.engine,
-      uiCustomization: this.uiCustomization,
-      shellActions: this.shellActions,
-      confirmations: this.confirmations,
-      authorAliases: this.authorAliases,
-      linkOptions: this.linkOptions,
-      requestUpdate: () => this.requestUpdate(),
-    });
+    return withHostFormLayer(this, () =>
+      renderViewerElement(this, {
+        renderer: this.renderer,
+        search: this.search,
+        annotations: this.annotations,
+        engine: this.engine,
+        uiCustomization: this.uiCustomization,
+        shellActions: this.shellActions,
+        confirmations: this.confirmations,
+        authorAliases: this.authorAliases,
+        linkOptions: this.linkOptions,
+        requestUpdate: () => this.requestUpdate(),
+      }),
+    );
   }
 }
 declare global {
