@@ -15,6 +15,7 @@ import {
   toPptxBulletResult,
 } from "./pptx-bullet-utils.js";
 import { parsePptxRunLink } from "./pptx-links.js";
+import { appendRunText, readRunPaint } from "./pptx-run-paint.js";
 import {
   buildInheritedRunStyle,
   extractPptxMathText,
@@ -80,6 +81,7 @@ function parseRunStyle(
     style: {
       fontSize,
       bold: flags.bold,
+      ...readRunPaint(rPr.header, rPr.body, theme),
       ...(flags.italic ? { italic: true } : {}),
       ...(flags.underline || hasLink ? { underline: true } : {}),
       ...(flags.strike ? { strike: true } : {}),
@@ -234,7 +236,7 @@ function appendStyledFallbackRuns(
     const parsed = parseStyledRun(r.body);
     const rawText = readInlineText(r.body);
     const text = parsed.capAll ? rawText.toUpperCase() : rawText;
-    if (text) runs.push({ text, ...parsed.style });
+    appendRunText(runs, parsed.style, text);
   }
   return true;
 }
@@ -285,7 +287,7 @@ function collectParagraphRuns(
     lastStyle = parsed.style;
     const rawText = resolveFieldOrRunText(node.tag, node.full, node.body, slideNumber);
     const text = parsed.capAll ? rawText.toUpperCase() : rawText;
-    if (text) runs.push({ text, ...lastStyle });
+    appendRunText(runs, lastStyle, text);
   }
   return { runs, lastColor: lastStyle.color, ...(warning ? { warning } : {}) };
 }

@@ -1,6 +1,7 @@
 import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
+import type { RunPaint } from "./pptx-run-paint.js";
 
 export interface PptxTabStop {
   posPt: number;
@@ -13,6 +14,7 @@ export interface PptxRun {
   bold: boolean;
   italic?: boolean;
   underline?: boolean;
+  paint?: RunPaint;
   strike?: boolean;
   baseline?: number;
   highlightColor?: string;

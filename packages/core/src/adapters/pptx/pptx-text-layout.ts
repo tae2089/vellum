@@ -2,6 +2,7 @@ import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.
 import { formatOmmlToPlainText, parseOmmlMath } from "../office-charts-omml.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
 import { findDirectXmlChildren, parsePptxRunFonts } from "./pptx-font-utils.js";
+import type { RunPaint } from "./pptx-run-paint.js";
 import type { PptxLevelStyle } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type { PptxRun, PptxTabStop } from "./pptx-types.js";
@@ -26,6 +27,7 @@ export interface PptxPositionedRun {
   bold: boolean;
   italic?: boolean;
   underline?: boolean;
+  paint?: RunPaint;
   strike?: boolean;
   baseline?: number;
   highlightColor?: string;
