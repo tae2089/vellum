@@ -54,6 +54,8 @@ export interface DocumentInfo {
   openedWithOwnerPassword?: boolean;
   /** Three-state access level: owner, user, or unverified (#1331). */
   permissionAccessLevel?: PdfPermissionAccessLevel;
+  /** Which parser path produced this document (`"ts"` or `"wasm"`) for diagnostics (#1181). */
+  parserPath?: "ts" | "wasm";
 }
 
 export interface RenderOptions {

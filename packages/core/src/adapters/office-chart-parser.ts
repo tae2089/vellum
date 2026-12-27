@@ -1,4 +1,13 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import {
+  extractDirectSpPrColor,
+  extractFormatCode,
+  parseChartAxesMeta,
+  parseDate1904Flag,
+  parseLegendMeta,
+  parseSeriesPointColors,
+  parseShowValFlag,
+} from "./office-chart-meta.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
 export const OOXML_CHART_MAX_SERIES = 64;
@@ -7,6 +16,17 @@ export const OOXML_CHART_MAX_POINT_INDEX = 10_000;
 export const OOXML_CHART_MAX_TOTAL_POINTS = 50_000;
 
 export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
+
+export interface OoxmlChartAxis {
+  /** Explicit axis minimum bound (`c:scaling > c:min`). */
+  min?: number;
+  /** Explicit axis maximum bound (`c:scaling > c:max`). */
+  max?: number;
+  /** Axis title (`c:title`). */
+  title?: string;
+  /** OOXML axis number/date format code (`c:numFmt formatCode="..."`). */
+  numFmt?: string;
+}
 
 export interface OoxmlChartSeries {
   name: string;
@@ -18,6 +38,16 @@ export interface OoxmlChartSeries {
   axis?: "primary" | "secondary";
   /** X values for scatter charts when present. */
   xValues?: number[];
+  /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
+  color?: string;
+  /** Explicit per-point fill colors (`c:ser > c:dPt`) keyed by point index (#1600). */
+  pointColors?: Record<number, string>;
+  /** Whether data value labels (`c:dLbls > c:showVal`) are enabled (#1600, #1601). */
+  showVal?: boolean;
+  /** Number format code for values (`c:val` cache/literal `c:formatCode`) (#1601). */
+  valueFormatCode?: string;
+  /** Number/date format code for categories (`c:cat` cache/literal `c:formatCode`) (#1601). */
+  categoryFormatCode?: string;
 }
 
 export interface OoxmlChart {
@@ -30,6 +60,18 @@ export interface OoxmlChart {
   unsupportedType?: string;
   /** True when at least one series is bound to a secondary value axis (#1599). */
   hasSecondaryAxis?: boolean;
+  /** False when `<c:chart>` omits `<c:legend>` or sets `<c:delete val="1"/>` (#1602). */
+  showLegend?: boolean;
+  /** Legend position code (`b`, `t`, `l`, `r`, `tr`) when present. */
+  legendPos?: string;
+  /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
+  date1904?: boolean;
+  /** Parsed category/date axis metadata (#1601). */
+  catAxis?: OoxmlChartAxis;
+  /** Parsed primary value axis metadata (#1601). */
+  valAxis?: OoxmlChartAxis;
+  /** Parsed secondary value axis metadata (#1601). */
+  secondaryValAxis?: OoxmlChartAxis;
   /** Non-fatal warnings emitted while parsing this chart (e.g. data limit exceeded, #1390). */
   warnings?: string[];
   series: OoxmlChartSeries[];
@@ -178,6 +220,40 @@ function resolveSecondaryValAxIds(plotArea: string): Set<string> {
   return secondary;
 }
 
+function parseSingleSeries(
+  serXml: string,
+  seriesType: OoxmlChartType,
+  budget: ChartParseBudget,
+  isSecondary: boolean,
+  plotShowVal: boolean | undefined,
+): OoxmlChartSeries {
+  const txBlock = extractFirstTagBody(serXml, "c:tx");
+  const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
+  const catBlock = extractFirstTagBody(serXml, "c:cat");
+  const categories = extractStringPoints(catBlock, budget);
+  const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
+  const values = extractNumericPoints(yBlock, budget);
+  const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
+  const color = extractDirectSpPrColor(serXml, seriesType === "line");
+  const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
+  const showVal = parseShowValFlag(serXml, false) ?? plotShowVal;
+  const valueFormatCode = extractFormatCode(yBlock);
+  const categoryFormatCode = extractFormatCode(catBlock);
+  return {
+    name: decodeXmlEntities(name),
+    categories,
+    values,
+    seriesType,
+    ...(isSecondary ? { axis: "secondary" as const } : {}),
+    ...(xValues.length > 0 ? { xValues } : {}),
+    ...(color ? { color } : {}),
+    ...(pointColors ? { pointColors } : {}),
+    ...(showVal === true ? { showVal: true } : {}),
+    ...(valueFormatCode ? { valueFormatCode } : {}),
+    ...(categoryFormatCode ? { categoryFormatCode } : {}),
+  };
+}
+
 function parseSeriesInBlock(
   blockXml: string,
   seriesType: OoxmlChartType,
@@ -191,24 +267,10 @@ function parseSeriesInBlock(
     );
   }
   budget.seriesCount += serBlocks.length;
-  const out: OoxmlChartSeries[] = [];
-  for (const serXml of serBlocks) {
-    const txBlock = extractFirstTagBody(serXml, "c:tx");
-    const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
-    const categories = extractStringPoints(extractFirstTagBody(serXml, "c:cat"), budget);
-    const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
-    const values = extractNumericPoints(yBlock, budget);
-    const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
-    out.push({
-      name: decodeXmlEntities(name),
-      categories,
-      values,
-      seriesType,
-      ...(isSecondary ? { axis: "secondary" as const } : {}),
-      ...(xValues.length > 0 ? { xValues } : {}),
-    });
-  }
-  return out;
+  const plotShowVal = parseShowValFlag(blockXml, true);
+  return serBlocks.map((serXml) =>
+    parseSingleSeries(serXml, seriesType, budget, isSecondary, plotShowVal),
+  );
 }
 
 function parsePlotsInArea(
@@ -266,13 +328,20 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
   }
   const first = mapPlotTagToType(plots[0]?.tag ?? "");
   try {
-    const parsed = parsePlotsInArea(plots, resolveSecondaryValAxIds(plotArea));
+    const secondaryValAxIds = resolveSecondaryValAxIds(plotArea);
+    const parsed = parsePlotsInArea(plots, secondaryValAxIds);
+    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
+    const legendMeta = parseLegendMeta(xml);
+    const date1904 = parseDate1904Flag(xml);
     return {
       type: first.type,
       ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
       ...(parsed.barDir ? { barDir: parsed.barDir } : {}),
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),
       ...(parsed.hasSecondaryAxis ? { hasSecondaryAxis: true } : {}),
+      ...legendMeta,
+      ...(date1904 ? { date1904: true } : {}),
+      ...axesMeta,
       ...(title ? { title } : {}),
       series: parsed.series,
     };

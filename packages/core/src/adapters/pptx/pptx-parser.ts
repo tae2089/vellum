@@ -1,19 +1,16 @@
-import { VellumError } from "../../errors.js";
+import { lockOfficeParserPath, waitForOfficeWasmReady } from "../../worker/office-wasm-bridge.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
-import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
+import type { OoxmlChart } from "../office-charts-omml.js";
 import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParsePptxSlideWithWasm } from "../office-wasm-helpers.js";
-import {
-  readZipEntryBytes,
-  readZipEntryText,
-  ZIP_MAX_ENTRY_BYTES,
-  ZIP_MAX_TOTAL_BYTES,
-  type ZipEntryMeta,
-  type ZipReadBudget,
-} from "../office-zip.js";
+import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { collectSlidePathsWithCount, findEntry, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
+import {
+  assertPptxArchiveBudget,
+  loadPptxCharts,
+  loadReferencedMedia,
+} from "./pptx-parser-media.js";
 import { collectPlaceholderBoxes, type PlaceholderBoxMap, walkShapeTree } from "./pptx-shapes.js";
 import { buildPptxTextStyleCascade } from "./pptx-text-styles.js";
 import { type PptxThemeColors, parseSlideBackgroundRich, parseThemeColors } from "./pptx-theme.js";
@@ -143,7 +140,7 @@ function buildSlideObject(
   ancestors: SlideAncestors,
   theme: PptxThemeColors,
   forceWasmDeck = false,
-): PptxSlide {
+): { slide: PptxSlide; parserPath: "ts" | "wasm" } {
   // Respect showMasterSp on both slide AND layout (#1476).
   const showMaster =
     shouldShowMasterShapes(slideXml, "p:sld") &&
@@ -157,7 +154,7 @@ function buildSlideObject(
     showMaster && (hasVisibleShapes(ancestors.masterXml) || hasVisibleShapes(ancestors.layoutXml));
   if (!ancestorsHaveShapes) {
     const wasmSlide = tryParsePptxSlideWithWasm(slideIndex, slideXml, bg, rels, forceWasmDeck);
-    if (wasmSlide) return wasmSlide;
+    if (wasmSlide) return { slide: wasmSlide, parserPath: "wasm" as const };
   }
   const styleCascade = buildPptxTextStyleCascade(
     presXml,
@@ -219,107 +216,32 @@ function buildSlideObject(
   const elements = [...baseEls.elements, ...own.elements];
   const title = pickSlideTitle(own.textBoxes, textBoxes, displaySlideNumber);
   return {
-    slideIndex,
-    title,
-    backgroundColor: bg,
-    ...(bgStyle?.gradient ? { backgroundGradient: bgStyle.gradient } : {}),
-    ...(bgStyle?.imagePath ? { backgroundImagePath: bgStyle.imagePath } : {}),
-    textBoxes,
-    images,
-    tables,
-    ...(charts.length > 0 ? { charts } : {}),
-    ...(connectors.length > 0 ? { connectors } : {}),
-    ...(elements.length > 0 ? { elements } : {}),
+    parserPath: "ts" as const,
+    slide: {
+      slideIndex,
+      title,
+      backgroundColor: bg,
+      ...(bgStyle?.gradient ? { backgroundGradient: bgStyle.gradient } : {}),
+      ...(bgStyle?.imagePath ? { backgroundImagePath: bgStyle.imagePath } : {}),
+      textBoxes,
+      images,
+      tables,
+      ...(charts.length > 0 ? { charts } : {}),
+      ...(connectors.length > 0 ? { connectors } : {}),
+      ...(elements.length > 0 ? { elements } : {}),
+    },
   };
 }
 
-const UNRENDERED_AV_RE = /\.(?:mp4|mov|avi|wmv|mkv|webm|m4v|mp3|wav|m4a|ogg|flac)$/i;
-
-function assertPptxArchiveBudget(entries: readonly ZipEntryMeta[]): void {
-  let total = 0;
-  for (const entry of entries) {
-    if (UNRENDERED_AV_RE.test(entry.name)) continue;
-    total += entry.uncompressedSize;
-    if (total > ZIP_MAX_TOTAL_BYTES) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `ZIP archive exceeds maximum decompressed size limit (${ZIP_MAX_TOTAL_BYTES} bytes).`,
-      );
-    }
-  }
-}
-
-function collectOversizedUnreferencedWarnings(
-  entries: readonly ZipEntryMeta[],
-  referenced: ReadonlySet<string>,
-): string[] {
-  const lowerRef = new Set([...referenced].map((p) => p.toLowerCase()));
-  const out: string[] = [];
-  for (const entry of entries) {
-    if (
-      entry.name.toLowerCase().startsWith("ppt/media/") &&
-      !lowerRef.has(entry.name.toLowerCase()) &&
-      entry.uncompressedSize > ZIP_MAX_ENTRY_BYTES
-    ) {
-      out.push(`Skipped oversized unreferenced media "${entry.name}".`);
-    }
-  }
-  return out;
-}
-
-function collectPresentationMediaPaths(slides: readonly PptxSlide[]): Set<string> {
-  const referenced = new Set<string>();
-  for (const s of slides) {
-    if (s.backgroundImagePath) referenced.add(s.backgroundImagePath);
-    for (const img of s.images) referenced.add(img.mediaPath);
-    for (const tb of s.textBoxes) {
-      if (tb.fillImagePath) referenced.add(tb.fillImagePath);
-    }
-  }
-  return referenced;
-}
-
-async function loadReferencedMedia(
-  bytes: Uint8Array,
-  entries: ZipEntryMeta[],
-  slides: readonly PptxSlide[],
-  budget: ZipReadBudget,
-): Promise<{ media: Map<string, Uint8Array>; warnings: string[] }> {
-  const referencedMedia = collectPresentationMediaPaths(slides);
-  const media = new Map<string, Uint8Array>();
-  const warnings: string[] = [];
-  for (const path of referencedMedia) {
-    const entry = findEntry(entries, path);
-    if (!entry) continue;
-    try {
-      const data = await readZipEntryBytes(bytes, entry, { budget });
-      media.set(entry.name, data);
-      if (entry.name !== path) media.set(path, data);
-    } catch (err) {
-      if (err instanceof VellumError && err.code === "OFFICE_FALLBACK_LIMIT") throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      warnings.push(`Skipped media "${path}": ${msg}`);
-    }
-  }
-  warnings.push(
-    ...collectOversizedUnreferencedWarnings(entries, referencedMedia),
-    ...collectUnrenderableMediaWarnings([...referencedMedia], media),
-  );
-  return { media, warnings };
-}
-
-async function loadPptxCharts(entries: ZipEntryMeta[], bytes: Uint8Array, budget: ZipReadBudget) {
-  const chartMap = new Map<string, OoxmlChart>();
-  const chartWarnings: string[] = [];
-  for (const entry of entries) {
-    const lower = entry.name.toLowerCase();
-    if (!/^ppt\/charts\/.*\.xml$/.test(lower)) continue;
-    const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget }));
-    for (const w of parsed.warnings ?? [])
-      chartWarnings.push(`Chart skipped (${entry.name}): ${w}`);
-    chartMap.set(lower, parsed);
-  }
-  return { chartMap, chartWarnings };
+function appendPptxSummaryWarnings(
+  warnings: string[],
+  chartWarnings: readonly string[],
+  duplicateCount: number,
+  hiddenCount: number,
+): void {
+  warnings.push(...chartWarnings);
+  if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
+  if (duplicateCount > 0) warnings.push(`Skipped ${duplicateCount} duplicate slide reference(s).`);
 }
 
 export async function parsePptxArchive(
@@ -331,7 +253,6 @@ export async function parsePptxArchive(
   assertPptxArchiveBudget(entries);
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
   const { chartMap, chartWarnings } = await loadPptxCharts(entries, bytes, budget);
-
   const presXml = await loadOptionalXml(bytes, entries, "ppt/presentation.xml", budget);
   const size = parseSlideSize(presXml);
   const presRelsXml = await loadOptionalXml(
@@ -346,6 +267,8 @@ export async function parsePptxArchive(
   const slides: PptxSlide[] = [];
   const visibleIndexByPath = new Map<string, number>();
   let hiddenCount = 0;
+  let [usedWasm, usedTs] = [false, false];
+  if (!(await waitForOfficeWasmReady())) lockOfficeParserPath("ts");
   const firstSlideNum = parseFirstSlideNum(presXml);
   for (let rawIdx = 0; rawIdx < slidePaths.length; rawIdx++) {
     const path = slidePaths[rawIdx] ?? "";
@@ -367,33 +290,31 @@ export async function parsePptxArchive(
       budget,
     );
     visibleIndexByPath.set(path.replace(/^\/+/, "").toLowerCase(), slides.length);
-    slides.push(
-      buildSlideObject(
-        slides.length,
-        firstSlideNum + rawIdx,
-        slideXml,
-        presXml,
-        rels,
-        chartMap,
-        ancestors,
-        theme,
-        slidePaths.length >= 20,
-      ),
+    const built = buildSlideObject(
+      slides.length,
+      firstSlideNum + rawIdx,
+      slideXml,
+      presXml,
+      rels,
+      chartMap,
+      ancestors,
+      theme,
+      slidePaths.length >= 20,
     );
+    usedWasm = usedWasm || built.parserPath === "wasm";
+    usedTs = usedTs || built.parserPath === "ts";
+    slides.push(built.slide);
   }
   resolvePptxSlideJumpTargets(slides, visibleIndexByPath);
-
-  // Decompress only media referenced by slides/backgrounds/shapes so oversized videos don't block opening (#1452).
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
-  warnings.push(...chartWarnings);
-  if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
-  if (duplicateCount > 0) warnings.push(`Skipped ${duplicateCount} duplicate slide reference(s).`);
+  appendPptxSummaryWarnings(warnings, chartWarnings, duplicateCount, hiddenCount);
   return {
     title,
     slideWidthPt: size.width,
     slideHeightPt: size.height,
     slides,
     media,
+    parserPath: usedWasm && !usedTs ? "wasm" : "ts",
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
