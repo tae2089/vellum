@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { computeFilledPageRanges } from "./xlsx-page-ranges.js";
 import type { XlsxCell, XlsxColHiddenRange, XlsxSheet } from "./xlsx-types.js";
 
 /** Document-wide cap on total materialized cell characters across all sheets (#1281). */
@@ -308,7 +309,8 @@ export function computeSheetPageRanges(
   const areaEndRow = sheet.printArea ? Math.min(totalRows, sheet.printArea.endRow + 1) : totalRows;
   // Split sheets with print settings into readable ~40-row pages while preserving 400-row pagination for plain large sheets (#213, #1711).
   const hasPrintSettings = Boolean(sheet.printArea || sheet.manualRowBreaks?.length);
-  const rowsPerPage = hasPrintSettings ? 40 : defaultRowsPerPage;
+  if (!hasPrintSettings) return computeFilledPageRanges(sheet, defaultRowsPerPage);
+  const rowsPerPage = 40;
   const breakSet = new Set(
     (sheet.manualRowBreaks ?? []).filter((b) => b > areaStartRow && b < areaEndRow),
   );
