@@ -54,6 +54,26 @@ function resolveFilterAuthorDisplay(
   return options.aliases?.get(key) ?? unknownLabel;
 }
 
+// Resolve each parent chain once without recursing through untrusted XFDF.
+// Missing parents become independent cards. A cycle gets one visible root.
+function threadRoots(annotations: readonly Annotation[]) {
+  const byId = new Map(annotations.map((a) => [a.id, a]));
+  const roots = new Map<string, string>();
+  for (const mark of annotations) {
+    if (roots.has(mark.id)) continue;
+    const path = new Set<string>();
+    let node = mark;
+    while (!roots.has(node.id) && !path.has(node.id)) {
+      path.add(node.id);
+      const parent = node.inReplyTo && byId.get(node.inReplyTo);
+      if (!parent) break;
+      node = parent;
+    }
+    const root = roots.get(node.id) ?? node.id;
+    for (const id of path) roots.set(id, root);
+  }
+  return roots;
+}
 export function filterAnnotationsList(
   annotations: readonly Annotation[],
   filterType: string,
@@ -61,9 +81,10 @@ export function filterAnnotationsList(
   filterAuthor: string,
   options?: FilterAnnotationsOptions,
 ): Annotation[] {
+  const roots = threadRoots(annotations);
   const authorNeedle = filterAuthor.trim().toLowerCase();
   return annotations.filter((annot) => {
-    if (annot.inReplyTo) return false;
+    if (roots.get(annot.id) !== annot.id) return false;
     if (filterType !== "all" && annot.kind.type !== filterType) return false;
     if (filterStatus !== "all" && (annot.status ?? "none") !== filterStatus) return false;
     if (!authorNeedle) return true;
@@ -74,12 +95,14 @@ export function filterAnnotationsList(
 export function groupAnnotationReplies(
   annotations: readonly Annotation[],
 ): Map<string, Annotation[]> {
+  const roots = threadRoots(annotations);
   const map = new Map<string, Annotation[]>();
   for (const annot of annotations) {
-    if (!annot.inReplyTo) continue;
-    const list = map.get(annot.inReplyTo) ?? [];
+    const root = roots.get(annot.id);
+    if (!root || root === annot.id) continue;
+    const list = map.get(root) ?? [];
     list.push(annot);
-    map.set(annot.inReplyTo, list);
+    map.set(root, list);
   }
   return map;
 }
@@ -125,9 +148,11 @@ export function buildXfdfExportScope(
     filterOptions,
   );
   const visibleIds = new Set(visibleTopLevel.map((a) => a.id));
+  const roots = threadRoots(annotations);
   let visibleReplyCount = 0;
   for (const annot of annotations) {
-    if (annot.inReplyTo && visibleIds.has(annot.inReplyTo)) visibleReplyCount += 1;
+    const root = roots.get(annot.id);
+    if (root && root !== annot.id && visibleIds.has(root)) visibleReplyCount += 1;
   }
 
   const exportMode = selectedIds ? "selected" : "all";

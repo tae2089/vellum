@@ -156,6 +156,7 @@ export interface VellumUiMessages
   callout: string;
   unsavedFile: string;
   discardFile: string;
+  detachedReply: string;
   reviewStatus: string;
   pageAnnouncement: string;
   allStatuses: string;
