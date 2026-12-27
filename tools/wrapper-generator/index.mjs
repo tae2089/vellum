@@ -13,6 +13,8 @@ const outputs = {
   ...svelte(components[0]),
   ...angular(components[0]),
   ...vue(components[0]),
+  ...vue(components[1]),
+  "packages/react/src/workspace.ts": react(components[1]),
   "packages/react/src/index.ts": react(components[0]),
   ...Object.fromEntries(
     components.map((c) => [`packages/ui/src/${c.name.toLowerCase()}.ts`, litEntry(c)]),

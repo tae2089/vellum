@@ -32,5 +32,5 @@ export async function mountWorkspace(options: VellumWorkspaceProps) {
   }
 
   await update(options);
-  return { update, unmount: () => root.unmount() };
+  return { getHandle: () => ref.current, update, unmount: () => root.unmount() };
 }
