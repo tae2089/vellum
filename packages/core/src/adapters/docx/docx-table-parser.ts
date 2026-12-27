@@ -4,6 +4,7 @@ import { matchBalancedTags } from "../office-xml-balance.js";
 import { parseCellMargins, parseCellSpacing } from "./docx-cell-spacing.js";
 import { directProperty, horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
+import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
   firstVisibleBorderSummary,
@@ -348,11 +349,12 @@ export function parseDocxTable(
     const raw = Number.parseInt(getXmlAttr(col.header, "w:w") ?? "0", 10);
     return raw > 0 ? raw / 20 : 120;
   });
-  const trBlocks = matchTagBlocks(tblXml, "w:tr");
-  if (trBlocks.length > DOCX_MAX_TABLE_ROWS) {
+  const allRows = matchTagBlocks(tblXml, "w:tr");
+  if (allRows.length > DOCX_MAX_TABLE_ROWS) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", `DOCX table rows exceed ${DOCX_MAX_TABLE_ROWS}.`);
   }
   const cellSpacing = parseCellSpacing(tblPr);
+  const trBlocks = allRows.filter(isVisibleRow);
   const tctx: TableParseCtx = {
     parseNested(xml) {
       countNested?.();
