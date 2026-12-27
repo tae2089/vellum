@@ -1,6 +1,6 @@
 import { decodeXmlEntities } from "../../xml-entities.js";
 
-// Strips XML 1.0 disallowed control chars; converts vertical tab (\v) to \n (#929).
+// Strips XML 1.0 disallowed control chars and lone surrogates; preserves U+10000+ pairs (#929, #1516).
 export function sanitizeXmlText(value: string): string {
   let out = "";
   for (let i = 0; i < value.length; i++) {
@@ -17,6 +17,14 @@ export function sanitizeXmlText(value: string): string {
       (code >= 0xe000 && code <= 0xfffd)
     ) {
       out += value[i] ?? "";
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += value.slice(i, i + 2);
+        i += 1;
+      }
     }
   }
   return out;

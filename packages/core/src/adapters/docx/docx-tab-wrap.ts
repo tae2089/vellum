@@ -3,6 +3,12 @@ import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
+export interface DocxTabLayoutMetrics {
+  scannedChars: number;
+  visitedRuns: number;
+  tabStopChecks: number;
+}
+
 function leaderCharFor(leader: DocxTabStop["leader"]): string {
   if (leader === "dot") return ".";
   if (leader === "hyphen") return "-";
@@ -10,34 +16,88 @@ function leaderCharFor(leader: DocxTabStop["leader"]): string {
   return "";
 }
 
-function measureSegmentUntilTab(runs: DocxRun[], fromIdx: number): number {
+function ensureSortedTabs(tabs: DocxTabStop[]): readonly DocxTabStop[] {
+  for (let i = 1; i < tabs.length; i++) {
+    if ((tabs[i]?.posPt ?? 0) < (tabs[i - 1]?.posPt ?? 0)) {
+      return [...tabs].sort((a, b) => a.posPt - b.posPt);
+    }
+  }
+  return tabs;
+}
+
+function measureRunPrefix(
+  run: DocxRun,
+  offset: number,
+  end: number,
+  metrics?: DocxTabLayoutMetrics,
+): number {
+  if (end <= offset) return 0;
+  if (metrics) metrics.scannedChars += end - offset;
+  return estimateTextWidth(run.text.slice(offset, end), run.style);
+}
+
+function measureSegmentUntilTab(
+  runs: readonly DocxRun[],
+  fromIdx: number,
+  fromOffset: number,
+  metrics?: DocxTabLayoutMetrics,
+): number {
   let width = 0;
+  let offset = fromOffset;
   for (let i = fromIdx; i < runs.length; i++) {
     const run = runs[i];
-    if (!run) continue;
-    const tabPos = run.text.indexOf("\t");
-    const seg = tabPos >= 0 ? run.text.slice(0, tabPos) : run.text;
-    width += estimateTextWidth(seg, run.style);
+    if (metrics) metrics.visitedRuns += 1;
+    if (!run) {
+      offset = 0;
+      continue;
+    }
+    const tabPos = run.text.indexOf("\t", offset);
+    const segEnd = tabPos >= 0 ? tabPos : run.text.length;
+    width += measureRunPrefix(run, offset, segEnd, metrics);
     if (tabPos >= 0) break;
+    offset = 0;
   }
   return width;
 }
 
-function measureSegmentForAlign(runs: DocxRun[], align: DocxTabStop["align"]): number {
-  if (align === "left") return 0;
-  if (align === "decimal") {
-    let width = 0;
-    for (const run of runs) {
-      const tabPos = run.text.indexOf("\t");
-      const seg = tabPos >= 0 ? run.text.slice(0, tabPos) : run.text;
-      const dotPos = seg.indexOf(".");
-      if (dotPos >= 0) return width + estimateTextWidth(seg.slice(0, dotPos), run.style);
-      width += estimateTextWidth(seg, run.style);
-      if (tabPos >= 0) break;
+function measureDecimalSegmentWidth(
+  runs: readonly DocxRun[],
+  fromIdx: number,
+  fromOffset: number,
+  metrics?: DocxTabLayoutMetrics,
+): number {
+  let width = 0;
+  let offset = fromOffset;
+  for (let i = fromIdx; i < runs.length; i++) {
+    const run = runs[i];
+    if (metrics) metrics.visitedRuns += 1;
+    if (!run) {
+      offset = 0;
+      continue;
     }
-    return width;
+    const tabPos = run.text.indexOf("\t", offset);
+    const segEnd = tabPos >= 0 ? tabPos : run.text.length;
+    const dotPos = run.text.indexOf(".", offset);
+    if (dotPos >= 0 && dotPos < segEnd) {
+      return width + measureRunPrefix(run, offset, dotPos, metrics);
+    }
+    width += measureRunPrefix(run, offset, segEnd, metrics);
+    if (tabPos >= 0) break;
+    offset = 0;
   }
-  const segW = measureSegmentUntilTab(runs, 0);
+  return width;
+}
+
+function measureSegmentForAlign(
+  runs: readonly DocxRun[],
+  fromIdx: number,
+  fromOffset: number,
+  align: DocxTabStop["align"],
+  metrics?: DocxTabLayoutMetrics,
+): number {
+  if (align === "left") return 0;
+  if (align === "decimal") return measureDecimalSegmentWidth(runs, fromIdx, fromOffset, metrics);
+  const segW = measureSegmentUntilTab(runs, fromIdx, fromOffset, metrics);
   return align === "center" ? segW / 2 : segW;
 }
 
@@ -70,7 +130,10 @@ interface TabWrapState {
   maxFont: number;
   firstWidth: number;
   restWidth: number;
+  tabStopIdx: number;
+  lastTabAbsX: number;
   lineSpacing?: DocxLineSpacing;
+  metrics?: DocxTabLayoutMetrics;
 }
 
 function activeMaxWidth(st: TabWrapState): number {
@@ -147,19 +210,42 @@ function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   }
 }
 
+function findNextTabStop(
+  st: TabWrapState,
+  tabs: readonly DocxTabStop[],
+  targetX: number,
+): DocxTabStop | undefined {
+  let idx = targetX >= st.lastTabAbsX ? st.tabStopIdx : 0;
+  while (idx < tabs.length) {
+    if (st.metrics) st.metrics.tabStopChecks += 1;
+    const stop = tabs[idx];
+    if (stop && stop.posPt > targetX) {
+      st.tabStopIdx = idx;
+      st.lastTabAbsX = targetX;
+      return stop;
+    }
+    idx += 1;
+  }
+  st.tabStopIdx = tabs.length;
+  st.lastTabAbsX = targetX;
+  return undefined;
+}
+
 function advanceTab(
   st: TabWrapState,
   lineStartOffset: number,
-  tabs: DocxTabStop[],
+  tabs: readonly DocxTabStop[],
   run: DocxRun,
-  remainingRuns: DocxRun[],
+  runs: readonly DocxRun[],
+  nextRunIdx: number,
+  nextOffset: number,
 ): void {
-  const stop = tabs.find((t) => t.posPt > lineStartOffset + st.cursorX + 0.5);
+  const stop = findNextTabStop(st, tabs, lineStartOffset + st.cursorX + 0.5);
   if (!stop) {
     st.cursorX += run.style.fontSize * 1.6;
     return;
   }
-  const alignShift = measureSegmentForAlign(remainingRuns, stop.align);
+  const alignShift = measureSegmentForAlign(runs, nextRunIdx, nextOffset, stop.align, st.metrics);
   const targetRelX = Math.max(st.cursorX + 4, stop.posPt - lineStartOffset - alignShift);
   const gap = targetRelX - st.cursorX;
   const leaderCh = leaderCharFor(stop.leader);
@@ -180,25 +266,40 @@ function advanceTab(
 
 /**
  * Positions a paragraph containing `\t` according to explicit `w:tabs` stops and wraps
- * overflowing text onto continuation lines starting at the left/hanging indent (#688, #718).
+ * overflowing text onto continuation lines starting at the left/hanging indent (#688, #718, #1395).
  */
 function processTabbedRun(
   st: TabWrapState,
-  runs: DocxRun[],
-  i: number,
-  tabs: DocxTabStop[],
+  runs: readonly DocxRun[],
+  runIdx: number,
+  tabs: readonly DocxTabStop[],
   firstIndent: number,
   baseIndent: number,
 ): void {
-  const run = runs[i];
+  const run = runs[runIdx];
+  if (st.metrics) st.metrics.visitedRuns += 1;
   if (!run) return;
-  const parts = run.text.split("\t");
-  for (let p = 0; p < parts.length; p++) {
-    appendWrappedText(st, parts[p] ?? "", run);
-    if (p >= parts.length - 1) continue;
-    const rest = parts.slice(p + 1).join("\t");
-    const remaining: DocxRun[] = [...(rest ? [{ ...run, text: rest }] : []), ...runs.slice(i + 1)];
-    advanceTab(st, st.lines.length === 0 ? firstIndent : baseIndent, tabs, run, remaining);
+  let cursor = 0;
+  while (cursor <= run.text.length) {
+    const tabPos = run.text.indexOf("\t", cursor);
+    const segEnd = tabPos >= 0 ? tabPos : run.text.length;
+    if (segEnd > cursor) {
+      if (st.metrics) st.metrics.scannedChars += segEnd - cursor;
+      appendWrappedText(st, run.text.slice(cursor, segEnd), run);
+    }
+    if (tabPos < 0) break;
+    if (st.metrics) st.metrics.scannedChars += 1;
+    const nextOffset = tabPos + 1;
+    advanceTab(
+      st,
+      st.lines.length === 0 ? firstIndent : baseIndent,
+      tabs,
+      run,
+      runs,
+      runIdx,
+      nextOffset,
+    );
+    cursor = nextOffset;
   }
 }
 
@@ -210,9 +311,11 @@ export function layoutTabbedParagraphLines(
   firstWidth: number,
   restWidth: number,
   lineSpacing?: DocxLineSpacing,
+  metrics?: DocxTabLayoutMetrics,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
   if (!runs.some((r) => r.text.includes("\t")) || tabs.length === 0) return null;
   if (runs.some((r) => r.text.includes("\n"))) return null;
+  const sortedTabs = ensureSortedTabs(tabs);
   const st: TabWrapState = {
     lines: [],
     curRuns: [],
@@ -220,10 +323,13 @@ export function layoutTabbedParagraphLines(
     maxFont: 11,
     firstWidth: Math.max(40, firstWidth),
     restWidth: Math.max(40, restWidth),
+    tabStopIdx: 0,
+    lastTabAbsX: Number.NEGATIVE_INFINITY,
     ...(lineSpacing ? { lineSpacing } : {}),
+    ...(metrics ? { metrics } : {}),
   };
   for (let i = 0; i < runs.length; i++) {
-    processTabbedRun(st, runs, i, tabs, firstIndent, baseIndent);
+    processTabbedRun(st, runs, i, sortedTabs, firstIndent, baseIndent);
   }
   flushTabLine(st);
   return st.lines;

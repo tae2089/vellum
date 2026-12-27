@@ -52,6 +52,8 @@ export function extractDocxParagraphTexts(documentXml: string): string[] {
 
 function extractParagraphPlainText(inner: string): string {
   const skipRanges = [
+    ...findTopLevelTagRanges(inner, "w:pPr"),
+    ...findTopLevelTagRanges(inner, "w:tabs"),
     ...findTopLevelTagRanges(inner, "w:pict"),
     ...findTopLevelTagRanges(inner, "w:drawing"),
   ];
