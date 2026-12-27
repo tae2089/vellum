@@ -11,19 +11,54 @@ import type {
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
 import {
+  EMAIL_WARNINGS,
+  type EmailDisplayOptions,
   isCfbfMsgMagic,
   type ParsedEmail,
   type ParsedEmailAttachment,
-  paginateEmailWrappedLines,
+  paginateEmailWithStats,
   parseEmailBytes,
+  parseEmailHeaders,
+  sanitizeEmailHtml,
   stripHtmlToText,
   type WrappedEmailLine,
   wrapEmailLine,
 } from "./email-parser.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "./office-adapter.js";
 
-export type { ParsedEmail, ParsedEmailAttachment };
-export { parseEmailBytes, stripHtmlToText, wrapEmailLine };
+export type { EmailDisplayOptions, ParsedEmail, ParsedEmailAttachment };
+export {
+  EMAIL_WARNINGS,
+  paginateEmailWithStats,
+  parseEmailBytes,
+  parseEmailHeaders,
+  sanitizeEmailHtml,
+  stripHtmlToText,
+  wrapEmailLine,
+};
+
+/**
+ * Options controlling email review display across rendered output, extracted text, and search.
+ *
+ * Example:
+ * ```ts
+ * // Show only total attachment count without hiding sender/recipient headers (#1247).
+ * const adapter = new EmailDocumentAdapter({ showAttachmentCountOnly: true });
+ * // Or combine independently with #920 address-header hiding:
+ * const redacted = new EmailDocumentAdapter({
+ *   hideAddressHeaders: true,
+ *   showAttachmentCountOnly: true,
+ * });
+ * ```
+ *
+ * Scope: `showAttachmentCountOnly` only replaces the `Attachments:` header line with
+ * `Attachments: <count>`. Filenames written inside the message body and the original
+ * email bytes remain unchanged.
+ */
+export interface EmailAdapterOptions {
+  hideAddressHeaders?: boolean;
+  showAttachmentCountOnly?: boolean;
+}
 
 const PAGE_W = 595;
 const PAGE_H = 842;
@@ -52,13 +87,20 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   private readonly loads = new AdapterLoad();
   private pageLines: WrappedEmailLine[][] = [];
   private hideAddressHeaders: boolean;
+  private showAttachmentCountOnly: boolean;
 
-  constructor(options?: { hideAddressHeaders?: boolean }) {
+  constructor(options?: EmailAdapterOptions) {
     this.hideAddressHeaders = Boolean(options?.hideAddressHeaders);
+    this.showAttachmentCountOnly = Boolean(options?.showAttachmentCountOnly);
   }
 
   setHideAddressHeaders(hide: boolean): void {
     this.hideAddressHeaders = hide;
+  }
+
+  /** Toggle attachment count-only mode independently from `hideAddressHeaders` (#1247). */
+  setShowAttachmentCountOnly(enabled: boolean): void {
+    this.showAttachmentCountOnly = enabled;
   }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
@@ -78,9 +120,17 @@ export class EmailDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const email = parseEmailBytes(source.bytes, source.fileName);
-    const lines = paginateEmailWrappedLines(email, LINES_PER_PAGE, {
-      hideAddressHeaders: options.hideAddressHeaders ?? this.hideAddressHeaders,
-    });
+    const { pages: lines, truncated: pagesTruncated } = paginateEmailWithStats(
+      email,
+      LINES_PER_PAGE,
+      {
+        hideAddressHeaders: options.hideAddressHeaders ?? this.hideAddressHeaders,
+        showAttachmentCountOnly: this.showAttachmentCountOnly,
+      },
+    );
+    const warningSet = new Set(email.warnings ?? []);
+    if (pagesTruncated) warningSet.add(EMAIL_WARNINGS.pagesTruncated);
+    const warnings = warningSet.size > 0 ? [...warningSet] : undefined;
     const info: DocumentInfo = {
       title: email.subject || source.fileName || "Email",
       mimeType:
@@ -94,7 +144,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         rotation: 0,
       })),
       outline: [],
-      ...(email.warnings ? { warnings: email.warnings } : {}),
+      ...(warnings ? { warnings } : {}),
     };
     check.commit(() => {
       this.pageLines = lines;
