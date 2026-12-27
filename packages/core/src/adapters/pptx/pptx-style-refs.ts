@@ -28,6 +28,14 @@ export function stripPptxAlternateContent(xml: string): string {
     (_full, inner: string) => {
       const choice = /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1];
       const fallback = /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1];
+      // Keep inline math AlternateContent intact so paragraph parser can extract a14:m or fall back with a warning (#1679).
+      if (
+        choice &&
+        /<(?:a14:m|m:oMathPara|m:oMath)\b/i.test(choice) &&
+        !/<(?:p:sp|p:pic|p:graphicFrame|p:grpSp|p:cxnSp)\b/i.test(choice)
+      ) {
+        return _full;
+      }
       // Prefer Fallback picture when Choice holds an unsupported OLE/SmartArt graphic (#1475).
       if (
         choice &&
