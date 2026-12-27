@@ -54,7 +54,7 @@ function resolvePlotPadding(
   );
   const plotW = Math.max(20, bounds.width - padLeft - padRight);
   const catLayout =
-    isBoxedPlot && !horizontal
+    isBoxedPlot && !horizontal && chart.catAxis?.tickLblPos !== "none"
       ? planCategoryLabelLayout(cats, plotW, catFmt, chart.date1904 ?? false, ctx)
       : undefined;
   return {
@@ -77,6 +77,9 @@ function buildAxisOptions(
     ...(valFmt ? { valFmt } : {}),
     ...(secValFmt ? { secValFmt } : {}),
     date1904: chart.date1904 ?? false,
+    hideCategoryLabels: chart.catAxis?.tickLblPos === "none",
+    hideValueLabels: chart.valAxis?.tickLblPos === "none",
+    hideSecondaryValueLabels: chart.secondaryValAxis?.tickLblPos === "none",
     ...(chart.catAxis?.title ? { catTitle: chart.catAxis.title } : {}),
     ...(chart.valAxis?.title ? { valTitle: chart.valAxis.title } : {}),
     ...(chart.secondaryValAxis?.title ? { secValTitle: chart.secondaryValAxis.title } : {}),

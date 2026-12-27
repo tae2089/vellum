@@ -91,7 +91,9 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     numFmtRaw && numFmtRaw.trim().toLowerCase() !== "general"
       ? decodeXmlEntities(numFmtRaw.trim())
       : undefined;
+  const tickLblPos = /<c:tickLblPos\b[^>]*\bval\s*=\s*["']none["']/.test(body) ? "none" : undefined;
   return {
+    ...(tickLblPos ? { tickLblPos } : {}),
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
     ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
     ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
@@ -105,7 +107,8 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
       (ax.min !== undefined ||
         ax.max !== undefined ||
         ax.title !== undefined ||
-        ax.numFmt !== undefined),
+        ax.numFmt !== undefined ||
+        ax.tickLblPos !== undefined),
   );
 }
 
