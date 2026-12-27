@@ -273,11 +273,27 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   async exportToPdfBytes(): Promise<Uint8Array> {
     this.ensureLoaded();
     const pdfPages: { width: number; height: number; text: string }[] = [];
+    const families = new Set<string>();
     for (const p of this.pages) {
       const content = await this.workerClient.getPageText(p.pageIndex);
       pdfPages.push({ width: p.width, height: p.height, text: content.fullText });
+      if (!this.customFontUrl) continue;
+      const svg = await this.workerClient.renderPageSvg(p.pageIndex);
+      for (const family of extractSvgFontFamilies(svg)) families.add(family);
     }
-    return convertHwpPagesToPdfBytes(pdfPages);
+    if (!this.customFontUrl) return convertHwpPagesToPdfBytes(pdfPages);
+    const fonts = await this.fontLoader.loadFontsForDocument(
+      families,
+      this.customFontUrl,
+      this.fontIntegrity,
+      this.fontScope,
+    );
+    try {
+      const names = new Set(fonts.loadedAssets.map((asset) => asset.entry.family));
+      return convertHwpPagesToPdfBytes(pdfPages, [...names]);
+    } finally {
+      fonts.release?.();
+    }
   }
 
   async saveDocument(options?: SaveDocumentOptions): Promise<Uint8Array> {

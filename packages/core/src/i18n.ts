@@ -7,6 +7,7 @@ import {
   hwpEncryptionEnUi,
   hwpEncryptionKoUi,
 } from "./i18n-hwp-encryption.js";
+import { type ImageUiMessages, imageEnUi, imageKoUi, imageKoWarnings } from "./i18n-image.js";
 import { koMessages as baseKoMessages } from "./i18n-ko.js";
 import {
   type MeasurementUiMessages,
@@ -17,12 +18,14 @@ import { type MergeUiMessages, mergeEnUi, mergeKoUi } from "./i18n-merge.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
 export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
+export type { ImageUiMessages } from "./i18n-image.js";
 export type { MeasurementUiMessages } from "./i18n-measurement.js";
 export const enMessages: VellumMessages = {
   ...baseEnMessages,
   ui: {
     ...baseEnMessages.ui,
     ...hwpEncryptionEnUi,
+    ...imageEnUi,
     ...measurementEnUi,
     ...mergeEnUi,
     ...editsEnUi,
@@ -33,9 +36,14 @@ export const koMessages: VellumMessages = {
   ui: {
     ...baseKoMessages.ui,
     ...hwpEncryptionKoUi,
+    ...imageKoUi,
     ...measurementKoUi,
     ...mergeKoUi,
     ...editsKoUi,
+    documentWarningMessages: {
+      ...baseKoMessages.ui.documentWarningMessages,
+      ...imageKoWarnings,
+    },
   },
 };
 
@@ -45,6 +53,7 @@ export interface VellumUiMessages
   extends FormBuilderUiMessages,
     SignerWorkflowUiMessages,
     HwpEncryptionUiMessages,
+    ImageUiMessages,
     MeasurementUiMessages,
     MergeUiMessages,
     EditUiMessages {

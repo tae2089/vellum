@@ -1,4 +1,6 @@
+import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
+import { hasMultipleImageFrames } from "../image-frames.js";
 import { sniffImageMimeType } from "../image-mime.js";
 import type {
   DocumentAdapter,
@@ -23,6 +25,8 @@ const imageTypes = new Map([
   [".webp", "image/webp"],
   [".gif", "image/gif"],
 ]);
+/** `details.reason` that lets the viewer explain the limit instead of a generic failure. */
+const IMAGE_TOO_LARGE = "IMAGE_TOO_LARGE";
 const supported = new Set(imageTypes.values());
 
 function imageMime(mimeType: string, fileName: string, bytes: Uint8Array): string {
@@ -50,6 +54,7 @@ export class ImageDocumentAdapter implements DocumentAdapter {
     if (!headerCheck.ok) {
       throw new VellumError("RENDER_FAILED", headerCheck.warning, {
         details: {
+          ...(headerCheck.oversized ? { reason: IMAGE_TOO_LARGE } : {}),
           ...(headerCheck.width !== undefined ? { width: headerCheck.width } : {}),
           ...(headerCheck.height !== undefined ? { height: headerCheck.height } : {}),
           ...(headerCheck.pixels !== undefined ? { pixels: headerCheck.pixels } : {}),
@@ -68,6 +73,14 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       throw new VellumError(
         "RENDER_FAILED",
         `Image dimensions (${bitmap.width}x${bitmap.height}, ${decodedPixels} pixels) exceed safety limits (max ${MAX_RENDER_SIDE_PX}px side, ${MAX_RENDER_PIXELS} pixels).`,
+        {
+          details: {
+            reason: IMAGE_TOO_LARGE,
+            width: bitmap.width,
+            height: bitmap.height,
+            pixels: decodedPixels,
+          },
+        },
       );
     }
     const info: DocumentInfo = {
@@ -83,6 +96,9 @@ export class ImageDocumentAdapter implements DocumentAdapter {
         },
       ],
       outline: [],
+      ...(hasMultipleImageFrames(source.bytes)
+        ? { warnings: [documentWarnings.imageFirstFrame] }
+        : {}),
     };
     check.commit(
       () => {
