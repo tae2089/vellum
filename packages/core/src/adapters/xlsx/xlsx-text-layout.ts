@@ -1,4 +1,5 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
+import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
 import {
   anchorPieces,
@@ -84,9 +85,9 @@ function shrinkSegments(
   );
 }
 
-/** Excel fills a cell with `#` when its number does not fit. */
+/** Excel shortens a General number, and fills any other that does not fit with `#`. */
 function numberOrHashes(
-  cell: XlsxCell,
+  cell: XlsxDisplayCell,
   room: number,
   measure: XlsxTextMeasure,
   fontStack: string,
@@ -94,7 +95,12 @@ function numberOrHashes(
   if (isXlsxTextCell(cell) || cell.rawType === "b" || cell.rawType === "e") return cell.value;
   const [whole] = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, fontStack);
   const availW = Math.max(0, room - 8);
-  if (measure(cell.value, whole) <= availW) return cell.value;
+  const fits = (text: string) => measure(text, whole) <= availW;
+  if (fits(cell.value)) return cell.value;
+  if (cell.generalFormat && cell.rawNumericValue !== undefined) {
+    const shorter = fitGeneralNumber(cell.rawNumericValue, fits);
+    if (shorter !== undefined) return shorter;
+  }
   return "#".repeat(Math.max(1, Math.floor(availW / Math.max(1, measure("#", whole)))));
 }
 

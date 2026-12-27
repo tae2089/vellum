@@ -242,8 +242,8 @@ describe("Phase 52-2 — XLSX indexed colors, text formats, _xHHHH_, ####, [Colo
       46,
       computeXlsxOverflowWidth,
     );
-    expect(drawn[0]?.text).toMatch(/^#+$/);
-    expect(drawn[0]?.text.length).toBeGreaterThanOrEqual(4);
+    // A General number is shortened to an exponent before it turns into hashes (#2923).
+    expect(drawn[0]?.text).toBe("1E+09");
     expect(drawn[1]?.text).toBe("ABCDEFGHIJ");
   });
 
