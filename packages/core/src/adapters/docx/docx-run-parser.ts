@@ -81,7 +81,9 @@ export function extractLegacyFormFieldText(fldCharBody: string): string {
   return "";
 }
 
-function parseHyperlinkFieldInstr(instr: string): string | undefined {
+export function parseHyperlinkFieldInstr(instr: string): string | undefined {
+  const ref = /^\s*(?:PAGE)?REF\s+(?:"([^"]+)"|([^\s\\]+))(?=\s).*?\\h(?:\s|$)/is.exec(instr);
+  if (ref) return `#${ref[1] ?? ref[2]}`;
   const anchor = /\bHYPERLINK\s+\\l\s+"([^"]+)"/i.exec(instr)?.[1];
   if (anchor) return `#${anchor}`;
   const url = /\bHYPERLINK\s+"([^"]+)"/i.exec(instr)?.[1];

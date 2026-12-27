@@ -159,6 +159,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     last &&
     Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
     last.style === run.style &&
+    last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
@@ -171,6 +172,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
       x: st.cursorX,
       width,
       style: run.style,
+      ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),

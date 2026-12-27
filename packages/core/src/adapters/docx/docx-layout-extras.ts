@@ -1,5 +1,6 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import { isSafeExternalUrl } from "./docx-link-target.js";
 import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -12,18 +13,6 @@ import type {
   DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
-
-function isSafeExternalUrl(url: string): boolean {
-  if (url.startsWith("#") && url.length > 1) return true;
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:"
-    );
-  } catch {
-    return false;
-  }
-}
 
 export function pushLineArtifacts(
   page: DocxLayoutPage,
@@ -41,10 +30,15 @@ export function pushLineArtifacts(
       width: Math.max(0.002, run.width / page.width),
       height: line.height / page.height,
     };
+    for (const name of run.bookmarks ?? []) {
+      page.bookmarks ??= new Map();
+      if (!page.bookmarks.has(name)) page.bookmarks.set(name, rect);
+    }
     page.searchStyles ??= new Map();
     page.searchStyles.set(rect, run.style);
     page.spans.push({
       text: run.text,
+      ...(line.tableCell ? { tableCell: line.tableCell } : {}),
       rect,
       fontSize: run.style.fontSize,
       charStart: textCursor.value,
@@ -221,7 +215,8 @@ function buildDocxLayoutLine(
     width,
     height: entry.height,
     align: para.align,
-    runs,
+    ...(para.bidi ? { bidi: true } : {}),
+    runs: para.bidi ? runs.map((run) => ({ ...run, x: width - run.x - run.width })) : runs,
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };
