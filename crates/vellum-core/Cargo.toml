@@ -17,7 +17,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-rand_chacha = "0.3"
+rand_chacha = "0.10"
 rand_core = "0.6"
 
 [lints]
