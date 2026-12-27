@@ -94,6 +94,8 @@ export interface DocxTableBorderSide {
 }
 
 export interface DocxTableBorders {
+  diagonalDown?: DocxTableBorderSide;
+  diagonalUp?: DocxTableBorderSide;
   top?: DocxTableBorderSide;
   bottom?: DocxTableBorderSide;
   left?: DocxTableBorderSide;
