@@ -1,9 +1,10 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
-import { applyWorkbookSheetComments, parseXlsxPrintSettings } from "./xlsx-comments.js";
+import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { parseXlsxSparklines } from "./xlsx-sparkline.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";

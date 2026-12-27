@@ -1,44 +1,18 @@
-import { VellumError } from "../../errors.js";
-import type { RenderOptions, TextSpan } from "../../types.js";
-import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
-import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import type { TextSpan } from "../../types.js";
 import { consumeXlsxLayoutWork, type XlsxLayoutBudget } from "./xlsx-caps.js";
-import { drawXlsxGridCells, wrapXlsxCellLines } from "./xlsx-cell-draw.js";
-import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
-import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { wrapXlsxCellLines } from "./xlsx-cell-draw.js";
 import {
   computeXlsxColumnLayout,
   MAX_XLSX_CANVAS_DIM,
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
-import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
-import {
-  appendShapeSpans,
-  buildConditionalFillMap,
-  computeXlsxOverflowWidth,
-  drawSheetCharts,
-  drawSheetImages,
-  drawSheetShapes,
-  prepareSheetImages,
-} from "./xlsx-overlays.js";
+import { appendShapeSpans } from "./xlsx-overlays.js";
+import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 import { visibleCell } from "./xlsx-view-value.js";
 
-const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
-
-function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
-  const cached = cfMapCache.get(sheet);
-  if (cached) return cached;
-  const computed = buildConditionalFillMap(sheet);
-  cfMapCache.set(sheet, computed);
-  return computed;
-}
-
-import { colIndexToLetters } from "./xlsx-parser.js";
-import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
-
-const BANNER_H = 34;
+export const XLSX_BANNER_H = 34;
 const ROW_H = 26;
-const DEFAULT_COL_W = 104;
+export const XLSX_DEFAULT_COL_W = 104;
 
 export const XLSX_MAX_ROWS_PER_PAGE = 400;
 export { computeXlsxColumnLayout, MAX_XLSX_CANVAS_DIM, type XlsxColumnLayout };
@@ -153,7 +127,7 @@ export function computeXlsxGridLayout(
 ): XlsxGridLayout {
   const safeStart = Math.max(0, rowStart);
   const safeEnd = Math.max(safeStart + 1, rowEnd);
-  const defaultColW = sheet.defaultColWidth ?? DEFAULT_COL_W;
+  const defaultColW = sheet.defaultColWidth ?? XLSX_DEFAULT_COL_W;
   const defaultRowH = sheet.defaultRowHeight ?? ROW_H;
   const colLayout = sharedColLayout ?? computeXlsxColumnLayout(sheet, defaultColW, layoutBudget);
   const { width, rowHeaderW, colHeaderH, rowHeaderX, colXs, colWidths, truncatedCols } = colLayout;
@@ -170,7 +144,7 @@ export function computeXlsxGridLayout(
   if (layoutBudget) consumeXlsxLayoutWork(layoutBudget, safeEnd - safeStart, sheet.name);
   const rowYs: number[] = [];
   const rowHeights: number[] = [];
-  let cursorY = BANNER_H + colHeaderH;
+  let cursorY = XLSX_BANNER_H + colHeaderH;
   for (let r = safeStart; r < safeEnd; r++) {
     const rh = sheet.hiddenRows?.has(r)
       ? 0
@@ -224,7 +198,7 @@ function cellRect(
 ): { x: number; y: number; w: number; h: number } {
   const localR = row - layout.rowStart;
   const x = layout.colXs[col] ?? layout.rowHeaderW;
-  const y = layout.rowYs[localR] ?? BANNER_H + layout.colHeaderH;
+  const y = layout.rowYs[localR] ?? XLSX_BANNER_H + layout.colHeaderH;
   if (!merge) {
     return {
       x,
@@ -327,65 +301,4 @@ export function buildXlsxPageSpans(
   return { spans, fullText };
 }
 
-export async function renderXlsxSheetToCanvas(
-  sheet: XlsxSheet,
-  layout: XlsxGridLayout,
-  canvas: HTMLCanvasElement,
-  options: RenderOptions,
-  fontFamily?: string,
-  media?: Map<string, Uint8Array>,
-  bitmapCache: Map<string, ImageBitmap | null> = new Map(),
-  onWarning?: (warning: string) => void,
-): Promise<void> {
-  const dpr =
-    options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
-  const rotation = options.rotation ?? 0;
-  const renderSize = applyCanvasRenderSize(
-    canvas,
-    resolveCanvasRenderSize(layout.width, layout.height, options.scale, dpr, rotation, "XLSX"),
-  );
-  if (renderSize.warning) onWarning?.(renderSize.warning);
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
-  }
-  const images = await prepareSheetImages(sheet, layout, media, bitmapCache, onWarning);
-  if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
-  const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
-  const cfMap = getCachedConditionalFillMap(sheet);
-
-  ctx.save();
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
-  ctx.translate(-layout.width / 2, -layout.height / 2);
-
-  drawXlsxSheetHeaders(
-    ctx,
-    sheet,
-    layout,
-    fontStack,
-    BANNER_H,
-    renderSize.clamped,
-    colIndexToLetters,
-  );
-  drawXlsxGridCells(
-    ctx,
-    sheet,
-    layout,
-    fontStack,
-    cfMap,
-    (r, c, m) => cellRect(layout, r, c, m),
-    sheet.defaultColWidth ?? DEFAULT_COL_W,
-    computeXlsxOverflowWidth,
-  );
-  drawSheetSparklines(ctx, sheet, layout);
-  drawSheetCharts(ctx, sheet, layout);
-  drawSheetImages(ctx, images);
-  drawSheetShapes(ctx, sheet, layout, fontStack);
-  drawSheetControls(ctx, sheet, layout, fontStack);
-  ctx.restore();
-}
+export { renderXlsxSheetToCanvas } from "./xlsx-page-render.js";
