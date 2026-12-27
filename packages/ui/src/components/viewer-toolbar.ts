@@ -16,7 +16,7 @@ import "./tools-hub-panel.js";
 export type ViewMode = "continuous" | "single" | "facing";
 
 export const DEFAULT_FILE_ACCEPT =
-  ".pdf,.hwp,.hwpx,.hml,.docx,.xlsx,.pptx,.eml,.msg,.tif,.tiff,image/tiff,image/png,image/jpeg,image/webp,image/gif";
+  ".pdf,.hwp,.hwpx,.hml,.docx,.docm,.dotx,.dotm,.xlsx,.xlsm,.xltx,.xltm,.pptx,.pptm,.ppsx,.ppsm,.potx,.potm,.eml,.msg,.tif,.tiff,image/tiff,image/png,image/jpeg,image/webp,image/gif";
 
 export function mergeFileAccept(extra?: string): string {
   const trimmed = extra?.trim() ?? "";

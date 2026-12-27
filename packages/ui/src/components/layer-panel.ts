@@ -46,9 +46,9 @@ export class VellumLayerPanelElement extends LitElement {
       width: 100%;
       height: 100%;
       font-family: system-ui, -apple-system, sans-serif;
-      background: #ffffff;
-      color: #0f172a;
-      border: 1px solid #cbd5e1;
+      background: var(--vellum-tool-surface, #ffffff);
+      color: var(--vellum-tool-text, #0f172a);
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 8px;
       overflow: hidden;
     }
@@ -57,8 +57,8 @@ export class VellumLayerPanelElement extends LitElement {
       align-items: center;
       justify-content: space-between;
       padding: 10px 12px;
-      background: #f8fafc;
-      border-bottom: 1px solid #e2e8f0;
+      background: var(--vellum-tool-raised, #f8fafc);
+      border-bottom: 1px solid var(--vellum-tool-divider, #e2e8f0);
     }
     .title {
       font-size: 13px;
@@ -70,15 +70,15 @@ export class VellumLayerPanelElement extends LitElement {
     }
     button {
       padding: 3px 8px;
-      border: 1px solid #cbd5e1;
+      border: 1px solid var(--vellum-tool-border, #cbd5e1);
       border-radius: 4px;
-      background: #ffffff;
-      color: #0f172a;
+      background: var(--vellum-tool-surface, #ffffff);
+      color: var(--vellum-tool-text, #0f172a);
       font-size: 11px;
       cursor: pointer;
     }
     button:hover {
-      background: #f1f5f9;
+      background: var(--vellum-tool-raised, #f1f5f9);
     }
     .content {
       flex: 1;
@@ -90,8 +90,8 @@ export class VellumLayerPanelElement extends LitElement {
       padding: 8px 10px;
       border-inline-start: 3px solid #2563eb;
       border-radius: 4px;
-      background: #eff6ff;
-      color: #1e3a8a;
+      background: var(--vellum-tool-info-bg, #eff6ff);
+      color: var(--vellum-tool-accent, #1e3a8a);
       font-size: 13px;
       line-height: 1.5;
       white-space: normal;
@@ -100,7 +100,7 @@ export class VellumLayerPanelElement extends LitElement {
     }
     .empty {
       padding: 16px;
-      color: #64748b;
+      color: var(--vellum-tool-muted, #64748b);
       font-size: 12px;
       text-align: center;
     }
@@ -118,7 +118,7 @@ export class VellumLayerPanelElement extends LitElement {
       user-select: none;
     }
     .layer-item:hover {
-      background: #f1f5f9;
+      background: var(--vellum-tool-raised, #f1f5f9);
     }
     .layer-name {
       white-space: nowrap;

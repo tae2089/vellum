@@ -17,6 +17,8 @@ export interface LoadFailure {
   tooLarge?: boolean;
   incompleteDicomPixels?: boolean;
   cancelled?: boolean;
+  /** Set when the open document was kept and only the added file failed. */
+  operation?: "merge";
   code: VellumErrorCode;
 }
 
@@ -104,4 +106,28 @@ export function formatLoadErrorNotice(
   if (failure.empty) reason = ui.emptyFile;
   if (failure.cancelled) reason = ui.fileReadCancelled;
   return `${failure.name} — ${reason}`;
+}
+
+export function formatLoadErrorTitle(locale: VellumLocale, failure: LoadFailure | null): string {
+  const ui = getMessages(locale).ui;
+  return (failure?.operation === "merge" && ui.mergeFileFailed) || ui.openFileFailed;
+}
+
+/** The parts of the failure banner. */
+export interface LoadErrorText {
+  loadErrorNotice: string | null;
+  loadErrorTitle: string;
+}
+
+export type LoadErrorProps = Partial<LoadErrorText>;
+
+/** Recomputed when the locale changes. */
+export function describeLoadError(
+  locale: VellumLocale,
+  failure: LoadFailure | null,
+): LoadErrorText {
+  return {
+    loadErrorNotice: formatLoadErrorNotice(locale, failure),
+    loadErrorTitle: formatLoadErrorTitle(locale, failure),
+  };
 }
