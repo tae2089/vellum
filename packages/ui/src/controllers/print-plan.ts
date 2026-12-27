@@ -1,0 +1,163 @@
+import { type PageInfo, type Rotation, VellumError } from "@vellum/core";
+import { formatMegapixels, formatPrintTemplate, getPrintMessages } from "./print-messages.js";
+import {
+  estimatePrintPixelUsage,
+  type PrintPixelEstimate,
+  resolvePrintPixelBudget,
+  selectPagesWithinBudget,
+} from "./print-pixel-budget.js";
+import type { RenderPlan } from "./print-renderer.js";
+import type { PrintBudgetDecision, PrintDocumentOptions } from "./print-types.js";
+
+export function resolvePrintPageIndices(
+  pageCount: number,
+  selectedPages?: readonly number[],
+): number[] {
+  if (selectedPages === undefined) {
+    return Array.from({ length: pageCount }, (_, i) => i);
+  }
+  if (selectedPages.length === 0) {
+    throw new Error("Print page selection cannot be empty.");
+  }
+  for (const idx of selectedPages) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= pageCount) {
+      throw new Error(`Invalid print page index: ${idx} (valid range: 0..${pageCount - 1}).`);
+    }
+  }
+  return [...selectedPages];
+}
+
+function resolveRangePlan(
+  pages: readonly PageInfo[] | undefined,
+  pageCount: number,
+  pageIndices: number[],
+  requestedScale: number,
+  rotation: Rotation,
+  budget: ReturnType<typeof resolvePrintPixelBudget>,
+  decision: PrintBudgetDecision | undefined,
+): RenderPlan {
+  const nextPages = resolvePrintPageIndices(pageCount, decision?.pageIndices ?? pageIndices);
+  const nextScale =
+    decision?.scale && decision.scale > 0
+      ? Math.min(decision.scale, requestedScale)
+      : requestedScale;
+  const rangeEstimate = estimatePrintPixelUsage(
+    pages,
+    pageCount,
+    nextPages,
+    nextScale,
+    rotation,
+    budget,
+  );
+  if (!rangeEstimate.exceedsBudget) {
+    return { pageIndices: nextPages, appliedScale: nextScale, partialReason: "page-range" };
+  }
+  const safeScale = rangeEstimate.canFitByDownscale
+    ? rangeEstimate.recommendedScale
+    : budget.minScale;
+  const capped = selectPagesWithinBudget(pages, nextPages, safeScale, rotation, budget);
+  return {
+    pageIndices: capped,
+    appliedScale: safeScale,
+    partialReason: capped.length < nextPages.length ? "pixel-budget" : "page-range",
+  };
+}
+
+function resolveDownscalePlan(
+  pages: readonly PageInfo[] | undefined,
+  pageCount: number,
+  pageIndices: number[],
+  requestedScale: number,
+  rotation: Rotation,
+  budget: ReturnType<typeof resolvePrintPixelBudget>,
+  estimate: PrintPixelEstimate,
+  decision: PrintBudgetDecision | undefined,
+): RenderPlan {
+  const targetScale =
+    decision?.scale && decision.scale > 0 && decision.scale <= requestedScale
+      ? decision.scale
+      : estimate.recommendedScale;
+  const check = estimatePrintPixelUsage(
+    pages,
+    pageCount,
+    pageIndices,
+    targetScale,
+    rotation,
+    budget,
+  );
+  if (!check.exceedsBudget) {
+    return {
+      pageIndices,
+      appliedScale: targetScale,
+      partialReason: pageIndices.length < pageCount ? "page-range" : null,
+    };
+  }
+  const safeScale = Math.max(budget.minScale, targetScale);
+  const capped = selectPagesWithinBudget(pages, pageIndices, safeScale, rotation, budget);
+  return {
+    pageIndices: capped,
+    appliedScale: safeScale,
+    partialReason: capped.length < pageCount ? "pixel-budget" : null,
+  };
+}
+
+export function resolveBudgetPlan(
+  pages: readonly PageInfo[] | undefined,
+  pageCount: number,
+  pageIndices: number[],
+  requestedScale: number,
+  rotation: Rotation,
+  estimate: PrintPixelEstimate,
+  decision: PrintBudgetDecision | undefined,
+  options?: PrintDocumentOptions,
+): RenderPlan | null {
+  const budget = resolvePrintPixelBudget(options?.pixelBudget);
+  const mode = decision?.strategy ?? options?.budgetOverflowMode ?? "downscale";
+  if (mode === "cancel") return null;
+
+  if (mode === "error") {
+    const msg = getPrintMessages(options?.locale);
+    throw new VellumError(
+      "RENDER_FAILED",
+      formatPrintTemplate(msg.budgetExceededError, {
+        estimated: formatMegapixels(estimate.estimatedTotalPixels),
+        limit: formatMegapixels(estimate.maxTotalPixels),
+      }),
+      {
+        details: {
+          estimatedPixels: estimate.estimatedTotalPixels,
+          maxTotalPixels: estimate.maxTotalPixels,
+        },
+      },
+    );
+  }
+  if (mode === "range") {
+    return resolveRangePlan(
+      pages,
+      pageCount,
+      pageIndices,
+      requestedScale,
+      rotation,
+      budget,
+      decision,
+    );
+  }
+  if (mode === "cap-pages") {
+    const capped = selectPagesWithinBudget(pages, pageIndices, requestedScale, rotation, budget);
+    return {
+      pageIndices: capped,
+      appliedScale: requestedScale,
+      partialReason: capped.length < pageCount ? "pixel-budget" : null,
+    };
+  }
+  return resolveDownscalePlan(
+    pages,
+    pageCount,
+    pageIndices,
+    requestedScale,
+    rotation,
+    budget,
+    estimate,
+    decision,
+  );
+}

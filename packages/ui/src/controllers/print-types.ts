@@ -1,0 +1,61 @@
+import type { Rotation, VellumLocale } from "@vellum/core";
+import type { PrintPixelBudgetOptions, PrintPixelEstimate } from "./print-pixel-budget.js";
+
+export type PrintPartialReason = "page-range" | "pixel-budget" | null;
+export type PrintResultStatus =
+  "printed" | "cancelled" | "budget-exceeded" | "aborted-doc-changed" | "empty";
+
+export interface PrintBudgetDecision {
+  strategy: "downscale" | "range" | "cap-pages" | "cancel";
+  scale?: number;
+  pageIndices?: readonly number[];
+}
+
+export interface PrintProgressEvent {
+  renderedPages: number;
+  totalPages: number;
+  currentPageIndex: number;
+  accumulatedPixels: number;
+  maxTotalPixels: number;
+}
+
+export interface PrintResult {
+  status: PrintResultStatus;
+  printedPages: number;
+  requestedPages: number;
+  documentPageCount: number;
+  isPartial: boolean;
+  partialReason: PrintPartialReason;
+  requestedScale: number;
+  appliedScale: number;
+  scaleReduced: boolean;
+  totalPixels: number;
+  maxTotalPixels: number;
+  releasedAssets: number;
+  pageRangeSummary: string;
+}
+
+export interface PrintDocumentOptions {
+  /** Use a localized title only for the temporary print document. */
+  genericPrintTitle?: boolean;
+  locale?: VellumLocale;
+  scale?: number;
+  rotation?: Rotation;
+  includeAnnotations?: boolean;
+  /** Optional 0-based page indices to render and print in the given order (#934). */
+  pageIndices?: readonly number[];
+  /** Optional total / per-page pixel budget guard (#1534). */
+  pixelBudget?: PrintPixelBudgetOptions;
+  /** Fallback strategy when pixels exceed the budget without `onBudgetExceeded`. */
+  budgetOverflowMode?: "downscale" | "cap-pages" | "error";
+  /** Interactive hook letting callers pick downscale, page range, or cancel. */
+  onBudgetExceeded?: (
+    estimate: PrintPixelEstimate,
+  ) => PrintBudgetDecision | Promise<PrintBudgetDecision>;
+  /** AbortSignal to cancel print preparation or rendering immediately (#1534). */
+  signal?: AbortSignal;
+  onProgress?: (progress: PrintProgressEvent) => void;
+  onPartialPrint?: (result: PrintResult) => void;
+  onResult?: (result: PrintResult) => void;
+  onAssetsReleased?: (releasedCount: number) => void;
+}

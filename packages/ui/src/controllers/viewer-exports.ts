@@ -16,6 +16,7 @@ import {
   hasActiveReviewFilters,
 } from "./annotation-filter.js";
 import { dispatchOperationError } from "./load-failure.js";
+import { runInteractivePrint } from "./print-interactive.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
 export type ExportActions = Pick<
@@ -41,6 +42,7 @@ function canExport(host: VellumViewerElement, action: PendingRedactionExportKind
 /** Only interactive exports prompt. Programmatic and internal workspace saves stay headless. */
 export class ViewerExports implements ReactiveController {
   private pending?: { controller: AbortController; current: () => boolean };
+  private printAbort?: { controller: AbortController; epoch: number };
 
   constructor(private readonly host: VellumViewerElement) {
     host.addController(this);
@@ -48,10 +50,14 @@ export class ViewerExports implements ReactiveController {
 
   hostDisconnected() {
     this.pending?.controller.abort();
+    this.printAbort?.controller.abort();
   }
 
   hostUpdate() {
     if (this.pending && !this.pending.current()) this.pending.controller.abort();
+    if (this.printAbort && this.host.getLoadEpoch() !== this.printAbort.epoch) {
+      this.printAbort.controller.abort();
+    }
   }
 
   actions(props: ViewerShellProps): ExportActions {
@@ -75,7 +81,24 @@ export class ViewerExports implements ReactiveController {
       },
       onFlattenPdf: (b) => run("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
       onPrint: (b) =>
-        run("print", b, (_, generic) => props.onPrint(b, generic || this.host.genericPrintTitle)),
+        run("print", b, (_, generic) => {
+          const useGeneric = generic || this.host.genericPrintTitle;
+          if (!this.host.shadowRoot) return props.onPrint(b, useGeneric);
+          this.printAbort?.controller.abort();
+          const controller = new AbortController();
+          const epoch = this.host.getLoadEpoch();
+          this.printAbort = { controller, epoch };
+          void runInteractivePrint(this.host, {
+            rotation: props.viewerState.rotation,
+            genericPrintTitle: useGeneric,
+            trigger: b,
+            signal: controller.signal,
+          })
+            .catch((error) => dispatchOperationError(this.host, error))
+            .finally(() => {
+              if (this.printAbort?.controller === controller) this.printAbort = undefined;
+            });
+        }),
       onExtractPage: (page, b) =>
         run("extract", b, (_, generic) => props.onExtractPage(page, b, generic)),
       onExportXfdf: (b) => run("xfdf", b, () => props.onExportXfdf(b)),
