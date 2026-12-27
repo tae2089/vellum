@@ -174,7 +174,7 @@ export async function applyWorkbookSheetExtras(
 ): Promise<void> {
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
-  applyConditionalRuleDetails(sheet, warnings);
+  applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetIdx, sheetXml, sheet);

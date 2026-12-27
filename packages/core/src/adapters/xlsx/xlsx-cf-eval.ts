@@ -6,13 +6,14 @@ import {
   XLSX_CF_FORMULA_TRUNCATED_WARNING,
 } from "./xlsx-cf-formula.js";
 import { applyScaleOrBar } from "./xlsx-cf-scale.js";
+import type { XlsxDataBar } from "./xlsx-data-bar.js";
 import { parseCellRef } from "./xlsx-parser.js";
 import type { XlsxCell, XlsxDxfStyle, XlsxSheet } from "./xlsx-types.js";
 
 export interface XlsxConditionalStyle extends Omit<XlsxDxfStyle, "fill" | "color"> {
   bgColor?: string;
   textColor?: string;
-  dataBar?: { ratio: number; color: string };
+  dataBar?: XlsxDataBar;
 }
 
 interface SqrefRect {
@@ -311,7 +312,7 @@ function applyScaleOrBarRule(
   stopped: Set<string>,
 ): void {
   const nums = collectNumericRuleTargets(sheet, rule.sqref, stopped);
-  if (nums.length > 0) applyScaleOrBar(rule, nums, map);
+  if (nums.length > 0) applyScaleOrBar(sheet, rule, nums, map);
 }
 
 /**
