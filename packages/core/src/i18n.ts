@@ -2,13 +2,14 @@ import type { VellumErrorCode } from "./errors.js";
 import { enMessages } from "./i18n-en.js";
 import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
 import { koMessages } from "./i18n-ko.js";
+import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
 export { enMessages } from "./i18n-en.js";
 export { koMessages } from "./i18n-ko.js";
 
 export type VellumLocale = "ko" | "en";
 
-export interface VellumUiMessages extends FormBuilderUiMessages {
+export interface VellumUiMessages extends FormBuilderUiMessages, SignerWorkflowUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;
@@ -203,8 +204,6 @@ export interface VellumUiMessages extends FormBuilderUiMessages {
   zoomOut: string;
   viewModeLabel: string;
   documentToolbar: string;
-  signerNotConfigured: string;
-  noSignerWorkflow: string;
   /** Map canonical SDK warnings to localized display text. */
   documentWarningMessages?: Readonly<Record<string, string>>;
   documentWarningsTitle: string;

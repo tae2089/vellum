@@ -32,6 +32,34 @@ function defaultFieldValue(signer: SignerRole, type: SignatureFieldType): string
   return signer.name;
 }
 
+function fieldTypeLabel(messages: VellumUiMessages, type: SignatureFieldType): string {
+  if (type === "initial") return messages.signerFieldTypeInitial;
+  if (type === "date") return messages.signerFieldTypeDate;
+  return messages.signerFieldTypeSignature;
+}
+
+function fieldActionLabel(messages: VellumUiMessages, type: SignatureFieldType): string {
+  if (type === "initial") return messages.signerFieldActionInitial;
+  if (type === "date") return messages.signerFieldActionDate;
+  return messages.signerFieldActionSignature;
+}
+
+function signerStatusLabel(messages: VellumUiMessages, status: "done" | "active" | "waiting") {
+  if (status === "done") return messages.signerStatusCompleted;
+  if (status === "active") return messages.signerStatusActive;
+  return messages.signerStatusWaiting;
+}
+
+/**
+ * Multi-signer workflow panel.
+ *
+ * Event targeting contract (#1227): `vellum-signer-field-complete` and
+ * `vellum-signer-field-error` are emitted ONLY while the initiating controller
+ * binding (instance and switch epoch) remains active on this panel. Switching
+ * `controller` clears pending button state and error banners, ignores stale
+ * async completions/cancellations/failures, and resets cleanly when a previous
+ * controller is reattached.
+ */
 export class VellumSignerWorkflowPanelElement extends LitElement {
   static properties = {
     controller: { attribute: false },
@@ -145,6 +173,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   `;
 
   private _controller: SignerWorkflowController | null = null;
+  private controllerEpoch = 0;
   private unsubscribe: (() => void) | null = null;
   pkcs7Hook?: Pkcs7SignerHook;
   documentBytes?: Uint8Array;
@@ -159,9 +188,18 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   }
 
   set controller(next: SignerWorkflowController | null) {
+    if (this._controller === next) {
+      if (this._controller && !this.unsubscribe && this.isConnected) {
+        this.subscribeToController();
+      }
+      return;
+    }
+    this.controllerEpoch += 1;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this._controller = next;
+    this.pendingFieldIds = [];
+    this.errorMessage = null;
     this.subscribeToController();
   }
 
@@ -191,18 +229,26 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   }
 
   async completeField(signer: SignerRole, field: SignerField): Promise<void> {
-    if (!this._controller || this.pendingFieldIds.includes(field.id)) {
+    const targetController = this._controller;
+    if (!targetController || this.pendingFieldIds.includes(field.id)) {
       return;
     }
+    const epoch = this.controllerEpoch;
+    const isCurrent = () => epoch === this.controllerEpoch && this._controller === targetController;
+    const pkcs7Hook = this.pkcs7Hook;
+    const getDocumentBytes = this.getDocumentBytes;
+    const documentBytes = this.documentBytes;
     this.errorMessage = null;
     this.pendingFieldIds = [...this.pendingFieldIds, field.id];
     try {
       const value = defaultFieldValue(signer, field.type);
-      const docBytes = this.getDocumentBytes ? await this.getDocumentBytes() : this.documentBytes;
-      const updated = await this._controller.completeField(field.id, value, {
-        pkcs7Hook: this.pkcs7Hook,
+      const docBytes = getDocumentBytes ? await getDocumentBytes() : documentBytes;
+      if (!isCurrent()) return;
+      const updated = await targetController.completeField(field.id, value, {
+        pkcs7Hook,
         documentBytes: docBytes,
       });
+      if (!isCurrent()) return;
       this.dispatchEvent(
         new CustomEvent<SignerField>("vellum-signer-field-complete", {
           detail: updated,
@@ -211,6 +257,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
         }),
       );
     } catch (err) {
+      if (!isCurrent()) return;
       const message = err instanceof Error ? err.message : String(err);
       this.errorMessage = message;
       this.dispatchEvent(
@@ -221,23 +268,27 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
         }),
       );
     } finally {
-      this.pendingFieldIds = this.pendingFieldIds.filter((id) => id !== field.id);
+      if (isCurrent()) {
+        this.pendingFieldIds = this.pendingFieldIds.filter((id) => id !== field.id);
+      }
     }
   }
 
   private renderField(signer: SignerRole, field: SignerField, canAct: boolean): TemplateResult {
+    const m = this.messages;
     const done = Boolean(field.signedAt);
     const pending = this.pendingFieldIds.includes(field.id);
+    const pageLabel = m.signerFieldPage.replace("{page}", String(field.pageIndex + 1));
     return html`
       <div class="field-row" data-field-id=${field.id} data-field-type=${field.type}>
         <span>
-          <strong>${field.type.toUpperCase()}</strong>
+          <strong>${fieldTypeLabel(m, field.type)}</strong>
           ${field.label ? ` · ${field.label}` : ""}
-          (p.${field.pageIndex + 1})
+          (${pageLabel})
         </span>
         ${
           done
-            ? html`<span class="badge done">${field.value ?? "Signed"}</span>`
+            ? html`<span class="badge done">${field.value ?? m.signerFieldSigned}</span>`
             : html`
               <button
                 type="button"
@@ -246,7 +297,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
                 ?disabled=${!canAct || pending}
                 @click=${() => void this.completeField(signer, field)}
               >
-                ${pending ? "Signing..." : `Sign ${field.type}`}
+                ${pending ? m.signerFieldSigning : fieldActionLabel(m, field.type)}
               </button>
             `
         }
@@ -255,17 +306,21 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
   }
 
   protected render(): TemplateResult {
+    const m = this.messages;
     const snap = this.snapshot;
     if (!snap) {
-      return html`<div class="panel">${this.messages.noSignerWorkflow}</div>`;
+      return html`<div class="panel">${m.noSignerWorkflow}</div>`;
     }
+    const modeLabel = snap.sequential ? m.signerWorkflowSequential : m.signerWorkflowParallel;
+    const title = m.signerWorkflowTitle.replace("{mode}", modeLabel);
+    const progress = m.signerWorkflowProgress
+      .replace("{completed}", String(snap.completedCount))
+      .replace("{required}", String(snap.requiredCount));
     return html`
-      <section class="panel" aria-label="Multi-Signer Workflow">
+      <section class="panel" aria-label=${m.signerWorkflowAriaLabel}>
         <div class="header">
-          <span>Signing Workflow (${snap.sequential ? "Sequential" : "Parallel"})</span>
-          <span class="progress" data-testid="signer-progress">
-            ${snap.completedCount}/${snap.requiredCount} completed
-          </span>
+          <span>${title}</span>
+          <span class="progress" data-testid="signer-progress">${progress}</span>
         </div>
         ${
           this.errorMessage
@@ -289,9 +344,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
             <div class="signer-card" data-signer-id=${signer.id} data-status=${status}>
               <div class="signer-row">
                 <span>#${signer.order} ${signer.name}</span>
-                <span class="badge ${status}">
-                  ${status === "done" ? "Completed" : status === "active" ? "Your Turn" : "Waiting"}
-                </span>
+                <span class="badge ${status}">${signerStatusLabel(m, status)}</span>
               </div>
               ${fields.map((field) => this.renderField(signer, field, canAct))}
               ${
@@ -303,7 +356,7 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
                         data-action="skip-optional"
                         @click=${() => this.controller?.skipOptionalFields(signer.id)}
                       >
-                        Skip Optional
+                        ${m.signerSkipOptional}
                       </button>
                     `
                   : nothing

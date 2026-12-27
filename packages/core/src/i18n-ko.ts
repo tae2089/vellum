@@ -1,6 +1,7 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 import { formBuilderKoUi } from "./i18n-form-builder.js";
+import { signerWorkflowKoUi } from "./i18n-signer-workflow.js";
 
 const regexLimitExceeded =
   "정규식 검색이 안전 한도를 초과했습니다. 검색식을 단순화한 후 다시 시도하세요.";
@@ -269,8 +270,6 @@ export const koMessages: VellumMessages = {
     zoomOut: "축소",
     viewModeLabel: "보기 모드",
     documentToolbar: "문서 도구 모음",
-    signerNotConfigured: "이 뷰어에서는 서명 워크플로가 설정되지 않았습니다.",
-    noSignerWorkflow: "설정된 서명 워크플로가 없습니다.",
     documentWarningMessages: {
       [documentWarnings.omittedPageLinks]:
         "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
@@ -395,5 +394,6 @@ export const koMessages: VellumMessages = {
       "위치와 크기에 유효한 숫자를 입력해 주세요. 너비와 높이는 0보다 커야 합니다.",
     contentEditApplyImage: "이미지 적용",
     ...formBuilderKoUi,
+    ...signerWorkflowKoUi,
   },
 };
