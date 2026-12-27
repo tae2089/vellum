@@ -19,6 +19,7 @@ export interface LayoutLine {
   runs: PositionedRun[];
   listMarker?: string;
   listMarkerOffset?: number;
+  lineNumber?: number;
   /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
   joinBefore?: "\n" | " " | "";
   /** True when this line belongs to a repeated `w:tblHeader` row (excluded from search/copy, #1219). */
