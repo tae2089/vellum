@@ -1,3 +1,5 @@
+import { decodeXmlNumericEntity } from "./xml-entities.js";
+
 export interface TextRun {
   text: string;
   bold?: boolean;
@@ -25,16 +27,14 @@ const NAMED_ENTITIES: Record<string, string> = {
   hellip: "...",
 };
 
-/** Decodes named and numeric HTML character entities (#802). */
+/** Decodes named HTML entities and numeric character references via the shared XML validator (#802, #990, #1333). */
 export function decodeHtmlEntities(input: string): string {
   return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
     if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const cp = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return decodeXmlNumericEntity(Number.parseInt(entity.slice(2), 16));
     }
     if (entity.startsWith("#")) {
-      const cp = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return decodeXmlNumericEntity(Number.parseInt(entity.slice(1), 10));
     }
     return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
   });
