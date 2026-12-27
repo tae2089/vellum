@@ -2,6 +2,8 @@ import {
   type Annotation,
   type AnnotationPoint,
   canEditAnnotation,
+  layoutFreeText,
+  type PageInfo,
   type Rotation,
   type VellumEngine,
 } from "@vellum/core";
@@ -20,11 +22,23 @@ export function annotationText(mark: Annotation) {
   if (kind.type === "freeText") return kind.text;
 }
 
-function withText(mark: Annotation, text: string) {
+function withText(mark: Annotation, text: string, page?: PageInfo) {
   if (!text.trim() || text === annotationText(mark)) return mark;
   const kind = mark.kind;
   if (kind.type === "note") return { ...mark, kind: { ...kind, contents: text } };
-  if (kind.type === "freeText") return { ...mark, kind: { ...kind, text } };
+  if (kind.type === "freeText" && page && page.height > 0) {
+    const { rect } = mark;
+    const layout = layoutFreeText(text, rect.width * page.width, kind.fontSize);
+    const needed =
+      Math.ceil(layout.lineHeight * layout.lines.length + 2 * layout.insetY) / page.height;
+    if (needed > 1) return mark;
+    const height = Math.max(rect.height, needed);
+    return {
+      ...mark,
+      rect: { ...rect, height, y: Math.min(rect.y, 1 - height) },
+      kind: { ...kind, text },
+    };
+  }
   return mark;
 }
 
@@ -98,7 +112,9 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
     movable,
     setText(mark: Annotation, text: string) {
       return submit(mark, (current) =>
-        annotationText(mark) === annotationText(current) ? withText(current, text) : current,
+        annotationText(mark) === annotationText(current)
+          ? withText(current, text, document?.pages[current.pageIndex])
+          : current,
       );
     },
     move(mark: Annotation, delta: AnnotationPoint, rotation: Rotation) {
