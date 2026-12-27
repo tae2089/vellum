@@ -59,7 +59,7 @@ function drawStyledLine(
           : baselineY) - (style.positionPt ?? 0);
     ctx.font = formatCanvasFont(style, fontOptions);
     drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
-    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink));
+    drawRunDecoration(ctx, rx, ry, run.width, style, Boolean(run.hyperlink), run.text);
   }
   ctx.restore();
 }

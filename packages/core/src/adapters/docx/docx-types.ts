@@ -24,6 +24,9 @@ export interface DocxRunStyle {
   underlineColor?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   shading?: string;
   charSpacingPt?: number;
   charScalePct?: number;
@@ -241,6 +244,9 @@ export interface DocxStyleDef {
   shading?: string;
   emphasisMark?: string;
   outline?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+  shadow?: boolean;
   charSpacingPt?: number;
   charScalePct?: number;
   positionPt?: number;
