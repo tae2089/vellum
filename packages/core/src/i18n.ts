@@ -6,7 +6,7 @@ import {
   hwpEncryptionEnUi,
   hwpEncryptionKoUi,
 } from "./i18n-hwp-encryption.js";
-import { type ImageUiMessages, imageEnUi, imageKoUi } from "./i18n-image.js";
+import { type ImageUiMessages, imageEnUi, imageKoUi, imageKoWarnings } from "./i18n-image.js";
 import { koMessages as baseKoMessages } from "./i18n-ko.js";
 import {
   type MeasurementUiMessages,
@@ -24,7 +24,16 @@ export const enMessages: VellumMessages = {
 };
 export const koMessages: VellumMessages = {
   ...baseKoMessages,
-  ui: { ...baseKoMessages.ui, ...hwpEncryptionKoUi, ...imageKoUi, ...measurementKoUi },
+  ui: {
+    ...baseKoMessages.ui,
+    ...hwpEncryptionKoUi,
+    ...imageKoUi,
+    ...measurementKoUi,
+    documentWarningMessages: {
+      ...baseKoMessages.ui.documentWarningMessages,
+      ...imageKoWarnings,
+    },
+  },
 };
 
 export type VellumLocale = "ko" | "en";

@@ -2,7 +2,6 @@ import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
 import { koReview } from "./i18n-annotation.js";
 import { formBuilderKoUi } from "./i18n-form-builder.js";
-import { imageKoWarnings } from "./i18n-image.js";
 import { signerWorkflowKoUi } from "./i18n-signer-workflow.js";
 
 const regexLimitExceeded =
@@ -285,7 +284,6 @@ export const koMessages: VellumMessages = {
       [documentWarnings.emailDepth]: "이메일의 중첩 단계가 한도를 넘어 일부 내용을 건너뛰었습니다.",
       [documentWarnings.emailIncomplete]:
         "이메일의 구분선이 누락되어 일부 내용이나 첨부 파일이 빠졌을 수 있습니다.",
-      ...imageKoWarnings,
       [documentWarnings.tiffTiles]: "일부 TIFF 타일이 누락되었거나 불완전합니다.",
       [documentWarnings.tiffPages]: "TIFF 페이지 목록이 불완전해 일부 페이지가 누락될 수 있습니다.",
       [documentWarnings.tiffJpeg]: "일부 TIFF 페이지가 지원하지 않는 JPEG 압축을 사용합니다.",
