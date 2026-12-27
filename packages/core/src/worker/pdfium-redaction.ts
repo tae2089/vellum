@@ -2,27 +2,42 @@ import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annota
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
-import { assertNoTextRemainsInBoxes, redactFormObject } from "./pdfium-redaction-form.js";
 import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
+import { redactPageObjects } from "./pdfium-redaction-page.js";
 import {
-  type PartialRedactPdfiumModule,
+  createWorkBudget,
+  type PageTextWorkBudget,
   pageUsesType3Font,
   redactType3PageViaRaster,
-  tryPartialObjectRedaction,
 } from "./pdfium-redaction-partial.js";
-import { isSimpleStructuralPath, redactPathObject } from "./pdfium-redaction-path.js";
 import {
   countUnredactedChars,
   padDegenerateBox,
   pageObjectsUseType3Font,
 } from "./pdfium-redaction-type3.js";
+import {
+  assertNoTextRemainsInBoxes,
+  canVerifySavedBytes,
+  countUnredactedGraphics,
+  type SavedPageRedactionExpectation,
+  verifySavedRedaction,
+} from "./pdfium-redaction-verify.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_FILLMODE_WINDING = 2;
-const FPDF_PAGEOBJ_PATH = 2;
-const FPDF_PAGEOBJ_FORM = 5;
 const DEVICE_COORD_SCALE = 10000;
+
+export interface RedactionApplyOptions {
+  /** Override maximum deterministic work items for partial text redaction (#1722). */
+  maxWorkItems?: number;
+  /** Optional shared budget collector to inspect reads, invalidations, and work items (#1722). */
+  budget?: PageTextWorkBudget;
+  /** Force saved-bytes re-verification even when testing API availability (#1336). */
+  verifySaved?: boolean;
+  /** Optional password used when re-opening saved encrypted PDF bytes for verification (#1336). */
+  password?: string;
+}
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface ExtendedPdfiumModule extends PdfiumModule {
@@ -152,105 +167,16 @@ function groupByPage(regions: RedactionRegion[]): Map<number, AnnotationRect[]> 
   return grouped;
 }
 
-function readObjectBox(pdfium: PdfiumModule, obj: number, boundsPtr: number): PdfBox | null {
-  const hasBounds = pdfium._FPDFPageObj_GetBounds(
-    obj,
-    boundsPtr,
-    boundsPtr + 4,
-    boundsPtr + 8,
-    boundsPtr + 12,
-  );
-  if (!hasBounds) return null;
-  const base = boundsPtr >> 2;
-  return {
-    left: pdfium.HEAPF32[base],
-    bottom: pdfium.HEAPF32[base + 1],
-    right: pdfium.HEAPF32[base + 2],
-    top: pdfium.HEAPF32[base + 3],
-  };
-}
-
-function redactSingleObject(
-  pdfium: PartialRedactPdfiumModule,
-  docHandle: number,
-  page: number,
-  textPage: number,
-  obj: number,
-  objIndex: number,
-  canInspectType: boolean,
-  boxes: PdfBox[],
-  boundsPtr: number,
-): { removed: number; widened: boolean } {
-  const objType = canInspectType ? pdfium._FPDFPageObj_GetType(obj) : 0;
-  if (objType === FPDF_PAGEOBJ_FORM) {
-    const formRes = redactFormObject(pdfium, page, obj, boxes, boundsPtr, objIndex, textPage);
-    if (formRes.handled) return { removed: formRes.removed, widened: false };
-  }
-  const objBox = readObjectBox(pdfium, obj, boundsPtr);
-  if (!objBox || !boxes.some((target) => pdfBoxesIntersect(objBox, target))) {
-    return { removed: 0, widened: false };
-  }
-  const outcome =
-    objType === FPDF_PAGEOBJ_PATH
-      ? isSimpleStructuralPath(pdfium, obj, objBox, boxes)
-        ? "untouched"
-        : redactPathObject(pdfium, page, obj, boxes)
-      : tryPartialObjectRedaction(pdfium, objType, textPage, obj, objBox, boxes, docHandle, page);
-  if (outcome === "redacted") return { removed: 1, widened: false };
-  if (outcome === "untouched") return { removed: 0, widened: false };
-  if (pdfium._FPDFPage_RemoveObject(page, obj)) {
-    pdfium._FPDFPageObj_Destroy(obj);
-    return { removed: 1, widened: true };
-  }
-  return { removed: 0, widened: false };
-}
-
-function redactPageObjects(
-  pdfium: PartialRedactPdfiumModule,
-  docHandle: number,
-  page: number,
-  boxes: PdfBox[],
-  boundsPtr: number,
-): { removed: number; widenedCount: number } {
-  const canInspectType = typeof pdfium._FPDFPageObj_GetType === "function";
-  const textPage =
-    typeof pdfium._FPDFText_LoadPage === "function" ? pdfium._FPDFText_LoadPage(page) : 0;
-  const objCount = pdfium._FPDFPage_CountObjects(page);
-  let removed = 0;
-  let widenedCount = 0;
-  try {
-    for (let i = objCount - 1; i >= 0; i--) {
-      const obj = pdfium._FPDFPage_GetObject(page, i);
-      if (!obj) continue;
-      const res = redactSingleObject(
-        pdfium,
-        docHandle,
-        page,
-        textPage,
-        obj,
-        i,
-        canInspectType,
-        boxes,
-        boundsPtr,
-      );
-      removed += res.removed;
-      if (res.widened) widenedCount += 1;
-    }
-  } finally {
-    if (textPage) pdfium._FPDFText_ClosePage(textPage);
-  }
-  return { removed, widenedCount };
-}
-
 function redactSinglePage(
   pdfium: ExtendedPdfiumModule,
   docHandle: number,
   pageInfo: PageInfo,
   rects: AnnotationRect[],
+  budget: PageTextWorkBudget,
   redactedFieldNames?: Set<string>,
   useType3Raster = false,
   redactedTokens?: Set<string>,
-): { removed: number; widenedCount: number } {
+): { removed: number; widenedCount: number; expectation: SavedPageRedactionExpectation } {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
     throw new VellumError(
@@ -276,12 +202,15 @@ function redactSinglePage(
     }
     const effectiveType3 = useType3Raster || pageObjectsUseType3Font(pdfium, page);
     const preUnredacted = effectiveType3 ? 0 : countUnredactedChars(pdfium, page, boxes);
+    const preOutsideGraphics = effectiveType3
+      ? 0
+      : countUnredactedGraphics(pdfium, page, boxes, pageInfo.pageIndex);
     const objRes = effectiveType3
       ? {
           removed: redactType3PageViaRaster(pdfium, docHandle, page, pageInfo, boxes),
           widenedCount: 0,
         }
-      : redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr);
+      : redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr, budget);
     const removedAnnots = redactPageAnnotations(
       pdfium,
       docHandle,
@@ -312,7 +241,8 @@ function redactSinglePage(
       );
     }
     assertNoTextRemainsInBoxes(pdfium, page, boxes, pageInfo.pageIndex);
-    if (!effectiveType3 && objRes.widenedCount === 0 && preUnredacted > 0) {
+    const strictPreservation = !effectiveType3 && objRes.widenedCount === 0;
+    if (strictPreservation && preUnredacted > 0) {
       const postUnredacted = countUnredactedChars(pdfium, page, boxes);
       if (postUnredacted < preUnredacted) {
         throw new VellumError(
@@ -322,7 +252,17 @@ function redactSinglePage(
         );
       }
     }
-    return { removed: objRes.removed + removedAnnots, widenedCount: objRes.widenedCount };
+    return {
+      removed: objRes.removed + removedAnnots,
+      widenedCount: objRes.widenedCount,
+      expectation: {
+        pageIndex: pageInfo.pageIndex,
+        boxes,
+        preOutsideChars: preUnredacted,
+        preOutsideGraphics,
+        strictPreservation,
+      },
+    };
   } finally {
     pdfium._free(boundsPtr);
     pdfium._FPDF_ClosePage(page);
@@ -337,17 +277,20 @@ export function applyPdfRedactions(
   redactedFieldNames?: Set<string>,
   docBytes?: Uint8Array,
   redactedTokens?: Set<string>,
+  options?: RedactionApplyOptions,
 ): RedactionResult {
   if (regions.length === 0) {
     return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
   }
 
+  const budget = options?.budget ?? createWorkBudget(options?.maxWorkItems);
   const grouped = groupByPage(regions);
   let pagesModified = 0;
   let removedObjects = 0;
   let appliedRegions = 0;
   const rasterizedPages: number[] = [];
   const warnings: string[] = [];
+  const expectations: SavedPageRedactionExpectation[] = [];
 
   for (const [pageIndex, rects] of grouped.entries()) {
     const pageInfo = pages[pageIndex];
@@ -362,11 +305,13 @@ export function applyPdfRedactions(
       docHandle,
       pageInfo,
       rects,
+      budget,
       redactedFieldNames,
       useType3Raster,
       redactedTokens,
     );
     removedObjects += res.removed;
+    expectations.push(res.expectation);
     if (useType3Raster) {
       rasterizedPages.push(pageIndex);
       warnings.push(
@@ -380,6 +325,11 @@ export function applyPdfRedactions(
     }
     pagesModified++;
     appliedRegions += rects.length;
+  }
+
+  // Re-verify against saved PDF bytes whenever PDFium save/reopen APIs exist (or explicitly requested) (#1336).
+  if (pagesModified > 0 && (options?.verifySaved ?? canVerifySavedBytes(pdfium))) {
+    verifySavedRedaction(pdfium, docHandle, expectations, { password: options?.password });
   }
 
   return {
