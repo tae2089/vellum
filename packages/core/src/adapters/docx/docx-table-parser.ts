@@ -26,7 +26,13 @@ import type {
   DocxTableStyleDef,
   DocxTableStyleRegion,
 } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks, normalizeHexColor, parseAlign } from "./docx-xml.js";
+import {
+  getXmlAttr,
+  matchTagBlocks,
+  normalizeHexColor,
+  parseAlign,
+  resolveToggle,
+} from "./docx-xml.js";
 
 function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
   return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
@@ -86,6 +92,15 @@ function parseTwipsAttrOpt(header: string, attr: string): number | undefined {
   if (raw === null) return undefined;
   const num = Number.parseInt(raw, 10);
   return Number.isFinite(num) ? num / 20 : undefined;
+}
+
+// OOXML uses fiftieths of a percent, or explicit percentages in strict documents.
+function tableWidthRatio(tblPr: string) {
+  const width = matchTagBlocks(tblPr, "w:tblW")[0];
+  if (!width || getXmlAttr(width.header, "w:type") !== "pct") return;
+  const raw = getXmlAttr(width.header, "w:w")?.trim() ?? "";
+  const ratio = raw.endsWith("%") ? Number(raw.slice(0, -1)) / 100 : Number(raw) / 5000;
+  return Number.isFinite(ratio) && ratio > 0 ? Math.min(1, ratio) : undefined;
 }
 
 function parseTableIndentPt(tblPr: string): number | undefined {
@@ -362,6 +377,8 @@ export function parseDocxTable(
   const tblBorders = rawToDocxTableBorders(rawTblBorders);
   return {
     kind: "table",
+    widthRatio: tableWidthRatio(tblPr),
+    bidiVisual: resolveToggle(tblPr, "w:bidiVisual"),
     colWidths,
     rows,
     ...(styleId ? { styleId } : {}),
