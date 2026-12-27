@@ -181,7 +181,7 @@ function resolveParagraphStyle(pPr: string, ctx: ParseContext) {
     ? (ctx.styles.get(styleId) ?? ctx.docDefaults)
     : ((ctx.defaultParagraphStyleId ? ctx.styles.get(ctx.defaultParagraphStyleId) : undefined) ??
       ctx.docDefaults);
-  return { styleId, styleDef };
+  return { styleId: styleId ?? ctx.defaultParagraphStyleId, styleDef };
 }
 
 function resolveFirstLineIndent(pPr: string, styleDef: DocxStyleDef): number {

@@ -71,11 +71,11 @@ export function resolveParaFlowMetrics(
   effWidth: number,
 ): { effBefore: number; effAfter: number; needKeepHeight: number } {
   const samePrev =
-    Boolean(block.contextualSpacing && block.styleId) &&
+    Boolean(block.contextualSpacing) &&
     prevBlock?.kind === "paragraph" &&
     prevBlock.styleId === block.styleId;
   const sameNext =
-    Boolean(block.contextualSpacing && block.styleId) &&
+    Boolean(block.contextualSpacing) &&
     nextBlock?.kind === "paragraph" &&
     nextBlock.styleId === block.styleId;
   const effBefore = samePrev ? 0 : block.spaceBefore;
