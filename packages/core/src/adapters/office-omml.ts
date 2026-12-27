@@ -8,7 +8,7 @@ import {
 
 export type OmmlNode =
   | { kind: "run"; text: string }
-  | { kind: "fraction"; numerator: OmmlNode[]; denominator: OmmlNode[] }
+  | { kind: "fraction"; numerator: OmmlNode[]; denominator: OmmlNode[]; noBar?: boolean }
   | { kind: "sup"; base: OmmlNode[]; exponent: OmmlNode[] }
   | { kind: "sub"; base: OmmlNode[]; subscript: OmmlNode[] }
   | { kind: "subSup"; base: OmmlNode[]; subscript: OmmlNode[]; exponent: OmmlNode[] }
@@ -102,8 +102,10 @@ function parseOmmlToken(tag: string, body: string, depth: number): OmmlNode | nu
     return text ? { kind: "run", text: decodeXmlEntities(text) } : null;
   }
   if (tag === "m:f") {
+    const pr = directChildBody(body, "m:fPr", ["m:fPr", "m:num", "m:den"]);
     return {
       kind: "fraction",
+      ...(getOmmlValAttr(pr, "m:type", "bar") === "noBar" ? { noBar: true } : {}),
       numerator: parseOmmlSequence(
         directChildBody(body, "m:num", ["m:fPr", "m:num", "m:den"]),
         depth + 1,
@@ -205,6 +207,23 @@ function formatNaryNode(node: Extract<OmmlNode, { kind: "nary" }>): string {
   return `${node.operator} ${body}`;
 }
 
+/** A bar-less fraction is a stack, not a division; `¦` is the UnicodeMath "atop" sign (#2648). */
+function formatFractionNode(node: Extract<OmmlNode, { kind: "fraction" }>): string {
+  const numerator = formatFractionOperand(node.numerator);
+  const denominator = formatFractionOperand(node.denominator);
+  return `(${numerator}${node.noBar ? "¦" : "/"}${denominator})`;
+}
+
+function formatDelimiterNode(node: Extract<OmmlNode, { kind: "delimiter" }>): string {
+  const [first] = node.elements;
+  const [only] = first ?? [];
+  const binomial = node.begChr === "(" && node.endChr === ")" && node.elements.length === 1;
+  if (binomial && first?.length === 1 && only?.kind === "fraction" && only.noBar) {
+    return `C(${formatOmmlToPlainText(only.numerator)},${formatOmmlToPlainText(only.denominator)})`;
+  }
+  return `${node.begChr}${node.elements.map(formatOmmlToPlainText).join(node.sepChr)}${node.endChr}`;
+}
+
 function formatScriptArg(nodes: OmmlNode[]): string {
   const s = formatOmmlToPlainText(nodes);
   return s.length > 1 ? `(${s})` : s;
@@ -238,7 +257,7 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
         case "run":
           return node.text;
         case "fraction":
-          return `(${formatFractionOperand(node.numerator)}/${formatFractionOperand(node.denominator)})`;
+          return formatFractionNode(node);
         case "sup":
           return `${formatOmmlToPlainText(node.base)}^${formatScriptArg(node.exponent)}`;
         case "sub":
@@ -250,7 +269,7 @@ export function formatOmmlToPlainText(nodes: OmmlNode[]): string {
           return `${deg}√(${formatOmmlToPlainText(node.body)})`;
         }
         case "delimiter":
-          return `${node.begChr}${node.elements.map(formatOmmlToPlainText).join(node.sepChr)}${node.endChr}`;
+          return formatDelimiterNode(node);
         case "nary":
           return formatNaryNode(node);
         case "func":
