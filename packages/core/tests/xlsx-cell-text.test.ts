@@ -132,6 +132,49 @@ function draw(sheet: XlsxSheet) {
 }
 
 const mid = (b: Box) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 });
+const LONG = "a sentence far too long for its own column";
+
+describe("XLSX text spills into empty neighbours", () => {
+  it("shows long text of the last used column past the grid #2553", () => {
+    const { find, rect } = draw(sheetOf([{ value: "x" }, { col: 1, value: LONG }]));
+    const text = find(LONG);
+    expect(text.right).toBeGreaterThan(rect(0, 1).right);
+    expect(text.clip.right).toBeGreaterThanOrEqual(text.right);
+  });
+
+  it("spills right and centre aligned text to the left #2561", () => {
+    for (const align of ["right", "center"] as const) {
+      const cells = [
+        { col: 3, value: LONG, align },
+        { col: 6, value: "x" },
+      ];
+      const text = draw(sheetOf(cells)).find(LONG);
+      expect(text.clip.left).toBeLessThanOrEqual(text.left);
+      const blocked = draw(sheetOf([...cells, { col: 2, value: "stop" }]));
+      expect(blocked.find(LONG).clip.left).toBeGreaterThanOrEqual(blocked.rect(0, 3).left);
+    }
+  });
+
+  it("keeps right aligned text of the first column off the row header", () => {
+    const { find, rect } = draw(sheetOf([{ value: LONG, align: "right" }]));
+    expect(find(LONG).clip.left).toBeGreaterThanOrEqual(rect(0, 0).left);
+  });
+
+  it("spills to the page side the text runs towards in a right-to-left sheet", () => {
+    const sheet = sheetOf(
+      [
+        { col: 0, value: "x" },
+        { col: 3, value: LONG },
+      ],
+      { rightToLeft: true },
+    );
+    const text = draw(sheet).find(LONG);
+    expect(text.clip.right).toBeGreaterThanOrEqual(text.right);
+    const lastRight = draw(sheetOf([{ value: LONG, align: "right" }], { rightToLeft: true }));
+    expect(lastRight.find(LONG).clip.left).toBeLessThanOrEqual(lastRight.find(LONG).left);
+  });
+});
+
 describe("XLSX justified text #2562", () => {
   it("wraps, stretches every line but the last and grows the row", () => {
     const { xfs } = parseXlsxStyles(

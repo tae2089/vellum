@@ -42,6 +42,9 @@ export interface XlsxCellDrawGrid {
   rowYs: number[];
   mergeByOrigin: Map<string, XlsxMergeRange>;
   hiddenCells: Set<string>;
+  colXs?: number[];
+  width?: number;
+  truncatedCols?: boolean;
 }
 
 type CellRectFn = (
