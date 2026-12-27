@@ -1,6 +1,5 @@
-import { VellumError } from "../../errors.js";
 import { decodeXmlEntities } from "../../xml-entities.js";
-import { DOCX_MAX_XML_DEPTH } from "../office-limits.js";
+import { matchBalancedTags, type XmlTagMatchStats } from "../office-xml-balance.js";
 import {
   DEFAULT_PAGE_SETUP,
   DEFAULT_RUN_STYLE,
@@ -30,128 +29,17 @@ export interface XmlBlock {
   end: number;
 }
 
-function isSelfClosingOpenTag(xml: string, openPos: number, tokenLen: number): number | null {
-  const ch = xml[openPos + tokenLen];
-  if (ch && !/[\s>/]/.test(ch)) return null;
-  const openGt = xml.indexOf(">", openPos + tokenLen);
-  if (openGt < 0) return null;
-  return xml
-    .slice(openPos + tokenLen, openGt)
-    .trimEnd()
-    .endsWith("/")
-    ? openGt + 1
-    : -openGt - 1;
-}
-
-function advancePastOpenTag(
-  xml: string,
-  nextOpen: number,
-  tokenLen: number,
-): { scan: number; deltaDepth: number } {
-  const result = isSelfClosingOpenTag(xml, nextOpen, tokenLen);
-  if (result === null) return { scan: nextOpen + tokenLen, deltaDepth: 0 };
-  if (result > 0) return { scan: result, deltaDepth: 0 };
-  return { scan: -result, deltaDepth: 1 };
-}
-
-function findMatchingCloseStart(
-  xml: string,
-  openToken: string,
-  closeToken: string,
-  from: number,
-): number {
-  let depth = 1;
-  let scan = from;
-  while (depth > 0 && scan < xml.length) {
-    const nextOpen = xml.indexOf(openToken, scan);
-    const nextClose = xml.indexOf(closeToken, scan);
-    if (nextClose < 0) return -1;
-    if (nextOpen >= 0 && nextOpen < nextClose) {
-      const step = advancePastOpenTag(xml, nextOpen, openToken.length);
-      depth += step.deltaDepth;
-      if (depth > DOCX_MAX_XML_DEPTH) {
-        throw new VellumError(
-          "DOCUMENT_OPEN_FAILED",
-          `XML nesting depth exceeds safety limit (${DOCX_MAX_XML_DEPTH}).`,
-        );
-      }
-      scan = step.scan;
-      continue;
-    }
-    depth -= 1;
-    if (depth === 0) return nextClose;
-    scan = nextClose + closeToken.length;
-  }
-  return -1;
-}
-
-function findNextOpenTag(
-  xml: string,
-  tag: string,
-  cursor: number,
-  allowPrefix: boolean,
-): { start: number; nameEnd: number; qualTag: string } | null {
-  if (!allowPrefix) {
-    const openToken = `<${tag}`;
-    let pos = cursor;
-    while (pos < xml.length) {
-      const start = xml.indexOf(openToken, pos);
-      if (start < 0) return null;
-      const after = xml[start + openToken.length];
-      if (after && !/[\s>/]/.test(after)) {
-        pos = start + openToken.length;
-        continue;
-      }
-      return { start, nameEnd: start + openToken.length, qualTag: tag };
-    }
-    return null;
-  }
-  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${escaped})(?=[\\s>/])`, "g");
-  re.lastIndex = cursor;
-  const m = re.exec(xml);
-  if (!m?.[1]) return null;
-  return { start: m.index, nameEnd: m.index + 1 + m[1].length, qualTag: m[1] };
-}
-
-export function matchTagBlocks(xml: string, tag: string): XmlBlock[] {
-  const blocks: XmlBlock[] = [];
-  const allowPrefix = !tag.includes(":");
-  let cursor = 0;
-
-  while (cursor < xml.length) {
-    const hit = findNextOpenTag(xml, tag, cursor, allowPrefix);
-    if (!hit) break;
-    const gt = xml.indexOf(">", hit.nameEnd);
-    if (gt < 0) break;
-    const rawHeader = xml.slice(hit.nameEnd, gt);
-    if (rawHeader.trimEnd().endsWith("/")) {
-      const end = gt + 1;
-      blocks.push({
-        header: rawHeader.trimEnd().slice(0, -1),
-        body: "",
-        full: xml.slice(hit.start, end),
-        start: hit.start,
-        end,
-      });
-      cursor = end;
-      continue;
-    }
-    const openToken = `<${hit.qualTag}`;
-    const closeToken = `</${hit.qualTag}>`;
-    const closeStart = findMatchingCloseStart(xml, openToken, closeToken, gt + 1);
-    if (closeStart < 0) break;
-    const end = closeStart + closeToken.length;
-    blocks.push({
-      header: rawHeader,
-      body: xml.slice(gt + 1, closeStart),
-      full: xml.slice(hit.start, end),
-      start: hit.start,
-      end,
-    });
-    cursor = end;
-  }
-  return blocks;
+export function matchTagBlocks(xml: string, tag: string, stats?: XmlTagMatchStats): XmlBlock[] {
+  return matchBalancedTags(xml, [tag], {
+    allowPrefix: !tag.includes(":"),
+    ...(stats ? { stats } : {}),
+  }).map((m) => ({
+    header: m.attrs,
+    body: m.body,
+    full: m.full,
+    start: m.start,
+    end: m.end,
+  }));
 }
 
 export function extractPlainText(xml: string): string {

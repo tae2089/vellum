@@ -1,3 +1,5 @@
+import { assertOfficeXmlDepth, OFFICE_MAX_XML_DEPTH } from "./office-limits.js";
+
 export interface BalancedTagMatch {
   tag: string;
   attrs: string;
@@ -5,87 +7,356 @@ export interface BalancedTagMatch {
   full: string;
   start: number;
   end: number;
+  openEnd: number;
+  closeStart: number;
+  selfClosing: boolean;
 }
 
-function stepOpenTag(
-  xml: string,
-  pos: number,
-  tagLen: number,
-): { nextCursor: number; depthDelta: number } | null {
-  const afterName = xml[pos + tagLen] ?? "";
-  if (afterName !== ">" && afterName !== "/" && !/\s/.test(afterName)) {
-    return { nextCursor: pos + tagLen, depthDelta: 0 };
+export interface XmlTagMatchStats {
+  /** Deterministic character-step count for O(n) linearity tests (#1289). */
+  steps: number;
+  /** Peak tracked nesting depth observed during the scan. */
+  maxDepthSeen: number;
+}
+
+export interface MatchBalancedTagsOptions {
+  /** Match any namespace prefix when the target tag name contains no `:`. */
+  allowPrefix?: boolean;
+  /** Override the shared `OFFICE_MAX_XML_DEPTH` cap (intended for focused tests). */
+  maxDepth?: number;
+  /** Optional mutable counter populated with deterministic scan work. */
+  stats?: XmlTagMatchStats;
+}
+
+interface RawTagSpan {
+  tag: string;
+  start: number;
+  attrsStart: number;
+  attrsEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+  end: number;
+  selfClosing: boolean;
+}
+
+interface OpenTagFrame {
+  tag: string;
+  start: number;
+  attrsStart: number;
+  attrsEnd: number;
+  bodyStart: number;
+  nested: RawTagSpan[];
+}
+
+function isXmlWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13;
+}
+
+function isNameStartChar(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 || // _
+    code === 58 // :
+  );
+}
+
+function isNameChar(code: number): boolean {
+  return (
+    isNameStartChar(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 || // -
+    code === 46 // .
+  );
+}
+
+function isNameBoundary(xml: string, pos: number): boolean {
+  if (pos >= xml.length) return true;
+  const code = xml.charCodeAt(pos);
+  return isXmlWhitespace(code) || code === 62 /* > */ || code === 47 /* / */;
+}
+
+function skipSpecialMarkup(xml: string, lt: number, stats?: XmlTagMatchStats): number {
+  const next = xml.charCodeAt(lt + 1);
+  if (next === 63 /* ? */) {
+    const end = xml.indexOf("?>", lt + 2);
+    const nextPos = end < 0 ? xml.length : end + 2;
+    if (stats) stats.steps += nextPos - lt;
+    return nextPos;
   }
-  const gt = xml.indexOf(">", pos + tagLen);
-  if (gt === -1) return null;
-  return { nextCursor: gt + 1, depthDelta: xml[gt - 1] === "/" ? 0 : 1 };
+  if (xml.startsWith("<!--", lt)) {
+    const end = xml.indexOf("-->", lt + 4);
+    const nextPos = end < 0 ? xml.length : end + 3;
+    if (stats) stats.steps += nextPos - lt;
+    return nextPos;
+  }
+  if (xml.startsWith("<![CDATA[", lt)) {
+    const end = xml.indexOf("]]>", lt + 9);
+    const nextPos = end < 0 ? xml.length : end + 3;
+    if (stats) stats.steps += nextPos - lt;
+    return nextPos;
+  }
+  const end = xml.indexOf(">", lt + 2);
+  const nextPos = end < 0 ? xml.length : end + 1;
+  if (stats) stats.steps += nextPos - lt;
+  return nextPos;
 }
 
-/** Finds the matching closing tag index for an opening tag at `bodyStart`, handling nesting. */
-function findBalancedClose(
+function buildTagEndResult(
   xml: string,
-  tag: string,
-  bodyStart: number,
-): { bodyEnd: number; end: number } | null {
-  const openToken = `<${tag}`;
-  const closeToken = `</${tag}>`;
-  let depth = 1;
-  let cursor = bodyStart;
-  while (cursor < xml.length && depth > 0) {
-    const nextOpen = xml.indexOf(openToken, cursor);
-    const nextClose = xml.indexOf(closeToken, cursor);
-    if (nextClose === -1) return null;
-    if (nextOpen !== -1 && nextOpen < nextClose) {
-      const step = stepOpenTag(xml, nextOpen, openToken.length);
-      if (!step) return null;
-      depth += step.depthDelta;
-      cursor = step.nextCursor;
+  from: number,
+  gt: number,
+  stats?: XmlTagMatchStats,
+): { gt: number; attrsEnd: number; selfClosing: boolean } {
+  if (stats) stats.steps += gt - from + 1;
+  let attrsEnd = gt;
+  while (attrsEnd > from && isXmlWhitespace(xml.charCodeAt(attrsEnd - 1))) attrsEnd -= 1;
+  const selfClosing = attrsEnd > from && xml.charCodeAt(attrsEnd - 1) === 47 /* / */;
+  if (selfClosing) attrsEnd -= 1;
+  return { gt, attrsEnd, selfClosing };
+}
+
+function findTagEnd(
+  xml: string,
+  from: number,
+  stats?: XmlTagMatchStats,
+): { gt: number; attrsEnd: number; selfClosing: boolean } | null {
+  let quote = 0;
+  for (let i = from; i < xml.length; i += 1) {
+    const c = xml.charCodeAt(i);
+    if (quote !== 0) {
+      if (c === quote) quote = 0;
       continue;
     }
-    depth -= 1;
-    if (depth === 0) return { bodyEnd: nextClose, end: nextClose + closeToken.length };
-    cursor = nextClose + closeToken.length;
+    if (c === 34 /* " */ || c === 39 /* ' */) {
+      quote = c;
+    } else if (c === 62 /* > */) {
+      return buildTagEndResult(xml, from, i, stats);
+    }
   }
+  if (stats) stats.steps += xml.length - from;
   return null;
 }
 
-/** Finds all top-level balanced matches for any tag in `tagNames` inside `xml`. */
-export function matchBalancedTags(xml: string, tagNames: readonly string[]): BalancedTagMatch[] {
-  const results: BalancedTagMatch[] = [];
-  const openPattern = new RegExp(`<(${tagNames.join("|")})(?=[\\s/>])([^>]*?)(\\/?)>`, "g");
-  let cursor = 0;
-  while (cursor < xml.length) {
-    openPattern.lastIndex = cursor;
-    const match = openPattern.exec(xml);
-    if (!match) break;
-    const tag = match[1] ?? "";
-    const attrs = match[2] ?? "";
-    const selfClose = match[3] === "/";
-    const start = match.index;
-    const afterOpen = start + match[0].length;
-    if (selfClose) {
-      results.push({ tag, attrs, body: "", full: match[0], start, end: afterOpen });
-      cursor = afterOpen;
-      continue;
+function readTagNameEnd(xml: string, start: number): number {
+  let i = start;
+  while (i < xml.length && isNameChar(xml.charCodeAt(i))) i += 1;
+  return i;
+}
+
+function matchesTarget(tag: string, targetSet: ReadonlySet<string>, allowPrefix: boolean): boolean {
+  if (targetSet.has(tag)) return true;
+  if (!allowPrefix) return false;
+  const colon = tag.lastIndexOf(":");
+  return colon >= 0 && targetSet.has(tag.slice(colon + 1));
+}
+
+function decrementCount(counts: Map<string, number>, tag: string): void {
+  const prev = counts.get(tag) ?? 0;
+  if (prev <= 1) counts.delete(tag);
+  else counts.set(tag, prev - 1);
+}
+
+function recordCompletedSpan(
+  span: RawTagSpan,
+  stack: OpenTagFrame[],
+  topLevel: RawTagSpan[],
+): void {
+  const parent = stack.at(-1);
+  if (parent) parent.nested.push(span);
+  else topLevel.push(span);
+}
+
+function handleClosingTag(
+  tagName: string,
+  closeEnd: number,
+  closeStart: number,
+  stack: OpenTagFrame[],
+  openCounts: Map<string, number>,
+  topLevel: RawTagSpan[],
+): void {
+  if (!openCounts.has(tagName)) return;
+  let matchIdx = -1;
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    if (stack[i]?.tag === tagName) {
+      matchIdx = i;
+      break;
     }
-    const closed = findBalancedClose(xml, tag, afterOpen);
-    if (!closed) {
-      cursor = afterOpen;
-      continue;
-    }
-    results.push({
-      tag,
-      attrs,
-      body: xml.slice(afterOpen, closed.bodyEnd),
-      full: xml.slice(start, closed.end),
-      start,
-      end: closed.end,
-    });
-    cursor = closed.end;
   }
-  return results;
+  if (matchIdx < 0) return;
+  while (stack.length - 1 > matchIdx) {
+    const unclosed = stack.pop();
+    if (unclosed) decrementCount(openCounts, unclosed.tag);
+  }
+  const frame = stack.pop();
+  if (!frame) return;
+  decrementCount(openCounts, frame.tag);
+  recordCompletedSpan(
+    {
+      tag: frame.tag,
+      start: frame.start,
+      attrsStart: frame.attrsStart,
+      attrsEnd: frame.attrsEnd,
+      bodyStart: frame.bodyStart,
+      bodyEnd: closeStart,
+      end: closeEnd,
+      selfClosing: false,
+    },
+    stack,
+    topLevel,
+  );
+}
+
+function materializeSpan(xml: string, span: RawTagSpan): BalancedTagMatch {
+  return {
+    tag: span.tag,
+    attrs: xml.slice(span.attrsStart, span.attrsEnd),
+    body: xml.slice(span.bodyStart, span.bodyEnd),
+    full: xml.slice(span.start, span.end),
+    start: span.start,
+    end: span.end,
+    openEnd: span.bodyStart,
+    closeStart: span.bodyEnd,
+    selfClosing: span.selfClosing,
+  };
+}
+
+interface ScanContext {
+  xml: string;
+  targetSet: ReadonlySet<string>;
+  allowPrefix: boolean;
+  maxDepth: number;
+  stats: XmlTagMatchStats | undefined;
+  topLevel: RawTagSpan[];
+  stack: OpenTagFrame[];
+  openCounts: Map<string, number>;
+}
+
+function recordTrackedOpen(
+  ctx: ScanContext,
+  tagName: string,
+  lt: number,
+  nameEnd: number,
+  tagEnd: { gt: number; attrsEnd: number; selfClosing: boolean },
+): void {
+  const nextPos = tagEnd.gt + 1;
+  if (tagEnd.selfClosing) {
+    recordCompletedSpan(
+      {
+        tag: tagName,
+        start: lt,
+        attrsStart: nameEnd,
+        attrsEnd: tagEnd.attrsEnd,
+        bodyStart: nextPos,
+        bodyEnd: nextPos,
+        end: nextPos,
+        selfClosing: true,
+      },
+      ctx.stack,
+      ctx.topLevel,
+    );
+    return;
+  }
+  const depth = ctx.stack.length + 1;
+  if (ctx.stats && depth > ctx.stats.maxDepthSeen) ctx.stats.maxDepthSeen = depth;
+  assertOfficeXmlDepth(depth, ctx.maxDepth);
+  ctx.stack.push({
+    tag: tagName,
+    start: lt,
+    attrsStart: nameEnd,
+    attrsEnd: tagEnd.attrsEnd,
+    bodyStart: nextPos,
+    nested: [],
+  });
+  ctx.openCounts.set(tagName, (ctx.openCounts.get(tagName) ?? 0) + 1);
+}
+
+function stepTagAt(ctx: ScanContext, lt: number): number {
+  const { xml, stats } = ctx;
+  const nextCode = xml.charCodeAt(lt + 1);
+  if (nextCode === 33 /* ! */ || nextCode === 63 /* ? */) {
+    return skipSpecialMarkup(xml, lt, stats);
+  }
+  const isClose = nextCode === 47 /* / */;
+  const nameStart = isClose ? lt + 2 : lt + 1;
+  if (nameStart >= xml.length || !isNameStartChar(xml.charCodeAt(nameStart))) {
+    return lt + 1;
+  }
+  const nameEnd = readTagNameEnd(xml, nameStart);
+  if (stats) stats.steps += nameEnd - nameStart;
+  if (!isNameBoundary(xml, nameEnd)) return lt + 1;
+  const tagEnd = findTagEnd(xml, nameEnd, stats);
+  if (!tagEnd) return -1;
+
+  const tagName = xml.slice(nameStart, nameEnd);
+  const nextPos = tagEnd.gt + 1;
+  if (matchesTarget(tagName, ctx.targetSet, ctx.allowPrefix)) {
+    if (isClose) {
+      handleClosingTag(tagName, nextPos, lt, ctx.stack, ctx.openCounts, ctx.topLevel);
+    } else {
+      recordTrackedOpen(ctx, tagName, lt, nameEnd, tagEnd);
+    }
+  }
+  return nextPos;
+}
+
+function collectTopLevelSpans(
+  xml: string,
+  targetSet: ReadonlySet<string>,
+  allowPrefix: boolean,
+  maxDepth: number,
+  stats?: XmlTagMatchStats,
+): RawTagSpan[] {
+  const ctx: ScanContext = {
+    xml,
+    targetSet,
+    allowPrefix,
+    maxDepth,
+    stats,
+    topLevel: [],
+    stack: [],
+    openCounts: new Map(),
+  };
+  let pos = 0;
+  while (pos < xml.length) {
+    const lt = xml.indexOf("<", pos);
+    if (lt < 0) {
+      if (stats) stats.steps += xml.length - pos;
+      break;
+    }
+    if (stats) stats.steps += lt - pos + 1;
+    const nextPos = stepTagAt(ctx, lt);
+    if (nextPos < 0) break;
+    pos = nextPos;
+  }
+  for (const frame of ctx.stack) {
+    for (const span of frame.nested) ctx.topLevel.push(span);
+  }
+  return ctx.topLevel;
+}
+
+/**
+ * Finds all top-level balanced matches for any tag in `tagNames` in a single O(n) pass
+ * while enforcing the shared `OFFICE_MAX_XML_DEPTH` nesting limit (#1289).
+ */
+export function matchBalancedTags(
+  xml: string,
+  tagNames: readonly string[],
+  options?: MatchBalancedTagsOptions,
+): BalancedTagMatch[] {
+  if (tagNames.length === 0 || xml.length === 0) return [];
+  const targetSet = new Set(tagNames);
+  const allowPrefix = options?.allowPrefix ?? false;
+  const maxDepth = options?.maxDepth ?? OFFICE_MAX_XML_DEPTH;
+  const spans = collectTopLevelSpans(xml, targetSet, allowPrefix, maxDepth, options?.stats);
+  return spans.map((span) => materializeSpan(xml, span));
 }
 
 export function extractFirstBalancedBody(xml: string, tag: string): string | undefined {
   return matchBalancedTags(xml, [tag])[0]?.body;
+}
+
+/** Single-pass helper returning all top-level balanced inner bodies for `tag` (#1289). */
+export function extractAllTagBodies(xml: string, tag: string): string[] {
+  return matchBalancedTags(xml, [tag]).map((m) => m.body);
 }

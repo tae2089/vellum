@@ -1,3 +1,6 @@
+import { assertOfficeXmlDepth } from "../office-limits.js";
+import { type BalancedTagMatch, matchBalancedTags } from "../office-xml-balance.js";
+
 export interface BalancedTagRange {
   start: number;
   end: number;
@@ -46,7 +49,10 @@ function findMatchingCloseEnd(xml: string, tagName: string, startFrom: number): 
       }
       const nestedHeader = findTagOpenClose(xml, nextOpen + openToken.length);
       if (!nestedHeader) return null;
-      if (!nestedHeader.selfClosing) depth += 1;
+      if (!nestedHeader.selfClosing) {
+        depth += 1;
+        assertOfficeXmlDepth(depth);
+      }
       scan = nestedHeader.end;
       continue;
     }
@@ -103,27 +109,29 @@ export function findBalancedTagRange(
   return null;
 }
 
-/** Finds all top-level (non-nested) balanced `<tagName>` ranges in `xml`. (#482) */
-export function findTopLevelTagRanges(xml: string, tagName: string): BalancedTagRange[] {
-  const ranges: BalancedTagRange[] = [];
-  let cursor = 0;
-  while (cursor < xml.length) {
-    const next = findBalancedTagRange(xml, tagName, cursor);
-    if (!next) break;
-    ranges.push(next);
-    cursor = next.end;
-  }
-  return ranges;
+function toBalancedTagRange(m: BalancedTagMatch): BalancedTagRange {
+  return {
+    start: m.start,
+    end: m.end,
+    openEnd: m.openEnd,
+    closeStart: m.closeStart,
+    attrs: m.attrs,
+    selfClosing: m.selfClosing,
+  };
 }
 
-/** Finds all balanced `<tagName>` ranges at every nesting depth in `xml` (#939). */
+/** Finds all top-level (non-nested) balanced `<tagName>` ranges in a single O(n) pass. (#482, #1289) */
+export function findTopLevelTagRanges(xml: string, tagName: string): BalancedTagRange[] {
+  return matchBalancedTags(xml, [tagName]).map(toBalancedTagRange);
+}
+
+/** Finds all balanced `<tagName>` ranges at every nesting depth in `xml` (#939, #1289). */
 export function findAllTagRanges(xml: string, tagName: string): BalancedTagRange[] {
   const ranges: BalancedTagRange[] = [];
-  const walk = (base: number, slice: string) => {
-    let cursor = 0;
-    while (cursor < slice.length) {
-      const next = findBalancedTagRange(slice, tagName, cursor);
-      if (!next) break;
+  const walk = (base: number, slice: string, depth: number) => {
+    assertOfficeXmlDepth(depth);
+    for (const m of matchBalancedTags(slice, [tagName])) {
+      const next = toBalancedTagRange(m);
       ranges.push({
         start: base + next.start,
         end: base + next.end,
@@ -133,12 +141,11 @@ export function findAllTagRanges(xml: string, tagName: string): BalancedTagRange
         selfClosing: next.selfClosing,
       });
       if (!next.selfClosing) {
-        walk(base + next.openEnd, slice.slice(next.openEnd, next.closeStart));
+        walk(base + next.openEnd, slice.slice(next.openEnd, next.closeStart), depth + 1);
       }
-      cursor = next.end;
     }
   };
-  walk(0, xml);
+  walk(0, xml, 1);
   return ranges;
 }
 

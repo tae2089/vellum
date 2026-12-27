@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::xfdf::unescape_xml;
+use crate::xml_entities::{InvalidXmlCharPolicy, decode_xml_entities};
 
 const BLOCKS_PER_PAGE: usize = 28;
 
@@ -35,34 +35,7 @@ pub struct OfficeDocumentIr {
 }
 
 fn decode_xml_text(raw: &str) -> String {
-    let basic = unescape_xml(raw);
-    if !basic.contains("&#") {
-        return basic;
-    }
-    let mut out = String::with_capacity(basic.len());
-    let mut rest = basic.as_str();
-    while let Some(pos) = rest.find("&#") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + 2..];
-        if let Some(semi) = after.find(';') {
-            let body = &after[..semi];
-            let parsed =
-                if let Some(hex) = body.strip_prefix('x').or_else(|| body.strip_prefix('X')) {
-                    u32::from_str_radix(hex, 16).ok()
-                } else {
-                    body.parse::<u32>().ok()
-                };
-            if let Some(ch) = parsed.and_then(char::from_u32) {
-                out.push(ch);
-                rest = &after[semi + 1..];
-                continue;
-            }
-        }
-        out.push_str("&#");
-        rest = after;
-    }
-    out.push_str(rest);
-    out
+    decode_xml_entities(raw, InvalidXmlCharPolicy::Strip)
 }
 
 fn find_element_bounds<'a>(xml: &'a str, tag: &str) -> Option<(usize, &'a str, &'a str, usize)> {

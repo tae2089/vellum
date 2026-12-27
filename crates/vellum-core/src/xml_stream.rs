@@ -2,8 +2,9 @@
 
 use thiserror::Error;
 
+pub use crate::xml_entities::{MAX_XML_ENTITY_EXPANSIONS, decode_entities_bounded};
+
 pub const MAX_XML_DEPTH: usize = 128;
-pub const MAX_XML_ENTITY_EXPANSIONS: usize = 100_000;
 pub const MAX_XML_INPUT_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -254,61 +255,6 @@ pub fn find_attr<'a>(attrs_raw: &'a str, target: &str) -> Option<&'a str> {
         }
     }
     None
-}
-
-fn decode_numeric_entity(body: &str) -> Option<char> {
-    let parsed = if let Some(hex) = body.strip_prefix('x').or_else(|| body.strip_prefix('X')) {
-        u32::from_str_radix(hex, 16).ok()
-    } else {
-        body.parse::<u32>().ok()
-    };
-    parsed.and_then(char::from_u32)
-}
-
-/// Decodes predefined and numeric XML entities with an expansion budget guard.
-pub fn decode_entities_bounded(
-    raw: &str,
-    expansions: &mut usize,
-) -> Result<String, XmlStreamError> {
-    if !raw.contains('&') {
-        return Ok(raw.to_string());
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let tail = &rest[amp + 1..];
-        let Some(semi) = tail.find(';').filter(|&s| s > 0 && s <= 12) else {
-            out.push('&');
-            rest = tail;
-            continue;
-        };
-        let entity = &tail[..semi];
-        let decoded = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            other if other.starts_with('#') => decode_numeric_entity(&other[1..]),
-            _ => None,
-        };
-        if let Some(ch) = decoded {
-            *expansions += 1;
-            if *expansions > MAX_XML_ENTITY_EXPANSIONS {
-                return Err(XmlStreamError::EntityLimitExceeded(
-                    MAX_XML_ENTITY_EXPANSIONS,
-                ));
-            }
-            out.push(ch);
-            rest = &tail[semi + 1..];
-        } else {
-            out.push('&');
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 #[cfg(test)]

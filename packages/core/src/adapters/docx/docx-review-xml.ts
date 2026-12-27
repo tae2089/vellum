@@ -1,3 +1,5 @@
+import { assertOfficeXmlDepth } from "../office-limits.js";
+import { type BalancedTagMatch, matchBalancedTags } from "../office-xml-balance.js";
 import type { StoredZipFile } from "./docx-serializer.js";
 
 const COMMENTS_CONTENT_TYPE =
@@ -52,7 +54,10 @@ function findChangeMatchClose(xml: string, tag: "ins" | "del", from: number): nu
       }
       const hdr = findOpenTagClose(xml, nextOpen + openTok.length);
       if (!hdr) return null;
-      if (!hdr.selfClosing) depth += 1;
+      if (!hdr.selfClosing) {
+        depth += 1;
+        assertOfficeXmlDepth(depth);
+      }
       pos = hdr.end;
       continue;
     }
@@ -103,27 +108,31 @@ export function findNextChangeSpan(xml: string, from: number): RawChangeSpan | n
   };
 }
 
-/** Collects all top-level tracked change spans in document order. */
-export function findTopLevelChangeSpans(xml: string): RawChangeSpan[] {
-  const spans: RawChangeSpan[] = [];
-  let cursor = 0;
-  while (cursor < xml.length) {
-    const next = findNextChangeSpan(xml, cursor);
-    if (!next) break;
-    spans.push(next);
-    cursor = next.end;
-  }
-  return spans;
+function toChangeSpan(m: BalancedTagMatch): RawChangeSpan {
+  const tag = m.tag === "w:del" ? "del" : "ins";
+  return {
+    start: m.start,
+    end: m.end,
+    openEnd: m.openEnd,
+    closeStart: m.closeStart,
+    tag,
+    attrs: m.attrs,
+    selfClosing: m.selfClosing,
+  };
 }
 
-/** Collects all tracked change spans recursively, including nested `<w:del>` inside `<w:ins>` (#828). */
+/** Collects all top-level tracked change spans in a single O(n) pass (#1289). */
+export function findTopLevelChangeSpans(xml: string): RawChangeSpan[] {
+  return matchBalancedTags(xml, ["w:ins", "w:del"]).map(toChangeSpan);
+}
+
+/** Collects all tracked change spans recursively, including nested `<w:del>` inside `<w:ins>` (#828, #1289). */
 export function findAllChangeSpans(xml: string): RawChangeSpan[] {
   const out: RawChangeSpan[] = [];
-  const walk = (base: number, slice: string) => {
-    let cursor = 0;
-    while (cursor < slice.length) {
-      const next = findNextChangeSpan(slice, cursor);
-      if (!next) break;
+  const walk = (base: number, slice: string, depth: number) => {
+    assertOfficeXmlDepth(depth);
+    for (const m of matchBalancedTags(slice, ["w:ins", "w:del"])) {
+      const next = toChangeSpan(m);
       out.push({
         ...next,
         start: base + next.start,
@@ -132,12 +141,11 @@ export function findAllChangeSpans(xml: string): RawChangeSpan[] {
         closeStart: base + next.closeStart,
       });
       if (!next.selfClosing) {
-        walk(base + next.openEnd, slice.slice(next.openEnd, next.closeStart));
+        walk(base + next.openEnd, slice.slice(next.openEnd, next.closeStart), depth + 1);
       }
-      cursor = next.end;
     }
   };
-  walk(0, xml);
+  walk(0, xml, 1);
   return out;
 }
 

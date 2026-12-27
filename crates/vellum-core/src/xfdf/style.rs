@@ -1,17 +1,7 @@
 use crate::annotation::Color;
+use crate::xml_entities::{InvalidXmlCharPolicy, decode_xml_entities};
 
-/// Returns true for characters allowed in XML 1.0 documents.
-pub(crate) fn is_valid_xml_char(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0009}'
-            | '\u{000A}'
-            | '\u{000D}'
-            | '\u{0020}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
-}
+pub(crate) use crate::xml_entities::is_valid_xml_char;
 
 /// Removes characters illegal in XML 1.0 (including NUL and C0 control chars except HT/LF/CR).
 pub(crate) fn sanitize_xml_text(input: &str) -> String {
@@ -30,57 +20,8 @@ pub(crate) fn escape_xml(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn decode_numeric_entity(tail: &str) -> Option<(char, &str)> {
-    let body = tail.strip_prefix("&#")?;
-    let semi = body.find(';')?;
-    if semi == 0 || semi > 10 {
-        return None;
-    }
-    let digits = &body[..semi];
-    let code = if let Some(hex) = digits
-        .strip_prefix('x')
-        .or_else(|| digits.strip_prefix('X'))
-    {
-        u32::from_str_radix(hex, 16).ok()?
-    } else {
-        digits.parse::<u32>().ok()?
-    };
-    Some((char::from_u32(code)?, &body[semi + 1..]))
-}
-
 pub(crate) fn unescape_xml(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let tail = &rest[amp..];
-        if let Some(after) = tail.strip_prefix("&amp;") {
-            out.push('&');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&lt;") {
-            out.push('<');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&gt;") {
-            out.push('>');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&quot;") {
-            out.push('"');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&apos;") {
-            out.push('\'');
-            rest = after;
-        } else if let Some((ch, after)) = decode_numeric_entity(tail) {
-            if is_valid_xml_char(ch) {
-                out.push(ch);
-            }
-            rest = after;
-        } else {
-            out.push('&');
-            rest = &tail[1..];
-        }
-    }
-    out.push_str(rest);
-    out
+    decode_xml_entities(input, InvalidXmlCharPolicy::Strip)
 }
 
 /// Normalizes an XFDF `<line>` `head`/`tail` ending name; absent or `"None"` maps to `"None"`.

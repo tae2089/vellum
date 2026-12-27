@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import { assertOfficeXmlDepth } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   applyGroupMeta,
@@ -328,7 +329,9 @@ function walkNode(
   ctx: WalkShapeContext,
   group: GroupTransform | null,
   out: SlideElements,
+  depth: number,
 ): void {
+  assertOfficeXmlDepth(depth);
   if (isPptxNodeHidden(body)) return;
   if (tag === "p:grpSp") {
     const nextGroup = composeGroupTransform(
@@ -336,7 +339,7 @@ function walkNode(
       matchTagBlocks(body, "p:grpSpPr")[0]?.body ?? "",
     );
     for (const child of matchBalancedTags(body, TREE_TAGS)) {
-      walkNode(child.tag, child.body, ctx, nextGroup, out);
+      walkNode(child.tag, child.body, ctx, nextGroup, out, depth + 1);
     }
   } else if (tag === "p:sp") {
     if (ctx.skipPlaceholders && extractPlaceholderRef(body)) return;
@@ -371,7 +374,7 @@ export function walkShapeTree(xml: string, ctx: WalkShapeContext): SlideElements
     elements: [],
   };
   for (const node of matchBalancedTags(spTree, TREE_TAGS)) {
-    walkNode(node.tag, node.body, ctx, null, out);
+    walkNode(node.tag, node.body, ctx, null, out, 1);
   }
   return out;
 }
