@@ -269,7 +269,15 @@ async function openFile(file: File) {
 - **보안 감사 요약 상태 구분 (`#1106`)**: `node scripts/security-audit-summary.mjs`는 `js-audit`과 `rust-audit`(및 실행 시 `audit-exceptions`)를 각각 `passed`(완료), `policy_failed`(정책 기준 미충족), `error`(실행 오류), `not_run`(미실행)으로 구분합니다. 한 검사에 오류가 나도 나머지 검사의 실행 여부가 요약에 남으며, 필수 검사 결과가 없거나 하나라도 `passed`가 아니면 전체 결과는 `FAILED`로 판정합니다. 공개 요약은 검사 이름·상태·다음 조치만 출력하고 원문 보고서는 임시 파일로만 처리한 뒤 삭제합니다.
 - **신규 의존성 도입 유예 & 긴급 보안 패치 예외 (`#1274`)**: `pnpm-workspace.yaml`의 `minimumReleaseAge: 10080`(7일, `minimumReleaseAgeStrict: true`)과 `.github/dependabot.yml`의 `cooldown.default-days: 7`(github-actions·npm·cargo)로 동일 기준의 7일 유예를 적용합니다.
   - **긴급 보안 패치 예외 절차**: Dependabot **보안 업데이트**는 기본적으로 유예 기간을 우회합니다. pnpm에서 즉시 검증된 보안 패치 버전을 반영해야 할 때는 전역 설정을 끄지 말고, `pnpm-workspace.yaml`의 `minimumReleaseAgeExclude`에 권고 대상 패키지의 **정확한 버전**(`pkg@x.y.z`)만 PR로 추가합니다(와일드카드 금지). 권고 참조·승인자·7일 경과 후 제거 이슈를 PR에 기록하고, 유예 기간이 지나면 항목을 삭제합니다. 로컬 긴급 검증에 한해 `pnpm --config.minimumReleaseAge=0`을 1회성으로 사용할 수 있으나 잠금 파일 변경 PR에는 근거를 남깁니다.
-- **로컬 보안 E2E 실행 (`#816`)**: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium`
+- **로컬 보안 E2E 실행 (`#816`, `#1209`)**:
+  - Chromium: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=chromium --trace=off`
+  - WebKit: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=webkit --trace=off`
+  - Firefox: `pnpm exec playwright test tests/e2e/security-regressions.spec.ts --project=firefox --trace=off`
+- **PR 소스 경로 커버리지·문서 PR 건너뜀 점검 (`#1270`)**: `node scripts/check-pr-path-coverage.mjs` (`packages/*`, `crates/*` 누락/드리프트 및 문서 전용 PR 제외 여부 확인). 상세 규칙은 [CI_SECURITY.md](./CI_SECURITY.md) 참고.
+- **Rust 릴리스 테스트 범위 vs 브라우저 WASM 검증 범위 (`#1297`)**:
+  - 정기·수동 실행(`security-audit.yml`)에서 `#952` 릴리스 설정(`overflow-checks = true`, `panic = "abort"`)을 유지한 채 `cargo test --workspace --release --locked --no-fail-fast`를 실행하고 `node scripts/rust-release-summary.mjs`로 `dev`와 `release` 결과를 구분해 테스트 수와 상태만 공개합니다.
+  - **네이티브 Rust 테스트 범위**: `vellum-core`의 도메인 IR·XFDF/XML/Office/PDF 파싱·서명/암호 검증·주석/이력 한도 로직과 `vellum-wasm`의 Rust FFI 경계 동작을 최적화 빌드에서 검증합니다.
+  - **브라우저 WASM 별도 검증 범위**: `wasm32-unknown-emscripten` 컴파일 결과, PDFium + `vellum_core` 듀얼 WASM Worker 격리, COOP/COEP·`SharedArrayBuffer`, 브라우저 네트워크 차단(XFDF 외부/동일 출처 이미지 URL), 순환 아웃라인 중단, 실제 Chromium·WebKit·Firefox 렌더링 동작은 Playwright 보안 회귀 테스트에서 별도로 검증합니다.
 - **경계 검사 로그 (`#836`)**: `pnpm verify:boundaries`는 규칙 이름, 저장소 상대 경로, 줄 번호만 출력하며 원본 소스 줄을 로그에 남기지 않습니다.
 - **PR 캡처 개인정보 점검 (`#819`)**: 합성 문서만 사용하고 업로드 전 전체 화면·영상 전 구간에 PII/토큰/내부 경로가 없는지 확인하세요. 불확실하면 업로드하지 않고 합성 데이터로 재촬영합니다.
 - **패키지 배포 파일 검증 (`#856`)**: `node scripts/verify-package-files.mjs`
