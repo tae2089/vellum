@@ -60,13 +60,29 @@ function paintShapeFill(
   }
 }
 
-function paintShapeStroke(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+function paintShapeStroke(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  trace: (ctx: CanvasRenderingContext2D, b: PptxTextBox) => void = drawPresetShapePath,
+): void {
   if (!box.strokeColor) return;
   const sw = box.strokeWidth ?? 1;
-  ctx.strokeStyle = box.strokeColor;
-  ctx.lineWidth = sw;
-  applyLineDash(ctx, box.dashStyle, sw);
-  ctx.stroke();
+  ctx.strokeStyle = box.strokeGradient
+    ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height)
+    : box.strokeColor;
+  ctx.lineWidth = box.doubleStroke ? sw / 3 : sw;
+  applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
+  if (!box.doubleStroke) {
+    ctx.stroke();
+    return;
+  }
+  for (const inset of [-sw / 3, sw / 3]) {
+    const width = box.width - inset * 2,
+      height = box.height - inset * 2;
+    if (width <= 0 || height <= 0) continue;
+    trace(ctx, { ...box, x: box.x + inset, y: box.y + inset, width, height });
+    ctx.stroke();
+  }
 }
 
 function drawCustomShapeBackground(
@@ -85,7 +101,8 @@ function drawCustomShapeBackground(
   for (const path of geom.paths) {
     traceCustomPath(ctx, path, box.x, box.y, box.width, box.height);
     if (path.fill !== "none") paintShapeFill(ctx, box, bitmapByPath);
-    if (path.stroke !== false) paintShapeStroke(ctx, box);
+    if (path.stroke !== false)
+      paintShapeStroke(ctx, box, (c, b) => traceCustomPath(c, path, b.x, b.y, b.width, b.height));
   }
   ctx.restore();
 }

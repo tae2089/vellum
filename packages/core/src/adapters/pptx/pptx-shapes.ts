@@ -326,6 +326,8 @@ function walkPicture(
     ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
     ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
+    ...(st.strokeGradient ? { strokeGradient: st.strokeGradient } : {}),
+    ...(st.doubleStroke ? { doubleStroke: true } : {}),
     ...(opacity !== undefined ? { opacity } : {}),
   };
   out.images.push(img);

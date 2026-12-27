@@ -105,6 +105,8 @@ export interface PptxTextBox extends PptxResolvedLink {
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
   strokeColor?: string;
+  strokeGradient?: PptxGradientFill;
+  doubleStroke?: boolean;
   strokeWidth?: number;
   dashStyle?: string;
   shapeType?: string;
@@ -153,6 +155,8 @@ export interface PptxImage extends PptxResolvedLink {
   shapeType?: string;
   adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   strokeColor?: string;
+  strokeGradient?: PptxGradientFill;
+  doubleStroke?: boolean;
   strokeWidth?: number;
   dashStyle?: string;
   /** `[0..1]` opacity from `<a:alphaModFix amt="..."/>` (`1/100000` units) (#1674). */
