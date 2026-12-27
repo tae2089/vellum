@@ -243,17 +243,9 @@ function formatNumericBody(
   }
   const useCommas = stripped.replace(/,+$/, "").includes(",");
   const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
-  if (stripped.includes("%")) {
-    const pctBody = formatWithCommasAndZeros(
-      absVal * 100,
-      maxDigits,
-      minZeros,
-      useCommas,
-      countMinIntegerZeros(stripped),
-    );
-    return `${leadingSign}${prefix}${pctBody}%${cleanSuffix.replace(/^%/, "")}`;
-  }
-  const scaled = scaleCommas > 0 ? absVal / 1000 ** scaleCommas : absVal;
+  // Each `%` scales by 100; the sign itself is a literal kept in place by the affixes.
+  const percentScale = 100 ** (stripped.split("%").length - 1);
+  const scaled = (absVal * percentScale) / 1000 ** scaleCommas;
   if (scaled === 0 && !stripped.includes("0")) {
     return `${leadingSign}${prefix}${cleanSuffix}`;
   }
