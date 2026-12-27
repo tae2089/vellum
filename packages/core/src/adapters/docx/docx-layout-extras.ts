@@ -44,6 +44,7 @@ export function pushLineArtifacts(
     page.searchStyles.set(rect, run.style);
     page.spans.push({
       text: run.text,
+      ...(line.tableCell ? { tableCell: line.tableCell } : {}),
       rect,
       fontSize: run.style.fontSize,
       charStart: textCursor.value,

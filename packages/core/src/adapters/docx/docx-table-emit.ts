@@ -46,6 +46,7 @@ export interface PendingRow {
 
 export interface TableLayoutCallbacks {
   positionMedia?: (item: PositionedCellMedia) => void;
+  tableIndex?: number;
   startX: number;
   getStartX?: () => number;
   contentWidth: number;
