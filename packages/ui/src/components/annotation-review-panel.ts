@@ -171,13 +171,13 @@ function renderReviewItem(
   return html`
     <div class="review-item ${selectedId === annot.id ? "active" : ""}" data-review-id=${annot.id}>
       <button class="review-item-header" data-action="jump-annotation" @click=${() => props.onJumpToAnnotation(annot)}>
-        <span class="review-type-badge">${annot.kind.type}</span>
+        <span class="review-type-badge">${messages[annot.kind.type]}</span>
         <span class="review-page-badge">${messages.page} ${annot.pageIndex + 1}</span>
       </button>
       ${displayAuthor ? html`<div class="review-author">${displayAuthor}</div>` : nothing}
       ${preview ? html`<div class="review-preview">${preview}</div>` : nothing}
       <div class="review-controls">
-        <select class="review-select" data-action="set-status" ?disabled=${statusDisabled} title=${disabledTitle} aria-describedby=${describedBy} aria-label="status" .value=${live(currentStatus)}
+        <select class="review-select" data-action="set-status" ?disabled=${statusDisabled} title=${disabledTitle} aria-describedby=${describedBy} aria-label=${messages.reviewStatus} .value=${live(currentStatus)}
           @change=${(e: Event) => handleReviewStatusChange({ event: e, annot, previousStatus: currentStatus, permissions, readOnly, locale: props.locale, messages, onStatusChange: props.onStatusChange })}>
           <option value="none" ?selected=${currentStatus === "none"}>${messages.statusNone}</option>
           <option value="accepted" ?selected=${currentStatus === "accepted"}>${messages.statusAccepted}</option>
@@ -335,7 +335,7 @@ export function renderAnnotationReviewPanel(props: AnnotationReviewPanelProps): 
           @change=${(e: Event) => props.onFilterTypeChange((e.target as HTMLSelectElement).value)}
         >
           <option value="all" ?selected=${props.filterType === "all"}>${messages.allTypes}</option>
-          ${REVIEW_TYPES.map((type) => html`<option value=${type} ?selected=${props.filterType === type}>${type}</option>`)}
+          ${REVIEW_TYPES.map((type) => html`<option value=${type} ?selected=${props.filterType === type}>${messages[type]}</option>`)}
         </select>
         <select
           class="review-select"

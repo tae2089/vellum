@@ -150,6 +150,12 @@ export interface VellumUiMessages
   algRc4128: string;
   comments: string;
   allTypes: string;
+  arrow: string;
+  cloud: string;
+  polygon: string;
+  callout: string;
+  reviewStatus: string;
+  pageAnnouncement: string;
   allStatuses: string;
   statusAccepted: string;
   statusRejected: string;

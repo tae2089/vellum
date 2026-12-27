@@ -1,4 +1,10 @@
 export const enReview = {
+  arrow: "Arrow",
+  cloud: "Cloud",
+  polygon: "Polygon",
+  callout: "Callout",
+  reviewStatus: "Status",
+  pageAnnouncement: "{page} {current} of {total}",
   allStatuses: "All Statuses",
   statusAccepted: "Accepted",
   statusRejected: "Rejected",
@@ -6,6 +12,12 @@ export const enReview = {
   statusNone: "None",
 };
 export const koReview = {
+  arrow: "화살표",
+  cloud: "구름",
+  polygon: "다각형",
+  callout: "설명선",
+  reviewStatus: "상태",
+  pageAnnouncement: "전체 {total}페이지 중 {current}페이지",
   allStatuses: "모든 상태",
   statusAccepted: "승인됨",
   statusRejected: "반려됨",

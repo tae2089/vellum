@@ -88,6 +88,10 @@ export function renderLoadErrorBanner({
 
 export function computeLiveStatus(st: ViewerState | undefined, messages: VellumUiMessages): string {
   if (st?.loading) return messages.loadingDocument;
-  if (st?.document) return `${messages.page} ${st.currentPage} of ${st.document.pageCount}`;
+  if (st?.document)
+    return messages.pageAnnouncement
+      .replace("{current}", String(st.currentPage))
+      .replace("{total}", String(st.document.pageCount))
+      .replace("{page}", messages.page);
   return "";
 }
