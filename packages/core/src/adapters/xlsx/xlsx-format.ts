@@ -18,12 +18,14 @@ import type {
   XlsxCellBorders,
   XlsxDxfStyle,
   XlsxGradientFill,
+  XlsxUnderline,
 } from "./xlsx-types.js";
+import { parseUnderline } from "./xlsx-underline.js";
 
 export interface XlsxStyleInfo {
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
+  underline?: XlsxUnderline;
   strike?: boolean;
   wrapText?: boolean;
   fill?: string;
@@ -31,6 +33,7 @@ export interface XlsxStyleInfo {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  specialAlign?: "fill" | "distributed" | "centerContinuous";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;
@@ -164,7 +167,7 @@ function parseFontEntry(body: string, themeSlots: string[], indexedColors: reado
   return {
     bold: hasEnabledFlag(body, "b"),
     italic: hasEnabledFlag(body, "i"),
-    underline: hasEnabledFlag(body, "u"),
+    underline: parseUnderline(body),
     strike: hasEnabledFlag(body, "strike"),
     ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
     ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots, indexedColors) } : {}),
@@ -284,7 +287,7 @@ function buildFontFlags(font: ReturnType<typeof parseFontEntry> | undefined): Xl
   return {
     ...(font.bold ? { bold: true } : {}),
     ...(font.italic ? { italic: true } : {}),
-    ...(font.underline ? { underline: true } : {}),
+    ...(font.underline ? { underline: font.underline } : {}),
     ...(font.strike ? { strike: true } : {}),
     ...(font.fontSize ? { fontSize: font.fontSize } : {}),
     ...(font.color ? { color: font.color } : {}),
@@ -305,6 +308,8 @@ function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
   return {
     ...(wrapAttr === "1" || wrapAttr === "true" ? { wrapText: true } : {}),
     ...(shrinkAttr === "1" || shrinkAttr === "true" ? { shrinkToFit: true } : {}),
+    ...(h === "centercontinuous" ? { align: "center", specialAlign: "centerContinuous" } : {}),
+    ...(h === "distributed" || h === "fill" ? { align: "left", specialAlign: h } : {}),
     ...(h === "center" || h === "right" || h === "left" ? { align: h } : {}),
     ...(v === "top" || v === "center" || v === "bottom" ? { vertAlign: v } : {}),
     ...(Number.isFinite(rotRaw) && rotRaw > 0 ? { textRotation: rotRaw } : {}),

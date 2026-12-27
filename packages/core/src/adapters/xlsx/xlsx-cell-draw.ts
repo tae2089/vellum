@@ -1,3 +1,4 @@
+import { expandCenter, paintAligned, resolveCellTextX } from "./xlsx-alignment.js";
 import {
   computeEffectiveTextFont,
   computeVertStartY,
@@ -16,6 +17,8 @@ import {
 } from "./xlsx-overlays.js";
 import { drawRichXlsxCellRuns } from "./xlsx-rich-text.js";
 import type { XlsxCell, XlsxCellBorders, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
+import { drawUnderline } from "./xlsx-underline.js";
+import { visibleCell } from "./xlsx-view-value.js";
 
 /** Draws explicit XLSX cell borders (including double & diagonal) on top of grid lines (#670, #1586). */
 export function drawXlsxCellBorders(
@@ -143,11 +146,7 @@ function drawLineDecoration(
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(0.75, fontSize / 15);
   if (cell.underline) {
-    const uy = ly + fontSize * 0.48;
-    ctx.beginPath();
-    ctx.moveTo(startX, uy);
-    ctx.lineTo(startX + textW, uy);
-    ctx.stroke();
+    drawUnderline(ctx, startX, ly + fontSize * 0.48, textW, cell.underline);
   }
   if (cell.strike) {
     ctx.beginPath();
@@ -177,16 +176,6 @@ function resolveCellTextAlign(cell: XlsxCell): "left" | "center" | "right" {
   if (cell.rawType === "n" || cell.rawType === "d") return "right";
   if (cell.rawType === "b" || cell.rawType === "e") return "center";
   return "left";
-}
-
-function resolveCellTextX(
-  rect: { x: number; w: number },
-  align: "left" | "center" | "right",
-  indentPx: number,
-): number {
-  if (align === "center") return rect.x + rect.w / 2;
-  if (align === "right") return rect.x + rect.w - 8 - indentPx;
-  return rect.x + 8 + indentPx;
 }
 
 /** Draws styled (bold/italic/underline/strike) multi-line text inside a clipped XLSX cell rect (#670, #1460). */
@@ -249,12 +238,20 @@ export function drawStyledXlsxCellLines(
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const ly = startY + i * lineH;
-    ctx.fillText(line, tx, ly);
+    const width = paintAligned(
+      ctx,
+      cell.specialAlign,
+      [{ text: line, font: ctx.font }],
+      tx,
+      rect.w - 16 - indentPx,
+      (text, x) => ctx.fillText(text, x, ly),
+    );
     if (cell.underline || cell.strike) {
       const tw =
-        typeof ctx.measureText === "function"
+        width ??
+        (typeof ctx.measureText === "function"
           ? ctx.measureText(line).width
-          : line.length * eff.fontSize * 0.55;
+          : line.length * eff.fontSize * 0.55);
       drawLineDecoration(ctx, cell, tx, ly, tw, align, eff.fontSize, color);
     }
   }
@@ -316,7 +313,8 @@ function drawSingleCellFg(
   const key = `${r}:${c}`;
   if (layout.hiddenCells.has(key)) return;
   const cf = cfMap.get(key);
-  const cell = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
+  const source = conditionalCell(sheet.cells.get(key), cf, sheet.date1904);
+  const cell = visibleCell(sheet, source);
   const band = resolveXlsxBandStyle(sheet, r, c);
   if (!cell && !band?.borders && !cf?.borders) return;
   const merge = layout.mergeByOrigin.get(key);
@@ -327,9 +325,10 @@ function drawSingleCellFg(
   drawXlsxCellBorders(ctx, borders, rect.x, rect.y, rect.w, rect.h);
   if (cell?.comment) drawXlsxCommentIndicator(ctx, rect);
   if (!cell?.value) return;
+  if (!merge && cell.specialAlign === "centerContinuous") expandCenter(rect, sheet, layout, r, c);
   const align = resolveCellTextAlign(cell);
   const clipW =
-    align === "left" && !merge && !cell.wrapText
+    align === "left" && !cell.specialAlign && !merge && !cell.wrapText
       ? overflowFn(sheet, layout as never, r, c, rect.w, defaultColW)
       : rect.w;
   const bg = cf?.bgColor ?? cell.fill;

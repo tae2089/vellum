@@ -2,9 +2,22 @@ import type { XlsxBorderSide, XlsxCell, XlsxCellBorders } from "./xlsx-types.js"
 
 function borderLineWidth(style: string): number {
   if (style === "thick") return 2.5;
-  if (style === "medium" || style === "mediumdashed") return 1.75;
+  if (style === "hair") return 0.5;
+  if (style.startsWith("medium") || style === "slantdashdot") return 1.75;
   return 1;
 }
+
+const linePatterns = new Map<string, number[]>([
+  ["dashed", [4, 2]],
+  ["mediumdashed", [4, 2]],
+  ["dotted", [1.5, 2]],
+  ["dashdot", [5, 2, 1, 2]],
+  ["dashdotdot", [5, 2, 1, 2, 1, 2]],
+  ["mediumdashdot", [7, 3, 2, 3]],
+  ["mediumdashdotdot", [7, 3, 2, 3, 2, 3]],
+  ["slantdashdot", [8, 3, 2, 3]],
+  ["hair", [1, 1]],
+]);
 
 function strokeLine(
   ctx: CanvasRenderingContext2D,
@@ -44,12 +57,16 @@ export function drawBorderSideSegment(
     return;
   }
   ctx.lineWidth = borderLineWidth(side.style);
-  if (side.style.includes("dashed") && typeof ctx.setLineDash === "function") {
-    ctx.setLineDash([4, 2]);
-  } else if (side.style.includes("dotted") && typeof ctx.setLineDash === "function") {
-    ctx.setLineDash([1.5, 2]);
-  }
-  strokeLine(ctx, x1, y1, x2, y2);
+  const pattern = linePatterns.get(side.style);
+  if (pattern) ctx.setLineDash?.(pattern);
+  if (side.style === "slantdashdot" && ctx.transform) {
+    // Shear in the local line direction, so vertical and diagonal sides lean too.
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const dx = (x2 - x1) / length;
+    const dy = (y2 - y1) / length;
+    ctx.transform(dx, dy, -dy - dx * 0.65, dx - dy * 0.65, x1, y1);
+    strokeLine(ctx, 0, 0, length, 0);
+  } else strokeLine(ctx, x1, y1, x2, y2);
   ctx.restore();
 }
 
