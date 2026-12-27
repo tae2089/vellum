@@ -3,7 +3,20 @@ import {
   type PartialRedactionOutcome,
   redactImageObjectWithMatrix,
 } from "./pdfium-redaction-image.js";
-import { collectSurvivingRuns, emitSplitTextRuns } from "./pdfium-redaction-text.js";
+import {
+  collectSurvivingRuns,
+  emitSplitTextObjects,
+  type SurvivingTextRun,
+  type TextMatrix6,
+} from "./pdfium-redaction-text.js";
+import {
+  chargeWork,
+  createPageTextCache,
+  createWorkBudget,
+  DEFAULT_MAX_PARTIAL_REDACT_WORK,
+  type PageTextCache,
+  type PageTextWorkBudget,
+} from "./pdfium-redaction-text-cache.js";
 import {
   getType3PlacementMatrix,
   hasType3FontInPdf,
@@ -17,8 +30,13 @@ const FPDF_PAGEOBJ_TEXT = 1;
 const FPDF_PAGEOBJ_IMAGE = 3;
 
 export {
+  createPageTextCache,
+  createWorkBudget,
+  DEFAULT_MAX_PARTIAL_REDACT_WORK,
   getType3PlacementMatrix,
   hasType3FontInPdf,
+  type PageTextCache,
+  type PageTextWorkBudget,
   type PartialRedactionOutcome,
   pageUsesType3Font,
   redactType3PageViaRaster,
@@ -129,86 +147,53 @@ function allocUtf16Le(pdfium: PdfiumModule, value: string): number {
   return ptr;
 }
 
-function readCharCenter(
-  pdfium: PartialRedactPdfiumModule,
-  textPage: number,
-  index: number,
-  charBoxPtr: number,
-): { cx: number; cy: number } | null {
-  const ok = pdfium._FPDFText_GetCharBox(
-    textPage,
-    index,
-    charBoxPtr,
-    charBoxPtr + 8,
-    charBoxPtr + 16,
-    charBoxPtr + 24,
-  );
-  if (!ok) return null;
-  const b = charBoxPtr >> 3;
-  return {
-    cx: ((pdfium.HEAPF64[b] ?? 0) + (pdfium.HEAPF64[b + 1] ?? 0)) / 2,
-    cy: ((pdfium.HEAPF64[b + 2] ?? 0) + (pdfium.HEAPF64[b + 3] ?? 0)) / 2,
-  };
+export interface PrecomputedTextPlan {
+  status: "untouched" | "full-remove" | "unmappable" | "split";
+  objText: string;
+  runs: SurvivingTextRun[];
+  maskedAll: string | null;
+  reason?: string;
 }
 
-function findObjTextStart(
-  pdfium: PartialRedactPdfiumModule,
-  textPage: number,
-  objText: string,
-  objBox: PdfBox,
-  charBoxPtr: number,
-): number {
-  const totalChars = pdfium._FPDFText_CountChars(textPage);
-  let pageText = "";
-  for (let i = 0; i < totalChars; i++) {
-    pageText += String.fromCharCode(pdfium._FPDFText_GetUnicode(textPage, i));
-  }
-  let searchFrom = 0;
-  while (searchFrom <= pageText.length - objText.length) {
-    const hit = pageText.indexOf(objText, searchFrom);
-    if (hit < 0) return -1;
-    const pt = readCharCenter(pdfium, textPage, hit, charBoxPtr);
-    if (
-      pt &&
-      pt.cx >= objBox.left - 2 &&
-      pt.cx <= objBox.right + 2 &&
-      pt.cy >= objBox.bottom - 2 &&
-      pt.cy <= objBox.top + 2
-    ) {
-      return hit;
+export interface PartialTextRedactOptions {
+  textCache?: PageTextCache;
+  parentMatrix?: TextMatrix6;
+  ownerForm?: number;
+  insertIndex?: number;
+  disallowShiftingFallback?: boolean;
+  precomputed?: PrecomputedTextPlan;
+}
+
+export interface DetailedPartialTextOutcome {
+  outcome: PartialRedactionOutcome;
+  insertedCount: number;
+  partialHit: boolean;
+  reason?: string;
+}
+
+function hasSurvivingCharAfterMask(original: string, masked: string): boolean {
+  let sawMasked = false;
+  for (let i = 0; i < original.length; i++) {
+    const origCh = original[i] ?? " ";
+    const maskCh = masked[i] ?? " ";
+    if (!/\s/.test(origCh) && /\s/.test(maskCh)) {
+      sawMasked = true;
+      continue;
     }
-    searchFrom = hit + 1;
+    if (sawMasked && !/\s/.test(maskCh)) return true;
   }
-  return -1;
+  return false;
 }
 
-/**
- * Masks only the characters inside `boxes` within a single text object so surviving text
- * stays intact at its original coordinates (#574, #643, #644, #652).
- */
-export function redactTextObjectPartially(
+function readTextObjectString(
   pdfium: PartialRedactPdfiumModule,
   textPage: number,
   obj: number,
-  objBox: PdfBox,
-  boxes: PdfBox[],
-  docHandle = 0,
-  page = 0,
-): PartialRedactionOutcome {
-  if (
-    !textPage ||
-    typeof pdfium._FPDFTextObj_GetText !== "function" ||
-    typeof pdfium._FPDFText_SetText !== "function" ||
-    boxes.some((b) => boxContains(b, objBox))
-  ) {
-    return "fallback-remove";
-  }
+): string | null {
+  if (typeof pdfium._FPDFTextObj_GetText !== "function") return null;
   const byteLen = pdfium._FPDFTextObj_GetText(obj, textPage, 0, 0);
-  if (byteLen <= 2) return "untouched";
+  if (byteLen <= 2) return "";
   const txtBuf = checkedMalloc(pdfium, byteLen, "partial redact obj text");
-  // Allocate 48 bytes: 32 for charBox (4×f64) + 16 for charOrigin (2×f64).
-  const charBoxPtr = checkedMalloc(pdfium, 48, "partial redact char box");
-  let maskedPtr = 0;
   try {
     pdfium._FPDFTextObj_GetText(obj, textPage, txtBuf, byteLen);
     const units: number[] = [];
@@ -217,10 +202,51 @@ export function redactTextObjectPartially(
       if (code === 0) break;
       units.push(code);
     }
-    const objText = String.fromCharCode(...units);
-    if (!objText.trim()) return "untouched";
-    const startIdx = findObjTextStart(pdfium, textPage, objText, objBox, charBoxPtr);
-    if (startIdx < 0) return "fallback-remove";
+    return String.fromCharCode(...units);
+  } finally {
+    pdfium._free(txtBuf);
+  }
+}
+
+/**
+ * Read-only analysis pass for a single text object using a shared `PageTextCache` (#1722).
+ * Throws `VellumError` if the work budget is exceeded without mutating any document object.
+ */
+export function analyzeTextObjectPartially(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  obj: number,
+  objBox: PdfBox,
+  boxes: PdfBox[],
+  textCache?: PageTextCache,
+): PrecomputedTextPlan {
+  if (
+    !textPage ||
+    typeof pdfium._FPDFTextObj_GetText !== "function" ||
+    typeof pdfium._FPDFText_SetText !== "function" ||
+    boxes.some((b) => boxContains(b, objBox))
+  ) {
+    return { status: "full-remove", objText: "", runs: [], maskedAll: null };
+  }
+  const objText = readTextObjectString(pdfium, textPage, obj);
+  if (!objText?.trim()) {
+    return { status: "untouched", objText: "", runs: [], maskedAll: null };
+  }
+  const charBoxPtr = checkedMalloc(pdfium, 48, "partial redact char box");
+  try {
+    const cache = textCache ?? createPageTextCache(pdfium, textPage, charBoxPtr);
+    chargeWork(cache.budget, objText.length);
+    const startIdx = cache.findObjTextStart(objText, objBox);
+    if (startIdx < 0) {
+      return {
+        status: "unmappable",
+        objText,
+        runs: [],
+        maskedAll: null,
+        reason:
+          "Partial-line redaction could not map text positions inside this object; mask the full line instead.",
+      };
+    }
     const { runs, maskedCount, maskedAll } = collectSurvivingRuns(
       pdfium,
       textPage,
@@ -228,19 +254,111 @@ export function redactTextObjectPartially(
       startIdx,
       boxes,
       charBoxPtr,
+      cache.budget,
     );
-    if (maskedCount === 0) return "untouched";
-    if (!maskedAll) return "fallback-remove";
-    if (page && docHandle && emitSplitTextRuns(pdfium, docHandle, page, obj, runs)) {
-      return "redacted";
+    if (maskedCount === 0) {
+      return { status: "untouched", objText, runs, maskedAll: null };
     }
-    maskedPtr = allocUtf16Le(pdfium, maskedAll);
-    return pdfium._FPDFText_SetText(obj, maskedPtr) === 1 ? "redacted" : "fallback-remove";
+    if (!maskedAll) {
+      return { status: "full-remove", objText, runs: [], maskedAll: null };
+    }
+    return { status: "split", objText, runs, maskedAll };
   } finally {
-    if (maskedPtr) pdfium._free(maskedPtr);
     pdfium._free(charBoxPtr);
-    pdfium._free(txtBuf);
   }
+}
+
+/**
+ * Masks only the characters inside `boxes` within a single text object so surviving text
+ * stays intact at its original coordinates (#574, #643, #644, #652, #1156, #1722).
+ */
+export function redactTextObjectPartiallyDetailed(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  obj: number,
+  objBox: PdfBox,
+  boxes: PdfBox[],
+  docHandle = 0,
+  page = 0,
+  options?: PartialTextRedactOptions,
+): DetailedPartialTextOutcome {
+  const plan =
+    options?.precomputed ??
+    analyzeTextObjectPartially(pdfium, textPage, obj, objBox, boxes, options?.textCache);
+  if (plan.status === "untouched") {
+    return { outcome: "untouched", insertedCount: 0, partialHit: false };
+  }
+  if (plan.status === "full-remove") {
+    return { outcome: "fallback-remove", insertedCount: 0, partialHit: false };
+  }
+  if (plan.status === "unmappable" || !plan.maskedAll) {
+    return {
+      outcome: "fallback-remove",
+      insertedCount: 0,
+      partialHit: true,
+      reason: plan.reason,
+    };
+  }
+  if (page && docHandle) {
+    const split = emitSplitTextObjects(pdfium, docHandle, page, obj, plan.runs, {
+      parentMatrix: options?.parentMatrix,
+      ownerForm: options?.ownerForm,
+      insertIndex: options?.insertIndex,
+    });
+    if (split.ok) {
+      return { outcome: "redacted", insertedCount: split.insertedCount, partialHit: true };
+    }
+  }
+  if (
+    options?.disallowShiftingFallback &&
+    hasSurvivingCharAfterMask(plan.objText, plan.maskedAll)
+  ) {
+    return {
+      outcome: "fallback-remove",
+      insertedCount: 0,
+      partialHit: true,
+      reason:
+        "Partial-line redaction inside a clipped or transparent Form XObject cannot preserve remaining text position; mask the full line instead.",
+    };
+  }
+  const maskedPtr = allocUtf16Le(pdfium, plan.maskedAll);
+  try {
+    const ok = pdfium._FPDFText_SetText?.(obj, maskedPtr) === 1;
+    if (ok) {
+      return { outcome: "redacted", insertedCount: 0, partialHit: true };
+    }
+    return {
+      outcome: "fallback-remove",
+      insertedCount: 0,
+      partialHit: true,
+      reason:
+        "Partial-line redaction failed to split or rewrite this text object; mask the full line instead.",
+    };
+  } finally {
+    pdfium._free(maskedPtr);
+  }
+}
+
+export function redactTextObjectPartially(
+  pdfium: PartialRedactPdfiumModule,
+  textPage: number,
+  obj: number,
+  objBox: PdfBox,
+  boxes: PdfBox[],
+  docHandle = 0,
+  page = 0,
+  options?: PartialTextRedactOptions,
+): PartialRedactionOutcome {
+  return redactTextObjectPartiallyDetailed(
+    pdfium,
+    textPage,
+    obj,
+    objBox,
+    boxes,
+    docHandle,
+    page,
+    options,
+  ).outcome;
 }
 
 export function redactImageObjectPartially(
