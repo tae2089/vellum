@@ -1,0 +1,302 @@
+import {
+  type CategoryLabelLayout,
+  categoryCenterX,
+  computeAxisRange,
+  isHorizontalBar,
+  isStackedGrouping,
+  type PlotRect,
+  type ValueRange,
+} from "./office-chart-axes.js";
+import { resolvePointColor } from "./office-chart-legend.js";
+import type { OoxmlChart, OoxmlChartSeries } from "./office-chart-parser.js";
+
+export { computeBarGroupGeometry } from "./office-chart-bar-geometry.js";
+
+export interface ChartBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface IndexedChartSeries {
+  series: OoxmlChartSeries;
+  colorIndex: number;
+}
+
+export interface ChartBarRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  isPos: boolean;
+  rawVal: number;
+  normVal: number;
+  showVal: boolean;
+  primaryCoord: number;
+  barStart: number;
+  barEnd: number;
+  barThickness: number;
+  axisStart: number;
+  axisLen: number;
+}
+
+export interface ChartLinePoint {
+  x: number;
+  y: number;
+  v: number;
+}
+
+export interface ChartPieSlice {
+  startAngle: number;
+  endAngle: number;
+  sliceAngle: number;
+  color: string;
+  rawValue: number;
+  value: number;
+  showVal: boolean;
+  light: boolean;
+}
+
+export interface ChartPieGeometry {
+  cx: number;
+  cy: number;
+  radius: number;
+  slices: ChartPieSlice[];
+  valueFormatCode?: string;
+}
+
+export interface ChartCartesianPlan {
+  horizontal: boolean;
+  stacked: boolean;
+  percentStacked: boolean;
+  primaryRange: ValueRange;
+  secondaryRange: ValueRange | null;
+  primaryBars: IndexedChartSeries[];
+  secondaryBars: IndexedChartSeries[];
+  primaryLines: IndexedChartSeries[];
+  secondaryLines: IndexedChartSeries[];
+  valFmt?: string;
+  secValFmt?: string;
+  hasSecondary: boolean;
+}
+
+/** Returns true when a `#rrggbb` color has high perceived luminance (dark text recommended). */
+export function isLightHex(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b >= 155;
+}
+
+/** Shared notice label rendered inside both the viewer canvas and exported PDF (#1214). */
+export function resolveUnsupportedChartLabel(chart: OoxmlChart): string {
+  if (chart.unsupportedType === "limitExceeded") {
+    return "Chart skipped (data limit exceeded)";
+  }
+  return chart.unsupportedType
+    ? `Unsupported chart (${chart.unsupportedType})`
+    : "Unsupported chart";
+}
+
+export function computeChartSidePadding(
+  chart: OoxmlChart,
+  isBoxedPlot: boolean,
+  horizontal: boolean,
+  hasSecondary: boolean,
+): { padLeft: number; padRight: number } {
+  if (!isBoxedPlot) return { padLeft: 16, padRight: 14 };
+  const valTitlePad = chart.valAxis?.title && !horizontal ? 14 : 0;
+  const secTitlePad = chart.secondaryValAxis?.title ? 14 : 0;
+  return {
+    padLeft: (horizontal ? 52 : 36) + valTitlePad,
+    padRight: hasSecondary ? 38 + secTitlePad : 14,
+  };
+}
+
+export function computeChartBottomPadding(
+  chart: OoxmlChart,
+  isBoxedPlot: boolean,
+  horizontal: boolean,
+  hasLegend: boolean,
+  boundsHeight: number,
+  catLayout: CategoryLabelLayout | undefined,
+): number {
+  const baseBot = isBoxedPlot ? (hasLegend ? 38 : 24) : hasLegend ? 28 : 16;
+  const extraLabelBot =
+    catLayout && catLayout.mode !== "horizontal" ? Math.max(0, catLayout.maxRotatedHeight - 14) : 0;
+  const bottomTitle = horizontal ? chart.valAxis?.title : chart.catAxis?.title;
+  const extraTitleBot = isBoxedPlot && bottomTitle ? 14 : 0;
+  return Math.min(
+    Math.max(baseBot, Math.floor(boundsHeight * 0.42)),
+    baseBot + extraLabelBot + extraTitleBot,
+  );
+}
+
+/** Computes plot rectangle in top-down chart coordinates shared by viewer and PDF export (#1214). */
+export function computeChartPlotRect(
+  chart: OoxmlChart,
+  bounds: ChartBounds,
+  hasLegend: boolean,
+  hasSecondary: boolean,
+  catLayout?: CategoryLabelLayout,
+): PlotRect {
+  const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
+  const horizontal = isHorizontalBar(chart);
+  const padTop = chart.title ? 24 : 12;
+  const { padLeft, padRight } = computeChartSidePadding(
+    chart,
+    isBoxedPlot,
+    horizontal,
+    hasSecondary,
+  );
+  const plotW = Math.max(20, bounds.width - padLeft - padRight);
+  const padBot = computeChartBottomPadding(
+    chart,
+    isBoxedPlot,
+    horizontal,
+    hasLegend,
+    bounds.height,
+    catLayout,
+  );
+  return {
+    x: bounds.x + padLeft,
+    y: bounds.y + padTop,
+    w: plotW,
+    h: Math.max(20, bounds.height - padTop - padBot),
+  };
+}
+
+function resolveSeriesFmt(
+  axisFmt: string | undefined,
+  items: readonly IndexedChartSeries[],
+): string | undefined {
+  return axisFmt ?? items.find((it) => it.series.valueFormatCode)?.series.valueFormatCode;
+}
+
+/** Resolves ranges, grouping, and series splits for cartesian charts (shared by viewer and PDF). */
+export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan {
+  const horizontal = isHorizontalBar(chart);
+  const percentStacked = chart.grouping === "percentStacked";
+  const stacked = isStackedGrouping(chart.grouping);
+  const indexed: IndexedChartSeries[] = chart.series.map((series, colorIndex) => ({
+    series,
+    colorIndex,
+  }));
+  const primary = indexed.filter((it) => it.series.axis !== "secondary");
+  const secondary = indexed.filter((it) => it.series.axis === "secondary");
+  const pSeries = primary.length > 0 ? primary.map((it) => it.series) : chart.series;
+  const sSeries = secondary.map((it) => it.series);
+  const primaryRange = computeAxisRange(
+    pSeries,
+    stacked,
+    percentStacked,
+    chart.type,
+    chart.valAxis,
+  );
+  const secondaryRange =
+    sSeries.length > 0
+      ? computeAxisRange(sSeries, stacked, percentStacked, chart.type, chart.secondaryValAxis)
+      : null;
+  const pBars = primary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
+  const sBars = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
+  const pLines = primary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
+  const sLines = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
+  const isPureLine =
+    pBars.length === 0 &&
+    sBars.length === 0 &&
+    pLines.length === 0 &&
+    sLines.length === 0 &&
+    chart.type === "line";
+  const hasSecondary =
+    !horizontal &&
+    Boolean(chart.hasSecondaryAxis || chart.series.some((s) => s.axis === "secondary"));
+  const valFmt = resolveSeriesFmt(chart.valAxis?.numFmt, primary.length > 0 ? primary : indexed);
+  const secValFmt = resolveSeriesFmt(chart.secondaryValAxis?.numFmt, secondary);
+  return {
+    horizontal,
+    stacked,
+    percentStacked,
+    primaryRange,
+    secondaryRange,
+    primaryBars: pBars,
+    secondaryBars: sBars,
+    primaryLines: isPureLine ? primary : pLines,
+    secondaryLines: sLines,
+    ...(valFmt ? { valFmt } : {}),
+    ...(secValFmt ? { secValFmt } : {}),
+    hasSecondary,
+  };
+}
+
+/** Computes contiguous line point segments aligned to category slot centers in top-down coords. */
+export function computeLineSegments(
+  item: IndexedChartSeries,
+  range: ValueRange,
+  plot: PlotRect,
+  catCount: number,
+): ChartLinePoint[][] {
+  const values = item.series.values;
+  if (values.length === 0) return [];
+  const span = range.maxVal - range.minVal;
+  const slotCount = Math.max(values.length, catCount);
+  const segments: ChartLinePoint[][] = [];
+  let current: ChartLinePoint[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v === undefined || !Number.isFinite(v)) {
+      if (current.length > 0) {
+        segments.push(current);
+        current = [];
+      }
+      continue;
+    }
+    current.push({
+      x: categoryCenterX(plot, i, slotCount),
+      y: plot.y + ((range.maxVal - v) / span) * plot.h,
+      v,
+    });
+  }
+  if (current.length > 0) segments.push(current);
+  return segments;
+}
+
+/** Computes pie center, radius, and slice angles matching viewer Canvas and PDF vector output. */
+export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieGeometry | null {
+  const series = chart.series[0];
+  const rawValues = series?.values ?? [];
+  const values = rawValues.map((v) => (Number.isFinite(v) ? Math.max(0, v) : 0));
+  const total = values.reduce((acc, v) => acc + v, 0);
+  if (total <= 0) return null;
+  const cx = plot.x + plot.w / 2;
+  const cy = plot.y + plot.h / 2;
+  const radius = Math.max(8, Math.min(plot.w, plot.h) / 2 - 4);
+  const slices: ChartPieSlice[] = [];
+  let angle = -Math.PI / 2;
+  for (let i = 0; i < values.length; i++) {
+    const value = Math.max(0, values[i] ?? 0);
+    const sliceAngle = (value / total) * Math.PI * 2;
+    const color = resolvePointColor(series, i);
+    slices.push({
+      startAngle: angle,
+      endAngle: angle + sliceAngle,
+      sliceAngle,
+      color,
+      rawValue: rawValues[i] ?? value,
+      value,
+      showVal: Boolean(series?.showVal),
+      light: isLightHex(color),
+    });
+    angle += sliceAngle;
+  }
+  return {
+    cx,
+    cy,
+    radius,
+    slices,
+    ...(series?.valueFormatCode ? { valueFormatCode: series.valueFormatCode } : {}),
+  };
+}

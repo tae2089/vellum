@@ -1,19 +1,26 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { findDirectXmlChildren, getThemeFontScheme, parsePptxRunFonts } from "./pptx-font-utils.js";
 import { emuToPt } from "./pptx-helpers.js";
+import { parsePptxTabStops } from "./pptx-text-layout.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
-import type { PptxBoxInsets, PptxParagraph, PptxTextBox } from "./pptx-types.js";
+import type { PptxBoxInsets, PptxParagraph, PptxTabStop, PptxTextBox } from "./pptx-types.js";
 
 export interface PptxLevelStyle {
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
   color?: string;
+  fontFamily?: string;
+  eastAsiaFont?: string;
+  csFont?: string;
   align?: PptxParagraph["align"];
   listMarker?: string;
   buNone?: boolean;
   buAutoNum?: string;
   marginLeft?: number;
   indent?: number;
+  tabStops?: PptxTabStop[];
+  defTabSz?: number;
 }
 
 export type PptxLevelStyleMap = Map<number, PptxLevelStyle>;
@@ -49,9 +56,13 @@ function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors):
   const b = getXmlAttr(defRPr.header, "b");
   if (b === "1" || b === "0") out.bold = b === "1";
   if (getXmlAttr(defRPr.header, "i") === "1") out.italic = true;
-  const fill = matchTagBlocks(defRPr.body, "a:solidFill")[0];
+  const fill = findDirectXmlChildren(defRPr.body).find((c) => c.tag === "a:solidFill");
   const color = fill ? resolveDrawingColor(fill.body, theme) : null;
   if (color) out.color = color;
+  const fonts = parsePptxRunFonts(defRPr.body, theme);
+  if (fonts.fontFamily) out.fontFamily = fonts.fontFamily;
+  if (fonts.eastAsiaFont) out.eastAsiaFont = fonts.eastAsiaFont;
+  if (fonts.csFont) out.csFont = fonts.csFont;
 }
 
 function parseSingleLevelStyle(
@@ -76,6 +87,10 @@ function parseSingleLevelStyle(
   }
   const buAuto = matchTagBlocks(body, "a:buAutoNum")[0];
   if (buAuto) out.buAutoNum = getXmlAttr(buAuto.header, "type") ?? "arabicPeriod";
+  const defTabSz = emuToPt(getXmlAttr(header, "defTabSz"), -1);
+  if (defTabSz > 0) out.defTabSz = defTabSz;
+  const tabStops = parsePptxTabStops(body);
+  if (tabStops) out.tabStops = tabStops;
   applyDefRPr(out, body, theme);
   return out;
 }
@@ -216,6 +231,17 @@ function applyMapLevel(
   return out;
 }
 
+function seedThemeFonts(theme: PptxThemeColors | undefined, isTitle: boolean): PptxLevelStyle {
+  const scheme = getThemeFontScheme(theme);
+  if (!scheme) return {};
+  const group = isTitle ? scheme.major : scheme.minor;
+  return {
+    ...(group.latin ? { fontFamily: group.latin } : {}),
+    ...(group.ea ? { eastAsiaFont: group.ea } : {}),
+    ...(group.cs ? { csFont: group.cs } : {}),
+  };
+}
+
 /** Resolves inherited level style for a shape placeholder (`title`/`ctrTitle`/`body`/`subTitle`/other). (#669) */
 export function resolveInheritedLevelStyle(
   cascade: PptxTextStyleCascade | undefined,
@@ -225,9 +251,9 @@ export function resolveInheritedLevelStyle(
   shapeLstStyleXml?: string,
   theme?: PptxThemeColors,
 ): PptxLevelStyle {
-  let merged: PptxLevelStyle = {};
+  const isTitle = phRef?.type === "title" || phRef?.type === "ctrTitle";
+  let merged: PptxLevelStyle = seedThemeFonts(theme, isTitle);
   if (cascade) {
-    const isTitle = phRef?.type === "title" || phRef?.type === "ctrTitle";
     const isBody = phRef?.type === "body" || phRef?.type === "subTitle" || Boolean(phRef?.idx);
     const masterMap = isTitle
       ? cascade.titleLevels

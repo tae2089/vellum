@@ -19,6 +19,7 @@ export interface RasterGlyphImage {
   widthPt: number;
   heightPt: number;
   yShiftPt: number;
+  advancePt: number;
 }
 
 interface SfntTable {
@@ -180,6 +181,7 @@ export function encodeTextWithTtf(
   metrics: EmbeddedTtfMetrics,
   gidToUnicode: Map<number, number>,
   missingChars: Set<string>,
+  onBeforeSubstitute?: (ch: string) => void,
 ): string {
   const fallbackGid = metrics.cmap.get(0x3f) ?? 0;
   let hex = "";
@@ -187,8 +189,12 @@ export function encodeTextWithTtf(
     const cp = ch.codePointAt(0) ?? 0x3f;
     let gid = metrics.cmap.get(cp);
     if (gid === undefined) {
+      onBeforeSubstitute?.(ch);
       missingChars.add(ch);
       gid = fallbackGid;
+      if (fallbackGid > 0 && !gidToUnicode.has(fallbackGid)) {
+        gidToUnicode.set(fallbackGid, 0x3f);
+      }
     } else if (!gidToUnicode.has(gid)) {
       gidToUnicode.set(gid, cp);
     }
@@ -244,7 +250,9 @@ export function rasterizeRunToPdfImage(
   const fam = style.fontFamily || "sans-serif";
   const fontCss = `${slant} ${weight} ${effSize}px "${fam}", sans-serif`;
   probe.ctx.font = fontCss;
-  const measuredW = Math.max(1, Math.ceil(probe.ctx.measureText(display).width));
+  const rawMeasuredW = probe.ctx.measureText(display).width;
+  const advancePt = Number.isFinite(rawMeasuredW) && rawMeasuredW > 0 ? rawMeasuredW : effSize;
+  const measuredW = Math.max(1, Math.ceil(advancePt));
   const scale = 3;
   const widthPt = measuredW + 2;
   const heightPt = Math.max(4, effSize * 1.45);
@@ -276,5 +284,5 @@ export function rasterizeRunToPdfImage(
     `<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask ${maskId} 0 R /Length ${rgb.byteLength} >>`,
     rgb,
   );
-  return { name, objId, widthPt, heightPt, yShiftPt: heightPt - baselineFromTop };
+  return { name, objId, widthPt, heightPt, yShiftPt: heightPt - baselineFromTop, advancePt };
 }
