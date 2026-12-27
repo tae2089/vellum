@@ -13,8 +13,17 @@ import { concatBytes } from "./pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  buildXfaConvertedSummary,
+  buildXfaPassthroughSummary,
+  countConvertedFieldsInPdf,
+  type XfaConversionStatus,
+  type XfaConversionSummary,
+} from "./xfa-convert-summary.js";
 import { parseXfaXml, type XfaFieldItem, type XfaFieldType } from "./xfa-parser.js";
 import { extractAllXfaXmlFromPdf } from "./xfa-writer.js";
+
+export type { XfaConversionStatus, XfaConversionSummary };
 
 const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 const GRID_COLS = 2;
@@ -25,6 +34,8 @@ export interface XfaToAcroFormResult {
   bytes: Uint8Array;
   convertedCount: number;
   warnings: string[];
+  /** Privacy-safe processing summary without field names, values, or raw warning strings (#1119). */
+  summary: XfaConversionSummary;
 }
 
 interface PageSize {
@@ -209,19 +220,20 @@ function buildChoiceOptions(
   field: XfaFieldItem,
   defaultValue: string,
   warnings: string[],
-): string[] {
+): { options: string[]; defaulted: boolean } {
   if (field.options && field.options.length > 0) {
     const opts = [...field.options];
     if (defaultValue && !opts.includes(defaultValue)) opts.unshift(defaultValue);
-    return opts;
+    return { options: opts, defaulted: false };
   }
   warnings.push(`Choice field "${field.name}" had no XFA <items>; defaulted to single option.`);
-  return [defaultValue || "Option 1"];
+  return { options: [defaultValue || "Option 1"], defaulted: true };
 }
 
 /**
  * Converts an XFA PDF into a standard static AcroForm PDF by preserving XFA coordinates,
  * choice list options, multi-page overflow, and original `/XFA` when no fields are found (#800, #823).
+ * Also returns a privacy-safe `summary` with aggregate counts only (#1119).
  */
 export function convertXfaToAcroFormPdf(
   pdfBytes: Uint8Array,
@@ -230,10 +242,12 @@ export function convertXfaToAcroFormPdf(
   const xml = extractAllXfaXmlFromPdf(pdfBytes);
   const parsed = xml ? parseXfaXml(xml) : { isXfa: false, fields: [] };
   if (parsed.fields.length === 0) {
+    const warnings = ["No convertible XFA fields found; original /XFA preserved."];
     return {
       bytes: pdfBytes,
       convertedCount: 0,
-      warnings: ["No convertible XFA fields found; original /XFA preserved."],
+      warnings,
+      summary: buildXfaPassthroughSummary(pdfBytes, xml, warnings.length),
     };
   }
 
@@ -242,6 +256,7 @@ export function convertXfaToAcroFormPdf(
   const baseSizes = readExistingPageSizes(source);
   const lastSize = baseSizes.at(-1) ?? { width: 612, height: 792 };
   let fallbackCount = 0;
+  let defaultedChoiceCount = 0;
   let maxPageIdx = baseSizes.length - 1;
 
   const drafts: FormFieldDraft[] = parsed.fields.map((field, idx) => {
@@ -258,7 +273,9 @@ export function convertXfaToAcroFormPdf(
       defaultValue,
     };
     if (field.type === "choice") {
-      base.options = buildChoiceOptions(field, defaultValue, warnings);
+      const choice = buildChoiceOptions(field, defaultValue, warnings);
+      base.options = choice.options;
+      if (choice.defaulted) defaultedChoiceCount += 1;
     }
     return base;
   });
@@ -277,5 +294,15 @@ export function convertXfaToAcroFormPdf(
 
   const stripped = stripXfaAndAppendPages(source, extraPages, lastSize);
   const bytes = appendAcroFormFieldsToPdf(stripped, drafts, pageSizes);
-  return { bytes, convertedCount: drafts.length, warnings };
+  const verifiedFieldCount = countConvertedFieldsInPdf(bytes);
+  const summary = buildXfaConvertedSummary({
+    xml: xml ?? "",
+    parsedFieldCount: parsed.fields.length,
+    verifiedFieldCount,
+    fallbackLayoutCount: fallbackCount,
+    defaultedChoiceCount,
+    overflowPageCount: extraPages,
+    warningCount: warnings.length,
+  });
+  return { bytes, convertedCount: drafts.length, warnings, summary };
 }

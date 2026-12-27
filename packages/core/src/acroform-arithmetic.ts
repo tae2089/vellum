@@ -1,4 +1,9 @@
-import { assertSafeScript, getOwnValue, toRequiredNumber } from "./acroform-sandbox.js";
+import {
+  assertSafeScript,
+  getOwnValue,
+  normalizeAcroFormNumber,
+  toRequiredNumber,
+} from "./acroform-sandbox.js";
 import { VellumError } from "./errors.js";
 
 export const MAX_FORM_EXPR_LENGTH = 4096;
@@ -15,15 +20,18 @@ type Token =
   | { kind: "op"; value: "+" | "-" | "*" | "/" | "%" }
   | { kind: "paren"; value: "(" | ")" };
 
+const UNICODE_IDENT_START = /[\p{L}_]/u;
+const UNICODE_DOTTED_IDENT = /^[\p{L}_][\p{L}\p{M}\p{N}_]*(?:\.[\p{L}\p{M}\p{N}_]+)*/u;
+
 function readNextArithmeticToken(expr: string, i: number): [Token, number] {
   const ch = expr[i] ?? "";
-  if (/[0-9.]/.test(ch)) {
+  if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(expr[i + 1] ?? ""))) {
     const m = expr.slice(i).match(/^(?:\d+\.?\d*|\.\d+)/);
     if (!m?.[0]) throw new VellumError("PAGE_OPERATION_FAILED", "Invalid number literal.");
     return [{ kind: "num", value: Number.parseFloat(m[0]) }, i + m[0].length];
   }
-  if (/[A-Za-z_]/.test(ch)) {
-    const m = expr.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+  if (UNICODE_IDENT_START.test(ch)) {
+    const m = expr.slice(i).match(UNICODE_DOTTED_IDENT);
     if (!m?.[0]) throw new VellumError("PAGE_OPERATION_FAILED", "Invalid field identifier.");
     return [{ kind: "ident", value: m[0] }, i + m[0].length];
   }
@@ -34,6 +42,15 @@ function readNextArithmeticToken(expr: string, i: number): [Token, number] {
     return [{ kind: "paren", value: ch }, i + 1];
   }
   throw new VellumError("PAGE_OPERATION_FAILED", `Unexpected token in expression: ${ch}`);
+}
+
+/** Extracts referenced field identifiers from a safe arithmetic expression (#1215). */
+export function collectArithmeticIdentifiers(expression: string): string[] {
+  if (expression.length > MAX_FORM_EXPR_LENGTH) return [];
+  const tokens = tokenizeArithmetic(assertSafeScript(expression));
+  return tokens
+    .filter((t): t is Extract<Token, { kind: "ident" }> => t.kind === "ident")
+    .map((t) => t.value);
 }
 
 function tokenizeArithmetic(expr: string): Token[] {
@@ -52,11 +69,11 @@ function tokenizeArithmetic(expr: string): Token[] {
 }
 
 function applyMulOp(op: string | number | undefined, left: number, right: number): number {
-  if (op === "*") return left * right;
+  if (op === "*") return normalizeAcroFormNumber(left * right);
   if (right === 0) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.");
   }
-  return op === "/" ? left / right : left % right;
+  return normalizeAcroFormNumber(op === "/" ? left / right : left % right);
 }
 
 /**
@@ -95,7 +112,7 @@ export function evaluateSafeArithmetic(
     let left = parseTerm();
     while (peek()?.kind === "op" && (peek()?.value === "+" || peek()?.value === "-")) {
       const op = consume()?.value;
-      left = op === "+" ? left + parseTerm() : left - parseTerm();
+      left = normalizeAcroFormNumber(op === "+" ? left + parseTerm() : left - parseTerm());
     }
     return left;
   };
@@ -156,5 +173,5 @@ export function evaluateSafeArithmetic(
   if (!Number.isFinite(result)) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.");
   }
-  return result;
+  return normalizeAcroFormNumber(result);
 }
