@@ -1,4 +1,5 @@
-import type { XlsxBorderSide, XlsxCell, XlsxCellBorders } from "./xlsx-types.js";
+import { fillXlsxPattern } from "./xlsx-pattern-fill.js";
+import type { XlsxBandStyle, XlsxBorderSide, XlsxCell, XlsxCellBorders } from "./xlsx-types.js";
 
 function borderLineWidth(style: string): number {
   if (style === "thick") return 2.5;
@@ -264,13 +265,13 @@ export function drawXlsxSheetHeaders(
   ctx.textAlign = "left";
 }
 
-/** Fills a cell background with a linear gradient (`gradientFill`) or solid/blended color (#1695, #1733). */
+/** Fills a cell background with a gradient, a two-colour pattern or a solid colour (#1695, #1733, #2804). */
 export function fillXlsxCellBackground(
   ctx: CanvasRenderingContext2D,
   rect: { x: number; y: number; w: number; h: number },
-  bg: string | undefined,
-  gradient: XlsxCell["gradientFill"] | undefined,
+  { fill: bg, gradientFill: gradient, patternFill }: XlsxBandStyle,
 ): void {
+  if (patternFill && fillXlsxPattern(ctx, rect, patternFill)) return;
   if (gradient && gradient.stops.length >= 2 && typeof ctx.createLinearGradient === "function") {
     const rad = ((gradient.degree ?? 0) * Math.PI) / 180;
     const dx = Math.cos(rad) * rect.w;

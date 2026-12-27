@@ -6,10 +6,10 @@ export const encryptionDialogStyles = css`
     font-family: system-ui, -apple-system, sans-serif;
   }
   .card {
-    border: 1px solid #d1d5db;
+    border: 1px solid var(--vellum-tool-border, #d1d5db);
     border-radius: 10px;
-    background: #ffffff;
-    color: #111827;
+    background: var(--vellum-tool-surface, #ffffff);
+    color: var(--vellum-tool-text, #111827);
     padding: 16px;
     max-width: 360px;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
@@ -28,10 +28,10 @@ export const encryptionDialogStyles = css`
   input[type="password"],
   select {
     padding: 6px 8px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--vellum-tool-border, #cbd5e1);
     border-radius: 6px;
     font-size: 13px;
-    background: #ffffff;
+    background: var(--vellum-tool-surface, #ffffff);
   }
   .perms {
     display: grid;
@@ -53,8 +53,8 @@ export const encryptionDialogStyles = css`
   button {
     padding: 6px 12px;
     border-radius: 6px;
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
+    border: 1px solid var(--vellum-tool-border, #cbd5e1);
+    background: var(--vellum-tool-raised, #f8fafc);
     cursor: pointer;
     font-size: 13px;
   }
@@ -68,10 +68,10 @@ export const encryptionDialogStyles = css`
   [role="alert"] {
     font-size: 13px;
     margin-bottom: 8px;
-    color: #b91c1c;
+    color: var(--vellum-tool-err-text, #b91c1c);
   }
   .hint {
-    color: #475569;
+    color: var(--vellum-tool-muted, #475569);
     font-size: 12px;
     margin: 0 0 10px;
   }
