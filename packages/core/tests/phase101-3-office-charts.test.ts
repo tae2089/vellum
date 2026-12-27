@@ -382,6 +382,7 @@ describe("Phase 101-3: #1599 combo chart secondary axis", () => {
         <c:catAx><c:axId val="3"/><c:axPos val="t"/></c:catAx>
         <c:valAx><c:axId val="4"/><c:axPos val="r"/></c:valAx>
       </c:plotArea>
+      <c:legend><c:legendPos val="b"/></c:legend>
     </c:chart></c:chartSpace>`);
 
     expect(chart.hasSecondaryAxis).toBe(true);

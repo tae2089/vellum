@@ -1,4 +1,19 @@
-import type { OoxmlChart, OoxmlChartSeries } from "./office-chart-parser.js";
+import {
+  formatChartCategory,
+  formatChartNumber,
+  truncateWithEllipsis,
+} from "./office-chart-format.js";
+import {
+  AXIS_LABEL_FONT_SIZE,
+  type CategoryLabelLayout,
+  drawAxisTitleText,
+  drawVerticalCategoryLabels,
+  planCategoryLabelLayout,
+} from "./office-chart-labels.js";
+import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
+
+export type { CategoryLabelLayout };
+export { planCategoryLabelLayout };
 
 export interface ValueRange {
   minVal: number;
@@ -12,6 +27,19 @@ export interface PlotRect {
   h: number;
 }
 
+export interface AxisDrawOptions {
+  catFmt?: string;
+  valFmt?: string;
+  secValFmt?: string;
+  date1904?: boolean;
+  catTitle?: string;
+  valTitle?: string;
+  secValTitle?: string;
+  bounds?: { x: number; y: number; width: number; height: number };
+  hasLegend?: boolean;
+  catLayout?: CategoryLabelLayout;
+}
+
 export function isStackedGrouping(grouping: string | undefined): boolean {
   return grouping === "stacked" || grouping === "percentStacked";
 }
@@ -20,11 +48,19 @@ export function isHorizontalBar(chart: OoxmlChart): boolean {
   return chart.type === "bar" && chart.barDir === "bar";
 }
 
-export function formatAxisTick(val: number, percentStacked = false): string {
-  if (percentStacked) return `${Number(val.toFixed(1))}%`;
-  const abs = Math.abs(val);
-  if (abs > 0 && abs < 1) return String(Number(val.toFixed(2)));
-  return String(Number(val.toFixed(1)));
+/** Returns the horizontal center coordinate for category slot `idx`. */
+export function categoryCenterX(plot: PlotRect, idx: number, count: number): number {
+  const safeCount = Math.max(1, count);
+  return plot.x + (idx + 0.5) * (plot.w / safeCount);
+}
+
+export function formatAxisTick(
+  val: number,
+  percentStacked = false,
+  numFmt?: string,
+  step?: number,
+): string {
+  return formatChartNumber(val, numFmt, { step, percentStacked });
 }
 
 export function chartValueRange(series: readonly OoxmlChartSeries[]): ValueRange {
@@ -91,23 +127,74 @@ export function stackedBarValueRange(
   return maxTotal === minTotal ? { minVal: 0, maxVal: 1 } : { minVal: minTotal, maxVal: maxTotal };
 }
 
+function applyAxisBounds(range: ValueRange, axisMeta: OoxmlChartAxis | undefined): ValueRange {
+  if (!axisMeta) return range;
+  let minVal =
+    axisMeta.min !== undefined && Number.isFinite(axisMeta.min) ? axisMeta.min : range.minVal;
+  let maxVal =
+    axisMeta.max !== undefined && Number.isFinite(axisMeta.max) ? axisMeta.max : range.maxVal;
+  if (maxVal <= minVal) {
+    if (axisMeta.min !== undefined && axisMeta.max === undefined) maxVal = minVal + 1;
+    else if (axisMeta.max !== undefined && axisMeta.min === undefined) minVal = maxVal - 1;
+    else return { minVal: 0, maxVal: 1 };
+  }
+  return { minVal, maxVal };
+}
+
 export function computeAxisRange(
   series: readonly OoxmlChartSeries[],
   stacked: boolean,
   percentStacked: boolean,
   chartType: OoxmlChart["type"],
+  axisMeta?: OoxmlChartAxis,
 ): ValueRange {
-  if (!stacked) return chartValueRange(series);
-  const bars = series.filter((s) => (s.seriesType ?? chartType) === "bar");
-  if (bars.length === 0) return chartValueRange(series);
-  const barRange = stackedBarValueRange(bars, percentStacked);
-  const lines = series.filter((s) => (s.seriesType ?? chartType) === "line");
-  if (lines.length === 0) return barRange;
-  const lineRange = chartValueRange(lines);
-  return {
-    minVal: Math.min(barRange.minVal, lineRange.minVal),
-    maxVal: Math.max(barRange.maxVal, lineRange.maxVal),
-  };
+  let base: ValueRange;
+  if (!stacked) {
+    base = chartValueRange(series);
+  } else {
+    const bars = series.filter((s) => (s.seriesType ?? chartType) === "bar");
+    if (bars.length === 0) {
+      base = chartValueRange(series);
+    } else {
+      const barRange = stackedBarValueRange(bars, percentStacked);
+      const lines = series.filter((s) => (s.seriesType ?? chartType) === "line");
+      if (lines.length === 0) {
+        base = barRange;
+      } else {
+        const lineRange = chartValueRange(lines);
+        base = {
+          minVal: Math.min(barRange.minVal, lineRange.minVal),
+          maxVal: Math.max(barRange.maxVal, lineRange.maxVal),
+        };
+      }
+    }
+  }
+  return applyAxisBounds(base, axisMeta);
+}
+
+function drawVerticalAxisTitles(
+  ctx: CanvasRenderingContext2D,
+  plot: PlotRect,
+  options: AxisDrawOptions | undefined,
+): void {
+  const b = options?.bounds;
+  if (!options || !b) return;
+  if (options.valTitle) {
+    drawAxisTitleText(ctx, options.valTitle, b.x + 10, plot.y + plot.h / 2, -Math.PI / 2);
+  }
+  if (options.secValTitle) {
+    drawAxisTitleText(
+      ctx,
+      options.secValTitle,
+      b.x + b.width - 10,
+      plot.y + plot.h / 2,
+      Math.PI / 2,
+    );
+  }
+  if (options.catTitle) {
+    const titleY = options.hasLegend ? b.y + b.height - 23 : b.y + b.height - 8;
+    drawAxisTitleText(ctx, options.catTitle, plot.x + plot.w / 2, titleY, 0);
+  }
 }
 
 export function drawVerticalAxes(
@@ -117,15 +204,25 @@ export function drawVerticalAxes(
   secondaryRange: ValueRange | null,
   percentStacked: boolean,
   plot: PlotRect,
+  options?: AxisDrawOptions,
 ): void {
   const { x, y, w, h } = plot;
-  ctx.fillStyle = "#475569";
-  ctx.font = "400 9px system-ui, sans-serif";
-  ctx.textAlign = "right";
+  const pStep = (primaryRange.maxVal - primaryRange.minVal) / 2;
   const pMid = (primaryRange.maxVal + primaryRange.minVal) / 2;
-  ctx.fillText(formatAxisTick(primaryRange.maxVal, percentStacked), x - 4, y + 6);
-  ctx.fillText(formatAxisTick(pMid, percentStacked), x - 4, y + h / 2 + 3);
-  ctx.fillText(formatAxisTick(primaryRange.minVal, percentStacked), x - 4, y + h);
+  ctx.fillStyle = "#475569";
+  ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
+  ctx.textAlign = "right";
+  ctx.fillText(
+    formatAxisTick(primaryRange.maxVal, percentStacked, options?.valFmt, pStep),
+    x - 4,
+    y + 6,
+  );
+  ctx.fillText(formatAxisTick(pMid, percentStacked, options?.valFmt, pStep), x - 4, y + h / 2 + 3);
+  ctx.fillText(
+    formatAxisTick(primaryRange.minVal, percentStacked, options?.valFmt, pStep),
+    x - 4,
+    y + h,
+  );
 
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
@@ -140,20 +237,29 @@ export function drawVerticalAxes(
   ctx.stroke();
 
   if (secondaryRange) {
-    ctx.textAlign = "left";
+    const sStep = (secondaryRange.maxVal - secondaryRange.minVal) / 2;
     const sMid = (secondaryRange.maxVal + secondaryRange.minVal) / 2;
-    ctx.fillText(formatAxisTick(secondaryRange.maxVal), x + w + 4, y + 6);
-    ctx.fillText(formatAxisTick(sMid), x + w + 4, y + h / 2 + 3);
-    ctx.fillText(formatAxisTick(secondaryRange.minVal), x + w + 4, y + h);
+    ctx.textAlign = "left";
+    ctx.fillText(
+      formatAxisTick(secondaryRange.maxVal, false, options?.secValFmt, sStep),
+      x + w + 4,
+      y + 6,
+    );
+    ctx.fillText(formatAxisTick(sMid, false, options?.secValFmt, sStep), x + w + 4, y + h / 2 + 3);
+    ctx.fillText(
+      formatAxisTick(secondaryRange.minVal, false, options?.secValFmt, sStep),
+      x + w + 4,
+      y + h,
+    );
   }
 
   if (cats.length > 0) {
-    ctx.textAlign = "center";
-    const step = w / cats.length;
-    for (let i = 0; i < cats.length; i++) {
-      ctx.fillText((cats[i] ?? "").slice(0, 8), x + (i + 0.5) * step, y + h + 11);
-    }
+    const layout =
+      options?.catLayout ??
+      planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx);
+    drawVerticalCategoryLabels(ctx, plot, layout);
   }
+  drawVerticalAxisTitles(ctx, plot, options);
   ctx.textAlign = "left";
 }
 
@@ -163,6 +269,7 @@ export function drawHorizontalAxes(
   range: ValueRange,
   percentStacked: boolean,
   plot: PlotRect,
+  options?: AxisDrawOptions,
 ): void {
   const { x, y, w, h } = plot;
   ctx.strokeStyle = "#cbd5e1";
@@ -173,20 +280,41 @@ export function drawHorizontalAxes(
   ctx.lineTo(x + w, y + h);
   ctx.stroke();
 
-  ctx.fillStyle = "#475569";
-  ctx.font = "400 9px system-ui, sans-serif";
-  ctx.textAlign = "center";
+  const step = (range.maxVal - range.minVal) / 2;
   const mid = (range.maxVal + range.minVal) / 2;
-  ctx.fillText(formatAxisTick(range.minVal, percentStacked), x, y + h + 11);
-  ctx.fillText(formatAxisTick(mid, percentStacked), x + w / 2, y + h + 11);
-  ctx.fillText(formatAxisTick(range.maxVal, percentStacked), x + w, y + h + 11);
+  ctx.fillStyle = "#475569";
+  ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.fillText(formatAxisTick(range.minVal, percentStacked, options?.valFmt, step), x, y + h + 11);
+  ctx.fillText(formatAxisTick(mid, percentStacked, options?.valFmt, step), x + w / 2, y + h + 11);
+  ctx.fillText(
+    formatAxisTick(range.maxVal, percentStacked, options?.valFmt, step),
+    x + w,
+    y + h + 11,
+  );
 
   if (cats.length > 0) {
     ctx.textAlign = "right";
-    const step = h / cats.length;
+    const catStep = h / cats.length;
+    const maxW = Math.max(18, x - (options?.bounds?.x ?? 0) - 8);
     for (let i = 0; i < cats.length; i++) {
-      ctx.fillText((cats[i] ?? "").slice(0, 9), x - 4, y + (i + 0.5) * step + 3);
+      const formatted = formatChartCategory(
+        cats[i] ?? "",
+        options?.catFmt,
+        options?.date1904 ?? false,
+      );
+      ctx.fillText(
+        truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
+        x - 4,
+        y + (i + 0.5) * catStep + 3,
+      );
     }
+  }
+  if (options?.valTitle && options.bounds) {
+    const titleY = options.hasLegend
+      ? options.bounds.y + options.bounds.height - 23
+      : options.bounds.y + options.bounds.height - 8;
+    drawAxisTitleText(ctx, options.valTitle, x + w / 2, titleY, 0);
   }
   ctx.textAlign = "left";
 }
