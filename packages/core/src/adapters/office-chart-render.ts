@@ -1,47 +1,20 @@
-import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-charts-omml.js";
+import {
+  categoryAbsSum,
+  computeAxisRange,
+  drawHorizontalAxes,
+  drawVerticalAxes,
+  isHorizontalBar,
+  isStackedGrouping,
+  type PlotRect,
+  type ValueRange,
+} from "./office-chart-axes.js";
+import type { OoxmlChart, OoxmlChartSeries } from "./office-chart-parser.js";
 
 const CHART_PALETTE = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
-function chartValueRange(series: readonly OoxmlChartSeries[]): { minVal: number; maxVal: number } {
-  const nums = series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
-  const minVal = Math.min(0, ...nums);
-  const maxVal = Math.max(0, ...nums);
-  if (maxVal === minVal) return { minVal: 0, maxVal: 1 };
-  return { minVal, maxVal };
-}
-
-function drawAxisTicksAndCategories(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  const { minVal, maxVal } = chartValueRange(chart.series);
-  ctx.fillStyle = "#475569";
-  ctx.font = "400 9px system-ui, sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText(String(Number(maxVal.toFixed(1))), x - 4, y + 6);
-  ctx.fillText(String(Number(((maxVal + minVal) / 2).toFixed(1))), x - 4, y + h / 2 + 3);
-  ctx.fillText(String(Number(minVal.toFixed(1))), x - 4, y + h);
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y + h);
-  ctx.lineTo(x + w, y + h);
-  ctx.stroke();
-
-  const cats = chart.series.find((s) => s.categories.length > 0)?.categories ?? [];
-  if (cats.length > 0) {
-    ctx.textAlign = "center";
-    const step = w / cats.length;
-    for (let i = 0; i < cats.length; i++) {
-      ctx.fillText((cats[i] ?? "").slice(0, 8), x + (i + 0.5) * step, y + h + 11);
-    }
-  }
-  ctx.textAlign = "left";
+interface IndexedSeries {
+  series: OoxmlChartSeries;
+  colorIndex: number;
 }
 
 function drawLegend(
@@ -66,88 +39,182 @@ function drawLegend(
   }
 }
 
-function renderBarSeries(
+function normalizeBarVal(raw: number, percentStacked: boolean, absSum: number): number | null {
+  if (!Number.isFinite(raw)) return null;
+  if (!percentStacked) return raw;
+  return absSum > 0 ? (raw / absSum) * 100 : null;
+}
+
+function drawSingleBarRect(
   ctx: CanvasRenderingContext2D,
-  series: readonly OoxmlChartSeries[],
-  minVal: number,
-  maxVal: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  colorOffset = 0,
+  colorIndex: number,
+  horizontal: boolean,
+  primaryCoord: number,
+  thickness: number,
+  span: number,
+  zeroPos: number,
+  plotSpan: number,
+  acc: number,
+  normVal: number,
 ): void {
-  const span = maxVal - minVal;
-  const zeroY = y + (maxVal / span) * h;
-  const count = Math.max(1, ...series.map((s) => s.values.length));
-  const sc = Math.max(1, series.length);
-  const groupW = w / count;
-  const barW = Math.max(2, (groupW * 0.72) / sc);
+  const len = (Math.abs(normVal) / span) * plotSpan;
+  ctx.fillStyle = CHART_PALETTE[colorIndex % CHART_PALETTE.length] ?? "#2563eb";
+  if (horizontal) {
+    const bx =
+      normVal >= 0 ? zeroPos + (acc / span) * plotSpan : zeroPos - (acc / span) * plotSpan - len;
+    ctx.fillRect(bx, primaryCoord, len, thickness);
+    return;
+  }
+  const by =
+    normVal >= 0 ? zeroPos - (acc / span) * plotSpan - len : zeroPos + (acc / span) * plotSpan;
+  ctx.fillRect(primaryCoord, by, thickness, len);
+}
+
+interface BarGroupLayout {
+  horizontal: boolean;
+  stacked: boolean;
+  percentStacked: boolean;
+  span: number;
+  axisLen: number;
+  catStart: number;
+  groupSize: number;
+  barThickness: number;
+  zeroPos: number;
+}
+
+function barOffsetCoord(layout: BarGroupLayout, catIdx: number, seriesIdx: number): number {
+  const base = layout.catStart + catIdx * layout.groupSize;
+  return layout.stacked
+    ? base + layout.groupSize * 0.18
+    : base + layout.groupSize * 0.14 + seriesIdx * layout.barThickness;
+}
+
+function renderBarCategory(
+  ctx: CanvasRenderingContext2D,
+  items: readonly IndexedSeries[],
+  catIdx: number,
+  absSum: number,
+  layout: BarGroupLayout,
+): void {
+  let posAcc = 0;
+  let negAcc = 0;
+  for (let s = 0; s < items.length; s++) {
+    const item = items[s];
+    const raw = item?.series.values[catIdx];
+    if (!item || raw === undefined) continue;
+    const norm = normalizeBarVal(raw, layout.percentStacked, absSum);
+    if (norm === null) continue;
+    const isPos = norm >= 0;
+    const acc = layout.stacked ? (isPos ? posAcc : Math.abs(negAcc)) : 0;
+    drawSingleBarRect(
+      ctx,
+      item.colorIndex,
+      layout.horizontal,
+      barOffsetCoord(layout, catIdx, s),
+      layout.barThickness,
+      layout.span,
+      layout.zeroPos,
+      layout.axisLen,
+      acc,
+      norm,
+    );
+    if (!layout.stacked) continue;
+    if (isPos) posAcc += norm;
+    else negAcc += norm;
+  }
+}
+
+function renderBarGroup(
+  ctx: CanvasRenderingContext2D,
+  items: readonly IndexedSeries[],
+  range: ValueRange,
+  plot: PlotRect,
+  horizontal: boolean,
+  stacked: boolean,
+  percentStacked: boolean,
+): void {
+  if (items.length === 0) return;
+  const rawSeries = items.map((item) => item.series);
+  const span = range.maxVal - range.minVal;
+  const catLen = horizontal ? plot.h : plot.w;
+  const count = Math.max(1, ...rawSeries.map((s) => s.values.length));
+  const groupSize = catLen / count;
+  const layout: BarGroupLayout = {
+    horizontal,
+    stacked,
+    percentStacked,
+    span,
+    axisLen: horizontal ? plot.w : plot.h,
+    catStart: horizontal ? plot.y : plot.x,
+    groupSize,
+    barThickness: stacked
+      ? Math.max(2, groupSize * 0.64)
+      : Math.max(2, (groupSize * 0.72) / items.length),
+    zeroPos: horizontal
+      ? plot.x + (-range.minVal / span) * plot.w
+      : plot.y + (range.maxVal / span) * plot.h,
+  };
   for (let i = 0; i < count; i++) {
-    for (let s = 0; s < series.length; s++) {
-      const val = series[s]?.values[i];
-      if (val === undefined || !Number.isFinite(val)) continue;
-      const barH = (Math.abs(val) / span) * h;
-      ctx.fillStyle = CHART_PALETTE[(s + colorOffset) % CHART_PALETTE.length] ?? "#2563eb";
-      const bx = x + i * groupW + groupW * 0.14 + s * barW;
-      const by = val >= 0 ? zeroY - barH : zeroY;
-      ctx.fillRect(bx, by, barW, barH);
-    }
+    const absSum = percentStacked ? categoryAbsSum(rawSeries, i) : 1;
+    renderBarCategory(ctx, items, i, absSum, layout);
   }
 }
 
-function renderLineSeries(
+function strokeSeriesLine(
   ctx: CanvasRenderingContext2D,
-  series: readonly OoxmlChartSeries[],
-  minVal: number,
-  maxVal: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  colorOffset = 0,
+  item: IndexedSeries,
+  range: ValueRange,
+  plot: PlotRect,
+  alignToBarCenters: boolean,
 ): void {
-  const span = maxVal - minVal;
-  for (let s = 0; s < series.length; s++) {
-    const values = series[s]?.values ?? [];
-    if (values.length === 0) continue;
-    const stepX = values.length > 1 ? w / (values.length - 1) : 0;
-    ctx.strokeStyle = CHART_PALETTE[(s + colorOffset) % CHART_PALETTE.length] ?? "#2563eb";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    let started = false;
-    for (let i = 0; i < values.length; i++) {
-      const v = values[i];
-      if (v === undefined || !Number.isFinite(v)) {
-        started = false;
-        continue;
-      }
-      const px = x + i * stepX;
-      const py = y + ((maxVal - v) / span) * h;
-      if (!started) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-      started = true;
+  const values = item.series.values;
+  if (values.length === 0) return;
+  const span = range.maxVal - range.minVal;
+  const stepX = alignToBarCenters
+    ? plot.w / values.length
+    : values.length > 1
+      ? plot.w / (values.length - 1)
+      : 0;
+  ctx.strokeStyle = CHART_PALETTE[item.colorIndex % CHART_PALETTE.length] ?? "#2563eb";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v === undefined || !Number.isFinite(v)) {
+      started = false;
+      continue;
     }
-    ctx.stroke();
+    const px = alignToBarCenters ? plot.x + (i + 0.5) * stepX : plot.x + i * stepX;
+    const py = plot.y + ((range.maxVal - v) / span) * plot.h;
+    if (!started) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+    started = true;
+  }
+  ctx.stroke();
+}
+
+function renderLineGroup(
+  ctx: CanvasRenderingContext2D,
+  items: readonly IndexedSeries[],
+  range: ValueRange,
+  plot: PlotRect,
+  alignToBarCenters: boolean,
+): void {
+  for (const item of items) {
+    strokeSeriesLine(ctx, item, range, plot, alignToBarCenters);
   }
 }
 
-function renderPieSeries(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
+function renderPieSeries(ctx: CanvasRenderingContext2D, chart: OoxmlChart, plot: PlotRect): void {
   const values = (chart.series[0]?.values ?? []).map((v) =>
     Number.isFinite(v) ? Math.max(0, v) : 0,
   );
   const total = values.reduce((acc, v) => acc + v, 0);
   if (total <= 0) return;
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  const radius = Math.max(8, Math.min(w, h) / 2 - 4);
+  const cx = plot.x + plot.w / 2;
+  const cy = plot.y + plot.h / 2;
+  const radius = Math.max(8, Math.min(plot.w, plot.h) / 2 - 4);
   let angle = -Math.PI / 2;
   for (let i = 0; i < values.length; i++) {
     const slice = (Math.max(0, values[i] ?? 0) / total) * Math.PI * 2;
@@ -164,56 +231,77 @@ function renderPieSeries(
 function drawUnsupportedChart(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
+  plot: PlotRect,
 ): void {
   ctx.fillStyle = "#64748b";
   ctx.font = "500 11px system-ui, sans-serif";
   ctx.textAlign = "center";
-  const label = chart.unsupportedType
-    ? `Unsupported chart (${chart.unsupportedType})`
-    : "Unsupported chart";
-  ctx.fillText(label, x + w / 2, y + h / 2);
+  const label =
+    chart.unsupportedType === "limitExceeded"
+      ? "Chart skipped (data limit exceeded)"
+      : chart.unsupportedType
+        ? `Unsupported chart (${chart.unsupportedType})`
+        : "Unsupported chart";
+  ctx.fillText(label, plot.x + plot.w / 2, plot.y + plot.h / 2);
   ctx.textAlign = "left";
-}
-
-function hasType(series: readonly OoxmlChartSeries[], t: OoxmlChartType): boolean {
-  return series.some((s) => s.seriesType === t);
 }
 
 function renderCartesianPlot(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
-  plotX: number,
-  plotY: number,
-  plotW: number,
-  plotH: number,
+  plot: PlotRect,
 ): void {
-  drawAxisTicksAndCategories(ctx, chart, plotX, plotY, plotW, plotH);
-  const { minVal, maxVal } = chartValueRange(chart.series);
-  const barSeries = chart.series.filter((s) => (s.seriesType ?? chart.type) === "bar");
-  const lineSeries = chart.series.filter((s) => (s.seriesType ?? chart.type) === "line");
-  if (barSeries.length > 0) {
-    renderBarSeries(ctx, barSeries, minVal, maxVal, plotX, plotY, plotW, plotH, 0);
+  const horizontal = isHorizontalBar(chart);
+  const percentStacked = chart.grouping === "percentStacked";
+  const stacked = isStackedGrouping(chart.grouping);
+  const indexed: IndexedSeries[] = chart.series.map((series, colorIndex) => ({
+    series,
+    colorIndex,
+  }));
+  const primary = indexed.filter((it) => it.series.axis !== "secondary");
+  const secondary = indexed.filter((it) => it.series.axis === "secondary");
+  const primarySeries = primary.length > 0 ? primary.map((it) => it.series) : chart.series;
+  const primaryRange = computeAxisRange(primarySeries, stacked, percentStacked, chart.type);
+  const secondaryRange =
+    secondary.length > 0
+      ? computeAxisRange(
+          secondary.map((it) => it.series),
+          stacked,
+          percentStacked,
+          chart.type,
+        )
+      : null;
+  const cats = chart.series.find((s) => s.categories.length > 0)?.categories ?? [];
+
+  if (horizontal) {
+    drawHorizontalAxes(ctx, cats, primaryRange, percentStacked, plot);
+  } else {
+    drawVerticalAxes(ctx, cats, primaryRange, secondaryRange, percentStacked, plot);
   }
-  if (lineSeries.length > 0 || (chart.type === "line" && !hasType(chart.series, "bar"))) {
-    renderLineSeries(
-      ctx,
-      lineSeries.length > 0 ? lineSeries : chart.series,
-      minVal,
-      maxVal,
-      plotX,
-      plotY,
-      plotW,
-      plotH,
-      barSeries.length,
-    );
+
+  const pBars = primary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
+  const sBars = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
+  const pLines = primary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
+  const sLines = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
+  const hasAnyBars = pBars.length > 0 || sBars.length > 0;
+
+  renderBarGroup(ctx, pBars, primaryRange, plot, horizontal, stacked, percentStacked);
+  if (secondaryRange) {
+    renderBarGroup(ctx, sBars, secondaryRange, plot, horizontal, stacked, percentStacked);
+  }
+  if (!horizontal) {
+    const fallbackLines =
+      !hasAnyBars && pLines.length === 0 && sLines.length === 0 && chart.type === "line"
+        ? primary
+        : pLines;
+    renderLineGroup(ctx, fallbackLines, primaryRange, plot, hasAnyBars);
+    if (secondaryRange) {
+      renderLineGroup(ctx, sLines, secondaryRange, plot, hasAnyBars);
+    }
   }
 }
 
-/** Renders a parsed OOXML chart onto a 2D Canvas with legend, category labels, axis ticks, and combo support (#1027). */
+/** Renders a parsed OOXML chart onto a 2D Canvas with horizontal/stacked bars, secondary axis ticks, legend, and combo support (#1027, #1390, #1473, #1599). */
 export function renderOoxmlChartToCanvas(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
@@ -222,12 +310,19 @@ export function renderOoxmlChartToCanvas(
   const padTop = chart.title ? 24 : 12;
   const hasLegend = chart.type !== "unsupported" && chart.series.length > 0;
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
+  const horizontal = isHorizontalBar(chart);
+  const hasSecondary =
+    !horizontal &&
+    Boolean(chart.hasSecondaryAxis || chart.series.some((s) => s.axis === "secondary"));
   const padBot = isBoxedPlot ? (hasLegend ? 38 : 24) : 16;
-  const padLeft = isBoxedPlot ? 36 : 16;
-  const plotX = bounds.x + padLeft;
-  const plotY = bounds.y + padTop;
-  const plotW = Math.max(20, bounds.width - padLeft - 14);
-  const plotH = Math.max(20, bounds.height - padTop - padBot);
+  const padLeft = isBoxedPlot ? (horizontal ? 52 : 36) : 16;
+  const padRight = isBoxedPlot && hasSecondary ? 38 : 14;
+  const plot: PlotRect = {
+    x: bounds.x + padLeft,
+    y: bounds.y + padTop,
+    w: Math.max(20, bounds.width - padLeft - padRight),
+    h: Math.max(20, bounds.height - padTop - padBot),
+  };
 
   ctx.save();
   ctx.fillStyle = "#ffffff";
@@ -243,9 +338,9 @@ export function renderOoxmlChartToCanvas(
     ctx.textAlign = "left";
   }
 
-  if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plotX, plotY, plotW, plotH);
-  else if (chart.type === "pie") renderPieSeries(ctx, chart, plotX, plotY, plotW, plotH);
-  else renderCartesianPlot(ctx, chart, plotX, plotY, plotW, plotH);
-  if (hasLegend) drawLegend(ctx, chart.series, plotX, bounds.y + bounds.height - 6, plotW);
+  if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
+  else if (chart.type === "pie") renderPieSeries(ctx, chart, plot);
+  else renderCartesianPlot(ctx, chart, plot);
+  if (hasLegend) drawLegend(ctx, chart.series, plot.x, bounds.y + bounds.height - 6, plot.w);
   ctx.restore();
 }

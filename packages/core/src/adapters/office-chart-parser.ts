@@ -1,0 +1,291 @@
+import { decodeXmlEntities } from "../xml-entities.js";
+import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
+
+export const OOXML_CHART_MAX_SERIES = 64;
+export const OOXML_CHART_MAX_POINTS = 10_000;
+export const OOXML_CHART_MAX_POINT_INDEX = 10_000;
+export const OOXML_CHART_MAX_TOTAL_POINTS = 50_000;
+
+export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
+
+export interface OoxmlChartSeries {
+  name: string;
+  categories: string[];
+  values: number[];
+  /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
+  seriesType?: OoxmlChartType;
+  /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */
+  axis?: "primary" | "secondary";
+  /** X values for scatter charts when present. */
+  xValues?: number[];
+}
+
+export interface OoxmlChart {
+  type: OoxmlChartType;
+  title?: string;
+  /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
+  barDir?: string;
+  grouping?: string;
+  /** Direct plot type name when `type === "unsupported"` (e.g. `doughnutChart`, `areaChart`, `scatterChart`, `limitExceeded`). */
+  unsupportedType?: string;
+  /** True when at least one series is bound to a secondary value axis (#1599). */
+  hasSecondaryAxis?: boolean;
+  /** Non-fatal warnings emitted while parsing this chart (e.g. data limit exceeded, #1390). */
+  warnings?: string[];
+  series: OoxmlChartSeries[];
+}
+
+class ChartLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChartLimitError";
+  }
+}
+
+interface ChartParseBudget {
+  seriesCount: number;
+  totalPoints: number;
+}
+
+const CHART_PLOT_TAGS = [
+  "c:barChart",
+  "c:lineChart",
+  "c:pieChart",
+  "c:pie3DChart",
+  "c:doughnutChart",
+  "c:areaChart",
+  "c:scatterChart",
+  "c:bubbleChart",
+  "c:radarChart",
+] as const;
+
+function extractFirstTagBody(xml: string, tag: string): string | undefined {
+  return extractAllTagBodies(xml, tag)[0];
+}
+
+function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
+  if (tag === "c:barChart") return { type: "bar" };
+  if (tag === "c:lineChart") return { type: "line" };
+  if (tag === "c:pieChart") return { type: "pie" };
+  return { type: "unsupported", unsupported: tag.slice(2) };
+}
+
+function extractDirectChartTitle(xml: string): string {
+  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
+  const scope = chartNode ? chartNode.body : xml;
+  const direct = matchBalancedTags(scope, ["c:title", "c:plotArea"]).find(
+    (n) => n.tag === "c:title",
+  );
+  return direct ? extractAllTagBodies(direct.body, "a:t").join("").trim() : "";
+}
+
+function parsePointIndex(attrs: string, fallbackIdx: number): number {
+  const idxAttr = /\bidx\s*=\s*["'](-?\d+)["']/.exec(attrs)?.[1];
+  const idx = idxAttr !== undefined ? Number.parseInt(idxAttr, 10) : fallbackIdx;
+  if (!Number.isSafeInteger(idx) || idx < 0 || idx >= OOXML_CHART_MAX_POINT_INDEX) {
+    throw new ChartLimitError(
+      `Chart data point index ${idxAttr ?? fallbackIdx} exceeds limit (0..${OOXML_CHART_MAX_POINT_INDEX - 1}).`,
+    );
+  }
+  return idx;
+}
+
+function trackChartPoints(count: number, budget: ChartParseBudget): void {
+  if (count > OOXML_CHART_MAX_POINTS) {
+    throw new ChartLimitError(
+      `Chart series point count ${count} exceeds limit (${OOXML_CHART_MAX_POINTS}).`,
+    );
+  }
+  budget.totalPoints += count;
+  if (budget.totalPoints > OOXML_CHART_MAX_TOTAL_POINTS) {
+    throw new ChartLimitError(
+      `Chart total point count exceeds limit (${OOXML_CHART_MAX_TOTAL_POINTS}).`,
+    );
+  }
+}
+
+function extractIndexedPoints<T>(
+  block: string | undefined,
+  parseVal: (raw: string) => T,
+  emptyVal: T,
+  budget: ChartParseBudget,
+): T[] {
+  if (!block) return [];
+  const ptTags = matchBalancedTags(block, ["c:pt"]);
+  if (ptTags.length === 0) {
+    const rawValues = extractAllTagBodies(block, "c:v");
+    trackChartPoints(rawValues.length, budget);
+    return rawValues.map((raw) => parseVal(raw.trim()));
+  }
+  trackChartPoints(ptTags.length, budget);
+  let maxIdx = -1;
+  for (let i = 0; i < ptTags.length; i++) {
+    const pt = ptTags[i];
+    if (!pt) continue;
+    const idx = parsePointIndex(pt.attrs, i);
+    if (idx > maxIdx) maxIdx = idx;
+  }
+  const out = new Array<T>(maxIdx + 1).fill(emptyVal);
+  for (let i = 0; i < ptTags.length; i++) {
+    const pt = ptTags[i];
+    if (!pt) continue;
+    const idx = parsePointIndex(pt.attrs, i);
+    const raw = extractFirstTagBody(pt.body, "c:v")?.trim() ?? "";
+    out[idx] = parseVal(raw);
+  }
+  return out;
+}
+
+function extractNumericPoints(block: string | undefined, budget: ChartParseBudget): number[] {
+  return extractIndexedPoints(
+    block,
+    (raw) => {
+      const n = Number.parseFloat(raw);
+      return Number.isFinite(n) ? n : Number.NaN;
+    },
+    Number.NaN,
+    budget,
+  );
+}
+
+function extractStringPoints(block: string | undefined, budget: ChartParseBudget): string[] {
+  return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "", budget);
+}
+
+function extractAxIds(block: string): string[] {
+  const ids: string[] = [];
+  for (const m of block.matchAll(/<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/g)) {
+    if (m[1]) ids.push(m[1]);
+  }
+  return ids;
+}
+
+function resolveSecondaryValAxIds(plotArea: string): Set<string> {
+  const valAxes = matchBalancedTags(plotArea, ["c:valAx"]);
+  const secondary = new Set<string>();
+  if (valAxes.length < 2) return secondary;
+  const parsed = valAxes
+    .map((ax) => ({
+      id: extractAxIds(ax.body)[0],
+      pos: /<c:axPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(ax.body)?.[1]?.toLowerCase(),
+    }))
+    .filter((ax): ax is { id: string; pos: string | undefined } => Boolean(ax.id));
+  if (parsed.length < 2) return secondary;
+  const primary = parsed.find((ax) => ax.pos === "l" || ax.pos === "b") ?? parsed[0];
+  for (const ax of parsed) {
+    if (ax.id !== primary?.id) secondary.add(ax.id);
+  }
+  return secondary;
+}
+
+function parseSeriesInBlock(
+  blockXml: string,
+  seriesType: OoxmlChartType,
+  budget: ChartParseBudget,
+  isSecondary: boolean,
+): OoxmlChartSeries[] {
+  const serBlocks = extractAllTagBodies(blockXml, "c:ser");
+  if (budget.seriesCount + serBlocks.length > OOXML_CHART_MAX_SERIES) {
+    throw new ChartLimitError(
+      `Chart series count ${budget.seriesCount + serBlocks.length} exceeds limit (${OOXML_CHART_MAX_SERIES}).`,
+    );
+  }
+  budget.seriesCount += serBlocks.length;
+  const out: OoxmlChartSeries[] = [];
+  for (const serXml of serBlocks) {
+    const txBlock = extractFirstTagBody(serXml, "c:tx");
+    const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
+    const categories = extractStringPoints(extractFirstTagBody(serXml, "c:cat"), budget);
+    const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
+    const values = extractNumericPoints(yBlock, budget);
+    const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
+    out.push({
+      name: decodeXmlEntities(name),
+      categories,
+      values,
+      seriesType,
+      ...(isSecondary ? { axis: "secondary" as const } : {}),
+      ...(xValues.length > 0 ? { xValues } : {}),
+    });
+  }
+  return out;
+}
+
+function parsePlotsInArea(
+  plots: ReturnType<typeof matchBalancedTags>,
+  secondaryAxIds: Set<string>,
+): {
+  series: OoxmlChartSeries[];
+  barDir?: string;
+  grouping?: string;
+  hasSecondaryAxis: boolean;
+} {
+  const budget: ChartParseBudget = { seriesCount: 0, totalPoints: 0 };
+  const series: OoxmlChartSeries[] = [];
+  const isCombo = plots.length > 1;
+  let barDir: string | undefined;
+  let grouping: string | undefined;
+  let hasSecondaryAxis = false;
+
+  for (const plot of plots) {
+    const mapped = mapPlotTagToType(plot.tag);
+    if (plot.tag === "c:barChart") {
+      barDir = /<c:barDir\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+      grouping = /<c:grouping\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+    }
+    const isSecondary =
+      secondaryAxIds.size > 0 && extractAxIds(plot.body).some((id) => secondaryAxIds.has(id));
+    const parsed = parseSeriesInBlock(plot.body, mapped.type, budget, isSecondary);
+    if (isSecondary && parsed.length > 0) hasSecondaryAxis = true;
+    if (!isCombo) {
+      for (const s of parsed) delete s.seriesType;
+    }
+    series.push(...parsed);
+  }
+  return { series, barDir, grouping, hasSecondaryAxis };
+}
+
+/**
+ * Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) preserving per-plot types
+ * for combo charts, secondary value axis linkage (#1599), direct chart title only (ignoring
+ * axis titles), bar direction/grouping, data limits (#1390), and flagging unsupported chart kinds
+ * explicitly instead of drawing them as bars (#1027).
+ */
+export function parseOoxmlChartXml(xml: string): OoxmlChart {
+  const titleText = extractDirectChartTitle(xml);
+  const title = titleText ? decodeXmlEntities(titleText) : undefined;
+  const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
+  const plots = matchBalancedTags(plotArea, CHART_PLOT_TAGS);
+  if (plots.length === 0) {
+    return {
+      type: "unsupported",
+      unsupportedType: "unknown",
+      ...(title ? { title } : {}),
+      series: [],
+    };
+  }
+  const first = mapPlotTagToType(plots[0]?.tag ?? "");
+  try {
+    const parsed = parsePlotsInArea(plots, resolveSecondaryValAxIds(plotArea));
+    return {
+      type: first.type,
+      ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
+      ...(parsed.barDir ? { barDir: parsed.barDir } : {}),
+      ...(parsed.grouping ? { grouping: parsed.grouping } : {}),
+      ...(parsed.hasSecondaryAxis ? { hasSecondaryAxis: true } : {}),
+      ...(title ? { title } : {}),
+      series: parsed.series,
+    };
+  } catch (err) {
+    if (err instanceof ChartLimitError) {
+      return {
+        type: "unsupported",
+        unsupportedType: "limitExceeded",
+        ...(title ? { title } : {}),
+        series: [],
+        warnings: [err.message],
+      };
+    }
+    throw err;
+  }
+}

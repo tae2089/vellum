@@ -56,9 +56,12 @@ async function parseSingleChartAnchor(
   }
   const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, chartEntry, { budget }));
   if (!parsed.series.some((s) => s.values.length > 0)) {
+    const reason = parsed.warnings?.[0];
     return {
       chart: { ...base, chart: null, fallbackLabel: parsed.title || "Chart unavailable" },
-      warning: `Unsupported or empty chart: ${chartPath}`,
+      warning: reason
+        ? `Chart skipped (${chartPath}): ${reason}`
+        : `Unsupported or empty chart: ${chartPath}`,
     };
   }
   return { chart: { ...base, chart: parsed } };

@@ -180,6 +180,7 @@ export async function readDocxMediaAndCharts(
   entries: ZipEntryMeta[],
   bytes: Uint8Array,
   budget: ZipReadBudget,
+  warnings?: string[],
 ): Promise<{ media: Map<string, Uint8Array>; charts: Map<string, OoxmlChart> }> {
   const media = new Map<string, Uint8Array>();
   const charts = new Map<string, OoxmlChart>();
@@ -188,7 +189,9 @@ export async function readDocxMediaAndCharts(
     if (lower.startsWith("word/media/")) {
       media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
     } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
-      charts.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
+      const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget }));
+      for (const w of parsed.warnings ?? []) warnings?.push(`Chart skipped (${entry.name}): ${w}`);
+      charts.set(lower, parsed);
     }
   }
   return { media, charts };

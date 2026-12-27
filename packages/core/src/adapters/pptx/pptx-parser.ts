@@ -308,6 +308,20 @@ async function loadReferencedMedia(
   return { media, warnings };
 }
 
+async function loadPptxCharts(entries: ZipEntryMeta[], bytes: Uint8Array, budget: ZipReadBudget) {
+  const chartMap = new Map<string, OoxmlChart>();
+  const chartWarnings: string[] = [];
+  for (const entry of entries) {
+    const lower = entry.name.toLowerCase();
+    if (!/^ppt\/charts\/.*\.xml$/.test(lower)) continue;
+    const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget }));
+    for (const w of parsed.warnings ?? [])
+      chartWarnings.push(`Chart skipped (${entry.name}): ${w}`);
+    chartMap.set(lower, parsed);
+  }
+  return { chartMap, chartWarnings };
+}
+
 export async function parsePptxArchive(
   bytes: Uint8Array,
   fileName: string,
@@ -316,14 +330,7 @@ export async function parsePptxArchive(
   const { entries, budget } = openOfficeArchive(bytes, useFallbackLimits);
   assertPptxArchiveBudget(entries);
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
-  const chartMap = new Map<string, OoxmlChart>();
-
-  for (const entry of entries) {
-    const lower = entry.name.toLowerCase();
-    if (/^ppt\/charts\/.*\.xml$/.test(lower)) {
-      chartMap.set(lower, parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget })));
-    }
-  }
+  const { chartMap, chartWarnings } = await loadPptxCharts(entries, bytes, budget);
 
   const presXml = await loadOptionalXml(bytes, entries, "ppt/presentation.xml", budget);
   const size = parseSlideSize(presXml);
@@ -335,14 +342,11 @@ export async function parsePptxArchive(
   );
   const presRels = presRelsXml ? parsePptxRels(presRelsXml, "ppt") : new Map<string, string>();
   const slidePaths = collectSlidePaths(presXml, presRels, entries);
-
   const xmlCache = new Map<string, string>();
   const slides: PptxSlide[] = [];
   const visibleIndexByPath = new Map<string, number>();
   let hiddenCount = 0;
-
   const firstSlideNum = parseFirstSlideNum(presXml);
-
   for (let rawIdx = 0; rawIdx < slidePaths.length; rawIdx++) {
     const path = slidePaths[rawIdx] ?? "";
     const slideXml = await loadOptionalXml(bytes, entries, path, budget);
@@ -381,6 +385,7 @@ export async function parsePptxArchive(
 
   // Decompress only media referenced by slides/backgrounds/shapes so oversized videos don't block opening (#1452).
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
+  warnings.push(...chartWarnings);
   if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
   return {
     title,
