@@ -1,5 +1,5 @@
 import { distributeLine } from "./docx-distribute.js";
-import type { DocxAlign, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
+import type { DocxAlign, DocxParagraph, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
 /** Narrow/average/wide proportional width table relative to font size (fallback when Canvas is unavailable). */
@@ -366,4 +366,22 @@ export function justifyPositionedRuns(
   let shift = 0;
   for (const r of runs) shift = splitRunForJustify(r, shift, perSpace, out);
   return out;
+}
+
+export function listMarkerWidth(para: DocxParagraph): number {
+  if (!para.listMarker) return 0;
+  const markerStyle = para.runs[0]?.style ?? {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    fontSize: para.defaultFontSize ?? 11,
+    color: "#111827",
+    highlight: null,
+    fontFamily: "sans-serif",
+  };
+
+  const text = para.listMarker + (para.listSuffix === "nothing" ? "" : " ");
+  const width = estimateTextWidth(text, markerStyle);
+  return para.listSuffix === "nothing" || para.listSuffix === "space" ? width : Math.max(16, width);
 }

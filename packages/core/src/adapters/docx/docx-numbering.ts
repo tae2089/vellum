@@ -16,6 +16,9 @@ export interface DocxNumLevel {
   abstractNumId?: string;
   hasStartOverride?: boolean;
   indentLeft?: number;
+  legal?: boolean;
+  restart?: number;
+  suffix?: "nothing" | "space" | "tab";
 }
 
 export type DocxNumberingMap = Map<string, DocxNumLevel>;
@@ -25,6 +28,20 @@ export {
   DOCX_MAX_LVL_TEXT_LENGTH,
   formatNumValue,
 };
+
+function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
+  const val = (tag: string) => getXmlAttr(matchTagBlocks(body, tag)[0]?.header ?? "", "w:val");
+  const legal = matchTagBlocks(body, "w:isLgl")[0];
+  const restart = Number(val("w:lvlRestart") ?? Number.NaN);
+  const suffix = val("w:suff");
+  return {
+    ...(legal && !/^(?:false|0|off)$/i.test(getXmlAttr(legal.header, "w:val") ?? "")
+      ? { legal: true }
+      : {}),
+    ...(Number.isInteger(restart) && restart >= 0 && restart <= ilvl ? { restart } : {}),
+    ...(suffix === "nothing" || suffix === "space" || suffix === "tab" ? { suffix } : {}),
+  };
+}
 
 function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const ilvlRaw = Number.parseInt(getXmlAttr(header, "w:ilvl") ?? "0", 10);
@@ -52,6 +69,7 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const lvlTextTruncated = lvlText.length < unclippedText.length;
   return {
     ilvl,
+    ...parseLevelOptions(lvlBody, ilvl),
     numFmt,
     lvlText,
     ...(lvlTextTruncated ? { lvlTextTruncated: true } : {}),
@@ -163,11 +181,16 @@ function resetDeeperLevels(
   levels: Map<number, number> | undefined,
   ilvl: number,
   stats: DocxNumberingStats,
+  numbering: DocxNumberingMap,
+  numId: string,
 ): void {
   if (!levels || levels.size === 0) return;
   for (const level of levels.keys()) {
     stats.resetSteps += 1;
-    if (level > ilvl) levels.delete(level);
+    if (level <= ilvl) continue;
+    // Explicit restart levels are one-based. Zero means never restart.
+    const restart = numbering.get(`${numId}:${level}`)?.restart;
+    if (restart === undefined || restart === ilvl + 1) levels.delete(level);
   }
 }
 
@@ -227,12 +250,12 @@ export function resolveDocxListMarker(
   }
 
   const listMap = getOrCreateLevelMap(state.byList, ref.numId);
-  resetDeeperLevels(listMap, ref.ilvl, state.stats);
+  resetDeeperLevels(listMap, ref.ilvl, state.stats, numbering, ref.numId);
   const sharedMap =
     !lvl.hasStartOverride && lvl.abstractNumId
       ? getOrCreateLevelMap(state.byAbstract, lvl.abstractNumId)
       : undefined;
-  if (sharedMap) resetDeeperLevels(sharedMap, ref.ilvl, state.stats);
+  if (sharedMap) resetDeeperLevels(sharedMap, ref.ilvl, state.stats, numbering, ref.numId);
 
   const primaryMap = sharedMap ?? listMap;
   const prev = primaryMap.get(ref.ilvl);
@@ -254,7 +277,7 @@ export function resolveDocxListMarker(
         ? state.byAbstract.get(def.abstractNumId)
         : undefined;
     const val = tAbsMap?.get(targetLvl) ?? listMap.get(targetLvl) ?? def.start;
-    return formatNumValue(val, def.numFmt, warnings);
+    return formatNumValue(val, lvl.legal ? "decimal" : def.numFmt, warnings);
   });
   const finalMarker = clampNumberingText(expanded, DOCX_MAX_LIST_MARKER_LENGTH);
   pushTruncatedMarkerWarning(
@@ -277,4 +300,14 @@ export function resolveDocxListIndent(
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
   if (lvl?.indentLeft !== undefined) return lvl.indentLeft;
   return ref.ilvl > 0 ? ref.ilvl * 18 : undefined;
+}
+
+export function resolveDocxListSuffix(
+  pPr: string,
+  styleDef: DocxStyleDef | undefined,
+  numbering: DocxNumberingMap,
+): DocxNumLevel["suffix"] {
+  const ref = extractNumPr(pPr, styleDef);
+  if (!ref) return;
+  return (numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId))?.suffix;
 }
