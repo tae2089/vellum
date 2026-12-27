@@ -6,6 +6,7 @@
       "!**/dist",
       "!**/node_modules",
       "!**/.cache",
+      "!_workspace",
       "!**/packages/core/assets/wasm",
       "!**/vellum-assets/wasm",
       "!**/playwright-report",
