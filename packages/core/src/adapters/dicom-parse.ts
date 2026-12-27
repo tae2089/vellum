@@ -8,6 +8,14 @@ import {
   isCompressedDicomTransferSyntax,
 } from "./dicom-compressed.js";
 import {
+  DICOM_FG_PARSE_WARNING,
+  PER_FRAME_FG_TAG,
+  parseFunctionalGroupSequence,
+  type ResolvedDicomFrameTransform,
+  resolveFrameTransforms,
+  SHARED_FG_TAG,
+} from "./dicom-functional-groups.js";
+import {
   assertDicomPixelBounds,
   createEmptyPaletteLut,
   type DicomPaletteLut,
@@ -46,6 +54,10 @@ export interface DicomImageData {
   rgba: Uint8ClampedArray;
   palette?: DicomPaletteLut;
   decodedRgbaFrames?: Uint8ClampedArray[];
+  /** Resolved per-frame rescale/window metadata from Enhanced DICOM functional groups (#1683). */
+  frameTransforms?: ResolvedDicomFrameTransform[];
+  /** True when Enhanced DICOM functional groups could not be parsed cleanly; HU readouts are withheld (#1683). */
+  huUnavailable?: boolean;
   warnings: string[];
 }
 
@@ -143,6 +155,22 @@ function pixelSequenceEnd(view: DataView, start: number, s: DicomState): number 
   return null;
 }
 
+function recordFunctionalGroup(
+  bytes: Uint8Array,
+  view: DataView,
+  s: DicomState,
+  tag: number,
+  start: number,
+  end: number | null,
+  implicitVr: boolean,
+): number | null {
+  const parsed = parseFunctionalGroupSequence(view, bytes, start, end, implicitVr);
+  if (parsed.parseError) s.functionalGroupError = true;
+  if (tag === SHARED_FG_TAG && parsed.items[0]) s.sharedTransform = parsed.items[0];
+  else if (tag === PER_FRAME_FG_TAG && parsed.items.length > 0) s.perFrameTransforms = parsed.items;
+  return parsed.nextCursor;
+}
+
 function scanSequence(
   bytes: Uint8Array,
   view: DataView,
@@ -150,13 +178,44 @@ function scanSequence(
   tag: number,
   start: number,
   implicitVr: boolean,
+  vr: string,
 ): number | null {
+  const innerImplicit = implicitVr || vr === "UN";
+  if ((tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) && !s.pixelDataFound) {
+    return recordFunctionalGroup(bytes, view, s, tag, start, null, innerImplicit);
+  }
   if (tag !== 0x7fe00010 || s.pixelDataFound) {
-    return skipUndefinedSequence(view, bytes, start, implicitVr);
+    return skipUndefinedSequence(view, bytes, start, innerImplicit);
   }
   const end = pixelSequenceEnd(view, start, s);
   handleEncapsulatedPixelData(bytes, view, s, start);
   return end;
+}
+
+function applyDefinedTag(
+  bytes: Uint8Array,
+  view: DataView,
+  s: DicomState,
+  tag: number,
+  vr: string,
+  dataStart: number,
+  length: number,
+  implicitVr: boolean,
+): void {
+  if (s.pixelDataFound) return;
+  if (tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) {
+    recordFunctionalGroup(
+      bytes,
+      view,
+      s,
+      tag,
+      dataStart,
+      dataStart + length,
+      implicitVr || vr === "UN",
+    );
+    return;
+  }
+  applyDicomTag(s, view, tag, dataStart, length, bytes.subarray(dataStart, dataStart + length));
 }
 
 function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
@@ -166,19 +225,19 @@ function scanDicomTags(bytes: Uint8Array, view: DataView, s: DicomState): void {
     const tag = (group << 16) | view.getUint16(cursor + 2, true);
     const implicitVr = group > 0x0002 && s.transferSyntax === IMPLICIT_VR_LE;
     const header = parseDicomTagLength(view, bytes, cursor, implicitVr);
-    if (!header) break;
-    const { length, dataStart } = header;
+    if (!header) {
+      if (tag === SHARED_FG_TAG || tag === PER_FRAME_FG_TAG) s.functionalGroupError = true;
+      break;
+    }
+    const { vr, length, dataStart } = header;
     if (length === 0xffffffff) {
-      const end = scanSequence(bytes, view, s, tag, dataStart, implicitVr);
+      const end = scanSequence(bytes, view, s, tag, dataStart, implicitVr, vr);
       if (end === null) break;
       cursor = end;
       continue;
     }
     // After Pixel Data, check structure only. Later tags must not change decoding.
-    if (!s.pixelDataFound) {
-      const sl = bytes.subarray(dataStart, dataStart + length);
-      applyDicomTag(s, view, tag, dataStart, length, sl);
-    }
+    applyDefinedTag(bytes, view, s, tag, vr, dataStart, length, implicitVr);
     cursor = dataStart + length;
   }
   s.partialMetadata = cursor !== bytes.length;
@@ -188,6 +247,7 @@ function dicomWarnings(s: DicomState, count: number): string[] {
   const warnings: string[] = [];
   if (s.extraFrames || count !== s.numberOfFrames) warnings.push(documentWarnings.dicomFrameCount);
   else if (count > 1) warnings.push(`DICOM contains ${count} frames (all exposed as pages).`);
+  if (s.functionalGroupError) warnings.push(DICOM_FG_PARSE_WARNING);
   if (s.partialMetadata) warnings.push(documentWarnings.dicomMetadata);
   return warnings;
 }
@@ -241,20 +301,34 @@ function finalizeDicomState(s: DicomState): DicomImageData {
   const padded = expectedBytes % 2 === 1 && extraBytes === 1;
   if (!padded && extraBytes >= frameBytes) s.extraFrames = true;
   const rawPixels = frames[0] ?? new Uint8Array(0);
-  const autoWin =
-    s.windowCenter === null || s.windowWidth === null
-      ? computeAutoWindow(frames, s.rescaleSlope, s.rescaleIntercept)
-      : { center: s.windowCenter, width: s.windowWidth };
-  const windowCenter = s.windowCenter ?? autoWin.center;
-  const windowWidth = s.windowWidth ?? autoWin.width;
-  return {
+  const { first: f0, frameTransforms } = resolveFrameTransforms(
+    frames.length,
+    s,
+    s.sharedTransform,
+    s.perFrameTransforms,
+    (idx, slope, intercept) => {
+      const pf = s.perFrameTransforms?.[idx];
+      const hasPerFrameRescale =
+        pf?.rescaleSlope !== undefined || pf?.rescaleIntercept !== undefined;
+      const targetFrame = hasPerFrameRescale ? frames[idx] : undefined;
+      return computeAutoWindow(targetFrame ? [targetFrame] : frames, slope, intercept);
+    },
+  );
+  const meta0 = {
     ...pixelMeta,
+    rescaleSlope: f0.rescaleSlope,
+    rescaleIntercept: f0.rescaleIntercept,
+  };
+  return {
+    ...meta0,
     numberOfFrames: s.numberOfFrames,
-    windowCenter,
-    windowWidth,
+    windowCenter: f0.windowCenter,
+    windowWidth: f0.windowWidth,
     rawPixels,
     frames,
-    rgba: renderDicomFrameRgba(rawPixels, pixelMeta, windowCenter, windowWidth),
+    rgba: renderDicomFrameRgba(rawPixels, meta0, f0.windowCenter, f0.windowWidth),
+    ...(frameTransforms ? { frameTransforms } : {}),
+    ...(s.functionalGroupError ? { huUnavailable: true } : {}),
     warnings: dicomWarnings(s, frames.length),
   };
 }
@@ -286,11 +360,15 @@ export async function parseDicomPart10Async(
     s.compressedFrames,
     s.compressedCodec,
     customDecoder,
+    { rows: s.rows, columns: s.columns, numberOfFrames: s.numberOfFrames },
   );
   const count = decoded.rgbaFrames.length;
-  if (decoded.width < s.columns || decoded.height < s.rows) {
-    throw incompleteDicomPixels();
-  }
+  const { first: f0, frameTransforms } = resolveFrameTransforms(
+    count,
+    s,
+    s.sharedTransform,
+    s.perFrameTransforms,
+  );
   return {
     rows: decoded.height,
     columns: decoded.width,
@@ -302,14 +380,16 @@ export async function parseDicomPart10Async(
     planarConfiguration: 0,
     photometricInterpretation: s.photometric,
     numberOfFrames: count,
-    windowCenter: s.windowCenter ?? 128,
-    windowWidth: s.windowWidth ?? 256,
-    rescaleSlope: s.rescaleSlope,
-    rescaleIntercept: s.rescaleIntercept,
+    windowCenter: f0.windowCenter,
+    windowWidth: f0.windowWidth,
+    rescaleSlope: f0.rescaleSlope,
+    rescaleIntercept: f0.rescaleIntercept,
     rawPixels: new Uint8Array(0),
     frames: [],
     rgba: decoded.rgbaFrames[0] ?? new Uint8ClampedArray(0),
     decodedRgbaFrames: decoded.rgbaFrames,
+    ...(frameTransforms ? { frameTransforms } : {}),
+    ...(s.functionalGroupError ? { huUnavailable: true } : {}),
     warnings: dicomWarnings(s, count),
   };
 }

@@ -1,4 +1,11 @@
 import { VellumError } from "../errors.js";
+import {
+  assertCompressedFrameCountAndBounds,
+  type DicomExpectedFrameBounds,
+  groupEncapsulatedFragments,
+  readValidatedBotOffsets,
+  validateDecodedCompressedFrame,
+} from "./dicom-compressed-guard.js";
 import { incompleteDicomPixels } from "./dicom-pixel-error.js";
 
 export type DicomCompressedCodec =
@@ -22,72 +29,10 @@ export function getDicomTransferSyntaxCodec(uid: string): DicomCompressedCodec |
   return COMPRESSED_CODECS.get(uid.trim()) ?? null;
 }
 
-function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return out;
-}
-
-function readBotOffsets(botBytes: Uint8Array): number[] {
-  const dv = new DataView(botBytes.buffer, botBytes.byteOffset, botBytes.byteLength);
-  const offsets: number[] = [];
-  for (let i = 0; i + 4 <= botBytes.byteLength; i += 4) {
-    offsets.push(dv.getUint32(i, true));
-  }
-  return offsets;
-}
-
-function isJpegSoi(data: Uint8Array): boolean {
-  return data.byteLength >= 2 && data[0] === 0xff && data[1] === 0xd8;
-}
-
-function groupFragmentsWithoutBot(
-  fragments: ReadonlyArray<{ offset: number; data: Uint8Array }>,
-  numberOfFrames?: number,
-): Uint8Array[] {
-  if (fragments.length === 0) return [];
-  // When BOT is empty and fragments start with JPEG SOI (0xFFD8), group continuation fragments (#832).
-  if (isJpegSoi(fragments[0]?.data ?? new Uint8Array(0))) {
-    const grouped: Uint8Array[][] = [];
-    for (const frag of fragments) {
-      if (isJpegSoi(frag.data) || grouped.length === 0) grouped.push([frag.data]);
-      else grouped.at(-1)?.push(frag.data);
-    }
-    return grouped.map(concatChunks);
-  }
-  if (numberOfFrames === 1 && fragments.length > 1) {
-    return [concatChunks(fragments.map((f) => f.data))];
-  }
-  return fragments.map((f) => f.data);
-}
-
-function groupFragmentsByBot(
-  fragments: ReadonlyArray<{ offset: number; data: Uint8Array }>,
-  botOffsets: readonly number[],
-  numberOfFrames?: number,
-): Uint8Array[] {
-  if (botOffsets.length === 0) {
-    return groupFragmentsWithoutBot(fragments, numberOfFrames);
-  }
-  const frames: Uint8Array[] = [];
-  for (let i = 0; i < botOffsets.length; i++) {
-    const start = botOffsets[i] ?? 0;
-    const end = botOffsets[i + 1] ?? Number.POSITIVE_INFINITY;
-    const parts = fragments.filter((f) => f.offset >= start && f.offset < end).map((f) => f.data);
-    if (parts.length > 0) frames.push(concatChunks(parts));
-  }
-  return frames;
-}
-
 /**
  * Extracts individual compressed frame byte payloads from DICOM encapsulated pixel data,
- * reading the Basic Offset Table (`FFFE,E000`), grouping multi-fragment frames when BOT is
- * empty (using JPEG SOI markers or `numberOfFrames`), and stopping at `FFFE,E0DD` (#832).
+ * reading and validating the Basic Offset Table (`FFFE,E000`), grouping multi-fragment frames
+ * when BOT is empty (using JPEG SOI markers or `numberOfFrames`), and stopping at `FFFE,E0DD` (#832, #1295).
  */
 export function extractEncapsulatedDicomFrames(
   pixelData: Uint8Array,
@@ -107,18 +52,24 @@ export function extractEncapsulatedDicomFrames(
     cursor += 8;
     if (group === 0xfffe && elem === 0xe0dd) break;
     if (group !== 0xfffe || elem !== 0xe000) break;
-    const end = Math.min(pixelData.byteLength, cursor + length);
+    if (cursor + length > pixelData.byteLength) throw incompleteDicomPixels();
+    const end = cursor + length;
     const payload = pixelData.subarray(cursor, end);
     if (!seenBot) {
       seenBot = true;
-      botOffsets = readBotOffsets(payload);
+      botOffsets = readValidatedBotOffsets(payload);
       dataOrigin = end;
     } else {
       fragments.push({ offset: cursor - 8 - dataOrigin, data: payload });
     }
     cursor = end;
   }
-  return groupFragmentsByBot(fragments, botOffsets, numberOfFrames);
+  return groupEncapsulatedFragments(
+    fragments,
+    botOffsets,
+    Math.max(0, cursor - dataOrigin),
+    numberOfFrames,
+  );
 }
 
 export interface DecodedDicomFrame {
@@ -154,9 +105,11 @@ export async function decodeCompressedDicomFrame(
   }
   const copy = new Uint8Array(frameBytes.byteLength);
   copy.set(frameBytes);
-  const bitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
+  let bitmap: ImageBitmap | null = null;
+  let canvas: OffscreenCanvas | null = null;
   try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    bitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }));
+    canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new VellumError(
@@ -168,31 +121,42 @@ export async function decodeCompressedDicomFrame(
     const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
     return { width: bitmap.width, height: bitmap.height, rgba: img.data };
   } finally {
-    bitmap.close();
+    bitmap?.close();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }
 
-/** Decodes all encapsulated compressed DICOM frames into RGBA buffers via `decodeCompressedDicomFrame` (#832). */
+/** Decodes all encapsulated compressed DICOM frames with header/pixel-cap verification (#832, #1295). */
 export async function decodeAllCompressedDicomFrames(
   frames: readonly Uint8Array[],
   codec: DicomCompressedCodec,
   customDecoder?: DicomFrameDecoderFn,
+  expectedBounds?: DicomExpectedFrameBounds,
 ): Promise<{ width: number; height: number; rgbaFrames: Uint8ClampedArray[] }> {
   if (frames.length === 0) {
     throw incompleteDicomPixels(`Compressed DICOM (${codec}) contains no frames.`);
   }
+  assertCompressedFrameCountAndBounds(frames.length, expectedBounds);
   const rgbaFrames: Uint8ClampedArray[] = [];
   let width = 0;
   let height = 0;
+  let totalPixels = 0;
   for (const frame of frames) {
     const decoded = await decodeCompressedDicomFrame(frame, codec, customDecoder);
     width ||= decoded.width;
     height ||= decoded.height;
-    const sameSize =
-      width > 0 && height > 0 && decoded.width === width && decoded.height === height;
-    if (!sameSize || decoded.rgba.length !== width * height * 4) {
-      throw incompleteDicomPixels();
-    }
+    totalPixels = validateDecodedCompressedFrame(
+      decoded.width,
+      decoded.height,
+      decoded.rgba.length,
+      width,
+      height,
+      totalPixels,
+      expectedBounds,
+    );
     rgbaFrames.push(decoded.rgba);
   }
   return { width, height, rgbaFrames };
