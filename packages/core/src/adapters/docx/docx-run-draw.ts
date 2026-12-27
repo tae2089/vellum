@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 
@@ -45,6 +46,28 @@ function drawHorizontalUnderline(
   ctx.restore();
 }
 
+function drawWordLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  lw: number,
+  style: LayoutLine["runs"][number]["style"],
+) {
+  const scale = (style.charScalePct ?? 100) / 100;
+  const spacing = style.charSpacingPt ?? 0;
+  const tokens = text.match(/\S+|\s+/gu) ?? [];
+  const widths = tokens.map((t) => ctx.measureText(t).width * scale + t.length * spacing);
+  const total = widths.reduce((a, b) => a + b, 0);
+  if (total <= 0) return;
+  for (const [i, token] of tokens.entries()) {
+    const advance = (widths[i] * width) / total;
+    if (/\S/u.test(token)) drawHorizontalUnderline(ctx, x, y, advance, lw, undefined);
+    x += advance;
+  }
+}
+
 /** Draws underline variants/colors, single/double strikethrough, and emphasis marks (#1217, #1708). */
 export function drawRunDecoration(
   ctx: CanvasRenderingContext2D,
@@ -53,19 +76,16 @@ export function drawRunDecoration(
   width: number,
   style: LayoutLine["runs"][number]["style"],
   isLink: boolean,
+  text = "",
 ): void {
   const effSize = getEffectiveFontSize(style);
   const lw = Math.max(0.75, effSize / 16);
   if (style.underline || isLink) {
     ctx.strokeStyle = isLink ? "#2563eb" : (style.underlineColor ?? style.color);
-    drawHorizontalUnderline(
-      ctx,
-      rx,
-      baselineY + Math.max(1.2, effSize * 0.14),
-      width,
-      lw,
-      style.underlineStyle,
-    );
+    const y = baselineY + Math.max(1.2, effSize * 0.14);
+    if (style.underlineStyle === "words" && text)
+      drawWordLines(ctx, getRunDisplayText(text, style), rx, y, width, lw, style);
+    else drawHorizontalUnderline(ctx, rx, y, width, lw, style.underlineStyle);
   }
   if (style.strike || style.doubleStrike) {
     ctx.strokeStyle = style.color;
@@ -148,7 +168,7 @@ function drawScaledOrSpacedText(
     draw(display, 0, 0);
   } else {
     let localX = 0;
-    for (const ch of display) {
+    for (const ch of graphemes(display)) {
       draw(ch, localX, 0);
       localX += ctx.measureText(ch).width + spacing / scaleX;
     }
@@ -183,6 +203,20 @@ export function drawRunTextAndMarks(
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
   ctx.lineWidth = Math.max(0.6, effSize / 20);
-  drawScaledOrSpacedText(ctx, display, rx, ry, scaleX, spacing, Boolean(style.outline));
+  const draw = (dx: number, dy: number) =>
+    drawScaledOrSpacedText(ctx, display, rx + dx, ry + dy, scaleX, spacing, Boolean(style.outline));
+  if (style.shadow || style.emboss || style.imprint) {
+    ctx.save();
+    const d = Math.max(0.6, effSize / 18) * (style.imprint ? -1 : 1);
+    ctx.fillStyle = ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    draw(d, d);
+    if (style.emboss || style.imprint) {
+      ctx.fillStyle = ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      draw(-d, -d);
+    }
+    ctx.restore();
+    if (style.emboss || style.imprint) ctx.fillStyle = ctx.strokeStyle = bgFill ?? "#e5e7eb";
+  }
+  draw(0, 0);
   drawEmphasisMarks(ctx, display, rx, ry, effSize, style);
 }

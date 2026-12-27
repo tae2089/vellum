@@ -1,4 +1,5 @@
 import type { OutlineItem } from "../../types.js";
+import { resolveBookmarks } from "./docx-bookmarks.js";
 import {
   applyPageVerticalAlign,
   createEmptyDocxPage,
@@ -33,6 +34,7 @@ interface LayoutState {
   textBuffers: string[][];
   textCursor: { value: number };
   linkCounter: { value: number };
+  tableCount: number;
   current: DocxLayoutPage;
   curTexts: string[];
   y: number;
@@ -311,6 +313,7 @@ function dispatchDocxBlock(
   else if (block.kind === "paragraph") layoutParagraphBlock(st, block, prevBlock, nextBlock);
   else {
     layoutDocxTable(block, {
+      tableIndex: st.tableCount++,
       startX: columnLeft(st),
       getStartX: () => columnLeft(st),
       contentWidth: st.columnWidth,
@@ -356,6 +359,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     textBuffers: [firstTexts],
     textCursor: { value: 0 },
     linkCounter: { value: 0 },
+    tableCount: 0,
     current: firstPage,
     curTexts: firstTexts,
     y: marginTop,
@@ -390,5 +394,6 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   for (let i = 0; i < st.pages.length; i++) {
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }
