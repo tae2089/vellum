@@ -111,12 +111,13 @@ function parseWorksheetCells(
     }
     consumeXlsxCellChars(charBudget, cell.value.length, name);
     nextCol = cell.col + 1;
+    // Hidden-column cells still count toward the sheet/workbook cell cap (#1392).
+    budget.remainingCells -= 1;
+    budget.usedCells += 1;
     if (isColHidden(hiddenCols, hiddenRanges, cell.col)) {
       hiddenCells.set(`${cell.row}:${cell.col}`, cell);
       continue;
     }
-    budget.remainingCells -= 1;
-    budget.usedCells += 1;
     cells.set(`${cell.row}:${cell.col}`, cell);
     maxRow = Math.max(maxRow, cell.row);
     maxCol = Math.max(maxCol, cell.col);
@@ -158,7 +159,8 @@ function parseWorksheet(
   const rowHeights = new Map<number, number>();
   const rowStyles = new Map<number, XlsxBandStyle>();
   const hiddenRows = new Set<number>();
-  let { merges, maxRow, maxCol } = parseSheetMerges(xml, name);
+  const mergeRes = parseSheetMerges(xml, name);
+  let { merges, maxRow, maxCol } = mergeRes;
   const budget = { remainingCells: sheetCap, usedCells: 0, omittedCells: 0 };
   let nextRow = 0;
   for (const rowBlock of matchTagBlocks(xml, "row")) {
@@ -215,7 +217,7 @@ function parseWorksheet(
   return {
     usedCells: budget.usedCells,
     omittedCells: budget.omittedCells,
-    warnings: collectCfWarnings(name, conditionalRules),
+    warnings: [...mergeRes.warnings, ...collectCfWarnings(name, conditionalRules)],
     sheet,
   };
 }
@@ -360,7 +362,7 @@ export async function parseXlsxArchive(
     hiddenRowCount: 0,
     hiddenColCount: 0,
   };
-  const warnings: string[] = [];
+  const warnings: string[] = [...(styles.warnings ?? [])];
   const sheets = wbXml
     ? await loadWorkbookSheets(
         bytes,
