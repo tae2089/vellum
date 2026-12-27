@@ -1,7 +1,7 @@
 import { getMessages } from "@vellum/core";
 import { requestActionConfirmation } from "../components/action-confirmation.js";
 import type { WorkspaceApi } from "../generated/workspace-api.js";
-import { hasFileEdits } from "./document-io.js";
+import { downloadState } from "./document-io.js";
 import type { WorkspacePane } from "./workspace-pane.js";
 import type { WorkspaceTab } from "./workspace-state.js";
 import type { WorkspaceTabSnapshot } from "./workspace-tab-snapshot.js";
@@ -35,27 +35,21 @@ export async function closeFromButton(
   if (!current() || snapshot?.incomplete) return;
   const live = liveCopies(host, id, primary, secondary);
   if (!live) return;
-  const dirty = live.filter((copy) => copy.unsaved);
-  const unsaved = live.length
-    ? dirty.length > 0
-    : (snapshot?.unsavedDownload ?? snapshot?.modified);
+  const ui = getMessages(host.locale).ui;
+  const { unsaved, save, message, apply } = closeOptions(live, snapshot, ui);
   if (!unsaved) {
     host.closeTab(id);
     return;
   }
-  const ui = getMessages(host.locale).ui;
-  const save = dirty[0]?.viewer.shadowRoot?.querySelector<HTMLButtonElement>(
-    '[data-action="save-pdf"]:enabled',
-  );
   const answer = await requestActionConfirmation(root, {
     trigger,
     signal,
     title: `${ui.workspaceCloseTab} ${host.getDisplayTitle(tab)}`,
-    message: ui.unsavedTab,
+    message,
     action: ui.discardTab,
     cancel: ui.cancel,
     escapeHint: ui.a11yDialogEscapeHint,
-    apply: save ? ui.savePdf : !live.length ? ui.reviewTab : undefined,
+    apply,
   });
   if (!current() || !live.every((copy) => copy.valid())) return;
   if (answer === true) host.closeTab(id);
@@ -64,6 +58,29 @@ export async function closeFromButton(
     if (save) save.click();
     else host.selectTab(id);
   }
+}
+
+function closeOptions(
+  live: NonNullable<ReturnType<typeof liveCopies>>,
+  snapshot: WorkspaceTabSnapshot | undefined,
+  ui: ReturnType<typeof getMessages>["ui"],
+) {
+  const dirty = live.filter((copy) => copy.download.unsaved);
+  const distinct = live.length === 2 && live[0]?.download !== live[1]?.download;
+  const unsaved = live.length
+    ? dirty.length > 0
+    : (snapshot?.download?.unsaved ?? snapshot?.modified);
+  const save = dirty[0]?.viewer.shadowRoot?.querySelector<HTMLButtonElement>(
+    '[data-action="save-pdf"]:enabled',
+  );
+  const pane = dirty[0]?.name === "secondary" ? ui.workspaceSecondary : ui.workspacePrimary;
+  const target = distinct ? ` (${pane})` : "";
+  return {
+    unsaved,
+    save,
+    message: distinct && dirty.length === 2 ? ui.unsavedBothPanes : ui.unsavedTab,
+    apply: save ? ui.savePdf + target : !live.length ? ui.reviewTab : undefined,
+  };
 }
 
 function liveCopies(
@@ -91,7 +108,8 @@ function liveCopies(
       epoch = viewer.getLoadEpoch();
     live.push({
       viewer,
-      unsaved: hasFileEdits(engine),
+      name,
+      download: downloadState(engine),
       valid: () =>
         viewer.isConnected &&
         viewer.getLoadEpoch() === epoch &&

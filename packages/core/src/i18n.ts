@@ -155,6 +155,7 @@ export interface VellumUiMessages
   polygon: string;
   callout: string;
   unsavedFile: string;
+  unsavedBothPanes: string;
   unsavedTab: string;
   discardTab: string;
   reviewTab: string;

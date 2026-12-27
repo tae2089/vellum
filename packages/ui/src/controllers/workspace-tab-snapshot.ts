@@ -1,7 +1,7 @@
 import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
-import { hasFileEdits, restoreDownloadState } from "./document-io.js";
+import { type DownloadState, downloadState, restoreDownloadState } from "./document-io.js";
 
 export type WorkspaceProblem = "save" | "capture-annotations" | "restore-annotations" | "source";
 type ReportProblem = (reason: WorkspaceProblem) => void;
@@ -11,7 +11,7 @@ export interface WorkspaceTabSnapshot {
   annotations: Annotation[];
   /** Includes edits retained in an earlier in-memory copy of this tab. */
   modified?: boolean;
-  unsavedDownload?: boolean;
+  download?: DownloadState;
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
   password?: string;
@@ -152,7 +152,7 @@ export function captureStableSnapshot(
   ).then((snapshot) => {
     if (changed()) snapshot.modified = true;
     if (current() && typeof engine.getOpeningRevision === "function")
-      snapshot.unsavedDownload = hasFileEdits(engine);
+      snapshot.download = downloadState(engine);
     changes.set(result, !!snapshot.modified);
     return snapshot;
   });
@@ -277,10 +277,10 @@ async function loadPaneSource(
   restoreTabViewport(viewer, saved);
   // A snapshot without a captured edit state (e.g. a source-only tab)
   // cannot authoritatively delete annotations from the loaded document.
-  if (!saved.annotations.length && saved.unsavedDownload === undefined) return true;
+  if (!saved.annotations.length && saved.download === undefined) return true;
   const restored = await restoreTabAnnotations(viewer, saved.annotations, canRestore, report);
-  if (restored && canRestore() && saved.unsavedDownload !== undefined) {
-    restoreDownloadState(viewer.getEngine(), saved.unsavedDownload);
+  if (restored && canRestore() && saved.download !== undefined) {
+    restoreDownloadState(viewer.getEngine(), saved.download);
   }
   return restored;
 }
