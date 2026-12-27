@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { layoutFreeText } from "../src/annotation-text-layout.js";
+
+describe("shared display-point free-text layout (#1423)", () => {
+  it("preserves explicit empty rows, indentation and interior whitespace", () => {
+    expect(layoutFreeText("A\r\n  B\n\nC  D\r\tE", 200, 12).lines).toEqual([
+      "A",
+      "  B",
+      "",
+      "C  D",
+      "    E",
+    ]);
+  });
+
+  it("wraps whole words before splitting oversized tokens at grapheme boundaries", () => {
+    const { lines, lineHeight } = layoutFreeText(
+      "ONE TWO WWWWWW\n한글가나다\n👨‍👦e\u0301🟦",
+      39,
+      10,
+    );
+    expect(lines).toEqual(["ONE", "TWO", "WWW", "WWW", "한글", "가나", "다", "👨‍👦e\u0301", "🟦"]);
+    expect(lineHeight).toBe(12.5);
+  });
+
+  it("uses proportional glyph widths and handles a narrower box than a single glyph", () => {
+    expect(layoutFreeText("iiiWW", 20, 10).lines).toEqual(["iii", "W", "W"]);
+    expect(layoutFreeText("한글", 2, 12).lines).toEqual(["한", "글"]);
+  });
+});

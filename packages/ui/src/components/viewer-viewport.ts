@@ -305,6 +305,8 @@ export function renderViewerViewport(
           )}
           ${renderAnnotationLayer({
             pageIndex: page.pageIndex,
+            pageWidth: page.width,
+            pageHeight: page.height,
             annotations: annotations.getForPage(page.pageIndex),
             selectedId: annotations.selectedId,
             tool: annotations.tool,

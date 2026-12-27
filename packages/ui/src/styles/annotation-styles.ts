@@ -266,13 +266,14 @@ export const annotationStyles = css`
   }
 
   .annot-watermark {
+    container-type: size;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
     pointer-events: none;
-    font-weight: 800;
-    font-size: clamp(28px, 6vw, 56px);
-    letter-spacing: 0.14em;
+    font: 700 1em/1 Helvetica, Arial, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    white-space: nowrap;
     user-select: none;
   }
 
@@ -281,6 +282,10 @@ export const annotationStyles = css`
     border-radius: 12px;
   }
 
+  .annot-freetext[data-annot-type="freeText"] {
+    white-space: pre;
+    font-family: Helvetica, Arial, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+  }
   .annot-freetext {
     padding: 2px 4px;
     font-size: 13px;

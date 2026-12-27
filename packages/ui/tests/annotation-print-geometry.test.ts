@@ -17,6 +17,20 @@ function mark(kind: Annotation["kind"]): Annotation {
   };
 }
 
+function textCanvas() {
+  const spy = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    fillText: vi.fn<(text: string, x: number, y: number) => void>(),
+  };
+  return { ctx: spy as unknown as CanvasRenderingContext2D, spy };
+}
+
 describe("print annotation scale and rotation", () => {
   it("uses the rendered pixels per point including page rotation and canvas limits", () => {
     expect(printAnnotationScale(page, 800, 0, 2)).toBe(2);
@@ -63,6 +77,8 @@ describe("print annotation scale and rotation", () => {
     const ctx = {
       save: vi.fn(),
       restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
@@ -87,4 +103,68 @@ describe("print annotation scale and rotation", () => {
     expect(ctx.clip).toHaveBeenCalledTimes(4);
     expect(ctx.rect).toHaveBeenCalledWith(62, 162, 296, 76);
   });
+
+  it.each([
+    [0, 600, 800, 60, 160],
+    [90, 800, 600, 640, 60],
+    [180, 600, 800, 540, 640],
+    [270, 800, 600, 160, 540],
+  ] as const)("rotates the text and its clip together at %i degrees", async (angle, w, h, x, y) => {
+    const { ctx, spy } = textCanvas();
+    const text = mark({ type: "freeText", text: "WIDE WORDS\n  한글\n\nTEST", fontSize: 14 });
+    text.rect = { ...text.rect, width: 0.25, height: 0.25 };
+    await drawAnnotationsOnCanvas(ctx, [text], w, h, angle, 2);
+    expect(spy.translate).toHaveBeenCalledExactlyOnceWith(x, y);
+    expect(spy.rotate).toHaveBeenCalledExactlyOnceWith((angle * Math.PI) / 180);
+    expect(spy.translate).toHaveBeenCalledBefore(spy.rotate);
+    expect(spy.rotate).toHaveBeenCalledBefore(spy.rect);
+    expect(spy.rect).toHaveBeenCalledExactlyOnceWith(2, 2, 146, 196);
+    expect(spy.clip).toHaveBeenCalledBefore(spy.fillText);
+    expect(ctx.font).toBe(
+      '28px Helvetica, Arial, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif',
+    );
+    expect(ctx.textAlign).toBe("left");
+    expect(ctx.textBaseline).toBe("alphabetic");
+    // A 75 pt box wraps the words, preserves indentation and leaves an empty row.
+    expect(spy.fillText.mock.calls.map(([line, left]) => [line, left])).toEqual([
+      ["WIDE", 10],
+      ["WORDS", 10],
+      ["  한글", 10],
+      ["TEST", 10],
+    ]);
+    for (const [i, baseline] of [32.04, 67.04, 104, 172.04].entries()) {
+      expect(spy.fillText.mock.calls[i][2]).toBeCloseTo(baseline);
+    }
+  });
+
+  it.each([
+    [0, 320, 500, 2, 48, 0, "0.050"],
+    [90, 1600, 1200, 2, 96, 0.25, "0.250"],
+    [180, 2700, 3000, 2, 144, 1.2, "1.000"],
+    [270, 600, 450, 1.5, 36, 0.41, "0.410"],
+  ] as const)(
+    "centers one watermark line and combines its angle with %i degrees",
+    async (angle, w, h, scale, size, opacity, alpha) => {
+      const { ctx, spy } = textCanvas();
+      const label = mark({
+        type: "watermark",
+        text: "  DRAFT  \r\n\t 검토용 ",
+        rotationDeg: -35,
+        opacity,
+      });
+      await drawAnnotationsOnCanvas(ctx, [label], w, h, angle, scale);
+      // The old, off-center annotation rectangle must not position a page watermark.
+      expect(spy.translate).toHaveBeenCalledExactlyOnceWith(w / 2, h / 2);
+      expect(spy.translate).toHaveBeenCalledBefore(spy.rotate);
+      expect(spy.rotate).toHaveBeenCalledExactlyOnceWith(((angle - 35) * Math.PI) / 180);
+      expect(ctx.font).toBe(
+        `700 ${size}px Helvetica, Arial, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`,
+      );
+      expect(ctx.fillStyle).toBe(`rgba(2, 98, 50, ${alpha})`);
+      expect(ctx.textAlign).toBe("center");
+      expect(ctx.textBaseline).toBe("middle");
+      expect(spy.fillText).toHaveBeenCalledExactlyOnceWith("DRAFT 검토용", 0, 0);
+      expect(spy.restore).toHaveBeenCalledTimes(1);
+    },
+  );
 });

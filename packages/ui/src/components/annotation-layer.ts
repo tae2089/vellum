@@ -3,6 +3,7 @@ import {
   type AnnotationColor,
   type AnnotationPoint,
   isSafeAnnotationImageDataUrl,
+  layoutFreeText,
   type Rotation,
   type VellumUiMessages,
 } from "@vellum/core";
@@ -29,6 +30,8 @@ import { renderExtendedShape } from "./annotation-shapes.js";
 
 export interface AnnotationLayerProps {
   pageIndex: number;
+  pageWidth: number;
+  pageHeight: number;
   annotations: Annotation[];
   edits?: AnnotationEdits;
   messages?: VellumUiMessages;
@@ -69,6 +72,8 @@ function renderAnnotationItem(
   selected: boolean,
   rotation: Rotation,
   zoom: number,
+  pageWidth: number,
+  pageHeight: number,
   onSelect: (id: string) => void,
 ): TemplateResult | typeof nothing {
   const selectClick = (event: Event) => {
@@ -123,21 +128,28 @@ function renderAnnotationItem(
     }
     case "freeText": {
       const display = toDisplayRect(annot.rect, rotation);
-      const fontPx = Math.max(6, (annot.kind.fontSize || 13) * zoom);
+      const layout = layoutFreeText(
+        annot.kind.text,
+        pageWidth * annot.rect.width,
+        annot.kind.fontSize,
+      );
       return html`
         <div
           class="annot-item annot-freetext ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="freeText"
           ${elementStyle({
-            ...rectStyle(display),
+            left: `${(display.x + display.width / 2) * 100}%`,
+            top: `${(display.y + display.height / 2) * 100}%`,
+            width: `${pageWidth * annot.rect.width * zoom}px`,
+            height: `${pageHeight * annot.rect.height * zoom}px`,
+            transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
             color: toRgba(annot.color),
-            "font-size": `${fontPx.toFixed(2)}px`,
+            "font-size": `${(layout.size * zoom).toFixed(2)}px`,
+            padding: `${Math.max(0, layout.insetY * zoom - 1)}px ${Math.max(0, layout.insetX * zoom - 1)}px`,
           })}
           @click=${selectClick}
-        >
-          ${annot.kind.text}
-        </div>
+        >${layout.lines.join("\n")}</div>
       `;
     }
     case "rectangle": {
@@ -321,8 +333,14 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       @lostpointercapture=${onPointerEnd}
     >
       ${visibleAnnotations.map((annot) =>
-        renderAnnotationItem(annot, annot.id === selectedId, rotation, zoom, (id) =>
-          props.onSelectAnnotation(id),
+        renderAnnotationItem(
+          annot,
+          annot.id === selectedId,
+          rotation,
+          zoom,
+          props.pageWidth,
+          props.pageHeight,
+          (id) => props.onSelectAnnotation(id),
         ),
       )}
       ${moveHandle(props)}

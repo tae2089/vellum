@@ -197,7 +197,8 @@ function rasterizeRotatedWatermark(
 }
 
 /**
- * Renders a centered, scaled, rotated watermark matching the on-screen overlay (#558).
+ * Keep editable watermark appearances separate from the page-space transform
+ * used by appendFlattenedWatermark when writing permanent page objects.
  */
 export function buildWatermarkObjects(
   pdfium: VisualAnnotPdfiumModule,
