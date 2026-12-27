@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import { lockOfficeParserPath, waitForOfficeWasmReady } from "../../worker/office-wasm-bridge.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
@@ -10,6 +11,7 @@ import {
   resolveCachedAncestorElements,
   type SlideAncestors,
 } from "./pptx-ancestor-cache.js";
+import { supportedShape } from "./pptx-extra-presets.js";
 import { collectSlidePathsWithCount, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
 import {
@@ -346,6 +348,8 @@ export async function parsePptxArchive(
   resolvePptxSlideJumpTargets(slides, visibleIndexByPath);
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
   appendPptxSummaryWarnings(warnings, chartWarnings, duplicateCount, hiddenCount);
+  if (slides.some((s) => [...s.textBoxes, ...s.images].some((b) => !supportedShape(b.shapeType))))
+    warnings.push(documentWarnings.pptxPreset);
   return {
     title,
     slideWidthPt: size.width,

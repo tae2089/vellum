@@ -1,3 +1,4 @@
+import { extendedShape } from "./pptx-extra-presets.js";
 import type {
   PptxGradientFill,
   PptxImage,
@@ -242,7 +243,8 @@ export function drawPresetShapePath(ctx: CanvasRenderingContext2D, box: PptxText
     drawArrowPreset(ctx, x, y, w, h, shapeType);
   } else if (
     !drawPolygonPreset(ctx, x, y, w, h, shapeType) &&
-    !drawCalloutOrStarPreset(ctx, x, y, w, h, shapeType)
+    !drawCalloutOrStarPreset(ctx, x, y, w, h, shapeType) &&
+    !extendedShape(ctx, shapeType, x, y, w, h)
   ) {
     ctx.rect(x, y, w, h);
   }
