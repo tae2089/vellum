@@ -68,7 +68,7 @@ async function saveTabBytesIfDirty(
   let internal = false;
   let bytes: Uint8Array;
   try {
-    bytes = await viewer.saveDocument();
+    bytes = await viewer.saveDocument({ workspaceBaseline: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.includes("allowBreakingSignatures")) throw err;
@@ -306,6 +306,19 @@ async function retainedAnnotations(
   return survivors;
 }
 
+// PDFium may round a normalized rectangle by one unit at four decimal
+// places on a form save. Replaying that drift creates a spurious Undo step.
+function sameAnnotation(a: Annotation, b: Annotation) {
+  const near = (x: number, y: number) => Math.abs(x - y) <= 0.0001 + Number.EPSILON;
+  return (
+    near(a.rect.x, b.rect.x) &&
+    near(a.rect.y, b.rect.y) &&
+    near(a.rect.width, b.rect.width) &&
+    near(a.rect.height, b.rect.height) &&
+    JSON.stringify({ ...a, rect: b.rect }) === JSON.stringify(b)
+  );
+}
+
 /** Restores captured annotations into the viewer and syncs UI controller state (#483, #1019). */
 export async function restoreTabAnnotations(
   viewer: VellumViewerElement,
@@ -325,7 +338,7 @@ export async function restoreTabAnnotations(
       const previous = byId.get(annot.id);
       try {
         if (!previous) await engine.addAnnotation(cloneAnnotation(annot));
-        else if (JSON.stringify(previous) !== JSON.stringify(annot)) {
+        else if (!sameAnnotation(previous, annot)) {
           if (!(await engine.updateAnnotation(cloneAnnotation(annot)))) complete = false;
         }
       } catch {
