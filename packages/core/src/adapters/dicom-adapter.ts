@@ -58,17 +58,27 @@ export function applyDicomWindowLevel(
   );
 }
 
-/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)` on `frameIndex`. Returns `null` for color/multi-channel images (#489, #679). */
+/** Reads the calibrated Hounsfield Unit (`HU = raw * slope + intercept`) at `(x, y)` on `frameIndex`. Returns `null` for color images or unparseable functional groups (#489, #679, #1683). */
 export function readDicomHounsfieldUnit(
   image: Pick<
     DicomImageData,
     "rows" | "columns" | "rawPixels" | "rescaleSlope" | "rescaleIntercept"
   > &
-    Partial<Pick<DicomImageData, "samplesPerPixel" | "photometricInterpretation" | "frames">>,
+    Partial<
+      Pick<
+        DicomImageData,
+        | "samplesPerPixel"
+        | "photometricInterpretation"
+        | "frames"
+        | "frameTransforms"
+        | "huUnavailable"
+      >
+    >,
   x: number,
   y: number,
   frameIndex = 0,
 ): number | null {
+  if (image.huUnavailable) return null;
   if (image.samplesPerPixel !== undefined && image.samplesPerPixel !== 1) return null;
   if (
     image.photometricInterpretation !== undefined &&
@@ -87,7 +97,10 @@ export function readDicomHounsfieldUnit(
   if (!frame) return null;
   const raw = frame[py * image.columns + px];
   if (raw === undefined) return null;
-  return raw * image.rescaleSlope + image.rescaleIntercept;
+  const tf = image.frameTransforms?.[frameIndex];
+  const slope = tf?.rescaleSlope ?? image.rescaleSlope;
+  const intercept = tf?.rescaleIntercept ?? image.rescaleIntercept;
+  return raw * slope + intercept;
 }
 
 function clampLutByte(value: number, low: number, inv: number): number {
@@ -175,10 +188,16 @@ export class DicomDocumentAdapter implements DocumentAdapter {
       };
       return;
     }
+    const frameTransforms = this.image.frameTransforms?.map((tf) => ({
+      ...tf,
+      windowCenter,
+      windowWidth: safeWidth,
+    }));
     this.image = {
       ...this.image,
       windowCenter,
       windowWidth: safeWidth,
+      ...(frameTransforms ? { frameTransforms } : {}),
       rgba: applyDicomWindowLevel(this.image, windowCenter, safeWidth),
     };
   }
@@ -227,14 +246,21 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   ): Promise<void> {
     if (!this.image) return;
     const predecoded = this.image.decodedRgbaFrames?.[pageIndex];
+    const tf = this.image.frameTransforms?.[pageIndex];
     const rgba =
       predecoded ??
       (pageIndex === 0
         ? this.image.rgba
         : applyDicomWindowLevel(
-            { ...this.image, rawPixels: this.image.frames[pageIndex] ?? this.image.rawPixels },
-            this.image.windowCenter,
-            this.image.windowWidth,
+            {
+              ...this.image,
+              rawPixels: this.image.frames[pageIndex] ?? this.image.rawPixels,
+              ...(tf
+                ? { rescaleSlope: tf.rescaleSlope, rescaleIntercept: tf.rescaleIntercept }
+                : {}),
+            },
+            tf?.windowCenter ?? this.image.windowCenter,
+            tf?.windowWidth ?? this.image.windowWidth,
           ));
     const { columns: w, rows: h } = this.image;
     const dpr =

@@ -3,7 +3,14 @@ import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridg
 import { decodeDicomRleFrameWithWasm } from "../worker/compute-wasm-bridge.js";
 import { assertDicomPixelBounds } from "./dicom-pixel.js";
 import { incompleteDicomPixels } from "./dicom-pixel-error.js";
-import { IMPLICIT_VR_LE, parseDicomTagLength, skipUndefinedSequence } from "./dicom-tags.js";
+import {
+  IMPLICIT_VR_LE,
+  MAX_DICOM_TAG_DISPLAY_BYTES,
+  parseDicomTagLength,
+  skipUndefinedSequence,
+  sliceUtf8Prefix,
+  trimDicomTagText,
+} from "./dicom-tags.js";
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 
 export const DICOM_RLE_TS = "1.2.840.10008.1.2.5";
@@ -15,6 +22,8 @@ export interface DicomTagEntry {
   vr: string;
   name: string;
   value: string;
+  /** True when the raw tag value exceeded `MAX_DICOM_TAG_DISPLAY_BYTES` and was truncated before decoding (#1296). */
+  truncated?: boolean;
 }
 
 const TAG_NAMES: Readonly<Record<number, string>> = {
@@ -267,18 +276,62 @@ function formatTagHex(group: number, element: number): string {
   return `(${g},${e})`;
 }
 
-function formatTagValue(vr: string, view: DataView, slice: Uint8Array, charset: string): string {
+function formatTagValue(
+  vr: string,
+  view: DataView,
+  slice: Uint8Array,
+  charset: string,
+): { value: string; control: string; truncated: boolean } {
   if ((vr === "US" || vr === "SS") && slice.byteLength >= 2) {
-    return String(
+    const s = String(
       vr === "US" ? view.getUint16(slice.byteOffset, true) : view.getInt16(slice.byteOffset, true),
     );
+    return { value: s, control: s, truncated: false };
   }
-  if (vr === "UL" && slice.byteLength >= 4) return String(view.getUint32(slice.byteOffset, true));
-  const raw = charset === "utf-8" ? utf8Dec.decode(slice) : decodeBytesWithCharset(slice, charset);
-  return raw.replace(/\0+$/, "").trim();
+  if (vr === "UL" && slice.byteLength >= 4) {
+    const s = String(view.getUint32(slice.byteOffset, true));
+    return { value: s, control: s, truncated: false };
+  }
+  const truncated = slice.byteLength > MAX_DICOM_TAG_DISPLAY_BYTES;
+  const bounded = truncated
+    ? charset === "utf-8"
+      ? sliceUtf8Prefix(slice, MAX_DICOM_TAG_DISPLAY_BYTES)
+      : slice.subarray(0, MAX_DICOM_TAG_DISPLAY_BYTES)
+    : slice;
+  const raw =
+    charset === "utf-8" ? utf8Dec.decode(bounded) : decodeBytesWithCharset(bounded, charset);
+  const cleaned = trimDicomTagText(raw);
+  return {
+    value: truncated ? `${cleaned}\u2026` : cleaned,
+    control: cleaned,
+    truncated,
+  };
 }
 
-/** Extracts human-readable DICOM Part 10 metadata tags honoring Specific Character Set and Implicit VR (#741, #1496). */
+function pushTagEntry(
+  out: DicomTagEntry[],
+  group: number,
+  element: number,
+  vr: string,
+  tag: number,
+  value: string,
+  truncated: boolean,
+): void {
+  const name = TAG_NAMES[tag];
+  if (!name) return;
+  const entry: DicomTagEntry = {
+    tag: formatTagHex(group, element),
+    group,
+    element,
+    vr,
+    name,
+    value,
+  };
+  if (truncated) entry.truncated = true;
+  out.push(entry);
+}
+
+/** Extracts human-readable DICOM Part 10 metadata tags honoring Specific Character Set, Implicit VR, and length caps (#741, #1296, #1496, #1684). */
 export function extractDicomMetadataTags(bytes: Uint8Array): DicomTagEntry[] {
   if (bytes.length < 132) return [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -297,15 +350,20 @@ export function extractDicomMetadataTags(bytes: Uint8Array): DicomTagEntry[] {
     if (!header) break;
     const { length, dataStart } = header;
     if (length === 0xffffffff) {
-      cursor = skipUndefinedSequence(view, bytes, dataStart, implicit) ?? bytes.length;
+      cursor =
+        skipUndefinedSequence(view, bytes, dataStart, implicit || vr === "UN") ?? bytes.length;
       continue;
     }
     const slice = bytes.subarray(dataStart, dataStart + length);
-    const value = formatTagValue(vr, view, slice, tag === 0x00080005 ? "utf-8" : charset);
-    if (tag === 0x00020010) transferSyntax = value;
-    else if (tag === 0x00080005) charset = resolveDicomCharset(value);
-    const name = TAG_NAMES[tag];
-    if (name) out.push({ tag: formatTagHex(group, element), group, element, vr, name, value });
+    const { value, control, truncated } = formatTagValue(
+      vr,
+      view,
+      slice,
+      tag === 0x00080005 ? "utf-8" : charset,
+    );
+    if (tag === 0x00020010) transferSyntax = control;
+    else if (tag === 0x00080005) charset = resolveDicomCharset(control);
+    pushTagEntry(out, group, element, vr, tag, value, truncated);
     cursor = dataStart + length;
   }
   return out;
