@@ -53,14 +53,21 @@ function parseAlignAttr(val: string | null): PptxParagraph["align"] | undefined 
   return undefined;
 }
 
+/** `xsd:boolean` allows `1`/`true` and `0`/`false`; anything else leaves the value inherited. */
+export function parseXmlBool(val: string | null): boolean | undefined {
+  if (val === "1" || val === "true") return true;
+  if (val === "0" || val === "false") return false;
+  return undefined;
+}
+
 function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors): void {
   const defRPr = matchTagBlocks(body, "a:defRPr")[0];
   if (!defRPr) return;
   const sz = Number.parseInt(getXmlAttr(defRPr.header, "sz") ?? "0", 10);
   if (sz > 0) out.fontSize = sz / 100;
-  const b = getXmlAttr(defRPr.header, "b");
-  if (b === "1" || b === "0") out.bold = b === "1";
-  if (getXmlAttr(defRPr.header, "i") === "1") out.italic = true;
+  const bold = parseXmlBool(getXmlAttr(defRPr.header, "b"));
+  if (bold !== undefined) out.bold = bold;
+  if (parseXmlBool(getXmlAttr(defRPr.header, "i"))) out.italic = true;
   const fill = findDirectXmlChildren(defRPr.body).find((c) => c.tag === "a:solidFill");
   const color = fill ? resolveDrawingColor(fill.body, theme) : null;
   if (color) out.color = color;

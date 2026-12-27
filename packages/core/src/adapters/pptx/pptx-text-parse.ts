@@ -25,15 +25,13 @@ import {
   resolveInlineMathAlternateContent,
   resolveRunColorNoHighlight,
 } from "./pptx-text-layout.js";
-import type { PptxLevelStyle } from "./pptx-text-styles.js";
+import { type PptxLevelStyle, parseXmlBool } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type { PptxParagraph, PptxRun } from "./pptx-types.js";
 
 function parseRunFlags(header: string, fallbackBold: boolean, fallbackItalic: boolean) {
-  const bAttr = getXmlAttr(header, "b");
-  const bold = bAttr === "1" ? true : bAttr === "0" ? false : fallbackBold;
-  const iAttr = getXmlAttr(header, "i");
-  const italic = iAttr === "1" ? true : iAttr === "0" ? false : fallbackItalic;
+  const bold = parseXmlBool(getXmlAttr(header, "b")) ?? fallbackBold;
+  const italic = parseXmlBool(getXmlAttr(header, "i")) ?? fallbackItalic;
   const uAttr = getXmlAttr(header, "u");
   const sAttr = getXmlAttr(header, "strike");
   const blRaw = Number.parseInt(getXmlAttr(header, "baseline") ?? "", 10);

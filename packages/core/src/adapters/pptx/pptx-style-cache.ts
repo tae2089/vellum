@@ -10,6 +10,7 @@ import {
   type PptxLevelStyle,
   type PptxLevelStyleMap,
   type PptxTextStyleCascade,
+  parseXmlBool,
   resolveInheritedLevelStyle,
 } from "./pptx-text-styles.js";
 import {
@@ -91,9 +92,9 @@ function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors):
   if (!defRPr) return;
   const sz = Number.parseInt(getXmlAttr(defRPr.header, "sz") ?? "0", 10);
   if (sz > 0) out.fontSize = sz / 100;
-  const b = getXmlAttr(defRPr.header, "b");
-  if (b === "1" || b === "0") out.bold = b === "1";
-  if (getXmlAttr(defRPr.header, "i") === "1") out.italic = true;
+  const bold = parseXmlBool(getXmlAttr(defRPr.header, "b"));
+  if (bold !== undefined) out.bold = bold;
+  if (parseXmlBool(getXmlAttr(defRPr.header, "i"))) out.italic = true;
   const fill = matchTagBlocks(defRPr.body, "a:solidFill")[0];
   const color = fill ? resolveDrawingColor(fill.body, theme) : null;
   if (color) out.color = color;
