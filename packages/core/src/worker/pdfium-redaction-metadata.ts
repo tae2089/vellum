@@ -6,7 +6,7 @@ import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import {
   hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
-  hasTrailerEncryptBytes,
+  isPdfEncryptedOrUnknown,
   parseIndirectObjects,
   splitObjectStream,
 } from "../pdf-object-parser.js";
@@ -336,7 +336,7 @@ export function scrubRedactedSideCopies(
     scrubbedPieceInfoCount: 0,
     scrubbedAltCount: 0,
   };
-  if (hasTrailerEncryptBytes(pdfBytes)) return empty;
+  if (isPdfEncryptedOrUnknown(pdfBytes)) return empty;
   if (
     (hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef")) &&
     hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))

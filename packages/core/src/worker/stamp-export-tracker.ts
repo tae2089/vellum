@@ -1,5 +1,5 @@
 import type { Annotation } from "../annotation-types.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import type {
   AnnotationImageFallbackEntry,
   PageInfo,
@@ -206,7 +206,11 @@ export function finalizeExportWithImageReport(
     options.includeAnnotations ? countDuplicateImageAnnotations(annotations) : 0,
   );
   const savedBytes = new Uint8Array(rawSaved);
-  const dedup = deduplicateSavedPdfImages(savedBytes, dupHints, hasTrailerEncryptBytes(savedBytes));
+  const dedup = deduplicateSavedPdfImages(
+    savedBytes,
+    dupHints,
+    isPdfEncryptedOrUnknown(savedBytes),
+  );
   const pdfBytes =
     dedup.bytes === savedBytes
       ? rawSaved

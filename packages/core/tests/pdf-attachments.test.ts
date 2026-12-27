@@ -16,7 +16,7 @@ describe("pdf-attachments", () => {
       payload,
       "endstream",
       "endobj",
-      "trailer << /Root 1 0 R >>",
+      "trailer << /Root 1 0 R >>\n%%EOF",
     ].join("\n");
 
     const attachments = await extractPdfAttachments(new TextEncoder().encode(pdfText));
@@ -69,7 +69,7 @@ describe("pdf-attachments", () => {
         "abc",
         "endstream",
         "endobj",
-        "trailer << /Root 1 0 R >>",
+        "trailer << /Root 1 0 R >>\n%%EOF",
       ].join("\n"),
     );
 

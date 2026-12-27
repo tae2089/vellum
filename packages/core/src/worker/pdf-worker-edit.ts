@@ -1,8 +1,7 @@
 import { VellumError } from "../errors.js";
 import { appendAcroFormFieldsToPdf } from "../form-pdf-writer.js";
 import { applyPdfLayerVisibility } from "../pdf-layers.js";
-import { hasPdfByteToken, hasTrailerEncryptBytes } from "../pdf-object-parser.js";
-import { decodeLatin1Fast } from "../pdf-raw-latin1.js";
+import { assertPdfUnencrypted } from "../pdf-object-parser.js";
 import { extractPageTextObjects, replacePageTextObject } from "./pdfium-content-edit.js";
 import { createPdfFormWidget } from "./pdfium-form-builder.js";
 import { extractPageFormFields } from "./pdfium-forms.js";
@@ -56,17 +55,13 @@ export function handleContentEditWorkerRequest(
       }
       // PDFium build 8230 rejects FPDFPage_CreateAnnot(WIDGET); append incrementally & reload (#420, #470, #471).
       const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-      const isEncrypted =
-        runtime.getPassword() !== undefined ||
-        hasTrailerEncryptBytes(saved) ||
-        (hasPdfByteToken(saved, "/Encrypt") &&
-          /\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(decodeLatin1Fast(saved)));
-      if (isEncrypted) {
+      if (runtime.getPassword() !== undefined) {
         throw new VellumError(
           "PAGE_OPERATION_FAILED",
           "Cannot create new form fields inside an encrypted PDF.",
         );
       }
+      assertPdfUnencrypted(saved, "create new form fields");
       const updated = appendAcroFormFieldsToPdf(saved, [request.draft], pages);
       runtime.reloadPdfBytesPreservingState(updated);
       const reopened = runtime.requireDoc();

@@ -2,7 +2,7 @@ import { VellumError } from "./errors.js";
 import { buildClassicTrailer } from "./pdf-classic-xref.js";
 import { bytesToHex, concatBytes } from "./pdf-crypto.js";
 import { editDictionary, updateDictionary } from "./pdf-edit-array.js";
-import { hasTrailerEncryptBytes } from "./pdf-object-parser.js";
+import { assertPdfUnencrypted } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import {
   DEFAULT_TSA_TIMEOUT_MS,
@@ -166,12 +166,7 @@ function buildMergedDssIncrement(
   payload: Pick<PadesLtvDssPayload, "certs" | "ocsps" | "crls">,
   timestampHex: string | null,
 ) {
-  if (hasTrailerEncryptBytes(pdfBytes)) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "appendPadesLtvDssIncrement cannot incrementally update an encrypted PDF; decrypt the document first.",
-    );
-  }
+  assertPdfUnencrypted(pdfBytes, "append LTV /DSS");
   const before = capturePdfDocumentState(pdfBytes);
   const { objects: existingObjects, generations, size, trailer } = before.source;
   const rootObjNum = before.rootObjNum;

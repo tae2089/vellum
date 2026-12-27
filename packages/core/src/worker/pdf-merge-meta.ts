@@ -12,7 +12,7 @@ import {
 import { concatBytes } from "../pdf-crypto.js";
 import { findBalancedDictRange } from "../pdf-dict-strip.js";
 import { readPdfStringEntryBytes } from "../pdf-encryption-inspect.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import { extractBalancedArrayInner } from "../pdf-page-tree-parse.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
@@ -163,7 +163,7 @@ export function isActualFieldDict(body: string): boolean {
  * references in page content are unrelated to the document's metadata. */
 export function readPageOperationSource(bytes: Uint8Array) {
   const { objects, fields } = readClassicSource(bytes);
-  if (fields.has("Encrypt") || hasTrailerEncryptBytes(bytes)) return null;
+  if (fields.has("Encrypt") || isPdfEncryptedOrUnknown(bytes)) return null;
   const byId = new Map(objects.map((obj) => [obj.objectNumber, obj]));
   const root = attachmentReference(fields.get("Root"), byId);
   if (!root) return null;

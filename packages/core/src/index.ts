@@ -223,7 +223,19 @@ export {
   type PdfLayerWarning,
 } from "./pdf-layers.js";
 export * from "./pdf-metadata-client.js";
-export { hasPdfByteToken, hasTrailerEncryptBytes } from "./pdf-object-parser.js";
+export {
+  assertPdfUnencrypted,
+  detectPdfEncryptionState,
+  detectPdfEncryptionStateFromText,
+  hasPdfByteToken,
+  hasTrailerEncryptBytes,
+  hasTrailerEncryptEntry,
+  inspectPdfEncryptionState,
+  isPdfEncryptedOrUnknown,
+  type PdfEncryptEntry,
+  type PdfEncryptionInspection,
+  type PdfEncryptionState,
+} from "./pdf-object-parser.js";
 export { optimizePdfBytes, optimizePdfBytesAsync } from "./pdf-optimizer.js";
 export * from "./pdf-pii-sanitize.js";
 export * from "./pdf-pii-summary.js";

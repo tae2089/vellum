@@ -2,7 +2,7 @@ import { VellumError } from "../errors.js";
 import { formatClassicXref } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
-import { parseIndirectObjects } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
 
@@ -113,13 +113,20 @@ export function scrubRedactedFieldValues(
   redactedFieldNames: ReadonlySet<string>,
 ): Uint8Array {
   if (redactedFieldNames.size === 0) return pdfBytes;
-  const fullText = decodeRawLatin1(pdfBytes);
-  if (/\/Encrypt\s+\d+\s+\d+\s+R|\/Encrypt\s*<</.test(fullText)) {
+  const encryptionState = detectPdfEncryptionState(pdfBytes);
+  if (encryptionState === "encrypted") {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot scrub redacted field values from an encrypted PDF.",
     );
   }
+  if (encryptionState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot scrub redacted field values: PDF encryption status could not be determined.",
+    );
+  }
+  const fullText = decodeRawLatin1(pdfBytes);
   const objects = parseIndirectObjects(pdfBytes);
   if (objects.length === 0) return pdfBytes;
 

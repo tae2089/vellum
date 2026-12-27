@@ -6,7 +6,7 @@ import {
   skipSpaceOrComments,
 } from "./pdf-object-bounds.js";
 
-import { decodeLatin1Fast, decodeTrailerTail } from "./pdf-raw-latin1.js";
+import { decodeLatin1Fast } from "./pdf-raw-latin1.js";
 
 import { streamLengthField } from "./pdf-stream-length.js";
 
@@ -349,27 +349,18 @@ function parseObjHeaderBefore(
   return { objectNumber: num.value, generationNumber: gen.value, headerStart: num.start };
 }
 
-/** Returns true if the PDF trailer contains an `/Encrypt` entry. */
-export function hasTrailerEncryptEntry(text: string): boolean {
-  const trailerIdx = text.lastIndexOf("trailer");
-  if (trailerIdx !== -1) {
-    return /\/Encrypt\s+\d+\s+\d+\s+R/.test(text.slice(trailerIdx));
-  }
-  return /\/Type\s*\/XRef[\s\S]*\/Encrypt\s+\d+\s+\d+\s+R/.test(text);
-}
-
-/**
- * Fast byte-level check for an `/Encrypt` entry in the PDF trailer.
- * Checks only the 64 KiB tail first and short-circuits unencrypted large PDFs
- * with a byte scan before falling back to full Latin-1 decoding.
- */
-export function hasTrailerEncryptBytes(bytes: Uint8Array): boolean {
-  const tailLen = 65_536;
-  if (hasTrailerEncryptEntry(decodeTrailerTail(bytes, tailLen))) return true;
-  if (bytes.length <= tailLen) return false;
-  if (!hasPdfByteToken(bytes, "/Encrypt")) return false;
-  return hasTrailerEncryptEntry(decodeLatin1Fast(bytes));
-}
+export {
+  assertPdfUnencrypted,
+  detectPdfEncryptionState,
+  detectPdfEncryptionStateFromText,
+  hasTrailerEncryptBytes,
+  hasTrailerEncryptEntry,
+  inspectPdfEncryptionState,
+  isPdfEncryptedOrUnknown,
+  type PdfEncryptEntry,
+  type PdfEncryptionInspection,
+  type PdfEncryptionState,
+} from "./pdf-encrypt-detect.js";
 
 /**
  * Returns true if the PDF uses compressed object streams (`/Type /ObjStm`)

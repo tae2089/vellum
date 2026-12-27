@@ -1,7 +1,7 @@
 import type { Annotation } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
-import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState, isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import type { SaveDocumentOptions } from "../types.js";
 import { resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
 import { linkReplyAnnotationsDetailed } from "./pdfium-annot-metadata.js";
@@ -25,14 +25,21 @@ export function finalizeSavedReplyLinks(
   options: SaveDocumentOptions,
   password?: string,
 ): ArrayBuffer {
-  if (!hasTrailerEncryptBytes(savedBytes)) {
+  const encState = detectPdfEncryptionState(savedBytes);
+  if (encState === "unknown") {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot preserve annotation reply links (/IRT): PDF encryption status could not be determined.",
+    );
+  }
+  if (encState === "unencrypted") {
     return toArrayBuffer(linkReplyAnnotationsDetailed(savedBytes, annotations).bytes);
   }
   const reEncryptOpts = options.removeSecurity
     ? null
     : resolveScrubReEncryptOptions(savedBytes, password, options);
   const plainBytes = new Uint8Array(savePdfDocument(pdfium, tempDoc, FPDF_REMOVE_SECURITY));
-  if (hasTrailerEncryptBytes(plainBytes)) {
+  if (isPdfEncryptedOrUnknown(plainBytes)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Could not decrypt PDF to preserve annotation reply links (/IRT).",

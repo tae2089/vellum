@@ -18,6 +18,8 @@ describe("pdf-layers", () => {
       "3 0 obj",
       "<< /Type /OCG /Name <FEFFD55CAE00> >>",
       "endobj",
+      "trailer << /Root 1 0 R >>",
+      "%%EOF",
     ].join("\n"),
   );
 
@@ -68,7 +70,15 @@ describe("pdf-layers", () => {
       0xfe, 0xff, 0xac, 0x80, 0xd1, 0xa0, 0x00, 0x20, 0xb3, 0xc4, 0xba, 0x74,
     ]);
     const suffix = new TextEncoder().encode(
-      [") >>", "endobj", "3 0 obj", "<< /Type /OCG /Name (Layer 3) >>", "endobj"].join("\n"),
+      [
+        ") >>",
+        "endobj",
+        "3 0 obj",
+        "<< /Type /OCG /Name (Layer 3) >>",
+        "endobj",
+        "trailer << /Root 1 0 R >>",
+        "%%EOF",
+      ].join("\n"),
     );
 
     const pdf = new Uint8Array(

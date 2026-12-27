@@ -1,6 +1,6 @@
 import {
   hasPdfByteToken,
-  hasTrailerEncryptBytes,
+  isPdfEncryptedOrUnknown,
   type ParsedIndirectObject,
 } from "./pdf-object-parser.js";
 import { hasObjStmToken, parseAllPdfObjects } from "./pdf-objstm.js";
@@ -22,7 +22,7 @@ export class PdfToolObjects {
   constructor(readonly bytes: Uint8Array) {}
 
   forToken(token: "/OCGs" | "/EF"): ReadonlyMap<number, ParsedIndirectObject> | undefined {
-    this.encrypted ??= hasTrailerEncryptBytes(this.bytes);
+    this.encrypted ??= isPdfEncryptedOrUnknown(this.bytes);
     if (this.encrypted) return;
     // Both layer properties and file specifications may be compressed (#887).
     if (!hasPdfByteToken(this.bytes, token)) {
