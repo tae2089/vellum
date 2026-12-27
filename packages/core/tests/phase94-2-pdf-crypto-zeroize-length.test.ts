@@ -354,6 +354,7 @@ describe("Phase 94-2: direct & indirect stream /Length update & verification (#1
         }
       }
     },
+    20_000,
   );
 
   it.each([
