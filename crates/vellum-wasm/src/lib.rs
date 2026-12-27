@@ -31,8 +31,8 @@ pub use security_ffi::{
     vellum_rs_verify_pdf_signatures, vellum_rs_verify_pdf_signatures_with_options,
 };
 pub use xfdf_ffi::{
-    vellum_rs_store_export_xfdf_with_page_sizes, vellum_rs_store_import_xfdf_with_page_sizes,
-    vellum_rs_store_remap_rotate_page,
+    vellum_rs_store_export_xfdf_with_page_sizes, vellum_rs_store_import_xfdf_report_json,
+    vellum_rs_store_import_xfdf_with_page_sizes, vellum_rs_store_remap_rotate_page,
 };
 
 pub(crate) fn into_c_string(s: String) -> *mut c_char {
@@ -330,7 +330,7 @@ pub unsafe extern "C" fn vellum_rs_store_export_xfdf(store: *const AnnotationSto
         return std::ptr::null_mut();
     }
     let store = unsafe { &*store };
-    into_c_string(export_xfdf(store.list()))
+    xfdf_ffi::into_export_c_string(export_xfdf(store.list()))
 }
 
 #[cfg(test)]

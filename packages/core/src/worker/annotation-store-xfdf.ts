@@ -75,13 +75,53 @@ export function rotateAnnotationCoords(annot: Annotation, deg: 90 | 180 | 270): 
   }
 }
 
+function stripIllegalXmlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd)
+    ) {
+      out += value[i];
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += value[i] + value[i + 1];
+        i += 1;
+      }
+    }
+  }
+  return out;
+}
+
 function escapeXml(value: string): string {
-  return value
+  return stripIllegalXmlChars(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
+}
+
+function normalizeLineEnding(raw: string | null | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "none") return "None";
+  return trimmed;
+}
+
+function formatDefaultAppearance(color: Annotation["color"], fontSize: number): string {
+  const r = (Math.max(0, Math.min(255, color.r)) / 255).toFixed(4);
+  const g = (Math.max(0, Math.min(255, color.g)) / 255).toFixed(4);
+  const b = (Math.max(0, Math.min(255, color.b)) / 255).toFixed(4);
+  return `${r} ${g} ${b} rg /Helv ${fontSize.toFixed(2)} Tf`;
+}
+
+function formatDefaultStyle(color: Annotation["color"], fontSize: number): string {
+  return `font: Helvetica,sans-serif ${fontSize.toFixed(2)}pt; color:${toHexRgb(color)}`;
 }
 
 function toHexRgb(c: Annotation["color"]): string {
@@ -148,7 +188,34 @@ function tagForKind(kind: Annotation["kind"]): string {
   return kind.type;
 }
 
-function serializeBody(tag: string, kind: Annotation["kind"], geom: PageGeom): string {
+function serializeRectangle(
+  kind: Extract<Annotation["kind"], { type: "rectangle" }>,
+  vw: number,
+): string {
+  const fill = kind.fill
+    ? ` interior-color="${toHexRgb(kind.fill)}"${kind.fill.a < 255 ? ` interior-opacity="${(kind.fill.a / 255).toFixed(4)}"` : ""}`
+    : "";
+  return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"${fill} />\n`;
+}
+
+function serializeArrow(
+  kind: Extract<Annotation["kind"], { type: "arrow" }>,
+  geom: PageGeom,
+): string {
+  const s = denormPoint(kind.start, geom);
+  const e = denormPoint(kind.end, geom);
+  const hasExplicit = kind.head != null || kind.tail != null;
+  const head = hasExplicit ? normalizeLineEnding(kind.head) : "None";
+  const tail = hasExplicit ? normalizeLineEnding(kind.tail) : "OpenArrow";
+  return ` start="${s.x.toFixed(4)},${s.y.toFixed(4)}" end="${e.x.toFixed(4)},${e.y.toFixed(4)}" head="${escapeXml(head)}" tail="${escapeXml(tail)}" width="${widthToPdfPt(kind.strokeWidth, geom.visualW).toFixed(4)}" />\n`;
+}
+
+function serializeBody(
+  tag: string,
+  color: Annotation["color"],
+  kind: Annotation["kind"],
+  geom: PageGeom,
+): string {
   const vw = geom.visualW;
   switch (kind.type) {
     case "highlight":
@@ -163,17 +230,12 @@ function serializeBody(tag: string, kind: Annotation["kind"], geom: PageGeom): s
         .join(",");
       return ` coords="${coords}" />\n`;
     }
-    case "rectangle": {
-      const fill = kind.fill ? ` interior-color="${toHexRgb(kind.fill)}"` : "";
-      return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"${fill} />\n`;
-    }
+    case "rectangle":
+      return serializeRectangle(kind, vw);
     case "cloud":
       return ` style="cloudy" width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}" />\n`;
-    case "arrow": {
-      const s = denormPoint(kind.start, geom);
-      const e = denormPoint(kind.end, geom);
-      return ` start="${s.x.toFixed(4)},${s.y.toFixed(4)}" end="${e.x.toFixed(4)},${e.y.toFixed(4)}" head="OpenArrow" width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}" />\n`;
-    }
+    case "arrow":
+      return serializeArrow(kind, geom);
     case "polygon": {
       const verts = kind.vertices
         .map((v) => {
@@ -197,8 +259,11 @@ function serializeBody(tag: string, kind: Annotation["kind"], geom: PageGeom): s
         .join("");
       return ` width="${widthToPdfPt(kind.strokeWidth, vw).toFixed(4)}"><inklist>${gestures}</inklist></${tag}>\n`;
     }
-    case "freeText":
-      return ` fontsize="${kind.fontSize.toFixed(2)}"><contents>${escapeXml(kind.text)}</contents></${tag}>\n`;
+    case "freeText": {
+      const da = escapeXml(formatDefaultAppearance(color, kind.fontSize));
+      const ds = escapeXml(formatDefaultStyle(color, kind.fontSize));
+      return ` fontsize="${kind.fontSize.toFixed(2)}" defaultappearance="${da}" defaultstyle="${ds}"><contents>${escapeXml(kind.text)}</contents></${tag}>\n`;
+    }
     case "callout": {
       const a = denormPoint(kind.anchor, geom);
       const k = denormPoint(kind.knee, geom);
@@ -253,7 +318,7 @@ export function serializeAnnotationsToPdfXfdf(
     }
     if (a.inReplyTo) attrs += ` inreplyto="${escapeXml(a.inReplyTo)}"`;
     if (a.status) attrs += ` state="${statusToXfdf(a.status)}"`;
-    lines.push(`    <${tag} ${attrs}${serializeBody(tag, a.kind, geom).trimEnd()}`);
+    lines.push(`    <${tag} ${attrs}${serializeBody(tag, a.color, a.kind, geom).trimEnd()}`);
   }
   lines.push("  </annots>", "</xfdf>", "");
   return lines.join("\n");

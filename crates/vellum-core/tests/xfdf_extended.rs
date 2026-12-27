@@ -29,6 +29,7 @@ fn assert_extended_shapes(imported: &[Annotation], list: &[Annotation]) {
             start,
             end,
             stroke_width,
+            ..
         } => {
             assert!((start.x - 0.1).abs() < 1e-4 && (start.y - 0.1).abs() < 1e-4);
             assert!((end.x - 0.5).abs() < 1e-4 && (end.y - 0.4).abs() < 1e-4);
@@ -106,6 +107,8 @@ fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
                 start: Point { x: 0.1, y: 0.1 },
                 end: Point { x: 0.5, y: 0.4 },
                 stroke_width: 0.003,
+                head: None,
+                tail: None,
             },
         ),
         Annotation::new(

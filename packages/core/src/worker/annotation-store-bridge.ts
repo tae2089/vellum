@@ -1,15 +1,12 @@
-import type {
-  Annotation,
-  AnnotationColor,
-  AnnotationHistoryState,
-  AnnotationKind,
-  AnnotationPoint,
-  AnnotationRect,
-  AnnotationStatus,
-} from "../annotation-types.js";
+import type { Annotation, AnnotationHistoryState } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { ImportXfdfOptions, PageInfo } from "../types.js";
 import { importLegacyXfdf } from "./annotation-import-legacy.js";
+import {
+  fromRustAnnotation,
+  type RustAnnotation,
+  toRustAnnotation,
+} from "./annotation-store-codec.js";
 import {
   hasCustomPageGeometry,
   normalizeXfdfBodyForPageSizes,
@@ -18,143 +15,6 @@ import {
 } from "./annotation-store-xfdf.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
-
-// biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
-type RustAnnotationKind =
-  | { type: "highlight"; quads: AnnotationRect[] }
-  | { type: "underline"; quads: AnnotationRect[] }
-  | { type: "strikeOut"; quads: AnnotationRect[] }
-  | { type: "ink"; strokes: AnnotationPoint[][]; stroke_width: number }
-  | { type: "rectangle"; stroke_width: number; fill: AnnotationColor | null }
-  | { type: "freeText"; text: string; font_size: number }
-  | { type: "note"; contents: string }
-  | { type: "redact"; overlay_text: string | null; applied: boolean }
-  | { type: "signature"; image_data_url: string | null }
-  | { type: "stamp"; label: string; image_data_url?: string | null }
-  | { type: "watermark"; text: string; opacity: number; rotation_deg: number }
-  | { type: "arrow"; start: AnnotationPoint; end: AnnotationPoint; stroke_width: number }
-  | { type: "cloud"; stroke_width: number }
-  | { type: "polygon"; vertices: AnnotationPoint[]; stroke_width: number; closed?: boolean }
-  | { type: "callout"; text: string; anchor: AnnotationPoint; knee: AnnotationPoint };
-
-interface RustAnnotation {
-  id: string;
-  pageIndex: number;
-  rect: AnnotationRect;
-  color: AnnotationColor;
-  author: string | null;
-  createdAt: string | null;
-  inReplyTo?: string | null;
-  status?: AnnotationStatus | null;
-  kind: RustAnnotationKind;
-}
-// biome-ignore-end lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
-
-// biome-ignore-start lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
-function toRustKind(kind: AnnotationKind): RustAnnotationKind {
-  switch (kind.type) {
-    case "ink":
-      return { type: "ink", strokes: kind.strokes, stroke_width: kind.strokeWidth };
-    case "rectangle":
-      return { type: "rectangle", stroke_width: kind.strokeWidth, fill: kind.fill };
-    case "freeText":
-      return { type: "freeText", text: kind.text, font_size: kind.fontSize };
-    case "redact":
-      return { type: "redact", overlay_text: kind.overlayText, applied: kind.applied };
-    case "signature":
-      return { type: "signature", image_data_url: kind.imageDataUrl };
-    case "stamp":
-      return {
-        type: "stamp",
-        label: kind.label,
-        ...(kind.imageDataUrl !== undefined ? { image_data_url: kind.imageDataUrl } : {}),
-      };
-    case "watermark":
-      return {
-        type: "watermark",
-        text: kind.text,
-        opacity: kind.opacity,
-        rotation_deg: kind.rotationDeg,
-      };
-    case "arrow":
-      return {
-        type: "arrow",
-        start: kind.start,
-        end: kind.end,
-        stroke_width: kind.strokeWidth,
-      };
-    case "cloud":
-      return { type: "cloud", stroke_width: kind.strokeWidth };
-    case "polygon":
-      return {
-        type: "polygon",
-        vertices: kind.vertices,
-        stroke_width: kind.strokeWidth,
-        ...(kind.closed !== undefined ? { closed: kind.closed } : {}),
-      };
-    case "callout":
-      return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
-    default:
-      return kind;
-  }
-}
-// biome-ignore-end lint/style/useNamingConvention: Rust serde AnnotationKind variant fields use snake_case
-
-function fromRustKind(kind: RustAnnotationKind): AnnotationKind {
-  switch (kind.type) {
-    case "ink":
-      return { type: "ink", strokes: kind.strokes, strokeWidth: kind.stroke_width };
-    case "rectangle":
-      return { type: "rectangle", strokeWidth: kind.stroke_width, fill: kind.fill };
-    case "freeText":
-      return { type: "freeText", text: kind.text, fontSize: kind.font_size };
-    case "redact":
-      return { type: "redact", overlayText: kind.overlay_text, applied: kind.applied };
-    case "signature":
-      return { type: "signature", imageDataUrl: kind.image_data_url };
-    case "stamp":
-      return {
-        type: "stamp",
-        label: kind.label,
-        ...(kind.image_data_url !== undefined ? { imageDataUrl: kind.image_data_url } : {}),
-      };
-    case "watermark":
-      return {
-        type: "watermark",
-        text: kind.text,
-        opacity: kind.opacity,
-        rotationDeg: kind.rotation_deg,
-      };
-    case "arrow":
-      return {
-        type: "arrow",
-        start: kind.start,
-        end: kind.end,
-        strokeWidth: kind.stroke_width,
-      };
-    case "cloud":
-      return { type: "cloud", strokeWidth: kind.stroke_width };
-    case "polygon":
-      return {
-        type: "polygon",
-        vertices: kind.vertices,
-        strokeWidth: kind.stroke_width,
-        ...(kind.closed !== undefined ? { closed: kind.closed } : {}),
-      };
-    case "callout":
-      return { type: "callout", text: kind.text, anchor: kind.anchor, knee: kind.knee };
-    default:
-      return kind;
-  }
-}
-
-function toRustAnnotation(annotation: Annotation): RustAnnotation {
-  return { ...annotation, kind: toRustKind(annotation.kind) };
-}
-
-function fromRustAnnotation(annotation: RustAnnotation): Annotation {
-  return { ...annotation, kind: fromRustKind(annotation.kind) };
-}
 
 function readAndFreeString(core: VellumCoreModule, ptr: number): string {
   if (!ptr) {
@@ -251,6 +111,47 @@ function listForImport(core: VellumCoreModule, storeHandle: number): Annotation[
   }
 }
 
+export interface XfdfImportSkippedItem {
+  tag: string;
+  reason: string;
+}
+
+export interface XfdfImportResult {
+  count: number;
+  invalidDateCount: number;
+  droppedContentsCount: number;
+  unsupportedTypes: Record<string, number>;
+  skipped: XfdfImportSkippedItem[];
+  warnings: XfdfImportSkippedItem[];
+}
+
+type ExtendedVellumCoreModule = VellumCoreModule & {
+  // biome-ignore lint/style/useNamingConvention: External Rust Emscripten C ABI symbol
+  _vellum_rs_store_import_xfdf_report_json?: (
+    store: number,
+    xfdfPtr: number,
+    pageSizesJsonPtr: number,
+    replace: number,
+    maxPages: number,
+  ) => number;
+};
+
+interface RawXfdfReportJson extends XfdfImportResult {
+  ok: boolean;
+  error?: string;
+}
+
+function emptyImportResult(count: number): XfdfImportResult {
+  return {
+    count,
+    invalidDateCount: 0,
+    droppedContentsCount: 0,
+    unsupportedTypes: {},
+    skipped: [],
+    warnings: [],
+  };
+}
+
 export function exportStoreXfdf(
   core: VellumCoreModule,
   storeHandle: number,
@@ -264,10 +165,89 @@ export function exportStoreXfdf(
         "annotation page sizes",
       );
       const ptr = exportWithSizes.call(core, storeHandle, sizesPtr);
-      return readAndFreeString(core, ptr);
+      if (!ptr) {
+        throw new VellumError("ANNOTATION_FAILED", "Failed to export annotations as XFDF.");
+      }
+      const xml = readAndFreeString(core, ptr);
+      if (!xml.trim()) {
+        throw new VellumError("ANNOTATION_FAILED", "XFDF export returned empty output.");
+      }
+      return xml;
     });
   }
-  return serializeAnnotationsToPdfXfdf(listStoreAnnotations(core, storeHandle), pages);
+  const xml = serializeAnnotationsToPdfXfdf(listStoreAnnotations(core, storeHandle), pages);
+  if (!xml.trim()) {
+    throw new VellumError("ANNOTATION_FAILED", "XFDF export returned empty output.");
+  }
+  return xml;
+}
+
+export function importStoreXfdfWithReport(
+  core: VellumCoreModule,
+  storeHandle: number,
+  xfdf: string,
+  pages: PageInfo[] = [],
+  options?: ImportXfdfOptions,
+): XfdfImportResult {
+  const ext = core as ExtendedVellumCoreModule;
+  const replace = options?.mode === "replace" ? 1 : 0;
+  const importReport = ext._vellum_rs_store_import_xfdf_report_json;
+  const importWithSizes = core._vellum_rs_store_import_xfdf_with_page_sizes;
+  const normalize =
+    hasCustomPageGeometry(pages) ||
+    (typeof importReport !== "function" && typeof importWithSizes !== "function");
+  const body = normalize ? normalizeXfdfBodyForPageSizes(xfdf, pages) : xfdf;
+  if (typeof importReport === "function") {
+    return withWasmBuffers(core, ({ utf8 }) => {
+      const xfdfPtr = utf8(body, "annotation store payload");
+      const sizes = normalize ? [] : pages.map((p) => [p.width, p.height]);
+      const sizesPtr = utf8(JSON.stringify(sizes), "annotation page sizes");
+      const maxPages = pages.length > 0 ? pages.length : -1;
+      const ptr = importReport.call(core, storeHandle, xfdfPtr, sizesPtr, replace, maxPages);
+      const raw = readAndFreeString(core, ptr);
+      let parsed: RawXfdfReportJson;
+      try {
+        parsed = JSON.parse(raw) as RawXfdfReportJson;
+      } catch {
+        throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse XFDF import report.");
+      }
+      if (!parsed.ok) {
+        throw new VellumError(
+          "XFDF_IMPORT_FAILED",
+          parsed.error ?? "Failed to parse or import XFDF annotations.",
+        );
+      }
+      return {
+        count: parsed.count,
+        invalidDateCount: parsed.invalidDateCount ?? 0,
+        droppedContentsCount: parsed.droppedContentsCount ?? 0,
+        unsupportedTypes: parsed.unsupportedTypes ?? {},
+        skipped: parsed.skipped ?? [],
+        warnings: parsed.warnings ?? [],
+      };
+    });
+  }
+  if (typeof importWithSizes !== "function") {
+    const count = importLegacyXfdf(
+      core,
+      storeHandle,
+      body,
+      !!replace,
+      listForImport,
+      replaceStoreAnnotationsCleanly,
+    );
+    return emptyImportResult(count);
+  }
+  return withWasmBuffers(core, ({ utf8 }) => {
+    const xfdfPtr = utf8(body, "annotation store payload");
+    const sizes = normalize ? [] : pages.map((p) => [p.width, p.height]);
+    const sizesPtr = utf8(JSON.stringify(sizes), "annotation page sizes");
+    const count = importWithSizes.call(core, storeHandle, xfdfPtr, sizesPtr, replace);
+    if (count < 0) {
+      throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
+    }
+    return emptyImportResult(count);
+  });
 }
 
 export function importStoreXfdf(
@@ -277,33 +257,7 @@ export function importStoreXfdf(
   pages: PageInfo[] = [],
   options?: ImportXfdfOptions,
 ): number {
-  const replace = options?.mode === "replace" ? 1 : 0;
-  const importWithSizes = core._vellum_rs_store_import_xfdf_with_page_sizes;
-  const normalize = hasCustomPageGeometry(pages) || typeof importWithSizes !== "function";
-  const body = normalize ? normalizeXfdfBodyForPageSizes(xfdf, pages) : xfdf;
-  if (typeof importWithSizes !== "function") {
-    return importLegacyXfdf(
-      core,
-      storeHandle,
-      body,
-      !!replace,
-      listForImport,
-      replaceStoreAnnotationsCleanly,
-    );
-  }
-
-  // Custom page geometry is normalized above. Still use a single Rust command
-  // to validate the full change before touching the document or its history.
-  return withWasmBuffers(core, ({ utf8 }) => {
-    const xfdfPtr = utf8(body, "annotation store payload");
-    const sizes = normalize ? [] : pages.map((p) => [p.width, p.height]);
-    const sizesPtr = utf8(JSON.stringify(sizes), "annotation page sizes");
-    const count = importWithSizes.call(core, storeHandle, xfdfPtr, sizesPtr, replace);
-    if (count < 0) {
-      throw new VellumError("XFDF_IMPORT_FAILED", "Failed to parse or import XFDF annotations.");
-    }
-    return count;
-  });
+  return importStoreXfdfWithReport(core, storeHandle, xfdf, pages, options).count;
 }
 
 export function remapStoreAnnotationsForRotatePage(

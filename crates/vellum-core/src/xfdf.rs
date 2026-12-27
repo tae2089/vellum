@@ -2,82 +2,29 @@ use std::fmt::Write;
 
 use thiserror::Error;
 
-use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Point, Rect};
+use crate::annotation::{Annotation, AnnotationKind, AnnotationStatus, Color, Point, Rect};
 use crate::xfdf_coords::{
     DEFAULT_PDF_PAGE_HEIGHT, DEFAULT_PDF_PAGE_WIDTH, PdfPageGeometry, denorm_point_geom,
     denorm_rect_geom, width_to_pdf_pt,
 };
 pub use crate::xfdf_import::{
     SkippedXfdfItem, XfdfImportReport, import_xfdf, import_xfdf_with_page_size,
-    import_xfdf_with_page_sizes, import_xfdf_with_report,
+    import_xfdf_with_page_sizes, import_xfdf_with_page_sizes_and_count, import_xfdf_with_report,
 };
 use crate::xfdf_parse::format_pdf_date;
+
+pub(crate) mod date_text;
+pub(crate) mod kind;
+pub(crate) mod style;
+pub(crate) use self::style::unescape_xml;
+use self::style::{
+    escape_xml, format_default_appearance, format_default_style, normalize_line_ending,
+};
 
 #[derive(Debug, Error)]
 pub enum XfdfError {
     #[error("invalid XFDF document: {0}")]
     Parse(String),
-}
-
-fn escape_xml(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn decode_numeric_entity(tail: &str) -> Option<(char, &str)> {
-    let body = tail.strip_prefix("&#")?;
-    let semi = body.find(';')?;
-    if semi == 0 || semi > 10 {
-        return None;
-    }
-    let digits = &body[..semi];
-    let code = if let Some(hex) = digits
-        .strip_prefix('x')
-        .or_else(|| digits.strip_prefix('X'))
-    {
-        u32::from_str_radix(hex, 16).ok()?
-    } else {
-        digits.parse::<u32>().ok()?
-    };
-    let ch = char::from_u32(code)?;
-    Some((ch, &body[semi + 1..]))
-}
-
-pub(crate) fn unescape_xml(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let tail = &rest[amp..];
-        if let Some(after) = tail.strip_prefix("&amp;") {
-            out.push('&');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&lt;") {
-            out.push('<');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&gt;") {
-            out.push('>');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&quot;") {
-            out.push('"');
-            rest = after;
-        } else if let Some(after) = tail.strip_prefix("&apos;") {
-            out.push('\'');
-            rest = after;
-        } else if let Some((ch, after)) = decode_numeric_entity(tail) {
-            out.push(ch);
-            rest = after;
-        } else {
-            out.push('&');
-            rest = &tail[1..];
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 fn write_quads(out: &mut String, quads: &[Rect], geom: PdfPageGeometry) {
@@ -184,9 +131,51 @@ fn write_contents_body(out: &mut String, tag: &str, text: &str) {
     let _ = writeln!(out, "><contents>{}</contents></{tag}>", escape_xml(text));
 }
 
+fn write_arrow_body(
+    out: &mut String,
+    start: Point,
+    end: Point,
+    stroke_width: f32,
+    head: Option<&str>,
+    tail: Option<&str>,
+    geom: PdfPageGeometry,
+) {
+    let s = denorm_point_geom(start, geom);
+    let e = denorm_point_geom(end, geom);
+    let w_pt = width_to_pdf_pt(stroke_width, visual_page_width(geom));
+    let (head_val, tail_val) = if head.is_none() && tail.is_none() {
+        ("None".to_string(), "OpenArrow".to_string())
+    } else {
+        (normalize_line_ending(head), normalize_line_ending(tail))
+    };
+    let _ = writeln!(
+        out,
+        " start=\"{:.4},{:.4}\" end=\"{:.4},{:.4}\" head=\"{}\" tail=\"{}\" width=\"{w_pt:.4}\" />",
+        s.x,
+        s.y,
+        e.x,
+        e.y,
+        escape_xml(&head_val),
+        escape_xml(&tail_val),
+    );
+}
+
+fn write_freetext_body(out: &mut String, tag: &str, color: Color, text: &str, font_size: f32) {
+    let da = format_default_appearance(color, font_size);
+    let ds = format_default_style(color, font_size);
+    let _ = writeln!(
+        out,
+        " fontsize=\"{font_size:.2}\" defaultappearance=\"{}\" defaultstyle=\"{}\"><contents>{}</contents></{tag}>",
+        escape_xml(&da),
+        escape_xml(&ds),
+        escape_xml(text),
+    );
+}
+
 fn write_annotation_body(
     out: &mut String,
     tag: &str,
+    color: Color,
     kind: &AnnotationKind,
     geom: PdfPageGeometry,
 ) {
@@ -203,6 +192,9 @@ fn write_annotation_body(
             let _ = write!(out, " width=\"{w_pt:.4}\"");
             if let Some(fill_color) = fill {
                 let _ = write!(out, " interior-color=\"{}\"", fill_color.to_hex_rgb());
+                if fill_color.a < 255 {
+                    let _ = write!(out, " interior-opacity=\"{:.4}\"", fill_color.opacity());
+                }
             }
             out.push_str(" />\n");
         }
@@ -217,16 +209,17 @@ fn write_annotation_body(
             start,
             end,
             stroke_width,
-        } => {
-            let s = denorm_point_geom(*start, geom);
-            let e = denorm_point_geom(*end, geom);
-            let w_pt = width_to_pdf_pt(*stroke_width, vw);
-            let _ = writeln!(
-                out,
-                " start=\"{:.4},{:.4}\" end=\"{:.4},{:.4}\" head=\"OpenArrow\" width=\"{w_pt:.4}\" />",
-                s.x, s.y, e.x, e.y
-            );
-        }
+            head,
+            tail,
+        } => write_arrow_body(
+            out,
+            *start,
+            *end,
+            *stroke_width,
+            head.as_deref(),
+            tail.as_deref(),
+            geom,
+        ),
         AnnotationKind::Polygon {
             vertices,
             stroke_width,
@@ -241,11 +234,7 @@ fn write_annotation_body(
             let _ = writeln!(out, "</{tag}>");
         }
         AnnotationKind::FreeText { text, font_size } => {
-            let _ = writeln!(
-                out,
-                " fontsize=\"{font_size:.2}\"><contents>{}</contents></{tag}>",
-                escape_xml(text),
-            );
+            write_freetext_body(out, tag, color, text, *font_size);
         }
         AnnotationKind::Callout { text, anchor, knee } => {
             let a = denorm_point_geom(*anchor, geom);
@@ -347,7 +336,7 @@ pub fn export_xfdf_with_page_geometry(
         if let Some(status) = annot.status {
             let _ = write!(out, " state=\"{}\"", status_to_xfdf(status));
         }
-        write_annotation_body(&mut out, tag, &annot.kind, geom);
+        write_annotation_body(&mut out, tag, annot.color, &annot.kind, geom);
     }
 
     out.push_str("  </annots>\n</xfdf>\n");

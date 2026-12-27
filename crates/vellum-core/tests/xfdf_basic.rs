@@ -124,7 +124,7 @@ fn roundtrips_highlight_rect_and_ink() {
                 r: 255,
                 g: 235,
                 b: 59,
-                a: 255,
+                a: 128,
             }),
         }
     );

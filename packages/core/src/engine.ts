@@ -23,6 +23,7 @@ import {
   loadedState,
   snapshotEngineLoad,
 } from "./engine-state.js";
+import { exportEngineXfdf } from "./engine-xfdf.js";
 import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
@@ -234,7 +235,7 @@ export class VellumEngine {
     this.edits.annotation(this.requireAdapter().redo?.() ?? Promise.resolve(false));
   getHistoryState = async (): Promise<AnnotationHistoryState> =>
     (await this.requireAdapter().getHistoryState?.()) ?? { canUndo: false, canRedo: false };
-  exportXfdf = async (): Promise<string> => (await this.requireAdapter().exportXfdf?.()) ?? "";
+  exportXfdf = async (): Promise<string> => exportEngineXfdf(this.requireAdapter());
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
     return this.edits.importXfdf(this.requireAdapter(), xfdf, options);
   }

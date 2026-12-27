@@ -204,6 +204,8 @@ fn remap_for_rotate_page_transforms_rect_shapes_and_undo_history() {
             start: Point { x: 0.1, y: 0.2 },
             end: Point { x: 0.4, y: 0.2 },
             stroke_width: 2.0,
+            head: None,
+            tail: None,
         },
     ));
     store.add(Annotation::new(
