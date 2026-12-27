@@ -1,88 +1,33 @@
 import { decodePdfDocUtf8 } from "../form-pdf-radio.js";
+import { hasTrailerEncryptBytes } from "../pdf-object-parser.js";
 import type { FormField, FormFieldType } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
-import { applyChoiceFieldUpdate, parseChoiceFieldOptions } from "./pdfium-form-opt.js";
+import {
+  MAX_CHOICE_FIELDS_PER_DOC,
+  MAX_CHOICE_OPTIONS_PER_FIELD,
+  parseChoiceFieldMeta,
+  repairChoiceAppearanceInPdf,
+  resetFormDocCache,
+} from "./pdfium-form-opt.js";
+import {
+  buildChoiceRepairTarget,
+  notifyFormWarning,
+  readUtf16,
+  updatePageFormFieldValue,
+  withFormEnv,
+} from "./pdfium-form-update.js";
+import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import { checkedMalloc } from "./wasm-memory.js";
+
+export { buildChoiceRepairTarget, resetFormDocCache, updatePageFormFieldValue };
 
 const FPDF_ANNOT_WIDGET = 20;
-const FPDF_FORMFIELD_RADIO = 3;
-const FPDF_FORMFIELD_COMBOBOX = 4;
-const FPDF_FORMFIELD_LISTBOX = 5;
+const FPDF_FORMFIELD_SIGNATURE = 7;
 const FORM_FLAG_READONLY = 1;
 const FORM_FLAG_MULTILINE = 1 << 12;
 const FORM_FLAG_PASSWORD = 1 << 13;
-const FORM_INFO_BYTES = 160;
-
-const utf16Decoder = new TextDecoder("utf-16le");
-
-// biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
-interface ExtendedPdfiumModule extends PdfiumModule {
-  _FORM_OnMouseMove?: (
-    formHandle: number,
-    page: number,
-    modifier: number,
-    pageX: number,
-    pageY: number,
-  ) => number;
-  _FORM_OnLButtonDown?: (
-    formHandle: number,
-    page: number,
-    modifier: number,
-    pageX: number,
-    pageY: number,
-  ) => number;
-  _FORM_OnLButtonUp?: (
-    formHandle: number,
-    page: number,
-    modifier: number,
-    pageX: number,
-    pageY: number,
-  ) => number;
-  _FORM_SetFocusedAnnot?: (formHandle: number, annot: number) => number;
-  _FORM_SetIndexSelected?: (
-    formHandle: number,
-    page: number,
-    index: number,
-    selected: number,
-  ) => number;
-  _FORM_SelectAllText?: (formHandle: number, page: number) => number;
-  _FORM_ReplaceSelection?: (formHandle: number, page: number, wsTextPtr: number) => void;
-  _FORM_ForceToKillFocus?: (formHandle: number) => number;
-}
-// biome-ignore-end lint/style/useNamingConvention: External PDFium C ABI symbols
-
-function allocUtf8(pdfium: PdfiumModule, value: string): number {
-  return allocUtf8Checked(pdfium, value, "form field utf8");
-}
-
-function allocUtf16(pdfium: PdfiumModule, value: string): number {
-  const byteLen = (value.length + 1) * 2;
-  const ptr = checkedMalloc(pdfium, byteLen, "form field utf16");
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    pdfium.HEAPU8[ptr + i * 2] = code & 0xff;
-    pdfium.HEAPU8[ptr + i * 2 + 1] = (code >> 8) & 0xff;
-  }
-  pdfium.HEAPU8[ptr + value.length * 2] = 0;
-  pdfium.HEAPU8[ptr + value.length * 2 + 1] = 0;
-  return ptr;
-}
-
-function readUtf16(
-  pdfium: PdfiumModule,
-  reader: (bufPtr: number, bufLen: number) => number,
-): string {
-  const needed = reader(0, 0);
-  if (needed <= 2) return "";
-  const ptr = checkedMalloc(pdfium, needed, "form field read utf16");
-  try {
-    reader(ptr, needed);
-    return utf16Decoder.decode(pdfium.HEAPU8.subarray(ptr, ptr + needed - 2));
-  } finally {
-    pdfium._free(ptr);
-  }
-}
+const FORM_FLAG_MULTISELECT = 1 << 21;
 
 function mapFieldType(rawType: number): FormFieldType {
   switch (rawType) {
@@ -95,29 +40,31 @@ function mapFieldType(rawType: number): FormFieldType {
       return "select";
     case 6:
       return "text";
+    case FPDF_FORMFIELD_SIGNATURE:
+      return "signature";
     default:
       return "unknown";
   }
 }
 
-function withFormEnv<T>(pdfium: PdfiumModule, docHandle: number, fn: (formHandle: number) => T): T {
-  const infoPtr = checkedMalloc(pdfium, FORM_INFO_BYTES, "form fill info");
-  pdfium.HEAPU8.fill(0, infoPtr, infoPtr + FORM_INFO_BYTES);
-  pdfium.HEAP32[infoPtr >> 2] = 1;
-  const formHandle = pdfium._FPDFDOC_InitFormFillEnvironment(docHandle, infoPtr);
-  try {
-    return fn(formHandle);
-  } finally {
-    if (formHandle) pdfium._FPDFDOC_ExitFormFillEnvironment(formHandle);
-    pdfium._free(infoPtr);
-  }
-}
-
-function readFieldOptions(pdfium: PdfiumModule, formHandle: number, annot: number): string[] {
+function readFieldOptions(
+  pdfium: PdfiumModule,
+  formHandle: number,
+  annot: number,
+  fieldName: string,
+  onWarning?: (msg: string) => void,
+): string[] {
   const count = pdfium._FPDFAnnot_GetOptionCount(formHandle, annot);
   if (count <= 0) return [];
+  const limit = Math.min(count, MAX_CHOICE_OPTIONS_PER_FIELD);
+  if (count > MAX_CHOICE_OPTIONS_PER_FIELD) {
+    notifyFormWarning(
+      `Choice field "${fieldName}" exceeded the ${MAX_CHOICE_OPTIONS_PER_FIELD}-option limit; remaining options were truncated.`,
+      onWarning,
+    );
+  }
   const options: string[] = [];
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < limit; i++) {
     options.push(
       readUtf16(pdfium, (ptr, len) =>
         pdfium._FPDFAnnot_GetOptionLabel(formHandle, annot, i, ptr, len),
@@ -150,6 +97,37 @@ function normalizeAnnotRect(
   );
 }
 
+function readChoiceDetails(
+  pdfium: PdfiumModule,
+  formHandle: number,
+  annot: number,
+  name: string,
+  flags: number,
+  rawValue: string,
+  pdfBytes?: Uint8Array,
+  onWarning?: (msg: string) => void,
+) {
+  const pdfiumOptions = readFieldOptions(pdfium, formHandle, annot, name, onWarning);
+  const meta = pdfBytes ? parseChoiceFieldMeta(pdfBytes, name, onWarning) : null;
+  const optionItems = meta?.options ?? [];
+  const options = pdfiumOptions.length > 0 ? pdfiumOptions : optionItems.map((item) => item.label);
+  const multiSelect = (flags & FORM_FLAG_MULTISELECT) !== 0 || Boolean(meta?.multiSelect);
+  const selectedValues = multiSelect
+    ? meta && meta.selectedValues.length > 0
+      ? meta.selectedValues
+      : rawValue
+        ? [rawValue]
+        : []
+    : undefined;
+  return {
+    options,
+    optionItems,
+    multiSelect,
+    selectedValues,
+    value: selectedValues && selectedValues.length > 0 ? (selectedValues[0] ?? rawValue) : rawValue,
+  };
+}
+
 function readWidgetField(
   pdfium: PdfiumModule,
   page: number,
@@ -161,6 +139,7 @@ function readWidgetField(
   pageWidth: number,
   pageHeight: number,
   pdfBytes?: Uint8Array,
+  onWarning?: (msg: string) => void,
 ): FormField | null {
   if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return null;
   if (!pdfium._FPDFAnnot_GetRect(annot, rectPtr)) return null;
@@ -173,13 +152,14 @@ function readWidgetField(
   const rawValue = readUtf16(pdfium, (ptr, len) =>
     pdfium._FPDFAnnot_GetFormFieldValue(formHandle, annot, ptr, len),
   );
-  const value = type === "radio" ? decodePdfDocUtf8(rawValue) : rawValue;
   const checked =
     (type === "checkbox" || type === "radio") &&
     pdfium._FPDFAnnot_IsChecked(formHandle, annot) !== 0;
-  const pdfiumOptions = type === "select" ? readFieldOptions(pdfium, formHandle, annot) : [];
-  const optionItems = type === "select" && pdfBytes ? parseChoiceFieldOptions(pdfBytes, name) : [];
-  const options = pdfiumOptions.length > 0 ? pdfiumOptions : optionItems.map((item) => item.label);
+  const choice =
+    type === "select"
+      ? readChoiceDetails(pdfium, formHandle, annot, name, flags, rawValue, pdfBytes, onWarning)
+      : null;
+  const value = choice ? choice.value : type === "radio" ? decodePdfDocUtf8(rawValue) : rawValue;
 
   return {
     id: `${pageIndex}:${annotIndex}`,
@@ -190,12 +170,57 @@ function readWidgetField(
     rect: normalizeAnnotRect(pdfium, page, rectPtr, pageWidth, pageHeight),
     value,
     checked,
-    options,
-    ...(optionItems.length > 0 ? { optionItems } : {}),
+    options: choice?.options ?? [],
+    ...(choice && choice.optionItems.length > 0 ? { optionItems: choice.optionItems } : {}),
     readOnly: (flags & FORM_FLAG_READONLY) !== 0,
     ...(type === "text" && (flags & FORM_FLAG_MULTILINE) !== 0 ? { multiline: true } : {}),
     ...(type === "text" && (flags & FORM_FLAG_PASSWORD) !== 0 ? { password: true } : {}),
+    ...(choice?.multiSelect ? { multiple: true, selectedValues: choice.selectedValues ?? [] } : {}),
   };
+}
+
+/** Updates a form field and, for unencrypted choice fields, repairs `/AP /N` via reload (#1521). */
+export function updatePageFormFieldWithRepair(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pageIndex: number,
+  annotIndex: number,
+  value: string | boolean,
+  docBytes: Uint8Array,
+  formHandle: number | undefined,
+  canRewriteBytes: boolean,
+  reloadBytes: (bytes: Uint8Array) => void,
+): boolean {
+  const choiceTarget =
+    typeof value === "string"
+      ? buildChoiceRepairTarget(
+          pdfium,
+          docHandle,
+          pageIndex,
+          annotIndex,
+          value,
+          docBytes,
+          formHandle,
+        )
+      : null;
+  const updated = updatePageFormFieldValue(
+    pdfium,
+    docHandle,
+    pageIndex,
+    annotIndex,
+    value,
+    docBytes,
+    formHandle,
+  );
+  if (updated && choiceTarget && canRewriteBytes && !hasTrailerEncryptBytes(docBytes)) {
+    const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+    const repaired = repairChoiceAppearanceInPdf(saved, choiceTarget);
+    if (repaired !== saved) {
+      reloadBytes(repaired);
+      resetFormDocCache();
+    }
+  }
+  return updated;
 }
 
 export function extractPageFormFields(
@@ -206,6 +231,7 @@ export function extractPageFormFields(
   pageHeight: number,
   pdfBytes?: Uint8Array,
   existingFormHandle?: number,
+  onWarning?: (msg: string) => void,
 ): FormField[] {
   const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
   if (!page) return [];
@@ -216,6 +242,7 @@ export function extractPageFormFields(
     try {
       const count = pdfium._FPDFPage_GetAnnotCount(page);
       const fields: FormField[] = [];
+      let choiceCount = 0;
       for (let i = 0; i < count; i++) {
         const annot = pdfium._FPDFPage_GetAnnot(page, i);
         if (!annot) continue;
@@ -231,8 +258,17 @@ export function extractPageFormFields(
             pageWidth,
             pageHeight,
             pdfBytes,
+            onWarning,
           );
-          if (field) fields.push(field);
+          if (!field) continue;
+          if (field.type === "select" && ++choiceCount > MAX_CHOICE_FIELDS_PER_DOC) {
+            notifyFormWarning(
+              `Page ${pageIndex + 1} exceeded the ${MAX_CHOICE_FIELDS_PER_DOC} choice-field limit; remaining choice fields were skipped.`,
+              onWarning,
+            );
+            break;
+          }
+          fields.push(field);
         } finally {
           pdfium._FPDFPage_CloseAnnot(annot);
         }
@@ -248,150 +284,6 @@ export function extractPageFormFields(
       : withFormEnv(pdfium, docHandle, runWithHandle);
   } finally {
     pdfium._free(rectPtr);
-    pdfium._FPDF_ClosePage(page);
-  }
-}
-
-function updateToggleField(
-  pdfium: ExtendedPdfiumModule,
-  formHandle: number,
-  page: number,
-  annot: number,
-  fieldType: number,
-  value: boolean,
-): void {
-  if (
-    formHandle &&
-    typeof pdfium._FORM_OnLButtonDown === "function" &&
-    typeof pdfium._FORM_OnLButtonUp === "function"
-  ) {
-    const isChecked = pdfium._FPDFAnnot_IsChecked(formHandle, annot) !== 0;
-    const shouldClick =
-      fieldType === FPDF_FORMFIELD_RADIO ? value && !isChecked : isChecked !== value;
-    if (!shouldClick) return;
-
-    const rectPtr = checkedMalloc(pdfium, 16, "form field rect");
-    try {
-      if (pdfium._FPDFAnnot_GetRect(annot, rectPtr)) {
-        const base = rectPtr >> 2;
-        const cx = (pdfium.HEAPF32[base] + pdfium.HEAPF32[base + 2]) / 2;
-        const cy = (pdfium.HEAPF32[base + 1] + pdfium.HEAPF32[base + 3]) / 2;
-        pdfium._FORM_OnMouseMove?.(formHandle, page, 0, cx, cy);
-        pdfium._FORM_OnLButtonDown(formHandle, page, 0, cx, cy);
-        pdfium._FORM_OnLButtonUp(formHandle, page, 0, cx, cy);
-        pdfium._FORM_ForceToKillFocus?.(formHandle);
-        return;
-      }
-    } finally {
-      pdfium._free(rectPtr);
-    }
-  }
-
-  const exportVal =
-    (formHandle &&
-      readUtf16(pdfium, (ptr, len) =>
-        pdfium._FPDFAnnot_GetFormFieldExportValue(formHandle, annot, ptr, len),
-      )) ||
-    "Yes";
-  const keyV = allocUtf8(pdfium, "V");
-  const keyAs = allocUtf8(pdfium, "AS");
-  const valPtr = allocUtf16(pdfium, value ? exportVal : "Off");
-  try {
-    pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
-    pdfium._FPDFAnnot_SetStringValue(annot, keyAs, valPtr);
-  } finally {
-    pdfium._free(keyV);
-    pdfium._free(keyAs);
-    pdfium._free(valPtr);
-  }
-}
-
-function updateStringField(
-  pdfium: ExtendedPdfiumModule,
-  formHandle: number,
-  page: number,
-  annot: number,
-  fieldType: number,
-  value: string,
-  pdfBytes?: Uint8Array,
-): void {
-  const isChoice = fieldType === FPDF_FORMFIELD_COMBOBOX || fieldType === FPDF_FORMFIELD_LISTBOX;
-  if (isChoice) {
-    const fieldName = formHandle
-      ? readUtf16(pdfium, (ptr, len) =>
-          pdfium._FPDFAnnot_GetFormFieldName(formHandle, annot, ptr, len),
-        )
-      : "";
-    applyChoiceFieldUpdate(pdfium, formHandle, page, annot, fieldName, value, pdfBytes);
-    return;
-  }
-
-  const valPtr = allocUtf16(pdfium, value);
-  try {
-    if (
-      formHandle &&
-      typeof pdfium._FORM_SetFocusedAnnot === "function" &&
-      typeof pdfium._FORM_SelectAllText === "function" &&
-      typeof pdfium._FORM_ReplaceSelection === "function" &&
-      typeof pdfium._FORM_ForceToKillFocus === "function"
-    ) {
-      pdfium._FORM_SetFocusedAnnot(formHandle, annot);
-      pdfium._FORM_SelectAllText(formHandle, page);
-      pdfium._FORM_ReplaceSelection(formHandle, page, valPtr);
-      pdfium._FORM_ForceToKillFocus(formHandle);
-      return;
-    }
-
-    const keyV = allocUtf8(pdfium, "V");
-    try {
-      pdfium._FPDFAnnot_SetStringValue(annot, keyV, valPtr);
-    } finally {
-      pdfium._free(keyV);
-    }
-  } finally {
-    pdfium._free(valPtr);
-  }
-}
-
-export function updatePageFormFieldValue(
-  pdfium: PdfiumModule,
-  docHandle: number,
-  pageIndex: number,
-  annotIndex: number,
-  value: string | boolean,
-  pdfBytes?: Uint8Array,
-  existingFormHandle?: number,
-): boolean {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
-  if (!page) return false;
-  const annot = pdfium._FPDFPage_GetAnnot(page, annotIndex);
-  if (!annot) {
-    pdfium._FPDF_ClosePage(page);
-    return false;
-  }
-
-  const runWithHandle = (formHandle: number): boolean => {
-    if (formHandle) pdfium._FORM_OnAfterLoadPage(page, formHandle);
-    try {
-      if (pdfium._FPDFAnnot_GetSubtype(annot) !== FPDF_ANNOT_WIDGET) return false;
-      const fieldType = formHandle ? pdfium._FPDFAnnot_GetFormFieldType(formHandle, annot) : 0;
-      if (typeof value === "boolean") {
-        updateToggleField(pdfium, formHandle, page, annot, fieldType, value);
-      } else {
-        updateStringField(pdfium, formHandle, page, annot, fieldType, value, pdfBytes);
-      }
-      pdfium._FPDFPage_GenerateContent(page);
-      return true;
-    } finally {
-      if (formHandle) pdfium._FORM_OnBeforeClosePage(page, formHandle);
-    }
-  };
-  try {
-    return existingFormHandle
-      ? runWithHandle(existingFormHandle)
-      : withFormEnv(pdfium, docHandle, runWithHandle);
-  } finally {
-    pdfium._FPDFPage_CloseAnnot(annot);
     pdfium._FPDF_ClosePage(page);
   }
 }

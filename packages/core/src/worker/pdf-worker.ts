@@ -18,7 +18,7 @@ import {
   executeWorkerMergeDocument,
 } from "./pdf-worker-page-ops.js";
 import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
-import { extractPageFormFields, updatePageFormFieldValue } from "./pdfium-forms.js";
+import { extractPageFormFields, updatePageFormFieldWithRepair } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
 import { movePdfPage, rotatePdfPage, savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
@@ -62,7 +62,7 @@ function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
   if (request.type === "setFormFieldValue") {
     const { pdfium, docHandle } = runtime.requireDoc();
     const formHandle = runtime.getOrCreateFormHandle();
-    const updated = updatePageFormFieldValue(
+    const updated = updatePageFormFieldWithRepair(
       pdfium,
       docHandle,
       request.pageIndex,
@@ -70,6 +70,8 @@ function runFormFieldOp(request: WorkerRequest): WorkerResponse | null {
       request.value,
       runtime.readDocBytes(),
       formHandle || undefined,
+      runtime.getPassword() === undefined,
+      (bytes) => runtime.reloadPdfBytesPreservingState(bytes),
     );
     if (updated) runtime.markDirty();
     return { id: request.id, ok: true, type: "setFormFieldValue", updated };

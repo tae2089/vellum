@@ -101,7 +101,7 @@ export interface SearchResult {
   matches: SearchMatch[];
 }
 
-export type FormFieldType = "text" | "checkbox" | "radio" | "select" | "unknown";
+export type FormFieldType = "text" | "checkbox" | "radio" | "select" | "signature" | "unknown";
 
 export interface FormField {
   id: string;
@@ -117,6 +117,8 @@ export interface FormField {
   readOnly: boolean;
   multiline?: boolean;
   password?: boolean;
+  multiple?: boolean;
+  selectedValues?: string[];
 }
 
 export interface PageLink {
@@ -362,11 +364,8 @@ export interface LoadDocumentOptions {
   /** Fetch credentials mode for URL document requests. */
   credentials?: RequestCredentials;
   /**
-   * Cancels URL downloads or local File/Blob reads. An in-flight arrayBuffer() may
-   * still finish. The engine discards its result without reading further chunks,
-   * reporting further progress, or opening the document.
-   * VellumEngine.load rejects local cancellation with DOCUMENT_OPEN_FAILED unless
-   * the abort reason is a VellumError, in which case that error is preserved.
+   * Cancels URL downloads or local File/Blob reads; discards late results.
+   * Rejects local cancellation with DOCUMENT_OPEN_FAILED unless abort reason is a VellumError.
    */
   signal?: AbortSignal;
   /** Optional password for encrypted PDFs. */
