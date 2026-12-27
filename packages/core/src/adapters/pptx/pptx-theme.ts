@@ -6,7 +6,6 @@ import {
   parsePatternFgRatio,
   resolveHslColor,
   resolvePresetColor,
-  resolveScrgbColor,
 } from "./pptx-color-utils.js";
 import {
   getThemeFontScheme,
@@ -16,6 +15,7 @@ import {
   setThemeFontScheme,
 } from "./pptx-font-utils.js";
 import { parseGradientPath } from "./pptx-gradient-path.js";
+import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
 
 export { getThemeFontScheme, type PptxFontScheme, type PptxThemeFontGroup };
@@ -62,6 +62,7 @@ function clamp01(v: number): number {
 }
 
 type Rgb = [number, number, number];
+
 const modifiers = [
   "a:lumMod",
   "a:lumOff",
@@ -82,14 +83,16 @@ function transformColor(rgb: Rgb, tag: string, amount: number): Rgb {
     const gray = 0.22 * r + 0.72 * g + 0.06 * b;
     return [gray, gray, gray];
   }
+  if (tag === "a:shade" || tag === "a:tint") {
+    if (!Number.isFinite(amount)) return rgb;
+    const offset = tag === "a:tint" ? 1 - amount : 0;
+    const transform = (channel: number) => linearToSrgb(srgbToLinear(channel) * amount + offset);
+    return [transform(r), transform(g), transform(b)];
+  }
   const [h, s, l] = rgbToHsl(r, g, b);
   if (tag === "a:comp") return hslToRgb((h + 0.5) % 1, s, l);
   if (!Number.isFinite(amount)) return rgb;
   switch (tag) {
-    case "a:shade":
-      return [r * amount, g * amount, b * amount];
-    case "a:tint":
-      return [1 - (1 - r) * amount, 1 - (1 - g) * amount, 1 - (1 - b) * amount];
     case "a:satMod":
       return hslToRgb(h, clamp01(s * amount), l);
     case "a:satOff":
@@ -108,12 +111,15 @@ function transformColor(rgb: Rgb, tag: string, amount: number): Rgb {
 }
 
 /** DrawingML operations are ordered. Hue offsets use 60,000 units per degree. */
-function applyColorModifiers(baseHex: string, body: string) {
-  let rgb: Rgb = [
-    Number.parseInt(baseHex.slice(1, 3), 16) / 255,
-    Number.parseInt(baseHex.slice(3, 5), 16) / 255,
-    Number.parseInt(baseHex.slice(5, 7), 16) / 255,
-  ];
+function applyColorModifiers(base: string | Rgb, body: string) {
+  let rgb: Rgb =
+    typeof base === "string"
+      ? [
+          Number.parseInt(base.slice(1, 3), 16) / 255,
+          Number.parseInt(base.slice(3, 5), 16) / 255,
+          Number.parseInt(base.slice(5, 7), 16) / 255,
+        ]
+      : base;
   let alpha = 1;
   for (const node of matchBalancedTags(body, modifiers)) {
     const raw = getXmlAttr(node.attrs, "val") ?? "";
@@ -193,14 +199,14 @@ function resolveNonSchemeColor(xml: string): string | null {
     : null;
   if (hsl && hslHex) return applyColorModifiers(hslHex, hsl.body);
   const scrgb = matchTagBlocks(xml, "a:scrgbClr")[0];
-  const scrgbHex = scrgb
-    ? resolveScrgbColor(
+  const scrgbChannels = scrgb
+    ? parseScrgbChannels(
         getXmlAttr(scrgb.header, "r"),
         getXmlAttr(scrgb.header, "g"),
         getXmlAttr(scrgb.header, "b"),
       )
     : null;
-  return scrgb && scrgbHex ? applyColorModifiers(scrgbHex, scrgb.body) : null;
+  return scrgb && scrgbChannels ? applyColorModifiers(scrgbChannels, scrgb.body) : null;
 }
 
 /** Resolves `srgbClr`, `schemeClr`, `sysClr`, `prstClr`, `hslClr`, or `scrgbClr` with modifiers (#1456, #1572, #1668). */

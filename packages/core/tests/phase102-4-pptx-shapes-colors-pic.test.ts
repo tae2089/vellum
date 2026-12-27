@@ -113,7 +113,7 @@ describe("Phase 102-4 #1668: prstClr, hslClr, and scrgbClr color parsing", () =>
     expect(resolveHslColor("7200000", "100000", "50000")).toBe("#00ff00");
     expect(resolveHslColor("14400000", "100000", "50000")).toBe("#0000ff");
     expect(resolveScrgbColor("100000", "0", "0")).toBe("#ff0000");
-    expect(resolveScrgbColor("0", "50000", "100000")).toBe("#0080ff");
+    expect(resolveScrgbColor("0", "50000", "100000")).toBe("#00bcff");
     expect(resolveDrawingColor(`<a:prstClr val="red"/>`, THEME)).toBe("#ff0000");
     expect(
       resolveDrawingColor(`<a:prstClr val="white"><a:alpha val="50000"/></a:prstClr>`, THEME),
