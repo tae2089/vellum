@@ -1,4 +1,4 @@
-import type { HtmlTextBuilder } from "./email-html-builder.js";
+import type { EditMark, HtmlTextBuilder } from "./email-html-builder.js";
 import { decodeHtmlEntities, readTagAttribute, sanitizeSafeHref } from "./email-html-entities.js";
 
 const MAX_STACK_DEPTH = 16;
@@ -34,20 +34,16 @@ const INLINE_TAGS = new Set([
   "big",
   "cite",
   "code",
-  "del",
   "dfn",
   "em",
   "font",
   "i",
-  "ins",
   "kbd",
   "mark",
   "q",
-  "s",
   "samp",
   "small",
   "span",
-  "strike",
   "strong",
   "sub",
   "sup",
@@ -57,7 +53,7 @@ const INLINE_TAGS = new Set([
   "var",
 ]);
 
-const SKIP_CONTENT_TAGS = new Set(["head", "style", "script"]);
+export const SKIP_CONTENT_TAGS = new Set(["head", "style", "script"]);
 
 interface LinkEntry {
   safeUrl: string | null;
@@ -66,8 +62,17 @@ interface LinkEntry {
 
 interface ListEntry {
   kind: "ul" | "ol";
-  index: number;
+  id: number;
+  next: number;
+  increment: 1 | -1;
 }
+
+const EDIT_MARKS: ReadonlyMap<string, EditMark> = new Map([
+  ["del", "~~"],
+  ["s", "~~"],
+  ["strike", "~~"],
+  ["ins", "++"],
+]);
 
 export interface HtmlState {
   inPre: boolean;
@@ -75,6 +80,18 @@ export interface HtmlState {
   links: LinkEntry[];
   lists: ListEntry[];
   tableRowHasCell: boolean[];
+  /** Rendered item count per list, in document order. */
+  itemCounts: number[];
+  /** `itemCounts` of a completed pass, needed to number `<ol reversed>` (#2498). */
+  knownItemCounts: readonly number[];
+}
+
+function trimEditMarks(label: string): string {
+  let start = 0;
+  let end = label.length;
+  while (label.startsWith("~~", start) || label.startsWith("++", start)) start += 2;
+  while (end - 2 >= start && /^(?:~~|\+\+)$/.test(label.slice(end - 2, end))) end -= 2;
+  return label.slice(start, end);
 }
 
 export function flushLink(builder: HtmlTextBuilder, entry: LinkEntry): void {
@@ -84,18 +101,47 @@ export function flushLink(builder: HtmlTextBuilder, entry: LinkEntry): void {
     builder.emitText(entry.safeUrl, false);
     return;
   }
-  const lowerLabel = label.toLowerCase();
+  const lowerLabel = trimEditMarks(label).toLowerCase();
   const lowerUrl = entry.safeUrl.toLowerCase();
   const bareMail = lowerUrl.startsWith("mailto:") ? lowerUrl.slice(7) : "";
   if (lowerLabel === lowerUrl || (bareMail && lowerLabel === bareMail)) return;
   builder.emitText(` (${entry.safeUrl})`, false);
 }
 
-function openList(name: "ul" | "ol", attrs: string, lists: ListEntry[], step: () => void): void {
-  if (lists.length >= MAX_STACK_DEPTH) return;
-  const startRaw = name === "ol" ? readTagAttribute(attrs, "start", step) : undefined;
-  const startNum = startRaw ? Number.parseInt(startRaw, 10) : 1;
-  lists.push({ kind: name, index: Number.isFinite(startNum) ? startNum - 1 : 0 });
+function parseHtmlInteger(raw: string | undefined): number | undefined {
+  const value = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function openList(name: "ul" | "ol", attrs: string, st: HtmlState, step: () => void): void {
+  if (st.lists.length >= MAX_STACK_DEPTH) return;
+  const id = st.itemCounts.length;
+  st.itemCounts.push(0);
+  const reversed = name === "ol" && readTagAttribute(attrs, "reversed", step) !== undefined;
+  const start = name === "ol" ? parseHtmlInteger(readTagAttribute(attrs, "start", step)) : 1;
+  st.lists.push({
+    kind: name,
+    id,
+    next: start ?? (reversed ? (st.knownItemCounts[id] ?? 0) : 1),
+    increment: reversed ? -1 : 1,
+  });
+}
+
+function openListItem(
+  attrs: string,
+  builder: HtmlTextBuilder,
+  st: HtmlState,
+  step: () => void,
+): void {
+  const list = st.lists[st.lists.length - 1];
+  if (list?.kind !== "ol") {
+    builder.emitLiteral("• ", true);
+    return;
+  }
+  st.itemCounts[list.id] = (st.itemCounts[list.id] ?? 0) + 1;
+  const ordinal = parseHtmlInteger(readTagAttribute(attrs, "value", step)) ?? list.next;
+  list.next = ordinal + list.increment;
+  builder.emitLiteral(`${ordinal}. `, true);
 }
 
 function closeList(name: "ul" | "ol", lists: ListEntry[]): void {
@@ -112,23 +158,23 @@ function handleListTag(
   isClose: boolean,
   attrs: string,
   builder: HtmlTextBuilder,
-  lists: ListEntry[],
+  st: HtmlState,
   step: () => void,
 ): void {
   builder.emitNewline(false);
   if (name === "li") {
-    if (isClose) return;
-    const top = lists[lists.length - 1];
-    if (top?.kind === "ol") {
-      top.index += 1;
-      builder.emitLiteral(`${top.index}. `, true);
-    } else {
-      builder.emitLiteral("• ", true);
-    }
-    return;
-  }
-  if (isClose) closeList(name, lists);
-  else openList(name, attrs, lists, step);
+    if (!isClose) openListItem(attrs, builder, st, step);
+  } else if (isClose) closeList(name, st.lists);
+  else openList(name, attrs, st, step);
+}
+
+/** Shows an image's alternative text, since this text view does not draw images (#2499). */
+function handleImageTag(attrs: string, builder: HtmlTextBuilder, step: () => void): void {
+  builder.emitSpace();
+  const alt = readTagAttribute(attrs, "alt", step);
+  if (!alt) return;
+  builder.emitText(decodeHtmlEntities(alt, step), false);
+  builder.emitSpace();
 }
 
 function handleTableTag(
@@ -187,10 +233,6 @@ export function handleTag(
   st: HtmlState,
   step: () => void,
 ): void {
-  if (!isClose && SKIP_CONTENT_TAGS.has(name)) {
-    st.skipTag = name;
-    return;
-  }
   if (name === "br") {
     builder.emitNewline(true);
     return;
@@ -205,7 +247,17 @@ export function handleTag(
     return;
   }
   if (name === "ul" || name === "ol" || name === "li") {
-    handleListTag(name, isClose, attrs, builder, st.lists, step);
+    handleListTag(name, isClose, attrs, builder, st, step);
+    return;
+  }
+  if (name === "img") {
+    if (!isClose) handleImageTag(attrs, builder, step);
+    return;
+  }
+  const editMark = EDIT_MARKS.get(name);
+  if (editMark) {
+    if (isClose) builder.endMark(editMark);
+    else builder.startMark(editMark);
     return;
   }
   if (TABLE_TAGS.has(name)) {

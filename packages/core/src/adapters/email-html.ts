@@ -7,7 +7,8 @@ import {
   sanitizeSafeHref,
   startsWithAsciiCaseInsensitive,
 } from "./email-html-entities.js";
-import { flushLink, type HtmlState, handleTag } from "./email-html-tags.js";
+import { flushLink, type HtmlState, handleTag, SKIP_CONTENT_TAGS } from "./email-html-tags.js";
+import { HiddenContentTracker } from "./email-html-visibility.js";
 import { MAX_EMAIL_BODY_CHARS, MAX_EMAIL_HTML_INPUT_CHARS } from "./email-limits.js";
 
 export { decodeHtmlEntities, sanitizeSafeHref };
@@ -25,6 +26,11 @@ export interface SanitizedEmailHtml {
   text: string;
   truncated: boolean;
   steps: number;
+}
+
+interface HtmlPassState extends HtmlState {
+  inComment: boolean;
+  visibility: HiddenContentTracker;
 }
 
 function consumeSkipTag(
@@ -49,20 +55,9 @@ function consumeSkipTag(
   return { next: i + 1, closed: false };
 }
 
-function consumeTag(
-  html: string,
-  i: number,
-  limit: number,
-  builder: HtmlTextBuilder,
-  st: HtmlState,
-  step: () => void,
-): number {
-  const next = html.charCodeAt(i + 1);
-  if (!(next === 47 || next === 33 || next === 63 || isAsciiLetter(next))) {
-    builder.emitText("<", st.inPre);
-    return i + 1;
-  }
-  let j = i + 1;
+/** Finds the `>` that ends a tag, ignoring any inside quoted attribute values. */
+function findTagEnd(html: string, start: number, limit: number, step: () => void): number {
+  let j = start;
   let quote = 0;
   while (j < limit) {
     step();
@@ -76,9 +71,31 @@ function consumeTag(
     }
     j += 1;
   }
+  return j;
+}
+
+function consumeTag(
+  html: string,
+  i: number,
+  limit: number,
+  builder: HtmlTextBuilder,
+  st: HtmlPassState,
+  step: () => void,
+): number {
+  const next = html.charCodeAt(i + 1);
+  if (!(next === 47 || next === 33 || next === 63 || isAsciiLetter(next))) {
+    if (!st.visibility.hidden) builder.emitText("<", st.inPre);
+    return i + 1;
+  }
+  const j = findTagEnd(html, i + 1, limit, step);
   if (j >= limit) return limit;
   const { isClose, name, attrs } = parseTagNameAndAttrs(html.slice(i + 1, j));
-  handleTag(name, isClose, attrs, builder, st, step);
+  if (!isClose && SKIP_CONTENT_TAGS.has(name)) {
+    st.skipTag = name;
+    return j + 1;
+  }
+  const visible = isClose ? st.visibility.close(name) : st.visibility.open(name, attrs);
+  if (visible) handleTag(name, isClose, attrs, builder, st, step);
   return j + 1;
 }
 
@@ -87,7 +104,7 @@ function consumeTextRun(
   start: number,
   limit: number,
   builder: HtmlTextBuilder,
-  inPre: boolean,
+  st: HtmlPassState,
   step: () => void,
 ): number {
   let i = start;
@@ -95,9 +112,10 @@ function consumeTextRun(
     step();
     i += 1;
   }
+  if (st.visibility.hidden) return i;
   const rawText = html.slice(start, i);
-  const normalized = inPre ? rawText.replace(/\r\n/g, "\n") : rawText;
-  builder.emitText(decodeHtmlEntities(normalized, step), inPre);
+  const normalized = st.inPre ? rawText.replace(/\r\n/g, "\n") : rawText;
+  builder.emitText(decodeHtmlEntities(normalized, step), st.inPre);
   return i;
 }
 
@@ -106,7 +124,7 @@ function advanceHtmlStep(
   i: number,
   limit: number,
   builder: HtmlTextBuilder,
-  st: HtmlState & { inComment: boolean },
+  st: HtmlPassState,
   step: () => void,
 ): number {
   if (st.inComment) {
@@ -120,7 +138,7 @@ function advanceHtmlStep(
     return res.next;
   }
   if (html.charCodeAt(i) !== 60) {
-    return consumeTextRun(html, i, limit, builder, st.inPre, step);
+    return consumeTextRun(html, i, limit, builder, st, step);
   }
   if (html.startsWith("<!--", i)) {
     st.inComment = true;
@@ -129,26 +147,24 @@ function advanceHtmlStep(
   return consumeTag(html, i, limit, builder, st, step);
 }
 
-/**
- * Strictly linear O(n) HTML email body sanitizer (#1290, #1615, #928, #1477).
- * Shared identically by EML and MSG parsers.
- */
-export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): SanitizedEmailHtml {
-  const maxInput = options?.maxInputChars ?? MAX_EMAIL_HTML_INPUT_CHARS;
-  const limit = Math.min(html.length, maxInput);
-  const builder = new HtmlTextBuilder(options?.maxOutputChars ?? MAX_EMAIL_BODY_CHARS);
-  let steps = 0;
-  const step = () => {
-    steps += 1;
-    options?.onStep?.();
-  };
-  const st: HtmlState & { inComment: boolean } = {
+/** Reads the document once and returns the rendered item count of each list. */
+function runHtmlPass(
+  html: string,
+  limit: number,
+  builder: HtmlTextBuilder,
+  knownItemCounts: readonly number[],
+  step: () => void,
+): number[] {
+  const st: HtmlPassState = {
     inPre: false,
     skipTag: null,
     links: [],
     lists: [],
     tableRowHasCell: [],
+    itemCounts: [],
+    knownItemCounts,
     inComment: false,
+    visibility: new HiddenContentTracker(step),
   };
   let i = 0;
   while (i < limit && !builder.truncated) {
@@ -159,6 +175,27 @@ export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): San
     const entry = st.links.pop();
     if (entry) flushLink(builder, entry);
   }
+  return st.itemCounts;
+}
+
+/**
+ * Strictly linear O(n) HTML email body sanitizer (#1290, #1615, #928, #1477).
+ * Shared identically by EML and MSG parsers.
+ */
+export function sanitizeEmailHtml(html: string, options?: EmailHtmlOptions): SanitizedEmailHtml {
+  const maxInput = options?.maxInputChars ?? MAX_EMAIL_HTML_INPUT_CHARS;
+  const limit = Math.min(html.length, maxInput);
+  let steps = 0;
+  const step = () => {
+    steps += 1;
+    options?.onStep?.();
+  };
+  // A reversed list starts at its item count, which is known only after a full pass.
+  const itemCounts = /\breversed\b/i.test(html)
+    ? runHtmlPass(html, limit, new HtmlTextBuilder(Number.POSITIVE_INFINITY), [], step)
+    : [];
+  const builder = new HtmlTextBuilder(options?.maxOutputChars ?? MAX_EMAIL_BODY_CHARS);
+  runHtmlPass(html, limit, builder, itemCounts, step);
   return { text: builder.finish(), truncated: html.length > maxInput || builder.truncated, steps };
 }
 

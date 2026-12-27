@@ -176,6 +176,7 @@ function skipWs(s: string, pos: number): number {
   return i;
 }
 
+/** Returns the first matching attribute; one without a value reads as an empty string. */
 export function readTagAttribute(
   attrs: string,
   targetName: string,
@@ -189,6 +190,7 @@ export function readTagAttribute(
     const name = attrs.slice(nameStart, nameEnd).toLowerCase();
     const eqPos = skipWs(attrs, nameEnd);
     if (eqPos >= attrs.length || attrs.charCodeAt(eqPos) !== 61) {
+      if (name === targetName && nameEnd > nameStart) return "";
       i = nameStart === nameEnd ? eqPos + 1 : eqPos;
       continue;
     }
