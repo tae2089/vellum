@@ -1,9 +1,15 @@
 import { verifyAes256UserPassword } from "./pdf-aes-crypto.js";
 import { computeFileEncryptionKey, computeUserEntry } from "./pdf-crypto.js";
 import { parseIndirectObjects } from "./pdf-object-parser.js";
+import { bytesEqualPrefix, classifyAccessLevel } from "./pdf-permission-access.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
-import type { PdfEncryptionAlgorithm, PdfEncryptionOptions } from "./types.js";
+import type {
+  PdfEncryptionAlgorithm,
+  PdfEncryptionOptions,
+  PdfPermissionAccessLevel,
+} from "./types.js";
 
+export type { PdfPermissionAccessLevel };
 export type PdfPermissions = NonNullable<PdfEncryptionOptions["permissions"]>;
 
 export interface OriginalEncryptionInfo {
@@ -163,6 +169,47 @@ function readLastTrailerFirstIdBytes(fullText: string): Uint8Array | null {
   return lit !== null ? decodePdfLiteralBytes(lit) : null;
 }
 
+function locateEncryptDict(pdfBytes: Uint8Array): { fullText: string; dictText: string } | null {
+  const fullText = decodeRawLatin1(pdfBytes);
+  const encRef = [...fullText.matchAll(/\/Encrypt\s+(\d+)\s+\d+\s+R/g)].at(-1)?.[1];
+  if (!encRef) return null;
+  const encObjNum = Number.parseInt(encRef, 10);
+  if (!Number.isFinite(encObjNum)) return null;
+  const objects = parseIndirectObjects(pdfBytes);
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const obj = objects[i];
+    if (obj?.objectNumber === encObjNum) {
+      return { fullText, dictText: decodeRawLatin1(obj.bodyBytes) };
+    }
+  }
+  return { fullText, dictText: "" };
+}
+
+/**
+ * Classifies an encrypted PDF session into three explicit states (#1331):
+ * - `"owner"`: verified against the document's owner password entry (`/O`)
+ * - `"user"`: verified against the document's user password entry (`/U`)
+ * - `"unknown"`: owner/user status could not be verified (keep document restrictions)
+ */
+export function inspectPdfPermissionAccessLevel(
+  pdfBytes: Uint8Array,
+  password: string | undefined,
+): PdfPermissionAccessLevel {
+  const located = locateEncryptDict(pdfBytes);
+  if (!located?.dictText) return "unknown";
+  const { fullText, dictText } = located;
+  const uBytes = readPdfStringEntryBytes(dictText, "\\/U");
+  if (!uBytes) return "unknown";
+  return classifyAccessLevel({
+    algorithm: detectEncryptionAlgorithm(dictText),
+    dictText,
+    password,
+    uBytes,
+    ownerBytes: readPdfStringEntryBytes(dictText, "\\/O"),
+    rawId: readLastTrailerFirstIdBytes(fullText),
+  });
+}
+
 /**
  * Returns `true` when an encrypted PDF was opened with the owner password (or when the
  * password role cannot be verified unambiguously), preventing silent user-password
@@ -173,20 +220,10 @@ export function isOpenedWithOwnerPassword(
   password: string | undefined,
 ): boolean {
   if (!password) return false;
-  const fullText = decodeRawLatin1(pdfBytes);
-  const encRef = [...fullText.matchAll(/\/Encrypt\s+(\d+)\s+\d+\s+R/g)].at(-1)?.[1];
-  if (!encRef) return false;
-  const encObjNum = Number.parseInt(encRef, 10);
-  const objects = parseIndirectObjects(pdfBytes);
-  let dictText = "";
-  for (let i = objects.length - 1; i >= 0; i--) {
-    const obj = objects[i];
-    if (obj?.objectNumber === encObjNum) {
-      dictText = decodeRawLatin1(obj.bodyBytes);
-      break;
-    }
-  }
-  if (!dictText) return true;
+  const located = locateEncryptDict(pdfBytes);
+  if (!located) return false;
+  if (!located.dictText) return true;
+  const { fullText, dictText } = located;
   const algorithm = detectEncryptionAlgorithm(dictText);
   const uBytes = readPdfStringEntryBytes(dictText, "\\/U");
   if (!uBytes) return true;
@@ -203,22 +240,22 @@ export function isOpenedWithOwnerPassword(
     computeFileEncryptionKey(password, ownerBytes, pFlags, docId),
     docId,
   );
-  for (let i = 0; i < 16; i++) {
-    if ((expectedU[i] ?? 0) !== (uBytes[i] ?? 0)) return true;
-  }
-  return false;
+  return !bytesEqualPrefix(expectedU, uBytes, 16);
 }
 
 export interface DocumentPermissionSummary {
   permissions: PdfPermissions;
   permissionFlags: number;
   hasRestrictions: boolean;
+  /** True only when verified as owner access; `false` for both `"user"` and `"unknown"` (#1331). */
   openedWithOwnerPassword: boolean;
+  /** Three-state access classification: `"owner" | "user" | "unknown"` (#1331). */
+  accessLevel: PdfPermissionAccessLevel;
 }
 
 /**
- * Returns effective PDF encryption permission metadata and whether the session used
- * the owner password (#988). Note: PDF permissions are advisory UI hints, not DRM.
+ * Returns effective PDF encryption permission metadata and verified access level (#988, #1331).
+ * Note: PDF permissions are advisory UI hints, not DRM.
  */
 export function getDocumentPermissionSummary(
   pdfBytes: Uint8Array,
@@ -226,12 +263,40 @@ export function getDocumentPermissionSummary(
 ): DocumentPermissionSummary | null {
   const info = inspectPdfEncryption(pdfBytes);
   if (!info) return null;
+  const accessLevel = inspectPdfPermissionAccessLevel(pdfBytes, password);
   return {
     permissions: info.permissions,
     permissionFlags: info.permissionFlags,
     hasRestrictions: info.hasRestrictions,
-    openedWithOwnerPassword: isOpenedWithOwnerPassword(pdfBytes, password),
+    openedWithOwnerPassword: accessLevel === "owner",
+    accessLevel,
   };
+}
+
+export interface DocumentPermissionStateInput {
+  permissions?: PdfPermissions;
+  openedWithOwnerPassword?: boolean;
+  permissionAccessLevel?: PdfPermissionAccessLevel;
+}
+
+/**
+ * Resolves the three-state access level (`"owner" | "user" | "unknown"`) from document metadata,
+ * or `null` when the document carries no encryption permission flags (#1331).
+ */
+export function resolvePermissionAccessLevel(
+  info: DocumentPermissionStateInput | null | undefined,
+): PdfPermissionAccessLevel | null {
+  if (!info?.permissions) return null;
+  if (
+    info.permissionAccessLevel === "owner" ||
+    info.permissionAccessLevel === "user" ||
+    info.permissionAccessLevel === "unknown"
+  ) {
+    return info.permissionAccessLevel;
+  }
+  if (info.openedWithOwnerPassword === true) return "owner";
+  if (info.openedWithOwnerPassword === false) return "user";
+  return "unknown";
 }
 
 export interface EffectiveUiPermissions {
@@ -242,14 +307,18 @@ export interface EffectiveUiPermissions {
 }
 
 /**
- * Resolves UI action flags from `DocumentInfo` permissions when `respectPermissions` is enabled (#988).
+ * Resolves UI action flags from `DocumentInfo` permissions when `respectPermissions` is enabled (#988, #1331).
  * Defaults to allowing all actions when `respectPermissions` is `false` or the document is unencrypted.
+ * Both `"user"` and `"unknown"` access levels preserve the document's recorded restrictions.
  */
 export function resolveEffectiveUiPermissions(
-  info: { permissions?: PdfPermissions; openedWithOwnerPassword?: boolean } | null | undefined,
+  info: DocumentPermissionStateInput | null | undefined,
   respectPermissions = false,
 ): EffectiveUiPermissions {
-  if (!respectPermissions || !info?.permissions || info.openedWithOwnerPassword) {
+  if (!respectPermissions || !info?.permissions) {
+    return { canPrint: true, canCopy: true, canModify: true, canAnnotate: true };
+  }
+  if (resolvePermissionAccessLevel(info) === "owner") {
     return { canPrint: true, canCopy: true, canModify: true, canAnnotate: true };
   }
   return {

@@ -2,6 +2,7 @@ import { css } from "lit";
 import { a11yThemeStyles } from "./a11y-theme-styles.js";
 import { actionConfirmationStyles } from "./action-confirmation-styles.js";
 import { annotationStyles } from "./annotation-styles.js";
+import { permissionStatusStyles } from "./permission-status-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 import { viewerStyles } from "./viewer-styles.js";
 
@@ -10,6 +11,7 @@ export const vellumViewerStyles = [
   annotationStyles,
   responsiveStyles,
   actionConfirmationStyles,
+  permissionStatusStyles,
   a11yThemeStyles,
 ];
 

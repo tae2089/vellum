@@ -1,11 +1,22 @@
-import { resolveEffectiveUiPermissions, type ViewerState } from "@vellum/core";
+import {
+  type PdfPermissionAccessLevel,
+  resolveEffectiveUiPermissions,
+  resolvePermissionAccessLevel,
+  type ViewerState,
+} from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { applySaasViewerHostStyles } from "./viewer-saas-options.js";
 
+export { resolvePermissionAccessLevel };
+
 export interface PermissionHost {
   respectPermissions?: boolean;
   viewerState?: ViewerState;
+}
+
+export function viewerPermissionAccessLevel(host: PermissionHost): PdfPermissionAccessLevel | null {
+  return resolvePermissionAccessLevel(host.viewerState?.document);
 }
 
 export function viewerPermissions(host: PermissionHost) {

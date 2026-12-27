@@ -14,7 +14,10 @@ export interface PdfDocumentHandle {
   dataPtr: number;
 }
 
-export type PermissionInfo = Pick<DocumentInfo, "permissions" | "openedWithOwnerPassword">;
+export type PermissionInfo = Pick<
+  DocumentInfo,
+  "permissions" | "openedWithOwnerPassword" | "permissionAccessLevel"
+>;
 
 export function readPermissionInfo(
   bytes: Uint8Array,
@@ -28,6 +31,7 @@ export function readPermissionInfo(
     return {
       permissions: summary.permissions,
       openedWithOwnerPassword: summary.openedWithOwnerPassword,
+      permissionAccessLevel: summary.accessLevel,
     };
   } catch {
     // Advisory metadata may be unavailable even when PDFium can open the document.

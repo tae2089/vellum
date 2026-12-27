@@ -8,6 +8,7 @@ import type {
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { CustomHeaderItem } from "../controllers/ui-customization.js";
+import { renderPermissionBadge } from "./permission-status.js";
 import { renderSignatureBadge } from "./signature-status.js";
 import type { ViewerModuleOptions } from "./viewer-module.js";
 import "./tools-hub-panel.js";
@@ -41,6 +42,7 @@ export interface ViewerToolsState {
 
 export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsState {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
+  locale?: import("@vellum/core").VellumLocale;
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;
@@ -136,6 +138,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: (id: string) => boolea
       <span class="badge ${viewerState?.crossOriginIsolated ? "ok" : ""}">
         SAB: ${viewerState?.crossOriginIsolated ? "ON" : "OFF"}
       </span>
+      ${renderPermissionBadge(viewerState?.document, props.permissions, props.locale)}
       ${renderSignatureBadge(
         props.signatureReport,
         props.signaturePanelOpen,
