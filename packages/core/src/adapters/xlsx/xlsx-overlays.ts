@@ -1,7 +1,9 @@
+import type { PageLink } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { type PictureStyle, paintPicture, pictureLinkBounds } from "./xlsx-picture.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxSheet } from "./xlsx-types.js";
 
@@ -187,7 +189,35 @@ function lookupMediaBytes(
   return undefined;
 }
 
+export function appendPictureLinks(
+  links: PageLink[],
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  pageIndex: number,
+) {
+  for (const img of sheet.images ?? []) {
+    const uri = img.style?.href;
+    if (!uri) continue;
+    const bounds = resolveAnchorBounds(img, layout, 24, 24);
+    if (!bounds) continue;
+    const b = pictureLinkBounds(bounds, img.style?.rot);
+    links.push({
+      id: `xlsx-image-${pageIndex}-${links.length}`,
+      pageIndex,
+      uri,
+      destPageIndex: null,
+      rect: {
+        left: b.x / layout.width,
+        top: b.y / layout.height,
+        width: b.width / layout.width,
+        height: b.height / layout.height,
+      },
+    });
+  }
+}
+
 interface SheetImage {
+  style?: PictureStyle;
   bounds: NonNullable<ReturnType<typeof resolveAnchorBounds>>;
   mediaPath: string;
   bitmap: ImageBitmap | null;
@@ -202,11 +232,11 @@ export async function prepareSheetImages(
   cache: Map<string, ImageBitmap | null>,
   onWarning?: (warning: string) => void,
 ): Promise<SheetImage[]> {
-  const placed: Array<{ bounds: SheetImage["bounds"]; mediaPath: string }> = [];
+  const placed: Array<Pick<SheetImage, "bounds" | "style" | "mediaPath">> = [];
   for (const img of sheet.images ?? []) {
     const bounds = resolveAnchorBounds(img, layout, 24, 24);
     if (!bounds) continue;
-    placed.push({ bounds, mediaPath: img.mediaPath });
+    placed.push({ bounds, mediaPath: img.mediaPath, style: img.style });
   }
   if (placed.length === 0) return [];
   const batch = await decodeOfficeImagesBatch(
@@ -216,11 +246,12 @@ export async function prepareSheetImages(
   );
   if (OfficeBitmapCache.isDisposed(cache)) return [];
   for (const w of batch.warnings) onWarning?.(w);
-  return placed.map(({ bounds, mediaPath }) => {
+  return placed.map(({ bounds, mediaPath, style }) => {
     const reason = batch.reasons.get(mediaPath);
     return {
       bounds,
       mediaPath,
+      style,
       bitmap: batch.bitmaps.get(mediaPath) ?? null,
       ...(reason ? { reason } : {}),
     };
@@ -229,8 +260,8 @@ export async function prepareSheetImages(
 
 /** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
 export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImage[]): void {
-  for (const { bounds, bitmap, mediaPath, reason } of images) {
-    if (bitmap) ctx.drawImage(bitmap, bounds.x, bounds.y, bounds.width, bounds.height);
+  for (const { bounds, bitmap, mediaPath, reason, style } of images) {
+    if (bitmap) paintPicture(ctx, bitmap, bounds, style);
     else
       drawMissingImagePlaceholder(
         ctx,

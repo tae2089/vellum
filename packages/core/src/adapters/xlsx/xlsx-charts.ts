@@ -7,6 +7,7 @@ import {
   isAnchorWithinExcelBounds,
   parseAnchorGeometry,
 } from "./xlsx-drawings.js";
+import { parseSheetRels } from "./xlsx-links.js";
 import type { XlsxSheetChart, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 function normalizeZipPath(base: string, target: string): string {
@@ -93,7 +94,7 @@ async function collectDrawingAnchors(
   const drawDir = drawParts.join("/");
   const drawRelsEntry = findEntry(entries, `${drawDir}/_rels/${drawFile}.rels`);
   const drawRels = drawRelsEntry
-    ? parseRelsMap(await readZipEntryText(bytes, drawRelsEntry, { budget }), drawDir)
+    ? parseSheetRels(await readZipEntryText(bytes, drawRelsEntry, { budget }), drawDir)
     : new Map<string, string>();
   const drawXml = await readZipEntryText(bytes, drawingEntry, { budget });
   const anchors: Array<{ body: string; isAbsolute: boolean }> = [
