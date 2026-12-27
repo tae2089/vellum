@@ -1,5 +1,6 @@
 import { documentWarnings } from "./document-warnings.js";
 import type { VellumMessages } from "./i18n.js";
+import { formBuilderEnUi } from "./i18n-form-builder.js";
 
 const regexLimitExceeded =
   "Regex search exceeded safety limits. Simplify the pattern and try again.";
@@ -376,5 +377,6 @@ export const enMessages: VellumMessages = {
     contentEditImageInvalid:
       "Enter valid numbers for the position and size. Width and height must be greater than 0.",
     contentEditApplyImage: "Apply Image",
+    ...formBuilderEnUi,
   },
 };
