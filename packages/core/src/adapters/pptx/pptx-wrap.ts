@@ -12,6 +12,7 @@ import {
   resolveTextBoxFrame,
 } from "./pptx-text-styles.js";
 import type { PptxRun, PptxTextBox } from "./pptx-types.js";
+import { placeBodyText } from "./pptx-word-art.js";
 
 export type { PptxPositionedRun, PptxTextMeasurer };
 
@@ -32,6 +33,7 @@ export interface PptxLaidOutLine {
   softWrap?: boolean;
   droppedSpaceBefore?: boolean;
   hasTabs?: boolean;
+  positioned?: boolean;
 }
 
 function isCjk(code: number): boolean {
@@ -352,7 +354,7 @@ export function layoutPptxTextBoxLines(
     distributeLinesIntoColumns(out, f.startY, f.innerH, f.colW, f.colGap, f.cols);
     return out;
   }
-  const contentH = cursorY - f.startY;
+  const contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
   if (out.length > 0 && contentH < f.innerH) {
     const shift =
       box.anchor === "ctr"

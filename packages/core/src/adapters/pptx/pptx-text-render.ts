@@ -2,6 +2,7 @@ import { buildPptxFontStack } from "./pptx-font-utils.js";
 import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx-run-paint.js";
 import { countCodePoints } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
+import { textRotation } from "./pptx-word-art.js";
 import {
   estimatePptxTextWidth,
   layoutPptxTextBoxLines,
@@ -173,10 +174,11 @@ export function transformPptxLineRect(
   h: number,
   box: PptxTextBox,
 ): { x: number; y: number; w: number; h: number } {
-  if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
+  const angle = textRotation(box);
+  if (!angle && !box.flipH && !box.flipV) return { x, y, w, h };
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
-  const rad = ((box.rot ?? 0) * Math.PI) / 180;
+  const rad = (angle * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const sx = box.flipH ? -1 : 1;
@@ -232,7 +234,7 @@ export function drawPptxBoxTextLines(
   bitmapByPath?: Map<string, ImageBitmap | null>,
 ): void {
   const lines = layoutPptxTextBoxLines(box, createPptxTextMeasurer(ctx, fontStack));
-  const vertAngle = resolveVertAngle(box.vert);
+  const vertAngle = resolveVertAngle(box.vert) + ((box.bodyText?.rotation ?? 0) * Math.PI) / 180;
   ctx.save();
   if (vertAngle !== 0) {
     const cx = box.x + box.width / 2;
@@ -244,15 +246,38 @@ export function drawPptxBoxTextLines(
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   for (const line of lines) {
-    const lineMaxFont = Math.max(1, ...line.runs.map((r) => r.fontSize));
+    const lineMaxFont = line.runs.reduce((size, run) => Math.max(size, run.fontSize), 1);
     const lineBaselineY = line.y + lineMaxFont * 0.85;
     drawBulletMarker(ctx, line, lineBaselineY, fontStack, bitmapByPath);
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;
     for (const run of line.runs) {
+      if (line.positioned) {
+        drawPositionedGlyph(ctx, run, line.x + run.x, lineBaselineY, fontStack);
+        continue;
+      }
       if (line.hasTabs) runX = line.x + run.x;
       runX += drawSingleRun(ctx, run, runX, lineBaselineY, fontStack, extraPerGap);
     }
   }
+  ctx.restore();
+}
+
+function drawPositionedGlyph(
+  ctx: CanvasRenderingContext2D,
+  run: PptxPositionedRun,
+  x: number,
+  baseline: number,
+  font: string,
+) {
+  const y = baseline + (run.drawY ?? 0);
+  if (!run.drawAngle) {
+    drawSingleRun(ctx, run, x, y, font);
+    return;
+  }
+  ctx.save();
+  ctx.translate(x + run.width / 2, y);
+  ctx.rotate(run.drawAngle);
+  drawSingleRun(ctx, run, -run.width / 2, 0, font);
   ctx.restore();
 }

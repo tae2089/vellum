@@ -9,6 +9,7 @@ import { emuToPt } from "./pptx-helpers.js";
 import { parsePptxTabStops } from "./pptx-text-layout.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type { PptxBoxInsets, PptxParagraph, PptxTabStop, PptxTextBox } from "./pptx-types.js";
+import { type BodyTextOptions, bodyTextOptions } from "./pptx-word-art.js";
 
 export interface PptxLevelStyle extends PptxBulletStyleProps {
   fontSize?: number;
@@ -30,6 +31,7 @@ export type PptxLevelStyleMap = Map<number, PptxLevelStyle>;
 export interface PptxPlaceholderStyle {
   levels: PptxLevelStyleMap;
   anchor?: "t" | "ctr" | "b";
+  bodyText?: BodyTextOptions;
   insets?: PptxBoxInsets;
 }
 
@@ -43,6 +45,7 @@ export interface PptxTextStyleCascade {
 }
 
 function parseAlignAttr(val: string | null): PptxParagraph["align"] | undefined {
+  if (val === "dist") return "distributed";
   if (val === "ctr") return "center";
   if (val === "r") return "right";
   if (val === "l") return "left";
@@ -120,6 +123,7 @@ function mergeLevelMaps(base: PptxLevelStyleMap, override: PptxLevelStyleMap): P
 
 /** Parses `<a:bodyPr>` anchor, `wrap="none"`, `vert`, `numCol`, `normAutofit/@fontScale`, and insets. (#669, #972, #1474, #1574, #1588) */
 export function parseBodyPr(txBodyXml: string): {
+  bodyText?: BodyTextOptions;
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
   noWrap?: boolean;
@@ -154,6 +158,7 @@ export function parseBodyPr(txBodyXml: string): {
   );
   return {
     ...(anchor ? { anchor } : {}),
+    bodyText: bodyTextOptions(bodyPr.header, bodyPr.body),
     ...(noWrap ? { noWrap: true } : {}),
     ...(vert ? { vert } : {}),
     ...(numCol ? { numCol } : {}),

@@ -1,5 +1,6 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { RunPaint } from "./pptx-run-paint.js";
+import type { BodyTextOptions } from "./pptx-word-art.js";
 
 export interface PptxTabStop {
   posPt: number;
@@ -31,7 +32,7 @@ export interface PptxParagraph {
   fontSize: number;
   bold: boolean;
   color: string;
-  align: "left" | "center" | "right" | "justify";
+  align: "left" | "center" | "right" | "justify" | "distributed";
   runs?: PptxRun[];
   listMarker?: string;
   bulletColor?: string;
@@ -113,6 +114,7 @@ export interface PptxTextBox {
   flipH?: boolean;
   flipV?: boolean;
   anchor?: "t" | "ctr" | "b";
+  bodyText?: BodyTextOptions;
   insets?: PptxBoxInsets;
   noWrap?: boolean;
   vert?: string;

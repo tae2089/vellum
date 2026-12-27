@@ -4,6 +4,7 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { normalizeZipPath } from "./pptx-helpers.js";
 import { getPptxSpanMeasurer } from "./pptx-text-render.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
+import { textRotation } from "./pptx-word-art.js";
 import { layoutPptxTextBoxLines } from "./pptx-wrap.js";
 
 /** Parses OOXML `.rels`, preserving external URI targets verbatim (#1597). */
@@ -81,10 +82,11 @@ function transformBoxRect(
   h: number,
   box: PptxTextBox,
 ): { x: number; y: number; w: number; h: number } {
-  if (!box.rot && !box.flipH && !box.flipV) return { x, y, w, h };
+  const angle = textRotation(box);
+  if (!angle && !box.flipH && !box.flipV) return { x, y, w, h };
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
-  const rad = ((box.rot ?? 0) * Math.PI) / 180;
+  const rad = (angle * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const sx = box.flipH ? -1 : 1;
@@ -128,7 +130,13 @@ function collectBoxLinks(
     for (const run of line.runs) {
       if (!run.hyperlink && run.destSlideIndex === undefined) continue;
       if (run.hyperlink && !isSafeExternalUrl(run.hyperlink)) continue;
-      const r = transformBoxRect(line.x + run.x, line.y, Math.max(1, run.width), line.height, box);
+      const r = transformBoxRect(
+        line.x + run.x,
+        line.y + (run.drawY ?? 0),
+        Math.max(1, run.width),
+        glyphHeight(line.positioned, run.fontSize, line.height),
+        box,
+      );
       out.push({
         id: `pptx-link-${slideIndex}-${counter.value++}`,
         pageIndex: slideIndex,
@@ -159,4 +167,8 @@ export function buildPptxSlideLinks(
     collectBoxLinks(box, slide.slideIndex, slideW, slideH, measurer, counter, links);
   }
   return links;
+}
+
+function glyphHeight(positioned: boolean | undefined, size: number, height: number) {
+  return positioned ? size * 1.1 : height;
 }

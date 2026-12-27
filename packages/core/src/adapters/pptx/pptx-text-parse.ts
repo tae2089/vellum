@@ -174,6 +174,7 @@ function parseParaAlign(
   fallback: PptxParagraph["align"] | undefined,
 ): PptxParagraph["align"] {
   const algn = pPr ? getXmlAttr(pPr.header, "algn") : null;
+  if (algn === "dist") return "distributed";
   if (algn === "ctr") return "center";
   if (algn === "r") return "right";
   if (algn === "just" || algn === "justLow") return "justify";

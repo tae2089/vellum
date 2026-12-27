@@ -20,6 +20,8 @@ export type PptxTextMeasurer = (
 ) => number;
 
 export interface PptxPositionedRun {
+  drawY?: number;
+  drawAngle?: number;
   text: string;
   x: number;
   width: number;
