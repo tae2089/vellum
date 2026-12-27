@@ -32,6 +32,7 @@ import {
 } from "./stamp-export-tracker.js";
 import { setLastSaveImageFallbackWarning } from "./stamp-image-budget.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
+import { saveUnbakedPdf } from "./workspace-appearance.js";
 
 const FPDFANNOT_COLORTYPE_COLOR = 0;
 const FPDFANNOT_COLORTYPE_INTERIOR_COLOR = 1;
@@ -313,11 +314,9 @@ export function bakeAnnotationsAndSaveWithReport(
   const options = checkedSaveOptions(requested);
   if (!options?.includeAnnotations && !options?.flatten) {
     setLastSaveImageFallbackWarning(null);
-    return {
-      pdfBytes: savePdfDocument(pdfium, docHandle),
-      imageFallbackWarning: null,
-      deduplicatedImageCount: 0,
-    };
+    const workspace = options?.workspaceBaseline ? replacedAnnotations : null;
+    const pdfBytes = saveUnbakedPdf(pdfium, docHandle, password, workspace);
+    return { pdfBytes, imageFallbackWarning: null, deduplicatedImageCount: 0 };
   }
   const fallbackOut: ImageFallbackContext = {
     entries: [],

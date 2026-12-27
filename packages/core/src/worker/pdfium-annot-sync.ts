@@ -14,6 +14,7 @@ import {
   resolveAnnotColor,
 } from "./pdfium-annot-import.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
+import { withWasmBuffers } from "./wasm-memory.js";
 
 export const MAX_IMPORTED_ANNOTATIONS = 5_000;
 const TRACKERS = new Map<number, ImportedPdfAnnotationTracker>();
@@ -64,6 +65,12 @@ function readSingleAnnotation(
     readAnnotString(pdfium, annot, "CreationDate") || readAnnotString(pdfium, annot, "M");
   const status = parseAnnotStatus(readAnnotString(pdfium, annot, "State"));
   const inReplyTo = readAnnotReplyParentId(pdfium, page, annot, indexToId);
+  const squareWithoutAppearance =
+    parsedKind.kind.type === "rectangle" &&
+    withWasmBuffers(
+      pdfium,
+      ({ utf8 }) => pdfium._FPDFAnnot_HasKey?.(annot, utf8("AP", "annotation appearance")) === 0,
+    );
   return {
     annotation: {
       id,
@@ -76,7 +83,13 @@ function readSingleAnnotation(
       ...(status ? { status } : {}),
       kind: parsedKind.kind,
     },
-    entry: { id, hasNm, pageIndex: pageInfo.pageIndex, annotIndex },
+    entry: {
+      id,
+      hasNm,
+      pageIndex: pageInfo.pageIndex,
+      annotIndex,
+      ...(squareWithoutAppearance && { squareWithoutAppearance }),
+    },
   };
 }
 
