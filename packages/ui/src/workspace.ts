@@ -8,4 +8,5 @@ export {
   type WorkspaceTab,
 } from "./components/vellum-workspace.js";
 export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
+export type { WorkspaceEvents } from "./generated/workspace-api.js";
 export type { VellumViewerElement, ViewerTheme } from "./vellum-viewer.js";

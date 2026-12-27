@@ -71,5 +71,7 @@ export {
 } from "./controllers/ui-customization.js";
 export * from "./controllers/viewer-saas-options.js";
 export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
+export type { ViewerEvents } from "./generated/viewer-api.js";
+export type { WorkspaceEvents } from "./generated/workspace-api.js";
 export { installSandboxFrame } from "./sandbox-frame.js";
 export { VellumViewerElement, type ViewerTheme } from "./vellum-viewer.js";

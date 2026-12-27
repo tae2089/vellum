@@ -117,7 +117,9 @@ export function implementationTargets() {
             (m) =>
               ts.isMethodDeclaration(m) || (m.initializer && ts.isArrowFunction(m.initializer)),
           )
-          .map((m) => m.name.getText()),
+          .map((m) => m.name.getText())
+          .filter((name) => /^impl[A-Z]/u.test(name))
+          .map((name) => name[4].toLowerCase() + name.slice(5)),
       ),
     );
   }

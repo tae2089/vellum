@@ -64,11 +64,11 @@ import {
 } from "./controllers/viewer-signature-policy.js";
 import { ViewportRenderController } from "./controllers/viewport-render-controller.js";
 import { ViewportScrollSync } from "./controllers/viewport-scroll.js";
-import { ViewerProperties } from "./generated/properties.js";
+import { ViewerApi } from "./generated/viewer-api.js";
 import { vellumViewerStyles } from "./styles/signature-status-styles.js";
 export type ViewerTheme = "light" | "dark" | "high-contrast";
 @customElement("vellum-viewer")
-export class VellumViewerElement extends ViewerProperties {
+export class VellumViewerElement extends ViewerApi {
   static styles = vellumViewerStyles;
   /** @internal */ @state() viewerState!: ViewerState;
   /** @internal */ @state() sidebarOpen = true;
@@ -169,7 +169,7 @@ export class VellumViewerElement extends ViewerProperties {
     attachViewerSignaturePolicy(this, this.engine);
     this.unsubscribe = subscribeViewerState(this, this.renderer, () => this.triggerRerender());
   }
-  async verifySignatures(
+  protected async implVerifySignatures(
     options?: Parameters<VellumEngine["verifySignatures"]>[0],
   ): Promise<PdfSignatureReport> {
     const epoch = this.loadEpoch;
@@ -177,7 +177,7 @@ export class VellumViewerElement extends ViewerProperties {
     if (epoch === this.loadEpoch) this.signatureReport = report;
     return report;
   }
-  clearDocument(): void {
+  protected implClearDocument(): void {
     this.loadEpoch += 1;
     this.loadFailure = null;
     this.mountRt.lastLoaded = null;
@@ -187,10 +187,10 @@ export class VellumViewerElement extends ViewerProperties {
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
-  getLastLoadedSource(): DocumentSource | null {
+  protected implGetLastLoadedSource(): DocumentSource | null {
     return this.mountRt.lastLoaded?.source ?? null;
   }
-  getLastLoadedOptions(): LoadDocumentOptions | undefined {
+  protected implGetLastLoadedOptions(): LoadDocumentOptions | undefined {
     return this.mountRt.lastLoaded?.options;
   }
   private updateUi<T>(fn: () => T): T {
@@ -198,33 +198,33 @@ export class VellumViewerElement extends ViewerProperties {
     this.requestUpdate();
     return out;
   }
-  registerHeaderItem = (item: CustomHeaderItem) =>
+  protected implRegisterHeaderItem = (item: CustomHeaderItem) =>
     this.updateUi(() => this.uiCustomization.registerHeaderItem(item));
-  unregisterHeaderItem = (id: string) =>
+  protected implUnregisterHeaderItem = (id: string) =>
     this.updateUi(() => this.uiCustomization.unregisterHeaderItem(id));
-  registerCustomPanel = (panel: CustomPanelDefinition) =>
+  protected implRegisterCustomPanel = (panel: CustomPanelDefinition) =>
     this.updateUi(() => this.uiCustomization.registerCustomPanel(panel));
-  unregisterCustomPanel = (id: string) =>
+  protected implUnregisterCustomPanel = (id: string) =>
     this.updateUi(() => this.uiCustomization.unregisterCustomPanel(id));
-  toggleCustomPanel = (id: string) =>
+  protected implToggleCustomPanel = (id: string) =>
     this.updateUi(() => this.uiCustomization.toggleCustomPanel(id));
-  getEngine = (): VellumEngine => this.engine;
-  syncAnnotations = async (): Promise<void> => {
+  protected implGetEngine = (): VellumEngine => this.engine;
+  protected implSyncAnnotations = async (): Promise<void> => {
     await this.annotations.syncFromEngine(this.engine);
     this.requestUpdate();
   };
-  exportXfdf = async (): Promise<string> => this.annotations.exportXfdf(this.engine);
-  importXfdf = async (xml: string): Promise<number> => {
+  protected implExportXfdf = async (): Promise<string> => this.annotations.exportXfdf(this.engine);
+  protected implImportXfdf = async (xml: string): Promise<number> => {
     const n = await this.annotations.importXfdf(this.engine, xml);
     this.requestUpdate();
     return n;
   };
-  saveDocument = (options?: SaveDocumentOptions) => this.engine.saveDocument(options);
-  extractPages = (pageIndices: number[]) => this.engine.extractPages(pageIndices);
+  protected implSaveDocument = (options?: SaveDocumentOptions) => this.engine.saveDocument(options);
+  protected implExtractPages = (pageIndices: number[]) => this.engine.extractPages(pageIndices);
   /** On failure, emits viewer-error once and rejects with the original error. */
-  mergeDocument = (source: DocumentSource) =>
+  protected implMergeDocument = (source: DocumentSource) =>
     this.runPageMutation(() => this.engine.mergeDocument(source));
-  applyRedactions = (): Promise<RedactionResult> =>
+  protected implApplyRedactions = (): Promise<RedactionResult> =>
     applyViewerRedactions(
       this.annotations,
       this.engine,
@@ -235,7 +235,10 @@ export class VellumViewerElement extends ViewerProperties {
       this.emitError,
     );
   /** Keeps the open document on failure. Subscribe to `viewer-error` for details (#1345). */
-  async loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
+  protected async implLoadDocument(
+    source: DocumentSource,
+    options?: LoadDocumentOptions,
+  ): Promise<void> {
     const epoch = ++this.loadEpoch;
     this.mountRt.hasNonStringRequest = typeof source !== "string";
     await runHostLoadDocument(this, epoch, source, options, {
@@ -253,7 +256,7 @@ export class VellumViewerElement extends ViewerProperties {
       emitError: (err) => dispatchViewerError(this, this.locale, err),
     });
   }
-  goToPage(pageNumber: number): void {
+  protected implGoToPage(pageNumber: number): void {
     goToViewerPage(
       pageNumber,
       this.engine,
@@ -295,7 +298,7 @@ export class VellumViewerElement extends ViewerProperties {
       this.requestUpdate();
     });
   }
-  setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {
+  protected implSetZoomAnchored(nextZoom: number, anchor?: { x: number; y: number }): void {
     const { engine, renderRoot, renderer, viewMode, updateComplete } = this;
     applyZoomWithAnchor({
       nextZoom,

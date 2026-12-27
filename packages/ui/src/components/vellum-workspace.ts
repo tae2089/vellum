@@ -10,7 +10,7 @@ import type {
   WorkspaceProblem,
   WorkspaceTabSnapshot,
 } from "../controllers/workspace-tab-snapshot.js";
-import { WorkspaceProperties } from "../generated/properties.js";
+import { WorkspaceApi } from "../generated/workspace-api.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 
@@ -31,14 +31,14 @@ declare global {
 }
 
 @customElement("vellum-workspace")
-export class VellumWorkspaceElement extends WorkspaceProperties {
+export class VellumWorkspaceElement extends WorkspaceApi {
   static styles = workspaceStyles;
 
   @state() private readonly ws = new WorkspaceState();
   private readonly maskedSlots = new Map<string, number>();
   private nextMaskedSlot = 1;
 
-  getDisplayTitle(tab: WorkspaceTab): string {
+  protected implGetDisplayTitle(tab: WorkspaceTab): string {
     const ui = getMessages(this.locale).ui;
     if (!this.maskTitles) {
       const autoMatch = /^Document (\d+)$/.exec(tab.title);
@@ -101,12 +101,12 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     super.disconnectedCallback();
   }
 
-  hasUnsavedChanges(): boolean {
+  protected implHasUnsavedChanges(): boolean {
     return this.reset.hasUnsavedChanges();
   }
 
   /** Start a fresh workspace. Unconfirmed edits block the reset. See #1189. */
-  async resetWorkspace(options: WorkspaceResetOptions = {}): Promise<boolean> {
+  protected async implResetWorkspace(options: WorkspaceResetOptions = {}): Promise<boolean> {
     const cleared = await this.reset.run(options, () => {
       this.session++;
       this.ws.reset();
@@ -162,7 +162,7 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     });
   }
 
-  addTab(title?: string, src = ""): WorkspaceTab {
+  protected implAddTab(title?: string, src = ""): WorkspaceTab {
     this.edits.leavePrimary(this.getViewerElement("primary"));
     const tab = this.ws.addTab(title, src);
     this.requestUpdate();
@@ -170,7 +170,7 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     return tab;
   }
 
-  selectTab(id: string): boolean {
+  protected implSelectTab(id: string): boolean {
     const prevId = this.ws.activeTabId;
     if (!this.ws.getTab(id)) return false;
     if (prevId !== id) this.edits.leavePrimary(this.getViewerElement("primary"));
@@ -203,7 +203,7 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     });
   }
 
-  selectSecondaryTab(id: string): boolean {
+  protected implSelectSecondaryTab(id: string): boolean {
     if (!this.ws.getTab(id)) return false;
     const previous = this.ws.secondaryTabId;
     if (previous === id) return true;
@@ -215,7 +215,7 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     return true;
   }
 
-  closeTab(id: string): boolean {
+  protected implCloseTab(id: string): boolean {
     const wasActive = this.ws.activeTabId === id;
     const wasSecondary = this.ws.secondaryTabId === id;
     const changed = this.ws.closeTab(id);
@@ -247,7 +247,7 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     }
   }
 
-  toggleSplitView(): boolean {
+  protected implToggleSplitView(): boolean {
     this.splitMode = !this.splitMode;
     return this.splitMode;
   }
@@ -263,19 +263,21 @@ export class VellumWorkspaceElement extends WorkspaceProperties {
     if (!state?.loaded && !state?.loading) this.syncSecondaryPane();
   }
 
-  getTabs(): WorkspaceTab[] {
+  protected implGetTabs(): WorkspaceTab[] {
     return this.ws.tabs.map((t) => ({ ...t }));
   }
 
-  getActiveTabId(): string {
+  protected implGetActiveTabId(): string {
     return this.ws.activeTabId;
   }
 
-  getSecondaryTabId(): string {
+  protected implGetSecondaryTabId(): string {
     return this.ws.secondaryTabId;
   }
 
-  getViewerElement(pane: "primary" | "secondary" = "primary"): VellumViewerElement | null {
+  protected implGetViewerElement(
+    pane: "primary" | "secondary" = "primary",
+  ): VellumViewerElement | null {
     return this.renderRoot?.querySelector(`vellum-viewer[data-pane="${pane}"]`) ?? null;
   }
 

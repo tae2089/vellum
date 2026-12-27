@@ -57,3 +57,29 @@ export function litProperties(components) {
  import {readOptionList} from "../components/option-list.js";
  ${body}`;
 }
+
+import { parseType } from "./validate.mjs";
+
+export function litApi(c) {
+  const methods = Object.entries(c.methods)
+    .map(([key, type]) => {
+      const node = parseType(type, key);
+      const params = node.parameters.map((p) => p.getText()).join(",");
+      const args = node.parameters.map((p) => p.name.getText()).join(",");
+      const signature = `(${params}):${node.type.getText()}`;
+      const name = `impl${pascal(key)}`;
+      const call = `this.${name}(${args})`;
+      return `protected abstract ${name}${signature};
+ ${c.bound?.includes(key) ? `${key}=${signature}=>${call};` : `${key}${signature}{${node.type.getText() === "void" ? "" : "return "}${call};}`}`;
+    })
+    .join("\n");
+  const body = `export interface ${c.name}Events{
+ ${Object.entries(c.events)
+   .map(([key, e]) => `"${key}":CustomEvent<${e.detail}>;`)
+   .join("\n")}
+ }
+ export abstract class ${c.name}Api extends ${c.name}Properties{
+ ${methods}
+ }`;
+  return `${imports(body)}\nimport {${c.name}Properties} from "./properties.js";\n${body}`;
+}
