@@ -34,7 +34,7 @@ import {
   computeXlsxColumnLayout,
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
-import { buildXlsxPageLinks } from "./xlsx-links.js";
+import { buildXlsxPageLinks } from "./xlsx-page-links.js";
 import {
   buildXlsxPageSpans,
   computeXlsxGridLayout,
@@ -120,7 +120,6 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     hiddenRangeProbes: 0,
   };
   private pages: SheetPageState[] = [];
-  private sheetStartPages = new Map<number, number>();
   private media: Map<string, Uint8Array> | undefined;
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
@@ -196,13 +195,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     }
     if (!page.links) {
       const layout = page.layout;
-      page.links = buildXlsxPageLinks(
-        layout,
-        page.bucketCells,
-        pageIndex,
-        this.sheetStartPages,
-        (r, c, m) => resolveXlsxCellRect(layout, r, c, m),
-      );
+      page.links = buildXlsxPageLinks(layout, page.bucketCells, pageIndex, this.pages);
     }
     return {
       layout: page.layout,
@@ -234,12 +227,10 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
       const outline: DocumentInfo["outline"] = [];
       const nextPages: SheetPageState[] = [];
-      const nextSheetStartPages = new Map<number, number>();
       const layoutBudget = createXlsxLayoutBudget(this.layoutLimits);
       for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
         const sheet = wb.sheets[sIdx];
         if (!sheet) continue;
-        nextSheetStartPages.set(sIdx, nextPages.length);
         outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
         nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget));
       }
@@ -269,7 +260,6 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.bitmapCache = new OfficeBitmapCache();
         this.mappedFont = nextFont;
         this.pages = nextPages;
-        this.sheetStartPages = nextSheetStartPages;
         this.media = wb.media;
         this.hiddenSummary = wb.hiddenSummary;
         this.documentInfo = info;
@@ -388,7 +378,6 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache = new OfficeBitmapCache();
     this.media = undefined;
     this.pages = [];
-    this.sheetStartPages.clear();
     this.mappedFont = undefined;
     this.documentInfo = undefined;
     this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };

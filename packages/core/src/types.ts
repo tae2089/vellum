@@ -143,6 +143,7 @@ export interface PageLink {
   rect: NormalizedRect;
   uri: string | null;
   destPageIndex: number | null;
+  destRect?: NormalizedRect; // Within the destination page before rotation.
 }
 
 export interface PdfEncryptionPermissions {
