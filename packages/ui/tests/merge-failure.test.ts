@@ -1,5 +1,12 @@
-import { type DocumentAdapter, type DocumentInfo, VellumError } from "@vellum/core";
+import {
+  type DocumentAdapter,
+  type DocumentInfo,
+  enMessages,
+  koMessages,
+  VellumError,
+} from "@vellum/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { formatLoadErrorTitle } from "../src/controllers/load-failure.js";
 import { VellumViewerElement } from "../src/vellum-viewer.js";
 
 function documentInfo(pageCount: number): DocumentInfo {
@@ -25,12 +32,13 @@ async function openViewer() {
 
   // Keep the real viewer, engine subscription and mutation handling active.
   const original = documentInfo(1);
+  const load = vi.fn(async () => original);
   const mergeDocument = vi.fn<NonNullable<DocumentAdapter["mergeDocument"]>>();
   const listAnnotations = vi.fn(async () => []);
   engine.registerAdapter({
     id: "merge-test",
     canHandle: () => true,
-    load: async () => original,
+    load,
     renderPage: async () => {},
     mergeDocument,
     listAnnotations,
@@ -39,7 +47,7 @@ async function openViewer() {
   await engine.load(new Uint8Array([1]));
   const onError = vi.fn<(event: Event) => void>();
   viewer.addEventListener("viewer-error", onError);
-  return { viewer, original, mergeDocument, listAnnotations, onError };
+  return { viewer, load, original, mergeDocument, listAnnotations, onError };
 }
 
 describe("viewer.mergeDocument (#1262)", () => {
@@ -73,5 +81,39 @@ describe("viewer.mergeDocument (#1262)", () => {
     expect(viewer.getEngine().isDocumentDirty()).toBe(true);
     expect(listAnnotations).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("tells the user which file could not be merged and why (#2606)", async () => {
+    const { viewer, original, mergeDocument } = await openViewer();
+    mergeDocument.mockRejectedValueOnce(new VellumError("DOCUMENT_OPEN_FAILED", "Bad PDF"));
+    const file = new File([new Uint8Array([2])], "broken.pdf", { type: "application/pdf" });
+
+    await expect(viewer.mergeDocument(file)).rejects.toThrow("Bad PDF");
+
+    expect(viewer.loadFailure).toMatchObject({ name: "broken.pdf", code: "DOCUMENT_OPEN_FAILED" });
+    expect(viewer.viewerState.document).toBe(original);
+    expect(formatLoadErrorTitle("en", viewer.loadFailure)).toBe(enMessages.ui.mergeFileFailed);
+    expect(formatLoadErrorTitle("ko", viewer.loadFailure)).toBe(koMessages.ui.mergeFileFailed);
+
+    mergeDocument.mockResolvedValueOnce(documentInfo(2));
+    await viewer.mergeDocument(new Uint8Array([3]));
+    expect(viewer.loadFailure).toBeNull();
+  });
+
+  it("does not report a failed merge over a document opened in the meantime (#2606)", async () => {
+    const { viewer, load, mergeDocument } = await openViewer();
+    load.mockResolvedValueOnce(documentInfo(1));
+    let fail = (_: Error) => {};
+    const pending = new Promise<DocumentInfo>((_, reject) => {
+      fail = reject;
+    });
+    pending.catch(() => {}); // Opening a document may already have settled the merge.
+    mergeDocument.mockReturnValueOnce(pending);
+    const merge = viewer.mergeDocument(new Uint8Array([2]));
+    const settled = expect(merge).rejects.toThrow();
+    await viewer.getEngine().load(new Uint8Array([4]));
+    fail(new VellumError("DOCUMENT_OPEN_FAILED", "Bad PDF"));
+    await settled;
+    expect(viewer.loadFailure).toBeNull();
   });
 });

@@ -73,6 +73,7 @@ export interface ViewerActionContext {
   importXfdf: (xml: string) => Promise<number>;
   applyRedactions: () => Promise<unknown>;
   goToPage: (pageNumber: number) => void;
+  goToMatch?: (match: SearchMatch) => void;
   runPageMutation: (op: () => Promise<unknown>) => Promise<void>;
   refreshAfterChange: () => void;
   triggerRerender: (align?: "fit") => void;
@@ -153,7 +154,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
     }
   };
   const focusMatch = (m: SearchMatch | null) => {
-    if (m) ctx.goToPage(m.pageIndex + 1);
+    if (!m) return;
+    if (ctx.goToMatch) ctx.goToMatch(m);
+    else ctx.goToPage(m.pageIndex + 1);
   };
   const applyZoom = (zoom: number) => {
     if (ctx.setZoomAnchored) ctx.setZoomAnchored(zoom);
@@ -164,9 +167,9 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
   };
   const fit = (mode: "width" | "page") => {
     const st = ctx.getViewerState();
-    const page = st?.document?.pages[st.currentPage - 1];
-    if (!page) return;
-    const zoom = computeFitZoom(ctx.renderRoot(), page, st.rotation, mode);
+    if (!st?.document) return;
+    const { pages } = st.document;
+    const zoom = computeFitZoom(ctx.renderRoot(), pages, st.currentPage - 1, st.rotation, mode);
     if (zoom === null) return;
     // Fitting should bring the current page back into view, even after scrolling
     // down a magnified page. Normal zoom keeps the pointer/viewport anchor.
