@@ -1,12 +1,14 @@
 import type { TextSpan } from "../../types.js";
 import { consumeXlsxLayoutWork, type XlsxLayoutBudget } from "./xlsx-caps.js";
-import { wrapXlsxCellLines } from "./xlsx-cell-draw.js";
 import {
   computeXlsxColumnLayout,
   MAX_XLSX_CANVAS_DIM,
   type XlsxColumnLayout,
 } from "./xlsx-layout.js";
 import { appendShapeSpans } from "./xlsx-overlays.js";
+import { getCachedConditionalFillMap } from "./xlsx-page-render.js";
+import { measureXlsxTextRows } from "./xlsx-text-layout.js";
+import { registerXlsxCellSearch } from "./xlsx-text-search.js";
 import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 import { visibleCell } from "./xlsx-view-value.js";
 
@@ -102,17 +104,13 @@ function computeRowHeightMap(
     const explicitH = sheet.rowHeights?.get(cell.row);
     const base = explicitH ?? Math.max(defaultRowH, Math.ceil(fSize * 1.45) + 6);
     const cw = colWidths[cell.col] ?? defaultColW;
-    const lineCount =
-      cell.wrapText || cell.value.includes("\n")
-        ? wrapXlsxCellLines(cell.value, cw, fSize, Boolean(cell.wrapText), Boolean(cell.bold))
-            .length
-        : 1;
+    const text = measureXlsxTextRows(cell, cw);
     // A row stored thinner than the smallest text row is thin on purpose (#2676).
     if (explicitH !== undefined && explicitH < MIN_TEXT_ROW_H) {
       heightByRow.set(cell.row, explicitH);
       continue;
     }
-    const needed = Math.max(base, lineCount * Math.ceil(fSize * 1.32) + 8);
+    const needed = Math.max(base, text.count * Math.ceil(text.size * 1.32) + 8);
     if (needed > (heightByRow.get(cell.row) ?? 0)) heightByRow.set(cell.row, needed);
   }
   return heightByRow;
@@ -285,15 +283,25 @@ export function buildXlsxPageSpans(
     if (rect.w <= 0 || rect.h <= 0) continue;
     const charStart = fullText.length + 1;
     fullText += ` ${cell.value}`;
+    const area = {
+      left: rect.x / layout.width,
+      top: rect.y / layout.height,
+      width: rect.w / layout.width,
+      height: rect.h / layout.height,
+    };
+    registerXlsxCellSearch(
+      area,
+      sheet,
+      layout,
+      source,
+      rect,
+      fontFamily,
+      getCachedConditionalFillMap,
+    );
     spans.push({
       text: cell.value,
       cell: { sheetIndex, row: cell.row, column: cell.col },
-      rect: {
-        left: rect.x / layout.width,
-        top: rect.y / layout.height,
-        width: rect.w / layout.width,
-        height: rect.h / layout.height,
-      },
+      rect: area,
       fontSize: cell.fontSize ?? 12,
       charStart,
       charEnd: fullText.length,

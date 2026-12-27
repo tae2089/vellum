@@ -56,30 +56,11 @@ export function cleanMsgTextWithStats(
   return { text: raw.slice(start, end), truncated, steps };
 }
 
-function isCharsetTokenChar(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 46 || // '.'
-    code === 95 || // '_'
-    code === 45 // '-'
-  );
-}
-
-function extractCharsetFromMetaTag(tagLower: string, tagRaw: string): string | null {
-  const csIdx = tagLower.indexOf("charset=");
-  if (csIdx < 0) return null;
-  let pos = csIdx + 8;
-  while (pos < tagRaw.length) {
-    const c = tagRaw.charCodeAt(pos);
-    if (c === 34 || c === 39 || c <= 32) pos += 1;
-    else break;
-  }
-  const start = pos;
-  while (pos < tagRaw.length && isCharsetTokenChar(tagRaw.charCodeAt(pos))) pos += 1;
-  return pos > start ? tagRaw.slice(start, pos).trim() : null;
-}
+/**
+ * HTML allows whitespace around the attribute's equals sign (#2566). Adjacent quantifiers match
+ * disjoint characters, so this stays linear (#1657).
+ */
+const META_CHARSET_RE = /charset\s*=[\s"']*([\w.-]+)/i;
 
 /** Detects `<meta charset=...>` in strict linear time without regex backtracking (#1657). */
 export function detectMsgHtmlCharset(
@@ -96,10 +77,7 @@ export function detectMsgHtmlCharset(
     if (metaIdx < 0) break;
     const gtIdx = lower.indexOf(">", metaIdx + 5);
     if (gtIdx < 0) break;
-    const found = extractCharsetFromMetaTag(
-      lower.slice(metaIdx + 5, gtIdx),
-      head.slice(metaIdx + 5, gtIdx),
-    );
+    const found = META_CHARSET_RE.exec(head.slice(metaIdx + 5, gtIdx))?.[1];
     if (found) return found;
     pos = gtIdx + 1;
   }

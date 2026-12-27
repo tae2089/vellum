@@ -32,7 +32,7 @@ import type { XlsxSheet } from "./xlsx-types.js";
 
 const cfMapCache = new WeakMap<XlsxSheet, Map<string, XlsxConditionalStyle>>();
 
-function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
+export function getCachedConditionalFillMap(sheet: XlsxSheet): Map<string, XlsxConditionalStyle> {
   const cached = cfMapCache.get(sheet);
   if (cached) return cached;
   const computed = buildConditionalFillMap(sheet);

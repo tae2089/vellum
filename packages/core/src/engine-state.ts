@@ -1,5 +1,6 @@
 import type { RedactionRegion } from "./annotation-types.js";
 import { VellumError } from "./errors.js";
+import { isEncryptedOfficeFile } from "./office-encryption.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -100,6 +101,13 @@ export function findMatchingAdapter(
   const adapter = adapters.find((a) =>
     a.canHandle(resolved.mimeType, resolved.fileName, resolved.bytes),
   );
+  // The HWP adapter claims every OLE2 file; a host adapter that decrypts Office files still wins.
+  if ((!adapter || adapter.id === "hwp-wasm") && isEncryptedOfficeFile(resolved.bytes)) {
+    throw new VellumError(
+      "OFFICE_ENCRYPTED_UNSUPPORTED",
+      "Password-protected Office files are not supported.",
+    );
+  }
   if (!adapter) {
     throw new VellumError(
       "UNSUPPORTED_FORMAT",

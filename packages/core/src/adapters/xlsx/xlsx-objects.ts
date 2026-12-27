@@ -16,16 +16,59 @@ function firstTagOf(xml: string, a: string, b: string) {
   return matchTagBlocks(xml, a)[0] ?? matchTagBlocks(xml, b)[0];
 }
 
-function parseVmlAnchor(
-  text: string,
-): { fromCol: number; fromRow: number; toCol: number; toRow: number } | null {
+type ControlAnchor = Omit<XlsxFormControl, "kind" | "label" | "checked" | "mixed" | "vAlign">;
+type ControlState = Pick<XlsxFormControl, "checked" | "mixed">;
+
+interface CtrlProp extends ControlState {
+  kind: string;
+  name: string;
+  vAlign: string | null;
+}
+
+function toControlVAlign(value: string | null | undefined): XlsxFormControl["vAlign"] {
+  const align = value?.trim().toLowerCase();
+  // One distributed line sits in the middle.
+  if (align === "center" || align === "distributed") return "center";
+  return align === "bottom" ? "bottom" : undefined;
+}
+
+/** Reads `x:Checked`: 0 is cleared, 2 is mixed and anything else is checked. */
+function parseVmlCheckState(clientData: string): ControlState {
+  const tag = firstTagOf(clientData, "x:Checked", "Checked");
+  const value = tag?.body.trim();
+  if (value === "2") return { checked: false, mixed: true };
+  return { checked: value !== undefined && value !== "0" };
+}
+
+/** Reads `x:Anchor`: left column, offset, top row, offset, right column, offset, bottom row, offset. */
+function parseVmlAnchor(text: string): ControlAnchor | null {
   const nums = text.split(",").map((p) => Number.parseInt(p.trim(), 10));
   if (nums.length < 7 || nums.some((n) => !Number.isFinite(n))) return null;
   const fromCol = Math.max(0, nums[0] ?? 0);
   const fromRow = Math.max(0, nums[2] ?? 0);
   const toCol = Math.max(fromCol, nums[4] ?? fromCol);
   const toRow = Math.max(fromRow, nums[6] ?? fromRow);
-  return { fromCol, fromRow, toCol, toRow };
+  const offset = (i: number) => Math.max(0, nums[i] ?? 0);
+  return {
+    fromCol,
+    fromRow,
+    toCol,
+    toRow,
+    fromColOffPx: offset(1),
+    fromRowOffPx: offset(3),
+    toColOffPx: offset(5),
+    toRowOffPx: offset(7),
+  };
+}
+
+/** True when the shape's own VML style sets `visibility:hidden`. */
+function isVmlShapeHidden(header: string): boolean {
+  let visibility = "";
+  for (const declaration of (getXmlAttr(header, "style") ?? "").split(";")) {
+    const [name, value] = declaration.split(":");
+    if (name?.trim().toLowerCase() === "visibility") visibility = value?.trim().toLowerCase() ?? "";
+  }
+  return visibility === "hidden";
 }
 
 function extractVmlControlText(shapeBody: string): string {
@@ -37,9 +80,9 @@ function extractVmlControlText(shapeBody: string): string {
 }
 
 function parseSingleVmlShape(
-  sh: { body: string },
+  sh: { header: string; body: string },
   propIdx: number,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): { control?: XlsxFormControl; consumed: boolean } {
@@ -47,6 +90,8 @@ function parseSingleVmlShape(
   if (!cd) return { consumed: false };
   const objType = (getXmlAttr(cd.header, "ObjectType") ?? "").toLowerCase();
   if (objType === "note") return { consumed: false };
+  // A hidden control still uses up its ctrlProp, so later controls keep their own.
+  if (isVmlShapeHidden(sh.header)) return { consumed: true };
   if (objType !== "checkbox" && objType !== "radio") {
     warnings.push(`Sheet "${sheetName}": unsupported form control "${objType || "unknown"}".`);
     return { consumed: true };
@@ -58,23 +103,26 @@ function parseSingleVmlShape(
     toCol: 2,
     toRow: propIdx,
   };
-  const checkedTag = firstTagOf(cd.body, "x:Checked", "Checked");
-  const vmlChecked = Boolean(checkedTag && checkedTag.body.trim() !== "0");
   const matched = ctrlProps[propIdx];
   return {
     consumed: true,
     control: {
       kind: objType === "radio" ? "radio" : "checkbox",
       label: extractVmlControlText(sh.body) || matched?.name || "",
-      checked: matched ? matched.checked : vmlChecked,
+      ...(matched
+        ? { checked: matched.checked, mixed: matched.mixed }
+        : parseVmlCheckState(cd.body)),
       ...anchor,
+      vAlign: toControlVAlign(
+        matched?.vAlign ?? firstTagOf(cd.body, "x:TextVAlign", "TextVAlign")?.body,
+      ),
     },
   };
 }
 
 function parseVmlControls(
   vmlXml: string,
-  ctrlProps: ReadonlyArray<{ kind: string; checked: boolean; name: string }>,
+  ctrlProps: readonly CtrlProp[],
   sheetName: string,
   warnings: string[],
 ): XlsxFormControl[] {
@@ -94,8 +142,8 @@ async function readCtrlProps(
   sheetXml: string,
   rels: Map<string, string>,
   budget: ZipReadBudget,
-): Promise<Array<{ kind: string; checked: boolean; name: string }>> {
-  const ctrlProps: Array<{ kind: string; checked: boolean; name: string }> = [];
+): Promise<CtrlProp[]> {
+  const ctrlProps: CtrlProp[] = [];
   for (const ctrl of matchTagBlocks(sheetXml, "control")) {
     const rId = getXmlAttr(ctrl.header, "r:id");
     const target = rId ? rels.get(rId)?.toLowerCase() : undefined;
@@ -107,7 +155,9 @@ async function readCtrlProps(
     ctrlProps.push({
       kind,
       checked: checkedAttr === "checked",
+      mixed: checkedAttr === "mixed",
       name: getXmlAttr(ctrl.header, "name") ?? "",
+      vAlign: fp ? getXmlAttr(fp.header, "textVAlign") : null,
     });
   }
   return ctrlProps;
@@ -148,6 +198,8 @@ async function applyWorkbookSheetControls(
           kind: p.kind.toLowerCase() === "radio" ? "radio" : "checkbox",
           label: p.name,
           checked: p.checked,
+          mixed: p.mixed,
+          vAlign: toControlVAlign(p.vAlign),
           fromCol: 0,
           fromRow: i,
           toCol: 2,
@@ -182,6 +234,8 @@ export async function applyWorkbookSheetExtras(
   warnings.push(...formulaResultWarnings(sheet));
 }
 
+const MIXED_FILL = "#94a3b8";
+
 function drawControlGlyph(
   ctx: CanvasRenderingContext2D,
   ctrl: XlsxFormControl,
@@ -194,15 +248,15 @@ function drawControlGlyph(
     ctx.beginPath();
     ctx.arc(x + 6, cy, 5.5, 0, Math.PI * 2);
     ctx.stroke();
-    if (ctrl.checked) {
-      ctx.fillStyle = "#2563eb";
+    if (ctrl.checked || ctrl.mixed) {
+      ctx.fillStyle = ctrl.mixed ? MIXED_FILL : "#2563eb";
       ctx.beginPath();
       ctx.arc(x + 6, cy, 3, 0, Math.PI * 2);
       ctx.fill();
     }
     return;
   }
-  ctx.fillStyle = ctrl.checked ? "#2563eb" : "#ffffff";
+  ctx.fillStyle = ctrl.mixed ? MIXED_FILL : ctrl.checked ? "#2563eb" : "#ffffff";
   ctx.fillRect(x, cy - 5.5, 11, 11);
   ctx.strokeRect(x, cy - 5.5, 11, 11);
   if (!ctrl.checked) return;
@@ -215,6 +269,48 @@ function drawControlGlyph(
   ctx.stroke();
 }
 
+const CONTROL_INSET_X = 6;
+const CONTROL_LINE_H = 16;
+
+/** X of an anchor edge. Offsets run in reading direction and stay inside their column. */
+function controlEdgeX(layout: XlsxGridLayout, col: number, off: number | undefined): number {
+  const last = Math.max(0, layout.colXs.length - 1);
+  const x = layout.colXs[Math.min(col, last)] ?? 42;
+  const w = layout.colWidths[Math.min(col, last)] ?? 0;
+  const within = col > last ? w : Math.min(off ?? w, w);
+  const rtl = layout.colXs.length >= 2 && (layout.colXs[0] ?? 0) > (layout.colXs[1] ?? 0);
+  return rtl ? x + w - within : x + within;
+}
+
+function controlEdgeY(layout: XlsxGridLayout, row: number, off: number | undefined): number {
+  const h = layout.rowHeights[row] ?? 0;
+  return (layout.rowYs[row] ?? 60) + Math.min(off ?? h, h);
+}
+
+/** Left edge and vertical middle of a control's line, or null when this page shows none of it. */
+function placeControl(
+  ctrl: XlsxFormControl,
+  layout: XlsxGridLayout,
+): { x: number; cy: number } | null {
+  if (ctrl.toRow < layout.rowStart || ctrl.fromRow >= layout.rowEnd) return null;
+  const startsHere = ctrl.fromRow >= layout.rowStart;
+  const top = startsHere
+    ? controlEdgeY(layout, ctrl.fromRow - layout.rowStart, ctrl.fromRowOffPx ?? 0)
+    : controlEdgeY(layout, 0, 0);
+  const bottom =
+    ctrl.toRow < layout.rowEnd
+      ? controlEdgeY(layout, ctrl.toRow - layout.rowStart, ctrl.toRowOffPx)
+      : controlEdgeY(layout, layout.rowEnd - layout.rowStart - 1, undefined);
+  if (!startsHere && bottom <= top) return null;
+  const left = Math.min(
+    controlEdgeX(layout, ctrl.fromCol, ctrl.fromColOffPx ?? 0),
+    controlEdgeX(layout, ctrl.toCol, ctrl.toColOffPx),
+  );
+  const slack = Math.max(0, bottom - top - CONTROL_LINE_H);
+  const shift = ctrl.vAlign === "center" ? slack / 2 : ctrl.vAlign === "bottom" ? slack : 0;
+  return { x: left + CONTROL_INSET_X, cy: top + shift + CONTROL_LINE_H / 2 };
+}
+
 /** Draws legacy worksheet form controls (checkboxes & radio buttons) (#1712). */
 export function drawSheetControls(
   ctx: CanvasRenderingContext2D,
@@ -223,9 +319,9 @@ export function drawSheetControls(
   fontStack: string,
 ): void {
   for (const ctrl of sheet.controls ?? []) {
-    if (ctrl.toRow < layout.rowStart || ctrl.fromRow >= layout.rowEnd) continue;
-    const x = (layout.colXs[ctrl.fromCol] ?? 42) + 6;
-    const cy = (layout.rowYs[Math.max(0, ctrl.fromRow - layout.rowStart)] ?? 60) + 12;
+    const place = placeControl(ctrl, layout);
+    if (!place) continue;
+    const { x, cy } = place;
     ctx.save();
     drawControlGlyph(ctx, ctrl, x, cy);
     if (ctrl.label) {

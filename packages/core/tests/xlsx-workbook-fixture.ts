@@ -79,7 +79,11 @@ function rowsXml(rows: NonNullable<FixtureSheet["rows"]>): string {
 }
 
 /** Builds the bytes of a minimal workbook. */
-export function fixtureWorkbookBytes(sheets: FixtureSheet[], definedNames = ""): Uint8Array {
+export function fixtureWorkbookBytes(
+  sheets: FixtureSheet[],
+  definedNames = "",
+  parts: Array<{ name: string; data: string }> = [],
+): Uint8Array {
   const tags = sheets.map(
     (s, i) =>
       `<sheet name="${s.name}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.state ? ` state="${s.state}"` : ""}/>`,
@@ -98,6 +102,7 @@ export function fixtureWorkbookBytes(sheets: FixtureSheet[], definedNames = ""):
       name: `xl/worksheets/sheet${i + 1}.xml`,
       data: `<worksheet ${NS}>${s.cols ?? ""}<sheetData>${s.sheetData ?? rowsXml(s.rows ?? [])}</sheetData>${s.tail ?? ""}</worksheet>`,
     })),
+    ...parts,
   ]);
 }
 
@@ -105,8 +110,9 @@ export function fixtureWorkbookBytes(sheets: FixtureSheet[], definedNames = ""):
 export function parseFixtureWorkbook(
   sheets: FixtureSheet[],
   definedNames = "",
+  parts: Array<{ name: string; data: string }> = [],
 ): Promise<XlsxParsedWorkbook> {
-  return parseXlsxArchive(fixtureWorkbookBytes(sheets, definedNames), "fixture.xlsx");
+  return parseXlsxArchive(fixtureWorkbookBytes(sheets, definedNames, parts), "fixture.xlsx");
 }
 
 export interface PaintOp {

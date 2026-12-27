@@ -1,6 +1,5 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
-import { paintAligned } from "./xlsx-alignment.js";
 import { lookupOrFormatSharedString } from "./xlsx-caps.js";
 import { resolveColorTag } from "./xlsx-colors.js";
 import {
@@ -11,11 +10,10 @@ import {
 } from "./xlsx-cols.js";
 import { formatXlsxNumberWithColor, formatXlsxText, type XlsxParsedStyles } from "./xlsx-format.js";
 import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
-import { resolveContrastingTextColor } from "./xlsx-overlays.js";
 import { stripPhoneticRuns } from "./xlsx-phonetic.js";
 import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxCellRawType, XlsxTextRun } from "./xlsx-types.js";
-import { drawUnderline, parseUnderline } from "./xlsx-underline.js";
+import { parseUnderline } from "./xlsx-underline.js";
 
 /** Decodes OOXML `_xHHHH_` escape sequences and normalizes CRLF/CR to LF (#1459). */
 export function unescapeOoxmlHex(text: string): string {
@@ -100,137 +98,6 @@ export function parseSharedStringRuns(
     if (runs) map.set(idx, runs);
   });
   return map;
-}
-
-function splitRunsIntoLines(runs: readonly XlsxTextRun[]): XlsxTextRun[][] {
-  const lines: XlsxTextRun[][] = [[]];
-  for (const run of runs) {
-    const parts = run.text.split("\n");
-    for (let i = 0; i < parts.length; i++) {
-      if (i > 0) lines.push([]);
-      const seg = parts[i] ?? "";
-      if (seg) lines[lines.length - 1]?.push({ ...run, text: seg });
-    }
-  }
-  return lines;
-}
-
-function buildRunFont(
-  run: XlsxTextRun,
-  cell: XlsxCell,
-  baseBold: boolean,
-  baseFontSize: number,
-  fontStack: string,
-): { font: string; size: number } {
-  const bold = run.bold ?? baseBold;
-  const italic = run.italic ?? Boolean(cell.italic);
-  const size = run.fontSize ?? baseFontSize;
-  return {
-    font: `${italic ? "italic " : ""}${bold ? "700" : "400"} ${size}px ${fontStack}`,
-    size,
-  };
-}
-
-function drawRichRunDecoration(
-  ctx: CanvasRenderingContext2D,
-  run: XlsxTextRun,
-  cell: XlsxCell,
-  x: number,
-  ly: number,
-  w: number,
-  size: number,
-  color: string,
-): void {
-  const underline = run.underline ?? cell.underline;
-  const strike = run.strike ?? Boolean(cell.strike);
-  if (!underline && !strike) return;
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(0.8, size * 0.08);
-  if (underline) {
-    drawUnderline(ctx, x, ly + size * 0.45, w, underline);
-  }
-  if (strike) {
-    ctx.beginPath();
-    ctx.moveTo(x, ly);
-    ctx.lineTo(x + w, ly);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/** Draws rich-text runs with per-segment bold, italic, underline, strike, color, and fontSize (#1594). */
-export function drawRichXlsxCellRuns(
-  ctx: CanvasRenderingContext2D,
-  cell: XlsxCell,
-  runs: readonly XlsxTextRun[],
-  rect: { x: number; y: number; w: number; h: number },
-  clipW: number,
-  align: "left" | "center" | "right",
-  baseFontSize: number,
-  baseColor: string,
-  bgColor: string | undefined,
-  fontStack: string,
-  baseBold: boolean,
-): void {
-  const lines = splitRunsIntoLines(runs);
-  const maxSize = runs.reduce((m, r) => Math.max(m, r.fontSize ?? baseFontSize), baseFontSize);
-  const lineH = Math.ceil(maxSize * 1.32);
-  const startY = rect.y + Math.max(lineH / 2 + 2, (rect.h - lines.length * lineH) / 2 + lineH / 2);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(rect.x + 1, rect.y + 1, Math.max(1, clipW - 2), Math.max(1, rect.h - 2));
-  ctx.clip();
-  ctx.textAlign = "left";
-
-  for (let li = 0; li < lines.length; li++) {
-    const line = lines[li] ?? [];
-    const measured = line.map((run) => {
-      const { font, size } = buildRunFont(run, cell, baseBold, baseFontSize, fontStack);
-      ctx.font = font;
-      const w =
-        typeof ctx.measureText === "function"
-          ? ctx.measureText(run.text).width
-          : run.text.length * size * 0.55;
-      return { run, font, size, w };
-    });
-    const totalW = measured.reduce((s, item) => s + item.w, 0);
-    const x =
-      align === "center"
-        ? rect.x + (rect.w - totalW) / 2
-        : align === "right"
-          ? rect.x + rect.w - 8 - totalW
-          : rect.x + 8;
-    const ly = startY + li * lineH;
-    paintAligned(
-      ctx,
-      cell.specialAlign,
-      measured.map((m) => ({ text: m.run.text, font: m.font, width: m.w })),
-      x,
-      rect.w - 16,
-      (text, pos, index) => {
-        const item = measured[index];
-        const color = item.run.color
-          ? resolveContrastingTextColor(item.run.color, bgColor)
-          : baseColor;
-        ctx.font = item.font;
-        ctx.fillStyle = color;
-        ctx.fillText(text, pos, ly);
-        drawRichRunDecoration(
-          ctx,
-          item.run,
-          cell,
-          pos,
-          ly,
-          text === item.run.text ? item.w : ctx.measureText(text).width,
-          item.size,
-          color,
-        );
-      },
-    );
-  }
-  ctx.restore();
 }
 
 function resolveCellDisplay(
