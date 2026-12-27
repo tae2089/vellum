@@ -20,6 +20,7 @@ export const PPTX_MAX_START_AT = 32_767;
 export const PPTX_MAX_ROMAN_NUM = 3_999;
 export const PPTX_MIN_LEVEL = 0;
 export const PPTX_MAX_LEVEL = 8;
+const PPTX_MAX_ALPHA_REPEAT = 128;
 
 export interface PptxAutoNumStats {
   paragraphs: number;
@@ -170,6 +171,13 @@ function toRoman(num: number): string {
   return out;
 }
 
+/** Past z the letter repeats (aa, bb), as PowerPoint and Word number lists. */
+function toAlpha(num: number): string {
+  const index = Math.max(0, num - 1);
+  const count = Math.min(Math.floor(index / 26) + 1, PPTX_MAX_ALPHA_REPEAT);
+  return String.fromCharCode(97 + (index % 26)).repeat(count);
+}
+
 function wrapAutoNumberSuffix(core: string, type: string): string {
   if (type.includes("ParenBoth")) return `(${core})`;
   if (type.includes("ParenR")) return `${core})`;
@@ -192,13 +200,9 @@ export function formatPptxAutoNumber(num: number, type: string): string {
   }
   if (type.includes("romanLc")) return wrapAutoNumberSuffix(toRoman(safeNum).toLowerCase(), type);
   if (type.includes("romanUc")) return wrapAutoNumberSuffix(toRoman(safeNum), type);
+  if (type.includes("alphaLc")) return wrapAutoNumberSuffix(toAlpha(safeNum), type);
+  if (type.includes("alphaUc")) return wrapAutoNumberSuffix(toAlpha(safeNum).toUpperCase(), type);
   const posIdx = Math.max(0, safeNum - 1);
-  if (type.includes("alphaLc")) {
-    return wrapAutoNumberSuffix(String.fromCharCode(96 + (posIdx % 26) + 1), type);
-  }
-  if (type.includes("alphaUc")) {
-    return wrapAutoNumberSuffix(String.fromCharCode(64 + (posIdx % 26) + 1), type);
-  }
   if (/kor|ganada|hangul/i.test(type)) {
     const ch = HANGUL_GANADA[posIdx % HANGUL_GANADA.length] ?? String(safeNum);
     return wrapAutoNumberSuffix(ch, type);
