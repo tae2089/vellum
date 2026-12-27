@@ -15,7 +15,7 @@ import {
 } from "./pdfium-annot-import.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
-const MAX_IMPORTED_ANNOTATIONS = 5_000;
+export const MAX_IMPORTED_ANNOTATIONS = 5_000;
 const TRACKERS = new Map<number, ImportedPdfAnnotationTracker>();
 
 function buildFallbackAnnotId(pageIndex: number, annotIndex: number): string {
@@ -80,7 +80,7 @@ function readSingleAnnotation(
   };
 }
 
-function readPageAnnotations(
+export function readPageAnnotations(
   pdfium: PdfiumModule,
   page: number,
   pageInfo: PageInfo,

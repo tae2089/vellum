@@ -256,6 +256,7 @@ export interface VellumCoreModule {
   _vellum_rs_store_create(): number;
   _vellum_rs_store_destroy(store: number): void;
   _vellum_rs_store_add_json(store: number, jsonPtr: number): number;
+  _vellum_rs_store_append_pages?(store: number, jsonPtr: number): number;
   _vellum_rs_store_remove(store: number, idPtr: number): number;
   _vellum_rs_store_update_json(store: number, jsonPtr: number): number;
   _vellum_rs_store_clear(store: number): number;

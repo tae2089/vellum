@@ -67,6 +67,7 @@ export const WASM_ABI_SPEC = {
       "_vellum_rs_store_create",
       "_vellum_rs_store_destroy",
       "_vellum_rs_store_add_json",
+      "_vellum_rs_store_append_pages",
       "_vellum_rs_store_remove",
       "_vellum_rs_store_update_json",
       "_vellum_rs_store_clear",
