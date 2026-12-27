@@ -2,11 +2,14 @@ import { components } from "../../packages/viewer-contract/src/index.mjs";
 import { binding } from "./binding.mjs";
 import { renderFiles, syncFiles } from "./files.mjs";
 import { litApi, litEntry, litProperties } from "./lit.mjs";
+import { examples, reference } from "./reference.mjs";
 import { validateContract } from "./validate.mjs";
 import { wrappers } from "./wrappers.mjs";
 
 validateContract();
 const outputs = {
+  "docs/viewer-reference.md": reference(components),
+  "tests/contract/generated/examples.ts": examples(components),
   ...Object.assign({}, ...components.map(wrappers)),
   ...Object.fromEntries(
     components.map((c) => [`packages/ui/src/${c.name.toLowerCase()}.ts`, litEntry(c)]),
