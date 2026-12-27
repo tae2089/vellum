@@ -29,6 +29,7 @@ const FORM_FLAG_READONLY = 1;
 const FORM_FLAG_MULTILINE = 1 << 12;
 const FORM_FLAG_PASSWORD = 1 << 13;
 const FORM_FLAG_COMBO = 1 << 17;
+const FORM_FLAG_EDIT = 1 << 18;
 const FORM_FLAG_MULTISELECT = 1 << 21;
 
 function mapFieldType(rawType: number): FormFieldType {
@@ -99,6 +100,11 @@ function normalizeAnnotRect(
   );
 }
 
+function choiceKind(flags: number): FormField["choiceKind"] {
+  if (!(flags & FORM_FLAG_COMBO)) return "list";
+  return flags & FORM_FLAG_EDIT ? "editableCombo" : "combo";
+}
+
 function readChoiceDetails(
   pdfium: PdfiumModule,
   formHandle: number,
@@ -122,7 +128,7 @@ function readChoiceDetails(
         : []
     : undefined;
   return {
-    choiceKind: (flags & FORM_FLAG_COMBO) !== 0 ? ("combo" as const) : ("list" as const),
+    choiceKind: choiceKind(flags),
     options,
     optionItems,
     multiSelect,

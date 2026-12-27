@@ -229,6 +229,31 @@ function renderSelectControl(
     field.value === ""
       ? items.find((item) => item.value === "")
       : items.find((item) => item.value === field.value || item.label === field.value);
+  if (field.choiceKind === "editableCombo") {
+    const id = `choices-${field.pageIndex}-${field.annotIndex}`;
+    const displayed = matchedItem?.label ?? field.value;
+    return html`
+      <input
+        class="form-field-input"
+        data-field-name=${field.name}
+        data-annot-index=${field.annotIndex}
+        .value=${displayed}
+        list=${id}
+        ?disabled=${disabled}
+        aria-label=${fieldAriaLabel(field, copy.selectField, false, copy)}
+        ${style}
+        @change=${(e: Event) => {
+          const el = e.target as HTMLInputElement;
+          if (!canCommit(el) || el.value === displayed) return;
+          const selected = items.find((item) => item.label === el.value);
+          onChange(field.pageIndex, field.annotIndex, selected?.value ?? el.value);
+        }}
+      />
+      <datalist id=${id}>
+        ${items.map((item) => html`<option value=${item.label}></option>`)}
+      </datalist>
+    `;
+  }
   const hasEmptyOption = items.some((item) => item.value === "");
   const needsPlaceholder = !matchedItem && !hasEmptyOption;
   const selectedValue = matchedItem ? matchedItem.value : "";
