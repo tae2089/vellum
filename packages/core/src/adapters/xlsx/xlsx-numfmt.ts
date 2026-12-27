@@ -2,7 +2,9 @@ import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
+import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
 import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
+import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
   extractSectionAffixText,
   pickFormatSection,
@@ -149,6 +151,7 @@ function readGeneralToken(
   section: string,
   i: number,
   absText: string,
+  generalText: string,
 ): { text: string; next: number } {
   const ch = section[i] ?? "";
   if (ch === "[") {
@@ -166,65 +169,32 @@ function readGeneralToken(
   }
   if (ch === "\\") return { text: section[i + 1] ?? "", next: i + 2 };
   if (ch === "_" || ch === "*") return { text: "", next: i + 2 };
-  if (/^general\b/i.test(section.slice(i))) return { text: absText, next: i + 7 };
+  if (/^general\b/i.test(section.slice(i))) return { text: generalText, next: i + 7 };
   if (ch === "@") return { text: absText, next: i + 1 };
   return { text: ch, next: i + 1 };
 }
 
-function formatGeneralOrAtSection(section: string, absText: string, leadingSign: string): string {
+function formatGeneralOrAtSection(
+  section: string,
+  absText: string,
+  leadingSign: string,
+  generalText = absText,
+): string {
   const parts: string[] = [];
   let i = 0;
   while (i < section.length) {
-    const step = readGeneralToken(section, i, absText);
+    const step = readGeneralToken(section, i, absText, generalText);
     parts.push(step.text);
     i = step.next;
   }
   return `${leadingSign}${parts.join("")}`;
 }
 
-function expandPlainDecimal(absVal: number): { intDigits: string; fracDigits: string } {
-  const raw = absVal
-    .toPrecision(15)
-    .replace(/(\.\d*?)0+(?=[eE]|$)/, "$1")
-    .replace(/\.(?=[eE]|$)/, "");
-  const expMatch = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(raw);
-  if (!expMatch) {
-    const [intPart = "0", fracPart = ""] = raw.split(".");
-    return { intDigits: intPart, fracDigits: fracPart };
-  }
-  const digits = `${expMatch[1] ?? "0"}${expMatch[2] ?? ""}`;
-  const shift = (expMatch[1] ?? "0").length + Number.parseInt(expMatch[3] ?? "0", 10);
-  if (shift <= 0) {
-    return { intDigits: "0", fracDigits: `${"0".repeat(-shift)}${digits}` };
-  }
-  if (shift >= digits.length) {
-    return { intDigits: `${digits}${"0".repeat(shift - digits.length)}`, fracDigits: "" };
-  }
-  return { intDigits: digits.slice(0, shift), fracDigits: digits.slice(shift) };
-}
-
-function roundDecimalHalfUp(absVal: number, maxDecimals: number): [string, string] {
-  if (absVal === 0) return ["0", maxDecimals > 0 ? "0".repeat(maxDecimals) : ""];
-  const { intDigits, fracDigits } = expandPlainDecimal(absVal);
-  const paddedFrac = fracDigits.padEnd(maxDecimals + 1, "0");
-  const all = (intDigits + paddedFrac.slice(0, maxDecimals)).split("");
-  const roundDigit = Number(paddedFrac[maxDecimals] ?? "0");
-  if (roundDigit >= 5) {
-    let carry = 1;
-    for (let i = all.length - 1; i >= 0 && carry > 0; i--) {
-      const sum = Number(all[i] ?? "0") + carry;
-      all[i] = String(sum % 10);
-      carry = sum >= 10 ? 1 : 0;
-    }
-    if (carry > 0) all.unshift("1");
-  }
-  const splitIdx = all.length - maxDecimals;
-  const outInt =
-    all
-      .slice(0, splitIdx)
-      .join("")
-      .replace(/^0+(?=\d)/, "") || "0";
-  return [outInt, maxDecimals > 0 ? all.slice(splitIdx).join("") : ""];
+function formatNumberAsGeneral(section: string, absVal: number, leadingSign: string): string {
+  const full = generalNumber(absVal);
+  // Ideographic digits cannot spell an exponent, so `[DBNum1]` keeps every digit.
+  const general = /\[DBNum1\]/i.test(section) ? full : formatGeneralNumber(absVal);
+  return formatGeneralOrAtSection(section, full, leadingSign, general);
 }
 
 function formatWithCommasAndZeros(
@@ -235,7 +205,8 @@ function formatWithCommasAndZeros(
   minIntZeros: number,
 ): string {
   const [rawInt, rawFrac] = roundDecimalHalfUp(absVal, maxDecimals);
-  const paddedInt = rawInt.length < minIntZeros ? rawInt.padStart(minIntZeros, "0") : rawInt;
+  // `#` and `?` show no digit for an integer part of zero, so `#.##` turns 0.47 into `.47`.
+  const paddedInt = rawInt === "0" && minIntZeros === 0 ? "" : rawInt.padStart(minIntZeros, "0");
   const intOut = useCommas ? paddedInt.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : paddedInt;
   if (maxDecimals === 0 || rawFrac === "") return intOut;
   let fracPart = rawFrac;
@@ -257,7 +228,7 @@ function formatNumericBody(
   if (/E[+-]0/i.test(stripped)) {
     return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
   }
-  const maskResult = tryFormatDigitMask(absVal, section, leadingSign);
+  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, leadingSign);
   if (maskResult !== null) return maskResult;
 
   const fracAffixes = extractFractionAffixes(section);
@@ -273,20 +244,9 @@ function formatNumericBody(
   }
   const useCommas = stripped.replace(/,+$/, "").includes(",");
   const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
-  if (stripped.includes("%")) {
-    const pctBody = formatWithCommasAndZeros(
-      absVal * 100,
-      maxDigits,
-      minZeros,
-      useCommas,
-      countMinIntegerZeros(stripped),
-    );
-    return `${leadingSign}${prefix}${pctBody}%${cleanSuffix.replace(/^%/, "")}`;
-  }
-  const scaled = scaleCommas > 0 ? absVal / 1000 ** scaleCommas : absVal;
-  if (scaled === 0 && !stripped.includes("0")) {
-    return `${leadingSign}${prefix}${cleanSuffix}`;
-  }
+  // Each `%` scales by 100; the sign itself is a literal kept in place by the affixes.
+  const percentScale = 100 ** (stripped.split("%").length - 1);
+  const scaled = (absVal * percentScale) / 1000 ** scaleCommas;
   const body = formatWithCommasAndZeros(
     scaled,
     maxDigits,
@@ -312,7 +272,7 @@ export function formatXlsxNumberWithColor(
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return { text: rawValue };
   const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
-  if (!code || numFmtId === undefined) return { text: generalNumber(num) };
+  if (!code || numFmtId === undefined) return { text: formatGeneralNumber(num) };
 
   const { section: mask, negativeHandledBySection } = pickFormatSection(
     splitFormatSections(code),
@@ -323,15 +283,16 @@ export function formatXlsxNumberWithColor(
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
+    const serial = date1904 && negativeHandledBySection ? Math.abs(num) : num;
     return {
-      text: dbNumber(section, formatExcelDate(num, section, date1904)),
+      text: dbNumber(section, formatExcelDate(serial, section, date1904)),
       ...(color ? { color } : {}),
     };
   }
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
     ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatGeneralOrAtSection(section, generalNumber(Math.abs(num)), leadingSign)
+      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign)
       : extractSectionAffixText(section)
     : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
   return { text: dbNumber(section, text), ...(color ? { color } : {}) };
