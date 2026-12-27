@@ -1,4 +1,5 @@
 import type { VellumErrorCode } from "./errors.js";
+import { type EditUiMessages, editsEnUi, editsKoUi } from "./i18n-edits.js";
 import { enMessages as baseEnMessages } from "./i18n-en.js";
 import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
 import {
@@ -19,11 +20,23 @@ export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
 export type { MeasurementUiMessages } from "./i18n-measurement.js";
 export const enMessages: VellumMessages = {
   ...baseEnMessages,
-  ui: { ...baseEnMessages.ui, ...hwpEncryptionEnUi, ...measurementEnUi, ...mergeEnUi },
+  ui: {
+    ...baseEnMessages.ui,
+    ...hwpEncryptionEnUi,
+    ...measurementEnUi,
+    ...mergeEnUi,
+    ...editsEnUi,
+  },
 };
 export const koMessages: VellumMessages = {
   ...baseKoMessages,
-  ui: { ...baseKoMessages.ui, ...hwpEncryptionKoUi, ...measurementKoUi, ...mergeKoUi },
+  ui: {
+    ...baseKoMessages.ui,
+    ...hwpEncryptionKoUi,
+    ...measurementKoUi,
+    ...mergeKoUi,
+    ...editsKoUi,
+  },
 };
 
 export type VellumLocale = "ko" | "en";
@@ -33,7 +46,8 @@ export interface VellumUiMessages
     SignerWorkflowUiMessages,
     HwpEncryptionUiMessages,
     MeasurementUiMessages,
-    MergeUiMessages {
+    MergeUiMessages,
+    EditUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
   hwpItalic?: string;

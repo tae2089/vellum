@@ -5,7 +5,8 @@ import type { WorkspaceProblem } from "../controllers/workspace-tab-snapshot.js"
 
 export interface WorkspaceNotice {
   tabId: string;
-  reason: WorkspaceProblem;
+  /** "kept-copy" is information, not a failure: both versions still exist (#2641). */
+  reason: WorkspaceProblem | "kept-copy";
 }
 
 function message(locale: VellumLocale, reason: WorkspaceProblem): string {
@@ -40,11 +41,13 @@ export function renderWorkspaceNotice(
   dismiss: () => void,
 ) {
   if (!title) return nothing;
+  const { reason } = notice;
+  const ui = getMessages(locale).ui;
   return html`
-    <div class="workspace-notice" role="alert" data-reason=${notice.reason}>
+    <div class="workspace-notice" role=${reason === "kept-copy" ? "status" : "alert"} data-reason=${reason}>
       <strong>${title}</strong>
-      <span>${message(locale, notice.reason)}</span>
-      <button class="ws-btn" type="button" @click=${dismiss} aria-label=${getMessages(locale).ui.close}>×</button>
+      <span>${reason === "kept-copy" ? ui.workspaceCopyKept : message(locale, reason)}</span>
+      <button class="ws-btn" type="button" @click=${dismiss} aria-label=${ui.close}>×</button>
     </div>
   `;
 }

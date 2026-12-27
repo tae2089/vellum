@@ -16,7 +16,6 @@ import { WorkspaceApi } from "../generated/workspace-api.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
-
 import type { ViewerOptionsElement } from "./viewer-options.js";
 import {
   renderWorkspaceNotice,
@@ -140,6 +139,7 @@ export class VellumWorkspaceElement extends WorkspaceApi {
       const title = `${this.getDisplayTitle(tab)} (${getMessages(this.locale).ui.workspaceSecondaryEdits})`;
       const copy = this.ws.addCopy(title);
       this.tabSources.set(copy.id, snapshot);
+      this.notices = [...this.notices, { tabId: copy.id, reason: "kept-copy" }];
       this.requestUpdate();
     },
   );
