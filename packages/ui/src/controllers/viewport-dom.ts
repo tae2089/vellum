@@ -1,10 +1,14 @@
 import { focusedElement } from "./a11y-controller.js";
 
+export function pageSlotScrollTop(slot: HTMLElement): number {
+  return Math.max(0, slot.offsetTop - 24);
+}
+
 export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
   const viewport = root.querySelector<HTMLElement>(".viewport");
   const slot = root.querySelector<HTMLElement>(`.page-slot[data-page="${pageNumber - 1}"]`);
   if (viewport && slot) {
-    const targetTop = Math.max(0, slot.offsetTop - 24);
+    const targetTop = pageSlotScrollTop(slot);
     const distance = Math.abs(targetTop - viewport.scrollTop);
     const farThreshold = Math.max(1200, viewport.clientHeight * 2);
     const options: ScrollToOptions = {
