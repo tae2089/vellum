@@ -1,21 +1,20 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
-import type {
-  LayoutCell,
-  LayoutChart,
-  LayoutImage,
-  LayoutLine,
-  LayoutShape,
-} from "./docx-layout.js";
+import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
-import { buildFloatTableRect, type FloatTableRect } from "./docx-table-float.js";
-import type {
-  DocxCellMediaBlock,
-  DocxParagraph,
-  DocxTable,
-  DocxTableBorders,
-  DocxTextDirection,
-} from "./docx-types.js";
+import {
+  emitRepeatedHeaderRows,
+  emitSplitRow,
+  emitWholeRow,
+  type PendingCell,
+  type PendingRow,
+  type PositionedCellMedia,
+  type TableLayoutCallbacks,
+} from "./docx-table-emit.js";
+import { buildFloatTableRect } from "./docx-table-float.js";
+import type { DocxTable } from "./docx-types.js";
+
+export type { TableLayoutCallbacks } from "./docx-table-emit.js";
 
 function computeColWidths(table: DocxTable, contentWidth: number): number[] {
   const totalCols = Math.max(
@@ -37,205 +36,6 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
     return table.colWidths.map((w) => w * scale);
   }
   return Array.from({ length: totalCols }, () => contentWidth / totalCols);
-}
-
-interface PositionedCellMedia {
-  block: DocxCellMediaBlock;
-  relX: number;
-  relY: number;
-  width: number;
-  height: number;
-}
-
-interface PendingCell {
-  colStart: number;
-  colSpan: number;
-  startX: number;
-  spanW: number;
-  shading?: string;
-  borderColor?: string;
-  borderSizePt?: number;
-  borders?: DocxTableBorders;
-  textDirection?: DocxTextDirection;
-  vMerge?: "restart" | "continue";
-  lines: LayoutLine[];
-  media: PositionedCellMedia[];
-  height: number;
-}
-
-interface PendingRow {
-  rowHeight: number;
-  cells: PendingCell[];
-}
-
-export interface TableLayoutCallbacks {
-  startX: number;
-  getStartX?: () => number;
-  contentWidth: number;
-  marginTop: number;
-  bottomLimit: number;
-  getY: () => number;
-  setY: (y: number) => void;
-  newPage: () => void;
-  pushCell: (cell: LayoutCell) => void;
-  pushImage?: (img: LayoutImage) => void;
-  pushShape?: (shape: LayoutShape) => void;
-  pushChart?: (chart: LayoutChart) => void;
-  recordLines: (lines: LayoutLine[]) => void;
-  layoutParagraph: (
-    para: DocxParagraph,
-    x: number,
-    y: number,
-    maxWidth: number,
-  ) => { lines: LayoutLine[]; totalHeight: number };
-}
-
-function buildLayoutCell(
-  c: PendingCell,
-  y: number,
-  height: number,
-  colShift: number,
-  lines: LayoutLine[],
-  floatRect?: FloatTableRect,
-): LayoutCell {
-  return {
-    x: c.startX + colShift,
-    y,
-    width: c.spanW,
-    height,
-    shading: c.shading,
-    ...(c.borderColor ? { borderColor: c.borderColor } : {}),
-    ...(c.borderSizePt !== undefined ? { borderSizePt: c.borderSizePt } : {}),
-    ...(c.borders !== undefined ? { borders: c.borders } : {}),
-    ...(c.textDirection ? { textDirection: c.textDirection } : {}),
-    ...(floatRect ? { floatRect } : {}),
-    lines,
-  };
-}
-
-function emitCellMedia(
-  items: PositionedCellMedia[],
-  pageY: number,
-  colShift: number,
-  cb: TableLayoutCallbacks,
-): void {
-  for (const m of items) {
-    const x = m.relX + colShift;
-    const y = pageY + m.relY;
-    if (m.block.kind === "image") {
-      cb.pushImage?.({ mediaPath: m.block.mediaPath, x, y, width: m.width, height: m.height });
-    } else if (m.block.kind === "shape") {
-      cb.pushShape?.({
-        shapeType: m.block.shapeType,
-        x,
-        y,
-        width: m.width,
-        height: m.height,
-        ...(m.block.fill ? { fill: m.block.fill } : {}),
-        ...(m.block.stroke ? { stroke: m.block.stroke } : {}),
-        ...(m.block.text ? { text: m.block.text } : {}),
-      });
-    } else if (m.block.kind === "chart") {
-      cb.pushChart?.({ chart: m.block.chart, x, y, width: m.width, height: m.height });
-    }
-  }
-}
-
-function emitWholeRow(
-  row: PendingRow,
-  cb: TableLayoutCallbacks,
-  activeVMerge: Map<number, LayoutCell>,
-  fixedY?: number,
-  fixedShift?: number,
-  floatRect?: FloatTableRect,
-): void {
-  if (
-    fixedY === undefined &&
-    cb.getY() + row.rowHeight > cb.bottomLimit &&
-    cb.getY() > cb.marginTop
-  ) {
-    cb.newPage();
-    activeVMerge.clear();
-  }
-  const y = fixedY ?? cb.getY();
-  const colShift = fixedShift ?? (cb.getStartX?.() ?? cb.startX) - cb.startX;
-  for (const c of row.cells) {
-    if (c.vMerge === "continue") {
-      const owner = activeVMerge.get(c.colStart);
-      if (owner) owner.height += row.rowHeight;
-      continue;
-    }
-    const positionedLines = c.lines.map((l) => ({ ...l, x: l.x + colShift, y: y + l.y }));
-    const layoutCell = buildLayoutCell(c, y, row.rowHeight, colShift, positionedLines, floatRect);
-    cb.pushCell(layoutCell);
-    cb.recordLines(positionedLines);
-    emitCellMedia(c.media, y, colShift, cb);
-    if (c.vMerge === "restart") activeVMerge.set(c.colStart, layoutCell);
-    else activeVMerge.delete(c.colStart);
-  }
-  if (fixedY === undefined) cb.setY(y + row.rowHeight);
-}
-
-function emitSplitRowSlice(
-  row: PendingRow,
-  slices: LayoutLine[][],
-  y: number,
-  colShift: number,
-  sliceH: number,
-  isFirstSlice: boolean,
-  cb: TableLayoutCallbacks,
-): void {
-  for (let i = 0; i < row.cells.length; i++) {
-    const c = row.cells[i];
-    if (!c || c.vMerge === "continue") continue;
-    const sliceLines = slices[i] ?? [];
-    cb.pushCell(buildLayoutCell(c, y, sliceH, colShift, sliceLines));
-    cb.recordLines(sliceLines);
-    if (isFirstSlice && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
-  }
-}
-
-function emitSplitRow(
-  row: PendingRow,
-  cb: TableLayoutCallbacks,
-  cellPad: number,
-  activeVMerge: Map<number, LayoutCell>,
-): void {
-  activeVMerge.clear();
-  const offsets = row.cells.map(() => 0);
-  let consumedY = 0;
-  const hasMore = (): boolean =>
-    row.cells.some((c, i) => c.vMerge !== "continue" && (offsets[i] ?? 0) < c.lines.length);
-
-  while (hasMore()) {
-    if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) cb.newPage();
-    const y = cb.getY();
-    const availH = Math.max(22, cb.bottomLimit - y);
-    const colShift = (cb.getStartX?.() ?? cb.startX) - cb.startX;
-    let maxBottom = 0;
-    const slices: LayoutLine[][] = row.cells.map((c, i) => {
-      if (c.vMerge === "continue") return [];
-      const slice: LayoutLine[] = [];
-      let idx = offsets[i] ?? 0;
-      while (idx < c.lines.length) {
-        const line = c.lines[idx];
-        if (!line) break;
-        const relBottom = line.y - consumedY + line.height;
-        if (relBottom > availH - cellPad && slice.length > 0) break;
-        slice.push({ ...line, x: line.x + colShift, y: y + (line.y - consumedY) });
-        maxBottom = Math.max(maxBottom, relBottom);
-        idx += 1;
-      }
-      offsets[i] = idx;
-      return slice;
-    });
-    const more = hasMore();
-    const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    emitSplitRowSlice(row, slices, y, colShift, sliceH, consumedY === 0, cb);
-    cb.setY(y + sliceH);
-    consumedY += sliceH;
-    if (more) cb.newPage();
-  }
 }
 
 function resolveCellInnerWidth(
@@ -333,6 +133,44 @@ function resolveTableOriginX(
   return cb.startX + (table.indentPt ?? 0);
 }
 
+function layoutFlowingTableRows(
+  rows: PendingRow[],
+  rawHeaderCount: number,
+  cellPad: number,
+  cb: TableLayoutCallbacks,
+  activeVMerge: Map<number, LayoutCell>,
+): void {
+  const maxPageH = Math.max(22, cb.bottomLimit - cb.marginTop);
+  const headerCount = rawHeaderCount > 0 && rawHeaderCount < rows.length ? rawHeaderCount : 0;
+  const headerRows = headerCount > 0 ? rows.slice(0, headerCount) : [];
+  const headerBlockH = headerRows.reduce((s, r) => s + r.rowHeight, 0);
+  const canRepeat = headerRows.length > 0 && headerBlockH > 0 && headerBlockH + 22 <= maxPageH;
+  const firstBodyH = rows[headerCount]?.rowHeight ?? 0;
+  if (
+    headerCount > 0 &&
+    headerBlockH + firstBodyH <= maxPageH &&
+    cb.getY() > cb.marginTop &&
+    cb.getY() + headerBlockH + firstBodyH > cb.bottomLimit
+  ) {
+    cb.newPage();
+  }
+  const onPageBreak = (): void => {
+    cb.newPage();
+    activeVMerge.clear();
+    if (canRepeat) emitRepeatedHeaderRows(headerRows, cb);
+  };
+  const bodyMaxH = canRepeat ? maxPageH - headerBlockH : maxPageH;
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const row = rows[rIdx];
+    if (!row) continue;
+    const breakCb = rIdx >= headerCount ? onPageBreak : undefined;
+    const limitH = rIdx >= headerCount ? bodyMaxH : maxPageH;
+    if (row.rowHeight > limitH) emitSplitRow(row, cb, cellPad, activeVMerge, breakCb);
+    else emitWholeRow(row, cb, activeVMerge, { onPageBreak: breakCb });
+  }
+  cb.setY(cb.getY() + 8);
+}
+
 export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): void {
   const colWidths = computeColWidths(table, cb.contentWidth);
   const tableWidth = colWidths.reduce((s, w) => s + w, 0);
@@ -364,19 +202,11 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
     const floatRect = buildFloatTableRect(baseStartX, originY, tableWidth, totalH, f);
     let cy = originY;
     for (const row of rows) {
-      emitWholeRow(row, cb, activeVMerge, cy, 0, floatRect);
+      emitWholeRow(row, cb, activeVMerge, { fixedY: cy, fixedShift: 0, floatRect });
       cy += row.rowHeight;
     }
     return;
   }
 
-  const maxPageH = Math.max(22, cb.bottomLimit - cb.marginTop);
-  for (const row of rows) {
-    if (row.rowHeight > maxPageH) {
-      emitSplitRow(row, cb, cellPad, activeVMerge);
-    } else {
-      emitWholeRow(row, cb, activeVMerge);
-    }
-  }
-  cb.setY(cb.getY() + 8);
+  layoutFlowingTableRows(rows, table.headerRowCount ?? 0, cellPad, cb, activeVMerge);
 }
