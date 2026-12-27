@@ -17,7 +17,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { bindDocumentSelection } from "./document-selection.js";
-import { formatLoadErrorNotice, type LoadFailure } from "./load-failure.js";
+import { describeLoadError, type LoadFailure } from "./load-failure.js";
 import type { SearchController } from "./search-controller.js";
 import type { UiCustomizationRegistry } from "./ui-customization.js";
 import {
@@ -47,6 +47,7 @@ export interface ViewerRenderSnapshot {
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice: string | null;
+  loadErrorTitle: string;
   clearLoadError: () => void;
   replyDrafts: Map<string, string>;
   warningsExpanded: boolean;
@@ -90,7 +91,7 @@ export function buildViewerSnapshotFromElement(
     encryptError: key && key !== "encryptSaveSuccess" ? ui[key] : "",
     passwordModalOpen: v.passwordModalOpen as boolean,
     passwordError: v.passwordError as string,
-    loadErrorNotice: formatLoadErrorNotice(locale, v.loadFailure as LoadFailure | null),
+    ...describeLoadError(locale, v.loadFailure as LoadFailure | null),
     clearLoadError: () => {
       v.loadFailure = null;
       deps.requestUpdate();
@@ -202,6 +203,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       passwordModalOpen: s.passwordModalOpen,
       passwordError: s.passwordError,
       loadErrorNotice: s.loadErrorNotice,
+      loadErrorTitle: s.loadErrorTitle,
       replyDrafts: s.replyDrafts,
       onDismissLoadError: s.clearLoadError,
       onReplyDraftChange: (parentId: string, value: string) => {

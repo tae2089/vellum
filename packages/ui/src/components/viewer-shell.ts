@@ -60,6 +60,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState 
   passwordModalOpen: boolean;
   passwordError: string;
   loadErrorNotice?: string | null;
+  loadErrorTitle?: string;
   renderInterruption?: string;
   onDismissLoadError?: () => void;
   replyDrafts?: ReadonlyMap<string, string>;
