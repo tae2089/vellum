@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parsePictureStyle, pictureLinkBounds } from "../src/adapters/xlsx/xlsx-picture.js";
+import { parsePictureStyle, pictureLinkBounds } from "../src/adapters/office-picture.js";
 
 it("uses a rotated picture's bounding box as its hyperlink area", () => {
   const style = parsePictureStyle(

@@ -109,7 +109,7 @@ function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
   const x = img.floating
     ? columnLeft(st) + st.columnWidth - drawW
     : columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, drawW);
-  st.current.images.push({ mediaPath: img.mediaPath, x, y: st.y, width: drawW, height: drawH });
+  st.current.images.push({ ...img, x, y: st.y, width: drawW, height: drawH });
   if (img.floating) {
     st.floatBottomY = st.y + drawH + 6;
     st.floatReserveWidth = drawW + 10;

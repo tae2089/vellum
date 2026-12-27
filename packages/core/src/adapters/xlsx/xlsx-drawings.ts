@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { XLSX_MAX_ANCHOR_EMPTY_PAGES, XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
+import { parsePictureStyle } from "../office-picture.js";
 import { normalizeArgb } from "./xlsx-colors.js";
-import { parsePictureStyle } from "./xlsx-picture.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 const EMU_PER_PX = 9525;

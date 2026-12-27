@@ -95,6 +95,8 @@ function hasMultiParagraphDocxCell(tableSlice: string): boolean {
  * multi-paragraph/nested tables, or styled runs/paragraphs when `hasStyles` is true).
  */
 export function hasUnsupportedDocxWasmFeatures(bodyXml: string, hasStyles = false): boolean {
+  if (bodyXml.includes("<pic:pic") && /<a:(?:xfrm|ln|srcRect|grayscl|alphaModFix)\b/.test(bodyXml))
+    return true;
   if (DOCX_UNSUPPORTED_FEATURE_RE.test(bodyXml)) return true;
   if (DOCX_UNSUPPORTED_ATTR_RE.test(bodyXml)) return true;
   if (hasRichDocxTableContent(bodyXml)) return true;

@@ -2,10 +2,10 @@ import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
+import { type PictureStyle, paintPicture, pictureLinkBounds } from "../office-picture.js";
 import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { getPptxSpanMeasurer } from "../pptx/pptx-text-render.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
-import { type PictureStyle, paintPicture, pictureLinkBounds } from "./xlsx-picture.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxSheet } from "./xlsx-types.js";
 

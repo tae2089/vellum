@@ -1,4 +1,5 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PictureStyle } from "../office-picture.js";
 
 export type DocxAlign = "left" | "center" | "right" | "justify";
 
@@ -148,6 +149,7 @@ export interface DocxTable {
 }
 
 export interface DocxImageBlock {
+  pictureStyle?: PictureStyle;
   kind: "image";
   mediaPath: string;
   widthPt: number;

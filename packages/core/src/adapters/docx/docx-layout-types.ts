@@ -1,5 +1,6 @@
 import type { OutlineItem, PageLink, TextSpan } from "../../types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PictureStyle } from "../office-picture.js";
 import type {
   DocxAlign,
   DocxPageSetup,
@@ -42,6 +43,7 @@ export interface LayoutCell {
 }
 
 export interface LayoutImage {
+  pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;
   y: number;

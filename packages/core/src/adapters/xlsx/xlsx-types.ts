@@ -1,5 +1,5 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
-import type { PictureStyle } from "./xlsx-picture.js";
+import type { PictureStyle } from "../office-picture.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
