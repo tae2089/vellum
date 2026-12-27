@@ -222,7 +222,7 @@ function parseTableCellMeta(
   rels?: ReadonlyMap<string, string>,
 ): PptxRichTableCell {
   const palette = theme ?? FALLBACK_THEME;
-  const content = parsePptxTableCellParagraphs(body, palette);
+  const content = parsePptxTableCellParagraphs(body, palette, rels);
   const tcPrBlock = matchTagBlocks(body, "a:tcPr")[0];
   const tcPr = tcPrBlock?.body ?? "";
   const insets = parsePptxTableCellMargins(tcPrBlock?.header ?? "");

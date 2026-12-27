@@ -1,4 +1,5 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
+import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
 
 export interface PptxTabStop {
@@ -93,7 +94,7 @@ export interface PptxCustomGeom {
   warning?: string;
 }
 
-export interface PptxTextBox {
+export interface PptxTextBox extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;
@@ -138,7 +139,7 @@ export interface PptxConnector {
   adjustments?: Record<string, number>;
 }
 
-export interface PptxImage {
+export interface PptxImage extends PptxResolvedLink {
   x: number;
   y: number;
   width: number;
