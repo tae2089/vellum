@@ -1,5 +1,10 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 
+export interface PptxTabStop {
+  posPt: number;
+  align: "l" | "ctr" | "r" | "dec";
+}
+
 export interface PptxRun {
   text: string;
   fontSize: number;
@@ -9,6 +14,10 @@ export interface PptxRun {
   strike?: boolean;
   baseline?: number;
   highlightColor?: string;
+  fontFamily?: string;
+  eastAsiaFont?: string;
+  csFont?: string;
+  letterSpacingPt?: number;
   color: string;
   hyperlink?: string;
   destSlidePath?: string;
@@ -29,6 +38,9 @@ export interface PptxParagraph {
   lineSpacingPts?: number;
   spaceBefore?: number;
   spaceAfter?: number;
+  tabStops?: PptxTabStop[];
+  defTabSz?: number;
+  warning?: string;
 }
 
 export interface PptxBoxInsets {

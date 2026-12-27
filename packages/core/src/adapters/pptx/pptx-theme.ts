@@ -7,7 +7,16 @@ import {
   resolvePresetColor,
   resolveScrgbColor,
 } from "./pptx-color-utils.js";
+import {
+  getThemeFontScheme,
+  type PptxFontScheme,
+  type PptxThemeFontGroup,
+  parsePptxFontScheme,
+  setThemeFontScheme,
+} from "./pptx-font-utils.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
+
+export { getThemeFontScheme, type PptxFontScheme, type PptxThemeFontGroup };
 
 export type PptxThemeColors = Map<string, string>;
 
@@ -133,6 +142,7 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
     }
   }
   parseColorMap(masterXml, theme);
+  setThemeFontScheme(theme, parsePptxFontScheme(themeXml));
   return theme;
 }
 

@@ -1,14 +1,19 @@
 import {
   type CategoryLabelLayout,
-  computeAxisRange,
   drawHorizontalAxes,
   drawVerticalAxes,
   isHorizontalBar,
-  isStackedGrouping,
   type PlotRect,
   planCategoryLabelLayout,
   type ValueRange,
 } from "./office-chart-axes.js";
+import {
+  type ChartBounds,
+  computeChartPlotRect,
+  computeChartSidePadding,
+  resolveChartCartesianPlan,
+  resolveUnsupportedChartLabel,
+} from "./office-chart-geometry.js";
 import { drawChartLegend, resolveLegendItems, shouldShowLegend } from "./office-chart-legend.js";
 import type { OoxmlChart } from "./office-chart-parser.js";
 import {
@@ -26,90 +31,41 @@ function drawUnsupportedChart(
   ctx.fillStyle = "#64748b";
   ctx.font = "500 11px system-ui, sans-serif";
   ctx.textAlign = "center";
-  const label =
-    chart.unsupportedType === "limitExceeded"
-      ? "Chart skipped (data limit exceeded)"
-      : chart.unsupportedType
-        ? `Unsupported chart (${chart.unsupportedType})`
-        : "Unsupported chart";
-  ctx.fillText(label, plot.x + plot.w / 2, plot.y + plot.h / 2);
+  ctx.fillText(resolveUnsupportedChartLabel(chart), plot.x + plot.w / 2, plot.y + plot.h / 2);
   ctx.textAlign = "left";
-}
-
-function computeSidePadding(
-  chart: OoxmlChart,
-  isBoxedPlot: boolean,
-  horizontal: boolean,
-  hasSecondary: boolean,
-): { padLeft: number; padRight: number } {
-  if (!isBoxedPlot) return { padLeft: 16, padRight: 14 };
-  const valTitlePad = chart.valAxis?.title && !horizontal ? 14 : 0;
-  const secTitlePad = chart.secondaryValAxis?.title ? 14 : 0;
-  return {
-    padLeft: (horizontal ? 52 : 36) + valTitlePad,
-    padRight: hasSecondary ? 38 + secTitlePad : 14,
-  };
-}
-
-function computeBottomPadding(
-  chart: OoxmlChart,
-  isBoxedPlot: boolean,
-  horizontal: boolean,
-  hasLegend: boolean,
-  boundsHeight: number,
-  catLayout: CategoryLabelLayout | undefined,
-): number {
-  const baseBot = isBoxedPlot ? (hasLegend ? 38 : 24) : hasLegend ? 28 : 16;
-  const extraLabelBot =
-    catLayout && catLayout.mode !== "horizontal" ? Math.max(0, catLayout.maxRotatedHeight - 14) : 0;
-  const bottomTitle = horizontal ? chart.valAxis?.title : chart.catAxis?.title;
-  const extraTitleBot = isBoxedPlot && bottomTitle ? 14 : 0;
-  return Math.min(
-    Math.max(baseBot, Math.floor(boundsHeight * 0.42)),
-    baseBot + extraLabelBot + extraTitleBot,
-  );
 }
 
 function resolvePlotPadding(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
   cats: readonly string[],
-  bounds: { x: number; y: number; width: number; height: number },
+  bounds: ChartBounds,
   hasLegend: boolean,
   hasSecondary: boolean,
   catFmt?: string,
 ): { plot: PlotRect; catLayout?: CategoryLabelLayout } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
-  const padTop = chart.title ? 24 : 12;
-  const { padLeft, padRight } = computeSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
+  const { padLeft, padRight } = computeChartSidePadding(
+    chart,
+    isBoxedPlot,
+    horizontal,
+    hasSecondary,
+  );
   const plotW = Math.max(20, bounds.width - padLeft - padRight);
   const catLayout =
     isBoxedPlot && !horizontal
       ? planCategoryLabelLayout(cats, plotW, catFmt, chart.date1904 ?? false, ctx)
       : undefined;
-  const padBot = computeBottomPadding(
-    chart,
-    isBoxedPlot,
-    horizontal,
-    hasLegend,
-    bounds.height,
-    catLayout,
-  );
   return {
-    plot: {
-      x: bounds.x + padLeft,
-      y: bounds.y + padTop,
-      w: plotW,
-      h: Math.max(20, bounds.height - padTop - padBot),
-    },
+    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout),
     ...(catLayout ? { catLayout } : {}),
   };
 }
 
 function buildAxisOptions(
   chart: OoxmlChart,
-  bounds: { x: number; y: number; width: number; height: number },
+  bounds: ChartBounds,
   hasLegend: boolean,
   catFmt: string | undefined,
   valFmt: string | undefined,
@@ -152,63 +108,73 @@ function renderLinesForAxis(
   }
 }
 
-function resolveSeriesFormat(
-  axisFmt: string | undefined,
-  items: readonly IndexedSeries[],
-): string | undefined {
-  return axisFmt ?? items.find((it) => it.series.valueFormatCode)?.series.valueFormatCode;
-}
-
 function renderCartesianPlot(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
   plot: PlotRect,
-  bounds: { x: number; y: number; width: number; height: number },
+  bounds: ChartBounds,
   hasLegend: boolean,
   cats: readonly string[],
   catFmt: string | undefined,
   catLayout: CategoryLabelLayout | undefined,
 ): void {
-  const horizontal = isHorizontalBar(chart);
-  const percentStacked = chart.grouping === "percentStacked";
-  const stacked = isStackedGrouping(chart.grouping);
-  const indexed: IndexedSeries[] = chart.series.map((series, colorIndex) => ({
-    series,
-    colorIndex,
-  }));
-  const primary = indexed.filter((it) => it.series.axis !== "secondary");
-  const secondary = indexed.filter((it) => it.series.axis === "secondary");
-  const pSeries = primary.length > 0 ? primary.map((it) => it.series) : chart.series;
-  const sSeries = secondary.map((it) => it.series);
-  const pRange = computeAxisRange(pSeries, stacked, percentStacked, chart.type, chart.valAxis);
-  const sRange =
-    sSeries.length > 0
-      ? computeAxisRange(sSeries, stacked, percentStacked, chart.type, chart.secondaryValAxis)
-      : null;
-  const valFmt = resolveSeriesFormat(chart.valAxis?.numFmt, primary.length > 0 ? primary : indexed);
-  const secValFmt = resolveSeriesFormat(chart.secondaryValAxis?.numFmt, secondary);
-  const axisOpts = buildAxisOptions(chart, bounds, hasLegend, catFmt, valFmt, secValFmt, catLayout);
-
-  if (horizontal) drawHorizontalAxes(ctx, cats, pRange, percentStacked, plot, axisOpts);
-  else drawVerticalAxes(ctx, cats, pRange, sRange, percentStacked, plot, axisOpts);
-
-  const pBars = primary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
-  const sBars = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
-  const pLines = primary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
-  const sLines = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
-  renderBarGroup(ctx, pBars, pRange, plot, horizontal, stacked, percentStacked, valFmt);
-  if (sRange) {
-    renderBarGroup(ctx, sBars, sRange, plot, horizontal, stacked, percentStacked, secValFmt);
+  const plan = resolveChartCartesianPlan(chart);
+  const axisOpts = buildAxisOptions(
+    chart,
+    bounds,
+    hasLegend,
+    catFmt,
+    plan.valFmt,
+    plan.secValFmt,
+    catLayout,
+  );
+  if (plan.horizontal) {
+    drawHorizontalAxes(ctx, cats, plan.primaryRange, plan.percentStacked, plot, axisOpts);
+  } else {
+    drawVerticalAxes(
+      ctx,
+      cats,
+      plan.primaryRange,
+      plan.secondaryRange,
+      plan.percentStacked,
+      plot,
+      axisOpts,
+    );
   }
-  if (horizontal) return;
-  const isPureLine =
-    pBars.length === 0 &&
-    sBars.length === 0 &&
-    pLines.length === 0 &&
-    sLines.length === 0 &&
-    chart.type === "line";
-  renderLinesForAxis(ctx, isPureLine ? primary : pLines, pRange, plot, cats.length, valFmt);
-  if (sRange) renderLinesForAxis(ctx, sLines, sRange, plot, cats.length, secValFmt);
+  renderBarGroup(
+    ctx,
+    plan.primaryBars,
+    plan.primaryRange,
+    plot,
+    plan.horizontal,
+    plan.stacked,
+    plan.percentStacked,
+    plan.valFmt,
+  );
+  if (plan.secondaryRange) {
+    renderBarGroup(
+      ctx,
+      plan.secondaryBars,
+      plan.secondaryRange,
+      plot,
+      plan.horizontal,
+      plan.stacked,
+      plan.percentStacked,
+      plan.secValFmt,
+    );
+  }
+  if (plan.horizontal) return;
+  renderLinesForAxis(ctx, plan.primaryLines, plan.primaryRange, plot, cats.length, plan.valFmt);
+  if (plan.secondaryRange) {
+    renderLinesForAxis(
+      ctx,
+      plan.secondaryLines,
+      plan.secondaryRange,
+      plot,
+      cats.length,
+      plan.secValFmt,
+    );
+  }
 }
 
 /** Renders a parsed OOXML chart onto a 2D Canvas with pie category legend, series/slice colors, axis bounds/titles/formats, data labels, wrapped/rotated category labels, and aligned line points. */
