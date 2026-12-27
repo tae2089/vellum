@@ -50,6 +50,7 @@ export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }

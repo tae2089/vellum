@@ -40,6 +40,10 @@ export function pushLineArtifacts(
       width: Math.max(0.002, run.width / page.width),
       height: line.height / page.height,
     };
+    for (const name of run.bookmarks ?? []) {
+      page.bookmarks ??= new Map();
+      if (!page.bookmarks.has(name)) page.bookmarks.set(name, rect);
+    }
     page.searchStyles ??= new Map();
     page.searchStyles.set(rect, run.style);
     page.spans.push({

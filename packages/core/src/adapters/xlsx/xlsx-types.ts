@@ -1,4 +1,6 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
+import type { PictureStyle } from "./xlsx-picture.js";
+import type { ShapeStyle } from "./xlsx-shape.js";
 
 export type XlsxCellRawType = "s" | "n" | "b" | "str" | "inlineStr" | "d" | "e";
 
@@ -66,6 +68,7 @@ export interface XlsxCell {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  specialAlign?: "fill" | "distributed" | "centerContinuous";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;
@@ -116,6 +119,7 @@ export interface XlsxSheetChart {
 }
 
 export interface XlsxSheetImage {
+  style?: PictureStyle;
   fromCol: number;
   fromRow: number;
   toCol: number;
@@ -131,7 +135,7 @@ export interface XlsxSheetImage {
   heightPx?: number;
 }
 
-export interface XlsxSheetShape {
+export interface XlsxSheetShape extends ShapeStyle {
   fromCol: number;
   fromRow: number;
   toCol: number;
@@ -199,6 +203,8 @@ export interface XlsxSheet {
   hiddenCols?: Set<number>;
   colWidthRanges?: XlsxColWidthRange[];
   hiddenColRanges?: XlsxColHiddenRange[];
+  showZeros?: boolean;
+  showFormulas?: boolean;
   showGridLines?: boolean;
   showRowColHeaders?: boolean;
   rightToLeft?: boolean;
