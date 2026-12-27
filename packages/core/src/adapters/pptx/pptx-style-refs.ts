@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { resolveOfficeAlternates } from "../office-alternates.js";
 import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import {
@@ -23,31 +24,26 @@ export interface GroupFillContext {
 }
 
 export function stripPptxAlternateContent(xml: string): string {
-  return xml.replace(
-    /<mc:AlternateContent\b[^>]*>([\s\S]*?)<\/mc:AlternateContent>/g,
-    (_full, inner: string) => {
-      const choice = /<mc:Choice\b[^>]*>([\s\S]*?)<\/mc:Choice>/.exec(inner)?.[1];
-      const fallback = /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(inner)?.[1];
-      // Keep inline math AlternateContent intact so paragraph parser can extract a14:m or fall back with a warning (#1679).
-      if (
-        choice &&
-        /<(?:a14:m|m:oMathPara|m:oMath)\b/i.test(choice) &&
-        !/<(?:p:sp|p:pic|p:graphicFrame|p:grpSp|p:cxnSp)\b/i.test(choice)
-      ) {
-        return _full;
-      }
-      // Prefer Fallback picture when Choice holds an unsupported OLE/SmartArt graphic (#1475).
-      if (
-        choice &&
-        fallback &&
-        /<(?:p:oleObj|dgm:relIds)\b/i.test(choice) &&
-        /<(?:p:pic|a:blip)\b/i.test(fallback)
-      ) {
-        return fallback;
-      }
-      return choice ?? fallback ?? "";
-    },
-  );
+  return resolveOfficeAlternates(xml, "pptx", (choice, fallback) => {
+    // Keep inline math AlternateContent intact so paragraph parser can extract a14:m or fall back with a warning (#1679).
+    if (
+      choice &&
+      /<(?:a14:m|m:oMathPara|m:oMath)\b/i.test(choice) &&
+      !/<(?:p:sp|p:pic|p:graphicFrame|p:grpSp|p:cxnSp)\b/i.test(choice)
+    ) {
+      return `<mc:AlternateContent><mc:Choice>${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+    }
+    // Prefer Fallback picture when Choice holds an unsupported OLE/SmartArt graphic (#1475).
+    if (
+      choice &&
+      fallback &&
+      /<(?:p:oleObj|dgm:relIds)\b/i.test(choice) &&
+      /<(?:p:pic|a:blip)\b/i.test(fallback)
+    ) {
+      return fallback;
+    }
+    return choice;
+  });
 }
 
 function parseDashStyle(lnBody: string | undefined): string | undefined {

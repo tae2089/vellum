@@ -1,6 +1,7 @@
 import type { NormalizedRect } from "../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { estimateTextWidth, justifyPositionedRuns } from "./docx-metrics.js";
+import { rubyExtra } from "./docx-ruby.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import type {
@@ -33,12 +34,13 @@ export function pushLineArtifacts(
   const sep = textCursor.value === 0 ? "" : (line.joinBefore ?? "\n");
   textCursor.value += sep.length;
   const parts: string[] = [];
+  const extra = rubyExtra(line.runs);
   for (const run of line.runs) {
     const rect: NormalizedRect = {
       left: (line.x + run.x) / page.width,
-      top: line.y / page.height,
+      top: (line.y + extra) / page.height,
       width: Math.max(0.002, run.width / page.width),
-      height: line.height / page.height,
+      height: Math.max(1, line.height - extra) / page.height,
     };
     for (const name of run.bookmarks ?? []) {
       page.bookmarks ??= new Map();
@@ -225,7 +227,8 @@ function buildDocxLayoutLine(
     width,
     height: entry.height,
     align: para.align,
-    runs,
+    ...(para.bidi ? { bidi: true } : {}),
+    runs: para.bidi ? runs.map((run) => ({ ...run, x: width - run.x - run.width })) : runs,
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };
