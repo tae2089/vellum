@@ -39,7 +39,17 @@ export function dispatchXfdfExport(host: EventTarget, xfdf: string): void {
 
 type PdfCopy = "edited" | "flattened" | "encrypted" | { pageIndex: number };
 
+const downloads = new WeakMap<VellumEngine, { generation?: number; revision: number }>();
+export function hasFileEdits(engine: VellumEngine) {
+  const saved = downloads.get(engine);
+  const baseline =
+    saved && saved.generation === engine.getDocumentGeneration()
+      ? saved.revision
+      : engine.getOpeningRevision();
+  return engine.getEditRevision() !== baseline || !!engine.getPendingEdits();
+}
 interface DownloadContext {
+  getEngine?(): VellumEngine;
   host: EventTarget & { genericDownloadNames?: boolean };
   getViewerState(): { document?: { title?: string } | null };
 }
@@ -61,6 +71,11 @@ export async function runPdfSave(
     // Use the original document's title only if both ends of the save allow it.
     const generic = genericAtClick || ctx.host.genericDownloadNames;
     const title = generic ? undefined : ctx.getViewerState()?.document?.title;
+    const engine = copy === "edited" ? ctx.getEngine?.() : undefined;
+    const snapshot =
+      engine?.getEditRevision && !engine.getPendingEdits?.()
+        ? { generation: engine.getDocumentGeneration?.(), revision: engine.getEditRevision() }
+        : undefined;
     const bytes = await getBytes();
     ctx.host.dispatchEvent(
       new CustomEvent("vellum-pdf-save", { detail: { bytes }, bubbles: true, composed: true }),
@@ -72,6 +87,14 @@ export async function runPdfSave(
           : "extracted.pdf"
         : copyName(title, copy);
     downloadBlob(new Uint8Array(bytes), "application/pdf", fileName);
+    if (
+      engine &&
+      snapshot &&
+      snapshot.generation === engine.getDocumentGeneration?.() &&
+      snapshot.revision === engine.getEditRevision() &&
+      !engine.getPendingEdits?.()
+    )
+      downloads.set(engine, snapshot);
   } catch (err) {
     onError(err);
   }
