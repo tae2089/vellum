@@ -12,6 +12,7 @@ export interface PositionedRun {
   width: number;
   style: DocxRunStyle;
   hyperlink?: string;
+  bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
 }
@@ -95,6 +96,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
   if (
     last &&
     last.style === run.style &&
+    last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
@@ -107,6 +109,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
       x: st.curX,
       width,
       style: run.style,
+      ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
@@ -164,6 +167,16 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
   }
 }
 
+function fitRun(run: DocxRun): DocxRun {
+  const target = run.style.fitWidthPt;
+  if (!target || !run.text) return run;
+  const style = { ...run.style, charScalePct: 100, charSpacingPt: 0 };
+  const natural = estimateTextWidth(run.text, style);
+  if (natural <= 0) return run;
+  style.charScalePct = (100 * target) / natural;
+  return { ...run, style };
+}
+
 export function wrapRuns(
   runs: DocxRun[],
   maxWidth: number,
@@ -187,7 +200,8 @@ export function wrapRuns(
     ...(lineSpacing ? { lineSpacing } : {}),
   };
 
-  for (const run of runs) {
+  for (const source of runs) {
+    const run = fitRun(source);
     if (run.style.inline) {
       const width = run.style.inline.widthPt;
       if (st.curX + width > currentSafeMax(st)) flushWrapLine(st);

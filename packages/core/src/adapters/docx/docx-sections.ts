@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import { resolveOfficeAlternates } from "../office-alternates.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
@@ -59,21 +60,6 @@ function toParsedSection(
   };
 }
 
-function stripAlternateContentBalanced(xml: string): string {
-  const matches = matchBalancedTags(xml, ["mc:AlternateContent"]);
-  if (matches.length === 0) return xml;
-  let out = "";
-  let cursor = 0;
-  for (const m of matches) {
-    out += xml.slice(cursor, m.start);
-    const choice = matchBalancedTags(m.body, ["mc:Choice"])[0];
-    const fallback = matchBalancedTags(m.body, ["mc:Fallback"])[0];
-    out += stripAlternateContentBalanced(choice?.body ?? fallback?.body ?? "");
-    cursor = m.end;
-  }
-  return out + xml.slice(cursor);
-}
-
 function splitParagraphWithTableTextboxes(pXml: string): {
   strippedOuter: string;
   txbxContents: string[];
@@ -111,6 +97,7 @@ export function parseBodySections(
   parseParagraph: (pXml: string) => ParsedParagraphResult,
   parseTable: (tblXml: string) => DocxTable,
   finalSectPrXml?: string,
+  onBookmark?: (attrs: string) => void,
 ): { blocks: DocxBlock[]; firstPageSetup: DocxPageSetup; sections: ParsedDocxSection[] } {
   const sections: ParsedDocxSection[] = [];
   let currentBlocks: DocxBlock[] = [];
@@ -141,7 +128,7 @@ export function parseBodySections(
     currentBlocks = [];
   };
   const parseContainerNodes = (xml: string) => {
-    for (const node of matchBalancedTags(xml, ["w:p", "w:tbl"])) {
+    for (const node of containerBlocks(xml, onBookmark)) {
       if (node.tag === "w:tbl") {
         pushTable(node.full);
         continue;
@@ -163,7 +150,7 @@ export function parseBodySections(
       flushSect(deferredSect.sectPr, deferredSect.sectPrXml);
     }
   };
-  parseContainerNodes(stripAlternateContentBalanced(bodyXml));
+  parseContainerNodes(resolveOfficeAlternates(bodyXml, "docx"));
   if (currentBlocks.length > 0 || sections.length === 0) {
     sections.push(toParsedSection(currentBlocks, finalSetup, finalSectPrXml));
   }
@@ -312,4 +299,11 @@ export function buildOptionalDocxParts(
     ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+function* containerBlocks(xml: string, onBookmark?: (attrs: string) => void) {
+  for (const node of matchBalancedTags(xml, ["w:p", "w:tbl", "w:bookmarkStart"])) {
+    if (node.tag === "w:bookmarkStart") onBookmark?.(node.attrs);
+    else yield node;
+  }
 }
