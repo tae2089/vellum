@@ -58,6 +58,7 @@ import {
   recordXlsxRowMeta,
   unescapeOoxmlHex,
 } from "./xlsx-rich-text.js";
+import { applyStoredRowSizes } from "./xlsx-rows.js";
 import type {
   XlsxBandStyle,
   XlsxCell,
@@ -84,7 +85,7 @@ function parseWorksheetCells(
   charBudget: XlsxCharBudget,
 ): { rowIdx: number; maxRow: number; maxCol: number } {
   const rowIdx = resolveSheetRowIndex(rowBlock.header, nextRow, getXmlAttr, XLSX_MAX_ROWS);
-  let maxRow = rowIdx;
+  let maxRow = 0;
   let maxCol = 0;
   let nextCol = 0;
   for (const c of matchTagBlocks(rowBlock.body, "c")) {
@@ -152,6 +153,7 @@ function parseWorksheet(
   if (wasmSheet) {
     accountSheetCellChars(wasmSheet.sheet, charBudget);
     attachXlsxBandAndViewFlags(wasmSheet.sheet, viewFlags, colMeta);
+    applyStoredRowSizes(wasmSheet.sheet, xml, hiddenSummary);
     return wasmSheet;
   }
   const cells = new Map<string, XlsxCell>();
@@ -214,6 +216,7 @@ function parseWorksheet(
       : {}),
   };
   attachXlsxBandAndViewFlags(sheet, viewFlags, colMeta);
+  applyStoredRowSizes(sheet, xml, hiddenSummary);
   return {
     usedCells: budget.usedCells,
     omittedCells: budget.omittedCells,
