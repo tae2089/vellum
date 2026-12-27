@@ -1,5 +1,6 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
+import { paintAligned } from "./xlsx-alignment.js";
 import { lookupOrFormatSharedString } from "./xlsx-caps.js";
 import { resolveColorTag } from "./xlsx-colors.js";
 import {
@@ -196,23 +197,39 @@ export function drawRichXlsxCellRuns(
       return { run, font, size, w };
     });
     const totalW = measured.reduce((s, item) => s + item.w, 0);
-    let x =
+    const x =
       align === "center"
         ? rect.x + (rect.w - totalW) / 2
         : align === "right"
           ? rect.x + rect.w - 8 - totalW
           : rect.x + 8;
     const ly = startY + li * lineH;
-    for (const item of measured) {
-      const color = item.run.color
-        ? resolveContrastingTextColor(item.run.color, bgColor)
-        : baseColor;
-      ctx.font = item.font;
-      ctx.fillStyle = color;
-      ctx.fillText(item.run.text, x, ly);
-      drawRichRunDecoration(ctx, item.run, cell, x, ly, item.w, item.size, color);
-      x += item.w;
-    }
+    paintAligned(
+      ctx,
+      cell.specialAlign,
+      measured.map((m) => ({ text: m.run.text, font: m.font, width: m.w })),
+      x,
+      rect.w - 16,
+      (text, pos, index) => {
+        const item = measured[index];
+        const color = item.run.color
+          ? resolveContrastingTextColor(item.run.color, bgColor)
+          : baseColor;
+        ctx.font = item.font;
+        ctx.fillStyle = color;
+        ctx.fillText(text, pos, ly);
+        drawRichRunDecoration(
+          ctx,
+          item.run,
+          cell,
+          pos,
+          ly,
+          text === item.run.text ? item.w : ctx.measureText(text).width,
+          item.size,
+          color,
+        );
+      },
+    );
   }
   ctx.restore();
 }

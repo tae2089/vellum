@@ -30,6 +30,7 @@ export interface XlsxStyleInfo {
   color?: string;
   fontSize?: number;
   align?: "left" | "center" | "right";
+  specialAlign?: "fill" | "distributed" | "centerContinuous";
   vertAlign?: "top" | "center" | "bottom";
   textRotation?: number;
   indent?: number;
@@ -295,6 +296,8 @@ function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
   return {
     ...(wrapAttr === "1" || wrapAttr === "true" ? { wrapText: true } : {}),
     ...(shrinkAttr === "1" || shrinkAttr === "true" ? { shrinkToFit: true } : {}),
+    ...(h === "centercontinuous" ? { align: "center", specialAlign: "centerContinuous" } : {}),
+    ...(h === "distributed" || h === "fill" ? { align: "left", specialAlign: h } : {}),
     ...(h === "center" || h === "right" || h === "left" ? { align: h } : {}),
     ...(v === "top" || v === "center" || v === "bottom" ? { vertAlign: v } : {}),
     ...(Number.isFinite(rotRaw) && rotRaw > 0 ? { textRotation: rotRaw } : {}),
