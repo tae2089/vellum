@@ -9,7 +9,7 @@ function drawSparklineBars(
   pw: number,
   ph: number,
 ): void {
-  const vals = sp.values;
+  const vals = sp.values.filter((v) => v !== null);
   const barW = Math.max(2, pw / vals.length - 1);
   const midY = py + ph / 2;
   const maxAbs = Math.max(...vals.map(Math.abs), 1);
@@ -44,13 +44,14 @@ export function drawSheetSparklines(
     const ph = h - 6;
     ctx.save();
     if (sp.type === "line") {
-      const min = Math.min(...sp.values);
-      const span = Math.max(...sp.values) - min || 1;
+      const vals = sp.values.filter((v) => v !== null);
+      const min = Math.min(...vals);
+      const span = Math.max(...vals) - min || 1;
       ctx.strokeStyle = sp.color;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      sp.values.forEach((v, i) => {
-        const vx = px + (sp.values.length === 1 ? pw / 2 : (i / (sp.values.length - 1)) * pw);
+      vals.forEach((v, i) => {
+        const vx = px + (vals.length === 1 ? pw / 2 : (i / (vals.length - 1)) * pw);
         const vy = py + ph - ((v - min) / span) * ph;
         if (i === 0) ctx.moveTo(vx, vy);
         else ctx.lineTo(vx, vy);

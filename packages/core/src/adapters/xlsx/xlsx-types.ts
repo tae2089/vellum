@@ -159,7 +159,11 @@ export interface XlsxSparkline {
   row: number;
   col: number;
   type: "line" | "column" | "stacked";
-  values: number[];
+  /** One slot per source cell; `null` marks a cell without a number. */
+  values: Array<number | null>;
+  /** Range or defined name the values come from. */
+  source: string;
+  displayHidden: boolean;
   color: string;
   negativeColor?: string;
 }
