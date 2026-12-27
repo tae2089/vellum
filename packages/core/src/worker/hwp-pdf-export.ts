@@ -163,6 +163,23 @@ function encodeLineCommands(line: string, y: number): string {
   return cmds.join("\n");
 }
 
+function assemblePdf(objects: readonly string[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const parts = ["%PDF-1.4\n", ...objects];
+  let offset = 0;
+  const offsets = parts.map((part) => {
+    offset += encoder.encode(part).byteLength;
+    return offset;
+  });
+  const size = objects.length + 1;
+  parts.push(
+    `xref\n0 ${size}\n0000000000 65535 f \n`,
+    ...offsets.slice(0, -1).map((at) => `${String(at).padStart(10, "0")} 00000 n \n`),
+    `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`,
+  );
+  return encoder.encode(parts.join(""));
+}
+
 /**
  * Converts extracted HWP/HWPX pages into a valid multi-page PDF 1.4 binary with line
  * wrapping, dynamic overflow pagination, and `/UniKS-UTF16-H` Korean text support
@@ -207,17 +224,5 @@ export function convertHwpPagesToPdfBytes(
   objects[0] = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
   objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs.join(" ")}] /Count ${kidsRefs.length} >>\nendobj\n`;
 
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(encoder.encode(pdf).byteLength);
-    pdf += obj;
-  }
-  const xrefOff = encoder.encode(pdf).byteLength;
-  pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
-  for (let i = 1; i < offsets.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`;
-  return encoder.encode(pdf);
+  return assemblePdf(objects);
 }
