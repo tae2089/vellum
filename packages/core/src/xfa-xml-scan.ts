@@ -191,6 +191,7 @@ export function findFirstDataElementSpan(xml: string): (TagSpan & { tag: string 
       continue;
     }
     for (const candidate of ["xfa:data", "data"]) {
+      if (matchesTagAt(xml, lt, candidate, false) && findTagOpenEnd(xml, lt) < 0) return null;
       const span = readTagSpanAt(xml, candidate, lt);
       if (span) return { ...span, tag: candidate };
     }

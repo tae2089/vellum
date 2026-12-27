@@ -1,7 +1,24 @@
+import { checkPdfDataLimit } from "./pdf-data-limits.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  findExactIndexedLeaf,
+  findMatchingLeavesBySuffix,
+  MAX_XFA_VALUES,
+  parseXfaDatasetIndex,
+  type XfaDatasetIndex,
+} from "./xfa-dataset-index.js";
 import { extractXfaChoiceOptions, parseXfaFieldGeometry } from "./xfa-template-meta.js";
-import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
+import {
+  extractXfaFieldMeta,
+  findFieldBodyEnd,
+  readXmlTagHeader,
+  skipSpecialNodeNonThrowing,
+  type XmlTagHeader,
+} from "./xfa-template-scan.js";
 import { decodeXmlEntities } from "./xml-entities.js";
+
+export const MAX_XFA_FIELDS = 10_000;
+export { MAX_XFA_VALUES };
 
 export type XfaFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
 
@@ -34,108 +51,6 @@ function readAttrName(attrs: string): string {
   return unescapeXml(m?.[1] ?? m?.[2] ?? "");
 }
 
-function extractFirstTagText(xml: string, tagPattern: string): string {
-  const re = new RegExp(`<${tagPattern}\\b[^>]*>([\\s\\S]*?)</${tagPattern}>`, "i");
-  const match = xml.match(re);
-  if (!match?.[1]) return "";
-  return unescapeXml(match[1].replace(/<[^>]+>/g, " "));
-}
-
-function inferXfaFieldType(fieldBody: string): XfaFieldType {
-  if (/<(?:signature|signatureEdit)\b/i.test(fieldBody)) return "signature";
-  if (/<checkButton\b/i.test(fieldBody)) return "checkbox";
-  if (/<choiceList\b/i.test(fieldBody)) return "choice";
-  if (/<dateTimeEdit\b/i.test(fieldBody) || /<date\b/i.test(fieldBody)) return "date";
-  if (/<numericEdit\b/i.test(fieldBody) || /<(?:integer|decimal|float)\b/i.test(fieldBody)) {
-    return "numeric";
-  }
-  return "text";
-}
-
-interface DataLeaf {
-  indexedPath: string;
-  unindexedPath: string;
-  leafName: string;
-  value: string;
-}
-
-interface DatasetIndex {
-  leaves: DataLeaf[];
-  byIndexedPath: Map<string, string>;
-  byUnindexedPath: Map<string, DataLeaf[]>;
-  byLeafName: Map<string, DataLeaf[]>;
-}
-
-function pushMapArray<T>(map: Map<string, T[]>, key: string, item: T): void {
-  const existing = map.get(key);
-  if (existing) existing.push(item);
-  else map.set(key, [item]);
-}
-
-interface DatasetFrame {
-  name: string;
-  index: number;
-  childCounts: Map<string, number>;
-  text: string;
-  hasChild: boolean;
-}
-
-function recordClosedDataLeaf(
-  closed: DatasetFrame,
-  stack: readonly DatasetFrame[],
-  index: DatasetIndex,
-): void {
-  if (closed.hasChild) return;
-  const val = unescapeXml(closed.text);
-  if (!val) return;
-  const ancestors = [...stack, closed];
-  const indexedPath = ancestors.map((a) => `${a.name}[${a.index}]`).join("/");
-  const unindexedPath = ancestors.map((a) => a.name).join("/");
-  const leaf: DataLeaf = { indexedPath, unindexedPath, leafName: closed.name, value: val };
-  index.leaves.push(leaf);
-  index.byIndexedPath.set(indexedPath, val);
-  pushMapArray(index.byUnindexedPath, unindexedPath, leaf);
-  pushMapArray(index.byLeafName, closed.name, leaf);
-}
-
-function pushDatasetFrame(
-  tag: string,
-  attrs: string,
-  stack: DatasetFrame[],
-  rootCounts: Map<string, number>,
-): void {
-  if (attrs.trimEnd().endsWith("/")) return;
-  const parent = stack.at(-1);
-  if (parent) parent.hasChild = true;
-  const counts = parent ? parent.childCounts : rootCounts;
-  const idx = counts.get(tag) ?? 0;
-  counts.set(tag, idx + 1);
-  stack.push({ name: tag, index: idx, childCounts: new Map(), text: "", hasChild: false });
-}
-
-function parseDatasetIndex(xml: string): DatasetIndex {
-  const index: DatasetIndex = {
-    leaves: [],
-    byIndexedPath: new Map(),
-    byUnindexedPath: new Map(),
-    byLeafName: new Map(),
-  };
-  const stack: DatasetFrame[] = [];
-  const rootCounts = new Map<string, number>();
-  for (const tok of tokenizeXfaDataBlock(xml)) {
-    if (tok.kind === "text") {
-      const top = stack.at(-1);
-      if (top) top.text += tok.value;
-    } else if (tok.kind === "close") {
-      const closed = stack.pop();
-      if (closed && closed.name === tok.tag) recordClosedDataLeaf(closed, stack, index);
-    } else {
-      pushDatasetFrame(tok.tag, tok.attrs, stack, rootCounts);
-    }
-  }
-  return index;
-}
-
 interface TemplateField {
   name: string;
   caption: string;
@@ -151,25 +66,26 @@ interface TemplateField {
   options?: string[];
 }
 
+interface SubformFrame {
+  name: string;
+  index: number;
+  childCounts: Map<string, number>;
+  offsetX: number;
+  offsetY: number;
+  hasX: boolean;
+  hasY: boolean;
+}
+
 function buildTemplateField(
   name: string,
   attrs: string,
   body: string,
-  subformStack: readonly { name: string; index: number }[],
+  subformStack: readonly SubformFrame[],
   fieldIndex: number,
   pageIndex?: number,
 ): TemplateField {
-  const caption = extractFirstTagText(body, "caption") || name;
-  const valueBody = body
-    .replace(/<caption\b[^>]*>[\s\S]*?<\/caption>/gi, "")
-    .replace(/<ui\b[^>]*>[\s\S]*?<\/ui>/gi, "")
-    .replace(/<font\b[^>]*>[\s\S]*?<\/font>/gi, "");
-  const inlineValue =
-    extractFirstTagText(valueBody, "value") ||
-    extractFirstTagText(valueBody, "text") ||
-    extractFirstTagText(valueBody, "date") ||
-    extractFirstTagText(valueBody, "integer") ||
-    extractFirstTagText(valueBody, "decimal");
+  const meta = extractXfaFieldMeta(body);
+  const caption = meta.caption || name;
   const namedAncestors = subformStack.filter((s) => s.name.length > 0);
   const indexedPath = [
     ...namedAncestors.map((s) => `${s.name}[${s.index}]`),
@@ -177,13 +93,15 @@ function buildTemplateField(
   ].join("/");
   const unindexedPath = [...namedAncestors.map((s) => s.name), name].join("/");
   const geom = parseXfaFieldGeometry(attrs, pageIndex);
-  const type = inferXfaFieldType(body);
-  const options = type === "choice" ? extractXfaChoiceOptions(body) : undefined;
+  const parent = subformStack.at(-1);
+  if (parent?.hasX || geom.xPt !== undefined) geom.xPt = (parent?.offsetX ?? 0) + (geom.xPt ?? 0);
+  if (parent?.hasY || geom.yPt !== undefined) geom.yPt = (parent?.offsetY ?? 0) + (geom.yPt ?? 0);
+  const options = meta.type === "choice" ? extractXfaChoiceOptions(body) : undefined;
   return {
     name,
     caption,
-    inlineValue,
-    type,
+    inlineValue: meta.inlineValue,
+    type: meta.type,
     indexedPath,
     unindexedPath,
     ...geom,
@@ -191,47 +109,119 @@ function buildTemplateField(
   };
 }
 
-type SubformFrame = { name: string; index: number; childCounts: Map<string, number> };
-
 function pushSubform(
   attrs: string,
+  selfClosing: boolean,
   subformStack: SubformFrame[],
   rootCounts: Map<string, number>,
 ): void {
-  if (attrs.trimEnd().endsWith("/")) return;
   const name = readAttrName(attrs);
-  const counts = subformStack.at(-1)?.childCounts ?? rootCounts;
+  const parent = subformStack.at(-1);
+  const counts = parent?.childCounts ?? rootCounts;
   const idx = name ? (counts.get(name) ?? 0) : 0;
   if (name) counts.set(name, idx + 1);
-  subformStack.push({ name, index: idx, childCounts: new Map() });
+  if (selfClosing) return;
+  const geom = parseXfaFieldGeometry(attrs);
+  subformStack.push({
+    name,
+    index: idx,
+    childCounts: new Map(),
+    offsetX: (parent?.offsetX ?? 0) + (geom.xPt ?? 0),
+    offsetY: (parent?.offsetY ?? 0) + (geom.yPt ?? 0),
+    hasX: Boolean(parent?.hasX) || geom.xPt !== undefined,
+    hasY: Boolean(parent?.hasY) || geom.yPt !== undefined,
+  });
+}
+
+function pushParsedField(
+  attrs: string,
+  body: string,
+  subformStack: readonly SubformFrame[],
+  rootCounts: Map<string, number>,
+  pageIndex: number | undefined,
+  fields: TemplateField[],
+): void {
+  const name = readAttrName(attrs);
+  if (!name) return;
+  checkPdfDataLimit("xfa-fields", fields.length + 1, MAX_XFA_FIELDS);
+  const counts = subformStack.at(-1)?.childCounts ?? rootCounts;
+  const idx = counts.get(name) ?? 0;
+  counts.set(name, idx + 1);
+  fields.push(buildTemplateField(name, attrs, body, subformStack, idx, pageIndex));
+}
+
+function consumeFieldTag(
+  xml: string,
+  header: { attrs: string; selfClosing: boolean; next: number },
+  subformStack: readonly SubformFrame[],
+  rootCounts: Map<string, number>,
+  pageIndex: number | undefined,
+  fields: TemplateField[],
+): number | null {
+  if (header.selfClosing) return header.next;
+  const end = findFieldBodyEnd(xml, header.next);
+  if (!end) return null;
+  const body = xml.slice(header.next, end.bodyEnd);
+  pushParsedField(header.attrs, body, subformStack, rootCounts, pageIndex, fields);
+  return end.next;
+}
+
+function applyTemplateTag(
+  xml: string,
+  header: XmlTagHeader,
+  state: {
+    fields: TemplateField[];
+    subformStack: SubformFrame[];
+    rootCounts: Map<string, number>;
+    pageAreaCount: number;
+    explicitPageIndex: number | undefined;
+  },
+): number | null {
+  if (header.lowerName === "field" && !header.isClose) {
+    return consumeFieldTag(
+      xml,
+      header,
+      state.subformStack,
+      state.rootCounts,
+      state.explicitPageIndex,
+      state.fields,
+    );
+  }
+  if (header.lowerName === "pagearea" && !header.isClose) {
+    state.explicitPageIndex = state.pageAreaCount;
+    state.pageAreaCount += 1;
+  } else if (header.lowerName === "subform") {
+    if (header.isClose) state.subformStack.pop();
+    else pushSubform(header.attrs, header.selfClosing, state.subformStack, state.rootCounts);
+  }
+  return header.next;
 }
 
 function parseTemplateFields(xml: string): TemplateField[] {
-  const fields: TemplateField[] = [];
-  const subformStack: SubformFrame[] = [];
-  const rootCounts = new Map<string, number>();
-  let pageAreaCount = 0;
-  let explicitPageIndex: number | undefined;
-  const re = /<(\/)?subform\b([^>]*)>|<pageArea\b[^>]*>|<field\b([^>]*)>([\s\S]*?)<\/field>/gi;
+  const state = {
+    fields: [] as TemplateField[],
+    subformStack: [] as SubformFrame[],
+    rootCounts: new Map<string, number>(),
+    pageAreaCount: 0,
+    explicitPageIndex: undefined as number | undefined,
+  };
+  let i = 0;
 
-  for (const m of xml.matchAll(re)) {
-    if (m[3] !== undefined && m[4] !== undefined) {
-      const name = readAttrName(m[3]);
-      if (!name) continue;
-      const counts = subformStack.at(-1)?.childCounts ?? rootCounts;
-      const idx = counts.get(name) ?? 0;
-      counts.set(name, idx + 1);
-      fields.push(buildTemplateField(name, m[3], m[4], subformStack, idx, explicitPageIndex));
-    } else if (m[0]?.toLowerCase().startsWith("<pagearea")) {
-      explicitPageIndex = pageAreaCount;
-      pageAreaCount += 1;
-    } else if (m[1] === "/") {
-      subformStack.pop();
-    } else {
-      pushSubform(m[2] ?? "", subformStack, rootCounts);
+  while (i < xml.length) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) break;
+    const skipped = skipSpecialNodeNonThrowing(xml, lt);
+    if (skipped !== null) {
+      i = skipped;
+      continue;
     }
+    const header = readXmlTagHeader(xml, lt);
+    if (!header) break;
+    const next = applyTemplateTag(xml, header, state);
+    if (next === null) break;
+    i = next;
   }
-  return fields;
+  return state.fields;
 }
 
 function toFieldItem(tf: TemplateField, value: string): XfaFieldItem {
@@ -251,33 +241,13 @@ function toFieldItem(tf: TemplateField, value: string): XfaFieldItem {
   return item;
 }
 
-function findMatchingLeavesBySuffix(templatePath: string, ds: DatasetIndex): DataLeaf[] {
-  const exact = ds.byUnindexedPath.get(templatePath);
-  if (exact && exact.length > 0) return exact;
-  const suffix = `/${templatePath}`;
-  return ds.leaves.filter((leaf) => leaf.unindexedPath.endsWith(suffix));
-}
-
 function resolveTemplateFieldValues(
   tf: TemplateField,
-  ds: DatasetIndex,
+  ds: XfaDatasetIndex,
   templatePathCount: Map<string, number>,
   usedLeafPaths: Set<string>,
 ): { items: XfaFieldItem[]; ambiguous: boolean } {
-  // 1. Exact indexed path match (e.g. row[0]/item[0])
-  const exactIndexed =
-    ds.byIndexedPath.get(tf.indexedPath) !== undefined
-      ? ds.leaves.find((l) => l.indexedPath === tf.indexedPath)
-      : ds.leaves.find((l) => l.indexedPath.endsWith(`/${tf.indexedPath}`));
-  if (exactIndexed) {
-    usedLeafPaths.add(exactIndexed.indexedPath);
-    return {
-      items: [toFieldItem(tf, exactIndexed.value)],
-      ambiguous: false,
-    };
-  }
-
-  // 2. Unindexed path / repeating row expansion when template declares row/item once (#520)
+  // 1. Path match: expand repeating rows when template declares the path once (#520, #1438)
   const pathMatches = findMatchingLeavesBySuffix(tf.unindexedPath, ds);
   if (pathMatches.length > 0) {
     if ((templatePathCount.get(tf.unindexedPath) ?? 0) === 1) {
@@ -287,32 +257,28 @@ function resolveTemplateFieldValues(
         ambiguous: false,
       };
     }
-    return {
-      items: [toFieldItem(tf, "")],
-      ambiguous: true,
-    };
+    const exactIndexed = findExactIndexedLeaf(tf.indexedPath, ds);
+    if (exactIndexed) {
+      usedLeafPaths.add(exactIndexed.indexedPath);
+      return {
+        items: [toFieldItem(tf, exactIndexed.value)],
+        ambiguous: false,
+      };
+    }
+    return { items: [toFieldItem(tf, "")], ambiguous: true };
   }
 
-  // 3. Unique leaf-name fallback (if multiple share the leaf name, flag ambiguity instead of overwriting)
+  // 2. Unique leaf-name fallback (if multiple share the leaf name, flag ambiguity instead of overwriting)
   const byLeaf = ds.byLeafName.get(tf.name) ?? [];
   if (byLeaf.length === 1 && byLeaf[0]) {
     usedLeafPaths.add(byLeaf[0].indexedPath);
-    return {
-      items: [toFieldItem(tf, byLeaf[0].value)],
-      ambiguous: false,
-    };
+    return { items: [toFieldItem(tf, byLeaf[0].value)], ambiguous: false };
   }
   if (byLeaf.length > 1) {
-    return {
-      items: [toFieldItem(tf, "")],
-      ambiguous: true,
-    };
+    return { items: [toFieldItem(tf, "")], ambiguous: true };
   }
 
-  return {
-    items: [toFieldItem(tf, tf.inlineValue)],
-    ambiguous: false,
-  };
+  return { items: [toFieldItem(tf, tf.inlineValue)], ambiguous: false };
 }
 
 /** Checks whether raw PDF bytes declare an `/XFA` form stream inside `/AcroForm`. */
@@ -322,14 +288,14 @@ export function detectXfaInPdf(pdfBytes: Uint8Array): boolean {
 }
 
 /**
- * Parses XFA template/dataset XML using path-aware matching so repeating rows retain
- * distinct values and ambiguous dataset bindings are flagged instead of overwritten (#520).
+ * Parses XFA template/dataset XML in linear O(N) time with indexed lookups, subform offset
+ * accumulation, explicit empty dataset overrides, and repeating-row binding (#520, #1438, #1489).
  */
 export function parseXfaXml(xml: string): XfaDocumentResult {
   if (!xml || !/<(?:template|xfa:datasets|field)\b/i.test(xml)) {
     return { isXfa: false, fields: [] };
   }
-  const ds = parseDatasetIndex(xml);
+  const ds = parseXfaDatasetIndex(xml);
   const templateFields = parseTemplateFields(xml);
   const templatePathCount = new Map<string, number>();
   for (const tf of templateFields) {
@@ -342,12 +308,14 @@ export function parseXfaXml(xml: string): XfaDocumentResult {
 
   for (const tf of templateFields) {
     const resolved = resolveTemplateFieldValues(tf, ds, templatePathCount, usedLeafPaths);
+    checkPdfDataLimit("xfa-fields", fields.length + resolved.items.length, MAX_XFA_FIELDS);
     fields.push(...resolved.items);
     if (resolved.ambiguous) ambiguousNames.push(tf.name);
   }
 
   for (const leaf of ds.leaves) {
-    if (!usedLeafPaths.has(leaf.indexedPath)) {
+    if (!usedLeafPaths.has(leaf.indexedPath) && leaf.value.length > 0) {
+      checkPdfDataLimit("xfa-fields", fields.length + 1, MAX_XFA_FIELDS);
       fields.push({
         name: leaf.leafName,
         caption: leaf.leafName,
