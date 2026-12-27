@@ -77,8 +77,30 @@ function normalizeNumericSeparators(raw: string, sepStyle?: number): string | nu
   return raw;
 }
 
+export function isBlankAcroFormValue(raw: string | number | undefined): boolean {
+  if (raw === undefined) return true;
+  return typeof raw === "string" && raw.trim().length === 0;
+}
+
+/**
+ * Normalizes IEEE-754 floating-point artifacts (e.g. `0.1 + 0.2` -> `0.3`) and `-0` -> `0`
+ * without rounding exact integers or genuinely distinct high-precision decimals (#1215).
+ */
+export function normalizeAcroFormNumber(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  if (Object.is(value, -0)) return 0;
+  if (Number.isInteger(value)) return value;
+  const rounded = Number(value.toPrecision(12));
+  const tolerance = Number.EPSILON * Math.max(1, Math.abs(value)) * 16;
+  if (Math.abs(rounded - value) <= tolerance) {
+    return Object.is(rounded, -0) ? 0 : rounded;
+  }
+  return value;
+}
+
 export function parseAcroFormNumber(raw: string | number | undefined, sepStyle?: number): number {
-  if (typeof raw === "number") return Number.isFinite(raw) ? raw : Number.NaN;
+  if (typeof raw === "number")
+    return Number.isFinite(raw) ? (Object.is(raw, -0) ? 0 : raw) : Number.NaN;
   if (typeof raw !== "string") return 0;
   let text = raw.trim();
   if (!text) return 0;
@@ -93,7 +115,8 @@ export function parseAcroFormNumber(raw: string | number | undefined, sepStyle?:
   if (!normalized || !VALID_NUMBER_PATTERN.test(normalized)) return Number.NaN;
   const parsed = Number.parseFloat(normalized);
   if (!Number.isFinite(parsed)) return Number.NaN;
-  return negative ? -Math.abs(parsed) : parsed;
+  const signed = negative ? -Math.abs(parsed) : parsed;
+  return Object.is(signed, -0) ? 0 : signed;
 }
 
 export function toRequiredNumber(
@@ -119,7 +142,10 @@ export function getOwnValue(
   values: Readonly<Record<string, string | number>>,
   name: string,
 ): string | number | undefined {
-  if (PROTOTYPE_KEYS.has(name.toLowerCase())) {
+  if (
+    PROTOTYPE_KEYS.has(name.toLowerCase()) ||
+    name.split(".").some((seg) => PROTOTYPE_KEYS.has(seg.toLowerCase()))
+  ) {
     throw new VellumError("PAGE_OPERATION_FAILED", `Forbidden identifier in form script: ${name}`);
   }
   return Object.hasOwn(values, name) ? values[name] : undefined;
@@ -191,7 +217,7 @@ export function assertSafeScript(script: string): string {
   if (FORBIDDEN_SYNTAX.test(codeOnly)) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Unsafe syntax rejected by AcroForm sandbox.");
   }
-  const tokens = codeOnly.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? [];
+  const tokens = codeOnly.match(/[\p{L}_$][\p{L}\p{M}\p{N}_$]*/gu) ?? [];
   for (const tok of tokens) {
     if (FORBIDDEN_IDENTIFIERS.has(tok.toLowerCase())) {
       throw new VellumError(

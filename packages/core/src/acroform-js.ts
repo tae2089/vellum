@@ -1,5 +1,6 @@
 import {
   type AcroFormArithmeticOptions,
+  collectArithmeticIdentifiers,
   evaluateSafeArithmetic,
   MAX_FORM_EXPR_LENGTH,
 } from "./acroform-arithmetic.js";
@@ -7,6 +8,8 @@ import {
   assertSafeScript,
   extractSepStyleFromFormat,
   getOwnValue,
+  isBlankAcroFormValue,
+  normalizeAcroFormNumber,
   parseAcroFormNumber,
   parseBoolArg,
   parseQuotedString,
@@ -57,23 +60,34 @@ export function afSimpleCalculate(
     toRequiredNumber(getOwnValue(values, name), name, options?.sepStyle),
   );
   if (nums.length === 0) return 0;
-  if (op === "SUM") return nums.reduce((a, b) => a + b, 0);
-  if (op === "AVG") return nums.reduce((a, b) => a + b, 0) / nums.length;
-  if (op === "PRD") return nums.reduce((a, b) => a * b, 1);
-  if (op === "MIN") return Math.min(...nums);
-  if (op === "MAX") return Math.max(...nums);
+  if (op === "SUM")
+    return normalizeAcroFormNumber(nums.reduce((a, b) => normalizeAcroFormNumber(a + b), 0));
+  if (op === "AVG") {
+    return normalizeAcroFormNumber(
+      nums.reduce((a, b) => normalizeAcroFormNumber(a + b), 0) / nums.length,
+    );
+  }
+  if (op === "PRD")
+    return normalizeAcroFormNumber(nums.reduce((a, b) => normalizeAcroFormNumber(a * b), 1));
+  if (op === "MIN") return normalizeAcroFormNumber(Math.min(...nums));
+  if (op === "MAX") return normalizeAcroFormNumber(Math.max(...nums));
   throw new VellumError("PAGE_OPERATION_FAILED", `Unsupported AFSimple_Calculate op: ${op}`);
 }
 
-function formatWithSeparators(num: number, decimals: number, sepStyle: number): string {
+function formatWithSeparators(
+  num: number,
+  decimals: number,
+  sepStyle: number,
+): { text: string; isZero: boolean } {
   const fixed = Math.abs(num).toFixed(Math.max(0, Math.min(10, Math.trunc(decimals))));
+  const isZero = /^0(?:\.0+)?$/.test(fixed);
   const [intPart = "0", fracPart] = fixed.split(".");
   // sepStyle: 0 = 1,234.56 | 1 = 1234.56 | 2 = 1.234,56 | 3 = 1234,56
   const useThousands = sepStyle === 0 || sepStyle === 2;
   const thousandsSep = sepStyle === 2 ? "." : ",";
   const decimalSep = sepStyle === 2 || sepStyle === 3 ? "," : ".";
   const grouped = useThousands ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep) : intPart;
-  return fracPart !== undefined ? `${grouped}${decimalSep}${fracPart}` : grouped;
+  return { text: fracPart !== undefined ? `${grouped}${decimalSep}${fracPart}` : grouped, isZero };
 }
 
 /** Formats a numeric value using Acrobat `AFNumber_Format` semantics. */
@@ -86,14 +100,15 @@ export function afNumberFormat(
   strCurrency = "",
   bCurrencyPrepend = true,
 ): string {
-  const num = toRequiredNumber(value, undefined, sepStyle);
-  const body = formatWithSeparators(num, nDec, sepStyle);
+  if (isBlankAcroFormValue(value)) return "";
+  const num = normalizeAcroFormNumber(toRequiredNumber(value, undefined, sepStyle));
+  const { text: body, isZero } = formatWithSeparators(num, nDec, sepStyle);
   const withCurr = strCurrency
     ? bCurrencyPrepend
       ? `${strCurrency}${body}`
       : `${body}${strCurrency}`
     : body;
-  if (num < 0) {
+  if (num < 0 && !isZero) {
     if (negStyle === 2 || negStyle === 3) return `(${withCurr})`;
     return `-${withCurr}`;
   }
@@ -102,9 +117,10 @@ export function afNumberFormat(
 
 /** Formats a fractional ratio (e.g. `0.25` -> `"25.00%"`) per `AFPercent_Format`. */
 export function afPercentFormat(value: string | number, nDec = 2, sepStyle = 0): string {
-  const num = toRequiredNumber(value, undefined, sepStyle) * 100;
-  const formatted = formatWithSeparators(num, nDec, sepStyle);
-  return `${num < 0 ? "-" : ""}${formatted}%`;
+  if (isBlankAcroFormValue(value)) return "";
+  const num = normalizeAcroFormNumber(toRequiredNumber(value, undefined, sepStyle) * 100);
+  const { text: formatted, isZero } = formatWithSeparators(num, nDec, sepStyle);
+  return `${num < 0 && !isZero ? "-" : ""}${formatted}%`;
 }
 
 /** Validates a numeric value against bounds per Acrobat `AFRange_Validate`. */
@@ -116,6 +132,7 @@ export function afRangeValidate(
   nLessThan: number,
   options?: AcroFormScriptOptions,
 ): AcroFormValidationResult {
+  if (isBlankAcroFormValue(value)) return { valid: true };
   const num = parseAcroFormNumber(value, options?.sepStyle);
   if (Number.isNaN(num)) {
     return { valid: false, message: "Value must be a valid number." };
@@ -129,6 +146,19 @@ export function afRangeValidate(
   return { valid: true };
 }
 
+function extractSimpleCalcFields(args: readonly string[]): string[] {
+  return args.slice(1).flatMap((raw) => {
+    const isQuoted =
+      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"));
+    return isQuoted
+      ? parseQuotedString(raw)
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [...raw.matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? "");
+  });
+}
+
 function parseSimpleCalcCall(
   argsStr: string,
   values: Readonly<Record<string, string | number>>,
@@ -139,17 +169,7 @@ function parseSimpleCalcCall(
   if (!["SUM", "AVG", "PRD", "MIN", "MAX"].includes(op) || args.length < 2) {
     throw new VellumError("PAGE_OPERATION_FAILED", "Invalid AFSimple_Calculate arguments.");
   }
-  const fields = args.slice(1).flatMap((raw) => {
-    const isQuoted =
-      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"));
-    return isQuoted
-      ? parseQuotedString(raw)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [...raw.matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? "");
-  });
-  return afSimpleCalculate(op, fields, values, options);
+  return afSimpleCalculate(op, extractSimpleCalcFields(args), values, options);
 }
 
 function runArithmeticScript(
@@ -205,7 +225,7 @@ export function executeAcroFormScript(
   if (numFmt?.[1] !== undefined) {
     const args = splitCallArgs(numFmt[1]);
     const formatted = afNumberFormat(
-      targetValue ?? 0,
+      targetValue ?? "",
       Number(args[0] ?? 2),
       Number(args[1] ?? 0),
       Number(args[2] ?? 0),
@@ -221,7 +241,7 @@ export function executeAcroFormScript(
     const args = splitCallArgs(pctFmt[1]);
     return {
       kind: "format",
-      value: afPercentFormat(targetValue ?? 0, Number(args[0] ?? 2), Number(args[1] ?? 0)),
+      value: afPercentFormat(targetValue ?? "", Number(args[0] ?? 2), Number(args[1] ?? 0)),
       valid: true,
     };
   }
@@ -229,7 +249,7 @@ export function executeAcroFormScript(
   if (rngVal?.[1] !== undefined) {
     const a = splitCallArgs(rngVal[1]);
     const res = afRangeValidate(
-      targetValue ?? 0,
+      targetValue ?? "",
       parseBoolArg(a[0]),
       Number(a[1] ?? 0),
       parseBoolArg(a[2]),
@@ -241,21 +261,98 @@ export function executeAcroFormScript(
   return runArithmeticScript(safe, values, options);
 }
 
+function findFailedCalcDependency(
+  script: string,
+  failedFields: ReadonlySet<string>,
+): string | null {
+  if (failedFields.size === 0 || script.length > MAX_FORM_EXPR_LENGTH) return null;
+  let safe: string;
+  try {
+    safe = assertSafeScript(script.replace(/;\s*$/, ""));
+  } catch {
+    return null;
+  }
+  const calc = safe.match(/^AFSimple_Calculate\(([\s\S]*)\)$/);
+  if (calc?.[1] !== undefined) {
+    const deps = extractSimpleCalcFields(splitCallArgs(calc[1]));
+    return deps.find((dep) => failedFields.has(dep)) ?? null;
+  }
+  try {
+    const deps = collectArithmeticIdentifiers(safe);
+    return deps.find((dep) => failedFields.has(dep)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function markCalculationFailed(
+  fieldName: string,
+  message: string,
+  values: Record<string, string | number>,
+  formatted: Record<string, string>,
+  errors: Record<string, string>,
+  failedFields: Set<string>,
+): void {
+  errors[fieldName] = message;
+  failedFields.add(fieldName);
+  delete values[fieldName];
+  delete formatted[fieldName];
+}
+
+function evaluateCalculationStep(
+  field: AcroFormFieldRule,
+  values: Record<string, string | number>,
+  formatted: Record<string, string>,
+  errors: Record<string, string>,
+  failedFields: Set<string>,
+  opts: AcroFormScriptOptions | undefined,
+): boolean {
+  if (!field.calculate) return true;
+  const failedDep = findFailedCalcDependency(field.calculate, failedFields);
+  if (failedDep !== null) {
+    markCalculationFailed(
+      field.name,
+      `Calculation depends on failed field "${failedDep}".`,
+      values,
+      formatted,
+      errors,
+      failedFields,
+    );
+    return false;
+  }
+  try {
+    const res = executeAcroFormScript(field.calculate, values, values[field.name], opts);
+    if (!res.valid) {
+      markCalculationFailed(
+        field.name,
+        res.message ?? "Calculation failed.",
+        values,
+        formatted,
+        errors,
+        failedFields,
+      );
+      return false;
+    }
+    if (typeof res.value === "number") values[field.name] = normalizeAcroFormNumber(res.value);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    markCalculationFailed(field.name, msg, values, formatted, errors, failedFields);
+    return false;
+  }
+}
+
 function evaluateSingleField(
   field: AcroFormFieldRule,
   values: Record<string, string | number>,
   formatted: Record<string, string>,
   errors: Record<string, string>,
+  failedFields: Set<string>,
 ): void {
   const sepStyle = extractSepStyleFromFormat(field.format);
   const opts = sepStyle !== undefined ? { sepStyle } : undefined;
-  if (field.calculate) {
-    const res = executeAcroFormScript(field.calculate, values, values[field.name], opts);
-    if (!res.valid) {
-      errors[field.name] = res.message ?? "Calculation failed.";
-      return;
-    }
-    if (typeof res.value === "number") values[field.name] = res.value;
+  if (!evaluateCalculationStep(field, values, formatted, errors, failedFields, opts)) {
+    return;
   }
   if (field.validate) {
     const res = executeAcroFormScript(field.validate, values, values[field.name], opts);
@@ -278,10 +375,11 @@ export function evaluateFormCalculations(
   const values: Record<string, string | number> = { ...initialValues };
   const formatted: Record<string, string> = {};
   const errors: Record<string, string> = {};
+  const failedFields = new Set<string>();
 
   for (const field of fields) {
     try {
-      evaluateSingleField(field, values, formatted, errors);
+      evaluateSingleField(field, values, formatted, errors, failedFields);
     } catch (err) {
       errors[field.name] = err instanceof Error ? err.message : String(err);
     }
