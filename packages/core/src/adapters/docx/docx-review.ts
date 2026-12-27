@@ -1,3 +1,5 @@
+import { VellumError } from "../../errors.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import { createZipReadBudget, listZipEntries, readZipEntryBytes } from "../office-zip.js";
 import {
   collectRangeIdsForMoveIds,
@@ -8,17 +10,17 @@ import {
   stripMoveRangeMarkers,
   transformRunPropChanges,
 } from "./docx-review-moves.js";
+import { transformDocxTrackedChanges } from "./docx-review-structure.js";
 import {
+  assertValidDocxCommentId,
   ensureDocxCommentsRegistered,
   findAllChangeSpans,
-  findTopLevelChangeSpans,
   type RawChangeSpan,
-  type RawChangeTag,
 } from "./docx-review-xml.js";
 import { buildStoredZip, type StoredZipFile } from "./docx-serializer.js";
 import { decodeXml, escapeXml } from "./docx-xml-utils.js";
 
-export { type DocxFormatChangeInfo, findRemainingFormatChanges };
+export { assertValidDocxCommentId, type DocxFormatChangeInfo, findRemainingFormatChanges };
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8");
@@ -69,10 +71,6 @@ function extractTagText(xml: string, tagName: string): string {
     match = re.exec(xml);
   }
   return parts.join("");
-}
-
-function convertDelTextToText(innerXml: string): string {
-  return innerXml.replace(/<w:delText(\s[^>]*)?>/g, "<w:t$1>").replace(/<\/w:delText>/g, "</w:t>");
 }
 
 function readSpanText(xml: string, span: RawChangeSpan): string {
@@ -156,48 +154,9 @@ export function parseDocxTrackedChanges(documentXml: string): DocxTrackedChange[
   return items.map((entry) => entry.change);
 }
 
-function resolveChangeReplacement(
-  tag: RawChangeTag,
-  inner: string,
-  decision: DocxChangeDecision,
-): string {
-  if (tag === "ins" || tag === "moveTo") {
-    return decision === "accept" ? inner : "";
-  }
-  return decision === "accept" ? "" : convertDelTextToText(inner);
-}
-
-function transformTrackedChanges(
-  xml: string,
-  decide: (span: RawChangeSpan) => DocxChangeDecision | null,
-): string {
-  const spans = findTopLevelChangeSpans(xml);
-  if (spans.length === 0) return xml;
-  const out: string[] = [];
-  let cursor = 0;
-  for (const span of spans) {
-    out.push(xml.slice(cursor, span.start));
-    const inner = span.selfClosing ? "" : xml.slice(span.openEnd, span.closeStart);
-    const transformedInner = span.selfClosing ? "" : transformTrackedChanges(inner, decide);
-    const decision = decide(span);
-    if (decision !== null) {
-      out.push(
-        span.selfClosing ? "" : resolveChangeReplacement(span.tag, transformedInner, decision),
-      );
-    } else if (span.selfClosing) {
-      out.push(xml.slice(span.start, span.end));
-    } else {
-      out.push(xml.slice(span.start, span.openEnd), transformedInner, `</w:${span.tag}>`);
-    }
-    cursor = span.end;
-  }
-  out.push(xml.slice(cursor));
-  return out.join("");
-}
-
 /**
  * Accepts or rejects a single tracked change identified by `w:id` (or paired move name/id)
- * including `<w:moveFrom>`/`<w:moveTo>` range markers and `<w:rPrChange>` (#794, #828, #1157).
+ * including paragraph-mark merges, empty paragraph/row cleanup, moves, and `<w:rPrChange>` (#794, #828, #1157, #1355, #1469).
  */
 export function applyTrackedChangeDecision(
   documentXml: string,
@@ -207,7 +166,7 @@ export function applyTrackedChangeDecision(
   const allSpans = findAllChangeSpans(documentXml);
   const moveIds = resolvePairedMoveIds(documentXml, allSpans, changeId);
   const rangeIds = collectRangeIdsForMoveIds(documentXml, allSpans, moveIds);
-  const updated = transformTrackedChanges(documentXml, (span) => {
+  const updated = transformDocxTrackedChanges(documentXml, (span) => {
     const id = readAttr(span.attrs, "w:id");
     if (span.tag === "moveFrom" || span.tag === "moveTo") {
       return moveIds.has(id) ? decision : null;
@@ -218,16 +177,16 @@ export function applyTrackedChangeDecision(
   return transformRunPropChanges(withoutMarkers, (id) => (id === changeId ? decision : null));
 }
 
-/** Accepts all tracked changes including paired moves, range markers, and `<w:rPrChange>` (#794, #828, #1157). */
+/** Accepts all tracked changes including paragraph merges, empty paragraph/row removal, moves, and `<w:rPrChange>` (#794, #828, #1157, #1355, #1469). */
 export function acceptAllTrackedChanges(documentXml: string): string {
-  const resolved = transformTrackedChanges(documentXml, () => "accept");
+  const resolved = transformDocxTrackedChanges(documentXml, () => "accept");
   const withoutMarkers = stripMoveRangeMarkers(resolved);
   return transformRunPropChanges(withoutMarkers, () => "accept");
 }
 
-/** Rejects all tracked changes including paired moves, range markers, and `<w:rPrChange>` (#794, #828, #1157). */
+/** Rejects all tracked changes including paragraph merges, empty paragraph/row removal, moves, and `<w:rPrChange>` (#794, #828, #1157, #1355, #1469). */
 export function rejectAllTrackedChanges(documentXml: string): string {
-  const resolved = transformTrackedChanges(documentXml, () => "reject");
+  const resolved = transformDocxTrackedChanges(documentXml, () => "reject");
   const withoutMarkers = stripMoveRangeMarkers(resolved);
   return transformRunPropChanges(withoutMarkers, () => "reject");
 }
@@ -261,23 +220,44 @@ const EMPTY_COMMENTS_XML =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
   '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"></w:comments>';
 
+function validateAndCollectCommentIds(commentsXml: string): string[] {
+  const stripped = commentsXml
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+  const openCount = (stripped.match(/<w:comment(?=[\s/>])/g) ?? []).length;
+  const nodes = matchBalancedTags(stripped, ["w:comment"]);
+  if (nodes.length !== openCount) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Invalid DOCX comments XML: unbalanced or malformed <w:comment> element.",
+    );
+  }
+  return nodes.map((node) => assertValidDocxCommentId(readAttr(node.attrs, "w:id")));
+}
+
 function nextCommentId(existing: readonly DocxComment[]): string {
   let maxId = -1;
   for (const c of existing) {
     const n = Number.parseInt(c.id, 10);
     if (Number.isFinite(n) && n > maxId) maxId = n;
   }
+  if (maxId >= 0x7fffffff) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Cannot allocate DOCX comment ID: exceeds OOXML 32-bit integer range.",
+    );
+  }
   return String(maxId + 1);
 }
 
-/** Appends a new `<w:comment>` entry safely handling self-closing `<w:comments/>` and `$` text (#929, #940). */
+/** Appends a new `<w:comment>` entry safely handling self-closing `<w:comments/>`, `$` text, and strict ID validation (#929, #940, #1396). */
 export function addDocxComment(
   commentsXml: string | null,
   input: Omit<DocxComment, "id"> & { id?: string },
 ): { xml: string; comment: DocxComment } {
   const baseXml = commentsXml && commentsXml.trim().length > 0 ? commentsXml : EMPTY_COMMENTS_XML;
   const existing = parseDocxComments(baseXml);
-  const id = input.id ?? nextCommentId(existing);
+  const id = assertValidDocxCommentId(input.id ?? nextCommentId(existing));
   const comment: DocxComment = {
     id,
     author: input.author,
@@ -287,7 +267,7 @@ export function addDocxComment(
     ...(input.resolved !== undefined ? { resolved: input.resolved } : {}),
   };
   const initialsAttr = comment.initials ? ` w:initials="${escapeXml(comment.initials)}"` : "";
-  const doneAttr = comment.resolved ? ' w:done="1"' : "";
+  const doneAttr = comment.resolved ? ` w:done="${escapeXml("1")}"` : "";
   const node =
     `<w:comment w:id="${escapeXml(comment.id)}" w:author="${escapeXml(comment.author)}"` +
     ` w:date="${escapeXml(comment.date)}"${initialsAttr}${doneAttr}>` +
@@ -317,12 +297,14 @@ export function addDocxComment(
 
 /**
  * Repackages an existing `.docx` ZIP archive replacing `word/document.xml` and/or
- * `word/comments.xml`, registering OOXML content types, relationships, and body anchors (#828).
+ * `word/comments.xml`, validating comment IDs before writing and registering OOXML metadata (#828, #1396).
  */
 export async function repackageDocxReview(
   docxBytes: Uint8Array,
   updates: DocxReviewUpdates,
 ): Promise<Uint8Array> {
+  const validatedCommentIds =
+    updates.commentsXml !== undefined ? validateAndCollectCommentIds(updates.commentsXml) : null;
   const entries = listZipEntries(docxBytes);
   const budget = createZipReadBudget();
   const rebuilt: StoredZipFile[] = [];
@@ -342,12 +324,11 @@ export async function repackageDocxReview(
     rebuilt.push({ name: entry.name, data: raw });
   }
 
-  if (updates.commentsXml !== undefined) {
+  if (updates.commentsXml !== undefined && validatedCommentIds !== null) {
     if (!wroteComments) {
       rebuilt.push({ name: "word/comments.xml", data: utf8Encoder.encode(updates.commentsXml) });
     }
-    const commentIds = parseDocxComments(updates.commentsXml).map((c) => c.id);
-    ensureDocxCommentsRegistered(rebuilt, commentIds);
+    ensureDocxCommentsRegistered(rebuilt, validatedCommentIds);
   }
   return buildStoredZip(rebuilt);
 }
