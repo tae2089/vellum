@@ -127,7 +127,10 @@ export function paginateEmailWithStats(
   const wrapped: WrappedEmailLine[] = [];
   let truncated = false;
 
-  const sourceLines = [...buildEmailHeaderLines(email, options), ...email.bodyText.split(/\r?\n/)];
+  const sourceLines = [
+    ...buildEmailHeaderLines(email, options),
+    ...email.bodyText.split(/\r\n?|\n/),
+  ];
   for (const line of sourceLines) {
     const segs = wrapEmailLineDetailed(line);
     if (wrapped.length + segs.length > maxLines) {

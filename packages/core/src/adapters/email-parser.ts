@@ -5,6 +5,7 @@ import {
   extractBoundary,
   extractCharset,
   extractFilename,
+  extractHeaderParamLinear,
   parseEmailHeaders,
   splitHeaderAndBody,
 } from "./email-headers.js";
@@ -12,6 +13,7 @@ import { sanitizeEmailHtml, stripHtmlToText } from "./email-html.js";
 import { EMAIL_WARNINGS } from "./email-limits.js";
 import { decodeBytesWithCharset, decodePartBody, splitMultipartBody } from "./email-mime-decode.js";
 import { parseMsgBytes } from "./msg-parser.js";
+import { detectMsgHtmlCharset } from "./msg-text.js";
 
 export {
   type EmailDisplayOptions,
@@ -64,20 +66,52 @@ function parseHeadersTracked(headerBlock: string, context: MimeContext): Map<str
   return parsed.headers;
 }
 
-function detectHtmlMetaCharset(bytes: Uint8Array): string | undefined {
-  const head = decodeRawLatin1(bytes.subarray(0, Math.min(bytes.byteLength, 2048)));
-  const m =
-    /<meta[^>]+charset=["']?\s*([a-zA-Z0-9._-]+)/i.exec(head) ??
-    /<meta[^>]+content=["'][^"']*charset=\s*([a-zA-Z0-9._-]+)/i.exec(head);
-  return m?.[1]?.trim();
-}
-
 function extractNestedSubjectFilename(rawBody: string, context: MimeContext): string {
   const [nestedHdr] = splitHeaderAndBody(rawBody);
   const subject = parseHeadersTracked(nestedHdr, context).get("subject")?.trim();
   if (!subject) return "attached-message.eml";
   const safe = subject.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
   return safe.toLowerCase().endsWith(".eml") ? safe : `${safe}.eml`;
+}
+
+interface MimePart {
+  headers: Map<string, string>;
+  rawBody: string;
+}
+
+/** The newline before the boundary is already excluded, so trailing newlines are content (#2563). */
+function parseMimePart(chunk: string, context: MimeContext): MimePart {
+  const [rawHeaders, rawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
+  return { headers: parseHeadersTracked(rawHeaders, context), rawBody };
+}
+
+function normalizeContentId(value: string | undefined): string {
+  return (value ?? "").trim().replace(/^<|>$/g, "");
+}
+
+function findRelatedRoot(ct: string, parts: readonly MimePart[]): MimePart | undefined {
+  if (!ct.toLowerCase().startsWith("multipart/related")) return undefined;
+  const start = normalizeContentId(extractHeaderParamLinear(ct, "start"));
+  if (!start) return undefined;
+  return parts.find((part) => normalizeContentId(part.headers.get("content-id")) === start);
+}
+
+/** Keeps a non-root related part out of the body but still lists it as an attachment (#2565). */
+function collectRelatedResource(part: MimePart, context: MimeContext, depth: number): void {
+  const text: string[] = [];
+  const before = context.attachments.length;
+  parseMimeNode(part.headers, part.rawBody, context, text, depth);
+  if (text.length === 0 || context.attachments.length > before) return;
+  const te = part.headers.get("content-transfer-encoding") ?? "";
+  context.attachments.push({
+    filename: "attachment.bin",
+    contentType: mediaType(part.headers.get("content-type") ?? "text/plain"),
+    size: decodePartBody(part.rawBody, te).byteLength,
+  });
+}
+
+function mediaType(ct: string): string {
+  return ct.split(";")[0]?.trim() || "application/octet-stream";
 }
 
 function collectAlternativeBody(
@@ -89,15 +123,13 @@ function collectAlternativeBody(
   const altHtml: string[] = [];
   for (const chunk of chunks) {
     if (chunk.startsWith("--")) break;
-    const trimmed = chunk.replace(/^\r?\n/, "");
-    const [subRawHeaders, subRawBody] = splitHeaderAndBody(trimmed);
-    const subHeaders = parseHeadersTracked(subRawHeaders, context);
-    const subCt = (subHeaders.get("content-type") ?? "text/plain").toLowerCase();
+    const part = parseMimePart(chunk, context);
+    const subCt = (part.headers.get("content-type") ?? "text/plain").toLowerCase();
     const bucket: string[] = [];
-    parseMimeNode(subHeaders, subRawBody.replace(/\r?\n$/, ""), context, bucket, depth + 1);
+    parseMimeNode(part.headers, part.rawBody, context, bucket, depth + 1);
     const nonEmpty = bucket.filter((s) => s.trim().length > 0);
     if (nonEmpty.length === 0) continue;
-    const isHtmlPart = subCt.startsWith("text/html") || /text\/html/i.test(subRawBody);
+    const isHtmlPart = subCt.startsWith("text/html") || /text\/html/i.test(part.rawBody);
     if (isHtmlPart) altHtml.push(...nonEmpty);
     else altPlain.push(...nonEmpty);
   }
@@ -106,7 +138,7 @@ function collectAlternativeBody(
 }
 
 function handleMultipartNode(
-  lowerCt: string,
+  ct: string,
   boundary: string,
   rawBody: string,
   context: MimeContext,
@@ -115,20 +147,16 @@ function handleMultipartNode(
 ): void {
   const { chunks, complete } = splitMultipartBody(rawBody, boundary);
   if (!complete) context.warnings.add(documentWarnings.emailIncomplete);
-  if (lowerCt.startsWith("multipart/alternative")) {
+  if (ct.toLowerCase().startsWith("multipart/alternative")) {
     const chosen = collectAlternativeBody(chunks, context, depth);
     if (chosen) bodyParts.push(chosen);
     return;
   }
-  for (const chunk of chunks) {
-    const [subRawHeaders, subRawBody] = splitHeaderAndBody(chunk.replace(/^\r?\n/, ""));
-    parseMimeNode(
-      parseHeadersTracked(subRawHeaders, context),
-      subRawBody.replace(/\r?\n$/, ""),
-      context,
-      bodyParts,
-      depth + 1,
-    );
+  const parts = chunks.map((chunk) => parseMimePart(chunk, context));
+  const root = findRelatedRoot(ct, parts);
+  for (const part of parts) {
+    if (root && part !== root) collectRelatedResource(part, context, depth + 1);
+    else parseMimeNode(part.headers, part.rawBody, context, bodyParts, depth + 1);
   }
 }
 
@@ -157,16 +185,16 @@ function pushBodyOrAttachment(
   ) {
     context.attachments.push({
       filename: filename ?? "attachment.bin",
-      contentType: ct.split(";")[0]?.trim() || "application/octet-stream",
+      contentType: mediaType(ct),
       size: decodedBytes.byteLength,
     });
     if (!isRenderableText || disp.includes("attachment")) return;
   }
   const charset = extractCharset(ct);
   if (lowerCt.startsWith("text/plain")) {
-    bodyParts.push(decodeBytesWithCharset(decodedBytes, charset));
+    bodyParts.push(decodeBytesWithCharset(decodedBytes, charset).replace(/\r?\n$/, ""));
   } else if (lowerCt.startsWith("text/html")) {
-    const htmlCharset = charset ?? detectHtmlMetaCharset(decodedBytes);
+    const htmlCharset = charset ?? detectMsgHtmlCharset(decodedBytes, "utf-8");
     const sanitized = sanitizeEmailHtml(decodeBytesWithCharset(decodedBytes, htmlCharset));
     if (sanitized.truncated) context.warnings.add(EMAIL_WARNINGS.htmlTruncated);
     bodyParts.push(sanitized.text);
@@ -186,16 +214,24 @@ function parseMimeNode(
   }
   const ct = headers.get("content-type") ?? "text/plain";
   const lowerCt = ct.toLowerCase();
+  const disp = (headers.get("content-disposition") ?? "").toLowerCase();
   if (lowerCt.startsWith("multipart/")) {
+    if (depth > 0 && /^\s*attachment\s*(?:;|$)/.test(disp)) {
+      context.attachments.push({
+        filename: extractFilename(headers) ?? "attachment.bin",
+        contentType: mediaType(ct),
+        size: rawBody.length,
+      });
+      return;
+    }
     const boundary = extractBoundary(ct);
     if (boundary) {
-      handleMultipartNode(lowerCt, boundary, rawBody, context, bodyParts, depth);
+      handleMultipartNode(ct, boundary, rawBody, context, bodyParts, depth);
       return;
     }
     context.warnings.add(documentWarnings.emailIncomplete);
   }
   const te = headers.get("content-transfer-encoding") ?? "";
-  const disp = (headers.get("content-disposition") ?? "").toLowerCase();
   const decodedBytes = decodePartBody(rawBody, te);
   pushBodyOrAttachment(
     ct,
