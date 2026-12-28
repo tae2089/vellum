@@ -24,6 +24,7 @@ import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-pag
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, type Fragment } from "./docx-page/line-flow.js";
+import { pageSetupFor } from "./docx-page/mirror-margins.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -94,7 +95,9 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.sectionPageNumber = resetSectionPage ? 1 : st.sectionPageNumber + 1;
   st.displayPageNumber =
     nextDisplayStart !== undefined ? nextDisplayStart : st.displayPageNumber + 1;
-  st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, st.pageSetup);
+  const setup = pageSetupFor(st.pageSetup, st.displayPageNumber);
+  st.marginLeft = setup.marginLeft;
+  st.current = createEmptyDocxPage(st.pages.length, st.widthPt, st.heightPt, setup);
   st.current.sectionPageNumber = st.sectionPageNumber;
   st.current.displayPageNumber = st.displayPageNumber;
   st.noteSpace.reset();
@@ -235,7 +238,9 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
     }
     startNewPage(st, true, next.pageNumberStart);
   } else {
-    if (st.y <= st.marginTop) st.current.pageSetup = next;
+    const setup = pageSetupFor(next, st.displayPageNumber);
+    st.marginLeft = setup.marginLeft;
+    if (st.y <= st.marginTop) st.current.pageSetup = setup;
     reserveHeaderFooter(st.doc, st);
     st.y = Math.max(st.y, st.sectionMaxY);
     st.sectionTopY = st.y;
