@@ -1,5 +1,5 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
-import { type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
+import { dateElementText, type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
 import { symbolChar, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
@@ -209,7 +209,7 @@ function toSimpleInlineText(tag: string | undefined, attrs: string, body?: strin
   if (tag === "noBreakHyphen") return "-";
   if (tag === "cr") return "\n";
   if (tag === "sym") return decodeSymbolChar(attrs);
-  return null;
+  return dateElementText(tag);
 }
 
 function isPositionTab(tag: string | undefined, attrs: string) {
@@ -263,7 +263,11 @@ function handleInlineRunMatch(
     return;
   }
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
-  if (tag === "ruby") {
+  if (tag === "pgNum") {
+    appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
+    const frame = { instr: "PAGE", inResult: false };
+    appendPageField(frame, style, effLink, getCurrentRuns, budget);
+  } else if (tag === "ruby") {
     appendRunText(textParts, style, effLink, getCurrentRuns(), budget);
     const ruby = parseRuby(body ?? "", style);
     appendRunText([ruby.text], ruby.style, effLink, getCurrentRuns(), budget);
@@ -299,7 +303,7 @@ export function parseSingleRunBody(
   budget?: DocxRunBudget,
 ): void {
   const inlinePattern =
-    /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
+    /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference|dayShort|dayLong|monthShort|monthLong|yearShort|yearLong|pgNum)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
   let match = inlinePattern.exec(runBody);
   while (match !== null) {

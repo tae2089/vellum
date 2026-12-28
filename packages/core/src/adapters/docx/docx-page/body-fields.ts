@@ -43,3 +43,16 @@ export function usesPageCount(doc: DocxParsedDocument): boolean {
     return block.runs.some((run) => (run.style as FieldStyle).pageField?.includes("NUMPAGES"));
   });
 }
+
+/** `w:dayShort` and the other date elements show today, as Word does (#2480). */
+export function dateElementText(tag: string | undefined, today = new Date()): string | null {
+  const day = today.getDate();
+  const month = today.getMonth() + 1;
+  const year = today.getFullYear();
+  if (tag === "dayShort") return String(day);
+  if (tag === "dayLong") return String(day).padStart(2, "0");
+  if (tag === "monthShort") return String(month);
+  if (tag === "monthLong") return today.toLocaleString("en-US", { month: "long" });
+  if (tag === "yearShort") return String(year).slice(-2);
+  return tag === "yearLong" ? String(year) : null;
+}
