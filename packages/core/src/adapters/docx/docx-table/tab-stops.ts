@@ -10,9 +10,14 @@ function parseSingleTabStop(header: string): DocxTabStop | null {
     val === "center" || val === "right" || val === "decimal" ? val : "left";
   const rawLeader = getXmlAttr(header, "w:leader")?.toLowerCase();
   const leader: DocxTabStop["leader"] =
-    rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
-      ? rawLeader
-      : "none";
+    rawLeader === "middledot"
+      ? "middleDot"
+      : rawLeader === "dot" ||
+          rawLeader === "hyphen" ||
+          rawLeader === "underscore" ||
+          rawLeader === "heavy"
+        ? rawLeader
+        : "none";
   return {
     posPt: rawPos / 20,
     align,

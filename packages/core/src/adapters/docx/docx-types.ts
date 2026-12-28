@@ -59,7 +59,7 @@ export interface DocxTabStop {
   clear?: boolean;
   posPt: number;
   align: "left" | "center" | "right" | "decimal";
-  leader?: "none" | "dot" | "hyphen" | "underscore";
+  leader?: "none" | "dot" | "hyphen" | "underscore" | "heavy" | "middleDot";
 }
 
 import type { DocxHeaderFooterSet } from "./docx-header-footer.js";
@@ -129,7 +129,11 @@ export interface DocxParagraph {
   shading?: string;
   borders?: DocxParagraphBorders;
   listMarker?: string;
+  /** Run formatting of the list marker (`w:lvl/w:rPr`, #2768). */
+  listMarkerStyle?: DocxRunStyle;
   listSuffix?: "nothing" | "space" | "tab";
+  /** `w:defaultTabStop` of the document settings, in points (#2613). */
+  defaultTabStopPt?: number;
   pageBreakBefore?: boolean;
   defaultFontSize?: number;
 }
