@@ -123,6 +123,8 @@ export interface PptxBulletStyleProps {
   buSzTx?: boolean;
   bulletImagePath?: string;
   bulletWarning?: string;
+  /** The relationship id of a picture bullet read before its part's relationships were known. */
+  bulletEmbed?: string;
 }
 
 const MIN_BU_SZ_PCT = 0.25;
@@ -152,6 +154,19 @@ export function mapSymbolBulletChar(rawChar: string, buFont?: string): string {
     return table.get(normalized) ?? table.get(cp) ?? "•";
   }
   return cp >= 0xe000 && cp <= 0xf8ff ? "•" : rawChar;
+}
+
+/**
+ * A shape's list style is read without relationships; its picture bullet is looked up with the
+ * slide's when a paragraph uses the level (#3455).
+ */
+export function resolveInheritedBlip<T extends PptxBulletStyleProps>(
+  style: T,
+  rels?: ReadonlyMap<string, string>,
+): T {
+  const target = style.bulletEmbed ? rels?.get(style.bulletEmbed) : undefined;
+  if (!target || EXTERNAL_URL_RE.test(target)) return style;
+  return { ...style, bulletImagePath: target, bulletWarning: undefined };
 }
 
 /** Resolves `<a:buBlip>` image target via slide/master/layout relationships (#1682). */
@@ -204,6 +219,21 @@ function parseBulletColorAndSize(body: string, theme: PptxThemeColors): PptxBull
   return out;
 }
 
+/** A picture bullet; without relationships its id is kept for `resolveInheritedBlip`. */
+function pictureBulletProps(
+  body: string,
+  rels?: ReadonlyMap<string, string>,
+): PptxBulletStyleProps {
+  const resolved = resolveBulletBlipPath(body, rels);
+  const embed = getXmlAttr(matchTagBlocks(body, "a:blip")[0]?.header ?? "", "r:embed");
+  return {
+    listMarker: "•",
+    ...(resolved.imagePath ? { bulletImagePath: resolved.imagePath } : {}),
+    ...(resolved.warning ? { bulletWarning: resolved.warning } : {}),
+    ...(resolved.warning && embed && !rels ? { bulletEmbed: embed } : {}),
+  };
+}
+
 /** Parses bullet font, color, size, char, blip, autoNum, and buNone from `<a:pPr>` or `<a:lvlNpPr>` (#1667, #1675, #1682). */
 export function parseBulletStyleProps(
   body: string,
@@ -223,13 +253,7 @@ export function parseBulletStyleProps(
     return out;
   }
   const buBlip = matchTagBlocks(body, "a:buBlip")[0];
-  if (buBlip) {
-    const resolved = resolveBulletBlipPath(buBlip.body, rels);
-    out.listMarker = "•";
-    if (resolved.imagePath) out.bulletImagePath = resolved.imagePath;
-    if (resolved.warning) out.bulletWarning = resolved.warning;
-    return out;
-  }
+  if (buBlip) return { ...out, ...pictureBulletProps(buBlip.body, rels) };
   const buChar = matchTagBlocks(body, "a:buChar")[0];
   if (buChar) {
     const ch = getXmlAttr(buChar.header, "char") ?? "";
