@@ -123,7 +123,12 @@ export function pushParagraphLines(
     : [{ text: para.text, fontSize: para.fontSize, bold: para.bold, color: para.color }];
   let y = startY;
   const unbounded = { first: Number.POSITIVE_INFINITY, rest: Number.POSITIVE_INFINITY };
-  const wrapped = wrapPptxRuns(runs, noWrap ? unbounded : widths, para.fontSize, measure);
+  const interval = para.defTabSz ?? DEFAULT_PPTX_TAB_INTERVAL_PT;
+  const tabs = {
+    first: { offset: edges.first - innerX, stops: firstLineTabStops(para), interval },
+    rest: { offset: edges.rest - innerX, stops: para.tabStops, interval },
+  };
+  const wrapped = wrapPptxRuns(runs, noWrap ? unbounded : widths, para.fontSize, measure, tabs);
   for (let idx = 0; idx < wrapped.length; idx++) {
     const entry = wrapped[idx];
     if (!entry) continue;
