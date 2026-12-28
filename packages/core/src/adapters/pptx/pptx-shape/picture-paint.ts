@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { resolvePatternFillStyle } from "../pptx-color-utils.js";
+import { findDirectXmlChildren } from "../pptx-font-utils.js";
 import { resolveLinearGradientFill } from "../pptx-gradient-path.js";
 import type { PptxBox } from "../pptx-group.js";
 import { parseBlipOpacity, parseSrcRect } from "../pptx-style-refs.js";
@@ -15,6 +16,27 @@ export function pictureBackgroundStyle(ctx: CanvasRenderingContext2D, image: Ppt
   if (fillPattern)
     return resolvePatternFillStyle(ctx, fillPattern, fillColor ?? fillPattern.fgColor);
   return fillColor;
+}
+
+/** A picture's foreground blip and the optional shape-property bitmap are separate layers. */
+export function parsePictureLayers(xml: string, rels: ReadonlyMap<string, string>) {
+  const foreground = matchTagBlocks(xml, "p:blipFill")[0]?.body ?? "";
+  const blip = matchTagBlocks(foreground, "a:blip")[0];
+  const properties = matchTagBlocks(xml, "p:spPr")[0]?.body ?? "";
+  const brush = findDirectXmlChildren(properties).find((child) => child.tag === "a:blipFill");
+  const fillImage = brush
+    ? parsePictureBrush(`<a:blipFill>${brush.body}</a:blipFill>`, rels)
+    : undefined;
+  const srcRect = parseSrcRect(foreground);
+  const fillRect = parseFillRect(foreground);
+  const opacity = parseBlipOpacity(foreground);
+  return {
+    blip,
+    ...(srcRect ? { srcRect } : {}),
+    ...(fillRect ? { fillRect } : {}),
+    ...(fillImage ? { fillImage } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
+  };
 }
 
 export function parsePictureFillRect(xml: string): PptxImage["fillRect"] {

@@ -1,6 +1,6 @@
 import { extendedShape } from "./pptx-extra-presets.js";
 import { resolveLinearGradientFill } from "./pptx-gradient-path.js";
-import { pictureBackgroundStyle } from "./pptx-shape/picture-paint.js";
+import { paintPictureBrush, pictureBackgroundStyle } from "./pptx-shape/picture-paint.js";
 import { paintImageTile } from "./pptx-shape/picture-tile.js";
 
 export { resolveLinearGradientFill };
@@ -305,33 +305,31 @@ export { withPptxShapeShadow } from "./pptx-shape/shape-shadow.js";
 export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 
 /** Paint the picture shape's own fill independently of the image alpha or crop. */
-export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: PptxImage): void {
+export function paintPictureBackground(
+  ctx: CanvasRenderingContext2D,
+  image: PptxImage,
+  bitmaps?: ReadonlyMap<string, ImageBitmap | null>,
+): void {
   const background = pictureBackgroundStyle(ctx, image);
-  if (!background) return;
+  const brush = image.fillImage;
+  if (!background && !brush) return;
   ctx.save();
-  drawPresetShapePath(ctx, { ...image, paragraphs: [] });
-  ctx.fillStyle = background;
-  ctx.fill();
-  ctx.restore();
+  try {
+    drawPresetShapePath(ctx, { ...image, paragraphs: [] });
+    if (brush && typeof ctx.clip === "function") {
+      ctx.clip();
+      if (paintPictureBrush(ctx, brush, image, bitmaps)) return;
+    }
+    if (background) {
+      ctx.fillStyle = background;
+      ctx.fill();
+    }
+  } finally {
+    ctx.restore();
+  }
 }
 
-export function collectSlideMediaPaths(slide: PptxSlide): string[] {
-  const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
-  for (const table of slide.tables) {
-    if (table.backgroundImage) paths.add(table.backgroundImage.path);
-    for (const cell of table.cells?.flat() ?? []) {
-      if (cell.fillImagePath) paths.add(cell.fillImagePath);
-    }
-  }
-  if (slide.backgroundImagePath) paths.add(slide.backgroundImagePath);
-  for (const box of slide.textBoxes) {
-    if (box.fillImagePath) paths.add(box.fillImagePath);
-    for (const para of box.paragraphs) {
-      if (para.bulletImagePath) paths.add(para.bulletImagePath);
-    }
-  }
-  return [...paths];
-}
+export { collectSlideMediaPaths } from "./pptx-shape/slide-media-paths.js";
 
 function paintBackgroundOverlay(
   ctx: CanvasRenderingContext2D,
