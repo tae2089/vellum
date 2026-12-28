@@ -148,17 +148,17 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
     );
   }
   pushCellBordersPdf(cmds, cell, pageH, hexToRgb01);
-  if (isVerticalTextDirection(cell.textDirection)) {
-    drawVerticalCellLinesPdf(cmds, cell, pageH, ctx);
-  } else {
-    // Text that outgrows an exactly tall row stays inside its cell (#2846).
-    if (cell.clipContent)
-      cmds.push(
-        `q ${cell.x.toFixed(2)} ${y.toFixed(2)} ${cell.width.toFixed(2)} ${cell.height.toFixed(2)} re W n`,
-      );
-    for (const line of cell.lines) drawLineCmds(cmds, line, pageH, ctx);
-    if (cell.clipContent) cmds.push("Q");
-  }
+  const vertical = isVerticalTextDirection(cell.textDirection);
+  // As on screen: vertical text never leaves its cell (#3490), and neither does text that
+  // outgrows an exactly tall row (#2846).
+  const clip = vertical || cell.clipContent;
+  if (clip)
+    cmds.push(
+      `q ${cell.x.toFixed(2)} ${y.toFixed(2)} ${cell.width.toFixed(2)} ${cell.height.toFixed(2)} re W n`,
+    );
+  if (vertical) drawVerticalCellLinesPdf(cmds, cell, pageH, ctx);
+  else for (const line of cell.lines) drawLineCmds(cmds, line, pageH, ctx);
+  if (clip) cmds.push("Q");
 }
 
 function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number, ctx: PdfExportCtx): void {
