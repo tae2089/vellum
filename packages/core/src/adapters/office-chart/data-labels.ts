@@ -1,5 +1,9 @@
 import { decodeXmlEntities } from "../../xml-entities.js";
-import { formatChartCategory, formatChartNumber } from "../office-chart-format.js";
+import {
+  formatChartCategory,
+  formatChartNumber,
+  isPercentFormatCode,
+} from "../office-chart-format.js";
 import { parseChartNumFmt } from "../office-chart-meta.js";
 import type { OoxmlChartSeries } from "../office-chart-parser.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
@@ -16,6 +20,7 @@ export type DataLabelPosition = (typeof POSITIONS)[number];
 
 interface LabelSettings {
   showVal?: boolean;
+  showPercent?: boolean;
   showCatName?: boolean;
   showSerName?: boolean;
   deleted?: boolean;
@@ -51,6 +56,7 @@ function readLabelSettings(xml: string): LabelSettings {
   const tags = matchBalancedTags(xml, [
     "c:dLbl",
     "c:showVal",
+    "c:showPercent",
     "c:showCatName",
     "c:showSerName",
     "c:dLblPos",
@@ -64,6 +70,7 @@ function readLabelSettings(xml: string): LabelSettings {
   const positionRaw = /\bval\s*=\s*["']([^"']+)["']/.exec(attrs("c:dLblPos") ?? "")?.[1];
   const position = POSITIONS.find((p) => p === positionRaw);
   const showVal = flag(attrs("c:showVal"));
+  const showPercent = flag(attrs("c:showPercent"));
   const showCatName = flag(attrs("c:showCatName"));
   const showSerName = flag(attrs("c:showSerName"));
   const deleted = flag(attrs("c:delete"));
@@ -77,6 +84,7 @@ function readLabelSettings(xml: string): LabelSettings {
   return {
     ...(position ? { position } : {}),
     ...(showVal !== undefined ? { showVal } : {}),
+    ...(showPercent !== undefined ? { showPercent } : {}),
     ...(showCatName !== undefined ? { showCatName } : {}),
     ...(showSerName !== undefined ? { showSerName } : {}),
     ...(deleted !== undefined ? { deleted } : {}),
@@ -132,25 +140,45 @@ interface PointLabelOptions {
   date1904?: boolean | undefined;
 }
 
+function resolvePointFormat(
+  series: OoxmlChartSeries,
+  settings: LabelSettings,
+  fallback?: string,
+): string | undefined {
+  return settings.numberFormat === null
+    ? series.valueFormatCode
+    : (settings.numberFormat ?? fallback);
+}
+
 function formattedPointValue(
   series: OoxmlChartSeries,
   value: number,
   settings: LabelSettings,
   options: PointLabelOptions,
 ): string {
-  const format =
-    settings.numberFormat === null
-      ? series.valueFormatCode
-      : (settings.numberFormat ?? options.fmt);
+  const format = resolvePointFormat(series, settings, options.fmt);
   return formatChartNumber(value, format, {
     percentStacked: options.percentStacked ?? false,
     date1904: options.date1904,
   });
 }
 
-function labelPercentage(value: number, options: PointLabelOptions): string | undefined {
+function labelPercentage(
+  value: number,
+  options: PointLabelOptions,
+  format: string | undefined,
+): string {
   const ratio = options.percentage ?? (options.percentStacked ? value / 100 : undefined);
-  return ratio !== undefined ? formatChartNumber(ratio, "0%") : undefined;
+  return ratio === undefined
+    ? ""
+    : formatChartNumber(ratio, isPercentFormatCode(format) ? format : "0%");
+}
+
+function asPointLabel(
+  text: string,
+  position: DataLabelPosition | undefined,
+): ChartPointLabel | undefined {
+  return text ? { text, position } : undefined;
 }
 
 export function resolveChartPointLabel(
@@ -167,6 +195,7 @@ export function resolveChartPointLabel(
     series.categoryFormatCode,
     options.date1904,
   );
+  const percentFormat = resolvePointFormat(series, settings, options.fmt);
   if (settings.text !== undefined) {
     const text =
       typeof settings.text === "string"
@@ -175,16 +204,17 @@ export function resolveChartPointLabel(
             category: category || String(index + 1),
             series: name,
             value: formattedPointValue(series, value, settings, options),
-            percentage: labelPercentage(value, options),
+            percentage: labelPercentage(value, options, percentFormat) || undefined,
             cell: series.dataLabels?.cellValues?.[index],
           });
-    return text ? { text, position: settings.position } : undefined;
+    return asPointLabel(text, settings.position);
   }
   const parts = [];
   if (settings.showSerName) parts.push(name);
   if (settings.showCatName && category) parts.push(category);
   if (settings.showVal ?? series.showVal)
     parts.push(formattedPointValue(series, value, settings, options));
-  const text = parts.join(settings.separator ?? ", ");
-  return text ? { text, position: settings.position } : undefined;
+  if (settings.showPercent) parts.push(labelPercentage(value, options, percentFormat));
+  const text = parts.filter(Boolean).join(settings.separator ?? ", ");
+  return asPointLabel(text, settings.position);
 }
