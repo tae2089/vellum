@@ -1,7 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { findDirectXmlChildren } from "../pptx-font-utils.js";
 import { cellPaint, parseTableBorder } from "../pptx-table-paint.js";
-import { type PptxThemeColors, resolveDrawingColor } from "../pptx-theme.js";
+import { type PptxThemeColors, parseGradientFill, resolveDrawingColor } from "../pptx-theme.js";
 import type { PptxTable, PptxTableBorders, PptxTableCell } from "../pptx-types.js";
 
 export type PptxTableStyleCatalog = ReadonlyMap<string, string>;
@@ -142,16 +142,37 @@ const fillTags = new Set([
   "a:grpFill",
 ]);
 
-/** Only a missing direct fill can inherit a fill from the table style. */
-function backgroundColor(properties: string, style: string | undefined, theme: PptxThemeColors) {
-  const direct = findDirectXmlChildren(properties).find((child) => fillTags.has(child.tag));
-  if (direct) return direct.tag === "a:solidFill" ? resolveDrawingColor(direct.body, theme) : null;
+function findFill(xml: string) {
+  return findDirectXmlChildren(xml).find((child) => fillTags.has(child.tag));
+}
+
+function styleBackgroundFill(style: string | undefined) {
   const background = findDirectXmlChildren(style ?? "").find((child) => child.tag === "a:tblBg");
   const fill = findDirectXmlChildren(background?.body ?? "").find(
     (child) => child.tag === "a:fill",
   );
-  const paint = findDirectXmlChildren(fill?.body ?? "").find((child) => fillTags.has(child.tag));
-  return paint?.tag === "a:solidFill" ? resolveDrawingColor(paint.body, theme) : null;
+  return findFill(fill?.body ?? "");
+}
+
+/** Only a missing direct fill can inherit a fill from the table style. */
+function backgroundPaint(
+  properties: string,
+  style: string | undefined,
+  theme: PptxThemeColors,
+): Pick<PptxTable, "backgroundColor" | "backgroundGradient"> {
+  const fill = findFill(properties) ?? styleBackgroundFill(style);
+  if (fill?.tag === "a:solidFill") {
+    const color = resolveDrawingColor(fill.body, theme);
+    if (color) return { backgroundColor: color };
+  }
+  if (fill?.tag === "a:gradFill") {
+    const gradient = parseGradientFill(
+      `<a:gradFill ${fill.attrs}>${fill.body}</a:gradFill>`,
+      theme,
+    );
+    if (gradient) return { backgroundGradient: gradient };
+  }
+  return {};
 }
 
 export function applyPptxTableStyle(
@@ -162,8 +183,7 @@ export function applyPptxTableStyle(
 ): PptxTable {
   const inline = matchTagBlocks(tableProperties, "a:tableStyle")[0];
   const xml = inline?.body ?? catalog?.get(table.tableStyleId?.trim().toUpperCase() ?? "");
-  const color = backgroundColor(tableProperties, xml, theme);
-  if (color) table = { ...table, backgroundColor: color };
+  table = { ...table, ...backgroundPaint(tableProperties, xml, theme) };
   if (xml === undefined || !table.cells) return table;
   const formats = new Map<Region, RegionFormat>();
   for (const name of regions) {
