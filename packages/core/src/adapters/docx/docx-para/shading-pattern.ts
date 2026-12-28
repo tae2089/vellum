@@ -57,3 +57,21 @@ export function docxShadingFill(
   });
   return ctx.createPattern(tile, "repeat");
 }
+
+export function paintDocxShading(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; width: number; height: number },
+  shading?: string,
+  shadingPattern?: { pattern: string; color: string },
+): void {
+  const { x, y, width, height } = rect;
+  if (shading) {
+    ctx.fillStyle = shading;
+    ctx.fillRect(x, y, width, height);
+  }
+  if (!shadingPattern) return;
+  const fill = docxShadingFill(ctx, shadingPattern);
+  if (!fill) return;
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, width, height);
+}

@@ -1,5 +1,6 @@
 import type { DocxLayoutPage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { strokeDocxBorderEdge } from "./docx-para/edge-stroke.js";
+import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import type { DocxBlock, DocxParagraph, DocxParagraphBorders } from "./docx-types.js";
 
 export function sameParagraphBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
@@ -50,6 +51,7 @@ export function pushParagraphBox(
     width: boxW,
     height: bottom - top,
     ...(block.shading ? { shading: block.shading } : {}),
+    ...(block.shadingPattern ? { shadingPattern: block.shadingPattern } : {}),
     ...(block.borders ? { borders: block.borders } : {}),
   });
 }
@@ -68,15 +70,23 @@ export function drawParagraphBoxes(
   }
 }
 
+function sameParagraphShading(a: LayoutParagraphBox, b: LayoutParagraphBox): boolean {
+  return (
+    a.shading === b.shading &&
+    a.shadingPattern?.pattern === b.shadingPattern?.pattern &&
+    a.shadingPattern?.color === b.shadingPattern?.color
+  );
+}
+
 function drawParagraphShading(ctx: CanvasRenderingContext2D, boxes: readonly LayoutParagraphBox[]) {
   for (let index = 0; index < boxes.length; index++) {
     const box = boxes[index];
-    if (!box?.shading) continue;
+    if (!box || (!box.shading && !box.shadingPattern)) continue;
     const prev = box.joinsPrevious ? boxes[index - 1] : undefined;
     let last = box;
     let next = boxes[index + 1];
-    // One fill for equal colors avoids a subpixel seam between touching rectangles.
-    while (next?.joinsPrevious && next.shading === box.shading) {
+    // One fill for equal shading avoids a subpixel seam between touching rectangles.
+    while (next?.joinsPrevious && sameParagraphShading(next, box)) {
       last = next;
       index++;
       next = boxes[index + 1];
@@ -84,8 +94,12 @@ function drawParagraphShading(ctx: CanvasRenderingContext2D, boxes: readonly Lay
     const floor = last.y + last.height;
     const top = prev ? Math.min(box.y, (prev.y + prev.height + box.y) / 2) : box.y;
     const bottom = next?.joinsPrevious ? Math.max(floor, (floor + next.y) / 2) : floor;
-    ctx.fillStyle = box.shading;
-    ctx.fillRect(box.x, top, box.width, bottom - top);
+    paintDocxShading(
+      ctx,
+      { x: box.x, y: top, width: box.width, height: bottom - top },
+      box.shading,
+      box.shadingPattern,
+    );
   }
 }
 
