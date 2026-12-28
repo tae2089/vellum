@@ -309,8 +309,8 @@ function emitCellSpans(
   const box = buildPptxTableCellTextBox(cell, x, y, w, h, fs, bold, color);
 
   const lines = layoutPptxTextBoxLines(box, measurer);
-  // Preserve the established cell rectangle for plain single-line spans (#1389).
-  if (lines.length <= 1 && !hasRichPptxTableCell(cell)) {
+  // Legacy cells without parsed text retain their clamped grid rectangle (#1389).
+  if (!hasParas && lines.length <= 1 && !hasRichPptxTableCell(cell)) {
     pushSpan(cell.text, x, y, w, h, cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
     return;
   }
