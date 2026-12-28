@@ -132,6 +132,8 @@ export interface DocxParagraph {
   defaultFontSize?: number;
 }
 
+import type { PlacedCellMedia } from "./docx-table/cell-media.js";
+
 export type DocxCellMediaBlock = DocxImageBlock | DocxShapeBlock | DocxChartBlock;
 
 export type DocxBorderStyle = "single" | "dashed" | "dotted" | "double" | "none" | "nil";
@@ -178,7 +180,7 @@ export interface DocxTableCell {
   nestedTables?: Array<{ before: number; table: DocxTable }>;
   margins?: DocxCellMargins;
   paragraphs: DocxParagraph[];
-  media?: DocxCellMediaBlock[];
+  media?: PlacedCellMedia[];
   colSpan: number;
   vMerge?: "restart" | "continue";
   shading?: string;

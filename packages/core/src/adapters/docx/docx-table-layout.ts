@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
+import { mediaBox } from "./docx-table/cell-media.js";
 import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
@@ -96,11 +97,9 @@ function layoutCellContent(
   }
 
   for (const blk of cell.media ?? []) {
-    const scale = blk.widthPt > mW ? mW / blk.widthPt : 1;
-    const drawW = blk.widthPt * scale;
-    const drawH = blk.heightPt * scale;
-    media.push({ block: blk, relX: startX + pad.left, relY: cy, width: drawW, height: drawH });
-    cy += drawH + 4;
+    const { dx, width, height } = mediaBox(blk, mW);
+    media.push({ block: blk, relX: startX + pad.left + dx, relY: cy, width, height });
+    cy += height + 4;
   }
   return { lines, media, nested, cy };
 }
