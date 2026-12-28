@@ -1,4 +1,5 @@
 import { distributeLine } from "./docx-distribute.js";
+import { buildTabLeader } from "./docx-para/tab-leader.js";
 import type { DocxAlign, DocxParagraph, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
@@ -191,13 +192,6 @@ export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   return Math.max(0, base * scale + spacingExtra);
 }
 
-function leaderCharFor(leader: DocxTabStop["leader"]): string {
-  if (leader === "dot") return ".";
-  if (leader === "hyphen") return "-";
-  if (leader === "underscore") return "_";
-  return "";
-}
-
 function measureSegmentUntilTab(runs: DocxRun[], startIdx: number): number {
   let width = 0;
   for (let i = startIdx; i < runs.length; i++) {
@@ -235,13 +229,6 @@ function measureSegmentForAlign(runs: DocxRun[], align: DocxTabStop["align"]): n
   return align === "center" ? segW / 2 : segW;
 }
 
-function buildLeaderText(leaderCh: string, gap: number, style: DocxRunStyle): string {
-  if (!leaderCh || gap <= 2) return "";
-  const unitW = Math.max(1.5, estimateTextWidth(leaderCh, style));
-  const count = Math.floor(gap / unitW);
-  return count > 0 ? leaderCh.repeat(Math.min(400, count)) : "";
-}
-
 function pushTabFragment(out: PositionedRun[], text: string, x: number, run: DocxRun): number {
   if (!text) return 0;
   const w = estimateTextWidth(text, run.style);
@@ -270,16 +257,14 @@ function advanceToTabStop(
   if (!stop) return cursorX + run.style.fontSize * 1.6;
   const alignShift = measureSegmentForAlign(remainingRuns, stop.align);
   const targetRelX = Math.max(cursorX + 4, stop.posPt - lineStartOffset - alignShift);
-  const gap = targetRelX - cursorX;
-  const leaderText = buildLeaderText(leaderCharFor(stop.leader), gap, run.style);
-  if (leaderText) {
-    out.push({
-      text: leaderText,
-      x: cursorX + 1,
-      width: Math.max(0, gap - 2),
-      style: { ...run.style, bold: false, italic: false, underline: false, strike: false },
-    });
-  }
+  const leader = buildTabLeader(
+    stop.leader,
+    cursorX,
+    targetRelX - cursorX,
+    run.style,
+    estimateTextWidth,
+  );
+  if (leader) out.push(leader);
   return targetRelX;
 }
 

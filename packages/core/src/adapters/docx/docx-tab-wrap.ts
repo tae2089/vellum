@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
+import { buildTabLeader } from "./docx-para/tab-leader.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
@@ -9,13 +10,6 @@ export interface DocxTabLayoutMetrics {
   scannedChars: number;
   visitedRuns: number;
   tabStopChecks: number;
-}
-
-function leaderCharFor(leader: DocxTabStop["leader"]): string {
-  if (leader === "dot") return ".";
-  if (leader === "hyphen") return "-";
-  if (leader === "underscore") return "_";
-  return "";
 }
 
 function ensureSortedTabs(tabs: DocxTabStop[]): readonly DocxTabStop[] {
@@ -251,20 +245,16 @@ function advanceTab(
   }
   const alignShift = measureSegmentForAlign(runs, nextRunIdx, nextOffset, stop.align, st.metrics);
   const targetRelX = Math.max(st.cursorX + 4, stop.posPt - lineStartOffset - alignShift);
-  const gap = targetRelX - st.cursorX;
-  const leaderCh = leaderCharFor(stop.leader);
-  if (leaderCh && gap > 2) {
-    const unitW = Math.max(1.5, estimateTextWidth(leaderCh, run.style));
-    const count = Math.floor(gap / unitW);
-    if (count > 0) {
-      st.maxFont = Math.max(st.maxFont, run.style.fontSize);
-      st.curRuns.push({
-        text: leaderCh.repeat(Math.min(400, count)),
-        x: st.cursorX + 1,
-        width: Math.max(0, gap - 2),
-        style: { ...run.style, bold: false, italic: false, underline: false, strike: false },
-      });
-    }
+  const leader = buildTabLeader(
+    stop.leader,
+    st.cursorX,
+    targetRelX - st.cursorX,
+    run.style,
+    estimateTextWidth,
+  );
+  if (leader) {
+    st.maxFont = Math.max(st.maxFont, run.style.fontSize);
+    st.curRuns.push(leader);
   }
   st.cursorX = targetRelX;
 }
