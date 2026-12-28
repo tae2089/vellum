@@ -221,12 +221,22 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
   );
   const tableWidth = colWidths.reduce((s, w) => s + w, 0);
   const baseStartX = resolveTableOriginX(table, cb, tableWidth);
-  const gap = Math.min(table.cellSpacing ?? 0, Math.max(0, Math.min(...colWidths) - 1));
+  const narrowest = Math.max(0, Math.min(...colWidths) - 1);
   const rows: PendingRow[] = table.rows.map((row, rIdx) => {
     const rh = table.rowHeights?.[rIdx];
     let colIdx = table.rowGridBefore?.[rIdx] ?? 0;
+    const own = table.rowSettings?.[rIdx];
+    const gap = Math.min(own?.cellSpacing ?? table.cellSpacing ?? 0, narrowest);
     const align = table.floating ? undefined : table.rowAligns?.[rIdx];
-    const rowStartX = align ? resolveTableOriginX({ ...table, align }, cb, tableWidth) : baseStartX;
+    const indentPt = table.floating ? undefined : own?.indentPt;
+    const moved = align !== undefined || indentPt !== undefined;
+    const rowStartX = moved
+      ? resolveTableOriginX(
+          { ...table, align: align ?? table.align, indentPt: indentPt ?? table.indentPt },
+          cb,
+          tableWidth,
+        )
+      : baseStartX;
     const cells = row.map((cell) => {
       const colStart = colIdx;
       const gridWidth = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);

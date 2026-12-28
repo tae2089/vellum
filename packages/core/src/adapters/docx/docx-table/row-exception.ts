@@ -1,4 +1,4 @@
-import { parseCellMargins } from "../docx-cell-spacing.js";
+import { parseCellMargins, parseCellSpacing } from "../docx-cell-spacing.js";
 import { directProperty } from "../docx-horizontal-merge.js";
 import { parseShadingFill } from "../docx-style-props.js";
 import {
@@ -7,7 +7,8 @@ import {
   type RawTableBorders,
 } from "../docx-table-borders.js";
 import type { DocxCellMargins } from "../docx-types.js";
-import { matchTagBlocks } from "../docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseAlign } from "../docx-xml.js";
+import { parseTableIndentPt } from "./table-props.js";
 
 export interface RowProperties {
   rawTblBorders: RawTableBorders | undefined;
@@ -24,6 +25,18 @@ function exceptionXml(row: { body: string } | undefined): string {
 
 function exceptionBorders(xml: string): RawTableBorders | undefined {
   return parseRawTableBorders(matchTagBlocks(xml, "w:tblBorders")[0]?.body);
+}
+
+/** Where a row stands when its `w:tblPrEx` says so (#3436). */
+export function rowPlacement(row: { body: string }) {
+  const xml = exceptionXml(row);
+  const jc = matchTagBlocks(xml, "w:jc")[0]?.header ?? "";
+  const align = parseAlign(getXmlAttr(jc, "w:val"));
+  const indentPt = parseTableIndentPt(xml);
+  const cellSpacing = parseCellSpacing(xml);
+  const settings =
+    indentPt === undefined && cellSpacing === undefined ? undefined : { indentPt, cellSpacing };
+  return { align, settings };
 }
 
 /** A neighbour's visible exception edge wins the shared line, so it is not painted over. */

@@ -244,6 +244,8 @@ export interface DocxTable {
   rowGridBefore?: number[];
   /** `w:trPr/w:jc`: where a row sits when it differs from the table (#2854). */
   rowAligns?: Array<DocxAlign | undefined>;
+  /** `w:tblPrEx/w:tblInd` and `w:tblCellSpacing` of single rows (#3436). */
+  rowSettings?: Array<{ indentPt?: number; cellSpacing?: number } | undefined>;
   /** Number of leading contiguous rows with `w:tblHeader` enabled (#1219). */
   headerRowCount?: number;
   floating?: DocxTableFloatProps;
