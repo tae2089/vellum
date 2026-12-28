@@ -23,55 +23,6 @@ export function selectAsciiPdfFont(style: LayoutLine["runs"][number]["style"]): 
   return "/F1";
 }
 
-export function drawRunDecorationsPdf(
-  cmds: string[],
-  rx: number,
-  yBaseline: number,
-  width: number,
-  style: LayoutLine["runs"][number]["style"],
-  isLink: boolean,
-  escapeAscii: (s: string) => string,
-): void {
-  void escapeAscii;
-  if (style.highlight) {
-    const [hr, hg, hb] = hexToRgb01(style.highlight);
-    cmds.push(
-      `${hr.toFixed(3)} ${hg.toFixed(3)} ${hb.toFixed(3)} rg ${rx.toFixed(2)} ${(yBaseline - style.fontSize * 0.2).toFixed(2)} ${width.toFixed(2)} ${(style.fontSize * 1.2).toFixed(2)} re f`,
-    );
-  }
-  const strokeColor = isLink ? "#2563eb" : style.color;
-  const [sr, sg, sb] = hexToRgb01(strokeColor);
-  const lw = Math.max(0.75, style.fontSize / 16).toFixed(2);
-  if (style.underline || isLink) {
-    const uy = yBaseline - style.fontSize * 0.14;
-    const [ur, ug, ub] = hexToRgb01(isLink ? "#2563eb" : (style.underlineColor ?? style.color));
-    cmds.push(
-      `${ur.toFixed(3)} ${ug.toFixed(3)} ${ub.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${uy.toFixed(2)} m ${(rx + width).toFixed(2)} ${uy.toFixed(2)} l S`,
-    );
-    if (style.underlineStyle === "double") {
-      const uy2 = uy - 2.0;
-      cmds.push(
-        `${ur.toFixed(3)} ${ug.toFixed(3)} ${ub.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${uy2.toFixed(2)} m ${(rx + width).toFixed(2)} ${uy2.toFixed(2)} l S`,
-      );
-    }
-  }
-  if (style.strike || style.doubleStrike) {
-    const sy = yBaseline + style.fontSize * 0.34;
-    if (style.doubleStrike) {
-      const sy1 = sy - 1.2;
-      const sy2 = sy + 1.2;
-      cmds.push(
-        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy1.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy1.toFixed(2)} l S`,
-        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy2.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy2.toFixed(2)} l S`,
-      );
-    } else {
-      cmds.push(
-        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy.toFixed(2)} l S`,
-      );
-    }
-  }
-}
-
 export function drawMissingImagePdfPlaceholder(
   cmds: string[],
   x: number,
@@ -124,6 +75,21 @@ function pushBox(
     [borders.right, right, top, right, bottom],
   ];
   for (const [edge, ...at] of edges) if (edge) cmds.push(edgeCommand(edge, ...at));
+}
+
+/** A border of one style on all four sides of a box, given from its bottom-left corner. */
+export function pushBoxBordersPdf(
+  cmds: string[],
+  edge: DocxBorderEdge,
+  { x, y, width, height }: { x: number; y: number; width: number; height: number },
+): void {
+  const [right, top] = [x + width, y + height];
+  cmds.push(
+    edgeCommand(edge, x, top, right, top),
+    edgeCommand(edge, right, top, right, y),
+    edgeCommand(edge, right, y, x, y),
+    edgeCommand(edge, x, y, x, top),
+  );
 }
 
 /** Paragraph shading and borders; paragraphs that share a border meet halfway (#2511). */

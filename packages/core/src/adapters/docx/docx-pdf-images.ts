@@ -4,7 +4,9 @@ import {
   MAX_IMAGE_DECODED_BYTES,
   MAX_TOTAL_IMAGE_DECODED_BYTES,
 } from "../../pdf-flate-inflate.js";
-import type { DocxLayoutPage } from "./docx-layout.js";
+import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
+import { docxShadingTile } from "./docx-para/shading-pattern.js";
+import { hexToRgb01, pushBoxBordersPdf } from "./docx-pdf-draw.js";
 import {
   channelCount,
   decodePngPixels8Bit,
@@ -210,4 +212,131 @@ export async function collectEmbeddedImages(
     } else pushWarning(doc, `PDF export skipped unembeddable image: ${img.mediaPath}`);
   }
   return imageObjMap;
+}
+
+type RunStyle = LayoutLine["runs"][number]["style"];
+/** What a tile of a shading pattern is stored with: an object and the page's list of them. */
+type TileSink = {
+  pageXObjects: string[];
+  addStreamObj: (dict: string, data: Uint8Array) => number;
+};
+
+/** The side of the screen's pattern tile, in points. */
+const TILE = 8;
+const tiles = new WeakMap<TileSink, Map<string, { name: string; id: number }>>();
+
+/** A form holding the foreground squares of one 8×8 tile, made once for each pattern and colour. */
+function tileForm(sink: TileSink, pattern: { pattern: string; color: string }): string | null {
+  const cells = docxShadingTile(pattern.pattern);
+  if (!cells) return null;
+  const made = tiles.get(sink) ?? new Map<string, { name: string; id: number }>();
+  tiles.set(sink, made);
+  const key = `${pattern.pattern} ${pattern.color}`;
+  let tile = made.get(key);
+  if (!tile) {
+    const rgb = hexToRgb01(pattern.color)
+      .map((v) => v.toFixed(3))
+      .join(" ");
+    // Neighbouring squares of a row are one rectangle; the tile's first row is its top.
+    const ops = [`${rgb} rg`];
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; ) {
+        let end = x;
+        while (end < TILE && cells[y * TILE + end]) end++;
+        if (end > x) ops.push(`${x} ${TILE - 1 - y} ${end - x} 1 re`);
+        x = end + 1;
+      }
+    const body = new TextEncoder().encode(`${ops.join(" ")} f`);
+    const id = sink.addStreamObj(
+      `<< /Type /XObject /Subtype /Form /BBox [0 0 ${TILE} ${TILE}] /Length ${body.byteLength} >>`,
+      body,
+    );
+    tile = { name: `Sh${made.size}`, id };
+    made.set(key, tile);
+  }
+  const ref = `/${tile.name} ${tile.id} 0 R`;
+  if (!sink.pageXObjects.includes(ref)) sink.pageXObjects.push(ref);
+  return tile.name;
+}
+
+function pushPatternPdf(
+  cmds: string[],
+  sink: TileSink,
+  pattern: { pattern: string; color: string },
+  box: { x: number; y: number; width: number; height: number },
+): void {
+  const name = tileForm(sink, pattern);
+  if (!name) return;
+  const { x, y, width, height } = box;
+  cmds.push(`q ${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re W n`);
+  // Tiles are laid from the page's corner, so neighbouring runs join without a seam.
+  for (let ty = Math.floor(y / TILE) * TILE; ty < y + height; ty += TILE)
+    for (let tx = Math.floor(x / TILE) * TILE; tx < x + width; tx += TILE)
+      cmds.push(`q 1 0 0 1 ${tx} ${ty} cm /${name} Do Q`);
+  cmds.push("Q");
+}
+
+/** The highlight or shading, pattern and border around a run, where the screen puts them (#3469). */
+export function pushRunBoxPdf(
+  cmds: string[],
+  rx: number,
+  baseline: number,
+  width: number,
+  size: number,
+  style: RunStyle,
+  sink: TileSink,
+): void {
+  const box = { x: rx, y: baseline - size * 0.3, width, height: size * 1.18 };
+  const rect = `${box.x.toFixed(2)} ${box.y.toFixed(2)} ${box.width.toFixed(2)} ${box.height.toFixed(2)}`;
+  const fill = style.highlight ?? style.shading;
+  if (fill) {
+    const rgb = hexToRgb01(fill)
+      .map((v) => v.toFixed(3))
+      .join(" ");
+    cmds.push(`${rgb} rg ${rect} re f`);
+  }
+  if (!style.highlight && style.shadingPattern)
+    pushPatternPdf(cmds, sink, style.shadingPattern, box);
+  if (style.textBorder) pushBoxBordersPdf(cmds, style.textBorder, box);
+}
+
+export function drawRunDecorationsPdf(
+  cmds: string[],
+  rx: number,
+  yBaseline: number,
+  width: number,
+  style: LayoutLine["runs"][number]["style"],
+  isLink: boolean,
+): void {
+  const strokeColor = isLink ? "#2563eb" : style.color;
+  const [sr, sg, sb] = hexToRgb01(strokeColor);
+  const lw = Math.max(0.75, style.fontSize / 16).toFixed(2);
+  if (style.underline || isLink) {
+    const uy = yBaseline - style.fontSize * 0.14;
+    const [ur, ug, ub] = hexToRgb01(isLink ? "#2563eb" : (style.underlineColor ?? style.color));
+    cmds.push(
+      `${ur.toFixed(3)} ${ug.toFixed(3)} ${ub.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${uy.toFixed(2)} m ${(rx + width).toFixed(2)} ${uy.toFixed(2)} l S`,
+    );
+    if (style.underlineStyle === "double") {
+      const uy2 = uy - 2.0;
+      cmds.push(
+        `${ur.toFixed(3)} ${ug.toFixed(3)} ${ub.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${uy2.toFixed(2)} m ${(rx + width).toFixed(2)} ${uy2.toFixed(2)} l S`,
+      );
+    }
+  }
+  if (style.strike || style.doubleStrike) {
+    const sy = yBaseline + style.fontSize * 0.34;
+    if (style.doubleStrike) {
+      const sy1 = sy - 1.2;
+      const sy2 = sy + 1.2;
+      cmds.push(
+        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy1.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy1.toFixed(2)} l S`,
+        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy2.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy2.toFixed(2)} l S`,
+      );
+    } else {
+      cmds.push(
+        `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy.toFixed(2)} l S`,
+      );
+    }
+  }
 }

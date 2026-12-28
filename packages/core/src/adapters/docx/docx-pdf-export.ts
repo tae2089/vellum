@@ -4,7 +4,6 @@ import { getEffectiveFontSize, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
   clipShapePdf,
   drawChartCmdsPdf,
-  drawRunDecorationsPdf,
   hexToRgb01,
   openShapePdf,
   type PdfImageLayer,
@@ -20,7 +19,7 @@ import {
   pushUniqueDocWarning,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
-import { collectEmbeddedImages } from "./docx-pdf-images.js";
+import { collectEmbeddedImages, drawRunDecorationsPdf, pushRunBoxPdf } from "./docx-pdf-images.js";
 import {
   buildFallbackCjkFontPdf,
   emitMixedPdfText,
@@ -71,15 +70,9 @@ function emitStyledPdfRun(
     (own, text, piece, tx, ty, size) =>
       emitMixedPdfText(own, text, piece, tx, ty, size, colorHex, ctx),
   );
-  drawRunDecorationsPdf(
-    cmds,
-    rx,
-    y,
-    Math.max(run.width, actualWidth),
-    run.style,
-    isLink,
-    pdfEscapeAscii,
-  );
+  const width = Math.max(run.width, actualWidth);
+  pushRunBoxPdf(cmds, rx, y, width, effSize, run.style, ctx);
+  drawRunDecorationsPdf(cmds, rx, y, width, run.style, isLink);
   cmds.push(...runCmds);
   return actualWidth;
 }
