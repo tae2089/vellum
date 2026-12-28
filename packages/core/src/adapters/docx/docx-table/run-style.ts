@@ -31,7 +31,8 @@ function resolveRunFonts(
     styleDef?.fontFamily ||
     DEFAULT_RUN_STYLE.fontFamily;
   const eastAsia = getXmlAttr(header, "w:eastAsia") || styleDef?.eastAsiaFontFamily;
-  const hAnsi = getXmlAttr(header, "w:hAnsi");
+  // The slot is inherited on its own; where it names the run's font, there is one font (#3721).
+  const hAnsi = getXmlAttr(header, "w:hAnsi") || styleDef?.hAnsiFontFamily;
   const named = ["w:ascii", "w:hAnsi", "w:eastAsia"].some((name) => getXmlAttr(header, name));
   return {
     fontFamily,

@@ -37,6 +37,19 @@ function parseIntAttr(xml: string, tag: string, attr: string, perPoint?: number)
   return parseMeasure(block ? getXmlAttr(block.header, attr) : null, perPoint);
 }
 
+/** The fonts a style names, slot by slot. */
+function parseStyleFonts(rPr: string): Partial<DocxStyleDef> {
+  const fonts = matchTagBlocks(rPr, "w:rFonts")[0]?.header ?? "";
+  const fontFamily = getXmlAttr(fonts, "w:ascii") ?? getXmlAttr(fonts, "w:hAnsi");
+  const hAnsiFontFamily = getXmlAttr(fonts, "w:hAnsi");
+  const eastAsiaFontFamily = getXmlAttr(fonts, "w:eastAsia");
+  return {
+    ...(fontFamily ? { fontFamily } : {}),
+    ...(hAnsiFontFamily ? { hAnsiFontFamily } : {}),
+    ...(eastAsiaFontFamily ? { eastAsiaFontFamily } : {}),
+  };
+}
+
 function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const szNum = parseIntAttr(rPr, "w:sz", "w:val", 2);
   const colorBlock = matchTagBlocks(rPr, "w:color")[0];
@@ -45,9 +58,6 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const color = rawColor === "auto" ? DEFAULT_RUN_STYLE.color : normalizeHexColor(rawColor);
   const bold = readToggle(rPr, "w:b");
   const italic = readToggle(rPr, "w:i");
-  const fonts = matchTagBlocks(rPr, "w:rFonts")[0]?.header ?? "";
-  const fontFamily = getXmlAttr(fonts, "w:ascii") ?? getXmlAttr(fonts, "w:hAnsi");
-  const eastAsiaFontFamily = getXmlAttr(fonts, "w:eastAsia");
   const vaBlock = matchTagBlocks(rPr, "w:vertAlign")[0];
   const vaVal = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
   const vertAlign = vaVal === "superscript" || vaVal === "subscript" ? vaVal : undefined;
@@ -59,8 +69,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(bold !== undefined ? { bold } : {}),
     ...(italic !== undefined ? { italic } : {}),
     ...(color ? { color } : {}),
-    ...(fontFamily ? { fontFamily } : {}),
-    ...(eastAsiaFontFamily ? { eastAsiaFontFamily } : {}),
+    ...parseStyleFonts(rPr),
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),
