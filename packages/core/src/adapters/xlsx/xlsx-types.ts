@@ -260,6 +260,8 @@ export interface XlsxPrintSettings {
   orientation?: "portrait" | "landscape";
   /** Size of the printed content, as a multiplier (1 = 100%). */
   scale?: number;
+  /** Paper page limits in fit-to-page mode; zero leaves an axis unconstrained. */
+  fitToPages?: { width: number; height: number };
   /** The four content margins, in inches as stored in the workbook. */
   margins?: XlsxPrintMargins;
   /** Columns of the print area; absent when all columns are printed. */

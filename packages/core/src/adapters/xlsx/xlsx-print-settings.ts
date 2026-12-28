@@ -74,27 +74,35 @@ function withoutCustomViews(sheetXml: string): string {
 
 const isOn = (value: string | null | undefined) => /^(?:1|true)$/i.test(value ?? "");
 
-function printSizeSettings(setup: string, sheetXml: string): Partial<XlsxPrintSettings> {
+function printScaleSettings(setup: string, sheetXml: string): Partial<XlsxPrintSettings> {
+  const props = sheetXml.includes("pageSetUpPr")
+    ? (matchTagBlocks(sheetXml, "pageSetUpPr")[0]?.header ?? "")
+    : "";
+  if (isOn(getXmlAttr(props, "fitToPage"))) {
+    const count = (key: string) => {
+      const value = getXmlAttr(setup, key);
+      if (!value || !/^\d+$/.test(value)) return 1;
+      const number = Number(value);
+      return Number.isSafeInteger(number) ? number : 1;
+    };
+    return { fitToPages: { width: count("fitToWidth"), height: count("fitToHeight") } };
+  }
   const scale = Number(getXmlAttr(setup, "scale"));
-  const props =
-    scale && sheetXml.includes("pageSetUpPr")
-      ? matchTagBlocks(sheetXml, "pageSetUpPr")[0]?.header
-      : undefined;
-  const useScale =
-    Number.isInteger(scale) &&
-    scale >= 10 &&
-    scale <= 400 &&
-    !isOn(getXmlAttr(props ?? "", "fitToPage"));
+  return Number.isInteger(scale) && scale >= 10 && scale <= 400 ? { scale: scale / 100 } : {};
+}
+
+function printSizeSettings(setup: string, sheetXml: string): Partial<XlsxPrintSettings> {
+  const scale = printScaleSettings(setup, sheetXml);
   const margins = sheetXml.includes("pageMargins")
     ? matchTagBlocks(sheetXml, "pageMargins")[0]?.header
     : undefined;
-  if (!margins) return useScale ? { scale: scale / 100 } : {};
+  if (!margins) return scale;
   const inches = (side: string) => {
     const value = Number(getXmlAttr(margins, side));
     return Number.isFinite(value) ? Math.max(0, value) : 0;
   };
   return {
-    ...(useScale ? { scale: scale / 100 } : {}),
+    ...scale,
     margins: {
       left: inches("left"),
       right: inches("right"),
