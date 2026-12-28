@@ -30,11 +30,13 @@ async function open(options?: { showAttachmentCountOnly: boolean }) {
 }
 
 describe("#2502 mail attachments for the panel", () => {
-  it("lists name, type and size", async () => {
-    expect(await open()).toEqual({
+  it("lists name, type and size with the #3482 bytes to download", async () => {
+    const found = await open();
+    expect(found).toEqual({
       count: 1,
-      files: [{ fileName: "review.txt", mimeType: "text/plain", size: 7 }],
+      files: [{ fileName: "review.txt", mimeType: "text/plain", size: 7, data: expect.anything() }],
     });
+    expect(new TextDecoder().decode(found?.files[0]?.data)).toBe("preview");
   });
   it("gives only the count in count-only mode", async () => {
     expect(await open({ showAttachmentCountOnly: true })).toEqual({ count: 1, files: [] });

@@ -31,3 +31,12 @@ export function joinEmailBodyParts(parts: readonly EmailBodyPart[]): JoinedEmail
   }
   return { bodyText: text.trimEnd(), monospaceLines };
 }
+
+/** The decoded bytes of an attachment, kept beside it so it can be downloaded (#3482). */
+export const attachmentBytes = new WeakMap<object, Uint8Array>();
+
+/** The attachment, remembering its bytes. */
+export function withBytes<T extends object>(attachment: T, bytes: Uint8Array): T {
+  attachmentBytes.set(attachment, bytes);
+  return attachment;
+}

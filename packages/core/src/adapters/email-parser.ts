@@ -1,7 +1,7 @@
 import { documentWarnings } from "../document-warnings.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
-import { type EmailBodyPart, joinEmailBodyParts } from "./email-body-parts.js";
+import { type EmailBodyPart, joinEmailBodyParts, withBytes } from "./email-body-parts.js";
 import { applyPlainTextFormat } from "./email-flowed.js";
 import {
   extractBoundary,
@@ -107,11 +107,10 @@ function collectRelatedResource(part: MimePart, context: MimeContext, depth: num
   parseMimeNode(part.headers, part.rawBody, context, text, depth);
   if (text.length === 0 || context.attachments.length > before) return;
   const te = part.headers.get("content-transfer-encoding") ?? "";
-  context.attachments.push({
-    filename: "attachment.bin",
-    contentType: mediaType(part.headers.get("content-type") ?? "text/plain"),
-    size: decodePartBody(part.rawBody, te).byteLength,
-  });
+  const bytes = decodePartBody(part.rawBody, te);
+  const contentType = mediaType(part.headers.get("content-type") ?? "text/plain");
+  const found = { filename: "attachment.bin", contentType, size: bytes.byteLength };
+  context.attachments.push(withBytes(found, bytes));
 }
 
 function mediaType(ct: string): string {
@@ -184,21 +183,23 @@ function pushBodyOrAttachment(
   bodyParts: EmailBodyPart[],
 ): void {
   if (lowerCt.startsWith("message/rfc822")) {
-    context.attachments.push({
+    const found = {
       filename: filename ?? extractNestedSubjectFilename(decodeRawLatin1(decodedBytes), context),
       contentType: "message/rfc822",
       size: decodedBytes.byteLength,
-    });
+    };
+    context.attachments.push(withBytes(found, decodedBytes));
     return;
   }
   const isRenderableText = lowerCt.startsWith("text/plain") || lowerCt.startsWith("text/html");
   const isAttachment = isAttachmentDisposition(disp);
   if (filename || isAttachment || (!isRenderableText && decodedBytes.byteLength > 0)) {
-    context.attachments.push({
+    const found = {
       filename: filename ?? "attachment.bin",
       contentType: mediaType(ct),
       size: decodedBytes.byteLength,
-    });
+    };
+    context.attachments.push(withBytes(found, decodedBytes));
     if (!isRenderableText || isAttachment) return;
   }
   const charset = extractCharset(ct);

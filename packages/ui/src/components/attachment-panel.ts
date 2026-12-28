@@ -120,10 +120,28 @@ function downloadEvent(attachment: PdfAttachment) {
   });
 }
 
-/** Attachments of an EML or MSG message: listed, but their bytes are not kept for download. */
+/** Attachments of an EML or MSG message; one without bytes, such as a forwarded mail, is only listed. */
 export interface MailAttachments {
   count: number;
-  files: { fileName: string; mimeType: string; size: number }[];
+  files: { fileName: string; mimeType: string; size: number; data?: Uint8Array }[];
+}
+
+const mailRowCache = new WeakMap<MailAttachments, PdfAttachmentRow[]>();
+
+/** A file without bytes is listed with a reason, its button disabled. */
+function mailRow(file: MailAttachments["files"][number], i: number): PdfAttachmentRow {
+  const { data, ...named } = file;
+  const row = { id: `mail-${i}`, ...named, description: "", compressed: false };
+  return data
+    ? { ...row, data }
+    : { ...row, data: new Uint8Array(), skippedReason: "ATTACHMENT_NOT_KEPT" };
+}
+
+/** A message's files as rows of the list, the same ones each time so a download can follow them. */
+function mailRows(mail: MailAttachments): PdfAttachmentRow[] {
+  const made = mailRowCache.get(mail) ?? mail.files.map(mailRow);
+  mailRowCache.set(mail, made);
+  return made;
 }
 
 /** The message's list from the viewer that shows this Tools Hub. */
@@ -133,30 +151,6 @@ export function mailAttachmentsOf(hub: Element): MailAttachments | undefined {
     | undefined;
   const document = viewer?.getEngine?.().getState().document;
   return (document as { mailAttachments?: MailAttachments } | null | undefined)?.mailAttachments;
-}
-
-function renderMailRows({ count, files }: MailAttachments, messages: VellumUiMessages) {
-  if (count === 0) return html`<div class="empty">${messages.noAttachments}</div>`;
-  return html`
-    <div class="att-list" role="list">
-      ${files.map((file) => {
-        const { baseName, extension, fullName } = splitFileNameExtension(file.fileName);
-        const badge = extension
-          ? html`<span class="att-ext" data-ext=${extension}>${extension}</span>`
-          : nothing;
-        return html`
-          <div class="att-item" role="listitem">
-            <div class="att-meta">
-              <div class="att-name" title=${fullName}>
-                <span class="att-base">${baseName}</span>${badge}
-              </div>
-              <div class="att-sub">${formatAttachmentSize(file.size)} · ${file.mimeType}</div>
-            </div>
-          </div>
-        `;
-      })}
-    </div>
-  `;
 }
 
 @customElement("vellum-attachment-panel")
@@ -269,7 +263,7 @@ export class VellumAttachmentPanelElement extends LitElement {
   }
 
   protected override willUpdate(): void {
-    if (this.failed && !this.attachments.includes(this.failed.row)) this.failed = undefined;
+    if (this.failed && !this.rows.includes(this.failed.row)) this.failed = undefined;
     if (this.pendingDownload && !this.pendingDownload.current()) this.cancelPending();
   }
 
@@ -301,9 +295,23 @@ export class VellumAttachmentPanelElement extends LitElement {
     if (current()) this.failed = { row, stopped };
   }
 
+  /** The listed rows: the PDF's own, or the files of the mail being read. */
+  private get rows(): PdfAttachmentRow[] {
+    return this.mail ? mailRows(this.mail) : this.attachments;
+  }
+
+  /** A mail's rows are confirmed before saving, like a PDF's (#3482). */
+  private readonly mailToken = (items: PdfAttachmentRow[]) => (items === this.rows ? "mail" : null);
+
+  private get confirmToken() {
+    return this.mail ? this.mailToken : this.getDownloadToken;
+  }
+
   private async handleDownload(row: PdfAttachmentRow, trigger: HTMLButtonElement): Promise<void> {
     if (this.pendingDownload || trigger.disabled || row.skippedReason) return;
-    const { getDownloadToken, attachments, messages, shadowRoot } = this;
+    const getDownloadToken = this.confirmToken;
+    const hubToken = this.getDownloadToken;
+    const { rows: attachments, messages, shadowRoot } = this;
     this.failed = undefined;
     if (!getDownloadToken && "data" in row) {
       if (this.dispatchEvent(downloadEvent(row))) triggerAttachmentDownload(row);
@@ -319,9 +327,9 @@ export class VellumAttachmentPanelElement extends LitElement {
       this.isConnected &&
       shadowRoot.contains(trigger) &&
       !trigger.disabled &&
-      this.getDownloadToken === getDownloadToken &&
+      this.getDownloadToken === hubToken &&
       this.messages === messages &&
-      this.attachments === attachments &&
+      this.rows === attachments &&
       attachments.includes(row) &&
       sameRow() &&
       (!getDownloadToken || getDownloadToken(attachments) === token);
@@ -374,7 +382,8 @@ export class VellumAttachmentPanelElement extends LitElement {
         ${countExceeded(attachments) ? nothing : html`<span class="count">${mail?.count ?? attachments.length}</span>`}
       </div>
       <div class="content">
-        ${mail ? renderMailRows(mail, messages) : renderAttachmentRows(attachments, (att, trigger) => this.handleDownload(att, trigger), messages, this.failed, this.reading)}
+        ${mail && mail.count === 0 ? html`<div class="empty">${messages.noAttachments}</div>` : nothing}
+        ${mail && !this.rows.length ? nothing : renderAttachmentRows(this.rows, (att, trigger) => this.handleDownload(att, trigger), messages, this.failed, this.reading)}
       </div>
     `;
   }

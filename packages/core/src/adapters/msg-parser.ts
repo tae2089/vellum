@@ -1,4 +1,5 @@
 import type { CfbfDirEntry, CfbfDocument } from "./cfbf-reader.js";
+import { withBytes } from "./email-body-parts.js";
 import { sanitizeEmailHtml } from "./email-html.js";
 import {
   EMAIL_WARNINGS,
@@ -80,6 +81,7 @@ interface AttachmentState {
   displayName: string;
   contentType: string;
   size: number;
+  data?: Uint8Array;
   hasEmbeddedMsg: boolean;
   embeddedSubject: string;
   embeddedSize: number;
@@ -127,6 +129,7 @@ function applyAttachmentProp(
   const typeCode = m[2].toUpperCase();
   if (propId === "3701" && typeCode === "0102") {
     state.size = entry.size;
+    state.data = doc.readStream(entry);
     return;
   }
   if (typeCode !== "001F" && typeCode !== "001E") return;
@@ -169,13 +172,13 @@ function parseAttachmentGroup(
     };
   }
   const filename = state.filename || state.displayName;
-  return filename || state.size > 0
-    ? {
-        filename: filename || "attachment.bin",
-        contentType: state.hasEmbeddedMsg ? "message/rfc822" : state.contentType,
-        size: state.size || state.embeddedSize,
-      }
-    : null;
+  if (!filename && !(state.size > 0)) return null;
+  const found = {
+    filename: filename || "attachment.bin",
+    contentType: state.hasEmbeddedMsg ? "message/rfc822" : state.contentType,
+    size: state.size || state.embeddedSize,
+  };
+  return state.data ? withBytes(found, state.data) : found;
 }
 
 function readAttachments(
