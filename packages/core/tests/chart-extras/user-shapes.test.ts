@@ -18,8 +18,10 @@ describe("chart user shapes #3393", () => {
         x: 0.1,
         y: 0.2,
         geometry: "rect",
-        fill: "#ffff00",
-        lines: [{ text: "목표 & 실적", size: 14, color: "#000000", bold: true, align: "ctr" }],
+        fill: { color: "#ffff00" },
+        lines: [
+          { text: "목표 & 실적", size: 14, color: { color: "#000000" }, bold: true, align: "ctr" },
+        ],
       }),
     ]);
   });

@@ -1,7 +1,7 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
-import { extractSolidFillHex } from "../../office-chart-format.js";
 import type { ChartBounds } from "../../office-chart-geometry.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
+import { type ExtraColor, readExtraColor } from "./theme-color.js";
 
 /** A shape drawn on a chart, placed by fractions of the chart area (`cdr:relSizeAnchor`). */
 export interface ChartUserShape {
@@ -12,10 +12,10 @@ export interface ChartUserShape {
   height: number;
   absolute?: boolean;
   geometry: "rect" | "roundRect" | "ellipse" | "line";
-  fill?: string;
-  line?: string;
+  fill?: ExtraColor;
+  line?: ExtraColor;
   lineWidth: number;
-  lines: Array<{ text: string; size: number; color: string; bold: boolean; align: string }>;
+  lines: Array<{ text: string; size: number; color: ExtraColor; bold: boolean; align: string }>;
 }
 
 const MAX_SHAPES = 200;
@@ -43,7 +43,7 @@ function paragraphs(shape: string): ChartUserShape["lines"] {
     return {
       text,
       size: size > 0 ? size : 11,
-      color: extractSolidFillHex(props?.body) ?? "#000000",
+      color: { color: "#000000", ...readExtraColor(props?.body) },
       bold: ["1", "true"].includes(getXmlAttr(props?.header ?? "", "b") ?? ""),
       align,
     };
@@ -58,8 +58,8 @@ function appearance(shape: string, connector: boolean) {
     (node) => node.tag !== "a:ln",
   );
   const width = Number(getXmlAttr(outline?.attrs ?? "", "w") ?? "9525") / 12700;
-  const color = fill?.tag === "a:solidFill" ? extractSolidFillHex(fill.body) : undefined;
-  const line = extractSolidFillHex(outline?.body);
+  const color = readExtraColor(fill?.tag === "a:solidFill" ? fill.body : undefined);
+  const line = readExtraColor(outline?.body);
   const geometry: ChartUserShape["geometry"] =
     connector || preset === "line"
       ? "line"
@@ -68,8 +68,8 @@ function appearance(shape: string, connector: boolean) {
         : "rect";
   return {
     geometry,
-    ...(color ? { fill: color } : {}),
-    ...(line ? { line } : {}),
+    ...(color.color || color.themeXml ? { fill: color } : {}),
+    ...(line.color || line.themeXml ? { line } : {}),
     lineWidth: Number.isFinite(width) ? Math.min(width, 100) : 0.75,
   };
 }
@@ -194,7 +194,7 @@ function writeText(ctx: CanvasRenderingContext2D, shape: ChartUserShape, box: Ch
   ctx.textBaseline = "middle";
   for (const line of shape.lines) {
     ctx.font = `${line.bold ? "700" : "400"} ${line.size}px system-ui, sans-serif`;
-    ctx.fillStyle = line.color;
+    ctx.fillStyle = line.color.color ?? "#000000";
     const centered = line.align === "ctr";
     ctx.textAlign = centered ? "center" : line.align === "r" ? "right" : "left";
     const x = centered
@@ -221,12 +221,12 @@ export function drawChartUserShapes(
     };
     ctx.save();
     trace(ctx, shape, box);
-    if (shape.fill && shape.geometry !== "line") {
-      ctx.fillStyle = shape.fill;
+    if (shape.fill?.color && shape.geometry !== "line") {
+      ctx.fillStyle = shape.fill.color;
       ctx.fill();
     }
-    if (shape.line) {
-      ctx.strokeStyle = shape.line;
+    if (shape.line?.color) {
+      ctx.strokeStyle = shape.line.color;
       ctx.lineWidth = shape.lineWidth;
       ctx.stroke();
     }

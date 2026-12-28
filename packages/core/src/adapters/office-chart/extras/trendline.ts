@@ -1,18 +1,18 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import type { PlotRect } from "../../office-chart-axes.js";
-import { extractSolidFillHex } from "../../office-chart-format.js";
 import type { ChartCartesianPlan } from "../../office-chart-geometry.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
 import type { OoxmlChart } from "../chart-types.js";
 import { parseChartLineAppearance } from "../line-appearance.js";
 import { seriesGeometry } from "./series-geometry.js";
+import { type ExtraColor, readExtraColor } from "./theme-color.js";
 import { type TrendModel, trendPoints } from "./trend-fit.js";
 
 export interface ChartTrendline extends TrendModel {
   /** Categories the line reaches past the last and before the first point. */
   forward: number;
   backward: number;
-  color?: string;
+  stroke?: ExtraColor;
   width?: number;
   dash?: readonly number[];
 }
@@ -35,7 +35,7 @@ export function parseTrendlines(serXml: string): ChartTrendline[] {
     if (!TYPES.has(type)) return [];
     const shape = matchBalancedTags(body, ["c:spPr"])[0]?.body ?? "";
     const line = matchBalancedTags(shape, ["a:ln"])[0]?.body ?? "";
-    const color = extractSolidFillHex(line);
+    const stroke = readExtraColor(line);
     const appearance = parseChartLineAppearance(`<c:spPr>${shape}</c:spPr>`);
     const intercept = Number.parseFloat(value(body, "c:intercept") ?? "");
     return {
@@ -45,7 +45,7 @@ export function parseTrendlines(serXml: string): ChartTrendline[] {
       forward: Math.max(0, number(body, "c:forward", 0)),
       backward: Math.max(0, number(body, "c:backward", 0)),
       ...(Number.isFinite(intercept) ? { intercept } : {}),
-      ...(color ? { color } : {}),
+      ...(stroke.color || stroke.themeXml ? { stroke } : {}),
       ...(appearance?.width !== undefined ? { width: appearance.width } : {}),
       ...(appearance?.dash ? { dash: appearance.dash } : {}),
     };
@@ -59,7 +59,7 @@ function strokeTrend(
   color: string,
 ) {
   const width = trend.width ?? 1.5;
-  ctx.strokeStyle = trend.color ?? color;
+  ctx.strokeStyle = trend.stroke?.color ?? color;
   ctx.lineWidth = width;
   if (trend.dash) ctx.setLineDash(trend.dash.map((length) => length * width));
   ctx.beginPath();
