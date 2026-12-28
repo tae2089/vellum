@@ -154,6 +154,7 @@ const INHERITED_VALUES = [
   "textFillColor",
   "glow",
   "eastAsianLayout",
+  "math",
 ] as const;
 
 /** Merges extended run properties from `parseExtraRunProps` over an inherited `DocxStyleDef`. */

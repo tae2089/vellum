@@ -1,4 +1,6 @@
-import { formatOmmlToPlainText, parseOmmlMath } from "../../office-omml.js";
+import { encodeItems, hasFraction, items } from "../../office-math/items.js";
+import { formatOmmlToPlainText, parseOmmlMath, SEQUENCE_TAGS } from "../../office-omml.js";
+import { matchBalancedTags } from "../../office-xml-balance.js";
 
 // biome-ignore-start lint/style/useNamingConvention: the keys are the letters being mapped
 const DOUBLE_STRUCK: Record<string, string> = {
@@ -46,6 +48,30 @@ function segments(text: string, runs: { text: string; rPr: string }[]) {
   }));
 }
 
+const escapeText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+
+const textRun = (rPr: string, text: string) =>
+  `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escapeText(text)}</w:t></w:r>`;
+
+/**
+ * A formula with fractions: one run for each part that stands on its own, the ones with a
+ * fraction carrying how to stack it (#3406). Their texts join to the same linear text.
+ */
+function stacked(math: string): string {
+  const body = math.replace(/^<m:oMath[^>]*>|<\/m:oMath>$/g, "");
+  return matchBalancedTags(body, SEQUENCE_TAGS)
+    .map((part) => {
+      const nodes = parseOmmlMath(part.full);
+      const text = formatOmmlToPlainText(nodes);
+      const own = /<m:r>[\s\S]*?<\/m:r>/.exec(part.full)?.[0] ?? "";
+      const rPr = runProperties(own);
+      if (!text) return "";
+      if (!hasFraction(nodes)) return textRun(rPr, text);
+      return textRun(`${rPr}<w:vellumMath w:val="${encodeItems(items(nodes))}"/>`, text);
+    })
+    .join("");
+}
+
 function formula(math: string): string {
   const runs: { text: string; rPr: string }[] = [];
   const prepared = math.replace(/<m:r>[\s\S]*?<\/m:r>/g, (run) => {
@@ -58,16 +84,19 @@ function formula(math: string): string {
   });
   const linear = formatOmmlToPlainText(parseOmmlMath(prepared)).trim();
   return segments(linear, runs)
-    .map(
-      ({ rPr, text }) =>
-        `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</w:t></w:r>`,
-    )
+    .map(({ rPr, text }) => textRun(rPr, text))
     .join("");
 }
 
-/** Math with its own colors, sizes or letter styles becomes ordinary formatted runs (#2651). */
+/**
+ * Math with fractions, or with its own colors, sizes or letter styles (#2651), becomes
+ * ordinary formatted runs.
+ */
 export function styleMathRuns(xml: string): string {
-  return xml.replace(/<m:oMath(?:\s[^>]*)?>[\s\S]*?<\/m:oMath>/g, (math) =>
-    /<(?:w:color|w:sz|m:nor|m:scr|m:sty)\b/.test(math) ? formula(math) || math : math,
-  );
+  // Only this file writes the element; one in the document means nothing.
+  const clean = xml.replace(/<w:vellumMath\b[^>]*>/g, "");
+  return clean.replace(/<m:oMath(?:\s[^>]*)?>[\s\S]*?<\/m:oMath>/g, (math) => {
+    if (/<m:f[\s>/]/.test(math)) return stacked(math) || math;
+    return /<(?:w:color|w:sz|m:nor|m:scr|m:sty)\b/.test(math) ? formula(math) || math : math;
+  });
 }
