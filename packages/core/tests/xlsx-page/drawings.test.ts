@@ -9,7 +9,11 @@ function drawings(xml: string) {
   extractAnchorPicsAndShapes(
     xml,
     { fromRow: 0, toRow: 4, fromCol: 0, toCol: 4 },
-    new Map([["img", "xl/media/p.png"]]),
+    new Map([
+      ["img", "xl/media/p.png"],
+      ["safe", "https://example.test/shape"],
+      ["unsupported", "ftp://example.test/shape"],
+    ]),
     () => true,
     images,
     shapes,
@@ -44,4 +48,15 @@ test("XLSX shape stroke color does not become an explicit no-fill shape's brush 
   expect(
     drawings(xml('<a:solidFill><a:srgbClr val="00CC22"/></a:solidFill>')).shapes[0]?.fill,
   ).toBe("#00cc22");
+});
+
+test("XLSX shape links are resolved from cNvPr and checked by the URL policy #2604", () => {
+  const xml = (id: string) =>
+    shape("Linked").replace(
+      '<xdr:cNvPr hidden="0"/>',
+      `<xdr:cNvPr><a:hlinkClick r:id="${id}"/></xdr:cNvPr>`,
+    );
+  expect(drawings(xml("safe")).shapes[0]?.href).toBe("https://example.test/shape");
+  expect(drawings(xml("unsupported")).shapes[0]?.href).toBeUndefined();
+  expect(drawings(xml("missing")).shapes[0]?.href).toBeUndefined();
 });

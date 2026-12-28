@@ -150,6 +150,7 @@ export interface XlsxSheetImage {
 }
 
 export interface XlsxSheetShape extends ShapeStyle {
+  href?: string;
   fromCol: number;
   fromRow: number;
   toCol: number;
