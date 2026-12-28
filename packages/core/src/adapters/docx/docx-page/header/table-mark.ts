@@ -1,4 +1,7 @@
-import { getXmlAttr, matchTagBlocks } from "../../docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseTabStops } from "../../docx-xml.js";
+
+/** A tab inside a cell; the row's own tabs separate the cells (#3709). */
+export const CELL_TAB = "\uE00D";
 
 /** Starts a new line inside a table cell. */
 export const CELL_BREAK = "\uE00C";
@@ -42,14 +45,18 @@ function cellSpec(tcPr: string, tableMargins: string): string {
   ].join(":");
 }
 
-/** The `w:jc` and spacing of a cell paragraph, ahead of its runs. */
+/** The `w:jc`, spacing and tab stops of a cell paragraph, ahead of its runs. */
 function paragraphMark(body: string): string {
   const pPr = matchTagBlocks(body, "w:pPr")[0]?.body ?? "";
   const points = (name: string) => (Number(attrOf(pPr, "w:spacing", name)) || 0) / 20;
   const align = attrOf(pPr, "w:jc", "w:val") ?? "";
   const before = points("w:before");
   const after = points("w:after");
-  return align || before || after ? mark(`~${align}:${before}:${after}`) : "";
+  const stops = (parseTabStops(pPr) ?? [])
+    .filter((tab) => !tab.bar)
+    .map((tab) => `${tab.align}@${tab.posPt}`)
+    .join(";");
+  return align || before || after || stops ? mark(`~${align}:${before}:${after}:${stops}`) : "";
 }
 
 function cellRuns(cell: string): string {
@@ -58,7 +65,7 @@ function cellRuns(cell: string): string {
       (paragraph) =>
         paragraphMark(paragraph.body) +
         matchTagBlocks(paragraph.body, "w:r")
-          .map((run) => run.full)
+          .map((run) => run.full.replace(/<w:p?tab\b[^>]*\/>/g, `<w:t>${CELL_TAB}</w:t>`))
           .join(""),
     )
     .join(text(CELL_BREAK));

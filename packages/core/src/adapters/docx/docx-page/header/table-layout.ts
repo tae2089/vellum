@@ -1,5 +1,7 @@
+import { estimateTextWidth } from "../../docx-metrics.js";
 import type { DocxRunStyle } from "../../docx-types.js";
 import { wrapCell } from "../header-cell-wrap.js";
+import { CELL_TAB } from "./table-mark.js";
 
 export interface CellPiece {
   text: string;
@@ -40,13 +42,60 @@ function paragraphs<T extends CellPiece>(group: T[]): T[][] {
   return out;
 }
 
+const DEFAULT_TAB_PT = 36;
+
+/** What follows a tab up to the next one, or up to its decimal point. */
+function following(pieces: CellPiece[], toPoint: boolean): number {
+  let width = 0;
+  for (const piece of pieces) {
+    const [head = ""] = piece.text.split(CELL_TAB);
+    const point = toPoint ? head.indexOf(".") : -1;
+    width += estimateTextWidth(point < 0 ? head : head.slice(0, point), piece.style);
+    if (point >= 0 || head.length < piece.text.length) break;
+  }
+  return width;
+}
+
+/** The position a tab at `x` leads to, for the text that follows it. */
+function tabTarget(x: number, stops: string, rest: CellPiece[]): number {
+  const stop = stops
+    .split(";")
+    .map((spec) => spec.split("@"))
+    .find(([, pos]) => Number(pos) > x + 0.5);
+  const [align, pos] = stop ?? ["left", (Math.floor(x / DEFAULT_TAB_PT) + 1) * DEFAULT_TAB_PT];
+  if (align === "right") return Number(pos) - following(rest, false);
+  if (align === "center") return Number(pos) - following(rest, false) / 2;
+  return Number(pos) - (align === "decimal" ? following(rest, true) : 0);
+}
+
+/** Tabs inside a cell become the spaces that reach their stops, measured from its left. */
+function expandTabs<T extends CellPiece>(pieces: T[], stops: string): T[] {
+  let x = 0;
+  return pieces.map((piece, at) => {
+    const [first = "", ...parts] = piece.text.split(CELL_TAB);
+    let text = first;
+    x += estimateTextWidth(first, piece.style);
+    for (const [i, part] of parts.entries()) {
+      const after = [{ ...piece, text: parts.slice(i).join(CELL_TAB) }, ...pieces.slice(at + 1)];
+      const space = estimateTextWidth(" ", piece.style) || 1;
+      const count = Math.max(1, Math.floor((tabTarget(x, stops, after) - x) / space));
+      text += " ".repeat(count) + part;
+      x += count * space + estimateTextWidth(part, piece.style);
+    }
+    return parts.length ? { ...piece, text } : piece;
+  });
+}
+
 function cellLines<T extends CellPiece>(group: T[], width: number) {
   const lines: CellLine<T>[] = [];
   let after = 0;
   for (const paragraph of paragraphs(group)) {
     const spec = paragraph.find((piece) => piece.paragraph)?.paragraph ?? "";
-    const [align = "", before, below] = spec.split(":");
-    const text = paragraph.filter((piece) => !piece.paragraph);
+    const [align = "", before, below, stops = ""] = spec.split(":");
+    const text = expandTabs(
+      paragraph.filter((piece) => !piece.paragraph),
+      stops,
+    );
     for (const [i, pieces] of wrapCell(text, width).entries())
       lines.push({ pieces, align, gap: i ? 0 : after + (Number(before) || 0) });
     after = Number(below) || 0;
