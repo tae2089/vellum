@@ -36,8 +36,9 @@ export function drawLineNumbers(
   ctx.textAlign = "right";
   ctx.font = "9px sans-serif";
   ctx.textBaseline = "middle";
-  const x = Math.max(0, setup.marginLeft - setup.lineNumbering.distance);
   for (const line of page.lines) {
+    const column = line.columnX ?? setup.marginLeft;
+    const x = Math.max(0, column - setup.lineNumbering.distance);
     if (line.lineNumber !== undefined)
       ctx.fillText(String(line.lineNumber), x, line.y + line.height / 2);
   }
