@@ -264,6 +264,9 @@ export function extractShapeFromRun(
     ...(text ? { text } : {}),
   };
   const textbox = parseTextbox(wsp.body, textColor);
+  // An unpainted floating box grows to its table, so that no row is cut off (#3546).
+  if (textbox?.tableXml.length && !fill && !stroke && runXml.includes("<wp:anchor"))
+    textbox.autoFit = true;
   if (textbox?.autoFit)
     block.heightPt = Math.max(block.heightPt, autoFitHeight(textbox, block.widthPt));
   if (spPr.includes("schemeClr") || wsp.body.includes("<wps:style"))

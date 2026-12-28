@@ -93,6 +93,15 @@ function isPaintedBox(drawing: string): boolean {
   });
 }
 
+/** A box taller than a page cannot show its table: its rows go on in the body instead. */
+const MAX_BOX_ROWS = 30;
+
+/** A floating box has a place of its own for its table, painted or not (#3546). */
+function staysFloating(drawing: string): boolean {
+  if (!drawing.includes("<wp:anchor") || !drawing.includes("<wps:txbx")) return false;
+  return (drawing.match(/<w:tr[\s>]/g)?.length ?? 0) <= MAX_BOX_ROWS;
+}
+
 function splitParagraphWithTableTextboxes(pXml: string): {
   strippedOuter: string;
   txbxContents: string[];
@@ -103,7 +112,7 @@ function splitParagraphWithTableTextboxes(pXml: string): {
   for (const c of containers) {
     const boxes = matchBalancedTags(c.body, ["w:txbxContent"]);
     // A box that paints a fill or an outline stays whole and lays its table out inside (#2596).
-    if (isPaintedBox(c.body)) continue;
+    if (isPaintedBox(c.body) || staysFloating(c.body)) continue;
     const withTbl = boxes.filter((b) => /<w:tbl\b/.test(b.body));
     if (withTbl.length === 0) continue;
     toStrip.push({ start: c.start, end: c.end });
