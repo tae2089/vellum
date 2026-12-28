@@ -21,7 +21,7 @@ export const documentWarnings = {
   xlsxFrozenPanes:
     "Frozen panes are not supported. Frozen rows and columns scroll with the rest of the sheet.",
   xlsxCanvasClamped: "XLSX rendering resolution was reduced to stay within the canvas size limit.",
-  xlsxHeaderFooter: "XLSX print headers and footers are not supported and will be omitted.",
+  xlsxHeaderFooter: "Pictures in XLSX print headers and footers are not printed.",
   omittedPageLinks:
     "Some links were omitted from the extracted copy because their destination pages were not selected.",
   fontIntegrity:

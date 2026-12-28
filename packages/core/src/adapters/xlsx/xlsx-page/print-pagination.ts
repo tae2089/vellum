@@ -11,6 +11,7 @@ import {
   type XlsxGridLayout,
 } from "../xlsx-renderer.js";
 import type { XlsxPrintMargins, XlsxSheet } from "../xlsx-types.js";
+import type { XlsxPageNumbering } from "./header-footer.js";
 import { xlsxPaperDimensions } from "./print-paper-stock.js";
 
 export type XlsxPrintRows = readonly [start: number, end: number];
@@ -32,6 +33,8 @@ export interface XlsxPaperLayout extends PaperGeometry {
   contentScale: number;
   rows: XlsxPrintRows;
   cols?: XlsxColumnWindow;
+  /** What the header and footer codes of this page stand for. */
+  numbering?: XlsxPageNumbering;
 }
 
 export interface XlsxPaperPage {
@@ -164,11 +167,22 @@ function planPaperPages(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPaperLayo
  */
 export function paginateXlsxForPrint(
   pages: readonly { sheet: XlsxSheet; layout: XlsxGridLayout | null }[],
+  fileName = "",
 ): XlsxPaperPage[] {
   const printPages: XlsxPaperPage[] = [];
   for (const [sourcePageIndex, { sheet, layout }] of pages.entries()) {
     if (!layout) continue;
-    for (const paper of planPaperPages(sheet, layout)) {
+    const fixed = sheet.printSettings?.firstPageNumber;
+    const before = printPages.filter((page) => page.paper.numbering?.sheetName === sheet.name);
+    for (const [index, paper] of planPaperPages(sheet, layout).entries()) {
+      const offset = before.length + index;
+      const numbering = {
+        page: fixed === undefined ? printPages.length + 1 : fixed + offset,
+        total: 0,
+        first: offset === 0,
+        sheetName: sheet.name,
+        fileName,
+      };
       const { width, height } = paper;
       printPages.push({
         info: {
@@ -179,9 +193,12 @@ export function paginateXlsxForPrint(
           rotation: 0,
           ...(sheet.printSettings?.paperSize ? { paperSize: sheet.printSettings.paperSize } : {}),
         },
-        paper,
+        paper: { ...paper, numbering },
       });
     }
+  }
+  for (const { paper } of printPages) {
+    if (paper.numbering) paper.numbering.total = printPages.length;
   }
   return printPages;
 }

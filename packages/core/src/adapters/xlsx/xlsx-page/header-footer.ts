@@ -1,0 +1,183 @@
+import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { decodeXmlTextWithCdata } from "../../docx/docx-xml-utils.js";
+
+export interface XlsxHeaderFooterPair {
+  header?: string;
+  footer?: string;
+}
+
+/** The saved print header and footer codes of a sheet, with their distance from the paper edge. */
+export interface XlsxHeaderFooter {
+  odd: XlsxHeaderFooterPair;
+  even?: XlsxHeaderFooterPair;
+  first?: XlsxHeaderFooterPair;
+  /** Inches from the top and bottom edge of the paper. */
+  headerMargin: number;
+  footerMargin: number;
+  scaleWithDoc: boolean;
+}
+
+/** What the codes of one printed page stand for. */
+export interface XlsxPageNumbering {
+  page: number;
+  total: number;
+  /** The first page of its sheet, which `differentFirst` treats on its own. */
+  first: boolean;
+  sheetName: string;
+  fileName: string;
+}
+
+const isOn = (value: string | null | undefined) => /^(?:1|true)$/i.test(value ?? "");
+
+function inches(header: string | undefined, name: string, fallback: number): number {
+  const value = Number.parseFloat(getXmlAttr(header ?? "", name) ?? "");
+  return Number.isFinite(value) ? Math.max(0, value) : fallback;
+}
+
+export function readXlsxHeaderFooter(sheetXml: string): XlsxHeaderFooter | undefined {
+  if (!sheetXml.includes("headerFooter")) return undefined;
+  const block = matchTagBlocks(sheetXml, "headerFooter")[0];
+  if (!block) return undefined;
+  const text = (tag: string) => {
+    const body = matchTagBlocks(block.body, tag)[0]?.body;
+    return body ? decodeXmlTextWithCdata(body) : "";
+  };
+  const pair = (kind: string): XlsxHeaderFooterPair => {
+    const header = text(`${kind}Header`);
+    const footer = text(`${kind}Footer`);
+    return { ...(header ? { header } : {}), ...(footer ? { footer } : {}) };
+  };
+  const odd = pair("odd");
+  const even = isOn(getXmlAttr(block.header, "differentOddEven")) ? pair("even") : undefined;
+  const first = isOn(getXmlAttr(block.header, "differentFirst")) ? pair("first") : undefined;
+  const written = (code = "") => code.replace(/&[LCR]/g, "").trim() !== "";
+  if (![odd, even, first].some((part) => written(part?.header) || written(part?.footer))) {
+    return undefined;
+  }
+  const margins = matchTagBlocks(sheetXml, "pageMargins")[0]?.header;
+  return {
+    odd,
+    ...(even ? { even } : {}),
+    ...(first ? { first } : {}),
+    headerMargin: inches(margins, "header", 0.3),
+    footerMargin: inches(margins, "footer", 0.3),
+    scaleWithDoc: !/^(?:0|false)$/i.test(getXmlAttr(block.header, "scaleWithDoc") ?? ""),
+  };
+}
+
+interface Style {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  size: number;
+  color: string;
+  family?: string;
+}
+
+interface Segment extends Style {
+  text: string;
+}
+
+export type XlsxHeaderSections = Record<"left" | "center" | "right", Segment[][]>;
+
+const PLAIN: Style = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  size: 11,
+  color: "#000000",
+};
+const SECTIONS = new Map<string, keyof XlsxHeaderSections>([
+  ["L", "left"],
+  ["C", "center"],
+  ["R", "right"],
+]);
+const TOGGLES = new Map<string, "bold" | "italic" | "underline" | "strike">([
+  ["B", "bold"],
+  ["I", "italic"],
+  ["U", "underline"],
+  ["E", "underline"],
+  ["S", "strike"],
+]);
+/** `&"font,style"`, a color, a size, a page number with an offset, or one letter. */
+const CODE = /&(?:"([^"]*)"|K([0-9A-Fa-f]{6}|\d\d[+-]\d{3})|(\d+)|P([+-])(\d+)|([\s\S]))/y;
+
+function fieldText(letter: string, numbering: XlsxPageNumbering, now: Date): string {
+  if (letter === "P") return String(numbering.page);
+  if (letter === "N") return String(numbering.total);
+  if (letter === "A") return numbering.sheetName;
+  if (letter === "F") return numbering.fileName;
+  if (letter === "D") return now.toLocaleDateString();
+  if (letter === "T") return now.toLocaleTimeString();
+  return letter === "&" ? "&" : "";
+}
+
+/** `&"Arial,Bold Italic"`: a dash keeps the font, and the style replaces bold and italic. */
+function fontStyle(spec: string, style: Style): Style {
+  const [family = "", face = ""] = spec.split(",");
+  return {
+    ...style,
+    ...(family && family !== "-" ? { family } : {}),
+    ...(face ? { bold: /bold|굵/i.test(face), italic: /italic|기울/i.test(face) } : {}),
+  };
+}
+
+/** Splits header or footer codes into the lines of their three sections. */
+export function parseXlsxHeaderCodes(
+  code: string,
+  numbering: XlsxPageNumbering,
+  now = new Date(),
+): XlsxHeaderSections {
+  const sections: XlsxHeaderSections = { left: [[]], center: [[]], right: [[]] };
+  let section: keyof XlsxHeaderSections = "center";
+  let style = PLAIN;
+  const write = (text: string) => {
+    text.split(/\r?\n/).forEach((part, i) => {
+      if (i > 0) sections[section].push([]);
+      if (part) sections[section].at(-1)?.push({ ...style, text: part });
+    });
+  };
+  const apply = (match: RegExpExecArray) => {
+    const [, font, color, size, sign, offset, letter = ""] = match;
+    if (font !== undefined) style = fontStyle(font, style);
+    else if (color !== undefined) {
+      style = { ...style, color: color.length === 6 ? `#${color}` : PLAIN.color };
+    } else if (size !== undefined) style = { ...style, size: Math.min(409, Number(size) || 11) };
+    else if (sign) write(String(numbering.page + (sign === "+" ? 1 : -1) * Number(offset)));
+    else applyLetter(letter);
+  };
+  const applyLetter = (letter: string) => {
+    const next = SECTIONS.get(letter);
+    const toggle = TOGGLES.get(letter);
+    if (next) {
+      section = next;
+      style = PLAIN;
+    } else if (toggle) style = { ...style, [toggle]: !style[toggle] };
+    else write(fieldText(letter, numbering, now));
+  };
+  let at = 0;
+  while (at < code.length) {
+    CODE.lastIndex = at;
+    const match = CODE.exec(code);
+    if (match) {
+      apply(match);
+      at = CODE.lastIndex;
+      continue;
+    }
+    const next = code.indexOf("&", at + 1);
+    const end = next < 0 ? code.length : next;
+    write(code.slice(at, end));
+    at = end;
+  }
+  return sections;
+}
+
+export function headerFooterPair(
+  saved: XlsxHeaderFooter,
+  numbering: XlsxPageNumbering,
+): XlsxHeaderFooterPair {
+  if (saved.first && numbering.first) return saved.first;
+  return saved.even && numbering.page % 2 === 0 ? saved.even : saved.odd;
+}

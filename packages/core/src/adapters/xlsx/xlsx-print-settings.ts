@@ -1,7 +1,7 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { parseCellRef } from "./xlsx-cols.js";
+import { readXlsxHeaderFooter } from "./xlsx-page/header-footer.js";
 import { xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
@@ -120,25 +120,28 @@ function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<
   };
 }
 
-function warnAboutPrintHeaderFooter(sheetXml: string, warnings: string[]) {
-  if (!sheetXml.includes("headerFooter") || warnings.includes(documentWarnings.xlsxHeaderFooter))
-    return;
-  const block = matchTagBlocks(sheetXml, "headerFooter")[0];
-  if (!block) return;
-  const classes = ["odd"];
-  if (isOn(getXmlAttr(block.header, "differentOddEven"))) classes.push("even");
-  if (isOn(getXmlAttr(block.header, "differentFirst"))) classes.push("first");
-  const hasText = (tag: string) => {
-    const body = matchTagBlocks(block.body, tag)[0]?.body ?? "";
-    return Boolean(
-      decodeXmlTextWithCdata(body)
-        .replace(/&[LCR]/g, "")
-        .trim(),
-    );
-  };
-  if (classes.some((kind) => hasText(`${kind}Header`) || hasText(`${kind}Footer`))) {
+/** Excel's "Normal" margins, so that a header has room when the file states none. */
+const NORMAL_MARGINS = { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75 };
+
+/** Header and footer text is printed; their pictures (`&G`) are not. */
+function headerFooterSettings(
+  setup: string,
+  sheetXml: string,
+  warnings: string[],
+): Partial<XlsxPrintSettings> {
+  const headerFooter = readXlsxHeaderFooter(sheetXml);
+  if (!headerFooter) return {};
+  const codes = [headerFooter.odd, headerFooter.even, headerFooter.first].flatMap((pair) => [
+    pair?.header ?? "",
+    pair?.footer ?? "",
+  ]);
+  const picture = codes.some((code) => code.replaceAll("&&", "").includes("&G"));
+  if (picture && !warnings.includes(documentWarnings.xlsxHeaderFooter)) {
     warnings.push(documentWarnings.xlsxHeaderFooter);
   }
+  const first = Number.parseInt(getXmlAttr(setup, "firstPageNumber") ?? "", 10);
+  const fixed = isOn(getXmlAttr(setup, "useFirstPageNumber")) && Number.isFinite(first);
+  return { headerFooter, ...(fixed ? { firstPageNumber: first } : {}) };
 }
 
 /** Reads page breaks, the print area, print titles and print options (#1711, #2470-#2472, #2551). */
@@ -149,7 +152,6 @@ export function parseXlsxPrintSettings(
   warnings: string[],
 ): void {
   const sheetXml = withoutCustomViews(sourceXml);
-  warnAboutPrintHeaderFooter(sheetXml, warnings);
   const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
   if (rowBreaks) sheet.manualRowBreaks = rowBreaks;
   const colBreaks = manualBreaks(sheetXml, "colBreaks");
@@ -167,9 +169,12 @@ export function parseXlsxPrintSettings(
   const orientation = getXmlAttr(pageSetup, "orientation");
   const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
   const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
+  const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings);
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
+    ...(headerFooter.headerFooter ? { margins: NORMAL_MARGINS } : {}),
     ...printSizeSettings(pageSetup, sheetXml),
+    ...headerFooter,
     // Several areas share one row range today, so no single column range fits all of them.
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
