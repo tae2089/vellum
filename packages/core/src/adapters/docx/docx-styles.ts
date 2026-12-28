@@ -15,6 +15,7 @@ import { parseRelativeParaProps } from "./docx-table/relative-style-props.js";
 import { tableStyleFill } from "./docx-table/style-shading.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import { parseTabPatch } from "./docx-table/tab-stops.js";
+import { tableStyleFormat } from "./docx-table/table-style-format.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
@@ -213,6 +214,10 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const runProps = rPr ? parseRunStyleProps(rPr) : {};
   return {
     ...parseRegionAlignment(xml, tcPr),
+    ...tableStyleFormat({
+      ...runProps,
+      ...parseParaIndents(matchTagBlocks(xml, "w:pPr")[0]?.body ?? ""),
+    }),
     ...(shading === undefined ? {} : { shading }),
     ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
     ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
