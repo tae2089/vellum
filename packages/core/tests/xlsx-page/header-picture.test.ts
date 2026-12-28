@@ -36,6 +36,21 @@ test("saved XLSX VML logo paints on the left header and right footer using its p
   expect(words.join("")).toContain("1 / 1");
 });
 
+test("VML header picture crop, gray and bilevel effects belong to the chosen slot #3759", async () => {
+  for (const effect of ["gray", "mono"] as const) {
+    const { sheets } = await parseXlsxArchive(
+      headerPictureWorkbook(false, effect),
+      "picture-effects.xlsx",
+    );
+    const pictures = sheets[0]?.printSettings?.headerFooter?.pictures;
+    expect(pictures?.get("LH")?.style).toMatchObject({
+      crop: { l: 0.25, t: 0, r: 0.5, b: 0 },
+      ...(effect === "gray" ? { gray: true } : { bilevel: true }),
+    });
+    expect(pictures?.get("RF")?.style).toBeUndefined();
+  }
+});
+
 test("a missing local print logo retains the missing-picture warning #3552", async () => {
   const result = await parseXlsxArchive(headerPictureWorkbook(true), "missing.xlsx");
   expect(result.warnings).toContain(documentWarnings.xlsxHeaderFooter);

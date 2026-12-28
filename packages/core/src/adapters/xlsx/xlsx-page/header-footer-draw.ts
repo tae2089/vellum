@@ -8,6 +8,7 @@ import {
   type XlsxHeaderSections,
   type XlsxPageNumbering,
 } from "./header-footer.js";
+import { paintXlsxHeaderPicture } from "./header-picture-effects.js";
 import { XLSX_NORMAL_SIDE_MARGIN_INCHES } from "./print-paper-stock.js";
 
 const PX_PER_POINT = 96 / 72;
@@ -37,6 +38,7 @@ interface PictureBox {
   bitmap: ImageBitmap;
   width: number;
   height: number;
+  style?: XlsxHeaderPicture["style"];
 }
 
 function pictureBox(
@@ -47,10 +49,13 @@ function pictureBox(
   if (!picture) return undefined;
   const bitmap = bitmaps?.get(picture.path);
   if (!bitmap?.width || !bitmap.height) return undefined;
-  const ratio = bitmap.width / bitmap.height;
-  const width = picture.width ?? (picture.height ? picture.height * ratio : bitmap.width);
+  const crop = picture.style?.crop;
+  const naturalWidth = crop ? bitmap.width * (1 - crop.l - crop.r) : bitmap.width;
+  const naturalHeight = crop ? bitmap.height * (1 - crop.t - crop.b) : bitmap.height;
+  const ratio = naturalWidth / naturalHeight;
+  const width = picture.width ?? (picture.height ? picture.height * ratio : naturalWidth);
   const height = picture.height ?? width / ratio;
-  return { bitmap, width: width * scale, height: height * scale };
+  return { bitmap, width: width * scale, height: height * scale, style: picture.style };
 }
 
 interface HeaderPart {
@@ -89,12 +94,16 @@ function drawLine(
   let x = anchor.x - parts.reduce((sum, part) => sum + part.width, 0) * anchor.share;
   for (const { segment, size, width, picture } of parts) {
     if (picture) {
-      ctx.drawImage(
+      paintXlsxHeaderPicture(
+        ctx,
         picture.bitmap,
-        x,
-        anchor.top + (anchor.height - picture.height) / 2,
-        picture.width,
-        picture.height,
+        {
+          x,
+          y: anchor.top + (anchor.height - picture.height) / 2,
+          width: picture.width,
+          height: picture.height,
+        },
+        picture.style,
       );
       x += width;
       continue;

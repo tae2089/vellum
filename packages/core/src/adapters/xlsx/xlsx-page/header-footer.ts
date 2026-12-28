@@ -1,6 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../../docx/docx-xml-utils.js";
 import { applyTint } from "../xlsx-colors.js";
+import type { XlsxHeaderPictureStyle } from "./header-picture-effects.js";
 
 export interface XlsxHeaderFooterPair {
   header?: string;
@@ -11,6 +12,7 @@ export interface XlsxHeaderPicture {
   path: string;
   width?: number;
   height?: number;
+  style?: XlsxHeaderPictureStyle;
 }
 
 /** The saved print header and footer codes of a sheet, with their distance from the paper edge. */
