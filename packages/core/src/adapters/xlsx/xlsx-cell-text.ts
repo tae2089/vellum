@@ -19,11 +19,30 @@ export interface XlsxCellTextEnv {
   fontStack: string;
 }
 
+/** A formula occupies its cell even when it returns an empty string (#2937). */
+function isOccupied(cell: XlsxCell | undefined): boolean {
+  return Boolean(cell?.value) || cell?.formula !== undefined;
+}
+
+/** Width of the cells free of content from this one on, going `step` columns at a time. */
+function freeRoom({ sheet, layout, defaultColW }: XlsxCellTextEnv, at: XlsxCell, step: 1 | -1) {
+  let room = 0;
+  for (let c = at.col + step; c >= 0 && c < layout.colWidths.length; c += step) {
+    const key = `${at.row}:${c}`;
+    if (layout.hiddenCells.has(key) || layout.mergeByOrigin.has(key)) break;
+    if (isOccupied(sheet.cells.get(key))) break;
+    room += layout.colWidths[c] ?? defaultColW;
+  }
+  return room;
+}
+
 /** Room in the empty cells after this one, and in the blank page past the last column (#2553). */
-function roomAfter({ sheet, layout, defaultColW, overflowFn }: XlsxCellTextEnv, at: XlsxCell) {
+function roomAfter(env: XlsxCellTextEnv, at: XlsxCell) {
+  const { sheet, layout, defaultColW, overflowFn } = env;
   const { colXs, colWidths, width, truncatedCols } = layout;
   const own = colWidths[at.col] ?? defaultColW;
-  const room = overflowFn(sheet, layout as never, at.row, at.col, own, defaultColW) - own;
+  const overflow = overflowFn(sheet, layout as never, at.row, at.col, own, defaultColW) - own;
+  const room = Math.min(overflow, freeRoom(env, at, 1));
   const lastX = colXs?.at(-1);
   const x = colXs?.[at.col];
   if (lastX === undefined || x === undefined || width === undefined || truncatedCols) return room;
@@ -33,15 +52,8 @@ function roomAfter({ sheet, layout, defaultColW, overflowFn }: XlsxCellTextEnv, 
 }
 
 /** Room in the empty cells before this one; the row header ends it (#2561). */
-function roomBefore({ sheet, layout }: XlsxCellTextEnv, at: XlsxCell): number {
-  let room = 0;
-  for (let c = at.col - 1; c >= 0; c--) {
-    const key = `${at.row}:${c}`;
-    if (layout.hiddenCells.has(key) || layout.mergeByOrigin.has(key)) break;
-    if (sheet.cells.get(key)?.value) break;
-    room += layout.colWidths[c] ?? 0;
-  }
-  return room;
+function roomBefore(env: XlsxCellTextEnv, at: XlsxCell): number {
+  return freeRoom(env, at, -1);
 }
 
 /** Horizontal room of a cell's text. Only unwrapped, upright text spills over its neighbours. */
