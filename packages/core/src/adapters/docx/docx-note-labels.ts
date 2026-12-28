@@ -1,4 +1,5 @@
 import { formatNumValue } from "./docx-numbering-fmt.js";
+import type { NoteSetup } from "./docx-page/note-settings.js";
 import type { DocxBlock, DocxFootnote, DocxPageSetup, DocxRun, DocxTable } from "./docx-types.js";
 
 function createLabeler(notes: DocxFootnote[]) {
@@ -7,6 +8,10 @@ function createLabeler(notes: DocxFootnote[]) {
   let sequence = 0;
   return {
     used,
+    /** A section starts its own count; `start` moves the first number (#2611). */
+    section(start = 1, restart = false, first = false) {
+      if (first || restart) sequence = start - 1;
+    },
     apply(id: string, run: DocxRun, next: DocxRun | undefined, format = "decimal") {
       const note = byId.get(id);
       if (!note) return;
@@ -35,6 +40,11 @@ export function labelDocxNotes(
   const foot = createLabeler(parts.footnotes ?? []);
   const end = createLabeler(parts.endnotes ?? []);
   let section = setup;
+  const enter = (next: NoteSetup, first = false) => {
+    foot.section(next.footnoteStart, next.footnoteRestart, first);
+    end.section(next.endnoteStart, false, first);
+  };
+  enter(setup, true);
   function visit(runs: DocxRun[]) {
     for (const [i, run] of runs.entries()) {
       if (run.footnoteRefId)
@@ -53,7 +63,10 @@ export function labelDocxNotes(
     }
   }
   for (const block of blocks) {
-    if (block.kind === "sectionBreak") section = block.pageSetup;
+    if (block.kind === "sectionBreak") {
+      section = block.pageSetup;
+      enter(section);
+    }
     if (block.kind === "paragraph") visit(block.runs);
     if (block.kind === "table") visitTable(block);
   }

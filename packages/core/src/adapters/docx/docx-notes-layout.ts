@@ -1,5 +1,6 @@
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { createEmptyDocxPage } from "./docx-layout-extras.js";
+import type { NoteSetup } from "./docx-page/note-settings.js";
 import type { DocxFootnote, DocxPageSetup, DocxRunStyle } from "./docx-types.js";
 import { wrapRuns } from "./docx-wrap.js";
 
@@ -175,8 +176,11 @@ function placeNotesOnPage(
     totalHeight <= availableHeight
       ? noteLines.length
       : Math.max(1, Math.floor(availableHeight / NOTE_LINE_HEIGHT));
+  const beneathText = (setup as NoteSetup).footnoteBeneathText;
   const startY =
-    totalHeight <= availableHeight ? Math.max(minStartY, bottomLimit - totalHeight) : minStartY;
+    totalHeight <= availableHeight && !beneathText
+      ? Math.max(minStartY, bottomLimit - totalHeight)
+      : minStartY;
   page.footnoteDividerY = startY - 5;
   let ny = startY;
   for (let i = 0; i < fitCount; i++) {
