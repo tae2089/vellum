@@ -1,13 +1,19 @@
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx-layout.js";
-import { getEffectiveFontSize, getRunDisplayText, getVertAlignPdfOffset } from "./docx-metrics.js";
+import { getEffectiveFontSize, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
   drawChartCmdsPdf,
   drawRunDecorationsPdf,
   hexToRgb01,
   type PdfImageLayer,
+  pushColumnRulesPdf,
+  pushFootnoteDividerPdf,
   pushImagesPdf,
+  pushLineNumbersPdf,
+  pushPageBackgroundPdf,
   pushParagraphBoxesPdf,
+  pushPdfRunText,
+  pushUniqueDocWarning,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
 import { collectEmbeddedImages } from "./docx-pdf-images.js";
@@ -50,9 +56,16 @@ function emitStyledPdfRun(
   const colorHex = isLink ? "#2563eb" : run.style.color;
   const effSize = getEffectiveFontSize(run.style);
   const vy = y + getVertAlignPdfOffset(run.style);
-  const display = getRunDisplayText(run.text, run.style);
   const runCmds: string[] = [];
-  const actualWidth = emitMixedPdfText(runCmds, display, run, rx, vy, effSize, colorHex, ctx);
+  const actualWidth = pushPdfRunText(
+    runCmds,
+    run,
+    rx,
+    vy,
+    effSize,
+    (own, text, piece, tx, ty, size) =>
+      emitMixedPdfText(own, text, piece, tx, ty, size, colorHex, ctx),
+  );
   drawRunDecorationsPdf(
     cmds,
     rx,
@@ -224,6 +237,7 @@ function buildPageStream(
   ctx: PdfExportCtx,
 ): string {
   const cmds: string[] = [];
+  pushPageBackgroundPdf(cmds, doc.pageBackground, page);
   drawHeaderFooterCmds(cmds, page, doc, totalPages, ctx);
   // The screen's order: pictures under the header, its lines, pictures behind the body (#2511).
   const draw = (lines: readonly LayoutLine[]) => {
@@ -235,6 +249,7 @@ function buildPageStream(
   draw(page.headerFooter ?? []);
   paint("behind");
   pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
+  pushColumnRulesPdf(cmds, page.columnRules, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height, ctx);
   for (const ch of page.charts ?? []) {
@@ -246,21 +261,11 @@ function buildPageStream(
       (msg) => pushUniqueDocWarning(doc, msg),
     );
   }
-  if (page.footnoteDividerY !== undefined) {
-    const ps = page.pageSetup ?? doc.pageSetup;
-    const dy = page.height - page.footnoteDividerY;
-    cmds.push(
-      `0.58 0.64 0.72 RG 0.75 w ${ps.marginLeft.toFixed(2)} ${dy.toFixed(2)} m ${(ps.marginLeft + 140).toFixed(2)} ${dy.toFixed(2)} l S`,
-    );
-  }
+  pushFootnoteDividerPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   draw(page.lines);
+  pushLineNumbersPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   paint("front");
   return cmds.join("\n");
-}
-
-function pushUniqueDocWarning(doc: DocxParsedDocument, msg: string): void {
-  if (!doc.warnings) doc.warnings = [];
-  if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
 }
 
 function buildPageObjectForExport(
