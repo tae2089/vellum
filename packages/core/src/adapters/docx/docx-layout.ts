@@ -386,12 +386,12 @@ function layoutPass(
   );
   contrastNotes(st.pages, body, doc.pageBackground);
   for (let i = 0; i < st.pages.length; i++) {
-    addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
   turnVerticalCells(st.pages, st.cellSpans);
   layoutTextboxes(st.pages, doc.pageBackground);
   restoreInkOverDrawings(st.pages);
+  for (const page of st.pages) addPictureLinks(page);
   indexPageFields(st.pages, doc);
   addDetachedText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
