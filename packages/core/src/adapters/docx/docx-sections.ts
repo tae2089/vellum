@@ -13,7 +13,7 @@ import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
 import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
 import { fitGroup, type GroupBlock } from "./docx-page/shape-group.js";
-import { autoFitHeight, type TextboxContent } from "./docx-page/textbox.js";
+import { fittedHeight, type TextboxContent } from "./docx-page/textbox.js";
 import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
 import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
@@ -75,8 +75,7 @@ function attachBoxTables(blocks: unknown, parse: (tblXml: string) => DocxTable):
     shape.textbox.tables = shape.textbox.tableXml.map(parse);
     // An auto-fit box was sized without its tables: give the flow their room too.
     if (shape.textbox.autoFit) {
-      const fitted = autoFitHeight(shape.textbox, shape.widthPt ?? 0);
-      shape.heightPt = Math.max(shape.heightPt ?? 0, fitted);
+      shape.heightPt = fittedHeight(shape.textbox, shape.widthPt ?? 0, shape.heightPt ?? 0);
     }
   }
   for (const child of Object.values(blocks)) attachBoxTables(child, parse);
