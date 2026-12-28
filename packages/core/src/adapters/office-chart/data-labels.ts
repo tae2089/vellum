@@ -21,6 +21,7 @@ export type DataLabelPosition = (typeof POSITIONS)[number];
 interface LabelSettings {
   showVal?: boolean;
   showPercent?: boolean;
+  showCellRange?: boolean;
   showCatName?: boolean;
   showSerName?: boolean;
   deleted?: boolean;
@@ -57,6 +58,7 @@ function readLabelSettings(xml: string): LabelSettings {
     "c:dLbl",
     "c:showVal",
     "c:showPercent",
+    "c15:showDataLabelsRange",
     "c:showCatName",
     "c:showSerName",
     "c:dLblPos",
@@ -71,6 +73,11 @@ function readLabelSettings(xml: string): LabelSettings {
   const position = POSITIONS.find((p) => p === positionRaw);
   const showVal = flag(attrs("c:showVal"));
   const showPercent = flag(attrs("c:showPercent"));
+  const extensions = tags.find((node) => node.tag === "c:extLst")?.body ?? "";
+  const rangeFlag =
+    attrs("c15:showDataLabelsRange") ??
+    matchBalancedTags(extensions, ["c15:showDataLabelsRange"])[0]?.attrs;
+  const showCellRange = flag(rangeFlag);
   const showCatName = flag(attrs("c:showCatName"));
   const showSerName = flag(attrs("c:showSerName"));
   const deleted = flag(attrs("c:delete"));
@@ -85,6 +92,7 @@ function readLabelSettings(xml: string): LabelSettings {
     ...(position ? { position } : {}),
     ...(showVal !== undefined ? { showVal } : {}),
     ...(showPercent !== undefined ? { showPercent } : {}),
+    ...(showCellRange !== undefined ? { showCellRange } : {}),
     ...(showCatName !== undefined ? { showCatName } : {}),
     ...(showSerName !== undefined ? { showSerName } : {}),
     ...(deleted !== undefined ? { deleted } : {}),
@@ -181,6 +189,28 @@ function asPointLabel(
   return text ? { text, position } : undefined;
 }
 
+function regularLabelText(
+  series: OoxmlChartSeries,
+  value: number,
+  settings: LabelSettings,
+  options: PointLabelOptions,
+  fields: {
+    name: string;
+    category: string;
+    cell?: string | undefined;
+    percentFmt?: string | undefined;
+  },
+): string {
+  const parts = [];
+  if (settings.showCellRange && fields.cell) parts.push(fields.cell);
+  if (settings.showSerName) parts.push(fields.name);
+  if (settings.showCatName && fields.category) parts.push(fields.category);
+  if (settings.showVal ?? series.showVal)
+    parts.push(formattedPointValue(series, value, settings, options));
+  if (settings.showPercent) parts.push(labelPercentage(value, options, fields.percentFmt));
+  return parts.filter(Boolean).join(settings.separator ?? ", ");
+}
+
 export function resolveChartPointLabel(
   series: OoxmlChartSeries,
   index: number,
@@ -196,6 +226,7 @@ export function resolveChartPointLabel(
     options.date1904,
   );
   const percentFormat = resolvePointFormat(series, settings, options.fmt);
+  const cell = series.dataLabels?.cellValues?.[index];
   if (settings.text !== undefined) {
     const text =
       typeof settings.text === "string"
@@ -205,16 +236,17 @@ export function resolveChartPointLabel(
             series: name,
             value: formattedPointValue(series, value, settings, options),
             percentage: labelPercentage(value, options, percentFormat) || undefined,
-            cell: series.dataLabels?.cellValues?.[index],
+            cell: settings.showCellRange === false ? undefined : cell,
           });
     return asPointLabel(text, settings.position);
   }
-  const parts = [];
-  if (settings.showSerName) parts.push(name);
-  if (settings.showCatName && category) parts.push(category);
-  if (settings.showVal ?? series.showVal)
-    parts.push(formattedPointValue(series, value, settings, options));
-  if (settings.showPercent) parts.push(labelPercentage(value, options, percentFormat));
-  const text = parts.filter(Boolean).join(settings.separator ?? ", ");
-  return asPointLabel(text, settings.position);
+  return asPointLabel(
+    regularLabelText(series, value, settings, options, {
+      name,
+      category,
+      cell,
+      percentFmt: percentFormat,
+    }),
+    settings.position,
+  );
 }
