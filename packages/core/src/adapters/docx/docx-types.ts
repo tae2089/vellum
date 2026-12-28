@@ -109,6 +109,8 @@ export interface DocxParagraph {
   tabs?: DocxTabStop[];
   spaceBefore: number;
   spaceAfter: number;
+  /** `spaceAfter` is the viewer's default: no paragraph, style or default set it (#2597). */
+  defaultSpaceAfter?: boolean;
   lineSpacing?: DocxLineSpacing;
   keepNext?: boolean;
   keepLines?: boolean;

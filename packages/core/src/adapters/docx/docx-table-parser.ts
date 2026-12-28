@@ -56,12 +56,12 @@ function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
 /** Table style alignment, and automatic text colour over the cell fill (#2771, #2570). */
 function styledParagraph(
   paragraph: DocxParagraph,
-  align: DocxParagraph["align"] | undefined,
+  format: ReturnType<typeof cellParagraphStyle>["format"],
   fill: string | undefined,
 ): DocxParagraph {
   // A paragraph with its own fill already chose its text colour against it.
   const runs = paragraph.shading ? paragraph.runs : contrastRuns(paragraph.runs, fill);
-  return { ...paragraph, runs, ...(align ? { align } : {}) };
+  return { ...paragraph, runs, ...format };
 }
 
 function collectCellBlocks(
@@ -79,10 +79,10 @@ function collectCellBlocks(
       nestedTables.push({ before: paragraphs.length, table: parseNested(p.full) });
       continue;
     }
-    const { override, align } = styleFor(p.full);
+    const { override, format } = styleFor(p.full);
     for (const blk of parseBlocks(p.full, override)) {
       if (blk.kind === "paragraph") {
-        paragraphs.push(styledParagraph(blk, align, fill));
+        paragraphs.push(styledParagraph(blk, format, fill));
       } else if (isCellMediaBlock(blk)) media.push(blk);
     }
   }

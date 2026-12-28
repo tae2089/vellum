@@ -192,7 +192,11 @@ function parseRegionAlignment(xml: string, tcPr: string): DocxTableStyleRegion {
   const pPr = matchTagBlocks(xml, "w:pPr")[0]?.body ?? "";
   const align = parseAlign(getXmlAttr(matchTagBlocks(pPr, "w:jc")[0]?.header ?? "", "w:val"));
   const vAlign = getXmlAttr(matchTagBlocks(tcPr, "w:vAlign")[0]?.header ?? "", "w:val");
+  const before = parseIntAttr(pPr, "w:spacing", "w:before");
+  const after = parseIntAttr(pPr, "w:spacing", "w:after");
   return {
+    ...(Number.isFinite(before) ? { spaceBefore: before / 20 } : {}),
+    ...(Number.isFinite(after) ? { spaceAfter: after / 20 } : {}),
     ...(align ? { align } : {}),
     ...(vAlign === "top" || vAlign === "center" || vAlign === "bottom" ? { vAlign } : {}),
   };
