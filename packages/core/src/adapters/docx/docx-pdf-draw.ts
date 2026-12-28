@@ -258,24 +258,6 @@ export function pushColumnRulesPdf(
   }
 }
 
-/** `w:lnNumType`: the numbers right of which each column of body lines starts, as on screen (#3471). */
-export function pushLineNumbersPdf(
-  cmds: string[],
-  page: { height: number; lines: readonly LayoutLine[] },
-  setup: { marginLeft: number; lineNumbering?: { distance: number } },
-): void {
-  if (!setup.lineNumbering) return;
-  for (const line of page.lines) {
-    if (line.lineNumber === undefined) continue;
-    const text = String(line.lineNumber);
-    const right = Math.max(0, (line.columnX ?? setup.marginLeft) - setup.lineNumbering.distance);
-    // Every Helvetica digit is 0.556 em wide; 3pt below the middle of the line is its baseline.
-    const x = (right - text.length * 0.556 * 9).toFixed(2);
-    const y = (page.height - line.y - line.height / 2 - 3).toFixed(2);
-    cmds.push(`BT /F1 9.0 Tf 0.278 0.333 0.412 rg 1 0 0 1 ${x} ${y} Tm (${text}) Tj ET`);
-  }
-}
-
 export function pushUniqueDocWarning(doc: { warnings?: string[] }, msg: string): void {
   if (!doc.warnings) doc.warnings = [];
   if (!doc.warnings.includes(msg)) doc.warnings.push(msg);

@@ -7,6 +7,7 @@ import {
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { docxShadingTile } from "./docx-para/shading-pattern.js";
 import { hexToRgb01, pushBoxBordersPdf } from "./docx-pdf-draw.js";
+import { rasterizeRunToPdfImage } from "./docx-pdf-font.js";
 import {
   channelCount,
   decodePngPixels8Bit,
@@ -338,5 +339,48 @@ export function drawRunDecorationsPdf(
         `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG ${lw} w ${rx.toFixed(2)} ${sy.toFixed(2)} m ${(rx + width).toFixed(2)} ${sy.toFixed(2)} l S`,
       );
     }
+  }
+}
+
+const NUMBER_STYLE = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  fontSize: 9,
+  color: "#475569",
+  highlight: null,
+  fontFamily: "sans-serif",
+};
+
+/** `w:lnNumType`: the numbers right of which each column of body lines starts, as on screen (#3471). */
+export function pushLineNumbersPdf(
+  cmds: string[],
+  page: { height: number; lines: readonly LayoutLine[] },
+  setup: { marginLeft: number; lineNumbering?: { distance: number } },
+  sink: { pageXObjects: string[]; addStreamObj: (dict: string, data: Uint8Array) => number },
+): void {
+  if (!setup.lineNumbering) return;
+  for (const line of page.lines) {
+    if (line.lineNumber === undefined) continue;
+    const text = String(line.lineNumber);
+    const right = Math.max(0, (line.columnX ?? setup.marginLeft) - setup.lineNumbering.distance);
+    // Every Helvetica digit is 0.556 em wide; 3pt below the middle of the line is its baseline.
+    const x = right - text.length * 0.556 * 9;
+    const y = page.height - line.y - line.height / 2 - 3;
+    // A picture of the number, so that searching and copying leave it out as on screen (#3560).
+    const name = `Ln${sink.pageXObjects.length}`;
+    const image = rasterizeRunToPdfImage(text, NUMBER_STYLE, "#475569", name, sink.addStreamObj);
+    if (!image) {
+      // Without a canvas to draw it on, the number is written as text.
+      const at = `1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm`;
+      cmds.push(`BT /F1 9.0 Tf 0.278 0.333 0.412 rg ${at} (${text}) Tj ET`);
+      continue;
+    }
+    sink.pageXObjects.push(`/${image.name} ${image.objId} 0 R`);
+    const size = `${image.widthPt.toFixed(2)} 0 0 ${image.heightPt.toFixed(2)}`;
+    cmds.push(
+      `q ${size} ${x.toFixed(2)} ${(y - image.yShiftPt).toFixed(2)} cm /${image.name} Do Q`,
+    );
   }
 }
