@@ -147,7 +147,7 @@ function layoutParagraphBlock(
 ): void {
   if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
   if (block.frame) {
-    layoutFrame(st, block, block.frame, columnLeft(st));
+    layoutFrame(st, block, block.frame, columnLeft(st), prevBlock);
     return;
   }
   if (st.dropCapBottomY > 0 && st.y >= st.dropCapBottomY) {
