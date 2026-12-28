@@ -3,6 +3,10 @@
  * pixels. Coordinates arrive top-down as on a canvas and leave bottom-up.
  */
 
+import type { ChartBounds } from "../office-chart-geometry.js";
+import type { PptxGradientFill } from "../pptx/pptx-types.js";
+import { pdfGradientContour } from "./chart-frame.js";
+
 export type PdfTextEncoder = (raw: string) => { font: string; literal: string };
 
 /** Draws `text` with its baseline start at the origin. */
@@ -13,10 +17,11 @@ export type PdfChartText = (
 ) => void;
 
 type Matrix = [number, number, number, number, number, number];
+type PdfPathGradient = { gradient: PptxGradientFill; bounds: ChartBounds };
 
 interface State {
   matrix: Matrix;
-  fillStyle: string | PdfLinearGradient;
+  fillStyle: string | PdfLinearGradient | PdfPathGradient;
   strokeStyle: string;
   lineWidth: number;
   font: string;
@@ -131,7 +136,7 @@ export class PdfChartCanvas {
     private readonly writeText?: PdfChartText,
   ) {}
 
-  set fillStyle(value: string | PdfLinearGradient) {
+  set fillStyle(value: string | PdfLinearGradient | PdfPathGradient) {
     this.state.fillStyle = value;
   }
   set strokeStyle(value: string) {
@@ -286,11 +291,19 @@ export class PdfChartCanvas {
     return new PdfLinearGradient(x0, y0, x1, y1);
   }
 
+  createChartPathGradient(gradient: PptxGradientFill, bounds: ChartBounds): PdfPathGradient {
+    return { gradient, bounds };
+  }
+
   private paintFill(path: string): void {
     const style = this.state.fillStyle;
     if (!path) return;
     if (style instanceof PdfLinearGradient) {
       this.paintGradient(path, style);
+      return;
+    }
+    if (typeof style !== "string") {
+      this.paintPathGradient(path, style);
       return;
     }
     const color = parseColor(style);
@@ -322,6 +335,24 @@ export class PdfChartCanvas {
     }
     this.cmds.push("Q");
   }
+  private paintPathGradient(clip: string, { gradient, bounds }: PdfPathGradient): void {
+    if (!gradient.path) return;
+    const stops = gradient.stops.flatMap(({ color, pos }) => {
+      const rgb = parseColor(color);
+      return rgb ? [{ offset: pos, rgb }] : [];
+    });
+    if (!stops.length) return;
+    const point = (x: number, y: number) => this.point(x, y);
+    const bands = 48;
+    this.cmds.push("q", `${clip} W n`, `${operands(gradientSample(stops, 1))} rg ${clip} f`);
+    for (let i = bands; i > 0; i--) {
+      const ring = pdfGradientContour(bounds, gradient.path, i / bands, point);
+      const color = operands(gradientSample(stops, (i - 1) / bands));
+      this.cmds.push(`${color} rg ${ring} f`);
+    }
+    this.cmds.push("Q");
+  }
+
   private paintStroke(path: string): void {
     const color = parseColor(this.state.strokeStyle);
     if (!color || !path) return;

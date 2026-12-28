@@ -89,6 +89,23 @@ export function styleChartText(chart: OoxmlChart): OoxmlChart {
   return { ...chart, textAppearance: { ...chart.textAppearance, color } };
 }
 
+type ChartPaintContext = CanvasRenderingContext2D & {
+  createChartPathGradient?: (gradient: PptxGradientFill, bounds: ChartBounds) => CanvasGradient;
+};
+
+export function resolveChartGradient(
+  ctx: ChartPaintContext,
+  gradient: PptxGradientFill,
+  bounds: ChartBounds,
+): string | CanvasGradient | CanvasPattern {
+  const first = gradient.stops[0]?.color ?? "#ffffff";
+  if (gradient.stops.length < 2 || gradient.tileRect) return first;
+  if (gradient.path && ctx.createChartPathGradient)
+    return ctx.createChartPathGradient(gradient, bounds);
+  const { x, y, width, height } = bounds;
+  return resolveLinearGradientFill(ctx, gradient, x, y, width, height);
+}
+
 function chartFramePaint(
   ctx: CanvasRenderingContext2D,
   bounds: ChartBounds,
@@ -97,8 +114,7 @@ function chartFramePaint(
 ): string | CanvasGradient | CanvasPattern {
   const gradient = frame?.gradient;
   if (!gradient) return frame?.fillColor ?? defaultFill;
-  if (gradient.path || gradient.tileRect) return gradient.stops[0]?.color ?? "#ffffff";
-  return resolveLinearGradientFill(ctx, gradient, bounds.x, bounds.y, bounds.width, bounds.height);
+  return resolveChartGradient(ctx, gradient, bounds);
 }
 
 export function drawChartFrame(
@@ -122,4 +138,48 @@ export function drawChartFrame(
   }
   if (!frame?.noFill) ctx.fillRect(x, y, width, height);
   if (drawStroke) ctx.strokeRect(x, y, width, height);
+}
+
+const KAPPA = (4 * (Math.SQRT2 - 1)) / 3;
+
+function contourExtent(start: number, size: number, from: number, to: number, radius: number) {
+  const innerStart = start + size * from;
+  const innerEnd = Math.max(innerStart, start + size * (1 - to));
+  const leading = size * Math.max(0, from) * radius;
+  const trailing = size * Math.max(0, to) * radius;
+  return [innerStart, innerEnd, leading, trailing] as const;
+}
+
+/** Iso-distance contour around fillToRect, matching the circular or rectangular Canvas paint. */
+export function pdfGradientContour(
+  bounds: ChartBounds,
+  path: NonNullable<PptxGradientFill["path"]>,
+  radius: number,
+  point: (x: number, y: number) => string,
+): string {
+  const [x0, x1, dl, dr] = contourExtent(bounds.x, bounds.width, path.l, path.r, radius);
+  const [y0, y1, dt, db] = contourExtent(bounds.y, bounds.height, path.t, path.b, radius);
+  const left = x0 - dl;
+  const right = x1 + dr;
+  const top = y0 - dt;
+  const bottom = y1 + db;
+  const m = (x: number, y: number) => `${point(x, y)} m`;
+  const l = (x: number, y: number) => `${point(x, y)} l`;
+  if (path.kind === "rect") {
+    return `${m(left, top)} ${l(right, top)} ${l(right, bottom)} ${l(left, bottom)} h`;
+  }
+  const c = (x: number, y: number, u: number, v: number, a: number, b: number) =>
+    `${point(x, y)} ${point(u, v)} ${point(a, b)} c`;
+  return [
+    m(x0, top),
+    l(x1, top),
+    c(x1 + KAPPA * dr, top, right, y0 - KAPPA * dt, right, y0),
+    l(right, y1),
+    c(right, y1 + KAPPA * db, x1 + KAPPA * dr, bottom, x1, bottom),
+    l(x0, bottom),
+    c(x0 - KAPPA * dl, bottom, left, y1 + KAPPA * db, left, y1),
+    l(left, y0),
+    c(left, y0 - KAPPA * dt, x0 - KAPPA * dl, top, x0, top),
+    "h",
+  ].join(" ");
 }
