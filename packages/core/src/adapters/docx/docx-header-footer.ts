@@ -2,6 +2,7 @@ import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../offi
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
 import { offGridMark } from "./docx-page/header/grid.js";
+import { CELL_TAB } from "./docx-page/header/table-mark.js";
 import { CELL_BREAK, HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
 import { inheritHeaderStyles } from "./docx-page/header-style.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
@@ -179,6 +180,7 @@ export function resolveHeaderFooterForPage(
     .text.replaceAll("\t", "    ")
     .replace(HEADER_MARK, "")
     .replaceAll(CELL_BREAK, " ")
+    .replaceAll(CELL_TAB, " ")
     .split("\n")
     .filter(Boolean)
     .join("\n");
