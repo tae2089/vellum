@@ -181,7 +181,6 @@ function buildDocxLayoutLine(
     runs: LayoutLine["runs"];
     width: number;
     height: number;
-    baseline?: number;
     explicitBreak?: boolean;
     joinBefore?: "\n" | " " | "";
     trailingSpaces?: { count: number; width: number };
@@ -219,7 +218,6 @@ function buildDocxLayoutLine(
     y: curY,
     width,
     height: entry.height,
-    ...(entry.baseline === undefined ? {} : { baseline: entry.baseline }),
     align: para.align,
     ...(para.bidi ? { bidi: true } : {}),
     runs: positionDirectionalRuns(runs, width, para.bidi),
