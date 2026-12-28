@@ -1,4 +1,5 @@
 import type { LayoutCell, LayoutLine } from "../docx-layout-types.js";
+import { remainingParagraph } from "../docx-page/column-reflow.js";
 import { sameParagraphBorders } from "../docx-paragraph-borders.js";
 import type { DocxBorderEdge, DocxParagraph, DocxTableBorderSide } from "../docx-types.js";
 import { centerCellLines } from "./cell-lines.js";
@@ -51,6 +52,30 @@ function addBox(boxes: LayoutCell[], box: LayoutCell): void {
   }
   last.height += box.height;
   last.lines.push(...box.lines);
+}
+
+type Laid = { lines: LayoutLine[]; totalHeight: number };
+
+/**
+ * The lines of a paragraph laid beside a picture, with those past its end at `clear` laid
+ * again at the width of the whole cell (#3447).
+ */
+export function rewrapBelow(
+  paragraph: DocxParagraph,
+  narrow: Laid,
+  top: number,
+  clear: number | undefined,
+  full: (rest: DocxParagraph, y: number) => Laid,
+): Laid {
+  const at = clear === undefined ? -1 : narrow.lines.findIndex((line) => line.y >= clear);
+  const first = narrow.lines[at];
+  if (at <= 0 || !first) return narrow;
+  const rest = full(remainingParagraph(paragraph, narrow.lines.slice(at)), first.y);
+  if (rest.lines[0]) rest.lines[0].joinBefore = first.joinBefore;
+  return {
+    lines: [...narrow.lines.slice(0, at), ...rest.lines],
+    totalHeight: first.y - top + rest.totalHeight,
+  };
 }
 
 type Sides = { top: number; bottom: number; left: number; right: number };

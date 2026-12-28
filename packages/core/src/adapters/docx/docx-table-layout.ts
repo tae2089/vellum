@@ -3,7 +3,7 @@ import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import { fitCellParagraph } from "./docx-table/cell-fit.js";
 import { cellFloats, placeCellMedia } from "./docx-table/cell-float.js";
-import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
+import { layoutCellParagraph, rewrapBelow } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
@@ -24,7 +24,12 @@ import {
   floatOriginX,
   floatOriginY,
 } from "./docx-table-float.js";
-import type { DocxCellMargins, DocxTable, DocxTableRowHeight } from "./docx-types.js";
+import type {
+  DocxCellMargins,
+  DocxParagraph,
+  DocxTable,
+  DocxTableRowHeight,
+} from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
 
@@ -97,17 +102,24 @@ function layoutCellContent(
     const para = cell.paragraphs[index];
     if (!para) continue;
     const { x, width } = floats.area(cy);
+    // Only plain wrapped text takes the cell back under a picture.
+    const clear = isVertical || cell.noWrap || cell.fitText ? undefined : floats.clearOf(cy);
     const laid = layoutCellParagraph(
       para,
       { x, top: cy, width, vertical: isVertical },
-      (y, left, room) =>
-        fitCellParagraph(
-          cell,
-          para,
-          isVertical ? innerW : room,
-          (p, w) => cb.layoutParagraph(p, left, y, w),
-          isVertical || keepLine,
-        ),
+      (y, left, room) => {
+        const fit = (p: DocxParagraph, at: number, from: number, wide: number) =>
+          fitCellParagraph(
+            cell,
+            p,
+            isVertical ? innerW : wide,
+            (q, w) => cb.layoutParagraph(q, from, at, w),
+            isVertical || keepLine,
+          );
+        return rewrapBelow(para, fit(para, y, left, room), y, clear, (rest, at) =>
+          fit(rest, at, left - (x - startX - pad.left), room + mW - width),
+        );
+      },
       nested,
       { previous: cell.paragraphs[index - 1], next: cell.paragraphs[index + 1] },
     );

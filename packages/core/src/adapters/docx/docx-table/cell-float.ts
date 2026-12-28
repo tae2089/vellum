@@ -28,6 +28,8 @@ export interface CellFloats {
     y: number,
   ) => { x: number; y: number; width: number; height: number; textTop: number };
   bottom: () => number;
+  /** Where text narrowed at `y` gets the whole cell back, if it is narrowed there. */
+  clearOf: (y: number) => number | undefined;
 }
 
 /** The floating pictures of one cell whose text area starts at `left` (#2935). */
@@ -36,6 +38,10 @@ export function cellFloats(left: number, width: number): CellFloats {
   let bottom = 0;
   return {
     bottom: () => bottom,
+    clearOf(y) {
+      const ends = taken.filter((item) => y < item.bottom).map((item) => item.bottom);
+      return ends.length ? Math.max(...ends) : undefined;
+    },
     area(y) {
       let from = left;
       let to = left + width;
