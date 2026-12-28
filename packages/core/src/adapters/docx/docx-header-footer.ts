@@ -4,6 +4,7 @@ import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
 import { extractHeaderFragmentText, LINK_MARK } from "./docx-page/header-text.js";
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
 import { markMirrorMargins } from "./docx-page/mirror-margins.js";
+import { markNoteSettings } from "./docx-page/note-settings.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
@@ -256,6 +257,7 @@ export async function applySectionHeadersFooters(
     settingsXml,
     sections.map((sec) => sec.pageSetup),
   );
+  markNoteSettings(settingsXml, sections);
   let prevH: DocxHeaderFooterSet | undefined;
   let prevF: DocxHeaderFooterSet | undefined;
   for (const sec of sections) {
