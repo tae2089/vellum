@@ -7,6 +7,7 @@ import {
 import { computeAlignedLineX } from "../pptx-text-styles.js";
 import type { PptxParagraph, PptxRun, PptxTabStop } from "../pptx-types.js";
 import type { PptxLaidOutLine } from "../pptx-wrap.js";
+import { mathLineRoom } from "./math-run.js";
 import type { PptxFlowParagraph } from "./para-layout.js";
 import { wrapPptxRuns } from "./wrap-runs.js";
 
@@ -33,7 +34,8 @@ function buildWrappedLine(
     measure: PptxTextMeasurer;
   },
 ): PptxLaidOutLine {
-  const lineH = computeLineHeight(para, entry.maxFont || para.fontSize);
+  const size = entry.maxFont || para.fontSize;
+  const lineH = Math.max(computeLineHeight(para, size), mathLineRoom(entry.runs, size).height);
   const tabbed = applyTabStopsToRuns(
     entry.runs,
     geom.textLeft - geom.innerX,

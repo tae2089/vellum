@@ -1,8 +1,10 @@
 import { graphemes } from "../../graphemes.js";
+import { paintMathRun } from "../office-math/run-box.js";
 import { buildPptxFontStack } from "./pptx-font-utils.js";
 import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx-run-paint.js";
 import type { PptxRichTableCell } from "./pptx-table-cell.js";
 import { drawEastAsianRun } from "./pptx-text/east-asian-run.js";
+import { mathLineRoom, mathOf } from "./pptx-text/math-run.js";
 import { countCodePoints, countGraphemes } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import { textLayoutBox, textRotation, verticalTurn } from "./pptx-word-art.js";
@@ -127,7 +129,9 @@ export function drawSingleRun(
       ? buildPptxFontStack(run.fontFamily, run.eastAsiaFont, run.text, fontStack)
       : fontStack;
   ctx.font = runFont(sz, run.bold, run.italic, resolvedStack);
-  const rawW = typeof ctx.measureText === "function" ? ctx.measureText(run.text).width : run.width;
+  const math = mathOf(run);
+  const rawW =
+    math || typeof ctx.measureText !== "function" ? run.width : ctx.measureText(run.text).width;
   const spacing = run.letterSpacingPt ?? 0;
   const w = Math.max(
     0,
@@ -141,7 +145,8 @@ export function drawSingleRun(
   }
   if (run.paint) ctx.save();
   paintTextFill(ctx, run, x, y, w, sz);
-  drawRunGlyphs(ctx, run.text, x, y, run.width, spacing, extraSpacePerGap, run.paint);
+  if (math) paintMathRun(ctx, x, y, { math, fontSize: sz });
+  else drawRunGlyphs(ctx, run.text, x, y, run.width, spacing, extraSpacePerGap, run.paint);
   drawRunDecorations(ctx, run, x, y, w, sz);
   if (run.paint) ctx.restore();
   return w;
@@ -272,7 +277,7 @@ export function drawPptxBoxTextLines(
   for (const line of lines) {
     if (line.hidden) continue;
     const lineMaxFont = line.runs.reduce((size, run) => Math.max(size, run.fontSize), 1);
-    const lineBaselineY = line.y + lineMaxFont * 0.85;
+    const lineBaselineY = line.y + lineMaxFont * 0.85 + mathLineRoom(line.runs, lineMaxFont).rise;
     drawBulletMarker(ctx, line, lineBaselineY, fontStack, bitmapByPath);
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;

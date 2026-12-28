@@ -7,6 +7,7 @@ import {
   type PptxTextMeasurer,
 } from "../pptx-text-layout.js";
 import type { PptxRun, PptxTabStop } from "../pptx-types.js";
+import { mathOf } from "./math-run.js";
 
 /** Where a line starts and which tab stops apply to it, both from the text box inset. */
 export interface PptxLineTabs {
@@ -164,7 +165,8 @@ function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is
     (last as PptxResolvedLink).tooltip === (run as PptxResolvedLink).tooltip &&
     last.destSlidePath === run.destSlidePath &&
     last.destSlideIndex === run.destSlideIndex &&
-    last.color === run.color
+    last.color === run.color &&
+    mathOf(last) === mathOf(run)
   );
 }
 
@@ -231,7 +233,7 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
       return;
     }
   }
-  if (w > lineLimit(st) && token.length > 1) breakLongToken(st, token, run);
+  if (w > lineLimit(st) && token.length > 1 && !mathOf(run)) breakLongToken(st, token, run);
   else pushFragment(st, token, w, run);
 }
 
@@ -255,7 +257,9 @@ export function wrapPptxRuns(
     measure,
   };
   for (const run of runs) {
-    for (const token of tokenizeWrap(run.text)) processPptxWrapToken(st, token, run);
+    // A formula is painted as one piece, so it is never broken.
+    const tokens = mathOf(run) ? [run.text] : tokenizeWrap(run.text);
+    for (const token of tokens) processPptxWrapToken(st, token, run);
   }
   flushParaLine(st);
   if (st.lines.length === 0) st.lines.push({ runs: [], width: 0, maxFont: fallbackFont });
