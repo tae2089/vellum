@@ -90,6 +90,9 @@ export interface DocxParagraphFrame {
   horizontalSpace: number;
   verticalSpace: number;
   wrap: boolean;
+  /** `w:xAlign`/`w:yAlign`, which replace `x`/`y` (#2927). */
+  xAlign?: "left" | "center" | "right" | "inside" | "outside";
+  yAlign?: "top" | "center" | "bottom" | "inside" | "outside";
 }
 
 export interface DocxParagraph {
@@ -230,6 +233,8 @@ export interface DocxChartBlock {
   widthPt: number;
   heightPt: number;
   fallbackText?: string;
+  /** Paragraph alignment of an inline chart (#2867). */
+  align?: DocxAlign;
 }
 
 export interface DocxPageBreak {
