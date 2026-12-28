@@ -1,5 +1,6 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fillPieces } from "./xlsx-cell/fill-char.js";
+import { fontStackFor, type XlsxNamedCell, type XlsxNamedRun } from "./xlsx-cell/font-stack.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { mirrorPieces } from "./xlsx-cell/reading-order.js";
 import type { XlsxRowFitCell } from "./xlsx-cell/row-fit.js";
@@ -48,14 +49,14 @@ function resizeSegment(
   return { ...segment, size, font };
 }
 
-function buildSegments(cell: XlsxCell, source: string, fontStack: string): XlsxTextSegment[] {
+function buildSegments(cell: XlsxNamedCell, source: string, fontStack: string): XlsxTextSegment[] {
   const size = cell.fontSize ?? 12;
   const bold = Boolean(cell.bold);
   const italic = Boolean(cell.italic);
   if (!cell.runs?.length) {
     const scaled = cell.fontVertAlign ? Math.max(7, Math.round(size * 0.7 * 10) / 10) : size;
     const whole = { start: 0, end: source.length, size, bold, italic };
-    return [resizeSegment(whole, scaled, fontStack)];
+    return [resizeSegment(whole, scaled, fontStackFor(cell.fontName, fontStack))];
   }
   let start = 0;
   return cell.runs.map((run) => {
@@ -63,7 +64,8 @@ function buildSegments(cell: XlsxCell, source: string, fontStack: string): XlsxT
     const look = { bold: run.bold ?? bold, italic: run.italic ?? italic };
     const segment = { start, end, size, ...look, run };
     start = end;
-    return resizeSegment(segment, scriptRunSize(run, run.fontSize ?? size), fontStack);
+    const stack = fontStackFor((run as XlsxNamedRun).fontName ?? cell.fontName, fontStack);
+    return resizeSegment(segment, scriptRunSize(run, run.fontSize ?? size), stack);
   });
 }
 
@@ -78,14 +80,14 @@ function shrinkSegments(
   source: string,
   availW: number,
   measure: XlsxTextMeasure,
-  fontStack: string,
 ): XlsxTextSegment[] {
   const width = segments.reduce((sum, s) => sum + measure(source.slice(s.start, s.end), s), 0);
   if (availW <= 8 || width <= availW) return segments;
-  return segments.map((s) =>
+  return segments.map((s) => {
     // No minimum: Excel shrinks as far as it takes to show the whole text (#2939).
-    resizeSegment(s, Math.max(0.1, Math.floor(s.size * (availW / width) * 10) / 10), fontStack),
-  );
+    const size = Math.max(0.1, Math.floor(s.size * (availW / width) * 10) / 10);
+    return { ...s, size, font: s.font.replace(`${s.size}px`, `${size}px`) };
+  });
 }
 
 /** Excel shortens a General number, and fills any other that does not fit with `#`. */
@@ -174,13 +176,7 @@ export function layoutXlsxCellText(
 
   let segments = buildSegments(cell, source, fontStack);
   if (cell.shrinkToFit && !wraps && !stacked)
-    segments = shrinkSegments(
-      segments,
-      source,
-      Math.max(8, room - 10 - indent),
-      measure,
-      fontStack,
-    );
+    segments = shrinkSegments(segments, source, Math.max(8, room - 10 - indent), measure);
   const maxSize = segments.reduce((m, s) => Math.max(m, s.size), 0) || (cell.fontSize ?? 12);
   const lineH = Math.ceil(maxSize * 1.32);
   const clip = {
