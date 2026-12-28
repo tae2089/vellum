@@ -50,6 +50,21 @@ export function buildFloatTableRect(
   };
 }
 
+/** The first top at or below `y` where the table covers none of the taken areas (#2894). */
+export function clearOfFloats(
+  y: number,
+  table: { x: number; width: number; height: number },
+  taken: readonly FloatTableRect[],
+): number {
+  let top = y;
+  for (const rect of [...taken].sort((a, b) => a.y - b.y)) {
+    const beside = table.x + table.width <= rect.x || table.x >= rect.x + rect.width;
+    const clear = top + table.height <= rect.y || top >= rect.y + rect.height;
+    if (!beside && !clear) top = rect.y + rect.height;
+  }
+  return top;
+}
+
 /** Collect all text wrap regions on the current page, including paragraph frames. */
 export function collectFloatRectsFromCells(source: FloatSource): FloatTableRect[] {
   const cells = "cells" in source ? source.cells : source;

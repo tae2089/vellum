@@ -167,6 +167,8 @@ export interface DocxTableFloatProps {
   rightFromTextPt?: number;
   topFromTextPt?: number;
   bottomFromTextPt?: number;
+  /** `w:tblOverlap w:val="never"` (#2894). */
+  noOverlap?: boolean;
 }
 
 export type DocxCellMargins = Partial<Record<"left" | "right" | "top" | "bottom", number>>;
