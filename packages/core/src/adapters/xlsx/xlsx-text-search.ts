@@ -1,10 +1,11 @@
-import type { NormalizedRect } from "../../types.js";
+import type { NormalizedRect, TextSpan } from "../../types.js";
 import { registerSearchRects } from "../office-search-widths.js";
 import { getPptxSpanMeasurer } from "../pptx/pptx-text-render.js";
 import { layoutXlsxSheetCell } from "./xlsx-cell-text.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import { conditionalCell } from "./xlsx-cf-style.js";
 import { computeXlsxOverflowWidth } from "./xlsx-overlays.js";
+import { buildXlsxSelectionSpans } from "./xlsx-page/selection-layout.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxTextBox, XlsxTextLayout, XlsxTextMeasure } from "./xlsx-text-pieces.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
@@ -78,7 +79,13 @@ export function xlsxTextRangeRects(
   return rects;
 }
 
-/** Lets search mark a partial match where the cell's text is drawn. Runs only on such a match. */
+const selectionByArea = new WeakMap<NormalizedRect, (span: TextSpan) => TextSpan[]>();
+
+export function xlsxSelectionSpans(spans: TextSpan[]): TextSpan[] {
+  return spans.flatMap((span) => selectionByArea.get(span.rect)?.(span) ?? [span]);
+}
+
+/** Use one lazy cell layout for searches and native text selection. */
 export function registerXlsxCellSearch(
   area: NormalizedRect,
   sheet: XlsxSheet,
@@ -89,14 +96,15 @@ export function registerXlsxCellSearch(
   cfMapOf: (sheet: XlsxSheet) => Map<string, XlsxConditionalStyle>,
 ): void {
   const key = `${source.row}:${source.col}`;
-  let text: XlsxTextLayout | undefined;
-  registerSearchRects(area, (start, end) => {
+  let prepared: { text: XlsxTextLayout; measure: XlsxTextMeasure } | undefined;
+  const prepare = (cache: boolean) => {
+    if (prepared) return prepared;
     const measurer = getPptxSpanMeasurer(fontFamily);
     const measure: XlsxTextMeasure = (part, { size, bold, italic }) =>
       measurer(part, size, bold, italic);
     const styled = conditionalCell(source, cfMapOf(sheet).get(key), sheet.date1904) ?? source;
     const cell = visibleCell(sheet, styled);
-    text ??= layoutXlsxSheetCell(
+    const text = layoutXlsxSheetCell(
       {
         sheet,
         layout,
@@ -109,6 +117,16 @@ export function registerXlsxCellSearch(
       rect,
       layout.mergeByOrigin.get(key),
     );
+    const geometry = { text, measure };
+    if (cache) prepared = geometry;
+    return geometry;
+  };
+  selectionByArea.set(area, (span) => {
+    const { text, measure } = prepare(false);
+    return buildXlsxSelectionSpans(span, text, layout, measure);
+  });
+  registerSearchRects(area, (start, end) => {
+    const { text, measure } = prepare(true);
     // Keep the hit discoverable, but mark the entire cell if the actual text is not painted.
     // Returning no rectangles would let common search invent a character-width approximation.
     if (text.source !== visibleCell(sheet, source).value) return [area];

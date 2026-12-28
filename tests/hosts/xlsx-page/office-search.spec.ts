@@ -84,3 +84,38 @@ test("clipped search text marks its whole cell instead of unrelated visible text
   }
   await captureSheet(p, info, 2938);
 });
+
+test("native selection follows painted right-aligned and merged text and narrow numeric placeholders #2878", async ({
+  page: p,
+}, info) => {
+  const styles =
+    '<cellXfs><xf/><xf applyAlignment="1"><alignment horizontal="right"/></xf><xf numFmtId="2" applyNumberFormat="1"/></cellXfs>';
+  const worksheet =
+    '<cols><col min="3" max="3" width="3"/></cols><sheetData><row r="1"><c r="A1" s="1" t="str"><v>left needle</v></c><c r="C1" s="2"><v>1234567890123</v></c></row><row r="2"><c r="A2" t="str"><v>left needle</v></c></row><row r="3"><c r="A3" t="str"><v>merged needle</v></c></row></sheetData><mergeCells><mergeCell ref="A3:B4"/></mergeCells>';
+  await openStyledSheet(p, styles, worksheet);
+  const layer = p.locator(".text-layer").first();
+  const aligned = layer.getByText("left needle", { exact: true });
+  await expect(aligned).toHaveCount(2);
+  await expect(layer.getByText(/^#+$/)).toBeAttached();
+  const [right, left] = await Promise.all([
+    aligned.nth(0).boundingBox(),
+    aligned.nth(1).boundingBox(),
+  ]);
+  if (!right || !left) throw new Error("Missing aligned spans");
+  expect(right.x).toBeGreaterThan(left.x + 5);
+  const word = await layer.getByText("merged needle", { exact: true }).evaluate((span) => {
+    const node = [...span.childNodes].find((item) => item.nodeType === Node.TEXT_NODE);
+    if (!node) throw new Error("Missing merged text");
+    const range = document.createRange();
+    range.setStart(node, 7);
+    range.setEnd(node, 13);
+    const r = range.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, height: r.height };
+  });
+  expect(word.height).toBeLessThan(32);
+  await p.mouse.dblclick(word.x, word.y);
+  await expect
+    .poll(() => p.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe("needle");
+  await captureSheet(p, info, 2878);
+});

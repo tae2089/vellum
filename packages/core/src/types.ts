@@ -103,6 +103,8 @@ export interface PageTextContent {
   pageHeight: number;
   fullText: string;
   spans: TextSpan[];
+  /** Optional visible glyph spans for native selection when searchable text uses coarser spans. */
+  selectionSpans?: TextSpan[];
 }
 
 export interface SearchOptions {
