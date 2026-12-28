@@ -1,6 +1,17 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { resolvePatternFillStyle } from "../pptx-color-utils.js";
+import { resolveLinearGradientFill } from "../pptx-gradient-path.js";
 import type { PptxImage } from "../pptx-types.js";
 import { parseDrawingPercent } from "./drawing-percent.js";
+
+/** Choose background paint independently of the foreground bitmap and its crop. */
+export function pictureBackgroundStyle(ctx: CanvasRenderingContext2D, image: PptxImage) {
+  const { x, y, width, height, fillGradient, fillPattern, fillColor } = image;
+  if (fillGradient) return resolveLinearGradientFill(ctx, fillGradient, x, y, width, height, image);
+  if (fillPattern)
+    return resolvePatternFillStyle(ctx, fillPattern, fillColor ?? fillPattern.fgColor);
+  return fillColor;
+}
 
 export function parsePictureFillRect(xml: string): PptxImage["fillRect"] {
   const blip = matchTagBlocks(xml, "p:blipFill")[0]?.body ?? "";

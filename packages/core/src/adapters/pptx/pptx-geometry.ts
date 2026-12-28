@@ -1,5 +1,6 @@
 import { extendedShape } from "./pptx-extra-presets.js";
 import { resolveLinearGradientFill } from "./pptx-gradient-path.js";
+import { pictureBackgroundStyle } from "./pptx-shape/picture-paint.js";
 import { paintImageTile } from "./pptx-shape/picture-tile.js";
 
 export { resolveLinearGradientFill };
@@ -304,10 +305,11 @@ export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 
 /** Paint the picture shape's own fill independently of the image alpha or crop. */
 export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: PptxImage): void {
-  if (!image.fillColor) return;
+  const background = pictureBackgroundStyle(ctx, image);
+  if (!background) return;
   ctx.save();
   drawPresetShapePath(ctx, { ...image, paragraphs: [] });
-  ctx.fillStyle = image.fillColor;
+  ctx.fillStyle = background;
   ctx.fill();
   ctx.restore();
 }
