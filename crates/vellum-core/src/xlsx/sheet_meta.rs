@@ -221,6 +221,40 @@ pub fn apply_zero_height_default(
     }
 }
 
+pub fn apply_row_attrs(
+    attrs: &str,
+    r_idx: u32,
+    xfs: &[XlsxStyleInfo],
+    custom_height_rows: &mut BTreeSet<u32>,
+    row_heights: &mut BTreeMap<String, u32>,
+    row_styles: &mut BTreeMap<String, XlsxBandStyle>,
+    hidden_rows: &mut BTreeSet<u32>,
+) -> bool {
+    let ht_opt = find_attr(attrs, "ht").and_then(|s| s.parse::<f64>().ok());
+    let row_hidden = ht_opt == Some(0.0) || is_truthy_attr(find_attr(attrs, "hidden"));
+    if let Some(ht) = ht_opt
+        && ht > 0.0
+        && ht.is_finite()
+    {
+        if is_truthy_attr(find_attr(attrs, "customHeight")) {
+            custom_height_rows.insert(r_idx);
+        }
+        if !row_hidden {
+            row_heights.insert(r_idx.to_string(), row_height_px(ht));
+        }
+    }
+    if is_truthy_attr(find_attr(attrs, "customFormat"))
+        && let Some(s_idx) = find_attr(attrs, "s").and_then(|s| s.parse::<usize>().ok())
+        && let Some(band) = xfs.get(s_idx).and_then(XlsxStyleInfo::to_band_style)
+    {
+        row_styles.insert(r_idx.to_string(), band);
+    }
+    if row_hidden {
+        hidden_rows.insert(r_idx);
+    }
+    row_hidden
+}
+
 pub fn attach_col_meta(sheet: &mut XlsxSheetModel, col_meta: ColMetaState) {
     sheet.col_widths = col_meta.widths;
     sheet.col_width_ranges = (!col_meta.width_ranges.is_empty()).then_some(col_meta.width_ranges);

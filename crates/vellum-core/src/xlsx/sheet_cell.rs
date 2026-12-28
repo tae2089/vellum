@@ -25,6 +25,8 @@ pub struct ParsedSheetResult {
     pub hidden_col_count: usize,
     pub raw_links: Vec<crate::xlsx::links::RawHyperlink>,
     pub table_part_rids: Vec<String>,
+    pub drawing_rids: Vec<String>,
+    pub sparklines: Vec<crate::xlsx::sparkline::ParsedSparkline>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -95,6 +97,32 @@ impl CellAcc {
         self.inline_buf.clear();
         self.rph_depth = 0;
         self.part = CellPart::None;
+        Ok(())
+    }
+
+    pub(crate) fn push_text(
+        &mut self,
+        t: &str,
+        is_cdata: bool,
+        entity_budget: &mut usize,
+    ) -> Result<(), XlsxParseError> {
+        if !self.active {
+            return Ok(());
+        }
+        let s = if is_cdata {
+            std::borrow::Cow::Borrowed(t)
+        } else {
+            std::borrow::Cow::Owned(
+                crate::xml_stream::decode_entities_bounded(t, entity_budget)
+                    .map_err(|e| XlsxParseError::document_open_failed(e.to_string()))?,
+            )
+        };
+        match self.part {
+            CellPart::Value => self.val_buf.push_str(&s),
+            CellPart::Formula => self.formula_buf.push_str(&s),
+            CellPart::InlineText if self.rph_depth == 0 => self.inline_buf.push_str(&s),
+            _ => {}
+        }
         Ok(())
     }
 

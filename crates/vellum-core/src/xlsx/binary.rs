@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::xlsx::binary_meta::{BinErrMeta, BinOkMeta, build_sheet_meta, cell_style_value};
+use crate::xlsx::binary_meta::{
+    BinErrMeta, BinMediaEntry, BinOkMeta, build_sheet_meta, cell_style_value,
+};
 use crate::xlsx::parse_xlsx_workbook;
 use crate::xlsx::types::{XlsxCell, XlsxParseOptions, XlsxTextRun};
 
@@ -191,12 +193,24 @@ pub fn parse_xlsx_workbook_binary(
         }
     }
 
+    let mut media_entries = Vec::with_capacity(wb.media.len());
+    let mut media_blob_len = 0usize;
+    for (path, data) in &wb.media {
+        media_entries.push(BinMediaEntry {
+            path: path.as_str(),
+            offset: media_blob_len,
+            length: data.len(),
+        });
+        media_blob_len = media_blob_len.saturating_add(data.len());
+    }
+
     let meta_bytes = match serde_json::to_vec(&BinOkMeta {
         ok: true,
         title: &wb.title,
         hidden_summary: &wb.hidden_summary,
         shared_strings: &wb.shared_strings,
         warnings: &wb.warnings,
+        media_entries: (!media_entries.is_empty()).then_some(media_entries),
         styles,
         runs_table,
         sheets: sheet_metas,
@@ -211,7 +225,7 @@ pub fn parse_xlsx_workbook_binary(
     let unaligned = 12 + meta_bytes.len() + str_bytes.len();
     let pad = (8 - (unaligned % 8)) % 8;
 
-    let mut out = Vec::with_capacity(unaligned + pad + records.len());
+    let mut out = Vec::with_capacity(unaligned + pad + records.len() + media_blob_len);
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&meta_len.to_le_bytes());
     out.extend_from_slice(&str_len.to_le_bytes());
@@ -219,5 +233,8 @@ pub fn parse_xlsx_workbook_binary(
     out.extend_from_slice(str_bytes);
     out.resize(unaligned + pad, 0);
     out.extend_from_slice(&records);
+    for data in wb.media.values() {
+        out.extend_from_slice(data);
+    }
     out
 }

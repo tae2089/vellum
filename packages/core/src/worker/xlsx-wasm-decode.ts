@@ -22,12 +22,19 @@ interface BinSheetMeta extends Record<string, unknown> {
   cellExtras?: Record<string, Record<string, unknown>>;
 }
 
+interface BinMediaEntry {
+  path: string;
+  offset: number;
+  length: number;
+}
+
 interface BinOkMeta {
   ok: true;
   title: string;
   hiddenSummary: Record<string, unknown>;
   sharedStrings?: string[];
   warnings?: string[];
+  mediaEntries?: BinMediaEntry[];
   styles: Array<Record<string, unknown>>;
   runsTable: Array<Array<Record<string, unknown>>>;
   sheets: BinSheetMeta[];
@@ -108,6 +115,23 @@ function applyCellExtras(
   }
 }
 
+function decodeMediaMap(
+  bytes: Uint8Array,
+  baseOffset: number,
+  entries: BinMediaEntry[] | undefined,
+): Map<string, Uint8Array> | undefined {
+  if (!entries || entries.length === 0) return undefined;
+  const media = new Map<string, Uint8Array>();
+  for (const entry of entries) {
+    const start = baseOffset + entry.offset;
+    const end = start + entry.length;
+    if (end <= bytes.byteLength) {
+      media.set(entry.path, bytes.slice(start, end));
+    }
+  }
+  return media.size > 0 ? media : undefined;
+}
+
 /**
  * Decodes a `VXW1` binary frame produced by `_vellum_rs_parse_xlsx_workbook_bin` directly
  * from a Uint8Array slice (typically a view into WASM linear memory).
@@ -156,6 +180,8 @@ export function decodeXlsxWorkbookBinary(bytes: Uint8Array): DecodedXlsxEnvelope
     hiddenSummary: meta.hiddenSummary,
   };
   if (meta.sharedStrings) workbook.sharedStrings = meta.sharedStrings;
+  const media = decodeMediaMap(bytes, cursor, meta.mediaEntries);
+  if (media) workbook.media = media;
   if (meta.warnings) workbook.warnings = meta.warnings;
   return { ok: true, workbook };
 }
