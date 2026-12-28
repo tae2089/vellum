@@ -154,32 +154,33 @@ test("mixed worksheet stocks use different paper sizes in the same print job #29
   await captureSheet(p, info, 2946);
 });
 
-test("worksheet warns visibly about omitted print headers and footers #2945", async ({
-  page: p,
-}, info) => {
+test("worksheet prints its saved header and footer #3399 #2945", async ({ page: p }, info) => {
+  await showPrintProof(p);
   await openStyledSheet(
     p,
     styles,
-    `${numericRows(5, 2)}<headerFooter><oddHeader>&amp;CMonthly report</oddHeader><oddFooter>&amp;P / &amp;N</oddFooter></headerFooter>`,
+    `${numericRows(5, 2)}<headerFooter><oddHeader>&amp;C&amp;24Monthly report</oddHeader><oddFooter>&amp;R&amp;24&amp;P / &amp;N</oddFooter></headerFooter>`,
   );
-  await p.getByRole("button", { name: "Show details" }).click({ timeout: 7000 });
-  await expect(
-    p.getByText("XLSX print headers and footers are not supported and will be omitted."),
-  ).toBeVisible();
-  await captureSheet(p, info, 2945);
-});
-
-test("zooming a long worksheet keeps one canvas warning #2949", async ({ page: p }, info) => {
-  await openStyledSheet(p, styles, numericRows(300, 3));
-  const zoomIn = p.getByRole("button", { name: "Zoom in" });
-  const zoomOut = p.getByRole("button", { name: "Zoom out" });
-  await zoomIn.click();
-  await p.getByRole("button", { name: "Show details" }).click({ timeout: 9000 });
-  for (let i = 0; i < 4; i++) await zoomIn.click();
-  for (let i = 0; i < 3; i++) await zoomOut.click();
-  await expect(
-    p.getByText("XLSX rendering resolution was reduced to stay within the canvas size limit."),
-  ).toHaveCount(1);
-  await expect(p.getByText("Document warnings (1)")).toBeVisible();
-  await captureSheet(p, info, 2949);
+  const pages = await printFromToolbar(p);
+  const [bands] = await pages.evaluateAll((canvases: HTMLCanvasElement[]) =>
+    canvases.map((canvas) => {
+      const { width, height } = canvas;
+      const data = canvas.getContext("2d")?.getImageData(0, 0, width, height).data;
+      const dark = (from: number, to: number) => {
+        let count = 0;
+        for (let y = Math.floor(height * from); y < height * to; y++) {
+          for (let x = 0; x < width; x++) {
+            if ((data?.[(y * width + x) * 4] ?? 255) < 160) count += 1;
+          }
+        }
+        return count;
+      };
+      return { header: dark(0.02, 0.07), footer: dark(0.93, 0.98) };
+    }),
+  );
+  expect(bands?.header).toBeGreaterThan(20);
+  expect(bands?.footer).toBeGreaterThan(3);
+  // Text is printed now, so there is nothing to warn about.
+  await expect(p.getByRole("button", { name: "Show details" })).toHaveCount(0);
+  await captureSheet(p, info, 3399);
 });

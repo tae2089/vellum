@@ -183,7 +183,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         })),
         "XLSX",
       );
-      const paperPages = paginateXlsxForPrint(nextPages);
+      const paperPages = paginateXlsxForPrint(nextPages, source.fileName);
       const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
       if (nextPages.length === 0) mergedWarnings.push(documentWarnings.officeNoVisiblePages);
       const info: DocumentInfo = {

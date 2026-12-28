@@ -16,6 +16,7 @@ import {
   drawSheetShapes,
   prepareSheetImages,
 } from "./xlsx-overlays.js";
+import { drawXlsxHeaderFooter } from "./xlsx-page/header-footer-draw.js";
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
 import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
@@ -166,6 +167,25 @@ function reportPageArea(
   });
 }
 
+function drawPaperHeaderFooter(
+  ctx: CanvasRenderingContext2D,
+  sheet: XlsxSheet,
+  paper: XlsxPaperLayout | undefined,
+  fontStack: string,
+): void {
+  const saved = sheet.printSettings?.headerFooter;
+  if (!saved || !paper?.numbering) return;
+  const { x, w } = paper.contentArea;
+  const page = {
+    width: paper.width,
+    height: paper.height,
+    left: x,
+    right: x + w,
+    scale: paper.contentScale,
+  };
+  drawXlsxHeaderFooter(ctx, saved, paper.numbering, page, fontStack);
+}
+
 export async function renderXlsxSheetToCanvas(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
@@ -211,6 +231,7 @@ export async function renderXlsxSheetToCanvas(
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-width / 2, -height / 2);
   paintSheetBackground(ctx, background, layout, Boolean(sheet.rightToLeft), onWarning);
+  drawPaperHeaderFooter(ctx, sheet, paper, fontStack);
   if (printPage) {
     const { x, y, w, h } = printPage.contentArea;
     ctx.beginPath();

@@ -1,5 +1,6 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
+import type { XlsxHeaderFooter } from "./xlsx-page/header-footer.js";
 import type { XlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
@@ -271,6 +272,9 @@ export interface XlsxPrintSettings {
   gridLines?: boolean;
   /** Pages go across the sheet before they go down. */
   overThenDown?: boolean;
+  headerFooter?: XlsxHeaderFooter;
+  /** The number the sheet's first printed page carries, when the file fixes it. */
+  firstPageNumber?: number;
 }
 
 export interface XlsxSheet {
