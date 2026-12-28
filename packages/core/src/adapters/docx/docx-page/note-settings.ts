@@ -1,5 +1,6 @@
+import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../../office-zip.js";
 import type { DocxPageSetup } from "../docx-types.js";
-import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseRelationships } from "../docx-xml.js";
 
 /** `w:footnotePr` / `w:endnotePr` settings, carried on each section's page setup. */
 export type NoteSetup = DocxPageSetup & {
@@ -7,6 +8,9 @@ export type NoteSetup = DocxPageSetup & {
   footnoteRestart?: boolean;
   footnoteBeneathText?: boolean;
   endnoteStart?: number;
+  /** Link targets of `footnotes.xml` and `endnotes.xml`, by relationship ID. */
+  footnoteLinks?: Record<string, string>;
+  endnoteLinks?: Record<string, string>;
 };
 
 function value(xml: string, kind: string, tag: string): string | undefined {
@@ -29,5 +33,22 @@ export function markNoteSettings(
     if (endnoteStart) setup.endnoteStart = endnoteStart;
     if (read("footnote", "w:numRestart") === "eachSect") setup.footnoteRestart = true;
     if (read("footnote", "w:pos") === "beneathText") setup.footnoteBeneathText = true;
+  }
+}
+
+/** Puts the link targets of the note parts where the note labels can read them (#2591). */
+export async function readNoteLinks(
+  bytes: Uint8Array,
+  byName: Map<string, ZipEntryMeta>,
+  budget: ZipReadBudget,
+  setup?: DocxPageSetup,
+): Promise<void> {
+  if (!setup) return;
+  for (const kind of ["footnote", "endnote"] as const) {
+    const entry = byName.get(`word/_rels/${kind}s.xml.rels`);
+    if (!entry) continue;
+    const rels = parseRelationships(await readZipEntryText(bytes, entry, { budget }));
+    const targets = [...rels].map(([id, rel]) => [id, rel.target]);
+    (setup as NoteSetup)[`${kind}Links`] = Object.fromEntries(targets);
   }
 }
