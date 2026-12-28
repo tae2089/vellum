@@ -11,6 +11,23 @@ import {
 } from "./xlsx-page/shape-text.js";
 import type { XlsxSheetShape } from "./xlsx-types.js";
 
+type PlacedRun = ReturnType<typeof positionShapeText>[number];
+
+function drawPictureMarker(
+  ctx: CanvasRenderingContext2D,
+  run: PlacedRun,
+  bitmaps?: ReadonlyMap<string, ImageBitmap | null>,
+) {
+  const path = run.pictureBullet?.path;
+  const image = path && bitmaps?.get(path);
+  if (image && image.width > 0 && image.height > 0) {
+    const scale = run.fontSize / Math.max(image.width, image.height);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    ctx.drawImage(image, run.x - w / 2, run.y - h / 2, w, h);
+  } else ctx.fillText("•", run.x, run.y);
+}
+
 const theme = parseThemeColors("");
 type Bounds = { x: number; y: number; width: number; height: number };
 export interface ShapeStyle extends PptxTransformMeta {
@@ -38,11 +55,11 @@ export function xlsxShapeBrushXml(props: string, line = matchTagBlocks(props, "l
   return matchTagBlocks(brush, "noFill").length === 0 ? brush : "";
 }
 
-export function parseShapeStyle(xml: string) {
+export function parseShapeStyle(xml: string, resolveBullet?: (id: string) => string | undefined) {
   const props = matchTagBlocks(xml, "spPr")[0]?.body ?? "";
   const body =
     matchTagBlocks(xml, "xdr:txBody")[0]?.body ?? matchTagBlocks(xml, "txBody")[0]?.body ?? "";
-  const textBox = readShapeTextBox(body, readRun);
+  const textBox = readShapeTextBox(body, readRun, resolveBullet);
   const text = textBox.paragraphs
     .map((para) => para.runs.map((run) => run.text).join(""))
     .join("\n");
@@ -93,6 +110,7 @@ export function paintShape(
   b: Bounds,
   fontStack: string,
   defaultColor: string,
+  bulletBitmaps?: ReadonlyMap<string, ImageBitmap | null>,
 ) {
   const cx = b.x + b.width / 2,
     cy = b.y + b.height / 2;
@@ -124,7 +142,8 @@ export function paintShape(
   for (const run of runs) {
     ctx.fillStyle = run.color ?? defaultColor;
     ctx.font = font(run.fontSize, run.bold, run.italic);
-    if (run.text) ctx.fillText(run.text, run.x, run.y);
+    if (run.pictureBullet) drawPictureMarker(ctx, run, bulletBitmaps);
+    else if (run.text) ctx.fillText(run.text, run.x, run.y);
   }
   ctx.restore();
 }

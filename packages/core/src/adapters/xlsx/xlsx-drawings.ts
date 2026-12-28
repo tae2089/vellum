@@ -372,9 +372,13 @@ export function extractAnchorPicsAndShapes(
 
   spBlocks.forEach((sp, idx) => {
     if (hidden.has(scopeOffset + sp.start)) return;
-    const shape = parseShapeStyle(sp.body);
+    const shape = parseShapeStyle(sp.body, (id) => {
+      const path = drawRels.get(id);
+      return path?.toLowerCase().startsWith("xl/media/") && hasEntry(path) ? path : undefined;
+    });
     const style = extractShapeFillOrStroke(sp.body);
-    if (!shape.text && !shape.gradient && !style.fill && !style.stroke) return;
+    const hasPictureBullet = shape.textBox.paragraphs.some((para) => para.pictureBullet);
+    if (!shape.text && !shape.gradient && !style.fill && !style.stroke && !hasPictureBullet) return;
     const g = grp
       ? computeChildGeom(geom, sp.body, picBlocks.length + idx, { ...grpXf, count: totalCount })
       : geom;
