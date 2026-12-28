@@ -3,6 +3,12 @@ import type { ChartBounds, ChartCartesianPlan } from "../../office-chart-geometr
 import { matchBalancedTags } from "../../office-xml-balance.js";
 import type { OoxmlChart } from "../chart-types.js";
 import { parseUnsignedChartVal } from "../series-order.js";
+import {
+  type ChartDataTable,
+  dataTableSpace,
+  drawDataTable,
+  parseDataTable,
+} from "./data-table.js";
 import { type ChartErrorBar, drawErrorBars, parseErrorBars } from "./error-bars.js";
 import { type ChartTrendline, drawTrendlines, parseTrendlines } from "./trendline.js";
 
@@ -13,6 +19,7 @@ export interface ChartExtras {
   /** Keyed by the series' `c:idx`. */
   trendlines?: Record<number, ChartTrendline[]>;
   errorBars?: Record<number, ChartErrorBar[]>;
+  dataTable?: ChartDataTable;
 }
 
 /** The `c:ser` blocks of the plot area with the `c:idx` they are known by. */
@@ -44,20 +51,28 @@ function perSeries<T>(
 export function parseChartExtras(_xml: string, plotArea: string): { extras?: ChartExtras } {
   const trendlines = perSeries(plotArea, "<c:trendline", parseTrendlines);
   const errorBars = perSeries(plotArea, "<c:errBars", parseErrorBars);
-  const handled = [...(trendlines ? ["trendline"] : []), ...(errorBars ? ["error bars"] : [])];
+  const dataTable = parseDataTable(plotArea);
+  const handled = [
+    ...(trendlines ? ["trendline"] : []),
+    ...(errorBars ? ["error bars"] : []),
+    ...(dataTable ? ["data table"] : []),
+  ];
   if (!handled.length) return {};
   return {
     extras: {
       handled,
       ...(trendlines ? { trendlines } : {}),
       ...(errorBars ? { errorBars } : {}),
+      ...(dataTable ? { dataTable } : {}),
     },
   };
 }
 
+const extrasOf = (chart: OoxmlChart) => (chart as { extras?: ChartExtras }).extras;
+
 /** Height the accessories need below the plot. */
-export function chartExtrasSpace(_chart: OoxmlChart, _bounds: ChartBounds): number {
-  return 0;
+export function chartExtrasSpace(chart: OoxmlChart, bounds: ChartBounds): number {
+  return extrasOf(chart)?.dataTable ? dataTableSpace(chart, bounds) : 0;
 }
 
 /** Called once after the series, for every chart type; `plan` is absent for pie charts. */
@@ -66,10 +81,11 @@ export function drawChartExtras(
   chart: OoxmlChart,
   plan: ChartCartesianPlan | undefined,
   plot: PlotRect,
-  _bounds: ChartBounds,
+  bounds: ChartBounds,
 ): void {
-  const extras = (chart as { extras?: ChartExtras }).extras;
+  const extras = extrasOf(chart);
   if (!plan || !extras) return;
+  if (extras.dataTable) drawDataTable(ctx, chart, extras.dataTable, plot, bounds);
   if (extras.errorBars) drawErrorBars(ctx, chart, plan, plot, extras.errorBars);
   if (extras.trendlines) drawTrendlines(ctx, chart, plan, plot, extras.trendlines);
 }
