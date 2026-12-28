@@ -2,6 +2,7 @@ import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import { centerCellLines } from "./docx-table/cell-lines.js";
+import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
   emitRepeatedHeaderRows,
@@ -34,13 +35,7 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
       `DOCX table column count (${totalCols}) exceeds safety limit (${DOCX_MAX_TABLE_COLS}).`,
     );
   }
-  const available = contentWidth * (table.widthRatio ?? 1);
-  if (table.colWidths.length === totalCols) {
-    const sum = table.colWidths.reduce((s, w) => s + w, 0);
-    const scale = sum > 0 && (table.widthRatio || sum > available) ? available / sum : 1;
-    return table.colWidths.map((w) => w * scale);
-  }
-  return Array.from({ length: totalCols }, () => available / totalCols);
+  return computeColumnWidths(table, totalCols, contentWidth);
 }
 
 function layoutCellContent(
