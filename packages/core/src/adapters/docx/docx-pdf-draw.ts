@@ -1,8 +1,10 @@
 import { graphemes } from "../../graphemes.js";
+import type { MathItem } from "../office-math/items.js";
 import type { LayoutLine } from "./docx-layout.js";
 import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { getRunDisplayText } from "./docx-metrics.js";
 import { borderEdgePdf } from "./docx-pdf-chart.js";
+import { pushMathPdf } from "./docx-pdf-font.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
 export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
@@ -358,6 +360,21 @@ export function pushPdfRunText(
   emit: EmitPdfPiece,
 ): number {
   const text = getRunDisplayText(run.text, run.style);
+  const { math } = run.style as { math?: MathItem[] };
+  if (math) {
+    // Stacked as on screen; the run's width is the narrower one layout gave the box (#3406).
+    const fill = rgbOperands(run.style.color);
+    // Search and copy read the formula on one line, as they do on screen.
+    const units = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
+    const actual = units.map((u) => u.toString(16).padStart(4, "0")).join("");
+    cmds.push(`/Span << /ActualText <FEFF${actual}> >> BDC`);
+    pushMathPdf(cmds, math, x, y, size, fill, (piece, px, py, at) => {
+      const style = { ...run.style, fontSize: at, math: undefined, vertAlign: undefined };
+      emit(cmds, piece, { ...run, text: piece, style }, px, py, at);
+    });
+    cmds.push("EMC");
+    return run.width;
+  }
   if (!run.style.eastAsianLayout?.vert && !run.style.eastAsianLayout?.combine)
     return emit(cmds, text, run, x, y, size);
   pushEastAsianBox(cmds, run, text, x, y, size, emit);
