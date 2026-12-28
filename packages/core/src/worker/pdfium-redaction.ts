@@ -176,7 +176,12 @@ function redactSinglePage(
   redactedFieldNames?: Set<string>,
   useType3Raster = false,
   redactedTokens?: Set<string>,
-): { removed: number; widenedCount: number; expectation: SavedPageRedactionExpectation } {
+): {
+  removed: number;
+  widenedCount: number;
+  rasterized: boolean;
+  expectation: SavedPageRedactionExpectation;
+} {
   const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
     throw new VellumError(
@@ -255,6 +260,7 @@ function redactSinglePage(
     return {
       removed: objRes.removed + removedAnnots,
       widenedCount: objRes.widenedCount,
+      rasterized: effectiveType3,
       expectation: {
         pageIndex: pageInfo.pageIndex,
         boxes,
@@ -312,10 +318,11 @@ export function applyPdfRedactions(
     );
     removedObjects += res.removed;
     expectations.push(res.expectation);
-    if (useType3Raster) {
+    // Type 3 fonts are also found on the loaded page, where the file bytes do not show them (#2538).
+    if (res.rasterized) {
       rasterizedPages.push(pageIndex);
       warnings.push(
-        `Page ${pageIndex + 1} uses Type 3 fonts and was rasterized to preserve visual fidelity.`,
+        `Page ${pageIndex + 1} uses Type 3 fonts and was turned into an image: none of its text can be searched, selected or copied any more.`,
       );
     }
     if (res.widenedCount > 0) {
