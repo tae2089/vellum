@@ -38,6 +38,19 @@ function lineSearchOffsets(
   return offsets.slice(start, start + span.text.length + 1);
 }
 
+/**
+ * The clip of vertical or turned text is set before the text is turned, so it cuts the turned
+ * areas at the box's top and bottom (#3747).
+ */
+function withinClip(r: { x: number; y: number; w: number; h: number }, box: PptxTextBox) {
+  const turn = verticalTurn(box.vert) + (box.bodyText?.rotation ?? 0);
+  if (!box.bodyText?.clip || !turn || textRotation(box) !== turn) return r;
+  const frame = textLayoutBox(box);
+  const within = (y: number) => Math.max(frame.y, Math.min(frame.y + frame.height, y));
+  const y = within(r.y);
+  return { ...r, y, h: within(r.y + r.h) - y };
+}
+
 /** One area per character, so that a highlight follows the slope of a turned line (#2585). */
 function turnedRects(
   line: PptxLaidOutLine,
@@ -52,7 +65,7 @@ function turnedRects(
     const width = ((offsets[start + i + 1] ?? from) - from) * painted;
     if (width <= 0) return [];
     const x = line.x + from * painted;
-    const r = transformPptxLineRect(x, line.y, width, line.height, box);
+    const r = withinClip(transformPptxLineRect(x, line.y, width, line.height, box), box);
     return {
       left: r.x / page.width,
       top: r.y / page.height,
@@ -143,7 +156,7 @@ export function buildPptxSlideSpans(
     for (const laid of layoutPptxTextBoxLines(box, measurer)) {
       const line = visibleLine(laid, box);
       const width = Math.max(1, paintedLineWidth(line));
-      const r = transformPptxLineRect(line.x, line.y, width, line.height, box);
+      const r = withinClip(transformPptxLineRect(line.x, line.y, width, line.height, box), box);
       const span = pushSpan(
         line.text,
         r.x,
