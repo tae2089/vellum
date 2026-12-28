@@ -71,3 +71,30 @@ test("DOCX shows combined two-line text and upright vertical text #2490", async 
   expect((vertical[3]?.y ?? 0) - (vertical[0]?.y ?? 0)).toBeGreaterThan(75);
   await captureTable(page, info, 2490);
 });
+
+test("DOCX vertical compression reserves one line rather than the full upright stack #3370", async ({
+  page,
+}) => {
+  const label = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const box = (compress: boolean) =>
+    `<w:p><w:r><w:rPr><w:sz w:val="60"/><w:eastAsianLayout w:vert="1" w:vertCompress="${Number(compress)}"/></w:rPr><w:t>세워쓰기</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  await openTable(
+    page,
+    label("Start tall") +
+      box(false) +
+      label("End tall") +
+      label("Start compact") +
+      box(true) +
+      label("End compact"),
+  );
+  const paint = await readTextPaint(page);
+  const y = (name: string) => {
+    const point = paint.find(({ text }) => text === name);
+    expect(point, name).toBeDefined();
+    return point?.y ?? 0;
+  };
+  expect(y("End tall") - y("Start tall")).toBeGreaterThan(
+    y("End compact") - y("Start compact") + 65,
+  );
+});

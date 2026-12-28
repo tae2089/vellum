@@ -4,7 +4,7 @@ import type { LayoutLine } from "../docx-layout-types.js";
 import { estimateTextWidth, getEffectiveFontSize } from "../docx-metrics.js";
 import type { DocxRunStyle } from "../docx-types.js";
 import type { PositionedRun } from "../docx-wrap.js";
-import { combinedRowOffsets, combinedRows } from "./east-asian-layout.js";
+import { combinedRowOffsets, combinedRows, verticalBoxScale } from "./east-asian-layout.js";
 import { largestLineFont, runBaselineShift } from "./line-vertical.js";
 
 type PageSize = { width: number; height: number };
@@ -24,8 +24,9 @@ export function eastAsianRunRect(
     runBaselineShift(run.style) +
     (run.baselineShift ?? 0);
   const top = vertical ? -ASCENT : combinedRowOffsets[0] - ASCENT / 2;
+  const count = vertical ? Math.max(1, [...graphemes(run.text)].length) : 0;
   const height = vertical
-    ? Math.max(1, [...graphemes(run.text)].length) - 1 + GLYPH_HEIGHT
+    ? (count - 1 + GLYPH_HEIGHT) * verticalBoxScale(count, run.style)
     : combinedRowOffsets[1] - combinedRowOffsets[0] + GLYPH_HEIGHT / 2;
   return {
     left: (line.x + run.x) / page.width,
@@ -45,6 +46,10 @@ export function eastAsianRunSearchRects(
 ): NormalizedRect[] {
   const font = getEffectiveFontSize(style);
   if (style.eastAsianLayout?.vert) {
+    const scale = style.eastAsianLayout.vertCompress
+      ? verticalBoxScale([...graphemes(span.text)].length, style)
+      : 1;
+    const step = (font * scale) / page.height;
     const results: NormalizedRect[] = [];
     let offset = 0;
     let row = 0;
@@ -53,8 +58,8 @@ export function eastAsianRunSearchRects(
       if (next > start && offset < end) {
         results.push({
           ...span.rect,
-          top: span.rect.top + (row * font) / page.height,
-          height: (GLYPH_HEIGHT * font) / page.height,
+          top: span.rect.top + row * step,
+          height: GLYPH_HEIGHT * step,
         });
       }
       offset = next;

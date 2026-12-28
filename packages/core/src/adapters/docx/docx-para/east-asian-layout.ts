@@ -35,10 +35,36 @@ export function eastAsianBoxWidth(
   return Math.max(measure(top, half), measure(bottom, half)) + measure(marks, base);
 }
 
+export function verticalBoxScale(count: number, style: DocxRunStyle): number {
+  return style.eastAsianLayout?.vertCompress ? Math.min(1, 1.45 / (count + 0.25)) : 1;
+}
+
 export function eastAsianBoxHeight(text: string, style: DocxRunStyle): number {
-  return style.eastAsianLayout?.vert
-    ? [...graphemes(text)].length * style.fontSize + style.fontSize * 0.25
-    : 0;
+  if (!style.eastAsianLayout?.vert) return 0;
+  const count = [...graphemes(text)].length;
+  return (count + 0.25) * style.fontSize * verticalBoxScale(count, style);
+}
+
+function paintVerticalBox(
+  ctx: CanvasRenderingContext2D,
+  draw: (text: string, x: number, y: number) => void,
+  display: string,
+  middle: number,
+  baseline: number,
+  font: number,
+  style: DocxRunStyle,
+): void {
+  const units = [...graphemes(display)];
+  const scale = verticalBoxScale(units.length, style);
+  if (scale < 1) {
+    // Keep the top of the column fixed and squeeze along its reading axis only.
+    const top = baseline - font * 0.85;
+    ctx.translate(middle, top);
+    ctx.scale(1, scale);
+    for (const [row, unit] of units.entries()) draw(unit, 0, font * (0.85 + row));
+  } else {
+    for (const [row, unit] of units.entries()) draw(unit, middle, baseline + row * font);
+  }
 }
 
 export function paintEastAsianBox(
@@ -56,8 +82,7 @@ export function paintEastAsianBox(
   ctx.textAlign = "center";
   const middle = x + width / 2;
   if (layout?.vert) {
-    let index = 0;
-    for (const unit of graphemes(display)) draw(unit, middle, y + index++ * font);
+    paintVerticalBox(ctx, draw, display, middle, y, font, style);
   } else {
     const [left, right] = BRACKETS.get(layout?.brackets ?? "") ?? [];
     if (left) draw(left, x + ctx.measureText(left).width / 2, y);
