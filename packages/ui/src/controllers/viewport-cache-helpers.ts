@@ -92,13 +92,21 @@ export async function renderSlotWithEngine(
     renderPage: (
       pageIndex: number,
       canvas: HTMLCanvasElement,
-      opts?: { priority?: "high" | "normal" | "low"; signal?: AbortSignal },
+      opts?: {
+        priority?: "high" | "normal" | "low";
+        signal?: AbortSignal;
+        hideOverlayText?: boolean;
+      },
     ) => Promise<void>;
     renderPageTiles?: (
       pageIndex: number,
       canvas: HTMLCanvasElement,
       viewport: { scrollLeft: number; scrollTop: number; width: number; height: number },
-      opts?: { priority?: "high" | "normal" | "low"; signal?: AbortSignal },
+      opts?: {
+        priority?: "high" | "normal" | "low";
+        signal?: AbortSignal;
+        hideOverlayText?: boolean;
+      },
     ) => Promise<number>;
   },
   pageIndex: number,
@@ -110,10 +118,12 @@ export async function renderSlotWithEngine(
     isTiledRenderActive(engine) && typeof engine.renderPageTiles === "function"
       ? computeSlotViewportBounds(slot)
       : null;
+  // The viewer lays its annotation layer over these bitmaps.
+  const options = { priority: "high", signal, hideOverlayText: true } as const;
   if (bounds && typeof engine.renderPageTiles === "function") {
-    await engine.renderPageTiles(pageIndex, canvas, bounds, { priority: "high", signal });
+    await engine.renderPageTiles(pageIndex, canvas, bounds, options);
   } else {
-    await engine.renderPage(pageIndex, canvas, { priority: "high", signal });
+    await engine.renderPage(pageIndex, canvas, options);
   }
 }
 

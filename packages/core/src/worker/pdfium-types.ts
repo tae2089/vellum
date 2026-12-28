@@ -168,6 +168,7 @@ export interface PdfiumModule {
   _FPDFAnnot_GetObjectCount?(annot: number): number;
   _FPDFAnnot_GetObject?(annot: number, index: number): number;
   _FPDFAnnot_GetFlags?(annot: number): number;
+  _FPDFAnnot_SetFlags?(annot: number, flags: number): number;
   _FPDFAnnot_HasKey?(annot: number, keyPtr: number): number;
   _FPDFAnnot_GetNumberValue?(annot: number, keyPtr: number, out: number): number;
   _FPDFAnnot_GetStringValue?(annot: number, keyPtr: number, bufPtr: number, bufLen: number): number;

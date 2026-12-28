@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
+import { renderWithoutOverlayText } from "./pdfium-render-overlay.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
@@ -16,6 +17,7 @@ export function renderPageBitmapToRgba(
   pixelWidth: number,
   pixelHeight: number,
   rotation: Rotation,
+  drawnElsewhere?: ReadonlySet<string>,
 ): ArrayBuffer {
   assertSafeRenderDimensions(pixelWidth, pixelHeight);
   const byteSize = pixelWidth * pixelHeight * 4;
@@ -35,15 +37,17 @@ export function renderPageBitmapToRgba(
   }
   try {
     pdfium._FPDFBitmap_FillRect(bitmap, 0, 0, pixelWidth, pixelHeight, 0xffffffff);
-    pdfium._FPDF_RenderPageBitmap(
-      bitmap,
-      page,
-      0,
-      0,
-      pixelWidth,
-      pixelHeight,
-      (rotation / 90) & 3,
-      FPDF_ANNOT | FPDF_LCD_TEXT,
+    renderWithoutOverlayText(pdfium, page, drawnElsewhere, () =>
+      pdfium._FPDF_RenderPageBitmap(
+        bitmap,
+        page,
+        0,
+        0,
+        pixelWidth,
+        pixelHeight,
+        (rotation / 90) & 3,
+        FPDF_ANNOT | FPDF_LCD_TEXT,
+      ),
     );
     return swizzleBgraToRgba(
       pdfium.HEAPU8.subarray(bufPtr, bufPtr + byteSize),

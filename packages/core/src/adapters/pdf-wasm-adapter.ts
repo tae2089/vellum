@@ -24,6 +24,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
+import { keepWarnings } from "../worker/document-edit-warnings.js";
 import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
 import { workerAbortHandler } from "./adapter-load.js";
@@ -43,6 +44,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   private readonly tileCache = new TileLruCache<Uint8ClampedArray<ArrayBuffer>>(64);
   private pages: PageInfo[] = [];
   private loaded = false;
+  private info?: DocumentInfo;
   private docGeneration = 0;
   private activeLoad: Promise<DocumentInfo> | null = null;
 
@@ -154,6 +156,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       this.workerClient = worker;
       this.invalidateTiles();
       this.pages = info.pages;
+      this.info = info;
       this.loaded = true;
     });
     this.activeLoad = task;
@@ -210,6 +213,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
       priority: options.priority,
       signal: options.signal,
       tag: `render:${pageIndex}`,
+      hideOverlayText: options.hideOverlayText,
     });
     if (options.signal?.aborted || this.docGeneration !== gen) return;
     const ctx = canvas.getContext("2d");
@@ -353,7 +357,10 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
   applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
     return this.edit(
       (worker) => worker.applyRedactions(regions),
-      () => this.invalidateTiles(),
+      (result) => {
+        this.invalidateTiles();
+        keepWarnings(this.info, result.warnings);
+      },
     );
   }
 

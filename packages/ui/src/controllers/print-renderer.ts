@@ -247,6 +247,8 @@ async function renderSinglePrintPage(args: {
     scale: appliedScale,
     rotation,
     devicePixelRatio: 1,
+    // Printing composites the annotations itself when they are included.
+    hideOverlayText: includeAnnotations,
     print: {
       ...(args.sourcePageIndex === undefined ? {} : { printPageIndex: pageIdx }),
       onPageArea: (reported) => {

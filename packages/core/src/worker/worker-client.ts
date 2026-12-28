@@ -163,11 +163,12 @@ export class PdfWorkerClient {
     pixelWidth: number,
     pixelHeight: number,
     rotation: Rotation,
-    options?: WorkerCallOptions,
+    options?: WorkerCallOptions & { hideOverlayText?: boolean },
   ): Promise<Uint8ClampedArray<ArrayBuffer>> {
     const epoch = this.docEpoch;
+    const hide = options?.hideOverlayText && { hideOverlayText: true };
     const res = await this.enqueueRequest(
-      { type: "render", pageIndex, pixelWidth, pixelHeight, rotation },
+      { type: "render", pageIndex, pixelWidth, pixelHeight, rotation, ...hide },
       { priority: options?.priority ?? "high", signal: options?.signal, tag: options?.tag },
     );
     if (this.docEpoch !== epoch) throw createWorkerAbortError("Document changed during render");
