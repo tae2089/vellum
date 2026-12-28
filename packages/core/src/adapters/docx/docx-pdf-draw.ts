@@ -1,5 +1,5 @@
 import type { LayoutLine } from "./docx-layout.js";
-import type { LayoutParagraphBox } from "./docx-layout-types.js";
+import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
 export { drawChartCmdsPdf } from "./docx-pdf-chart.js";
@@ -134,5 +134,40 @@ export function pushParagraphBoxesPdf(
     const prev = box.joinsPrevious ? boxes?.[i - 1] : undefined;
     const next = boxes?.[i + 1]?.joinsPrevious ? boxes[i + 1] : undefined;
     pushBox(cmds, box, prev, next, pageH);
+  }
+}
+
+/** `under` sits below the header text, `behind` below the body, `front` above it. */
+export type PdfImageLayer = "under" | "behind" | "front";
+
+const layerOf = (image: LayoutImage & { underText?: boolean }): PdfImageLayer =>
+  image.underText ? "under" : image.behindDoc ? "behind" : "front";
+
+export function pushImagesPdf(
+  cmds: string[],
+  images: readonly LayoutImage[],
+  pageH: number,
+  names: ReadonlyMap<string, string>,
+  layer: PdfImageLayer,
+  escapeAscii: (s: string) => string,
+): void {
+  for (const img of images) {
+    if (layerOf(img) !== layer) continue;
+    const y = pageH - img.y - img.height;
+    const name = names.get(img.mediaPath);
+    if (name)
+      cmds.push(
+        `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
+      );
+    else
+      drawMissingImagePdfPlaceholder(
+        cmds,
+        img.x,
+        y,
+        img.width,
+        img.height,
+        img.mediaPath,
+        escapeAscii,
+      );
   }
 }

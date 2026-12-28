@@ -3,11 +3,11 @@ import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx
 import { getEffectiveFontSize, getRunDisplayText, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
   drawChartCmdsPdf,
-  drawMissingImagePdfPlaceholder,
   drawRunDecorationsPdf,
   hexToRgb01,
+  type PdfImageLayer,
+  pushImagesPdf,
   pushParagraphBoxesPdf,
-  selectAsciiPdfFont,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
 import { collectEmbeddedImages } from "./docx-pdf-images.js";
@@ -119,24 +119,22 @@ function drawVerticalCellLinesPdf(
   ctx: PdfExportCtx,
 ): void {
   const pad = 6;
-  const dir = cell.textDirection;
+  const up = cell.textDirection === "btLr";
   const baseLineY = cell.lines[0]?.y ?? cell.y + pad;
   for (const line of cell.lines) {
     const colOffset = line.y - baseLineY;
     for (const run of line.runs) {
       const effSize = getEffectiveFontSize(run.style);
-      const [r, g, b] = hexToRgb01(run.hyperlink ? "#2563eb" : run.style.color);
-      const tm =
-        dir === "btLr"
-          ? `0 1 -1 0 ${(cell.x + pad + colOffset + effSize).toFixed(2)} ${(pageH - cell.y - cell.height + pad + run.x).toFixed(2)}`
-          : `0 -1 1 0 ${(cell.x + cell.width - pad - colOffset - effSize).toFixed(2)} ${(pageH - cell.y - pad - run.x).toFixed(2)}`;
-      const display = getRunDisplayText(run.text, run.style);
-      const font = selectAsciiPdfFont(run.style);
-      const isAscii = /^[\x20-\x7e]*$/.test(display);
-      const body = isAscii
-        ? `${font} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${tm} Tm (${pdfEscapeAscii(display)}) Tj`
-        : `/F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${tm} Tm ${encodePdfTextRun(display, ctx)}`;
-      cmds.push(`BT ${body} ET`);
+      const x = up
+        ? cell.x + pad + colOffset + effSize
+        : cell.x + cell.width - pad - colOffset - effSize;
+      const y = up ? pageH - cell.y - cell.height + pad : pageH - cell.y - pad;
+      // A turned frame, so Korean is drawn and made searchable as in upright lines (#2195). The
+      // slight lean gives the invisible search text a width, without which PDFium drops it.
+      const turn = up ? "0 1 -1 0" : "0 -1 1 0";
+      cmds.push(`q ${turn} ${x.toFixed(2)} ${y.toFixed(2)} cm 1 0.01 0 1 0 0 cm`);
+      emitStyledPdfRun(cmds, run, run.x, 0, ctx);
+      cmds.push("Q");
     }
   }
 }
@@ -221,6 +219,15 @@ function buildPageStream(
 ): string {
   const cmds: string[] = [];
   drawHeaderFooterCmds(cmds, page, doc, totalPages, ctx);
+  // The screen's order: pictures under the header, its lines, pictures behind the body (#2511).
+  const draw = (lines: readonly LayoutLine[]) => {
+    for (const line of lines) drawLineCmds(cmds, line, page.height, ctx);
+  };
+  const paint = (layer: PdfImageLayer) =>
+    pushImagesPdf(cmds, page.images, page.height, imageNames, layer, pdfEscapeAscii);
+  paint("under");
+  draw(page.headerFooter ?? []);
+  paint("behind");
   pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height, ctx);
@@ -233,25 +240,6 @@ function buildPageStream(
       (msg) => pushUniqueDocWarning(doc, msg),
     );
   }
-  for (const img of page.images) {
-    const y = page.height - img.y - img.height;
-    const name = imageNames.get(img.mediaPath);
-    if (!name) {
-      drawMissingImagePdfPlaceholder(
-        cmds,
-        img.x,
-        y,
-        img.width,
-        img.height,
-        img.mediaPath,
-        pdfEscapeAscii,
-      );
-      continue;
-    }
-    cmds.push(
-      `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
-    );
-  }
   if (page.footnoteDividerY !== undefined) {
     const ps = page.pageSetup ?? doc.pageSetup;
     const dy = page.height - page.footnoteDividerY;
@@ -259,8 +247,8 @@ function buildPageStream(
       `0.58 0.64 0.72 RG 0.75 w ${ps.marginLeft.toFixed(2)} ${dy.toFixed(2)} m ${(ps.marginLeft + 140).toFixed(2)} ${dy.toFixed(2)} l S`,
     );
   }
-  for (const line of [...(page.headerFooter ?? []), ...page.lines])
-    drawLineCmds(cmds, line, page.height, ctx);
+  draw(page.lines);
+  paint("front");
   return cmds.join("\n");
 }
 

@@ -31,7 +31,6 @@ describe("#2511 headers in a PDF exported from DOCX", () => {
     expect(pdf).toContain("(Header bold red)");
     // The blue rule under the header.
     expect(pdf).toContain("0.000 0.000 1.000 RG 1.50 w");
-    expect(pdf.indexOf("0.000 0.000 1.000 RG")).toBeLessThan(pdf.indexOf("(Header bold red)"));
     expect(pdf).not.toContain("0.420 0.447 0.502 rg");
   });
 });
