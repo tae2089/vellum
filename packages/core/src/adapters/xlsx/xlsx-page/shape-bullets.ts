@@ -1,5 +1,6 @@
-import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { decodeOfficeImagesBatch } from "../../office-image-bitmap.js";
+import { matchBalancedTags } from "../../office-xml-balance.js";
 import { nextPptxAutoNum, resetDeeperPptxCounters } from "../../pptx/pptx-autonum.js";
 import type { XlsxSheetShape } from "../xlsx-types.js";
 
@@ -8,31 +9,69 @@ export interface ShapePictureBullet {
   scale: number;
 }
 
-export function shapeBulletReader(resolvePicture?: (id: string) => string | undefined) {
+const BULLET_MARKERS = ["a:buNone", "a:buChar", "a:buAutoNum", "a:buBlip"] as const;
+const BULLET_SIZES = ["a:buSzTx", "a:buSzPct", "a:buSzPts"] as const;
+
+function findListProperty(scopes: readonly string[], tags: readonly string[]) {
+  for (const [index, scope] of scopes.entries()) {
+    if (!scope) continue;
+    const node = matchBalancedTags(scope, tags)[0];
+    if (node)
+      return { ...node, header: scope.slice(node.start, node.openEnd), direct: index === 0 };
+  }
+  return undefined;
+}
+
+function pictureBulletScale(scopes: readonly string[]) {
+  const size = findListProperty(scopes, BULLET_SIZES);
+  if (size?.tag !== "a:buSzPct") return 1;
+  const pct = Number(getXmlAttr(size.header, "val")) / 100_000;
+  return pct > 0 ? Math.min(4, pct) : 1;
+}
+
+function paragraphLevel(header = ""): number {
+  return Math.max(0, Math.min(8, Number.parseInt(getXmlAttr(header, "lvl") ?? "", 10) || 0));
+}
+
+function shapePictureBullet(
+  body: string,
+  scopes: readonly string[],
+  resolvePicture?: (id: string) => string | undefined,
+): ShapePictureBullet {
+  const blip = matchTagBlocks(body, "a:blip")[0];
+  const embed = blip && getXmlAttr(blip.header, "r:embed");
+  return { path: embed ? resolvePicture?.(embed) : undefined, scale: pictureBulletScale(scopes) };
+}
+
+export function shapeBulletReader(
+  textBody: string,
+  resolvePicture?: (id: string) => string | undefined,
+) {
   const counters = new Map<string, number>();
   const types = new Map<string, string>();
+  const list = textBody.includes("a:lstStyle")
+    ? matchTagBlocks(textBody, "a:lstStyle")[0]?.body
+    : undefined;
+  const defaultStyle = list ? (matchTagBlocks(list, "a:defPPr")[0]?.body ?? "") : "";
+  const levels = list
+    ? Array.from({ length: 9 }, (_, i) => matchTagBlocks(list, `a:lvl${i + 1}pPr`)[0]?.body)
+    : [];
   return (props?: { header: string; body: string }) => {
-    const body = props?.body ?? "";
-    const level = Math.max(0, Math.min(8, Number(getXmlAttr(props?.header ?? "", "lvl")) || 0));
-    const auto = matchTagBlocks(body, "a:buAutoNum")[0];
-    if (auto) {
-      const type = getXmlAttr(auto.header, "type") ?? "arabicPeriod";
-      const start = Number.parseInt(getXmlAttr(auto.header, "startAt") ?? "", 10);
-      return { number: nextPptxAutoNum(level, type, start, counters, types) };
+    const level = paragraphLevel(props?.header);
+    const scopes = [props?.body ?? "", levels[level] ?? "", defaultStyle];
+    const marker = findListProperty(scopes, BULLET_MARKERS);
+    if (marker?.tag === "a:buAutoNum") {
+      const type = getXmlAttr(marker.header, "type") ?? "arabicPeriod";
+      const written = Number.parseInt(getXmlAttr(marker.header, "startAt") ?? "", 10);
+      // An inherited start establishes a level's default; it doesn't undo an explicit restart above.
+      const start = marker.direct || types.get(`lvl:${level}`) !== type ? written : NaN;
+      return { text: nextPptxAutoNum(level, type, start, counters, types) };
     }
     resetDeeperPptxCounters(counters, types, level - 1);
-    const picture = matchTagBlocks(body, "a:buBlip")[0];
-    if (!picture) return {};
-    const blip = matchTagBlocks(picture.body, "a:blip")[0];
-    const embed = blip && getXmlAttr(blip.header, "r:embed");
-    const size = matchTagBlocks(body, "a:buSzPct")[0];
-    const pct = Number(size && getXmlAttr(size.header, "val")) / 100_000;
-    return {
-      picture: {
-        path: embed ? resolvePicture?.(embed) : undefined,
-        scale: pct > 0 ? Math.min(4, pct) : 1,
-      },
-    };
+    if (marker?.tag === "a:buChar")
+      return { text: decodeXmlEntities(getXmlAttr(marker.header, "char") ?? "") };
+    if (marker?.tag !== "a:buBlip") return {};
+    return { picture: shapePictureBullet(marker.body, scopes, resolvePicture) };
   };
 }
 

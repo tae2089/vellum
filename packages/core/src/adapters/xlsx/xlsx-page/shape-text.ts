@@ -1,5 +1,5 @@
 import { graphemes } from "../../../graphemes.js";
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { type ShapePictureBullet, shapeBulletReader } from "./shape-bullets.js";
 
 export interface ShapeTextRun {
@@ -49,10 +49,7 @@ function parseParagraph(
     .sort((a, b) => a.start - b.start)
     .map((block) => (block.lineBreak ? normalRun("\n") : readRun(block.body)));
   if (runs.length === 0) runs.push(readRun(para));
-  const bullet = matchTagBlocks(props?.body ?? "", "a:buChar")[0];
-  const char = bullet && getXmlAttr(bullet.header, "char");
-  const { number, picture } = readBullet(props);
-  const marker = char ? decodeXmlEntities(char) : number;
+  const { text: marker, picture } = readBullet(props);
   if (marker) runs.unshift({ ...(runs[0] ?? normalRun("")), text: `${marker} ` });
   return {
     runs,
@@ -73,7 +70,7 @@ export function readShapeTextBox(
     const px = raw === null ? NaN : Number(raw) / 9525;
     return Number.isFinite(px) ? Math.max(0, px) : fallback;
   };
-  const readBullet = shapeBulletReader(resolvePicture);
+  const readBullet = shapeBulletReader(body, resolvePicture);
   return {
     paragraphs: (paras.length ? paras : [{ body }]).map((p) =>
       parseParagraph(p.body, readRun, readBullet),
