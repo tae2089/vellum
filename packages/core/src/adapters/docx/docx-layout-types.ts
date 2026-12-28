@@ -27,6 +27,8 @@ export interface LayoutLine {
   align: DocxAlign;
   runs: PositionedRun[];
   listMarker?: string;
+  /** Formatting of the marker itself (`w:lvl/w:rPr`). */
+  listMarkerStyle?: DocxRunStyle;
   listMarkerOffset?: number;
   lineNumber?: number;
   /** Separator to place before this line in page `fullText` for cross-line search (#1024). */
