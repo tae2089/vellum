@@ -1,0 +1,75 @@
+import type { DocxAnchor } from "../docx-anchor.js";
+import type { PositionedCellMedia } from "../docx-table-emit.js";
+import type { PlacedCellMedia } from "./cell-media.js";
+
+export type FloatingCellMedia = PlacedCellMedia & { anchor: DocxAnchor };
+
+/** A picture with `wp:anchor`, which takes no room of its own in the cell's flow. */
+export function isFloatingMedia(block: PlacedCellMedia): block is FloatingCellMedia {
+  return block.kind === "image" && Boolean(block.floating && block.anchor);
+}
+
+export interface CellFloats {
+  /** Where the text may run, for a paragraph starting at `y`. */
+  area: (y: number) => { x: number; width: number };
+  /** Places a picture anchored at `y` and returns it with the next free text top. */
+  add: (
+    block: FloatingCellMedia,
+    y: number,
+  ) => { x: number; y: number; width: number; height: number; textTop: number };
+  bottom: () => number;
+}
+
+/** The floating pictures of one cell whose text area starts at `left` (#2935). */
+export function cellFloats(left: number, width: number): CellFloats {
+  const taken: Array<{ x: number; right: number; bottom: number }> = [];
+  let bottom = 0;
+  return {
+    bottom: () => bottom,
+    area(y) {
+      let from = left;
+      let to = left + width;
+      for (const item of taken) {
+        if (y >= item.bottom) continue;
+        // Text takes the wider side of the picture.
+        if (item.x - from >= to - item.right) to = Math.min(to, item.x);
+        else from = Math.max(from, item.right);
+      }
+      return { x: from, width: Math.max(12, to - from) };
+    },
+    add(block, y) {
+      const { anchor } = block;
+      const scale = block.widthPt > width ? width / block.widthPt : 1;
+      const [w, h] = [block.widthPt * scale, block.heightPt * scale];
+      const room = width - w;
+      const share = anchor.align === "center" ? 0.5 : anchor.align === "right" ? 1 : 0;
+      const dx = anchor.align === "offset" ? anchor.offset : room * share;
+      const x = left + Math.max(0, Math.min(room, dx));
+      const top = y;
+      const end = top + h + anchor.bottom;
+      bottom = Math.max(bottom, top + h);
+      if (anchor.wrap === "square")
+        taken.push({ x: x - anchor.left, right: x + w + anchor.right, bottom: end });
+      return { x, y: top, width: w, height: h, textTop: anchor.wrap === "topBottom" ? end : y };
+    },
+  };
+}
+
+/** Places the pictures anchored before paragraph `index` and returns where its text starts. */
+export function placeFloats(
+  floats: CellFloats,
+  blocks: readonly PlacedCellMedia[],
+  index: number,
+  y: number,
+  media: PositionedCellMedia[],
+): number {
+  let top = y;
+  for (const block of blocks) {
+    if (!isFloatingMedia(block) || (block.before ?? 0) !== index) continue;
+    const placed = floats.add(block, top);
+    const { width, height } = placed;
+    media.push({ block, relX: placed.x, relY: placed.y, width, height });
+    top = placed.textTop;
+  }
+  return top;
+}

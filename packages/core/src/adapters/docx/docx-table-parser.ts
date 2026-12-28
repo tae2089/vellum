@@ -85,7 +85,8 @@ function collectCellBlocks(
     for (const blk of parseBlocks(p.full, override)) {
       if (blk.kind === "paragraph") {
         paragraphs.push(styledParagraph(blk, format, fill));
-      } else if (isCellMediaBlock(blk)) media.push(placeInParagraph(blk, p.full, format?.align));
+      } else if (isCellMediaBlock(blk))
+        media.push({ ...placeInParagraph(blk, p.full, format?.align), before: paragraphs.length });
     }
   }
   return { paragraphs, media, nestedTables };
