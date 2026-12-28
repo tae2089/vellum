@@ -2,6 +2,7 @@ import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { mirrorPieces } from "./xlsx-cell/reading-order.js";
 import type { XlsxRowFitCell } from "./xlsx-cell/row-fit.js";
+import { measureForRows } from "./xlsx-cell/row-measure.js";
 import { scriptRunSize } from "./xlsx-cell/script-run.js";
 import { spreadLineYs, spreadVertAlign } from "./xlsx-cell/vert-spread.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
@@ -16,12 +17,7 @@ import {
   type XlsxTextSegment,
 } from "./xlsx-text-pieces.js";
 import { placeRotatedLines, placeStackedText, rotatedTextRoom } from "./xlsx-text-rotation.js";
-import {
-  estimateXlsxCharWidth,
-  wrapXlsxTextRanges,
-  type XlsxLineRange,
-  xlsxWrapWidth,
-} from "./xlsx-text-wrap.js";
+import { wrapXlsxTextRanges, type XlsxLineRange, xlsxWrapWidth } from "./xlsx-text-wrap.js";
 import type { XlsxCell } from "./xlsx-types.js";
 
 export function isXlsxTextCell(cell: XlsxCell): boolean {
@@ -110,17 +106,28 @@ function numberOrHashes(
   return "#".repeat(Math.max(1, Math.floor(availW / Math.max(1, measure("#", whole)))));
 }
 
-/** Wraps text whose fonts may change along the way. */
+/** Justified and distributed lines are spread inside both paddings, so they wrap there too. */
+function wrapWidth(cell: XlsxCell, room: number): number {
+  const spreads = cell.specialAlign === "justify" || cell.specialAlign === "distributed";
+  return spreads ? Math.max(12, room - 16) : xlsxWrapWidth(room);
+}
+
+/** Wraps text whose fonts may change along the way, by the widths it will be drawn with. */
 function wrapSegments(
   source: string,
   segments: readonly XlsxTextSegment[],
   availW: number,
+  measure: XlsxTextMeasure,
 ): XlsxLineRange[] {
   let at = 0;
+  const widths = new Map<string, number>();
   return wrapXlsxTextRanges(source, availW, (ch, index) => {
     while (at > 0 && index < segments[at].start) at--;
     while (at < segments.length - 1 && index >= segments[at].end) at++;
-    return estimateXlsxCharWidth(ch, segments[at].size, segments[at].bold);
+    const key = `${at} ${ch}`;
+    const width = widths.get(key) ?? measure(ch, segments[at]);
+    widths.set(key, width);
+    return width;
   });
 }
 
@@ -134,9 +141,9 @@ export function measureXlsxTextRows(
   const wraps = wrapsXlsxText(cell);
   // Without wrapping, Excel keeps even text with line breaks on one line (#2616).
   if (!wraps) return { count: 1, size };
-  const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, "");
-  const availW = xlsxWrapWidth(colW - (cell.indent ?? 0) * 8);
-  const count = wrapSegments(cell.value, segments, availW).length;
+  const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, "sans-serif");
+  const availW = wrapWidth(cell, colW - (cell.indent ?? 0) * 8);
+  const count = wrapSegments(cell.value, segments, availW, measureForRows).length;
   return { count, size: segments.reduce((m, s) => Math.max(m, s.size), size) };
 }
 
@@ -190,7 +197,7 @@ export function layoutXlsxCellText(
     return { ...base, lines, align: "center" };
   }
   const ranges = wraps
-    ? wrapSegments(source, segments, xlsxWrapWidth(room - indent))
+    ? wrapSegments(source, segments, wrapWidth(cell, room - indent), measure)
     : [{ start: 0, end: source.length, last: true }];
   if (turned) return { ...base, ...placeRotatedLines(cell, rect, align, ranges.map(slice), lineH) };
 

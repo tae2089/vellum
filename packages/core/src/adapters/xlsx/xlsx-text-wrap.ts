@@ -1,3 +1,5 @@
+import { graphemes } from "../../graphemes.js";
+import { groupOfficeLineUnits } from "../docx/docx-para/office-line-break.js";
 /** A line of cell text as a slice of its source string. */
 export interface XlsxLineRange {
   start: number;
@@ -60,20 +62,25 @@ class ParagraphWrapper {
   private measure(start: number, token: string): number {
     let width = 0;
     let at = start;
-    for (const ch of token) {
+    for (const ch of graphemes(token)) {
       width += this.advance(ch, at);
       at += ch.length;
     }
     return width;
   }
 
+  /** Fills lines cluster by cluster, keeping punctuation with its neighbour where a line allows. */
   private breakWord(start: number, word: string): void {
     let at = start;
-    for (const ch of word) {
-      const w = this.advance(ch, at);
-      if (this.start >= 0 && !this.fits(w)) this.flush(false);
-      this.extend(at, at + ch.length, w);
-      at += ch.length;
+    for (const group of groupOfficeLineUnits(graphemes(word), (ch) => ch, true)) {
+      const whole = this.measure(at, group.join(""));
+      if (this.start >= 0 && !this.fits(whole)) this.flush(false);
+      for (const ch of group) {
+        const w = this.advance(ch, at);
+        if (this.start >= 0 && !this.fits(w)) this.flush(false);
+        this.extend(at, at + ch.length, w);
+        at += ch.length;
+      }
     }
   }
 
