@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation, VellumEngine } from "@vellum/core";
+import type { DocumentInfo, PageInfo, Rotation, VellumEngine } from "@vellum/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 import type { PrintPartialReason, PrintProgressEvent } from "./print-types.js";
 import { isWorksheetComment } from "./worksheet-comment.js";
@@ -153,11 +153,18 @@ function checkStop(
   return null;
 }
 
+interface CanvasArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** Draws over the reported page area, or over the whole canvas when none was reported. */
 async function drawInPageArea(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
-  area: { x: number; y: number; width: number; height: number },
+  area: CanvasArea & { clip?: CanvasArea },
   draw: (width: number, height: number) => Promise<unknown>,
 ): Promise<void> {
   if (area.width <= 0 || area.height <= 0) {
@@ -165,9 +172,17 @@ async function drawInPageArea(
     return;
   }
   ctx.save();
-  ctx.translate(area.x, area.y);
-  await draw(area.width, area.height);
-  ctx.restore();
+  try {
+    if (area.clip) {
+      ctx.beginPath();
+      ctx.rect(area.clip.x, area.clip.y, area.clip.width, area.clip.height);
+      ctx.clip();
+    }
+    ctx.translate(area.x, area.y);
+    await draw(area.width, area.height);
+  } finally {
+    ctx.restore();
+  }
 }
 
 async function renderSinglePrintPage(args: {
@@ -176,6 +191,7 @@ async function renderSinglePrintPage(args: {
   ctx: CanvasRenderingContext2D | null;
   allAnnotations: Awaited<ReturnType<VellumEngine["listAnnotations"]>>;
   pageIdx: number;
+  sourcePageIndex?: number;
   appliedScale: number;
   rotation: Rotation;
   includeAnnotations: boolean;
@@ -189,12 +205,14 @@ async function renderSinglePrintPage(args: {
 > {
   const { engine, canvas, ctx, pageIdx, appliedScale, rotation, includeAnnotations } = args;
   // A format with its own print layout says where the page we know from the screen went.
-  let area = { x: 0, y: 0, width: 0, height: 0 };
-  await engine.renderPage(pageIdx, canvas, {
+  const sourceIndex = args.sourcePageIndex ?? pageIdx;
+  let area: CanvasArea & { clip?: CanvasArea } = { x: 0, y: 0, width: 0, height: 0 };
+  await engine.renderPage(sourceIndex, canvas, {
     scale: appliedScale,
     rotation,
     devicePixelRatio: 1,
     print: {
+      ...(args.sourcePageIndex === undefined ? {} : { printPageIndex: pageIdx }),
       onPageArea: (reported) => {
         area = reported;
       },
@@ -210,10 +228,10 @@ async function renderSinglePrintPage(args: {
   if (ctx && includeAnnotations) {
     const doc = engine.getState().document;
     const pageAnnots = args.allAnnotations.filter(
-      (a) => a.pageIndex === pageIdx && !a.inReplyTo && !isWorksheetComment(a, doc?.mimeType),
+      (a) => a.pageIndex === sourceIndex && !a.inReplyTo && !isWorksheetComment(a, doc?.mimeType),
     );
     if (pageAnnots.length > 0) {
-      const page = doc?.pages?.[pageIdx];
+      const page = doc?.pages?.[sourceIndex];
       await drawInPageArea(ctx, canvas, area, (width, height) =>
         drawAnnotationsOnCanvas(
           ctx,
@@ -249,6 +267,7 @@ export async function renderPrintPages(args: {
   rotation: Rotation;
   includeAnnotations: boolean;
   maxTotalPixels: number;
+  printPages?: DocumentInfo["printPages"];
   isActive: () => boolean;
   signal?: AbortSignal;
   onProgress?: (progress: PrintProgressEvent) => void;
@@ -293,6 +312,7 @@ export async function renderPrintPages(args: {
         ctx,
         allAnnotations,
         pageIdx,
+        sourcePageIndex: args.printPages?.[pageIdx]?.sourcePageIndex,
         appliedScale: plan.appliedScale,
         rotation,
         includeAnnotations,

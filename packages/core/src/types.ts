@@ -34,6 +34,11 @@ export interface PageInfo {
   cropBox?: readonly [number, number, number, number];
 }
 
+export interface PrintPageInfo extends PageInfo {
+  /** Index of the corresponding screen page; `pageIndex` indexes the print layout. */
+  sourcePageIndex: number;
+}
+
 export interface OutlineItem {
   title: string;
   pageIndex: number | null;
@@ -48,6 +53,8 @@ export interface DocumentInfo {
   mimeType: string;
   pageCount: number;
   pages: PageInfo[];
+  /** Paper layout, when distinct from the screen layout described by `pages`. */
+  printPages?: readonly PrintPageInfo[];
   outline: OutlineItem[];
   warnings?: string[];
   /** Extracted PDF encryption permission flags when the document is encrypted (#988). */

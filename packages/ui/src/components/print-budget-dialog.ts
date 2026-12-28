@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation, VellumLocale } from "@vellum/core";
+import type { VellumLocale } from "@vellum/core";
 import { html, nothing, render } from "lit";
 import type { PrintBudgetDecision, PrintProgressEvent } from "../controllers/print-controller.js";
 import {
@@ -7,17 +7,10 @@ import {
   formatPrintTemplate,
   getPrintMessages,
 } from "../controllers/print-messages.js";
-import {
-  estimatePrintPixelUsage,
-  type PrintPixelEstimate,
-  parsePrintPageRange,
-} from "../controllers/print-pixel-budget.js";
+import { estimatePrintPixelUsage } from "../controllers/print-pixel-budget.js";
+import { type PrintRangeOptions, validateRangeInput } from "../controllers/print-plan.js";
 
-export interface PrintBudgetDialogOptions {
-  estimate: PrintPixelEstimate;
-  pages: readonly PageInfo[] | undefined;
-  rotation: Rotation;
-  locale?: VellumLocale;
+export interface PrintBudgetDialogOptions extends PrintRangeOptions {
   trigger?: HTMLElement | null;
   signal?: AbortSignal;
 }
@@ -25,51 +18,6 @@ export interface PrintBudgetDialogOptions {
 export interface PrintProgressDialogHandle {
   update: (progress: PrintProgressEvent) => void;
   close: () => void;
-}
-
-function validateRangeInput(
-  raw: string,
-  opts: PrintBudgetDialogOptions,
-): { pageIndices?: number[]; preview: string; error: string } {
-  const ui = getPrintMessages(opts.locale);
-  const { estimate } = opts;
-  const parsed = parsePrintPageRange(raw, estimate.totalPages);
-  if ("error" in parsed) {
-    const error =
-      parsed.error === "empty"
-        ? ui.budgetRangeEmpty
-        : parsed.error === "syntax"
-          ? ui.budgetRangeSyntax
-          : formatPrintTemplate(ui.budgetRangeOutOfRange, { total: estimate.totalPages });
-    return { preview: "", error };
-  }
-  const rangeEstimate = estimatePrintPixelUsage(
-    opts.pages,
-    estimate.totalPages,
-    parsed.pageIndices,
-    estimate.requestedScale,
-    opts.rotation,
-    {
-      maxTotalPixels: estimate.maxTotalPixels,
-      maxPagePixels: estimate.maxPagePixels,
-      minScale: estimate.minScale,
-    },
-  );
-  const preview = formatPrintTemplate(ui.budgetRangePreview, {
-    pages: parsed.pageIndices.length,
-    estimated: formatMegapixels(rangeEstimate.estimatedTotalPixels),
-    limit: formatMegapixels(estimate.maxTotalPixels),
-  });
-  if (rangeEstimate.exceedsBudget) {
-    return {
-      preview,
-      error: formatPrintTemplate(ui.budgetRangeExceedsBudget, {
-        estimated: formatMegapixels(rangeEstimate.estimatedTotalPixels),
-        limit: formatMegapixels(estimate.maxTotalPixels),
-      }),
-    };
-  }
-  return { pageIndices: parsed.pageIndices, preview, error: "" };
 }
 
 export function requestPrintBudgetDecision(
@@ -96,7 +44,7 @@ export function requestPrintBudgetDecision(
   const downscaleEstimate = estimatePrintPixelUsage(
     opts.pages,
     estimate.totalPages,
-    Array.from({ length: estimate.totalPages }, (_, i) => i),
+    opts.allowedPageIndices ?? Array.from({ length: estimate.totalPages }, (_, i) => i),
     estimate.recommendedScale,
     opts.rotation,
     {

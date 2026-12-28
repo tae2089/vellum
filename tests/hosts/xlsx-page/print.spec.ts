@@ -1,0 +1,40 @@
+import { expect, test } from "@playwright/test";
+import { captureSheet, openStyledSheet } from "../xlsx-style-fixture";
+import { printFromToolbar, showPrintProof } from "./print-proof";
+
+const styles =
+  '<fonts><font/></fonts><fills><fill/><fill><patternFill patternType="solid"><fgColor rgb="FFEE3322"/></patternFill></fill></fills><borders><border/></borders><cellXfs><xf/><xf fillId="1" applyFill="1"/></cellXfs>';
+
+function numericRows(rowCount: number, colCount: number) {
+  return `<sheetData>${Array.from({ length: rowCount }, (_, r) => {
+    const row = r + 1;
+    const cells = Array.from({ length: colCount }, (_, c) => {
+      const ref = String.fromCharCode(65 + c) + row;
+      return `<c r="${ref}"${row === rowCount ? ' s="1"' : ""}><v>${row * 10 + c}</v></c>`;
+    });
+    return `<row r="${row}">${cells.join("")}</row>`;
+  }).join("")}</sheetData>`;
+}
+
+test("300-row sheet prints over multiple readable pages without an explicit break #2946", async ({
+  page: p,
+}, info) => {
+  await showPrintProof(p);
+  await openStyledSheet(p, styles, numericRows(300, 6));
+  await expect(p.getByRole("button", { name: "Page 2", exact: true })).toHaveCount(0);
+  const pages = await printFromToolbar(p);
+  const painted = await pages.evaluateAll((canvases: HTMLCanvasElement[]) =>
+    canvases.map((canvas) => {
+      const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      let red = 0;
+      for (let i = 0; data && i < data.length; i += 4) {
+        if (data[i] > 190 && data[i + 1] < 100 && data[i + 2] < 100) red++;
+      }
+      return { sourceHeight: Number(canvas.dataset.sourceHeight), red };
+    }),
+  );
+  expect(painted.length).toBeGreaterThan(1);
+  expect(painted.every(({ sourceHeight }) => sourceHeight < 4000)).toBe(true);
+  expect(painted.filter(({ red }) => red > 20)).toEqual([painted.at(-1)]);
+  await captureSheet(p, info, 2946);
+});

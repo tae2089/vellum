@@ -1,8 +1,16 @@
-import { type PageInfo, type Rotation, VellumError } from "@vellum/core";
+import {
+  type DocumentInfo,
+  type PageInfo,
+  type Rotation,
+  VellumError,
+  type VellumLocale,
+} from "@vellum/core";
 import { formatMegapixels, formatPrintTemplate, getPrintMessages } from "./print-messages.js";
 import {
   estimatePrintPixelUsage,
+  formatPageRangeSummary,
   type PrintPixelEstimate,
+  parsePrintPageRange,
   resolvePrintPixelBudget,
   selectPagesWithinBudget,
 } from "./print-pixel-budget.js";
@@ -12,9 +20,12 @@ import type { PrintBudgetDecision, PrintDocumentOptions } from "./print-types.js
 export function resolvePrintPageIndices(
   pageCount: number,
   selectedPages?: readonly number[],
+  printPages?: DocumentInfo["printPages"],
 ): number[] {
   if (selectedPages === undefined) {
-    return Array.from({ length: pageCount }, (_, i) => i);
+    return (
+      printPages?.map((page) => page.pageIndex) ?? Array.from({ length: pageCount }, (_, i) => i)
+    );
   }
   if (selectedPages.length === 0) {
     throw new Error("Print page selection cannot be empty.");
@@ -24,7 +35,78 @@ export function resolvePrintPageIndices(
       throw new Error(`Invalid print page index: ${idx} (valid range: 0..${pageCount - 1}).`);
     }
   }
-  return [...selectedPages];
+  if (!printPages) return [...selectedPages];
+  const byScreenPage = new Map<number, number[]>();
+  for (const { sourcePageIndex, pageIndex } of printPages) {
+    const indices = byScreenPage.get(sourcePageIndex);
+    if (indices) indices.push(pageIndex);
+    else byScreenPage.set(sourcePageIndex, [pageIndex]);
+  }
+  return [...new Set(selectedPages.flatMap((index) => byScreenPage.get(index) ?? []))];
+}
+
+export interface PrintRangeOptions {
+  estimate: PrintPixelEstimate;
+  pages: readonly PageInfo[] | undefined;
+  allowedPageIndices?: readonly number[];
+  rotation: Rotation;
+  locale?: VellumLocale;
+}
+
+export function validateRangeInput(
+  raw: string,
+  opts: PrintRangeOptions,
+): { pageIndices?: number[]; preview: string; error: string } {
+  const ui = getPrintMessages(opts.locale);
+  const { estimate } = opts;
+  const parsed = parsePrintPageRange(raw, estimate.totalPages);
+  if ("error" in parsed) {
+    const error =
+      parsed.error === "empty"
+        ? ui.budgetRangeEmpty
+        : parsed.error === "syntax"
+          ? ui.budgetRangeSyntax
+          : formatPrintTemplate(ui.budgetRangeOutOfRange, { total: estimate.totalPages });
+    return { preview: "", error };
+  }
+  if (
+    opts.allowedPageIndices &&
+    parsed.pageIndices.some((i) => !opts.allowedPageIndices?.includes(i))
+  ) {
+    return {
+      preview: "",
+      error: formatPrintTemplate(ui.budgetRangeOutsideSelection, {
+        selected: formatPageRangeSummary(opts.allowedPageIndices),
+      }),
+    };
+  }
+  const rangeEstimate = estimatePrintPixelUsage(
+    opts.pages,
+    estimate.totalPages,
+    parsed.pageIndices,
+    estimate.requestedScale,
+    opts.rotation,
+    {
+      maxTotalPixels: estimate.maxTotalPixels,
+      maxPagePixels: estimate.maxPagePixels,
+      minScale: estimate.minScale,
+    },
+  );
+  const preview = formatPrintTemplate(ui.budgetRangePreview, {
+    pages: parsed.pageIndices.length,
+    estimated: formatMegapixels(rangeEstimate.estimatedTotalPixels),
+    limit: formatMegapixels(estimate.maxTotalPixels),
+  });
+  if (rangeEstimate.exceedsBudget) {
+    return {
+      preview,
+      error: formatPrintTemplate(ui.budgetRangeExceedsBudget, {
+        estimated: formatMegapixels(rangeEstimate.estimatedTotalPixels),
+        limit: formatMegapixels(estimate.maxTotalPixels),
+      }),
+    };
+  }
+  return { pageIndices: parsed.pageIndices, preview, error: "" };
 }
 
 function resolveRangePlan(

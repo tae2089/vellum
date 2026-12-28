@@ -185,6 +185,7 @@ async function prepareRenderPlan(
   rotation: Rotation,
   budget: ReturnType<typeof resolvePrintPixelBudget>,
   options?: PrintDocumentOptions,
+  keepRequestedPages = false,
 ): Promise<{ status: "ok"; plan: RenderPlan } | { status: "cancelled" | "budget-exceeded" }> {
   const estimate = estimatePrintPixelUsage(
     pages,
@@ -200,10 +201,14 @@ async function prepareRenderPlan(
     partialReason: requestedIndices.length < pageCount ? "page-range" : null,
   };
   if (estimate.exceedsBudget) {
-    const decision = options?.onBudgetExceeded
-      ? await options.onBudgetExceeded(estimate)
-      : undefined;
+    let decision = options?.onBudgetExceeded ? await options.onBudgetExceeded(estimate) : undefined;
     if (options?.signal?.aborted) return { status: "cancelled" };
+    if (keepRequestedPages && decision?.strategy === "range" && decision.pageIndices) {
+      const allowed = new Set(requestedIndices);
+      const pageIndices = [...new Set(decision.pageIndices.filter((i) => allowed.has(i)))];
+      if (pageIndices.length === 0) return { status: "cancelled" };
+      decision = { ...decision, pageIndices };
+    }
     plan = resolveBudgetPlan(
       pages,
       pageCount,
@@ -220,32 +225,49 @@ async function prepareRenderPlan(
   return { status: "ok", plan };
 }
 
+function finalPartialReason(
+  budgetCapped: boolean,
+  planned: PrintPartialReason,
+  printedPages: number,
+  pageCount: number,
+): PrintPartialReason {
+  if (budgetCapped) return "pixel-budget";
+  return printedPages < pageCount ? (planned ?? "page-range") : null;
+}
+
 export async function printDocumentHighDpi(
   engine: VellumEngine,
   options?: PrintDocumentOptions,
 ): Promise<number> {
   const doc = engine.getState().document;
+  const pages = doc?.printPages ?? doc?.pages;
+  const pageCount = doc?.printPages?.length ?? doc?.pageCount ?? 0;
   const requestedScale = options?.scale ?? DEFAULT_PRINT_SCALE;
   const budget = resolvePrintPixelBudget(options?.pixelBudget);
   const stop = (status: PrintResultStatus, req = 0, applied = requestedScale) =>
     emitResult(
-      emptyResult(status, req, doc?.pageCount ?? 0, requestedScale, applied, budget.maxTotalPixels),
+      emptyResult(status, req, pageCount, requestedScale, applied, budget.maxTotalPixels),
       options,
     );
-  if (!doc || doc.pageCount === 0) return stop("empty");
+  if (!doc || pageCount === 0) return stop("empty");
 
-  const requestedIndices = resolvePrintPageIndices(doc.pageCount, options?.pageIndices);
+  const requestedIndices = resolvePrintPageIndices(
+    doc.pageCount,
+    options?.pageIndices,
+    doc.printPages,
+  );
   if (options?.signal?.aborted) return stop("cancelled", requestedIndices.length);
 
   const rotation = options?.rotation ?? engine.getState().rotation;
   const prepared = await prepareRenderPlan(
-    doc.pages,
-    doc.pageCount,
+    pages,
+    pageCount,
     requestedIndices,
     requestedScale,
     rotation,
     budget,
     options,
+    Boolean(doc.printPages && options?.pageIndices),
   );
   if (prepared.status !== "ok") return stop(prepared.status, requestedIndices.length);
 
@@ -256,6 +278,7 @@ export async function printDocumentHighDpi(
     rotation,
     includeAnnotations: options?.includeAnnotations ?? true,
     maxTotalPixels: budget.maxTotalPixels,
+    printPages: doc.printPages,
     isActive: isSameDoc,
     signal: options?.signal,
     onProgress: options?.onProgress,
@@ -268,11 +291,12 @@ export async function printDocumentHighDpi(
   }
 
   const printedIndices = rendered.images.map((item) => item.pageIndex);
-  const partialReason: PrintPartialReason = rendered.budgetCapped
-    ? "pixel-budget"
-    : printedIndices.length < doc.pageCount
-      ? (prepared.plan.partialReason ?? "page-range")
-      : null;
+  const partialReason = finalPartialReason(
+    rendered.budgetCapped,
+    prepared.plan.partialReason,
+    printedIndices.length,
+    pageCount,
+  );
 
   const outcome = await printInHiddenIframe({
     images: rendered.images,
@@ -285,7 +309,7 @@ export async function printDocumentHighDpi(
       status: outcome.status,
       printedIndices: outcome.status === "printed" ? printedIndices : [],
       requestedPages: requestedIndices.length,
-      documentPageCount: doc.pageCount,
+      documentPageCount: pageCount,
       partialReason: outcome.status === "printed" ? partialReason : null,
       requestedScale,
       appliedScale: prepared.plan.appliedScale,

@@ -8,6 +8,7 @@ export type PrintResultStatus =
 export interface PrintBudgetDecision {
   strategy: "downscale" | "range" | "cap-pages" | "cancel";
   scale?: number;
+  /** Zero-based indices in the print layout, as shown in the pixel budget estimate. */
   pageIndices?: readonly number[];
 }
 
@@ -42,7 +43,7 @@ export interface PrintDocumentOptions {
   scale?: number;
   rotation?: Rotation;
   includeAnnotations?: boolean;
-  /** Optional 0-based page indices to render and print in the given order (#934). */
+  /** Optional 0-based screen page indices to render and print in the given order (#934). */
   pageIndices?: readonly number[];
   /** Optional total / per-page pixel budget guard (#1534). */
   pixelBudget?: PrintPixelBudgetOptions;

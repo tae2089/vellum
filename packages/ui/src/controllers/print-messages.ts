@@ -14,6 +14,7 @@ export interface PrintUiMessages {
   budgetRangeEmpty: string;
   budgetRangeSyntax: string;
   budgetRangeOutOfRange: string;
+  budgetRangeOutsideSelection: string;
   budgetRangeExceedsBudget: string;
   budgetActionPrint: string;
   budgetActionCancel: string;
@@ -46,6 +47,7 @@ export const printKoMessages: PrintUiMessages = {
   budgetRangeEmpty: "인쇄할 쪽 범위를 입력하세요.",
   budgetRangeSyntax: "유효한 범위 형식(예: 1-3, 5)으로 입력하세요.",
   budgetRangeOutOfRange: "쪽 번호는 1에서 {total} 사이여야 합니다.",
+  budgetRangeOutsideSelection: "선택한 화면 쪽의 인쇄 범위({selected})에서 번호를 입력하세요.",
   budgetRangeExceedsBudget:
     "선택한 범위({estimated}MP)가 여전히 상한({limit}MP)을 초과합니다. 범위를 더 줄이세요.",
   budgetActionPrint: "인쇄 시작",
@@ -81,6 +83,7 @@ export const printEnMessages: PrintUiMessages = {
   budgetRangeEmpty: "Enter a page range to print.",
   budgetRangeSyntax: "Use a valid range format (for example: 1-3, 5).",
   budgetRangeOutOfRange: "Page numbers must be between 1 and {total}.",
+  budgetRangeOutsideSelection: "Choose print pages within the screen selection ({selected}).",
   budgetRangeExceedsBudget:
     "Selected range ({estimated}MP) still exceeds the {limit}MP budget. Choose fewer pages.",
   budgetActionPrint: "Start print",

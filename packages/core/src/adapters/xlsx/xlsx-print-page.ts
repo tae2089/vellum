@@ -1,3 +1,4 @@
+import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import {
   computeXlsxGridLayout,
@@ -26,6 +27,7 @@ interface PrintPane {
   dy: number;
   /** Repeated title rows and columns show their cells only, not the drawings over them. */
   drawings: boolean;
+  rows?: XlsxPrintRows;
 }
 
 interface Heading extends Rect {
@@ -35,6 +37,7 @@ interface Heading extends Rect {
 export interface XlsxPrintPage {
   width: number;
   height: number;
+  contentScale: number;
   panes: PrintPane[];
   columnHeadings: Heading[];
   rowHeadings: Heading[];
@@ -56,8 +59,12 @@ function titlesBefore(
   return [titles[0], Math.min(titles[1] + 1, start)];
 }
 
-function titleRowLayout(sheet: XlsxSheet, page: XlsxGridLayout): XlsxGridLayout | null {
-  const rows = titlesBefore(sheet.printSettings?.titleRows, page.rowStart);
+function titleRowLayout(
+  sheet: XlsxSheet,
+  page: XlsxGridLayout,
+  start: number,
+): XlsxGridLayout | null {
+  const rows = titlesBefore(sheet.printSettings?.titleRows, start);
   if (!rows || rows[1] - rows[0] > XLSX_MAX_ROWS_PER_PAGE) return null;
   const cells: XlsxCell[] = [];
   for (let r = rows[0]; r < rows[1]; r++) {
@@ -69,9 +76,16 @@ function titleRowLayout(sheet: XlsxSheet, page: XlsxGridLayout): XlsxGridLayout 
   return computeXlsxGridLayout(sheet, rows[0], rows[1], page, cells);
 }
 
-function rowBand(layout: XlsxGridLayout, to: number): Band {
-  const from = layout.rowYs[0] ?? 0;
-  return { from, to, size: layout.rowHeights.reduce((sum, h) => sum + h, 0) };
+function rowBand(
+  layout: XlsxGridLayout,
+  to: number,
+  [start, end]: XlsxPrintRows = [layout.rowStart, layout.rowEnd],
+): Band {
+  const first = start - layout.rowStart;
+  const last = end - layout.rowStart - 1;
+  const from = layout.rowYs[first] ?? 0;
+  const bottom = (layout.rowYs[last] ?? from) + (layout.rowHeights[last] ?? 0);
+  return { from, to, size: bottom - from };
 }
 
 function printedColumns(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxColumnWindow {
@@ -104,6 +118,7 @@ function headings(
 
 interface PrintColumns {
   width: number;
+  contentWidth: number;
   body: Band;
   cols: XlsxColumnWindow;
   titles: Band | null;
@@ -111,7 +126,12 @@ interface PrintColumns {
 }
 
 /** Places the title columns next to the headings and the columns of the page after them. */
-function placeColumns(sheet: XlsxSheet, layout: XlsxGridLayout, headingW: number): PrintColumns {
+function placeColumns(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  headingW: number,
+  paperWidth?: number,
+): PrintColumns {
   const settings = sheet.printSettings;
   const cols = printedColumns(sheet, layout);
   const titleCols = titlesBefore(settings?.titleCols, cols[0]);
@@ -119,7 +139,8 @@ function placeColumns(sheet: XlsxSheet, layout: XlsxGridLayout, headingW: number
   const [titleLeft, titleRight] = titleCols ? columnExtent(layout, titleCols) : [0, 0];
   const titleW = titleRight - titleLeft;
   const contentW = headingW + titleW + right - left;
-  const width = Math.max(842, EDGE + contentW + 16);
+  const contentWidth = EDGE + contentW + 16;
+  const width = paperWidth ?? Math.max(842, contentWidth);
   const near = EDGE + headingW;
   const rightToLeft = Boolean(sheet.rightToLeft);
   const titles: Band = {
@@ -141,7 +162,11 @@ function placeColumns(sheet: XlsxSheet, layout: XlsxGridLayout, headingW: number
       body.to -= space;
     }
   }
-  return { width, body, cols, titles: titleCols && titles, titleCols };
+  return { width, contentWidth, body, cols, titles: titleCols && titles, titleCols };
+}
+
+export function measureXlsxPrintWidth(sheet: XlsxSheet, layout: XlsxGridLayout): number {
+  return placeColumns(sheet, layout, sheet.printSettings?.headings ? HEADING_W : 0).contentWidth;
 }
 
 /**
@@ -160,27 +185,25 @@ function shiftOf(band: Band): number {
   return band.to - band.from;
 }
 
-function rowHeadings(layout: XlsxGridLayout, band: Band, x: number): Heading[] {
-  const rows: XlsxColumnWindow = [layout.rowStart, layout.rowEnd];
+function rowHeadings(
+  layout: XlsxGridLayout,
+  band: Band,
+  x: number,
+  [start, end]: XlsxPrintRows = [layout.rowStart, layout.rowEnd],
+): Heading[] {
+  const rows: XlsxColumnWindow = [start, end];
   return headings(layout, "row", rows, shiftOf(band)).map((heading) => ({ ...heading, x }));
 }
 
-/**
- * Lays out a page as the print settings of the file describe it: no title band, headings and
- * gridlines only on request, the columns of the print area, and repeated titles
- * (#2470, #2471, #2472).
- */
-export function buildXlsxPrintPage(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPrintPage {
-  const withHeadings = Boolean(sheet.printSettings?.headings);
-  const top = EDGE + (withHeadings ? HEADING_H : 0);
-  const titleRows = titleRowLayout(sheet, layout);
-  const titleBand = titleRows ? rowBand(titleRows, top) : null;
-  const rows = rowBand(layout, top + (titleBand?.size ?? 0));
-  const height = Math.max(595, rows.to + rows.size + 24);
-  // Drawings may reach past the last row, but not past a page break or the print area.
-  if (layout.rowEnd >= sheet.rows) rows.size = height - rows.to;
-
-  const across = placeColumns(sheet, layout, withHeadings ? HEADING_W : 0);
+function printPanes(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  across: PrintColumns,
+  rows: Band,
+  titleRows: XlsxGridLayout | null,
+  titleBand: Band | null,
+  window?: XlsxPrintRows,
+): PrintPane[] {
   const titlesMeet = sheet.rightToLeft ? "start" : "end";
   const bodyMeets = sheet.rightToLeft ? "end" : "start";
   const pane = (grid: XlsxGridLayout, x: Band, y: Band, drawings: boolean): PrintPane => ({
@@ -192,6 +215,7 @@ export function buildXlsxPrintPage(sheet: XlsxSheet, layout: XlsxGridLayout): Xl
     dx: shiftOf(x),
     dy: shiftOf(y),
     drawings,
+    rows: y === rows ? window : undefined,
   });
   const panes = [pane(layout, across.body, rows, true)];
   if (across.titles) panes.push(pane(layout, across.titles, rows, false));
@@ -199,10 +223,41 @@ export function buildXlsxPrintPage(sheet: XlsxSheet, layout: XlsxGridLayout): Xl
     panes.push(pane(titleRows, across.body, titleBand, false));
     if (across.titles) panes.push(pane(titleRows, across.titles, titleBand, false));
   }
+  return panes;
+}
+
+/**
+ * Lays out a page as the print settings of the file describe it: no title band, headings and
+ * gridlines only on request, the columns of the print area, and repeated titles
+ * (#2470, #2471, #2472).
+ */
+export function buildXlsxPrintPage(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  paper?: XlsxPaperLayout,
+): XlsxPrintPage {
+  const withHeadings = Boolean(sheet.printSettings?.headings);
+  const top = EDGE + (withHeadings ? HEADING_H : 0);
+  const titleRows = titleRowLayout(sheet, layout, paper?.rows[0] ?? layout.rowStart);
+  const titleBand = titleRows ? rowBand(titleRows, top) : null;
+  const rows = rowBand(layout, top + (titleBand?.size ?? 0), paper?.rows);
+  const neededHeight = rows.to + rows.size + 24;
+  const height = paper?.height ?? Math.max(595, neededHeight);
+  const contentScale = paper ? Math.min(paper.contentScale, height / neededHeight) : 1;
+  // Drawings may reach past the last row, but not past a page break or the print area.
+  if ((paper?.rows[1] ?? layout.rowEnd) >= sheet.rows) rows.size = height / contentScale - rows.to;
+
+  const across = placeColumns(
+    sheet,
+    layout,
+    withHeadings ? HEADING_W : 0,
+    paper && paper.width / contentScale,
+  );
   const page: XlsxPrintPage = {
-    width: across.width,
+    width: paper?.width ?? across.width,
     height,
-    panes,
+    contentScale,
+    panes: printPanes(sheet, layout, across, rows, titleRows, titleBand, paper?.rows),
     columnHeadings: [],
     rowHeadings: [],
   };
@@ -215,7 +270,7 @@ export function buildXlsxPrintPage(sheet: XlsxSheet, layout: XlsxGridLayout): Xl
     );
   }
   const x = sheet.rightToLeft ? across.width - EDGE - HEADING_W : EDGE;
-  page.rowHeadings = rowHeadings(layout, rows, x);
+  page.rowHeadings = rowHeadings(layout, rows, x, paper?.rows);
   if (titleRows && titleBand) page.rowHeadings.push(...rowHeadings(titleRows, titleBand, x));
   return page;
 }
