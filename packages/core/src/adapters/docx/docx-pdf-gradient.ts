@@ -1,6 +1,10 @@
 import { drawShape } from "./docx-drawing-shape.js";
-import type { LayoutShape } from "./docx-layout-types.js";
+import type { LayoutLine, LayoutShape } from "./docx-layout-types.js";
+import { estimateTextWidth } from "./docx-metrics.js";
+import type { OverstrikeStyle } from "./docx-page/display-field.js";
+import { drawUpright } from "./docx-page/upright-text.js";
 import { PdfShapeCanvas } from "./docx-pdf-chart.js";
+import { emitSimplePdfText, type PdfExportCtx } from "./docx-pdf-text.js";
 
 type Stop = { at: number; color: string };
 /** The private parts of `PdfShapeCanvas` a gradient fill works with. */
@@ -65,4 +69,69 @@ export class GradientShapeCanvas extends PdfShapeCanvas {
 export function drawShapePathPdf(cmds: string[], shape: LayoutShape, pageH: number): void {
   const canvas = new GradientShapeCanvas(cmds, pageH);
   drawShape(canvas as unknown as CanvasRenderingContext2D, { ...shape, text: undefined });
+}
+
+type ShapedRun = LayoutLine["runs"][number];
+type Emit = (run: ShapedRun, x: number, y: number) => number;
+
+/** A turned frame's `cm` that stands a glyph of `size` upright about its middle again. */
+const upright = (at: number, y: number, size: number) => {
+  const [cx, cy] = [at + size / 2, y + size * 0.35];
+  return `0 1 -1 0 ${(cx + cy).toFixed(2)} ${(cy - cx).toFixed(2)} cm`;
+};
+
+/**
+ * One run as the screen paints it (#3727): `EQ \o` parts stacked over each other, and in a
+ * vertical line East Asian characters upright, their punctuation in its vertical form.
+ */
+export function pushShapedRunPdf(
+  cmds: string[],
+  run: ShapedRun,
+  x: number,
+  y: number,
+  size: number,
+  turned: boolean,
+  emit: Emit,
+): number {
+  const { overstrike } = run.style as OverstrikeStyle;
+  if (overstrike) {
+    for (const part of overstrike) {
+      const piece = { ...run, text: part };
+      emit(piece, x + (run.width - estimateTextWidth(part, run.style)) / 2, y);
+    }
+    return run.width;
+  }
+  if (!turned) return emit(run, x, y);
+  let standing = false;
+  let advance = 0;
+  const frame = {
+    save: () => {},
+    translate: () => {},
+    rotate: () => {
+      standing = true;
+    },
+    restore: () => {
+      standing = false;
+    },
+  };
+  drawUpright(frame as unknown as CanvasRenderingContext2D, run.text, x, 0, size, (text, at) => {
+    const width = estimateTextWidth(text, run.style);
+    const piece = { ...run, text, width };
+    if (standing) cmds.push("q", upright(at, y, size));
+    emit(piece, at, y);
+    if (standing) cmds.push("Q");
+    advance += width;
+    return width;
+  });
+  return advance;
+}
+
+export /** A chart label, written as body text is so that Korean shows and can be found. */
+function writeChartText(
+  cmds: string[],
+  text: string,
+  look: { size: number; bold: boolean; color: string },
+  ctx: PdfExportCtx,
+): void {
+  emitSimplePdfText(cmds, text, 0, 0, look.size, look.color, ctx, look.bold);
 }
