@@ -3,7 +3,10 @@ import { pdfRectToNormalized } from "./pdfium-coords.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
-/** A span on a slanted line: its box is the line laid flat, turned `angle` about its middle. */
+/**
+ * A span on a line written turned or slanted, turned `angle` about its middle. Its box is the
+ * line laid flat, except when `angle` is sideways: then it is the box as seen.
+ */
 export type SkewedSpan = TextSpan & { angle: number };
 
 export interface SkewChar {
@@ -19,19 +22,21 @@ interface Glyph extends SkewChar {
   turn: number;
 }
 
-/** Farther than this from a right angle, a line is slanted; `spanAngle` handles the others. */
+/** Nearer than this to a right angle, a line counts as standing at it. */
 const SLANT = (4.5 * Math.PI) / 180;
 
-export const isSlanted = (turn: number) => {
-  const quarter = Math.PI / 2;
-  return Math.abs(turn - Math.round(turn / quarter) * quarter) > SLANT;
+/** The multiple of 90 degrees `degrees` stands at, or `degrees` itself when it is slanted. */
+const snapped = (degrees: number) => {
+  const quarter = Math.round(degrees / 90) * 90;
+  return Math.abs(degrees - quarter) > 4.5 ? degrees : quarter;
 };
 
-/** Where the writing of a slanted glyph is and which way it runs; null when it runs straight. */
+/** Where a glyph written turned or slanted stands and which way it runs; null when level. */
 export function slantedGlyph(pdfium: PdfiumModule, textPage: number, char: SkewChar): Glyph | null {
   // PDFium measures clockwise (a line written 45 degrees upwards reads as 315).
   const clockwise = pdfium._FPDFText_GetCharAngle?.(textPage, char.index) ?? 0;
-  if (clockwise <= 0 || !isSlanted(clockwise) || !pdfium._FPDFText_GetCharOrigin) return null;
+  const level = clockwise < SLANT || clockwise > Math.PI * 2 - SLANT;
+  if (level || /[\r\n\0]/.test(char.char) || !pdfium._FPDFText_GetCharOrigin) return null;
   const turn = Math.PI * 2 - clockwise;
   return withWasmBuffers(pdfium, ({ malloc }) => {
     const ptr = malloc(16, "slanted glyph origin");
@@ -71,8 +76,8 @@ function continues(first: Glyph, previous: Glyph, glyph: Glyph): boolean {
 }
 
 /**
- * One span for each slanted line: the line's length and height, placed about its middle on the
- * page as shown, for the viewer to turn by `angle` (#3479).
+ * One span for each turned or slanted line, placed about its middle on the page as shown, for
+ * the viewer to turn by `angle` (#3479).
  */
 export function slantedSpans(
   pdfium: PdfiumModule,
@@ -97,8 +102,12 @@ export function slantedSpans(
       width: pageWidth,
       height: pageHeight,
     });
-    const [width, height] = [length / pageWidth, (size * 1.1) / pageHeight];
-    const degrees = quarters * 90 - (first.turn * 180) / Math.PI;
+    const degrees = snapped(quarters * 90 - (first.turn * 180) / Math.PI);
+    const angle = ((degrees % 360) + 360) % 360;
+    const [along, across] = [length, size * 1.1];
+    const sideways = angle === 90 || angle === 270;
+    const width = (sideways ? across : along) / pageWidth;
+    const height = (sideways ? along : across) / pageHeight;
     return [
       {
         text,
@@ -106,7 +115,7 @@ export function slantedSpans(
         fontSize: size,
         charStart: first.index,
         charEnd: last.index,
-        angle: ((degrees % 360) + 360) % 360,
+        angle,
       },
     ];
   });
