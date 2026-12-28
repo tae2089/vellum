@@ -50,7 +50,8 @@ export function layoutPptxTextBoxLines(
   }
   let contentH: number;
   if (f.cols > 1 && out.length > 1) {
-    distributeLinesIntoColumns(out, f.startY, f.innerH, f.colW, f.colGap, f.cols);
+    const rtl = box.bodyText?.rtlCol;
+    distributeLinesIntoColumns(out, f.startY, f.innerH, f.colW, f.colGap, f.cols, rtl);
     // The anchor places the tallest column; the others stay level with it.
     contentH = Math.max(...out.map((line) => line.y + line.height)) - f.startY;
   } else {
