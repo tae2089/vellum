@@ -1,4 +1,5 @@
 import { pushParagraphLines } from "./pptx-text/paragraph-lines.js";
+import { presetTextBox } from "./pptx-text/text-rect.js";
 import { estimatePptxTextWidth, wrapPptxRuns } from "./pptx-text/wrap-runs.js";
 import type { PptxPositionedRun, PptxTextMeasurer } from "./pptx-text-layout.js";
 import { distributeLinesIntoColumns, resolveTextBoxFrame } from "./pptx-text-styles.js";
@@ -34,7 +35,7 @@ export function layoutPptxTextBoxLines(
   shape: PptxTextBox,
   measure: PptxTextMeasurer = estimatePptxTextWidth,
 ): PptxLaidOutLine[] {
-  const box = textLayoutBox(shape);
+  const box = presetTextBox(textLayoutBox(shape));
   const f = resolveTextBoxFrame(box);
   const out: PptxLaidOutLine[] = [];
   let cursorY = f.startY;
