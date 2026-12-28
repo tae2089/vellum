@@ -11,7 +11,15 @@ export function layoutImageBlock(st: LayoutState, img: DocxImageBlock, advance: 
   const scale = Math.min(1, st.columnWidth / img.widthPt);
   const width = img.widthPt * scale;
   const height = img.heightPt * scale;
-  if (img.anchor?.wrap !== "none" && st.y + height > st.bottomLimit && st.y > st.marginTop)
+  // An object placed against the page or a margin does not follow the text to the next page.
+  const follows =
+    !img.anchor?.vertical || /^(?:paragraph|line)$/.test(img.anchor.vertical.relative);
+  if (
+    img.anchor?.wrap !== "none" &&
+    follows &&
+    st.y + height > st.bottomLimit &&
+    st.y > st.marginTop
+  )
     advance(st);
   if (img.floating) {
     st.current.images.push(anchoredImage(img, st, columnLeft(st), width, height));
