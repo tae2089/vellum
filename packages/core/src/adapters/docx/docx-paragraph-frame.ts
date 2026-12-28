@@ -21,7 +21,23 @@ interface OpenFrame {
   width: number;
   bottom: number;
   box: LayoutParagraphBox;
-  wrap?: { height: number };
+  wrap?: { y: number; height: number };
+  /** Where a frame of this height belongs, and what it has put on the page. */
+  place: (height: number) => number;
+  lines: LayoutLine[];
+  spans: number;
+}
+
+/** Bottom and middle alignment depend on the whole height, known one paragraph at a time. */
+function settle(page: DocxLayoutPage, open: OpenFrame) {
+  const dy = open.place(open.box.height) - open.y;
+  if (!dy) return;
+  open.y += dy;
+  open.bottom += dy;
+  open.box.y += dy;
+  if (open.wrap) open.wrap.y += dy;
+  for (const line of open.lines) line.y += dy;
+  for (const span of page.spans.slice(open.spans)) span.rect.top += dy / page.height;
 }
 const openFrames = new WeakMap<DocxLayoutPage, OpenFrame>();
 
@@ -69,7 +85,8 @@ function framePosition(
       : startY + frame.y;
   return {
     x: Math.max(0, Math.min(x, page.width - size.width)),
-    y: Math.max(0, Math.min(y, page.height)),
+    // A frame that would run off the foot of the page is moved up (#2927).
+    y: Math.max(0, Math.min(y, page.height - size.height)),
   };
 }
 
@@ -81,7 +98,17 @@ function place(st: LayoutState, block: DocxParagraph, frame: DocxParagraphFrame,
   const box = { x, y, width, height: frame.height, shading: block.shading, borders: block.borders };
   page.paraBoxes ??= [];
   page.paraBoxes.push(box);
-  const open: OpenFrame = { block, x, y, width, bottom: y, box };
+  const open: OpenFrame = {
+    block,
+    x,
+    y,
+    width,
+    bottom: y,
+    box,
+    place: (height) => framePosition(st, frame, { width, height }, left).y,
+    lines: [],
+    spans: page.spans.length,
+  };
   if (frame.wrap) {
     const wrap = {
       x: x - frame.horizontalSpace,
@@ -121,5 +148,7 @@ export function layoutFrame(
     line.unnumbered = true;
     page.lines.push(line);
     st.curTexts.push(pushLineArtifacts(page, line, st.textCursor, st.linkCounter));
+    open.lines.push(line);
   }
+  settle(page, open);
 }
