@@ -1,5 +1,6 @@
 import type { PlotRect, ValueRange } from "../office-chart-axes.js";
 import type { OoxmlChartAxis } from "../office-chart-parser.js";
+import { dateCategoryFraction } from "./date-categories.js";
 
 /** Value where the category axis intersects the value scale, if explicitly set. */
 export function resolveValueCrossing(range: ValueRange, axis?: OoxmlChartAxis): number | undefined {
@@ -33,7 +34,7 @@ export function axisValueFraction(range: ValueRange, value: number): number {
 
 /** X coordinate of a category point or slot center on the shared category scale. */
 export function categoryPointX(
-  plot: Pick<PlotRect, "x" | "w">,
+  plot: Pick<PlotRect, "x" | "w" | "dateScale">,
   index: number,
   count: number,
   midCategory = false,
@@ -41,7 +42,7 @@ export function categoryPointX(
 ): number {
   const slot = reversed ? count - index - 1 : index;
   const ratio = midCategory && count > 1 ? slot / (count - 1) : (slot + 0.5) / Math.max(1, count);
-  return plot.x + ratio * plot.w;
+  return plot.x + (dateCategoryFraction(plot.dateScale, index, reversed) ?? ratio) * plot.w;
 }
 
 /** Maps a category index onto the top-down slot order for a horizontal bar chart. */

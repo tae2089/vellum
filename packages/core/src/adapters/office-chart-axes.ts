@@ -5,6 +5,7 @@ import {
 } from "./office-chart/axis-crossing.js";
 import { drawAxisLines } from "./office-chart/axis-lines.js";
 import { drawVerticalAxisTitles } from "./office-chart/axis-titles.js";
+import type { DateCategoryScale } from "./office-chart/date-categories.js";
 import { resolveLogRange } from "./office-chart/log-axis.js";
 import { markChartCategoryTicks, markChartValueTicks } from "./office-chart/major-tick-marks.js";
 import {
@@ -41,6 +42,7 @@ export interface PlotRect {
   y: number;
   w: number;
   h: number;
+  dateScale?: DateCategoryScale;
 }
 
 export interface AxisDrawOptions {
