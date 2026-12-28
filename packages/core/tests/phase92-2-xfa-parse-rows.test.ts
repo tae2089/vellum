@@ -90,10 +90,10 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
       }
     });
 
-    it("scales linearly (~2x work for 2x input) on malformed unclosed choice markup", () => {
+    it("scales linearly (~2x work per doubling of the input) on malformed unclosed choice markup", () => {
       const makeInput = (n: number) => `<items>${"<text>x".repeat(n)}<noise/>`;
       const small = makeInput(4000);
-      const large = makeInput(8000);
+      const large = makeInput(16000);
       const { ratio } = scalingRatio(
         () => {
           extractXfaChoiceOptions(small);
@@ -288,7 +288,7 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
       expect(items.map((i) => i.value)).toEqual(["10", "20"]);
     });
 
-    it("scales linearly (~2x work for 2x input) for field parsing and suffix-indexed lookup", () => {
+    it("scales linearly (~2x work per doubling of the input) for field parsing and suffix-indexed lookup", () => {
       const makeDoc = (n: number) => {
         const fields = Array.from(
           { length: n },
@@ -300,16 +300,16 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
           `<xfa:datasets><xfa:data><wrap><form1>${leaves}</form1></wrap></xfa:data></xfa:datasets>`
         );
       };
-      const doc1 = makeDoc(1500);
-      const doc2 = makeDoc(3000);
+      const doc1 = makeDoc(1000);
+      const doc2 = makeDoc(4000);
       const { ratio } = scalingRatio(
         () => {
           const r = parseXfaXml(doc1);
-          expect(r.fields.length).toBe(1500);
+          expect(r.fields.length).toBe(1000);
         },
         () => {
           const r = parseXfaXml(doc2);
-          expect(r.fields.length).toBe(3000);
+          expect(r.fields.length).toBe(4000);
         },
         3.5,
         1.0,
@@ -325,7 +325,7 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
           parseXfaXml(makeMalformed(2500));
         },
         () => {
-          parseXfaXml(makeMalformed(5000));
+          parseXfaXml(makeMalformed(10000));
         },
         3.5,
         1.0,

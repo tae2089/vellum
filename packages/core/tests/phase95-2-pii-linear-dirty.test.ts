@@ -146,7 +146,7 @@ describe("Phase 95-2 (#1325): bounded regex rules & linear overlap merge", () =>
       }).join("\n");
 
     const oneX = makeDenseText(1500);
-    const twoX = makeDenseText(3000);
+    const fourX = makeDenseText(6000);
     let count1 = 0;
     let count2 = 0;
     const { ratio } = scalingRatio(
@@ -154,12 +154,12 @@ describe("Phase 95-2 (#1325): bounded regex rules & linear overlap merge", () =>
         count1 = detectPiiInPages([{ pageIndex: 0, text: oneX }]).length;
       },
       () => {
-        count2 = detectPiiInPages([{ pageIndex: 0, text: twoX }]).length;
+        count2 = detectPiiInPages([{ pageIndex: 0, text: fourX }]).length;
       },
       3.5,
     );
     expect(count1).toBe(3000);
-    expect(count2).toBe(6000);
+    expect(count2).toBe(12000);
     // O(n^2) produces ~4x here; O(n) stays near ~2x (use generous CI margin).
     expect(ratio).toBeLessThan(3.5);
   });
@@ -170,7 +170,7 @@ describe("Phase 95-2 (#1325): bounded regex rules & linear overlap merge", () =>
     const detect = (n: number) => () => {
       expect(detectPiiInPages([{ pageIndex: 0, text: buildAdversarial(n) }])).toEqual([]);
     };
-    const { ratio, largeMs } = scalingRatio(detect(20_000), detect(40_000), 3.5);
+    const { ratio, largeMs } = scalingRatio(detect(10_000), detect(40_000), 3.5);
     expect(largeMs).toBeLessThan(250);
     expect(ratio).toBeLessThan(3.5);
   });
