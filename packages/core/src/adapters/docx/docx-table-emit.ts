@@ -163,6 +163,8 @@ export function pushWithNested(
   cb: TableLayoutCallbacks,
   offset = 0,
   consumed = 0,
+  /** A merge's box grows with the rows below, so it does not bound what it holds. */
+  grows = false,
 ) {
   const children = c.nested;
   if (!children?.length) {
@@ -187,7 +189,8 @@ export function pushWithNested(
       }
     }
     const top = Math.max(0, cell.y - consumed);
-    const bottom = Math.min(parent.height, cell.y + cell.height - consumed);
+    const end = cell.y + cell.height - consumed;
+    const bottom = grows ? end : Math.min(parent.height, end);
     if (bottom <= top && !lines.length) continue;
     visible.push({
       ...cell,
@@ -293,7 +296,7 @@ function emitRowCell(
     opts.isRepeatedHeader,
   );
   if (aligned) alignedOwners.set(layoutCell, aligned);
-  pushWithNested(c, layoutCell, cb, 0, y - top);
+  pushWithNested(c, layoutCell, cb, 0, y - top, c.vMerge === "restart");
   // Repeats are recorded too, marked, so that their links stay clickable (#2943).
   cb.recordLines(positionedLines);
   emitCellMedia(c.media, top, colShift, cb);

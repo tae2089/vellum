@@ -33,7 +33,7 @@ export function spreadMergedHeights(
 ): void {
   const merges = rows.flatMap((row, r) =>
     row.cells
-      .filter((c) => c.vMerge === "restart" && !c.nested?.length)
+      .filter((c) => c.vMerge === "restart")
       .map((cell) => ({ cell, r, end: mergeEnd(rows, r, cell.colStart) }))
       .filter((merge) => merge.end > r),
   );
