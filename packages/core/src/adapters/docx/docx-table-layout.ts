@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
+import { fitCellParagraph } from "./docx-table/cell-fit.js";
 import { mediaBox } from "./docx-table/cell-media.js";
 import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
@@ -94,7 +95,7 @@ function layoutCellContent(
     const laid = layoutCellParagraph(
       para,
       { x, top: cy, width: mW, vertical: isVertical },
-      (y) => cb.layoutParagraph(para, x, y, innerW),
+      (y) => fitCellParagraph(cell, para, innerW, (p, w) => cb.layoutParagraph(p, x, y, w)),
       nested,
     );
     lines.push(...laid.lines);

@@ -47,6 +47,7 @@ import {
   normalizeHexColor,
   parseAlign,
   parseMeasure,
+  readToggle,
   resolveToggle,
 } from "./docx-xml.js";
 
@@ -209,6 +210,8 @@ function parseTableCell(
     ...(textDirection ? { textDirection } : {}),
     ...(vAlign ? { vAlign } : {}),
     ...parseCellWidth(tcPr),
+    ...(readToggle(tcPr, "w:noWrap") ? { noWrap: true } : {}),
+    ...(readToggle(tcPr, "w:tcFitText") ? { fitText: true } : {}),
   };
 }
 

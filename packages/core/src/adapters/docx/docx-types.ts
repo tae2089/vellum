@@ -191,6 +191,9 @@ export interface DocxTableCell {
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
   vAlign?: "center" | "bottom";
+  /** `w:noWrap` and `w:tcFitText` (#2479). */
+  noWrap?: boolean;
+  fitText?: boolean;
   /** Preferred width of the cell (`w:tcW` in twips, #2732). */
   widthPt?: number;
 }
