@@ -85,6 +85,7 @@ export function buildXlsxPageLinks(
       rect,
       uri,
       destPageIndex: null,
+      ...(cell.hyperlinkTooltip ? { tooltip: cell.hyperlinkTooltip } : {}),
       ...dest,
     });
   }

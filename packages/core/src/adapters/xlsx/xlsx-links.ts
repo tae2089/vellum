@@ -96,6 +96,7 @@ function applyLinkToCell(
   cell: XlsxCell,
   extUri: string | undefined,
   location: string | null,
+  tooltip?: string,
 ): boolean {
   if (extUri && isSafeExternalUrl(extUri)) {
     const fragment = location?.trim().replace(/^#/, "");
@@ -107,6 +108,7 @@ function applyLinkToCell(
   }
   if (!cell.color) cell.color = "#2563eb";
   cell.underline = true;
+  cell.hyperlinkTooltip = tooltip;
   return true;
 }
 
@@ -132,10 +134,11 @@ function addBlankLink(
   pos: { row: number; col: number },
   uri: string | undefined,
   location: string | null,
+  tooltip?: string,
 ) {
   const ref = `${colIndexToLetters(pos.col)}${pos.row + 1}`;
   const cell: XlsxCell = { ...pos, ref, value: "", rawType: "str" };
-  if (applyLinkToCell(cell, uri, location)) blank.set(key, cell);
+  if (applyLinkToCell(cell, uri, location, tooltip)) blank.set(key, cell);
 }
 
 /** Applies `<hyperlinks>` definitions from worksheet XML onto parsed cells (#1597). */
@@ -151,12 +154,13 @@ export function applySheetHyperlinks(
     if (!ref) continue;
     const rId = getXmlAttr(hl.header, "r:id");
     const location = getXmlAttr(hl.header, "location");
+    const tooltip = getXmlAttr(hl.header, "tooltip")?.trim().slice(0, 1024) || undefined;
     const extUri = rId ? sheetRels.get(rId) : undefined;
     for (const pos of expandHyperlinkCells(ref)) {
       const key = `${pos.row}:${pos.col}`;
       const cell = cells.get(key) ?? blank.get(key);
-      if (cell) applyLinkToCell(cell, extUri, location);
-      else if (blank.size < blankLimit) addBlankLink(blank, key, pos, extUri, location);
+      if (cell) applyLinkToCell(cell, extUri, location, tooltip);
+      else if (blank.size < blankLimit) addBlankLink(blank, key, pos, extUri, location, tooltip);
     }
   }
   if (blank.size > 0) pendingBlankLinks.set(cells, blank);

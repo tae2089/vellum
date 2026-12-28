@@ -41,10 +41,10 @@ export function parseLinkedRuns(
   xml: string,
   ctx: Context,
   segments: ParagraphSegment[],
-  parseSlice: (slice: string, href?: string) => void,
+  parseSlice: (slice: string, href?: string, tooltip?: string) => void,
 ) {
-  const parse = (slice: string, href?: string) =>
-    readRuns(ctx, segments, () => parseSlice(slice, href));
+  const parse = (slice: string, href?: string, tooltip?: string) =>
+    readRuns(ctx, segments, () => parseSlice(slice, href, tooltip));
   let cursor = 0;
   for (const node of matchBalancedTags(xml, ["w:hyperlink", "w:fldSimple", "w:bookmarkStart"])) {
     if (node.start > cursor) parse(xml.slice(cursor, node.start));
@@ -54,7 +54,8 @@ export function parseLinkedRuns(
       continue;
     }
     const raw = readTarget(ctx, node.attrs);
-    parse(node.body, ctx.runBudget.internHyperlink(raw));
+    const tooltip = getXmlAttr(node.attrs, "w:tooltip")?.trim().slice(0, 1024) || undefined;
+    parse(node.body, ctx.runBudget.internHyperlink(raw), tooltip);
   }
   if (cursor < xml.length) parse(xml.slice(cursor));
 }

@@ -92,6 +92,7 @@ export interface XlsxCell {
   runs?: XlsxTextRun[];
   comment?: XlsxCellComment;
   hyperlink?: string;
+  hyperlinkTooltip?: string;
   hyperlinkLocation?: string;
   hyperlinkSheetIndex?: number;
   hyperlinkCell?: { row: number; col: number };
