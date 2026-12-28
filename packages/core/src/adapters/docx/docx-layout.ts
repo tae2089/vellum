@@ -22,6 +22,7 @@ import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
 import { remainingParagraph } from "./docx-page/column-reflow.js";
+import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -288,6 +289,20 @@ function dispatchDocxBlock(
   recordMaxY(st);
 }
 
+/** Appended after the body so that body offsets stay as they were (#2590). */
+function addHeaderFooterText(
+  pages: DocxLayoutPage[],
+  doc: DocxParsedDocument,
+  linkCounter: { value: number },
+): void {
+  for (const page of pages) {
+    page.headerFooter = headerFooterLines(page, doc, pages.length);
+    const textCursor = { value: page.fullText.length };
+    for (const line of page.headerFooter)
+      page.fullText += pushLineArtifacts(page, line, textCursor, linkCounter);
+  }
+}
+
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
@@ -357,6 +372,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
   indexPageFields(st.pages, doc);
+  addHeaderFooterText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }
