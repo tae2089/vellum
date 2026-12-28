@@ -1,14 +1,21 @@
 import type { AxisDrawOptions, PlotRect, ValueRange } from "../../office-chart-axes.js";
 import { extractSolidFillHex } from "../../office-chart-format.js";
 import type { ChartCartesianPlan, IndexedChartSeries } from "../../office-chart-geometry.js";
-import type { OoxmlChartSeries } from "../../office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartSeries } from "../../office-chart-parser.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
 import { categoryPointX, valueAxisCoordinate } from "../axis-crossing.js";
-import { type ChartOutline, readChartOutline } from "../chart-frame.js";
+import {
+  type ChartFancyPaint,
+  type ChartOutline,
+  chartFancyPaintStyle,
+  readChartFancyPaint,
+  readChartOutline,
+} from "../chart-frame.js";
 import { parseUnsignedChartVal } from "../series-order.js";
 
 interface BarPaint {
   fill?: string;
+  fancy?: ChartFancyPaint;
   outline?: ChartOutline;
 }
 export interface ChartUpDownBars {
@@ -25,7 +32,12 @@ function readBarPaint(xml: string, fallback: string): BarPaint {
   const color =
     fill?.tag === "a:noFill" ? undefined : (extractSolidFillHex(fill?.full ?? "") ?? fallback);
   const outline = readChartOutline(shape);
-  return { ...(color ? { fill: color } : {}), ...(outline ? { outline } : {}) };
+  const fancy = readChartFancyPaint(shape);
+  return {
+    ...(color ? { fill: color } : {}),
+    ...(outline ? { outline } : {}),
+    ...(fancy ? { fancy } : {}),
+  };
 }
 
 export function parseUpDownBars(plot: string): ChartUpDownBars | undefined {
@@ -39,6 +51,30 @@ export function parseUpDownBars(plot: string): ChartUpDownBars | undefined {
     widthRatio: 100 / (100 + Math.min(width, 500)),
     up: readBarPaint(matchBalancedTags(bars.body, ["c:upBars"])[0]?.body ?? "", "#ffffff"),
     down: readBarPaint(matchBalancedTags(bars.body, ["c:downBars"])[0]?.body ?? "", "#475569"),
+  };
+}
+
+export function resolveChartUpDownTheme(
+  chart: OoxmlChart,
+  theme: ReadonlyMap<string, string>,
+): OoxmlChart {
+  if (
+    !theme.size ||
+    !chart.series.some(({ upDownBars }) => upDownBars?.up.fancy || upDownBars?.down.fancy)
+  )
+    return chart;
+  const cache = new Map<ChartUpDownBars, ChartUpDownBars>();
+  const resolve = (bar: BarPaint): BarPaint =>
+    bar.fancy ? { ...bar, fancy: readChartFancyPaint(bar.fancy.xml, theme) } : bar;
+  return {
+    ...chart,
+    series: chart.series.map((item) => {
+      const bars = item.upDownBars;
+      if (!bars) return item;
+      const themed = cache.get(bars) ?? { ...bars, up: resolve(bars.up), down: resolve(bars.down) };
+      cache.set(bars, themed);
+      return { ...item, upDownBars: themed };
+    }),
   };
 }
 
@@ -81,7 +117,12 @@ function drawBar(
   h: number,
 ): void {
   if (paint.fill) {
-    ctx.fillStyle = paint.fill;
+    ctx.fillStyle = chartFancyPaintStyle(
+      ctx,
+      { x, y, width: w, height: h },
+      paint.fancy,
+      paint.fill,
+    );
     ctx.fillRect(x, y, w, h);
   }
   if (paint.outline?.noStroke || paint.outline?.strokeWidth === 0) return;
