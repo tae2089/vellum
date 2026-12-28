@@ -2,6 +2,7 @@ import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
+import type { PptxTablePalette } from "./pptx-shape/table-styles.js";
 import type { BodyTextOptions } from "./pptx-word-art.js";
 
 export interface PptxTabStop {
@@ -232,6 +233,7 @@ export interface PptxTable {
   bandRow?: boolean;
   tableStyleId?: string;
   tableStyleAccent?: string;
+  tableStylePalette?: PptxTablePalette;
 }
 
 export interface PptxChart {
