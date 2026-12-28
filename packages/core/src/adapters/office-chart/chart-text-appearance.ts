@@ -20,7 +20,12 @@ export function parseChartTextAppearance(xml: string): ChartTextAppearance | und
   const body = matchBalancedTags(xml, ["c:chart", "c:plotArea", "c:txPr", "c:extLst"]).find(
     ({ tag }) => tag === "c:txPr",
   )?.body;
-  const props = matchBalancedTags(body ?? "", ["a:defRPr", "a:endParaRPr"])[0];
+  return parseTextAppearanceNode(matchBalancedTags(body ?? "", ["a:defRPr", "a:endParaRPr"])[0]);
+}
+
+export function parseTextAppearanceNode(
+  props: { attrs: string; body: string } | undefined,
+): ChartTextAppearance | undefined {
   if (!props) return undefined;
   const size = Number(/\bsz\s*=\s*["'](\d+)["']/.exec(props.attrs)?.[1]);
   const color = extractSolidFillHex(props.body);
@@ -39,7 +44,7 @@ export function parseChartTextAppearance(xml: string): ChartTextAppearance | und
 }
 
 export function chartTitleFont(size: number, style?: ChartTextAppearance): string {
-  const weight = style?.bold === false ? 400 : 600;
+  const weight = style?.bold === true ? 700 : style?.bold === false ? 400 : 600;
   const family = style?.face ? `"${style.face}", system-ui, sans-serif` : "system-ui, sans-serif";
   return `${style?.italic ? "italic " : ""}${weight} ${size}px ${family}`;
 }
