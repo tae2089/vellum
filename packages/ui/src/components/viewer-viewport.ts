@@ -20,6 +20,7 @@ import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
 import { markupClick, markupPress } from "./markup-selection.js";
+import { renderMediaLayer } from "./media-layer.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
 import type { ViewMode } from "./viewer-toolbar.js";
@@ -298,6 +299,7 @@ export function renderViewerViewport(
           )}
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation, page)}
           ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage, props.linkOptions)}
+          ${renderMediaLayer(page, st.rotation, props.locale)}
           ${renderFormLayer(
             pageFormFields.get(page.pageIndex),
             st.rotation,

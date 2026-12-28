@@ -22,9 +22,31 @@ import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import { buildPptxSlideLinks } from "./pptx-links.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
+import { readPptxEmbeddedMedia } from "./pptx-shape/embedded-media.js";
 import type { PptxParsedPresentation } from "./pptx-types.js";
 
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+/** Adds to each page what it can play; nothing is read until asked (#3381). */
+function withMedia(
+  pages: DocumentInfo["pages"],
+  pres: PptxParsedPresentation,
+  source: { bytes?: Uint8Array },
+): DocumentInfo["pages"] {
+  return pages.map((page) => {
+    const clips = pres.slides[page.pageIndex]?.embeddedMedia;
+    if (!clips?.length) return page;
+    const media = clips.map((clip) => ({
+      id: clip.id,
+      kind: clip.kind,
+      mimeType: clip.mimeType,
+      title: clip.title,
+      ...(clip.rect ? { rect: clip.rect } : {}),
+      load: async () => (source.bytes ? readPptxEmbeddedMedia(source.bytes, clip) : null),
+    }));
+    return { ...page, media };
+  });
+}
 
 interface SlideTextState {
   spans: TextSpan[];
@@ -41,6 +63,8 @@ export class PptxDocumentAdapter implements DocumentAdapter {
   private mappedFont: string | undefined;
   private documentInfo?: DocumentInfo;
   private readonly loads = new OfficeDocumentLoad();
+  /** The open file, for media read on demand; emptied when it closes. */
+  private source: { bytes?: Uint8Array } = {};
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
@@ -93,7 +117,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
         title: pres.title,
         mimeType: PPTX_MIME,
         pageCount: pres.slides.length,
-        pages: clampedPages.pages,
+        pages: withMedia(clampedPages.pages, pres, this.source),
         outline: pres.slides.map((slide, pageIndex) => ({
           title: slide.title,
           pageIndex,
@@ -103,6 +127,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       };
       appendFontWarnings(info, fontWarnings);
       commit(() => {
+        this.source.bytes = source.bytes;
         this.searchPolicy = options.trustedTypesPolicy;
         this.bitmapCache.dispose();
         this.bitmapCache = new OfficeBitmapCache();
@@ -188,5 +213,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     this.slideLinks = [];
     this.mappedFont = undefined;
     this.documentInfo = undefined;
+    this.source.bytes = undefined;
+    this.source = {};
   }
 }
