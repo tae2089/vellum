@@ -157,6 +157,8 @@ export interface PptxConnector {
 }
 
 export interface PptxImage extends PptxResolvedLink {
+  /** Fractional destination insets for an explicitly stretched picture. */
+  fillRect?: { l: number; t: number; r: number; b: number };
   corrections?: import("./pptx-picture-effects.js").PictureEffect[];
   x: number;
   y: number;

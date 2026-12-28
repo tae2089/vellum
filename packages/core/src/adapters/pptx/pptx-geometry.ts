@@ -5,7 +5,6 @@ export { resolveLinearGradientFill };
 
 import type {
   PptxDashStyle,
-  PptxImage,
   PptxParsedPresentation,
   PptxSlide,
   PptxTextBox,
@@ -294,35 +293,7 @@ export function applyLineDash(
   ctx.setLineDash(pattern.map((v) => v * scale));
 }
 
-/** Draws an image honoring large (`>50%`) and negative `<a:srcRect>` crop/inset values (#1475). */
-export function drawImageWithSrcRect(
-  ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap | HTMLCanvasElement | OffscreenCanvas,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  crop: PptxImage["srcRect"],
-): void {
-  if (!crop) {
-    ctx.drawImage(bmp, x, y, width, height);
-    return;
-  }
-  const spanW = 1 - crop.l - crop.r;
-  const spanH = 1 - crop.t - crop.b;
-  if (!(spanW > 1e-4 && spanH > 1e-4)) return;
-  const sx = crop.l >= 0 ? bmp.width * crop.l : 0;
-  const sy = crop.t >= 0 ? bmp.height * crop.t : 0;
-  const ex = crop.r >= 0 ? bmp.width * (1 - crop.r) : bmp.width;
-  const ey = crop.b >= 0 ? bmp.height * (1 - crop.b) : bmp.height;
-  const sw = Math.max(1, ex - sx);
-  const sh = Math.max(1, ey - sy);
-  const dx = x + (crop.l < 0 ? (-crop.l / spanW) * width : 0);
-  const dy = y + (crop.t < 0 ? (-crop.t / spanH) * height : 0);
-  const dw = Math.max(1, ((ex - sx) / bmp.width / spanW) * width);
-  const dh = Math.max(1, ((ey - sy) / bmp.height / spanH) * height);
-  ctx.drawImage(bmp, sx, sy, sw, sh, dx, dy, dw, dh);
-}
+export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
 
 export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
