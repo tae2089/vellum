@@ -14,7 +14,7 @@ import {
   parsePptxFontScheme,
   setThemeFontScheme,
 } from "./pptx-font-utils.js";
-import { parseGradientPath } from "./pptx-gradient-path.js";
+import { parseGradientPath, parseGradientTiling } from "./pptx-gradient-path.js";
 import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
 import { resolveSystemColor } from "./pptx-shape/system-color.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
@@ -278,7 +278,12 @@ export function parseGradientFill(xml: string, theme: PptxThemeColors): PptxGrad
   const angRaw = lin ? getXmlAttr(lin.header, "ang") : null;
   const angNum = angRaw !== null ? Number.parseFloat(angRaw) : 0;
   const angleDeg = Number.isFinite(angNum) ? angNum / 60000 : 0;
-  return { angleDeg, stops, ...parseGradientPath(grad.body) };
+  return {
+    angleDeg,
+    stops,
+    ...parseGradientPath(grad.body),
+    ...parseGradientTiling(grad.header, grad.body),
+  };
 }
 
 /** Extracts `<a:blip r:embed="..."/>` media path from a fragment containing `<a:blipFill>` (#1475). */
