@@ -1,15 +1,60 @@
 import { extractSolidFillHex } from "../office-chart-format.js";
 import type { ChartBounds } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { resolvePatternFillStyle } from "../pptx/pptx-color-utils.js";
 import { resolveLinearGradientFill } from "../pptx/pptx-gradient-path.js";
-import { parseGradientFill } from "../pptx/pptx-theme.js";
-import type { PptxGradientFill } from "../pptx/pptx-types.js";
+import { parseGradientFill, parsePatternFill } from "../pptx/pptx-theme.js";
+import type { PptxGradientFill, PptxPatternFill } from "../pptx/pptx-types.js";
 import type { OoxmlChart } from "./chart-types.js";
 
 export interface ChartOutline {
   strokeWidth?: number;
   strokeColor?: string;
   noStroke?: true;
+}
+
+export interface ChartFancyPaint {
+  xml: string;
+  gradient?: PptxGradientFill;
+  pattern?: PptxPatternFill;
+  blend?: string;
+}
+
+export function readChartFancyPaint(
+  xml: string,
+  theme: ReadonlyMap<string, string> = new Map(),
+): ChartFancyPaint | undefined {
+  const tag = matchBalancedTags(xml, [
+    "a:gradFill",
+    "a:pattFill",
+    "a:solidFill",
+    "a:noFill",
+    "a:ln",
+  ]).find(({ tag }) => tag !== "a:ln");
+  if (tag?.tag === "a:gradFill") {
+    const gradient = parseGradientFill(tag.full, new Map(theme));
+    return { xml: tag.full, ...(gradient ? { gradient } : {}) };
+  }
+  if (tag?.tag === "a:pattFill") {
+    const paint = parsePatternFill(tag.full, new Map(theme));
+    return {
+      xml: tag.full,
+      ...(paint ? { pattern: paint.pattern, blend: paint.blendedColor } : {}),
+    };
+  }
+  return undefined;
+}
+
+export function chartFancyPaintStyle(
+  ctx: CanvasRenderingContext2D,
+  bounds: ChartBounds,
+  paint: ChartFancyPaint | undefined,
+  fallback: string,
+): string | CanvasGradient | CanvasPattern {
+  if (paint?.gradient) return resolveChartGradient(ctx, paint.gradient, bounds);
+  return paint?.pattern
+    ? resolvePatternFillStyle(ctx, paint.pattern, paint.blend ?? fallback)
+    : fallback;
 }
 
 export interface ChartFrame extends ChartOutline {

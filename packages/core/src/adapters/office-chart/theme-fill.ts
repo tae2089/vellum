@@ -5,6 +5,7 @@ import { resolveDrawingColor } from "../pptx/pptx-theme.js";
 import { resolveChartFrameTheme } from "./chart-frame.js";
 import { resolveChartTextTheme } from "./chart-text-appearance.js";
 import { resolveChartExtrasTheme } from "./extras/index.js";
+import { resolveChartUpDownTheme } from "./plots/up-down-bars.js";
 import { builtInChartPalette, builtInChartSurface } from "./series-styles.js";
 
 type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
@@ -110,7 +111,8 @@ export function resolveChartTheme(
   input: OoxmlChart,
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
-  const chart = resolveChartTextTheme(resolveChartExtrasTheme(input, theme), theme);
+  const extras = resolveChartExtrasTheme(input, theme);
+  const chart = resolveChartUpDownTheme(resolveChartTextTheme(extras, theme), theme);
   if (
     !chart.styleId &&
     !chart.frame?.gradientXml &&
