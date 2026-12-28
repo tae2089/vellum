@@ -1,4 +1,9 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import {
+  extractAxIds,
+  resolveOrthogonalValAxIds,
+  resolveSecondaryValAxIds,
+} from "./office-chart/axis-linkage.js";
 import { readChartTitle, resolveChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
 import { parseChartConnector } from "./office-chart/connector-lines.js";
@@ -10,6 +15,7 @@ import {
 import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import {
+  horizontalComboPlots,
   selectSupportedChartPlots,
   unsupportedChartFeatures,
 } from "./office-chart/plot-support.js";
@@ -158,32 +164,6 @@ function extractCategoryLevels(block: string | undefined, budget: ChartParseBudg
     .map(({ body }) => extractStringPoints(body, budget));
 }
 
-function extractAxIds(block: string): string[] {
-  const ids: string[] = [];
-  for (const m of block.matchAll(/<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/g)) {
-    if (m[1]) ids.push(m[1]);
-  }
-  return ids;
-}
-
-function resolveSecondaryValAxIds(plotArea: string): Set<string> {
-  const valAxes = matchBalancedTags(plotArea, ["c:valAx"]);
-  const secondary = new Set<string>();
-  if (valAxes.length < 2) return secondary;
-  const parsed = valAxes
-    .map((ax) => ({
-      id: extractAxIds(ax.body)[0],
-      pos: /<c:axPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(ax.body)?.[1]?.toLowerCase(),
-    }))
-    .filter((ax): ax is { id: string; pos: string | undefined } => Boolean(ax.id));
-  if (parsed.length < 2) return secondary;
-  const primary = parsed.find((ax) => ax.pos === "l" || ax.pos === "b") ?? parsed[0];
-  for (const ax of parsed) {
-    if (ax.id !== primary?.id) secondary.add(ax.id);
-  }
-  return secondary;
-}
-
 function parseSingleSeries(
   serXml: string,
   seriesType: OoxmlChartType,
@@ -294,7 +274,7 @@ function parsePlotsInArea(
   for (const plot of plots) {
     const mapped = mapPlotTagToType(plot.tag);
     if (plot.tag === "c:barChart") {
-      barDir = /<c:barDir\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+      barDir = /<c:barDir\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(plot.body)?.[1];
       grouping = readPlotGrouping(plot.body);
     }
     const isSecondary =
@@ -309,6 +289,18 @@ function parsePlotsInArea(
     series.push(...parsed);
   }
   return { series: sortOrderedSeries(series), barDir, grouping, hasSecondaryAxis };
+}
+
+function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBalancedTags>) {
+  if (horizontalComboPlots(plots))
+    return {
+      first: mapPlotTagToType("c:barChart"),
+      secondaryValAxIds: resolveOrthogonalValAxIds(plotArea, plots),
+    };
+  return {
+    first: mapPlotTagToType(plots[0]?.tag ?? ""),
+    secondaryValAxIds: resolveSecondaryValAxIds(plotArea),
+  };
 }
 
 /**
@@ -332,9 +324,8 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       series: [],
     };
   }
-  const first = mapPlotTagToType(plots[0]?.tag ?? "");
+  const { first, secondaryValAxIds } = describeChartPlots(plotArea, plots);
   try {
-    const secondaryValAxIds = resolveSecondaryValAxIds(plotArea);
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);

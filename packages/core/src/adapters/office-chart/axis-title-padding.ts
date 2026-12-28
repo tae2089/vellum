@@ -36,24 +36,27 @@ export function reserveAxisTickPadding(
   side: { padLeft: number; padRight: number },
   width: number,
 ): { padLeft: number; padRight: number } {
-  if (plan.horizontal) return side;
+  if (plan.horizontal && !plan.verticalOverlay) return side;
   ctx.save();
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
-  const main = axisTicksWidth(
-    ctx,
-    chart.valAxis,
-    plan.primaryRange,
-    plan.percentStacked,
-    plan.valFmt,
-    chart.date1904,
-  );
-  const secondary = plan.secondaryRange
+  const main = plan.horizontal
+    ? 0
+    : axisTicksWidth(
+        ctx,
+        chart.valAxis,
+        plan.primaryRange,
+        plan.percentStacked,
+        plan.valFmt,
+        chart.date1904,
+      );
+  const secondaryRange = plan.verticalOverlay?.range ?? plan.secondaryRange;
+  const secondary = secondaryRange
     ? axisTicksWidth(
         ctx,
         chart.secondaryValAxis,
-        plan.secondaryRange,
+        secondaryRange,
         false,
-        plan.secValFmt,
+        plan.verticalOverlay?.format ?? plan.secValFmt,
         chart.date1904,
       )
     : 0;

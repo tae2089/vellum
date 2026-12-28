@@ -1,8 +1,10 @@
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { categoryGroupPadding } from "./office-chart/category-levels.js";
 import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
+import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect } from "./office-chart/manual-layout.js";
+import { isHorizontalLineCombo } from "./office-chart/plot-support.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -84,6 +86,7 @@ export interface ChartPieGeometry {
 }
 
 export interface ChartCartesianPlan {
+  verticalOverlay?: ChartLineOverlay;
   horizontal: boolean;
   stacked: boolean;
   percentStacked: boolean;
@@ -220,7 +223,8 @@ function withDisplayedBlanks(
 }
 
 export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan {
-  const horizontal = isHorizontalBar(chart);
+  // The common fallback used by PDF renders both series on vertical plot coordinates.
+  const horizontal = isHorizontalBar(chart) && !isHorizontalLineCombo(chart);
   const percentStacked = chart.grouping === "percentStacked";
   const stacked = isStackedGrouping(chart.grouping);
   const indexed = chart.series.map((series, colorIndex) =>

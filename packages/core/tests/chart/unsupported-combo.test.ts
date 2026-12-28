@@ -5,7 +5,6 @@ import { parseOoxmlChartXml } from "../../src/adapters/office-chart-parser.js";
 test.each([
   ["<c:barChart>", "barChart", "areaChart"],
   ["<c:lineChart>", "lineChart", "scatterChart"],
-  ['<c:barChart><c:barDir val="bar"/>', "barChart", "lineChart"],
 ])(
   "#2921 keeps the supported part of %s and reports the omitted plot",
   (opening, primary, omitted) => {

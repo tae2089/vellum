@@ -2,6 +2,10 @@ import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-c
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import { drawChartFrame } from "./office-chart/chart-frame.js";
 import {
+  drawHorizontalChartLineOverlay,
+  withHorizontalLineOverlay,
+} from "./office-chart/horizontal-line-overlay.js";
+import {
   type LegendPlacement,
   legendColumnWidth,
   planLegendPlacement,
@@ -271,7 +275,11 @@ function renderCartesianPlot(
       { categoryOrientation: axisOpts.categoryOrientation, date1904: chart.date1904 ?? false },
     );
   }
-  if (plan.horizontal) return;
+  if (plan.horizontal) {
+    if (plan.verticalOverlay)
+      drawHorizontalChartLineOverlay(ctx, chart, plot, bounds, plan.verticalOverlay);
+    return;
+  }
   const crossing = resolveValueCrossing(plan.primaryRange, chart.catAxis);
   const dropTo =
     crossing === undefined
@@ -304,9 +312,10 @@ function renderCartesianPlot(
 }
 
 /** Fallback names for ordinary category slots when no category list was saved. */
-function defaultCategoryNames(chart: OoxmlChart): string[] {
+function defaultCategoryNames(chart: OoxmlChart, barsOnly = false): string[] {
   if (chart.type === "pie" || chart.type === "unsupported") return [];
-  const count = Math.max(0, ...chart.series.map((series) => series.values.length));
+  const series = barsOnly ? chart.series.filter((item) => item.seriesType === "bar") : chart.series;
+  const count = Math.max(0, ...series.map((item) => item.values.length));
   return Array.from({ length: count }, (_, index) => String(index + 1));
 }
 
@@ -318,17 +327,18 @@ export function renderOoxmlChartToCanvas(
 ): void {
   const legendItems = resolveLegendItems(chart);
   const hasLegend = shouldShowLegend(chart, legendItems);
-  const horizontal = isHorizontalBar(chart);
-  const hasSecondary =
-    !horizontal &&
-    Boolean(chart.hasSecondaryAxis || chart.series.some((s) => s.axis === "secondary"));
-  const catSeries = chart.series.find((s) => s.categories.some((name) => name !== ""));
-  const cats = catSeries?.categories ?? defaultCategoryNames(chart);
-  const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const plan =
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined
-      : resolveChartCartesianPlan(chart);
+      : withHorizontalLineOverlay(chart, resolveChartCartesianPlan(chart));
+  const hasSecondary = plan?.hasSecondary ?? false;
+  const catSeries = chart.series.find(
+    (series) =>
+      (!plan?.verticalOverlay || series.seriesType === "bar") && series.categories.some(Boolean),
+  );
+  const cats =
+    catSeries?.categories ?? defaultCategoryNames(chart, plan?.verticalOverlay !== undefined);
+  const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const titleLayout = planChartTitle(ctx, chart.title, bounds, chart.textAppearance);
   const notice = chartNotice(chart);
   const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
