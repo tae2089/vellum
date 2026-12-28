@@ -7,7 +7,7 @@ import type { ChartLineAppearance } from "./line-appearance.js";
 import type { ChartMajorTickMark } from "./major-tick-marks.js";
 import type { ManualChartLayout } from "./manual-layout.js";
 
-export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
+export type OoxmlChartType = "bar" | "line" | "area" | "pie" | "unsupported";
 
 export interface OoxmlChartAxis {
   /** Explicit axis minimum bound (`c:scaling > c:min`). */
@@ -48,6 +48,7 @@ export interface OoxmlChartSeries {
   seriesType?: OoxmlChartType;
   /** Clustered bar plot overlap percentage (`c:overlap`, −100 to 100). */
   barOverlap?: number;
+  areaGrouping?: "standard" | "stacked" | "percentStacked";
   gapWidth?: number;
   barOutline?: ChartOutline;
   explosion?: number;

@@ -14,6 +14,7 @@ import {
 } from "./office-chart/legend-placement.js";
 import { manualPlotWidth } from "./office-chart/manual-layout.js";
 import { chartNotice } from "./office-chart/plot-support.js";
+import { drawChartAreas } from "./office-chart/plots/area.js";
 import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
   type AxisDrawOptions,
@@ -249,6 +250,7 @@ function renderCartesianPlot(
       axisOpts,
     );
   }
+  drawChartAreas(ctx, plan, plot, cats.length, axisOpts);
   renderBarGroup(
     ctx,
     plan.primaryBars,
